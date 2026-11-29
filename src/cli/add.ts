@@ -29,7 +29,7 @@ import {
   updateLastIndexed,
 } from '../registry.js';
 
-async function runIndexing(
+export async function runIndexing(
   projectRoot: string,
   opts: { json?: boolean },
 ): Promise<{

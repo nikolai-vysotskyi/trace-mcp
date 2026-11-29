@@ -86,6 +86,7 @@ import {
 } from './cli/prune.js';
 import { removeCommand } from './cli/remove.js';
 import { searchCommand } from './cli/search.js';
+import { splitCommand } from './cli/split.js';
 import { statusCommand } from './cli/status.js';
 import { subprojectCommand } from './cli/subproject.js';
 import { upgradeCommand } from './cli/upgrade.js';
@@ -4942,6 +4943,7 @@ program.addCommand(upgradeCommand);
 program.addCommand(addCommand);
 program.addCommand(removeCommand);
 program.addCommand(pruneCommand);
+program.addCommand(splitCommand);
 program.addCommand(doctorCommand);
 program.addCommand(savingsCommand);
 program.addCommand(detectLlmCommand);
