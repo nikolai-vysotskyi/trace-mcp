@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.45.0](https://github.com/nikolai-vysotskyi/trace-mcp/compare/v3.44.15...v3.45.0) (2026-11-29)
+
+
+### Features
+
+* **cli:** add `trace-mcp split` to register oversized container workspaces individually ([#1973](https://github.com/nikolai-vysotskyi/trace-mcp/issues/1973)) ([eedb241](https://github.com/nikolai-vysotskyi/trace-mcp/commit/eedb2417e6a35811399244b1d5b77ccf83b9d6a9))
+
 ## [3.44.15](https://github.com/nikolai-vysotskyi/trace-mcp/compare/v3.44.14...v3.44.15) (2026-11-28)
 
 
