@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.45.2](https://github.com/nikolai-vysotskyi/trace-mcp/compare/v3.45.1...v3.45.2) (2026-12-01)
+
+
+### Performance
+
+* profile daemon RSS across scratch project churn (TRA-3300) ([#1986](https://github.com/nikolai-vysotskyi/trace-mcp/issues/1986)) ([7ccf8fb](https://github.com/nikolai-vysotskyi/trace-mcp/commit/7ccf8fba776bdca181a5fd9baf729efdb2335902))
+
 ## [3.45.1](https://github.com/nikolai-vysotskyi/trace-mcp/compare/v3.45.0...v3.45.1) (2026-12-01)
 
 
