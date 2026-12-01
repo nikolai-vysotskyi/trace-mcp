@@ -6,6 +6,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.45.1](https://github.com/nikolai-vysotskyi/trace-mcp/compare/v3.45.0...v3.45.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* **daemon:** exclude confirmed macOS sleep from lag (TRA-2583) ([#1694](https://github.com/nikolai-vysotskyi/trace-mcp/issues/1694)) ([0b117f3](https://github.com/nikolai-vysotskyi/trace-mcp/commit/0b117f368172da349398600ec184460a35d536cd))
+* **deps:** override cross-spawn to 7.1.2 (GHSA-ghv9-86vm-4v8m) ([#1985](https://github.com/nikolai-vysotskyi/trace-mcp/issues/1985)) ([9f1f7f4](https://github.com/nikolai-vysotskyi/trace-mcp/commit/9f1f7f43928890ad93a487db17ba5a85708389f5))
+* **frameworks:** honor abort signal in inertia/tailwind resolveEdges ([#1929](https://github.com/nikolai-vysotskyi/trace-mcp/issues/1929)) ([f9c78e3](https://github.com/nikolai-vysotskyi/trace-mcp/commit/f9c78e3c0eef3822d54379f256aa43c69d226d0a))
+* **indexer:** preserve framework edges when resolveEdges fails (TRA-3159) ([#1935](https://github.com/nikolai-vysotskyi/trace-mcp/issues/1935)) ([76830cd](https://github.com/nikolai-vysotskyi/trace-mcp/commit/76830cdbd42ec8573ab5d7ac9eec0fbe2172274c))
+* **indexer:** stop closed-DB race in extractAndPersist during shutdown ([#1961](https://github.com/nikolai-vysotskyi/trace-mcp/issues/1961)) ([dc1abc3](https://github.com/nikolai-vysotskyi/trace-mcp/commit/dc1abc3d8649af4331c9214c2981c18338d1f48a))
+* prefer configured package backup during npm swap ([#1956](https://github.com/nikolai-vysotskyi/trace-mcp/issues/1956)) ([a9301fe](https://github.com/nikolai-vysotskyi/trace-mcp/commit/a9301feee41b8eed998b38029a7fa6fb7e46bfda))
+* **updater,launcher:** repair disk downgrade, guard launcher.env (TRA-3165) ([#1934](https://github.com/nikolai-vysotskyi/trace-mcp/issues/1934)) ([6a340f7](https://github.com/nikolai-vysotskyi/trace-mcp/commit/6a340f70fb4aadb2faf217e91888ca4f46d008ac))
+
+
+### Chores
+
+* **app-deps-dev:** bump jsdom from 30.1.3 to 31.0.1 in /packages/app ([#1976](https://github.com/nikolai-vysotskyi/trace-mcp/issues/1976)) ([43b9a1f](https://github.com/nikolai-vysotskyi/trace-mcp/commit/43b9a1fab89dfbd8466a360019d5007d71d05e68))
+* **app-deps-dev:** bump react-i18next in /packages/app ([#1978](https://github.com/nikolai-vysotskyi/trace-mcp/issues/1978)) ([83ffa27](https://github.com/nikolai-vysotskyi/trace-mcp/commit/83ffa27033c4140dc7efa8629b3532d523486a7f))
+* **app-deps:** bump i18next ([#1975](https://github.com/nikolai-vysotskyi/trace-mcp/issues/1975)) ([3a8aaa0](https://github.com/nikolai-vysotskyi/trace-mcp/commit/3a8aaa0b2295612101e8fe98f895d483da257505))
+* **ci:** bump the github-actions-minor-patch group with 5 updates ([#1977](https://github.com/nikolai-vysotskyi/trace-mcp/issues/1977)) ([72a42be](https://github.com/nikolai-vysotskyi/trace-mcp/commit/72a42be4e9bde3a268b32bc770792ce9b7ab50a3))
+* **deps-dev:** bump @get-bb/plugin-sdk ([#1981](https://github.com/nikolai-vysotskyi/trace-mcp/issues/1981)) ([b92dde7](https://github.com/nikolai-vysotskyi/trace-mcp/commit/b92dde759533a251475313e647e1ec268fe0fa2e))
+* **deps-dev:** bump jsdom from 30.1.3 to 31.0.1 in /integrations/bb ([#1982](https://github.com/nikolai-vysotskyi/trace-mcp/issues/1982)) ([f2aaef7](https://github.com/nikolai-vysotskyi/trace-mcp/commit/f2aaef7bcf9514f2c618fdbaea1f8a794d5bbe63))
+* **deps-dev:** bump the development-minor-patch group with 2 updates ([#1979](https://github.com/nikolai-vysotskyi/trace-mcp/issues/1979)) ([f8640b4](https://github.com/nikolai-vysotskyi/trace-mcp/commit/f8640b41a6ccda9d6f1f9d00c81e38586112226c))
+* **deps:** bump cross-spawn from 7.0.6 to 7.1.2 in /integrations/bb ([#1984](https://github.com/nikolai-vysotskyi/trace-mcp/issues/1984)) ([85e32a9](https://github.com/nikolai-vysotskyi/trace-mcp/commit/85e32a979f857bc5ba9b156dede62506372fefb6))
+* **vscode-deps-dev:** bump vitest ([#1980](https://github.com/nikolai-vysotskyi/trace-mcp/issues/1980)) ([8800882](https://github.com/nikolai-vysotskyi/trace-mcp/commit/880088262c918a228d51c4f49190dfe492626095))
+
 ## [3.45.0](https://github.com/nikolai-vysotskyi/trace-mcp/compare/v3.44.15...v3.45.0) (2026-11-29)
 
 
