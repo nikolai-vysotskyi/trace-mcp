@@ -20,6 +20,20 @@ const port = arg('port', 37433);
 if (!Number.isInteger(port) || port < 1024 || port > 65535 || port === 3741) {
   throw Error('Choose an unused non-default --port between 1024 and 65535');
 }
+// Resolve the Multica daemon PID before creating the scratch process. If this
+// fails, no child exists to leak. Keep the PID for cleanup if a later status
+// query fails transiently.
+const multicaDaemonPid = process.env.MULTICA_CLI_PATH
+  ? JSON.parse(
+      execFileSync(process.env.MULTICA_CLI_PATH, ['daemon', 'status', '--output', 'json'], {
+        encoding: 'utf8',
+        timeout: 5_000,
+      }),
+    ).pid
+  : null;
+if (process.env.MULTICA_CLI_PATH && !Number.isInteger(multicaDaemonPid)) {
+  throw Error('Multica daemon status did not report a PID');
+}
 const repo = join(import.meta.dirname, '..', '..');
 const root = mkdtempSync(join(tmpdir(), 'tra3300-'));
 const base = `http://127.0.0.1:${port}`;
@@ -160,13 +174,21 @@ try {
     await sample(`cycle-${cycle}-after-gc`);
   }
 } finally {
+  let currentMulticaDaemonPid = multicaDaemonPid;
   if (process.env.MULTICA_CLI_PATH) {
-    const daemonStatus = JSON.parse(
-      execFileSync(process.env.MULTICA_CLI_PATH, ['daemon', 'status', '--output', 'json'], {
-        encoding: 'utf8',
-      }),
-    );
-    if (daemon.pid === daemonStatus.pid) throw Error('Refusing to stop Multica daemon');
+    try {
+      currentMulticaDaemonPid = JSON.parse(
+        execFileSync(process.env.MULTICA_CLI_PATH, ['daemon', 'status', '--output', 'json'], {
+          encoding: 'utf8',
+          timeout: 5_000,
+        }),
+      ).pid;
+    } catch {
+      // The preflight PID above still distinguishes our own child.
+    }
+  }
+  if (daemon.pid === multicaDaemonPid || daemon.pid === currentMulticaDaemonPid) {
+    throw Error('Refusing to stop Multica daemon');
   }
   daemon.kill('SIGTERM');
   await Promise.race([new Promise((r) => daemon.once('exit', r)), sleep(10000)]);
