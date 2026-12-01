@@ -104,14 +104,23 @@ async function sample(phase) {
   );
 }
 try {
+  let connectedToChild = false;
   for (let i = 0; i < 60; i++) {
     try {
-      await request('GET', '/health');
+      const health = await request('GET', '/health');
+      if (health.pid !== daemon.pid) {
+        throw Error(
+          `Port ${port} belongs to PID ${health.pid}, expected scratch PID ${daemon.pid}`,
+        );
+      }
+      connectedToChild = true;
       break;
-    } catch {
+    } catch (error) {
+      if (error.message?.startsWith(`Port ${port} belongs to PID`)) throw error;
       await sleep(500);
     }
   }
+  if (!connectedToChild) throw Error(`Scratch daemon did not start on port ${port}`);
   await sample('baseline');
   for (let cycle = 0; cycle < cycleCount; cycle++) {
     for (const [index, path] of projects.entries()) {
