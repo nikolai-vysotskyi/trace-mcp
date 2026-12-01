@@ -573,21 +573,23 @@ describe('checkAndInstallUpdate', () => {
     setupCache({ lastChecked: Date.now(), latestVersion: '1.0.0' });
 
     const npmRoot = '/fake/npm/root';
-    const globalPkgJson = path.join(npmRoot, 'trace-mcp', 'package.json');
+    const globalPkgJson = `${npmRoot}/trace-mcp/package.json`;
     // launcher.env itself was never rewritten — only the physical package
     // directory it points at got overwritten externally. readInstalledPackageVersion()
     // follows TRACE_MCP_CLI to find that same package.json even before npmRoot
     // is resolved, which is what must surface the downgrade pre-lock.
-    const launcherEnvPath = path.join('/tmp/test-trace-mcp', 'launcher.env');
-    const cliPath = path.join(npmRoot, 'trace-mcp', 'dist', 'cli.js');
+    const launcherEnvPath = '/tmp/test-trace-mcp/launcher.env';
+    const cliPath = `${npmRoot}/trace-mcp/dist/cli.js`;
 
     mockFs.existsSync.mockImplementation((p: fs.PathLike) => {
-      const sp = String(p);
-      return sp === CACHE_PATH || sp === globalPkgJson || sp === launcherEnvPath;
+      const sp = String(p).replace(/\\/g, '/');
+      return (
+        sp === CACHE_PATH.replace(/\\/g, '/') || sp === globalPkgJson || sp === launcherEnvPath
+      );
     });
     mockFs.readFileSync.mockImplementation((p: fs.PathOrFileDescriptor) => {
-      const sp = String(p);
-      if (sp === CACHE_PATH) {
+      const sp = String(p).replace(/\\/g, '/');
+      if (sp === CACHE_PATH.replace(/\\/g, '/')) {
         return JSON.stringify({ lastChecked: Date.now(), latestVersion: '1.0.0' });
       }
       if (sp === globalPkgJson) {
