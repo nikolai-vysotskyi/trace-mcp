@@ -779,3 +779,51 @@ resident projects. Near-simultaneous measurements gave `/debug/memory` RSS
 628 MB. CPU was 0.3% at one instant; this is not a sustained idle sample and
 does not validate the idle ceiling or establish a leak rate. TRA-2061 owns
 retained-memory attribution.
+
+---
+
+## 2026-12-01 — TRA-3300: native RSS attribution and scratch churn
+
+Read-only sample of the installed v3.45.1 daemon, PID 83233, about 85 minutes
+after launch: `/debug/memory` reported 2,466,938,880 bytes RSS, 266,707,200
+bytes used JS heap and about 38 MB external. `ps` reported 2,408,432 KiB RSS;
+macOS `footprint -p 83233` reported **542 MB physical footprint**. These tools
+sampled seconds apart and use different accounting. `vmmap -summary` placed
+about 1.5 GB resident in `Malloc Small`, including a large reclaimable part;
+the malloc zone reported only **187.5 MB allocated** and 480 MB dirty. It also
+reported about 179 MB resident mapped files. This is strong evidence that
+most of the RSS-to-heap gap at this instant was **not live native allocations**.
+It does not prove which code path first raised the allocator high-water mark,
+or that the 3.7 GiB RSS reading from the issue was harmless at its peak:
+the same process recorded a 3.0 GB peak physical footprint.
+
+`scripts/perf/daemon-rss-churn.mjs` reproduces registration, watcher edits and
+deletion on an isolated `TRACE_MCP_DATA_DIR` and port. It samples `/debug/memory`,
+`ps`, `vmmap -summary` and `footprint`, then forces GC on the **scratch process**
+only. Run after `pnpm build`:
+
+```bash
+node scripts/perf/daemon-rss-churn.mjs --port 37433 > profile.jsonl
+```
+
+On this host, ten projects of 600 tiny TypeScript files each, three cycles,
+30 seconds after each deletion, gave the following post-GC readings (MiB,
+except malloc allocated as reported by `vmmap`):
+
+| Cycle | RSS | heap used | footprint | malloc allocated |
+|---:|---:|---:|---:|---:|
+| baseline | 176 | 60 | 139 | 9.6 |
+| 1 | 274 | 94 | 185 | 15.3 |
+| 2 | 318 | 127 | 223 | 18.7 |
+| 3 | 357 | 161 | 254 | 22.0 |
+
+SQLite mapped-file residency returned to about 128 KB after each deletion.
+The retained rise is dominated by JS heap and V8 page residency, with only
+about 3–4 MB additional live malloc allocations per cycle. This short profile
+does **not** reproduce the gigabyte-sized outside-heap growth from the field
+incident. It neither validates nor replaces the old idle RSS ceiling: the
+fixture is small, it uses ordinary watcher edits rather than an actual dropped
+FSEvents reconcile, and each idle window is only 30 seconds. TRA-2061 tracks
+the heap slope. TRA-3300 still needs a representative long-running scratch
+profile with real project sizes and FSEvents drops before a native fix or a
+new ceiling can be justified.
