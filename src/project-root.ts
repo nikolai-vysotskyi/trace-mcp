@@ -6,6 +6,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { getProject } from './registry.js';
 
 const SKIP_DIRS = new Set([
   '.git',
@@ -304,7 +305,7 @@ export function hasRootMarkers(dir: string): boolean {
 
 /**
  * Walk up from `from` (default: cwd) and return the first directory
- * that contains any root marker. Throws if none found.
+ * that contains a root marker or is registered. Throws if none found.
  *
  * Env-var override: `TRACE_MCP_REPO_ROOT` short-circuits the walk and is
  * returned verbatim (after `~` expansion). Useful for scripted callers
@@ -329,6 +330,10 @@ export function findProjectRoot(from?: string): string {
         return dir;
       }
     }
+
+    // A registered container can have no marker of its own. Check each
+    // directory before walking above it to an unrelated ancestor's marker.
+    if (getProject(dir)) return dir;
 
     const parent = path.dirname(dir);
     if (parent === dir) {
