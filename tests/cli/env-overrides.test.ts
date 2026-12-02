@@ -22,15 +22,11 @@ const repoRoot = resolve(__dirname, '../..');
 const fwd = (p: string) => p.split(sep).join('/');
 
 function runWithEnv(script: string, env: Record<string, string>): string {
-  const out = execFileSync(
-    'node',
-    ['--experimental-strip-types', '--input-type=module', '-e', script],
-    {
-      cwd: repoRoot,
-      env: { ...process.env, ...env, NODE_OPTIONS: '' },
-      encoding: 'utf-8',
-    },
-  );
+  const out = execFileSync('node', ['--import', 'tsx', '--input-type=module', '-e', script], {
+    cwd: repoRoot,
+    env: { ...process.env, ...env, NODE_OPTIONS: '' },
+    encoding: 'utf-8',
+  });
   return out.trim();
 }
 
