@@ -83,7 +83,18 @@ export async function collectFiles(params: FileCollectorParams): Promise<Collect
   // (config.follow_symlinks) — cycle safety (issue #218, Ansible Molecule's
   // self-referential `roles/<role> -> ../../../` layout), consistent with
   // FileExtractor already skipping symlinked files.
-  let entries = await fg(config.include, {
+  // TRA-3312: a plain `await fg(...)` buffers the entire walk before
+  // resolving, so a large tree (a container root overlapping many
+  // registered subprojects, or several projects force-reindexed at once
+  // after a version bump) can run thousands of fast-glob readdir/match
+  // continuations back-to-back without a single macrotask turn — long
+  // enough to starve StallWatchdog's beat and trigger its 180s SIGKILL mid-walk,
+  // with nothing logged because this walk runs before the first pipeline log
+  // line. Stream and yield every 256 entries, same cadence already used by
+  // the deep-glob fallback below.
+  let entries: string[] = [];
+  let primaryFound = 0;
+  const primaryStream = fg.stream(config.include, {
     cwd: rootPath,
     ignore,
     dot: false,
@@ -92,6 +103,11 @@ export async function collectFiles(params: FileCollectorParams): Promise<Collect
     suppressErrors: true,
     followSymbolicLinks: config.follow_symlinks,
   });
+  for await (const entry of primaryStream) {
+    entries.push(entry as string);
+    primaryFound++;
+    if (primaryFound % 256 === 0) await yieldToEventLoopFair();
+  }
 
   const rootedPatterns = config.include.filter((p) => !p.startsWith('**/'));
 
