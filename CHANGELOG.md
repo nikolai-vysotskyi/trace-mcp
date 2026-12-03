@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.45.3](https://github.com/nikolai-vysotskyi/trace-mcp/compare/v3.45.2...v3.45.3) (2026-12-03)
+
+
+### Bug Fixes
+
+* **indexer:** yield during collectFiles' primary glob walk (TRA-3312) ([#1988](https://github.com/nikolai-vysotskyi/trace-mcp/issues/1988)) ([8b3e69a](https://github.com/nikolai-vysotskyi/trace-mcp/commit/8b3e69a3e865f4ed9caa5b290f7ff1bf691b4ab1))
+* resolve registered markerless project roots (TRA-3313) ([#1989](https://github.com/nikolai-vysotskyi/trace-mcp/issues/1989)) ([0eb0eef](https://github.com/nikolai-vysotskyi/trace-mcp/commit/0eb0eef1aeea50e7565cf052336607c05b6016be))
+* **subproject:** retry auto-sync on SQLITE_BUSY (TRA-3319) ([#1991](https://github.com/nikolai-vysotskyi/trace-mcp/issues/1991)) ([d6bd5c1](https://github.com/nikolai-vysotskyi/trace-mcp/commit/d6bd5c110778cf78b4fdab98c923abaa406e49c9))
+
 ## [3.45.2](https://github.com/nikolai-vysotskyi/trace-mcp/compare/v3.45.1...v3.45.2) (2026-12-01)
 
 
