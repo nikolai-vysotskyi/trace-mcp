@@ -19,15 +19,15 @@
 # month` only says the older period's users are a subset of this week's, which a
 # mature property whose audience all returned would satisfy too, and one
 # non-returning user makes `month > week` on a ten-day-old property.
-updated: "2026-12-02T06:39:52.947Z"
+updated: "2026-12-03T06:41:39.591Z"
 active_users:
-  day: 65
-  week: 159
-  month: 503
+  day: 63
+  week: 160
+  month: 502
   first_ping_date: "2026-08-29"
-  days_observed: 96
+  days_observed: 97
   month_window_full: true
-events_28d: 3049
+events_28d: 3051
 
 # Tokens the indexed answers saved against reading the same code raw, summed
 # across every install that has not opted out, since 2026-09-05 — the day
@@ -50,15 +50,15 @@ events_28d: 3049
 # "at least", never as a typical or best case. Pricing at Opus would multiply it
 # by five and need a caveat carried alongside the number forever.
 savings:
-  tokens_saved: 284144343
-  tokens_saved_raw: 675378088
-  usd_saved: 284.14
+  tokens_saved: 285834127
+  tokens_saved_raw: 677618706
+  usd_saved: 285.83
   price_model: "claude-haiku-4-5"
   price_usd_per_mtok: 1.00
   since: "2026-09-05"
-  days: 88
+  days: 89
   capped_days: 5
-  raw_ratio: 2.38
+  raw_ratio: 2.37
   inflation_suspected: true
 
 # The funnel (TRA-645) — four numbers, one per stage, so a week's distribution,
@@ -85,7 +85,7 @@ savings:
 # counter caveat above applies to all of them.
 funnel:
   arrivals_uniques_14d: null
-  new_installs_28d: 380
+  new_installs_28d: 379
   activated_pct: null
   used_pct: null
   retention_dau_mau_pct: 13
@@ -159,15 +159,15 @@ usage:
 # against `the internal arrivals ledger` in the private repository before adding another directory.
 acquisition:
   views_uniques_14d: null
-  error: "views: HTTP 403"
+  error: "popular/referrers: HTTP 403"
   referrers_uniques_14d:
     {}
 installs_28d:
-  "active": 1783
-  "upgrade": 807
-  "new": 380
+  "active": 1760
+  "upgrade": 827
+  "new": 379
   "(not set)": 42
-  "downgrade": 34
+  "downgrade": 36
   "unknown": 3
 by_version:
   "3.38.0": 241
@@ -175,26 +175,26 @@ by_version:
   "3.43.1": 65
   "3.44.10": 63
   "3.44.6": 57
-  "3.42.7": 55
-  "3.44.11": 54
-  "3.45.0": 49
+  "3.44.11": 55
+  "3.45.0": 53
   "3.44.2": 48
-  "3.44.3": 47
+  "3.44.3": 48
   "3.42.10": 46
   "3.44.9": 42
   "3.42.11": 41
   "3.44.1": 41
+  "3.45.1": 37
   "3.43.0": 33
-  "3.42.9": 32
-  "3.44.14": 32
+  "3.44.14": 33
   "3.44.7": 32
+  "3.42.9": 31
+  "3.42.7": 30
   "3.44.12": 29
-  "3.44.15": 24
+  "3.44.15": 25
   "3.44.5": 21
-  "3.42.8": 11
-  "3.34.6": 9
   "3.44.13": 9
-  "3.45.1": 9
+  "3.34.6": 8
+  "3.42.8": 7
 
 # Whether `by_client` below — and `by_client_used_pct` above — can be read at
 # all yet (TRA-748). Derived from `by_version`, not sent by the client.
@@ -212,7 +212,7 @@ by_version:
 #               old install, so kept out of `pct` entirely.
 client_reporting:
   fix_version: "3.12.0"
-  at_or_above: 1167
+  at_or_above: 1172
   below: 0
   unknown: 0
   pct: 100
@@ -258,16 +258,16 @@ daemon:
   unclean_pct: null
   active_users_28d: 0
 by_country:
-  "(not set)": 279
+  "(not set)": 278
   "United Arab Emirates": 31
-  "United States": 28
-  "Russia": 23
+  "United States": 27
+  "Russia": 22
+  "Thailand": 13
   "China": 12
-  "Thailand": 12
-  "Brazil": 10
+  "Brazil": 9
   "Germany": 9
+  "Australia": 7
   "Türkiye": 7
-  "Australia": 6
   "France": 5
   "South Korea": 5
   "Austria": 4
@@ -283,16 +283,18 @@ by_country:
   "Taiwan": 3
   "Egypt": 2
 by_client:
-  "unknown": 351
-  "claude-code": 99
+  "unknown": 349
+  "claude-code": 98
   "codex-mcp-client": 38
-  "antigravity-client": 31
+  "antigravity-client": 33
   "opencode": 27
   "hermes-agent": 7
   "mcp": 7
   "rmcp": 7
-  "cursor-vscode": 4
+  "cursor-vscode": 5
   "Trae": 3
+  "local-agent-mode-trace-mcp": 3
+  "pi": 3
   "zcode": 3
   "Cline": 2
   "Cursor": 2
@@ -303,8 +305,6 @@ by_client:
   "gemini-cli-mcp-client": 2
   "grok-shell-trace": 2
   "grok-shell-trace-mcp": 2
-  "kimi-code": 2
-  "local-agent-mode-trace-mcp": 2
-  "pi": 2
   "pi-mcp-trace-mcp": 2
   "vscode-agent-host": 2
+  "Copilot MCP Gateway": 1
