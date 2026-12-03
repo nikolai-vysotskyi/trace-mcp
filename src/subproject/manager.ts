@@ -14,6 +14,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { isDangerousProjectRoot } from '../dangerous-root.js';
+import { isSqliteBusyError } from '../db/repair.js';
 import { getDbPath } from '../global.js';
 import { logger } from '../logger.js';
 import { isEphemeralProjectRoot, resolveRegisteredAncestor } from '../registry.js';
@@ -287,7 +288,40 @@ export class SubprojectManager {
    * every scoped topology query pays for (TRA-470). Explicit `subproject add`
    * still works on such a root; only the automatic sweep backs off.
    */
+  // TRA-3319: topology.db is shared by every project (TRA-527), so concurrent
+  // auto-syncs from unrelated repos race writers on the same file. Each sync does
+  // several un-transacted statements (upsertSubproject, deleteContractsByService,
+  // deleteClientCallsByRepo, ...); a SQLITE_BUSY mid-sequence used to be swallowed
+  // non-fatally by the caller, leaving that repo's contracts/client-calls stale
+  // until some unrelated future event re-triggered a sync for the same root. Retry
+  // the whole pass — every write here is upsert/delete-then-insert, so re-running
+  // from scratch is safe — mirroring the bounded backoff already used for
+  // SQLITE_BUSY in resolvePhpImportEdges (TRA-2552).
   async autoDiscoverSubprojects(
+    projectRoot: string,
+    opts?: {
+      contractPaths?: string[];
+    },
+  ): Promise<{ services: SubprojectAddResult[] }> {
+    let attempts = 0;
+    while (true) {
+      try {
+        return await this.doAutoDiscoverSubprojects(projectRoot, opts);
+      } catch (err) {
+        if (isSqliteBusyError(err) && ++attempts <= 5) {
+          logger.warn(
+            { attempt: attempts, projectRoot, err },
+            'Subproject auto-sync hit database lock (SQLITE_BUSY) — retrying with backoff',
+          );
+          await new Promise((r) => setTimeout(r, 50 * attempts));
+          continue;
+        }
+        throw err;
+      }
+    }
+  }
+
+  private async doAutoDiscoverSubprojects(
     projectRoot: string,
     opts?: {
       contractPaths?: string[];
