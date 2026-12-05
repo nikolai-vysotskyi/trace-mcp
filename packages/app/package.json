@@ -42,9 +42,9 @@
       "tmp": ">=0.2.6",
       "@babel/core": ">=7.29.6",
       "vite": "$vite",
-      "tar": ">=7.5.18",
+      "tar": ">=8.0.2",
       "form-data": ">=4.0.6",
-      "dompurify": ">=3.4.17",
+      "dompurify": ">=3.5.0",
       "undici": ">=6.29.1 <7",
       "fast-uri": ">=3.1.9 <4",
       "js-yaml": "^4.3.2",
@@ -52,7 +52,9 @@
       "brace-expansion@>=2.0.0 <2.1.2": ">=2.1.2",
       "brace-expansion@>=3.0.0 <5.0.7": ">=5.0.7",
       "postcss": ">=8.5.23",
-      "source-map-js": ">=1.2.2"
+      "source-map-js": ">=1.2.2",
+      "cross-spawn": ">=7.1.1 <8",
+      "minimatch@>=7.0.0 <11.0.8": ">=11.0.8"
     }
   },
   "devDependencies": {
