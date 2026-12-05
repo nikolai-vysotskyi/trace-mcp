@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.45.4](https://github.com/nikolai-vysotskyi/trace-mcp/compare/v3.45.3...v3.45.4) (2026-12-05)
+
+
+### Bug Fixes
+
+* **deps:** override dev-only tar, cross-spawn, minimatch, dompurify in app ([#1993](https://github.com/nikolai-vysotskyi/trace-mcp/issues/1993)) ([8cb1640](https://github.com/nikolai-vysotskyi/trace-mcp/commit/8cb1640067b205fc96f46fc9c1b2630b54b2a62a))
+
 ## [3.45.3](https://github.com/nikolai-vysotskyi/trace-mcp/compare/v3.45.2...v3.45.3) (2026-12-03)
 
 
