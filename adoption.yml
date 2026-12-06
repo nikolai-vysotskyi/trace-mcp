@@ -19,15 +19,15 @@
 # month` only says the older period's users are a subset of this week's, which a
 # mature property whose audience all returned would satisfy too, and one
 # non-returning user makes `month > week` on a ten-day-old property.
-updated: "2026-12-05T06:27:56.388Z"
+updated: "2026-12-06T06:28:18.069Z"
 active_users:
-  day: 61
-  week: 153
-  month: 504
+  day: 44
+  week: 155
+  month: 506
   first_ping_date: "2026-08-29"
-  days_observed: 99
+  days_observed: 100
   month_window_full: true
-events_28d: 3103
+events_28d: 3102
 
 # Tokens the indexed answers saved against reading the same code raw, summed
 # across every install that has not opted out, since 2026-09-05 — the day
@@ -50,13 +50,13 @@ events_28d: 3103
 # "at least", never as a typical or best case. Pricing at Opus would multiply it
 # by five and need a caveat carried alongside the number forever.
 savings:
-  tokens_saved: 291336845
-  tokens_saved_raw: 683121424
-  usd_saved: 291.34
+  tokens_saved: 291837777
+  tokens_saved_raw: 684016191
+  usd_saved: 291.84
   price_model: "claude-haiku-4-5"
   price_usd_per_mtok: 1.00
   since: "2026-09-05"
-  days: 91
+  days: 92
   capped_days: 5
   raw_ratio: 2.34
   inflation_suspected: true
@@ -85,10 +85,10 @@ savings:
 # counter caveat above applies to all of them.
 funnel:
   arrivals_uniques_14d: null
-  new_installs_28d: 382
+  new_installs_28d: 384
   activated_pct: null
   used_pct: null
-  retention_dau_mau_pct: 12
+  retention_dau_mau_pct: 9
 
 # Activation, from the ping's `repos_indexed` param. An install that reports
 # day after day with zero indexed repositories reached the product and never
@@ -159,14 +159,14 @@ usage:
 # against `the internal arrivals ledger` in the private repository before adding another directory.
 acquisition:
   views_uniques_14d: null
-  error: "popular/referrers: HTTP 403"
+  error: "views: HTTP 403"
   referrers_uniques_14d:
     {}
 installs_28d:
-  "active": 1803
-  "upgrade": 834
-  "new": 382
-  "(not set)": 45
+  "active": 1791
+  "upgrade": 846
+  "new": 384
+  "(not set)": 42
   "downgrade": 36
   "unknown": 3
 by_version:
@@ -174,27 +174,27 @@ by_version:
   "3.44.0": 78
   "3.43.1": 65
   "3.44.10": 63
+  "3.45.2": 63
   "3.45.0": 60
-  "3.45.2": 60
   "3.44.6": 57
   "3.44.11": 56
+  "3.44.3": 49
   "3.44.2": 48
-  "3.44.3": 48
   "3.45.1": 43
   "3.44.9": 42
-  "3.42.11": 41
   "3.44.1": 41
-  "3.42.10": 38
+  "3.42.11": 38
   "3.43.0": 33
   "3.44.14": 33
   "3.44.7": 32
   "3.44.12": 30
   "3.44.15": 25
   "3.44.5": 21
-  "3.42.7": 15
+  "3.45.3": 20
+  "3.42.10": 17
+  "3.42.7": 13
   "3.44.13": 9
   "3.34.6": 8
-  "3.25.0": 5
 
 # Whether `by_client` below — and `by_client_used_pct` above — can be read at
 # all yet (TRA-748). Derived from `by_version`, not sent by the client.
@@ -212,7 +212,7 @@ by_version:
 #               old install, so kept out of `pct` entirely.
 client_reporting:
   fix_version: "3.12.0"
-  at_or_above: 1192
+  at_or_above: 1185
   below: 0
   unknown: 0
   pct: 100
@@ -260,11 +260,11 @@ daemon:
 by_country:
   "(not set)": 278
   "United Arab Emirates": 30
-  "United States": 27
+  "United States": 28
   "Russia": 23
+  "Brazil": 13
   "Thailand": 13
   "China": 12
-  "Brazil": 11
   "Germany": 9
   "Australia": 8
   "Türkiye": 7
@@ -283,14 +283,14 @@ by_country:
   "Taiwan": 3
   "Egypt": 2
 by_client:
-  "unknown": 351
-  "claude-code": 101
+  "unknown": 353
+  "claude-code": 99
   "codex-mcp-client": 38
-  "antigravity-client": 34
+  "antigravity-client": 35
   "opencode": 29
   "hermes-agent": 8
   "mcp": 7
-  "rmcp": 7
+  "rmcp": 6
   "cursor-vscode": 5
   "Cursor": 4
   "Trae": 3
