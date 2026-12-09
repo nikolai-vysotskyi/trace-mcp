@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.45.5](https://github.com/nikolai-vysotskyi/trace-mcp/compare/v3.45.4...v3.45.5) (2026-12-09)
+
+
+### Chores
+
+* **app-deps-dev:** bump the development-minor-patch group ([#1997](https://github.com/nikolai-vysotskyi/trace-mcp/issues/1997)) ([1a9888c](https://github.com/nikolai-vysotskyi/trace-mcp/commit/1a9888c36547f21e72f6b2a8d244492df00dab03))
+* **ci:** bump the github-actions-minor-patch group with 4 updates ([#1995](https://github.com/nikolai-vysotskyi/trace-mcp/issues/1995)) ([415390f](https://github.com/nikolai-vysotskyi/trace-mcp/commit/415390f39a009585cf46e4161a73c06a23c12848))
+* **deps-dev:** bump the development-minor-patch group ([#1999](https://github.com/nikolai-vysotskyi/trace-mcp/issues/1999)) ([b1edcad](https://github.com/nikolai-vysotskyi/trace-mcp/commit/b1edcad912396a15b6bb0978a9c70d787d0ad019))
+* **deps-dev:** bump the development-minor-patch group with 2 updates ([#1996](https://github.com/nikolai-vysotskyi/trace-mcp/issues/1996)) ([9fc048d](https://github.com/nikolai-vysotskyi/trace-mcp/commit/9fc048d9533c1b35c31ec25cbdabb5701876fdaa))
+* **vscode-deps-dev:** bump the development-minor-patch group ([#1998](https://github.com/nikolai-vysotskyi/trace-mcp/issues/1998)) ([af39fdb](https://github.com/nikolai-vysotskyi/trace-mcp/commit/af39fdbf1f78b4ecc34049adec9633dee3b6bbba))
+
 ## [3.45.4](https://github.com/nikolai-vysotskyi/trace-mcp/compare/v3.45.3...v3.45.4) (2026-12-05)
 
 
