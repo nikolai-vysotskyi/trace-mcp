@@ -19,15 +19,15 @@
 # month` only says the older period's users are a subset of this week's, which a
 # mature property whose audience all returned would satisfy too, and one
 # non-returning user makes `month > week` on a ten-day-old property.
-updated: "2026-12-10T06:36:30.443Z"
+updated: "2026-12-11T06:35:35.359Z"
 active_users:
-  day: 68
+  day: 64
   week: 161
-  month: 518
+  month: 514
   first_ping_date: "2026-08-29"
-  days_observed: 104
+  days_observed: 105
   month_window_full: true
-events_28d: 3157
+events_28d: 3176
 
 # Tokens the indexed answers saved against reading the same code raw, summed
 # across every install that has not opted out, since 2026-09-05 — the day
@@ -50,15 +50,15 @@ events_28d: 3157
 # "at least", never as a typical or best case. Pricing at Opus would multiply it
 # by five and need a caveat carried alongside the number forever.
 savings:
-  tokens_saved: 301067412
-  tokens_saved_raw: 693888321
-  usd_saved: 301.07
+  tokens_saved: 308670986
+  tokens_saved_raw: 701243236
+  usd_saved: 308.67
   price_model: "claude-haiku-4-5"
   price_usd_per_mtok: 1.00
   since: "2026-09-05"
-  days: 96
+  days: 97
   capped_days: 5
-  raw_ratio: 2.3
+  raw_ratio: 2.27
   inflation_suspected: true
 
 # The funnel (TRA-645) — four numbers, one per stage, so a week's distribution,
@@ -85,10 +85,10 @@ savings:
 # counter caveat above applies to all of them.
 funnel:
   arrivals_uniques_14d: null
-  new_installs_28d: 395
+  new_installs_28d: 391
   activated_pct: null
   used_pct: null
-  retention_dau_mau_pct: 13
+  retention_dau_mau_pct: 12
 
 # Activation, from the ping's `repos_indexed` param. An install that reports
 # day after day with zero indexed repositories reached the product and never
@@ -159,20 +159,20 @@ usage:
 # against `the internal arrivals ledger` in the private repository before adding another directory.
 acquisition:
   views_uniques_14d: null
-  error: "views: HTTP 403"
+  error: "popular/referrers: HTTP 403"
   referrers_uniques_14d:
     {}
 installs_28d:
-  "active": 1849
-  "upgrade": 832
-  "new": 395
-  "(not set)": 42
-  "downgrade": 36
+  "active": 1887
+  "upgrade": 819
+  "new": 391
+  "(not set)": 41
+  "downgrade": 34
   "unknown": 3
 by_version:
   "3.38.0": 239
-  "3.44.0": 78
-  "3.45.4": 70
+  "3.45.4": 79
+  "3.44.0": 72
   "3.45.2": 65
   "3.44.10": 63
   "3.45.0": 62
@@ -184,14 +184,14 @@ by_version:
   "3.45.1": 46
   "3.44.9": 42
   "3.44.1": 41
-  "3.43.1": 38
   "3.44.14": 33
   "3.44.7": 32
   "3.44.12": 30
   "3.44.15": 25
   "3.44.5": 21
-  "3.42.7": 12
-  "3.42.11": 10
+  "3.43.1": 20
+  "3.42.7": 11
+  "3.42.11": 9
   "3.44.13": 9
   "3.34.6": 7
   "3.25.0": 5
@@ -212,7 +212,7 @@ by_version:
 #               old install, so kept out of `pct` entirely.
 client_reporting:
   fix_version: "3.12.0"
-  at_or_above: 1195
+  at_or_above: 1178
   below: 0
   unknown: 0
   pct: 100
@@ -258,22 +258,22 @@ daemon:
   unclean_pct: null
   active_users_28d: 0
 by_country:
-  "(not set)": 280
+  "(not set)": 278
   "United Arab Emirates": 31
-  "United States": 26
+  "United States": 25
   "Russia": 24
-  "Brazil": 22
+  "Brazil": 21
   "Thailand": 13
   "China": 11
   "Australia": 9
   "Germany": 9
   "Türkiye": 7
+  "Chile": 5
   "France": 5
   "Indonesia": 5
   "Netherlands": 5
   "South Korea": 5
   "Canada": 4
-  "Chile": 4
   "Italy": 4
   "Kenya": 4
   "Poland": 4
@@ -283,21 +283,22 @@ by_country:
   "Taiwan": 3
   "Egypt": 2
 by_client:
-  "unknown": 365
+  "unknown": 363
   "claude-code": 95
-  "antigravity-client": 39
+  "antigravity-client": 40
   "codex-mcp-client": 39
   "opencode": 32
   "hermes-agent": 8
-  "mcp": 7
+  "mcp": 6
   "rmcp": 6
   "cursor-vscode": 5
-  "bb-plugin-trace-mcp": 4
+  "pi": 4
   "Cursor": 3
   "Trae": 3
+  "bb-plugin-trace-mcp": 3
   "claude-ai": 3
   "local-agent-mode-trace-mcp": 3
-  "pi": 3
+  "vscode-agent-host": 3
   "zcode": 3
   "Cline": 2
   "copilot-cli": 2
@@ -306,5 +307,4 @@ by_client:
   "grok-shell-trace-mcp": 2
   "omp-coding-agent": 2
   "pi-mcp-trace-mcp": 2
-  "vscode-agent-host": 2
-  "Copilot MCP Gateway": 1
+  "probe": 2
