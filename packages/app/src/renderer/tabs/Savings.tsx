@@ -153,25 +153,33 @@ export function windowedPoints(
   return points;
 }
 
+/** Monday (UTC) of the calendar week containing a `YYYY-MM-DD` day key. */
+function utcMondayKey(dateKey: string): string {
+  const date = new Date(`${dateKey}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7));
+  return date.toISOString().slice(0, 10);
+}
+
 /**
- * Daily points for the all-time chart, grouped into chunks of consecutive
- * days once there are more than `maxPoints` — a year of daily bars is noise;
- * a year of weekly bars is a trend.
+ * Daily points for the all-time chart. Past `maxPoints` days the bars group
+ * by UTC calendar week — a year of daily bars is noise; a year of weekly
+ * bars is a trend, and every bar then measures the week the UI claims,
+ * gaps in measurement notwithstanding. Bars are labelled by their Monday.
  */
 export function bucketizeDaily(daily: SavingsDay[], maxPoints = 93): ChartPoint[] {
   if (daily.length <= maxPoints) {
     return daily.map((d) => ({ date: d.date, tokens_saved: d.tokens_saved }));
   }
-  const group = Math.ceil(daily.length / maxPoints);
-  const points: ChartPoint[] = [];
-  for (let i = 0; i < daily.length; i += group) {
-    const chunk = daily.slice(i, i + group);
-    points.push({
-      date: chunk[0]?.date ?? '',
-      tokens_saved: chunk.reduce((sum, d) => sum + d.tokens_saved, 0),
-    });
+  const byWeek = new Map<string, ChartPoint>();
+  for (const d of daily) {
+    const monday = utcMondayKey(d.date);
+    const cur = byWeek.get(monday) ?? { date: monday, tokens_saved: 0 };
+    cur.tokens_saved += d.tokens_saved;
+    byWeek.set(monday, cur);
   }
-  return points;
+  return [...byWeek.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([, point]) => point);
 }
 
 /**

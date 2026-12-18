@@ -87,14 +87,34 @@ describe('bucketizeDaily', () => {
     ]);
   });
 
-  it('groups a long history into chunks labelled by their first day, preserving the sum', () => {
+  it('groups a long history by UTC calendar week, labelled by Monday, preserving the sum', () => {
     const daily = Array.from({ length: 200 }, (_, i) =>
       day(new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10), 10),
     );
     const points = bucketizeDaily(daily);
-    expect(points.length).toBeLessThanOrEqual(93);
     expect(points.reduce((s, p) => s + p.tokens_saved, 0)).toBe(2000);
-    expect(points[0]?.date).toBe('2026-01-01');
+    // 2026-01-01 is a Thursday: the first bar is its Monday week (from 2025-12-29).
+    expect(points[0]?.date).toBe('2025-12-29');
+    for (const p of points) {
+      expect(new Date(`${p.date}T00:00:00Z`).getUTCDay()).toBe(1); // Monday
+    }
+  });
+
+  it('sums sparse days into their calendar week instead of chunking consecutive entries', () => {
+    const points = bucketizeDaily(
+      [
+        day('2026-01-05', 10), // Monday
+        day('2026-01-07', 5), // same week
+        day('2026-01-12', 7), // next Monday
+        day('2026-02-02', 3), // a Monday three weeks later — gaps do not merge weeks
+      ],
+      2,
+    );
+    expect(points).toEqual([
+      { date: '2026-01-05', tokens_saved: 15 },
+      { date: '2026-01-12', tokens_saved: 7 },
+      { date: '2026-02-02', tokens_saved: 3 },
+    ]);
   });
 });
 
