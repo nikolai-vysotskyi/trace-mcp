@@ -382,6 +382,9 @@ describe('periods and daily series', () => {
 
   it('sums windowed periods from daily buckets at the Opus rate', () => {
     const r = buildSavingsReport(dailyStore(), { now, redirectActive: true });
+    // The app ends its chart window on this date, so it must be the UTC day
+    // the windows were aggregated as of.
+    expect(r.as_of).toBe('2026-09-07');
     const byId = Object.fromEntries(r.periods.map((p) => [p.id, p]));
 
     // 7d window is 2026-09-01..2026-09-07 inclusive: today + the 09-01 bucket.

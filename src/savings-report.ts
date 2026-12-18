@@ -169,6 +169,13 @@ export interface SavingsReport {
   daily: SavingsDay[];
   /** First day with daily buckets, or null when daily tracking has not started. */
   daily_since: string | null;
+  /**
+   * UTC date (`YYYY-MM-DD`) the windowed periods were aggregated as of. The
+   * app builds its chart window ending on this date — not on the renderer's
+   * current date — so switching periods after midnight without a refresh
+   * cannot shift the chart a day past the totals it displays.
+   */
+  as_of: string;
   /** The {@link MIN_MEASURED_CALLS} gate behind every `enough_data` flag above. */
   min_measured_calls: number;
   /** Set when `enough_data` is false — the sentence to show instead of a number. */
@@ -353,6 +360,7 @@ export function buildSavingsReport(
     periods,
     daily: options?.includeDaily ? daily : [],
     daily_since: options?.includeDaily ? (daily[0]?.date ?? null) : null,
+    as_of: measuredDayKey(now),
     min_measured_calls: MIN_MEASURED_CALLS,
   };
 
