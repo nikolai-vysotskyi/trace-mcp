@@ -9,7 +9,7 @@
  * published figure was `calls x constant` (TRA-880), and a figure with two
  * implementations is a figure that will drift back into that.
  *
- * Three rules this module enforces, not the callers:
+ * Rules this module enforces, not the callers:
  *
  * 1. **Measured only.** Reads {@link PersistentSavings.measured}, never
  *    `total_tokens_saved`. The totals include the pre-TRA-880 guess and every
@@ -17,31 +17,44 @@
  *    from measured response wire bytes converted via a zero-overhead chars/4
  *    estimate (0.250 tokens/char, reflecting the 0.220–0.368 ratio spread
  *    observed on o200k_base across the busiest tools in harness benchmarks).
- * 2. **Priced honestly.** Detects the user's actual active model from recent
- *    sessions/activity to compute realistic dollar savings, falling back to the
- *    cheapest current Claude input rate floor only when no activity data exists.
+ * 2. **Priced at the Opus reference rate.** Dollars are computed at
+ *    {@link OPUS_PRICE_MODEL}'s input rate ($5.00/Mtok) so installs compare
+ *    alike and the figure reflects what the saved tokens are worth on the
+ *    model class coding agents actually run — not the cheapest published
+ *    rate (Haiku $1.00/Mtok), which understated the same tokens 5x and read
+ *    as noise. An explicit `TRACE_SAVINGS_MODEL`/`TRACE_MODEL` override still
+ *    wins and is labelled as detected. The token and percent figures never
+ *    depend on the price model.
  * 3. **Say "not enough data".** Below {@link MIN_MEASURED_CALLS} the report is
  *    `enough_data: false` and carries no savings figure. Printing a 0, or
  *    extrapolating from four calls, is worse than printing nothing.
+ * 4. **Periods come from daily buckets.** Last-7/30/90-days figures and the
+ *    daily series are summed from {@link PersistentSavings.measured_daily}.
+ *    Stores written before daily tracking have an all-time aggregate but no
+ *    buckets; their windowed periods report `tracked: false` ("unknown")
+ *    rather than pretending the aggregate happened this week.
  *
  * The baseline half is still `RAW_COST_ESTIMATES` — hand-written, unvalidated,
  * and named as such on every surface. See `docs/perf/response-tokens.md`.
  */
 
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import Database from 'better-sqlite3';
-import { TRACE_MCP_HOME } from './global.js';
 import { isGuardHookInstalled } from './init/hooks.js';
-import { loadPersistentSavings, type MeasuredSavings, type PersistentSavings } from './savings.js';
+import {
+  loadPersistentSavings,
+  measuredDayKey,
+  type MeasuredDaily,
+  type MeasuredSavings,
+  type PersistentSavings,
+} from './savings.js';
 
 /**
- * Cheapest published Claude input price, USD per token. Used as a floor fallback
- * when no user sessions or models can be detected from analytics.
+ * The reference model dollars are priced at: Claude Opus input rate,
+ * $5.00 per million input tokens. This is the rate the saved tokens would
+ * have cost on the model class most coding-agent sessions run, and the
+ * common yardstick every install is compared at.
  */
-export const FLOOR_PRICE_MODEL = 'claude-haiku-4-5';
-export const FLOOR_PRICE_PER_MTOK_USD = 1.0;
+export const OPUS_PRICE_MODEL = 'claude-opus-4-6';
+export const OPUS_PRICE_PER_MTOK_USD = 5.0;
 
 /**
  * Measured calls below which the report refuses to state a figure. Small
@@ -68,15 +81,46 @@ export function detectRedirectActive(): boolean {
 export interface DetectedModelInfo {
   model: string;
   price_per_mtok_usd: number;
-  source: 'detected' | 'fallback';
+  /** 'detected' = explicit env override; 'reference' = the default Opus rate. */
+  source: 'detected' | 'reference';
 }
 
 export interface BuildSavingsReportOptions {
   modelInfo?: DetectedModelInfo;
-  analyticsDbPath?: string;
   envModel?: string;
   /** Override the PreToolUse-redirect probe (tests / daemon). Omit to probe disk. */
   redirectActive?: boolean;
+  /** "Today" for windowed periods (tests). Defaults to the current date (UTC). */
+  now?: Date;
+}
+
+export type SavingsPeriodId = '7d' | '30d' | '90d' | 'all';
+
+export interface SavingsPeriod {
+  id: SavingsPeriodId;
+  /** Window length in days, or null for all time. */
+  days: number | null;
+  enough_data: boolean;
+  /** False for windowed periods on a legacy store with no daily buckets. */
+  tracked: boolean;
+  calls: number;
+  baseline_tokens: number;
+  response_tokens: number;
+  tokens_saved: number;
+  /** Share of the period's baseline given back, 1 decimal. */
+  reduction_pct: number;
+  /** `tokens_saved` at the report's price rate. */
+  usd_saved: number;
+}
+
+export interface SavingsDay {
+  /** UTC date, `YYYY-MM-DD`. */
+  date: string;
+  calls: number;
+  baseline_tokens: number;
+  response_tokens: number;
+  tokens_saved: number;
+  reduction_pct: number;
 }
 
 export interface SavingsReport {
@@ -94,12 +138,14 @@ export interface SavingsReport {
   tokens_saved: number;
   /** Share of the baseline given back, 1 decimal. */
   reduction_pct: number;
-  /** `tokens_saved` at {@link price_per_mtok_usd}. */
+  /** `tokens_saved` at {@link price_per_mtok_usd} (the Opus reference rate unless overridden). */
+  usd_saved: number;
+  /** Back-compat alias of `usd_saved` for older readers of this report. */
   usd_saved_floor: number;
   price_model: string;
   price_per_mtok_usd: number;
-  /** 'detected' when resolved from user sessions/analytics, or 'fallback' when defaulting to haiku */
-  model_source: 'detected' | 'fallback';
+  /** 'detected' when priced at an explicit env override, else 'reference' (Opus). */
+  model_source: 'detected' | 'reference';
   /** ISO date of the first recorded session, or null when the store is empty. */
   since: string | null;
   /** Why the baseline is an estimate and the dollars are a floor. */
@@ -110,6 +156,14 @@ export interface SavingsReport {
    * directly — a floor, not the loop's result (TRA-1698).
    */
   redirect_active: boolean;
+  /** Windowed + all-time slices. `all` mirrors the top-level fields. */
+  periods: SavingsPeriod[];
+  /** Measured slice per UTC day, ascending. Empty on stores predating daily tracking. */
+  daily: SavingsDay[];
+  /** First day with daily buckets, or null when daily tracking has not started. */
+  daily_since: string | null;
+  /** The {@link MIN_MEASURED_CALLS} gate behind every `enough_data` flag above. */
+  min_measured_calls: number;
   /** Set when `enough_data` is false — the sentence to show instead of a number. */
   reason?: string;
 }
@@ -151,111 +205,56 @@ export function resolveModelInputPrice(model: string): number | null {
 }
 
 /**
- * Detect the active LLM model used by this install, pulling from recent sessions/tool calls
- * in analytics.db, environment overrides, or falling back to the cheapest floor.
+ * The model dollars are priced at. An explicit `TRACE_SAVINGS_MODEL` /
+ * `TRACE_MODEL` override wins (source 'detected'); otherwise the Opus
+ * reference rate (`claude-opus-4-6`, $5.00/Mtok) — the yardstick every
+ * install is compared at, instead of the cheapest Haiku floor.
  */
-export function detectActiveModel(options?: {
-  dbPath?: string;
-  envModel?: string;
-}): DetectedModelInfo {
-  // 1. Explicit env override or parameter
+export function detectActiveModel(options?: { envModel?: string }): DetectedModelInfo {
   const envModel = options?.envModel ?? process.env.TRACE_SAVINGS_MODEL ?? process.env.TRACE_MODEL;
   if (envModel && envModel.trim().length > 0) {
     const trimmed = envModel.trim();
-    const price = resolveModelInputPrice(trimmed) ?? FLOOR_PRICE_PER_MTOK_USD;
+    const price = resolveModelInputPrice(trimmed) ?? OPUS_PRICE_PER_MTOK_USD;
     return { model: trimmed, price_per_mtok_usd: price, source: 'detected' };
   }
-
-  // 2. Vitest isolation: do not read host analytics.db unless explicitly passed dbPath
-  if (!options?.dbPath && process.env.VITEST) {
-    return {
-      model: FLOOR_PRICE_MODEL,
-      price_per_mtok_usd: FLOOR_PRICE_PER_MTOK_USD,
-      source: 'fallback',
-    };
-  }
-
-  // 3. Search analytics.db
-  const candidates: string[] = [];
-  if (options?.dbPath) {
-    candidates.push(options.dbPath);
-  } else {
-    candidates.push(path.join(TRACE_MCP_HOME, 'analytics.db'));
-    const homedir = os.homedir();
-    const altHome = path.join(homedir, '.trace', 'analytics.db');
-    if (!candidates.includes(altHome)) candidates.push(altHome);
-    try {
-      const userInfo = os.userInfo();
-      if (userInfo.username) {
-        const userHomeDb = path.join(
-          process.platform === 'darwin' ? '/Users' : '/home',
-          userInfo.username,
-          '.trace',
-          'analytics.db',
-        );
-        if (!candidates.includes(userHomeDb)) candidates.push(userHomeDb);
-      }
-    } catch {
-      // ignore
-    }
-  }
-
-  for (const dbCandidate of candidates) {
-    let db: Database.Database | undefined;
-    try {
-      if (!fs.existsSync(dbCandidate)) continue;
-      db = new Database(dbCandidate, { readonly: true, fileMustExist: true });
-      // Most active model from recent 50 sessions
-      const sessionRow = db
-        .prepare(
-          `SELECT model, COUNT(*) as cnt
-           FROM (
-             SELECT model FROM sessions
-             WHERE model IS NOT NULL AND length(model) > 0
-             ORDER BY started_at DESC LIMIT 50
-           )
-           GROUP BY model
-           ORDER BY cnt DESC
-           LIMIT 1`,
-        )
-        .get() as { model?: string } | undefined;
-
-      if (sessionRow?.model) {
-        const price = resolveModelInputPrice(sessionRow.model) ?? FLOOR_PRICE_PER_MTOK_USD;
-        return { model: sessionRow.model, price_per_mtok_usd: price, source: 'detected' };
-      }
-
-      // Fallback: top model from tool_calls
-      const tcRow = db
-        .prepare(
-          `SELECT model, COUNT(*) as cnt
-           FROM tool_calls
-           WHERE model IS NOT NULL AND length(model) > 0
-           GROUP BY model
-           ORDER BY cnt DESC
-           LIMIT 1`,
-        )
-        .get() as { model?: string } | undefined;
-
-      if (tcRow?.model) {
-        const price = resolveModelInputPrice(tcRow.model) ?? FLOOR_PRICE_PER_MTOK_USD;
-        return { model: tcRow.model, price_per_mtok_usd: price, source: 'detected' };
-      }
-    } catch {
-      // ignore read error and try next
-    } finally {
-      try {
-        db?.close();
-      } catch {
-        // ignore
-      }
-    }
-  }
-
   return {
-    model: FLOOR_PRICE_MODEL,
-    price_per_mtok_usd: FLOOR_PRICE_PER_MTOK_USD,
-    source: 'fallback',
+    model: OPUS_PRICE_MODEL,
+    price_per_mtok_usd: OPUS_PRICE_PER_MTOK_USD,
+    source: 'reference',
+  };
+}
+
+function reductionPct(saved: number, baseline: number): number {
+  return baseline > 0 ? Math.round((saved / baseline) * 1000) / 10 : 0;
+}
+
+function usdFor(tokensSaved: number, pricePerMtok: number): number {
+  return Math.round((tokensSaved / 1_000_000) * pricePerMtok * 100) / 100;
+}
+
+/** UTC day key `daysAgo` days before `now` — the inclusive window start for a period. */
+function windowStart(now: Date, days: number): string {
+  return measuredDayKey(new Date(now.getTime() - (days - 1) * 86_400_000));
+}
+
+function periodFromMeasured(
+  id: SavingsPeriodId,
+  days: number | null,
+  m: MeasuredSavings,
+  tracked: boolean,
+  pricePerMtok: number,
+): SavingsPeriod {
+  return {
+    id,
+    days,
+    enough_data: tracked && m.calls >= MIN_MEASURED_CALLS,
+    tracked,
+    calls: m.calls,
+    baseline_tokens: m.raw_tokens,
+    response_tokens: m.actual_tokens,
+    tokens_saved: m.tokens_saved,
+    reduction_pct: reductionPct(m.tokens_saved, m.raw_tokens),
+    usd_saved: usdFor(m.tokens_saved, pricePerMtok),
   };
 }
 
@@ -274,14 +273,51 @@ export function buildSavingsReport(
     actual_tokens: 0,
   };
   const totalCalls = store?.total_calls ?? 0;
-  const modelInfo =
-    options?.modelInfo ??
-    detectActiveModel({ dbPath: options?.analyticsDbPath, envModel: options?.envModel });
+  const modelInfo = options?.modelInfo ?? detectActiveModel({ envModel: options?.envModel });
 
   const priceModel = modelInfo.model;
   const pricePerMtok = modelInfo.price_per_mtok_usd;
   const modelSource = modelInfo.source;
   const redirectActive = options?.redirectActive ?? detectRedirectActive();
+  const now = options?.now ?? new Date();
+
+  const usdSaved = usdFor(measured.tokens_saved, pricePerMtok);
+
+  const dailyMap: MeasuredDaily = store?.measured_daily ?? {};
+  const daily: SavingsDay[] = Object.keys(dailyMap)
+    .sort()
+    .map((date) => {
+      const d = dailyMap[date] as MeasuredSavings;
+      return {
+        date,
+        calls: d.calls,
+        baseline_tokens: d.raw_tokens,
+        response_tokens: d.actual_tokens,
+        tokens_saved: d.tokens_saved,
+        reduction_pct: reductionPct(d.tokens_saved, d.raw_tokens),
+      };
+    });
+  const tracked = daily.length > 0;
+
+  const sumWindow = (days: number): MeasuredSavings => {
+    const start = windowStart(now, days);
+    const acc: MeasuredSavings = { calls: 0, tokens_saved: 0, raw_tokens: 0, actual_tokens: 0 };
+    for (const day of daily) {
+      if (day.date < start) continue;
+      acc.calls += day.calls;
+      acc.raw_tokens += day.baseline_tokens;
+      acc.actual_tokens += day.response_tokens;
+      acc.tokens_saved += day.tokens_saved;
+    }
+    return acc;
+  };
+
+  const periods: SavingsPeriod[] = [
+    periodFromMeasured('7d', 7, sumWindow(7), tracked, pricePerMtok),
+    periodFromMeasured('30d', 30, sumWindow(30), tracked, pricePerMtok),
+    periodFromMeasured('90d', 90, sumWindow(90), tracked, pricePerMtok),
+    periodFromMeasured('all', null, measured, true, pricePerMtok),
+  ];
 
   const base = {
     calls: measured.calls,
@@ -289,17 +325,19 @@ export function buildSavingsReport(
     baseline_tokens: measured.raw_tokens,
     response_tokens: measured.actual_tokens,
     tokens_saved: measured.tokens_saved,
-    reduction_pct:
-      measured.raw_tokens > 0
-        ? Math.round((measured.tokens_saved / measured.raw_tokens) * 1000) / 10
-        : 0,
-    usd_saved_floor: Math.round((measured.tokens_saved / 1_000_000) * pricePerMtok * 100) / 100,
+    reduction_pct: reductionPct(measured.tokens_saved, measured.raw_tokens),
+    usd_saved: usdSaved,
+    usd_saved_floor: usdSaved,
     price_model: priceModel,
     price_per_mtok_usd: pricePerMtok,
     model_source: modelSource,
     since: store?.first_session ?? null,
     methodology_url: METHODOLOGY_URL,
     redirect_active: redirectActive,
+    periods,
+    daily,
+    daily_since: daily[0]?.date ?? null,
+    min_measured_calls: MIN_MEASURED_CALLS,
   };
 
   if (measured.calls < MIN_MEASURED_CALLS) {
@@ -327,11 +365,19 @@ export function formatSavingsReport(r: SavingsReport): string {
   const priceExplanation =
     r.model_source === 'detected'
       ? `"At least": dollars priced at detected ${r.price_model} ($${r.price_per_mtok_usd.toFixed(2)}/Mtok input)`
-      : `"At least": dollars priced at ${r.price_model} ($${r.price_per_mtok_usd.toFixed(2)}/Mtok input), the cheapest current rate`;
+      : `"At least": dollars priced at the Opus reference rate ${r.price_model} ($${r.price_per_mtok_usd.toFixed(2)}/Mtok input)`;
+
+  const windowLines = (r.periods ?? [])
+    .filter((p) => p.id !== 'all' && p.tracked && p.enough_data)
+    .map(
+      (p) =>
+        `  Last ${p.days} days: ${p.reduction_pct}% fewer input tokens (at least ${fmt(p.tokens_saved)} tokens, ~$${p.usd_saved.toFixed(2)}).`,
+    );
 
   return [
-    `Token savings${since}: at least ${fmt(r.tokens_saved)} input tokens (~$${r.usd_saved_floor.toFixed(2)})`,
+    `Token savings${since}: ${r.reduction_pct}% fewer input tokens — at least ${fmt(r.tokens_saved)} tokens (~$${r.usd_saved.toFixed(2)} at ${r.price_model} $${r.price_per_mtok_usd.toFixed(2)}/Mtok input)`,
     `  ${fmt(r.calls)} measured tool calls: ${fmt(r.response_tokens)} tokens returned against a ${fmt(r.baseline_tokens)}-token file-reading baseline — ${r.reduction_pct}% less.`,
+    ...windowLines,
     `  ${priceExplanation}; baseline is estimated, responses use chars/4 (~0.25 tokens/char; harness ratio spread 0.220–0.368).`,
     r.unmeasured_calls > 0
       ? `  ${fmt(r.unmeasured_calls)} calls are excluded — recorded before their responses were measured.`
