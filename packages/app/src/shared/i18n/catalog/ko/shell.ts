@@ -1,6 +1,6 @@
 export const shell = {
   navWorkspace: '작업 공간',
-  navSavings: '절감량',
+  navSavings: '사용 절감량',
   navClients: 'MCP 클라이언트',
   navBenchmarkLab: 'Benchmark Lab',
   navOverview: '개요',

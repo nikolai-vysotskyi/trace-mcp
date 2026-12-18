@@ -1,0 +1,114 @@
+/**
+ * The Usage Savings screen's pure shaping logic: which period to open on,
+ * how a windowed period is zero-filled for the chart, and how a long
+ * all-time history is grouped by week. The savings figures themselves are
+ * the daemon's (`src/savings-report.ts`, tested there); these helpers only
+ * turn the daily series into chart points and must never change a total.
+ */
+import { describe, expect, it } from 'vitest';
+import { bucketizeDaily, defaultPeriodId, periodsOf, windowedPoints } from '../Savings';
+
+function day(date: string, tokens_saved: number) {
+  return {
+    date,
+    calls: 10,
+    baseline_tokens: tokens_saved * 2,
+    response_tokens: tokens_saved,
+    tokens_saved,
+    reduction_pct: 50,
+  };
+}
+
+describe('defaultPeriodId', () => {
+  const base = {
+    id: 'all' as const,
+    days: null,
+    enough_data: true,
+    tracked: true,
+    calls: 100,
+    baseline_tokens: 0,
+    response_tokens: 0,
+    tokens_saved: 0,
+    reduction_pct: 0,
+    usd_saved: 0,
+  };
+  const win = (id: '7d' | '30d' | '90d', over: Partial<typeof base> = {}) => ({
+    ...base,
+    id,
+    days: 7,
+    ...over,
+  });
+
+  it('opens on the shortest window that has enough measured calls', () => {
+    expect(defaultPeriodId([win('7d'), win('30d'), base])).toBe('7d');
+    expect(defaultPeriodId([win('7d', { enough_data: false }), win('30d'), base])).toBe('30d');
+  });
+
+  it('skips untracked windows (a store from before daily tracking)', () => {
+    expect(
+      defaultPeriodId([win('7d', { tracked: false, enough_data: false }), win('30d', {
+        tracked: false,
+        enough_data: false,
+      }), base]),
+    ).toBe('all');
+  });
+});
+
+describe('windowedPoints', () => {
+  it('zero-fills every day of the window ending today', () => {
+    const points = windowedPoints(
+      [day('2026-09-07', 600), day('2026-09-05', 100), day('2026-08-01', 999)],
+      7,
+      '2026-09-07',
+    );
+    expect(points).toEqual([
+      { date: '2026-09-01', tokens_saved: 0 },
+      { date: '2026-09-02', tokens_saved: 0 },
+      { date: '2026-09-03', tokens_saved: 0 },
+      { date: '2026-09-04', tokens_saved: 0 },
+      { date: '2026-09-05', tokens_saved: 100 },
+      { date: '2026-09-06', tokens_saved: 0 },
+      { date: '2026-09-07', tokens_saved: 600 },
+    ]);
+  });
+});
+
+describe('bucketizeDaily', () => {
+  it('passes a short history through day by day', () => {
+    expect(bucketizeDaily([day('2026-09-06', 5), day('2026-09-07', 7)])).toEqual([
+      { date: '2026-09-06', tokens_saved: 5 },
+      { date: '2026-09-07', tokens_saved: 7 },
+    ]);
+  });
+
+  it('groups a long history into chunks labelled by their first day, preserving the sum', () => {
+    const daily = Array.from({ length: 200 }, (_, i) =>
+      day(new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10), 10),
+    );
+    const points = bucketizeDaily(daily);
+    expect(points.length).toBeLessThanOrEqual(93);
+    expect(points.reduce((s, p) => s + p.tokens_saved, 0)).toBe(2000);
+    expect(points[0]?.date).toBe('2026-01-01');
+  });
+});
+
+describe('periodsOf', () => {
+  it('synthesizes the all-time slice from top-level fields for an older daemon', () => {
+    const periods = periodsOf({
+      enough_data: true,
+      calls: 10,
+      unmeasured_calls: 0,
+      baseline_tokens: 1000,
+      response_tokens: 400,
+      tokens_saved: 600,
+      reduction_pct: 60,
+      usd_saved_floor: 3,
+      price_model: 'claude-opus-4-6',
+      price_per_mtok_usd: 5,
+      since: null,
+      methodology_url: '',
+    });
+    expect(periods).toHaveLength(1);
+    expect(periods[0]).toMatchObject({ id: 'all', tokens_saved: 600, usd_saved: 3 });
+  });
+});

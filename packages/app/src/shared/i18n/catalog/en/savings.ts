@@ -1,31 +1,53 @@
-/* The Savings screen: one figure — the input tokens trace-mcp gave back to this
-   install — and the sentences that keep it honest (TRA-1091).
+/* The Usage Savings screen: how much input-token spend trace-mcp gave back to
+   this install — as a percent first, then tokens and dollars at the Opus
+   reference rate — over a selectable period (7/30/90 days or all time), with
+   the sentences that keep it honest (TRA-1091).
 
    Model ids and the currency amount are data, not text: they arrive formatted
    from the daemon and pass through the interpolation untouched. */
 
 export const savings = {
-  title: 'Savings',
+  title: 'Usage Savings',
   refresh: 'Refresh',
-  heroLabel: 'Input tokens given back',
-  heroValue: 'At least {{tokens}}',
-  heroUsd: 'About {{usd}}, priced at {{model}} ({{rate}} per million input tokens) — the cheapest current rate.',
-  heroUsdDetected: 'About {{usd}}, priced at {{model}} ({{rate}} per million input tokens) based on your recent activity.',
+  heroLabel: 'Fewer input tokens',
+  heroValue: '−{{pct}}%',
+  heroUsd:
+    'At least {{tokens}} tokens given back — about {{usd}}, priced at the Opus reference rate ({{model}}, {{rate}} per million input tokens).',
+  heroUsdDetected:
+    'At least {{tokens}} tokens given back — about {{usd}}, priced at {{model}} ({{rate}} per million input tokens) from your configured model.',
+  periodLabel: 'Period',
+  period7d: '7D',
+  period30d: '30D',
+  period90d: '90D',
+  periodAll: 'All time',
+  periodRange7d: 'Last 7 days',
+  periodRange30d: 'Last 30 days',
+  periodRange90d: 'Last 90 days',
+  periodRangeAll: 'All time',
+  sectionTrend: 'Tokens saved per day',
+  chartWeekly: 'Grouped by week',
+  chartEmpty: 'Daily stats are recorded from now on — this chart fills in as you use trace-mcp.',
+  dailySince: 'Daily tracking since {{date}}',
+  periodNotEnough: 'Not enough measured calls in this period yet ({{calls}} of {{min}}).',
   sectionBreakdown: 'How it was counted',
   rowBaseline: 'File-reading baseline (estimated)',
   rowReturned: 'Tokens returned (measured)',
   rowReduction: 'Reduction',
   rowCalls: 'Measured tool calls',
+  rowPricedAt: 'Priced at',
+  rowPeriod: 'Period',
   rowExcluded: 'Calls excluded as unmeasured',
   rowSince: 'Counting since',
   unknown: 'Unknown',
   sectionMethod: 'Method',
-  methodBody: 'The returned half is an estimate (chars/4) of the tokens that went over the wire. The baseline half — what the same questions would have cost as file reads — is still an estimate, so this figure is a floor, not a headline.',
+  methodBody:
+    'The returned half is an estimate (chars/4) of the tokens that went over the wire. The baseline half — what the same questions would have cost as file reads — is still an estimate, so this figure is a floor, not a headline. Dollars use the Opus reference input rate so installs compare alike; your actual bill depends on your model.',
   methodLink: 'Read the method',
   rowRedirect: 'PreToolUse redirect',
   redirectOn: 'On',
   redirectOff: 'Off — this figure is a floor',
-  redirectOffBody: 'The redirect hook is not installed, so agents still read files directly and only voluntary trace-mcp calls are counted. Enable the redirect in Clients to close the loop.',
+  redirectOffBody:
+    'The redirect hook is not installed, so agents still read files directly and only voluntary trace-mcp calls are counted. Enable the redirect in Clients to close the loop.',
   notEnoughTitle: 'Not enough measured calls yet',
   notEnoughSubtitle: 'Use trace-mcp from your agent for a while, then check back.',
 };
