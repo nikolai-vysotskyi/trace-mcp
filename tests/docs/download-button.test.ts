@@ -39,11 +39,18 @@ describe('docs landing page — macOS download button', () => {
   });
 
   it('keeps all platform downloads one click away without JavaScript', () => {
-    const more = html.match(/<a class="hero-more"[^>]*>[\s\S]*?<\/a>/)?.[0];
-    expect(more, 'no all-downloads link next to the install command').toBeDefined();
-    expect(more).toMatch(
+    const platforms = html.match(/<div class="hero-platforms"[^>]*>[\s\S]*?<\/div>/)?.[0];
+    expect(platforms, 'no platform links next to the install command').toBeDefined();
+    const mac = platforms!.match(/<a[^>]*>macOS<\/a>/)?.[0];
+    const win = platforms!.match(/<a[^>]*>Windows<\/a>/)?.[0];
+    const linux = platforms!.match(/<a[^>]*>Linux<\/a>/)?.[0];
+    expect(mac).toMatch(
       /href="https:\/\/github\.com\/nikolai-vysotskyi\/trace-mcp\/releases\/latest"/,
     );
+    expect(win).toMatch(
+      /href="https:\/\/github\.com\/nikolai-vysotskyi\/trace-mcp\/releases\/latest"/,
+    );
+    expect(linux).toMatch(/href="#install"/);
   });
 
   it('resolves a Windows installer too, not only a DMG (TRA-738)', () => {
