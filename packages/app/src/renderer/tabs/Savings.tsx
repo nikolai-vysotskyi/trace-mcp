@@ -87,6 +87,8 @@ interface SavingsReport {
   periods?: SavingsPeriod[];
   daily?: SavingsDay[];
   daily_since?: string | null;
+  /** UTC date the server aggregated the periods as of — the chart window ends here. Absent on an older daemon. */
+  as_of?: string;
   min_measured_calls?: number;
 }
 
@@ -340,7 +342,7 @@ function SavingsFigure({
   }
 
   const usd = period.usd_saved;
-  const chart = chartPointsFor(period, daily);
+  const chart = chartPointsFor(period, daily, r.as_of);
   const weekly = period.id === 'all' && daily.length > 93;
 
   return (
@@ -494,9 +496,20 @@ function MethodSection({ report: r }: { report: SavingsReport }) {
   );
 }
 
-function chartPointsFor(period: SavingsPeriod, daily: SavingsDay[]): ChartPoint[] {
+/**
+ * Chart points for a period. A windowed chart ends on the report's `as_of`
+ * date — the UTC day the server aggregated the period totals as of — never
+ * on the renderer's current date, so switching periods after midnight
+ * without a refresh cannot shift the bars a day past their totals. The
+ * current date is only the fallback for an older daemon without `as_of`.
+ */
+export function chartPointsFor(
+  period: SavingsPeriod,
+  daily: SavingsDay[],
+  asOfKey?: string,
+): ChartPoint[] {
   if (period.id === 'all') return bucketizeDaily(daily);
-  return windowedPoints(daily, period.days ?? 7, new Date().toISOString().slice(0, 10));
+  return windowedPoints(daily, period.days ?? 7, asOfKey ?? new Date().toISOString().slice(0, 10));
 }
 
 /** One bar per day (or per week, all-time): tokens saved, accent on a hairline axis. */

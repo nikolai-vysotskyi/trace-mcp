@@ -8,6 +8,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   bucketizeDaily,
+  chartPointsFor,
   defaultPeriodId,
   heroCopyKey,
   periodsOf,
@@ -115,6 +116,27 @@ describe('bucketizeDaily', () => {
       { date: '2026-01-12', tokens_saved: 7 },
       { date: '2026-02-02', tokens_saved: 3 },
     ]);
+  });
+});
+
+describe('chartPointsFor', () => {
+  it('ends a windowed chart on the report as_of date, not the renderer date', () => {
+    const period = {
+      id: '7d' as const,
+      days: 7,
+      enough_data: true,
+      tracked: true,
+      calls: 50,
+      baseline_tokens: 0,
+      response_tokens: 0,
+      tokens_saved: 0,
+      reduction_pct: 0,
+      usd_saved: 0,
+    };
+    const points = chartPointsFor(period, [day('2026-09-01', 5), day('2026-09-07', 7)], '2026-09-07');
+    expect(points).toHaveLength(7);
+    expect(points[0]?.date).toBe('2026-09-01');
+    expect(points[points.length - 1]).toEqual({ date: '2026-09-07', tokens_saved: 7 });
   });
 });
 
