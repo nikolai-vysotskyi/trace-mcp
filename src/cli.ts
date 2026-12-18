@@ -3014,7 +3014,7 @@ program
         try {
           const { buildSavingsReport } = await import('./savings-report.js');
           res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify(buildSavingsReport()));
+          res.end(JSON.stringify(buildSavingsReport(undefined, { includeDaily: true })));
         } catch (err) {
           res.writeHead(500, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: String(err) }));

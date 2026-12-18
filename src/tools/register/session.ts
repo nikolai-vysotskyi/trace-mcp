@@ -674,7 +674,9 @@ export function registerSessionTools(server: McpServer, ctx: MetaContext): void 
             text: j({
               ...stats,
               dedup_saved_tokens: dedupTokens,
-              report: buildSavingsReport(),
+              // Aggregates + period sums only — the per-day chart series stays
+              // out of the agent's context (the app reads it via /api/savings).
+              report: buildSavingsReport(undefined, { includeDaily: false }),
             }),
           },
         ],

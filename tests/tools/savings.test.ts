@@ -185,6 +185,14 @@ describe('SavingsTracker', () => {
       expect(full).toHaveProperty('session');
       expect(full).toHaveProperty('cumulative');
     });
+
+    it('keeps per-day chart history out of the serialized envelope', () => {
+      const tracker = new SavingsTracker('/test/project');
+      tracker.recordCall('search');
+      tracker.recordActualTokens('search', 100);
+      const full = tracker.getFullStats();
+      expect(JSON.stringify(full)).not.toContain('measured_daily');
+    });
   });
 
   describe('flush idempotency', () => {

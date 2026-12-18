@@ -92,6 +92,13 @@ export interface BuildSavingsReportOptions {
   redirectActive?: boolean;
   /** "Today" for windowed periods (tests). Defaults to the current date (UTC). */
   now?: Date;
+  /**
+   * Include the per-day chart series (`daily`/`daily_since`). Default false:
+   * the series exists for the app chart (`GET /api/savings` passes true);
+   * MCP tool payloads carry the aggregates and period sums only, so a year
+   * of daily history never lands in an agent's context unasked.
+   */
+  includeDaily?: boolean;
 }
 
 export type SavingsPeriodId = '7d' | '30d' | '90d' | 'all';
@@ -214,7 +221,16 @@ export function detectActiveModel(options?: { envModel?: string }): DetectedMode
   const envModel = options?.envModel ?? process.env.TRACE_SAVINGS_MODEL ?? process.env.TRACE_MODEL;
   if (envModel && envModel.trim().length > 0) {
     const trimmed = envModel.trim();
-    const price = resolveModelInputPrice(trimmed) ?? OPUS_PRICE_PER_MTOK_USD;
+    const price = resolveModelInputPrice(trimmed);
+    // An override we cannot price must not be labelled as that model's rate
+    // while quietly charging Opus dollars — fall back to the reference record.
+    if (price === null) {
+      return {
+        model: OPUS_PRICE_MODEL,
+        price_per_mtok_usd: OPUS_PRICE_PER_MTOK_USD,
+        source: 'reference',
+      };
+    }
     return { model: trimmed, price_per_mtok_usd: price, source: 'detected' };
   }
   return {
@@ -335,8 +351,8 @@ export function buildSavingsReport(
     methodology_url: METHODOLOGY_URL,
     redirect_active: redirectActive,
     periods,
-    daily,
-    daily_since: daily[0]?.date ?? null,
+    daily: options?.includeDaily ? daily : [],
+    daily_since: options?.includeDaily ? (daily[0]?.date ?? null) : null,
     min_measured_calls: MIN_MEASURED_CALLS,
   };
 

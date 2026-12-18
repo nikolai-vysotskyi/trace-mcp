@@ -307,6 +307,15 @@ describe('model pricing and detection', () => {
     expect(detected.source).toBe('detected');
   });
 
+  it('attributes the Opus rate to Opus when the override model cannot be priced', () => {
+    const detected = detectActiveModel({ envModel: 'unknown-custom-model' });
+    expect(detected).toEqual({
+      model: OPUS_PRICE_MODEL,
+      price_per_mtok_usd: OPUS_PRICE_PER_MTOK_USD,
+      source: 'reference',
+    });
+  });
+
   it('defaults to the Opus reference rate when no override is set', () => {
     const detected = detectActiveModel({ envModel: '' });
     expect(detected.model).toBe(OPUS_PRICE_MODEL);
@@ -398,8 +407,8 @@ describe('periods and daily series', () => {
     expect(byId['all']?.usd_saved).toBeCloseTo(0.13, 2);
   });
 
-  it('exposes the daily series ascending with a daily_since', () => {
-    const r = buildSavingsReport(dailyStore(), { now, redirectActive: true });
+  it('exposes the daily series ascending with a daily_since when includeDaily is set', () => {
+    const r = buildSavingsReport(dailyStore(), { now, redirectActive: true, includeDaily: true });
     expect(r.daily.map((d) => d.date)).toEqual([
       '2026-05-01',
       '2026-07-01',
@@ -429,6 +438,15 @@ describe('periods and daily series', () => {
     expect(byId['all']).toMatchObject({ tracked: true, enough_data: true, calls: 1_000 });
     expect(r.daily).toEqual([]);
     expect(r.daily_since).toBeNull();
+  });
+
+  it('omits the daily series by default while period sums still track', () => {
+    // The MCP get_session_stats payload carries this report: a year of daily
+    // buckets must not ride along by default. /api/savings opts in explicitly.
+    const r = buildSavingsReport(dailyStore(), { now, redirectActive: true });
+    expect(r.daily).toEqual([]);
+    expect(r.daily_since).toBeNull();
+    expect(r.periods.find((p) => p.id === '7d')).toMatchObject({ tracked: true, calls: 50 });
   });
 
   it('prints the percent first and the windowed lines in the CLI block', () => {

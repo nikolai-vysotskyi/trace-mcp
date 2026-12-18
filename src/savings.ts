@@ -464,15 +464,29 @@ export class SavingsTracker {
     };
   }
 
-  /** Get combined session + cumulative stats */
+  /**
+   * Get combined session + cumulative stats.
+   *
+   * The per-day chart history (`measured_daily` on both halves) is stripped:
+   * this envelope is serialized into MCP tool responses, and up to ~400 days
+   * of buckets would spend agent context on a chart nobody asked for. The
+   * app's Usage Savings chart reads the series from `GET /api/savings`
+   * (`buildSavingsReport` with `includeDaily`) instead.
+   */
   getFullStats(): {
-    session: SessionStats & { reduction_pct: number };
-    cumulative: PersistentSavings | null;
+    session: Omit<SessionStats, 'measured_daily'> & { reduction_pct: number };
+    cumulative: Omit<PersistentSavings, 'measured_daily'> | null;
   } {
-    return {
-      session: this.getSessionStats(),
-      cumulative: loadPersistentSavings(),
-    };
+    const { measured_daily: _sessionDaily, ...session } = this.getSessionStats();
+    void _sessionDaily;
+    const loaded = loadPersistentSavings();
+    const cumulative = loaded
+      ? (({ measured_daily: _cumulativeDaily, ...rest }) => {
+          void _cumulativeDaily;
+          return rest;
+        })(loaded)
+      : null;
+    return { session, cumulative };
   }
 
   /**
