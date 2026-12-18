@@ -6,6 +6,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.46.0](https://github.com/nikolai-vysotskyi/trace-mcp/compare/v3.45.4...v3.46.0) (2026-12-18)
+
+
+### Features
+
+* **app:** Usage Savings tab priced at Opus with 7/30/90-day periods ([#2007](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2007)) ([bb4bb3b](https://github.com/nikolai-vysotskyi/trace-mcp/commit/bb4bb3b6f79eae29af98c937d3202fe1e43e21ad))
+
+
+### Chores
+
+* **app-deps-dev:** bump the development-minor-patch group ([#1997](https://github.com/nikolai-vysotskyi/trace-mcp/issues/1997)) ([1a9888c](https://github.com/nikolai-vysotskyi/trace-mcp/commit/1a9888c36547f21e72f6b2a8d244492df00dab03))
+* **app-deps-dev:** require patched minimatch 11.0.10 ([#2001](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2001)) ([8667839](https://github.com/nikolai-vysotskyi/trace-mcp/commit/86678395168533e27045322b375cb2c1865439c7))
+* **ci:** bump actions/setup-node ([#2002](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2002)) ([206a56d](https://github.com/nikolai-vysotskyi/trace-mcp/commit/206a56dff113bf3892d67ebde2230f5388fa52b8))
+* **ci:** bump the github-actions-minor-patch group with 4 updates ([#1995](https://github.com/nikolai-vysotskyi/trace-mcp/issues/1995)) ([415390f](https://github.com/nikolai-vysotskyi/trace-mcp/commit/415390f39a009585cf46e4161a73c06a23c12848))
+* **deps-dev:** bump the development-minor-patch group ([#1999](https://github.com/nikolai-vysotskyi/trace-mcp/issues/1999)) ([b1edcad](https://github.com/nikolai-vysotskyi/trace-mcp/commit/b1edcad912396a15b6bb0978a9c70d787d0ad019))
+* **deps-dev:** bump the development-minor-patch group ([#2006](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2006)) ([a5e33ae](https://github.com/nikolai-vysotskyi/trace-mcp/commit/a5e33aec409e71b80ab5ac4affe09865d7dd923d))
+* **deps-dev:** bump the development-minor-patch group with 2 updates ([#1996](https://github.com/nikolai-vysotskyi/trace-mcp/issues/1996)) ([9fc048d](https://github.com/nikolai-vysotskyi/trace-mcp/commit/9fc048d9533c1b35c31ec25cbdabb5701876fdaa))
+* **vscode-deps-dev:** bump the development-minor-patch group ([#1998](https://github.com/nikolai-vysotskyi/trace-mcp/issues/1998)) ([af39fdb](https://github.com/nikolai-vysotskyi/trace-mcp/commit/af39fdbf1f78b4ecc34049adec9633dee3b6bbba))
+* **vscode-deps-dev:** bump vite ([#2005](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2005)) ([5c7ddd2](https://github.com/nikolai-vysotskyi/trace-mcp/commit/5c7ddd2864d1b469984e6f7b04d1dd0f7defb1ae))
+
 ## [3.45.4](https://github.com/nikolai-vysotskyi/trace-mcp/compare/v3.45.3...v3.45.4) (2026-12-05)
 
 
