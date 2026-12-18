@@ -13,14 +13,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   buildSavingsReport,
   detectActiveModel,
-  FLOOR_PRICE_MODEL,
-  FLOOR_PRICE_PER_MTOK_USD,
   formatSavingsReport,
   MIN_MEASURED_CALLS,
+  OPUS_PRICE_MODEL,
+  OPUS_PRICE_PER_MTOK_USD,
   resolveModelInputPrice,
 } from '../../src/savings-report.js';
-import Database from 'better-sqlite3';
-import { emptyMeasured, type PersistentSavings } from '../../src/savings.js';
+import { emptyMeasured, type MeasuredDaily, type PersistentSavings } from '../../src/savings.js';
 
 function store(over: Partial<PersistentSavings> = {}): PersistentSavings {
   return {
@@ -89,7 +88,7 @@ describe('buildSavingsReport', () => {
     expect(() => formatSavingsReport(r)).not.toThrow();
   });
 
-  it('prices dollars at the cheapest rate, so the figure understates', () => {
+  it('prices dollars at the Opus reference rate, not the Haiku floor', () => {
     const r = buildSavingsReport(
       store({
         total_calls: 1_000,
@@ -102,9 +101,12 @@ describe('buildSavingsReport', () => {
         },
       }),
     );
-    // 2M tokens at $1/Mtok — Sonnet would be 3x this, Opus 5x.
-    expect(r.usd_saved_floor).toBe(2);
-    expect(r.price_per_mtok_usd).toBe(1);
+    // 2M tokens at the Opus reference rate ($5/Mtok) — the Haiku floor would print $2.
+    expect(r.usd_saved).toBe(10);
+    expect(r.usd_saved_floor).toBe(10); // back-compat alias tracks the same figure
+    expect(r.price_model).toBe(OPUS_PRICE_MODEL);
+    expect(r.price_per_mtok_usd).toBe(OPUS_PRICE_PER_MTOK_USD);
+    expect(r.model_source).toBe('reference');
   });
 
   it('prints the method link and the "at least" framing whenever it prints a number', () => {
@@ -256,6 +258,29 @@ describe('SavingsTracker.flush is a repeatable delta', () => {
     expect(saved?.measured?.calls).toBe(1);
     expect(saved?.measured?.tokens_saved).toBe(500);
   });
+
+  it('writes measured corrections into the daily bucket for their UTC day, once', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-09-07T12:00:00.000Z'));
+    try {
+      const mod = await import('../../src/savings.js');
+      const tracker = new mod.SavingsTracker('/test/project');
+      tracker.recordCall('search');
+      tracker.recordActualTokens('search', 100); // raw 600 -> saved 500
+      tracker.flush();
+      tracker.flush(); // delta discipline: the day must not double-count
+
+      const saved = mod.loadPersistentSavings();
+      expect(saved?.measured_daily?.['2026-09-07']).toEqual({
+        calls: 1,
+        tokens_saved: 500,
+        raw_tokens: 600,
+        actual_tokens: 100,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('model pricing and detection', () => {
@@ -282,57 +307,21 @@ describe('model pricing and detection', () => {
     expect(detected.source).toBe('detected');
   });
 
-  it('detects model from analytics.db sessions', () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'analytics-test-'));
-    const dbPath = path.join(tmpDir, 'analytics.db');
-    try {
-      const db = new Database(dbPath);
-      db.exec(`
-        CREATE TABLE sessions (
-          id TEXT PRIMARY KEY,
-          started_at TEXT NOT NULL,
-          model TEXT
-        );
-      `);
-      db.prepare(
-        "INSERT INTO sessions VALUES ('s1', '2026-09-08T10:00:00.000Z', 'claude-sonnet-5')",
-      ).run();
-      db.prepare(
-        "INSERT INTO sessions VALUES ('s2', '2026-09-08T11:00:00.000Z', 'claude-opus-5')",
-      ).run();
-      db.prepare(
-        "INSERT INTO sessions VALUES ('s3', '2026-09-08T12:00:00.000Z', 'claude-opus-5')",
-      ).run();
-      db.close();
-
-      const detected = detectActiveModel({ dbPath });
-      expect(detected.model).toBe('claude-opus-5');
-      expect(detected.price_per_mtok_usd).toBe(5.0);
-      expect(detected.source).toBe('detected');
-    } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    }
+  it('attributes the Opus rate to Opus when the override model cannot be priced', () => {
+    const detected = detectActiveModel({ envModel: 'unknown-custom-model' });
+    expect(detected).toEqual({
+      model: OPUS_PRICE_MODEL,
+      price_per_mtok_usd: OPUS_PRICE_PER_MTOK_USD,
+      source: 'reference',
+    });
   });
 
-  it('detects model from tool_calls when sessions has no model', () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'analytics-test-tc-'));
-    const dbPath = path.join(tmpDir, 'analytics.db');
-    try {
-      const db = new Database(dbPath);
-      db.exec(`
-        CREATE TABLE sessions (id TEXT PRIMARY KEY, started_at TEXT NOT NULL, model TEXT);
-        CREATE TABLE tool_calls (id TEXT PRIMARY KEY, model TEXT);
-      `);
-      db.prepare("INSERT INTO tool_calls VALUES ('t1', 'claude-sonnet-5')").run();
-      db.close();
-
-      const detected = detectActiveModel({ dbPath });
-      expect(detected.model).toBe('claude-sonnet-5');
-      expect(detected.price_per_mtok_usd).toBe(3.0);
-      expect(detected.source).toBe('detected');
-    } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    }
+  it('defaults to the Opus reference rate when no override is set', () => {
+    const detected = detectActiveModel({ envModel: '' });
+    expect(detected.model).toBe(OPUS_PRICE_MODEL);
+    expect(detected.model).toBe('claude-opus-4-6');
+    expect(detected.price_per_mtok_usd).toBe(5.0);
+    expect(detected.source).toBe('reference');
   });
 
   it('buildSavingsReport computes dollars based on detected model', () => {
@@ -365,5 +354,109 @@ describe('model pricing and detection', () => {
     const text = formatSavingsReport(r);
     expect(text).toContain('claude-opus-5');
     expect(text).toContain('$5.00/Mtok input');
+  });
+});
+
+describe('periods and daily series', () => {
+  const now = new Date('2026-09-07T12:00:00.000Z');
+
+  function dailyStore(): PersistentSavings {
+    const daily: MeasuredDaily = {
+      '2026-09-07': { calls: 30, tokens_saved: 6_000, raw_tokens: 10_000, actual_tokens: 4_000 },
+      '2026-09-01': { calls: 20, tokens_saved: 5_000, raw_tokens: 10_000, actual_tokens: 5_000 },
+      '2026-08-31': { calls: 10, tokens_saved: 2_000, raw_tokens: 4_000, actual_tokens: 2_000 },
+      '2026-07-01': { calls: 10, tokens_saved: 2_500, raw_tokens: 5_000, actual_tokens: 2_500 },
+      '2026-05-01': { calls: 40, tokens_saved: 10_000, raw_tokens: 20_000, actual_tokens: 10_000 },
+    };
+    return store({
+      total_calls: 110,
+      measured: {
+        calls: 110,
+        tokens_saved: 25_500,
+        raw_tokens: 49_000,
+        actual_tokens: 23_500,
+      },
+      measured_daily: daily,
+    });
+  }
+
+  it('sums windowed periods from daily buckets at the Opus rate', () => {
+    const r = buildSavingsReport(dailyStore(), { now, redirectActive: true });
+    // The app ends its chart window on this date, so it must be the UTC day
+    // the windows were aggregated as of.
+    expect(r.as_of).toBe('2026-09-07');
+    const byId = Object.fromEntries(r.periods.map((p) => [p.id, p]));
+
+    // 7d window is 2026-09-01..2026-09-07 inclusive: today + the 09-01 bucket.
+    expect(byId['7d']).toMatchObject({
+      tracked: true,
+      enough_data: true,
+      calls: 50,
+      tokens_saved: 11_000,
+      baseline_tokens: 20_000,
+      reduction_pct: 55,
+    });
+    // 30d adds 08-31; 90d adds 07-01; all mirrors the aggregate.
+    expect(byId['30d']).toMatchObject({ calls: 60, tokens_saved: 13_000, tracked: true });
+    expect(byId['90d']).toMatchObject({ calls: 70, tokens_saved: 15_500, tracked: true });
+    expect(byId['all']).toMatchObject({
+      days: null,
+      calls: 110,
+      tokens_saved: 25_500,
+      tracked: true,
+      enough_data: true,
+    });
+    // Dollars follow the same Opus reference rate in every period.
+    expect(byId['all']?.usd_saved).toBeCloseTo(0.13, 2);
+  });
+
+  it('exposes the daily series ascending with a daily_since when includeDaily is set', () => {
+    const r = buildSavingsReport(dailyStore(), { now, redirectActive: true, includeDaily: true });
+    expect(r.daily.map((d) => d.date)).toEqual([
+      '2026-05-01',
+      '2026-07-01',
+      '2026-08-31',
+      '2026-09-01',
+      '2026-09-07',
+    ]);
+    expect(r.daily_since).toBe('2026-05-01');
+    expect(r.daily[4]).toMatchObject({ tokens_saved: 6_000, reduction_pct: 60 });
+  });
+
+  it('reports windowed periods as untracked on a legacy store without daily buckets', () => {
+    const r = buildSavingsReport(
+      store({
+        total_calls: 1_000,
+        measured: {
+          calls: 1_000,
+          tokens_saved: 500_000,
+          raw_tokens: 1_000_000,
+          actual_tokens: 500_000,
+        },
+      }),
+      { now, redirectActive: true },
+    );
+    const byId = Object.fromEntries(r.periods.map((p) => [p.id, p]));
+    expect(byId['7d']).toMatchObject({ tracked: false, enough_data: false, calls: 0 });
+    expect(byId['all']).toMatchObject({ tracked: true, enough_data: true, calls: 1_000 });
+    expect(r.daily).toEqual([]);
+    expect(r.daily_since).toBeNull();
+  });
+
+  it('omits the daily series by default while period sums still track', () => {
+    // The MCP get_session_stats payload carries this report: a year of daily
+    // buckets must not ride along by default. /api/savings opts in explicitly.
+    const r = buildSavingsReport(dailyStore(), { now, redirectActive: true });
+    expect(r.daily).toEqual([]);
+    expect(r.daily_since).toBeNull();
+    expect(r.periods.find((p) => p.id === '7d')).toMatchObject({ tracked: true, calls: 50 });
+  });
+
+  it('prints the percent first and the windowed lines in the CLI block', () => {
+    const r = buildSavingsReport(dailyStore(), { now, redirectActive: true });
+    const text = formatSavingsReport(r);
+    expect(text).toContain('52% fewer input tokens'); // 25500/49000 = 52.0%
+    expect(text).toContain('Last 7 days: 55% fewer input tokens');
+    expect(text).toContain('Opus reference rate claude-opus-4-6 ($5.00/Mtok input)');
   });
 });

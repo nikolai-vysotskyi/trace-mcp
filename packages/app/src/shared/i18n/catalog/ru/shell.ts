@@ -5,7 +5,7 @@
 
 export const shell = {
   navWorkspace: 'Рабочая область',
-  navSavings: 'Экономия',
+  navSavings: 'Экономия от использования',
   navClients: 'MCP-клиенты',
   navBenchmarkLab: 'Benchmark Lab',
   navOverview: 'Обзор',

@@ -202,6 +202,52 @@ export function emptyMeasured(): MeasuredSavings {
   return { calls: 0, tokens_saved: 0, raw_tokens: 0, actual_tokens: 0 };
 }
 
+/**
+ * Per-day measured slices, keyed by UTC date (`YYYY-MM-DD`) — the time series
+ * behind the Usage Savings periods (last 7/30/90 days) and its chart.
+ *
+ * The aggregate {@link MeasuredSavings} block stays authoritative for the
+ * all-time figure: stores written before daily tracking have no buckets, and
+ * their aggregate is never redistributed across days it may not belong to.
+ * Buckets are written only from measured corrections
+ * ({@link SavingsTracker.recordActualTokens} / `recordFailedCall`), so a day
+ * here is measured exactly like the aggregate is.
+ */
+export type MeasuredDaily = Record<string, MeasuredSavings>;
+
+/** How far back daily buckets are kept. ~13 months covers a 90-day window with room to spare. */
+export const MEASURED_DAILY_RETENTION_DAYS = 400;
+
+/** UTC day key for a date — the bucket key shape in {@link MeasuredDaily}. */
+export function measuredDayKey(date: Date = new Date()): string {
+  return date.toISOString().slice(0, 10);
+}
+
+function measuredDailyEqual(a: MeasuredDaily, b: MeasuredDaily): boolean {
+  const aKeys = Object.keys(a);
+  if (aKeys.length !== Object.keys(b).length) return false;
+  for (const day of aKeys) {
+    const x = a[day];
+    const y = b[day];
+    if (!y) return false;
+    if (
+      x.calls !== y.calls ||
+      x.tokens_saved !== y.tokens_saved ||
+      x.raw_tokens !== y.raw_tokens ||
+      x.actual_tokens !== y.actual_tokens
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function cloneMeasuredDaily(daily: MeasuredDaily): MeasuredDaily {
+  const out: MeasuredDaily = {};
+  for (const [day, rec] of Object.entries(daily)) out[day] = { ...rec };
+  return out;
+}
+
 export interface SessionStats {
   started_at: string;
   total_calls: number;
@@ -210,6 +256,8 @@ export interface SessionStats {
   total_actual_tokens: number;
   /** Measured-only slice of the above — the only half fit to show a user. */
   measured: MeasuredSavings;
+  /** The measured slice split by UTC day — feeds the Usage Savings periods/chart. */
+  measured_daily: MeasuredDaily;
   per_tool: Record<string, ToolCallRecord>;
 }
 
@@ -227,6 +275,12 @@ export interface PersistentSavings {
    * rather than printing a 0.
    */
   measured?: MeasuredSavings;
+  /**
+   * Measured slice per UTC day, absent in stores written before daily
+   * tracking started. Absent means "periods before this update are unknown",
+   * not zero — the all-time aggregate above still stands.
+   */
+  measured_daily?: MeasuredDaily;
   per_project: Record<
     string,
     {
@@ -265,6 +319,7 @@ export class SavingsTracker {
     tokens_saved: 0,
     raw_tokens: 0,
     measured: emptyMeasured(),
+    measuredDaily: {} as MeasuredDaily,
     sessionCounted: false,
   };
   /** Per-tool latency state. Kept separate from per_tool savings so tokens-related logic
@@ -285,6 +340,7 @@ export class SavingsTracker {
       total_raw_tokens: 0,
       total_actual_tokens: 0,
       measured: emptyMeasured(),
+      measured_daily: {},
       per_tool: {},
     };
   }
@@ -331,6 +387,12 @@ export class SavingsTracker {
     m.raw_tokens += rawCost;
     m.tokens_saved += saved;
     m.actual_tokens += actualTokens;
+
+    const day = (this.session.measured_daily[measuredDayKey()] ??= emptyMeasured());
+    day.calls += 1;
+    day.raw_tokens += rawCost;
+    day.tokens_saved += saved;
+    day.actual_tokens += actualTokens;
   }
 
   /** Record a tool call with an optional actual response token count */
@@ -402,15 +464,29 @@ export class SavingsTracker {
     };
   }
 
-  /** Get combined session + cumulative stats */
+  /**
+   * Get combined session + cumulative stats.
+   *
+   * The per-day chart history (`measured_daily` on both halves) is stripped:
+   * this envelope is serialized into MCP tool responses, and up to ~400 days
+   * of buckets would spend agent context on a chart nobody asked for. The
+   * app's Usage Savings chart reads the series from `GET /api/savings`
+   * (`buildSavingsReport` with `includeDaily`) instead.
+   */
   getFullStats(): {
-    session: SessionStats & { reduction_pct: number };
-    cumulative: PersistentSavings | null;
+    session: Omit<SessionStats, 'measured_daily'> & { reduction_pct: number };
+    cumulative: Omit<PersistentSavings, 'measured_daily'> | null;
   } {
-    return {
-      session: this.getSessionStats(),
-      cumulative: loadPersistentSavings(),
-    };
+    const { measured_daily: _sessionDaily, ...session } = this.getSessionStats();
+    void _sessionDaily;
+    const loaded = loadPersistentSavings();
+    const cumulative = loaded
+      ? (({ measured_daily: _cumulativeDaily, ...rest }) => {
+          void _cumulativeDaily;
+          return rest;
+        })(loaded)
+      : null;
+    return { session, cumulative };
   }
 
   /**
@@ -430,7 +506,8 @@ export class SavingsTracker {
       deltaCalls === 0 &&
       this.session.total_tokens_saved === f.tokens_saved &&
       this.session.measured.calls === f.measured.calls &&
-      this.session.measured.actual_tokens === f.measured.actual_tokens
+      this.session.measured.actual_tokens === f.measured.actual_tokens &&
+      measuredDailyEqual(this.session.measured_daily, f.measuredDaily)
     ) {
       return;
     }
@@ -464,6 +541,24 @@ export class SavingsTracker {
       mm.tokens_saved += this.session.measured.tokens_saved - f.measured.tokens_saved;
       mm.actual_tokens += this.session.measured.actual_tokens - f.measured.actual_tokens;
 
+      // Per-day measured buckets: same delta discipline as the aggregate,
+      // pruned to the retention window so savings.json stays bounded.
+      const md = (merged.measured_daily ??= {});
+      for (const [day, rec] of Object.entries(this.session.measured_daily)) {
+        const prev = f.measuredDaily[day] ?? emptyMeasured();
+        const cur = (md[day] ??= emptyMeasured());
+        cur.calls += rec.calls - prev.calls;
+        cur.raw_tokens += rec.raw_tokens - prev.raw_tokens;
+        cur.tokens_saved += rec.tokens_saved - prev.tokens_saved;
+        cur.actual_tokens += rec.actual_tokens - prev.actual_tokens;
+      }
+      const cutoff = measuredDayKey(
+        new Date(Date.now() - MEASURED_DAILY_RETENTION_DAYS * 86_400_000),
+      );
+      for (const day of Object.keys(md)) {
+        if (day < cutoff) delete md[day];
+      }
+
       // Per-project
       const projKey = this.projectRoot;
       const proj = (merged.per_project[projKey] ??= { tokens_saved: 0, calls: 0, last_used: now });
@@ -491,6 +586,7 @@ export class SavingsTracker {
         tokens_saved: this.session.total_tokens_saved,
         raw_tokens: this.session.total_raw_tokens,
         measured: { ...this.session.measured },
+        measuredDaily: cloneMeasuredDaily(this.session.measured_daily),
         sessionCounted: true,
       };
       logger.debug(

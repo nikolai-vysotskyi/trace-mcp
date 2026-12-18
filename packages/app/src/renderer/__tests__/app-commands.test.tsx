@@ -93,7 +93,7 @@ describe('application-menu commands', () => {
     await renderApp('/?view=menu&tab=workspace');
     expect(reportedSections).toEqual([
       { id: 'workspace', label: 'Workspace' },
-      { id: 'savings', label: 'Savings' },
+      { id: 'savings', label: 'Usage Savings' },
       { id: 'clients', label: 'MCP Clients' },
       { id: 'benchmarklab', label: 'Benchmark Lab' },
     ]);
