@@ -7,6 +7,8 @@ export const savings = {
     'Au moins {{tokens}} jetons rendus — environ {{usd}}, au tarif de référence Opus ({{model}}, {{rate}} par million de jetons d’entrée).',
   heroUsdDetected:
     'Au moins {{tokens}} jetons rendus — environ {{usd}}, calculé avec votre modèle configuré {{model}} ({{rate}} par million de jetons d’entrée).',
+  heroUsdLegacy:
+    'Au moins {{tokens}} jetons rendus — environ {{usd}}, au tarif {{model}} ({{rate}} par million de jetons d’entrée).',
   periodLabel: 'Période',
   period7d: '7D',
   period30d: '30D',

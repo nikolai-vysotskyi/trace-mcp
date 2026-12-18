@@ -7,6 +7,8 @@ export const savings = {
     'कम से कम {{tokens}} टोकन लौटाए गए — लगभग {{usd}}, Opus संदर्भ दर पर ({{model}}, {{rate}} प्रति दस लाख इनपुट टोकन)।',
   heroUsdDetected:
     'कम से कम {{tokens}} टोकन लौटाए गए — लगभग {{usd}}, आपके कॉन्फ़िगर किए मॉडल {{model}} की दर से ({{rate}} प्रति दस लाख इनपुट टोकन)।',
+  heroUsdLegacy:
+    'कम से कम {{tokens}} टोकन लौटाए गए — लगभग {{usd}}, {{model}} की दर से ({{rate}} प्रति दस लाख इनपुट टोकन)।',
   periodLabel: 'अवधि',
   period7d: '7दिन',
   period30d: '30दिन',

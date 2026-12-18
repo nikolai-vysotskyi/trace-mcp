@@ -7,6 +7,8 @@ export const savings = {
     '少なくとも {{tokens}} トークンを還元 — Opus基準レート（{{model}}、入力100万トークンあたり {{rate}}）換算で約 {{usd}}。',
   heroUsdDetected:
     '少なくとも {{tokens}} トークンを還元 — 設定中のモデル {{model}}（入力100万トークンあたり {{rate}}）換算で約 {{usd}}。',
+  heroUsdLegacy:
+    '少なくとも {{tokens}} トークンを還元 — {{model}}（入力100万トークンあたり {{rate}}）換算で約 {{usd}}。',
   periodLabel: '期間',
   period7d: '7日',
   period30d: '30日',

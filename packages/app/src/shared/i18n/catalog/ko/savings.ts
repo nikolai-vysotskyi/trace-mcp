@@ -7,6 +7,8 @@ export const savings = {
     '최소 {{tokens}} 토큰 반환 — Opus 기준 요율({{model}}, 입력 100만 토큰당 {{rate}}) 적용 시 약 {{usd}}.',
   heroUsdDetected:
     '최소 {{tokens}} 토큰 반환 — 설정한 모델 {{model}}(입력 100만 토큰당 {{rate}}) 기준으로 약 {{usd}}.',
+  heroUsdLegacy:
+    '최소 {{tokens}} 토큰 반환 — {{model}}(입력 100만 토큰당 {{rate}}) 적용 시 약 {{usd}}.',
   periodLabel: '기간',
   period7d: '7일',
   period30d: '30일',

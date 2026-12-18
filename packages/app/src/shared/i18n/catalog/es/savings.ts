@@ -7,6 +7,8 @@ export const savings = {
     'Al menos {{tokens}} tokens devueltos: unos {{usd}}, con la tarifa de referencia Opus ({{model}}, {{rate}} por millón de tokens de entrada).',
   heroUsdDetected:
     'Al menos {{tokens}} tokens devueltos: unos {{usd}}, valorados con tu modelo configurado {{model}} ({{rate}} por millón de tokens de entrada).',
+  heroUsdLegacy:
+    'Al menos {{tokens}} tokens devueltos: unos {{usd}}, valorados a {{model}} ({{rate}} por millón de tokens de entrada).',
   periodLabel: 'Periodo',
   period7d: '7D',
   period30d: '30D',

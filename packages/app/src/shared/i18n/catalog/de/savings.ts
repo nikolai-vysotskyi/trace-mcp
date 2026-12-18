@@ -7,6 +7,8 @@ export const savings = {
     'Mindestens {{tokens}} Tokens zurückgegeben — etwa {{usd}}, zum Opus-Referenztarif ({{model}}, {{rate}} pro Million Eingabe-Tokens).',
   heroUsdDetected:
     'Mindestens {{tokens}} Tokens zurückgegeben — etwa {{usd}}, berechnet mit Ihrem konfigurierten Modell {{model}} ({{rate}} pro Million Eingabe-Tokens).',
+  heroUsdLegacy:
+    'Mindestens {{tokens}} Tokens zurückgegeben — etwa {{usd}}, berechnet mit {{model}} ({{rate}} pro Million Eingabe-Tokens).',
   periodLabel: 'Zeitraum',
   period7d: '7D',
   period30d: '30D',

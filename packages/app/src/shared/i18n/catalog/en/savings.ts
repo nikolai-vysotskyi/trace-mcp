@@ -15,6 +15,8 @@ export const savings = {
     'At least {{tokens}} tokens given back — about {{usd}}, priced at the Opus reference rate ({{model}}, {{rate}} per million input tokens).',
   heroUsdDetected:
     'At least {{tokens}} tokens given back — about {{usd}}, priced at {{model}} ({{rate}} per million input tokens) from your configured model.',
+  heroUsdLegacy:
+    'At least {{tokens}} tokens given back — about {{usd}}, priced at {{model}} ({{rate}} per million input tokens).',
   periodLabel: 'Period',
   period7d: '7D',
   period30d: '30D',

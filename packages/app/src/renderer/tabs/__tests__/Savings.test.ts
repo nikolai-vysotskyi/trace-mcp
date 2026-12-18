@@ -6,7 +6,13 @@
  * turn the daily series into chart points and must never change a total.
  */
 import { describe, expect, it } from 'vitest';
-import { bucketizeDaily, defaultPeriodId, periodsOf, windowedPoints } from '../Savings';
+import {
+  bucketizeDaily,
+  defaultPeriodId,
+  heroCopyKey,
+  periodsOf,
+  windowedPoints,
+} from '../Savings';
 
 function day(date: string, tokens_saved: number) {
   return {
@@ -89,6 +95,16 @@ describe('bucketizeDaily', () => {
     expect(points.length).toBeLessThanOrEqual(93);
     expect(points.reduce((s, p) => s + p.tokens_saved, 0)).toBe(2000);
     expect(points[0]?.date).toBe('2026-01-01');
+  });
+});
+
+describe('heroCopyKey', () => {
+  it('names the Opus reference rate only for a reference-priced report', () => {
+    expect(heroCopyKey('reference')).toBe('heroUsd');
+    expect(heroCopyKey('detected')).toBe('heroUsdDetected');
+    // An older daemon's Haiku floor must never be labelled as the Opus rate.
+    expect(heroCopyKey('fallback')).toBe('heroUsdLegacy');
+    expect(heroCopyKey(undefined)).toBe('heroUsdLegacy');
   });
 });
 

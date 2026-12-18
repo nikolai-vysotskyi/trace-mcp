@@ -174,6 +174,19 @@ export function bucketizeDaily(daily: SavingsDay[], maxPoints = 93): ChartPoint[
   return points;
 }
 
+/**
+ * Which hero subline names the pricing basis. Only a `reference` source may
+ * call the rate Opus — an older daemon's `fallback` response still carries
+ * its Haiku floor figure, and a dev build can read one, so anything that is
+ * not `detected`/`reference` gets the neutral wording that just prints the
+ * reported model and rate.
+ */
+export function heroCopyKey(modelSource: string | undefined): string {
+  if (modelSource === 'detected') return 'heroUsdDetected';
+  if (modelSource === 'reference') return 'heroUsd';
+  return 'heroUsdLegacy';
+}
+
 export function Savings() {
   const { t } = useTranslation('savings');
   const { restarting, restartDaemon } = useDaemon();
@@ -343,19 +356,12 @@ function SavingsFigure({
             {t('heroValue', { pct: formatNumber(period.reduction_pct) })}
           </span>
           <span className="text-[13px] leading-4" style={{ color: 'var(--label-secondary)' }}>
-            {r.model_source === 'detected'
-              ? t('heroUsdDetected', {
-                  tokens: compact(period.tokens_saved),
-                  usd: `$${usd.toFixed(2)}`,
-                  model: r.price_model,
-                  rate: `$${r.price_per_mtok_usd.toFixed(2)}`,
-                })
-              : t('heroUsd', {
-                  tokens: compact(period.tokens_saved),
-                  usd: `$${usd.toFixed(2)}`,
-                  model: r.price_model,
-                  rate: `$${r.price_per_mtok_usd.toFixed(2)}`,
-                })}
+            {t(heroCopyKey(r.model_source), {
+              tokens: compact(period.tokens_saved),
+              usd: `$${usd.toFixed(2)}`,
+              model: r.price_model,
+              rate: `$${r.price_per_mtok_usd.toFixed(2)}`,
+            })}
           </span>
         </div>
       </Card>

@@ -7,6 +7,8 @@ export const savings = {
     '至少归还了 {{tokens}} 个 token——按 Opus 基准费率（{{model}}，每百万输入 token {{rate}}）计算约为 {{usd}}。',
   heroUsdDetected:
     '至少归还了 {{tokens}} 个 token——按您配置的模型 {{model}}（每百万输入 token {{rate}}）计算约为 {{usd}}。',
+  heroUsdLegacy:
+    '至少归还了 {{tokens}} 个 token——按 {{model}}（每百万输入 token {{rate}}）计算约为 {{usd}}。',
   periodLabel: '时期',
   period7d: '7天',
   period30d: '30天',
