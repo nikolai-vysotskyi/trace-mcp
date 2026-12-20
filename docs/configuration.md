@@ -2,7 +2,7 @@
 title: "trace-mcp Configuration Guide — .trace.json Reference"
 description: "Configure trace-mcp in .trace.json: indexing, presets for 10 workflows, LSP servers, quality gates. Copy a working example — every key stays optional."
 category: guides
-updated: 2026-12-18
+updated: 2026-12-20
 ---
 
 # trace-mcp Configuration
@@ -984,6 +984,7 @@ No existing tool's schema changes because of this — `call_project_tool` dispat
 | **Zed** | `~/.config/zed/settings.json`, `<project>/.zed/settings.json` (`%APPDATA%\Zed\settings.json` on Windows) | JSON | `context_servers` (entries stamped `source: "custom"`) | Comments and formatting preserved via `jsonc-parser`. Restart Zed (or reload the window) and verify the green dot in Settings → AI → MCP Servers |
 | **Kimi Code CLI** (Moonshot) | `~/.kimi/mcp.json` | JSON | `mcpServers` | Global-only; format is compatible with other MCP clients |
 | **OpenCode** | `~/.config/opencode/opencode.json[c]`, `<project>/opencode.json[c]` | JSON / JSONC | `mcp` (`type: "local"`, `command: ["trace", "serve"]`) | Comments and formatting preserved via `jsonc-parser`. Also writes `AGENTS.md` |
+| **Orchestrator** (Orchestrator.inc / AO) | Detected via the `ao` CLI (`~/.local/bin/ao`, `~/.ao/host`, or `PATH`); connectors live in Orchestrator's daemon | `ao connector` | Connector key `trace` (stdio command) | Global-only: adds a connector with `ao connector add trace -- <launcher> serve`, so every new Orchestrator agent session gets trace-mcp. A legacy `trace-mcp` connector is migrated to `trace`. Existing sessions keep the connectors they started with — restart the Orchestrator session after init/update |
 
 > `<VS Code User>` is `~/Library/Application Support/Code/User` (macOS), `%APPDATA%\Code\User` (Windows), or `~/.config/Code/User` (Linux).
 

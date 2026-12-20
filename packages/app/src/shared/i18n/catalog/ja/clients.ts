@@ -3,6 +3,9 @@ export const clients = {
   refresh: 'クライアントを再検出',
 
   supported: '対応クライアント',
+  searchClients: 'クライアントを検索',
+  noMatchingClientsTitle: '一致するクライアントはありません',
+  noMatchingClientsSubtitle: '別の名前または設定パスを試してください。',
   sessions: 'アクティブなセッション',
   detecting: 'クライアントを検出中',
   loadingSessions: 'セッションを読み込み中',

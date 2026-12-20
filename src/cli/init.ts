@@ -72,7 +72,7 @@ export const initCommand = new Command('init')
   .option('--skip-app', 'Do not install or update the menu bar app')
   .option(
     '--mcp-client <name>',
-    'Force MCP client: claude-code | claw-code | claude-desktop | cursor | windsurf | continue | junie | codex | hermes | amp | warp | factory-droid | cline | kilocode | antigravity | minimax-code | zed | kimi | opencode',
+    'Force MCP client: claude-code | claw-code | claude-desktop | cursor | windsurf | continue | junie | codex | hermes | amp | warp | factory-droid | cline | kilocode | antigravity | minimax-code | zed | kimi | opencode | orchestrator',
   )
   .option('--scope <scope>', 'MCP config target: project | global', 'global')
   .option('--force', 'Overwrite existing configuration')
@@ -183,6 +183,7 @@ export const initCommand = new Command('init')
             'zed',
             'kimi',
             'opencode',
+            'orchestrator',
           ];
           const detectedNames = new Set(mcpClients.map((c) => c.name));
 
@@ -984,6 +985,7 @@ function formatClientName(name: string): string {
     zed: 'Zed',
     kimi: 'Kimi Code CLI',
     opencode: 'OpenCode',
+    orchestrator: 'Orchestrator',
   };
   return names[name] ?? name;
 }

@@ -54,6 +54,7 @@ import {
   MenuItem,
   MenuSection,
   PopUpButton,
+  SearchField,
   StatusDot,
   Toolbar,
   useMenuAnchor,
@@ -89,7 +90,8 @@ type ClientName =
   | 'minimax-code'
   | 'zed'
   | 'kimi'
-  | 'opencode';
+  | 'opencode'
+  | 'orchestrator';
 
 /* Product names: the same in every locale, so they stay inline. */
 const ALL_CLIENTS: { name: ClientName; label: string }[] = [
@@ -113,6 +115,7 @@ const ALL_CLIENTS: { name: ClientName; label: string }[] = [
   { name: 'zed', label: 'Zed' }, // i18n-exempt
   { name: 'kimi', label: 'Kimi Code CLI' }, // i18n-exempt
   { name: 'opencode', label: 'OpenCode' }, // i18n-exempt
+  { name: 'orchestrator', label: 'Orchestrator' }, // i18n-exempt
 ];
 
 // Clients that support enforcement levels (hooks & tweakcc are CC-specific)
@@ -1176,6 +1179,8 @@ export function Clients() {
   const [detected, setDetected] = useState<DetectedClient[]>([]);
   const [statuses, setStatuses] = useState<RichClientStatus[]>([]);
   const [detecting, setDetecting] = useState(true);
+  /** Client search: matches the row label or its config path, case-insensitively. */
+  const [clientQuery, setClientQuery] = useState('');
   /**
    * TRA-1933 Phase A: the project whose files the rows disclose. '' is
    * today's view (global only). Roots come from the daemon's registered
@@ -1587,6 +1592,20 @@ export function Clients() {
     (a, b) => sortRank(resolveStatus(a.name).status) - sortRank(resolveStatus(b.name).status),
   );
 
+  /* The supported list is 20+ rows; search narrows it by label or config path.
+     The bucket actions below still operate on the full sorted list so hiding
+     rows never changes what Update all/Migrate all means. */
+  const normalizedClientQuery = clientQuery.trim().toLowerCase();
+  const visibleClients = normalizedClientQuery
+    ? sortedClients.filter((c) => {
+        const status = resolveStatus(c.name);
+        return (
+          c.label.toLowerCase().includes(normalizedClientQuery) ||
+          (status.configPath ?? '').toLowerCase().includes(normalizedClientQuery)
+        );
+      })
+    : sortedClients;
+
   /* The list already knows the drifted rows are one bucket — it sorts them to
      the top. After an upgrade they are every configured client at once, because
      what drifted is the entry trace-mcp writes, so the common path through this
@@ -1687,11 +1706,25 @@ export function Clients() {
               </span>
             }
           >
+            <SearchField
+              grow
+              value={clientQuery}
+              onChange={setClientQuery}
+              placeholder={t('searchClients')}
+              aria-label={t('searchClients')}
+            />
             <Card>
               {detecting && !statuses.length && !detected.length ? (
                 <SkeletonRows rows={6} label={t('detecting')} />
+              ) : visibleClients.length === 0 ? (
+                <EmptyState
+                  compact
+                  icon="search"
+                  title={t('noMatchingClientsTitle')}
+                  subtitle={t('noMatchingClientsSubtitle')}
+                />
               ) : (
-                sortedClients.map((c, i) => {
+                visibleClients.map((c, i) => {
                   const s = resolveStatus(c.name);
                   const ps = selectedProject ? projectStatusMap.get(c.name) : undefined;
                   const pKey = `${c.name}:project`;
@@ -1712,7 +1745,7 @@ export function Clients() {
                         configuringClient === c.name || (bulk !== null && bucket.includes(c.name))
                       }
                       redirectBusy={redirectBusy}
-                      last={i === sortedClients.length - 1}
+                      last={i === visibleClients.length - 1}
                       projectFile={
                         ps
                           ? {

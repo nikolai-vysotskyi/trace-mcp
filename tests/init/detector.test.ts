@@ -1,4 +1,15 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+beforeEach(() => {
+  // Keep detectMcpClients from executing a real Orchestrator CLI on the host.
+  vi.stubEnv('PATH', '');
+  vi.stubEnv('AO_INSTALL_BIN_DIR', '');
+  vi.stubEnv('TRACE_MCP_AO_BIN', '');
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 
 describe('detectProject', () => {
   it('detects languages and frameworks from a real project root', async () => {

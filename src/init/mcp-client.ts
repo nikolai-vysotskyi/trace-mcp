@@ -16,6 +16,14 @@ import { getHomeDir } from './home.js';
 import { isGuardHookInstalled } from './hooks.js';
 import { getLauncherPath } from './launcher.js';
 import { hasTweakccPrompts } from './tweakcc.js';
+import {
+  defaultOrchestratorCliPath,
+  listOrchestratorConnectors,
+  orchestratorConnectorMatches,
+  pinpointOrchestratorConnectorDrift,
+  resolveOrchestratorCli,
+  runOrchestratorCli,
+} from '../../packages/app/src/shared/orchestrator.js';
 import type { DetectedMcpClient, InitStepResult } from './types.js';
 
 function getHome(): string {
@@ -157,6 +165,91 @@ export function configureMcpClients(
             snippet
           : 'Open Settings → Agents → MCP servers → + Add → paste: ' + snippet,
       });
+      continue;
+    }
+
+    // Orchestrator (Orchestrator.inc / AO): connectors are daemon-managed and
+    // registered through `ao connector add <key> -- <command> [args...]`.
+    // Global-only — a connector is given to every agent session. Existing
+    // sessions keep the connectors they started with, so the pickup code is
+    // restart-session.
+    if (name === 'orchestrator') {
+      const aoCli = resolveOrchestratorCli(getHome());
+      const configPath = aoCli ?? defaultOrchestratorCliPath(getHome());
+      if (!aoCli) {
+        results.push({
+          target: configPath,
+          action: 'skipped',
+          detail:
+            'Error: Orchestrator CLI (ao) not found — install Orchestrator from https://orchestrator.inc and retry.',
+        });
+        continue;
+      }
+
+      const launcher = buildMcpEntry().command;
+      const args = ['serve'];
+      const listing = listOrchestratorConnectors(aoCli);
+      const connectors = listing.ok ? listing.connectors : [];
+      const trace = connectors.find((c) => c.key === MCP_KEY);
+      const legacy = connectors.find((c) => c.key === LEGACY_MCP_KEY);
+      const traceMatches = Boolean(trace && orchestratorConnectorMatches(trace, launcher, args));
+
+      if (traceMatches && !legacy) {
+        results.push({ target: configPath, action: 'already_configured', detail: name });
+        continue;
+      }
+      if (opts.dryRun) {
+        results.push({
+          target: configPath,
+          action: 'skipped',
+          detail: `Would configure ${name} (${opts.scope})`,
+        });
+        continue;
+      }
+
+      try {
+        if (traceMatches) {
+          // The trace connector is already correct; only the legacy key lingers.
+          const removed = runOrchestratorCli(aoCli, ['connector', 'remove', LEGACY_MCP_KEY]);
+          if (!removed.ok) throw new Error(removed.error ?? 'Could not remove legacy connector');
+          results.push({
+            target: configPath,
+            action: 'updated',
+            detail: `${name} (${opts.scope})`,
+          });
+          continue;
+        }
+        // `ao connector add` refuses an existing key (`CONNECTOR_KEY_EXISTS`),
+        // so replace drifted entries and drop the pre-TRA-611 legacy key.
+        if (legacy) {
+          const removed = runOrchestratorCli(aoCli, ['connector', 'remove', LEGACY_MCP_KEY]);
+          if (!removed.ok) throw new Error(removed.error ?? 'Could not remove legacy connector');
+        }
+        if (trace) {
+          const removed = runOrchestratorCli(aoCli, ['connector', 'remove', MCP_KEY]);
+          if (!removed.ok) throw new Error(removed.error ?? 'Could not remove connector');
+        }
+        const added = runOrchestratorCli(aoCli, [
+          'connector',
+          'add',
+          MCP_KEY,
+          '--',
+          launcher,
+          ...args,
+        ]);
+        if (!added.ok) throw new Error(added.error ?? 'Could not add connector');
+        results.push({
+          target: configPath,
+          action: trace || legacy ? 'updated' : 'created',
+          detail: `${name} (${opts.scope})`,
+        });
+      } catch (err) {
+        results.push({
+          target: configPath,
+          action: 'skipped',
+          detail: `Error: ${(err as Error).message}`,
+        });
+      }
       continue;
     }
 
@@ -515,6 +608,62 @@ export function removeMcpClients(
         action: 'skipped',
         detail: `Remove the trace entry for ${name} in its Settings UI (managed outside trace-mcp)`,
       });
+      continue;
+    }
+
+    // Orchestrator connectors are daemon-managed; removal goes through the CLI.
+    if (name === 'orchestrator') {
+      const aoCli = resolveOrchestratorCli(getHome());
+      const configPath = aoCli ?? defaultOrchestratorCliPath(getHome());
+      if (!aoCli) {
+        results.push({
+          target: configPath,
+          action: 'already_absent',
+          detail: `${name} (${opts.scope})`,
+        });
+        continue;
+      }
+      const listing = listOrchestratorConnectors(aoCli);
+      if (!listing.ok) {
+        results.push({
+          target: configPath,
+          action: 'skipped',
+          detail: `Error: ${listing.error ?? 'Could not list Orchestrator connectors'}`,
+        });
+        continue;
+      }
+      const keys = [MCP_KEY, LEGACY_MCP_KEY].filter((key) =>
+        listing.connectors.some((c) => c.key === key),
+      );
+      if (keys.length === 0) {
+        results.push({
+          target: configPath,
+          action: 'already_absent',
+          detail: `${name} (${opts.scope})`,
+        });
+        continue;
+      }
+      if (opts.dryRun) {
+        results.push({
+          target: configPath,
+          action: 'skipped',
+          detail: `Would disconnect ${name} (${opts.scope})`,
+        });
+        continue;
+      }
+      try {
+        for (const key of keys) {
+          const removed = runOrchestratorCli(aoCli, ['connector', 'remove', key]);
+          if (!removed.ok) throw new Error(removed.error ?? `Could not remove connector ${key}`);
+        }
+        results.push({ target: configPath, action: 'removed', detail: `${name} (${opts.scope})` });
+      } catch (err) {
+        results.push({
+          target: configPath,
+          action: 'skipped',
+          detail: `Error: ${(err as Error).message}`,
+        });
+      }
       continue;
     }
 
@@ -1465,6 +1614,9 @@ export const MCP_CLIENT_PICKUP: Record<DetectedMcpClient['name'], McpClientPicku
   // Config + MCP servers are connected once at startup; hot-reload is an open
   // feature request (anomalyco/opencode#39987).
   opencode: 'restart-session',
+  // Connectors are read when a session starts; sessions already open keep the
+  // connectors they started with (ao connector --help).
+  orchestrator: 'restart-session',
 };
 
 /**
@@ -1586,6 +1738,7 @@ export const ALL_MCP_CLIENT_NAMES: ReadonlyArray<DetectedMcpClient['name']> = [
   'zed',
   'kimi',
   'opencode',
+  'orchestrator',
 ];
 
 /**
@@ -1601,6 +1754,7 @@ const ALWAYS_GLOBAL_CLIENTS: ReadonlySet<DetectedMcpClient['name']> = new Set([
   'antigravity',
   'minimax-code',
   'kimi',
+  'orchestrator',
 ]);
 
 /**
@@ -1650,6 +1804,9 @@ function detectClientStatus(
 ): Omit<McpClientStatus, 'level' | 'configExists' | 'pickup' | 'hook'> {
   if (name === 'jetbrains-ai' || name === 'warp') {
     return { client: name, configPath: null, status: 'unmanageable' };
+  }
+  if (name === 'orchestrator') {
+    return detectOrchestratorStatus();
   }
   const configPath = getConfigPath(name, projectRoot, scope);
   if (!configPath) {
@@ -1784,6 +1941,41 @@ function detectClientStatus(
       return { client: name, configPath, status: 'stale', staleReason: reason };
     }
   }
+}
+
+/**
+ * Orchestrator status reads the daemon's connector list through the `ao`
+ * CLI. The connector config is daemon-owned, so "configured" means a `trace`
+ * connector whose command/args match the launcher shim; a lingering legacy
+ * `trace-mcp` connector reports `stale` / `legacy-key` like the JSON clients.
+ */
+function detectOrchestratorStatus(): Omit<
+  McpClientStatus,
+  'level' | 'configExists' | 'pickup' | 'hook'
+> {
+  const aoCli = resolveOrchestratorCli(getHome());
+  const configPath = aoCli ?? defaultOrchestratorCliPath(getHome());
+  if (!aoCli) return { client: 'orchestrator', configPath, status: 'missing' };
+  const listing = listOrchestratorConnectors(aoCli);
+  if (!listing.ok) return { client: 'orchestrator', configPath, status: 'missing' };
+  const trace = listing.connectors.find((c) => c.key === MCP_KEY);
+  const legacy = listing.connectors.find((c) => c.key === LEGACY_MCP_KEY);
+  if (!trace && !legacy) return { client: 'orchestrator', configPath, status: 'missing' };
+  if (legacy) {
+    return { client: 'orchestrator', configPath, status: 'stale', staleReason: 'legacy-key' };
+  }
+  const launcher = buildMcpEntry().command;
+  if (trace && orchestratorConnectorMatches(trace, launcher, ['serve'])) {
+    return { client: 'orchestrator', configPath, status: 'up_to_date' };
+  }
+  return {
+    client: 'orchestrator',
+    configPath,
+    status: 'stale',
+    staleReason: trace
+      ? pinpointOrchestratorConnectorDrift(trace, launcher, ['serve'])
+      : 'entry-missing',
+  };
 }
 
 function pinpointEntryDrift(configPath: string, expected: McpServerEntry): string {
@@ -2063,6 +2255,12 @@ export function getConfigPath(
       const projJsonc = path.join(projectRoot, 'opencode.jsonc');
       return fs.existsSync(projJsonc) ? projJsonc : path.join(projectRoot, 'opencode.json');
     }
+    case 'orchestrator':
+      // Connectors are managed through `ao connector` against the local
+      // daemon, not a config file trace-mcp writes. Status/config helpers
+      // resolve the CLI path directly so the launcher health scan never
+      // mistakes the binary for a JSON config.
+      return null;
     default:
       return null;
   }

@@ -18,7 +18,8 @@ export type DetectedMcpClientName =
   | 'minimax-code'
   | 'zed'
   | 'kimi'
-  | 'opencode';
+  | 'opencode'
+  | 'orchestrator';
 
 export interface DetectedMcpClient {
   name: DetectedMcpClientName;
@@ -47,4 +48,5 @@ export const MCP_CLIENT_DISPLAY_NAMES: Record<DetectedMcpClientName, string> = {
   zed: 'Zed',
   kimi: 'Kimi Code CLI',
   opencode: 'OpenCode',
+  orchestrator: 'Orchestrator',
 };

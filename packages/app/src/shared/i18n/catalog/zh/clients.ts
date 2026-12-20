@@ -3,6 +3,9 @@ export const clients = {
   refresh: '刷新客户端',
 
   supported: '支持的客户端',
+  searchClients: '搜索客户端',
+  noMatchingClientsTitle: '没有匹配的客户端',
+  noMatchingClientsSubtitle: '请尝试其他名称或配置路径。',
   sessions: '活跃会话',
   detecting: '正在检测客户端',
   loadingSessions: '正在加载会话',

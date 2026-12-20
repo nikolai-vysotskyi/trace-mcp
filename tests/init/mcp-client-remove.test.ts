@@ -37,6 +37,10 @@ beforeEach(async () => {
   vi.stubEnv('USERPROFILE', fakeHome);
   vi.stubEnv('APPDATA', path.join(fakeHome, 'AppData', 'Roaming'));
   vi.stubEnv('XDG_CONFIG_HOME', '');
+  vi.stubEnv('PATH', path.join(sandbox, 'empty-path'));
+  vi.stubEnv('AO_INSTALL_BIN_DIR', '');
+  vi.stubEnv('TRACE_MCP_AO_BIN', '');
+  vi.stubEnv('AO_DATA_DIR', path.join(fakeHome, '.ao', 'data'));
   vi.spyOn(os, 'homedir').mockReturnValue(fakeHome);
   vi.resetModules();
   ({ removeMcpClients, getMcpClientStatuses, getConfigPath } = await import(

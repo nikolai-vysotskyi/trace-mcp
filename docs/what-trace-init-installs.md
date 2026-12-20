@@ -2,7 +2,7 @@
 title: "What trace init installs — guard hooks, Read/Bash mirrors and client config"
 description: "What trace init writes to your machine and how to audit it: guard hooks, opt-in Read/Bash mirrors, the routing block, client config, tweakcc tiers."
 category: guides
-updated: 2026-11-08
+updated: 2026-12-20
 ---
 
 # What `trace init` installs
@@ -151,7 +151,7 @@ is a `bash` + `jq` pipeline, so it is not available on Windows yet.
 
 | What | Where | Notes |
 |---|---|---|
-| MCP server entry | each detected client's native config | JSON, TOML or YAML depending on the client — see [supported MCP clients](configuration.md#supported-mcp-clients) |
+| MCP server entry | each detected client's native config | JSON, TOML, YAML, or an Orchestrator connector (`ao connector add trace -- <launcher> serve`) depending on the client — see [supported MCP clients](configuration.md#supported-mcp-clients) |
 | Tool routing block | `CLAUDE.md` / `AGENTS.md` | Only the block it generated; your own prose is not rewritten |
 | IDE rules file | `.cursor/rules/trace.mdc`, `.windsurfrules` | The Cursor and Windsurf equivalent of the routing block |
 | Lifecycle hooks | `SessionStart`, `UserPromptSubmit`, `Stop`, `SessionEnd` | Inject decision memory across the session lifecycle instead of waiting for the agent to ask |
@@ -216,6 +216,7 @@ if it did not say so.
 | Claude Code | Everything on this page: hooks, the guard, the mirrors, the routing block, the `tweakcc` pairing |
 | Claw Code, Claude Desktop | The same hooks and tiers. `tweakcc` patches Claude Code's own installation, so the Max tier is offered here but the patch lands there |
 | Cursor, Windsurf | A rules file and the MCP entry — there is no hook equivalent in these tools |
+| Orchestrator (AO) | The MCP connector, which Orchestrator gives to every new agent session; the agents running inside it use their own host's door-two features |
 | Every other supported client | The MCP entry, plus whatever the tool descriptions carry |
 
 The startup audit itself is door one — it is an MCP tool, so any client that

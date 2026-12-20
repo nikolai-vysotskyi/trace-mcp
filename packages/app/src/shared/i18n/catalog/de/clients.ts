@@ -3,6 +3,9 @@ export const clients = {
   refresh: 'Clients aktualisieren',
 
   supported: 'Unterstützte Clients',
+  searchClients: 'Clients suchen',
+  noMatchingClientsTitle: 'Keine passenden Clients',
+  noMatchingClientsSubtitle: 'Versuche einen anderen Namen oder Konfigurationspfad.',
   sessions: 'Aktive Sitzungen',
   detecting: 'Clients werden erkannt',
   loadingSessions: 'Sitzungen werden geladen',

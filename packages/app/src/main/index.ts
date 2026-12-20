@@ -468,10 +468,10 @@ ipcMain.handle(
           // attention" warning by design — but this call configures ONE
           // client, so a refusal is the whole result, not a footnote. Without
           // this the Connect button for a running Claude.app spins and stays
-          // Connect with nothing said anywhere (TRA-1645).
-          const refusal = `${stdout ?? ''}\n${stderr ?? ''}`.match(
-            /Error: Claude\.app is running[^\n]*|Error: Write was overwritten by Claude[^\n]*/,
-          );
+          // Connect with nothing said anywhere (TRA-1645). The same applies
+          // to any other refused client write (e.g. Orchestrator's missing
+          // `ao` CLI), which carries the same `Error:` marker.
+          const refusal = `${stdout ?? ''}\n${stderr ?? ''}`.match(/Error:[^\r\n]*/);
           if (refusal) {
             resolve({ ok: false, error: refusal[0].trim() });
             return;
