@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.48.1](https://github.com/nikolai-vysotskyi/trace-mcp/compare/v3.48.0...v3.48.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* **app:** fix clients search field height and keep no trace-mcp label intact ([#2015](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2015)) ([f679218](https://github.com/nikolai-vysotskyi/trace-mcp/commit/f67921839612b09d353a1505b599e30c8ae90943))
+
 ## [3.48.0](https://github.com/nikolai-vysotskyi/trace-mcp/compare/v3.47.0...v3.48.0) (2026-12-20)
 
 
