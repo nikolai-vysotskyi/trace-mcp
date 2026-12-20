@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.48.0](https://github.com/nikolai-vysotskyi/trace-mcp/compare/v3.47.0...v3.48.0) (2026-12-20)
+
+
+### Features
+
+* **clients:** add Orchestrator (AO) support and client search ([#2012](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2012)) ([2185909](https://github.com/nikolai-vysotskyi/trace-mcp/commit/2185909f31a81ab78ac79c85a75b36ae5a153c6b))
+
+
+### Bug Fixes
+
+* **app:** align Benchmark Lab empty state with Dashboard nav ([#2014](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2014)) ([8c537d2](https://github.com/nikolai-vysotskyi/trace-mcp/commit/8c537d2e02af779c2ecdadc2028779e6f3dd7e14))
+* **app:** clarify Benchmark Lab labels and trim summary copy ([#2010](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2010)) ([6282c8f](https://github.com/nikolai-vysotskyi/trace-mcp/commit/6282c8f5cb590614428fce14f5d3b37333832a65))
+* **app:** localize remaining hardcoded and untranslated strings ([#2011](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2011)) ([8fd262e](https://github.com/nikolai-vysotskyi/trace-mcp/commit/8fd262e2cb93d194f042bcfbb6c00f35837b96f6))
+
 ## [3.47.0](https://github.com/nikolai-vysotskyi/trace-mcp/compare/v3.46.0...v3.47.0) (2026-12-20)
 
 
