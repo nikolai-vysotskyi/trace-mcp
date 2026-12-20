@@ -11,6 +11,12 @@ describe('lab arms', () => {
     expect(getLabArm('file-reading')?.tools).toEqual([]);
   });
 
+  it('names the baseline as no trace-mcp and the presets as presets', () => {
+    expect(getLabArm('file-reading')?.label).toBe('File reading — no trace-mcp (baseline)');
+    expect(getLabArm('minimal')?.label).toBe('minimal preset');
+    expect(getLabArm('standard')?.label).toBe('standard preset');
+  });
+
   it('preset arms stay subsets of the shipped presets they are named after', () => {
     for (const id of ['minimal', 'standard'] as const) {
       const preset = TOOL_PRESETS[id];

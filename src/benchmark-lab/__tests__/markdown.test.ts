@@ -76,10 +76,12 @@ function fakeRun(): LabRun {
 describe('lab markdown export', () => {
   it('renders the arm table with provenance, not prose', () => {
     const md = renderLabMarkdown(fakeRun());
-    // Aggregate table
-    expect(md).toContain('| minimal | 200 | 1 | 1/1 | −80.0% | $0.0006 |');
-    expect(md).toContain('| standard | 350 | 2 | 1/1 | −65.0% | $0.0011 |');
-    expect(md).toContain('| file-reading | 1,000 | 1 | 1/1 | — (control) | $0.0030 |');
+    // Aggregate table: modes named in full, savings direction spelled out.
+    expect(md).toContain('| minimal preset | 200 | 1 | 1/1 | 80.0% saved | $0.0006 |');
+    expect(md).toContain('| standard preset | 350 | 2 | 1/1 | 65.0% saved | $0.0011 |');
+    expect(md).toContain(
+      '| File reading — no trace-mcp (baseline) | 1,000 | 1 | 1/1 | — (baseline) | $0.0030 |',
+    );
     // Per-fixture rows
     expect(md).toContain('| fx-one | symbol | 1,000/✓ | 200/✓ | 350/✓ |');
     // Provenance: date, build, battery hash — the re-run contract.
@@ -103,8 +105,8 @@ describe('lab markdown export', () => {
     run.aggregates[1] = { ...run.aggregates[1], savings_vs_baseline_pct: 12.3 };
     const md = renderLabMarkdown(run);
     expect(md).toContain(
-      '- minimal answered 1/1 questions (file reading: 1/1). On the 1 question both answered, ' +
-        "minimal spent 200 tokens to file reading's 1,000 (−80.0%).",
+      '- minimal preset answered 1/1 questions (baseline: 1/1). On the 1 question both answered, ' +
+        "minimal preset spent 200 tokens to the baseline's 1,000 (80.0% saved).",
     );
     expect(md).toContain('Per-fixture cells are `tokens/✓`');
     // The export names the project, never the machine-local checkout path.
@@ -175,12 +177,14 @@ describe('lab markdown export', () => {
       },
     ];
     const md = renderLabMarkdown(run);
-    expect(md).toContain('| minimal | 1 | 1 | 0/1 | — (not comparable) | $0.0000 |');
-    expect(md).toContain('No question was answered by both arms');
-    expect(md).toContain('Warning: every code question (1) was missed by every arm');
-    expect(md).toContain('- 01-search-indexer-entry-point · minimal: search returned nothing');
+    expect(md).toContain('| minimal preset | 1 | 1 | 0/1 | — (not comparable) | $0.0000 |');
+    expect(md).toContain('No question was answered by both');
+    expect(md).toContain('Warning: every code question (1) was missed by every mode');
     expect(md).toContain(
-      '- 01-search-indexer-entry-point · file-reading: unresolved files: src/indexer/pipeline.ts',
+      '- 01-search-indexer-entry-point · minimal preset: search returned nothing',
+    );
+    expect(md).toContain(
+      '- 01-search-indexer-entry-point · File reading — no trace-mcp (baseline): unresolved files: src/indexer/pipeline.ts',
     );
     // No machine-local path survives into the copyable export.
     expect(md).not.toContain('/somewhere/thewed');
@@ -210,11 +214,19 @@ describe('lab markdown export', () => {
       note: 'looked in /opt/private-builds/secret-area/pipeline.ts',
     };
     const md = renderLabMarkdown(run);
-    expect(md).toContain('- fx-one · minimal: runner error');
+    expect(md).toContain('- fx-one · minimal preset: runner error');
     expect(md).not.toContain('/custom-tmp');
     expect(md).not.toContain('mkdtemp');
     // A stray absolute path in an ordinary note keeps only its basename.
-    expect(md).toContain('- fx-one · standard: looked in pipeline.ts');
+    expect(md).toContain('- fx-one · standard preset: looked in pipeline.ts');
     expect(md).not.toContain('/opt/private-builds');
+  });
+
+  it('omits the commit suffix when the build commit is unknown', () => {
+    const run = fakeRun();
+    run.measured_build = { version: '3.47.0', commit: 'unknown' };
+    const md = renderLabMarkdown(run);
+    expect(md).toContain('at build 3.47.0 on `proj`');
+    expect(md).not.toContain('@unknown');
   });
 });

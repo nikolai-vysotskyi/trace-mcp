@@ -16,7 +16,8 @@
  */
 
 import os from 'node:os';
-import type { LabRun } from './runner.js';
+import { getLabArm } from './arms.js';
+import { formatMeasuredBuild, type LabRun } from './runner.js';
 
 const fmt = (n: number): string => n.toLocaleString('en-US');
 
@@ -71,12 +72,19 @@ function exportNote(note: string | undefined, projectRoot: string): string {
   return redactLocalPaths(note, projectRoot);
 }
 
+/** Display label for an arm id ("File reading — no trace-mcp (baseline)",
+ *  "minimal preset", …); unknown ids pass through. */
+function armLabel(arm: string): string {
+  return getLabArm(arm)?.label ?? arm;
+}
+
 function savingsCell(arm: string, savings: number | null, hasControl: boolean): string {
-  if (arm === 'file-reading') return '— (control)';
-  if (!hasControl) return '— (no control arm)';
+  if (arm === 'file-reading') return '— (baseline)';
+  if (!hasControl) return '— (no baseline)';
   if (savings === null) return '— (not comparable)';
-  const sign = savings > 0 ? '−' : '+';
-  return `${sign}${Math.abs(savings).toFixed(1)}%`;
+  if (savings > 0) return `${savings.toFixed(1)}% saved`;
+  if (savings < 0) return `${Math.abs(savings).toFixed(1)}% more`;
+  return '0.0%';
 }
 
 /**
@@ -128,7 +136,7 @@ export function renderLabMarkdown(run: LabRun): string {
   lines.push('');
   lines.push(
     `Measured ${run.started_at.slice(0, 10)} at build ` +
-      `${run.measured_build.version}@${run.measured_build.commit}` +
+      `${formatMeasuredBuild(run.measured_build)}` +
       `${run.measured_build.dirty ? ' (dirty tree)' : ''} ` +
       `on \`${projectLabel(run.project_root)}\`, ` +
       `battery \`${run.battery.source}\` (${run.battery.fixture_count} fixtures, ` +
@@ -137,11 +145,15 @@ export function renderLabMarkdown(run: LabRun): string {
       `Tokens are exact (o200k_base), not estimated.`,
   );
   lines.push('');
-  lines.push('| arm | tokens | calls | success | vs file-reading | cost (USD) |');
-  lines.push('|-----|-------:|------:|--------:|----------------:|----------:|');
+  lines.push(
+    '| mode | tokens returned | tool calls | questions answered | token savings vs baseline | cost (USD) |',
+  );
+  lines.push(
+    '|------|----------------:|-----------:|---------------------:|--------------------------:|----------:|',
+  );
   for (const a of run.aggregates) {
     lines.push(
-      `| ${a.arm} | ${fmt(a.total_tokens)} | ${fmt(a.total_calls)} | ` +
+      `| ${armLabel(a.arm)} | ${fmt(a.total_tokens)} | ${fmt(a.total_calls)} | ` +
         `${a.success_count}/${a.fixtures} | ${savingsCell(a.arm, effectiveSavings(run, a.arm, a.savings_vs_baseline_pct), !!control)} | ` +
         `$${a.cost_usd.toFixed(4)} |`,
     );
@@ -149,17 +161,18 @@ export function renderLabMarkdown(run: LabRun): string {
   lines.push('');
 
   // The verdict, in words: answering is the headline, tokens the footnote.
-  // `vs file-reading` above is computed over the questions both arms
+  // Token savings above is computed over the questions both modes
   // answered; totals over different answered sets are not comparable.
   if (control) {
     for (const a of run.aggregates) {
       if (a.arm === 'file-reading') continue;
+      const label = armLabel(a.arm);
       const paired = pairedComparison(run, a.arm);
       if (paired.count === 0) {
         lines.push(
-          `- ${a.arm} answered ${a.success_count}/${a.fixtures} questions ` +
-            `(file reading: ${control.success_count}/${control.fixtures}). ` +
-            `No question was answered by both arms, so their token costs are not comparable.`,
+          `- ${label} answered ${a.success_count}/${a.fixtures} questions ` +
+            `(baseline: ${control.success_count}/${control.fixtures}). ` +
+            `No question was answered by both, so their token costs are not comparable.`,
         );
       } else {
         const pct =
@@ -168,12 +181,17 @@ export function renderLabMarkdown(run: LabRun): string {
             : Math.round(
                 ((paired.controlTokens - paired.armTokens) / paired.controlTokens) * 1000,
               ) / 10;
+        const savings =
+          pct === null || pct === 0
+            ? ''
+            : pct > 0
+              ? ` (${pct.toFixed(1)}% saved)`
+              : ` (${Math.abs(pct).toFixed(1)}% more)`;
         lines.push(
-          `- ${a.arm} answered ${a.success_count}/${a.fixtures} questions ` +
-            `(file reading: ${control.success_count}/${control.fixtures}). ` +
+          `- ${label} answered ${a.success_count}/${a.fixtures} questions ` +
+            `(baseline: ${control.success_count}/${control.fixtures}). ` +
             `On the ${paired.count} question${paired.count === 1 ? '' : 's'} both answered, ` +
-            `${a.arm} spent ${fmt(paired.armTokens)} tokens to file reading's ${fmt(paired.controlTokens)}` +
-            `${pct === null ? '' : ` (${pct > 0 ? '−' : '+'}${Math.abs(pct).toFixed(1)}%)`}.`,
+            `${label} spent ${fmt(paired.armTokens)} tokens to the baseline's ${fmt(paired.controlTokens)}${savings}.`,
         );
       }
     }
@@ -187,7 +205,7 @@ export function renderLabMarkdown(run: LabRun): string {
   const anyCodeSuccess = codeFixtures.some((r) => run.arms.some((arm) => r.arms[arm]?.success));
   if (codeFixtures.length > 0 && !anyCodeSuccess) {
     lines.push(
-      `Warning: every code question (${codeFixtures.length}) was missed by every arm. ` +
+      `Warning: every code question (${codeFixtures.length}) was missed by every mode. ` +
         `This battery asks about trace-mcp's own codebase; run it against the trace-mcp ` +
         `project — other projects answer none of the code questions.`,
     );
@@ -195,10 +213,12 @@ export function renderLabMarkdown(run: LabRun): string {
   }
 
   lines.push(
-    'Per-fixture cells are `tokens/✓` (tokens returned / found the expected answer) or `tokens/✗` (missed it).',
+    'Per-fixture cells are `tokens/✓` (tokens returned / expected answer found) or `tokens/✗` (expected answer not found). Kind: symbol = a code symbol to find, file = a file to include, decision = a recorded decision to retrieve.',
   );
   lines.push('');
-  lines.push('| fixture | kind | ' + run.arms.map((a) => `${a} (tok/success)`).join(' | ') + ' |');
+  lines.push(
+    '| fixture | kind | ' + run.arms.map((a) => `${armLabel(a)} (tokens/✓✗)`).join(' | ') + ' |',
+  );
   lines.push('|---------|------|' + run.arms.map(() => '-----------------').join('|') + '|');
   for (const r of run.results) {
     const cells = run.arms.map((arm) => {
@@ -215,7 +235,9 @@ export function renderLabMarkdown(run: LabRun): string {
     for (const arm of run.arms) {
       const m = r.arms[arm];
       if (m && !m.success)
-        failures.push(`- ${r.fixture_id} · ${arm}: ${exportNote(m.note, run.project_root)}`);
+        failures.push(
+          `- ${r.fixture_id} · ${armLabel(arm)}: ${exportNote(m.note, run.project_root)}`,
+        );
     }
   }
   if (failures.length > 0) {

@@ -1,9 +1,10 @@
 /**
  * Benchmark Lab — measured comparisons, run in the app (TRA-1951).
  *
- * Pick arms (file-reading control, minimal, standard), run the pinned
- * battery against the selected project's index, read the table, export the
- * markdown the docs pages quote. The renderer computes nothing: `POST
+ * Pick modes (the no-trace-mcp file-reading baseline, the minimal and
+ * standard presets), run the pinned battery against the selected project's
+ * index, read the table, export the markdown the docs pages quote. The
+ * renderer computes nothing: `POST
  * /api/benchmark-lab/run` measures, persists to `~/benchmark-runs`, and
  * returns the record every table below prints from.
  *
@@ -111,10 +112,77 @@ function compact(n: number): string {
   return formatNumber(n);
 }
 
-function savingsCell(savings: number | null, controlNote: string): string {
-  if (savings === null) return `— (${controlNote})`;
-  const sign = savings > 0 ? '−' : '+';
-  return `${sign}${Math.abs(savings).toFixed(1)}%`;
+type Translate = (key: string, options?: Record<string, unknown>) => string;
+
+/** Display name for a known arm id; unknown ids fall back (picker: the
+ *  daemon label, result tables: the id itself). */
+export function armDisplayLabel(arm: string, t: Translate, fallback: string = arm): string {
+  switch (arm) {
+    case 'file-reading':
+      return t('armFileReading');
+    case 'minimal':
+      return t('armMinimal');
+    case 'standard':
+      return t('armStandard');
+    default:
+      return fallback;
+  }
+}
+
+/** Localized picker description for a known arm id; unknown arms fall back
+ *  to the daemon-provided description. */
+export function armDescription(arm: string, t: Translate, fallback: string): string {
+  switch (arm) {
+    case 'file-reading':
+      return t('armFileReadingDesc');
+    case 'minimal':
+      return t('armMinimalDesc');
+    case 'standard':
+      return t('armStandardDesc');
+    default:
+      return fallback;
+  }
+}
+
+/** Savings wording with an obvious direction: "80.0% saved" / "12.0% more". */
+function formatSavings(savings: number, t: Translate): string {
+  const pct = `${Math.abs(savings).toFixed(1)}%`;
+  if (savings > 0) return t('savingsSaved', { pct });
+  if (savings < 0) return t('savingsMore', { pct });
+  return pct;
+}
+
+/** `version@commit`, omitting the suffix when the commit is unknown. */
+export function formatBuild(version: string, commit?: string | null): string {
+  return commit && commit !== 'unknown' ? `${version}@${commit}` : version;
+}
+
+/** A stored summary build string may still carry "@unknown" — drop it. */
+function stripUnknownBuild(build: string): string {
+  return build.endsWith('@unknown') ? build.slice(0, -'@unknown'.length) : build;
+}
+
+/** Readable fixture name from its slug id ("01-search-indexer" → "Search indexer"). */
+export function fixtureTitle(id: string): string {
+  const slug = id
+    .replace(/^\d+[-_]/, '')
+    .replace(/[-_]+/g, ' ')
+    .trim();
+  return slug ? slug.charAt(0).toUpperCase() + slug.slice(1) : id;
+}
+
+/** Plain-language label for a fixture kind; unknown kinds pass through. */
+export function fixtureKindLabel(kind: string, t: Translate): string {
+  switch (kind) {
+    case 'symbol':
+      return t('kindSymbol');
+    case 'file':
+      return t('kindFile');
+    case 'decision':
+      return t('kindDecision');
+    default:
+      return kind;
+  }
 }
 
 /** Last path segment of a project root, separator-agnostic. */
@@ -302,7 +370,7 @@ export function BenchmarkLab() {
                 fixture_count: run.battery.fixture_count,
                 fixtures_sha: run.battery.fixtures_sha,
                 arms: run.arms,
-                build: `${run.measured_build.version}@${run.measured_build.commit}`,
+                build: formatBuild(run.measured_build.version, run.measured_build.commit),
                 aggregates: run.aggregates,
               },
               ...prev,
@@ -442,14 +510,16 @@ export function BenchmarkLab() {
                             <Checkbox
                               checked={pickedArms.includes(arm.id)}
                               onChange={(next) => toggleArm(arm.id, next)}
-                              aria-label={arm.label}
+                              aria-label={armDisplayLabel(arm.id, t, arm.label)}
                               disabled={running}
                             />
                             <span>
-                              <span className="font-medium">{arm.label}</span>
+                              <span className="font-medium">
+                                {armDisplayLabel(arm.id, t, arm.label)}
+                              </span>
                               <span style={{ color: 'var(--label-secondary)' }}>
                                 {' '}
-                                — {arm.description}
+                                — {armDescription(arm.id, t, arm.description)}
                               </span>
                             </span>
                           </label>
@@ -506,8 +576,8 @@ export function BenchmarkLab() {
                       {runs.map((r, i) => (
                         <ListRow
                           key={r.run_id}
-                          label={`${r.started_at.slice(0, 10)} · ${r.build} · ${r.arms.join('+')}`}
-                          value={`${r.fixture_count} fixtures`}
+                          label={`${r.started_at.slice(0, 10)} · ${stripUnknownBuild(r.build)} · ${r.arms.map((arm) => armDisplayLabel(arm, t)).join(' + ')}`}
+                          value={t('fixturesCount', { count: formatNumber(r.fixture_count) })}
                           last={i === runs.length - 1}
                         />
                       ))}
@@ -576,7 +646,7 @@ function LabResult({
                   a.arm === 'file-reading' ? null : effectiveSavings(run, a);
                 return (
                   <tr key={a.arm} className="border-t" style={{ borderColor: 'var(--separator)' }}>
-                    <td className="py-2 pr-3 font-medium">{a.arm}</td>
+                    <td className="py-2 pr-3 font-medium">{armDisplayLabel(a.arm, t)}</td>
                     <td className="py-2 pr-3 text-right tabular-nums">{compact(a.total_tokens)}</td>
                     <td className="py-2 pr-3 text-right tabular-nums">{formatNumber(a.total_calls)}</td>
                     <td className="py-2 pr-3 text-right tabular-nums">
@@ -584,10 +654,10 @@ function LabResult({
                     </td>
                     <td className="py-2 pr-3 text-right tabular-nums">
                       {a.arm === 'file-reading'
-                        ? savingsCell(null, t('controlNote'))
+                        ? `— (${t('controlNote')})`
                         : savings === null
                           ? '—'
-                          : savingsCell(savings, t('controlNote'))}
+                          : formatSavings(savings, t)}
                     </td>
                     <td className="py-2 text-right tabular-nums">${a.cost_usd.toFixed(4)}</td>
                   </tr>
@@ -596,14 +666,18 @@ function LabResult({
             </tbody>
           </table>
           <p
-            className="pt-3 text-[11px] leading-[15px]"
+            className="pt-2 text-[11px] leading-[15px]"
+            style={{ color: 'var(--label-secondary)' }}
+          >
+            {t('tableNote')}
+          </p>
+          <p
+            className="pt-1 text-[11px] leading-[15px]"
             style={{ color: 'var(--label-secondary)' }}
           >
             {t('provenance', {
               date: run.started_at.slice(0, 10),
-              build: `${run.measured_build.version}@${run.measured_build.commit}`,
-              sha: run.battery.fixtures_sha,
-              project: run.project_root,
+              build: run.measured_build.version,
             })}
           </p>
           {run.aggregates
@@ -611,33 +685,33 @@ function LabResult({
             .map((a) => {
               const control = run.aggregates.find((x) => x.arm === 'file-reading');
               const paired = pairedComparison(run, a.arm);
+              const savings = effectiveSavings(run, a);
+              const label = armDisplayLabel(a.arm, t);
               return (
                 <p
                   key={a.arm}
-                  className="pt-2 text-[12px] leading-[16px]"
+                  className="pt-1 text-[12px] leading-[16px]"
                   style={{ color: 'var(--label-secondary)' }}
                 >
                   {!control
                     ? t('verdictNoControl', {
-                        arm: a.arm,
+                        arm: label,
                         success: formatNumber(a.success_count),
                         fixtures: formatNumber(a.fixtures),
                       })
-                    : paired.count === 0 || paired.controlTokens === 0
+                    : paired.count === 0 || paired.controlTokens === 0 || savings === null
                       ? t('verdictNone', {
-                          arm: a.arm,
+                          arm: label,
                           success: formatNumber(a.success_count),
                           fixtures: formatNumber(a.fixtures),
-                          control: formatNumber(control.success_count),
                         })
                       : t('verdictPaired', {
-                        arm: a.arm,
-                        success: formatNumber(a.success_count),
-                        fixtures: formatNumber(a.fixtures),
-                        control: formatNumber(control.success_count),
-                        comparable: formatNumber(paired.count),
-                        pct: `${formatNumber(Math.round((paired.armTokens / paired.controlTokens) * 1000) / 10)}%`,
-                      })}
+                          arm: label,
+                          success: formatNumber(a.success_count),
+                          fixtures: formatNumber(a.fixtures),
+                          comparable: formatNumber(paired.count),
+                          savings: formatSavings(savings, t),
+                        })}
                 </p>
               );
             })}
@@ -654,10 +728,16 @@ function LabResult({
       <Card>
         <div className="px-3 py-3 overflow-x-auto">
           <p
-            className="pb-2 text-[11px] leading-[15px]"
+            className="pb-1 text-[11px] leading-[15px]"
             style={{ color: 'var(--label-secondary)' }}
           >
             {t('fixtureLegend')}
+          </p>
+          <p
+            className="pb-2 text-[11px] leading-[15px]"
+            style={{ color: 'var(--label-secondary)' }}
+          >
+            {t('fixtureKinds')}
           </p>
           <table className="w-full text-[12px] leading-[16px]" style={{ color: 'var(--label)' }}>
             <thead>
@@ -665,7 +745,7 @@ function LabResult({
                 <th className="text-left font-semibold pb-2 pr-3">{t('tableFixture')}</th>
                 {run.arms.map((arm) => (
                   <th key={arm} className="text-right font-semibold pb-2 pr-3 tabular-nums last:pr-0">
-                    {arm}
+                    {armDisplayLabel(arm, t)}
                   </th>
                 ))}
               </tr>
@@ -677,9 +757,12 @@ function LabResult({
                   className="border-t"
                   style={{ borderColor: 'var(--separator)' }}
                 >
-                  <td className="py-1.5 pr-3">
-                    {r.fixture_id}{' '}
-                    <span style={{ color: 'var(--label-secondary)' }}>· {r.kind}</span>
+                  <td className="py-1.5 pr-3" title={r.fixture_id}>
+                    <span className="font-medium">{fixtureTitle(r.fixture_id)}</span>{' '}
+                    <span style={{ color: 'var(--label-secondary)' }}>
+                      {r.query ? `“${r.query}” · ` : ''}
+                      {fixtureKindLabel(r.kind, t)}
+                    </span>
                   </td>
                   {run.arms.map((arm, i) => {
                     const m = r.arms[arm];
@@ -689,7 +772,7 @@ function LabResult({
                         title={!m?.success && m?.note ? m.note : undefined}
                         className={`py-1.5 text-right tabular-nums ${i === run.arms.length - 1 ? '' : 'pr-3'}`}
                       >
-                        {m ? `${compact(m.tokens)}/${m.success ? '✓' : '✗'}` : '—'}
+                        {m ? `${compact(m.tokens)} ${m.success ? '✓' : '✗'}` : '—'}
                         {!m?.success && m?.note && (
                           <div
                             className="text-[10px] leading-[13px] font-normal"

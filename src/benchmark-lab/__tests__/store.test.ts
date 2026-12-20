@@ -54,6 +54,18 @@ describe('lab run store', () => {
     expect(full?.battery.fixtures_sha).toBe('abc123');
   });
 
+  it('summarizes an unknown build commit without the "@unknown" suffix', () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'trace-lab-store-'));
+    saveLabRun(
+      {
+        ...fakeRun('lab-20260926-000000-aaaaaa'),
+        measured_build: { version: '3.47.0', commit: 'unknown' },
+      },
+      home,
+    );
+    expect(listLabRuns(home)[0].build).toBe('3.47.0');
+  });
+
   it('lists newest first and skips corrupt files', () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'trace-lab-store-'));
     saveLabRun(

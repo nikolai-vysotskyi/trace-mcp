@@ -612,6 +612,14 @@ export function measuredBuildInfo(): { version: string; commit: string; dirty?: 
   return dirty ? { version, commit, dirty } : { version, commit };
 }
 
+/** `version@commit` for display, omitting the suffix when it is unknown, so
+ *  a packaged build without a checkout never prints "@unknown". */
+export function formatMeasuredBuild(build: { version: string; commit?: string }): string {
+  return build.commit && build.commit !== 'unknown'
+    ? `${build.version}@${build.commit}`
+    : build.version;
+}
+
 function makeRunId(startedAt: Date): string {
   const stamp = startedAt.toISOString().replace(/[-:]/g, '').replace(/\..+$/, '').replace('T', '-');
   // Uniqueness suffix only, never a secret — but Math.random() trips the
