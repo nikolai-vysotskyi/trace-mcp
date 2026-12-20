@@ -126,11 +126,25 @@ export function projectBasename(root: string): string {
  * The battery's questions are about trace-mcp's own codebase, so the run
  * should default to the trace-mcp project when one is registered — not to
  * whichever project happens to be first in the daemon's list (the default
- * that produced a 0/6 "benchmark" against an unrelated project).
+ * that produced a 0/6 "benchmark" against an unrelated project). An exact
+ * `trace-mcp` basename wins over similarly named projects (`trace-mcp-docs`
+ * registered first must not shadow the checkout itself); the substring
+ * match is only a fallback for worktree-style names.
  */
 export function defaultLabProject(projects: { root: string }[]): string | null {
-  const own = projects.find((p) => projectBasename(p.root).includes('trace-mcp'));
-  return (own ?? projects[0])?.root ?? null;
+  const exact = projects.find((p) => projectBasename(p.root) === 'trace-mcp');
+  const similar = projects.find((p) => projectBasename(p.root).includes('trace-mcp'));
+  return (exact ?? similar ?? projects[0])?.root ?? null;
+}
+
+/**
+ * Whether a selection is verifiably the battery's own project. Anything
+ * short of an exact `trace-mcp` basename (a `trace-mcp-docs` sibling, a
+ * worktree, an unrelated project) is unverified and gets the setup
+ * warning — the substring alone must not silence it.
+ */
+export function isVerifiedLabProject(root: string): boolean {
+  return projectBasename(root) === 'trace-mcp';
 }
 
 /** Paired comparison derived from a run's per-fixture results: fixtures
@@ -399,7 +413,7 @@ export function BenchmarkLab() {
                             ))}
                           </select>
                         )}
-                        {project && !projectBasename(project).includes('trace-mcp') && (
+                        {project && !isVerifiedLabProject(project) && (
                           <span
                             className="text-[12px] leading-[16px]"
                             style={{ color: 'var(--status-orange)' }}

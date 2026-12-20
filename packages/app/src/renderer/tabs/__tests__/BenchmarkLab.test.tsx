@@ -12,6 +12,7 @@ import {
   BenchmarkLab,
   defaultLabProject,
   effectiveSavings,
+  isVerifiedLabProject,
 } from '../BenchmarkLab';
 
 const ARMS = {
@@ -223,6 +224,16 @@ describe('BenchmarkLab', () => {
       '/Users/me/general/thewed',
     );
     expect(defaultLabProject([])).toBeNull();
+    // A similarly named project registered first must not shadow the
+    // checkout itself: exact basename beats the substring fallback.
+    expect(
+      defaultLabProject([{ root: '/work/trace-mcp-docs' }, { root: '/work/trace-mcp' }]),
+    ).toBe('/work/trace-mcp');
+    expect(defaultLabProject([{ root: '/work/trace-mcp-docs' }])).toBe('/work/trace-mcp-docs');
+    // Only the exact basename counts as verified for the setup warning.
+    expect(isVerifiedLabProject('/work/trace-mcp')).toBe(true);
+    expect(isVerifiedLabProject('/work/trace-mcp-docs')).toBe(false);
+    expect(isVerifiedLabProject('/work/trace-mcp-5')).toBe(false);
   });
 
   it('recomputes savings over paired successes for runs stored before the daemon did', () => {

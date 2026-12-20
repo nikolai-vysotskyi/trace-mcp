@@ -48,7 +48,27 @@ function redactLocalPaths(text: string, projectRoot: string): string {
     out = out.split(`${home}/`).join('~/');
     out = out.split(home).join('~');
   }
+  // Anything still wearing an absolute path (a temp dir outside both the
+  // home and the checkout, say) keeps only its final segment. The leading
+  // boundary keeps relative paths like `src/indexer/pipeline.ts` intact.
+  out = out.replace(/(^|[\s'":(])\/(?:[\w.\-]+\/)+[\w.\-]+/g, (_match, prefix) => {
+    const match = String(_match);
+    return `${String(prefix)}${match.split('/').pop() ?? match}`;
+  });
   return out;
+}
+
+/**
+ * How a failure note prints in the export. Caught runner exceptions are
+ * stored verbatim as `error: …` and Node messages embed the absolute path
+ * they failed on — outside every prefix above — so they collapse to a
+ * generic phrase here; the stored run (and the app's local view) keeps
+ * the original diagnostic.
+ */
+function exportNote(note: string | undefined, projectRoot: string): string {
+  if (!note) return 'missed the expected answer';
+  if (note.startsWith('error:')) return 'runner error';
+  return redactLocalPaths(note, projectRoot);
 }
 
 function savingsCell(arm: string, savings: number | null, hasControl: boolean): string {
@@ -195,9 +215,7 @@ export function renderLabMarkdown(run: LabRun): string {
     for (const arm of run.arms) {
       const m = r.arms[arm];
       if (m && !m.success)
-        failures.push(
-          `- ${r.fixture_id} · ${arm}: ${redactLocalPaths(m.note ?? 'missed the expected answer', run.project_root)}`,
-        );
+        failures.push(`- ${r.fixture_id} · ${arm}: ${exportNote(m.note, run.project_root)}`);
     }
   }
   if (failures.length > 0) {

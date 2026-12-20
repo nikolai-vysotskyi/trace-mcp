@@ -186,4 +186,35 @@ describe('lab markdown export', () => {
     expect(md).not.toContain('/somewhere/thewed');
     expect(md).toContain('on `thewed`');
   });
+
+  it('keeps raw runner exceptions out of the export', () => {
+    // A caught exception is stored as `error: <Node message>`, which embeds
+    // the absolute temp path it failed on — outside the checkout and the
+    // home directory. The export must render a generic phrase, not the
+    // diagnostic (the stored run keeps it for the local view).
+    const run = fakeRun();
+    run.results[0].arms['minimal'] = {
+      calls: 0,
+      tokens: 0,
+      success: false,
+      ms: 1,
+      recall_at_k: null,
+      note: "error: EACCES: permission denied, mkdtemp '/custom-tmp/trace-lab-decision-abc123'",
+    };
+    run.results[0].arms['standard'] = {
+      calls: 1,
+      tokens: 3,
+      success: false,
+      ms: 1,
+      recall_at_k: 0,
+      note: 'looked in /opt/private-builds/secret-area/pipeline.ts',
+    };
+    const md = renderLabMarkdown(run);
+    expect(md).toContain('- fx-one · minimal: runner error');
+    expect(md).not.toContain('/custom-tmp');
+    expect(md).not.toContain('mkdtemp');
+    // A stray absolute path in an ordinary note keeps only its basename.
+    expect(md).toContain('- fx-one · standard: looked in pipeline.ts');
+    expect(md).not.toContain('/opt/private-builds');
+  });
 });
