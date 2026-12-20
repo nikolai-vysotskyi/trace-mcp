@@ -601,7 +601,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">BENCHMARKS</span>
-<time class="article-card-date">2026-12-18</time>
+<time class="article-card-date">2026-12-20</time>
 </div>
 <h3 class="article-card-title"><a href="/perf/response-tokens/">Tool response token cost</a></h3>
 <p class="article-card-desc">What trace-mcp tool responses cost in tokens, per tool, weighted by real call volume — including the ones that cost more than the reads they replace.</p>
@@ -824,7 +824,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">CONCEPTS</span>
-<time class="article-card-date">2026-10-19</time>
+<time class="article-card-date">2026-12-20</time>
 </div>
 <h3 class="article-card-title"><a href="/privacy.html">Privacy — what trace-mcp sends, and how to turn it off</a></h3>
 <p class="article-card-desc">Everything trace-mcp sends off your machine: one anonymous daily ping, its complete field list, both opt-outs, and how to delete the local state it keeps.</p>
