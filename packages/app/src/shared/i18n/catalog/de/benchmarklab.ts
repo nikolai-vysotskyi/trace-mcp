@@ -3,7 +3,7 @@ export const benchmarklab = {
   refresh: 'Aktualisieren',
   sectionSetup: 'Einrichtung',
   projectLabel: 'Projekt',
-  noProjects: 'Noch keine Projekte — zuerst in Workspace hinzufügen.',
+  noProjects: 'Noch keine Projekte — zuerst im Dashboard hinzufügen.',
   wrongProject:
     'Diese Batterie fragt nach dem trace-mcp-Code selbst (IndexingPipeline, gatherContext…). Wählen Sie das trace-mcp-Projekt — andere Projekte verpassen jede Codefrage.',
   armsLabel: 'Modi',

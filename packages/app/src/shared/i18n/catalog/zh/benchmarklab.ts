@@ -3,7 +3,7 @@ export const benchmarklab = {
   refresh: '刷新',
   sectionSetup: '设置',
   projectLabel: '项目',
-  noProjects: '暂无项目 — 请先在 工作区 中添加。',
+  noProjects: '暂无项目 — 请先在仪表板中添加。',
   wrongProject:
     '此测试集询问的是 trace-mcp 本身的代码（IndexingPipeline、gatherContext…）。请选择 trace-mcp 项目——其他项目会错过所有代码问题。',
   armsLabel: '模式',
