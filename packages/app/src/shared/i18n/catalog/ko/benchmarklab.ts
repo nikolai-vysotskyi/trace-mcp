@@ -1,9 +1,9 @@
 export const benchmarklab = {
-  title: 'Benchmark Lab',
+  title: '벤치마크',
   refresh: '새로고침',
   sectionSetup: '설정',
   projectLabel: '프로젝트',
-  noProjects: '프로젝트가 없습니다 — Workspace에서 먼저 추가하세요.',
+  noProjects: '프로젝트가 없습니다 — Dashboard에서 먼저 추가하세요.',
   wrongProject:
     '이 배터리는 trace-mcp 자체 코드(IndexingPipeline, gatherContext…)에 대해 묻습니다. trace-mcp 프로젝트를 선택하세요. 다른 프로젝트에서는 모든 코드 질문을 놓칩니다.',
   armsLabel: '모드',
@@ -27,6 +27,10 @@ export const benchmarklab = {
   armFileReading: '파일 읽기 — trace-mcp 없음 (기준선)',
   armMinimal: 'minimal preset',
   armStandard: 'standard preset',
+  armFileReadingDesc: '디스크에서 원본 파일 읽기, 인덱스 없음 — trace-mcp 없이 같은 질문의 비용.',
+  armMinimalDesc: '제공 프리셋: 검색, 아웃라인, 단일 심볼 읽기.',
+  armStandardDesc: '제공 프리셋: 패킹된 컨텍스트 번들과 최고 히트 심볼 소스.',
+  fixturesCount: '픽스처 {{count}}개',
   tableNote: '도구 호출: trace-mcp 호출(기준선은 파일 읽기). 답변함: 기대한 답을 찾음.',
   savingsSaved: '{{pct}} 절감',
   savingsMore: '{{pct}} 더 많음',

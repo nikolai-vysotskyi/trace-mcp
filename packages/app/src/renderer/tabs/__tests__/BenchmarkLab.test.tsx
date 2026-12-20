@@ -129,9 +129,13 @@ describe('BenchmarkLab', () => {
   it('opens with the arm picker and an empty state', async () => {
     okReads();
     render(<BenchmarkLab />);
-    expect(await screen.findByRole('heading', { name: 'Benchmark Lab', level: 2 })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Benchmarks', level: 2 })).toBeTruthy();
     expect(screen.getByText('File reading — no trace-mcp (baseline)')).toBeTruthy();
     expect(screen.getByText('minimal preset')).toBeTruthy();
+    // Picker descriptions come from the catalog for known modes, not the
+    // daemon's untranslated strings.
+    expect(screen.getByText(/Shipped preset: search, outlines/)).toBeTruthy();
+    expect(screen.queryByText(/Default surface\./)).toBeNull();
     expect(await screen.findByText('No runs yet')).toBeTruthy();
   });
 

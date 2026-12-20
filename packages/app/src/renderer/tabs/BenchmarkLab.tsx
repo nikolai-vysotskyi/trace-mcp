@@ -129,6 +129,21 @@ export function armDisplayLabel(arm: string, t: Translate, fallback: string = ar
   }
 }
 
+/** Localized picker description for a known arm id; unknown arms fall back
+ *  to the daemon-provided description. */
+export function armDescription(arm: string, t: Translate, fallback: string): string {
+  switch (arm) {
+    case 'file-reading':
+      return t('armFileReadingDesc');
+    case 'minimal':
+      return t('armMinimalDesc');
+    case 'standard':
+      return t('armStandardDesc');
+    default:
+      return fallback;
+  }
+}
+
 /** Savings wording with an obvious direction: "80.0% saved" / "12.0% more". */
 function formatSavings(savings: number, t: Translate): string {
   const pct = `${Math.abs(savings).toFixed(1)}%`;
@@ -504,7 +519,7 @@ export function BenchmarkLab() {
                               </span>
                               <span style={{ color: 'var(--label-secondary)' }}>
                                 {' '}
-                                — {arm.description}
+                                — {armDescription(arm.id, t, arm.description)}
                               </span>
                             </span>
                           </label>
@@ -562,7 +577,7 @@ export function BenchmarkLab() {
                         <ListRow
                           key={r.run_id}
                           label={`${r.started_at.slice(0, 10)} · ${stripUnknownBuild(r.build)} · ${r.arms.map((arm) => armDisplayLabel(arm, t)).join(' + ')}`}
-                          value={`${r.fixture_count} fixtures`}
+                          value={t('fixturesCount', { count: formatNumber(r.fixture_count) })}
                           last={i === runs.length - 1}
                         />
                       ))}

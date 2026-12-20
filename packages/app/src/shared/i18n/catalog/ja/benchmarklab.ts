@@ -1,9 +1,9 @@
 export const benchmarklab = {
-  title: 'Benchmark Lab',
+  title: 'ベンチマーク',
   refresh: '更新',
   sectionSetup: '設定',
   projectLabel: 'プロジェクト',
-  noProjects: 'プロジェクトがありません — 先にWorkspaceで追加してください。',
+  noProjects: 'プロジェクトがありません — 先にDashboardで追加してください。',
   wrongProject:
     'このバッテリーは trace-mcp 自体のコード（IndexingPipeline、gatherContext…）について質問します。trace-mcp プロジェクトを選んでください。他のプロジェクトではコードに関する質問はすべて外れます。',
   armsLabel: 'モード',
@@ -27,6 +27,10 @@ export const benchmarklab = {
   armFileReading: 'ファイル読み取り — trace-mcpなし（ベースライン）',
   armMinimal: 'minimal preset',
   armStandard: 'standard preset',
+  armFileReadingDesc: 'ディスクからの生のファイル読み取り、インデックスなし — trace-mcpなしでの同じ質問のコスト。',
+  armMinimalDesc: '同梱プリセット：検索、アウトライン、単一シンボルの読み取り。',
+  armStandardDesc: '同梱プリセット：パック済みコンテキストと先頭ヒットのシンボルソース。',
+  fixturesCount: '{{count}}件',
   tableNote:
     'ツール呼び出し：trace-mcpの呼び出し（ベースラインではファイル読み取り）。回答済み：期待する回答が見つかったもの。',
   savingsSaved: '{{pct}}削減',

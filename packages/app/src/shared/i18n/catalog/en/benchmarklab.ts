@@ -1,18 +1,19 @@
-/* The Benchmark Lab screen: pick modes, run the pinned battery, read the
+/* The Benchmarks screen: pick modes, run the pinned battery, read the
    measured table (TRA-1951).
 
-   The picker descriptions arrive from the daemon untranslated. Mode names in
-   the results tables are mapped from the known arm ids to the labels below,
-   so a bare id (file-reading, minimal, standard) never reaches the reader.
-   The daemon's error strings likewise pass through untouched: they are
+   Mode names and picker descriptions are mapped from the known arm ids to
+   the labels below (unknown future arms fall back to the daemon strings),
+   so a bare id (file-reading, minimal, standard) and untranslated daemon
+   copy never reach the reader. The daemon's error strings likewise pass
+   through untouched behind the localized "Run failed" framing: they are
    technical diagnostics, not UI copy. */
 
 export const benchmarklab = {
-  title: 'Benchmark Lab',
+  title: 'Benchmarks',
   refresh: 'Refresh',
   sectionSetup: 'Setup',
   projectLabel: 'Project',
-  noProjects: 'No projects yet — add one in Workspace first.',
+  noProjects: 'No projects yet — add one in Dashboard first.',
   wrongProject:
     'This battery asks about the trace-mcp codebase itself (IndexingPipeline, gatherContext…). Pick the trace-mcp project — other projects miss every code question.',
   armsLabel: 'Modes',
@@ -36,6 +37,10 @@ export const benchmarklab = {
   armFileReading: 'File reading — no trace-mcp (baseline)',
   armMinimal: 'minimal preset',
   armStandard: 'standard preset',
+  armFileReadingDesc: 'Raw file reads from disk, no index — what the same questions cost without trace-mcp.',
+  armMinimalDesc: 'Shipped preset: search, outlines, single-symbol reads.',
+  armStandardDesc: 'Shipped preset: packed context envelopes plus symbol source on the top hit.',
+  fixturesCount: '{{count}} fixtures',
   tableNote:
     'Tool calls: trace-mcp calls (file reads for the baseline). Answered: expected answer found.',
   savingsSaved: '{{pct}} saved',

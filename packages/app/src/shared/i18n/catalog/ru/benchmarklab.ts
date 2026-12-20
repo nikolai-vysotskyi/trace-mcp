@@ -1,9 +1,9 @@
 export const benchmarklab = {
-  title: 'Benchmark Lab',
+  title: 'Бенчмарки',
   refresh: 'Обновить',
   sectionSetup: 'Настройка',
   projectLabel: 'Проект',
-  noProjects: 'Проектов пока нет — добавьте в Workspace.',
+  noProjects: 'Проектов пока нет — добавьте в Dashboard.',
   wrongProject:
     'Эта батарея спрашивает о самом коде trace-mcp (IndexingPipeline, gatherContext…). Выберите проект trace-mcp — у других проектов все кодовые вопросы будут пропущены.',
   armsLabel: 'Режимы',
@@ -27,6 +27,10 @@ export const benchmarklab = {
   armFileReading: 'Чтение файлов — без trace-mcp (baseline)',
   armMinimal: 'пресет minimal',
   armStandard: 'пресет standard',
+  armFileReadingDesc: 'Чтение сырых файлов с диска без индекса — во сколько те же вопросы обходятся без trace-mcp.',
+  armMinimalDesc: 'Поставляемый пресет: поиск, очертания, чтение одного символа.',
+  armStandardDesc: 'Поставляемый пресет: упакованные контекстные конверты и исходник символа по первому совпадению.',
+  fixturesCount: '{{count}} фикстур',
   tableNote:
     'Вызовы инструментов: вызовы trace-mcp (для baseline — чтения файлов). Отвечено: найден ожидаемый ответ.',
   savingsSaved: '{{pct}} сэкономлено',

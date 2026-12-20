@@ -1,9 +1,9 @@
 export const benchmarklab = {
-  title: 'Benchmark Lab',
+  title: 'Benchmarks',
   refresh: 'Atualizar',
   sectionSetup: 'Configuração',
   projectLabel: 'Projeto',
-  noProjects: 'Sem projetos ainda — adicione um no Workspace.',
+  noProjects: 'Sem projetos ainda — adicione um no Dashboard.',
   wrongProject:
     'Esta bateria pergunta sobre o próprio código do trace-mcp (IndexingPipeline, gatherContext…). Escolha o projeto trace-mcp — em outros projetos, todas as perguntas de código falham.',
   armsLabel: 'Modos',
@@ -27,6 +27,10 @@ export const benchmarklab = {
   armFileReading: 'Leitura de arquivos — sem trace-mcp (baseline)',
   armMinimal: 'preset minimal',
   armStandard: 'preset standard',
+  armFileReadingDesc: 'Leituras de arquivos brutas do disco, sem índice — o custo das mesmas perguntas sem o trace-mcp.',
+  armMinimalDesc: 'Preset distribuído: busca, outlines, leitura de um único símbolo.',
+  armStandardDesc: 'Preset distribuído: envelopes de contexto empacotados mais o código-fonte do símbolo principal.',
+  fixturesCount: '{{count}} casos',
   tableNote:
     'Chamadas de ferramenta: chamadas do trace-mcp (leituras de arquivo na baseline). Respondidas: resposta esperada encontrada.',
   savingsSaved: '{{pct}} economizados',

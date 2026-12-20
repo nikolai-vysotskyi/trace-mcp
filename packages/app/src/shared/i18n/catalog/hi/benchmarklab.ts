@@ -1,9 +1,9 @@
 export const benchmarklab = {
-  title: 'Benchmark Lab',
+  title: 'बेंचमार्क',
   refresh: 'ताज़ा करें',
   sectionSetup: 'सेटअप',
   projectLabel: 'प्रोजेक्ट',
-  noProjects: 'अभी कोई प्रोजेक्ट नहीं — पहले Workspace में जोड़ें।',
+  noProjects: 'अभी कोई प्रोजेक्ट नहीं — पहले Dashboard में जोड़ें।',
   wrongProject:
     'यह बैटरी trace-mcp के अपने कोड (IndexingPipeline, gatherContext…) के बारे में पूछती है। trace-mcp प्रोजेक्ट चुनें — अन्य प्रोजेक्ट हर कोड प्रश्न चूक जाते हैं।',
   armsLabel: 'मोड',
@@ -27,6 +27,10 @@ export const benchmarklab = {
   armFileReading: 'फ़ाइल पढ़ना — trace-mcp नहीं (बेसलाइन)',
   armMinimal: 'minimal प्रीसेट',
   armStandard: 'standard प्रीसेट',
+  armFileReadingDesc: 'डिस्क से कच्ची फ़ाइल रीड, बिना इंडेक्स — उन्हीं प्रश्नों की लागत बिना trace-mcp के।',
+  armMinimalDesc: 'वितरित प्रीसेट: खोज, आउटलाइन, एकल प्रतीक रीड।',
+  armStandardDesc: 'वितरित प्रीसेट: पैक किए गए संदर्भ लिफ़ाफ़े और शीर्ष हिट का प्रतीक स्रोत।',
+  fixturesCount: '{{count}} फिक्सचर',
   tableNote:
     'टूल कॉल: trace-mcp कॉल (बेसलाइन के लिए फ़ाइल रीड)। उत्तर दिए गए: अपेक्षित उत्तर मिला।',
   savingsSaved: '{{pct}} बचत',

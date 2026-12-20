@@ -1,9 +1,9 @@
 export const benchmarklab = {
-  title: 'Benchmark Lab',
+  title: '基准测试',
   refresh: '刷新',
   sectionSetup: '设置',
   projectLabel: '项目',
-  noProjects: '暂无项目 — 请先在 Workspace 中添加。',
+  noProjects: '暂无项目 — 请先在 Dashboard 中添加。',
   wrongProject:
     '此测试集询问的是 trace-mcp 本身的代码（IndexingPipeline、gatherContext…）。请选择 trace-mcp 项目——其他项目会错过所有代码问题。',
   armsLabel: '模式',
@@ -27,6 +27,10 @@ export const benchmarklab = {
   armFileReading: '文件读取 — 无 trace-mcp（基线）',
   armMinimal: 'minimal 预设',
   armStandard: 'standard 预设',
+  armFileReadingDesc: '直接从磁盘读取原始文件，无索引——这些问题在没有 trace-mcp 时的成本。',
+  armMinimalDesc: '随附预设：搜索、轮廓、单个符号读取。',
+  armStandardDesc: '随附预设：打包上下文加上首个命中符号的源码。',
+  fixturesCount: '{{count}} 个用例',
   tableNote: '工具调用：trace-mcp 调用（基线为文件读取）。已回答：已找到预期答案。',
   savingsSaved: '节省 {{pct}}',
   savingsMore: '多用 {{pct}}',
