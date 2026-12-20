@@ -103,10 +103,10 @@ export const workspace = {
   // ── Row actions ─────────────────────────────────────────────────────────
   openProject: '{{name}} öffnen',
   reindexProject: '{{name}} neu indexieren',
-  removeProjectFrom: '{{name}} aus dem Workspace entfernen',
+  removeProjectFrom: '{{name}} aus dem Dashboard entfernen',
   reindex: 'Neu indexieren',
   copyPath: 'Pfad kopieren',
-  removeFromWorkspace: 'Aus dem Workspace entfernen…',
+  removeFromWorkspace: 'Aus dem Dashboard entfernen…',
   removeProject: 'Projekt entfernen',
   cancel: 'Abbrechen',
 

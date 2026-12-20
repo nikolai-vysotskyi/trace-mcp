@@ -45,7 +45,7 @@ export const savings = {
   redirectOn: '已启用',
   redirectOff: '未启用 — 该数字为下限',
   redirectOffBody:
-    '重定向钩子未安装：智能体仍在直接读取文件，仅统计了自发的 trace-mcp 调用。请在 Clients 中启用重定向以闭环。',
+    '重定向钩子未安装：智能体仍在直接读取文件，仅统计了自发的 trace-mcp 调用。请在 MCP 客户端中启用重定向以闭环。',
   notEnoughTitle: '实测调用还不够',
   notEnoughSubtitle: '先在智能体里用一段时间 trace-mcp，再回来看。',
 };

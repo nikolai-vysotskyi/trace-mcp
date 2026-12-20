@@ -119,10 +119,10 @@ export const workspace = {
 
   openProject: 'Открыть {{name}}',
   reindexProject: 'Переиндексировать {{name}}',
-  removeProjectFrom: 'Убрать {{name}} из рабочей области',
+  removeProjectFrom: 'Убрать {{name}} с дашборда',
   reindex: 'Переиндексировать',
   copyPath: 'Скопировать путь',
-  removeFromWorkspace: 'Убрать из рабочей области…',
+  removeFromWorkspace: 'Убрать с дашборда…',
   removeProject: 'Убрать проект',
   cancel: 'Отмена',
 

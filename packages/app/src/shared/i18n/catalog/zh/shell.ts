@@ -1,8 +1,8 @@
 export const shell = {
-  navWorkspace: '工作区',
+  navWorkspace: '仪表板',
   navSavings: '使用节省',
   navClients: 'MCP 客户端',
-  navBenchmarkLab: 'Benchmark Lab',
+  navBenchmarkLab: '基准测试',
   navOverview: '概览',
   navAsk: '提问',
   navGraph: '图谱',

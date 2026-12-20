@@ -1,4 +1,4 @@
-/* The Usage Savings screen: how much input-token spend trace-mcp gave back to
+/* The Usage savings screen: how much input-token spend trace-mcp gave back to
    this install — as a percent first, then tokens and dollars at the Opus
    reference rate — over a selectable period (7/30/90 days or all time), with
    the sentences that keep it honest (TRA-1091).
@@ -7,7 +7,7 @@
    from the daemon and pass through the interpolation untouched. */
 
 export const savings = {
-  title: 'Usage Savings',
+  title: 'Usage savings',
   refresh: 'Refresh',
   heroLabel: 'Fewer input tokens',
   heroValue: '−{{pct}}%',
@@ -53,7 +53,7 @@ export const savings = {
   redirectOn: 'On',
   redirectOff: 'Off — this figure is a floor',
   redirectOffBody:
-    'The redirect hook is not installed, so agents still read files directly and only voluntary trace-mcp calls are counted. Enable the redirect in Clients to close the loop.',
+    'The redirect hook is not installed, so agents still read files directly and only voluntary trace-mcp calls are counted. Enable the redirect in MCP clients to close the loop.',
   notEnoughTitle: 'Not enough measured calls yet',
   notEnoughSubtitle: 'Use trace-mcp from your agent for a while, then check back.',
 };

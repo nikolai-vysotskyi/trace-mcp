@@ -22,7 +22,7 @@ describe('WindowTabBar', () => {
     stubElectronAPI();
     const { container } = render(
       <WindowTabBar
-        tabs={[{ id: 'menu', kind: 'menu', title: 'Workspace', active: true }]}
+        tabs={[{ id: 'menu', kind: 'menu', title: 'Dashboard', active: true }]}
         onSelect={() => {}}
         onClose={() => {}}
       />,
@@ -33,13 +33,13 @@ describe('WindowTabBar', () => {
   it('renders tab strip on macOS with 78px padding for traffic lights', async () => {
     stubElectronAPI('darwin');
     const tabs: TabInfo[] = [
-      { id: 'menu', kind: 'menu', title: 'Workspace', active: true },
+      { id: 'menu', kind: 'menu', title: 'Dashboard', active: true },
       { id: '/projects/assetfeed', kind: 'project', root: '/projects/assetfeed', title: 'assetfeed', active: false },
     ];
 
     const { container } = render(<WindowTabBar tabs={tabs} onSelect={() => {}} onClose={() => {}} />);
 
-    await screen.findByText('Workspace');
+    await screen.findByText('Dashboard');
     expect(screen.getByText('assetfeed')).toBeTruthy();
 
     const bar = container.firstChild as HTMLElement;
@@ -54,12 +54,12 @@ describe('WindowTabBar', () => {
   it('sizes the strip so the traffic lights land on its centre line', async () => {
     stubElectronAPI('darwin');
     const tabs: TabInfo[] = [
-      { id: 'menu', kind: 'menu', title: 'Workspace', active: true },
+      { id: 'menu', kind: 'menu', title: 'Dashboard', active: true },
       { id: '/projects/assetfeed', kind: 'project', root: '/projects/assetfeed', title: 'assetfeed', active: false },
     ];
 
     const { container } = render(<WindowTabBar tabs={tabs} onSelect={() => {}} onClose={() => {}} />);
-    await screen.findByText('Workspace');
+    await screen.findByText('Dashboard');
 
     const bar = container.firstChild as HTMLElement;
     expect(bar.style.height).toBe(`${TOP_BAND_H}px`);
@@ -69,13 +69,13 @@ describe('WindowTabBar', () => {
   it('renders tab strip on Windows/Linux with 4px padding', async () => {
     stubElectronAPI('win32');
     const tabs: TabInfo[] = [
-      { id: 'menu', kind: 'menu', title: 'Workspace', active: true },
+      { id: 'menu', kind: 'menu', title: 'Dashboard', active: true },
       { id: '/projects/thewed', kind: 'project', root: '/projects/thewed', title: 'thewed', active: false },
     ];
 
     const { container } = render(<WindowTabBar tabs={tabs} onSelect={() => {}} onClose={() => {}} />);
 
-    await screen.findByText('Workspace');
+    await screen.findByText('Dashboard');
     const bar = container.firstChild as HTMLElement;
     expect(bar.style.paddingLeft).toBe('4px');
   });
@@ -83,7 +83,7 @@ describe('WindowTabBar', () => {
   it('calls onSelect with the clicked tab id — no IPC, purely local', async () => {
     stubElectronAPI('darwin');
     const tabs: TabInfo[] = [
-      { id: 'menu', kind: 'menu', title: 'Workspace', active: true },
+      { id: 'menu', kind: 'menu', title: 'Dashboard', active: true },
       { id: '/projects/assetfeed', kind: 'project', root: '/projects/assetfeed', title: 'assetfeed', active: false },
     ];
     const onSelect = vi.fn();
@@ -99,7 +99,7 @@ describe('WindowTabBar', () => {
   it('calls onClose with the tab id when its close button is clicked', async () => {
     stubElectronAPI('darwin');
     const tabs: TabInfo[] = [
-      { id: 'menu', kind: 'menu', title: 'Workspace', active: true },
+      { id: 'menu', kind: 'menu', title: 'Dashboard', active: true },
       { id: '/projects/assetfeed', kind: 'project', root: '/projects/assetfeed', title: 'assetfeed', active: false },
     ];
     const onClose = vi.fn();
@@ -118,12 +118,12 @@ describe('WindowTabBar', () => {
   it('never offers a close button on the menu tab', async () => {
     stubElectronAPI('darwin');
     const tabs: TabInfo[] = [
-      { id: 'menu', kind: 'menu', title: 'Workspace', active: true },
+      { id: 'menu', kind: 'menu', title: 'Dashboard', active: true },
       { id: '/projects/assetfeed', kind: 'project', root: '/projects/assetfeed', title: 'assetfeed', active: false },
     ];
 
     render(<WindowTabBar tabs={tabs} onSelect={() => {}} onClose={() => {}} />);
-    await screen.findByText('Workspace');
+    await screen.findByText('Dashboard');
 
     expect(screen.getAllByRole('button', { name: /close/i })).toHaveLength(1);
   });

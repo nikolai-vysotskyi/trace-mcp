@@ -1,4 +1,4 @@
-/* The Workspace tab: the KPI strip, the toolbar, the project table and the
+/* The Dashboard tab (workspace.ts): the KPI strip, the toolbar, the project table and the
    compact list, plus the bulk bar and the add-project control.
 
    Project names, absolute paths and tech-debt letters are data, not text, and
@@ -120,10 +120,10 @@ export const workspace = {
   // ── Row actions ─────────────────────────────────────────────────────────
   openProject: 'Open {{name}}',
   reindexProject: 'Re-index {{name}}',
-  removeProjectFrom: 'Remove {{name}} from the workspace',
+  removeProjectFrom: 'Remove {{name}} from the dashboard',
   reindex: 'Re-index',
   copyPath: 'Copy path',
-  removeFromWorkspace: 'Remove from workspace…',
+  removeFromWorkspace: 'Remove from dashboard…',
   removeProject: 'Remove project',
   cancel: 'Cancel',
 

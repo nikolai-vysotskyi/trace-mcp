@@ -91,10 +91,10 @@ export const workspace = {
 
   openProject: '打开 {{name}}',
   reindexProject: '重新索引 {{name}}',
-  removeProjectFrom: '把 {{name}} 移出工作区',
+  removeProjectFrom: '把 {{name}} 移出仪表板',
   reindex: '重新索引',
   copyPath: '复制路径',
-  removeFromWorkspace: '移出工作区…',
+  removeFromWorkspace: '移出仪表板…',
   removeProject: '移除项目',
   cancel: '取消',
 

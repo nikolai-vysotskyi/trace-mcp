@@ -128,7 +128,7 @@ export const guard = {
   'wizard.daemon.retry': "Retry setup",
   'wizard.clients.title': "Connect coding assistants",
   'wizard.clients.subtitle': "Select the AI assistants you want to connect to trace-mcp. Config files will only be updated after confirmation.",
-  'wizard.clients.none': "No supported MCP clients detected. You can configure them later in Settings or MCP Clients.",
+  'wizard.clients.none': "No supported MCP clients detected. You can configure them later in Settings or MCP clients.",
   'wizard.clients.connect': "Connect selected",
   'wizard.clients.connecting': "Connecting…",
   'wizard.clients.connected': "Connected",

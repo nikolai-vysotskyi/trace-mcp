@@ -102,10 +102,10 @@ export const workspace = {
 
   openProject: 'Abrir {{name}}',
   reindexProject: 'Reindexar {{name}}',
-  removeProjectFrom: 'Remover {{name}} do workspace',
+  removeProjectFrom: 'Remover {{name}} do painel',
   reindex: 'Reindexar',
   copyPath: 'Copiar caminho',
-  removeFromWorkspace: 'Remover do workspace…',
+  removeFromWorkspace: 'Remover do painel…',
   removeProject: 'Remover projeto',
   cancel: 'Cancelar',
 

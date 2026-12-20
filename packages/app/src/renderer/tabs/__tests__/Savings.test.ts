@@ -1,5 +1,5 @@
 /**
- * The Usage Savings screen's pure shaping logic: which period to open on,
+ * The Usage savings screen's pure shaping logic: which period to open on,
  * how a windowed period is zero-filled for the chart, and how a long
  * all-time history is grouped by week. The savings figures themselves are
  * the daemon's (`src/savings-report.ts`, tested there); these helpers only

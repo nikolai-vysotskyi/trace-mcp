@@ -92,10 +92,10 @@ export const workspace = {
 
   openProject: '{{name}} 열기',
   reindexProject: '{{name}} 다시 인덱싱',
-  removeProjectFrom: '작업 공간에서 {{name}} 제거',
+  removeProjectFrom: '대시보드에서 {{name}} 제거',
   reindex: '다시 인덱싱',
   copyPath: '경로 복사',
-  removeFromWorkspace: '작업 공간에서 제거…',
+  removeFromWorkspace: '대시보드에서 제거…',
   removeProject: '프로젝트 제거',
   cancel: '취소',
 

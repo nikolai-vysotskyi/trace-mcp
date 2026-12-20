@@ -46,7 +46,7 @@ export const savings = {
   redirectOn: 'Activada',
   redirectOff: 'Desactivada — esta cifra es un mínimo',
   redirectOffBody:
-    'El hook de redirección no está instalado: los agentes siguen leyendo archivos directamente y solo se cuentan las llamadas voluntarias a trace-mcp. Activa la redirección en Clientes para cerrar el ciclo.',
+    'El hook de redirección no está instalado: los agentes siguen leyendo archivos directamente y solo se cuentan las llamadas voluntarias a trace-mcp. Activa la redirección en Clientes MCP para cerrar el ciclo.',
   notEnoughTitle: 'Todavía no hay suficientes llamadas medidas',
   notEnoughSubtitle: 'Usa trace-mcp desde tu agente un tiempo y vuelve a mirar.',
 };

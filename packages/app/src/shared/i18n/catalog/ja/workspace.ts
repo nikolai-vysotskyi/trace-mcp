@@ -92,10 +92,10 @@ export const workspace = {
 
   openProject: '{{name}} を開く',
   reindexProject: '{{name}} を再インデックス',
-  removeProjectFrom: '{{name}} をワークスペースから削除',
+  removeProjectFrom: '{{name}} をダッシュボードから削除',
   reindex: '再インデックス',
   copyPath: 'パスをコピー',
-  removeFromWorkspace: 'ワークスペースから削除…',
+  removeFromWorkspace: 'ダッシュボードから削除…',
   removeProject: 'プロジェクトを削除',
   cancel: 'キャンセル',
 

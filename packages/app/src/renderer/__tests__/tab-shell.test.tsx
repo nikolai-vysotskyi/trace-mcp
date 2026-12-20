@@ -156,7 +156,7 @@ describe('tab bar ownership', () => {
     await act(async () => emitNewTab());
 
     expect(screen.getByTitle('Menu')).toBeTruthy();
-    expect(visibleText('.ws-sb-row.is-selected')).toContain('Workspace');
+    expect(visibleText('.ws-sb-row.is-selected')).toContain('Dashboard');
   });
 
   it('focus-tab from main switches the active tab locally', async () => {
@@ -166,15 +166,15 @@ describe('tab bar ownership', () => {
     // Opening activated the project tab; focus-tab('menu') should hand it back.
     await act(async () => emitFocusTab('menu'));
 
-    expect(visibleText('.ws-sidebar')).toContain('Workspace');
+    expect(visibleText('.ws-sidebar')).toContain('Dashboard');
   });
 
   it('switching tabs keeps each tab’s own state alive instead of resetting it', async () => {
     await renderApp('/?view=menu&tab=workspace');
 
     // Change the menu tab's own section before a second tab exists.
-    fireEvent.click(screen.getByText('MCP Clients'));
-    expect(visibleText('.ws-sb-row.is-selected')).toContain('MCP Clients');
+    fireEvent.click(screen.getByText('MCP clients'));
+    expect(visibleText('.ws-sb-row.is-selected')).toContain('MCP clients');
 
     // Opening a project tab mounts a second tab and activates it — the menu
     // tab is now hidden, not unmounted.
@@ -183,7 +183,7 @@ describe('tab bar ownership', () => {
     // Switch back to the menu tab via the strip.
     fireEvent.click(screen.getByTitle('Menu'));
 
-    expect(visibleText('.ws-sb-row.is-selected')).toContain('MCP Clients');
+    expect(visibleText('.ws-sb-row.is-selected')).toContain('MCP clients');
   });
 
   it('closing the only project tab falls back to the menu view', async () => {
@@ -195,7 +195,7 @@ describe('tab bar ownership', () => {
     await act(async () => fireEvent.click(closeBtn));
 
     expect(screen.queryByTitle('/projects/assetfeed')).toBeNull();
-    expect(visibleText('.ws-sidebar')).toContain('Workspace');
+    expect(visibleText('.ws-sidebar')).toContain('Dashboard');
   });
 
   it('Cmd/Ctrl+T opens (or focuses) the menu tab', async () => {
@@ -206,7 +206,7 @@ describe('tab bar ownership', () => {
     });
 
     expect(screen.getByTitle('Menu')).toBeTruthy();
-    expect(visibleText('.ws-sb-row.is-selected')).toContain('Workspace');
+    expect(visibleText('.ws-sb-row.is-selected')).toContain('Dashboard');
   });
 
   it('Ctrl+Tab cycles the active tab', async () => {
@@ -218,7 +218,7 @@ describe('tab bar ownership', () => {
       fireEvent.keyDown(window, { key: 'Tab', ctrlKey: true });
     });
 
-    expect(visibleText('.ws-sidebar')).toContain('Workspace');
+    expect(visibleText('.ws-sidebar')).toContain('Dashboard');
   });
 
   /* main/menu.ts no longer accelerates CmdOrCtrl+W or CmdOrCtrl+1…9 — this
@@ -233,7 +233,7 @@ describe('tab bar ownership', () => {
     });
 
     expect(screen.queryByTitle('/projects/assetfeed')).toBeNull();
-    expect(visibleText('.ws-sidebar')).toContain('Workspace');
+    expect(visibleText('.ws-sidebar')).toContain('Dashboard');
   });
 
   it('Cmd/Ctrl+W on the menu tab is a no-op — the menu tab is never closable', async () => {
@@ -251,20 +251,20 @@ describe('tab bar ownership', () => {
     await act(async () => emitOpenTab('/projects/assetfeed'));
     // Opening activated the project tab (position 2); ⌘1 should hand focus
     // back to the menu tab at position 1.
-    expect(visibleText('.ws-sidebar')).not.toContain('Workspace');
+    expect(visibleText('.ws-sidebar')).not.toContain('Dashboard');
 
     await act(async () => {
       fireEvent.keyDown(window, { key: '1', metaKey: true });
     });
 
-    expect(visibleText('.ws-sidebar')).toContain('Workspace');
+    expect(visibleText('.ws-sidebar')).toContain('Dashboard');
 
     await act(async () => {
       fireEvent.keyDown(window, { key: '2', metaKey: true });
     });
 
     expect(screen.getByTitle('/projects/assetfeed')).toBeTruthy();
-    expect(visibleText('.ws-sidebar')).not.toContain('Workspace');
+    expect(visibleText('.ws-sidebar')).not.toContain('Dashboard');
   });
 
   /* Regression for the review finding on #807: useUpdateCheck() used to live

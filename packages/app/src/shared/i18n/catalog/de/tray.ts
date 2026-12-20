@@ -1,7 +1,7 @@
 export const tray = {
   daemonRunning: 'Daemon läuft',
   daemonStopped: 'Daemon gestoppt',
-  workspace: 'Workspace',
+  workspace: 'Dashboard',
   clients: 'MCP-Clients',
   settings: 'Einstellungen',
   quit: 'trace-mcp beenden',

@@ -97,10 +97,10 @@ export const workspace = {
 
   openProject: '{{name}} खोलें',
   reindexProject: '{{name}} फिर इंडेक्स करें',
-  removeProjectFrom: '{{name}} को वर्कस्पेस से हटाएँ',
+  removeProjectFrom: '{{name}} को डैशबोर्ड से हटाएँ',
   reindex: 'फिर इंडेक्स करें',
   copyPath: 'पाथ कॉपी करें',
-  removeFromWorkspace: 'वर्कस्पेस से हटाएँ…',
+  removeFromWorkspace: 'डैशबोर्ड से हटाएँ…',
   removeProject: 'प्रोजेक्ट हटाएँ',
   cancel: 'रद्द',
 
