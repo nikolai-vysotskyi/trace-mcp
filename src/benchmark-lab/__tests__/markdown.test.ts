@@ -107,7 +107,9 @@ describe('lab markdown export', () => {
         "minimal spent 200 tokens to file reading's 1,000 (−80.0%).",
     );
     expect(md).toContain('Per-fixture cells are `tokens/✓`');
-    expect(md).toContain('on `/tmp/proj`');
+    // The export names the project, never the machine-local checkout path.
+    expect(md).toContain('on `proj`');
+    expect(md).not.toContain('/tmp/proj');
   });
 
   it('refuses a savings figure when no arm pair answered a common question', () => {
@@ -131,7 +133,7 @@ describe('lab markdown export', () => {
             success: false,
             ms: 1,
             recall_at_k: null,
-            note: 'unresolved files: IndexingPipeline',
+            note: 'unresolved files: /somewhere/thewed/src/indexer/pipeline.ts',
           },
           minimal: {
             calls: 1,
@@ -178,7 +180,10 @@ describe('lab markdown export', () => {
     expect(md).toContain('Warning: every code question (1) was missed by every arm');
     expect(md).toContain('- 01-search-indexer-entry-point · minimal: search returned nothing');
     expect(md).toContain(
-      '- 01-search-indexer-entry-point · file-reading: unresolved files: IndexingPipeline',
+      '- 01-search-indexer-entry-point · file-reading: unresolved files: src/indexer/pipeline.ts',
     );
+    // No machine-local path survives into the copyable export.
+    expect(md).not.toContain('/somewhere/thewed');
+    expect(md).toContain('on `thewed`');
   });
 });

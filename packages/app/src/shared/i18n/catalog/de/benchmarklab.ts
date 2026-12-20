@@ -32,6 +32,8 @@ export const benchmarklab = {
     '{{arm}} beantwortete {{success}} von {{fixtures}} Fragen (Dateilesen: {{control}}). Bei den {{comparable}} gemeinsam beantworteten Fragen verbrauchte {{arm}} {{pct}} der Dateilesen-Tokens.',
   verdictNone:
     '{{arm}} beantwortete {{success}} von {{fixtures}} Fragen (Dateilesen: {{control}}). Keine Frage wurde von beiden beantwortet, daher sind die Tokenkosten nicht vergleichbar.',
+  verdictNoControl:
+    '{{arm}} beantwortete {{success}} von {{fixtures}} Fragen. Es wurde keine Datei-Lesen-Kontrolle ausgeführt, daher sind die Tokenkosten nicht vergleichbar.',
   allCodeMissed:
     'Jede Codefrage ({{count}}) wurde von jeder Konfiguration verpasst — diese Batterie fragt nach dem trace-mcp-Code selbst. Führen Sie sie im trace-mcp-Projekt aus.',
   fixtureLegend:

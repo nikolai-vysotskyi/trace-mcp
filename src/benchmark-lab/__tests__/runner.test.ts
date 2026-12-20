@@ -178,6 +178,16 @@ describe('lab runner', () => {
     expect(minimal?.savings_vs_baseline_pct).not.toBeNull();
   }, 120_000);
 
+  it('stores zero comparable fixtures for a tool arm run without a control', async () => {
+    const { projectRoot, dbPath, fixturesDir } = await buildHarness();
+    const run = await runLab({ projectRoot, dbPath, fixturesDir, arms: ['minimal'] });
+    expect(run.aggregates).toHaveLength(1);
+    // No control arm was run, so there are no shared questions to compare
+    // on — zero, not the arm's own success count.
+    expect(run.aggregates[0]?.comparable_fixtures).toBe(0);
+    expect(run.aggregates[0]?.savings_vs_baseline_pct).toBeNull();
+  }, 120_000);
+
   it('fails honestly without an index instead of recording zeros', async () => {
     await expect(
       runLab({ projectRoot: '/tmp/does-not-exist', dbPath: '/tmp/does-not-exist.db' }),

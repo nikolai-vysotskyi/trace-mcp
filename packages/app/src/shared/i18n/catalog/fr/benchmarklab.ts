@@ -32,6 +32,8 @@ export const benchmarklab = {
     '{{arm}} a répondu à {{success}} questions sur {{fixtures}} (lecture de fichiers : {{control}}). Sur les {{comparable}} questions répondues par les deux, {{arm}} a dépensé {{pct}} des jetons de la lecture de fichiers.',
   verdictNone:
     '{{arm}} a répondu à {{success}} questions sur {{fixtures}} (lecture de fichiers : {{control}}). Aucune question n’a été répondue par les deux : les coûts en jetons ne sont pas comparables.',
+  verdictNoControl:
+    '{{arm}} a répondu à {{success}} questions sur {{fixtures}}. Aucun contrôle par lecture de fichiers n’a été lancé : les coûts en jetons ne sont pas comparables.',
   allCodeMissed:
     'Toutes les questions de code ({{count}}) ont été manquées par toutes les configurations — cette batterie interroge le code de trace-mcp lui-même. Lancez-la sur le projet trace-mcp.',
   fixtureLegend:

@@ -32,6 +32,8 @@ export const benchmarklab = {
     '{{arm}} 回答了 {{fixtures}} 个问题中的 {{success}} 个（文件读取：{{control}} 个）。在双方都回答的 {{comparable}} 个问题上，{{arm}} 花费了文件读取令牌的 {{pct}}。',
   verdictNone:
     '{{arm}} 回答了 {{fixtures}} 个问题中的 {{success}} 个（文件读取：{{control}} 个）。没有问题是双方都回答的，因此令牌成本不可比较。',
+  verdictNoControl:
+    '{{arm}} 回答了 {{fixtures}} 个问题中的 {{success}} 个。未运行文件读取对照，因此令牌成本不可比较。',
   allCodeMissed:
     '全部代码问题（{{count}} 个）在每种配置下都未答对——此测试集询问的是 trace-mcp 本身的代码。请在 trace-mcp 项目上运行。',
   fixtureLegend:

@@ -746,7 +746,10 @@ export async function runLab(opts: RunLabOptions = {}): Promise<LabRun> {
     // actually answered. Summing over all fixtures instead credits a failed
     // arm with the near-zero tokens of its empty/error response — the old
     // arithmetic reported a 0/6 run against a wrong project as "−87.8%".
-    let comparableFixtures = successCount;
+    // The control arm is its own comparison (its successes); a tool arm
+    // without a control in the run has no shared questions at all — zero,
+    // not its own success count dressed up as shared successes.
+    let comparableFixtures = arm === 'file-reading' ? successCount : 0;
     let savings: number | null = null;
     if (arm !== 'file-reading' && hasControl) {
       comparableFixtures = 0;

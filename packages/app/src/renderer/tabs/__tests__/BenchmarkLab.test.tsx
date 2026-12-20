@@ -157,6 +157,34 @@ describe('BenchmarkLab', () => {
     });
   });
 
+  it('says the control was omitted instead of printing "file reading: 0"', async () => {
+    const noControl = {
+      ...RUN,
+      arms: ['minimal'],
+      aggregates: [RUN.aggregates[1]],
+      results: RUN.results.map((r) => ({
+        fixture_id: r.fixture_id,
+        kind: r.kind,
+        query: r.query,
+        k: r.k,
+        baseline: r.baseline,
+        arms: { minimal: r.arms.minimal },
+      })),
+    };
+    mockFetch((url) => {
+      if (url.endsWith('/api/benchmark-lab/run'))
+        return new Response(JSON.stringify({ run: noControl, file: 'x.json' }), { status: 200 });
+      if (url.endsWith('/api/benchmark-lab/arms')) return ARMS;
+      if (url.endsWith('/api/benchmark-lab/fixtures')) return FIXTURES;
+      if (url.endsWith('/api/benchmark-lab/runs')) return { runs: [] };
+      throw new Error(`unexpected GET ${url}`);
+    });
+    render(<BenchmarkLab />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Run benchmark' }));
+    expect(await screen.findByText(/No file-reading control was run/)).toBeTruthy();
+    expect(screen.queryByText(/file reading: 0/)).toBeNull();
+  });
+
   it('says the run failed instead of printing a stale table', async () => {
     mockFetch((url) => {
       if (url.endsWith('/api/benchmark-lab/run'))

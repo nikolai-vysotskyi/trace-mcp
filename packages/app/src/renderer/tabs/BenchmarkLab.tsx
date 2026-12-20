@@ -603,14 +603,20 @@ function LabResult({
                   className="pt-2 text-[12px] leading-[16px]"
                   style={{ color: 'var(--label-secondary)' }}
                 >
-                  {paired.count === 0 || paired.controlTokens === 0 || !control
-                    ? t('verdictNone', {
+                  {!control
+                    ? t('verdictNoControl', {
                         arm: a.arm,
                         success: formatNumber(a.success_count),
                         fixtures: formatNumber(a.fixtures),
-                        control: formatNumber(control?.success_count ?? 0),
                       })
-                    : t('verdictPaired', {
+                    : paired.count === 0 || paired.controlTokens === 0
+                      ? t('verdictNone', {
+                          arm: a.arm,
+                          success: formatNumber(a.success_count),
+                          fixtures: formatNumber(a.fixtures),
+                          control: formatNumber(control.success_count),
+                        })
+                      : t('verdictPaired', {
                         arm: a.arm,
                         success: formatNumber(a.success_count),
                         fixtures: formatNumber(a.fixtures),

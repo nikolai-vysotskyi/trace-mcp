@@ -15,9 +15,41 @@
  * failure with the runner's own note.
  */
 
+import os from 'node:os';
 import type { LabRun } from './runner.js';
 
 const fmt = (n: number): string => n.toLocaleString('en-US');
+
+/**
+ * Shareable stand-in for a machine-local checkout path: the export is
+ * meant to be pasted into docs, so it names the project, never the
+ * account or directory hierarchy it happened to live under. (The app's
+ * local run view still shows the full `project_root`.)
+ */
+function projectLabel(projectRoot: string): string {
+  return projectRoot.split(/[\\/]/).filter(Boolean).pop() ?? projectRoot;
+}
+
+/**
+ * Failure notes are runner prose that can embed absolute paths (an
+ * unresolved-file note carries the path it tried). Strip the checkout
+ * prefix to a project-relative path and the home directory to `~`, so a
+ * pasted export leaks no local directory layout.
+ */
+function redactLocalPaths(text: string, projectRoot: string): string {
+  let out = text;
+  const esc = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  if (projectRoot) {
+    out = out.replace(new RegExp(`${esc(projectRoot)}/`, 'g'), '');
+    out = out.replace(new RegExp(esc(projectRoot), 'g'), projectLabel(projectRoot));
+  }
+  const home = os.homedir();
+  if (home && home !== '/') {
+    out = out.split(`${home}/`).join('~/');
+    out = out.split(home).join('~');
+  }
+  return out;
+}
 
 function savingsCell(arm: string, savings: number | null, hasControl: boolean): string {
   if (arm === 'file-reading') return '— (control)';
@@ -78,7 +110,7 @@ export function renderLabMarkdown(run: LabRun): string {
     `Measured ${run.started_at.slice(0, 10)} at build ` +
       `${run.measured_build.version}@${run.measured_build.commit}` +
       `${run.measured_build.dirty ? ' (dirty tree)' : ''} ` +
-      `on \`${run.project_root}\`, ` +
+      `on \`${projectLabel(run.project_root)}\`, ` +
       `battery \`${run.battery.source}\` (${run.battery.fixture_count} fixtures, ` +
       `sha \`${run.battery.fixtures_sha}\`), ` +
       `priced at ${run.model.name} ($${run.model.input_usd_per_mtok}/Mtok input). ` +
@@ -163,7 +195,9 @@ export function renderLabMarkdown(run: LabRun): string {
     for (const arm of run.arms) {
       const m = r.arms[arm];
       if (m && !m.success)
-        failures.push(`- ${r.fixture_id} · ${arm}: ${m.note ?? 'missed the expected answer'}`);
+        failures.push(
+          `- ${r.fixture_id} · ${arm}: ${redactLocalPaths(m.note ?? 'missed the expected answer', run.project_root)}`,
+        );
     }
   }
   if (failures.length > 0) {

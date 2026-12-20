@@ -32,6 +32,8 @@ export const benchmarklab = {
     '{{arm}}은(는) {{fixtures}}개 중 {{success}}개 질문에 답했습니다(파일 읽기: {{control}}개). 양쪽 모두 답한 {{comparable}}개 질문에서는 {{arm}}이(가) 파일 읽기의 토큰 중 {{pct}}를 사용했습니다.',
   verdictNone:
     '{{arm}}은(는) {{fixtures}}개 중 {{success}}개 질문에 답했습니다(파일 읽기: {{control}}개). 양쪽 모두 답한 질문이 없으므로 토큰 비용을 비교할 수 없습니다.',
+  verdictNoControl:
+    '{{arm}}은(는) {{fixtures}}개 중 {{success}}개 질문에 답했습니다. 파일 읽기 대조군은 실행되지 않았으므로 토큰 비용을 비교할 수 없습니다.',
   allCodeMissed:
     '코드 질문({{count}}개)은(는) 모든 구성에서 놓쳐졌습니다. 이 배터리는 trace-mcp 자체 코드를 묻습니다. trace-mcp 프로젝트에서 실행하세요.',
   fixtureLegend:

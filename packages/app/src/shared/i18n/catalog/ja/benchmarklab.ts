@@ -32,6 +32,8 @@ export const benchmarklab = {
     '{{arm}} は {{fixtures}} 件中 {{success}} 件に回答しました（ファイル読み取り：{{control}} 件）。両方が回答した {{comparable}} 件では、{{arm}} のトークンはファイル読み取りの {{pct}} でした。',
   verdictNone:
     '{{arm}} は {{fixtures}} 件中 {{success}} 件に回答しました（ファイル読み取り：{{control}} 件）。両方が回答した質問はないため、トークンコストは比較できません。',
+  verdictNoControl:
+    '{{arm}} は {{fixtures}} 件中 {{success}} 件に回答しました。ファイル読み取りの対照は実行されていないため、トークンコストは比較できません。',
   allCodeMissed:
     'コードに関する質問（{{count}} 件）はすべて、すべての構成で外れました。このバッテリーは trace-mcp 自体のコードについて質問します。trace-mcp プロジェクトで実行してください。',
   fixtureLegend:

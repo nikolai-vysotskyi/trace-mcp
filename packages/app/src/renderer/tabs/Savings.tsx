@@ -542,7 +542,17 @@ export function chartPointsFor(
   asOfKey?: string,
 ): ChartPoint[] {
   if (period.id === 'all') return bucketizeDaily(daily);
-  return windowedPoints(daily, period.days ?? 7, asOfKey ?? new Date().toISOString().slice(0, 10));
+  const points = windowedPoints(
+    daily,
+    period.days ?? 7,
+    asOfKey ?? new Date().toISOString().slice(0, 10),
+  );
+  // A partial window's untracked days are not zero days — nothing was
+  // recorded then because recording had not started. Clip the chart at
+  // the first tracked day instead of zero-filling (and labelling from)
+  // days nobody measured.
+  const since = partialSince(period);
+  return since ? points.filter((p) => p.date >= since) : points;
 }
 
 /** One bar per day (or per week, all-time): tokens saved, accent on a hairline axis. */

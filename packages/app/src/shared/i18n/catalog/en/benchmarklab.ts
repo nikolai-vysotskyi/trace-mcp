@@ -40,6 +40,8 @@ export const benchmarklab = {
     '{{arm}} answered {{success}} of {{fixtures}} questions (file reading: {{control}}). On the {{comparable}} both answered, {{arm}} spent {{pct}} of file reading tokens.',
   verdictNone:
     '{{arm}} answered {{success}} of {{fixtures}} questions (file reading: {{control}}). No question was answered by both, so token costs are not comparable.',
+  verdictNoControl:
+    '{{arm}} answered {{success}} of {{fixtures}} questions. No file-reading control was run, so token costs are not comparable.',
   allCodeMissed:
     'Every code question ({{count}}) was missed by every arm — this battery asks about the trace-mcp codebase itself. Run it against the trace-mcp project.',
   fixtureLegend:

@@ -32,6 +32,8 @@ export const benchmarklab = {
     '{{arm}} respondió {{success}} de {{fixtures}} preguntas (lectura de archivos: {{control}}). En las {{comparable}} que ambas respondieron, {{arm}} gastó el {{pct}} de los tokens de lectura de archivos.',
   verdictNone:
     '{{arm}} respondió {{success}} de {{fixtures}} preguntas (lectura de archivos: {{control}}). Ninguna pregunta fue respondida por ambas, así que los costes en tokens no son comparables.',
+  verdictNoControl:
+    '{{arm}} respondió {{success}} de {{fixtures}} preguntas. No se ejecutó ningún control de lectura de archivos, así que los costes en tokens no son comparables.',
   allCodeMissed:
     'Todas las preguntas de código ({{count}}) fallaron en todas las configuraciones: esta batería pregunta por el propio código de trace-mcp. Ejecútala en el proyecto trace-mcp.',
   fixtureLegend:
