@@ -190,7 +190,11 @@ ipcMain.handle('open-in-ide', async (_event, bundlePath: string, filePath: strin
 
 import { DaemonClient } from './api-client';
 import { type DaemonSetupState, ensureDaemonInstalled, execCli } from './daemon-install';
-import { isDaemonProcessAlive, restartDaemon } from './daemon-lifecycle';
+import {
+  type DaemonCommandResult,
+  isDaemonProcessAlive,
+  restartDaemon,
+} from './daemon-lifecycle';
 import {
   deleteModel as ollamaDelete,
   listInstalled as ollamaListInstalled,
@@ -223,9 +227,76 @@ import {
 // running" for the Settings/menu update surface (TRA-686).
 const daemonApiClient = new DaemonClient();
 
+/*
+ * Localization boundary for daemon-install/daemon-lifecycle results. Those
+ * modules deliberately do not import `./i18n` (the root contract test imports
+ * daemon-lifecycle in a typecheck/test run without the app's node_modules):
+ * they return English `message`/`error` plus a structured kind+params, and
+ * the strings the renderer actually shows are localized here, in a module
+ * that already imports i18n. The English text remains the log/test text.
+ */
+function localizeDaemonSetupState(state: DaemonSetupState): DaemonSetupState {
+  if (!state.kind) return state;
+  const p = state.params ?? {};
+  switch (state.kind) {
+    case 'installFailed':
+      return {
+        phase: 'failed',
+        message: t('workspace:daemonSetupInstallFailed', { error: String(p.error ?? '') }),
+      };
+    case 'launchAgentFailed':
+      return {
+        phase: 'failed',
+        message: t('workspace:daemonSetupLaunchAgentFailed', {
+          path: String(p.path ?? ''),
+          error: String(p.error ?? ''),
+        }),
+      };
+    case 'unresponsive':
+      return {
+        phase: 'unresponsive',
+        message: t('workspace:daemonSetupUnresponsive', {
+          port: p.port,
+          seconds: p.seconds,
+          logPath: p.logPath,
+        }),
+      };
+    case 'notListening':
+      return {
+        phase: 'failed',
+        message: t('workspace:daemonSetupNotListening', { port: p.port, logPath: p.logPath }),
+      };
+  }
+}
+
+function localizeDaemonCommandError(result: DaemonCommandResult): string | undefined {
+  const p = result.errorParams ?? {};
+  const command = t(
+    `workspace:daemonCommand${p.command === 'start' ? 'Start' : p.command === 'stop' ? 'Stop' : 'Restart'}`,
+  );
+  switch (result.errorKind) {
+    case 'timeout':
+      return t('workspace:daemonCommandTimeout', { command, ms: p.ms });
+    case 'failed':
+      return t('workspace:daemonCommandFailed', {
+        command,
+        exit: typeof p.status === 'number' ? t('workspace:daemonExitCode', { code: p.status }) : '',
+        detail: String(p.detail ?? ''),
+      });
+    case 'traceBinInvalid':
+      return t('workspace:daemonTraceBinInvalid', { path: String(p.path ?? '') });
+    case 'shimNotFound':
+      return t('workspace:daemonShimNotFound', { path: String(p.path ?? '') });
+    default:
+      return result.error;
+  }
+}
+
 // IPC: restart daemon (kill old, create plist if needed, start new via launchd)
 ipcMain.handle('restart-daemon', async () => {
-  return restartDaemon();
+  const result = await restartDaemon();
+  if (result.ok) return result;
+  return { ok: false, error: localizeDaemonCommandError(result) };
 });
 
 // Daemon setup (TRA-438). The app installs its own daemon on first launch and
@@ -252,7 +323,7 @@ async function runDaemonSetup(): Promise<void> {
   setDaemonSetupState({ phase: 'installing' });
   try {
     const result = await ensureDaemonInstalled({ appVersion: app.getVersion() });
-    setDaemonSetupState(result.state);
+    setDaemonSetupState(localizeDaemonSetupState(result.state));
   } catch (err) {
     setDaemonSetupState({ phase: 'failed', message: (err as Error).message });
   }
@@ -1553,7 +1624,7 @@ ipcMain.handle('apply-daemon-update', async () => {
       ok: false,
       error: t('update:errorInstalledRestartFailed', {
         version: result.installedVersion ?? t('update:versionLatest'),
-        error: restart.error ?? t('update:errorUnknown'),
+        error: localizeDaemonCommandError(restart) ?? t('update:errorUnknown'),
       }),
     };
   }
