@@ -3,7 +3,7 @@ export const benchmarklab = {
   refresh: '새로고침',
   sectionSetup: '설정',
   projectLabel: '프로젝트',
-  noProjects: '프로젝트가 없습니다 — 대시보드에서 먼저 추가하세요.',
+  noProjects: '프로젝트가 없습니다 — 작업 공간에서 먼저 추가하세요.',
   wrongProject:
     '이 배터리는 trace-mcp 자체 코드(IndexingPipeline, gatherContext…)에 대해 묻습니다. trace-mcp 프로젝트를 선택하세요. 다른 프로젝트에서는 모든 코드 질문을 놓칩니다.',
   armsLabel: '모드',
