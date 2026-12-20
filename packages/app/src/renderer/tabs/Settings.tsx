@@ -456,9 +456,10 @@ const OPENAI_COMPAT_PROVIDERS = new Set([
 
 /** Anthropic models (no list API — static list of current models). */
 const ANTHROPIC_MODELS: ModelOption[] = [
-  { name: 'claude-opus-4-20250514' },
-  { name: 'claude-sonnet-4-20250514' },
-  { name: 'claude-haiku-4-5-20251001' },
+  { name: 'claude-opus-5-5' },
+  { name: 'claude-sonnet-5-5' },
+  { name: 'claude-haiku-5-5' },
+  { name: 'claude-fable-5-2' },
 ];
 
 async function fetchOpenAICompatModels(

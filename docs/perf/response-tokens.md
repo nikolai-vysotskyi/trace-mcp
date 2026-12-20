@@ -4,7 +4,7 @@ title: Tool response token cost
 permalink: /perf/response-tokens/
 description: What trace-mcp tool responses cost in tokens, per tool, weighted by real call volume — including the ones that cost more than the reads they replace.
 category: benchmarks
-updated: 2026-12-18
+updated: 2026-12-20
 ---
 
 # Tool response token cost
@@ -617,19 +617,23 @@ Three properties it carries, and why:
   runtime per-install tracker converts measured response wire characters using
   a zero-overhead `chars / 4` estimate (~0.250 tokens/char, reflecting the
   0.220–0.368 empirical spread measured across the 25 busiest tools).
-- **At the Opus reference rate.** Dollars are priced at Claude Opus's input rate
-  ($5.00/Mtok) — the model class most coding-agent sessions run — so the tokens
-  read at their real worth and every install compares at one yardstick. (The
-  previous build priced at the cheapest Haiku rate, which understated the same
-  tokens fivefold.) An explicit `TRACE_SAVINGS_MODEL` override is priced at that
-  model's own rate and labelled as detected. The baseline half is still
-  `RAW_COST_ESTIMATES`, i.e. an estimate, which is why the wording is
-  "at least" and why this page is linked from every surface that prints it.
+- **At the Opus reference rate.** Dollars are priced at the current Claude Opus
+  input rate (`claude-opus-5-5`, $4.00/Mtok since 2026-09-22; the previous
+  reference, `claude-opus-4-6`, was $5.00/Mtok) — the model class most
+  coding-agent sessions run — so the tokens read at their real worth and every
+  install compares at one yardstick. An explicit `TRACE_SAVINGS_MODEL` override
+  is priced at that model's own rate and labelled as detected. The baseline
+  half is still `RAW_COST_ESTIMATES`, i.e. an estimate, which is why the
+  wording is "at least" and why this page is linked from every surface that
+  prints it.
 - **Periods from daily buckets.** The measured block is also kept per UTC day
   (`measured_daily`), from which the report sums the last 7/30/90 days and the
   daily series the app charts. A store written before daily tracking has an
   all-time aggregate but no buckets; its windowed periods report as untracked
   ("recorded from now on") rather than attributing the aggregate to this week.
+  A store whose buckets began partway through a window reports that window as
+  partial (`tracked_from`): its figures cover only the days since tracking
+  began, and surfaces say so next to the number.
 - **It says "not enough data" rather than showing a zero.** Below 25 measured
   calls there is no figure at all.
 

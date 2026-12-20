@@ -24,6 +24,10 @@ export const savings = {
     'Tagesstatistiken werden ab jetzt aufgezeichnet — dieses Diagramm füllt sich, während du trace-mcp nutzt.',
   dailySince: 'Tägliche Erfassung seit {{date}}',
   periodNotEnough: 'In diesem Zeitraum noch zu wenige gemessene Aufrufe ({{calls}} von {{min}}).',
+  periodPartial:
+    'Die Tageserfassung begann am {{date}} — seither wurden {{calls}} gemessene Aufrufe aufgezeichnet. Frühere Nutzung steckt in Ihrer Gesamtzahl ({{allCalls}} gemessene Aufrufe), ist aber nicht nach Tagen aufgeschlüsselt.',
+  periodPartialFigure:
+    'Teilfenster: Die Tageserfassung begann am {{date}} — frühere Tage sind nicht enthalten.',
   sectionBreakdown: 'So wurde gezählt',
   rowBaseline: 'Basis: Dateien lesen (geschätzt)',
   rowReturned: 'Zurückgegebene Tokens (gemessen)',

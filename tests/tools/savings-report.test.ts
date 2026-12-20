@@ -101,9 +101,9 @@ describe('buildSavingsReport', () => {
         },
       }),
     );
-    // 2M tokens at the Opus reference rate ($5/Mtok) — the Haiku floor would print $2.
-    expect(r.usd_saved).toBe(10);
-    expect(r.usd_saved_floor).toBe(10); // back-compat alias tracks the same figure
+    // 2M tokens at the Opus reference rate ($4/Mtok) — the Haiku floor would print $1.
+    expect(r.usd_saved).toBe(8);
+    expect(r.usd_saved_floor).toBe(8); // back-compat alias tracks the same figure
     expect(r.price_model).toBe(OPUS_PRICE_MODEL);
     expect(r.price_per_mtok_usd).toBe(OPUS_PRICE_PER_MTOK_USD);
     expect(r.model_source).toBe('reference');
@@ -285,11 +285,15 @@ describe('SavingsTracker.flush is a repeatable delta', () => {
 
 describe('model pricing and detection', () => {
   it('resolves prices for standard Claude and LLM models', () => {
+    expect(resolveModelInputPrice('claude-opus-5-5')).toBe(4.0);
     expect(resolveModelInputPrice('claude-opus-5')).toBe(5.0);
     expect(resolveModelInputPrice('claude-opus-4-6')).toBe(5.0);
-    expect(resolveModelInputPrice('claude-sonnet-5')).toBe(3.0);
+    expect(resolveModelInputPrice('claude-sonnet-5-5')).toBe(2.0);
+    expect(resolveModelInputPrice('claude-sonnet-5')).toBe(2.0);
     expect(resolveModelInputPrice('claude-sonnet-4-6')).toBe(3.0);
-    expect(resolveModelInputPrice('claude-fable-5')).toBe(3.0);
+    expect(resolveModelInputPrice('claude-fable-5-2')).toBe(8.0);
+    expect(resolveModelInputPrice('claude-fable-5')).toBe(10.0);
+    expect(resolveModelInputPrice('claude-haiku-5-5')).toBe(0.5);
     expect(resolveModelInputPrice('claude-haiku-4-5')).toBe(1.0);
     expect(resolveModelInputPrice('gpt-4o')).toBe(2.5);
     expect(resolveModelInputPrice('gpt-4o-mini')).toBe(0.15);
@@ -319,8 +323,8 @@ describe('model pricing and detection', () => {
   it('defaults to the Opus reference rate when no override is set', () => {
     const detected = detectActiveModel({ envModel: '' });
     expect(detected.model).toBe(OPUS_PRICE_MODEL);
-    expect(detected.model).toBe('claude-opus-4-6');
-    expect(detected.price_per_mtok_usd).toBe(5.0);
+    expect(detected.model).toBe('claude-opus-5-5');
+    expect(detected.price_per_mtok_usd).toBe(4.0);
     expect(detected.source).toBe('reference');
   });
 
@@ -407,7 +411,7 @@ describe('periods and daily series', () => {
       enough_data: true,
     });
     // Dollars follow the same Opus reference rate in every period.
-    expect(byId['all']?.usd_saved).toBeCloseTo(0.13, 2);
+    expect(byId['all']?.usd_saved).toBeCloseTo(0.1, 2); // 25,500 tokens at $4.00/Mtok
   });
 
   it('exposes the daily series ascending with a daily_since when includeDaily is set', () => {
@@ -443,6 +447,48 @@ describe('periods and daily series', () => {
     expect(r.daily_since).toBeNull();
   });
 
+  it('marks windows partial when daily tracking began inside them', () => {
+    // The shape that reached a real install the week daily buckets shipped:
+    // 26,184 measured calls all-time, but the buckets only exist for the
+    // last two days (16 calls). Before this flag every windowed period
+    // showed a bare "16 of 25" that read as near-zero usage.
+    const r = buildSavingsReport(
+      store({
+        total_calls: 52_121,
+        measured: {
+          calls: 26_184,
+          tokens_saved: 16_644_649,
+          raw_tokens: 29_604_100,
+          actual_tokens: 21_377_680,
+        },
+        measured_daily: {
+          '2026-12-19': {
+            calls: 15,
+            tokens_saved: 11_547,
+            raw_tokens: 16_600,
+            actual_tokens: 6_077,
+          },
+          '2026-12-20': { calls: 1, tokens_saved: 890, raw_tokens: 1_500, actual_tokens: 610 },
+        },
+      }),
+      { now: new Date('2026-12-20T12:00:00.000Z'), redirectActive: true },
+    );
+    const byId = Object.fromEntries(r.periods.map((p) => [p.id, p]));
+    expect(byId['7d']).toMatchObject({
+      tracked: true,
+      partial: true,
+      tracked_from: '2026-12-19',
+      enough_data: false,
+      calls: 16,
+    });
+    expect(byId['90d']).toMatchObject({ partial: true, tracked_from: '2026-12-19', calls: 16 });
+    expect(byId['all']).toMatchObject({ partial: false, enough_data: true, calls: 26_184 });
+
+    const text = formatSavingsReport(r);
+    expect(text).toContain('daily tracking began 2026-12-19');
+    expect(text).toContain('earlier calls are in the all-time figure');
+  });
+
   it('omits the daily series by default while period sums still track', () => {
     // The MCP get_session_stats payload carries this report: a year of daily
     // buckets must not ride along by default. /api/savings opts in explicitly.
@@ -457,6 +503,11 @@ describe('periods and daily series', () => {
     const text = formatSavingsReport(r);
     expect(text).toContain('52% fewer input tokens'); // 25500/49000 = 52.0%
     expect(text).toContain('Last 7 days: 55% fewer input tokens');
-    expect(text).toContain('Opus reference rate claude-opus-4-6 ($5.00/Mtok input)');
+    expect(text).toContain('Opus reference rate claude-opus-5-5 ($4.00/Mtok input)');
+    // The fixture's daily tracking (2026-05-01) covers every window, so no
+    // window is partial and the CLI says nothing about partial coverage.
+    const byId = Object.fromEntries(r.periods.map((p) => [p.id, p]));
+    expect(byId['7d']).toMatchObject({ partial: false, tracked_from: '2026-05-01' });
+    expect(byId['all']).toMatchObject({ partial: false });
   });
 });

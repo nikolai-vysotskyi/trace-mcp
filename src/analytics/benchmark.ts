@@ -208,10 +208,12 @@ function reductionPct(baseline: number, compact: number): number {
   return baseline > 0 ? Math.round((1 - compact / baseline) * 1000) / 10 : 0;
 }
 
+// Current Claude list prices (input $/token): Opus 5.5 $4/Mtok, Sonnet 5.5
+// $2/Mtok, Haiku 5.5 $0.50/Mtok long-context tier (≤100k prompts are $0.10).
 const MODEL_PRICING: Record<string, number> = {
-  'claude-opus-4-6': 5.0 / 1_000_000,
-  'claude-sonnet-4-6': 3.0 / 1_000_000,
-  'claude-haiku-4-5': 1.0 / 1_000_000,
+  'claude-opus-5-5': 4.0 / 1_000_000,
+  'claude-sonnet-5-5': 2.0 / 1_000_000,
+  'claude-haiku-5-5': 0.5 / 1_000_000,
 };
 
 interface SymbolInfo {
@@ -955,9 +957,9 @@ function projectLabel(project: string): string {
  */
 export function formatBenchmarkShareReport(result: BenchmarkResult): string {
   const wasted = result.totals.baseline_tokens - result.totals.trace_mcp_tokens;
-  const sonnetPrice = MODEL_PRICING['claude-sonnet-4-6'] ?? 3.0 / 1_000_000;
+  const sonnetPrice = MODEL_PRICING['claude-sonnet-5-5'] ?? 2.0 / 1_000_000;
   const wastedDollars = wasted * sonnetPrice;
-  const opusPrice = MODEL_PRICING['claude-opus-4-6'] ?? 5.0 / 1_000_000;
+  const opusPrice = MODEL_PRICING['claude-opus-5-5'] ?? 4.0 / 1_000_000;
   const wastedDollarsOpus = wasted * opusPrice;
 
   const top = [...result.scenarios]

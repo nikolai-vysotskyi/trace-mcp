@@ -11,6 +11,7 @@ import {
   chartPointsFor,
   defaultPeriodId,
   heroCopyKey,
+  partialSince,
   periodsOf,
   windowedPoints,
 } from '../Savings';
@@ -58,6 +59,31 @@ describe('defaultPeriodId', () => {
         enough_data: false,
       }), base]),
     ).toBe('all');
+  });
+});
+
+describe('partialSince', () => {
+  const base = {
+    id: '90d' as const,
+    days: 90,
+    enough_data: false,
+    tracked: true,
+    calls: 16,
+    baseline_tokens: 0,
+    response_tokens: 0,
+    tokens_saved: 0,
+    reduction_pct: 0,
+    usd_saved: 0,
+  };
+
+  it('names the day daily tracking began inside the window', () => {
+    expect(partialSince({ ...base, partial: true, tracked_from: '2026-12-19' })).toBe('2026-12-19');
+  });
+
+  it('is null for covered windows and daemons predating the flag', () => {
+    expect(partialSince(base)).toBeNull();
+    expect(partialSince({ ...base, partial: false, tracked_from: '2026-05-01' })).toBeNull();
+    expect(partialSince({ ...base, tracked: false, partial: true, tracked_from: null })).toBeNull();
   });
 });
 
@@ -137,6 +163,31 @@ describe('chartPointsFor', () => {
     expect(points).toHaveLength(7);
     expect(points[0]?.date).toBe('2026-09-01');
     expect(points[points.length - 1]).toEqual({ date: '2026-09-07', tokens_saved: 7 });
+  });
+
+  it('clips a partial window at the first tracked day instead of zero-filling untracked days', () => {
+    const period = {
+      id: '7d' as const,
+      days: 7,
+      enough_data: true,
+      tracked: true,
+      partial: true,
+      tracked_from: '2026-09-05',
+      calls: 50,
+      baseline_tokens: 0,
+      response_tokens: 0,
+      tokens_saved: 0,
+      reduction_pct: 0,
+      usd_saved: 0,
+    };
+    const points = chartPointsFor(period, [day('2026-09-07', 7)], '2026-09-07');
+    // 2026-09-01..04 were never tracked (recording began 09-05): they are
+    // absent, not zero bars. Tracked-but-quiet days (09-05, 09-06) stay.
+    expect(points).toEqual([
+      { date: '2026-09-05', tokens_saved: 0 },
+      { date: '2026-09-06', tokens_saved: 0 },
+      { date: '2026-09-07', tokens_saved: 7 },
+    ]);
   });
 });
 

@@ -66,6 +66,8 @@ interface LabArmAggregate {
   total_calls: number;
   total_ms: number;
   median_tokens_per_fixture: number;
+  /** Paired-success fixture count (absent on runs stored before it existed). */
+  comparable_fixtures?: number;
   savings_vs_baseline_pct: number | null;
   cost_usd: number;
 }
@@ -113,6 +115,83 @@ function savingsCell(savings: number | null, controlNote: string): string {
   if (savings === null) return `— (${controlNote})`;
   const sign = savings > 0 ? '−' : '+';
   return `${sign}${Math.abs(savings).toFixed(1)}%`;
+}
+
+/** Last path segment of a project root, separator-agnostic. */
+export function projectBasename(root: string): string {
+  return root.split(/[\\/]/).filter(Boolean).pop() ?? root;
+}
+
+/**
+ * The battery's questions are about trace-mcp's own codebase, so the run
+ * should default to the trace-mcp project when one is registered — not to
+ * whichever project happens to be first in the daemon's list (the default
+ * that produced a 0/6 "benchmark" against an unrelated project). An exact
+ * `trace-mcp` basename wins over similarly named projects (`trace-mcp-docs`
+ * registered first must not shadow the checkout itself); the substring
+ * match is only a fallback for worktree-style names.
+ */
+export function defaultLabProject(projects: { root: string }[]): string | null {
+  const exact = projects.find((p) => projectBasename(p.root) === 'trace-mcp');
+  const similar = projects.find((p) => projectBasename(p.root).includes('trace-mcp'));
+  return (exact ?? similar ?? projects[0])?.root ?? null;
+}
+
+/**
+ * Whether a selection is verifiably the battery's own project. Anything
+ * short of an exact `trace-mcp` basename (a `trace-mcp-docs` sibling, a
+ * worktree, an unrelated project) is unverified and gets the setup
+ * warning — the substring alone must not silence it.
+ */
+export function isVerifiedLabProject(root: string): boolean {
+  return projectBasename(root) === 'trace-mcp';
+}
+
+/** Paired comparison derived from a run's per-fixture results: fixtures
+ *  where this arm and the file-reading control both succeeded, and their
+ *  token sums. Used for the verdict lines (and for runs stored before the
+ *  daemon computed `comparable_fixtures`), never to re-measure anything. */
+export function pairedComparison(
+  run: LabRun,
+  arm: string,
+): { count: number; armTokens: number; controlTokens: number } {
+  let count = 0;
+  let armTokens = 0;
+  let controlTokens = 0;
+  for (const r of run.results) {
+    const mine = r.arms[arm];
+    const control = r.arms['file-reading'];
+    if (!mine?.success || !control?.success) continue;
+    count++;
+    armTokens += mine.tokens;
+    controlTokens += control.tokens;
+  }
+  return { count, armTokens, controlTokens };
+}
+
+/**
+ * The savings figure to print for an arm. Runs stored before the daemon
+ * computed savings over paired successes carry the old all-fixtures
+ * number, which credits failed arms with their ~0 tokens — recompute it
+ * from the stored per-fixture results rather than republish it. Returns
+ * null when no paired comparison exists.
+ */
+export function effectiveSavings(run: LabRun, agg: LabArmAggregate): number | null {
+  if (agg.arm === 'file-reading') return null;
+  if (agg.comparable_fixtures !== undefined) return agg.savings_vs_baseline_pct;
+  const paired = pairedComparison(run, agg.arm);
+  if (paired.count === 0 || paired.controlTokens === 0) return null;
+  return Math.round(((paired.controlTokens - paired.armTokens) / paired.controlTokens) * 1000) / 10;
+}
+
+/** How many non-decision fixtures no arm answered, when that is all of
+ *  them (the battery ran against a project that is not its subject);
+ *  0 when at least one code question was answered by some arm. */
+export function allCodeMissedCount(run: LabRun): number {
+  const code = run.results.filter((r) => r.kind !== 'decision');
+  if (code.length === 0) return 0;
+  const anySuccess = code.some((r) => run.arms.some((arm) => r.arms[arm]?.success));
+  return anySuccess ? 0 : code.length;
 }
 
 type Timer = ReturnType<typeof setInterval>;
@@ -167,9 +246,10 @@ export function BenchmarkLab() {
     };
   }, []);
 
-  // Default the project picker to the first registered project.
+  // Default the project picker to this battery's own project (trace-mcp)
+  // when registered, else the first project — never a silent unrelated one.
   useEffect(() => {
-    if (project === null && projects.length > 0) setProject(projects[0].root);
+    if (project === null && projects.length > 0) setProject(defaultLabProject(projects));
   }, [projects, project]);
 
   const loaded = arms !== null && fixtures !== null && runs !== null;
@@ -333,6 +413,14 @@ export function BenchmarkLab() {
                             ))}
                           </select>
                         )}
+                        {project && !isVerifiedLabProject(project) && (
+                          <span
+                            className="text-[12px] leading-[16px]"
+                            style={{ color: 'var(--status-orange)' }}
+                          >
+                            {t('wrongProject')}
+                          </span>
+                        )}
                       </label>
                       <div className="flex flex-col gap-2">
                         <span
@@ -483,20 +571,28 @@ function LabResult({
               </tr>
             </thead>
             <tbody>
-              {run.aggregates.map((a) => (
-                <tr key={a.arm} className="border-t" style={{ borderColor: 'var(--separator)' }}>
-                  <td className="py-2 pr-3 font-medium">{a.arm}</td>
-                  <td className="py-2 pr-3 text-right tabular-nums">{compact(a.total_tokens)}</td>
-                  <td className="py-2 pr-3 text-right tabular-nums">{formatNumber(a.total_calls)}</td>
-                  <td className="py-2 pr-3 text-right tabular-nums">
-                    {a.success_count}/{a.fixtures}
-                  </td>
-                  <td className="py-2 pr-3 text-right tabular-nums">
-                    {savingsCell(a.savings_vs_baseline_pct, t('controlNote'))}
-                  </td>
-                  <td className="py-2 text-right tabular-nums">${a.cost_usd.toFixed(4)}</td>
-                </tr>
-              ))}
+              {run.aggregates.map((a) => {
+                const savings =
+                  a.arm === 'file-reading' ? null : effectiveSavings(run, a);
+                return (
+                  <tr key={a.arm} className="border-t" style={{ borderColor: 'var(--separator)' }}>
+                    <td className="py-2 pr-3 font-medium">{a.arm}</td>
+                    <td className="py-2 pr-3 text-right tabular-nums">{compact(a.total_tokens)}</td>
+                    <td className="py-2 pr-3 text-right tabular-nums">{formatNumber(a.total_calls)}</td>
+                    <td className="py-2 pr-3 text-right tabular-nums">
+                      {a.success_count}/{a.fixtures}
+                    </td>
+                    <td className="py-2 pr-3 text-right tabular-nums">
+                      {a.arm === 'file-reading'
+                        ? savingsCell(null, t('controlNote'))
+                        : savings === null
+                          ? '—'
+                          : savingsCell(savings, t('controlNote'))}
+                    </td>
+                    <td className="py-2 text-right tabular-nums">${a.cost_usd.toFixed(4)}</td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
           <p
@@ -507,12 +603,62 @@ function LabResult({
               date: run.started_at.slice(0, 10),
               build: `${run.measured_build.version}@${run.measured_build.commit}`,
               sha: run.battery.fixtures_sha,
+              project: run.project_root,
             })}
           </p>
+          {run.aggregates
+            .filter((a) => a.arm !== 'file-reading')
+            .map((a) => {
+              const control = run.aggregates.find((x) => x.arm === 'file-reading');
+              const paired = pairedComparison(run, a.arm);
+              return (
+                <p
+                  key={a.arm}
+                  className="pt-2 text-[12px] leading-[16px]"
+                  style={{ color: 'var(--label-secondary)' }}
+                >
+                  {!control
+                    ? t('verdictNoControl', {
+                        arm: a.arm,
+                        success: formatNumber(a.success_count),
+                        fixtures: formatNumber(a.fixtures),
+                      })
+                    : paired.count === 0 || paired.controlTokens === 0
+                      ? t('verdictNone', {
+                          arm: a.arm,
+                          success: formatNumber(a.success_count),
+                          fixtures: formatNumber(a.fixtures),
+                          control: formatNumber(control.success_count),
+                        })
+                      : t('verdictPaired', {
+                        arm: a.arm,
+                        success: formatNumber(a.success_count),
+                        fixtures: formatNumber(a.fixtures),
+                        control: formatNumber(control.success_count),
+                        comparable: formatNumber(paired.count),
+                        pct: `${formatNumber(Math.round((paired.armTokens / paired.controlTokens) * 1000) / 10)}%`,
+                      })}
+                </p>
+              );
+            })}
+          {allCodeMissedCount(run) > 0 && (
+            <p
+              className="pt-2 text-[12px] leading-[16px] font-medium"
+              style={{ color: 'var(--status-orange)' }}
+            >
+              {t('allCodeMissed', { count: formatNumber(allCodeMissedCount(run)) })}
+            </p>
+          )}
         </div>
       </Card>
       <Card>
         <div className="px-3 py-3 overflow-x-auto">
+          <p
+            className="pb-2 text-[11px] leading-[15px]"
+            style={{ color: 'var(--label-secondary)' }}
+          >
+            {t('fixtureLegend')}
+          </p>
           <table className="w-full text-[12px] leading-[16px]" style={{ color: 'var(--label)' }}>
             <thead>
               <tr style={{ color: 'var(--label-secondary)' }}>
@@ -540,9 +686,18 @@ function LabResult({
                     return (
                       <td
                         key={arm}
+                        title={!m?.success && m?.note ? m.note : undefined}
                         className={`py-1.5 text-right tabular-nums ${i === run.arms.length - 1 ? '' : 'pr-3'}`}
                       >
                         {m ? `${compact(m.tokens)}/${m.success ? '✓' : '✗'}` : '—'}
+                        {!m?.success && m?.note && (
+                          <div
+                            className="text-[10px] leading-[13px] font-normal"
+                            style={{ color: 'var(--status-red)' }}
+                          >
+                            {m.note}
+                          </div>
+                        )}
                       </td>
                     );
                   })}

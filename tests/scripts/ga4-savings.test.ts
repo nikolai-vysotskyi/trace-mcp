@@ -117,7 +117,7 @@ describe('sanitizedTokens', () => {
 
 describe('usd', () => {
   it('prices tokens at the published rate', () => {
-    expect(usd(1_000_000)).toBe(1);
+    expect(usd(1_000_000)).toBe(0.5); // claude-haiku-5-5 long-context input rate
     expect(usd(0)).toBe(0);
   });
 

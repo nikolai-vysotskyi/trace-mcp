@@ -23,6 +23,10 @@ export const savings = {
   chartEmpty: '日次統計は今から記録されます。使用を続けるにつれてグラフが埋まっていきます。',
   dailySince: '日次集計は {{date}} から',
   periodNotEnough: 'この期間の実測した呼び出しがまだ足りません（{{calls}} / {{min}}）。',
+  periodPartial:
+    '日次記録は {{date}} に始まりました。それ以降に記録された計測済みコールは {{calls}} 件です。それ以前の利用は通算合計（計測済みコール {{allCalls}} 件）に含まれますが、日別には分かれていません。',
+  periodPartialFigure:
+    '部分的な期間：日次記録は {{date}} に始まりました。それ以前の日付は含まれません。',
   sectionBreakdown: '数え方',
   rowBaseline: '基準：ファイル読み込み（推定）',
   rowReturned: '返したトークン（実測）',

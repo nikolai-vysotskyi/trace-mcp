@@ -100,7 +100,7 @@ describe('benchmark', () => {
       expect(result.totals.total_queries).toBeGreaterThan(0);
       expect(result.totals.baseline_tokens).toBeGreaterThan(0);
       expect(result.totals.reduction_pct).toBeGreaterThan(0);
-      expect(result.totals.estimated_cost_saved_per_query).toHaveProperty('claude-opus-4-6');
+      expect(result.totals.estimated_cost_saved_per_query).toHaveProperty('claude-opus-5-5');
     });
 
     it('produces deterministic results with same seed', () => {
