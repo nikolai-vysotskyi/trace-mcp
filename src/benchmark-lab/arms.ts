@@ -41,7 +41,7 @@ function presetTools(name: 'minimal' | 'standard'): string[] {
 export const LAB_ARMS: LabArm[] = [
   {
     id: 'file-reading',
-    label: 'File reading (baseline)',
+    label: 'File reading — no trace-mcp (baseline)',
     description:
       'Raw file reads from disk, no index — what the same questions cost without trace-mcp.',
     tools: [],
@@ -49,13 +49,13 @@ export const LAB_ARMS: LabArm[] = [
   {
     id: 'minimal',
     label: 'minimal preset',
-    description: 'The shipped default surface: search, outlines, single-symbol reads.',
+    description: 'Shipped preset: search, outlines, single-symbol reads.',
     tools: presetTools('minimal'),
   },
   {
     id: 'standard',
     label: 'standard preset',
-    description: 'The wider surface: packed context envelopes plus symbol source on the top hit.',
+    description: 'Shipped preset: packed context envelopes plus symbol source on the top hit.',
     tools: presetTools('standard'),
   },
 ];

@@ -12,12 +12,19 @@ import {
   BenchmarkLab,
   defaultLabProject,
   effectiveSavings,
+  fixtureTitle,
+  formatBuild,
   isVerifiedLabProject,
 } from '../BenchmarkLab';
 
 const ARMS = {
   arms: [
-    { id: 'file-reading', label: 'File reading (baseline)', description: 'Raw reads.', tools: [] },
+    {
+      id: 'file-reading',
+      label: 'File reading — no trace-mcp (baseline)',
+      description: 'Raw reads.',
+      tools: [],
+    },
     { id: 'minimal', label: 'minimal preset', description: 'Default surface.', tools: ['search'] },
     { id: 'standard', label: 'standard preset', description: 'Wider surface.', tools: ['search'] },
   ],
@@ -123,7 +130,7 @@ describe('BenchmarkLab', () => {
     okReads();
     render(<BenchmarkLab />);
     expect(await screen.findByRole('heading', { name: 'Benchmark Lab', level: 2 })).toBeTruthy();
-    expect(screen.getByText('File reading (baseline)')).toBeTruthy();
+    expect(screen.getByText('File reading — no trace-mcp (baseline)')).toBeTruthy();
     expect(screen.getByText('minimal preset')).toBeTruthy();
     expect(await screen.findByText('No runs yet')).toBeTruthy();
   });
@@ -142,13 +149,22 @@ describe('BenchmarkLab', () => {
     render(<BenchmarkLab />);
     fireEvent.click(await screen.findByRole('button', { name: 'Run benchmark' }));
 
-    // The aggregate table prints the daemon's numbers verbatim.
-    expect(await screen.findByText('−80.0%')).toBeTruthy();
+    // The aggregate table prints the daemon's numbers verbatim, with savings
+    // worded so the direction is obvious ("80.0% saved", not a signed delta).
+    expect(await screen.findByText('80.0% saved')).toBeTruthy();
     expect(screen.getByText('$0.0006')).toBeTruthy();
-    // Provenance travels with the number.
-    expect(screen.getByText(/Measured 2026-09-26 · build 3.33.0@deadbeef · battery abc123/)).toBeTruthy();
-    // Per-fixture row from the same record.
-    expect(screen.getByText('fx-one')).toBeTruthy();
+    // Modes are named, never bare arm ids; the baseline says so explicitly.
+    // (Picker, aggregate row and per-fixture header all carry the label.)
+    expect(screen.getAllByText('File reading — no trace-mcp (baseline)').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('minimal preset').length).toBeGreaterThan(0);
+    expect(screen.queryByText('file-reading')).toBeNull();
+    // Provenance in the UI is trimmed to date + version; the battery sha and
+    // project path stay in the exported markdown only.
+    expect(screen.getByText(/Measured 2026-09-26 · build 3\.33\.0$/)).toBeTruthy();
+    expect(screen.queryByText(/battery abc123/)).toBeNull();
+    // Per-fixture row from the same record, readable without the slug id.
+    expect(screen.getByText('Fx one')).toBeTruthy();
+    expect(screen.getByText(/“foo” · code symbol/)).toBeTruthy();
 
     const post = seen.find((s) => s.url.endsWith('/api/benchmark-lab/run'));
     expect(post?.init?.method).toBe('POST');
@@ -182,7 +198,7 @@ describe('BenchmarkLab', () => {
     });
     render(<BenchmarkLab />);
     fireEvent.click(await screen.findByRole('button', { name: 'Run benchmark' }));
-    expect(await screen.findByText(/No file-reading control was run/)).toBeTruthy();
+    expect(await screen.findByText(/no baseline \(file reading, no trace-mcp\) was run/)).toBeTruthy();
     expect(screen.queryByText(/file reading: 0/)).toBeNull();
   });
 
@@ -197,7 +213,7 @@ describe('BenchmarkLab', () => {
     render(<BenchmarkLab />);
     fireEvent.click(await screen.findByRole('button', { name: 'Run benchmark' }));
     expect(await screen.findByText(/Run failed/)).toBeTruthy();
-    expect(screen.queryByText('−80.0%')).toBeNull();
+    expect(screen.queryByText('80.0% saved')).toBeNull();
   });
 
   it('exports the daemon markdown and offers it for copy', async () => {
@@ -290,6 +306,14 @@ describe('BenchmarkLab', () => {
     };
     expect(allCodeMissedCount(missed as never)).toBe(1);
     expect(allCodeMissedCount(RUN as never)).toBe(0);
+  });
+
+  it('omits the commit suffix when the build commit is unknown', () => {
+    expect(formatBuild('3.47.0', 'unknown')).toBe('3.47.0');
+    expect(formatBuild('3.47.0')).toBe('3.47.0');
+    expect(formatBuild('3.47.0', 'deadbeef')).toBe('3.47.0@deadbeef');
+    expect(fixtureTitle('01-search-indexer-entry-point')).toBe('Search indexer entry point');
+    expect(fixtureTitle('fx-one')).toBe('Fx one');
   });
 
   it('renders daemon down pane if fixtures endpoint fails (TRA-2298)', async () => {

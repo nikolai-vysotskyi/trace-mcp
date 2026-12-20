@@ -1,8 +1,9 @@
-/* The Benchmark Lab screen: pick arms, run the pinned battery, read the
+/* The Benchmark Lab screen: pick modes, run the pinned battery, read the
    measured table (TRA-1951).
 
-   Arm names and descriptions arrive from the daemon untranslated — they name
-   the shipped preset, not a sentence — so this catalogue carries only chrome.
+   The picker descriptions arrive from the daemon untranslated. Mode names in
+   the results tables are mapped from the known arm ids to the labels below,
+   so a bare id (file-reading, minimal, standard) never reaches the reader.
    The daemon's error strings likewise pass through untouched: they are
    technical diagnostics, not UI copy. */
 
@@ -14,8 +15,8 @@ export const benchmarklab = {
   noProjects: 'No projects yet — add one in Workspace first.',
   wrongProject:
     'This battery asks about the trace-mcp codebase itself (IndexingPipeline, gatherContext…). Pick the trace-mcp project — other projects miss every code question.',
-  armsLabel: 'Arms',
-  batteryNote: '{{count}} fixtures × {{arms}} arms',
+  armsLabel: 'Modes',
+  batteryNote: '{{count}} questions × {{arms}} modes',
   run: 'Run benchmark',
   running: 'Running…',
   runningNote: 'The battery runs against the local index — usually a few seconds.',
@@ -23,30 +24,42 @@ export const benchmarklab = {
   sectionResults: 'Results',
   sectionHistory: 'Past runs',
   noRunsTitle: 'No runs yet',
-  noRunsSubtitle: 'Pick the arms and run the benchmark — every run is saved.',
-  tableFixture: 'Fixture',
-  tableArm: 'Arm',
-  tableTokens: 'Tokens',
-  tableCalls: 'Calls',
-  tableSuccess: 'Success',
-  tableSavings: 'vs file-reading',
+  noRunsSubtitle: 'Pick the modes and run the benchmark — every run is saved.',
+  tableFixture: 'Question',
+  tableArm: 'Mode',
+  tableTokens: 'Tokens returned',
+  tableCalls: 'Tool calls',
+  tableSuccess: 'Questions answered',
+  tableSavings: 'Token savings vs baseline',
   tableCost: 'Cost (USD)',
-  controlNote: 'control',
+  controlNote: 'baseline',
+  armFileReading: 'File reading — no trace-mcp (baseline)',
+  armMinimal: 'minimal preset',
+  armStandard: 'standard preset',
+  tableNote:
+    'Tool calls: trace-mcp calls (file reads for the baseline). Answered: expected answer found.',
+  savingsSaved: '{{pct}} saved',
+  savingsMore: '{{pct}} more',
   exportMarkdown: 'Export markdown',
   copyMarkdown: 'Copy',
   copied: 'Copied',
-  provenance: 'Measured {{date}} · build {{build}} · battery {{sha}} · {{project}}',
+  provenance: 'Measured {{date}} · build {{build}}',
   verdictPaired:
-    '{{arm}} answered {{success}} of {{fixtures}} questions (file reading: {{control}}). On the {{comparable}} both answered, {{arm}} spent {{pct}} of file reading tokens.',
+    '{{arm}} — {{success}}/{{fixtures}} answered · {{savings}} vs baseline (shared questions: {{comparable}})',
   verdictNone:
-    '{{arm}} answered {{success}} of {{fixtures}} questions (file reading: {{control}}). No question was answered by both, so token costs are not comparable.',
+    '{{arm}} — {{success}}/{{fixtures}} answered · no shared questions with the baseline, so token costs are not comparable.',
   verdictNoControl:
-    '{{arm}} answered {{success}} of {{fixtures}} questions. No file-reading control was run, so token costs are not comparable.',
+    '{{arm}} — {{success}}/{{fixtures}} answered · no baseline (file reading, no trace-mcp) was run, so token costs are not comparable.',
   allCodeMissed:
-    'Every code question ({{count}}) was missed by every arm — this battery asks about the trace-mcp codebase itself. Run it against the trace-mcp project.',
+    'No mode answered any of the {{count}} code questions — this battery is about the trace-mcp codebase itself. Run it against the trace-mcp project.',
   fixtureLegend:
-    'Tokens returned · ✓ found the expected answer · ✗ missed it — the reason is under the number.',
+    'Each cell: tokens returned, then ✓ if the expected answer was found, ✗ if not. A reason, when there is one, is shown under the cell.',
+  fixtureKinds:
+    'Kind: symbol = a code symbol to find · file = a file to include · decision = a recorded decision to retrieve.',
+  kindSymbol: 'code symbol',
+  kindFile: 'file',
+  kindDecision: 'recorded decision',
   sectionMethod: 'Method',
   methodBody:
-    'Every figure is measured: exact tokens (o200k_base) over the same pinned battery. File reading is the index-free control; v1 measures no third-party servers.',
+    'Every figure is measured: exact tokens (o200k_base) on the same pinned battery. Baseline = file reading with no trace-mcp and no index; the presets measure the shipped trace-mcp tools. v1 measures no third-party servers.',
 };

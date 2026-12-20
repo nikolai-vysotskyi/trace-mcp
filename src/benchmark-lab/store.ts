@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { TRACE_MCP_HOME } from '../global.js';
 import { atomicWriteJson } from '../utils/atomic-write.js';
-import type { LabRun } from './runner.js';
+import { formatMeasuredBuild, type LabRun } from './runner.js';
 
 export const BENCHMARK_RUNS_DIRNAME = 'benchmark-runs';
 
@@ -66,7 +66,7 @@ export function summarizeLabRun(run: LabRun, file: string): LabRunSummary {
     fixture_count: run.battery.fixture_count,
     fixtures_sha: run.battery.fixtures_sha,
     arms: run.arms,
-    build: `${run.measured_build.version}@${run.measured_build.commit}`,
+    build: formatMeasuredBuild(run.measured_build),
     aggregates: run.aggregates,
   };
 }
