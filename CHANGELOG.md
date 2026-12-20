@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.47.0](https://github.com/nikolai-vysotskyi/trace-mcp/compare/v3.46.0...v3.47.0) (2026-12-20)
+
+
+### Features
+
+* **docs:** redesign landing page with product demo video ([599b586](https://github.com/nikolai-vysotskyi/trace-mcp/commit/599b5868eca4b8397431f4262229e66876cf94cb))
+
+
+### Bug Fixes
+
+* Opus 5.5 pricing, partial savings windows, honest Benchmark Lab ([#2009](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2009)) ([2667b43](https://github.com/nikolai-vysotskyi/trace-mcp/commit/2667b43da591168eae0fd4f766a0e71a55deaef7))
+
 ## [3.46.0](https://github.com/nikolai-vysotskyi/trace-mcp/compare/v3.45.4...v3.46.0) (2026-12-18)
 
 
