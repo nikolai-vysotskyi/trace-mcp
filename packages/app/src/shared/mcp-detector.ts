@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parse as parseJsonc } from 'jsonc-parser';
 import type { DetectedMcpClient } from './mcp-detector-types';
+import { listOrchestratorConnectors, resolveOrchestratorCli } from './orchestrator';
 
 export * from './mcp-detector-types';
 
@@ -349,6 +350,20 @@ export function detectMcpClients(projectRoot?: string, customHome?: string): Det
           break;
         }
       }
+    }
+  }
+
+  // Orchestrator (Orchestrator.inc / AO): detected by its `ao` CLI, not a
+  // project file. Connectors are daemon-managed (`ao connector`), so the
+  // configured check reads the connector list through the resolved binary.
+  {
+    const aoCli = resolveOrchestratorCli(HOME, process.env, platform);
+    if (aoCli) {
+      const listing = listOrchestratorConnectors(aoCli);
+      const hasTraceMcp =
+        listing.ok &&
+        listing.connectors.some((c) => c.key === 'trace' || c.key === 'trace-mcp');
+      clients.push({ name: 'orchestrator', configPath: aoCli, hasTraceMcp });
     }
   }
 

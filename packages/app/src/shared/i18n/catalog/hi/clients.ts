@@ -3,6 +3,9 @@ export const clients = {
   refresh: 'क्लाइंट रीफ़्रेश करें',
 
   supported: 'समर्थित क्लाइंट',
+  searchClients: 'क्लाइंट खोजें',
+  noMatchingClientsTitle: 'कोई मिलता-जुलता क्लाइंट नहीं',
+  noMatchingClientsSubtitle: 'कोई दूसरा नाम या कॉन्फ़िग पथ आज़माएँ।',
   sessions: 'सक्रिय सेशन',
   detecting: 'क्लाइंट खोजे जा रहे हैं',
   loadingSessions: 'सेशन लोड हो रहे हैं',

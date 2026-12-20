@@ -338,6 +338,7 @@ function formatClientDisplayName(name: string): string {
     antigravity: 'Antigravity',
     kimi: 'Kimi Code CLI',
     opencode: 'OpenCode',
+    orchestrator: 'Orchestrator',
   };
   return names[name] ?? name;
 }

@@ -26,7 +26,35 @@ beforeEach(() => {
   // never touches the real roaming profile (same TRA-73 lesson as the
   // root suite's APPDATA stub).
   vi.stubEnv('APPDATA', path.join(home, 'AppData', 'Roaming'));
+  // Never let a real Orchestrator install in the host PATH be executed by a
+  // detector test; individual tests opt in with their own fake bin dir.
+  vi.stubEnv('PATH', path.join(home, 'empty-path'));
+  vi.stubEnv('AO_INSTALL_BIN_DIR', '');
+  vi.stubEnv('TRACE_MCP_AO_BIN', '');
+  vi.stubEnv('AO_DATA_DIR', path.join(home, '.ao', 'data'));
 });
+
+function fakeAo(binDir: string, connectors: unknown[]): string {
+  fs.mkdirSync(binDir, { recursive: true });
+  const scriptPath = path.join(binDir, 'fake-ao.cjs');
+  fs.writeFileSync(
+    scriptPath,
+    `process.stdout.write(${JSON.stringify(JSON.stringify({ connectors }))});\n`,
+  );
+  if (process.platform === 'win32') {
+    const binPath = path.join(binDir, 'ao.cmd');
+    fs.writeFileSync(binPath, `@"${process.execPath}" "${scriptPath}" %*\r\n`);
+    return binPath;
+  }
+  const binPath = path.join(binDir, 'ao');
+  fs.writeFileSync(
+    binPath,
+    `#!/bin/sh\nexec '${process.execPath.replace(/'/g, `'\\''`)}' '${scriptPath.replace(/'/g, `'\\''`)}' "$@"\n`,
+    { mode: 0o755 },
+  );
+  fs.chmodSync(binPath, 0o755);
+  return binPath;
+}
 
 function zedUserDir(): string {
   if (process.platform === 'win32') {
@@ -161,4 +189,58 @@ it('does not read mcpServers as a zed entry (TRA-1658)', () => {
   expect(
     detectMcpClients(undefined, home).find((c) => c.name === 'zed')?.hasTraceMcp,
   ).toBe(false);
+});
+
+describe.skipIf(process.platform === 'win32')('Orchestrator (Orchestrator / AO) detection', () => {
+  it('detects ao at ~/.local/bin/ao and reports a trace connector', () => {
+    const binPath = fakeAo(path.join(home, '.local', 'bin'), [
+      { key: 'trace', transport: 'stdio', command: '/x/trace', args: ['serve'] },
+    ]);
+    expect(detectMcpClients(undefined, home).find((c) => c.name === 'orchestrator')).toEqual({
+      name: 'orchestrator',
+      configPath: binPath,
+      hasTraceMcp: true,
+    });
+  });
+
+  it('counts a legacy trace-mcp connector as configured', () => {
+    fakeAo(path.join(home, '.local', 'bin'), [
+      { key: 'trace-mcp', transport: 'stdio', command: '/old/trace', args: ['serve'] },
+    ]);
+    expect(
+      detectMcpClients(undefined, home).find((c) => c.name === 'orchestrator')?.hasTraceMcp,
+    ).toBe(true);
+  });
+
+  it('detects an installed ao with no trace connector yet', () => {
+    fakeAo(path.join(home, '.local', 'bin'), [
+      { key: 'other', transport: 'stdio', command: '/x/other', args: [] },
+    ]);
+    const orchestrator = detectMcpClients(undefined, home).find(
+      (c) => c.name === 'orchestrator',
+    );
+    expect(orchestrator?.hasTraceMcp).toBe(false);
+  });
+
+  it('finds ao on PATH and honors the ~/.ao/host install layout', () => {
+    const pathBin = path.join(home, 'custom-bin');
+    const pathAo = fakeAo(pathBin, []);
+    vi.stubEnv('PATH', pathBin);
+    expect(
+      detectMcpClients(undefined, home).find((c) => c.name === 'orchestrator')?.configPath,
+    ).toBe(pathAo);
+
+    vi.stubEnv('PATH', path.join(home, 'empty-path'));
+    fs.rmSync(pathBin, { recursive: true, force: true });
+    const hostAo = fakeAo(path.join(home, '.ao', 'host'), []);
+    expect(
+      detectMcpClients(undefined, home).find((c) => c.name === 'orchestrator')?.configPath,
+    ).toBe(hostAo);
+  });
+
+  it('adds no orchestrator row when ao is not installed', () => {
+    expect(
+      detectMcpClients(undefined, home).find((c) => c.name === 'orchestrator'),
+    ).toBeUndefined();
+  });
 });

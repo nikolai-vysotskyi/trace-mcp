@@ -3,6 +3,9 @@ export const clients = {
   refresh: '클라이언트 새로고침',
 
   supported: '지원되는 클라이언트',
+  searchClients: '클라이언트 검색',
+  noMatchingClientsTitle: '일치하는 클라이언트 없음',
+  noMatchingClientsSubtitle: '다른 이름이나 구성 경로를 시도해 보세요.',
   sessions: '활성 세션',
   detecting: '클라이언트 탐지 중',
   loadingSessions: '세션 불러오는 중',

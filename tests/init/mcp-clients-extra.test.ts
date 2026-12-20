@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { installFakeAo } from '../helpers/fake-ao.js';
 
 // detector.ts and mcp-client.ts compute `const HOME = os.homedir()` at module
 // load, so we have to reset modules and re-import per test after stubbing HOME.
@@ -11,6 +12,9 @@ let projectRoot: string;
 
 let detectMcpClients: typeof import('../../src/init/detector.js').detectMcpClients;
 let configureMcpClients: typeof import('../../src/init/mcp-client.js').configureMcpClients;
+let removeMcpClients: typeof import('../../src/init/mcp-client.js').removeMcpClients;
+let getMcpClientStatuses: typeof import('../../src/init/mcp-client.js').getMcpClientStatuses;
+let getLauncherPath: typeof import('../../src/init/launcher.js').getLauncherPath;
 
 beforeEach(async () => {
   sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'trace-mcp-clients-'));
@@ -35,10 +39,20 @@ beforeEach(async () => {
   // Zed honors $XDG_CONFIG_HOME on Linux — pin it empty so the user path
   // resolves to the sandbox default no matter what the CI host exports.
   vi.stubEnv('XDG_CONFIG_HOME', '');
+  // Orchestrator detection/status would otherwise find a real `ao` on the
+  // host PATH and touch live connectors. Tests that exercise it install a
+  // fake binary under the sandbox home.
+  vi.stubEnv('PATH', path.join(sandbox, 'empty-path'));
+  vi.stubEnv('AO_INSTALL_BIN_DIR', '');
+  vi.stubEnv('TRACE_MCP_AO_BIN', '');
+  vi.stubEnv('AO_DATA_DIR', path.join(fakeHome, '.ao', 'data'));
   // Force re-evaluation of module-level `const HOME = os.homedir()` against the spy.
   vi.resetModules();
   ({ detectMcpClients } = await import('../../src/init/detector.js'));
-  ({ configureMcpClients } = await import('../../src/init/mcp-client.js'));
+  ({ configureMcpClients, removeMcpClients, getMcpClientStatuses } = await import(
+    '../../src/init/mcp-client.js'
+  ));
+  ({ getLauncherPath } = await import('../../src/init/launcher.js'));
 });
 
 afterEach(() => {
@@ -1035,3 +1049,129 @@ describe('Codex configuration and drift recovery', () => {
     expect(fs.readFileSync(configPath, 'utf-8')).toContain(`cwd = "${projectRoot}"`);
   });
 });
+
+describe.skipIf(process.platform === 'win32')(
+  'Orchestrator (Orchestrator / AO) connector management',
+  () => {
+    it('detects the ao CLI and whether a trace connector is registered', () => {
+      const ao = installFakeAo({
+        home: fakeHome,
+        connectors: [
+          { key: 'trace', transport: 'stdio', command: getLauncherPath(), args: ['serve'] },
+        ],
+      });
+      const found = detectMcpClients(projectRoot).find((c) => c.name === 'orchestrator');
+      expect(found).toEqual({
+        name: 'orchestrator',
+        configPath: ao.binPath,
+        hasTraceMcp: true,
+      });
+    });
+
+    it('does not detect Orchestrator when ao is absent', () => {
+      expect(detectMcpClients(projectRoot).find((c) => c.name === 'orchestrator')).toBeUndefined();
+    });
+
+    it('registers trace with the launcher shim and args serve, and reports already_configured on re-run', () => {
+      const ao = installFakeAo({ home: fakeHome });
+      const first = configureMcpClients(['orchestrator'], projectRoot, { scope: 'global' });
+      expect(first[0].action).toBe('created');
+      expect(ao.read().connectors).toEqual([
+        {
+          key: 'trace',
+          transport: 'stdio',
+          command: getLauncherPath(),
+          args: ['serve'],
+          enabled: true,
+        },
+      ]);
+      expect(ao.read().calls).toContainEqual([
+        'connector',
+        'add',
+        'trace',
+        '--',
+        getLauncherPath(),
+        'serve',
+      ]);
+
+      const second = configureMcpClients(['orchestrator'], projectRoot, { scope: 'global' });
+      expect(second[0].action).toBe('already_configured');
+      const status = getMcpClientStatuses(projectRoot, 'global', ['orchestrator']);
+      expect(status[0].status).toBe('up_to_date');
+      expect(status[0].pickup).toBe('restart-session');
+      expect(status[0].configPath).toBe(ao.binPath);
+    });
+
+    it('migrates a legacy trace-mcp connector and replaces a drifted trace connector', () => {
+      const ao = installFakeAo({
+        home: fakeHome,
+        connectors: [{ key: 'trace-mcp', transport: 'stdio', command: '/old', args: ['serve'] }],
+      });
+      const legacyStatus = getMcpClientStatuses(projectRoot, 'global', ['orchestrator']);
+      expect(legacyStatus[0].status).toBe('stale');
+      expect(legacyStatus[0].staleReason).toBe('legacy-key');
+
+      const migrated = configureMcpClients(['orchestrator'], projectRoot, { scope: 'global' });
+      expect(migrated[0].action).toBe('updated');
+      expect(ao.read().connectors.map((c) => c.key)).toEqual(['trace']);
+      expect(ao.read().connectors[0].command).toBe(getLauncherPath());
+
+      ao.write([{ key: 'trace', transport: 'stdio', command: '/drifted', args: ['serve'] }]);
+      const driftStatus = getMcpClientStatuses(projectRoot, 'global', ['orchestrator']);
+      expect(driftStatus[0].status).toBe('stale');
+      expect(driftStatus[0].staleReason).toBe('command');
+
+      const repaired = configureMcpClients(['orchestrator'], projectRoot, { scope: 'global' });
+      expect(repaired[0].action).toBe('updated');
+      expect(ao.read().connectors).toHaveLength(1);
+      expect(ao.read().connectors[0].command).toBe(getLauncherPath());
+    });
+
+    it('reports a dry-run configure without calling add', () => {
+      const ao = installFakeAo({ home: fakeHome });
+      const [step] = configureMcpClients(['orchestrator'], projectRoot, {
+        scope: 'global',
+        dryRun: true,
+      });
+      expect(step.action).toBe('skipped');
+      expect(step.detail).toContain('Would configure orchestrator');
+      expect(ao.read().connectors).toEqual([]);
+    });
+
+    it('disconnects both trace keys, is idempotent, and honors dry-run', () => {
+      const ao = installFakeAo({
+        home: fakeHome,
+        connectors: [
+          { key: 'trace', transport: 'stdio', command: getLauncherPath(), args: ['serve'] },
+          { key: 'trace-mcp', transport: 'stdio', command: '/old', args: ['serve'] },
+        ],
+      });
+
+      const dry = removeMcpClients(['orchestrator'], projectRoot, {
+        scope: 'global',
+        dryRun: true,
+      });
+      expect(dry[0].action).toBe('skipped');
+      expect(dry[0].detail).toContain('Would disconnect orchestrator');
+      expect(ao.read().connectors).toHaveLength(2);
+
+      const first = removeMcpClients(['orchestrator'], projectRoot, { scope: 'global' });
+      expect(first[0].action).toBe('removed');
+      expect(ao.read().connectors).toEqual([]);
+
+      const second = removeMcpClients(['orchestrator'], projectRoot, { scope: 'global' });
+      expect(second[0].action).toBe('already_absent');
+    });
+
+    it('reports a missing ao CLI as an actionable Error and removes as absent', () => {
+      const configured = configureMcpClients(['orchestrator'], projectRoot, { scope: 'global' });
+      expect(configured[0].action).toBe('skipped');
+      expect(configured[0].detail).toMatch(/^Error: Orchestrator CLI \(ao\) not found/);
+
+      const removed = removeMcpClients(['orchestrator'], projectRoot, { scope: 'global' });
+      expect(removed[0].action).toBe('already_absent');
+      const status = getMcpClientStatuses(projectRoot, 'global', ['orchestrator']);
+      expect(status[0].status).toBe('missing');
+    });
+  },
+);

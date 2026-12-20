@@ -200,6 +200,8 @@ it('disambiguates duplicate project basenames in the picker', async () => {
     'option',
   ) as HTMLOptionElement[];
   const labels = options.map((o) => o.textContent);
+  expect(labels).toContain('Global files only');
+  expect(screen.getByLabelText('Search clients')).toBeTruthy();
   expect(labels).toContain('a');
   expect(labels).toContain('trace-mcp · x');
   expect(labels).toContain('trace-mcp · y');

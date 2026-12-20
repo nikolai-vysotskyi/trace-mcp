@@ -55,7 +55,8 @@ export interface DetectedMcpClient {
     | 'minimax-code'
     | 'zed'
     | 'kimi'
-    | 'opencode';
+    | 'opencode'
+    | 'orchestrator';
   configPath: string;
   hasTraceMcp: boolean;
 }

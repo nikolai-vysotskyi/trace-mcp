@@ -30,6 +30,11 @@ beforeEach(async () => {
   // those clients read/write the CI machine's actual global VS Code
   // settings — outside the sandbox and leaking state across tests (TRA-73).
   vi.stubEnv('APPDATA', path.join(fakeHome, 'AppData', 'Roaming'));
+  // Never resolve the host's real Orchestrator CLI from PATH in unit tests.
+  vi.stubEnv('PATH', path.join(sandbox, 'empty-path'));
+  vi.stubEnv('AO_INSTALL_BIN_DIR', '');
+  vi.stubEnv('TRACE_MCP_AO_BIN', '');
+  vi.stubEnv('AO_DATA_DIR', path.join(fakeHome, '.ao', 'data'));
   vi.spyOn(os, 'homedir').mockReturnValue(fakeHome);
   vi.resetModules();
   ({ getMcpClientStatuses, configureMcpClients } = await import('../../src/init/mcp-client.js'));

@@ -10,6 +10,9 @@ export const clients = {
   refresh: 'Refresh clients',
 
   supported: 'Supported clients',
+  searchClients: 'Search clients',
+  noMatchingClientsTitle: 'No matching clients',
+  noMatchingClientsSubtitle: 'Try a different name or config path.',
   sessions: 'Active sessions',
   detecting: 'Detecting clients',
   loadingSessions: 'Loading sessions',

@@ -534,7 +534,7 @@ it('says nothing about restart for a hot-reload client', async () => {
 
 /* The to-verify half of the matrix (cline, kilocode, antigravity,
    minimax-code, zed, kimi, opencode, hermes) had no rows at all — a hint for
-   them had nowhere to land. All twenty clients render; only the two
+   them had nowhere to land. All twenty-one clients render; only the two
    manual ones skip Connect. */
 it('renders every known client row', async () => {
   api().getMcpClientStatuses.mockResolvedValue({ ok: true, statuses: [] });
@@ -549,10 +549,54 @@ it('renders every known client row', async () => {
     'Kimi Code CLI',
     'OpenCode',
     'Hermes Agent',
+    'Orchestrator',
   ]) {
     expect(await screen.findByText(label)).toBeTruthy();
   }
-  expect(screen.getAllByRole('button', { name: 'Connect' })).toHaveLength(18);
+  expect(screen.getAllByRole('button', { name: 'Connect' })).toHaveLength(19);
+});
+
+// ── Client search ─────────────────────────────────────────────────────────
+
+it('filters supported clients by label, case-insensitively', async () => {
+  render(<Clients />);
+  await screen.findAllByRole('button', { name: 'Connect' });
+  const search = screen.getByLabelText('Search clients');
+  expect(search.getAttribute('placeholder')).toBe('Search clients');
+
+  fireEvent.change(search, { target: { value: 'WIND' } });
+
+  expect(screen.getByText('Windsurf')).toBeTruthy();
+  expect(screen.queryByText('Claude Code')).toBeNull();
+  expect(screen.queryByText('Cursor')).toBeNull();
+});
+
+it('matches a client by its config path as well as its label', async () => {
+  render(<Clients />);
+  await screen.findAllByRole('button', { name: 'Connect' });
+  const search = screen.getByLabelText('Search clients');
+
+  fireEvent.change(search, { target: { value: 'codeium' } });
+
+  expect(screen.getByText('Windsurf')).toBeTruthy();
+  expect(screen.queryByText('Claude Code')).toBeNull();
+});
+
+it('shows a sensible empty state when nothing matches, and Escape clears the search', async () => {
+  render(<Clients />);
+  await screen.findAllByRole('button', { name: 'Connect' });
+  const search = screen.getByLabelText('Search clients');
+
+  fireEvent.change(search, { target: { value: 'no-such-client' } });
+
+  expect(await screen.findByText('No matching clients')).toBeTruthy();
+  expect(screen.getByText('Try a different name or config path.')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Connect' })).toBeNull();
+
+  fireEvent.keyDown(search, { key: 'Escape' });
+
+  expect(screen.getByText('Claude Code')).toBeTruthy();
+  expect(screen.queryByText('No matching clients')).toBeNull();
 });
 
 // ── TRA-1109 ──────────────────────────────────────────────────────────────

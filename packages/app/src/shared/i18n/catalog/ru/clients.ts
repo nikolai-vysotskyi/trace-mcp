@@ -3,6 +3,9 @@ export const clients = {
   refresh: 'Обновить список клиентов',
 
   supported: 'Поддерживаемые клиенты',
+  searchClients: 'Поиск клиентов',
+  noMatchingClientsTitle: 'Подходящих клиентов нет',
+  noMatchingClientsSubtitle: 'Попробуйте другое имя или путь к конфигурации.',
   sessions: 'Активные сессии',
   detecting: 'Ищем клиентов',
   loadingSessions: 'Загружаем сессии',
