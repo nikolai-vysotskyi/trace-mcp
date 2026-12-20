@@ -163,11 +163,11 @@ export const workspace = {
   daemonSetupNotListening: 'O daemon foi instalado, mas nada está escutando na porta {{port}}. Veja {{logPath}}.',
   daemonTraceBinInvalid: 'TRACE_BIN está definido como "{{path}}", mas esse arquivo não existe ou não é executável',
   daemonShimNotFound: 'shim do lançador trace-mcp não encontrado em {{path}} e nenhum trace-mcp no PATH — execute «trace-mcp init» primeiro em um terminal',
-  daemonCommandTimeout: 'tempo limite excedido para {{command}} do daemon após {{ms}} ms',
-  daemonCommandFailed: 'falha em {{command}} do daemon{{exit}}: {{detail}}',
-  daemonCommandStart: 'o início',
-  daemonCommandStop: 'a parada',
-  daemonCommandRestart: 'o reinício',
+  daemonCommandTimeout: '{{command}} do daemon estourou o tempo limite de {{ms}} ms',
+  daemonCommandFailed: '{{command}} do daemon falhou{{exit}}: {{detail}}',
+  daemonCommandStart: 'início',
+  daemonCommandStop: 'parada',
+  daemonCommandRestart: 'reinício',
   daemonExitCode: ' (código {{code}})',
 
 } as const;
