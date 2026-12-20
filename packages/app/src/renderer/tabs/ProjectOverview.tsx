@@ -1144,7 +1144,7 @@ export function ProjectOverview({
           )}
 
           {/* ── Security ─────────────────────────────────────────────
-              The Workspace table's Security column is a critical+high count
+              The Dashboard table's Security column is a critical+high count
               with nowhere to read the findings behind it (TRA-1675). This
               lists them the way Quality does: severity badge, rule, file:line
               and snippet, opening in the editor on click. */}
