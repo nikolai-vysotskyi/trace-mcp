@@ -119,10 +119,10 @@ export const workspace = {
 
   openProject: 'Открыть {{name}}',
   reindexProject: 'Переиндексировать {{name}}',
-  removeProjectFrom: 'Убрать {{name}} из рабочей области',
+  removeProjectFrom: 'Убрать {{name}} с дашборда',
   reindex: 'Переиндексировать',
   copyPath: 'Скопировать путь',
-  removeFromWorkspace: 'Убрать из рабочей области…',
+  removeFromWorkspace: 'Убрать с дашборда…',
   removeProject: 'Убрать проект',
   cancel: 'Отмена',
 
@@ -174,4 +174,24 @@ export const workspace = {
   addByPath: 'Добавить проект по пути',
   enterPathManually: 'Ввести путь вручную',
   dropFolder: 'Отпустите папку, чтобы добавить проект',
+  /* ── Add-project errors, pipeline phases, daemon setup (main) ───── */
+  addProjectFailed: 'Не удалось добавить проект ({{status}})',
+  cleanupIncomplete: 'Очистка для {{root}} завершена не полностью: {{tiers}}',
+  phaseIndexing: 'Индексация',
+  phaseSummarization: 'Суммаризация',
+  phaseEmbedding: 'Эмбеддинг',
+  phasePending: 'В ожидании',
+  daemonSetupInstallFailed: 'не удалось установить встроенный демон: {{error}}',
+  daemonSetupLaunchAgentFailed: 'не удалось записать LaunchAgent в {{path}}: {{error}}',
+  daemonSetupUnresponsive: 'Демон запущен и занимает порт {{port}}, но уже {{seconds}} с не отвечает на /health — скорее всего, занят индексацией. Переустанавливать ничего не нужно. См. {{logPath}}.',
+  daemonSetupNotListening: 'Демон установлен, но на порту {{port}} никто не слушает. См. {{logPath}}.',
+  daemonTraceBinInvalid: 'TRACE_BIN задан как «{{path}}», но этот файл не существует или не исполняемый',
+  daemonShimNotFound: 'шим запуска trace-mcp не найден по пути {{path}}, а в PATH trace-mcp нет — сначала выполните в терминале «trace-mcp init»',
+  daemonCommandTimeout: 'демон: {{command}} не завершился за {{ms}} мс',
+  daemonCommandFailed: 'демон: {{command}} завершился с ошибкой{{exit}}: {{detail}}',
+  daemonCommandStart: 'запуск',
+  daemonCommandStop: 'остановка',
+  daemonCommandRestart: 'перезапуск',
+  daemonExitCode: ' (код {{code}})',
+
 } as const;

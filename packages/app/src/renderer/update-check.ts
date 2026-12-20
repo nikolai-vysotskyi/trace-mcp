@@ -188,7 +188,7 @@ export function useUpdateCheck(): UpdateCheck {
         if (pend?.pending) setPendingVersion(pend.version || stateRef.current.latest || null);
       }
       if (!result?.ok) {
-        setState((s) => ({ ...s, error: result?.error || 'update failed' }));
+        setState((s) => ({ ...s, error: result?.error || t('update:updateFailed') }));
       }
     } finally {
       setUpdating(false);
@@ -284,7 +284,7 @@ export function useDaemonUpdateCheck(): DaemonUpdateCheck {
       } else {
         setState((s) => ({
           ...s,
-          error: result?.error || 'update failed',
+          error: result?.error || t('update:updateFailed'),
           command: result?.command,
         }));
       }

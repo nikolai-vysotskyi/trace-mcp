@@ -102,10 +102,10 @@ export const workspace = {
 
   openProject: 'Abrir {{name}}',
   reindexProject: 'Reindexar {{name}}',
-  removeProjectFrom: 'Remover {{name}} do workspace',
+  removeProjectFrom: 'Remover {{name}} do painel',
   reindex: 'Reindexar',
   copyPath: 'Copiar caminho',
-  removeFromWorkspace: 'Remover do workspace…',
+  removeFromWorkspace: 'Remover do painel…',
   removeProject: 'Remover projeto',
   cancel: 'Cancelar',
 
@@ -150,4 +150,24 @@ export const workspace = {
   addByPath: 'Adicionar um projeto pelo caminho',
   enterPathManually: 'Digitar o caminho manualmente',
   dropFolder: 'Solte a pasta para adicionar como projeto',
+  /* ── Add-project errors, pipeline phases, daemon setup (main) ───── */
+  addProjectFailed: 'Não foi possível adicionar o projeto ({{status}})',
+  cleanupIncomplete: 'Limpeza incompleta para {{root}}: {{tiers}}',
+  phaseIndexing: 'Indexando',
+  phaseSummarization: 'Resumo',
+  phaseEmbedding: 'Embedding',
+  phasePending: 'Pendente',
+  daemonSetupInstallFailed: 'não foi possível instalar o daemon incluído: {{error}}',
+  daemonSetupLaunchAgentFailed: 'não foi possível gravar o LaunchAgent em {{path}}: {{error}}',
+  daemonSetupUnresponsive: 'O daemon está em execução e ocupando a porta {{port}}, mas não respondeu a /health há {{seconds}} s — provavelmente está ocupado indexando. Nada precisa ser reinstalado. Veja {{logPath}}.',
+  daemonSetupNotListening: 'O daemon foi instalado, mas nada está escutando na porta {{port}}. Veja {{logPath}}.',
+  daemonTraceBinInvalid: 'TRACE_BIN está definido como "{{path}}", mas esse arquivo não existe ou não é executável',
+  daemonShimNotFound: 'shim do lançador trace-mcp não encontrado em {{path}} e nenhum trace-mcp no PATH — execute «trace-mcp init» primeiro em um terminal',
+  daemonCommandTimeout: '{{command}} do daemon estourou o tempo limite de {{ms}} ms',
+  daemonCommandFailed: '{{command}} do daemon falhou{{exit}}: {{detail}}',
+  daemonCommandStart: 'início',
+  daemonCommandStop: 'parada',
+  daemonCommandRestart: 'reinício',
+  daemonExitCode: ' (código {{code}})',
+
 } as const;

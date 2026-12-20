@@ -30,4 +30,19 @@ export const update = {
   settingsAppRow: 'App',
   settingsDaemonRow: 'Daemon',
   settingsCheck: 'Rechercher des mises à jour',
+  // ── Errors built in the main process ───────────────────────────────
+  updateFailed: 'Échec de la mise à jour',
+  errorRateLimited: 'limite de débit atteinte ({{seconds}} s)',
+  errorGitHubRateLimit: 'limite de débit GitHub atteinte',
+  errorHttp: 'HTTP {{status}}',
+  errorNoReleaseTag: 'aucun tag de version',
+  errorOffline: 'hors ligne',
+  errorUnknown: 'erreur inconnue',
+  errorFullLog: 'Journal complet : {{path}}',
+  errorNoNpm: 'Impossible de localiser `npm`. Installe Node/npm ou ajoute-le au PATH de ton shell de connexion.',
+  errorNoNpmLooked: 'Impossible de localiser `npm`. Recherché dans : profil SHELL, /opt/homebrew, /usr/local, nvm, Herd. Installe Node/npm ou ajoute-le au PATH de ton shell de connexion.',
+  errorDaemonNotNpm: 'Le démon en cours n’est pas une installation npm — cette app ne peut pas le mettre à jour automatiquement.',
+  errorInstalledRestartFailed: 'Version {{version}} installée, mais le redémarrage du démon a échoué : {{error}}. La nouvelle version sera prise en compte au prochain redémarrage.',
+  versionLatest: 'la plus récente',
+
 } as const;

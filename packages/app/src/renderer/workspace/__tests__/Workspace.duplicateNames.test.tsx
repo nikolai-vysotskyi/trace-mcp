@@ -104,11 +104,11 @@ describe('Workspace duplicate project names', () => {
           labels.length,
         );
       }
-      // "Remove {{name}} from the workspace" has its own suffix — same check,
+      // "Remove {{name}} from the dashboard" has its own suffix — same check,
       // different prefix/suffix pair.
       const removeLabels = [...container.querySelectorAll<HTMLElement>('[aria-label]')]
         .map((el) => el.getAttribute('aria-label') ?? '')
-        .filter((l) => l.startsWith('Remove ') && l.endsWith(' from the workspace'));
+        .filter((l) => l.startsWith('Remove ') && l.endsWith(' from the dashboard'));
       expect(new Set(removeLabels).size, `Remove labels: ${JSON.stringify(removeLabels)}`).toBe(
         removeLabels.length,
       );

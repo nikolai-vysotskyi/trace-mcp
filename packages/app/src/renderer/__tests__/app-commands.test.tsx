@@ -92,10 +92,10 @@ describe('application-menu commands', () => {
   it('reports the menu window’s sections so ⌘1…⌘9 can name them', async () => {
     await renderApp('/?view=menu&tab=workspace');
     expect(reportedSections).toEqual([
-      { id: 'workspace', label: 'Workspace' },
-      { id: 'savings', label: 'Usage Savings' },
-      { id: 'clients', label: 'MCP Clients' },
-      { id: 'benchmarklab', label: 'Benchmark Lab' },
+      { id: 'workspace', label: 'Dashboard' },
+      { id: 'savings', label: 'Usage savings' },
+      { id: 'clients', label: 'MCP clients' },
+      { id: 'benchmarklab', label: 'Benchmarks' },
     ]);
   });
 
@@ -115,14 +115,14 @@ describe('application-menu commands', () => {
   it('select-section switches the surface', async () => {
     await renderApp('/?view=menu&tab=workspace');
     await act(async () => dispatch('select-section', 3));
-    // MCP Clients is ⌘3 in the menu window — Savings took ⌘2 (TRA-1091).
-    expect(document.querySelector('.ws-sb-row.is-selected')?.textContent).toContain('MCP Clients');
+    // MCP clients is ⌘3 in the menu window — Savings took ⌘2 (TRA-1091).
+    expect(document.querySelector('.ws-sb-row.is-selected')?.textContent).toContain('MCP clients');
   });
 
   it('ignores a section index the window does not have', async () => {
     await renderApp('/?view=menu&tab=workspace');
     await act(async () => dispatch('select-section', 7));
-    expect(document.querySelector('.ws-sb-row.is-selected')?.textContent).toContain('Workspace');
+    expect(document.querySelector('.ws-sb-row.is-selected')?.textContent).toContain('Dashboard');
   });
 
   it('toggle-sidebar collapses and restores the sidebar', async () => {
@@ -141,7 +141,7 @@ describe('application-menu commands', () => {
      Settings stopped being a sidebar destination. */
   it('settings opens the Settings surface in the menu window', async () => {
     await renderApp('/?view=menu&tab=workspace');
-    expect(document.querySelector('.ws-sb-row.is-selected')?.textContent).toContain('Workspace');
+    expect(document.querySelector('.ws-sb-row.is-selected')?.textContent).toContain('Dashboard');
     await act(async () => dispatch('settings'));
     expect(document.querySelector('.ws-sb-row.is-selected')).toBeNull();
     expect(window.electronAPI?.openSettings).not.toHaveBeenCalled();
@@ -157,8 +157,8 @@ describe('application-menu commands', () => {
     await renderApp('/?view=menu&tab=workspace');
     await act(async () => dispatch('quick-open'));
     const dialog = screen.getByRole('dialog', { name: 'Quick open' });
-    expect(dialog.textContent).toContain('Workspace');
-    expect(dialog.textContent).toContain('MCP Clients');
+    expect(dialog.textContent).toContain('Dashboard');
+    expect(dialog.textContent).toContain('MCP clients');
   });
 
   it('an unknown command is ignored, not thrown', async () => {
@@ -169,8 +169,8 @@ describe('application-menu commands', () => {
 
 describe('quick-open filtering', () => {
   const items: QuickOpenItem[] = [
-    { id: 'a', label: 'Workspace', group: 'Go to', icon: 'grid_view', run: () => {} },
-    { id: 'b', label: 'MCP Clients', group: 'Go to', icon: 'cable', run: () => {} },
+    { id: 'a', label: 'Dashboard', group: 'Go to', icon: 'grid_view', run: () => {} },
+    { id: 'b', label: 'MCP clients', group: 'Go to', icon: 'cable', run: () => {} },
     {
       id: 'c',
       label: 'WorkspaceTableView.tsx',

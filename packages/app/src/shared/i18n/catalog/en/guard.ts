@@ -128,7 +128,7 @@ export const guard = {
   'wizard.daemon.retry': "Retry setup",
   'wizard.clients.title': "Connect coding assistants",
   'wizard.clients.subtitle': "Select the AI assistants you want to connect to trace-mcp. Config files will only be updated after confirmation.",
-  'wizard.clients.none': "No supported MCP clients detected. You can configure them later in Settings or MCP Clients.",
+  'wizard.clients.none': "No supported MCP clients detected. You can configure them later in Settings or MCP clients.",
   'wizard.clients.connect': "Connect selected",
   'wizard.clients.connecting': "Connecting…",
   'wizard.clients.connected': "Connected",
@@ -149,4 +149,13 @@ export const guard = {
   'wizard.complete.daemon': "Background service",
   'wizard.complete.clients': "Connected assistants",
   'wizard.complete.project': "Active project",
+  /* ── Errors built in the main process ─────────────────────────────── */
+  unknownError: 'Unknown error',
+  errorHookScriptNotFound: 'Could not locate the trace-mcp guard hook script. Install the CLI (npm install -g trace-mcp) or set TRACE_MCP_HOOK_SCRIPT to its absolute path.',
+  errorInvalidMode: 'invalid mode: {{mode}}',
+  'ollama.errorNotInstalled': 'Ollama not installed or no launcher available',
+  'ollama.errorNoStopMethod': 'No stop method available on this platform',
+  'ollama.errorStartUnreachable': '{{method}} attempted but daemon did not become reachable on {{base}}',
+  'ollama.errorStopUnreachable': '{{method}} attempted but daemon still reachable on {{base}}',
+
 } as const;

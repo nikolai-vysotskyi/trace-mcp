@@ -1,5 +1,5 @@
 /**
- * Usage Savings — what trace-mcp gave back to this install (TRA-1091).
+ * Usage savings — what trace-mcp gave back to this install (TRA-1091).
  *
  * The screen leads with the percent of input tokens saved, then the tokens
  * and dollars at the Opus reference rate, over a selectable period (last

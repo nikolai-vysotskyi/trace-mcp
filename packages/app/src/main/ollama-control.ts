@@ -17,6 +17,7 @@
 
 import { exec, execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
+import { t } from './i18n';
 
 const execP = promisify(exec);
 const execFileP = promisify(execFile);
@@ -229,7 +230,7 @@ export async function startDaemon(
     method = await attempt();
     if (method) break;
   }
-  if (!method) return { ok: false, error: 'Ollama not installed or no launcher available' };
+  if (!method) return { ok: false, error: t('guard:ollama.errorNotInstalled') };
 
   // Health-check — up to ~6s with 300ms polls.
   for (let i = 0; i < 20; i++) {
@@ -240,7 +241,7 @@ export async function startDaemon(
   return {
     ok: false,
     method,
-    error: `${method} attempted but daemon did not become reachable on ${base}`,
+    error: t('guard:ollama.errorStartUnreachable', { method, base }),
   };
 }
 
@@ -306,7 +307,7 @@ export async function stopDaemon(
     method = await attempt();
     if (method) break;
   }
-  if (!method) return { ok: false, error: 'No stop method available on this platform' };
+  if (!method) return { ok: false, error: t('guard:ollama.errorNoStopMethod') };
 
   // Confirm it actually went down — up to ~4s.
   for (let i = 0; i < 15; i++) {
@@ -314,5 +315,9 @@ export async function stopDaemon(
     const s = await getStatus(base);
     if (!s.running) return { ok: true, method };
   }
-  return { ok: false, method, error: `${method} attempted but daemon still reachable on ${base}` };
+  return {
+    ok: false,
+    method,
+    error: t('guard:ollama.errorStopUnreachable', { method, base }),
+  };
 }

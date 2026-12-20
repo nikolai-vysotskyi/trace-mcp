@@ -25,6 +25,7 @@ import { DaemonDownPane } from '../components/DaemonDownPane';
 import { GuardSection } from '../components/GuardSection';
 import { ProjectStatsModal } from '../components/ProjectStatsModal';
 import { useDaemon } from '../hooks/useDaemon';
+import { pipelinePhaseLabel } from '../workspace/types';
 import { deriveDaemonState } from '../workspace/useWorkspaceProjects';
 import { t } from '../i18n';
 import { formatDate, formatList, formatNumber, relativeTime } from '../i18n/format';
@@ -829,7 +830,7 @@ export function ProjectOverview({
               style={{ color: 'var(--label-secondary)' }}
             >
               <Icon name="refresh" size={13} />
-              <span className="truncate">{progress.phase}</span>
+              <span className="truncate">{pipelinePhaseLabel(progress.phase)}</span>
               {progress.percent != null && (
                 <span className="tabular-nums">· {progress.percent}%</span>
               )}
@@ -1143,7 +1144,7 @@ export function ProjectOverview({
           )}
 
           {/* ── Security ─────────────────────────────────────────────
-              The Workspace table's Security column is a critical+high count
+              The Dashboard table's Security column is a critical+high count
               with nowhere to read the findings behind it (TRA-1675). This
               lists them the way Quality does: severity badge, rule, file:line
               and snippet, opening in the editor on click. */}

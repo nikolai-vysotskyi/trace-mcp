@@ -4,4 +4,8 @@
 
 export const common = {
   never: 'never',
+  /* ── Daemon client diagnostics surfaced by the update flow ──────── */
+  requestTimeout: 'Request timeout',
+  invalidJson: 'Invalid JSON: {{data}}',
+
 } as const;

@@ -16,6 +16,7 @@
 
 import type React from 'react';
 import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { FloatingLayer } from '../FloatingLayer';
 import { Icon } from '../icons';
 import { PopUpButton, type PopUpOption } from './PopUpButton';
@@ -417,13 +418,14 @@ export function ConfirmPopover({
   align = 'start',
   title,
   body,
-  confirmLabel = 'Confirm',
-  cancelLabel = 'Cancel',
+  confirmLabel,
+  cancelLabel,
   danger = false,
   autoFocusConfirm = true,
   onConfirm,
   onCancel,
 }: ConfirmPopoverProps): ReactNode {
+  const { t } = useTranslation('ui');
   const onCancelRef = useRef(onCancel);
   onCancelRef.current = onCancel;
 
@@ -452,7 +454,7 @@ export function ConfirmPopover({
         {body != null ? <div className="ws-popover-body">{body}</div> : null}
         <div className="ws-popover-actions">
           <button type="button" className="ws-popover-btn" onClick={onCancel}>
-            {cancelLabel}
+            {cancelLabel ?? t('cancel')}
           </button>
           <button
             type="button"
@@ -460,7 +462,7 @@ export function ConfirmPopover({
             autoFocus={autoFocusConfirm}
             onClick={onConfirm}
           >
-            {confirmLabel}
+            {confirmLabel ?? t('confirm')}
           </button>
         </div>
       </FloatingLayer>

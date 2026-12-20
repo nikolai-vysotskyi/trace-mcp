@@ -30,4 +30,19 @@ export const update = {
   settingsAppRow: 'App',
   settingsDaemonRow: 'Daemon',
   settingsCheck: 'Buscar actualizaciones',
+  // ── Errors built in the main process ───────────────────────────────
+  updateFailed: 'Actualización fallida',
+  errorRateLimited: 'límite de frecuencia alcanzado ({{seconds}} s)',
+  errorGitHubRateLimit: 'límite de frecuencia de GitHub alcanzado',
+  errorHttp: 'HTTP {{status}}',
+  errorNoReleaseTag: 'sin etiqueta de versión',
+  errorOffline: 'sin conexión',
+  errorUnknown: 'error desconocido',
+  errorFullLog: 'Registro completo: {{path}}',
+  errorNoNpm: 'No se pudo localizar `npm`. Instala Node/npm o añádelo al PATH de tu shell de inicio de sesión.',
+  errorNoNpmLooked: 'No se pudo localizar `npm`. Buscado en: perfil de SHELL, /opt/homebrew, /usr/local, nvm, Herd. Instala Node/npm o añádelo al PATH de tu shell de inicio de sesión.',
+  errorDaemonNotNpm: 'El daemon en ejecución no es una instalación de npm: esta app no puede actualizarlo automáticamente.',
+  errorInstalledRestartFailed: 'Instalada la v{{version}}, pero reiniciar el daemon falló: {{error}}. Adoptará la nueva versión en su próximo reinicio.',
+  versionLatest: 'más reciente',
+
 } as const;

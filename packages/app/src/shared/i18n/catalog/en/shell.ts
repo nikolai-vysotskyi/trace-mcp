@@ -7,10 +7,10 @@
 
 export const shell = {
   // ── Sections ────────────────────────────────────────────────────────────
-  navWorkspace: 'Workspace',
-  navSavings: 'Usage Savings',
-  navClients: 'MCP Clients',
-  navBenchmarkLab: 'Benchmark Lab',
+  navWorkspace: 'Dashboard',
+  navSavings: 'Usage savings',
+  navClients: 'MCP clients',
+  navBenchmarkLab: 'Benchmarks',
   navOverview: 'Overview',
   navAsk: 'Ask',
   navGraph: 'Graph',

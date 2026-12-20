@@ -33,4 +33,19 @@ export const update = {
   settingsAppRow: 'App',
   settingsDaemonRow: 'Daemon',
   settingsCheck: 'Nach Updates suchen',
+  // ── Errors built in the main process ───────────────────────────────
+  updateFailed: 'Aktualisierung fehlgeschlagen',
+  errorRateLimited: 'Ratenlimit erreicht (noch {{seconds}} s)',
+  errorGitHubRateLimit: 'GitHub-Ratenlimit erreicht',
+  errorHttp: 'HTTP {{status}}',
+  errorNoReleaseTag: 'kein Release-Tag',
+  errorOffline: 'offline',
+  errorUnknown: 'unbekannter Fehler',
+  errorFullLog: 'Vollständiges Log: {{path}}',
+  errorNoNpm: '„npm“ konnte nicht gefunden werden. Installiere Node/npm oder füge es zum PATH deiner Login-Shell hinzu.',
+  errorNoNpmLooked: '„npm“ konnte nicht gefunden werden. Gesucht in: SHELL-Profil, /opt/homebrew, /usr/local, nvm, Herd. Installiere Node/npm oder füge es zum PATH deiner Login-Shell hinzu.',
+  errorDaemonNotNpm: 'Der laufende Daemon ist keine npm-Installation — diese App kann ihn nicht automatisch aktualisieren.',
+  errorInstalledRestartFailed: 'v{{version}} installiert, aber der Neustart des Daemons ist fehlgeschlagen: {{error}}. Die neue Version wird beim nächsten Neustart übernommen.',
+  versionLatest: 'aktuellsten',
+
 } as const;

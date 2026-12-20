@@ -131,4 +131,13 @@ export const guard = {
   'wizard.complete.daemon': "백그라운드 서비스",
   'wizard.complete.clients': "연결된 어시스턴트",
   'wizard.complete.project': "활성 프로젝트",
+  /* ── Errors built in the main process ─────────────────────────────── */
+  unknownError: '알 수 없는 오류',
+  errorHookScriptNotFound: 'trace-mcp guard 훅 스크립트를 찾을 수 없습니다. CLI를 설치하거나(npm install -g trace-mcp) TRACE_MCP_HOOK_SCRIPT에 절대 경로를 설정하세요.',
+  errorInvalidMode: '잘못된 모드: {{mode}}',
+  'ollama.errorNotInstalled': 'Ollama가 설치되어 있지 않거나 사용할 수 있는 런처가 없습니다',
+  'ollama.errorNoStopMethod': '이 플랫폼에서는 중단 방법이 없습니다',
+  'ollama.errorStartUnreachable': '{{method}}을 시도했지만 데몬이 {{base}}에서 연결 가능해지지 않았습니다',
+  'ollama.errorStopUnreachable': '{{method}}을 시도했지만 데몬이 여전히 {{base}}에서 연결 가능합니다',
+
 } as const;

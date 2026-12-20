@@ -5,8 +5,8 @@
 export const tray = {
   daemonRunning: 'Служба работает',
   daemonStopped: 'Служба остановлена',
-  workspace: 'Рабочая область',
-  clients: 'Клиенты MCP',
+  workspace: 'Дашборд',
+  clients: 'MCP-клиенты',
   settings: 'Настройки',
   quit: 'Завершить trace-mcp',
   tooltipRunning: 'trace-mcp — работает',

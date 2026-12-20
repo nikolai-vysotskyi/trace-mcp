@@ -136,7 +136,7 @@ describe('WorkspaceTableView row content', () => {
 
   it('labels every icon-only row action, including the destructive one', () => {
     const container = renderTable();
-    for (const label of ['Open alpha', 'Re-index alpha', 'Remove alpha from the workspace']) {
+    for (const label of ['Open alpha', 'Re-index alpha', 'Remove alpha from the dashboard']) {
       expect(within(container).getByLabelText(label)).toBeTruthy();
     }
   });

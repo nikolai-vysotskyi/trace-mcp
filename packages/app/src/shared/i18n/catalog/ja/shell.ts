@@ -1,8 +1,8 @@
 export const shell = {
-  navWorkspace: 'ワークスペース',
+  navWorkspace: 'ダッシュボード',
   navSavings: '使用による節約',
   navClients: 'MCP クライアント',
-  navBenchmarkLab: 'Benchmark Lab',
+  navBenchmarkLab: 'ベンチマーク',
   navOverview: '概要',
   navAsk: '質問',
   navGraph: 'グラフ',

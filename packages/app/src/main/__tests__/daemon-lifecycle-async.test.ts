@@ -77,6 +77,8 @@ describe('daemon commands do not block the main process', () => {
       expect(await first).toEqual({
         ok: false,
         error: 'daemon restart timed out after 500ms',
+        errorKind: 'timeout',
+        errorParams: { command: 'restart', ms: 500 },
       });
       expect(await second).toEqual({ ok: true });
     } finally {

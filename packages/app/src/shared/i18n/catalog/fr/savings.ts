@@ -46,7 +46,7 @@ export const savings = {
   redirectOn: 'Activée',
   redirectOff: 'Coupée — ce chiffre est un plancher',
   redirectOffBody:
-    'Le hook de redirection n’est pas installé : les agents lisent les fichiers directement et seuls les appels trace-mcp volontaires sont comptés. Activez la redirection dans Clients pour boucler la boucle.',
+    'Le hook de redirection n’est pas installé : les agents lisent les fichiers directement et seuls les appels trace-mcp volontaires sont comptés. Activez la redirection dans Clients MCP pour boucler la boucle.',
   notEnoughTitle: 'Pas encore assez d\'appels mesurés',
   notEnoughSubtitle: 'Utilisez trace-mcp depuis votre agent un moment, puis revenez.',
 };

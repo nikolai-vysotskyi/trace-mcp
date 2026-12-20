@@ -26,6 +26,33 @@ import { promisify } from 'node:util';
 import { type CliInvocation, resolveCliInvocation } from './daemon-install';
 import { getLauncherDir, getLauncherShimPath, SHIM_NAMES } from './trace-home';
 
+/*
+ * This module must NOT import `./i18n`: the root contract test
+ * (src/daemon/__tests__/app-restart-policy.test.ts) imports the watchdog
+ * policy below, and root typecheck/test run without the app's node_modules —
+ * an `i18next` import breaks both (CI build job, TS2307). User-visible
+ * messages are therefore returned as English `error` plus a structured
+ * `errorKind`/`errorParams`; the main-process boundary in index.ts (which
+ * already imports i18n) localizes them for the renderer. The tray only logs
+ * `error`, where the English source text is the right thing.
+ */
+export type DaemonCommandErrorKind = 'timeout' | 'failed' | 'traceBinInvalid' | 'shimNotFound';
+
+export interface DaemonCommandResult {
+  ok: boolean;
+  error?: string;
+  errorKind?: DaemonCommandErrorKind;
+  errorParams?: Record<string, unknown>;
+}
+
+function daemonBinaryError(
+  kind: 'traceBinInvalid' | 'shimNotFound',
+  message: string,
+  params: Record<string, unknown>,
+): Error & { daemonErrorKind: typeof kind; daemonErrorParams: Record<string, unknown> } {
+  return Object.assign(new Error(message), { daemonErrorKind: kind, daemonErrorParams: params });
+}
+
 const isWin = process.platform === 'win32';
 
 // On POSIX, require the file exists AND has at least one executable bit set.
@@ -48,8 +75,10 @@ function resolveTraceMcpBinary(): string {
   const override = process.env.TRACE_BIN?.trim() || process.env.TRACE_MCP_BIN?.trim();
   if (override) {
     if (!isExecutableFile(override)) {
-      throw new Error(
+      throw daemonBinaryError(
+        'traceBinInvalid',
         `TRACE_BIN is set to "${override}" but that file does not exist or is not executable`,
+        { path: override },
       );
     }
     return override;
@@ -81,8 +110,10 @@ function resolveTraceMcpBinary(): string {
   // user types, and `trace-mcp init` works on every published version, before
   // and after the rename. It stops being the right advice only once the `trace`
   // bin has actually shipped (TRA-611).
-  throw new Error(
+  throw daemonBinaryError(
+    'shimNotFound',
     `trace-mcp launcher shim not found at ${shim} and no trace-mcp in PATH — run 'trace-mcp init' from a terminal first`,
+    { path: shim },
   );
 }
 
@@ -114,7 +145,7 @@ let queue: Promise<unknown> = Promise.resolve();
 
 async function runDaemonCommand(
   subcommand: 'start' | 'stop' | 'restart',
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<DaemonCommandResult> {
   const run = queue.then(
     () => runDaemonCommandNow(subcommand),
     () => runDaemonCommandNow(subcommand),
@@ -123,10 +154,9 @@ async function runDaemonCommand(
   return run;
 }
 
-async function runDaemonCommandNow(subcommand: 'start' | 'stop' | 'restart'): Promise<{
-  ok: boolean;
-  error?: string;
-}> {
+async function runDaemonCommandNow(
+  subcommand: 'start' | 'stop' | 'restart',
+): Promise<DaemonCommandResult> {
   // TRA-638: on Windows the shim is a `.cmd`, which execFileSync cannot launch
   // without a shell — `shell: isWin` below is the only reason this path worked
   // while the identical MCP-client spawns failed. Prefer the runtime + cli.js
@@ -136,7 +166,16 @@ async function runDaemonCommandNow(subcommand: 'start' | 'stop' | 'restart'): Pr
     inv = resolveCliInvocation();
     if (inv.prefixArgs.length === 0) inv = { file: resolveTraceMcpBinary(), prefixArgs: [] };
   } catch (err) {
-    return { ok: false, error: (err as Error).message };
+    const e = err as Error & {
+      daemonErrorKind?: DaemonCommandErrorKind;
+      daemonErrorParams?: Record<string, unknown>;
+    };
+    return {
+      ok: false,
+      error: e.message,
+      errorKind: e.daemonErrorKind,
+      errorParams: e.daemonErrorParams,
+    };
   }
 
   try {
@@ -168,26 +207,36 @@ async function runDaemonCommandNow(subcommand: 'start' | 'stop' | 'restart'): Pr
       killed?: boolean;
     };
     if (isDaemonCommandTimeoutError(e)) {
-      return { ok: false, error: `daemon ${subcommand} timed out after ${daemonCommandTimeoutMs}ms` };
+      return {
+        ok: false,
+        error: `daemon ${subcommand} timed out after ${daemonCommandTimeoutMs}ms`,
+        errorKind: 'timeout',
+        errorParams: { command: subcommand, ms: daemonCommandTimeoutMs },
+      };
     }
     const stderr = e.stderr ? e.stderr.toString().trim() : '';
     const stdout = e.stdout ? e.stdout.toString().trim() : '';
     const detail = stderr || stdout || e.message;
     const status = typeof e.status === 'number' ? e.status : e.code;
     const exitCode = typeof status === 'number' ? ` (exit ${status})` : '';
-    return { ok: false, error: `daemon ${subcommand} failed${exitCode}: ${detail}` };
+    return {
+      ok: false,
+      error: `daemon ${subcommand} failed${exitCode}: ${detail}`,
+      errorKind: 'failed',
+      errorParams: { command: subcommand, status, detail },
+    };
   }
 }
 
-export function ensureDaemon(): Promise<{ ok: boolean; error?: string }> {
+export function ensureDaemon(): Promise<DaemonCommandResult> {
   return runDaemonCommand('start');
 }
 
-export function restartDaemon(): Promise<{ ok: boolean; error?: string }> {
+export function restartDaemon(): Promise<DaemonCommandResult> {
   return runDaemonCommand('restart');
 }
 
-export function stopDaemon(): Promise<{ ok: boolean; error?: string }> {
+export function stopDaemon(): Promise<DaemonCommandResult> {
   return runDaemonCommand('stop');
 }
 

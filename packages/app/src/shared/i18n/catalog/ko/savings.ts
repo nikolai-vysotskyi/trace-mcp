@@ -45,7 +45,7 @@ export const savings = {
   redirectOn: '켬',
   redirectOff: '끔 — 이 수치는 하한입니다',
   redirectOffBody:
-    '리디렉션 후크가 설치되지 않아 에이전트가 파일을 직접 읽고 있으며 자발적 trace-mcp 호출만 집계됩니다. Clients에서 리디렉션을 켜서 루프를 닫으세요.',
+    '리디렉션 후크가 설치되지 않아 에이전트가 파일을 직접 읽고 있으며 자발적 trace-mcp 호출만 집계됩니다. MCP 클라이언트에서 리디렉션을 켜서 루프를 닫으세요.',
   notEnoughTitle: '아직 실측된 호출이 부족합니다',
   notEnoughSubtitle: '에이전트에서 trace-mcp를 얼마간 사용한 뒤 다시 확인해 주세요.',
 };

@@ -52,10 +52,10 @@ Canonical terms and localization conventions across languages for the trace-mcp 
 | **Stale** (session) | Veraltet | 応答なし | Давно молчит | No heartbeat for 120 s — *not* "expired"; the client may come back |
 | **Needs attention** | Zu prüfen | 要対応 | Требуют внимания | Workspace KPI tile — 96 px budget, see Principle 5 |
 | **Coverage** | Abdeckung | カバレッジ | Покрытие | Dependency & plugin coverage |
-| **Workspace** | Workspace | ワークスペース | Пространство | Top-level projects table |
-| **MCP Clients** | MCP-Clients | MCP クライアント | Клиенты MCP | Connected editor clients |
+| **Dashboard** | Dashboard | ダッシュボード | Дашборд | Top-level projects table — renamed from Workspace at user request; the screen's code (`Workspace.tsx`, `workspace.ts`) keeps the old name, the display label does not |
+| **MCP clients** | MCP-Clients | MCP クライアント | MCP-клиенты | Connected editor clients — sentence case in en (shell nav, tray and title agree); ru follows the shell label `MCP-клиенты` |
 | **Settings** | Einstellungen | 設定 | Настройки | App & daemon configuration |
-| **Savings** | Einsparungen | 削減量 | Экономия | Accumulated cost/token savings (DE plural: Einsparungen) |
+| **Usage savings** | Einsparungen | 使用による節約 | Экономия использования | Accumulated cost/token savings (DE plural: Einsparungen) — renamed from "Usage Savings"/«Экономия от использования» for sentence-case consistency with the other nav labels |
 | **Setup Assistant** | Einrichtungsassistent | 設定アシスタント | Мастер настройки | macOS Tahoe standard (JA: 設定アシスタント, not ウィザード) |
 | **Window** (macOS) | Fenster | ウインドウ | Окно | macOS standard (JA: ウインドウ, not ウィンドウ) |
 | **Folder** (macOS) | Ordner | フォルダ | Папка | macOS standard (JA: フォルダ, not フォルダー) |
@@ -69,12 +69,17 @@ rows are still open for Hindi — fill them as each surface is reviewed.
 
 | English (en) | Hindi (hi) | Notes / Context |
 | :--- | :--- | :--- |
-| **Workspace** | वर्कस्पेस | Sidebar row, tray, "remove from workspace". Was left as Latin "Workspace" while every other language translated it. |
+| **Dashboard** | डैशबोर्ड | Sidebar row, tray, "remove from dashboard". Renamed from वर्कस्पेस when the screen was renamed Workspace→Dashboard; before that it was the one nav label left as Latin "Workspace". |
 | **Finding** / **Findings** | निष्कर्ष | Scanner result. Used for the filter group, both KPI criteria captions, the Security column tip, the row badge and the Ask slash-command hint — every one of them previously read "findings" in Latin. Uninflected in the plural, which is normal for a Hindi technical noun. |
 | **Critical / High** (severity) | क्रिटिकल / हाई | Transliterated, matching सिक्योरिटी. |
 | **Healthy** (KPI) | स्वस्थ | Was "ठीक-ठाक", which means *so-so* — the opposite of what a grade-A tile claims. Kept distinct from `statusOk` = ठीक. |
 | **Connect** | कनेक्ट करें | Was "जोड़ें", the same word as the workspace toolbar's **+ Add** — two different actions under one label. |
-| **Connected** | कनेक्टेड | Was "जुड़ा हुआ" in MCP Clients and "कनेक्टेड" in the setup wizard, for the same state. One word. |
+| **Connected** | कनेक्टेड | Was "जुड़ा हुआ" in MCP clients and "कनेक्टेड" in the setup wizard, for the same state. One word. |
+| **Decision** / **Decisions** | निर्णय | The Memory surface's noun. Was Latin "decision(s)" inside Devanagari sentences across Memory, Ask and the stats tab — the TRA-803 defect, settled for this word in the localization audit. Uninflected in the plural. |
+| **Corpus** / **Corpora** | कॉर्पस | Transliterated, like सिक्योरिटी. Was Latin "corpus/corpora" in the Memory tab, its counts and its sentences. |
+| **Ask** | प्रश्न | Nav label and Ask screen title. Was Latin "Ask" while every other language translated it (fr/ko keep "Ask" as the product name; hi does not). |
+| **Graph** / **Memory** / **Notebook** / **Insights** (nav) | ग्राफ़ / मेमोरी / नोटबुक / इनसाइट्स | Sidebar labels, transliterated like the rest of the hi nav. Were Latin while the screens they open were already Devanagari. |
+| **Strict** / **Coach** (guard modes) | स्ट्रिक्ट / कोच | Transliterated, matching the onboarding copy that already used कोच मोड in prose. |
 
 ## Korean (ko)
 
@@ -82,7 +87,7 @@ rows are still open for Hindi — fill them as each surface is reviewed.
 | :--- | :--- | :--- |
 | **Healthy** (KPI) | 양호 | |
 | **Needs attention** (KPI) | 주의 필요 | |
-| **Workspace** | 작업 공간 | |
+| **Dashboard** | 대시보드 | Renamed from 작업 공간 when the screen was renamed Workspace→Dashboard. |
 
 No string changes this pass — Korean read correctly on the workspace and MCP Clients
 screens. Its one defect was line breaking, fixed in CSS (Principle 6).
@@ -137,7 +142,7 @@ MCP Clients, Settings, and Project Overview at 1280 pt and the 640×420 minimum.
 | English (en) | German (de) | Notes / Context |
 | :--- | :--- | :--- |
 | **Search settings** | Einstellungen suchen | SearchField placeholder in Settings. Was "Einstellungen durchsuchen" (24 chars), which truncated on the 640×420 window minimum. "Einstellungen suchen" fits comfortably without overflow. |
-| **Savings** | Einsparungen | Plural. Was "Einsparung" (singular). Standard German accounting and software terminology for accumulated savings / cost reductions. |
+| **Usage savings** | Einsparungen | Plural. Was "Einsparung" (singular). Standard German accounting and software terminology for accumulated savings / cost reductions. |
 | **Run setup…** | Einrichten… | Action button in Settings to launch the setup assistant. Was "Assistent starten…" (18 chars), which crowded the row at 640 px width. "Einrichten…" matches Apple's macOS Tahoe verb pattern and fits within 11 chars. |
 
 ## Japanese (ja)

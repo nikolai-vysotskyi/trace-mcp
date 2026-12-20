@@ -2,7 +2,7 @@
 
    16×16 visual inside a 24×24 hit target; accent fill + white checkmark when
    on. The geometry lives in controls.css and applies to EVERY
-   `input[type=checkbox]` in the renderer — the workspace table alone renders
+   `input[type=checkbox]` in the renderer — the dashboard table alone renders
    ~90 of them and they were 13×13 UA defaults. This component exists for the
    `indeterminate` state, which HTML can only set from script. */
 

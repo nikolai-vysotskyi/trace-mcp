@@ -1,9 +1,9 @@
 export const shell = {
   // ── Sections ────────────────────────────────────────────────────────────
-  navWorkspace: 'Workspace',
+  navWorkspace: 'Dashboard',
   navSavings: 'Nutzungseinsparungen',
   navClients: 'MCP-Clients',
-  navBenchmarkLab: 'Benchmark Lab',
+  navBenchmarkLab: 'Benchmarks',
   navOverview: 'Übersicht',
   navAsk: 'Fragen',
   navGraph: 'Graph',

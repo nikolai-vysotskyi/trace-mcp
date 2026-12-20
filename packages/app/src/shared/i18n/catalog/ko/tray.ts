@@ -1,7 +1,7 @@
 export const tray = {
   daemonRunning: '데몬 실행 중',
   daemonStopped: '데몬 중지됨',
-  workspace: '작업 공간',
+  workspace: '대시보드',
   clients: 'MCP 클라이언트',
   settings: '설정',
   quit: 'trace-mcp 종료',

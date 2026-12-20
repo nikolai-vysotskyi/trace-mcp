@@ -9,6 +9,7 @@ import {
   compareViewModels,
   deriveKpis,
   mergeIntoViewModel,
+  pipelinePhaseLabel,
   statusLabel,
   statusToDot,
 } from '../types';
@@ -377,5 +378,21 @@ describe('statusLabel', () => {
     expect(statusLabel('error')).toBe('Error');
     expect(statusLabel('not_loaded')).toBe('Not loaded');
     expect(statusLabel('missing')).toBe('Missing folder');
+  });
+});
+
+// ── pipelinePhaseLabel ────────────────────────────────────────────────────
+
+describe('pipelinePhaseLabel', () => {
+  it('translates the daemon pipeline/status identifiers', () => {
+    expect(pipelinePhaseLabel('indexing')).toBe('Indexing');
+    expect(pipelinePhaseLabel('summarization')).toBe('Summarization');
+    expect(pipelinePhaseLabel('embedding')).toBe('Embedding');
+    expect(pipelinePhaseLabel('pending')).toBe('Pending');
+    expect(pipelinePhaseLabel('computing')).toBe('Computing');
+  });
+
+  it('passes a free-form daemon phase through untouched', () => {
+    expect(pipelinePhaseLabel('Resolving edges')).toBe('Resolving edges');
   });
 });

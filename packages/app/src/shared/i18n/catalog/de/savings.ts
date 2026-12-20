@@ -46,7 +46,7 @@ export const savings = {
   redirectOn: 'An',
   redirectOff: 'Aus — diese Zahl ist eine Untergrenze',
   redirectOffBody:
-    'Der Redirect-Hook ist nicht installiert: Agenten lesen Dateien weiter direkt, gezählt werden nur freiwillige trace-mcp-Aufrufe. Schalte den Redirect unter Clients ein, um die Schleife zu schließen.',
+    'Der Redirect-Hook ist nicht installiert: Agenten lesen Dateien weiter direkt, gezählt werden nur freiwillige trace-mcp-Aufrufe. Schalte den Redirect unter MCP-Clients ein, um die Schleife zu schließen.',
   notEnoughTitle: 'Noch zu wenige gemessene Aufrufe',
   notEnoughSubtitle: 'Nutze trace-mcp eine Weile aus deinem Agenten und schau später wieder vorbei.',
 };

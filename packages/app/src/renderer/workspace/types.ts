@@ -461,6 +461,30 @@ export function statusToDot(status: ProjectHealthStatus): Tone {
   }
 }
 
+/**
+ * The daemon's pipeline/status identifiers ("embedding", "pending", …) read
+ * as data everywhere else, but the progress label and hint render them as
+ * words. The finite set the daemon actually sends is translated here; an
+ * unrecognised phase is a free-form daemon phrase and passes through raw,
+ * the same way `statusLabel`'s callers treat unknown statuses.
+ */
+export function pipelinePhaseLabel(raw: string): string {
+  switch (raw) {
+    case 'indexing':
+      return t('workspace:phaseIndexing');
+    case 'summarization':
+      return t('workspace:phaseSummarization');
+    case 'embedding':
+      return t('workspace:phaseEmbedding');
+    case 'pending':
+      return t('workspace:phasePending');
+    case 'computing':
+      return t('workspace:statusComputing');
+    default:
+      return raw;
+  }
+}
+
 export function statusLabel(status: ProjectHealthStatus): string {
   switch (status) {
     case 'ok':

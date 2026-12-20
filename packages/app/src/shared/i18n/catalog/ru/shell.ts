@@ -4,10 +4,10 @@
    «trace-mcp» — имя продукта и остаётся латиницей. */
 
 export const shell = {
-  navWorkspace: 'Рабочая область',
-  navSavings: 'Экономия от использования',
+  navWorkspace: 'Дашборд',
+  navSavings: 'Экономия использования',
   navClients: 'MCP-клиенты',
-  navBenchmarkLab: 'Benchmark Lab',
+  navBenchmarkLab: 'Бенчмарки',
   navOverview: 'Обзор',
   navAsk: 'Вопрос',
   navGraph: 'Граф',

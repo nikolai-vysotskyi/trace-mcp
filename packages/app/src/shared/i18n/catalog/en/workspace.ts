@@ -1,4 +1,4 @@
-/* The Workspace tab: the KPI strip, the toolbar, the project table and the
+/* The Dashboard tab (workspace.ts): the KPI strip, the toolbar, the project table and the
    compact list, plus the bulk bar and the add-project control.
 
    Project names, absolute paths and tech-debt letters are data, not text, and
@@ -120,10 +120,10 @@ export const workspace = {
   // ── Row actions ─────────────────────────────────────────────────────────
   openProject: 'Open {{name}}',
   reindexProject: 'Re-index {{name}}',
-  removeProjectFrom: 'Remove {{name}} from the workspace',
+  removeProjectFrom: 'Remove {{name}} from the dashboard',
   reindex: 'Re-index',
   copyPath: 'Copy path',
-  removeFromWorkspace: 'Remove from workspace…',
+  removeFromWorkspace: 'Remove from dashboard…',
   removeProject: 'Remove project',
   cancel: 'Cancel',
 
@@ -164,4 +164,24 @@ export const workspace = {
   addByPath: 'Add a project by path',
   enterPathManually: 'Enter path manually',
   dropFolder: 'Drop folder to add as project',
+  /* ── Add-project errors, pipeline phases, daemon setup (main) ───── */
+  addProjectFailed: 'Failed to add project ({{status}})',
+  cleanupIncomplete: 'Cleanup incomplete for {{root}}: {{tiers}}',
+  phaseIndexing: 'Indexing',
+  phaseSummarization: 'Summarization',
+  phaseEmbedding: 'Embedding',
+  phasePending: 'Pending',
+  daemonSetupInstallFailed: 'could not install the bundled daemon: {{error}}',
+  daemonSetupLaunchAgentFailed: 'could not write the LaunchAgent at {{path}}: {{error}}',
+  daemonSetupUnresponsive: 'The daemon is running and holding port {{port}}, but it has not answered /health for {{seconds}}s — most likely busy indexing. Nothing needs reinstalling. See {{logPath}}.',
+  daemonSetupNotListening: 'The daemon was installed but nothing is listening on port {{port}}. See {{logPath}}.',
+  daemonTraceBinInvalid: 'TRACE_BIN is set to "{{path}}" but that file does not exist or is not executable',
+  daemonShimNotFound: 'trace-mcp launcher shim not found at {{path}} and no trace-mcp in PATH — run \'trace-mcp init\' from a terminal first',
+  daemonCommandTimeout: 'daemon {{command}} timed out after {{ms}}ms',
+  daemonCommandFailed: 'daemon {{command}} failed{{exit}}: {{detail}}',
+  daemonCommandStart: 'start',
+  daemonCommandStop: 'stop',
+  daemonCommandRestart: 'restart',
+  daemonExitCode: ' (exit {{code}})',
+
 } as const;

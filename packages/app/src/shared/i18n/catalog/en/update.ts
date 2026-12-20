@@ -48,4 +48,19 @@ export const update = {
   settingsAppRow: 'App',
   settingsDaemonRow: 'Daemon',
   settingsCheck: 'Check for updates',
+  // ── Errors built in the main process ───────────────────────────────
+  updateFailed: 'Update failed',
+  errorRateLimited: 'rate limited ({{seconds}}s)',
+  errorGitHubRateLimit: 'GitHub rate limit hit',
+  errorHttp: 'HTTP {{status}}',
+  errorNoReleaseTag: 'no release tag',
+  errorOffline: 'offline',
+  errorUnknown: 'unknown error',
+  errorFullLog: 'Full log: {{path}}',
+  errorNoNpm: 'Could not locate `npm`. Install Node/npm or add it to your login shell PATH.',
+  errorNoNpmLooked: 'Could not locate `npm`. Looked in: SHELL profile, /opt/homebrew, /usr/local, nvm, Herd. Install Node/npm or add it to your login shell PATH.',
+  errorDaemonNotNpm: 'The running daemon is not an npm install — this app cannot update it automatically.',
+  errorInstalledRestartFailed: 'Installed v{{version}}, but restarting the daemon failed: {{error}}. It will pick up the new version on its next restart.',
+  versionLatest: 'latest',
+
 } as const;

@@ -30,4 +30,19 @@ export const update = {
   settingsAppRow: 'ऐप',
   settingsDaemonRow: 'डेमॉन',
   settingsCheck: 'अपडेट देखें',
+  // ── Errors built in the main process ───────────────────────────────
+  updateFailed: 'अपडेट विफल रहा',
+  errorRateLimited: 'दर सीमा लगी ({{seconds}} सेकंड)',
+  errorGitHubRateLimit: 'GitHub दर सीमा लगी',
+  errorHttp: 'HTTP {{status}}',
+  errorNoReleaseTag: 'कोई रिलीज़ टैग नहीं',
+  errorOffline: 'ऑफ़लाइन',
+  errorUnknown: 'अज्ञात त्रुटि',
+  errorFullLog: 'पूरा लॉग: {{path}}',
+  errorNoNpm: '`npm` नहीं मिला। Node/npm इंस्टॉल करें या उसे अपनी लॉगिन शेल PATH में जोड़ें।',
+  errorNoNpmLooked: '`npm` नहीं मिला। इनमें खोजा गया: SHELL प्रोफ़ाइल, /opt/homebrew, /usr/local, nvm, Herd। Node/npm इंस्टॉल करें या उसे अपनी लॉगिन शेल PATH में जोड़ें।',
+  errorDaemonNotNpm: 'चल रहा डेमन npm इंस्टॉल नहीं है — यह ऐप उसे अपने आप अपडेट नहीं कर सकता।',
+  errorInstalledRestartFailed: 'v{{version}} इंस्टॉल हुआ, लेकिन डेमन फिर चालू करने में विफल रहा: {{error}}। यह अगले पुनरारंभ पर नई वर्शन अपना लेगा।',
+  versionLatest: 'नवीनतम',
+
 } as const;

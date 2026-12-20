@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { BASE, DAEMON_FETCH_TIMEOUT_MS, daemonFetch } from '../daemon-fetch';
+import { t } from '../i18n';
 import { useDocumentVisible } from './useDocumentVisible';
 
 // ── Types (mirrored from api-client.ts — renderer can't import main process modules) ──
@@ -418,7 +419,7 @@ export function useDaemon() {
     // rejected add looked identical to a successful one.
     if (!res.ok) {
       const body = (await res.json().catch(() => ({}))) as { error?: string };
-      throw new Error(body.error ?? `Failed to add project (${res.status})`);
+      throw new Error(body.error ?? t('workspace:addProjectFailed', { status: res.status }));
     }
     // Optimistic: add immediately, SSE will update status
     setProjects((prev) => [...prev, { root, status: 'pending' }]);
@@ -440,7 +441,10 @@ export function useDaemon() {
     };
     if (body.failures?.length) {
       throw new Error(
-        `Cleanup incomplete for ${root}: ${body.failures.map((f) => f.tier).join(', ')}`,
+        t('workspace:cleanupIncomplete', {
+          root,
+          tiers: body.failures.map((f) => f.tier).join(', '),
+        }),
       );
     }
   }, []);

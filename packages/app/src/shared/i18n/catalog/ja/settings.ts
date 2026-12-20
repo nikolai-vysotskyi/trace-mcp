@@ -331,4 +331,8 @@ export const settings = {
   /* ── Setup wizard ── */
   'app.setupWizard': "設定アシスタント",
   'app.runSetupWizard': "設定を開く…",
+  /* ── JSON editor ─────────────────────────────────────────────────── */
+  'json.lines_other': '{{count}}行',
+  'json.errorAt': '{{message}}（{{line}}行目、{{col}}列目）',
+
 } as const;

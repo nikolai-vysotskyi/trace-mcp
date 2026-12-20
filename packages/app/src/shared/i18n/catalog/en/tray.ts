@@ -7,8 +7,8 @@
 export const tray = {
   daemonRunning: 'Daemon running',
   daemonStopped: 'Daemon stopped',
-  workspace: 'Workspace',
-  clients: 'MCP Clients',
+  workspace: 'Dashboard',
+  clients: 'MCP clients',
   settings: 'Settings',
   quit: 'Quit trace-mcp',
   tooltipRunning: 'trace-mcp — running',
