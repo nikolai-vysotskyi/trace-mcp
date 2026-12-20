@@ -24,7 +24,7 @@ export const benchmarklab = {
   tableSavings: 'बेसलाइन की तुलना में टोकन बचत',
   tableCost: 'लागत (USD)',
   controlNote: 'बेसलाइन',
-  armFileReading: 'फ़ाइल पढ़ना — trace-mcp नहीं (बेसलाइन)',
+  armFileReading: 'फ़ाइल पढ़ना — trace‑mcp नहीं (बेसलाइन)',
   armMinimal: 'minimal प्रीसेट',
   armStandard: 'standard प्रीसेट',
   armFileReadingDesc: 'डिस्क से कच्ची फ़ाइल रीड, बिना इंडेक्स — उन्हीं प्रश्नों की लागत बिना trace-mcp के।',

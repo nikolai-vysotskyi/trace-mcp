@@ -24,7 +24,7 @@ export const benchmarklab = {
   tableSavings: 'ベースライン比トークン削減',
   tableCost: 'コスト (USD)',
   controlNote: 'ベースライン',
-  armFileReading: 'ファイル読み取り — trace-mcpなし（ベースライン）',
+  armFileReading: 'ファイル読み取り — trace‑mcpなし（ベースライン）',
   armMinimal: 'minimal preset',
   armStandard: 'standard preset',
   armFileReadingDesc: 'ディスクからの生のファイル読み取り、インデックスなし — trace-mcpなしでの同じ質問のコスト。',

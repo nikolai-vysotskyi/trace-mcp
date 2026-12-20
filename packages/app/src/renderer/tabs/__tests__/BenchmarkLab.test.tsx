@@ -17,6 +17,10 @@ import {
   isVerifiedLabProject,
 } from '../BenchmarkLab';
 
+// U+2011 (non-breaking hyphen) keeps "no trace-mcp" from splitting across
+// two lines at the hyphen in the results table.
+const BASELINE_LABEL = 'File reading — no trace\u2011mcp (baseline)';
+
 const ARMS = {
   arms: [
     {
@@ -130,7 +134,7 @@ describe('BenchmarkLab', () => {
     okReads();
     render(<BenchmarkLab />);
     expect(await screen.findByRole('heading', { name: 'Benchmarks', level: 2 })).toBeTruthy();
-    expect(screen.getByText('File reading — no trace-mcp (baseline)')).toBeTruthy();
+    expect(screen.getByText(BASELINE_LABEL)).toBeTruthy();
     expect(screen.getByText('minimal preset')).toBeTruthy();
     // Picker descriptions come from the catalog for known modes, not the
     // daemon's untranslated strings.
@@ -159,7 +163,12 @@ describe('BenchmarkLab', () => {
     expect(screen.getByText('$0.0006')).toBeTruthy();
     // Modes are named, never bare arm ids; the baseline says so explicitly.
     // (Picker, aggregate row and per-fixture header all carry the label.)
-    expect(screen.getAllByText('File reading — no trace-mcp (baseline)').length).toBeGreaterThan(0);
+    const baselineLabels = screen.getAllByText(BASELINE_LABEL);
+    expect(baselineLabels.length).toBeGreaterThan(0);
+    for (const label of baselineLabels) {
+      expect(label.textContent).toContain('trace\u2011mcp');
+      expect(label.textContent).not.toContain('trace-mcp');
+    }
     expect(screen.getAllByText('minimal preset').length).toBeGreaterThan(0);
     expect(screen.queryByText('file-reading')).toBeNull();
     // Provenance in the UI is trimmed to date + version; the battery sha and

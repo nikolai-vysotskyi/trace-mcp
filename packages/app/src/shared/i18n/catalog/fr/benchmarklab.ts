@@ -24,7 +24,7 @@ export const benchmarklab = {
   tableSavings: 'Économie de tokens vs référence',
   tableCost: 'Coût (USD)',
   controlNote: 'référence',
-  armFileReading: 'Lecture de fichiers — sans trace-mcp (référence)',
+  armFileReading: 'Lecture de fichiers — sans trace‑mcp (référence)',
   armMinimal: 'preset minimal',
   armStandard: 'preset standard',
   armFileReadingDesc: 'Lectures de fichiers brutes depuis le disque, sans index — ce que coûtent les mêmes questions sans trace-mcp.',

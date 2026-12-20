@@ -1706,13 +1706,19 @@ export function Clients() {
               </span>
             }
           >
-            <SearchField
-              grow
-              value={clientQuery}
-              onChange={setClientQuery}
-              placeholder={t('searchClients')}
-              aria-label={t('searchClients')}
-            />
+            {/* `.lx-search.grow` is a flex item with a 140px basis. A direct
+                child of this Section's `flex-col` would apply that basis to
+                the height and stretch the 24px capsule to 140px; a row context
+                keeps the basis horizontal so it spans only the list width. */}
+            <div className="flex items-center">
+              <SearchField
+                grow
+                value={clientQuery}
+                onChange={setClientQuery}
+                placeholder={t('searchClients')}
+                aria-label={t('searchClients')}
+              />
+            </div>
             <Card>
               {detecting && !statuses.length && !detected.length ? (
                 <SkeletonRows rows={6} label={t('detecting')} />

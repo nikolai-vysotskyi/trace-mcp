@@ -24,7 +24,7 @@ export const benchmarklab = {
   tableSavings: '기준선 대비 토큰 절감',
   tableCost: '비용 (USD)',
   controlNote: '기준선',
-  armFileReading: '파일 읽기 — trace-mcp 없음 (기준선)',
+  armFileReading: '파일 읽기 — trace‑mcp 없음 (기준선)',
   armMinimal: 'minimal preset',
   armStandard: 'standard preset',
   armFileReadingDesc: '디스크에서 원본 파일 읽기, 인덱스 없음 — trace-mcp 없이 같은 질문의 비용.',

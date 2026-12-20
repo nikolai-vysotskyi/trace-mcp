@@ -24,7 +24,7 @@ export const benchmarklab = {
   tableSavings: '相对基线的 Token 节省',
   tableCost: '成本 (USD)',
   controlNote: '基线',
-  armFileReading: '文件读取 — 无 trace-mcp（基线）',
+  armFileReading: '文件读取 — 无 trace‑mcp（基线）',
   armMinimal: 'minimal 预设',
   armStandard: 'standard 预设',
   armFileReadingDesc: '直接从磁盘读取原始文件，无索引——这些问题在没有 trace-mcp 时的成本。',

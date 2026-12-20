@@ -34,7 +34,7 @@ export const benchmarklab = {
   tableSavings: 'Token savings vs baseline',
   tableCost: 'Cost (USD)',
   controlNote: 'baseline',
-  armFileReading: 'File reading — no trace-mcp (baseline)',
+  armFileReading: 'File reading — no trace‑mcp (baseline)',
   armMinimal: 'minimal preset',
   armStandard: 'standard preset',
   armFileReadingDesc: 'Raw file reads from disk, no index — what the same questions cost without trace-mcp.',
