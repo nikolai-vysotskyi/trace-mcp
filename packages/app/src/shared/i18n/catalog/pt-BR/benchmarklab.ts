@@ -24,7 +24,7 @@ export const benchmarklab = {
   tableSavings: 'Economia de tokens vs. baseline',
   tableCost: 'Custo (USD)',
   controlNote: 'baseline',
-  armFileReading: 'Leitura de arquivos — sem trace-mcp (baseline)',
+  armFileReading: 'Leitura de arquivos — sem trace‑mcp (baseline)',
   armMinimal: 'preset minimal',
   armStandard: 'preset standard',
   armFileReadingDesc: 'Leituras de arquivos brutas do disco, sem índice — o custo das mesmas perguntas sem o trace-mcp.',

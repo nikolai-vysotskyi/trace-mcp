@@ -558,6 +558,25 @@ it('renders every known client row', async () => {
 
 // ── Client search ─────────────────────────────────────────────────────────
 
+/* `.lx-search.grow` is `flex: 1 1 140px`. As a direct child of the Section's
+   `flex-col`, the main axis is vertical and the 140px basis became the field's
+   height — a giant pill instead of the 24px capsule. It has to sit in a row
+   flex wrapper so the basis stays horizontal. */
+it('keeps the search field in a row flex context so its height cannot stretch', async () => {
+  render(<Clients />);
+  await screen.findAllByRole('button', { name: 'Connect' });
+
+  const input = screen.getByLabelText('Search clients');
+  const field = input.closest('.lx-search') as HTMLElement | null;
+  expect(field).toBeTruthy();
+  expect(field?.className).toContain('grow');
+
+  const parent = field?.parentElement as HTMLElement | null;
+  expect(parent).toBeTruthy();
+  expect(parent?.className).toMatch(/\bflex\b/);
+  expect(parent?.className).not.toMatch(/\bflex-col\b/);
+});
+
 it('filters supported clients by label, case-insensitively', async () => {
   render(<Clients />);
   await screen.findAllByRole('button', { name: 'Connect' });

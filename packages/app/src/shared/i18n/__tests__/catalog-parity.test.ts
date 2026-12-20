@@ -80,6 +80,19 @@ describe('translation catalogues', () => {
     }
   });
 
+  /* A plain ASCII hyphen in `trace-mcp` is a line-break opportunity, which
+     split the Mode cell across two lines as "no trace-" / "mcp". U+2011
+     (non-breaking hyphen) keeps the product name intact everywhere the
+     baseline arm label is rendered. */
+  it('keeps trace-mcp unbreakable in the baseline arm label', () => {
+    for (const [code, catalog] of Object.entries(CATALOGS)) {
+      const label = catalog.benchmarklab.armFileReading;
+      const where = `${code}/benchmarklab:armFileReading`;
+      expect(label, where).not.toMatch(/trace-mcp/);
+      expect(label, where).toContain('trace\u2011mcp');
+    }
+  });
+
   it('leaves no string empty', () => {
     for (const [code, catalog] of Object.entries(CATALOGS)) {
       for (const [ns, strings] of Object.entries(catalog)) {
