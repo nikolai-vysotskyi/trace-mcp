@@ -51,7 +51,7 @@ At most one per day, per install. Sent from `src/telemetry/usage-ping.ts` at ser
 - Whether this run is a first install, an upgrade, a downgrade, or another day on the same version.
 - Node major version and OS platform (`darwin`, `linux`, `win32`).
 - The country your machine's timezone belongs to — `DE`, not a city and not an IP.
-- The name of the MCP client that connected (`claude-code`, `cursor`), and the model it mostly drove (`claude-opus-4-6`).
+- The name of the MCP client that connected (`claude-code`, `cursor`), and the model it mostly drove (`claude-opus-5-5`).
 - How many repositories you have indexed — the number, never their names or paths.
 - Your machine's class: CPU architecture, core count, RAM in whole gigabytes, OS kernel version.
 - The tool preset the session ran with (`minimal`, `dev`, `full`, …) and how many tools it advertised — the count, never which ones.

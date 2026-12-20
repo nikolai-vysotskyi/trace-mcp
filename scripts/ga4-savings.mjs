@@ -42,8 +42,8 @@
  * tests/scripts/ga4-savings.test.ts — the snapshot runs in CI without a build
  * step, so it cannot import the TypeScript.
  */
-export const PRICE_MODEL = 'claude-haiku-4-5';
-export const PRICE_PER_TOKEN = 1.0 / 1_000_000;
+export const PRICE_MODEL = 'claude-haiku-5-5';
+export const PRICE_PER_TOKEN = 0.5 / 1_000_000;
 
 /**
  * Multiple of the median per-user day above which a day is treated as inflated.
