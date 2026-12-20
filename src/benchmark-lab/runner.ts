@@ -51,9 +51,13 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 export const LAB_SCHEMA_VERSION = 1;
 
-/** Pricing for the cost column. Named in every export so the number is auditable. */
-export const LAB_MODEL_NAME = 'claude-sonnet-4-5';
-export const LAB_INPUT_USD_PER_MTOK = 3.0;
+/**
+ * Pricing for the cost column. Named in every export so the number is
+ * auditable. Priced at the same Opus reference rate as Usage Savings
+ * (claude-opus-5-5, $4.00/Mtok) so the two yardsticks agree.
+ */
+export const LAB_MODEL_NAME = 'claude-opus-5-5';
+export const LAB_INPUT_USD_PER_MTOK = 4.0;
 
 // ──────────────────────────────────────────────────────────────────────────
 // Battery (fixture shape mirrors tests/recall-harness/runner.ts)
@@ -213,7 +217,21 @@ export interface LabArmAggregate {
   total_calls: number;
   total_ms: number;
   median_tokens_per_fixture: number;
-  /** Share of the control arm's tokens this arm did not spend. Null when the run has no control arm. */
+  /**
+   * Fixtures where this arm AND the file-reading control both succeeded —
+   * the only questions a token comparison between them can honestly use.
+   * For the control arm itself this is its own success count. Absent on
+   * runs stored before this field existed; readers derive it from
+   * `results` in that case.
+   */
+  comparable_fixtures?: number;
+  /**
+   * Share of the control arm's tokens this arm did not spend, computed
+   * over {@link comparable_fixtures} only. Null when the run has no
+   * control arm or no question both arms answered: a failed arm spends
+   * ~0 tokens, so comparing totals over different answered sets would
+   * report a failure as a saving.
+   */
   savings_vs_baseline_pct: number | null;
   cost_usd: number;
 }
@@ -717,21 +735,37 @@ export async function runLab(opts: RunLabOptions = {}): Promise<LabRun> {
   }
 
   const finishedAt = new Date();
-  const baselineTotals = new Map<string, number>();
-  for (const r of results) {
-    const b = r.arms['file-reading'];
-    if (b) baselineTotals.set(r.fixture_id, b.tokens);
-  }
-  const baselineTotal = [...baselineTotals.values()].reduce((s, v) => s + v, 0);
+  const hasControl = requestedArms.includes('file-reading');
 
   const aggregates: LabArmAggregate[] = requestedArms.map((arm) => {
     const per = results.map((r) => r.arms[arm]).filter((m): m is LabArmMeasurement => !!m);
     const successCount = per.filter((m) => m.success).length;
     const totalTokens = per.reduce((s, m) => s + m.tokens, 0);
-    const savings =
-      arm === 'file-reading' || baselineTotal === 0 || !requestedArms.includes('file-reading')
-        ? null
-        : Math.round(((baselineTotal - totalTokens) / baselineTotal) * 1000) / 10;
+
+    // Paired comparison: tokens are only comparable on questions both arms
+    // actually answered. Summing over all fixtures instead credits a failed
+    // arm with the near-zero tokens of its empty/error response — the old
+    // arithmetic reported a 0/6 run against a wrong project as "−87.8%".
+    let comparableFixtures = successCount;
+    let savings: number | null = null;
+    if (arm !== 'file-reading' && hasControl) {
+      comparableFixtures = 0;
+      let armTokens = 0;
+      let baselineTokens = 0;
+      for (const r of results) {
+        const mine = r.arms[arm];
+        const control = r.arms['file-reading'];
+        if (!mine?.success || !control?.success) continue;
+        comparableFixtures++;
+        armTokens += mine.tokens;
+        baselineTokens += control.tokens;
+      }
+      savings =
+        comparableFixtures === 0 || baselineTokens === 0
+          ? null
+          : Math.round(((baselineTokens - armTokens) / baselineTokens) * 1000) / 10;
+    }
+
     return {
       arm,
       fixtures: per.length,
@@ -741,6 +775,7 @@ export async function runLab(opts: RunLabOptions = {}): Promise<LabRun> {
       total_calls: per.reduce((s, m) => s + m.calls, 0),
       total_ms: per.reduce((s, m) => s + m.ms, 0),
       median_tokens_per_fixture: median(per.map((m) => m.tokens)),
+      comparable_fixtures: comparableFixtures,
       savings_vs_baseline_pct: savings,
       cost_usd: Math.round((totalTokens / 1_000_000) * price * 10000) / 10000,
     };

@@ -171,6 +171,11 @@ describe('lab runner', () => {
       expect(a.fixtures).toBe(3);
       expect(a.cost_usd).toBeGreaterThanOrEqual(0);
     }
+    // Both the control and the minimal arm answered every fixture above,
+    // so the paired comparison covers all three and savings is a number.
+    const minimal = run.aggregates.find((a) => a.arm === 'minimal');
+    expect(minimal?.comparable_fixtures).toBe(3);
+    expect(minimal?.savings_vs_baseline_pct).not.toBeNull();
   }, 120_000);
 
   it('fails honestly without an index instead of recording zeros', async () => {

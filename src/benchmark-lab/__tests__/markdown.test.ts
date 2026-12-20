@@ -94,4 +94,91 @@ describe('lab markdown export', () => {
     expect(md).not.toContain('NaN');
     expect(md).not.toContain('undefined');
   });
+
+  it('spells out the verdict on the questions both arms answered', () => {
+    const run = fakeRun();
+    // A pre-fix stored aggregate (all-fixtures arithmetic, no
+    // `comparable_fixtures`) must not be republished: the paired figure
+    // recomputed from the stored results is what the table prints.
+    run.aggregates[1] = { ...run.aggregates[1], savings_vs_baseline_pct: 12.3 };
+    const md = renderLabMarkdown(run);
+    expect(md).toContain(
+      '- minimal answered 1/1 questions (file reading: 1/1). On the 1 question both answered, ' +
+        "minimal spent 200 tokens to file reading's 1,000 (−80.0%).",
+    );
+    expect(md).toContain('Per-fixture cells are `tokens/✓`');
+    expect(md).toContain('on `/tmp/proj`');
+  });
+
+  it('refuses a savings figure when no arm pair answered a common question', () => {
+    // The wrong-project run shape: every code fixture unresolved on every
+    // arm, token totals near zero because nothing was ever returned. The
+    // old export printed this as a saving; it must print "not comparable",
+    // the battery warning, and each failure's own reason.
+    const run = fakeRun();
+    run.project_root = '/somewhere/thewed';
+    run.results = [
+      {
+        fixture_id: '01-search-indexer-entry-point',
+        kind: 'symbol',
+        query: 'IndexingPipeline',
+        k: 5,
+        baseline: 1,
+        arms: {
+          'file-reading': {
+            calls: 1,
+            tokens: 0,
+            success: false,
+            ms: 1,
+            recall_at_k: null,
+            note: 'unresolved files: IndexingPipeline',
+          },
+          minimal: {
+            calls: 1,
+            tokens: 1,
+            success: false,
+            ms: 1,
+            recall_at_k: 0,
+            note: 'search returned nothing',
+          },
+        },
+      },
+    ];
+    run.aggregates = [
+      {
+        arm: 'file-reading',
+        fixtures: 1,
+        success_count: 0,
+        success_rate: 0,
+        total_tokens: 0,
+        total_calls: 1,
+        total_ms: 1,
+        median_tokens_per_fixture: 0,
+        comparable_fixtures: 0,
+        savings_vs_baseline_pct: null,
+        cost_usd: 0,
+      },
+      {
+        arm: 'minimal',
+        fixtures: 1,
+        success_count: 0,
+        success_rate: 0,
+        total_tokens: 1,
+        total_calls: 1,
+        total_ms: 1,
+        median_tokens_per_fixture: 1,
+        comparable_fixtures: 0,
+        savings_vs_baseline_pct: null,
+        cost_usd: 0,
+      },
+    ];
+    const md = renderLabMarkdown(run);
+    expect(md).toContain('| minimal | 1 | 1 | 0/1 | — (not comparable) | $0.0000 |');
+    expect(md).toContain('No question was answered by both arms');
+    expect(md).toContain('Warning: every code question (1) was missed by every arm');
+    expect(md).toContain('- 01-search-indexer-entry-point · minimal: search returned nothing');
+    expect(md).toContain(
+      '- 01-search-indexer-entry-point · file-reading: unresolved files: IndexingPipeline',
+    );
+  });
 });

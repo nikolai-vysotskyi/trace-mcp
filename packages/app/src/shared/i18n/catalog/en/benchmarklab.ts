@@ -12,6 +12,8 @@ export const benchmarklab = {
   sectionSetup: 'Setup',
   projectLabel: 'Project',
   noProjects: 'No projects yet — add one in Workspace first.',
+  wrongProject:
+    'This battery asks about the trace-mcp codebase itself (IndexingPipeline, gatherContext…). Pick the trace-mcp project — other projects miss every code question.',
   armsLabel: 'Arms',
   batteryNote: '{{count}} fixtures × {{arms}} arms',
   run: 'Run benchmark',
@@ -33,7 +35,15 @@ export const benchmarklab = {
   exportMarkdown: 'Export markdown',
   copyMarkdown: 'Copy',
   copied: 'Copied',
-  provenance: 'Measured {{date}} · build {{build}} · battery {{sha}}',
+  provenance: 'Measured {{date}} · build {{build}} · battery {{sha}} · {{project}}',
+  verdictPaired:
+    '{{arm}} answered {{success}} of {{fixtures}} questions (file reading: {{control}}). On the {{comparable}} both answered, {{arm}} spent {{pct}} of file reading tokens.',
+  verdictNone:
+    '{{arm}} answered {{success}} of {{fixtures}} questions (file reading: {{control}}). No question was answered by both, so token costs are not comparable.',
+  allCodeMissed:
+    'Every code question ({{count}}) was missed by every arm — this battery asks about the trace-mcp codebase itself. Run it against the trace-mcp project.',
+  fixtureLegend:
+    'Tokens returned · ✓ found the expected answer · ✗ missed it — the reason is under the number.',
   sectionMethod: 'Method',
   methodBody:
     'Every figure is measured: exact tokens (o200k_base) over the same pinned battery. File reading is the index-free control; v1 measures no third-party servers.',

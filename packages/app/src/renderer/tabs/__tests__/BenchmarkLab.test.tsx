@@ -7,7 +7,12 @@
  */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BenchmarkLab } from '../BenchmarkLab';
+import {
+  allCodeMissedCount,
+  BenchmarkLab,
+  defaultLabProject,
+  effectiveSavings,
+} from '../BenchmarkLab';
 
 const ARMS = {
   arms: [
@@ -180,6 +185,72 @@ describe('BenchmarkLab', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Export markdown' }));
     await waitFor(() => expect(screen.getByText(/Benchmark Lab run x/)).toBeTruthy());
     expect(screen.getByRole('button', { name: 'Copy' })).toBeTruthy();
+  });
+
+  it('defaults the project picker to the trace-mcp project, not the first registered', () => {
+    expect(
+      defaultLabProject([{ root: '/Users/me/general/thewed' }, { root: '/Users/me/trace-mcp' }]),
+    ).toBe('/Users/me/trace-mcp');
+    expect(defaultLabProject([{ root: '/Users/me/general/thewed' }])).toBe(
+      '/Users/me/general/thewed',
+    );
+    expect(defaultLabProject([])).toBeNull();
+  });
+
+  it('recomputes savings over paired successes for runs stored before the daemon did', () => {
+    const run = {
+      ...RUN,
+      results: [
+        RUN.results[0],
+        {
+          fixture_id: 'fx-two',
+          kind: 'symbol',
+          query: 'bar',
+          k: 5,
+          baseline: 1,
+          arms: {
+            'file-reading': { calls: 1, tokens: 500, success: true, ms: 3, recall_at_k: null },
+            minimal: { calls: 1, tokens: 0, success: false, ms: 3, recall_at_k: 0 },
+          },
+        },
+      ],
+    };
+    // Stored aggregate says 86.7 (all-fixture totals: the failed fixture's
+    // 0 tokens counted as thrift). Paired-only it is 80% on the one shared
+    // success; with no shared success there is no figure at all.
+    const agg = { ...RUN.aggregates[1], savings_vs_baseline_pct: 86.7 };
+    expect(effectiveSavings(run as never, agg as never)).toBe(80);
+    const noShared = {
+      ...RUN,
+      results: run.results.map((r) => ({
+        ...r,
+        arms: { ...r.arms, minimal: { ...r.arms.minimal, success: false } },
+      })),
+    };
+    expect(effectiveSavings(noShared as never, agg as never)).toBeNull();
+    // A daemon-computed paired figure passes through untouched.
+    expect(
+      effectiveSavings(run as never, {
+        ...agg,
+        comparable_fixtures: 1,
+        savings_vs_baseline_pct: 80,
+      } as never),
+    ).toBe(80);
+  });
+
+  it('counts all code fixtures missed when no arm answered any of them', () => {
+    const missed = {
+      ...RUN,
+      results: RUN.results.map((r) => ({
+        ...r,
+        arms: {
+          'file-reading': { ...r.arms['file-reading'], success: false },
+          minimal: { ...r.arms.minimal, success: false },
+        },
+      })),
+    };
+    expect(allCodeMissedCount(missed as never)).toBe(1);
+    expect(allCodeMissedCount(RUN as never)).toBe(0);
   });
 
   it('renders daemon down pane if fixtures endpoint fails (TRA-2298)', async () => {
