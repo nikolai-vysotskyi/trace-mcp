@@ -236,7 +236,8 @@ const daemonApiClient = new DaemonClient();
  * that already imports i18n. The English text remains the log/test text.
  */
 function localizeDaemonSetupState(state: DaemonSetupState): DaemonSetupState {
-  if (!state.kind) return state;
+  if (state.phase === 'idle' || state.phase === 'installing' || state.phase === 'ready' || !state.kind)
+    return state;
   const p = state.params ?? {};
   switch (state.kind) {
     case 'installFailed':
@@ -266,6 +267,8 @@ function localizeDaemonSetupState(state: DaemonSetupState): DaemonSetupState {
         phase: 'failed',
         message: t('workspace:daemonSetupNotListening', { port: p.port, logPath: p.logPath }),
       };
+    default:
+      return state;
   }
 }
 
