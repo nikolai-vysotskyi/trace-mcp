@@ -41,7 +41,12 @@ function isFile(candidate: string): boolean {
 }
 
 function aoBinaryNames(platform: NodeJS.Platform): string[] {
-  return platform === 'win32' ? ['ao.exe', 'ao', 'ao.cmd'] : ['ao'];
+  // Orchestrator ships a real `ao.exe` on Windows; the CLI installer is
+  // macOS/Linux-only, and Windows gets the desktop app's bundled binary.
+  // Deliberately no `.cmd` candidate: Node's execFileSync cannot spawn batch
+  // files without a shell, so resolving one would guarantee every connector
+  // command fails.
+  return platform === 'win32' ? ['ao.exe'] : ['ao'];
 }
 
 /**
