@@ -1,5 +1,5 @@
 export const insights = {
-  title: 'Insights',
+  title: 'इनसाइट्स',
   reportPicker: 'रिपोर्ट',
   run: 'चलाएँ',
   refresh: 'रीफ़्रेश',
@@ -13,7 +13,7 @@ export const insights = {
   errorUnrecognizedShape:
     'रिपोर्ट चली, लेकिन उसका जवाब अपेक्षित रूप से मेल नहीं खाया — यह खाली प्रोजेक्ट नहीं, बग जैसा लगता है।',
 
-  reportDriftTitle: 'CLAUDE.md drift',
+  reportDriftTitle: 'CLAUDE.md ड्रिफ़्ट',
   reportDriftDescription: 'एजेंट कॉन्फ़िग फ़ाइलों में पुराने पाथ और मृत सिंबल संदर्भ।',
   reportPagerankTitle: 'सबसे केंद्रीय फ़ाइलें',
   reportPagerankDescription:

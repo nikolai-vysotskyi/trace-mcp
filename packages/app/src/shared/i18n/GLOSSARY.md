@@ -75,6 +75,11 @@ rows are still open for Hindi — fill them as each surface is reviewed.
 | **Healthy** (KPI) | स्वस्थ | Was "ठीक-ठाक", which means *so-so* — the opposite of what a grade-A tile claims. Kept distinct from `statusOk` = ठीक. |
 | **Connect** | कनेक्ट करें | Was "जोड़ें", the same word as the workspace toolbar's **+ Add** — two different actions under one label. |
 | **Connected** | कनेक्टेड | Was "जुड़ा हुआ" in MCP Clients and "कनेक्टेड" in the setup wizard, for the same state. One word. |
+| **Decision** / **Decisions** | निर्णय | The Memory surface's noun. Was Latin "decision(s)" inside Devanagari sentences across Memory, Ask and the stats tab — the TRA-803 defect, settled for this word in the localization audit. Uninflected in the plural. |
+| **Corpus** / **Corpora** | कॉर्पस | Transliterated, like सिक्योरिटी. Was Latin "corpus/corpora" in the Memory tab, its counts and its sentences. |
+| **Ask** | प्रश्न | Nav label and Ask screen title. Was Latin "Ask" while every other language translated it (fr/ko keep "Ask" as the product name; hi does not). |
+| **Graph** / **Memory** / **Notebook** / **Insights** (nav) | ग्राफ़ / मेमोरी / नोटबुक / इनसाइट्स | Sidebar labels, transliterated like the rest of the hi nav. Were Latin while the screens they open were already Devanagari. |
+| **Strict** / **Coach** (guard modes) | स्ट्रिक्ट / कोच | Transliterated, matching the onboarding copy that already used कोच मोड in prose. |
 
 ## Korean (ko)
 

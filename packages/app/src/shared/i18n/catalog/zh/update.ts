@@ -30,4 +30,19 @@ export const update = {
   settingsAppRow: '应用',
   settingsDaemonRow: '守护进程',
   settingsCheck: '检查更新',
+  // ── Errors built in the main process ───────────────────────────────
+  updateFailed: '更新失败',
+  errorRateLimited: '触发限流 ({{seconds}} 秒)',
+  errorGitHubRateLimit: '已触发 GitHub 限流',
+  errorHttp: 'HTTP {{status}}',
+  errorNoReleaseTag: '没有发行标签',
+  errorOffline: '离线',
+  errorUnknown: '未知错误',
+  errorFullLog: '完整日志: {{path}}',
+  errorNoNpm: '找不到 `npm`。请安装 Node/npm, 或将其添加到登录 shell 的 PATH 中。',
+  errorNoNpmLooked: '找不到 `npm`。已在以下位置查找: SHELL 配置文件、/opt/homebrew、/usr/local、nvm、Herd。请安装 Node/npm, 或将其添加到登录 shell 的 PATH 中。',
+  errorDaemonNotNpm: '正在运行的守护进程不是 npm 安装 — 本应用无法自动更新它。',
+  errorInstalledRestartFailed: '已安装 v{{version}}, 但守护进程重启失败: {{error}}。它将在下次重启时采用新版本。',
+  versionLatest: '最新版',
+
 } as const;

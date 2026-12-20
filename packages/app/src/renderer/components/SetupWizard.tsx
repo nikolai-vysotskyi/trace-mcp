@@ -301,7 +301,10 @@ export function SetupWizard({ onClose, initialStep }: SetupWizardProps) {
         const level = row.client.name.startsWith('claude') ? 'max' : 'base';
         try {
           const result = await window.electronAPI?.configureMcpClient(row.client.name, level);
-          outcome.set(row.client.name, result?.ok ? undefined : (result?.error ?? 'unknown error'));
+          outcome.set(
+            row.client.name,
+            result?.ok ? undefined : (result?.error ?? t('guard:unknownError')),
+          );
         } catch (err) {
           outcome.set(row.client.name, String(err));
         }

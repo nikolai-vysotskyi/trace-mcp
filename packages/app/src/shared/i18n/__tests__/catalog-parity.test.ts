@@ -132,4 +132,32 @@ describe('translation catalogues', () => {
       }
     }
   });
+
+  /* The next Hindi pass (localization audit): the Memory surface's own nouns
+     and the Ask surface's name had the same defect — "decisions" and "corpus"
+     in Latin inside Devanagari sentences, "Ask" as the sidebar label while
+     every other language translated it. Settled: निर्णय / कॉर्पस / प्रश्न,
+     with the nav labels transliterated (ग्राफ़, मेमोरी, नोटबुक, इनसाइट्स) and
+     the guard modes as स्ट्रिक्ट / कोच. Scoped to the surfaces this pass
+     settled, like TRA-803 above: the settings schema descriptions still use
+     Latin loanwords (embedding, inference, endpoint), which is a terminology
+     pass of its own, not a regression this test should trip on. */
+  it('keeps the settled Hindi memory/ask terms out of English', () => {
+    for (const ns of ['memory', 'ask', 'stats'] as const) {
+      for (const [key, value] of Object.entries(CATALOGS.hi[ns])) {
+        /* decisions.db is a filename, not the noun — it stays Latin. */
+        const prose = value.replace(/[\w.-]+\.db/g, '');
+        expect(/\bdecisions?\b/i.test(prose), `hi/${ns}:${key} — "${value}"`).toBe(false);
+        expect(/\bcorpora?\b/i.test(prose), `hi/${ns}:${key} — "${value}"`).toBe(false);
+      }
+    }
+    for (const ns of ['shell', 'ask'] as const) {
+      for (const [key, value] of Object.entries(CATALOGS.hi[ns])) {
+        expect(/\bAsk\b/.test(value), `hi/${ns}:${key} — "${value}"`).toBe(false);
+      }
+    }
+    for (const [key, value] of Object.entries(CATALOGS.hi.guard)) {
+      expect(/\bStrict\b|\bCoach\b/.test(value), `hi/guard:${key} — "${value}"`).toBe(false);
+    }
+  });
 });

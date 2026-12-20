@@ -358,4 +358,11 @@ export const settings = {
   /* ── Setup wizard ── */
   'app.setupWizard': "Мастер первоначальной настройки",
   'app.runSetupWizard': "Запустить мастер…",
+  /* ── JSON editor ─────────────────────────────────────────────────── */
+  'json.lines_one': '{{count}} строка',
+  'json.lines_few': '{{count}} строки',
+  'json.lines_many': '{{count}} строк',
+  'json.lines_other': '{{count}} строк',
+  'json.errorAt': '{{message}} (строка {{line}}, столбец {{col}})',
+
 } as const;

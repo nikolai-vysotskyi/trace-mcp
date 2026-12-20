@@ -144,4 +144,13 @@ export const guard = {
   'wizard.complete.daemon': "Service en arrière-plan",
   'wizard.complete.clients': "Assistants connectés",
   'wizard.complete.project': "Projet actif",
+  /* ── Errors built in the main process ─────────────────────────────── */
+  unknownError: 'Erreur inconnue',
+  errorHookScriptNotFound: 'Impossible de localiser le script du hook guard de trace-mcp. Installe la CLI (npm install -g trace-mcp) ou définis TRACE_MCP_HOOK_SCRIPT sur son chemin absolu.',
+  errorInvalidMode: 'mode invalide : {{mode}}',
+  'ollama.errorNotInstalled': 'Ollama n’est pas installé ou aucun lanceur n’est disponible',
+  'ollama.errorNoStopMethod': 'Aucune méthode d’arrêt n’est disponible sur cette plateforme',
+  'ollama.errorStartUnreachable': '{{method}} a été tenté, mais le démon n’est pas devenu joignable sur {{base}}',
+  'ollama.errorStopUnreachable': '{{method}} a été tenté, mais le démon reste joignable sur {{base}}',
+
 } as const;

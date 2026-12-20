@@ -148,4 +148,13 @@ export const guard = {
   'wizard.complete.daemon': "Фоновая служба",
   'wizard.complete.clients': "Подключенные ассистенты",
   'wizard.complete.project': "Текущий проект",
+  /* ── Errors built in the main process ─────────────────────────────── */
+  unknownError: 'Неизвестная ошибка',
+  errorHookScriptNotFound: 'Не удалось найти скрипт хука guard trace-mcp. Установите CLI (npm install -g trace-mcp) или задайте для TRACE_MCP_HOOK_SCRIPT его абсолютный путь.',
+  errorInvalidMode: 'недопустимый режим: {{mode}}',
+  'ollama.errorNotInstalled': 'Ollama не установлен или недоступен ни один способ запуска',
+  'ollama.errorNoStopMethod': 'На этой платформе нет способа остановки',
+  'ollama.errorStartUnreachable': 'попытка через {{method}} выполнена, но демон так и не стал доступен по адресу {{base}}',
+  'ollama.errorStopUnreachable': 'попытка через {{method}} выполнена, но демон по-прежнему доступен по адресу {{base}}',
+
 } as const;

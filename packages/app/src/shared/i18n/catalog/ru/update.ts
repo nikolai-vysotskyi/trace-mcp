@@ -34,4 +34,19 @@ export const update = {
   settingsAppRow: 'Приложение',
   settingsDaemonRow: 'Демон',
   settingsCheck: 'Проверить обновления',
+  // ── Errors built in the main process ───────────────────────────────
+  updateFailed: 'Не удалось обновить',
+  errorRateLimited: 'превышен лимит запросов ({{seconds}} с)',
+  errorGitHubRateLimit: 'превышен лимит запросов GitHub',
+  errorHttp: 'HTTP {{status}}',
+  errorNoReleaseTag: 'нет тега релиза',
+  errorOffline: 'нет сети',
+  errorUnknown: 'неизвестная ошибка',
+  errorFullLog: 'Полный журнал: {{path}}',
+  errorNoNpm: 'Не удалось найти `npm`. Установите Node/npm или добавьте его в PATH своей оболочки входа.',
+  errorNoNpmLooked: 'Не удалось найти `npm`. Поиск выполнялся в: профиль SHELL, /opt/homebrew, /usr/local, nvm, Herd. Установите Node/npm или добавьте его в PATH своей оболочки входа.',
+  errorDaemonNotNpm: 'Запущенный демон — не установка из npm: это приложение не может обновить его автоматически.',
+  errorInstalledRestartFailed: 'Установлена v{{version}}, но перезапуск демона не удался: {{error}}. Новая версия применится при следующем перезапуске.',
+  versionLatest: 'последняя',
+
 } as const;

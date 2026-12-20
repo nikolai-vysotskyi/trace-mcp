@@ -61,7 +61,7 @@ export const settings = {
   'models.typeAria': 'मॉडल का नाम टाइप करें',
   'models.failed': 'मॉडल लाने में विफल',
   'models.httpError': '{{provider}}: {{status}}',
-  'models.authError': '{{provider}}: {{status}} (API key जाँचें)',
+  'models.authError': '{{provider}}: {{status}} (API कुंजी जाँचें)',
 
   'projects.title': 'प्रति-प्रोजेक्ट ओवरराइड',
   'projects.intro':
@@ -124,7 +124,7 @@ export const settings = {
   'schema.runtime.description': 'OpenTelemetry span ingestion और trace विश्लेषण',
   'schema.topology.label': 'क्रॉस-रिपो टोपोलॉजी',
   'schema.topology.description': 'सबप्रोजेक्ट और क्रॉस-सर्विस डिपेंडेंसी ट्रैकिंग',
-  'schema.lsp.label': 'LSP enrichment',
+  'schema.lsp.label': 'LSP संवर्धन',
   'schema.lsp.description': 'Language Server Protocol से कंपाइलर-स्तर call graph resolution',
   'schema.quality_gates.label': 'क्वालिटी गेट',
   'schema.quality_gates.description': 'कमिट और PR पर स्वचालित क्वालिटी जाँच',
@@ -140,8 +140,8 @@ export const settings = {
   'schema.watch.description': 'फ़ाइल बदलने पर अपने आप reindex',
 
   'schema.f.enabled': 'चालू',
-  'schema.f.baseUrl': 'Base URL',
-  'schema.f.apiKey': 'API key',
+  'schema.f.baseUrl': 'बेस URL',
+  'schema.f.apiKey': 'API कुंजी',
   'schema.f.inferenceModel': 'Inference मॉडल',
   'schema.f.fastModel': 'Fast मॉडल',
   'schema.f.embeddingModel': 'Embedding मॉडल',
@@ -161,7 +161,7 @@ export const settings = {
     'सिमैंटिक सर्च और reranking के लिए वेक्टर embeddings बनाएँ। बंद करने पर inference चलती रहेगी, सिमैंटिक सर्च बंद हो जाएगी।',
   'schema.ai.inference.label': 'Inference इस्तेमाल करें',
   'schema.ai.inference.description':
-    'सारांश, intent वर्गीकरण और Ask के लिए LLM कॉल करें। बंद करने पर embeddings चलती रहेंगी, सभी LLM कॉल छूट जाएँगी।',
+    'सारांश, intent वर्गीकरण और प्रश्न के लिए LLM कॉल करें। बंद करने पर embeddings चलती रहेंगी, सभी LLM कॉल छूट जाएँगी।',
   'schema.ai.fast_inference.label': 'Fast inference इस्तेमाल करें',
   'schema.ai.fast_inference.description':
     'कम-लेटेंसी कामों के लिए fast मॉडल इस्तेमाल करें। बंद होने पर fast-path कॉलर को खाली जवाब मिलते हैं — डीबग के अलावा इसे चालू रखें।',
@@ -176,7 +176,7 @@ export const settings = {
     'console.anthropic.com से Anthropic API key। या ANTHROPIC_API_KEY env var सेट करें।',
   'schema.ai.gemini.api_key.description':
     'ai.google.dev से Google Generative Language API key (AIza से शुरू)। या GEMINI_API_KEY env var सेट करें। GCP/Vertex के लिए इसकी जगह "vertex" प्रोवाइडर चुनें।',
-  'schema.ai.vertex.api_key.label': 'Access token',
+  'schema.ai.vertex.api_key.label': 'एक्सेस टोकन',
   'schema.ai.vertex.api_key.description':
     'OAuth2 bearer token (अल्पकालिक, ~1 घंटा)। इससे बनाएँ: gcloud auth print-access-token। या GOOGLE_ACCESS_TOKEN env var सेट करें।',
   'schema.ai.vertex.project.label': 'GCP प्रोजेक्ट',
@@ -244,7 +244,7 @@ export const settings = {
   'schema.ai.onnx.embedding_model.description':
     'लोकल embeddings के लिए ONNX मॉडल। डिफ़ॉल्ट बिना किसी सेटअप के काम करता है।',
 
-  'schema.ai.dimensions.label': 'Embedding dimensions',
+  'schema.ai.dimensions.label': 'एम्बेडिंग का आकार',
   'schema.ai.dimensions.description':
     'वेक्टर का आकार। मॉडल से मेल खाना चाहिए (MiniLM के लिए 384, nomic/Gemini/Vertex text-embedding-005 के लिए 768, Mistral/voyage-code-3 के लिए 1024, OpenAI के लिए 1536, gemini-embedding-001 के लिए 3072)।',
   'schema.ai.summarize.label': 'इंडेक्स करते समय सारांश बनाएँ',
@@ -279,13 +279,13 @@ export const settings = {
   'schema.runtime.max_span_age.label': 'अधिकतम span आयु (दिन)',
   'schema.runtime.max_aggregate_age.label': 'अधिकतम aggregate आयु (दिन)',
   'schema.runtime.prune_interval.label': 'Prune अंतराल',
-  'schema.runtime.fqn_attributes.label': 'FQN attributes',
+  'schema.runtime.fqn_attributes.label': 'FQN विशेषताएँ',
   'schema.runtime.route_patterns.label': 'रूट पैटर्न',
 
   'schema.topology.auto_detect.label': 'रिपो अपने आप पहचानें',
   'schema.topology.auto_discover.label': 'सबप्रोजेक्ट अपने आप खोजें',
   'schema.topology.repos.label': 'अतिरिक्त रिपो पाथ',
-  'schema.topology.contract_globs.label': 'Contract globs',
+  'schema.topology.contract_globs.label': 'कॉन्ट्रैक्ट ग्लॉब',
 
   'schema.lsp.enabled.description': 'इंडेक्सिंग के बाद LSP enrichment पास चालू करें',
   'schema.lsp.auto_detect.description':
@@ -326,9 +326,14 @@ export const settings = {
   'schema.logging.level.label': 'लॉग स्तर',
   'schema.logging.max_size.label': 'अधिकतम लॉग आकार (MB)',
 
-  'schema.watch.debounce.label': 'Debounce (ms)',
+  'schema.watch.debounce.label': 'डिबाउंस (ms)',
 
   /* ── Setup wizard ── */
   'app.setupWizard': "प्रारंभिक सेटअप विज़ार्ड",
   'app.runSetupWizard': "विज़ार्ड चलाएं…",
+  /* ── JSON editor ─────────────────────────────────────────────────── */
+  'json.lines_one': '{{count}} पंक्ति',
+  'json.lines_other': '{{count}} पंक्तियाँ',
+  'json.errorAt': '{{message}} (पंक्ति {{line}}, स्तंभ {{col}})',
+
 } as const;

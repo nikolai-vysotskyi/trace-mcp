@@ -355,4 +355,10 @@ export const settings = {
   /* ── Setup wizard ── */
   'app.setupWizard': "Assistant de configuration initiale",
   'app.runSetupWizard': "Lancer l'assistant…",
+  /* ── JSON editor ─────────────────────────────────────────────────── */
+  'json.lines_one': '{{count}} ligne',
+  'json.lines_many': '{{count}} de lignes',
+  'json.lines_other': '{{count}} lignes',
+  'json.errorAt': '{{message}} (ligne {{line}}, colonne {{col}})',
+
 } as const;

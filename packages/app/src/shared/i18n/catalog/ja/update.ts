@@ -30,4 +30,19 @@ export const update = {
   settingsAppRow: 'アプリ',
   settingsDaemonRow: 'デーモン',
   settingsCheck: 'アップデートを確認',
+  // ── Errors built in the main process ───────────────────────────────
+  updateFailed: 'アップデートに失敗しました',
+  errorRateLimited: 'レート制限中 ({{seconds}} 秒)',
+  errorGitHubRateLimit: 'GitHub のレート制限に達しました',
+  errorHttp: 'HTTP {{status}}',
+  errorNoReleaseTag: 'リリースタグがありません',
+  errorOffline: 'オフライン',
+  errorUnknown: '不明なエラー',
+  errorFullLog: '完全なログ: {{path}}',
+  errorNoNpm: '`npm` が見つかりませんでした。Node/npm をインストールするか、ログインシェルの PATH に追加してください。',
+  errorNoNpmLooked: '`npm` が見つかりませんでした。検索先: SHELL プロファイル、/opt/homebrew、/usr/local、nvm、Herd。Node/npm をインストールするか、ログインシェルの PATH に追加してください。',
+  errorDaemonNotNpm: '実行中のデーモンは npm インストールではありません — このアプリは自動的に更新できません。',
+  errorInstalledRestartFailed: 'v{{version}} をインストールしましたが、デーモンの再起動に失敗しました: {{error}}。次回の再起動時に新しいバージョンが反映されます。',
+  versionLatest: '最新版',
+
 } as const;

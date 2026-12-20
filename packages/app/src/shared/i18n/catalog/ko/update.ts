@@ -30,4 +30,19 @@ export const update = {
   settingsAppRow: '앱',
   settingsDaemonRow: '데몬',
   settingsCheck: '업데이트 확인',
+  // ── Errors built in the main process ───────────────────────────────
+  updateFailed: '업데이트 실패',
+  errorRateLimited: '요율 제한 ({{seconds}}초)',
+  errorGitHubRateLimit: 'GitHub 요율 제한에 걸림',
+  errorHttp: 'HTTP {{status}}',
+  errorNoReleaseTag: '릴리스 태그 없음',
+  errorOffline: '오프라인',
+  errorUnknown: '알 수 없는 오류',
+  errorFullLog: '전체 로그: {{path}}',
+  errorNoNpm: '`npm`을 찾을 수 없습니다. Node/npm을 설치하거나 로그인 셸 PATH에 추가하세요.',
+  errorNoNpmLooked: '`npm`을 찾을 수 없습니다. 검색 위치: SHELL 프로필, /opt/homebrew, /usr/local, nvm, Herd. Node/npm을 설치하거나 로그인 셸 PATH에 추가하세요.',
+  errorDaemonNotNpm: '실행 중인 데몬은 npm 설치가 아닙니다 — 이 앱은 자동으로 업데이트할 수 없습니다.',
+  errorInstalledRestartFailed: 'v{{version}}이 설치되었지만 데몬 재시작에 실패했습니다: {{error}}. 다음 재시작 시 새 버전을 적용합니다.',
+  versionLatest: '최신 버전',
+
 } as const;

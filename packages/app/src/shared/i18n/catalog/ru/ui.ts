@@ -25,4 +25,8 @@ export const ui = {
   unlimitedDepth: 'Глубина не ограничена',
   depthLimit: 'Ограничение глубины: {{n}}',
   resetToUnlimited: 'Снять ограничение',
+  // ── Confirm popover defaults ──────────────────────────────────────
+  confirm: 'Подтвердить',
+  cancel: 'Отмена',
+
 } as const;

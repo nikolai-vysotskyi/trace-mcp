@@ -330,4 +330,8 @@ export const settings = {
   /* ── Setup wizard ── */
   'app.setupWizard': "초기 설정 마법사",
   'app.runSetupWizard': "마법사 실행…",
+  /* ── JSON editor ─────────────────────────────────────────────────── */
+  'json.lines_other': '{{count}}줄',
+  'json.errorAt': '{{message}} ({{line}}행, {{col}}열)',
+
 } as const;

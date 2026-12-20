@@ -20,4 +20,8 @@ export const ui = {
   unlimitedDepth: '不限深度',
   depthLimit: '深度上限：{{n}}',
   resetToUnlimited: '恢复为不限深度',
+  // ── Confirm popover defaults ──────────────────────────────────────
+  confirm: '确认',
+  cancel: '取消',
+
 } as const;

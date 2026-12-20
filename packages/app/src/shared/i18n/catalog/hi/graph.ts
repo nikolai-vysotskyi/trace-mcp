@@ -77,7 +77,7 @@ export const graph = {
   bottleneckScore: 'बॉटलनेक स्कोर',
   scaleLow: 'कम',
   scaleHigh: 'ज़्यादा',
-  articulationPoint: 'articulation point',
+  articulationPoint: 'आर्टिकुलेशन पॉइंट',
   topHotspots: 'शीर्ष {{total}} हॉटस्पॉट',
   bridge: 'ब्रिज',
   hotspotTitle: '{{source}} → {{target}}\nस्कोर {{score}}',

@@ -7,7 +7,7 @@ export const guard = {
     'आपके पास <code>{{current}}</code> है; इस ऐप को <code>{{required}}</code> या नया चाहिए। टर्मिनल में यह चलाएँ, फिर ऐप दोबारा खोलें।',
   'onboarding.installPrompt.title': 'trace-mcp guard सेट करें',
   'onboarding.installPrompt.body':
-    'Guard, Claude Code की Read, Grep, Glob और Bash कॉल को सीधे फ़ाइल पढ़ने की जगह trace-mcp से होकर भेजता है, जिससे एक सेशन के लगभग 30–50% टोकन बचते हैं। नए प्रोजेक्ट Coach मोड में शुरू होते हैं — सिर्फ़ संकेत, कभी रोक नहीं — और सात दिन बाद Strict हो जाते हैं।',
+    'Guard, Claude Code की Read, Grep, Glob और Bash कॉल को सीधे फ़ाइल पढ़ने की जगह trace-mcp से होकर भेजता है, जिससे एक सेशन के लगभग 30–50% टोकन बचते हैं। नए प्रोजेक्ट कोच मोड में शुरू होते हैं — सिर्फ़ संकेत, कभी रोक नहीं — और सात दिन बाद स्ट्रिक्ट हो जाते हैं।',
   'onboarding.installPrompt.note':
     'कुछ भी लिखने से पहले <code>~/.claude/settings.json</code> का बैकअप <code>settings.json.bak</code> में बनता है।',
   'onboarding.installing.title': 'Guard इंस्टॉल हो रहा है',
@@ -28,9 +28,9 @@ export const guard = {
   title: 'Guard',
   'row.status': 'स्थिति',
   'row.mode': 'मोड',
-  'row.promotion': 'Strict में बदलेगा',
-  'row.promoted': 'Strict में बदल गया',
-  'row.promotedValue': 'Coach अवधि खत्म',
+  'row.promotion': 'स्ट्रिक्ट में बदलेगा',
+  'row.promoted': 'स्ट्रिक्ट में बदल गया',
+  'row.promotedValue': 'कोच अवधि खत्म',
   'row.enforcement': 'एनफ़ोर्समेंट',
   statusErrorWhat: 'guard की स्थिति',
 
@@ -44,9 +44,9 @@ export const guard = {
   'reason.channelQuiet': 'गार्ड इंस्टॉल है और इंतज़ार कर रहा है — आखिरी टूल कॉल {{ago}} थी।',
 
   'mode.aria': 'Guard मोड',
-  'mode.strict': 'Strict',
+  'mode.strict': 'स्ट्रिक्ट',
   'mode.strictHelp': 'जब कोई trace-mcp टूल जवाब दे सके, तब Read, Grep और Glob रोकें',
-  'mode.coach': 'Coach',
+  'mode.coach': 'कोच',
   'mode.coachHelp': 'कभी न रोकें — बस trace-mcp टूल सुझाएँ',
   'mode.off': 'बंद',
   'mode.offHelp': 'इस प्रोजेक्ट में Claude Code को न छेड़ें',
@@ -135,4 +135,13 @@ export const guard = {
   'wizard.complete.daemon': "पृष्ठभूमि सेवा",
   'wizard.complete.clients': "कनेक्टेड सहायक",
   'wizard.complete.project': "सक्रिय प्रोजेक्ट",
+  /* ── Errors built in the main process ─────────────────────────────── */
+  unknownError: 'अज्ञात त्रुटि',
+  errorHookScriptNotFound: 'trace-mcp guard hook स्क्रिप्ट नहीं मिली। CLI इंस्टॉल करें (npm install -g trace-mcp) या TRACE_MCP_HOOK_SCRIPT को उसका पूरा पाथ सेट करें।',
+  errorInvalidMode: 'अमान्य मोड: {{mode}}',
+  'ollama.errorNotInstalled': 'Ollama इंस्टॉल नहीं है या कोई लॉन्चर उपलब्ध नहीं है',
+  'ollama.errorNoStopMethod': 'इस प्लेटफ़ॉर्म पर रोकने का कोई तरीका उपलब्ध नहीं है',
+  'ollama.errorStartUnreachable': '{{method}} आज़माया गया, लेकिन डेमन {{base}} पर पहुँचने योग्य नहीं हुआ',
+  'ollama.errorStopUnreachable': '{{method}} आज़माया गया, लेकिन डेमन {{base}} पर अभी भी पहुँचने योग्य है',
+
 } as const;

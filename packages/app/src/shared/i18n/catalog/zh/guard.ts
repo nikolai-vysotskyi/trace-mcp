@@ -131,4 +131,13 @@ export const guard = {
   'wizard.complete.daemon': "后台服务",
   'wizard.complete.clients': "已连接的助手",
   'wizard.complete.project': "当前项目",
+  /* ── Errors built in the main process ─────────────────────────────── */
+  unknownError: '未知错误',
+  errorHookScriptNotFound: '找不到 trace-mcp guard 钩子脚本。请安装 CLI (npm install -g trace-mcp), 或将 TRACE_MCP_HOOK_SCRIPT 设置为其绝对路径。',
+  errorInvalidMode: '无效模式: {{mode}}',
+  'ollama.errorNotInstalled': '未安装 Ollama 或没有可用的启动方式',
+  'ollama.errorNoStopMethod': '此平台上没有可用的停止方式',
+  'ollama.errorStartUnreachable': '已尝试 {{method}}, 但守护进程仍无法在 {{base}} 上访问',
+  'ollama.errorStopUnreachable': '已尝试 {{method}}, 但守护进程在 {{base}} 上仍可访问',
+
 } as const;

@@ -20,4 +20,8 @@ export const ui = {
   unlimitedDepth: '深さ無制限',
   depthLimit: '深さの上限: {{n}}',
   resetToUnlimited: '無制限に戻す',
+  // ── Confirm popover defaults ──────────────────────────────────────
+  confirm: '確認',
+  cancel: 'キャンセル',
+
 } as const;

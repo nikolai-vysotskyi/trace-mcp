@@ -1,4 +1,6 @@
+import { useTranslation } from 'react-i18next';
 import type { ProgressSnapshot } from '../../hooks/useDaemon';
+import { pipelinePhaseLabel } from '../types';
 
 export interface InlineProgressProps {
   progress: ProgressSnapshot | undefined;
@@ -13,12 +15,17 @@ export interface InlineProgressProps {
  * indexing UI consistent across views. Returns `null` when no progress.
  */
 export function InlineProgress({ progress, hint }: InlineProgressProps) {
+  /* Subscribes to language changes; the phase words resolve through the
+     module-level `t` in pipelinePhaseLabel. */
+  useTranslation('workspace');
   // Guard the fields, not just the object: a drifted daemon payload must
   // render nothing rather than "undefined · ready NaN%" with a full bar.
   if (!progress || typeof progress.phase !== 'string' || !Number.isFinite(progress.percent))
     return null;
   const percent = Math.max(0, Math.min(100, progress.percent));
-  const label = hint && hint !== progress.phase ? `${progress.phase} · ${hint}` : progress.phase;
+  const phase = pipelinePhaseLabel(progress.phase);
+  const label =
+    hint && hint !== progress.phase ? `${phase} · ${pipelinePhaseLabel(hint)}` : phase;
   return (
     <div className="mt-0.5">
       <div

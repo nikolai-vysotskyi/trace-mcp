@@ -316,4 +316,8 @@ export const settings = {
   /* ── Setup wizard ── */
   'app.setupWizard': "初始设置向导",
   'app.runSetupWizard': "运行向导…",
+  /* ── JSON editor ─────────────────────────────────────────────────── */
+  'json.lines_other': '{{count}} 行',
+  'json.errorAt': '{{message}}（第 {{line}} 行，第 {{col}} 列）',
+
 } as const;

@@ -122,7 +122,7 @@ export function validateJsonString(text: string): JsonValidationResult {
       const upToOffset = text.slice(0, offset);
       const line = upToOffset.split("\n").length;
       const col = offset - upToOffset.lastIndexOf("\n");
-      return { valid: false, error: `${rawMsg} (line ${line}, col ${col})` };
+      return { valid: false, error: t("settings:json.errorAt", { message: rawMsg, line, col }) };
     }
     return { valid: false, error: rawMsg };
   }
@@ -251,7 +251,7 @@ export function JsonEditor({
         style={{ color: "var(--label-secondary)" }}
       >
         <span className="font-mono tabular-nums">
-          {lineCount} {lineCount === 1 ? "line" : "lines"}
+          {t("settings:json.lines", { count: lineCount })}
         </span>
         {canFormat && !disabled && (
           <button

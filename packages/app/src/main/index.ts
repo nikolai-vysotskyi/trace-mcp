@@ -275,7 +275,7 @@ ipcMain.handle('guard:status', async (_e, projectRoot: string) => {
 ipcMain.handle('guard:set-mode', async (_e, projectRoot: string, mode: string) => {
   const { setGuardMode } = await import('./guard-control.js');
   if (mode !== 'strict' && mode !== 'coach' && mode !== 'off') {
-    return { ok: false, error: `invalid mode: ${mode}` };
+    return { ok: false, error: t('guard:errorInvalidMode', { mode }) };
   }
   try {
     setGuardMode(projectRoot, mode);
@@ -294,8 +294,7 @@ ipcMain.handle('guard:install', async () => {
   if (!sourceScript) {
     return {
       ok: false,
-      error:
-        'Could not locate the trace-mcp guard hook script. Install the CLI (npm install -g trace-mcp) or set TRACE_MCP_HOOK_SCRIPT to its absolute path.',
+      error: t('guard:errorHookScriptNotFound'),
     };
   }
   return installHook({ sourceScript });
@@ -727,9 +726,9 @@ const OFFLINE_ERROR_CODES = new Set([
 
 function toUpdateErrorMessage(err: unknown): string {
   const code = (err as { code?: string } | null)?.code;
-  if (code && OFFLINE_ERROR_CODES.has(code)) return 'offline';
-  if ((err as Error)?.message === 'timeout') return 'offline';
-  return (err as Error)?.message || 'unknown error';
+  if (code && OFFLINE_ERROR_CODES.has(code)) return t('update:errorOffline');
+  if ((err as Error)?.message === 'timeout') return t('update:errorOffline');
+  return (err as Error)?.message || t('update:errorUnknown');
 }
 
 function fetchLatestRelease(): Promise<{
@@ -942,7 +941,7 @@ async function checkForUpdate() {
       available: false,
       current,
       lastChecked: updateCache.lastChecked,
-      error: `rate limited (${waitS}s)`,
+      error: t('update:errorRateLimited', { seconds: waitS }),
     };
   }
 
@@ -967,7 +966,7 @@ async function checkForUpdate() {
         available: false,
         current,
         lastChecked: updateCache.lastChecked,
-        error: 'GitHub rate limit hit',
+        error: t('update:errorGitHubRateLimit'),
       };
     }
 
@@ -976,7 +975,7 @@ async function checkForUpdate() {
         available: false,
         current,
         lastChecked: updateCache.lastChecked,
-        error: `HTTP ${res.status}`,
+        error: t('update:errorHttp', { status: res.status }),
       };
     }
 
@@ -986,7 +985,12 @@ async function checkForUpdate() {
 
     const release = JSON.parse(res.body);
     if (!release.tag_name)
-      return { available: false, current, lastChecked: now, error: 'no release tag' };
+      return {
+        available: false,
+        current,
+        lastChecked: now,
+        error: t('update:errorNoReleaseTag'),
+      };
 
     const latest = String(release.tag_name).replace(/^v/, '');
     return { available: cmpSemver(latest, current) > 0, current, latest, lastChecked: now };
@@ -1022,7 +1026,12 @@ async function checkForDaemonUpdate() {
     if (npm.status === 200 && npm.version) {
       return evaluateDaemonUpdate(current, npm.version, now);
     }
-    return { available: false, current, lastChecked: now, error: `HTTP ${npm.status}` };
+    return {
+      available: false,
+      current,
+      lastChecked: now,
+      error: t('update:errorHttp', { status: npm.status }),
+    };
   } catch (err) {
     return { available: false, current, lastChecked: now, error: toUpdateErrorMessage(err) };
   }
@@ -1430,7 +1439,7 @@ async function performNpmGlobalUpdate(npmBin: string): Promise<
     appendUpdateLog({ event: 'apply-update:fail', summary });
     return {
       ok: false,
-      error: `${summary}\n\nFull log: ${updateLogPath()}`,
+      error: `${summary}\n\n${t('update:errorFullLog', { path: updateLogPath() })}`,
     };
   }
 
@@ -1473,15 +1482,15 @@ ipcMain.handle('apply-update', async () => {
       // rather than parking the user in a state they cannot leave (TRA-431).
       downloadPercent = undefined;
       appendUpdateLog({ event: 'apply-update:failed', summary });
-      return { ok: false, error: `${summary}\n\nFull log: ${updateLogPath()}` };
+      return { ok: false, error: `${summary}\n\n${t('update:errorFullLog', { path: updateLogPath() })}` };
     }
   }
 
   const npmBin = await resolveNpmBin();
   if (!npmBin) {
-    const msg = `Could not locate \`npm\`. Looked in: SHELL profile, /opt/homebrew, /usr/local, nvm, Herd. Install Node/npm or add it to your login shell PATH.`;
+    const msg = t('update:errorNoNpmLooked');
     appendUpdateLog({ event: 'apply-update:no-npm' });
-    return { ok: false, error: `${msg}\n\nFull log: ${updateLogPath()}` };
+    return { ok: false, error: `${msg}\n\n${t('update:errorFullLog', { path: updateLogPath() })}` };
   }
 
   const result = await dedupeInFlight(inFlightNpmUpdate, () => performNpmGlobalUpdate(npmBin));
@@ -1513,9 +1522,7 @@ ipcMain.handle('apply-daemon-update', async () => {
   const npmBin = await resolveNpmBin();
   if (!npmBin) {
     appendUpdateLog({ event: 'apply-daemon-update:no-npm' });
-    return daemonUpdateDegradeToCommand(
-      'Could not locate `npm`. Install Node/npm or add it to your login shell PATH.',
-    );
+    return daemonUpdateDegradeToCommand(t('update:errorNoNpm'));
   }
 
   // A resolvable npm on the machine is not evidence that npm owns what's
@@ -1533,9 +1540,7 @@ ipcMain.handle('apply-daemon-update', async () => {
     cliPathOwnedByRoot(cliPath, npmRoots.binRoot);
   if (!npmOwnsRunningCli) {
     appendUpdateLog({ event: 'apply-daemon-update:not-npm-owned', cliPath, npmRoots });
-    return daemonUpdateDegradeToCommand(
-      'The running daemon is not an npm install — this app cannot update it automatically.',
-    );
+    return daemonUpdateDegradeToCommand(t('update:errorDaemonNotNpm'));
   }
 
   const result = await dedupeInFlight(inFlightNpmUpdate, () => performNpmGlobalUpdate(npmBin));
@@ -1546,7 +1551,10 @@ ipcMain.handle('apply-daemon-update', async () => {
     appendUpdateLog({ event: 'apply-daemon-update:restart-failed', error: restart.error });
     return {
       ok: false,
-      error: `Installed v${result.installedVersion ?? 'latest'}, but restarting the daemon failed: ${restart.error ?? 'unknown error'}. It will pick up the new version on its next restart.`,
+      error: t('update:errorInstalledRestartFailed', {
+        version: result.installedVersion ?? t('update:versionLatest'),
+        error: restart.error ?? t('update:errorUnknown'),
+      }),
     };
   }
 

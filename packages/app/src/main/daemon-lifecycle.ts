@@ -24,6 +24,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { type CliInvocation, resolveCliInvocation } from './daemon-install';
+import { t } from './i18n';
 import { getLauncherDir, getLauncherShimPath, SHIM_NAMES } from './trace-home';
 
 const isWin = process.platform === 'win32';
@@ -48,9 +49,7 @@ function resolveTraceMcpBinary(): string {
   const override = process.env.TRACE_BIN?.trim() || process.env.TRACE_MCP_BIN?.trim();
   if (override) {
     if (!isExecutableFile(override)) {
-      throw new Error(
-        `TRACE_BIN is set to "${override}" but that file does not exist or is not executable`,
-      );
+      throw new Error(t('workspace:daemonTraceBinInvalid', { path: override }));
     }
     return override;
   }
@@ -81,9 +80,7 @@ function resolveTraceMcpBinary(): string {
   // user types, and `trace-mcp init` works on every published version, before
   // and after the rename. It stops being the right advice only once the `trace`
   // bin has actually shipped (TRA-611).
-  throw new Error(
-    `trace-mcp launcher shim not found at ${shim} and no trace-mcp in PATH — run 'trace-mcp init' from a terminal first`,
-  );
+  throw new Error(t('workspace:daemonShimNotFound', { path: shim }));
 }
 
 const execFileAsync = promisify(execFile);
@@ -167,15 +164,25 @@ async function runDaemonCommandNow(subcommand: 'start' | 'stop' | 'restart'): Pr
       status?: number | null;
       killed?: boolean;
     };
+    const command = t(
+      `workspace:daemonCommand${subcommand === 'start' ? 'Start' : subcommand === 'stop' ? 'Stop' : 'Restart'}`,
+    );
     if (isDaemonCommandTimeoutError(e)) {
-      return { ok: false, error: `daemon ${subcommand} timed out after ${daemonCommandTimeoutMs}ms` };
+      return {
+        ok: false,
+        error: t('workspace:daemonCommandTimeout', { command, ms: daemonCommandTimeoutMs }),
+      };
     }
     const stderr = e.stderr ? e.stderr.toString().trim() : '';
     const stdout = e.stdout ? e.stdout.toString().trim() : '';
     const detail = stderr || stdout || e.message;
     const status = typeof e.status === 'number' ? e.status : e.code;
-    const exitCode = typeof status === 'number' ? ` (exit ${status})` : '';
-    return { ok: false, error: `daemon ${subcommand} failed${exitCode}: ${detail}` };
+    const exitCode =
+      typeof status === 'number' ? t('workspace:daemonExitCode', { code: status }) : '';
+    return {
+      ok: false,
+      error: t('workspace:daemonCommandFailed', { command, exit: exitCode, detail }),
+    };
   }
 }
 

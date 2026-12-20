@@ -24,6 +24,7 @@
 
 import { DAEMON_TOOL_TIMEOUT_MS, daemonFetch } from '../daemon-fetch';
 import { t } from '../i18n';
+import { formatNumber } from '../i18n/format';
 
 const BASE = 'http://127.0.0.1:3741';
 
@@ -339,8 +340,8 @@ interface StartupAudit {
 export function flattenStartupContextRows(payload: unknown): InsightRows {
   const p = (payload ?? {}) as StartupAudit;
   const days = p.days ?? 0;
-  const num = (n: number | undefined) => (n ?? 0).toLocaleString();
-  const usd = (n: number | undefined) => `$${Math.round(n ?? 0).toLocaleString()}`;
+  const num = (n: number | undefined) => formatNumber(n ?? 0);
+  const usd = (n: number | undefined) => `$${formatNumber(Math.round(n ?? 0))}`;
   const rows: InsightRow[] = [];
 
   if (p.startupTokens?.median) {

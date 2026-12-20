@@ -41,6 +41,7 @@ import {
   PLIST_LABEL,
   PLIST_MARKER,
 } from './daemon-plist';
+import { t } from './i18n';
 
 export { generatePlist, PLIST_LABEL, PLIST_MARKER, PLIST_VERSION } from './daemon-plist';
 
@@ -747,7 +748,9 @@ export async function ensureDaemonInstalled(opts: EnsureOptions): Promise<Ensure
           0o600,
         ) || changed;
     } catch (err) {
-      const message = `could not install the bundled daemon: ${(err as Error).message}`;
+      const message = t('workspace:daemonSetupInstallFailed', {
+        error: (err as Error).message,
+      });
       log(message);
       return { state: { phase: 'failed', message }, changed, reason: decision.reason };
     }
@@ -810,7 +813,10 @@ export async function ensureDaemonInstalled(opts: EnsureOptions): Promise<Ensure
         writeIfChanged(plist, generatePlist(shimPath, home), 0o644);
         changed = true;
       } catch (err) {
-        const message = `could not write the LaunchAgent at ${plist}: ${(err as Error).message}`;
+        const message = t('workspace:daemonSetupLaunchAgentFailed', {
+          path: plist,
+          error: (err as Error).message,
+        });
         log(message);
         return { state: { phase: 'failed', message }, changed, reason: decision.reason };
       }
@@ -855,11 +861,18 @@ export async function ensureDaemonInstalled(opts: EnsureOptions): Promise<Ensure
      the port *now*. One that came up during the wait is busy, and one that died
      during it is missing — neither is knowable from the state on entry. */
   if (await isPortHeld(port)) {
-    const message = `The daemon is running and holding port ${port}, but it has not answered /health for ${Math.round(budget / 1000)}s — most likely busy indexing. Nothing needs reinstalling. See ${path.join(home, 'daemon.log')}.`;
+    const message = t('workspace:daemonSetupUnresponsive', {
+      port,
+      seconds: Math.round(budget / 1000),
+      logPath: path.join(home, 'daemon.log'),
+    });
     log(`daemon install: ${message}`);
     return { state: { phase: 'unresponsive', message }, changed, reason: decision.reason };
   }
-  const message = `The daemon was installed but nothing is listening on port ${port}. See ${path.join(home, 'daemon.log')}.`;
+  const message = t('workspace:daemonSetupNotListening', {
+    port,
+    logPath: path.join(home, 'daemon.log'),
+  });
   log(`daemon install: ${message}`);
   return { state: { phase: 'failed', message }, changed, reason: decision.reason };
 }

@@ -1,5 +1,5 @@
 export const notebook = {
-  title: 'Notebook',
+  title: 'नोटबुक',
   cells_one: '{{count}} सेल',
   cells_other: '{{count}} सेल',
   addCell: 'सेल जोड़ें',

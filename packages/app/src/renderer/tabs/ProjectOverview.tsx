@@ -25,6 +25,7 @@ import { DaemonDownPane } from '../components/DaemonDownPane';
 import { GuardSection } from '../components/GuardSection';
 import { ProjectStatsModal } from '../components/ProjectStatsModal';
 import { useDaemon } from '../hooks/useDaemon';
+import { pipelinePhaseLabel } from '../workspace/types';
 import { deriveDaemonState } from '../workspace/useWorkspaceProjects';
 import { t } from '../i18n';
 import { formatDate, formatList, formatNumber, relativeTime } from '../i18n/format';
@@ -829,7 +830,7 @@ export function ProjectOverview({
               style={{ color: 'var(--label-secondary)' }}
             >
               <Icon name="refresh" size={13} />
-              <span className="truncate">{progress.phase}</span>
+              <span className="truncate">{pipelinePhaseLabel(progress.phase)}</span>
               {progress.percent != null && (
                 <span className="tabular-nums">· {progress.percent}%</span>
               )}

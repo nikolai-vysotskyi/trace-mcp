@@ -74,7 +74,7 @@ export const activity = {
   copied: 'कॉपी हो गया',
   copy: 'कॉपी',
   copyParams: 'पूरे पैरामीटर कॉपी करें',
-  filePathNavigate: 'क्लिक — Graph में खोलें · ⌥-क्लिक — पाथ कॉपी करें',
+  filePathNavigate: 'क्लिक — ग्राफ़ में खोलें · ⌥-क्लिक — पाथ कॉपी करें',
   filePathCopy: 'क्लिक — पाथ कॉपी करें',
   results_one: '{{n}} परिणाम',
   results_other: '{{n}} परिणाम',

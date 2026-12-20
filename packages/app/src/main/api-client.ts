@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { t } from './i18n';
 
 const DEFAULT_BASE = 'http://127.0.0.1:3741';
 
@@ -214,7 +215,7 @@ export class DaemonClient {
             try {
               resolve(JSON.parse(data) as T);
             } catch {
-              reject(new Error(`Invalid JSON: ${data}`));
+              reject(new Error(t('common:invalidJson', { data })));
             }
           });
         },
@@ -223,7 +224,7 @@ export class DaemonClient {
       req.on('error', reject);
       req.on('timeout', () => {
         req.destroy();
-        reject(new Error('Request timeout'));
+        reject(new Error(t('common:requestTimeout')));
       });
 
       if (payload) req.write(payload);

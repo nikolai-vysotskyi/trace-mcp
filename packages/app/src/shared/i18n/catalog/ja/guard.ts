@@ -131,4 +131,13 @@ export const guard = {
   'wizard.complete.daemon': "バックグラウンドサービス",
   'wizard.complete.clients': "接続済みアシスタント",
   'wizard.complete.project': "アクティブなプロジェクト",
+  /* ── Errors built in the main process ─────────────────────────────── */
+  unknownError: '不明なエラー',
+  errorHookScriptNotFound: 'trace-mcp guard フック スクリプトが見つかりませんでした。CLI をインストールするか (npm install -g trace-mcp)、TRACE_MCP_HOOK_SCRIPT に絶対パスを設定してください。',
+  errorInvalidMode: '無効なモード: {{mode}}',
+  'ollama.errorNotInstalled': 'Ollama がインストールされていないか、ランチャーがありません',
+  'ollama.errorNoStopMethod': 'このプラットフォームでは停止方法が利用できません',
+  'ollama.errorStartUnreachable': '{{method}} を試みましたが、デーモンに {{base}} から到達できませんでした',
+  'ollama.errorStopUnreachable': '{{method}} を試みましたが、デーモンは {{base}} で到達可能なままです',
+
 } as const;
