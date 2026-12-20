@@ -18,13 +18,14 @@
  *    estimate (0.250 tokens/char, reflecting the 0.220–0.368 ratio spread
  *    observed on o200k_base across the busiest tools in harness benchmarks).
  * 2. **Priced at the Opus reference rate.** Dollars are computed at
- *    {@link OPUS_PRICE_MODEL}'s input rate ($5.00/Mtok) so installs compare
- *    alike and the figure reflects what the saved tokens are worth on the
- *    model class coding agents actually run — not the cheapest published
- *    rate (Haiku $1.00/Mtok), which understated the same tokens 5x and read
- *    as noise. An explicit `TRACE_SAVINGS_MODEL`/`TRACE_MODEL` override still
- *    wins and is labelled as detected. The token and percent figures never
- *    depend on the price model.
+ *    {@link OPUS_PRICE_MODEL}'s input rate ($4.00/Mtok for claude-opus-5-5,
+ *    the current Opus) so installs compare alike and the figure reflects
+ *    what the saved tokens are worth on the model class coding agents
+ *    actually run — not the cheapest published rate (Haiku), which
+ *    understated the same tokens and read as noise. An explicit
+ *    `TRACE_SAVINGS_MODEL`/`TRACE_MODEL` override still wins and is
+ *    labelled as detected. The token and percent figures never depend on
+ *    the price model.
  * 3. **Say "not enough data".** Below {@link MIN_MEASURED_CALLS} the report is
  *    `enough_data: false` and carries no savings figure. Printing a 0, or
  *    extrapolating from four calls, is worse than printing nothing.
@@ -32,7 +33,12 @@
  *    daily series are summed from {@link PersistentSavings.measured_daily}.
  *    Stores written before daily tracking have an all-time aggregate but no
  *    buckets; their windowed periods report `tracked: false` ("unknown")
- *    rather than pretending the aggregate happened this week.
+ *    rather than pretending the aggregate happened this week. A store whose
+ *    daily tracking started *inside* the window (the common case right
+ *    after the update that introduced buckets: a 26k-call all-time total
+ *    next to a 7-day window holding two days of data) reports
+ *    `partial: true` with `tracked_from`, so surfaces can say "recorded
+ *    since <date>" instead of a bare "not enough calls in this period".
  *
  * The baseline half is still `RAW_COST_ESTIMATES` — hand-written, unvalidated,
  * and named as such on every surface. See `docs/perf/response-tokens.md`.
@@ -49,12 +55,14 @@ import {
 
 /**
  * The reference model dollars are priced at: Claude Opus input rate,
- * $5.00 per million input tokens. This is the rate the saved tokens would
- * have cost on the model class most coding-agent sessions run, and the
- * common yardstick every install is compared at.
+ * $4.00 per million input tokens (claude-opus-5-5, the current Opus since
+ * 2026-09-22; replaced claude-opus-4-6 at $5.00 when 5.5 shipped $1
+ * cheaper). This is the rate the saved tokens would have cost on the
+ * model class most coding-agent sessions run, and the common yardstick
+ * every install is compared at.
  */
-export const OPUS_PRICE_MODEL = 'claude-opus-4-6';
-export const OPUS_PRICE_PER_MTOK_USD = 5.0;
+export const OPUS_PRICE_MODEL = 'claude-opus-5-5';
+export const OPUS_PRICE_PER_MTOK_USD = 4.0;
 
 /**
  * Measured calls below which the report refuses to state a figure. Small
@@ -110,6 +118,15 @@ export interface SavingsPeriod {
   enough_data: boolean;
   /** False for windowed periods on a legacy store with no daily buckets. */
   tracked: boolean;
+  /**
+   * True when daily tracking began after this window opened, so the
+   * window's figures cover only part of it. The calls before
+   * {@link tracked_from} are in the all-time aggregate but were never
+   * bucketed by day. Always false for `all`.
+   */
+  partial: boolean;
+  /** First day with daily buckets, or null when no daily tracking exists. */
+  tracked_from: string | null;
   calls: number;
   baseline_tokens: number;
   response_tokens: number;
@@ -189,14 +206,22 @@ export interface SavingsReport {
 export function resolveModelInputPrice(model: string): number | null {
   if (!model || typeof model !== 'string') return null;
   const m = model.toLowerCase().trim();
-  // Claude Opus models ($5.00 / Mtok)
-  if (m.includes('opus')) return 5.0;
-  // Claude Sonnet models ($3.00 / Mtok)
-  if (m.includes('sonnet')) return 3.0;
-  // Claude Fable ($3.00 / Mtok)
-  if (m.includes('fable')) return 3.0;
-  // Claude Haiku models ($1.00 / Mtok)
-  if (m.includes('haiku')) return 1.0;
+  // Claude Fable: 5.2 is $8.00/Mtok; 5 / 5.1 were $10.00/Mtok.
+  if (m.includes('fable')) return m.includes('fable-5-2') ? 8.0 : 10.0;
+  // Claude Opus: 5.5 is $4.00/Mtok (since 2026-09-22); 5 and 4.5–4.8 are
+  // $5.00/Mtok; the retired Opus 4 / 4.1 were $15.00/Mtok.
+  if (m.includes('opus')) {
+    if (m.includes('opus-5-5')) return 4.0;
+    if (m.includes('opus-4-1') || m.includes('opus-4-2025')) return 15.0;
+    return 5.0;
+  }
+  // Claude Sonnet: 5 / 5.5 are $2.00/Mtok; 4.x was $3.00/Mtok.
+  if (m.includes('sonnet')) return m.includes('sonnet-5') ? 2.0 : 3.0;
+  // Claude Haiku: 5.5 is $0.10/Mtok for prompts up to 100k tokens and
+  // $0.50/Mtok above that — coding-agent prompts are routinely past 100k,
+  // and a single detected rate has to pick one tier, so it prices at the
+  // long-context rate. 4.5 was a flat $1.00/Mtok.
+  if (m.includes('haiku')) return m.includes('haiku-5-5') ? 0.5 : 1.0;
   // OpenAI mini
   if (m.includes('gpt-4o-mini')) return 0.15;
   // OpenAI 4o / 4.5
@@ -221,7 +246,7 @@ export function resolveModelInputPrice(model: string): number | null {
 /**
  * The model dollars are priced at. An explicit `TRACE_SAVINGS_MODEL` /
  * `TRACE_MODEL` override wins (source 'detected'); otherwise the Opus
- * reference rate (`claude-opus-4-6`, $5.00/Mtok) — the yardstick every
+ * reference rate (`claude-opus-5-5`, $4.00/Mtok) — the yardstick every
  * install is compared at, instead of the cheapest Haiku floor.
  */
 export function detectActiveModel(options?: { envModel?: string }): DetectedModelInfo {
@@ -266,12 +291,18 @@ function periodFromMeasured(
   m: MeasuredSavings,
   tracked: boolean,
   pricePerMtok: number,
+  coverage: { partial: boolean; trackedFrom: string | null } = {
+    partial: false,
+    trackedFrom: null,
+  },
 ): SavingsPeriod {
   return {
     id,
     days,
     enough_data: tracked && m.calls >= MIN_MEASURED_CALLS,
     tracked,
+    partial: coverage.partial,
+    tracked_from: coverage.trackedFrom,
     calls: m.calls,
     baseline_tokens: m.raw_tokens,
     response_tokens: m.actual_tokens,
@@ -335,11 +366,27 @@ export function buildSavingsReport(
     return acc;
   };
 
+  const dailySince = daily[0]?.date ?? null;
+  // A window is partial when daily tracking began after the window opened:
+  // its sums silently cover only the days since `dailySince`, while the
+  // all-time aggregate holds the installs' whole history. Naming that on
+  // the period is what stops "16 of 25" reading as "you barely use it".
+  const windowPeriod = (id: SavingsPeriodId, days: number): SavingsPeriod => {
+    const start = windowStart(now, days);
+    return periodFromMeasured(id, days, sumWindow(days), tracked, pricePerMtok, {
+      partial: tracked && dailySince !== null && dailySince > start,
+      trackedFrom: dailySince,
+    });
+  };
+
   const periods: SavingsPeriod[] = [
-    periodFromMeasured('7d', 7, sumWindow(7), tracked, pricePerMtok),
-    periodFromMeasured('30d', 30, sumWindow(30), tracked, pricePerMtok),
-    periodFromMeasured('90d', 90, sumWindow(90), tracked, pricePerMtok),
-    periodFromMeasured('all', null, measured, true, pricePerMtok),
+    windowPeriod('7d', 7),
+    windowPeriod('30d', 30),
+    windowPeriod('90d', 90),
+    periodFromMeasured('all', null, measured, true, pricePerMtok, {
+      partial: false,
+      trackedFrom: dailySince,
+    }),
   ];
 
   const base = {
@@ -395,13 +442,27 @@ export function formatSavingsReport(r: SavingsReport): string {
     .filter((p) => p.id !== 'all' && p.tracked && p.enough_data)
     .map(
       (p) =>
-        `  Last ${p.days} days: ${p.reduction_pct}% fewer input tokens (at least ${fmt(p.tokens_saved)} tokens, ~$${p.usd_saved.toFixed(2)}).`,
+        `  Last ${p.days} days: ${p.reduction_pct}% fewer input tokens (at least ${fmt(p.tokens_saved)} tokens, ~$${p.usd_saved.toFixed(2)}).` +
+        (p.partial && p.tracked_from
+          ? ` Daily tracking began ${p.tracked_from}, so this window is partial.`
+          : ''),
+    );
+
+  // A window daily tracking only just started covering has no figure to
+  // print, but silence reads as "no usage" — say what the window actually
+  // holds and where the rest of the history lives (the all-time line above).
+  const partialLines = (r.periods ?? [])
+    .filter((p) => p.id !== 'all' && p.tracked && p.partial && !p.enough_data)
+    .map(
+      (p) =>
+        `  Last ${p.days} days: daily tracking began ${p.tracked_from} — ${fmt(p.calls)} measured calls recorded so far; earlier calls are in the all-time figure above, not broken down by day.`,
     );
 
   return [
     `Token savings${since}: ${r.reduction_pct}% fewer input tokens — at least ${fmt(r.tokens_saved)} tokens (~$${r.usd_saved.toFixed(2)} at ${r.price_model} $${r.price_per_mtok_usd.toFixed(2)}/Mtok input)`,
     `  ${fmt(r.calls)} measured tool calls: ${fmt(r.response_tokens)} tokens returned against a ${fmt(r.baseline_tokens)}-token file-reading baseline — ${r.reduction_pct}% less.`,
     ...windowLines,
+    ...partialLines,
     `  ${priceExplanation}; baseline is estimated, responses use chars/4 (~0.25 tokens/char; harness ratio spread 0.220–0.368).`,
     r.unmeasured_calls > 0
       ? `  ${fmt(r.unmeasured_calls)} calls are excluded — recorded before their responses were measured.`

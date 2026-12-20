@@ -31,6 +31,10 @@ export const savings = {
   chartEmpty: 'Daily stats are recorded from now on — this chart fills in as you use trace-mcp.',
   dailySince: 'Daily tracking since {{date}}',
   periodNotEnough: 'Not enough measured calls in this period yet ({{calls}} of {{min}}).',
+  periodPartial:
+    'Daily tracking started {{date}} — {{calls}} measured calls recorded since then. Earlier use is inside your all-time total ({{allCalls}} measured calls), not broken down by day.',
+  periodPartialFigure:
+    'Partial window: daily tracking began {{date}} — days before that are not included.',
   sectionBreakdown: 'How it was counted',
   rowBaseline: 'File-reading baseline (estimated)',
   rowReturned: 'Tokens returned (measured)',

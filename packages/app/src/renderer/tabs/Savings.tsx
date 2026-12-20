@@ -49,6 +49,10 @@ interface SavingsPeriod {
   days: number | null;
   enough_data: boolean;
   tracked: boolean;
+  /** Daily tracking began inside this window (older daemon: absent). */
+  partial?: boolean;
+  /** First day with daily buckets. */
+  tracked_from?: string | null;
   calls: number;
   baseline_tokens: number;
   response_tokens: number;
@@ -124,6 +128,15 @@ export function periodsOf(r: SavingsReport): SavingsPeriod[] {
 }
 
 const WINDOW_ORDER: PeriodId[] = ['7d', '30d', '90d'];
+
+/**
+ * When daily tracking began inside this period, the date it began — the
+ * period's figures cover only the days since then. Null for fully covered
+ * windows, untracked windows, and daemons predating the flag.
+ */
+export function partialSince(p: SavingsPeriod): string | null {
+  return p.partial && p.tracked_from ? p.tracked_from : null;
+}
 
 /** The shortest window with enough measured calls, else all time. */
 export function defaultPeriodId(periods: SavingsPeriod[]): PeriodId {
@@ -320,6 +333,7 @@ function SavingsFigure({
   );
 
   if (!period?.enough_data) {
+    const since = period ? partialSince(period) : null;
     return (
       <>
         {selector}
@@ -329,10 +343,20 @@ function SavingsFigure({
             style={{ color: 'var(--label-secondary)' }}
           >
             {period?.tracked
-              ? t('periodNotEnough', {
-                  calls: formatNumber(period?.calls ?? 0),
-                  min: formatNumber(r.min_measured_calls ?? 25),
-                })
+              ? since
+                ? // Daily tracking is younger than this window: the honest
+                  // sentence is when recording started and where the rest
+                  // of the history is — not a bare call count that reads
+                  // as near-zero usage on a heavily used install.
+                  t('periodPartial', {
+                    date: since,
+                    calls: formatNumber(period.calls),
+                    allCalls: formatNumber(r.calls),
+                  })
+                : t('periodNotEnough', {
+                    calls: formatNumber(period?.calls ?? 0),
+                    min: formatNumber(r.min_measured_calls ?? 25),
+                  })
               : t('chartEmpty')}
           </p>
         </Card>
@@ -375,6 +399,15 @@ function SavingsFigure({
           </span>
         </div>
       </Card>
+
+      {partialSince(period) && (
+        <p
+          className="text-[11px] leading-[15px] px-1"
+          style={{ color: 'var(--label-secondary)' }}
+        >
+          {t('periodPartialFigure', { date: partialSince(period) })}
+        </p>
+      )}
 
       {/* The trend — tokens saved per day in the selected period. */}
       <Section title={t('sectionTrend')}>

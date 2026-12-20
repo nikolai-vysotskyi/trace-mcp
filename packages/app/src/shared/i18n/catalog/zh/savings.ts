@@ -23,6 +23,10 @@ export const savings = {
   chartEmpty: '每日统计从现在开始记录——随着您使用 trace-mcp，图表会逐渐填充。',
   dailySince: '每日统计自 {{date}} 开始',
   periodNotEnough: '此期间实测调用还不够（{{calls}} / {{min}}）。',
+  periodPartial:
+    '每日统计从 {{date}} 开始——此后已记录 {{calls}} 次已计量调用。之前的用量包含在您的全时段总数（{{allCalls}} 次已计量调用）中，但未按日拆分。',
+  periodPartialFigure:
+    '不完整窗口：每日统计始于 {{date}}，此前日期不包含在内。',
   sectionBreakdown: '如何统计',
   rowBaseline: '基线：读取文件（估算）',
   rowReturned: '实际返回的 token（实测）',

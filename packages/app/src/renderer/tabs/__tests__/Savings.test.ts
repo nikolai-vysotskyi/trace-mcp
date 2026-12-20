@@ -11,6 +11,7 @@ import {
   chartPointsFor,
   defaultPeriodId,
   heroCopyKey,
+  partialSince,
   periodsOf,
   windowedPoints,
 } from '../Savings';
@@ -58,6 +59,31 @@ describe('defaultPeriodId', () => {
         enough_data: false,
       }), base]),
     ).toBe('all');
+  });
+});
+
+describe('partialSince', () => {
+  const base = {
+    id: '90d' as const,
+    days: 90,
+    enough_data: false,
+    tracked: true,
+    calls: 16,
+    baseline_tokens: 0,
+    response_tokens: 0,
+    tokens_saved: 0,
+    reduction_pct: 0,
+    usd_saved: 0,
+  };
+
+  it('names the day daily tracking began inside the window', () => {
+    expect(partialSince({ ...base, partial: true, tracked_from: '2026-12-19' })).toBe('2026-12-19');
+  });
+
+  it('is null for covered windows and daemons predating the flag', () => {
+    expect(partialSince(base)).toBeNull();
+    expect(partialSince({ ...base, partial: false, tracked_from: '2026-05-01' })).toBeNull();
+    expect(partialSince({ ...base, tracked: false, partial: true, tracked_from: null })).toBeNull();
   });
 });
 

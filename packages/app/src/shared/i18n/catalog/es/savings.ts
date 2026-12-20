@@ -24,6 +24,10 @@ export const savings = {
     'Las estadísticas diarias se registran a partir de ahora: este gráfico se llenará a medida que uses trace-mcp.',
   dailySince: 'Registro diario desde el {{date}}',
   periodNotEnough: 'Todavía no hay suficientes llamadas medidas en este periodo ({{calls}} de {{min}}).',
+  periodPartial:
+    'El registro diario empezó el {{date}}: desde entonces se han registrado {{calls}} llamadas medidas. El uso anterior está dentro de tu total histórico ({{allCalls}} llamadas medidas), sin desglose por día.',
+  periodPartialFigure:
+    'Ventana parcial: el registro diario empezó el {{date}}; los días anteriores no están incluidos.',
   sectionBreakdown: 'Cómo se contó',
   rowBaseline: 'Base: lectura de archivos (estimada)',
   rowReturned: 'Tokens devueltos (medidos)',

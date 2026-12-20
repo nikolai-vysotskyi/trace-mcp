@@ -24,6 +24,10 @@ export const savings = {
     'Les statistiques quotidiennes sont enregistrées à partir de maintenant — ce graphique se remplira au fur et à mesure de votre utilisation de trace-mcp.',
   dailySince: 'Suivi quotidien depuis le {{date}}',
   periodNotEnough: 'Pas encore assez d’appels mesurés sur cette période ({{calls}} sur {{min}}).',
+  periodPartial:
+    'L’enregistrement quotidien a commencé le {{date}} — {{calls}} appels mesurés enregistrés depuis. L’usage antérieur est inclus dans votre total historique ({{allCalls}} appels mesurés), sans détail par jour.',
+  periodPartialFigure:
+    'Fenêtre partielle : l’enregistrement quotidien a commencé le {{date}} — les jours avant cette date ne sont pas inclus.',
   sectionBreakdown: 'Comment c’est compté',
   rowBaseline: 'Référence : lecture de fichiers (estimée)',
   rowReturned: 'Jetons rendus (mesurés)',

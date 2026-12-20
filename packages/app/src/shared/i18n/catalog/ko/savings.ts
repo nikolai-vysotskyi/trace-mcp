@@ -23,6 +23,10 @@ export const savings = {
   chartEmpty: '일별 통계는 지금부터 기록됩니다. trace-mcp를 계속 사용하면 이 차트가 채워집니다.',
   dailySince: '일별 집계 시작: {{date}}',
   periodNotEnough: '이 기간에 실측된 호출이 아직 부족합니다({{calls}}/{{min}}).',
+  periodPartial:
+    '일별 기록은 {{date}}에 시작되었습니다. 그 이후 기록된 측정 호출은 {{calls}}건입니다. 그 이전 사용량은 전체 기간 합계(측정 호출 {{allCalls}}건)에 포함되지만 날짜별로 나뉘어 있지 않습니다.',
+  periodPartialFigure:
+    '부분 기간: 일별 기록이 {{date}}에 시작되어 그 이전 날짜는 포함되지 않습니다.',
   sectionBreakdown: '계산 방식',
   rowBaseline: '기준: 파일 읽기(추정)',
   rowReturned: '돌려준 토큰(실측)',
