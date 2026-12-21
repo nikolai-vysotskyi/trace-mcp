@@ -19,15 +19,15 @@
 # month` only says the older period's users are a subset of this week's, which a
 # mature property whose audience all returned would satisfy too, and one
 # non-returning user makes `month > week` on a ten-day-old property.
-updated: "2026-12-20T06:25:51.622Z"
+updated: "2026-12-21T06:35:33.864Z"
 active_users:
-  day: 54
-  week: 169
-  month: 296
+  day: 74
+  week: 184
+  month: 302
   first_ping_date: "2026-08-29"
-  days_observed: 114
+  days_observed: 115
   month_window_full: true
-events_28d: 3015
+events_28d: 3029
 
 # Tokens the indexed answers saved against reading the same code raw, summed
 # across every install that has not opted out, since 2026-09-05 — the day
@@ -45,20 +45,20 @@ events_28d: 3015
 # trend, so failing the run would answer a flood by discarding the evidence.
 #
 # Dollars are derived here, not sent by the client, so a price change re-prices
-# the whole history: claude-haiku-4-5 input at $1.00/Mtok.
+# the whole history: claude-haiku-5-5 input at $0.50/Mtok.
 # That is the cheapest model we price, so `usd_saved` is a floor — quote it as
 # "at least", never as a typical or best case. Pricing at Opus would multiply it
 # by five and need a caveat carried alongside the number forever.
 savings:
-  tokens_saved: 342699325
-  tokens_saved_raw: 735520234
-  usd_saved: 342.7
-  price_model: "claude-haiku-4-5"
-  price_usd_per_mtok: 1.00
+  tokens_saved: 343713079
+  tokens_saved_raw: 736782647
+  usd_saved: 171.86
+  price_model: "claude-haiku-5-5"
+  price_usd_per_mtok: 0.50
   since: "2026-09-05"
-  days: 106
+  days: 107
   capped_days: 5
-  raw_ratio: 2.15
+  raw_ratio: 2.14
   inflation_suspected: true
 
 # The funnel (TRA-645) — four numbers, one per stage, so a week's distribution,
@@ -85,10 +85,10 @@ savings:
 # counter caveat above applies to all of them.
 funnel:
   arrivals_uniques_14d: null
-  new_installs_28d: 167
+  new_installs_28d: 177
   activated_pct: null
   used_pct: null
-  retention_dau_mau_pct: 18
+  retention_dau_mau_pct: 25
 
 # Activation, from the ping's `repos_indexed` param. An install that reports
 # day after day with zero indexed repositories reached the product and never
@@ -163,36 +163,36 @@ acquisition:
   referrers_uniques_14d:
     {}
 installs_28d:
-  "active": 2158
-  "upgrade": 625
-  "new": 167
+  "active": 2176
+  "upgrade": 611
+  "new": 177
   "(not set)": 36
   "downgrade": 28
 by_version:
-  "3.45.4": 115
-  "3.45.2": 84
+  "3.45.4": 116
+  "3.45.2": 88
   "3.44.10": 63
   "3.45.0": 63
   "3.45.3": 58
   "3.44.11": 57
   "3.45.1": 46
-  "3.44.9": 42
+  "3.44.9": 36
   "3.44.14": 33
+  "3.46.0": 31
   "3.44.12": 30
-  "3.44.6": 28
-  "3.44.7": 27
   "3.44.15": 25
-  "3.46.0": 19
   "3.38.0": 16
+  "3.44.6": 16
+  "3.44.7": 14
   "3.44.3": 13
-  "3.44.0": 12
   "3.42.11": 11
+  "3.44.0": 11
   "3.44.13": 9
+  "3.48.1": 8
   "3.34.6": 5
-  "3.42.7": 5
-  "3.44.5": 5
   "3.25.0": 4
   "3.27.1": 4
+  "3.42.7": 4
   "3.43.1": 4
 
 # Whether `by_client` below — and `by_client_used_pct` above — can be read at
@@ -211,7 +211,7 @@ by_version:
 #               old install, so kept out of `pct` entirely.
 client_reporting:
   fix_version: "3.12.0"
-  at_or_above: 778
+  at_or_above: 765
   below: 0
   unknown: 0
   pct: 100
@@ -257,44 +257,44 @@ daemon:
   unclean_pct: null
   active_users_28d: 0
 by_country:
-  "(not set)": 69
+  "(not set)": 71
   "Brazil": 26
+  "United States": 25
   "Russia": 24
-  "United States": 23
-  "United Arab Emirates": 22
-  "China": 12
+  "United Arab Emirates": 21
+  "China": 13
   "Australia": 10
-  "Thailand": 10
+  "Thailand": 9
   "Germany": 7
   "Indonesia": 7
   "Netherlands": 6
   "South Korea": 6
   "Türkiye": 6
   "Canada": 5
-  "France": 5
-  "Poland": 5
   "Chile": 4
+  "France": 4
+  "Poland": 4
   "Sweden": 4
   "Iran": 3
   "Italy": 3
   "Morocco": 3
   "Armenia": 2
   "Egypt": 2
-  "Israel": 2
+  "Hong Kong": 2
 by_client:
-  "unknown": 142
+  "unknown": 151
   "claude-code": 88
   "antigravity-client": 46
   "codex-mcp-client": 40
-  "opencode": 32
+  "opencode": 33
   "rmcp": 8
-  "hermes-agent": 6
+  "hermes-agent": 5
   "pi": 5
-  "cursor-vscode": 4
   "Cursor": 3
   "bb-plugin-trace-mcp": 3
   "claude-ai": 3
   "codex": 3
+  "cursor-vscode": 3
   "grok-shell-trace": 3
   "local-agent-mode-trace-mcp": 3
   "mcp": 3
@@ -304,6 +304,6 @@ by_client:
   "Cline": 2
   "Copilot MCP Gateway": 2
   "Trae": 2
+  "checkout": 2
   "gemini-cli-mcp-client": 2
   "grok-shell-trace-mcp": 2
-  "local-agent-mode-plugin:integracoes-dev-e-produtividade:trace-mcp": 2
