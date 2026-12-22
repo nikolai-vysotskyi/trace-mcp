@@ -1762,10 +1762,16 @@ mod tests {
 
     #[test]
     fn setup_launcher_writes_config_and_guards_downgrades() {
-        let tmp = trace_testkit::TempDir::new("launcher-setup");
-        let env = ClientEnv::new(tmp.path(), tmp.path(), Platform::Darwin);
-        let cli = tmp
-            .path()
+        // Use a workspace-local dir (rust/target is ignored and non-ephemeral
+        // on every OS; OS temp dirs are treated as ephemeral by setup_launcher).
+        let base = trace_testkit::workspace_root()
+            .join("target")
+            .join(format!("wpk-launcher-setup-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let home = base.join("home");
+        fs::create_dir_all(&home).unwrap();
+        let env = ClientEnv::new(&home, &home, Platform::Darwin);
+        let cli = base
             .join("node_modules")
             .join("trace-mcp")
             .join("dist")
@@ -1813,6 +1819,7 @@ mod tests {
         next.rust_version = None;
         setup_launcher(&env, &next).unwrap();
         assert_eq!(read_launcher_config(&env).engine.as_deref(), Some("auto"));
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]

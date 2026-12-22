@@ -130,12 +130,16 @@ fn status_json(sandbox: &Sandbox, args: &[&str]) -> Value {
 #[test]
 fn amp_jsonc_snapshot_preserves_comments_and_migrates_legacy() {
     let sb = Sandbox::new("wpk-amp");
-    let path = seed(&sb, ".config/amp/settings.jsonc", "amp-settings.jsonc");
+    let path = seed(
+        &sb,
+        ".config/amp/settings.jsonc",
+        "amp-settings.jsonc.fixture",
+    );
     let out = sb.run_ok(&["clients", "update", "amp", "--json"]);
     let json: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(json["steps"][0]["action"], "updated");
     let actual = normalize(&fs::read_to_string(&path).unwrap(), &sb.home, &sb.project);
-    assert_snapshot("amp.settings.jsonc", &actual);
+    assert_snapshot("amp.settings.jsonc.snapshot", &actual);
     assert!(actual.contains("// AMP user config"), "{actual}");
     assert!(actual.contains("// trailing comment"), "{actual}");
     assert!(!actual.contains("trace-mcp"), "{actual}");
@@ -161,10 +165,14 @@ fn amp_jsonc_snapshot_preserves_comments_and_migrates_legacy() {
 #[test]
 fn zed_jsonc_snapshot_stamps_source_custom() {
     let sb = Sandbox::new("wpk-zed");
-    let path = seed(&sb, ".config/zed/settings.json", "zed-settings.json");
+    let path = seed(
+        &sb,
+        ".config/zed/settings.json",
+        "zed-settings.json.fixture",
+    );
     sb.run_ok(&["clients", "update", "zed", "--json"]);
     let actual = normalize(&fs::read_to_string(&path).unwrap(), &sb.home, &sb.project);
-    assert_snapshot("zed.settings.json", &actual);
+    assert_snapshot("zed.settings.json.snapshot", &actual);
     assert!(actual.contains("// Zed settings"), "{actual}");
     assert!(actual.contains("\"source\": \"custom\""), "{actual}");
     assert!(!actual.contains("trace-mcp"), "{actual}");
@@ -182,10 +190,14 @@ fn zed_jsonc_snapshot_stamps_source_custom() {
 #[test]
 fn opencode_jsonc_snapshot_preserves_comments_deviation() {
     let sb = Sandbox::new("wpk-opencode");
-    let path = seed(&sb, ".config/opencode/opencode.jsonc", "opencode.jsonc");
+    let path = seed(
+        &sb,
+        ".config/opencode/opencode.jsonc",
+        "opencode.jsonc.fixture",
+    );
     sb.run_ok(&["clients", "update", "opencode", "--json"]);
     let actual = normalize(&fs::read_to_string(&path).unwrap(), &sb.home, &sb.project);
-    assert_snapshot("opencode.jsonc", &actual);
+    assert_snapshot("opencode.jsonc.snapshot", &actual);
     // Intentional deviation from TS: comments/formatting are preserved on
     // OpenCode writes (TS normalizes via atomicWriteJson and drops comments).
     assert!(actual.contains("// OpenCode settings"), "{actual}");
@@ -211,12 +223,12 @@ fn jsonc_parse(text: &str) -> Value {
 #[test]
 fn codex_toml_snapshot_preserves_comments_and_replaces_legacy() {
     let sb = Sandbox::new("wpk-codex");
-    let path = seed(&sb, ".codex/config.toml", "codex-config.toml");
+    let path = seed(&sb, ".codex/config.toml", "codex-config.toml.fixture");
     let out = sb.run_ok(&["clients", "update", "codex", "--json"]);
     let json: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(json["steps"][0]["action"], "updated");
     let actual = normalize(&fs::read_to_string(&path).unwrap(), &sb.home, &sb.project);
-    assert_snapshot("codex.config.toml", &actual);
+    assert_snapshot("codex.config.toml.snapshot", &actual);
     assert!(actual.contains("# Codex config"), "{actual}");
     assert!(actual.contains("[profiles.dev]"), "{actual}");
     assert!(!actual.contains("trace-mcp"), "{actual}");
@@ -228,12 +240,12 @@ fn codex_toml_snapshot_preserves_comments_and_replaces_legacy() {
 #[test]
 fn hermes_yaml_snapshot_preserves_comments_and_defaults() {
     let sb = Sandbox::new("wpk-hermes");
-    let path = seed(&sb, ".hermes/config.yaml", "hermes-config.yaml");
+    let path = seed(&sb, ".hermes/config.yaml", "hermes-config.yaml.fixture");
     let out = sb.run_ok(&["clients", "update", "hermes", "--json"]);
     let json: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(json["steps"][0]["action"], "updated");
     let actual = normalize(&fs::read_to_string(&path).unwrap(), &sb.home, &sb.project);
-    assert_snapshot("hermes.config.yaml", &actual);
+    assert_snapshot("hermes.config.yaml.snapshot", &actual);
     assert!(actual.contains("# Hermes config"), "{actual}");
     assert!(actual.contains("timeout: 180"), "{actual}");
     assert!(actual.contains("connect_timeout: 120"), "{actual}");
@@ -246,12 +258,12 @@ fn hermes_yaml_snapshot_preserves_comments_and_defaults() {
 #[test]
 fn claude_standard_json_snapshot_migrates_legacy_key() {
     let sb = Sandbox::new("wpk-claude");
-    let path = seed(&sb, ".claude.json", "claude-mcp.json");
+    let path = seed(&sb, ".claude.json", "claude-mcp.json.fixture");
     let out = sb.run_ok(&["clients", "update", "claude-code", "--json"]);
     let json: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(json["steps"][0]["action"], "updated");
     let actual = normalize(&fs::read_to_string(&path).unwrap(), &sb.home, &sb.project);
-    assert_snapshot("claude.mcp.json", &actual);
+    assert_snapshot("claude.mcp.json.snapshot", &actual);
     let parsed: Value = serde_json::from_str(&actual.replace("<HOME>", "/home")).unwrap();
     assert_eq!(
         parsed["mcpServers"]["trace"]["command"],
@@ -277,7 +289,11 @@ fn factory_droid_project_snapshot_has_type_stdio_and_cwd() {
     let sb = Sandbox::new("wpk-factory");
     let path = sb.project.join(".factory/mcp.json");
     fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::copy(fixture_path("wp-k/inputs/factory-project.json"), &path).unwrap();
+    fs::copy(
+        fixture_path("wp-k/inputs/factory-project.json.fixture"),
+        &path,
+    )
+    .unwrap();
     let project = sb.project.to_string_lossy().to_string();
     sb.run_ok(&[
         "clients",
@@ -290,7 +306,7 @@ fn factory_droid_project_snapshot_has_type_stdio_and_cwd() {
         "--json",
     ]);
     let actual = normalize(&fs::read_to_string(&path).unwrap(), &sb.home, &sb.project);
-    assert_snapshot("factory-droid.project.json", &actual);
+    assert_snapshot("factory-droid.project.json.snapshot", &actual);
     let parsed: Value = serde_json::from_str(
         &actual
             .replace("<HOME>", "/home")
@@ -307,7 +323,11 @@ fn cursor_project_snapshot_adds_cwd() {
     let sb = Sandbox::new("wpk-cursor");
     let path = sb.project.join(".cursor/mcp.json");
     fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::copy(fixture_path("wp-k/inputs/cursor-project.json"), &path).unwrap();
+    fs::copy(
+        fixture_path("wp-k/inputs/cursor-project.json.fixture"),
+        &path,
+    )
+    .unwrap();
     let project = sb.project.to_string_lossy().to_string();
     sb.run_ok(&[
         "clients",
@@ -320,7 +340,7 @@ fn cursor_project_snapshot_adds_cwd() {
         "--json",
     ]);
     let actual = normalize(&fs::read_to_string(&path).unwrap(), &sb.home, &sb.project);
-    assert_snapshot("cursor.project.json", &actual);
+    assert_snapshot("cursor.project.json.snapshot", &actual);
     let parsed: Value = serde_json::from_str(
         &actual
             .replace("<HOME>", "/home")
@@ -335,7 +355,11 @@ fn cursor_project_snapshot_adds_cwd() {
 fn claude_code_project_snapshot_omits_cwd() {
     let sb = Sandbox::new("wpk-claude-project");
     let path = sb.project.join(".mcp.json");
-    fs::copy(fixture_path("wp-k/inputs/claude-project.mcp.json"), &path).unwrap();
+    fs::copy(
+        fixture_path("wp-k/inputs/claude-project.mcp.json.fixture"),
+        &path,
+    )
+    .unwrap();
     let project = sb.project.to_string_lossy().to_string();
     sb.run_ok(&[
         "clients",
@@ -348,7 +372,7 @@ fn claude_code_project_snapshot_omits_cwd() {
         "--json",
     ]);
     let actual = normalize(&fs::read_to_string(&path).unwrap(), &sb.home, &sb.project);
-    assert_snapshot("claude-code.project.json", &actual);
+    assert_snapshot("claude-code.project.json.snapshot", &actual);
     let parsed: Value = serde_json::from_str(&actual.replace("<HOME>", "/home")).unwrap();
     assert!(parsed["mcpServers"]["trace"].get("cwd").is_none());
     assert!(parsed["mcpServers"].get("trace-mcp").is_none());

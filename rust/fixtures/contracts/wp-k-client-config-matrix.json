@@ -110,7 +110,7 @@
       "writes": true,
       "pickup": "restart-session",
       "hookConfigDir": ".claude",
-      "snapshots": ["claude.mcp.json", "claude-code.project.json"]
+      "snapshots": ["claude.mcp.json.snapshot", "claude-code.project.json.snapshot"]
     },
     {
       "id": "claw-code",
@@ -219,7 +219,7 @@
       "projectCwd": true,
       "writes": true,
       "pickup": "restart-session",
-      "snapshots": ["codex.config.toml"]
+      "snapshots": ["codex.config.toml.snapshot"]
     },
     {
       "id": "hermes",
@@ -233,7 +233,7 @@
       "projectCwd": false,
       "writes": true,
       "pickup": "restart-session",
-      "snapshots": ["hermes.config.yaml"]
+      "snapshots": ["hermes.config.yaml.snapshot"]
     },
     {
       "id": "amp",
@@ -247,7 +247,7 @@
       "projectCwd": true,
       "writes": true,
       "pickup": "restart-session",
-      "snapshots": ["amp.settings.jsonc"],
+      "snapshots": ["amp.settings.jsonc.snapshot"],
       "notes": "Existing settings.jsonc wins else settings.json; literal dot key amp.mcpServers."
     },
     {
@@ -276,7 +276,7 @@
       "projectCwd": true,
       "writes": true,
       "pickup": "restart-session",
-      "snapshots": ["factory-droid.project.json"]
+      "snapshots": ["factory-droid.project.json.snapshot"]
     },
     {
       "id": "cline",
@@ -343,7 +343,7 @@
       "projectCwd": true,
       "writes": true,
       "pickup": "restart-app",
-      "snapshots": ["zed.settings.json"],
+      "snapshots": ["zed.settings.json.snapshot"],
       "notes": "source field ignored by matcher (UI-added entries may omit it)."
     },
     {
@@ -371,7 +371,7 @@
       "projectCwd": false,
       "writes": true,
       "pickup": "restart-session",
-      "snapshots": ["opencode.jsonc"],
+      "snapshots": ["opencode.jsonc.snapshot"],
       "deviations": [
         "Comments/formatting preserved on write (TS normalizes and drops them; see deviations doc)."
       ]
