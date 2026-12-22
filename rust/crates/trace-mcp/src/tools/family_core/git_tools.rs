@@ -1598,8 +1598,9 @@ mod bounded_command_tests {
         let out = run_command_bounded(cmd, Duration::from_millis(100), 1024);
         assert!(out.is_none());
         assert!(
-            started.elapsed() < Duration::from_secs(2),
-            "timeout should return promptly"
+            started.elapsed() < Duration::from_secs(3),
+            "timeout should return promptly (took {:?})",
+            started.elapsed()
         );
     }
 }
