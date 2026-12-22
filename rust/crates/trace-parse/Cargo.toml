@@ -3,7 +3,7 @@ name = "trace-parse"
 version.workspace = true
 edition.workspace = true
 repository.workspace = true
-description = "tree-sitter language plugins (TypeScript/JavaScript, PHP, Java, Kotlin, C#, C, C++, Rust) for trace-mcp"
+description = "tree-sitter language plugins (TypeScript/JavaScript, PHP, Java, Kotlin, C#, Python, Go, Ruby, C, C++, Rust) for trace-mcp"
 
 [dependencies]
 trace-core = { path = "../trace-core" }
