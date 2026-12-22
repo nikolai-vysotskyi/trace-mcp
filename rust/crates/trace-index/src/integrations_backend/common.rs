@@ -23,9 +23,11 @@ pub fn line_of_index(source: &str, idx: usize) -> i64 {
     line
 }
 
-/// Strip a leading Python string prefix (`f`, `b`, `r`, `u`) and quotes.
-pub fn unquote_python(raw: &str) -> String {
-    let text = raw.trim();
+/// Parse one Python string literal starting at the beginning of `text`.
+/// Returns `(content, consumed_byte_len)` when an optional prefix
+/// (`f`/`b`/`r`/`u`, any case) is immediately followed by a single, double, or
+/// triple quote and the literal is terminated.
+fn parse_python_string_literal(text: &str) -> Option<(String, usize)> {
     let bytes = text.as_bytes();
     let mut i = 0usize;
     while i < bytes.len()
@@ -36,20 +38,57 @@ pub fn unquote_python(raw: &str) -> String {
     {
         i += 1;
     }
-    let text = &text[i..];
-    if text.starts_with("\"\"\"") || text.starts_with("'''") {
-        if text.len() >= 6 {
-            return text[3..text.len() - 3].to_string();
+    if i >= bytes.len() || (bytes[i] != b'"' && bytes[i] != b'\'') {
+        return None;
+    }
+    let quote = bytes[i];
+    let triple = bytes.len() >= i + 3 && bytes[i + 1] == quote && bytes[i + 2] == quote;
+    let content_start = i + if triple { 3 } else { 1 };
+    let mut j = content_start;
+    if !triple {
+        while j < bytes.len() {
+            let byte = bytes[j];
+            if byte == b'\\' {
+                j += 2;
+                continue;
+            }
+            if byte == quote {
+                return Some((text[content_start..j].to_string(), j + 1));
+            }
+            j += 1;
         }
-        return text.to_string();
+        return None;
     }
-    if text.len() >= 2
-        && ((text.starts_with('"') && text.ends_with('"'))
-            || (text.starts_with('\'') && text.ends_with('\'')))
-    {
-        return text[1..text.len() - 1].to_string();
+    while j + 2 < bytes.len() {
+        if bytes[j] == b'\\' {
+            j += 2;
+            continue;
+        }
+        if bytes[j] == quote && bytes[j + 1] == quote && bytes[j + 2] == quote {
+            return Some((text[content_start..j].to_string(), j + 3));
+        }
+        j += 1;
     }
-    text.to_string()
+    None
+}
+
+/// Value of a Python string literal when `raw` is exactly one quoted string
+/// (optionally prefixed); `None` for identifiers/expressions.
+pub fn python_string_literal_value(raw: &str) -> Option<String> {
+    let text = raw.trim();
+    let (content, consumed) = parse_python_string_literal(text)?;
+    if text[consumed..].trim().is_empty() {
+        Some(content)
+    } else {
+        None
+    }
+}
+
+/// Strip a leading Python string prefix (`f`, `b`, `r`, `u`) and quotes when
+/// the token really is a string literal; identifiers such as `User` or
+/// `users_path` are returned unchanged.
+pub fn unquote_python(raw: &str) -> String {
+    python_string_literal_value(raw).unwrap_or_else(|| raw.trim().to_string())
 }
 
 /// Strip surrounding single/double quotes (no prefix handling).
@@ -200,23 +239,22 @@ pub fn split_top_level_args(args: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut current = String::new();
     let mut depth = 0i32;
-    let mut quote: Option<u8> = None;
+    let mut quote: Option<char> = None;
     let mut escape = false;
-    for &byte in args.as_bytes() {
-        let ch = byte as char;
+    for ch in args.chars() {
         if let Some(q) = quote {
             current.push(ch);
             if escape {
                 escape = false;
-            } else if byte == b'\\' {
+            } else if ch == '\\' {
                 escape = true;
-            } else if byte == q {
+            } else if ch == q {
                 quote = None;
             }
             continue;
         }
-        if byte == b'\'' || byte == b'"' {
-            quote = Some(byte);
+        if ch == '\'' || ch == '"' {
+            quote = Some(ch);
             current.push(ch);
             continue;
         }
@@ -328,25 +366,17 @@ pub fn first_positional_arg(args: &str) -> Option<String> {
     None
 }
 
-/// First positional string literal (or concatenated string) argument.
+/// First positional string literal (or leading concatenated string) argument.
+/// Bare identifiers such as `User`/`users_path` are not mistaken for strings
+/// just because they start with a Python string-prefix letter.
 pub fn first_string_positional_arg(args: &str) -> Option<String> {
     for segment in split_top_level_args(args) {
         let trimmed = segment.trim();
         if trimmed.is_empty() || top_level_assignment(trimmed).is_some() {
             continue;
         }
-        let bytes = trimmed.as_bytes();
-        let starts_quote_or_prefix = trimmed.starts_with('"')
-            || trimmed.starts_with('\'')
-            || matches!(
-                bytes.first(),
-                Some(b'f' | b'F' | b'b' | b'B' | b'r' | b'R' | b'u' | b'U')
-            );
-        if starts_quote_or_prefix {
-            // Verify the whole token looks like a single string literal (or take
-            // first token for concatenated strings).
-            let first = trimmed.split_whitespace().next().unwrap_or(trimmed);
-            return Some(unquote_python(first));
+        if let Some((content, _)) = parse_python_string_literal(trimmed) {
+            return Some(content);
         }
     }
     None
@@ -432,6 +462,14 @@ fn paren_delta(text: &str) -> i32 {
 /// nodes (enough for Flask/FastAPI decorator extraction).
 pub fn parse_python_functions(source: &str) -> Vec<PythonFunction> {
     let lines: Vec<&str> = source.lines().collect();
+    // Exact byte start of each line. `lines()` strips CRLF, so summing line
+    // lengths + 1 would drift on CRLF input and could slice mid-codepoint.
+    let mut line_starts = vec![0usize];
+    for (idx, byte) in source.bytes().enumerate() {
+        if byte == b'\n' {
+            line_starts.push(idx + 1);
+        }
+    }
     let def_re =
         regex::Regex::new(r"^[ \t]*(?:async[ \t]+)?def[ \t]+(\w+)[ \t]*\(").expect("def regex");
     let mut functions = Vec::new();
@@ -462,9 +500,10 @@ pub fn parse_python_functions(source: &str) -> Vec<PythonFunction> {
                 .get(1)
                 .map(|m| m.as_str().to_string())
                 .unwrap_or_default();
-            let line_start_byte = lines[..i].iter().map(|l| l.len() + 1).sum::<usize>();
-            let paren_idx = source[line_start_byte..]
-                .find('(')
+            let line_start_byte = line_starts.get(i).copied().unwrap_or(source.len());
+            let paren_idx = source
+                .get(line_start_byte..)
+                .and_then(|rest| rest.find('('))
                 .map(|off| line_start_byte + off)
                 .unwrap_or(line_start_byte);
             let params = match find_matching_delimiter(source, paren_idx, '(', ')') {
@@ -596,6 +635,46 @@ mod tests {
             first_string_positional_arg(&args).as_deref(),
             Some("/health")
         );
+    }
+
+    #[test]
+    fn python_string_prefixes_do_not_mangle_identifiers() {
+        assert_eq!(unquote_python("User"), "User");
+        assert_eq!(unquote_python("Role"), "Role");
+        assert_eq!(unquote_python("users_path"), "users_path");
+        assert_eq!(unquote_python("f'hello'"), "hello");
+        assert_eq!(unquote_python("b\"x\""), "x");
+        assert_eq!(unquote_python("\"café\""), "café");
+        assert_eq!(first_string_positional_arg("User"), None);
+        assert_eq!(first_string_positional_arg("users_path, next=1"), None);
+        assert_eq!(
+            first_string_positional_arg("f'/café/菜单', methods=['GET']").as_deref(),
+            Some("/café/菜单")
+        );
+        assert_eq!(python_string_literal_value("settings.api_prefix"), None);
+        assert_eq!(
+            python_string_literal_value("'/api/v1'").as_deref(),
+            Some("/api/v1")
+        );
+    }
+
+    #[test]
+    fn split_top_level_args_preserves_non_ascii() {
+        let parts = split_top_level_args("'café/菜单', methods=['GET']");
+        assert_eq!(parts[0].trim(), "'café/菜单'");
+        assert_eq!(parts.len(), 2);
+    }
+
+    #[test]
+    fn parse_python_functions_handles_crlf_and_multibyte_comments() {
+        let src = "from flask import Flask\r\n\r\n# comment 🎉\r\n@app.route('/café')\r\ndef health(password=1):\r\n    return 'ok'\r\n";
+        let funcs = parse_python_functions(src);
+        assert_eq!(funcs.len(), 1);
+        assert_eq!(funcs[0].name, "health");
+        assert_eq!(funcs[0].def_line, 5);
+        assert_eq!(funcs[0].params, "password=1");
+        assert_eq!(funcs[0].decorators.len(), 1);
+        assert_eq!(funcs[0].decorators[0].1, 4);
     }
 
     #[test]

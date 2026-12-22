@@ -14,7 +14,8 @@ use serde_json::json;
 use super::common::{
     collapse_slashes_keep_leading, find_matching_delimiter, first_positional_arg,
     first_string_positional_arg, keyword_value, line_of_index, parse_python_call_decorator,
-    parse_python_functions, split_top_level_args, top_level_assignment, unquote_python,
+    parse_python_functions, python_string_literal_value, split_top_level_args,
+    top_level_assignment, unquote_python,
 };
 use super::model::{IntegrationResult, RawEdge, RawRoute};
 use super::resolve::{ResolvedEdge, SourceFile, SymbolIndex};
@@ -158,13 +159,10 @@ fn build_router_prefix_map(source: &str) -> HashMap<String, String> {
             continue;
         };
         let args = &source[open_idx + 1..close];
-        if let Some(prefix) = keyword_value(args, "prefix") {
-            let value = if prefix.starts_with('"') || prefix.starts_with('\'') {
-                unquote_python(&prefix)
-            } else {
-                prefix
-            };
-            map.insert(name, value);
+        if let Some(prefix_raw) = keyword_value(args, "prefix") {
+            if let Some(prefix) = python_string_literal_value(&prefix_raw) {
+                map.insert(name, prefix);
+            }
         }
     }
     map
@@ -350,13 +348,13 @@ fn join_route_path(prefix: &str, path: &str) -> String {
 pub fn extract_fastapi_mounts(rel_path: &str, source: &str) -> Vec<FastApiMount> {
     let mut mounts = Vec::new();
     for (_object, args, line) in scan_attr_calls(source, "include_router") {
-        let Some(prefix) = keyword_value(&args, "prefix") else {
+        // Only compose quoted literal prefixes; keeping raw expressions such as
+        // `settings.api_prefix` would corrupt persisted route URIs.
+        let Some(prefix_raw) = keyword_value(&args, "prefix") else {
             continue;
         };
-        let prefix = if prefix.starts_with('"') || prefix.starts_with('\'') {
-            unquote_python(&prefix)
-        } else {
-            prefix
+        let Some(prefix) = python_string_literal_value(&prefix_raw) else {
+            continue;
         };
         if prefix.is_empty() {
             continue;
@@ -444,7 +442,8 @@ fn resolve_module_to_file(
         mount_dir.split('/').map(|s| s.to_string()).collect()
     };
     let module = module.trim();
-    if module.starts_with('.') {
+    let is_relative = module.starts_with('.');
+    if is_relative {
         let dots = module.chars().take_while(|c| *c == '.').count();
         for _ in 1..dots {
             base_parts.pop();
@@ -456,13 +455,46 @@ fn resolve_module_to_file(
     } else {
         base_parts = module.split('.').map(|s| s.to_string()).collect();
     }
-    if base_parts.is_empty() {
-        return None;
+    if !base_parts.is_empty() {
+        let joined = base_parts.join("/");
+        let mut candidates = vec![format!("{joined}.py"), format!("{joined}/__init__.py")];
+        if !is_relative {
+            // src-layout projects put packages under `src/` while importing
+            // them as top-level modules.
+            candidates.push(format!("src/{joined}.py"));
+            candidates.push(format!("src/{joined}/__init__.py"));
+        }
+        if let Some(found) = candidates
+            .into_iter()
+            .find(|candidate| file_paths.contains_key(candidate))
+        {
+            return Some(found);
+        }
     }
-    let joined = base_parts.join("/");
-    [format!("{joined}.py"), format!("{joined}/__init__.py")]
-        .into_iter()
-        .find(|candidate| file_paths.contains_key(candidate))
+    if !is_relative && !module.is_empty() {
+        // Conservative unique path-suffix fallback (covers nested `backend/src`
+        // layouts without guessing between ambiguous modules).
+        let suffix = module.replace('.', "/");
+        let flat = format!("{suffix}.py");
+        let init = format!("{suffix}/__init__.py");
+        let flat_suffix = format!("/{flat}");
+        let init_suffix = format!("/{init}");
+        let mut matches: Vec<&String> = file_paths
+            .keys()
+            .filter(|path| {
+                *path == &flat
+                    || *path == &init
+                    || path.ends_with(&flat_suffix)
+                    || path.ends_with(&init_suffix)
+            })
+            .collect();
+        matches.sort();
+        matches.dedup();
+        if matches.len() == 1 {
+            return Some(matches[0].clone());
+        }
+    }
+    None
 }
 
 /// Resolve cross-file include_router mounts to (target file, router var, prefix).

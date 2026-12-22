@@ -1002,6 +1002,72 @@ fn fastapi_routes_depends_mount_prefix_and_persistence() {
     assert_eq!(edge_pairs(&store, "fastapi_depends"), depends_edges);
 }
 
+#[test]
+fn fastapi_rejects_nonliteral_prefixes_and_resolves_src_layout_mounts() {
+    // Non-literal include_router prefixes must be skipped (TS parity).
+    let mounts = trace_index::integrations_backend::fastapi::extract_fastapi_mounts(
+        "main.py",
+        "app.include_router(router, prefix=settings.api_prefix)\n\
+         app.include_router(other, prefix='/api')\n",
+    );
+    assert_eq!(mounts.len(), 1, "{mounts:?}");
+    assert_eq!(mounts[0].prefix, "/api");
+
+    // Non-literal within-file APIRouter prefix is not joined as raw text.
+    let router_src = "from fastapi import APIRouter\n\
+        router = APIRouter(prefix=settings.api_prefix)\n\
+        @router.get('/items')\n\
+        def items():\n    pass\n";
+    let result = extract_file(FrameworkId::FastApi, "r.py", router_src);
+    assert_eq!(result.routes.len(), 1);
+    assert_eq!(result.routes[0].uri, "/items");
+
+    // src-layout mount (`src/main.py` importing `routers.users`), plus a
+    // unique nested suffix match for `routers.orders` under backend/src.
+    let tmp = TempDir::new("fastapi-src-layout");
+    write_file(
+        tmp.path(),
+        "pyproject.toml",
+        "[project]\ndependencies = [\"fastapi\"]\n",
+    );
+    write_file(
+        tmp.path(),
+        "src/main.py",
+        "from fastapi import FastAPI\n\
+         from routers.users import router as users_router\n\
+         from routers.orders import router as orders_router\n\
+         app = FastAPI()\n\
+         app.include_router(users_router, prefix='/api')\n\
+         app.include_router(orders_router, prefix='/api')\n",
+    );
+    write_file(
+        tmp.path(),
+        "src/routers/users.py",
+        "from fastapi import APIRouter\n\
+         router = APIRouter()\n\
+         @router.get('/items')\n\
+         def list_items():\n    pass\n",
+    );
+    write_file(
+        tmp.path(),
+        "backend/src/routers/orders.py",
+        "from fastapi import APIRouter\n\
+         router = APIRouter()\n\
+         @router.get('/orders')\n\
+         def list_orders():\n    pass\n",
+    );
+    let store = Store::open(tmp.db_path()).unwrap();
+    let report = run_backend_integrations(tmp.path(), &store).unwrap();
+    assert_eq!(report.frameworks_detected, vec!["fastapi"]);
+    assert!(report.routes_rewritten_by_mounts >= 2, "{report:?}");
+    let keys: Vec<String> = route_rows(&store)
+        .iter()
+        .map(|(m, u, _, _, _)| format!("{m} {u}"))
+        .collect();
+    assert!(keys.contains(&"GET /api/items".to_string()), "{keys:?}");
+    assert!(keys.contains(&"GET /api/orders".to_string()), "{keys:?}");
+}
+
 // ── SQLAlchemy ───────────────────────────────────────────────────────────
 
 #[test]
