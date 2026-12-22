@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Nikolai Vysotskyi. MIT licensed; see LICENSE.
 
+<<<<<<< HEAD
 //! Framework integration extractors for the Rust rewrite.
 //!
 //! Each submodule is a faithful port of the corresponding TypeScript
@@ -19,6 +20,7 @@ pub mod laravel;
 pub mod prisma;
 pub mod typeorm;
 pub mod vue;
+pub mod web;
 
 /// One extracted HTTP route (mirrors TS `RawRoute`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]

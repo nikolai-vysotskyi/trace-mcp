@@ -1,0 +1,158 @@
+{
+  "components": [],
+  "edges": [
+    {
+      "confidence": 0.7,
+      "metadata": {
+        "fields": [
+          {
+            "name": "city",
+            "optional": false,
+            "type": "string",
+            "validators": ["IsString"]
+          }
+        ]
+      },
+      "resolution_tier": "ast_inferred",
+      "resolved": 1,
+      "source": "symbol:src/validation/create-user.dto.ts::AddressDto#class",
+      "target": "symbol:src/validation/create-user.dto.ts::AddressDto#class",
+      "type": "class_validator_field"
+    },
+    {
+      "confidence": 0.7,
+      "metadata": {
+        "fields": [
+          {
+            "name": "email",
+            "optional": false,
+            "type": "string",
+            "validators": ["IsEmail"]
+          },
+          {
+            "name": "name",
+            "optional": true,
+            "type": "string",
+            "validators": ["IsOptional", "IsString"]
+          },
+          {
+            "name": "address",
+            "optional": false,
+            "type": "AddressDto",
+            "validators": ["ValidateNested"]
+          }
+        ]
+      },
+      "resolution_tier": "ast_inferred",
+      "resolved": 1,
+      "source": "symbol:src/validation/create-user.dto.ts::CreateUserDto#class",
+      "target": "symbol:src/validation/create-user.dto.ts::CreateUserDto#class",
+      "type": "class_validator_field"
+    },
+    {
+      "confidence": 0.7,
+      "metadata": {
+        "via": "ValidateNested+Type"
+      },
+      "resolution_tier": "ast_inferred",
+      "resolved": 1,
+      "source": "symbol:src/validation/create-user.dto.ts::CreateUserDto#class",
+      "target": "symbol:src/validation/create-user.dto.ts::AddressDto#class",
+      "type": "class_validator_nested"
+    }
+  ],
+  "files": [
+    {
+      "framework_role": "class_validator_dto",
+      "language": "typescript",
+      "path": "src/validation/create-user.dto.ts"
+    },
+    {
+      "framework_role": "zod_schema",
+      "language": "typescript",
+      "path": "src/validation/user.schema.ts"
+    }
+  ],
+  "graphql_symbols": [],
+  "orm_associations": [],
+  "orm_models": [],
+  "routes": [
+    {
+      "file": "src/validation/create-user.dto.ts",
+      "handler": null,
+      "line": null,
+      "metadata": {
+        "fields": [
+          {
+            "name": "city",
+            "optional": false,
+            "type": "string",
+            "validators": ["IsString"]
+          }
+        ],
+        "nestedTypes": []
+      },
+      "method": "DTO",
+      "middleware": null,
+      "name": null,
+      "uri": "class-validator:AddressDto"
+    },
+    {
+      "file": "src/validation/create-user.dto.ts",
+      "handler": null,
+      "line": null,
+      "metadata": {
+        "fields": [
+          {
+            "name": "email",
+            "optional": false,
+            "type": "string",
+            "validators": ["IsEmail"]
+          },
+          {
+            "name": "name",
+            "optional": true,
+            "type": "string",
+            "validators": ["IsOptional", "IsString"]
+          },
+          {
+            "name": "address",
+            "optional": false,
+            "type": "AddressDto",
+            "validators": ["ValidateNested"]
+          }
+        ],
+        "nestedTypes": ["AddressDto"]
+      },
+      "method": "DTO",
+      "middleware": null,
+      "name": null,
+      "uri": "class-validator:CreateUserDto"
+    },
+    {
+      "file": "src/validation/user.schema.ts",
+      "handler": null,
+      "line": null,
+      "metadata": {
+        "fields": [
+          {
+            "name": "name",
+            "type": "string"
+          },
+          {
+            "name": "age",
+            "type": "number?"
+          },
+          {
+            "name": "nickname",
+            "type": "string | null"
+          }
+        ]
+      },
+      "method": "SCHEMA",
+      "middleware": null,
+      "name": null,
+      "uri": "zod:userSchema"
+    }
+  ]
+}

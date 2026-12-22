@@ -316,6 +316,14 @@ pub fn index_repository(options: &IndexOptions) -> Result<IndexReport> {
         report.edges_inserted = resolve.inserted;
     }
 
+    // Web/framework integrations (WP-E2): Pass 1 entities + Pass 2 edges over
+    // all indexed files. Runs only when something changed (cold index,
+    // re-indexed files, pruned files) so zero-change runs stay a no-op.
+    if !pending.is_empty() || report.files_removed > 0 {
+        let integration_edges = crate::integrations_web::run_web_integrations(&root, &store)?;
+        report.edges_inserted += integration_edges;
+    }
+
     report.duration_ms = started.elapsed().as_millis() as u64;
     Ok(report)
 }

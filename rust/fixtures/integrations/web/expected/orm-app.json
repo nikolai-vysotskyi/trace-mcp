@@ -1,0 +1,568 @@
+{
+  "components": [],
+  "edges": [
+    {
+      "confidence": 0.95,
+      "metadata": null,
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "orm_model:Post",
+      "target": "orm_model:User",
+      "type": "drizzle_relation"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": null,
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "orm_model:User",
+      "target": "orm_model:Post",
+      "type": "drizzle_relation"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": null,
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "orm_model:Post",
+      "target": "orm_model:User",
+      "type": "mongoose_references"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": null,
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "orm_model:User",
+      "target": "orm_model:Post",
+      "type": "mongoose_references"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": null,
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "orm_model:Post",
+      "target": "orm_model:User",
+      "type": "prisma_relation"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": null,
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "orm_model:Post",
+      "target": "orm_model:User",
+      "type": "sequelize_belongs_to"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": null,
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "orm_model:User",
+      "target": "orm_model:Post",
+      "type": "sequelize_has_many"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": null,
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "orm_model:Post",
+      "target": "orm_model:User",
+      "type": "typeorm_many_to_one"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": null,
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "orm_model:User",
+      "target": "orm_model:Post",
+      "type": "typeorm_one_to_many"
+    }
+  ],
+  "files": [
+    {
+      "framework_role": "drizzle_schema",
+      "language": "typescript",
+      "path": "drizzle/schema.ts"
+    },
+    {
+      "framework_role": "mongoose_model",
+      "language": "typescript",
+      "path": "mongoose/post.model.ts"
+    },
+    {
+      "framework_role": "mongoose_model",
+      "language": "typescript",
+      "path": "mongoose/user.model.ts"
+    },
+    {
+      "framework_role": "prisma_schema",
+      "language": "prisma",
+      "path": "prisma/schema.prisma"
+    },
+    {
+      "framework_role": "sequelize_migration",
+      "language": "typescript",
+      "path": "sequelize/migrations/20260101000000-create-comments.ts"
+    },
+    {
+      "framework_role": "sequelize_model",
+      "language": "typescript",
+      "path": "sequelize/post.model.ts"
+    },
+    {
+      "framework_role": "sequelize_model",
+      "language": "typescript",
+      "path": "sequelize/user.model.ts"
+    },
+    {
+      "framework_role": "typeorm_entity",
+      "language": "typescript",
+      "path": "typeorm/post.entity.ts"
+    },
+    {
+      "framework_role": "typeorm_entity",
+      "language": "typescript",
+      "path": "typeorm/user.entity.ts"
+    }
+  ],
+  "graphql_symbols": [],
+  "orm_associations": [
+    {
+      "file": "drizzle/schema.ts",
+      "kind": "belongsTo",
+      "options": null,
+      "source": "Post",
+      "target": "User",
+      "target_resolved": "User"
+    },
+    {
+      "file": "drizzle/schema.ts",
+      "kind": "hasMany",
+      "options": null,
+      "source": "User",
+      "target": "Post",
+      "target_resolved": "Post"
+    },
+    {
+      "file": "drizzle/schema.ts",
+      "kind": "belongsTo",
+      "options": null,
+      "source": "User",
+      "target": "Profile",
+      "target_resolved": null
+    },
+    {
+      "file": "mongoose/post.model.ts",
+      "kind": "ref",
+      "options": {
+        "field": "author"
+      },
+      "source": "Post",
+      "target": "User",
+      "target_resolved": "User"
+    },
+    {
+      "file": "mongoose/user.model.ts",
+      "kind": "ref",
+      "options": {
+        "field": "posts"
+      },
+      "source": "User",
+      "target": "Post",
+      "target_resolved": "Post"
+    },
+    {
+      "file": "prisma/schema.prisma",
+      "kind": "belongsTo",
+      "options": {
+        "fields": ["authorId"],
+        "references": ["id"]
+      },
+      "source": "Post",
+      "target": "User",
+      "target_resolved": "User"
+    },
+    {
+      "file": "sequelize/post.model.ts",
+      "kind": "belongsTo",
+      "options": {
+        "as": "author",
+        "foreignKey": "authorId"
+      },
+      "source": "Post",
+      "target": "User",
+      "target_resolved": "User"
+    },
+    {
+      "file": "sequelize/user.model.ts",
+      "kind": "hasMany",
+      "options": {
+        "as": "posts",
+        "foreignKey": "authorId"
+      },
+      "source": "User",
+      "target": "Post",
+      "target_resolved": "Post"
+    },
+    {
+      "file": "typeorm/post.entity.ts",
+      "kind": "ManyToOne",
+      "options": null,
+      "source": "Post",
+      "target": "User",
+      "target_resolved": "User"
+    },
+    {
+      "file": "typeorm/user.entity.ts",
+      "kind": "OneToMany",
+      "options": null,
+      "source": "User",
+      "target": "Post",
+      "target_resolved": "Post"
+    }
+  ],
+  "orm_models": [
+    {
+      "collection_or_table": "posts",
+      "fields": [
+        {
+          "name": "id",
+          "primaryKey": true,
+          "type": "serial"
+        },
+        {
+          "name": "title",
+          "notNull": true,
+          "type": "text"
+        },
+        {
+          "name": "authorId",
+          "notNull": true,
+          "references": "users.id",
+          "type": "integer"
+        }
+      ],
+      "file": "drizzle/schema.ts",
+      "metadata": {
+        "varName": "posts"
+      },
+      "name": "Post",
+      "options": null,
+      "orm": "drizzle"
+    },
+    {
+      "collection_or_table": "users",
+      "fields": [
+        {
+          "name": "id",
+          "primaryKey": true,
+          "type": "serial"
+        },
+        {
+          "name": "email",
+          "notNull": true,
+          "type": "text",
+          "unique": true
+        },
+        {
+          "name": "createdAt",
+          "type": "timestamp"
+        }
+      ],
+      "file": "drizzle/schema.ts",
+      "metadata": {
+        "varName": "users"
+      },
+      "name": "User",
+      "options": null,
+      "orm": "drizzle"
+    },
+    {
+      "collection_or_table": "posts",
+      "fields": [
+        {
+          "name": "title",
+          "required": true,
+          "type": "String"
+        },
+        {
+          "name": "author",
+          "ref": "User",
+          "type": "mongoose.Schema.Types.ObjectId"
+        }
+      ],
+      "file": "mongoose/post.model.ts",
+      "metadata": {
+        "discriminators": [],
+        "indexes": [],
+        "methods": [],
+        "middleware": [],
+        "plugins": [],
+        "schemaVar": "postSchema",
+        "statics": [],
+        "virtuals": []
+      },
+      "name": "Post",
+      "options": {
+        "collection": "posts"
+      },
+      "orm": "mongoose"
+    },
+    {
+      "collection_or_table": "users",
+      "fields": [
+        {
+          "name": "name",
+          "required": true,
+          "type": "String"
+        },
+        {
+          "name": "email",
+          "type": "String",
+          "unique": true
+        },
+        {
+          "isArray": true,
+          "name": "posts",
+          "ref": "Post",
+          "type": "mongoose.Schema.Types.ObjectId"
+        }
+      ],
+      "file": "mongoose/user.model.ts",
+      "metadata": {
+        "discriminators": [],
+        "indexes": [],
+        "methods": ["greet"],
+        "middleware": [
+          {
+            "event": "save",
+            "hook": "pre"
+          }
+        ],
+        "plugins": [],
+        "schemaVar": "userSchema",
+        "statics": ["findByEmail"],
+        "virtuals": ["displayName"]
+      },
+      "name": "User",
+      "options": {
+        "collection": "users",
+        "timestamps": true
+      },
+      "orm": "mongoose"
+    },
+    {
+      "collection_or_table": "posts",
+      "fields": [
+        {
+          "default": "autoincrement(",
+          "id": true,
+          "list": false,
+          "name": "id",
+          "optional": false,
+          "type": "Int"
+        },
+        {
+          "list": false,
+          "name": "title",
+          "optional": false,
+          "type": "String"
+        },
+        {
+          "list": false,
+          "name": "authorId",
+          "optional": false,
+          "type": "Int"
+        },
+        {
+          "list": false,
+          "name": "author",
+          "optional": false,
+          "relation": true,
+          "relationTarget": "User",
+          "relationType": "belongsTo",
+          "type": "User"
+        }
+      ],
+      "file": "prisma/schema.prisma",
+      "metadata": {
+        "kind": "model"
+      },
+      "name": "Post",
+      "options": null,
+      "orm": "prisma"
+    },
+    {
+      "collection_or_table": null,
+      "fields": null,
+      "file": "prisma/schema.prisma",
+      "metadata": {
+        "kind": "enum",
+        "values": ["USER", "ADMIN"]
+      },
+      "name": "Role",
+      "options": null,
+      "orm": "prisma"
+    },
+    {
+      "collection_or_table": "users",
+      "fields": [
+        {
+          "default": "autoincrement(",
+          "id": true,
+          "list": false,
+          "name": "id",
+          "optional": false,
+          "type": "Int"
+        },
+        {
+          "list": false,
+          "name": "email",
+          "optional": false,
+          "type": "String",
+          "unique": true
+        },
+        {
+          "list": true,
+          "name": "posts",
+          "optional": false,
+          "type": "Post"
+        }
+      ],
+      "file": "prisma/schema.prisma",
+      "metadata": {
+        "indices": ["@@index([email])"],
+        "kind": "model"
+      },
+      "name": "User",
+      "options": null,
+      "orm": "prisma"
+    },
+    {
+      "collection_or_table": "comments",
+      "fields": [
+        {
+          "autoIncrement": true,
+          "name": "id",
+          "primaryKey": true,
+          "type": "INTEGER"
+        },
+        {
+          "allowNull": false,
+          "name": "body",
+          "type": "TEXT"
+        }
+      ],
+      "file": "sequelize/migrations/20260101000000-create-comments.ts",
+      "metadata": {
+        "operation": "createTable",
+        "source": "migration"
+      },
+      "name": "comments",
+      "options": null,
+      "orm": "sequelize"
+    },
+    {
+      "collection_or_table": "posts",
+      "fields": [
+        {
+          "autoIncrement": true,
+          "name": "id",
+          "primaryKey": true,
+          "type": "INTEGER"
+        },
+        {
+          "allowNull": false,
+          "name": "title",
+          "type": "STRING"
+        }
+      ],
+      "file": "sequelize/post.model.ts",
+      "metadata": {
+        "hooks": [],
+        "scopes": [],
+        "style": "class-based"
+      },
+      "name": "Post",
+      "options": {
+        "tableName": "posts"
+      },
+      "orm": "sequelize"
+    },
+    {
+      "collection_or_table": "users",
+      "fields": [
+        {
+          "autoIncrement": true,
+          "name": "id",
+          "primaryKey": true,
+          "type": "INTEGER"
+        },
+        {
+          "allowNull": false,
+          "name": "email",
+          "type": "STRING",
+          "unique": true
+        }
+      ],
+      "file": "sequelize/user.model.ts",
+      "metadata": {
+        "hooks": [],
+        "scopes": [],
+        "style": "class-based"
+      },
+      "name": "User",
+      "options": {
+        "tableName": "users",
+        "timestamps": true
+      },
+      "orm": "sequelize"
+    },
+    {
+      "collection_or_table": "posts",
+      "fields": [
+        {
+          "autoIncrement": true,
+          "name": "id",
+          "primaryKey": true,
+          "type": "number"
+        },
+        {
+          "name": "title",
+          "type": "string"
+        }
+      ],
+      "file": "typeorm/post.entity.ts",
+      "metadata": null,
+      "name": "Post",
+      "options": null,
+      "orm": "typeorm"
+    },
+    {
+      "collection_or_table": "users",
+      "fields": [
+        {
+          "autoIncrement": true,
+          "name": "id",
+          "primaryKey": true,
+          "type": "number"
+        },
+        {
+          "name": "email",
+          "type": "string"
+        }
+      ],
+      "file": "typeorm/user.entity.ts",
+      "metadata": null,
+      "name": "User",
+      "options": null,
+      "orm": "typeorm"
+    }
+  ],
+  "routes": []
+}

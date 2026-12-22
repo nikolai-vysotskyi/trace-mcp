@@ -38,6 +38,8 @@ pub enum Language {
     C,
     Cpp,
     Rust,
+    GraphQL,
+    Prisma,
 }
 
 impl Language {
@@ -84,6 +86,8 @@ impl Language {
                 Some(Language::Cpp)
             }
             "rs" => Some(Language::Rust),
+            "graphql" | "gql" => Some(Language::GraphQL),
+            "prisma" => Some(Language::Prisma),
             _ => None,
         }
     }
@@ -120,6 +124,8 @@ impl Language {
             "c" => Some(Language::C),
             "cpp" | "c++" => Some(Language::Cpp),
             "rust" | "rs" => Some(Language::Rust),
+            "graphql" | "gql" => Some(Language::GraphQL),
+            "prisma" => Some(Language::Prisma),
             _ => None,
         }
     }
@@ -156,6 +162,8 @@ impl Language {
             Language::C => "c",
             Language::Cpp => "cpp",
             Language::Rust => "rust",
+            Language::GraphQL => "graphql",
+            Language::Prisma => "prisma",
         }
     }
 
@@ -191,6 +199,8 @@ impl Language {
             Language::C,
             Language::Cpp,
             Language::Rust,
+            Language::GraphQL,
+            Language::Prisma,
         ]
     }
 
@@ -226,6 +236,8 @@ impl Language {
             Language::C => &["c", "h"],
             Language::Cpp => &["cpp", "cxx", "cc", "hpp", "hxx", "hh", "h++", "ino", "pde"],
             Language::Rust => &["rs"],
+            Language::GraphQL => &["graphql", "gql"],
+            Language::Prisma => &["prisma"],
         }
     }
 }

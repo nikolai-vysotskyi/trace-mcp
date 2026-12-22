@@ -5,6 +5,7 @@
 
 pub mod integrations;
 pub mod integrations_backend;
+pub mod integrations_web;
 pub mod pipeline;
 pub mod resolvers;
 pub mod walk;

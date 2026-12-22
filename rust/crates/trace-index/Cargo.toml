@@ -13,6 +13,8 @@ rusqlite.workspace = true
 regex = "1"
 serde.workspace = true
 serde_json.workspace = true
+regex.workspace = true
+rusqlite.workspace = true
 
 [dev-dependencies]
 trace-testkit = { path = "../trace-testkit" }

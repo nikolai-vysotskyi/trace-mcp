@@ -1,0 +1,244 @@
+{
+  "components": [],
+  "edges": [
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "fieldName": "user",
+        "typeName": "Query"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 0,
+      "source": "symbol:src/graphql/schema.ts::Query::user#function",
+      "target": "symbol:src/graphql/schema.ts::Query::user#function",
+      "type": "graphql_resolves"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "fieldName": "users",
+        "typeName": "Query"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 0,
+      "source": "symbol:src/graphql/schema.ts::Query::users#function",
+      "target": "symbol:src/graphql/schema.ts::Query::users#function",
+      "type": "graphql_resolves"
+    }
+  ],
+  "files": [
+    {
+      "framework_role": null,
+      "language": "graphql",
+      "path": "schema.graphql"
+    },
+    {
+      "framework_role": "graphql_resolver",
+      "language": "typescript",
+      "path": "src/graphql/schema.ts"
+    }
+  ],
+  "graphql_symbols": [
+    {
+      "file": "schema.graphql",
+      "fqn": "User.id",
+      "kind": "method",
+      "line_end": 1,
+      "line_start": 1,
+      "metadata": null,
+      "name": "id",
+      "parent_symbol_id": "schema.graphql::User#type",
+      "signature": "id: ID!",
+      "symbol_id": "schema.graphql::User::id#method"
+    },
+    {
+      "file": "schema.graphql",
+      "fqn": "User",
+      "kind": "type",
+      "line_end": 5,
+      "line_start": 1,
+      "metadata": null,
+      "name": "User",
+      "parent_symbol_id": null,
+      "signature": "type User",
+      "symbol_id": "schema.graphql::User#type"
+    },
+    {
+      "file": "schema.graphql",
+      "fqn": "User.email",
+      "kind": "method",
+      "line_end": 3,
+      "line_start": 3,
+      "metadata": null,
+      "name": "email",
+      "parent_symbol_id": "schema.graphql::User#type",
+      "signature": "email: String!",
+      "symbol_id": "schema.graphql::User::email#method"
+    },
+    {
+      "file": "schema.graphql",
+      "fqn": "User.posts",
+      "kind": "method",
+      "line_end": 4,
+      "line_start": 4,
+      "metadata": null,
+      "name": "posts",
+      "parent_symbol_id": "schema.graphql::User#type",
+      "signature": "posts: [Post!]!",
+      "symbol_id": "schema.graphql::User::posts#method"
+    },
+    {
+      "file": "schema.graphql",
+      "fqn": "Post.id",
+      "kind": "method",
+      "line_end": 7,
+      "line_start": 7,
+      "metadata": null,
+      "name": "id",
+      "parent_symbol_id": "schema.graphql::Post#type",
+      "signature": "id: ID!",
+      "symbol_id": "schema.graphql::Post::id#method"
+    },
+    {
+      "file": "schema.graphql",
+      "fqn": "Post",
+      "kind": "type",
+      "line_end": 10,
+      "line_start": 7,
+      "metadata": null,
+      "name": "Post",
+      "parent_symbol_id": null,
+      "signature": "type Post",
+      "symbol_id": "schema.graphql::Post#type"
+    },
+    {
+      "file": "schema.graphql",
+      "fqn": "Post.title",
+      "kind": "method",
+      "line_end": 9,
+      "line_start": 9,
+      "metadata": null,
+      "name": "title",
+      "parent_symbol_id": "schema.graphql::Post#type",
+      "signature": "title: String!",
+      "symbol_id": "schema.graphql::Post::title#method"
+    },
+    {
+      "file": "schema.graphql",
+      "fqn": "Role",
+      "kind": "type",
+      "line_end": 15,
+      "line_start": 12,
+      "metadata": null,
+      "name": "Role",
+      "parent_symbol_id": null,
+      "signature": "enum Role",
+      "symbol_id": "schema.graphql::Role#type"
+    },
+    {
+      "file": "schema.graphql",
+      "fqn": "UserInput.email",
+      "kind": "method",
+      "line_end": 17,
+      "line_start": 17,
+      "metadata": null,
+      "name": "email",
+      "parent_symbol_id": "schema.graphql::UserInput#type",
+      "signature": "email: String!",
+      "symbol_id": "schema.graphql::UserInput::email#method"
+    },
+    {
+      "file": "schema.graphql",
+      "fqn": "UserInput",
+      "kind": "type",
+      "line_end": 20,
+      "line_start": 17,
+      "metadata": null,
+      "name": "UserInput",
+      "parent_symbol_id": null,
+      "signature": "input UserInput",
+      "symbol_id": "schema.graphql::UserInput#type"
+    },
+    {
+      "file": "schema.graphql",
+      "fqn": "UserInput.role",
+      "kind": "method",
+      "line_end": 19,
+      "line_start": 19,
+      "metadata": null,
+      "name": "role",
+      "parent_symbol_id": "schema.graphql::UserInput#type",
+      "signature": "role: Role",
+      "symbol_id": "schema.graphql::UserInput::role#method"
+    },
+    {
+      "file": "src/graphql/schema.ts",
+      "fqn": "Query.user",
+      "kind": "method",
+      "line_end": 2,
+      "line_start": 2,
+      "metadata": null,
+      "name": "user",
+      "parent_symbol_id": "src/graphql/schema.ts@embedded::Query#type",
+      "signature": "user: User",
+      "symbol_id": "src/graphql/schema.ts@embedded::Query::user#method"
+    },
+    {
+      "file": "src/graphql/schema.ts",
+      "fqn": "Query",
+      "kind": "type",
+      "line_end": 5,
+      "line_start": 2,
+      "metadata": null,
+      "name": "Query",
+      "parent_symbol_id": null,
+      "signature": "type Query",
+      "symbol_id": "src/graphql/schema.ts@embedded::Query#type"
+    },
+    {
+      "file": "src/graphql/schema.ts",
+      "fqn": "Query.users",
+      "kind": "method",
+      "line_end": 4,
+      "line_start": 4,
+      "metadata": null,
+      "name": "users",
+      "parent_symbol_id": "src/graphql/schema.ts@embedded::Query#type",
+      "signature": "users: [User!]!",
+      "symbol_id": "src/graphql/schema.ts@embedded::Query::users#method"
+    },
+    {
+      "file": "src/graphql/schema.ts",
+      "fqn": "Query.user",
+      "kind": "function",
+      "line_end": 12,
+      "line_start": 12,
+      "metadata": {
+        "resolverField": "user",
+        "resolverType": "Query"
+      },
+      "name": "user",
+      "parent_symbol_id": null,
+      "signature": "Query.user(parent, args, ctx)",
+      "symbol_id": "src/graphql/schema.ts::Query::user#function"
+    },
+    {
+      "file": "src/graphql/schema.ts",
+      "fqn": "Query.users",
+      "kind": "function",
+      "line_end": 13,
+      "line_start": 13,
+      "metadata": {
+        "resolverField": "users",
+        "resolverType": "Query"
+      },
+      "name": "users",
+      "parent_symbol_id": null,
+      "signature": "Query.users(parent, args, ctx)",
+      "symbol_id": "src/graphql/schema.ts::Query::users#function"
+    }
+  ],
+  "orm_associations": [],
+  "orm_models": [],
+  "routes": []
+}

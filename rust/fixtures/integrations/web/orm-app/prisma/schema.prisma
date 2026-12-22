@@ -1,0 +1,22 @@
+model User {
+  id    Int    @id @default(autoincrement())
+  email String @unique
+  posts Post[]
+
+  @@map("users")
+  @@index([email])
+}
+
+model Post {
+  id       Int    @id @default(autoincrement())
+  title    String
+  authorId Int
+  author   User   @relation(fields: [authorId], references: [id])
+
+  @@map("posts")
+}
+
+enum Role {
+  USER
+  ADMIN
+}

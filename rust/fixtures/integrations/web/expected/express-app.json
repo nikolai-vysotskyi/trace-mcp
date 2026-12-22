@@ -1,0 +1,51 @@
+{
+  "components": [],
+  "edges": [],
+  "files": [
+    {
+      "framework_role": "express_router",
+      "language": "typescript",
+      "path": "src/express/app.ts"
+    },
+    {
+      "framework_role": "express_error_handler",
+      "language": "typescript",
+      "path": "src/express/error.ts"
+    },
+    {
+      "framework_role": "express_middleware",
+      "language": "typescript",
+      "path": "src/express/middleware.ts"
+    },
+    {
+      "framework_role": "express_param_handler",
+      "language": "typescript",
+      "path": "src/express/param.ts"
+    }
+  ],
+  "graphql_symbols": [],
+  "orm_associations": [],
+  "orm_models": [],
+  "routes": [
+    {
+      "file": "src/express/app.ts",
+      "handler": null,
+      "line": null,
+      "metadata": null,
+      "method": "GET",
+      "middleware": null,
+      "name": null,
+      "uri": "/health"
+    },
+    {
+      "file": "src/express/app.ts",
+      "handler": null,
+      "line": null,
+      "metadata": null,
+      "method": "POST",
+      "middleware": null,
+      "name": null,
+      "uri": "/users"
+    }
+  ]
+}

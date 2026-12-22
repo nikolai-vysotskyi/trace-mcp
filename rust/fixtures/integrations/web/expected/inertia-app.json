@@ -1,0 +1,63 @@
+{
+  "components": [
+    {
+      "composables": null,
+      "emits": null,
+      "file": "resources/js/Pages/Users/Index.vue",
+      "framework": "vue",
+      "kind": "component",
+      "name": "Index",
+      "props": {
+        "count": {
+          "type": "unknown"
+        },
+        "users": {
+          "type": "unknown"
+        }
+      },
+      "slots": null
+    }
+  ],
+  "edges": [
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "pageName": "Users/Index",
+        "propNames": ["users", "count"]
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "symbol:app/Http/Controllers/UserController.php::UserController::index#method",
+      "target": "symbol:resources/js/Pages/Users/Index.vue::Index#class",
+      "type": "inertia_renders"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "pageName": "Users/Index",
+        "propNames": ["users", "count"]
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "symbol:app/Http/Controllers/UserController.php::UserController::index#method",
+      "target": "symbol:resources/js/Pages/Users/Index.vue::Index#class",
+      "type": "passes_props"
+    }
+  ],
+  "files": [
+    {
+      "framework_role": "inertia_controller",
+      "language": "php",
+      "path": "app/Http/Controllers/UserController.php"
+    },
+    {
+      "framework_role": null,
+      "language": "vue",
+      "path": "resources/js/Pages/Users/Index.vue"
+    }
+  ],
+  "graphql_symbols": [],
+  "orm_associations": [],
+  "orm_models": [],
+  "routes": []
+}

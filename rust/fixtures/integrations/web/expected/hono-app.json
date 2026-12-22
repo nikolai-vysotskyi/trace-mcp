@@ -1,0 +1,81 @@
+{
+  "components": [],
+  "edges": [],
+  "files": [
+    {
+      "framework_role": "hono_route",
+      "language": "typescript",
+      "path": "src/hono/app.ts"
+    },
+    {
+      "framework_role": "hono_middleware",
+      "language": "typescript",
+      "path": "src/hono/middleware.ts"
+    }
+  ],
+  "graphql_symbols": [],
+  "orm_associations": [],
+  "orm_models": [],
+  "routes": [
+    {
+      "file": "src/hono/app.ts",
+      "handler": null,
+      "line": null,
+      "metadata": null,
+      "method": "GET",
+      "middleware": null,
+      "name": null,
+      "uri": "/hello"
+    },
+    {
+      "file": "src/hono/app.ts",
+      "handler": null,
+      "line": null,
+      "metadata": null,
+      "method": "POST",
+      "middleware": null,
+      "name": null,
+      "uri": "/submit"
+    },
+    {
+      "file": "src/hono/app.ts",
+      "handler": null,
+      "line": null,
+      "metadata": null,
+      "method": "USE",
+      "middleware": null,
+      "name": null,
+      "uri": "/"
+    },
+    {
+      "file": "src/hono/app.ts",
+      "handler": null,
+      "line": null,
+      "metadata": null,
+      "method": "USE",
+      "middleware": null,
+      "name": null,
+      "uri": "/admin/*"
+    },
+    {
+      "file": "src/hono/app.ts",
+      "handler": null,
+      "line": null,
+      "metadata": null,
+      "method": "USE",
+      "middleware": null,
+      "name": null,
+      "uri": "/api"
+    },
+    {
+      "file": "src/hono/middleware.ts",
+      "handler": null,
+      "line": null,
+      "metadata": null,
+      "method": "USE",
+      "middleware": null,
+      "name": null,
+      "uri": "/api/*"
+    }
+  ]
+}

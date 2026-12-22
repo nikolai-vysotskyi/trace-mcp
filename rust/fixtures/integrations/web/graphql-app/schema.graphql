@@ -1,0 +1,20 @@
+type User {
+  id: ID!
+  email: String!
+  posts: [Post!]!
+}
+
+type Post {
+  id: ID!
+  title: String!
+}
+
+enum Role {
+  USER
+  ADMIN
+}
+
+input UserInput {
+  email: String!
+  role: Role = USER
+}

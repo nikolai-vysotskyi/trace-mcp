@@ -1,0 +1,589 @@
+{
+  "components": [
+    {
+      "composables": null,
+      "emits": null,
+      "file": "app/components/AppHeader.vue",
+      "framework": "vue",
+      "kind": "component",
+      "name": "AppHeader",
+      "props": null,
+      "slots": null
+    },
+    {
+      "composables": null,
+      "emits": ["change"],
+      "file": "app/components/forms/CheckboxInput.vue",
+      "framework": "vue",
+      "kind": "component",
+      "name": "CheckboxInput",
+      "props": {
+        "label": {
+          "type": "unknown"
+        }
+      },
+      "slots": null
+    },
+    {
+      "composables": null,
+      "emits": null,
+      "file": "app/layouts/admin.vue",
+      "framework": "vue",
+      "kind": "component",
+      "name": "admin",
+      "props": null,
+      "slots": null
+    },
+    {
+      "composables": null,
+      "emits": null,
+      "file": "app/layouts/default.vue",
+      "framework": "vue",
+      "kind": "component",
+      "name": "default",
+      "props": null,
+      "slots": null
+    },
+    {
+      "composables": ["useAuth"],
+      "emits": null,
+      "file": "app/pages/about.vue",
+      "framework": "vue",
+      "kind": "component",
+      "name": "about",
+      "props": null,
+      "slots": null
+    },
+    {
+      "composables": null,
+      "emits": null,
+      "file": "app/pages/contact.vue",
+      "framework": "vue",
+      "kind": "component",
+      "name": "contact",
+      "props": null,
+      "slots": null
+    },
+    {
+      "composables": ["useFetch"],
+      "emits": null,
+      "file": "app/pages/index.vue",
+      "framework": "vue",
+      "kind": "component",
+      "name": "index",
+      "props": null,
+      "slots": null
+    },
+    {
+      "composables": null,
+      "emits": null,
+      "file": "app/pages/users/[id].vue",
+      "framework": "vue",
+      "kind": "component",
+      "name": "[id]",
+      "props": null,
+      "slots": null
+    }
+  ],
+  "edges": [
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "uri": "/api/users"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "file:app/pages/index.vue",
+      "target": "file:server/api/users.get.ts",
+      "type": "api_calls"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "composable": "useAuth"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "symbol:app/pages/about.vue::about#class",
+      "target": "symbol:app/composables/useAuth.ts::useAuth#function",
+      "type": "nuxt_auto_imports"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "entryType": "layout"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "file:app/layouts/admin.vue",
+      "target": "symbol:app/layouts/admin.vue::admin#class",
+      "type": "nuxt_entry_point"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "entryType": "layout"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "file:app/layouts/default.vue",
+      "target": "symbol:app/layouts/default.vue::default#class",
+      "type": "nuxt_entry_point"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "entryType": "page"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "file:app/pages/about.vue",
+      "target": "symbol:app/pages/about.vue::about#class",
+      "type": "nuxt_entry_point"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "entryType": "page"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "file:app/pages/contact.vue",
+      "target": "symbol:app/pages/contact.vue::contact#class",
+      "type": "nuxt_entry_point"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "entryType": "page"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "file:app/pages/index.vue",
+      "target": "symbol:app/pages/index.vue::index#class",
+      "type": "nuxt_entry_point"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "entryType": "page"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "file:app/pages/users/[id].vue",
+      "target": "symbol:app/pages/users/[id].vue::[id]#class",
+      "type": "nuxt_entry_point"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "path": "app/middleware/log.global.ts"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "file:app/pages/about.vue",
+      "target": "file:app/middleware/log.global.ts",
+      "type": "nuxt_global_middleware"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "path": "app/middleware/log.global.ts"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "file:app/pages/contact.vue",
+      "target": "file:app/middleware/log.global.ts",
+      "type": "nuxt_global_middleware"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "path": "app/middleware/log.global.ts"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "file:app/pages/index.vue",
+      "target": "file:app/middleware/log.global.ts",
+      "type": "nuxt_global_middleware"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "path": "app/middleware/log.global.ts"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "file:app/pages/users/[id].vue",
+      "target": "file:app/middleware/log.global.ts",
+      "type": "nuxt_global_middleware"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "plugin": "boot"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "file:app/pages/about.vue",
+      "target": "file:app/plugins/analytics.ts",
+      "type": "nuxt_plugin_registered"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "plugin": "boot"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "file:app/pages/contact.vue",
+      "target": "file:app/plugins/analytics.ts",
+      "type": "nuxt_plugin_registered"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "plugin": "boot"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "file:app/pages/index.vue",
+      "target": "file:app/plugins/analytics.ts",
+      "type": "nuxt_plugin_registered"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "plugin": "boot"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "file:app/pages/users/[id].vue",
+      "target": "file:app/plugins/analytics.ts",
+      "type": "nuxt_plugin_registered"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "anchor": "implicit",
+        "uri": "/api/users/[id]"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "file:app/pages/about.vue",
+      "target": "file:server/api/users/[id].patch.ts",
+      "type": "nuxt_server_route"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "anchor": "implicit",
+        "uri": "/health"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "file:app/pages/about.vue",
+      "target": "file:server/routes/health.ts",
+      "type": "nuxt_server_route"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "shared": "formatDate"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "symbol:app/pages/about.vue::about#class",
+      "target": "symbol:shared/utils/formatDate.ts::formatDate#function",
+      "type": "nuxt_shared_import"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "layout": "admin"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "file:app/pages/about.vue",
+      "target": "file:app/layouts/admin.vue",
+      "type": "nuxt_uses_layout"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "implicit": true,
+        "layout": "default"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "file:app/pages/contact.vue",
+      "target": "file:app/layouts/default.vue",
+      "type": "nuxt_uses_layout"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "implicit": true,
+        "layout": "default"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "file:app/pages/index.vue",
+      "target": "file:app/layouts/default.vue",
+      "type": "nuxt_uses_layout"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "implicit": true,
+        "layout": "default"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "file:app/pages/users/[id].vue",
+      "target": "file:app/layouts/default.vue",
+      "type": "nuxt_uses_layout"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "middleware": "auth"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "file:app/pages/about.vue",
+      "target": "file:app/middleware/auth.ts",
+      "type": "nuxt_uses_middleware"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "middleware": "log"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "file:app/pages/contact.vue",
+      "target": "file:app/middleware/log.global.ts",
+      "type": "nuxt_uses_middleware"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "kind": "dynamic_ref",
+        "name": "AppHeader"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "file:app/pages/index.vue",
+      "target": "symbol:app/components/AppHeader.vue::AppHeader#class",
+      "type": "references_component"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "kind": "dynamic_ref",
+        "name": "CheckboxInput"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "file:app/pages/index.vue",
+      "target": "symbol:app/components/forms/CheckboxInput.vue::CheckboxInput#class",
+      "type": "references_component"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "tag": "AppHeader"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "symbol:app/pages/index.vue::index#class",
+      "target": "symbol:app/components/AppHeader.vue::AppHeader#class",
+      "type": "renders_component"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "tag": "CheckboxInput"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "symbol:app/pages/index.vue::index#class",
+      "target": "symbol:app/components/forms/CheckboxInput.vue::CheckboxInput#class",
+      "type": "renders_component"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "composable": "useAuth"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "symbol:app/pages/about.vue::about#class",
+      "target": "symbol:app/composables/useAuth.ts::useAuth#function",
+      "type": "uses_composable"
+    }
+  ],
+  "files": [
+    {
+      "framework_role": null,
+      "language": "vue",
+      "path": "app/components/AppHeader.vue"
+    },
+    {
+      "framework_role": null,
+      "language": "vue",
+      "path": "app/components/forms/CheckboxInput.vue"
+    },
+    {
+      "framework_role": "nuxt_composable",
+      "language": "typescript",
+      "path": "app/composables/useAuth.ts"
+    },
+    {
+      "framework_role": "nuxt_layout",
+      "language": "vue",
+      "path": "app/layouts/admin.vue"
+    },
+    {
+      "framework_role": "nuxt_layout",
+      "language": "vue",
+      "path": "app/layouts/default.vue"
+    },
+    {
+      "framework_role": "nuxt_middleware",
+      "language": "typescript",
+      "path": "app/middleware/auth.ts"
+    },
+    {
+      "framework_role": "nuxt_middleware",
+      "language": "typescript",
+      "path": "app/middleware/log.global.ts"
+    },
+    {
+      "framework_role": "nuxt_page",
+      "language": "vue",
+      "path": "app/pages/about.vue"
+    },
+    {
+      "framework_role": "nuxt_page",
+      "language": "vue",
+      "path": "app/pages/contact.vue"
+    },
+    {
+      "framework_role": "nuxt_page",
+      "language": "vue",
+      "path": "app/pages/index.vue"
+    },
+    {
+      "framework_role": "nuxt_page",
+      "language": "vue",
+      "path": "app/pages/users/[id].vue"
+    },
+    {
+      "framework_role": "nuxt_plugin",
+      "language": "typescript",
+      "path": "app/plugins/analytics.ts"
+    },
+    {
+      "framework_role": null,
+      "language": "typescript",
+      "path": "nuxt.config.ts"
+    },
+    {
+      "framework_role": "nuxt_api",
+      "language": "typescript",
+      "path": "server/api/users.get.ts"
+    },
+    {
+      "framework_role": "nuxt_api",
+      "language": "typescript",
+      "path": "server/api/users/[id].patch.ts"
+    },
+    {
+      "framework_role": "nuxt_server_route",
+      "language": "typescript",
+      "path": "server/routes/health.ts"
+    },
+    {
+      "framework_role": "nuxt_shared",
+      "language": "typescript",
+      "path": "shared/utils/formatDate.ts"
+    }
+  ],
+  "graphql_symbols": [],
+  "orm_associations": [],
+  "orm_models": [],
+  "routes": [
+    {
+      "file": "app/pages/about.vue",
+      "handler": null,
+      "line": null,
+      "metadata": null,
+      "method": "GET",
+      "middleware": null,
+      "name": "about",
+      "uri": "/about"
+    },
+    {
+      "file": "app/pages/contact.vue",
+      "handler": null,
+      "line": null,
+      "metadata": null,
+      "method": "GET",
+      "middleware": null,
+      "name": "contact",
+      "uri": "/contact"
+    },
+    {
+      "file": "app/pages/index.vue",
+      "handler": null,
+      "line": null,
+      "metadata": null,
+      "method": "GET",
+      "middleware": null,
+      "name": "index",
+      "uri": "/"
+    },
+    {
+      "file": "app/pages/users/[id].vue",
+      "handler": null,
+      "line": null,
+      "metadata": null,
+      "method": "GET",
+      "middleware": null,
+      "name": "users-[id]",
+      "uri": "/users/:id"
+    },
+    {
+      "file": "server/api/users.get.ts",
+      "handler": null,
+      "line": null,
+      "metadata": null,
+      "method": "GET",
+      "middleware": null,
+      "name": null,
+      "uri": "/api/users"
+    },
+    {
+      "file": "server/api/users/[id].patch.ts",
+      "handler": null,
+      "line": null,
+      "metadata": null,
+      "method": "PATCH",
+      "middleware": null,
+      "name": null,
+      "uri": "/api/users/[id]"
+    },
+    {
+      "file": "server/routes/health.ts",
+      "handler": null,
+      "line": null,
+      "metadata": null,
+      "method": "GET",
+      "middleware": null,
+      "name": null,
+      "uri": "/health"
+    }
+  ]
+}

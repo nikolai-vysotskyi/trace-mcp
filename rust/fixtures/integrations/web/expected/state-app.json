@@ -1,0 +1,57 @@
+{
+  "components": [],
+  "edges": [],
+  "files": [
+    {
+      "framework_role": "zustand_store",
+      "language": "typescript",
+      "path": "src/state/counter.store.ts"
+    },
+    {
+      "framework_role": "redux_slice",
+      "language": "typescript",
+      "path": "src/state/todos.slice.ts"
+    }
+  ],
+  "graphql_symbols": [],
+  "orm_associations": [],
+  "orm_models": [],
+  "routes": [
+    {
+      "file": "src/state/counter.store.ts",
+      "handler": "useCounterStore",
+      "line": null,
+      "metadata": {
+        "actions": ["increment"],
+        "stateFields": ["count"]
+      },
+      "method": "STORE",
+      "middleware": null,
+      "name": null,
+      "uri": "zustand:useCounterStore"
+    },
+    {
+      "file": "src/state/todos.slice.ts",
+      "handler": null,
+      "line": null,
+      "metadata": null,
+      "method": "DISPATCH",
+      "middleware": null,
+      "name": null,
+      "uri": "action:addTodo"
+    },
+    {
+      "file": "src/state/todos.slice.ts",
+      "handler": "todosSlice",
+      "line": null,
+      "metadata": {
+        "initialStateFields": ["items", "filter"],
+        "reducers": ["addTodo", "clearTodos"]
+      },
+      "method": "SLICE",
+      "middleware": null,
+      "name": null,
+      "uri": "redux:todos"
+    }
+  ]
+}
