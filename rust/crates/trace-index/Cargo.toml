@@ -10,11 +10,9 @@ trace-core = { path = "../trace-core" }
 trace-store = { path = "../trace-store" }
 trace-parse = { path = "../trace-parse" }
 rusqlite.workspace = true
-regex = "1"
+regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-regex.workspace = true
-rusqlite.workspace = true
 
 [dev-dependencies]
 trace-testkit = { path = "../trace-testkit" }
