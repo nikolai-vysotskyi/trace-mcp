@@ -75,7 +75,9 @@ pub fn resolve_import(
         .unwrap_or_default();
     match lang.as_str() {
         "typescript" | "javascript" | "tsx" | "jsx" | "ts" | "js" | "mts" | "cts" | "mjs"
-        | "cjs" => resolve_ts_import(from_path, specifier, files, ts_config),
+        | "cjs" | "vue" | "svelte" | "astro" => {
+            resolve_ts_import(from_path, specifier, files, ts_config)
+        }
         "php" | "phtml" => php.resolve_import(specifier, files),
         "python" | "py" => python::resolve_python_import(from_path, specifier, files),
         "go" => go.resolve_import(specifier, files),
@@ -140,6 +142,42 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn vite_framework_scripts_use_ts_alias_resolution() {
+        let set = files(&[
+            "web/src/App.vue",
+            "web/src/Page.svelte",
+            "web/src/Layout.astro",
+            "web/src/composables/useUser.ts",
+        ]);
+        let ts = TsConfig {
+            base_url: Some("web/src".into()),
+            paths: vec![("@/*".into(), vec!["web/src/*".into()])],
+        };
+        let php = PhpResolver::default();
+        let go = GoResolver::default();
+        for (path, lang) in [
+            ("web/src/App.vue", "vue"),
+            ("web/src/Page.svelte", "svelte"),
+            ("web/src/Layout.astro", "astro"),
+        ] {
+            assert_eq!(
+                resolve_import(
+                    path,
+                    Some(lang),
+                    "@/composables/useUser",
+                    &set,
+                    &ts,
+                    &php,
+                    &go
+                )
+                .as_deref(),
+                Some("web/src/composables/useUser.ts"),
+                "{lang} script alias should resolve"
+            );
+        }
     }
 
     #[test]
