@@ -1,3 +1,10 @@
+---
+layout: default
+title: "Rust WP-G — MCP surface: resources, presets, instructions and TOON"
+description: "Wired Rust MCP surface: resources, prompts, client profiles, presets/load_tools, TOON, annotations and known gaps versus TypeScript 3.48.1."
+noindex: true
+---
+
 # WP-G — MCP surface: resources, prompts, instructions, client profiles, presets, TOON, annotations
 
 Status: implemented on the Rust scaffold (`rust/crates/trace-mcp`). This note
