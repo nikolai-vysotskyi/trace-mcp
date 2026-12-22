@@ -86,11 +86,65 @@ fn meta_to_option(map: Map<String, Value>) -> Option<Value> {
     }
 }
 
-/// True when the declaration's modifier prefix starts with `const`
-/// (optionally after `static`). Anchoring at the prefix avoids classifying a
-/// `final` variable whose initializer contains a `const` constructor call.
-fn declares_const(text: &str) -> bool {
+/// Skip leading Dart annotations (`@Name`, `@qualified.Name(...)`) so the
+/// modifier prefix check sees the declaration's `static`/`const` keywords.
+fn skip_leading_annotations(text: &str) -> &str {
     let mut rest = text.trim_start();
+    while rest.starts_with('@') {
+        let bytes = rest.as_bytes();
+        let mut i = 1;
+        while i < bytes.len()
+            && !bytes[i].is_ascii_whitespace()
+            && bytes[i] != b'('
+            && bytes[i] != b'@'
+        {
+            i += 1;
+        }
+        if i < bytes.len() && bytes[i] == b'(' {
+            i += 1;
+            let mut depth = 1usize;
+            let mut quote: Option<u8> = None;
+            while i < bytes.len() && depth > 0 {
+                let b = bytes[i];
+                if let Some(q) = quote {
+                    if b == b'\\' && i + 1 < bytes.len() {
+                        i += 2;
+                        continue;
+                    }
+                    if b == q {
+                        quote = None;
+                    }
+                    i += 1;
+                    continue;
+                }
+                match b {
+                    b'\'' | b'"' => {
+                        quote = Some(b);
+                        i += 1;
+                    }
+                    b'(' => {
+                        depth += 1;
+                        i += 1;
+                    }
+                    b')' => {
+                        depth -= 1;
+                        i += 1;
+                    }
+                    _ => i += 1,
+                }
+            }
+        }
+        rest = rest[i..].trim_start();
+    }
+    rest
+}
+
+/// True when the declaration's modifier prefix starts with `const`
+/// (optionally after leading annotations and `static`). Anchoring at the
+/// prefix avoids classifying a `final` variable whose initializer contains a
+/// `const` constructor call.
+fn declares_const(text: &str) -> bool {
+    let mut rest = skip_leading_annotations(text);
     if let Some(after_static) = rest.strip_prefix("static") {
         if !after_static.starts_with(char::is_whitespace) {
             return false;
@@ -1078,6 +1132,28 @@ mod tests {
                 "src/c.dart"
             ]
         );
+    }
+
+    #[test]
+    fn annotated_const_declarations_are_constants() {
+        let parsed = parse(
+            "@Deprecated('x')\n\
+             const level = 1;\n\
+             class Box {\n\
+             \x20 @Deprecated('y')\n\
+             \x20 static const int level = 1;\n\
+             \x20 @Deprecated('z')\n\
+             \x20 static final instance = const Box._();\n\
+             \x20 Box._();\n\
+             }\n",
+        );
+        let by_id = |id: &str| parsed.symbols.iter().find(|s| s.symbol_id == id);
+        assert!(by_id("lib/main.dart::level#constant").is_some());
+        assert!(by_id("lib/main.dart::level#variable").is_none());
+        assert!(by_id("lib/main.dart::Box.level#constant").is_some());
+        assert!(by_id("lib/main.dart::Box.level#property").is_none());
+        let instance = by_id("lib/main.dart::Box.instance#property").expect("final member");
+        assert_eq!(instance.kind, "property");
     }
 
     #[test]
