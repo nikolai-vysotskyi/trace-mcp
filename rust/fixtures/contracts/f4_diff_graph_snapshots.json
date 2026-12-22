@@ -49,10 +49,20 @@
       "delta": 0,
       "head": 5
     },
+    "heading": {
+      "base": 3,
+      "delta": 0,
+      "head": 3
+    },
     "method": {
       "base": 5,
       "delta": 0,
       "head": 5
+    },
+    "namespace": {
+      "base": 1,
+      "delta": 0,
+      "head": 1
     }
   },
   "top_files": {

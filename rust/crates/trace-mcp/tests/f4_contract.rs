@@ -16,7 +16,7 @@ fn setup() -> (TempDir, Server) {
     let tmp = TempDir::from_fixture("f4-contract", "f4-repo");
     let options = IndexOptions::new(tmp.path(), tmp.db_path());
     let report = index_repository(&options).unwrap();
-    assert_eq!(report.files_indexed, 6);
+    assert_eq!(report.files_indexed, 7);
     let server = Server::new(tmp.path(), tmp.db_path()).unwrap();
     (tmp, server)
 }
@@ -326,8 +326,8 @@ fn f4_snapshots_contract() {
     let conn = server.context().store.connection();
     let base = ok(&server, "snapshot_graph", json!({ "name": "f4-base" }));
     assert_eq!(base["name"], "f4-base");
-    assert_eq!(base["summary"]["files"], 6);
-    assert_eq!(base["summary"]["symbols"], 12);
+    assert_eq!(base["summary"]["files"], 7);
+    assert_eq!(base["summary"]["symbols"], 16);
     let mut base_snapshot = base.clone();
     normalize_timestamps(&mut base_snapshot);
     assert_contract_matches("f4_snapshot_graph.json", &base_snapshot);
@@ -343,7 +343,7 @@ fn f4_snapshots_contract() {
     )
     .unwrap();
     let head = ok(&server, "snapshot_graph", json!({ "name": "f4-head" }));
-    assert_eq!(head["summary"]["files"], 7);
+    assert_eq!(head["summary"]["files"], 8);
 
     let mut listed = ok(&server, "list_graph_snapshots", json!({}));
     normalize_timestamps(&mut listed);
