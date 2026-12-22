@@ -1,0 +1,14 @@
+{
+  "name": "example/laravel-app",
+  "require": {
+    "laravel/framework": "^10.0"
+  },
+  "extra": {
+    "laravel": {
+      "providers": ["App\\Providers\\TestServiceProvider"],
+      "aliases": {
+        "TestFacade": "App\\Facades\\TestFacade"
+      }
+    }
+  }
+}

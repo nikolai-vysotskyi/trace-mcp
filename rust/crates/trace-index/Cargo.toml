@@ -9,6 +9,8 @@ description = "Repository walker, indexing pipeline and edge resolution for trac
 trace-core = { path = "../trace-core" }
 trace-store = { path = "../trace-store" }
 trace-parse = { path = "../trace-parse" }
+rusqlite.workspace = true
+regex = "1"
 serde.workspace = true
 serde_json.workspace = true
 

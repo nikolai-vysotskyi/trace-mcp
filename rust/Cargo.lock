@@ -489,6 +489,8 @@ dependencies = [
 name = "trace-index"
 version = "3.48.1"
 dependencies = [
+ "regex",
+ "rusqlite",
  "serde",
  "serde_json",
  "trace-core",
