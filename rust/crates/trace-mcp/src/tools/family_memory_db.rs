@@ -1247,11 +1247,101 @@ fn row_to_memo(row: &Row<'_>) -> rusqlite::Result<Value> {
 const MEMO_COLS: &str = "id, project_root, service_name, memo_md, version, model, created_at, \
     updated_at, last_decision_id, decisions_at_generation, clusters_at_generation, estimated_tokens";
 
+fn table_exists(conn: &Connection, table: &str) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1",
+        [table],
+        |_| Ok(()),
+    )
+    .optional()
+    .map(|row| row.is_some())
+}
+
+fn table_columns(conn: &Connection, table: &str) -> rusqlite::Result<Vec<String>> {
+    let sql = format!("PRAGMA table_info({table})");
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map([], |row| row.get::<_, String>(1))?;
+    let mut cols = Vec::new();
+    for row in rows {
+        cols.push(row?);
+    }
+    Ok(cols)
+}
+
 impl DecisionDb {
+    /// Bring legacy TS-era `decisions.db` tables up to the current column set
+    /// before running the DDL/index creation (mirrors `DecisionStore.preMigrate`
+    /// + `migrate` in `src/memory/decision-store.ts`).
+    fn pre_migrate(conn: &Connection) -> rusqlite::Result<()> {
+        if table_exists(conn, "decisions")? {
+            let cols = table_columns(conn, "decisions")?;
+            for (name, ddl) in [
+                ("service_name", "service_name TEXT"),
+                ("git_branch", "git_branch TEXT"),
+                ("review_status", "review_status TEXT"),
+                ("hit_count", "hit_count INTEGER NOT NULL DEFAULT 0"),
+                ("last_hit_at", "last_hit_at TEXT"),
+            ] {
+                if !cols.iter().any(|c| c == name) {
+                    conn.execute_batch(&format!("ALTER TABLE decisions ADD COLUMN {ddl}"))?;
+                }
+            }
+        }
+        if table_exists(conn, "mined_sessions")? {
+            let cols = table_columns(conn, "mined_sessions")?;
+            for (name, ddl) in [
+                ("cursor_offset", "cursor_offset INTEGER NOT NULL DEFAULT 0"),
+                ("last_size", "last_size INTEGER NOT NULL DEFAULT 0"),
+                (
+                    "last_modified_ms",
+                    "last_modified_ms INTEGER NOT NULL DEFAULT 0",
+                ),
+            ] {
+                if !cols.iter().any(|c| c == name) {
+                    conn.execute_batch(&format!("ALTER TABLE mined_sessions ADD COLUMN {ddl}"))?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn migrate(conn: &Connection) -> Result<()> {
+        if table_exists(conn, "decisions").map_err(TraceError::db)? {
+            let cols = table_columns(conn, "decisions").map_err(TraceError::db)?;
+            if !cols.iter().any(|c| c == "updated_at") {
+                conn.execute_batch("ALTER TABLE decisions ADD COLUMN updated_at INTEGER;")
+                    .map_err(|e| TraceError::Db(format!("decisions add updated_at failed: {e}")))?;
+                // Drop the FTS update trigger around the backfill: a legacy DB
+                // may have had rows but no FTS index yet, and an external-content
+                // FTS 'delete' of an unindexed row corrupts the virtual table.
+                conn.execute_batch("DROP TRIGGER IF EXISTS decisions_au;")
+                    .map_err(TraceError::db)?;
+                conn.execute(
+                    "UPDATE decisions SET updated_at = strftime('%s','now')*1000 \
+                     WHERE updated_at IS NULL",
+                    [],
+                )
+                .map_err(|e| {
+                    TraceError::Db(format!("decisions backfill updated_at failed: {e}"))
+                })?;
+                conn.execute_batch("INSERT INTO decisions_fts(decisions_fts) VALUES('rebuild');")
+                    .map_err(|e| TraceError::Db(format!("decisions FTS rebuild failed: {e}")))?;
+                conn.execute_batch(DECISIONS_DDL).map_err(|e| {
+                    TraceError::Db(format!("decisions trigger restore failed: {e}"))
+                })?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn open() -> Result<Self> {
         let path = data_path("decisions.db");
         let conn = open_sqlite(&path, true)?;
-        conn.execute_batch(DECISIONS_DDL).map_err(TraceError::db)?;
+        Self::pre_migrate(&conn)
+            .map_err(|e| TraceError::Db(format!("decisions pre-migrate failed: {e}")))?;
+        conn.execute_batch(DECISIONS_DDL)
+            .map_err(|e| TraceError::Db(format!("decisions DDL failed: {e}")))?;
+        Self::migrate(&conn)?;
         Ok(Self { conn })
     }
 

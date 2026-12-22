@@ -771,6 +771,34 @@ fn state_init_patch_checkpoint_rollback_and_contract() {
     );
     assert_eq!(invalid["error"]["code"], json!("invalid_input"));
 
+    // Wrong-typed plan/step/status/dead-end values must be rejected, leaving
+    // the stored state unchanged (TS Zod schema parity).
+    for bad_patch in [
+        json!({"plan": "oops"}),
+        json!({"plan": {"steps": "oops"}}),
+        json!({"plan": {"steps": [{"id": "s", "title": "t", "status": 5}]}}),
+        json!({"status": 123}),
+        json!({"blockers_and_dead_ends": {"dead_ends": "oops"}}),
+    ] {
+        let e = err(
+            &ctx,
+            "trace_state_patch",
+            json!({"task_id": "TRA-MD", "patch": bad_patch}),
+        );
+        assert_eq!(
+            e["error"]["code"],
+            json!("invalid_input"),
+            "expected invalid_input for {bad_patch}"
+        );
+    }
+    let after_bad = ok(
+        &ctx,
+        "trace_state_get",
+        json!({"task_id": "TRA-MD", "format": "json"}),
+    );
+    assert_eq!(after_bad["plan"]["steps"].as_array().unwrap().len(), 2);
+    assert_eq!(after_bad["status"], json!("in_progress"));
+
     // Checkpoint + add dead end + rollback by label.
     let cp = ok(
         &ctx,
@@ -1028,12 +1056,6 @@ fn index_sessions_search_sessions_and_session_contracts() {
     assert_eq!(stats["sessions_indexed"], json!(1));
     assert_eq!(stats["content_chunks"], json!(2));
 
-    // Session journal + snapshot contracts.
-    let journal = ok(&ctx, "get_session_journal", json!({}));
-    assert_contract_matches("f2_session_journal.json", &journal);
-    let snapshot = ok(&ctx, "get_session_snapshot", json!({}));
-    assert_contract_matches("f2_session_snapshot.json", &snapshot);
-
     // get_session_stats shape.
     let stats_payload = ok(&ctx, "get_session_stats", json!({}));
     assert_eq!(stats_payload["session"]["total_calls"], json!(0));
@@ -1260,12 +1282,10 @@ fn analytics_savings_and_benchmark_shapes() {
     assert_eq!(savings["summary"]["potentialSavingsTokens"], json!(0));
     assert!(savings.get("_warnings").is_some());
 
-    // Telemetry / bundles / drift / tuning are explicit deterministic stubs.
-    let perf = ok(&ctx, "analyze_perf", json!({}));
-    assert_eq!(
-        perf,
-        json!({"tools": [], "total_tools": 0, "source": "session_ring"})
-    );
+    // Telemetry / drift / tuning are explicit stubs; session journal/latency
+    // ring and the bundle store are deferred with unsupported errors.
+    let perf_session = err(&ctx, "analyze_perf", json!({}));
+    assert_eq!(perf_session["error"]["code"], json!("unsupported"));
     let perf_sink = ok(&ctx, "analyze_perf", json!({"window": "24h"}));
     assert_eq!(perf_sink["source"], json!("persistent"));
     assert!(perf_sink["error"]
@@ -1280,13 +1300,10 @@ fn analytics_savings_and_benchmark_shapes() {
         .contains("Ranking ledger is disabled"));
     let drift = ok(&ctx, "check_embedding_drift", json!({}));
     assert_eq!(drift["status"], json!("no_provider"));
-    let bundles = ok(&ctx, "list_bundles", json!({}));
-    assert_eq!(bundles, json!({"bundles": [], "total": 0}));
-    let bundle_search = ok(&ctx, "search_bundles", json!({"query": "react"}));
-    assert!(bundle_search["message"]
-        .as_str()
-        .unwrap()
-        .contains("No bundles installed"));
+    let bundles = err(&ctx, "list_bundles", json!({}));
+    assert_eq!(bundles["error"]["code"], json!("unsupported"));
+    let bundle_search = err(&ctx, "search_bundles", json!({"query": "react"}));
+    assert_eq!(bundle_search["error"]["code"], json!("unsupported"));
 
     // Benchmark JSON + markdown (deterministic seed, normalised project path).
     let mut benchmark = ok(&ctx, "benchmark_project", json!({"queries": 2, "seed": 42}));
@@ -1345,6 +1362,10 @@ fn deferred_tools_return_explicit_unsupported() {
             "batch",
             json!({"calls": [{"tool": "search", "args": {"query": "x"}}]}),
         ),
+        ("get_session_journal", json!({})),
+        ("get_session_snapshot", json!({})),
+        ("list_bundles", json!({})),
+        ("search_bundles", json!({"query": "react"})),
     ];
     for (name, args) in cases {
         let payload = err(&ctx, name, args);
@@ -1363,6 +1384,190 @@ fn deferred_tools_return_explicit_unsupported() {
     assert_eq!(bad_days["error"]["code"], json!("invalid_input"));
 }
 
+#[test]
+fn legacy_decisions_db_is_migrated_on_open() {
+    let ctx = setup();
+    let data_dir = ctx.data_dir.clone();
+    std::fs::create_dir_all(&data_dir).unwrap();
+    {
+        let conn = Connection::open(data_dir.join("decisions.db")).unwrap();
+        conn.execute_batch(&format!(
+            "CREATE TABLE decisions (\
+               id INTEGER PRIMARY KEY, title TEXT NOT NULL, content TEXT NOT NULL,\
+               type TEXT NOT NULL, project_root TEXT NOT NULL, symbol_id TEXT,\
+               file_path TEXT, tags TEXT, valid_from TEXT NOT NULL, valid_until TEXT,\
+               session_id TEXT, source TEXT NOT NULL DEFAULT 'manual',\
+               confidence REAL NOT NULL DEFAULT 1.0, created_at TEXT NOT NULL);\
+             CREATE TABLE mined_sessions (\
+               session_path TEXT PRIMARY KEY, mined_at TEXT NOT NULL,\
+               decisions_found INTEGER NOT NULL DEFAULT 0);\
+             INSERT INTO decisions (title, content, type, project_root, valid_from, source, confidence, created_at) \
+             VALUES ('Legacy decision from older schema', 'Legacy content kept across migration', \
+               'architecture_decision', '{}', '2025-01-01T00:00:00.000Z', 'manual', 1.0, \
+               '2025-01-01T00:00:00.000Z');",
+            root_string(&ctx)
+        ))
+        .unwrap();
+    }
+    let added = ok(
+        &ctx,
+        "add_decision",
+        json!({
+            "title": "Fresh decision after migration",
+            "content": "This row exercises the upgraded columns on the old database.",
+            "type": "tech_choice",
+            "git_branch": null
+        }),
+    );
+    assert_eq!(
+        added["added"]["title"],
+        json!("Fresh decision after migration")
+    );
+    let queried = ok(
+        &ctx,
+        "query_decisions",
+        json!({"verify": false, "limit": 10}),
+    );
+    assert_eq!(queried["total_results"], json!(2));
+    let legacy = ok(&ctx, "get_decision", json!({"id": 1}));
+    assert_eq!(
+        legacy["decision"]["title"],
+        json!("Legacy decision from older schema")
+    );
+    let conn = Connection::open(data_dir.join("decisions.db")).unwrap();
+    let cols: Vec<String> = {
+        let mut stmt = conn.prepare("PRAGMA table_info(decisions)").unwrap();
+        let rows = stmt.query_map([], |r| r.get::<_, String>(1)).unwrap();
+        rows.map(|r| r.unwrap()).collect()
+    };
+    for required in [
+        "service_name",
+        "git_branch",
+        "review_status",
+        "hit_count",
+        "last_hit_at",
+        "updated_at",
+    ] {
+        assert!(
+            cols.iter().any(|c| c == required),
+            "missing column {required}"
+        );
+    }
+    let mined_cols: Vec<String> = {
+        let mut stmt = conn.prepare("PRAGMA table_info(mined_sessions)").unwrap();
+        let rows = stmt.query_map([], |r| r.get::<_, String>(1)).unwrap();
+        rows.map(|r| r.unwrap()).collect()
+    };
+    for required in ["cursor_offset", "last_size", "last_modified_ms"] {
+        assert!(
+            mined_cols.iter().any(|c| c == required),
+            "missing column {required}"
+        );
+    }
+}
+
+#[test]
+fn wake_up_recent_pool_accounts_for_stable_rows() {
+    let ctx = setup();
+    ok(
+        &ctx,
+        "add_decision",
+        json!({
+            "title": "Older technology choice stays visible",
+            "content": "This older non-convention decision must still surface in dynamic recent.",
+            "type": "tech_choice",
+            "git_branch": null
+        }),
+    );
+    std::thread::sleep(std::time::Duration::from_millis(3));
+    for i in 0..5 {
+        ok(
+            &ctx,
+            "add_decision",
+            json!({
+                "title": format!("Convention {i} keeps modules small"),
+                "content": "Keep modules small and focused with explicit interfaces.",
+                "type": "convention",
+                "git_branch": null
+            }),
+        );
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        ok(
+            &ctx,
+            "add_decision",
+            json!({
+                "title": format!("Architecture {i} isolates writes"),
+                "content": "A single component owns writes and exposes an internal API.",
+                "type": "architecture_decision",
+                "git_branch": null
+            }),
+        );
+        std::thread::sleep(std::time::Duration::from_millis(3));
+    }
+    let split = ok(&ctx, "get_wake_up", json!({}));
+    assert_eq!(split["stable"]["architecture"].as_array().unwrap().len(), 5);
+    let recent = split["dynamic"]["recent_decisions"].as_array().unwrap();
+    assert!(
+        recent
+            .iter()
+            .any(|d| d["title"] == "Older technology choice stays visible"),
+        "older non-stable decision should survive the larger wake-up pool: {recent:?}"
+    );
+}
+
+#[test]
+fn savings_report_prices_detected_model_and_falls_back() {
+    let ctx = setup();
+    std::fs::create_dir_all(&ctx.data_dir).unwrap();
+    let savings = json!({
+        "version": 1,
+        "total_tokens_saved": 1_000_000,
+        "total_raw_tokens": 2_000_000,
+        "total_calls": 10,
+        "sessions": 1,
+        "first_session": "2026-01-01T00:00:00.000Z",
+        "last_session": "2026-01-01T00:00:00.000Z",
+        "measured": {
+            "calls": 25,
+            "tokens_saved": 1_000_000,
+            "raw_tokens": 2_000_000,
+            "actual_tokens": 1_000_000
+        },
+        "measured_daily": {},
+        "per_project": {},
+        "per_tool": {}
+    });
+    std::fs::write(
+        ctx.data_dir.join("savings.json"),
+        serde_json::to_string_pretty(&savings).unwrap(),
+    )
+    .unwrap();
+
+    std::env::set_var("TRACE_SAVINGS_MODEL", "claude-haiku-4-5");
+    let haiku = ok(&ctx, "get_session_stats", json!({}));
+    let report = &haiku["report"];
+    assert_eq!(report["price_model"], json!("claude-haiku-4-5"));
+    assert_eq!(report["price_per_mtok_usd"], json!(1.0));
+    assert_eq!(report["model_source"], json!("detected"));
+    assert_eq!(report["usd_saved"], json!(1.0));
+
+    std::env::set_var("TRACE_SAVINGS_MODEL", "gpt-4o-mini");
+    let mini = ok(&ctx, "get_session_stats", json!({}));
+    assert_eq!(mini["report"]["price_model"], json!("gpt-4o-mini"));
+    assert_eq!(mini["report"]["price_per_mtok_usd"], json!(0.15));
+    assert_eq!(mini["report"]["model_source"], json!("detected"));
+    assert_eq!(mini["report"]["usd_saved"], json!(0.15));
+
+    std::env::set_var("TRACE_SAVINGS_MODEL", "  mystery-model  ");
+    let unknown = ok(&ctx, "get_session_stats", json!({}));
+    let unknown_report = &unknown["report"];
+    assert_eq!(unknown_report["price_model"], json!("claude-opus-5-5"));
+    assert_eq!(unknown_report["price_per_mtok_usd"], json!(4.0));
+    assert_eq!(unknown_report["model_source"], json!("reference"));
+    assert_eq!(unknown_report["usd_saved"], json!(4.0));
+    std::env::remove_var("TRACE_SAVINGS_MODEL");
+}
+
 // Reference contract files that are regenerated by UPDATE_CONTRACTS=1; keep a
 // sanity assertion so a missing snapshot fails fast without hidden magic.
 #[test]
@@ -1371,8 +1576,6 @@ fn f2_contract_files_exist() {
         "f2_tools.json",
         "f2_state_init.json",
         "f2_state_markdown.json",
-        "f2_session_journal.json",
-        "f2_session_snapshot.json",
         "f2_search_sessions_empty.json",
         "f2_corpora_empty.json",
         "f2_benchmark.json",

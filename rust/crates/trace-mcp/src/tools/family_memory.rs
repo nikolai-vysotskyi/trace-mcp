@@ -371,8 +371,12 @@ fn dispatch(ctx: &ToolContext, name: &str, raw_args: &Value) -> Result<Value> {
         "trace_state_add_dead_end" => tool_state_add_dead_end(&args),
         "trace_state_list" => tool_state_list(&args),
         // ── session / analytics / savings ──────────────────────────────
-        "search_bundles" => tool_search_bundles(&args),
-        "list_bundles" => Ok(json!({"bundles": [], "total": 0})),
+        "search_bundles" => Err(TraceError::Unsupported(
+            "search_bundles is not ported yet (bundle store not ported)".into(),
+        )),
+        "list_bundles" => Err(TraceError::Unsupported(
+            "list_bundles is not ported yet (bundle store not ported)".into(),
+        )),
         "get_preset_info" => Err(TraceError::Unsupported(
             "get_preset_info is not ported yet (work package: presets/surface)".into(),
         )),
@@ -400,13 +404,13 @@ fn dispatch(ctx: &ToolContext, name: &str, raw_args: &Value) -> Result<Value> {
         "check_embedding_drift" => tool_check_embedding_drift(&args),
         "tune_weights" => tool_tune_weights(&args),
         "analyze_perf" => tool_analyze_perf(&args),
-        "get_session_journal" => Ok(json!({
-            "total_entries": 0,
-            "files_read": [],
-            "searches_with_zero_results": [],
-            "duplicate_queries": [],
-        })),
-        "get_session_snapshot" => tool_get_session_snapshot(&args),
+        "get_session_journal" => Err(TraceError::Unsupported(
+            "get_session_journal is not ported yet (session journal recording not ported)".into(),
+        )),
+        "get_session_snapshot" => Err(TraceError::Unsupported(
+            "get_session_snapshot is not ported yet (session journal recording not ported)"
+                .into(),
+        )),
         "plan_turn" => Err(TraceError::Unsupported(
             "plan_turn is not ported yet (depends on navigation search + session journal)".into(),
         )),
@@ -1892,9 +1896,10 @@ fn tool_get_wake_up(ctx: &ToolContext, args: &Args) -> Result<Value> {
         }
         let in_progress: Vec<Value> = in_progress_rows.iter().map(compact_decision).collect();
         let recent_limit = max_decisions.unwrap_or(5) as usize;
+        let pool_limit = (recent_limit + dynamic_seen.len()).max(recent_limit) as i64;
         let recent_pool = db.query_decisions(&DecisionQuery {
             project_root: Some(root.clone()),
-            limit: Some(recent_limit.max(5) as i64),
+            limit: Some(pool_limit),
             ..Default::default()
         })?;
         let recent_candidates: Vec<Value> = recent_pool
@@ -2341,19 +2346,6 @@ fn tool_state_list(args: &Args) -> Result<Value> {
 
 // ── Session / analytics / savings tools ────────────────────────────────────
 
-fn tool_search_bundles(args: &Args) -> Result<Value> {
-    let query = req_str(args, "query")?;
-    check_len(&query, "query", 1, 256)?;
-    let _kind = opt_str(args, "kind")?;
-    let limit = opt_i64(args, "limit")?;
-    if let Some(l) = limit {
-        check_range(l, "limit", 1, 50)?;
-    }
-    Ok(json!({
-        "message": "No bundles installed. Use `trace-mcp bundles export` to create bundles from indexed dependencies.",
-    }))
-}
-
 fn newest_session_mtime(root: &str) -> Option<i64> {
     list_project_sessions(root).iter().map(|s| s.mtime_ms).max()
 }
@@ -2555,39 +2547,9 @@ fn tool_analyze_perf(args: &Args) -> Result<Value> {
             "error": "Persistent telemetry is disabled. Set telemetry.enabled = true in config.jsonc and restart the server to enable cross-session analysis.",
         }));
     }
-    Ok(json!({
-        "tools": [],
-        "total_tools": 0,
-        "source": "session_ring",
-    }))
-}
-
-fn tool_get_session_snapshot(args: &Args) -> Result<Value> {
-    if let Some(v) = opt_i64(args, "max_files")? {
-        check_range(v, "max_files", 1, 50)?;
-    }
-    if let Some(v) = opt_i64(args, "max_searches")? {
-        check_range(v, "max_searches", 1, 20)?;
-    }
-    if let Some(v) = opt_i64(args, "max_edits")? {
-        check_range(v, "max_edits", 1, 50)?;
-    }
-    let _include_negative = opt_bool(args, "include_negative_evidence")?.unwrap_or(true);
-    let snapshot = "## Session Snapshot (trace-mcp)\n**Duration:** 0s | **Files explored:** 0 | **Tool calls:** 0".to_string();
-    let estimated_tokens = snapshot.len().div_ceil(4);
-    Ok(json!({
-        "snapshot": snapshot,
-        "structured": {
-            "duration_seconds": 0,
-            "total_calls": 0,
-            "files_explored": 0,
-            "focus_files": [],
-            "edited_files": [],
-            "key_searches": [],
-            "dead_ends": [],
-        },
-        "estimated_tokens": estimated_tokens,
-    }))
+    Err(TraceError::Unsupported(
+        "analyze_perf session window is not ported yet (session latency ring not ported)".into(),
+    ))
 }
 
 fn tool_get_real_savings(ctx: &ToolContext, args: &Args) -> Result<Value> {

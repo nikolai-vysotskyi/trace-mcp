@@ -108,52 +108,76 @@ fn normalise_state(value: &Value) -> Result<Value> {
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| TraceError::InvalidInput("goal: Required".into()))?;
-    let status = obj
-        .get("status")
-        .and_then(Value::as_str)
-        .unwrap_or("in_progress");
+    let status = match obj.get("status") {
+        None => "in_progress",
+        Some(Value::String(s)) => s.as_str(),
+        Some(_) => return Err(TraceError::InvalidInput("status: Expected string".into())),
+    };
     if !valid_status(status) {
         return Err(TraceError::InvalidInput(format!(
             "status: Invalid enum value \"{status}\""
         )));
     }
-    let plan_raw = obj.get("plan").cloned().unwrap_or_else(|| json!({}));
-    let plan_obj = plan_raw.as_object().cloned().unwrap_or_default();
-    let mut steps_out = Vec::new();
-    if let Some(steps) = plan_obj.get("steps").and_then(Value::as_array) {
-        for (idx, step) in steps.iter().enumerate() {
-            let s = step.as_object().ok_or_else(|| {
-                TraceError::InvalidInput(format!("plan.steps.{idx}: Expected object"))
-            })?;
-            let id = s
-                .get("id")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .ok_or_else(|| {
-                    TraceError::InvalidInput(format!("plan.steps.{idx}.id: Required"))
-                })?;
-            let title = s
-                .get("title")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .ok_or_else(|| {
-                    TraceError::InvalidInput(format!("plan.steps.{idx}.title: Required"))
-                })?;
-            let step_status = s.get("status").and_then(Value::as_str).unwrap_or("pending");
-            if !valid_step_status(step_status) {
-                return Err(TraceError::InvalidInput(format!(
-                    "plan.steps.{idx}.status: Invalid enum value \"{step_status}\""
-                )));
-            }
-            let mut m = Map::new();
-            m.insert("id".into(), json!(id));
-            m.insert("title".into(), json!(title));
-            m.insert("status".into(), json!(step_status));
-            if let Some(notes) = s.get("notes").and_then(Value::as_str) {
-                m.insert("notes".into(), json!(notes));
-            }
-            steps_out.push(Value::Object(m));
+    let plan_obj = match obj.get("plan") {
+        None => Map::new(),
+        Some(Value::Object(map)) => map.clone(),
+        Some(_) => return Err(TraceError::InvalidInput("plan: Expected object".into())),
+    };
+    let steps = match plan_obj.get("steps") {
+        None => &[][..],
+        Some(Value::Array(items)) => items.as_slice(),
+        Some(_) => {
+            return Err(TraceError::InvalidInput(
+                "plan.steps: Expected array".into(),
+            ))
         }
+    };
+    let mut steps_out = Vec::new();
+    for (idx, step) in steps.iter().enumerate() {
+        let s = step.as_object().ok_or_else(|| {
+            TraceError::InvalidInput(format!("plan.steps.{idx}: Expected object"))
+        })?;
+        let id = s
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| TraceError::InvalidInput(format!("plan.steps.{idx}.id: Required")))?;
+        let title = s
+            .get("title")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| TraceError::InvalidInput(format!("plan.steps.{idx}.title: Required")))?;
+        let step_status = match s.get("status") {
+            None => "pending",
+            Some(Value::String(v)) => v.as_str(),
+            Some(_) => {
+                return Err(TraceError::InvalidInput(format!(
+                    "plan.steps.{idx}.status: Expected string"
+                )))
+            }
+        };
+        if !valid_step_status(step_status) {
+            return Err(TraceError::InvalidInput(format!(
+                "plan.steps.{idx}.status: Invalid enum value \"{step_status}\""
+            )));
+        }
+        let mut m = Map::new();
+        m.insert("id".into(), json!(id));
+        m.insert("title".into(), json!(title));
+        m.insert("status".into(), json!(step_status));
+        if let Some(notes) = s.get("notes") {
+            match notes {
+                Value::String(n) => {
+                    m.insert("notes".into(), json!(n));
+                }
+                _ => {
+                    return Err(TraceError::InvalidInput(format!(
+                        "plan.steps.{idx}.notes: Expected string"
+                    )))
+                }
+            }
+        }
+        steps_out.push(Value::Object(m));
     }
     let mut plan_out = Map::new();
     plan_out.insert("steps".into(), Value::Array(steps_out));
@@ -170,10 +194,10 @@ fn normalise_state(value: &Value) -> Result<Value> {
         }
     }
 
-    let facts_raw = obj.get("facts").cloned().unwrap_or_else(|| json!({}));
-    let mut facts_out = match facts_raw {
-        Value::Object(m) => m,
-        _ => return Err(TraceError::InvalidInput("facts: Expected object".into())),
+    let mut facts_out = match obj.get("facts") {
+        None => Map::new(),
+        Some(Value::Object(map)) => map.clone(),
+        Some(_) => return Err(TraceError::InvalidInput("facts: Expected object".into())),
     };
     for key in ["architecture_notes", "key_symbols", "learned_constraints"] {
         if !facts_out.contains_key(key) {
@@ -190,13 +214,10 @@ fn normalise_state(value: &Value) -> Result<Value> {
         }
     }
 
-    let wc_raw = obj
-        .get("working_context")
-        .cloned()
-        .unwrap_or_else(|| json!({}));
-    let mut wc_out = match wc_raw {
-        Value::Object(m) => m,
-        _ => {
+    let mut wc_out = match obj.get("working_context") {
+        None => Map::new(),
+        Some(Value::Object(map)) => map.clone(),
+        Some(_) => {
             return Err(TraceError::InvalidInput(
                 "working_context: Expected object".into(),
             ))
@@ -213,54 +234,72 @@ fn normalise_state(value: &Value) -> Result<Value> {
         }
     }
     if let Some(diff) = wc_out.get("diff_summary") {
-        if !diff.is_null() && !diff.is_string() {
+        if !diff.is_string() {
             return Err(TraceError::InvalidInput(
                 "working_context.diff_summary: Expected string".into(),
             ));
         }
     }
 
-    let blockers_raw = obj
-        .get("blockers_and_dead_ends")
-        .cloned()
-        .unwrap_or_else(|| json!({}));
-    let blockers_obj = blockers_raw.as_object().cloned().ok_or_else(|| {
-        TraceError::InvalidInput("blockers_and_dead_ends: Expected object".into())
-    })?;
+    let blockers_obj = match obj.get("blockers_and_dead_ends") {
+        None => Map::new(),
+        Some(Value::Object(map)) => map.clone(),
+        Some(_) => {
+            return Err(TraceError::InvalidInput(
+                "blockers_and_dead_ends: Expected object".into(),
+            ))
+        }
+    };
+    let dead_ends = match blockers_obj.get("dead_ends") {
+        None => &[][..],
+        Some(Value::Array(items)) => items.as_slice(),
+        Some(_) => {
+            return Err(TraceError::InvalidInput(
+                "blockers_and_dead_ends.dead_ends: Expected array".into(),
+            ))
+        }
+    };
     let mut dead_ends_out = Vec::new();
-    if let Some(dead_ends) = blockers_obj.get("dead_ends").and_then(Value::as_array) {
-        for (idx, de) in dead_ends.iter().enumerate() {
-            let d = de.as_object().ok_or_else(|| {
+    for (idx, de) in dead_ends.iter().enumerate() {
+        let d = de.as_object().ok_or_else(|| {
+            TraceError::InvalidInput(format!(
+                "blockers_and_dead_ends.dead_ends.{idx}: Expected object"
+            ))
+        })?;
+        let approach = d
+            .get("approach")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
                 TraceError::InvalidInput(format!(
-                    "blockers_and_dead_ends.dead_ends.{idx}: Expected object"
+                    "blockers_and_dead_ends.dead_ends.{idx}.approach: Required"
                 ))
             })?;
-            let approach = d
-                .get("approach")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .ok_or_else(|| {
-                    TraceError::InvalidInput(format!(
-                        "blockers_and_dead_ends.dead_ends.{idx}.approach: Required"
-                    ))
-                })?;
-            let reason = d
-                .get("reason")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .ok_or_else(|| {
-                    TraceError::InvalidInput(format!(
-                        "blockers_and_dead_ends.dead_ends.{idx}.reason: Required"
-                    ))
-                })?;
-            let mut m = Map::new();
-            m.insert("approach".into(), json!(approach));
-            m.insert("reason".into(), json!(reason));
-            if let Some(ts) = d.get("timestamp").and_then(Value::as_str) {
-                m.insert("timestamp".into(), json!(ts));
+        let reason = d
+            .get("reason")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                TraceError::InvalidInput(format!(
+                    "blockers_and_dead_ends.dead_ends.{idx}.reason: Required"
+                ))
+            })?;
+        let mut m = Map::new();
+        m.insert("approach".into(), json!(approach));
+        m.insert("reason".into(), json!(reason));
+        if let Some(ts) = d.get("timestamp") {
+            match ts {
+                Value::String(s) => {
+                    m.insert("timestamp".into(), json!(s));
+                }
+                _ => {
+                    return Err(TraceError::InvalidInput(format!(
+                        "blockers_and_dead_ends.dead_ends.{idx}.timestamp: Expected string"
+                    )))
+                }
             }
-            dead_ends_out.push(Value::Object(m));
         }
+        dead_ends_out.push(Value::Object(m));
     }
     let mut blockers_out = Map::new();
     if let Some(last_error) = blockers_obj.get("last_error") {

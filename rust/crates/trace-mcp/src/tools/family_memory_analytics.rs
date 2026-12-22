@@ -988,6 +988,69 @@ pub fn ingestion_status(db: &AnalyticsDb, newest_log_mtime: Option<i64>) -> Resu
     })))
 }
 
+/// Per-model published input token price (USD per million tokens), mirroring
+/// `resolveModelInputPrice` in `src/savings-report.ts`. Returns `None` when the
+/// override name cannot be priced so the caller falls back to the Opus
+/// reference record rather than labelling Opus dollars as another model.
+pub fn resolve_model_input_price(model: &str) -> Option<f64> {
+    let m = model.trim().to_lowercase();
+    if m.is_empty() {
+        return None;
+    }
+    if m.contains("fable") {
+        return Some(if m.contains("fable-5-2") { 8.0 } else { 10.0 });
+    }
+    if m.contains("opus") {
+        if m.contains("opus-5-5") {
+            return Some(4.0);
+        }
+        if m.contains("opus-4-1") || m.contains("opus-4-2025") {
+            return Some(15.0);
+        }
+        return Some(5.0);
+    }
+    if m.contains("sonnet") {
+        return Some(if m.contains("sonnet-5") { 2.0 } else { 3.0 });
+    }
+    if m.contains("haiku") {
+        return Some(if m.contains("haiku-5-5") { 0.5 } else { 1.0 });
+    }
+    if m.contains("gpt-4o-mini") {
+        return Some(0.15);
+    }
+    if m.contains("gpt-4o") {
+        return Some(2.5);
+    }
+    if m.contains("gpt-4.5") {
+        return Some(75.0);
+    }
+    if m.contains("o3-mini") || m.contains("o1-mini") {
+        return Some(1.1);
+    }
+    if m.contains("o1") || m.contains("o3") {
+        return Some(15.0);
+    }
+    if m.contains("deepseek-r1") || m.contains("deepseek-reasoner") {
+        return Some(0.55);
+    }
+    if m.contains("deepseek") {
+        return Some(0.27);
+    }
+    if m.contains("gemini") && m.contains("flash") {
+        return Some(0.075);
+    }
+    if m.contains("gemini") && m.contains("pro") {
+        return Some(1.25);
+    }
+    if m.contains("glm") && m.contains("flash") {
+        return Some(0.1);
+    }
+    if m.contains("glm") {
+        return Some(1.0);
+    }
+    None
+}
+
 pub fn build_savings_report(saved_json: Option<&Value>) -> Value {
     let measured = saved_json
         .and_then(|s| s.get("measured"))
@@ -1018,9 +1081,13 @@ pub fn build_savings_report(saved_json: Option<&Value>) -> Value {
     let env_model = std::env::var("TRACE_SAVINGS_MODEL")
         .ok()
         .or_else(|| std::env::var("TRACE_MODEL").ok())
-        .filter(|s| !s.trim().is_empty());
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
     let (price_model, price_per_mtok, model_source) = match env_model {
-        Some(m) => (m, 4.0, "detected"),
+        Some(trimmed) => match resolve_model_input_price(&trimmed) {
+            Some(price) => (trimmed, price, "detected"),
+            None => ("claude-opus-5-5".to_string(), 4.0, "reference"),
+        },
         None => ("claude-opus-5-5".to_string(), 4.0, "reference"),
     };
     let usd_saved = ((tokens_saved as f64 / 1_000_000.0) * price_per_mtok * 100.0).round() / 100.0;
