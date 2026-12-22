@@ -130,11 +130,6 @@ fn tools_list_matches_contract_snapshot() {
         assert!(tool["description"].as_str().unwrap().len() > 40);
         assert_eq!(tool["inputSchema"]["type"], "object");
     }
-    // The recorded snapshot covers the tools merged before F3 (WP-C + WP-F2);
-    // assert it remains the stable prefix of the expanded registry.
-    let recorded = read_contract_json("tools_list.json");
-    let recorded_tools = recorded["tools"].as_array().unwrap();
-    assert_eq!(&tools[..recorded_tools.len()], recorded_tools.as_slice());
     assert_contract_matches("tools_list.json", result);
 }
 
@@ -513,11 +508,5 @@ fn handler_round_trip_line_is_single_line_json() {
     let value: Value = serde_json::from_str(&line).unwrap();
     assert_eq!(value["jsonrpc"], "2.0");
     assert_eq!(value["id"], 1);
-    let contract = read_contract_json("tools_list.json");
-    let recorded_tools = contract["tools"].as_array().unwrap();
-    let listed_tools = value["result"]["tools"].as_array().unwrap();
-    assert_eq!(
-        &listed_tools[..recorded_tools.len()],
-        recorded_tools.as_slice()
-    );
+    assert_eq!(value["result"], read_contract_json("tools_list.json"));
 }

@@ -1,6 +1,15 @@
 {
   "tools": [
     {
+      "_meta": {
+        "anthropic/alwaysLoad": true
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
       "description": "Get all symbols for a file (signatures only, no bodies) — cheaper than Read for understanding a file before editing. Follow up with get_symbol to read one symbol's source. `nested: true` expands large top-level symbols (default ≥100 LOC) into inner declarations, each carrying `parentId` + `depth` (max 3). Accepts project-relative or absolute file paths. For files in other registered projects, use call_project_tool. Read-only. Returns JSON: { path, language, symbols: [{ symbolId, name, kind, signature, lineStart, lineEnd, parentId?, depth? }] }. Supports `output_format: \"toon\"`.",
       "inputSchema": {
         "properties": {
@@ -36,6 +45,15 @@
       "name": "get_outline"
     },
     {
+      "_meta": {
+        "anthropic/alwaysLoad": true
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
       "description": "Look up a symbol by symbol_id or FQN and return its source code. Use instead of Read when you need one specific function/class/method — returns only the symbol, not the whole file. For multiple symbols at once, prefer get_context_bundle. Read-only. Returns JSON: { symbol_id, name, kind, fqn, signature, file, line_start, line_end, source }.",
       "inputSchema": {
         "properties": {
@@ -65,6 +83,15 @@
       "name": "get_symbol"
     },
     {
+      "_meta": {
+        "anthropic/alwaysLoad": true
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
       "description": "Search symbols by name, kind, or text. Use instead of Grep for functions, classes, methods, variables. For raw text/comment search use search_text; for references to a known symbol use find_usages. Read-only. Returns JSON: { items: [{ symbol_id, name, kind, fqn, signature, file, line, score }], total, search_mode } — mode-specific shape when mode!=single. Supports `output_format: \"toon\"`.",
       "inputSchema": {
         "properties": {
@@ -186,27 +213,15 @@
       "name": "search"
     },
     {
-      "description": "Find symbols related via co-location (same file), shared importers, and name similarity. Use when exploring a symbol to discover sibling code. For call-graph relationships use get_call_graph instead; for all usages use find_usages. Read-only. Returns JSON: { related: [{ symbol_id, name, kind, file, relation_type, score }] }.",
-      "inputSchema": {
-        "properties": {
-          "max_results": {
-            "description": "Max results (default 20)",
-            "maximum": 100,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "symbol_id": {
-            "description": "Symbol ID to find related symbols for",
-            "maxLength": 512,
-            "type": "string"
-          }
-        },
-        "required": ["symbol_id"],
-        "type": "object"
+      "_meta": {
+        "anthropic/alwaysLoad": true
       },
-      "name": "get_related_symbols"
-    },
-    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
       "description": "Full change impact report: risk score + mitigations, breaking change detection, enriched dependents (complexity, coverage, exports), module groups, affected tests, co-change hidden couplings. Pass symbol_ids to scope to changed symbols. Use before modifying code. For a quick risk score alone use assess_change_risk; for who-calls-what use get_call_graph. compact pages results; bundle recalls. Read-only. Returns JSON: { risk, dependents, affectedTests, breakingChanges, totalAffected }.",
       "inputSchema": {
         "properties": {
@@ -265,6 +280,15 @@
       "name": "get_change_impact"
     },
     {
+      "_meta": {
+        "anthropic/alwaysLoad": true
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
       "description": "Get a symbol's source code + its import dependencies + optional callers, packed within a token budget. Supports batch queries with shared-import deduplication. Use instead of chaining get_symbol calls. For a single symbol without imports, use get_symbol — lighter. Read-only. Returns JSON: { primary: [{ symbol_id, file, source }], imports: [{ file, source }], token_usage }.",
       "inputSchema": {
         "properties": {
@@ -323,6 +347,15 @@
       "name": "get_context_bundle"
     },
     {
+      "_meta": {
+        "anthropic/alwaysLoad": true
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
       "description": "All-in-one context for starting a dev task: execution paths, tests, entry points, adapted by task type. Use as your FIRST call when beginning any new task — replaces manual chaining of search → get_symbol → Read. For narrower feature-code lookup use get_feature_context instead. Read-only. Returns JSON (default) or Markdown.",
       "inputSchema": {
         "properties": {
@@ -364,77 +397,12 @@
       "name": "get_task_context"
     },
     {
-      "description": "Map a git diff to affected symbols (functions, classes, methods), for PR review. If \"since\" is omitted, auto-detects main/master as the base. Requires git. For full branch comparison with risk assessment use compare_branches instead. Read-only. Returns JSON: { changes: [{ symbol_id, name, kind, file, changeType }], total }. Set `output_format: \"toon\"` for lossless, cheaper tabular encoding.",
-      "inputSchema": {
-        "properties": {
-          "include_blast_radius": {
-            "description": "Include blast radius for each changed symbol (default false)",
-            "type": "boolean"
-          },
-          "max_blast_depth": {
-            "description": "Max blast radius traversal depth (default 3)",
-            "maximum": 10,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "output_format": {
-            "description": "Output format: \"json\" (default), \"markdown\" (tool-specific), or \"toon\" (30-60% fewer tokens on tabular data).",
-            "enum": ["json", "markdown", "toon"],
-            "type": "string"
-          },
-          "since": {
-            "description": "Git ref to compare from (SHA, branch, tag). If omitted, auto-detects main/master merge-base",
-            "maxLength": 256,
-            "minLength": 1,
-            "type": "string"
-          },
-          "until": {
-            "description": "Git ref to compare to (default: HEAD)",
-            "maxLength": 256,
-            "type": "string"
-          }
-        },
-        "type": "object"
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
       },
-      "name": "get_changed_symbols"
-    },
-    {
-      "description": "Walk TypeScript class/interface hierarchy: ancestors (what it extends/implements) and descendants (what extends/implements it). Use to understand inheritance trees. For a flat list of implementations only use get_implementations instead. Read-only. Returns JSON: { name, ancestors: [...], descendants: [...] }.",
-      "inputSchema": {
-        "properties": {
-          "max_depth": {
-            "description": "Max traversal depth (default 10)",
-            "maximum": 20,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "name": {
-            "description": "Class or interface name (e.g. \"LanguagePlugin\", \"Store\")",
-            "maxLength": 256,
-            "type": "string"
-          }
-        },
-        "required": ["name"],
-        "type": "object"
-      },
-      "name": "get_type_hierarchy"
-    },
-    {
-      "description": "Find all classes that implement or extend a given interface or base class. Use when you know the interface name. For full hierarchy tree (ancestors + descendants) use get_type_hierarchy instead. Read-only. Returns JSON: { implementations: [{ symbol_id, name, kind, file, line }], total }.",
-      "inputSchema": {
-        "properties": {
-          "name": {
-            "description": "Interface or base class name (e.g. UserRepositoryInterface)",
-            "maxLength": 256,
-            "type": "string"
-          }
-        },
-        "required": ["name"],
-        "type": "object"
-      },
-      "name": "get_implementations"
-    },
-    {
       "description": "Mine Claude Code / Claw Code session logs for architectural decisions, tech choices, bug root causes, and preferences. Strategies: \"regex\" (default, free, ~20-40% recall), \"llm\" (higher recall, costs tokens), \"hybrid\" (regex + LLM safety net). Skips already-mined sessions unless force=true. Mutates the decision store; idempotent. Returns JSON: { mined, decisions_extracted, sessions_processed, strategy?, llm_sessions?, llm_decisions_extracted? }.",
       "inputSchema": {
         "properties": {
@@ -480,77 +448,12 @@
       "name": "mine_sessions"
     },
     {
-      "description": "Manually record an architectural decision, tech choice, preference, or convention. Links to code symbols/files and optionally to a specific subproject for code-aware memory. Decisions have temporal validity — they can be invalidated later when they become outdated. Mutates the decision store (creates a new record). For automated extraction from session logs use mine_sessions instead. Returns JSON: { added: { id, title, type } }.",
-      "inputSchema": {
-        "properties": {
-          "content": {
-            "description": "Full decision text — reasoning, context, tradeoffs",
-            "maxLength": 5000,
-            "minLength": 1,
-            "type": "string"
-          },
-          "file_path": {
-            "description": "File path this decision is about",
-            "maxLength": 1024,
-            "type": "string"
-          },
-          "git_branch": {
-            "anyOf": [
-              {
-                "maxLength": 256,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Git branch this decision belongs to. Omit to auto-detect; pass null for branch-agnostic (visible from every branch)."
-          },
-          "service_name": {
-            "description": "Subproject name this decision is about (e.g., \"auth-api\", \"user-service\")",
-            "maxLength": 256,
-            "type": "string"
-          },
-          "symbol_id": {
-            "description": "Symbol FQN this decision is about (e.g., \"src/auth/provider.ts::AuthProvider#class\")",
-            "maxLength": 512,
-            "type": "string"
-          },
-          "tags": {
-            "description": "Tags for categorization (e.g., [\"auth\", \"security\"])",
-            "items": {
-              "maxLength": 64,
-              "type": "string"
-            },
-            "maxItems": 20,
-            "type": "array"
-          },
-          "title": {
-            "description": "Short summary of the decision",
-            "maxLength": 200,
-            "minLength": 1,
-            "type": "string"
-          },
-          "type": {
-            "description": "Decision type",
-            "enum": [
-              "architecture_decision",
-              "tech_choice",
-              "bug_root_cause",
-              "preference",
-              "tradeoff",
-              "discovery",
-              "convention"
-            ],
-            "type": "string"
-          }
-        },
-        "required": ["title", "content", "type"],
-        "type": "object"
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
       },
-      "name": "add_decision"
-    },
-    {
       "description": "Live agent write into the decision knowledge graph. Confidence-scores the input and routes it through the memoir review queue: high-confidence rows enter the active graph immediately, mid-confidence rows queue for human approval, low-confidence rows are dropped without persistence. Per-session dedup + rate-limit. Use during a session to capture decisions in real time. For manual high-confidence writes use add_decision; for post-hoc extraction from session logs use mine_sessions. Returns JSON: { id, review_status, confidence, deduplicated? }.",
       "inputSchema": {
         "properties": {
@@ -627,6 +530,12 @@
       "name": "remember_decision"
     },
     {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
       "description": "Query the decision knowledge graph. Filter by type, subproject, code symbol, file path, tag, or time — answers \"why was this architecture chosen?\" with the actual decision record. Defaults to approved decisions; use include_pending or review_status for other tiers. Read-only. Returns JSON: { decisions: [{ id, title, type, content, tags, review_status, cluster_ids? }], clusters_summary?, total_results }. Supports `output_format: \"toon\"`.",
       "inputSchema": {
         "properties": {
@@ -726,79 +635,12 @@
       "name": "query_decisions"
     },
     {
-      "description": "Fetch a single decision by id, including its full `content`. Companion to query_decisions `index_only: true` (progressive disclosure): list cheaply with index_only, then pull full content on demand for the ids you care about. Read-only. Returns JSON: { decision: { id, title, content, type, tags, ... } } or { error } when not found.",
-      "inputSchema": {
-        "properties": {
-          "id": {
-            "description": "Decision id to fetch (from an index_only query).",
-            "maximum": 9007199254740991,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "verify": {
-            "description": "Staleness verification (default true). Adds `verification` + `stale` when the linked symbol was deleted/renamed or its source changed since `created_at`.",
-            "type": "boolean"
-          }
-        },
-        "required": ["id"],
-        "type": "object"
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
       },
-      "name": "get_decision"
-    },
-    {
-      "description": "Export decisions to JSONL or Markdown. Read-only; no schema mutations. Use for audit, sharing with external tooling, or pre-LLM digestion. JSONL emits one decision per line with `tags` parsed from the on-disk JSON column into a real array. Markdown groups by type (and by service when multi-service). Hard-capped at 5000 rows per call as a cost guard. Returns JSON: { format, content, count, scope }.",
-      "inputSchema": {
-        "properties": {
-          "format": {
-            "default": "jsonl",
-            "description": "Output format (default: jsonl).",
-            "enum": ["jsonl", "markdown"],
-            "type": "string"
-          },
-          "git_branch": {
-            "description": "Branch filter. \"all\" → every branch (default); any other value → that branch + branch-agnostic rows.",
-            "maxLength": 256,
-            "type": "string"
-          },
-          "include_invalidated": {
-            "description": "Include invalidated decisions (default: false).",
-            "type": "boolean"
-          },
-          "limit": {
-            "description": "Max rows to export (default: 500, hard max: 5000).",
-            "maximum": 5000,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "project_root": {
-            "description": "Project root to filter by (default: server projectRoot).",
-            "maxLength": 1024,
-            "type": "string"
-          },
-          "service_name": {
-            "description": "Filter by subproject name (e.g., \"auth-api\").",
-            "maxLength": 256,
-            "type": "string"
-          },
-          "type": {
-            "description": "Filter by decision type.",
-            "enum": [
-              "architecture_decision",
-              "tech_choice",
-              "bug_root_cause",
-              "preference",
-              "tradeoff",
-              "discovery",
-              "convention"
-            ],
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "name": "export_decisions"
-    },
-    {
       "description": "Mark a decision as no longer valid. The decision remains in the knowledge graph for historical queries but is excluded from active queries. Use when a decision is superseded or reversed. Mutates the decision store; idempotent. Returns JSON: { invalidated: { id, title, valid_until } }.",
       "inputSchema": {
         "properties": {
@@ -820,645 +662,12 @@
       "name": "invalidate_decision"
     },
     {
-      "description": "Approve a decision currently in the memoir-style review queue (review_status=\"pending\"). Sets review_status=\"approved\" so the row appears in default query_decisions results. Mutates the decision store; idempotent (re-approving an already-approved row is a no-op). Pair with reject_decision to clear out the review queue. Returns JSON: { approved: { id, title, review_status } }.",
-      "inputSchema": {
-        "properties": {
-          "id": {
-            "description": "Decision ID to approve",
-            "maximum": 9007199254740991,
-            "minimum": 1,
-            "type": "integer"
-          }
-        },
-        "required": ["id"],
-        "type": "object"
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
       },
-      "name": "approve_decision"
-    },
-    {
-      "description": "Reject a decision currently in the memoir-style review queue (review_status=\"pending\"). Sets review_status=\"rejected\" so the row is hidden from default query_decisions results but kept for audit. Mutates the decision store; idempotent. Use approve_decision for the opposite. Returns JSON: { rejected: { id, title, review_status } }.",
-      "inputSchema": {
-        "properties": {
-          "id": {
-            "description": "Decision ID to reject",
-            "maximum": 9007199254740991,
-            "minimum": 1,
-            "type": "integer"
-          }
-        },
-        "required": ["id"],
-        "type": "object"
-      },
-      "name": "reject_decision"
-    },
-    {
-      "description": "Decision memory, not retrieval ranking (that is `tune_weights`): re-fit decision confidence weights from accumulated review feedback (approve/reject events). Requires >= min_events reviews and at least one of each label. Mutating: when dry_run=false and the fit succeeds, persists to ~/.trace-mcp/confidence_weights.json and resets the in-memory weight cache so subsequent remember_decision calls use the new weights. Returns: { ok, reason, events_used, weights?, before?, loss_before?, loss_after?, applied }.",
-      "inputSchema": {
-        "properties": {
-          "dry_run": {
-            "description": "When true (default), compute weights without persisting to disk. Set false to apply the fit.",
-            "type": "boolean"
-          },
-          "min_events": {
-            "description": "Minimum review events before tuning will fit (default: 25, configurable via memory.weight_tuning.min_events).",
-            "maximum": 10000,
-            "minimum": 10,
-            "type": "integer"
-          },
-          "project_root": {
-            "description": "Filter review events to a specific project (default: current project root).",
-            "maxLength": 1024,
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "name": "tune_decision_weights"
-    },
-    {
-      "description": "Chronological timeline of decisions for a project, symbol, or file. Shows when decisions were made and invalidated — like git log but for architectural decisions. Read-only. Use to review decision history. Returns JSON: { timeline: [{ id, title, type, created_at, valid_until }], count }.",
-      "inputSchema": {
-        "properties": {
-          "file_path": {
-            "description": "Filter timeline to decisions about this file",
-            "maxLength": 1024,
-            "type": "string"
-          },
-          "limit": {
-            "description": "Max entries (default: 100)",
-            "maximum": 200,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "symbol_id": {
-            "description": "Filter timeline to decisions about this symbol",
-            "maxLength": 512,
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "name": "get_decision_timeline"
-    },
-    {
-      "description": "Overview of the decision knowledge graph: total decisions, active/invalidated counts, breakdown by type and source. Shows how much institutional knowledge is captured. Read-only. Returns JSON: { total, active, invalidated, by_type, by_source, sessions_mined }.",
-      "inputSchema": {
-        "properties": {},
-        "type": "object"
-      },
-      "name": "get_decision_stats"
-    },
-    {
-      "description": "Recompute the L2 thematic cluster overlay over the decision store using the configured LLM. Stable cluster ids: a fresh cluster whose title matches an existing one (trigram Jaccard >=0.8) updates the existing row in place. Mutates the cluster store; idempotent. Requires an active AI provider — returns a structured error otherwise. Returns JSON: { created, updated, removed, total_after, clusters, strategy_used }.",
-      "inputSchema": {
-        "properties": {
-          "dry_run": {
-            "description": "Compute clusters but do not write to the DB (default: false).",
-            "type": "boolean"
-          },
-          "force": {
-            "description": "Drop existing clusters in scope before rebuilding (default: false).",
-            "type": "boolean"
-          },
-          "max_clusters": {
-            "description": "Hard cap on returned clusters (default: 8).",
-            "maximum": 20,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "project_root": {
-            "description": "Project root to cluster (default: current project).",
-            "maxLength": 1024,
-            "type": "string"
-          },
-          "service_name": {
-            "description": "Filter input + scope of stored clusters to this subproject.",
-            "maxLength": 256,
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "name": "build_decision_clusters"
-    },
-    {
-      "description": "LLM-driven semantic dedup of the decision store. For each decision in scope, finds top-K similar candidates (FTS + title-trigram) and asks the LLM to merge / replace / invalidate where appropriate. Mutating; respects dry_run (default true). Requires an active AI provider. Returns: { evaluated, verdicts: [{subject_id, verdict, affected_ids}], applied_count, dry_run }.",
-      "inputSchema": {
-        "properties": {
-          "dry_run": {
-            "description": "When true (default), compute verdicts without writing. Set false to apply merges / invalidations.",
-            "type": "boolean"
-          },
-          "max_decisions": {
-            "description": "Cost guard: max subject decisions evaluated per call (default: config.memory.consolidation.defaultMaxDecisions or 50).",
-            "maximum": 500,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "min_title_similarity": {
-            "description": "Minimum trigram-title similarity for candidate consideration (default: config.memory.consolidation.defaultMinTitleSimilarity or 0.4).",
-            "maximum": 1,
-            "minimum": 0,
-            "type": "number"
-          },
-          "project_root": {
-            "description": "Project root to consolidate (default: current project).",
-            "maxLength": 1024,
-            "type": "string"
-          },
-          "purge_low_quality": {
-            "description": "Maintenance mode (no AI required). true invalidates active MINED/AUTO decisions failing the quality gate (truncated titles, broken-encoding summaries, non-English fragments). Respects dry_run (default true = preview). Manual decisions are never touched.",
-            "type": "boolean"
-          },
-          "same_type_only": {
-            "description": "When true, only compare decisions of the same DecisionType (more conservative; default: config or false).",
-            "type": "boolean"
-          },
-          "service_name": {
-            "description": "Filter input + scope of consolidation to this subproject.",
-            "maxLength": 256,
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "name": "consolidate_decisions"
-    },
-    {
-      "description": "List decision clusters with optional full-text filter. Each row carries a short noun-phrase title, 1-3 sentence summary, member count, and a preview of member decision titles. Use to navigate the decision store by topic instead of chronologically. Read-only. Returns JSON: { clusters, total }.",
-      "inputSchema": {
-        "properties": {
-          "limit": {
-            "description": "Max clusters to return (default: 20).",
-            "maximum": 100,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "order_by": {
-            "description": "Sort order. decision_count (default) = largest first; updated_at = most-recently-rebuilt first; title = alphabetical.",
-            "enum": ["decision_count", "updated_at", "title"],
-            "type": "string"
-          },
-          "project_root": {
-            "description": "Filter by project root (default: current project).",
-            "maxLength": 1024,
-            "type": "string"
-          },
-          "search": {
-            "description": "Full-text search across cluster title, summary, and tags (FTS5).",
-            "maxLength": 500,
-            "type": "string"
-          },
-          "service_name": {
-            "description": "Filter by subproject name.",
-            "maxLength": 256,
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "name": "get_decision_clusters"
-    },
-    {
-      "description": "Return the member decisions of a cluster, plus the cluster header. Use after get_decision_clusters to drill into a specific topic. Read-only. Returns JSON: { cluster, decisions }.",
-      "inputSchema": {
-        "properties": {
-          "id": {
-            "description": "Cluster id (from get_decision_clusters).",
-            "maximum": 9007199254740991,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "include_invalidated": {
-            "description": "Include invalidated decisions (default: false).",
-            "type": "boolean"
-          },
-          "limit": {
-            "description": "Max member decisions to return (default: 100).",
-            "maximum": 500,
-            "minimum": 1,
-            "type": "integer"
-          }
-        },
-        "required": ["id"],
-        "type": "object"
-      },
-      "name": "get_cluster_decisions"
-    },
-    {
-      "description": "Synthesise (or refresh) the project memo — a 250-400 word LLM-written orientation digest over the decision store. Skips work when fewer than `memory.memo.regenerateEveryN` decisions have been added since the last memo unless `force=true`. Requires an active AI provider — structured error otherwise.",
-      "inputSchema": {
-        "properties": {
-          "force": {
-            "description": "Regenerate unconditionally, ignoring the decisions-since-last-memo threshold (default: false).",
-            "type": "boolean"
-          },
-          "project_root": {
-            "description": "Project root to memo (default: current project).",
-            "maxLength": 1024,
-            "type": "string"
-          },
-          "service_name": {
-            "description": "Filter input + scope of stored memo to this subproject.",
-            "maxLength": 256,
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "name": "regenerate_project_memo"
-    },
-    {
-      "description": "Index conversation content from Claude Code / Claw Code sessions for cross-session search. Stores chunked messages in FTS5 — enables \"what did we discuss about X?\" queries across all past sessions. Skips already-indexed sessions unless force=true. Mutates the session index; idempotent. Use before search_sessions. Returns JSON: { indexed, sessions_processed, chunks_stored }.",
-      "inputSchema": {
-        "properties": {
-          "force": {
-            "description": "Re-index already processed sessions (default: false)",
-            "type": "boolean"
-          },
-          "project_root": {
-            "description": "Only index sessions for this project path (default: current project)",
-            "maxLength": 1024,
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "name": "index_sessions"
-    },
-    {
-      "description": "Search across all past session conversations. Finds what was discussed, decided, or debugged in previous sessions. Full-text search with porter stemming — e.g., \"why did we switch to GraphQL\", \"auth middleware bug\", \"database migration approach\". Requires index_sessions to be run first. Read-only. Returns JSON: { results: [{ session_id, text, score }], total_results }.",
-      "inputSchema": {
-        "properties": {
-          "limit": {
-            "description": "Max results (default: 20)",
-            "maximum": 50,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "query": {
-            "description": "Search query (FTS5 with porter stemming)",
-            "maxLength": 500,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": ["query"],
-        "type": "object"
-      },
-      "name": "search_sessions"
-    },
-    {
-      "description": "Compact orientation context (~300 tokens) for session start. By default returns a {stable, dynamic} split: stable content (project identity, conventions, architecture) is provider-cacheable when injected into system_prompt; dynamic content (recent activity) goes into the user message to avoid busting the system-prompt cache. Pass cache_split: false for the legacy flat shape. See `scope` to fetch cross-session activity or the project memo instead. Hard-capped by `memory.recall.timeoutMs` (default 5000 ms); on timeout returns a degraded empty payload with `degraded: true` so the agent turn never blocks on slow IO.",
-      "inputSchema": {
-        "properties": {
-          "auto_mine": {
-            "description": "Auto-mine sessions if decision store is empty (default: true)",
-            "type": "boolean"
-          },
-          "cache_split": {
-            "description": "Return the {stable, dynamic} split shape for prompt-cache friendliness (default: true). Pass false for the legacy flat WakeUpContext shape.",
-            "type": "boolean"
-          },
-          "history_limit": {
-            "description": "[scope=\"project\"] Max history rows when include_history=true (default: 10)",
-            "maximum": 50,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "include_history": {
-            "description": "[scope=\"project\"] Include prior memo versions (default: false)",
-            "type": "boolean"
-          },
-          "max_decisions": {
-            "description": "Max recent decisions to include (default: 10 for flat shape; 5 for split shape recent_decisions section)",
-            "maximum": 30,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "max_sessions": {
-            "description": "[scope=\"resume\"] Number of past sessions to include (default: 5)",
-            "maximum": 20,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "scope": {
-            "description": "session (default): this wake-up context. resume: cross-session activity. project: the synthesised project memo. Ignores max_decisions/auto_mine/cache_split when set.",
-            "enum": ["session", "resume", "project"],
-            "type": "string"
-          },
-          "service_name": {
-            "description": "Subproject name to scope topics + memo lookups to. Project-wide when omitted.",
-            "maxLength": 256,
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "name": "get_wake_up"
-    },
-    {
-      "description": "Pack a slice of project context into a persistent corpus on disk so future query_corpus calls can prime an LLM with the same snapshot without re-running the pack pipeline. Mutates the corpora store; returns JSON with the saved manifest. Pair with query_corpus for \"ask this codebase\" workflows.",
-      "inputSchema": {
-        "properties": {
-          "description": {
-            "description": "Optional human-readable description stored on the manifest",
-            "maxLength": 500,
-            "type": "string"
-          },
-          "feature_query": {
-            "description": "Natural-language query when scope=feature (e.g. \"JWT auth and refresh flow\")",
-            "maxLength": 500,
-            "type": "string"
-          },
-          "module_path": {
-            "description": "Subdirectory path when scope=module (e.g. \"src/auth\")",
-            "maxLength": 512,
-            "type": "string"
-          },
-          "name": {
-            "description": "Corpus slug — alphanumeric + dash + underscore, ≤64 chars, must start with a letter or digit",
-            "maxLength": 64,
-            "minLength": 1,
-            "type": "string"
-          },
-          "overwrite": {
-            "description": "Replace an existing corpus with the same name (default false)",
-            "type": "boolean"
-          },
-          "pack_strategy": {
-            "description": "Pack strategy: most_relevant (default, feature/PageRank ranked), core_first (PageRank wins, surfaces architecturally central code), compact (signatures only, no source bodies).",
-            "enum": ["most_relevant", "core_first", "compact"],
-            "type": "string"
-          },
-          "scope": {
-            "description": "Pack scope: project (whole repo), module (subdirectory), feature (NL query rank)",
-            "enum": ["project", "module", "feature"],
-            "type": "string"
-          },
-          "token_budget": {
-            "description": "Token budget for the packed body (default 50000)",
-            "maximum": 200000,
-            "minimum": 1000,
-            "type": "integer"
-          }
-        },
-        "required": ["name", "scope"],
-        "type": "object"
-      },
-      "name": "build_corpus"
-    },
-    {
-      "description": "List every corpus saved on disk with its manifest (scope, project_root, sizes, timestamps). Read-only. Use to discover what corpora are available to query.",
-      "inputSchema": {
-        "properties": {},
-        "type": "object"
-      },
-      "name": "list_corpora"
-    },
-    {
-      "description": "Answer a natural-language question against a saved corpus. Loads the corpus body, primes the configured AI provider with it as system context, and returns the response. When mode=\"prompt-only\" returns the assembled system+user prompt instead of calling the AI — useful for users without an AI provider configured, or for piping into another LLM. Returns JSON: { answer | prompt, corpus, tokens_used }.",
-      "inputSchema": {
-        "properties": {
-          "max_tokens": {
-            "description": "Cap on the AI response length (default 1024)",
-            "maximum": 8192,
-            "minimum": 64,
-            "type": "integer"
-          },
-          "mode": {
-            "description": "answer (default) calls the AI provider and returns its reply; prompt-only returns the assembled prompt without calling the AI.",
-            "enum": ["answer", "prompt-only"],
-            "type": "string"
-          },
-          "name": {
-            "description": "Corpus slug — alphanumeric + dash + underscore, ≤64 chars, must start with a letter or digit",
-            "maxLength": 64,
-            "minLength": 1,
-            "type": "string"
-          },
-          "question": {
-            "description": "Natural-language question",
-            "maxLength": 2000,
-            "minLength": 1,
-            "type": "string"
-          },
-          "temperature": {
-            "description": "Sampling temperature for the AI call (default 0.2)",
-            "maximum": 2,
-            "minimum": 0,
-            "type": "number"
-          }
-        },
-        "required": ["name", "question"],
-        "type": "object"
-      },
-      "name": "query_corpus"
-    },
-    {
-      "description": "Remove a saved corpus (manifest + packed body). Returns JSON: { deleted: bool, name }.",
-      "inputSchema": {
-        "properties": {
-          "name": {
-            "description": "Corpus slug — alphanumeric + dash + underscore, ≤64 chars, must start with a letter or digit",
-            "maxLength": 64,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": ["name"],
-        "type": "object"
-      },
-      "name": "delete_corpus"
-    },
-    {
-      "description": "Initialize structured execution state for a task (arXiv:2608.26263). Saves state to SQLite and returns compact initial state.",
-      "inputSchema": {
-        "properties": {
-          "format": {
-            "description": "Output format: \"compact\" (default markdown) or \"json\"",
-            "enum": ["compact", "json"],
-            "type": "string"
-          },
-          "goal": {
-            "description": "High-level goal or problem statement",
-            "type": "string"
-          },
-          "initial_plan": {
-            "description": "Initial ordered plan step titles",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "task_id": {
-            "description": "Unique task identifier (e.g. TRA-596)",
-            "type": "string"
-          }
-        },
-        "required": ["task_id", "goal"],
-        "type": "object"
-      },
-      "name": "trace_state_init"
-    },
-    {
-      "description": "Apply an RFC 7396 JSON Merge Patch to update state atomically. Validates schema and increments version. Returns compact status.",
-      "inputSchema": {
-        "properties": {
-          "format": {
-            "description": "Response format (default: compact)",
-            "enum": ["compact", "json"],
-            "type": "string"
-          },
-          "patch": {
-            "additionalProperties": {},
-            "description": "RFC 7396 patch object (null deletes fields, objects merge recursively)",
-            "propertyNames": {
-              "type": "string"
-            },
-            "type": "object"
-          },
-          "task_id": {
-            "description": "Task identifier",
-            "type": "string"
-          }
-        },
-        "required": ["task_id", "patch"],
-        "type": "object"
-      },
-      "name": "trace_state_patch"
-    },
-    {
-      "description": "Retrieve current execution state for a task in compact markdown (~150 tokens) or full JSON.",
-      "inputSchema": {
-        "properties": {
-          "format": {
-            "description": "Format: \"compact\" (default markdown), \"markdown\", or \"json\"",
-            "enum": ["compact", "json", "markdown"],
-            "type": "string"
-          },
-          "task_id": {
-            "description": "Task identifier",
-            "type": "string"
-          }
-        },
-        "required": ["task_id"],
-        "type": "object"
-      },
-      "name": "trace_state_get"
-    },
-    {
-      "description": "Save a named state checkpoint snapshot for safe rollback if a future exploration path fails.",
-      "inputSchema": {
-        "properties": {
-          "label": {
-            "description": "Checkpoint name (e.g. \"before-refactor\")",
-            "type": "string"
-          },
-          "task_id": {
-            "description": "Task identifier",
-            "type": "string"
-          }
-        },
-        "required": ["task_id", "label"],
-        "type": "object"
-      },
-      "name": "trace_state_checkpoint"
-    },
-    {
-      "description": "Rollback task execution state to a previously saved checkpoint snapshot by label or ID.",
-      "inputSchema": {
-        "properties": {
-          "checkpoint": {
-            "description": "Checkpoint label or numeric ID to restore",
-            "type": "string"
-          },
-          "format": {
-            "description": "Output format (default: compact)",
-            "enum": ["compact", "json"],
-            "type": "string"
-          },
-          "task_id": {
-            "description": "Task identifier",
-            "type": "string"
-          }
-        },
-        "required": ["task_id", "checkpoint"],
-        "type": "object"
-      },
-      "name": "trace_state_rollback"
-    },
-    {
-      "description": "Shortcut to record a failed approach or dead end into task state without a full patch.",
-      "inputSchema": {
-        "properties": {
-          "approach": {
-            "description": "The attempted approach (defaults to current next_action)",
-            "type": "string"
-          },
-          "reason": {
-            "description": "Why this approach failed or should not be retried",
-            "type": "string"
-          },
-          "task_id": {
-            "description": "Task identifier",
-            "type": "string"
-          }
-        },
-        "required": ["task_id", "reason"],
-        "type": "object"
-      },
-      "name": "trace_state_add_dead_end"
-    },
-    {
-      "description": "List recent agent execution task states and their status in storage.",
-      "inputSchema": {
-        "properties": {
-          "limit": {
-            "description": "Maximum task states to list (default: 30)",
-            "type": "number"
-          }
-        },
-        "type": "object"
-      },
-      "name": "trace_state_list"
-    },
-    {
-      "description": "Search pre-indexed bundles for symbols from popular libraries (React, Express, etc.). Returns symbol definitions from dependency bundles — useful for go-to-definition into node_modules/vendor. Install bundles via CLI: `trace-mcp bundles export`. For project source code search use search instead. Read-only. Returns JSON: { results: [{ name, kind, signature, bundle }], bundles_searched }.",
-      "inputSchema": {
-        "properties": {
-          "kind": {
-            "description": "Filter by symbol kind (function, class, interface, etc.)",
-            "maxLength": 64,
-            "type": "string"
-          },
-          "limit": {
-            "description": "Max results (default: 20)",
-            "maximum": 50,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "query": {
-            "description": "Symbol name or FQN to search",
-            "maxLength": 256,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": ["query"],
-        "type": "object"
-      },
-      "name": "search_bundles"
-    },
-    {
-      "description": "List installed pre-indexed bundles for dependency libraries. Shows package name, version, symbol/edge counts, and size. Read-only. Returns JSON: { bundles: [{ name, version, symbols, edges, size }], total }.",
-      "inputSchema": {
-        "properties": {},
-        "type": "object"
-      },
-      "name": "list_bundles"
-    },
-    {
       "description": "Show active tool preset, available presets, which tools are registered in this session, and which are deferred (loadable via load_tools). Read-only. Returns JSON: { active_preset, registered_tools, tool_names, available_presets, deferred_tools }.",
       "inputSchema": {
         "properties": {},
@@ -1467,6 +676,12 @@
       "name": "get_preset_info"
     },
     {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
       "description": "Load tools this session's preset deferred, by preset name and/or explicit tool names. Call with no arguments to list what is deferred. Emits notifications/tools/list_changed and returns the loaded tools' schemas, so they are usable even if your client ignores that notification (call them through `batch`). Returns JSON: { loaded, already_loaded, unknown, blocked, tools, hint }.",
       "inputSchema": {
         "properties": {
@@ -1491,6 +706,12 @@
       "name": "load_tools"
     },
     {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
       "description": "Analyze AI agent session logs: token usage, prompt-cache hit rate (blended and split by provider/model), cost breakdown by tool/server, top files, models used. Parses Claude Code JSONL logs automatically. Read-only. For waste detection use get_optimization_report; for cost trends use get_usage_trends. Returns JSON: { sessionsCount, totals, cacheHitRate: { blended, byModel, byProvider }, byToolServer, topTools, topFiles, modelsUsed }.",
       "inputSchema": {
         "properties": {
@@ -1510,6 +731,12 @@
       "name": "get_session_analytics"
     },
     {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
       "description": "Detect token waste patterns in AI agent sessions: repeated file reads, Bash grep instead of search, large file reads, unused trace-mcp tools. Provides savings estimates. Read-only. For usage/cost overview use get_session_analytics; for A/B savings comparison use get_real_savings. Returns JSON: { patterns: [{ type, description, savings_estimate }], total_waste }.",
       "inputSchema": {
         "properties": {
@@ -1524,90 +751,12 @@
       "name": "get_optimization_report"
     },
     {
-      "description": "Synthetic token efficiency benchmark: compare raw file reads vs trace-mcp compact responses across symbol lookup, file exploration, search, and impact analysis scenarios. Read-only, no side effects. Use to quantify token savings. Returns JSON: { scenarios: [{ name, raw_tokens, compact_tokens, savings_pct }], summary }.",
-      "inputSchema": {
-        "properties": {
-          "format": {
-            "description": "Output format (default: json)",
-            "enum": ["json", "markdown"],
-            "type": "string"
-          },
-          "queries": {
-            "description": "Queries per scenario (default 10)",
-            "maximum": 50,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "seed": {
-            "description": "Random seed for reproducibility (default 42)",
-            "maximum": 9007199254740991,
-            "minimum": -9007199254740991,
-            "type": "integer"
-          }
-        },
-        "type": "object"
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
       },
-      "name": "benchmark_project"
-    },
-    {
-      "description": "What every session pays before your first message, what it costs, and what went unused: source decomposition, cache-rebuild prices, and removals proven unused — never merely big. `textCompression` finds text the block says twice, as a delete-only diff. Read-only, local. Returns JSON: { startupTokens, sources, cost, cacheBreakers, mcpServers, instructionFiles, recommendations, textCompression, observationWindow }.",
-      "inputSchema": {
-        "properties": {},
-        "type": "object"
-      },
-      "name": "get_startup_context_audit"
-    },
-    {
-      "description": "Apply or preview a get_startup_context_audit recommendation: disable an unused MCP server, move an unused skill aside, or delete duplicated instruction lines. dry_run defaults to true; every write is backed up first. Returns JSON: { dryRun, backupId, outcomes }.",
-      "inputSchema": {
-        "properties": {
-          "dry_run": {
-            "description": "Preview only, no writes (default true)",
-            "type": "boolean"
-          },
-          "requests": {
-            "description": "One entry per recommendation — never \"apply all\"",
-            "items": {
-              "properties": {
-                "kind": {
-                  "enum": ["unusedMcpServer", "unusedSkill", "duplicateInstructions"],
-                  "type": "string"
-                },
-                "target": {
-                  "description": "Recommendation's `target`, verbatim",
-                  "maxLength": 1024,
-                  "minLength": 1,
-                  "type": "string"
-                }
-              },
-              "required": ["kind", "target"],
-              "type": "object"
-            },
-            "maxItems": 20,
-            "minItems": 1,
-            "type": "array"
-          }
-        },
-        "required": ["requests"],
-        "type": "object"
-      },
-      "name": "apply_startup_recommendations"
-    },
-    {
-      "description": "Undo one apply_startup_recommendations(dry_run:false) call byte-for-byte: restores files and moved skills. Defaults to the latest backup. Returns JSON: { backupId, restored, errors }.",
-      "inputSchema": {
-        "properties": {
-          "backup_id": {
-            "description": "Backup id to restore (default: latest)",
-            "maxLength": 128,
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "name": "rollback_startup_recommendations"
-    },
-    {
       "description": "Technology profile of the project: detected frameworks/ORMs/UI libs from manifests (package.json, composer.json, etc.), which are covered by trace-mcp plugins, and coverage gaps. Read-only. Returns JSON: { detected, covered, gaps }.",
       "inputSchema": {
         "properties": {},
@@ -1616,6 +765,12 @@
       "name": "get_coverage_report"
     },
     {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
       "description": "A/B comparison: how many tokens could be saved by using trace-mcp instead of raw Read/Bash file reads. Per-file breakdown. Read-only. For pattern-based waste detection use get_optimization_report instead. Returns JSON: { files: [{ file, raw_tokens, compact_tokens, savings }], total_savings }.",
       "inputSchema": {
         "properties": {
@@ -1630,6 +785,12 @@
       "name": "get_real_savings"
     },
     {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
       "description": "Daily token usage time-series: sessions, tokens, estimated cost, tool calls, prompt-cache hit rate per day. For spotting cost spikes. Read-only. For detailed session breakdown use get_session_analytics instead. Returns JSON: { days, daily: [{ date, sessions, tokens, cost_usd, tool_calls, cache_hit_rate, cache_hit_rate_by_provider }], totals }.",
       "inputSchema": {
         "properties": {
@@ -1645,6 +806,12 @@
       "name": "get_usage_trends"
     },
     {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
       "description": "Token savings stats for this session: per-tool call counts, estimated token savings, reduction percentage, dedup savings, and per-tool latency (p50/p95/max/error_rate). Read-only. Returns JSON: { session: { ..., latency_per_tool }, cumulative, dedup_saved_tokens, report }.",
       "inputSchema": {
         "properties": {},
@@ -1653,113 +820,12 @@
       "name": "get_session_stats"
     },
     {
-      "description": "Pin and re-check a 16-string canary against the active embedding provider. Catches silent provider model swaps (OpenAI/Voyage/etc.) that quietly degrade hybrid retrieval. First call (or with capture=true) saves the baseline; subsequent calls report max cosine distance vs baseline. Read-only or write-only (capture). Returns JSON: { status, message, max_distance?, mean_distance?, per_string? }.",
-      "inputSchema": {
-        "properties": {
-          "capture": {
-            "description": "Force a fresh baseline capture, overwriting any existing canary file.",
-            "type": "boolean"
-          },
-          "threshold": {
-            "description": "Cosine-distance threshold for flagging drift (default 0.05).",
-            "maximum": 2,
-            "minimum": 0,
-            "type": "number"
-          }
-        },
-        "type": "object"
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
       },
-      "name": "check_embedding_drift"
-    },
-    {
-      "description": "Retrieval fusion ranking for `search`, not decision memory (that is `tune_decision_weights`): read the persistent ranking ledger and learn per-repo signal-fusion weights, written to ~/.trace-mcp/tuning.jsonc. Requires telemetry.enabled in config. Read-only by default (dry_run=true unless explicitly disabled). Returns JSON: { applied, reason, weights?, before?, events_used? }.",
-      "inputSchema": {
-        "properties": {
-          "dry_run": {
-            "description": "When true (default), compute weights without persisting to disk.",
-            "type": "boolean"
-          },
-          "min_events": {
-            "description": "Minimum ledger events required before writing a tuning override (default 25).",
-            "maximum": 10000,
-            "minimum": 5,
-            "type": "integer"
-          }
-        },
-        "type": "object"
-      },
-      "name": "tune_weights"
-    },
-    {
-      "description": "Per-tool latency telemetry: p50/p95/max, count, error_rate. Default reads the current session ring; `window=1h|24h|7d|all` reads from ~/.trace-mcp/telemetry.db (requires telemetry.enabled in config). Sorted by p95 descending so the slowest tools surface first. Read-only. Returns JSON: { tools: [{ tool, p50, p95, max, count, errors, error_rate }], total_tools, source }. Set `output_format: \"toon\"` for lossless, cheaper tabular encoding.",
-      "inputSchema": {
-        "properties": {
-          "output_format": {
-            "description": "Output format: \"json\" (default), \"markdown\" (tool-specific), or \"toon\" (30-60% fewer tokens on tabular data).",
-            "enum": ["json", "markdown", "toon"],
-            "type": "string"
-          },
-          "tool": {
-            "description": "Filter to a single tool by name",
-            "maxLength": 128,
-            "type": "string"
-          },
-          "top": {
-            "description": "Cap on number of tools returned (default 20)",
-            "maximum": 200,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "window": {
-            "description": "Time window. \"session\" (default) uses the in-memory ring. \"1h\"/\"24h\"/\"7d\"/\"all\" read from the persistent telemetry DB.",
-            "enum": ["session", "1h", "24h", "7d", "all"],
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "name": "analyze_perf"
-    },
-    {
-      "description": "Session history: all tool calls made, files read, zero-result searches, and duplicate queries. Use to avoid repeating work. For a compact snapshot use get_session_snapshot instead. Read-only. Returns JSON: { calls, filesRead, zeroResults, duplicates }.",
-      "inputSchema": {
-        "properties": {},
-        "type": "object"
-      },
-      "name": "get_session_journal"
-    },
-    {
-      "description": "Compact session snapshot (~200 tokens) for context recovery after compaction. Returns focus files (by read count), edited files, key searches, and dead ends. Also used by the PreCompact hook to preserve session orientation automatically. Read-only. For full journal use get_session_journal; for cross-session context use get_wake_up with scope: \"resume\". Returns JSON: { focusFiles, editedFiles, keySearches, deadEnds }.",
-      "inputSchema": {
-        "properties": {
-          "include_negative_evidence": {
-            "description": "Include dead-end searches (default: true)",
-            "type": "boolean"
-          },
-          "max_edits": {
-            "description": "Max edited files to include (default: 10)",
-            "maximum": 50,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "max_files": {
-            "description": "Max focus files to include (default: 10)",
-            "maximum": 50,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "max_searches": {
-            "description": "Max key searches to include (default: 5)",
-            "maximum": 20,
-            "minimum": 1,
-            "type": "integer"
-          }
-        },
-        "type": "object"
-      },
-      "name": "get_session_snapshot"
-    },
-    {
       "description": "Opening-move router for new tasks. Combines BM25/PageRank search + session journal (negative evidence + focus signals) + framework-aware insertion-point suggestions + change-risk + turn-budget advisor into ONE call. Returns verdict (exists/partial/missing/ambiguous), confidence, ranked targets with provenance, scaffold hints when missing, and recommended next tool calls. Call this FIRST on a new task to break the empty-result hallucination chain. Read-only. For broader task context with source code use get_task_context instead. Returns JSON: { verdict, confidence, targets, scaffoldHints, nextSteps }.",
       "inputSchema": {
         "properties": {
@@ -1791,6 +857,15 @@
       "name": "plan_turn"
     },
     {
+      "_meta": {
+        "anthropic/alwaysLoad": true
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
       "description": "Execute multiple trace-mcp tools in a single MCP request. Dispatches any registered tool by name, including tools this session's preset defers — so a deferred tool is callable here without a load_tools round-trip (tools.exclude stays a hard restriction). Use to reduce round-trips when you need several independent queries (e.g., get_outline for 3 files, or search + get_symbol together). Read-only (delegates to other tools). Returns JSON: { batch_results: [{ tool, result }], total }.",
       "inputSchema": {
         "properties": {
@@ -1825,164 +900,15 @@
       "name": "batch"
     },
     {
-      "description": "Build a component render tree starting from a given .vue file. Use to visualize parent-child component hierarchy. Read-only. Returns JSON: { root, children: [{ component, props, slots, depth }], totalComponents }.",
-      "inputSchema": {
-        "properties": {
-          "component_path": {
-            "description": "Relative path to the root .vue file",
-            "maxLength": 512,
-            "type": "string"
-          },
-          "depth": {
-            "description": "Max tree depth (default 3)",
-            "maximum": 20,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "token_budget": {
-            "description": "Max tokens for the tree (default 8000)",
-            "maximum": 100000,
-            "minimum": 100,
-            "type": "integer"
-          }
-        },
-        "required": ["component_path"],
-        "type": "object"
+      "_meta": {
+        "anthropic/alwaysLoad": true
       },
-      "name": "get_component_tree"
-    },
-    {
-      "description": "Trace request flow for a URL+method: route → middleware → controller → service (Laravel/Express/NestJS/Fastify/Hono/tRPC/FastAPI/Flask/DRF). Use to understand how a request is handled end-to-end. For middleware-only analysis use get_middleware_chain instead. Read-only. Returns JSON: { route, steps: [{ type, symbol_id, name, file }] }.",
-      "inputSchema": {
-        "properties": {
-          "method": {
-            "description": "HTTP method (default GET)",
-            "maxLength": 64,
-            "type": "string"
-          },
-          "url": {
-            "description": "Route URL (e.g. /api/users)",
-            "maxLength": 512,
-            "type": "string"
-          }
-        },
-        "required": ["url"],
-        "type": "object"
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
       },
-      "name": "get_request_flow"
-    },
-    {
-      "description": "Trace middleware chain for a route URL (Express/NestJS/FastAPI/Flask). Use when you only need the middleware stack, not the full request flow. For full route→controller→service flow use get_request_flow instead. Read-only. Returns JSON: { url, middlewares: [{ name, file, order }] }.",
-      "inputSchema": {
-        "properties": {
-          "url": {
-            "description": "Route URL to trace middleware for",
-            "maxLength": 512,
-            "type": "string"
-          }
-        },
-        "required": ["url"],
-        "type": "object"
-      },
-      "name": "get_middleware_chain"
-    },
-    {
-      "description": "Build NestJS module dependency graph (module -> imports -> controllers -> providers -> exports). Use to understand NestJS module structure and DI wiring. For provider-level DI tree use get_di_tree instead. Read-only. Returns JSON: { module, imports, controllers, providers, exports, edges }.",
-      "inputSchema": {
-        "properties": {
-          "module_name": {
-            "description": "NestJS module class name (e.g. AppModule)",
-            "maxLength": 256,
-            "type": "string"
-          }
-        },
-        "required": ["module_name"],
-        "type": "object"
-      },
-      "name": "get_module_graph"
-    },
-    {
-      "description": "Trace NestJS dependency injection tree (what a service injects + who injects it). Use to understand DI wiring for a specific provider. For module-level graph use get_module_graph instead. Read-only. Returns JSON: { service, injects: [{ name, kind }], injected_by: [{ name, kind }] }.",
-      "inputSchema": {
-        "properties": {
-          "service_name": {
-            "description": "NestJS service/provider class name",
-            "maxLength": 256,
-            "type": "string"
-          }
-        },
-        "required": ["service_name"],
-        "type": "object"
-      },
-      "name": "get_di_tree"
-    },
-    {
-      "description": "Build React Native navigation tree from screens, navigators, and deep links. Use to understand app navigation structure. For details on a specific screen use get_screen_context instead. Read-only. Returns JSON: { navigators, screens, deepLinks, edges }.",
-      "inputSchema": {
-        "properties": {},
-        "type": "object"
-      },
-      "name": "get_navigation_graph"
-    },
-    {
-      "description": "Get full context for a React Native screen: navigator, navigation edges, deep link, platform variants, native modules. Use to understand a specific screen before modifying it. For the full navigation tree use get_navigation_graph instead. Read-only. Returns JSON: { screen, navigator, deepLink, platformVariants, nativeModules, navigationEdges }.",
-      "inputSchema": {
-        "properties": {
-          "screen_name": {
-            "description": "Screen name (e.g. ProfileScreen or Profile)",
-            "maxLength": 256,
-            "type": "string"
-          }
-        },
-        "required": ["screen_name"],
-        "type": "object"
-      },
-      "name": "get_screen_context"
-    },
-    {
-      "description": "Get full model context: relationships, schema, and metadata (Eloquent/Mongoose/Sequelize/SQLAlchemy/Prisma/TypeORM/Drizzle). Use to understand a specific ORM model. For raw table schema without ORM context use get_schema instead. Read-only. Returns JSON: { model, table, relationships: [{ type, related, foreignKey }], fields, metadata }.",
-      "inputSchema": {
-        "properties": {
-          "model_name": {
-            "description": "Model class name (e.g. User, Post)",
-            "maxLength": 256,
-            "type": "string"
-          }
-        },
-        "required": ["model_name"],
-        "type": "object"
-      },
-      "name": "get_model_context"
-    },
-    {
-      "description": "Get database schema reconstructed from migrations or ORM model definitions. Use to understand table structure. For ORM-level context with relationships use get_model_context instead. Read-only. Returns JSON: { tables: [{ name, columns: [{ name, type, nullable, default }], indexes }] }.",
-      "inputSchema": {
-        "properties": {
-          "table_name": {
-            "description": "Table/collection/model name (omit for all)",
-            "maxLength": 256,
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "name": "get_schema"
-    },
-    {
-      "description": "Get event/signal/task dispatch graph (Laravel events, Django signals, NestJS events, Celery tasks, Socket.io events). Use to understand event-driven architecture and trace event producers/consumers. Read-only. Returns JSON: { events: [{ name, dispatchers, listeners, file }] }.",
-      "inputSchema": {
-        "properties": {
-          "event_name": {
-            "description": "Filter to a specific event class name",
-            "maxLength": 256,
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "name": "get_event_graph"
-    },
-    {
       "description": "Find all references to a symbol or file (imports, calls, renders, dispatches). Use instead of Grep for symbol usages — semantic, not text matches. For raw text use search_text; for a bidirectional call graph use get_call_graph. Weakly-grounded `text_matched` edges into a name-colliding target are dropped by default (phantom god-node filter); `include_ambiguous_text_matched: true` keeps them. Read-only. Returns JSON: { references: [{ edge_type, resolution_tier, file, symbol }], total, truncated?, ambiguous_filtered? } — page caps at 50, `total` counts all.",
       "inputSchema": {
         "properties": {
@@ -2022,6 +948,15 @@
       "name": "find_usages"
     },
     {
+      "_meta": {
+        "anthropic/alwaysLoad": true
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
       "description": "Build a bidirectional call graph centered on a symbol (who calls it + what it calls). Each branch keeps its direction: depth 2 = callers of callers, callees of callees. Use to understand control flow through a function. For flat list of all references use find_usages instead. Read-only. Returns JSON: { root: { symbol_id, name, calls: [...], called_by: [...] } }.",
       "inputSchema": {
         "properties": {
@@ -2047,927 +982,15 @@
       "name": "get_call_graph"
     },
     {
-      "description": "Find test files/functions covering a given symbol or file. Understands test-to-source mapping, not just filename conventions. With symbol_id/fqn, narrows to tests that actually exercise it (direct_invocation, import_and_call, or text_match confidence tiers; default min_confidence is import_and_call). For project-wide coverage gaps use get_untested_symbols instead. Read-only. Returns JSON: { tests: [{ test_file, symbol_id, test_name, line, edge_type, confidence }], total, symbol_filtered?, fell_back_to_file_level? }.",
-      "inputSchema": {
-        "properties": {
-          "file_path": {
-            "description": "File path to find tests for",
-            "maxLength": 512,
-            "type": "string"
-          },
-          "fqn": {
-            "description": "Fully qualified name to find tests for",
-            "maxLength": 512,
-            "type": "string"
-          },
-          "min_confidence": {
-            "description": "Minimum confidence when narrowing by symbol_id/fqn. Default: import_and_call. Ignored in file-level mode.",
-            "enum": ["text_match", "import_and_call", "direct_invocation"],
-            "type": "string"
-          },
-          "symbol_id": {
-            "description": "Symbol ID to find tests for",
-            "maxLength": 512,
-            "type": "string"
-          }
-        },
-        "type": "object"
+      "_meta": {
+        "anthropic/alwaysLoad": true
       },
-      "name": "get_tests_for"
-    },
-    {
-      "description": "Get full context for a Livewire component: properties, actions, events, view, child components. Use to understand a specific Livewire component before modifying it. Read-only. Returns JSON: { component, properties, actions, events, view, children }.",
-      "inputSchema": {
-        "properties": {
-          "component_name": {
-            "description": "Livewire component class name or FQN (e.g. UserProfile or App\\Livewire\\UserProfile)",
-            "maxLength": 256,
-            "type": "string"
-          }
-        },
-        "required": ["component_name"],
-        "type": "object"
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
       },
-      "name": "get_livewire_context"
-    },
-    {
-      "description": "Get full context for a Laravel Nova resource: model, fields, actions, filters, lenses, metrics. Use to understand a Nova admin resource before modifying it. Read-only. Returns JSON: { resource, model, fields, actions, filters, lenses, metrics }.",
-      "inputSchema": {
-        "properties": {
-          "resource_name": {
-            "description": "Nova resource class name or FQN (e.g. User or App\\Nova\\User)",
-            "maxLength": 256,
-            "type": "string"
-          }
-        },
-        "required": ["resource_name"],
-        "type": "object"
-      },
-      "name": "get_nova_resource"
-    },
-    {
-      "description": "List all Zustand stores and Redux Toolkit slices with their state fields, actions/reducers, and dispatch sites. Use to understand state management architecture. Read-only. Returns JSON: { stores: [{ type, name, handler, metadata }], dispatches, totalStores, totalDispatches }.",
-      "inputSchema": {
-        "properties": {},
-        "type": "object"
-      },
-      "name": "get_state_stores"
-    },
-    {
-      "description": "Get map of all services, their APIs, and inter-service dependencies. Auto-detects services from Docker Compose or treats each repo as a service. Use to understand microservice topology. For subproject-level graph use get_subproject_graph instead. Read-only. Returns JSON: { services: [{ name, endpoints, dependencies }], total }.",
-      "inputSchema": {
-        "properties": {
-          "include_endpoints": {
-            "description": "Include full endpoint list per service (default false)",
-            "type": "boolean"
-          }
-        },
-        "type": "object"
-      },
-      "name": "get_service_map"
-    },
-    {
-      "description": "Analyze cross-service impact of changing an endpoint or event. Shows which services would be affected. Use before modifying a shared endpoint. For within-codebase impact use get_change_impact instead; for the full cross-repo blast radius use get_federation_impact. Read-only. Returns JSON: { service, affectedServices: [{ name, reason }], total }.",
-      "inputSchema": {
-        "properties": {
-          "endpoint": {
-            "description": "Endpoint path (e.g. /api/users/{id})",
-            "maxLength": 512,
-            "type": "string"
-          },
-          "event": {
-            "description": "Event channel name (e.g. user.created)",
-            "maxLength": 256,
-            "type": "string"
-          },
-          "service": {
-            "description": "Service name",
-            "maxLength": 256,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": ["service"],
-        "type": "object"
-      },
-      "name": "get_cross_service_impact"
-    },
-    {
-      "description": "Get API contract (OpenAPI/gRPC/GraphQL) for a service. Parses spec files found in the service repo. Use to inspect a service's public API. For detecting spec-vs-code mismatches use get_contract_drift instead. Read-only. Returns JSON: { service, contract_type, endpoints, schemas }.",
-      "inputSchema": {
-        "properties": {
-          "contract_type": {
-            "description": "Filter by contract type",
-            "enum": ["openapi", "grpc", "graphql"],
-            "type": "string"
-          },
-          "service": {
-            "description": "Service name",
-            "maxLength": 256,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": ["service"],
-        "type": "object"
-      },
-      "name": "get_api_contract"
-    },
-    {
-      "description": "Get external service dependencies: which services this one calls (outgoing) and which call it (incoming). Use to understand a single service's dependency profile. For full topology use get_service_map instead. Read-only. Returns JSON: { service, outgoing, incoming }.",
-      "inputSchema": {
-        "properties": {
-          "direction": {
-            "description": "Dependency direction (default both)",
-            "enum": ["outgoing", "incoming", "both"],
-            "type": "string"
-          },
-          "service": {
-            "description": "Service name",
-            "maxLength": 256,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": ["service"],
-        "type": "object"
-      },
-      "name": "get_service_deps"
-    },
-    {
-      "description": "Detect mismatches between API spec and implementation: endpoints in spec but not in code, or in code but not in spec. Use to verify API contract accuracy. For reading the contract itself use get_api_contract instead. Read-only. Returns JSON: { service, missingInCode, missingInSpec, total }.",
-      "inputSchema": {
-        "properties": {
-          "service": {
-            "description": "Service name",
-            "maxLength": 256,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": ["service"],
-        "type": "object"
-      },
-      "name": "get_contract_drift"
-    },
-    {
-      "description": "Aggregates cross-repo impact into ONE call: if you change an endpoint, service, or symbol, this combines subproject client-call impact (which repos/files call it), cross-service edge impact (dependent services via HTTP/event edges), and contract drift (spec vs implementation) into a single blast-radius report — instead of manually chaining get_subproject_impact + get_cross_service_impact + get_contract_drift. Requires at least one of endpoint or service. Read-only. Returns JSON: { target, affected_clients, affected_services, contract_drift, risk_level, summary, total_affected }.",
-      "inputSchema": {
-        "properties": {
-          "endpoint": {
-            "description": "Endpoint path or pattern (e.g. /api/users). Used to find client callers and service-level impact.",
-            "maxLength": 512,
-            "type": "string"
-          },
-          "method": {
-            "description": "HTTP method filter (e.g. GET, POST)",
-            "maxLength": 10,
-            "type": "string"
-          },
-          "service": {
-            "description": "Service name. Used for cross-service edge impact and contract drift.",
-            "maxLength": 256,
-            "type": "string"
-          },
-          "symbol_id": {
-            "description": "Symbol FQN being changed (informational, included in the target field; resolved automatically when per-repo indexes exist).",
-            "maxLength": 512,
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "name": "get_federation_impact"
-    },
-    {
-      "description": "Show all subprojects and their cross-repo connections. A subproject is any working repository in your project ecosystem (microservices, frontends, backends, shared libraries, CLI tools, etc.). Displays repos, endpoints, client calls, and inter-repo dependency edges. Use to understand multi-repo topology. Register repos first with subproject_add_repo. Read-only. Returns JSON: { repos, endpoints, clientCalls, edges }.",
-      "inputSchema": {
-        "properties": {},
-        "type": "object"
-      },
-      "name": "get_subproject_graph"
-    },
-    {
-      "description": "Cross-repo impact analysis: find all client code across subprojects that would break if an endpoint changes. Resolves down to symbol level when per-repo indexes exist. Use before modifying a shared API endpoint; for the full cross-repo blast radius use get_federation_impact. Read-only. Returns JSON: { endpoint, affectedClients: [{ repo, file, line, callType }], total }.",
-      "inputSchema": {
-        "properties": {
-          "endpoint": {
-            "description": "Endpoint path pattern (e.g. /api/users)",
-            "maxLength": 512,
-            "type": "string"
-          },
-          "method": {
-            "description": "HTTP method filter (e.g. GET, POST)",
-            "maxLength": 10,
-            "type": "string"
-          },
-          "service": {
-            "description": "Service name filter",
-            "maxLength": 256,
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "name": "get_subproject_impact"
-    },
-    {
-      "description": "Add a repository as a subproject of the current project. Pass `repo_path` for a local checkout, or `git_url` to shallow-clone a remote repo into .trace-mcp/subprojects/<owner>/<repo> first (idempotent — re-runs reuse the existing clone). A subproject is any working repository in your ecosystem: microservices, frontends, backends, shared libraries, CLI tools. Discovers services, parses API contracts (OpenAPI/gRPC/GraphQL), scans for HTTP client calls, and links them to known endpoints. Mutates the topology store; idempotent. Returns JSON: { added, services, contracts, clientCalls, cloned? }.",
-      "inputSchema": {
-        "properties": {
-          "contract_paths": {
-            "description": "Explicit contract file paths relative to repo root",
-            "items": {
-              "maxLength": 512,
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "git_ref": {
-            "description": "Optional branch / tag / SHA to check out after cloning.",
-            "maxLength": 256,
-            "type": "string"
-          },
-          "git_url": {
-            "description": "HTTPS or SSH git URL to clone. Restricted to https://host/owner/repo and git@host:owner/repo forms — no shell metacharacters, no leading dash.",
-            "maxLength": 1024,
-            "minLength": 1,
-            "type": "string"
-          },
-          "name": {
-            "description": "Display name for the repo (default: directory basename)",
-            "maxLength": 256,
-            "type": "string"
-          },
-          "project": {
-            "description": "Project root this subproject belongs to (default: current project)",
-            "maxLength": 1024,
-            "type": "string"
-          },
-          "repo_path": {
-            "description": "Absolute or relative path to a local repository/service. Mutually exclusive with git_url.",
-            "maxLength": 1024,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "name": "subproject_add_repo"
-    },
-    {
-      "description": "Re-scan all subprojects: re-discover services, re-parse contracts, re-scan client calls, and re-link everything. Mutates the topology store; idempotent. Use after code changes in subproject repos. Returns JSON: { synced, services, contracts, clientCalls }.",
-      "inputSchema": {
-        "properties": {},
-        "type": "object"
-      },
-      "name": "subproject_sync"
-    },
-    {
-      "description": "Cross-project topic tunnels: links between registered subprojects sharing canonical entities — manifest package names, top-level declared dependencies, and git contributors (bots filtered). Tunnel weight favors shared people/project names over common deps (noisy deps down-weighted). Use to discover hidden cross-repo coupling or seed cross-project search. Read-only. Returns JSON: { tunnels: [{ project_a, project_b, shared: [{ kind, canonical, display }], weight }], total }.",
-      "inputSchema": {
-        "properties": {
-          "limit": {
-            "description": "Cap on tunnels returned (highest-weight first; default 100).",
-            "maximum": 500,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "min_weight": {
-            "description": "Minimum raw tunnel weight to surface (default 1).",
-            "maximum": 100,
-            "minimum": 0,
-            "type": "number"
-          }
-        },
-        "type": "object"
-      },
-      "name": "detect_topic_tunnels"
-    },
-    {
-      "description": "Find all client calls across subprojects that call a specific endpoint. Shows file, line, call type, and confidence. Use to find all consumers of an endpoint before modifying it. Read-only. Returns JSON: { endpoint, clients: [{ repo, file, line, callType, confidence }], total }.",
-      "inputSchema": {
-        "properties": {
-          "endpoint": {
-            "description": "Endpoint path to search for (e.g. /api/users)",
-            "maxLength": 512,
-            "minLength": 1,
-            "type": "string"
-          },
-          "method": {
-            "description": "HTTP method filter",
-            "maxLength": 10,
-            "type": "string"
-          }
-        },
-        "required": ["endpoint"],
-        "type": "object"
-      },
-      "name": "get_subproject_clients"
-    },
-    {
-      "description": "Show version history for a service API contract with breaking change detection between versions. Compares request/response schemas across snapshots to flag removed fields, type changes, and renames. Use to review API evolution. For current spec-vs-code drift use get_contract_drift instead. Read-only. Returns JSON: { service, versions: [{ version, date, breakingChanges }] }.",
-      "inputSchema": {
-        "properties": {
-          "limit": {
-            "description": "Max versions to show (default 10)",
-            "maximum": 50,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "service": {
-            "description": "Service name",
-            "maxLength": 256,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": ["service"],
-        "type": "object"
-      },
-      "name": "get_contract_versions"
-    },
-    {
-      "description": "Scan ~/.claude/projects for projects Claude Code has touched on this machine, decode each directory name back to its absolute path, and report which ones still exist plus session-file count and last activity. With add_as_subprojects=true, every existing project is registered as a subproject in one call — useful for spinning up multi-repo intelligence after a fresh clone. Reads local filesystem; with add_as_subprojects=true also mutates topology store. Returns JSON: { projects: [{ path, sessions, lastActivity }], total }.",
-      "inputSchema": {
-        "properties": {
-          "add_as_subprojects": {
-            "description": "Register every discovered project as a subproject in one shot (default: false)",
-            "type": "boolean"
-          },
-          "exclude_current": {
-            "description": "Exclude the current project from results (default: true)",
-            "type": "boolean"
-          },
-          "limit": {
-            "description": "Max sessions to return, most recently active first (default: 50)",
-            "maximum": 500,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "only_existing": {
-            "description": "Drop entries whose decoded path no longer exists on disk (default: true)",
-            "type": "boolean"
-          },
-          "scan_root": {
-            "description": "Override the scan root (default: ~/.claude/projects)",
-            "maxLength": 1024,
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "name": "discover_claude_sessions"
-    },
-    {
-      "description": "Open interactive HTML visualization of the subproject topology: services as nodes, API calls as edges, health/risk indicators per service. Node size = endpoint count, color = health (green/yellow/red). Writes an HTML file to disk. Use for visual architecture review. Returns JSON: { outputPath, services, edges }.",
-      "inputSchema": {
-        "properties": {
-          "layout": {
-            "description": "Graph layout (default force)",
-            "enum": ["force", "hierarchical", "radial"],
-            "type": "string"
-          },
-          "output": {
-            "description": "Output file path (default: /tmp/trace-mcp-subproject-topology.html)",
-            "maxLength": 512,
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "name": "visualize_subproject_topology"
-    },
-    {
-      "description": "Runtime profile for a symbol or route: call count, latency percentiles (p50/p95/p99), error rate, calls per hour. Requires OTLP trace ingestion. Read-only, queries external runtime data. Use for performance analysis of specific endpoints. Returns JSON: { symbol_id, callCount, latency: { p50, p95, p99 }, errorRate, callsPerHour }.",
-      "inputSchema": {
-        "properties": {
-          "fqn": {
-            "description": "Fully qualified name",
-            "maxLength": 512,
-            "type": "string"
-          },
-          "route_uri": {
-            "description": "Route URI to profile",
-            "maxLength": 512,
-            "type": "string"
-          },
-          "since": {
-            "description": "ISO8601 start time (default: 24h ago)",
-            "maxLength": 64,
-            "type": "string"
-          },
-          "symbol_id": {
-            "description": "Symbol ID to profile",
-            "maxLength": 512,
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "name": "get_runtime_profile"
-    },
-    {
-      "description": "Actual call graph from runtime traces (vs static analysis). Shows observed call paths with call counts and latency. Requires OTLP trace ingestion. Read-only, queries external runtime data. For static call graph use get_call_graph instead. Returns JSON: { root, calls: [{ symbol, count, latency }] }.",
-      "inputSchema": {
-        "properties": {
-          "depth": {
-            "description": "Max traversal depth (default 3)",
-            "maximum": 10,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "fqn": {
-            "description": "Fully qualified name as root",
-            "maxLength": 512,
-            "type": "string"
-          },
-          "since": {
-            "description": "ISO8601 start time (default: 24h ago)",
-            "maxLength": 64,
-            "type": "string"
-          },
-          "symbol_id": {
-            "description": "Symbol ID as root",
-            "maxLength": 512,
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "name": "get_runtime_call_graph"
-    },
-    {
-      "description": "Per-route analytics: request count, error rate, latency, caller services. Requires OTLP trace ingestion. Read-only, queries external runtime data. Use to understand endpoint performance and traffic. Returns JSON: { uri, method, requestCount, errorRate, latency, callerServices }.",
-      "inputSchema": {
-        "properties": {
-          "method": {
-            "description": "HTTP method filter",
-            "maxLength": 10,
-            "type": "string"
-          },
-          "since": {
-            "description": "ISO8601 start time (default: 24h ago)",
-            "maxLength": 64,
-            "type": "string"
-          },
-          "uri": {
-            "description": "Route URI (e.g. \"/api/users/{id}\")",
-            "maxLength": 512,
-            "type": "string"
-          }
-        },
-        "required": ["uri"],
-        "type": "object"
-      },
-      "name": "get_endpoint_analytics"
-    },
-    {
-      "description": "Which external services (databases, caches, APIs, queues) does this code actually call at runtime. Based on OTLP traces. Read-only, queries external runtime data. Use to discover actual runtime dependencies vs static analysis. Returns JSON: { dependencies: [{ type, name, callCount }] }.",
-      "inputSchema": {
-        "properties": {
-          "file_path": {
-            "description": "File path",
-            "maxLength": 512,
-            "type": "string"
-          },
-          "fqn": {
-            "description": "Fully qualified name",
-            "maxLength": 512,
-            "type": "string"
-          },
-          "symbol_id": {
-            "description": "Symbol ID",
-            "maxLength": 512,
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "name": "get_runtime_deps"
-    },
-    {
-      "description": "List Hermes Agent (NousResearch) sessions visible on this machine. Scans $HERMES_HOME (default ~/.hermes) for state.db plus any profiles/<name>/state.db. Hermes conversations are GLOBAL — results are NOT filtered by the current project. Read-only. Returns JSON: { enabled, sessions: [{ sessionId, sourcePath, profile, lastActivity, sizeBytes }], total }.",
-      "inputSchema": {
-        "properties": {
-          "home_override": {
-            "description": "Override HERMES_HOME resolution (bypasses $HERMES_HOME env)",
-            "maxLength": 1024,
-            "type": "string"
-          },
-          "limit": {
-            "description": "Max sessions to return, most recently active first (default: 100)",
-            "maximum": 500,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "profile": {
-            "description": "Scope discovery to a single profile under <home>/profiles/<name>/",
-            "maxLength": 128,
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "name": "discover_hermes_sessions"
-    },
-    {
-      "description": "Map a business question to domain taxonomy → returns domain ownership and relevance scores (no source code). Use when you need to know WHICH DOMAIN owns specific functionality. For actual source code use get_feature_context instead. Read-only. Returns JSON: { symbols: [{ symbol_id, domain, relevance }] }.",
-      "inputSchema": {
-        "properties": {
-          "limit": {
-            "description": "Max symbols to return (default 15)",
-            "maximum": 50,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "query": {
-            "description": "Business-level question about the codebase",
-            "maxLength": 500,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": ["query"],
-        "type": "object"
-      },
-      "name": "query_by_intent"
-    },
-    {
-      "description": "Get hierarchical map of business domains with key symbols per domain. Auto-builds domain taxonomy on first call using heuristic classification. Use to understand business domain boundaries. For specific domain code use get_domain_context instead. Read-only. Returns JSON: { domains: [{ name, children, symbols }] }.",
-      "inputSchema": {
-        "properties": {
-          "depth": {
-            "description": "Max taxonomy depth (default 3)",
-            "maximum": 5,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "include_symbols": {
-            "description": "Include top symbols per domain (default true)",
-            "type": "boolean"
-          },
-          "symbols_per_domain": {
-            "description": "Max symbols per domain (default 5)",
-            "maximum": 20,
-            "minimum": 1,
-            "type": "integer"
-          }
-        },
-        "type": "object"
-      },
-      "name": "get_domain_map"
-    },
-    {
-      "description": "Get all code related to a specific business domain. Supports \"parent/child\" notation (e.g. \"payments/refunds\"). Use to explore code within a domain boundary. For the full domain taxonomy use get_domain_map instead. Read-only. Returns JSON: { domain, symbols: [{ symbol_id, name, file, source }], relatedDomains }.",
-      "inputSchema": {
-        "properties": {
-          "domain": {
-            "description": "Domain name (e.g. \"payments\" or \"payments/refunds\")",
-            "maxLength": 256,
-            "minLength": 1,
-            "type": "string"
-          },
-          "include_related": {
-            "description": "Include symbols from related domains (default false)",
-            "type": "boolean"
-          },
-          "token_budget": {
-            "description": "Token budget for source context (default 4000)",
-            "maximum": 16000,
-            "minimum": 500,
-            "type": "integer"
-          }
-        },
-        "required": ["domain"],
-        "type": "object"
-      },
-      "name": "get_domain_context"
-    },
-    {
-      "description": "Show which business domains depend on which. Based on edges between symbols in different domains. Use to understand domain coupling. Read-only. Returns JSON: { dependencies: [{ from, to, edgeCount }] }.",
-      "inputSchema": {
-        "properties": {
-          "domain": {
-            "description": "Focus on a specific domain (default: all)",
-            "maxLength": 256,
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "name": "get_cross_domain_deps"
-    },
-    {
-      "description": "Trace how named symbols relate in the dependency graph → returns subgraph + Mermaid diagram. Input is NATURAL LANGUAGE only — NOT SQL. Must contain symbol/class names (e.g. \"How does AuthService reach Database?\", \"What depends on UserModel?\", \"trace the flow of LoginHandler\"). SQL-shaped input (SELECT/FROM/WHERE/JOIN…) is rejected with VALIDATION_ERROR — there is no SQL endpoint for the index. Weakly-grounded anchors (single-word collisions with many symbols) are dropped via god-name filter. Use for ad-hoc graph exploration. For structured call graph use get_call_graph instead. Read-only. Returns JSON: { nodes, edges, mermaid, truncated? }.",
-      "inputSchema": {
-        "properties": {
-          "depth": {
-            "description": "Max traversal depth (default 3)",
-            "maximum": 6,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "max_nodes": {
-            "description": "Max nodes in result graph (default 100)",
-            "maximum": 200,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "query": {
-            "description": "Natural-language question about code relationships. SQL is not accepted — use symbol names, e.g. \"what depends on UserModel\".",
-            "maxLength": 500,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": ["query"],
-        "type": "object"
-      },
-      "name": "graph_query"
-    },
-    {
-      "description": "Walk the dependency graph from a starting symbol or file using BFS/DFS, with a hard token budget on the response. Use when you want a structured \"what reaches this from N hops away?\" answer without committing to the call-graph or impact-radius shape. Read-only. Returns JSON: { start, direction, nodes: [{ id, kind, name, depth, edge_type, in_degree }], total_visited, truncated_by_depth, truncated_by_nodes, truncated_by_budget }.",
-      "inputSchema": {
-        "properties": {
-          "direction": {
-            "description": "Direction of traversal (default outgoing — follow what the start node points to).",
-            "enum": ["outgoing", "incoming", "both"],
-            "type": "string"
-          },
-          "edge_types": {
-            "description": "Restrict the walk to these edge types (default: all).",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "max_depth": {
-            "description": "Maximum BFS depth (default 3).",
-            "maximum": 15,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "max_nodes": {
-            "description": "Maximum nodes to visit (default 100).",
-            "maximum": 2000,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "start_file_path": {
-            "description": "File path to start from. Mutually exclusive with start_symbol_id.",
-            "maxLength": 512,
-            "type": "string"
-          },
-          "start_symbol_id": {
-            "description": "Symbol ID to start from. Mutually exclusive with start_file_path.",
-            "maxLength": 512,
-            "type": "string"
-          },
-          "token_budget": {
-            "description": "Approximate token cap on the response (default 4000).",
-            "maximum": 50000,
-            "minimum": 200,
-            "type": "integer"
-          }
-        },
-        "type": "object"
-      },
-      "name": "traverse_graph"
-    },
-    {
-      "description": "Intra-function dataflow analysis: track how each parameter flows through the function body — into which calls, where it gets mutated, and what is returned. Phase 1: single function scope. Use to understand data transformations within a function. For security-focused data flow use taint_analysis instead. Read-only. Returns JSON: { symbol_id, params: [{ name, flows: [{ target, mutated }] }], returnPaths }.",
-      "inputSchema": {
-        "properties": {
-          "depth": {
-            "description": "Max analysis depth for chained calls (default 3)",
-            "maximum": 5,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "direction": {
-            "description": "Analysis direction (default both)",
-            "enum": ["forward", "backward", "both"],
-            "type": "string"
-          },
-          "fqn": {
-            "description": "Fully qualified name of the function/method",
-            "maxLength": 512,
-            "type": "string"
-          },
-          "symbol_id": {
-            "description": "Symbol ID of the function/method to analyze",
-            "maxLength": 512,
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "name": "get_dataflow"
-    },
-    {
-      "description": "Capture the current graph shape (file/symbol counts, edges by type, top in-degree files, communities, exported symbols) under a named label. Use as a checkpoint before/after a refactor; later compare with diff_graph_snapshots. Mutates a single graph_snapshots row; idempotent (re-stamps if name exists). Returns JSON: { id, name, captured_at, summary }.",
-      "inputSchema": {
-        "properties": {
-          "name": {
-            "description": "Stable label for the snapshot, e.g. \"before-refactor\" or \"v1.2.0\".",
-            "maxLength": 128,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": ["name"],
-        "type": "object"
-      },
-      "name": "snapshot_graph"
-    },
-    {
-      "description": "List previously captured graph snapshots, most recent first. Each entry includes its summary so you can inspect counts without diffing. Read-only. Returns JSON: { snapshots: [{ id, name, captured_at, summary }], total }.",
-      "inputSchema": {
-        "properties": {},
-        "type": "object"
-      },
-      "name": "list_graph_snapshots"
-    },
-    {
-      "description": "Compare two named graph snapshots and report deltas in counts, communities, and top in-degree files. Use to track graph evolution over time without git as the axis (e.g. before/after a refactor, week-over-week health). Read-only. Returns JSON: { base, head, files, symbols, symbols_by_kind, edges_by_type, exported_symbols, communities, top_files }.",
-      "inputSchema": {
-        "properties": {
-          "base": {
-            "description": "Snapshot name to compare from.",
-            "maxLength": 128,
-            "minLength": 1,
-            "type": "string"
-          },
-          "head": {
-            "description": "Snapshot name to compare to.",
-            "maxLength": 128,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": ["base", "head"],
-        "type": "object"
-      },
-      "name": "diff_graph_snapshots"
-    },
-    {
-      "description": "Graph-evolution timeline: samples evenly-spaced historical commits (via git log) and reports file-count + commit churn per period, with a short narrative diff marker. Symbol/edge counts reflect the current HEAD only, not reconstructed per historical commit. For point-in-time named checkpoints use snapshot_graph + diff_graph_snapshots instead. Requires git. Read-only. Returns JSON: { since_days, granularity, periods: [{ period, commit, date, file_count, commits_in_period, files_changed, insertions, deletions, narrative }], current: { files, symbols, edges_by_type }, _tier, _methodology }.",
-      "inputSchema": {
-        "properties": {
-          "granularity": {
-            "description": "Bucket size for periods (default: monthly)",
-            "enum": ["daily", "weekly", "monthly"],
-            "type": "string"
-          },
-          "max_periods": {
-            "description": "Cap on number of periods returned, most recent kept (default: 24)",
-            "maximum": 100,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "since_days": {
-            "description": "Git history window in days (default: 90)",
-            "maximum": 3650,
-            "minimum": 1,
-            "type": "integer"
-          }
-        },
-        "type": "object"
-      },
-      "name": "get_graph_timeline"
-    },
-    {
-      "description": "Export the dependency graph in formats external tools understand. Supports GraphML (Gephi/yEd/NetworkX), Cypher (Neo4j import script), and Obsidian (markdown vault with [[wikilinks]]). Use to crunch the graph in tools that already exist — Cypher queries, betweenness-centrality in NetworkX, vault navigation. For interactive HTML use visualize_graph; for Mermaid/DOT diagrams use get_dependency_diagram. Read-only. Returns JSON: { format, content, node_count, edge_count }.",
-      "inputSchema": {
-        "properties": {
-          "format": {
-            "description": "Export format. graphml=Gephi/yEd, cypher=Neo4j, obsidian=markdown vault.",
-            "enum": ["graphml", "cypher", "obsidian"],
-            "type": "string"
-          },
-          "max_nodes": {
-            "description": "Cap on exported nodes (default 5000). Beyond ~50k Gephi struggles.",
-            "maximum": 50000,
-            "minimum": 1,
-            "type": "integer"
-          }
-        },
-        "required": ["format"],
-        "type": "object"
-      },
-      "name": "export_graph"
-    },
-    {
-      "description": "Open interactive HTML graph in browser showing file/symbol dependencies. Supports force/hierarchical/radial layouts, community coloring. Use granularity=symbol to see individual functions/classes/methods as nodes instead of files. Writes an HTML file to disk. For static Mermaid/DOT output use get_dependency_diagram instead. Returns JSON: { outputPath, nodes, edges }.",
-      "inputSchema": {
-        "properties": {
-          "color_by": {
-            "description": "Node coloring strategy (default community)",
-            "enum": ["community", "language", "framework_role"],
-            "type": "string"
-          },
-          "depth": {
-            "description": "Max hops from scope (default 2)",
-            "maximum": 5,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "granularity": {
-            "description": "Node granularity: file (default) or symbol (functions/classes/methods)",
-            "enum": ["file", "symbol"],
-            "type": "string"
-          },
-          "hide_isolated": {
-            "description": "Hide nodes with no edges (default: true — removes disconnected ring)",
-            "type": "boolean"
-          },
-          "include_bottlenecks": {
-            "description": "Annotate edges with bottleneckScore/isBridge and nodes with isArticulation (file granularity only). Default false.",
-            "type": "boolean"
-          },
-          "include_edges": {
-            "description": "Filter edge types (default: all)",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "layout": {
-            "description": "Graph layout algorithm (default force)",
-            "enum": ["force", "hierarchical", "radial"],
-            "type": "string"
-          },
-          "max_files": {
-            "description": "Max seed files for file-level graph (default 10000)",
-            "maximum": 100000,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "max_nodes": {
-            "description": "Max viz nodes for symbol-level graph (default 100000)",
-            "maximum": 100000,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "output": {
-            "description": "Output file path (default: /tmp/trace-mcp-graph.html)",
-            "maxLength": 512,
-            "type": "string"
-          },
-          "scope": {
-            "description": "Scope: file path, directory (e.g. \"src/\"), or \"project\"",
-            "maxLength": 512,
-            "minLength": 1,
-            "type": "string"
-          },
-          "symbol_kinds": {
-            "description": "Filter symbol kinds when granularity=symbol (e.g. [\"function\",\"class\",\"method\"])",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          }
-        },
-        "required": ["scope"],
-        "type": "object"
-      },
-      "name": "visualize_graph"
-    },
-    {
-      "description": "Render dependency diagram for a file/directory path as Mermaid or DOT. Input: a path like \"src/tools/\" — not a question. Trims to max_nodes most important nodes. Read-only. For interactive HTML visualization use visualize_graph instead. Returns JSON: { format, diagram, nodes, edges }.",
-      "inputSchema": {
-        "properties": {
-          "depth": {
-            "description": "Max hops from scope (default 2)",
-            "maximum": 5,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "format": {
-            "description": "Output format (default mermaid)",
-            "enum": ["mermaid", "dot"],
-            "type": "string"
-          },
-          "max_nodes": {
-            "description": "Max nodes in diagram (default 30)",
-            "maximum": 100,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "scope": {
-            "description": "Scope: file path, directory, or \"project\"",
-            "maxLength": 512,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": ["scope"],
-        "type": "object"
-      },
-      "name": "get_dependency_diagram"
-    },
-    {
       "description": "Full-text search across all indexed files. Supports regex, glob file patterns, language filter. Use for finding strings, comments, TODOs, config values, error messages — anything not captured as a symbol. Skips .env files: secret values are never searched or returned, use get_env_vars for env keys. For symbol search (functions, classes) use search instead. Read-only. Returns JSON: { files: [{ file, language, hits: [{ line, column, match, context }] }], total_matches } — hits grouped per file, so a long path is paid once. Pass `grouping: \"flat\"` for the ungrouped matches[] shape.",
       "inputSchema": {
         "properties": {
@@ -3026,175 +1049,9 @@
       "name": "search_text"
     },
     {
-      "description": "Heuristic bug-risk triage: ranks files by git churn, fix-commit ratio, complexity, coupling, PageRank, and author count — a prioritization heuristic, NOT a validated predictor (calibration notes in the response's _methodology field). Cached 1h; refresh=true to recompute. Requires git. Use to prioritize where to look, not to certify a file as buggy. For complexity+churn only use get_risk_hotspots, for one file's trend over time get_file_health_timeline. Read-only. Returns JSON: { predictions: [{ file, score, risk, confidence_level, signals }], total }.",
-      "inputSchema": {
-        "properties": {
-          "file_pattern": {
-            "description": "Filter files containing this substring",
-            "maxLength": 256,
-            "type": "string"
-          },
-          "limit": {
-            "description": "Max results (default: 50)",
-            "maximum": 200,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "min_score": {
-            "description": "Min bug probability score to include (default: 0)",
-            "maximum": 1,
-            "minimum": 0,
-            "type": "number"
-          },
-          "refresh": {
-            "description": "Force recomputation (default: false)",
-            "type": "boolean"
-          }
-        },
-        "type": "object"
+      "_meta": {
+        "anthropic/alwaysLoad": true
       },
-      "name": "predict_bugs"
-    },
-    {
-      "description": "Detect architectural drift: cross-module co-change anomalies (files in different modules that always change together) and shotgun surgery patterns (commits touching 3+ modules). Requires git. Use to identify hidden coupling across modules. For file-pair co-changes use get_co_changes instead. Read-only. Returns JSON: { anomalies, shotgunSurgery, total }.",
-      "inputSchema": {
-        "properties": {
-          "min_confidence": {
-            "description": "Min Jaccard confidence for co-change anomalies (default: 0.3)",
-            "maximum": 1,
-            "minimum": 0,
-            "type": "number"
-          },
-          "since_days": {
-            "description": "Analyze commits from last N days (default: 180)",
-            "maximum": 9007199254740991,
-            "minimum": 1,
-            "type": "integer"
-          }
-        },
-        "type": "object"
-      },
-      "name": "detect_drift"
-    },
-    {
-      "description": "Per-module tech debt score (A–F grade) combining: complexity, coupling instability, test coverage gaps, and git churn. Includes actionable recommendations. Use for architecture review and prioritizing cleanup. Read-only. Returns JSON: { modules: [{ module, grade, score, factors, recommendations }] }.",
-      "inputSchema": {
-        "properties": {
-          "module": {
-            "description": "Focus on a specific module path (e.g. \"src/tools\")",
-            "maxLength": 256,
-            "type": "string"
-          },
-          "refresh": {
-            "description": "Force recomputation (default: false)",
-            "type": "boolean"
-          }
-        },
-        "type": "object"
-      },
-      "name": "get_tech_debt"
-    },
-    {
-      "description": "Before modifying a file or symbol, predict risk level (low/medium/high/critical) with contributing factors and recommended mitigations. Combines blast radius, complexity, git churn, test coverage, and coupling. Use as a quick risk check. For full impact report with affected tests and dependents use get_change_impact instead. Read-only. Returns JSON: { risk, level, factors: [{ name, value }], mitigations }.",
-      "inputSchema": {
-        "properties": {
-          "file_path": {
-            "description": "File path to assess",
-            "maxLength": 512,
-            "type": "string"
-          },
-          "symbol_id": {
-            "description": "Symbol ID to assess",
-            "maxLength": 512,
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "name": "assess_change_risk"
-    },
-    {
-      "description": "Time-series health metrics for a file or module: bug score, complexity, coupling, churn over time. Populated by predict_bugs runs. Use to track if a module is improving or degrading. Read-only. Returns JSON: { dataPoints: [{ date, bugScore, complexity, coupling, churn }] }.",
-      "inputSchema": {
-        "properties": {
-          "file_path": {
-            "description": "File path to check",
-            "maxLength": 512,
-            "type": "string"
-          },
-          "limit": {
-            "description": "Max data points (default: 50)",
-            "maximum": 100,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "module": {
-            "description": "Module path prefix to check",
-            "maxLength": 256,
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "name": "get_health_trends"
-    },
-    {
-      "description": "Aggregates get_complexity_trend, get_coupling_trend, and get_git_churn into one per-file time series: complexity, coupling, and a lightweight risk_score per historical snapshot, plus a whole-window churn summary. Answers \"is this file getting healthier or worse\" in one call. For cross-file bug-risk ranking use predict_bugs instead. Requires git. Read-only. Returns JSON: { file, current, historical: [{ date, commit, max_cyclomatic, avg_cyclomatic, ca, ce, instability, risk_score }], churn, trend }.",
-      "inputSchema": {
-        "properties": {
-          "file_path": {
-            "description": "File path to analyze",
-            "maxLength": 512,
-            "minLength": 1,
-            "type": "string"
-          },
-          "since_days": {
-            "description": "Git history window in days (default: 90)",
-            "maximum": 3650,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "snapshots": {
-            "description": "Number of historical snapshots to sample (default: 6)",
-            "maximum": 20,
-            "minimum": 2,
-            "type": "integer"
-          }
-        },
-        "required": ["file_path"],
-        "type": "object"
-      },
-      "name": "get_file_health_timeline"
-    },
-    {
-      "description": "List all detected monorepo workspaces with file counts, symbol counts, and languages. Returns dependency graph between workspaces showing cross-workspace imports. Use for monorepo structure overview. For impact of changes on other workspaces use get_cross_workspace_impact instead. Read-only. Returns JSON: { workspaces: [{ name, files, symbols, languages }], dependencies }.",
-      "inputSchema": {
-        "properties": {
-          "include_dependencies": {
-            "description": "Include cross-workspace dependency graph (default: true)",
-            "type": "boolean"
-          }
-        },
-        "type": "object"
-      },
-      "name": "get_workspace_map"
-    },
-    {
-      "description": "Show which workspaces are affected by changes in a given workspace. Lists all cross-workspace edges, affected symbols, and the public API surface consumed by other workspaces. Use before modifying shared code in a monorepo. Read-only. Returns JSON: { workspace, public_api, consumed_by, depends_on, cross_workspace_edges }.",
-      "inputSchema": {
-        "properties": {
-          "workspace": {
-            "description": "Workspace name to analyze",
-            "maxLength": 256,
-            "type": "string"
-          }
-        },
-        "required": ["workspace"],
-        "type": "object"
-      },
-      "name": "get_cross_workspace_impact"
-    },
-    {
       "annotations": {
         "destructiveHint": false,
         "idempotentHint": true,
@@ -3209,95 +1066,9 @@
       "name": "get_index_health"
     },
     {
-      "annotations": {
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": false,
-        "readOnlyHint": false
+      "_meta": {
+        "anthropic/alwaysLoad": true
       },
-      "description": "Trigger (re)indexing of the project or a subdirectory. Mutates the local index (SQLite). Use after major file changes; for single-file updates prefer register_edit instead. The optional `postprocess` flag controls how much work runs after raw symbol extraction: \"full\" (default) does everything; \"minimal\" skips LSP enrichment + env-var scan + git history snapshots (~30-50% faster on warm CI runs); \"none\" also skips edge resolution and gives you raw symbols only. Idempotent — safe to re-run. Returns JSON: { status, totalFiles, indexed, skipped, errors, durationMs, postprocess }.",
-      "inputSchema": {
-        "properties": {
-          "force": {
-            "description": "Skip hash check and reindex all files",
-            "type": "boolean"
-          },
-          "path": {
-            "description": "Subdirectory to index (default: project root)",
-            "maxLength": 512,
-            "type": "string"
-          },
-          "postprocess": {
-            "description": "Postprocess level. full = everything (default). minimal = skips LSP/env/snapshots. none = also skips edge resolution.",
-            "enum": ["full", "minimal", "none"],
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "name": "reindex"
-    },
-    {
-      "annotations": {
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": false,
-        "readOnlyHint": false
-      },
-      "description": "Precompute and cache symbol embeddings for semantic / hybrid search. Also computed lazily on first semantic query — call this once after a fresh index to avoid that latency spike. Requires an AI provider (ollama/openai) enabled in config. force=true recomputes all embeddings. Mutates the vector store; idempotent. Returns JSON: { status, indexed_this_run, total_embedded, coverage_pct, duration_ms }. Failed batches return status \"error\" with a diagnostic and failed_batches count, never a silent 0-coverage \"completed\".",
-      "inputSchema": {
-        "properties": {
-          "batch_size": {
-            "description": "Symbols per embedding API batch (default 50)",
-            "maximum": 500,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "force": {
-            "description": "Drop existing embeddings and re-embed everything (default false — incremental)",
-            "type": "boolean"
-          }
-        },
-        "type": "object"
-      },
-      "name": "embed_repo"
-    },
-    {
-      "annotations": {
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": false,
-        "readOnlyHint": true
-      },
-      "description": "Read-only structural check of the local SQLite index: SQLite integrity_check, foreign-key violations, required-table presence, FTS5 integrity-check, embedding dimension consistency, orphan embedding detection, and missing-on-disk file check. Returns a check-by-check report with status (ok/warn/error) and a suggested repair mode for any non-ok finding. Never writes. Use as a preflight before reindex/embed_repo or when search is misbehaving. Returns JSON: { ok, status, checks: [{ name, status, detail, count?, suggested_repair? }] }.",
-      "inputSchema": {
-        "properties": {},
-        "type": "object"
-      },
-      "name": "verify_index"
-    },
-    {
-      "annotations": {
-        "destructiveHint": true,
-        "idempotentHint": true,
-        "openWorldHint": false,
-        "readOnlyHint": false
-      },
-      "description": "Apply a targeted repair to the local SQLite index. Modes: drop-orphans (delete embedding rows whose symbol_id no longer exists), drop-vec (drop the entire vector store — search falls back to BM25; embed_repo rebuilds), rebuild-fts (drop and reload symbols_fts from the symbols table). Each mode runs in a transaction so a partial failure leaves the DB unchanged. DESTRUCTIVE — verify_index first to find out which mode is needed. Returns JSON: { mode, ok, detail, affected }.",
-      "inputSchema": {
-        "properties": {
-          "mode": {
-            "description": "Repair mode — see tool description for what each mode does.",
-            "enum": ["drop-orphans", "drop-vec", "rebuild-fts"],
-            "type": "string"
-          }
-        },
-        "required": ["mode"],
-        "type": "object"
-      },
-      "name": "repair_index"
-    },
-    {
       "annotations": {
         "destructiveHint": false,
         "idempotentHint": true,
@@ -3320,31 +1091,9 @@
       "name": "register_edit"
     },
     {
-      "annotations": {
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": false,
-        "readOnlyHint": true
+      "_meta": {
+        "anthropic/alwaysLoad": true
       },
-      "description": "Single-call orientation context (~150 tokens). Returns project shape, top 3 risk hotspots, top 3 PageRank-central files, top 3 communities, and 3-5 task-routed next-tool suggestions. Use at session start instead of chaining get_project_map + get_pagerank + get_risk_hotspots + get_communities. The optional `task` argument biases the suggestions toward review / refactor / debug / add_feature / understand. Read-only. Returns JSON: { project, health, communities, next_steps }.",
-      "inputSchema": {
-        "properties": {
-          "intent": {
-            "description": "Explicit intent override. Wins over keyword inference from `task`.",
-            "enum": ["understand", "review", "refactor", "debug", "add_feature"],
-            "type": "string"
-          },
-          "task": {
-            "description": "What you are about to do — drives next_steps ranking. Omit for the \"understand\" suggestion set.",
-            "maxLength": 500,
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "name": "get_minimal_context"
-    },
-    {
       "annotations": {
         "destructiveHint": false,
         "idempotentHint": true,
@@ -3370,635 +1119,45 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "List environment variable keys from .env files with inferred value types/formats. Never exposes actual values — only keys, types, and formats (url/email/ip/path/uuid/json/base64/csv/dsn/etc). Safe for secrets. Pass `redacted: true` with `file` for a line-by-line redacted view of one file (keys + type hints, no values, preserves order/comments). Returns JSON grouped by file: { [file]: [{ key, type, format, comment }] }.",
+      "description": "Execute type-checker (tsc, mypy, pyright) and map errors to enclosing AST symbols. Read-only.",
       "inputSchema": {
         "properties": {
-          "file": {
-            "description": "Filter by specific .env file path",
-            "maxLength": 512,
+          "checker": {
+            "description": "Checker (tsc, mypy, pyright)",
+            "enum": ["tsc", "mypy", "pyright"],
             "type": "string"
           },
-          "pattern": {
-            "description": "Filter keys by pattern (e.g. \"DB_\" or \"REDIS\")",
-            "maxLength": 256,
-            "type": "string"
-          },
-          "redacted": {
-            "description": "Return a line-by-line redacted text view of the file (keys + type hints, no values). Requires `file`.",
-            "type": "boolean"
-          }
-        },
-        "type": "object"
-      },
-      "name": "get_env_vars"
-    },
-    {
-      "annotations": {
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": false,
-        "readOnlyHint": true
-      },
-      "description": "List projects registered with trace-mcp (~/.trace/registry.json) — the roots call_project_tool accepts. Use to query a project other than the one this session is attached to. Subprojects nested inside those roots are not valid targets, so they are opt-in via include_subprojects. Read-only. Returns JSON: { projects: [{ root, name, type, lastIndexed }], subprojects?: [{ name, repo_root, project_root }], total }.",
-      "inputSchema": {
-        "properties": {
-          "include_subprojects": {
-            "description": "Also list subprojects nested in registered roots (default false).",
-            "type": "boolean"
-          }
-        },
-        "type": "object"
-      },
-      "name": "list_projects"
-    },
-    {
-      "annotations": {
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": false,
-        "readOnlyHint": true
-      },
-      "description": "Relay a trace-mcp tool call to a DIFFERENT registered project than this session's own (cross-project dispatch). Use list_projects first to find valid `project` roots. The named `tool` runs with its normal schema/contract against the target project's already-indexed data — no new indexing or file watching is started for it. Read-only relay (mutating tools still run their own normal effects on the TARGET project). Returns JSON: the target tool's own response verbatim, or `{ error: { code, message, data } }` when `project` isn't registered or `tool` isn't a known tool name.",
-      "inputSchema": {
-        "properties": {
-          "args": {
-            "additionalProperties": {},
-            "description": "Arguments to pass to the target tool (default: {})",
-            "propertyNames": {
-              "type": "string"
-            },
-            "type": "object"
-          },
-          "project": {
-            "description": "Absolute root path of a registered project (see list_projects)",
-            "maxLength": 1024,
-            "minLength": 1,
-            "type": "string"
-          },
-          "tool": {
-            "description": "Name of a trace-mcp tool to run against that project (e.g. \"search\", \"get_symbol\")",
-            "maxLength": 128,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": ["project", "tool"],
-        "type": "object"
-      },
-      "name": "call_project_tool"
-    },
-    {
-      "annotations": {
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": false,
-        "readOnlyHint": true
-      },
-      "description": "Per-file git churn: commits, unique authors, frequency, volatility assessment. Requires git. Use to identify frequently-changed files. For combined churn+complexity hotspots use get_risk_hotspots instead. Read-only. Returns JSON: { results: [{ file, commits, authors, frequency, volatility }], total }. Set `output_format: \"toon\"` for lossless, cheaper tabular encoding.",
-      "inputSchema": {
-        "properties": {
-          "file_pattern": {
-            "description": "Filter files containing this substring",
-            "maxLength": 256,
-            "type": "string"
-          },
-          "limit": {
-            "description": "Max results (default: 50)",
-            "maximum": 500,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "output_format": {
-            "description": "Output format: \"json\" (default), \"markdown\" (tool-specific), or \"toon\" (30-60% fewer tokens on tabular data).",
-            "enum": ["json", "markdown", "toon"],
-            "type": "string"
-          },
-          "since_days": {
-            "description": "Analyze commits from last N days (default: all history)",
-            "maximum": 9007199254740991,
-            "minimum": 1,
-            "type": "integer"
-          }
-        },
-        "type": "object"
-      },
-      "name": "get_git_churn"
-    },
-    {
-      "annotations": {
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": false,
-        "readOnlyHint": true
-      },
-      "description": "Code hotspots: files with both high complexity AND high git churn (Adam Tornhill methodology). Score = complexity × log(1 + commits). Heuristic triage, not validated (calibration notes in _methodology). Requires git. For per-file bug-risk triage use predict_bugs instead. Read-only. Returns JSON: { hotspots: [{ file, score, max_cyclomatic, commits, assessment, confidence_level }], total }. Supports `output_format: \"toon\"`.",
-      "inputSchema": {
-        "properties": {
-          "limit": {
-            "description": "Max results (default: 20)",
-            "maximum": 100,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "min_cyclomatic": {
-            "description": "Min cyclomatic complexity to consider (default: 3)",
-            "maximum": 9007199254740991,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "output_format": {
-            "description": "Output format: \"json\" (default), \"markdown\" (tool-specific), or \"toon\" (30-60% fewer tokens on tabular data).",
-            "enum": ["json", "markdown", "toon"],
-            "type": "string"
-          },
-          "since_days": {
-            "description": "Git churn window in days (default: 90)",
-            "maximum": 9007199254740991,
-            "minimum": 1,
-            "type": "integer"
-          }
-        },
-        "type": "object"
-      },
-      "name": "get_risk_hotspots"
-    },
-    {
-      "annotations": {
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": false,
-        "readOnlyHint": true
-      },
-      "description": "Dead code detection. Modes: \"multi-signal\" (default) combines import graph, call graph, and barrel-export analysis with confidence scores; \"reachability\" runs forward BFS from auto-detected entry points — stricter when entry points are enumerable; \"exports_only\" is the fast export-keyword-only scan. Pass entry_points for custom roots. To remove detected code use remove_dead_code. Read-only. Returns JSON: { dead_symbols: [{ symbol_id, name, file, confidence, signals }], total }.",
-      "inputSchema": {
-        "properties": {
-          "entry_points": {
-            "description": "[reachability mode] Extra entry-point file paths (repo-relative)",
-            "items": {
-              "maxLength": 512,
-              "type": "string"
-            },
-            "maxItems": 200,
-            "type": "array"
-          },
-          "file_pattern": {
-            "description": "Filter by file glob pattern (e.g. \"src/tools/%\")",
-            "maxLength": 512,
-            "type": "string"
-          },
-          "limit": {
-            "description": "Max results (default: 25, or 100 for exports_only)",
-            "maximum": 500,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "mode": {
-            "description": "Detection algorithm (default: multi-signal)",
-            "enum": ["multi-signal", "reachability", "exports_only"],
-            "type": "string"
-          },
-          "threshold": {
-            "description": "[multi-signal mode] Min confidence to report (default: 0.5 = at least 2 of 3 signals)",
-            "maximum": 1,
-            "minimum": 0,
-            "type": "number"
-          }
-        },
-        "type": "object"
-      },
-      "name": "get_dead_code"
-    },
-    {
-      "annotations": {
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": false,
-        "readOnlyHint": true
-      },
-      "description": "Scan project files for OWASP Top-10 vulnerabilities (SQLi, XSS, command injection, path traversal, hardcoded secrets, insecure crypto, open redirects, SSRF — reported with CWE IDs). Skips test files. Low-confidence findings are held back by default and counted in suppressed_low_confidence — pass include_low_confidence to see them. For data-flow analysis use taint_analysis. Read-only. Returns JSON: { findings: [{ rule, severity, cwe, file, line, message }], total, summary, suppressed_low_confidence }.",
-      "inputSchema": {
-        "properties": {
-          "include_low_confidence": {
-            "description": "Also report weakly-grounded \"low\" confidence findings (default: false — the main scanner-noise source).",
-            "type": "boolean"
-          },
-          "output_format": {
-            "description": "\"json\" (default, native finding shape) or \"sarif\" (2.1.0 log) for GitHub/GitLab/Azure code-scanning ingestion.",
-            "enum": ["json", "sarif"],
-            "type": "string"
-          },
-          "rules": {
-            "description": "Rules to apply (use [\"all\"] for full scan)",
-            "items": {
-              "enum": [
-                "sql_injection",
-                "xss",
-                "command_injection",
-                "path_traversal",
-                "hardcoded_secrets",
-                "insecure_crypto",
-                "open_redirect",
-                "ssrf",
-                "all"
-              ],
-              "type": "string"
-            },
-            "minItems": 1,
-            "type": "array"
-          },
-          "scope": {
-            "description": "Directory to scan (default: whole project)",
-            "maxLength": 512,
-            "type": "string"
-          },
-          "severity_threshold": {
-            "description": "Minimum severity to report (default: low)",
-            "enum": ["critical", "high", "medium", "low"],
-            "type": "string"
-          }
-        },
-        "required": ["rules"],
-        "type": "object"
-      },
-      "name": "scan_security"
-    },
-    {
-      "annotations": {
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": false,
-        "readOnlyHint": true
-      },
-      "description": "Detect performance & design antipatterns: N+1 queries, missing eager loading, unbounded queries, event listener leaks, circular ORM association cycles, missing FK indexes, memory leaks, god classes (>=25 methods or >=500 LOC), long methods (>=60 LOC), long parameter lists (>=6), deep nesting (>=5). ORM-scoped signals need an active ORM plugin; size/complexity detectors run on every symbol. For import cycles use get_circular_imports; for TODOs/debug artifacts use scan_code_smells; for security use scan_security. Read-only. Returns JSON: { findings: [{ category, severity, file, line, message, suggestion }], total }.",
-      "inputSchema": {
-        "properties": {
-          "category": {
-            "description": "Antipattern categories to check (default: all)",
-            "items": {
-              "enum": [
-                "n_plus_one_risk",
-                "missing_eager_load",
-                "unbounded_query",
-                "event_listener_leak",
-                "circular_dependency",
-                "missing_index",
-                "memory_leak",
-                "god_class",
-                "long_method",
-                "long_parameter_list",
-                "deep_nesting"
-              ],
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "file_pattern": {
-            "description": "Filter to files matching this pattern",
-            "maxLength": 512,
-            "type": "string"
-          },
-          "limit": {
-            "description": "Max findings to return (default: 100)",
-            "maximum": 500,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "output_format": {
-            "description": "\"json\" (default, native finding shape) or \"sarif\" (2.1.0 log) for code-scanning ingestion.",
-            "enum": ["json", "sarif"],
-            "type": "string"
-          },
-          "severity_threshold": {
-            "description": "Minimum severity to report (default: low)",
-            "enum": ["critical", "high", "medium", "low"],
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "name": "detect_antipatterns"
-    },
-    {
-      "annotations": {
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": false,
-        "readOnlyHint": true
-      },
-      "description": "Find deferred work and shortcuts: TODO/FIXME/HACK/XXX comments, empty functions & stubs, hardcoded values (IPs, URLs, credentials, magic numbers), and per-language debug artifacts (console.log, debugger, var_dump, pdb.set_trace, etc). Combines comment scanning, symbol body analysis, and false-positive filtering — surfaces more than grep alone. Use for code quality audits / pre-release checks. For performance antipatterns use detect_antipatterns; for security use scan_security. Read-only. Returns JSON: { findings: [{ category, priority, file, line, message }], total, summary }.",
-      "inputSchema": {
-        "properties": {
-          "category": {
-            "description": "Categories to scan (default: all)",
-            "items": {
-              "enum": ["todo_comment", "empty_function", "hardcoded_value", "debug_artifact"],
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "include_tests": {
-            "description": "Include test files in scan (default: false)",
-            "type": "boolean"
-          },
-          "limit": {
-            "description": "Max findings to return (default: 200)",
-            "maximum": 1000,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "priority_threshold": {
-            "description": "Minimum priority to report (default: low)",
-            "enum": ["high", "medium", "low"],
-            "type": "string"
-          },
-          "scope": {
-            "description": "Directory to scan (default: whole project)",
-            "maxLength": 512,
-            "type": "string"
-          },
-          "tags": {
-            "description": "Filter TODO comments by tag (e.g. [\"FIXME\",\"HACK\"]). Only applies to todo_comment category",
-            "items": {
-              "maxLength": 64,
-              "type": "string"
-            },
-            "type": "array"
-          }
-        },
-        "type": "object"
-      },
-      "name": "scan_code_smells"
-    },
-    {
-      "annotations": {
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": false,
-        "readOnlyHint": true
-      },
-      "description": "Find Type-2 AST clones: functions/methods with identical structure after normalizing identifiers and literals (tree-sitter parse + AST subtree hash). Unlike check_duplication (name/signature similarity), this finds structurally identical bodies — prime DRY-refactor candidates. Supports TypeScript, JavaScript, Python, Ruby, Go, Java, Rust, PHP, C, C++, C#, Swift, Kotlin, Scala, Elixir. Read-only. Returns JSON: { groups: [{ hash, size, loc, symbols: [{ symbol_id, name, file, line_start, line_end }] }], total_groups, total_duplicated_symbols, files_scanned, symbols_scanned }.",
-      "inputSchema": {
-        "properties": {
-          "file_pattern": {
-            "description": "Filter to files whose path contains this substring",
-            "maxLength": 512,
-            "type": "string"
-          },
-          "limit": {
-            "description": "Max clone groups to return (default: 100)",
-            "maximum": 500,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "min_loc": {
-            "description": "Minimum function body line span to consider (default: 10)",
-            "maximum": 500,
-            "minimum": 3,
-            "type": "integer"
-          },
-          "min_nodes": {
-            "description": "Minimum AST node count to consider (filters trivial clones like one-line getters) (default: 30)",
-            "maximum": 2000,
-            "minimum": 5,
-            "type": "integer"
-          }
-        },
-        "type": "object"
-      },
-      "name": "detect_ast_clones"
-    },
-    {
-      "annotations": {
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": false,
-        "readOnlyHint": true
-      },
-      "description": "Track flow of untrusted data from sources (HTTP params, env vars, file reads) to dangerous sinks (SQL queries, exec, innerHTML, redirects). Framework-aware (Express, Laravel, Django, FastAPI, etc). Reports unsanitized flows with CWE IDs and fixes; prunes flows that provably terminate at a non-string value. Heuristic, regex-based — not a sound dataflow engine, treat as triage. For pattern-based OWASP scanning use scan_security instead. Read-only. Returns JSON: { flows: [{ source, sink, path, sanitized, cwe, suggestion }], total }.",
-      "inputSchema": {
-        "properties": {
-          "include_sanitized": {
-            "description": "Include flows with sanitizers (default: false)",
-            "type": "boolean"
-          },
-          "limit": {
-            "description": "Max flows to return (default: 100)",
-            "maximum": 200,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "scope": {
-            "description": "Directory to scan (default: whole project)",
-            "maxLength": 512,
-            "type": "string"
-          },
-          "sinks": {
-            "description": "Filter by sink kinds (default: all)",
-            "items": {
-              "enum": [
-                "sql_query",
-                "exec",
-                "eval",
-                "innerHTML",
-                "redirect",
-                "file_write",
-                "response_body",
-                "template_raw"
-              ],
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "sources": {
-            "description": "Filter by source kinds (default: all)",
-            "items": {
-              "enum": [
-                "http_param",
-                "http_body",
-                "http_header",
-                "cookie",
-                "env",
-                "file_read",
-                "db_result",
-                "user_input"
-              ],
-              "type": "string"
-            },
-            "type": "array"
-          }
-        },
-        "type": "object"
-      },
-      "name": "taint_analysis"
-    },
-    {
-      "annotations": {
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": false,
-        "readOnlyHint": false
-      },
-      "description": "Generate a Software Bill of Materials (SBOM) from package manifests and lockfiles. Supports npm, Composer, pip, Go, Cargo, Bundler, Maven. Outputs CycloneDX, SPDX, or plain JSON. Includes license compliance warnings for copyleft licenses. Use for supply chain audits or compliance reports. Returns JSON/CycloneDX/SPDX: { components: [{ name, version, license, type }], warnings }.",
-      "inputSchema": {
-        "properties": {
-          "format": {
-            "description": "Output format (default: json)",
-            "enum": ["cyclonedx", "spdx", "json"],
-            "type": "string"
-          },
-          "include_dev": {
-            "description": "Include devDependencies (default: false)",
-            "type": "boolean"
-          },
-          "include_transitive": {
-            "description": "Include transitive dependencies (default: true)",
-            "type": "boolean"
-          }
-        },
-        "type": "object"
-      },
-      "name": "generate_sbom"
-    },
-    {
-      "annotations": {
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": false,
-        "readOnlyHint": true
-      },
-      "description": "Surface non-code knowledge from the index: DB schemas (migrations, ORM models), API specs (routes, OpenAPI endpoints), infrastructure (docker-compose services, K8s resources), CI pipelines (jobs, stages), and config (env vars). All data from the existing index — no extra I/O. Use to discover infrastructure and config artifacts without reading files. Read-only. Returns JSON: { artifacts: [{ category, kind, name, file }], total }.",
-      "inputSchema": {
-        "properties": {
-          "category": {
-            "description": "Filter by artifact category (default: all)",
-            "enum": ["database", "api", "infra", "ci", "config", "all"],
-            "type": "string"
-          },
-          "limit": {
-            "description": "Max results (default: 200)",
-            "maximum": 1000,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "query": {
-            "description": "Text filter on name/kind/file",
-            "maxLength": 256,
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "name": "get_artifacts"
-    },
-    {
-      "annotations": {
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": false,
-        "readOnlyHint": true
-      },
-      "description": "Analyze the impact of updating a package/dependency. Shows all affected files, import references, and generates a PR template with checklist. Use before upgrading a dependency to understand blast radius. Read-only (analysis only, does not modify files). Returns JSON: { package, affectedFiles, importReferences, prTemplate, checklist }.",
-      "inputSchema": {
-        "properties": {
-          "breaking_changes": {
-            "description": "Known breaking changes to include in the report",
-            "items": {
-              "maxLength": 500,
-              "type": "string"
-            },
-            "maxItems": 20,
-            "type": "array"
-          },
-          "from_version": {
-            "description": "Current version",
-            "maxLength": 64,
-            "type": "string"
-          },
-          "package": {
-            "description": "Package name (e.g. \"express\", \"laravel/framework\", \"react\")",
-            "maxLength": 256,
-            "minLength": 1,
-            "type": "string"
-          },
-          "to_version": {
-            "description": "Target version",
-            "maxLength": 64,
-            "type": "string"
-          }
-        },
-        "required": ["package"],
-        "type": "object"
-      },
-      "name": "plan_batch_change"
-    },
-    {
-      "annotations": {
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": false,
-        "readOnlyHint": true
-      },
-      "description": "Get complexity metrics (cyclomatic, max nesting, param count) for symbols in a file or across the project. Use to identify complex code before refactoring. For historical trends use get_complexity_trend instead. Read-only. Returns JSON: { symbols: [{ symbol_id, name, kind, file, line, cyclomatic, max_nesting, param_count }], total }. Set `output_format: \"toon\"` for lossless, cheaper tabular encoding.",
-      "inputSchema": {
-        "properties": {
           "file_path": {
-            "description": "File path to report on (omit for project-wide top complex symbols)",
+            "description": "Filter by file path",
             "maxLength": 512,
             "type": "string"
           },
-          "limit": {
-            "description": "Max results (default: 30)",
-            "maximum": 200,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "min_cyclomatic": {
-            "description": "Min cyclomatic complexity to include (default: 1 for file, 5 for project)",
+          "max_files": {
+            "description": "Max files reported",
             "maximum": 9007199254740991,
             "minimum": 1,
             "type": "integer"
           },
-          "output_format": {
-            "description": "Output format: \"json\" (default), \"markdown\" (tool-specific), or \"toon\" (30-60% fewer tokens on tabular data).",
-            "enum": ["json", "markdown", "toon"],
-            "type": "string"
+          "max_per_file": {
+            "description": "Max errors per file",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
           },
-          "sort_by": {
-            "description": "Sort by metric (default: cyclomatic)",
-            "enum": ["cyclomatic", "nesting", "params"],
-            "type": "string"
+          "reduce_output": {
+            "description": "Shrink long output to a receipt",
+            "type": "boolean"
+          },
+          "timeout_ms": {
+            "description": "Timeout in ms",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
           }
         },
         "type": "object"
       },
-      "name": "get_complexity_report"
-    },
-    {
-      "annotations": {
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": false,
-        "readOnlyHint": true
-      },
-      "description": "Pre-rename collision detection: checks the symbol's own file and all importing files for existing symbols with the target name. Use before apply_rename to verify safety. Read-only (does not modify files). Returns JSON: { safe, conflicts: [{ symbol_id, name, file }] }.",
-      "inputSchema": {
-        "properties": {
-          "symbol_id": {
-            "description": "Symbol ID to rename",
-            "maxLength": 512,
-            "type": "string"
-          },
-          "target_name": {
-            "description": "Proposed new name",
-            "maxLength": 256,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": ["symbol_id", "target_name"],
-        "type": "object"
-      },
-      "name": "check_rename"
+      "name": "get_diagnostics"
     }
   ]
 }

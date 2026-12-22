@@ -16,7 +16,7 @@ pub mod family_memory;
 
 use std::path::PathBuf;
 
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 use trace_core::{Result, TraceError};
 use trace_store::Store;

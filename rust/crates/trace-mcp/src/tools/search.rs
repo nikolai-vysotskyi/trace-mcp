@@ -183,6 +183,10 @@ impl Tool for SearchTool {
         })
     }
 
+    fn supports_toon(&self) -> bool {
+        true
+    }
+
     fn call(&self, ctx: &ToolContext, args: &Value) -> Result<Value> {
         let args = require_object(args)?;
 

@@ -189,7 +189,7 @@
       "input": {
         "ints": [-1, 0, 1, 42],
         "floats": [0.1, 0.25, 1, 2.5, 123456789.12345679],
-        "exps": [100000000000000000000, 1e21, 0.000001, 1e-7, 1.5e-7]
+        "exps": [100000000000000000000, 1e21, 1e-6, 1e-7, 1.5e-7]
       },
       "toon": "ints[4]: -1,0,1,42\nfloats[5]: 0.1,0.25,1,2.5,123456789.12345679\nexps[5]: 100000000000000000000,1e+21,0.000001,1e-7,1.5e-7"
     },
@@ -380,16 +380,32 @@
             "kind": "method",
             "fqn": "AuthService.login",
             "signature": "async login(email: string, password: string): Promise<User | null>",
-            "summary": null,
             "file": "src/auth.ts",
             "line": 26,
-            "score": 4.6878
+            "score": 0.886,
+            "_freshness": "fresh"
           }
         ],
         "total": 1,
-        "search_mode": "single"
+        "search_mode": "fts",
+        "mode": "single",
+        "_meta": {
+          "freshness": {
+            "fresh": 1,
+            "edited_uncommitted": 0,
+            "stale_index": 0,
+            "repo_is_stale": false
+          },
+          "confidence": 1.0,
+          "confidence_signals": {
+            "top1_strength": 1.0,
+            "top_gap": 1.0,
+            "identity_match": 1.0,
+            "freshness": 1.0
+          }
+        }
       },
-      "toon": "items[1]{symbol_id,name,kind,fqn,signature,summary,file,line,score}:\n  \"src/auth.ts::AuthService::login#method\",login,method,AuthService.login,\"async login(email: string, password: string): Promise<User | null>\",null,src/auth.ts,26,4.6878\ntotal: 1\nsearch_mode: single"
+      "toon": "items[1]{symbol_id,name,kind,fqn,signature,file,line,score,_freshness}:\n  \"src/auth.ts::AuthService::login#method\",login,method,AuthService.login,\"async login(email: string, password: string): Promise<User | null>\",src/auth.ts,26,0.886,fresh\ntotal: 1\nsearch_mode: fts\nmode: single\n_meta:\n  freshness:\n    fresh: 1\n    edited_uncommitted: 0\n    stale_index: 0\n    repo_is_stale: false\n  confidence: 1\n  confidence_signals:\n    top1_strength: 1\n    top_gap: 1\n    identity_match: 1\n    freshness: 1"
     }
   ]
 }

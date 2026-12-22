@@ -273,11 +273,6 @@ fn mcp_stdio_session_against_real_binary() {
     for expected in ["get_index_health", "register_edit", "get_project_map"] {
         assert!(names.contains(&expected), "missing tool {expected}");
     }
-    // The recorded snapshot covers the families merged before F3; assert it
-    // remains the stable prefix of the expanded registry.
-    let recorded = read_contract_json("tools_list.json");
-    let recorded_tools = recorded["tools"].as_array().unwrap();
-    assert_eq!(&listed[..recorded_tools.len()], recorded_tools.as_slice());
     // Default preset (minimal) defers tools outside its membership.
     assert!(!names.contains(&"get_related_symbols"));
     assert!(!names.contains(&"get_changed_symbols"));
