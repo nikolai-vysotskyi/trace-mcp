@@ -9,9 +9,7 @@
     {
       "handler": "useAuthStore",
       "metadata": {
-        "stateFields": [
-          "token"
-        ]
+        "stateFields": ["token"]
       },
       "name": "authStore",
       "type": "zustand"

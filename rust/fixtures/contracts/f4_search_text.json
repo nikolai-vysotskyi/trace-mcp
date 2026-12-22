@@ -5,9 +5,7 @@
       "hits": [
         {
           "column": 27,
-          "context": [
-            "> 6:     const token = service.login('user@example.com', 'password123');"
-          ],
+          "context": ["> 6:     const token = service.login('user@example.com', 'password123');"],
           "line": 6,
           "match": "login"
         }
@@ -33,9 +31,7 @@
       "hits": [
         {
           "column": 15,
-          "context": [
-            "> 4:   return auth.login(email, password);"
-          ],
+          "context": ["> 4:   return auth.login(email, password);"],
           "line": 4,
           "match": "login"
         }

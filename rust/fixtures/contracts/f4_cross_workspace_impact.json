@@ -4,10 +4,7 @@
   "depends_on": {
     "app": {
       "count": 2,
-      "symbols": [
-        "formatEmail",
-        "signToken"
-      ]
+      "symbols": ["formatEmail", "signToken"]
     }
   },
   "public_api": [

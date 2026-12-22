@@ -3,11 +3,7 @@
     "description": "Business domain: authentication",
     "name": "authentication"
   },
-  "files": [
-    "src/auth.ts",
-    "src/session.ts",
-    "src/token.ts"
-  ],
+  "files": ["src/auth.ts", "src/session.ts", "src/token.ts"],
   "related_domains": [],
   "symbols": [
     {

@@ -1,7 +1,5 @@
 {
-  "edge_types_used": [
-    "calls"
-  ],
+  "edge_types_used": ["calls"],
   "max_depth": 2,
   "resolution_tiers": {
     "ast_inferred": 7,

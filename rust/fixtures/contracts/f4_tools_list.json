@@ -21,9 +21,7 @@
           "type": "integer"
         }
       },
-      "required": [
-        "component_path"
-      ],
+      "required": ["component_path"],
       "type": "object"
     },
     "name": "get_component_tree"
@@ -43,9 +41,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "url"
-      ],
+      "required": ["url"],
       "type": "object"
     },
     "name": "get_request_flow"
@@ -60,9 +56,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "url"
-      ],
+      "required": ["url"],
       "type": "object"
     },
     "name": "get_middleware_chain"
@@ -77,9 +71,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "module_name"
-      ],
+      "required": ["module_name"],
       "type": "object"
     },
     "name": "get_module_graph"
@@ -94,9 +86,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "service_name"
-      ],
+      "required": ["service_name"],
       "type": "object"
     },
     "name": "get_di_tree"
@@ -119,9 +109,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "screen_name"
-      ],
+      "required": ["screen_name"],
       "type": "object"
     },
     "name": "get_screen_context"
@@ -136,9 +124,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "model_name"
-      ],
+      "required": ["model_name"],
       "type": "object"
     },
     "name": "get_model_context"
@@ -177,11 +163,7 @@
       "properties": {
         "detail_level": {
           "description": "Output verbosity. \"minimal\" saves ~40-60% tokens (drops scores, fqn, signatures, summaries). Use to pick a candidate before get_symbol. Default: \"default\".",
-          "enum": [
-            "minimal",
-            "default",
-            "full"
-          ],
+          "enum": ["minimal", "default", "full"],
           "type": "string"
         },
         "file_path": {
@@ -255,11 +237,7 @@
         },
         "min_confidence": {
           "description": "Minimum confidence when narrowing by symbol_id/fqn. Default: import_and_call. Ignored in file-level mode.",
-          "enum": [
-            "text_match",
-            "import_and_call",
-            "direct_invocation"
-          ],
+          "enum": ["text_match", "import_and_call", "direct_invocation"],
           "type": "string"
         },
         "symbol_id": {
@@ -282,9 +260,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "component_name"
-      ],
+      "required": ["component_name"],
       "type": "object"
     },
     "name": "get_livewire_context"
@@ -299,9 +275,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "resource_name"
-      ],
+      "required": ["resource_name"],
       "type": "object"
     },
     "name": "get_nova_resource"
@@ -348,9 +322,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "service"
-      ],
+      "required": ["service"],
       "type": "object"
     },
     "name": "get_cross_service_impact"
@@ -361,11 +333,7 @@
       "properties": {
         "contract_type": {
           "description": "Filter by contract type",
-          "enum": [
-            "openapi",
-            "grpc",
-            "graphql"
-          ],
+          "enum": ["openapi", "grpc", "graphql"],
           "type": "string"
         },
         "service": {
@@ -375,9 +343,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "service"
-      ],
+      "required": ["service"],
       "type": "object"
     },
     "name": "get_api_contract"
@@ -388,11 +354,7 @@
       "properties": {
         "direction": {
           "description": "Dependency direction (default both)",
-          "enum": [
-            "outgoing",
-            "incoming",
-            "both"
-          ],
+          "enum": ["outgoing", "incoming", "both"],
           "type": "string"
         },
         "service": {
@@ -402,9 +364,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "service"
-      ],
+      "required": ["service"],
       "type": "object"
     },
     "name": "get_service_deps"
@@ -420,9 +380,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "service"
-      ],
+      "required": ["service"],
       "type": "object"
     },
     "name": "get_contract_drift"
@@ -577,9 +535,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "endpoint"
-      ],
+      "required": ["endpoint"],
       "type": "object"
     },
     "name": "get_subproject_clients"
@@ -601,9 +557,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "service"
-      ],
+      "required": ["service"],
       "type": "object"
     },
     "name": "get_contract_versions"
@@ -646,11 +600,7 @@
       "properties": {
         "layout": {
           "description": "Graph layout (default force)",
-          "enum": [
-            "force",
-            "hierarchical",
-            "radial"
-          ],
+          "enum": ["force", "hierarchical", "radial"],
           "type": "string"
         },
         "output": {
@@ -742,9 +692,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "uri"
-      ],
+      "required": ["uri"],
       "type": "object"
     },
     "name": "get_endpoint_analytics"
@@ -815,9 +763,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "query"
-      ],
+      "required": ["query"],
       "type": "object"
     },
     "name": "query_by_intent"
@@ -868,9 +814,7 @@
           "type": "integer"
         }
       },
-      "required": [
-        "domain"
-      ],
+      "required": ["domain"],
       "type": "object"
     },
     "name": "get_domain_context"
@@ -912,9 +856,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "query"
-      ],
+      "required": ["query"],
       "type": "object"
     },
     "name": "graph_query"
@@ -925,11 +867,7 @@
       "properties": {
         "direction": {
           "description": "Direction of traversal (default outgoing — follow what the start node points to).",
-          "enum": [
-            "outgoing",
-            "incoming",
-            "both"
-          ],
+          "enum": ["outgoing", "incoming", "both"],
           "type": "string"
         },
         "edge_types": {
@@ -984,11 +922,7 @@
         },
         "direction": {
           "description": "Analysis direction (default both)",
-          "enum": [
-            "forward",
-            "backward",
-            "both"
-          ],
+          "enum": ["forward", "backward", "both"],
           "type": "string"
         },
         "fqn": {
@@ -1017,9 +951,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "name"
-      ],
+      "required": ["name"],
       "type": "object"
     },
     "name": "snapshot_graph"
@@ -1049,10 +981,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "base",
-        "head"
-      ],
+      "required": ["base", "head"],
       "type": "object"
     },
     "name": "diff_graph_snapshots"
@@ -1063,11 +992,7 @@
       "properties": {
         "granularity": {
           "description": "Bucket size for periods (default: monthly)",
-          "enum": [
-            "daily",
-            "weekly",
-            "monthly"
-          ],
+          "enum": ["daily", "weekly", "monthly"],
           "type": "string"
         },
         "max_periods": {
@@ -1093,11 +1018,7 @@
       "properties": {
         "format": {
           "description": "Export format. graphml=Gephi/yEd, cypher=Neo4j, obsidian=markdown vault.",
-          "enum": [
-            "graphml",
-            "cypher",
-            "obsidian"
-          ],
+          "enum": ["graphml", "cypher", "obsidian"],
           "type": "string"
         },
         "max_nodes": {
@@ -1107,9 +1028,7 @@
           "type": "integer"
         }
       },
-      "required": [
-        "format"
-      ],
+      "required": ["format"],
       "type": "object"
     },
     "name": "export_graph"
@@ -1120,11 +1039,7 @@
       "properties": {
         "color_by": {
           "description": "Node coloring strategy (default community)",
-          "enum": [
-            "community",
-            "language",
-            "framework_role"
-          ],
+          "enum": ["community", "language", "framework_role"],
           "type": "string"
         },
         "depth": {
@@ -1135,10 +1050,7 @@
         },
         "granularity": {
           "description": "Node granularity: file (default) or symbol (functions/classes/methods)",
-          "enum": [
-            "file",
-            "symbol"
-          ],
+          "enum": ["file", "symbol"],
           "type": "string"
         },
         "hide_isolated": {
@@ -1158,11 +1070,7 @@
         },
         "layout": {
           "description": "Graph layout algorithm (default force)",
-          "enum": [
-            "force",
-            "hierarchical",
-            "radial"
-          ],
+          "enum": ["force", "hierarchical", "radial"],
           "type": "string"
         },
         "max_files": {
@@ -1196,9 +1104,7 @@
           "type": "array"
         }
       },
-      "required": [
-        "scope"
-      ],
+      "required": ["scope"],
       "type": "object"
     },
     "name": "visualize_graph"
@@ -1215,10 +1121,7 @@
         },
         "format": {
           "description": "Output format (default mermaid)",
-          "enum": [
-            "mermaid",
-            "dot"
-          ],
+          "enum": ["mermaid", "dot"],
           "type": "string"
         },
         "max_nodes": {
@@ -1234,9 +1137,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "scope"
-      ],
+      "required": ["scope"],
       "type": "object"
     },
     "name": "get_dependency_diagram"
@@ -1263,10 +1164,7 @@
         "grouping": {
           "default": "by_file",
           "description": "Payload shape. \"by_file\" (default) groups hits per file, so a long path is paid once; \"flat\" is a single matches[] array.",
-          "enum": [
-            "flat",
-            "by_file"
-          ],
+          "enum": ["flat", "by_file"],
           "type": "string"
         },
         "is_regex": {
@@ -1297,9 +1195,7 @@
           "type": "integer"
         }
       },
-      "required": [
-        "query"
-      ],
+      "required": ["query"],
       "type": "object"
     },
     "name": "search_text"
@@ -1440,9 +1336,7 @@
           "type": "integer"
         }
       },
-      "required": [
-        "file_path"
-      ],
+      "required": ["file_path"],
       "type": "object"
     },
     "name": "get_file_health_timeline"
@@ -1470,9 +1364,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "workspace"
-      ],
+      "required": ["workspace"],
       "type": "object"
     },
     "name": "get_cross_workspace_impact"

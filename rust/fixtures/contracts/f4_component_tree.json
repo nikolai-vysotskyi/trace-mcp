@@ -7,14 +7,10 @@
         "path": "src/ui/Badge.ts"
       }
     ],
-    "emits": [
-      "submit"
-    ],
+    "emits": ["submit"],
     "name": "AuthScreen",
     "path": "src/auth.ts",
-    "props": [
-      "email"
-    ]
+    "props": ["email"]
   },
   "totalComponents": 2
 }

@@ -5,27 +5,19 @@
       "screen": "ProfileScreen"
     }
   ],
-  "navigatorTypes": [
-    "stack"
-  ],
+  "navigatorTypes": ["stack"],
   "screens": [
     {
       "component": "ProfileScreen",
       "deepLink": "app://profile",
       "metadata": {
-        "nativeModules": [
-          "Camera"
-        ],
-        "navigationCalls": [
-          "SettingsScreen"
-        ],
+        "nativeModules": ["Camera"],
+        "navigationCalls": ["SettingsScreen"],
         "platformSpecific": {
           "ios": "ProfileScreen.ios"
         }
       },
-      "navigatesTo": [
-        "SettingsScreen"
-      ],
+      "navigatesTo": ["SettingsScreen"],
       "navigatorType": "stack",
       "screen": "ProfileScreen"
     },

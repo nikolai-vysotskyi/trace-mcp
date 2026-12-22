@@ -1,8 +1,5 @@
 {
-  "anchors": [
-    "src/session.ts::startSession#function",
-    "src/token.ts::signToken#function"
-  ],
+  "anchors": ["src/session.ts::startSession#function", "src/token.ts::signToken#function"],
   "edges": [
     {
       "edge_type": "calls",

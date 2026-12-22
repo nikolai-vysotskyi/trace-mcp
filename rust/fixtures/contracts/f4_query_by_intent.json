@@ -1,8 +1,5 @@
 {
-  "domains_touched": [
-    "authentication",
-    "uncategorized"
-  ],
+  "domains_touched": ["authentication", "uncategorized"],
   "query": "AuthService",
   "symbols": [
     {

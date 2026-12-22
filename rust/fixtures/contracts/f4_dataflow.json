@@ -27,9 +27,7 @@
     {
       "expression": "formatEmail(email)",
       "line": 29,
-      "sources": [
-        "email"
-      ]
+      "sources": ["email"]
     }
   ],
   "symbol": {
