@@ -86,6 +86,23 @@ fn meta_to_option(map: Map<String, Value>) -> Option<Value> {
     }
 }
 
+/// True when the declaration's modifier prefix starts with `const`
+/// (optionally after `static`). Anchoring at the prefix avoids classifying a
+/// `final` variable whose initializer contains a `const` constructor call.
+fn declares_const(text: &str) -> bool {
+    let mut rest = text.trim_start();
+    if let Some(after_static) = rest.strip_prefix("static") {
+        if !after_static.starts_with(char::is_whitespace) {
+            return false;
+        }
+        rest = after_static.trim_start();
+    }
+    match rest.strip_prefix("const") {
+        Some(after_const) => after_const.starts_with(char::is_whitespace),
+        None => false,
+    }
+}
+
 fn first_line_signature(node: Node, source: &str) -> Option<String> {
     let text = util::node_text(node, source);
     let line = text.lines().next().unwrap_or("").trim();
@@ -637,7 +654,7 @@ impl Extractor<'_> {
 
     fn extract_top_level_variable(&mut self, node: Node) {
         let text = util::node_text(node, self.source).trim_start();
-        let is_const = text.starts_with("const ") || text.contains(" const ");
+        let is_const = declares_const(text);
         let kind = if is_const { "constant" } else { "variable" };
         let signature = variable_signature(node, self.source);
         for name in variable_names(node, self.source) {
@@ -883,7 +900,7 @@ impl Extractor<'_> {
 
     fn extract_member_variable(&mut self, node: Node, parent_name: &str, parent_idx: usize) {
         let text = util::node_text(node, self.source).trim_start();
-        let is_const = text.starts_with("const ") || text.contains(" const ");
+        let is_const = declares_const(text);
         let kind = if is_const { "constant" } else { "property" };
         let signature = variable_signature(node, self.source);
         for name in variable_names(node, self.source) {
@@ -1061,6 +1078,25 @@ mod tests {
                 "src/c.dart"
             ]
         );
+    }
+
+    #[test]
+    fn const_initializers_do_not_mark_variables_constant() {
+        let parsed = parse(
+            "final cache = const Cache();\n\
+             const maxItems = 10;\n\
+             class Box {\n\
+             \x20 static final instance = const Box._();\n\
+             \x20 Box._();\n\
+             }\n",
+        );
+        let by_id = |id: &str| parsed.symbols.iter().find(|s| s.symbol_id == id);
+        let cache = by_id("lib/main.dart::cache#variable").expect("final cache");
+        assert_eq!(cache.kind, "variable");
+        assert!(by_id("lib/main.dart::maxItems#constant").is_some());
+        let instance = by_id("lib/main.dart::Box.instance#property").expect("static final field");
+        assert_eq!(instance.kind, "property");
+        assert!(by_id("lib/main.dart::Box.instance#constant").is_none());
     }
 
     #[test]

@@ -9,7 +9,7 @@
 //! - `defstruct` → type, `@type`/`@typep`/`@opaque` → type, `@callback` → function
 //! - `import`/`alias`/`use`/`require` → imports (multi-alias expanded)
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use regex::Regex;
@@ -49,7 +49,7 @@ impl LanguagePlugin for ElixirPlugin {
             source,
             symbols: Vec::new(),
             imports: Vec::new(),
-            seen: HashSet::new(),
+            index_by_id: HashMap::new(),
         };
         extractor.walk_node(tree.root_node(), None);
 
@@ -72,7 +72,7 @@ struct Extractor<'a> {
     source: &'a str,
     symbols: Vec<ExtractedSymbol>,
     imports: Vec<ImportRef>,
-    seen: HashSet<String>,
+    index_by_id: HashMap<String, usize>,
 }
 
 fn def_info(target: &str) -> Option<(&'static str, Option<Value>)> {
@@ -333,21 +333,14 @@ impl Extractor<'_> {
     }
 
     fn push_symbol(&mut self, symbol: ExtractedSymbol) -> usize {
-        if let Some(idx) = self
-            .symbols
-            .iter()
-            .position(|s| s.symbol_id == symbol.symbol_id)
-        {
-            return idx;
-        }
         let idx = self.symbols.len();
-        self.seen.insert(symbol.symbol_id.clone());
+        self.index_by_id.insert(symbol.symbol_id.clone(), idx);
         self.symbols.push(symbol);
         idx
     }
 
     fn has_symbol(&self, symbol_id: &str) -> bool {
-        self.seen.contains(symbol_id)
+        self.index_by_id.contains_key(symbol_id)
     }
 
     fn process_call<'tree>(&mut self, node: Node<'tree>, ctx: Option<&ModuleCtx>) {
@@ -382,27 +375,25 @@ impl Extractor<'_> {
             };
             let symbol_id = trace_core::make_symbol_id(self.path, &fqn, kind);
             let parent_idx = ctx.map(|c| c.index);
-            let idx = if self.has_symbol(&symbol_id) {
-                self.symbols
-                    .iter()
-                    .position(|s| s.symbol_id == symbol_id)
-                    .unwrap_or(0)
-            } else {
-                let mut sym = ExtractedSymbol::new(
-                    self.path,
-                    &name,
-                    kind,
-                    Some(fqn.clone()),
-                    parent_idx,
-                    first_line_signature(node, self.source),
-                    node.start_byte(),
-                    node.end_byte(),
-                    node.start_position().row as i64 + 1,
-                    node.end_position().row as i64 + 1,
-                );
-                sym.symbol_id = symbol_id;
-                sym.metadata = meta;
-                self.push_symbol(sym)
+            let idx = match self.index_by_id.get(&symbol_id).copied() {
+                Some(existing) => existing,
+                None => {
+                    let mut sym = ExtractedSymbol::new(
+                        self.path,
+                        &name,
+                        kind,
+                        Some(fqn.clone()),
+                        parent_idx,
+                        first_line_signature(node, self.source),
+                        node.start_byte(),
+                        node.end_byte(),
+                        node.start_position().row as i64 + 1,
+                        node.end_position().row as i64 + 1,
+                    );
+                    sym.symbol_id = symbol_id;
+                    sym.metadata = meta;
+                    self.push_symbol(sym)
+                }
             };
             let child_ctx = ModuleCtx { fqn, index: idx };
             self.walk_node(node, Some(&child_ctx));

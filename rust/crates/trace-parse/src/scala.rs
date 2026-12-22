@@ -266,28 +266,24 @@ fn extract_inheritance(node: Node, source: &str) -> (Vec<String>, Vec<String>) {
         if clause.kind() != "extends_clause" {
             continue;
         }
-        for j in 0..clause.named_child_count() {
-            if let Some(child) = clause.named_child(j as u32) {
-                if TYPE_NAME_KINDS.contains(&child.kind()) {
-                    extends.push(type_name(child, source));
-                }
-            }
-        }
-        // `with` mixins live in the extends clause for this grammar.
+        // Partition the clause once around the first `with`: parent types
+        // before it go to extends, every type after it is a mixin.
         let mut seen_with = false;
         for j in 0..clause.child_count() {
             let Some(child) = clause.child(j) else {
                 continue;
             };
-            if util::node_text(child, source) == "with" {
+            if !child.is_named() && util::node_text(child, source).trim() == "with" {
                 seen_with = true;
                 continue;
             }
-            if seen_with && child.is_named() {
-                if TYPE_NAME_KINDS.contains(&child.kind()) {
-                    mixins.push(type_name(child, source));
+            if child.is_named() && TYPE_NAME_KINDS.contains(&child.kind()) {
+                let name = type_name(child, source);
+                if seen_with {
+                    mixins.push(name);
+                } else {
+                    extends.push(name);
                 }
-                seen_with = false;
             }
         }
     }
@@ -1127,10 +1123,7 @@ mod tests {
 
         let user = by_id("src/main/scala/App.scala::User#class").expect("class User");
         assert_eq!(user.fqn.as_deref(), Some("models.User"));
-        assert_eq!(
-            user.metadata.as_ref().unwrap()["extends"],
-            json!(["Base", "Trait"])
-        );
+        assert_eq!(user.metadata.as_ref().unwrap()["extends"], json!(["Base"]));
         assert_eq!(user.metadata.as_ref().unwrap()["mixins"], json!(["Trait"]));
 
         let app = by_id("src/main/scala/App.scala::App#class").expect("object App");
@@ -1177,6 +1170,15 @@ mod tests {
 
     fn color_index(parsed: &ParsedFile, name: &str) -> Option<usize> {
         parsed.symbols.iter().position(|s| s.name == name)
+    }
+
+    #[test]
+    fn partitions_extends_from_multiple_with_mixins() {
+        let parsed = parse("class Multi extends Base with First with Second\n");
+        let multi = parsed.symbols.iter().find(|s| s.name == "Multi").unwrap();
+        let meta = multi.metadata.as_ref().unwrap();
+        assert_eq!(meta["extends"], json!(["Base"]));
+        assert_eq!(meta["mixins"], json!(["First", "Second"]));
     }
 
     #[test]

@@ -110,9 +110,9 @@ struct FormatSlot {
 
 #[derive(Debug, Clone)]
 struct SourceMap {
-    original: String,
     preprocessed: String,
     to_orig: Vec<usize>,
+    line_index: util::LineIndex,
 }
 
 impl SourceMap {
@@ -151,15 +151,17 @@ impl SourceMap {
         } else {
             self.orig_byte_at(last_pre.min(self.preprocessed.len().saturating_sub(1))) + 1
         };
-        let line_start = util::line_at(&self.original, byte_start);
-        let line_end = util::line_at(&self.original, byte_start.max(byte_end.saturating_sub(1)));
+        let line_start = self.line_index.line_at(byte_start);
+        let line_end = self
+            .line_index
+            .line_at(byte_start.max(byte_end.saturating_sub(1)));
         (byte_start, byte_end, line_start, line_end)
     }
 
     fn map_line(&self, pre_line: i64) -> i64 {
         let pre_byte = self.byte_at_pre_line(pre_line);
         let orig_byte = self.orig_byte_at(pre_byte);
-        util::line_at(&self.original, orig_byte)
+        self.line_index.line_at(orig_byte)
     }
 }
 
@@ -230,10 +232,11 @@ impl SourceMapBuilder {
     }
 
     fn finish(self) -> SourceMap {
+        let line_index = util::LineIndex::new(&self.original);
         SourceMap {
-            original: self.original,
             preprocessed: self.text,
             to_orig: self.to_orig,
+            line_index,
         }
     }
 }
@@ -762,6 +765,7 @@ fn sql_patterns() -> Vec<SqlPattern> {
 }
 
 fn regex_extract(path: &str, source: &str, include_cte: bool) -> Vec<ExtractedSymbol> {
+    let lines = util::LineIndex::new(source);
     let mut symbols = Vec::new();
     let mut seen = HashSet::new();
     for pattern in sql_patterns() {
@@ -786,8 +790,8 @@ fn regex_extract(path: &str, source: &str, include_cte: bool) -> Vec<ExtractedSy
                 util::regex_signature(full.as_str(), 120),
                 full.start(),
                 full.end(),
-                util::line_at(source, full.start()),
-                util::line_at(source, full.end()),
+                lines.line_at(full.start()),
+                lines.line_at(full.end()),
             );
             sym.symbol_id = symbol_id;
             sym.metadata = Some(json!({ "sqlKind": pattern.sql_kind }));

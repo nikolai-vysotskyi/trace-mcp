@@ -127,6 +127,7 @@ impl LanguagePlugin for HaskellPlugin {
     }
 
     fn parse(&self, path: &str, source: &str) -> Result<ParsedFile> {
+        let lines = util::LineIndex::new(source);
         let mut symbols = Vec::new();
         let mut seen = std::collections::HashSet::new();
 
@@ -151,8 +152,8 @@ impl LanguagePlugin for HaskellPlugin {
                     util::regex_signature(full.as_str(), 120),
                     full.start(),
                     full.end(),
-                    util::line_at(source, full.start()),
-                    util::line_at(source, full.end()),
+                    lines.line_at(full.start()),
+                    lines.line_at(full.end()),
                 );
                 sym.symbol_id = symbol_id;
                 sym.metadata = spec.meta.clone();
@@ -166,7 +167,7 @@ impl LanguagePlugin for HaskellPlugin {
             let full = caps.get(0).expect("full match");
             imports.push(ImportRef {
                 specifier: m.as_str().to_string(),
-                line: util::line_at(source, full.start()),
+                line: lines.line_at(full.start()),
             });
         }
 

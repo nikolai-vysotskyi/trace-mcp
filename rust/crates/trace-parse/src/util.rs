@@ -182,14 +182,32 @@ pub fn empty_parsed() -> ParsedFile {
     ParsedFile::default()
 }
 
-/// 1-based line number for a byte offset (mirrors `lineAt()`/`lineAtFast()` in
-/// `src/indexer/plugins/language/regex-base.ts`).
-pub fn line_at(source: &str, byte_offset: usize) -> i64 {
-    let clamped = byte_offset.min(source.len());
-    1 + source.as_bytes()[..clamped]
-        .iter()
-        .filter(|&&b| b == b'\n')
-        .count() as i64
+/// Precomputed line starts for a source string, with O(log n) line lookup
+/// (mirrors `buildLineIndex()` / `lineAtFast()` in `regex-base.ts`).
+///
+/// Build once per parse and reuse; rescanning the source per match is
+/// quadratic on large files.
+#[derive(Debug, Clone)]
+pub struct LineIndex {
+    starts: Vec<usize>,
+}
+
+impl LineIndex {
+    /// Build the line-start offset table for `source`.
+    pub fn new(source: &str) -> Self {
+        let mut starts = vec![0usize];
+        for (i, byte) in source.bytes().enumerate() {
+            if byte == b'\n' {
+                starts.push(i + 1);
+            }
+        }
+        Self { starts }
+    }
+
+    /// 1-based line number containing `byte_offset`.
+    pub fn line_at(&self, byte_offset: usize) -> i64 {
+        self.starts.partition_point(|&start| start <= byte_offset) as i64
+    }
 }
 
 /// Take at most `max_chars` Unicode scalar values from `text`.
@@ -238,6 +256,20 @@ mod tests {
         assert_eq!(strip_quotes("'./auth'"), "./auth");
         assert_eq!(strip_quotes("\"react\""), "react");
         assert_eq!(strip_quotes("plain"), "plain");
+    }
+
+    #[test]
+    fn line_index_maps_offsets() {
+        let src = "one\ntwo\n\nfour";
+        let index = LineIndex::new(src);
+        assert_eq!(index.line_at(0), 1);
+        assert_eq!(index.line_at(3), 1);
+        assert_eq!(index.line_at(4), 2);
+        assert_eq!(index.line_at(7), 2);
+        assert_eq!(index.line_at(8), 3);
+        assert_eq!(index.line_at(9), 4);
+        assert_eq!(index.line_at(100), 4);
+        assert_eq!(LineIndex::new("").line_at(0), 1);
     }
 
     #[test]

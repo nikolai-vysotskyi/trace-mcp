@@ -51,6 +51,7 @@ impl LanguagePlugin for LuaPlugin {
         let mut ex = Extractor {
             path,
             source,
+            lines: util::LineIndex::new(source),
             symbols: Vec::new(),
             seen: HashSet::new(),
             pending_parents: Vec::new(),
@@ -99,6 +100,7 @@ impl LanguagePlugin for LuaPlugin {
 struct Extractor<'a> {
     path: &'a str,
     source: &'a str,
+    lines: util::LineIndex,
     symbols: Vec<ExtractedSymbol>,
     seen: HashSet<String>,
     pending_parents: Vec<(usize, String)>,
@@ -221,7 +223,7 @@ impl Extractor<'_> {
             let sep = caps.get(2).expect("sep").as_str();
             let member = caps.get(3).expect("member").as_str();
             let symbol_id = format!("{}::{}.{}#method", self.path, table, member);
-            let line = util::line_at(self.source, full.start());
+            let line = self.lines.line_at(full.start());
             let mut sym = ExtractedSymbol::new(
                 self.path,
                 member,
@@ -253,7 +255,7 @@ impl Extractor<'_> {
             let full = caps.get(0).expect("full");
             let name = caps.get(1).expect("name").as_str();
             let symbol_id = trace_core::make_symbol_id(self.path, name, "function");
-            let line = util::line_at(self.source, full.start());
+            let line = self.lines.line_at(full.start());
             let mut sym = ExtractedSymbol::new(
                 self.path,
                 name,
@@ -282,7 +284,7 @@ impl Extractor<'_> {
             let full = caps.get(0).expect("full");
             let name = caps.get(1).expect("name").as_str();
             let symbol_id = trace_core::make_symbol_id(self.path, name, "function");
-            let line = util::line_at(self.source, full.start());
+            let line = self.lines.line_at(full.start());
             let mut sym = ExtractedSymbol::new(
                 self.path,
                 name,
@@ -313,7 +315,7 @@ impl Extractor<'_> {
             let table = caps.get(1).expect("table").as_str();
             let member = caps.get(2).expect("member").as_str();
             let symbol_id = format!("{}::{}.{}#method", self.path, table, member);
-            let line = util::line_at(self.source, full.start());
+            let line = self.lines.line_at(full.start());
             let mut sym = ExtractedSymbol::new(
                 self.path,
                 member,
@@ -344,7 +346,7 @@ impl Extractor<'_> {
                 continue;
             }
             let symbol_id = trace_core::make_symbol_id(self.path, name, "variable");
-            let line = util::line_at(self.source, full.start());
+            let line = self.lines.line_at(full.start());
             let mut sym = ExtractedSymbol::new(
                 self.path,
                 name,
@@ -494,6 +496,7 @@ fn parse_pcall_require(
 }
 
 fn extract_require_imports(source: &str) -> Vec<ImportRef> {
+    let lines = util::LineIndex::new(source);
     let bytes = source.as_bytes();
     let n = bytes.len();
     let mut imports = Vec::new();
@@ -591,7 +594,7 @@ fn extract_require_imports(source: &str) -> Vec<ImportRef> {
         }
         imports.push(ImportRef {
             specifier: m,
-            line: util::line_at(source, pos),
+            line: lines.line_at(pos),
         });
     }
     imports
