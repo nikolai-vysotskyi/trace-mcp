@@ -3,6 +3,14 @@ name: Rust
 # Rust rewrite workspace (rust/). Kept separate from the TypeScript CI so the
 # existing pipeline is untouched; path-filtered to rust/** changes.
 #
+# Job graph (all jobs share the pinned actions/cache SHA used by ci.yml):
+#   fmt    parallel  formatting only; no compile, no cache restore cost
+#   clippy parallel  compiles debug deps + lints; writes the debug target cache
+#   test   needs clippy  restores that debug target cache (deps are not
+#                        recompiled), then builds and runs every test
+#   bench  parallel  bench-profile compile only; separate target/release cache
+#                    so the release build overlaps the debug lint/test chain
+#
 # Local equivalents (from rust/):
 #   cargo fmt --all -- --check
 #   cargo clippy --workspace --all-targets -- -D warnings
@@ -30,9 +38,10 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 jobs:
-  rust:
-    name: rust (fmt, clippy, test)
+  fmt:
+    name: rust (fmt)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: rust
@@ -52,11 +61,152 @@ jobs:
           cargo --version
       - name: Check formatting
         run: cargo fmt --all -- --check
+
+  clippy:
+    name: rust (clippy)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Ensure Rust toolchain
+        id: toolchain
+        run: |
+          if ! command -v cargo >/dev/null 2>&1; then
+            echo "::error::cargo is not preinstalled on this runner image; pin a toolchain action by full commit SHA" >&2
+            exit 1
+          fi
+          rustup component add rustfmt clippy
+          rustc --version
+          cargo --version
+          # Key target caches by the exact toolchain: a runner-image Rust bump
+          # must not restore artifacts built by a different compiler.
+          echo "rustc=$(rustc -vV | awk '/^release:/ {r=$2} /^commit-hash:/ {h=$2} END {print r "-" h}')" >> "$GITHUB_OUTPUT"
+
+      # Registry cache is shared across jobs (same key): the first job on a new
+      # Cargo.lock saves it, later jobs restore it. Shipping registry/src too
+      # keeps unpacked crate mtimes older than cached target artifacts, so
+      # Cargo does not rebuild dependencies on a warm cache.
+      - name: Restore cargo registry cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/src
+          key: cargo-registry-v1-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: |
+            cargo-registry-v1-${{ runner.os }}-
+
+      # Debug-profile target cache. clippy writes it; the test job (needs:
+      # clippy) restores the exact same key, so only changed workspace crates
+      # and test binaries are compiled there.
+      - name: Restore debug target cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: rust/target/debug
+          key: cargo-target-debug-v1-${{ runner.os }}-${{ steps.toolchain.outputs.rustc }}-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: |
+            cargo-target-debug-v1-${{ runner.os }}-${{ steps.toolchain.outputs.rustc }}-
+
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
+
+  test:
+    name: rust (test)
+    needs: clippy
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Ensure Rust toolchain
+        id: toolchain
+        run: |
+          if ! command -v cargo >/dev/null 2>&1; then
+            echo "::error::cargo is not preinstalled on this runner image; pin a toolchain action by full commit SHA" >&2
+            exit 1
+          fi
+          rustup component add rustfmt clippy
+          rustc --version
+          cargo --version
+          echo "rustc=$(rustc -vV | awk '/^release:/ {r=$2} /^commit-hash:/ {h=$2} END {print r "-" h}')" >> "$GITHUB_OUTPUT"
+
+      - name: Restore cargo registry cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/src
+          key: cargo-registry-v1-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: |
+            cargo-registry-v1-${{ runner.os }}-
+
+      # Exact key saved by the clippy job above (same toolchain + lockfile).
+      - name: Restore debug target cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: rust/target/debug
+          key: cargo-target-debug-v1-${{ runner.os }}-${{ steps.toolchain.outputs.rustc }}-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: |
+            cargo-target-debug-v1-${{ runner.os }}-${{ steps.toolchain.outputs.rustc }}-
+
       - name: Build
         run: cargo build --workspace
-      - name: Compile benchmarks (no run)
-        run: cargo bench --workspace --no-run
       - name: Test
         run: cargo test --workspace
+
+  bench:
+    name: rust (bench compile)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Ensure Rust toolchain
+        id: toolchain
+        run: |
+          if ! command -v cargo >/dev/null 2>&1; then
+            echo "::error::cargo is not preinstalled on this runner image; pin a toolchain action by full commit SHA" >&2
+            exit 1
+          fi
+          rustup component add rustfmt clippy
+          rustc --version
+          cargo --version
+          echo "rustc=$(rustc -vV | awk '/^release:/ {r=$2} /^commit-hash:/ {h=$2} END {print r "-" h}')" >> "$GITHUB_OUTPUT"
+
+      # Bench has its own key suffix: it runs in parallel with clippy, so a
+      # shared exact key would make both jobs try to save the same registry
+      # cache. restore-keys still reuse the clippy/main registry cache.
+      - name: Restore cargo registry cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/src
+          key: cargo-registry-v1-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock') }}-bench
+          restore-keys: |
+            cargo-registry-v1-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock') }}
+            cargo-registry-v1-${{ runner.os }}-
+
+      # Bench/profile artifacts live in target/release. Caching them separately
+      # from target/debug avoids two parallel jobs writing the same cache key
+      # and lets the release compile overlap clippy + tests.
+      - name: Restore bench target cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: rust/target/release
+          key: cargo-target-bench-v1-${{ runner.os }}-${{ steps.toolchain.outputs.rustc }}-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: |
+            cargo-target-bench-v1-${{ runner.os }}-${{ steps.toolchain.outputs.rustc }}-
+
+      - name: Compile benchmarks (no run)
+        run: cargo bench --workspace --no-run
