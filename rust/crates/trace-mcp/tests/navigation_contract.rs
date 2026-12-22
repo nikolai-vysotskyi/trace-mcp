@@ -990,6 +990,66 @@ fn get_changed_symbols_reports_most_specific_symbol_for_method_hunk() {
 }
 
 #[test]
+fn get_changed_symbols_handles_renamed_deleted_and_added_files() {
+    let tmp = TempDir::from_fixture("nav-changed-rename", "wp-c");
+    git(tmp.path(), &["init", "-q", "-b", "main"]);
+    git(tmp.path(), &["add", "-A"]);
+    git(tmp.path(), &["commit", "-q", "-m", "initial"]);
+    git(tmp.path(), &["checkout", "-q", "-b", "feature"]);
+
+    git(tmp.path(), &["mv", "src/api.ts", "src/checkout.ts"]);
+    let renamed = tmp.join("src/checkout.ts");
+    let content = std::fs::read_to_string(&renamed).unwrap();
+    let edited = content.replace(
+        "service.checkout(orderId)",
+        "service.checkout(orderId, true)",
+    );
+    assert_ne!(edited, content, "rename must also modify content");
+    std::fs::write(&renamed, edited).unwrap();
+    write_file(
+        tmp.path(),
+        "src/extra.ts",
+        "export function brandNew(x: number): number {\n  return x + 1;\n}\n",
+    );
+    git(tmp.path(), &["add", "-A"]);
+    git(tmp.path(), &["commit", "-q", "-m", "rename and add"]);
+
+    // Index before the deletion so the deleted file's symbols still exist in
+    // the index and can be reported as removed.
+    let options = IndexOptions::new(tmp.path(), tmp.db_path());
+    index_repository(&options).unwrap();
+    git(tmp.path(), &["rm", "-q", "src/utils/format.ts"]);
+    git(tmp.path(), &["commit", "-q", "-m", "delete format"]);
+    let server = full_server(&tmp);
+    let (is_error, payload) = call_tool(&server, "get_changed_symbols", json!({ "since": "main" }));
+    assert!(!is_error, "{payload}");
+    assert_eq!(payload["staleFiles"], json!([]));
+    assert_eq!(payload["changedFiles"], 3);
+    let symbols = payload["changedSymbols"].as_array().unwrap();
+    let by_id = |id: &str| {
+        symbols
+            .iter()
+            .find(|s| s["symbolId"] == id)
+            .unwrap_or_else(|| panic!("missing {id}: {payload}"))
+    };
+    assert_eq!(
+        by_id("src/checkout.ts::handleCheckout#function")["changeKind"],
+        "renamed"
+    );
+    assert_eq!(
+        by_id("src/utils/format.ts::formatMoney#function")["changeKind"],
+        "removed"
+    );
+    assert_eq!(
+        by_id("src/extra.ts::brandNew#function")["changeKind"],
+        "added"
+    );
+    assert_eq!(payload["summary"]["added"], 1);
+    assert_eq!(payload["summary"]["removed"], 2);
+    assert_eq!(payload["summary"]["renamed"], 1);
+}
+
+#[test]
 fn get_changed_symbols_reports_stale_files_and_validates_refs() {
     // Index the base commit, then advance the branch: the indexed content hash
     // no longer matches HEAD, so the changed file is reported stale.

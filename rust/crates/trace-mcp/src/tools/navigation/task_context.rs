@@ -15,7 +15,7 @@ use trace_core::{FileRow, Result, SymbolRow, TraceError};
 
 use crate::tools::{Tool, ToolContext};
 
-use super::common::{self, estimate_tokens, strip_nulls};
+use super::common::{self, estimate_tokens, strip_nulls, tokens_for_units, utf16_len};
 use super::context_bundle::AssembledItem;
 use super::store::{self, EdgeWithPivot};
 
@@ -570,14 +570,13 @@ fn compute_task_context(
         })
         .collect();
     let symbol_rows = store::get_symbols_by_ids(conn, &symbol_ref_ids)?;
-    let symbol_map: HashMap<i64, SymbolRow> =
-        symbol_rows.iter().map(|s| (s.id, s.clone())).collect();
     let file_ids: Vec<i64> = symbol_rows
         .iter()
         .map(|s| s.file_id)
         .collect::<HashSet<_>>()
         .into_iter()
         .collect();
+    let symbol_map: HashMap<i64, SymbolRow> = symbol_rows.into_iter().map(|s| (s.id, s)).collect();
     let file_map: HashMap<i64, FileRow> = store::get_files_by_ids(conn, &file_ids)?
         .into_iter()
         .map(|f| (f.id, f))
@@ -966,21 +965,6 @@ fn entry_metadata(entry: &ScoredEntry, name: &str) -> String {
     format!("[{}] {} ({})", entry.symbol.kind, name, entry.file.path)
 }
 
-/// UTF-16 code-unit length of `text` (matches `estimate_tokens`'s denominator).
-fn utf16_len(text: &str) -> usize {
-    if text.is_ascii() {
-        text.len()
-    } else {
-        text.encode_utf16().count()
-    }
-}
-
-/// Token estimate for a known UTF-16 unit count; identical arithmetic to
-/// `common::estimate_tokens`.
-fn tokens_for_units(units: usize) -> i64 {
-    ((units as f64 / 4.0) * 1.15).ceil() as i64
-}
-
 fn try_assemble_entry(
     entry: &ScoredEntry,
     remaining: i64,
@@ -1098,7 +1082,7 @@ impl<'a> SourceReader<'a> {
                     .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
             })
             .as_deref()?;
-        Some(slice_utf16_source_fast(
+        Some(super::resolve::slice_utf16_source_fast(
             content,
             symbol.byte_start,
             symbol.byte_end,
@@ -1106,52 +1090,11 @@ impl<'a> SourceReader<'a> {
     }
 }
 
-/// Slice a UTF-16 code-unit range without materializing the whole document's
-/// UTF-16 encoding. Matches [`trace_store::offset::slice_utf16_source`] for
-/// valid boundaries and lossy-decodes lone surrogates the same way.
-fn slice_utf16_source_fast(text: &str, start: i64, end: i64) -> String {
-    if start < 0 || end <= start {
-        return String::new();
-    }
-    let start = start as usize;
-    let end = end as usize;
-    if text.is_ascii() {
-        let len = text.len();
-        if start >= len {
-            return String::new();
-        }
-        let stop = end.min(len);
-        if stop <= start {
-            return String::new();
-        }
-        return text[start..stop].to_string();
-    }
-    let mut out = String::new();
-    let mut unit = 0usize;
-    for ch in text.chars() {
-        let len = ch.len_utf16();
-        let next = unit + len;
-        if next <= start {
-            unit = next;
-            continue;
-        }
-        if unit >= end {
-            break;
-        }
-        if unit >= start && next <= end {
-            out.push(ch);
-        } else if len == 2 {
-            out.push('\u{FFFD}');
-        }
-        unit = next;
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::tools::navigation::context_bundle::{assemble_structured, CtxItem};
+    use crate::tools::navigation::resolve::slice_utf16_source_fast;
     use trace_testkit::TempDir;
 
     fn file_row(id: i64, path: &str, gitignored: i64) -> FileRow {

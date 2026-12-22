@@ -91,9 +91,23 @@ impl Tool for GetSymbolTool {
         };
         let mut truncated = false;
         if let Some(max) = max_lines {
-            let lines: Vec<&str> = source.split('\n').collect();
-            if lines.len() as i64 > max {
-                source = format!("{}\n// ... truncated", lines[..max as usize].join("\n"));
+            let mut newline_count = 0i64;
+            let mut cut = None;
+            for (idx, b) in source.bytes().enumerate() {
+                if b == b'\n' {
+                    newline_count += 1;
+                    if newline_count == max {
+                        cut = Some(idx);
+                        break;
+                    }
+                }
+            }
+            if let Some(cut) = cut {
+                const SUFFIX: &str = "\n// ... truncated";
+                let mut next = String::with_capacity(cut + SUFFIX.len());
+                next.push_str(&source[..cut]);
+                next.push_str(SUFFIX);
+                source = next;
                 truncated = true;
             }
         }
@@ -107,14 +121,11 @@ impl Tool for GetSymbolTool {
                 symbol.byte_end,
             ) {
                 let indexed_raw = if truncated {
-                    source
-                        .strip_suffix("\n// ... truncated")
-                        .unwrap_or(&source)
-                        .to_string()
+                    source.strip_suffix("\n// ... truncated").unwrap_or(&source)
                 } else {
-                    source.clone()
+                    source.as_str()
                 };
-                if head_slice != indexed_raw {
+                if head_slice.as_str() != indexed_raw {
                     git_mismatch = true;
                 }
             }
