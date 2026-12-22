@@ -548,6 +548,7 @@ import {
   parseOtoolLibraries, auditMachOLibraries,
   parseReadelfNeeded, auditElfNeeded,
   parsePeDlls, auditPeDlls,
+  verifyBinaryArch,
 } from './scripts/verify-binary-arch.mjs';
 import { buildCodesignArgs, parseTeamIdentifier, signBinary } from './scripts/sign-rust.mjs';
 import assert from 'node:assert/strict';
@@ -603,6 +604,37 @@ const signed = signBinary({ file: fakeFile, identity: 'Dev ID', run: fakeRun });
 assert.equal(signed.teamId, 'TEAM123');
 assert.equal(calls.length, 3);
 fs.rmSync(fakeFile);
+
+// Explicit --audit must fail closed when the audit tool is unavailable.
+const auditBin = '/tmp/fake-audit-macho.bin';
+fs.writeFileSync(
+  auditBin,
+  Buffer.from([0xcf,0xfa,0xed,0xfe,0x0c,0x00,0x00,0x01, 0,0,0,0,0,0,0,0, 0x41]),
+);
+const skipped = verifyBinaryArch({
+  file: auditBin,
+  target: 'darwin-arm64',
+  audit: true,
+  auditRunner: () => ({ missing: true }),
+});
+assert.equal(skipped.ok, false);
+assert.ok(skipped.audit.skipped);
+assert.ok(skipped.problems.some((p) => p.includes('dependency audit skipped')), JSON.stringify(skipped.problems));
+const goodAudit = verifyBinaryArch({
+  file: auditBin,
+  target: 'darwin-arm64',
+  audit: true,
+  auditRunner: () => ({ stdout: '/tmp/bin:\n\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0)\n', stderr: '' }),
+});
+assert.equal(goodAudit.ok, true, JSON.stringify(goodAudit.problems));
+const badAudit = verifyBinaryArch({
+  file: auditBin,
+  target: 'darwin-arm64',
+  audit: true,
+  auditRunner: () => ({ stdout: '/tmp/bin:\n\t/usr/lib/libsqlite3.0.dylib (compatibility version 1.0.0)\n', stderr: '' }),
+});
+assert.equal(badAudit.ok, false);
+fs.rmSync(auditBin);
 console.log('HELPERS_OK');
 "#;
     let out = Command::new("node")

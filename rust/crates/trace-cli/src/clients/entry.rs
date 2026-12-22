@@ -626,6 +626,12 @@ fn parse_toml_args(line: &str) -> Option<Vec<String>> {
             closed = true;
             break;
         }
+        if ch == '#' {
+            // TOML line comment: the rest of the line (including any `]`) is
+            // not code. Stop scanning without claiming the array closed so a
+            // comment can never spin the tokenizer or fabricate items.
+            break;
+        }
         if ch == ',' {
             i += 1;
             continue;
@@ -945,6 +951,30 @@ args = ["serve"]
             parsed_quoted.command.as_deref(),
             Some(r#"C:\path\"quoted\"\trace.exe"#)
         );
+    }
+
+    #[test]
+    fn parse_codex_args_handles_comments_without_hanging() {
+        // Comment at the very top of the array body: the tokenizer must stop,
+        // not re-enter the bare-value branch with an unchanged index.
+        let top_comment =
+            "[mcp_servers.trace]\ncommand = \"/x\"\nargs = [ # comment before closing bracket ]\n";
+        let parsed = parse_codex_toml_section(top_comment, "trace").unwrap();
+        assert_eq!(parsed.command.as_deref(), Some("/x"));
+        assert!(parsed.args.is_none());
+
+        // Comment after a comma in a multiline array (line-based parser leaves
+        // the array unclosed on this line): no hang, args ignored.
+        let comma_comment =
+            "[mcp_servers.trace]\ncommand = \"/x\"\nargs = [\"serve\", # comment\n]\n";
+        let parsed = parse_codex_toml_section(comma_comment, "trace").unwrap();
+        assert_eq!(parsed.command.as_deref(), Some("/x"));
+        assert!(parsed.args.is_none());
+
+        // Trailing comment after a complete array still parses the args.
+        let trailing = "[mcp_servers.trace]\ncommand = \"/x\"\nargs = [\"serve\"] # trailing\n";
+        let parsed = parse_codex_toml_section(trailing, "trace").unwrap();
+        assert_eq!(parsed.args, Some(vec!["serve".to_string()]));
     }
 
     #[test]

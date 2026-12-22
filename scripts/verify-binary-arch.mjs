@@ -293,11 +293,11 @@ function runTool(command, args) {
 }
 
 /** Audit dynamic dependencies of a binary for a target. */
-export function dependencyAudit(file, target, detectedFormat) {
+export function dependencyAudit(file, target, detectedFormat, run = runTool) {
   const problems = [];
   const format = detectedFormat ?? target.binaryFormat;
   if (format === 'macho') {
-    const res = runTool('otool', ['-L', file]);
+    const res = run('otool', ['-L', file]);
     if (res.missing) return { tool: 'otool', skipped: true, problems };
     if (res.error)
       return { tool: 'otool', skipped: false, problems: [`otool -L failed: ${res.error}`] };
@@ -305,7 +305,7 @@ export function dependencyAudit(file, target, detectedFormat) {
     return { tool: 'otool', skipped: false, problems };
   }
   if (format === 'elf') {
-    const res = runTool('readelf', ['-d', file]);
+    const res = run('readelf', ['-d', file]);
     if (res.missing) return { tool: 'readelf', skipped: true, problems };
     if (res.error) {
       return { tool: 'readelf', skipped: false, problems: [`readelf -d failed: ${res.error}`] };
@@ -316,16 +316,16 @@ export function dependencyAudit(file, target, detectedFormat) {
     return { tool: 'readelf', skipped: false, problems };
   }
   if (format === 'pe') {
-    let res = runTool('objdump', ['-p', file]);
+    let res = run('objdump', ['-p', file]);
     let tool = 'objdump';
     if (res.missing || res.error) {
-      const dumpbin = runTool('dumpbin', ['/dependents', file]);
+      const dumpbin = run('dumpbin', ['/dependents', file]);
       if (!dumpbin.missing && !dumpbin.error) {
         res = dumpbin;
         tool = 'dumpbin';
       }
     }
-    if (res.missing) return { tool: 'objdump', skipped: true, problems };
+    if (res.missing) return { tool: 'objdump/dumpbin', skipped: true, problems };
     if (res.error) {
       return {
         tool,
@@ -341,9 +341,9 @@ export function dependencyAudit(file, target, detectedFormat) {
 
 /**
  * Verify one binary against a target slot.
- * @param {{ file: string, target: ReturnType<typeof targetByLabel> | string, audit?: boolean }} opts
+ * @param {{ file: string, target: ReturnType<typeof targetByLabel> | string, audit?: boolean, auditRunner?: Function }} opts
  */
-export function verifyBinaryArch({ file, target, audit = false }) {
+export function verifyBinaryArch({ file, target, audit = false, auditRunner }) {
   const resolvedTarget = typeof target === 'string' ? targetByLabel(target) : target;
   const problems = [];
   let info = null;
@@ -379,8 +379,15 @@ export function verifyBinaryArch({ file, target, audit = false }) {
   }
   let auditResult = null;
   if (audit) {
-    auditResult = dependencyAudit(file, resolvedTarget, info.format);
+    auditResult = dependencyAudit(file, resolvedTarget, info.format, auditRunner);
     problems.push(...auditResult.problems);
+    // Fail closed: an explicitly requested audit that could not run (tool
+    // absent on this runner) must not report success.
+    if (auditResult.skipped) {
+      problems.push(
+        `dependency audit skipped for ${resolvedTarget.label}: ${auditResult.tool} not available`,
+      );
+    }
   }
   return {
     ok: problems.length === 0,
