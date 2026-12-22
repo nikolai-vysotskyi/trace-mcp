@@ -1428,54 +1428,51 @@ fn parse_client_list(raw: &[String]) -> Option<Vec<String>> {
 /// Internal helper used by `init`: configure the selected clients and return
 /// `InitStepResult`-shaped JSON objects without printing.
 pub fn configure_for_init(
-    paths: &Paths,
+    _paths: &Paths,
     clients: &[String],
     project_root: &Path,
     scope: &str,
     dry_run: bool,
 ) -> Vec<Value> {
-    let scope = parse_scope(scope);
-    let mut steps = Vec::new();
-    for client in clients {
-        let Some(path) = client_config_path(paths, client, project_root, scope) else {
-            steps.push(json!({
-                "target": client,
-                "action": "skipped",
-                "detail": "Unknown client",
-            }));
-            continue;
-        };
-        let target = path.to_string_lossy().into_owned();
-        let status = detect_client_status(paths, client, project_root, scope);
-        if status.status == "up_to_date" {
-            steps.push(json!({
-                "target": target,
-                "action": "already_configured",
-                "detail": client,
-            }));
-            continue;
-        }
-        if dry_run {
-            steps.push(json!({
-                "target": target,
-                "action": "skipped",
-                "detail": format!("Would configure {client} ({scope})"),
-            }));
-            continue;
-        }
-        match write_client_entry(paths, client, &path, project_root, scope) {
-            Ok(action) => steps.push(json!({
-                "target": target,
-                "action": action,
-                "detail": format!("{client} ({scope})"),
-            })),
-            Err(err) => steps.push(json!({
-                "target": target,
-                "action": "skipped",
-                "detail": format!("Error: {err}"),
-            })),
+    let env = crate::clients::ClientEnv::from_process();
+    let scope_enum = if parse_scope(scope) == "project" {
+        crate::clients::McpScope::Project
+    } else {
+        crate::clients::McpScope::Global
+    };
+    let mut known = Vec::new();
+    let mut unknown_steps = Vec::new();
+    for raw in clients {
+        for part in raw.split(',') {
+            let name = part.trim();
+            if name.is_empty() {
+                continue;
+            }
+            match name.parse::<crate::clients::ClientId>() {
+                Ok(id) => known.push(id),
+                Err(_) => unknown_steps.push(json!({
+                    "target": name,
+                    "action": "skipped",
+                    "detail": "Unknown client",
+                })),
+            }
         }
     }
+    let results =
+        crate::clients::configure_clients(&env, &known, project_root, scope_enum, dry_run);
+    let mut steps: Vec<Value> = results
+        .into_iter()
+        .map(|step| {
+            let mut object = Map::new();
+            object.insert("target".into(), Value::String(step.target));
+            object.insert("action".into(), Value::String(step.action));
+            if let Some(detail) = step.detail {
+                object.insert("detail".into(), Value::String(detail));
+            }
+            Value::Object(object)
+        })
+        .collect();
+    steps.extend(unknown_steps);
     steps
 }
 

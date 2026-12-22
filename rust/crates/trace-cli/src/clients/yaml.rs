@@ -226,24 +226,64 @@ fn try_render_flow_mcp_servers(
     let line = lines[line_idx];
     let had_trailing_newline = raw.ends_with('\n');
     let rest = line.trim_start().strip_prefix("mcp_servers:")?.trim();
-    if !rest.starts_with('{') || !rest.ends_with('}') {
-        return Some(Err(
-            "Hermes config.yaml has parse errors: unterminated mcp_servers flow mapping"
-                .to_string(),
-        ));
+    if !rest.starts_with('{') {
+        return None;
     }
-    let inner = rest[1..rest.len() - 1].trim();
-    let entries = match split_flow_entries(inner) {
-        Some(entries) => entries,
-        None => {
-            return Some(Err(
-                "Hermes config.yaml has parse errors: unbalanced mcp_servers flow mapping"
-                    .to_string(),
-            ))
+    // Find the matching closing brace for this flow mapping, respecting
+    // nested collections and quoted strings. Only handle a mapping that closes
+    // on this line and is followed by end-of-line or a comment; a multiline
+    // flow mapping (or any other shape yaml-edit parses) must fall through to
+    // the Document API path instead of being rejected here.
+    let mut depth = 0i32;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    let mut close_idx: Option<usize> = None;
+    for (idx, ch) in rest.char_indices() {
+        if let Some(q) = quote {
+            if q == '"' && !escaped && ch == '\\' {
+                escaped = true;
+                continue;
+            }
+            if !escaped && ch == q {
+                quote = None;
+            }
+            escaped = false;
+            continue;
         }
+        match ch {
+            '"' | '\'' => quote = Some(ch),
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    close_idx = Some(idx);
+                    break;
+                }
+                if depth < 0 {
+                    return None;
+                }
+            }
+            _ => {}
+        }
+    }
+    let close_idx = close_idx?;
+    let inner = &rest[1..close_idx];
+    let tail = rest[close_idx + 1..].trim();
+    if !tail.is_empty() && !tail.starts_with('#') {
+        return None;
+    }
+    let trailing_comment = if tail.starts_with('#') {
+        Some(tail.to_string())
+    } else {
+        None
     };
+    let entries = split_flow_entries(inner.trim())?;
+
     let mut out: Vec<String> = lines[..line_idx].iter().map(|l| (*l).to_string()).collect();
     out.push("mcp_servers:".to_string());
+    if let Some(comment) = trailing_comment {
+        out.push(format!("  {comment}"));
+    }
     for entry_raw in entries {
         let key = flow_entry_key(&entry_raw).unwrap_or_default();
         if key == MCP_KEY || key == LEGACY_MCP_KEY {
@@ -267,7 +307,6 @@ fn try_render_flow_mcp_servers(
     }
     Some(Ok(rendered))
 }
-
 /// Render the Hermes YAML config with `mcp_servers.trace` set to the expected
 /// entry (command, args, optional cwd, Hermes boot defaults) and any legacy
 /// `trace-mcp` entry removed. Preserves comments and surrounding content.
@@ -440,5 +479,40 @@ mod tests {
                 .unwrap();
         assert!(!removed);
         assert!(updated.contains("mcp_servers"));
+    }
+    #[test]
+    fn flow_mapping_spanning_multiple_lines_falls_through_to_document_path() {
+        let existing =
+            "model: multi\nmcp_servers: {\n  other: {command: \"other-server\", args: [x]}\n}\n";
+        let rendered = render_hermes_yaml(Some(existing), &entry(), 180, 120)
+            .expect("multiline flow YAML must remain updatable");
+        let parsed = parse_yaml_value(&rendered).unwrap();
+        assert_eq!(parsed["model"], "multi");
+        assert_eq!(parsed["mcp_servers"]["other"]["command"], "other-server");
+        assert_eq!(
+            parsed["mcp_servers"]["trace"]["command"],
+            "/Users/tester/.trace/bin/trace"
+        );
+        assert_eq!(parsed["mcp_servers"]["trace"]["timeout"], 180);
+    }
+
+    #[test]
+    fn single_line_flow_mapping_with_trailing_comment_is_accepted_and_preserved() {
+        let existing = "model: comment\nmcp_servers: {other: {command: \"other-server\", args: [x]}} # keep me\n";
+        let rendered = render_hermes_yaml(Some(existing), &entry(), 180, 120).unwrap();
+        assert!(rendered.contains("# keep me"), "{rendered}");
+        let parsed = parse_yaml_value(&rendered).unwrap();
+        assert_eq!(parsed["model"], "comment");
+        assert_eq!(parsed["mcp_servers"]["other"]["command"], "other-server");
+        assert_eq!(
+            parsed["mcp_servers"]["trace"]["command"],
+            "/Users/tester/.trace/bin/trace"
+        );
+        // Single-line mapping with a neighboring key after the flow closes on
+        // the same line is not our fast path; yaml-edit handles or errors.
+        let multiline_flow_with_comment =
+            "model: multi\nmcp_servers: { # comment\n  other: {command: x}\n}\n";
+        let rendered = render_hermes_yaml(Some(multiline_flow_with_comment), &entry(), 180, 120);
+        assert!(rendered.is_ok(), "{rendered:?}");
     }
 }
