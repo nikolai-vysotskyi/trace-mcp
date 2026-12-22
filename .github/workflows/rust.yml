@@ -5,11 +5,11 @@ name: Rust
 #
 # Job graph (all jobs share the pinned actions/cache SHA used by ci.yml):
 #   fmt    parallel  formatting only; no compile, no cache restore cost
-#   clippy parallel  compiles debug deps + lints; writes the debug target cache
-#   test   needs clippy  restores that debug target cache (deps are not
-#                        recompiled), then builds and runs every test
+#   clippy parallel  compiles check artifacts + lints; saves cargo-target-debug
+#   test   parallel  saves its own cargo-target-test cache with cargo build +
+#                    test outputs, so warm runs do not recompile dependencies
 #   bench  parallel  bench-profile compile only; separate target/release cache
-#                    so the release build overlaps the debug lint/test chain
+#                    so the release build overlaps the debug jobs
 #
 # Local equivalents (from rust/):
 #   cargo fmt --all -- --check
@@ -100,10 +100,10 @@ jobs:
           restore-keys: |
             cargo-registry-v1-${{ runner.os }}-
 
-      # Debug-profile target cache. clippy writes it; the test job (needs:
-      # clippy) restores the exact same key, so only changed workspace crates
-      # and test binaries are compiled there.
-      - name: Restore debug target cache
+      # Clippy's own debug-profile cache (check artifacts). The test job uses a
+      # separate cargo-target-test-v1- namespace because clippy never emits the
+      # .rlib/test executables that cargo build + cargo test can reuse.
+      - name: Restore clippy target cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: rust/target/debug
@@ -116,7 +116,6 @@ jobs:
 
   test:
     name: rust (test)
-    needs: clippy
     runs-on: ubuntu-latest
     timeout-minutes: 40
     defaults:
@@ -136,6 +135,9 @@ jobs:
           cargo --version
           echo "rustc=$(rustc -vV | awk '/^release:/ {r=$2} /^commit-hash:/ {h=$2} END {print r "-" h}')" >> "$GITHUB_OUTPUT"
 
+      # Test has its own registry key suffix: it runs in parallel with clippy
+      # and bench, so a shared exact key would race on save. restore-keys still
+      # reuse whichever registry cache exists for this lockfile.
       - name: Restore cargo registry cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -143,18 +145,21 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/registry/src
-          key: cargo-registry-v1-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock') }}
+          key: cargo-registry-v1-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock') }}-test
           restore-keys: |
+            cargo-registry-v1-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock') }}
             cargo-registry-v1-${{ runner.os }}-
 
-      # Exact key saved by the clippy job above (same toolchain + lockfile).
-      - name: Restore debug target cache
+      # Separate namespace from clippy: cargo clippy stores check-only .rmeta
+      # artifacts and never builds test executables, so sharing its key made
+      # this job rebuild dependencies and never save its own build/test output.
+      - name: Restore test target cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: rust/target/debug
-          key: cargo-target-debug-v1-${{ runner.os }}-${{ steps.toolchain.outputs.rustc }}-${{ hashFiles('rust/Cargo.lock') }}
+          key: cargo-target-test-v1-${{ runner.os }}-${{ steps.toolchain.outputs.rustc }}-${{ hashFiles('rust/Cargo.lock') }}
           restore-keys: |
-            cargo-target-debug-v1-${{ runner.os }}-${{ steps.toolchain.outputs.rustc }}-
+            cargo-target-test-v1-${{ runner.os }}-${{ steps.toolchain.outputs.rustc }}-
 
       - name: Build
         run: cargo build --workspace
