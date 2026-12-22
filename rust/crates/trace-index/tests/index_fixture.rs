@@ -751,6 +751,38 @@ fn index_paths_accepts_symlinked_absolute_spelling() {
 }
 
 #[test]
+fn parallel_index_many_files_matches_single_threaded() {
+    let single = TempDir::new("parallel-many-single");
+    let parallel = TempDir::new("parallel-many-multi");
+    for tmp in [&single, &parallel] {
+        write_file(tmp.path(), "package.json", "{\"name\":\"many\"}\n");
+        for i in 0..64 {
+            write_file(
+                tmp.path(),
+                &format!("src/mod_{i}.ts"),
+                &format!(
+                    "export function fn_{i}(value: number): number {{\n  return value + {i};\n}}\n"
+                ),
+            );
+        }
+    }
+    let single_options = IndexOptions::new(single.path(), single.db_path()).threads(1);
+    let parallel_options = IndexOptions::new(parallel.path(), parallel.db_path()).threads(4);
+    let single_report = index_repository(&single_options).unwrap();
+    let parallel_report = index_repository(&parallel_options).unwrap();
+    assert_eq!(parallel_report.files_indexed, 64);
+    assert_eq!(parallel_report.files_failed, 0);
+    assert_eq!(
+        comparable_report(&single_report),
+        comparable_report(&parallel_report)
+    );
+    assert_eq!(
+        graph_dump(&single.db_path()),
+        graph_dump(&parallel.db_path())
+    );
+}
+
+#[test]
 fn parallel_and_single_threaded_index_produce_identical_reports_and_graphs() {
     let single = TempDir::from_fixture("parallel-single", "sample-repo");
     let parallel = TempDir::from_fixture("parallel-many", "sample-repo");

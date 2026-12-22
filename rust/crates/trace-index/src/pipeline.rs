@@ -7,13 +7,12 @@
 //! Pass 2 (cross-file): resolve call sites to symbol edges (`calls`) and
 //! relative imports to file edges (`imports`).
 
-use std::any::Any;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Component, Path, PathBuf};
-use std::sync::mpsc::{sync_channel, SyncSender};
 use std::time::Instant;
 
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use trace_core::{
@@ -398,11 +397,6 @@ struct PlannedTask {
     integration_only_lang: Option<&'static str>,
 }
 
-enum ExtractionMessage {
-    Outcome(usize, FileOutcome),
-    Panic(Box<dyn Any + Send + 'static>),
-}
-
 /// Resolve the extraction worker count: explicit option, then env
 /// (`TRACE_INDEX_THREADS`, `TRACE_MCP_WORKERS`, `RAYON_NUM_THREADS`), then
 /// `min(available_parallelism, 8)`. `0` from option/`TRACE_*` keeps the
@@ -664,8 +658,14 @@ fn index_candidates(
 }
 
 /// Bounded, ordered extraction pipeline: rayon workers read/hash/parse/
-/// integrate files while the main thread persists ready outcomes strictly in
-/// input order (deterministic DB rows, error order and per-file semantics).
+/// integrate one bounded batch of files at a time while the main thread
+/// persists each batch strictly in input order (deterministic DB rows, error
+/// order and per-file semantics).
+///
+/// The coordination loop must stay on the calling thread: blocking a rayon
+/// worker inside `ThreadPool::scope` prevents its local-deque tasks from being
+/// stolen (sleeping workers never pick them up), which deadlocks. Standard
+/// parallel iterators use rayon's join/steal machinery instead.
 #[allow(clippy::too_many_arguments)]
 fn run_parallel_extraction(
     store: &mut Store,
@@ -679,9 +679,7 @@ fn run_parallel_extraction(
     pending: &mut Vec<PendingFile>,
     threads: usize,
 ) -> Result<()> {
-    let total = planned.len();
-    let window = threads.saturating_mul(2).max(1);
-    let (tx, rx) = sync_channel::<ExtractionMessage>(window);
+    let batch_size = threads.saturating_mul(4).max(1);
     let force = options.force;
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(threads)
@@ -689,31 +687,14 @@ fn run_parallel_extraction(
         .build()
         .map_err(|err| TraceError::Io(std::io::Error::other(err.to_string())))?;
 
-    let mut next_submit = 0usize;
-    let mut in_flight = 0usize;
-    let mut next_apply = 0usize;
-    let mut ready: BTreeMap<usize, FileOutcome> = BTreeMap::new();
-    let mut panic_payload: Option<Box<dyn Any + Send + 'static>> = None;
-
-    let panic_payload = pool.scope(move |scope| {
-        let mut tx = Some(tx);
-        loop {
-            while panic_payload.is_none() && in_flight + ready.len() < window && next_submit < total
-            {
-                let task = planned[next_submit];
-                let file = &files[task.index];
-                let existing_row = existing.get(&file.relative_path);
-                let sender: SyncSender<ExtractionMessage> = tx
-                    .as_ref()
-                    .expect("sender is alive until all tasks are submitted")
-                    .clone();
-                in_flight += 1;
-                next_submit += 1;
-                if next_submit == total {
-                    tx = None;
-                }
-                scope.spawn(move |_| {
-                    let result = catch_unwind(AssertUnwindSafe(|| {
+    for batch in planned.chunks(batch_size) {
+        let outcomes: Vec<_> = pool.install(|| {
+            batch
+                .par_iter()
+                .map(|task| {
+                    let file = &files[task.index];
+                    let existing_row = existing.get(&file.relative_path);
+                    catch_unwind(AssertUnwindSafe(|| {
                         extract_file_outcome(
                             file,
                             task.parse_supported,
@@ -723,47 +704,18 @@ fn run_parallel_extraction(
                             registry,
                             integrations,
                         )
-                    }));
-                    let message = match result {
-                        Ok(outcome) => ExtractionMessage::Outcome(task.index, outcome),
-                        Err(payload) => ExtractionMessage::Panic(payload),
-                    };
-                    let _ = sender.send(message);
-                });
-            }
-
-            while panic_payload.is_none() && next_apply < total {
-                let index = planned[next_apply].index;
-                let Some(outcome) = ready.remove(&index) else {
-                    break;
-                };
-                apply_outcome(store, &files[index], outcome, report, pending);
-                next_apply += 1;
-            }
-
-            if in_flight == 0 && (next_submit == total || panic_payload.is_some()) {
-                break;
-            }
-
-            match rx.recv() {
-                Ok(ExtractionMessage::Outcome(index, outcome)) => {
-                    in_flight -= 1;
-                    ready.insert(index, outcome);
+                    }))
+                })
+                .collect()
+        });
+        for (task, outcome) in batch.iter().zip(outcomes) {
+            match outcome {
+                Ok(outcome) => {
+                    apply_outcome(store, &files[task.index], outcome, report, pending);
                 }
-                Ok(ExtractionMessage::Panic(payload)) => {
-                    in_flight -= 1;
-                    if panic_payload.is_none() {
-                        panic_payload = Some(payload);
-                    }
-                }
-                Err(_) => break,
+                Err(payload) => std::panic::resume_unwind(payload),
             }
         }
-        panic_payload
-    });
-
-    if let Some(payload) = panic_payload {
-        std::panic::resume_unwind(payload);
     }
     Ok(())
 }
