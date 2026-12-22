@@ -395,12 +395,7 @@ fn resolve_dirty_file(root: &Path, rel: &str, walk_options: &WalkOptions) -> Dir
         let is_last = index == last;
         let metadata = match std::fs::symlink_metadata(&current) {
             Ok(metadata) => metadata,
-            Err(err)
-                if matches!(
-                    err.kind(),
-                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-                ) =>
-            {
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                 return DirtyResolution::Excluded;
             }
             Err(err) => return DirtyResolution::StatFailed(format!("{rel}: stat failed: {err}")),
