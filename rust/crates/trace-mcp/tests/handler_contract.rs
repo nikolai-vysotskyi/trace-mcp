@@ -135,6 +135,7 @@ fn tools_list_matches_contract_snapshot() {
     let recorded = read_contract_json("tools_list.json");
     let recorded_tools = recorded["tools"].as_array().unwrap();
     assert_eq!(&tools[..recorded_tools.len()], recorded_tools.as_slice());
+    assert_contract_matches("tools_list.json", result);
 }
 
 #[test]

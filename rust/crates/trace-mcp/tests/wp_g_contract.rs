@@ -16,6 +16,7 @@ use trace_mcp::presets::{
     self, all_preset_tools, list_presets, preset_members, resolve_preset, ALWAYS_LOAD_TOOLS,
     NAVIGATION_PRIMITIVES, TOOL_PRESETS, UNGATED_META_TOOLS,
 };
+use trace_mcp::tools::family_analysis::tool_names as analysis_tool_names;
 use trace_mcp::tools::family_core::TOOL_NAMES as CORE_TOOL_NAMES;
 use trace_mcp::tools::family_framework::tool_names as framework_tool_names;
 use trace_mcp::tools::family_memory::F2_TOOL_NAMES;
@@ -52,6 +53,11 @@ fn registered_names() -> Vec<&'static str> {
     names.extend(F2_TOOL_NAMES.iter().copied());
     names.extend(framework_tool_names());
     names.extend(CORE_TOOL_NAMES.iter().copied());
+    for name in analysis_tool_names() {
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
     names
 }
 
