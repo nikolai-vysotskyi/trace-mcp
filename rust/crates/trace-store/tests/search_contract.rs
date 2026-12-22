@@ -511,3 +511,57 @@ fn batched_helpers_resolve_rows_and_metadata() {
     let text_files = files_for_text_search(conn, Some("typescript")).unwrap();
     assert!(text_files.iter().any(|f| f.path == "src/auth.ts"));
 }
+
+#[test]
+fn pagerank_cache_invalidates_on_cross_connection_change_with_same_edge_count() {
+    let tmp = trace_testkit::TempDir::new("pagerank-cross-conn");
+    let db_path = tmp.db_path();
+    let graph_file = || {
+        file(
+            "src/graph.ts",
+            vec![
+                sym("src/graph.ts", "alpha", "function", "alpha", 1, None),
+                sym("src/graph.ts", "beta", "function", "beta", 2, None),
+                sym("src/graph.ts", "gamma", "function", "gamma", 3, None),
+            ],
+            "hash-graph",
+        )
+    };
+
+    let store = Store::open(&db_path).unwrap();
+    store.persist_extracted_file(&graph_file(), None).unwrap();
+    store
+        .insert_edge(&EdgeSpec::new(
+            NodeRef::Symbol("src/graph.ts::alpha#function".into()),
+            NodeRef::Symbol("src/graph.ts::beta#function".into()),
+            "calls",
+        ))
+        .unwrap();
+    let warm = store.cached_pagerank(20, 0.85).unwrap();
+    let warm_hit = store.cached_pagerank(20, 0.85).unwrap();
+    assert!(Arc::ptr_eq(&warm, &warm_hit));
+
+    // A second connection (like an in-process reindex/register_edit) replaces
+    // the outgoing edge with one pointing at a different target. Total edge
+    // count stays at one.
+    let writer = Store::open(&db_path).unwrap();
+    writer.persist_extracted_file(&graph_file(), None).unwrap();
+    writer
+        .insert_edge(&EdgeSpec::new(
+            NodeRef::Symbol("src/graph.ts::alpha#function".into()),
+            NodeRef::Symbol("src/graph.ts::gamma#function".into()),
+            "calls",
+        ))
+        .unwrap();
+    let edge_count: i64 = writer
+        .connection()
+        .query_row("SELECT COUNT(*) FROM edges", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(edge_count, 1);
+
+    let refreshed = store.cached_pagerank(20, 0.85).unwrap();
+    assert!(!Arc::ptr_eq(&warm, &refreshed));
+    let expected = compute_pagerank(store.connection(), 20, 0.85).unwrap();
+    assert_eq!(*refreshed, expected);
+    assert_ne!(*refreshed, *warm);
+}
