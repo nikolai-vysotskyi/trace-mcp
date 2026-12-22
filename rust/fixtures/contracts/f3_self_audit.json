@@ -159,6 +159,10 @@
       "imports_count": 1
     },
     {
+      "file": "src/domain/user.ts",
+      "imports_count": 1
+    },
+    {
       "file": "src/domain/bad.ts",
       "imports_count": 1
     },
@@ -168,10 +172,6 @@
     },
     {
       "file": "src/cycle/a.ts",
-      "imports_count": 1
-    },
-    {
-      "file": "src/domain/user.ts",
       "imports_count": 1
     },
     {
@@ -185,11 +185,11 @@
       "imported_by_count": 2
     },
     {
-      "file": "src/domain/entity.ts",
+      "file": "src/infrastructure/repo.ts",
       "imported_by_count": 1
     },
     {
-      "file": "src/infrastructure/repo.ts",
+      "file": "src/domain/entity.ts",
       "imported_by_count": 1
     },
     {
