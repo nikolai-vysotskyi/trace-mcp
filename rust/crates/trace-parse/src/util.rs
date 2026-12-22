@@ -182,6 +182,45 @@ pub fn empty_parsed() -> ParsedFile {
     ParsedFile::default()
 }
 
+/// 1-based line number for a byte offset (mirrors `lineAt()`/`lineAtFast()` in
+/// `src/indexer/plugins/language/regex-base.ts`).
+pub fn line_at(source: &str, byte_offset: usize) -> i64 {
+    let clamped = byte_offset.min(source.len());
+    1 + source.as_bytes()[..clamped]
+        .iter()
+        .filter(|&&b| b == b'\n')
+        .count() as i64
+}
+
+/// Take at most `max_chars` Unicode scalar values from `text`.
+pub fn truncate_chars(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        text.to_string()
+    } else {
+        text.chars().take(max_chars).collect()
+    }
+}
+
+/// First-line signature used by the regex-based plugins: mirror
+/// `extractSignature()` (`regex-base.ts`): trim the first line, strip a body
+/// opener, truncate to `max_chars` with an ellipsis, and return `None` when
+/// empty.
+pub fn regex_signature(text: &str, max_chars: usize) -> Option<String> {
+    let first_line = text.lines().next().unwrap_or("").trim();
+    let without_body = match first_line.rfind('{') {
+        Some(idx) if idx > 0 => first_line[..idx].trim(),
+        _ => first_line,
+    };
+    if without_body.is_empty() {
+        return None;
+    }
+    if without_body.chars().count() > max_chars {
+        Some(format!("{}…", truncate_chars(without_body, max_chars)))
+    } else {
+        Some(without_body.to_string())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

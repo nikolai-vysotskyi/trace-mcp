@@ -5,18 +5,26 @@
 pub mod astro;
 pub mod blade;
 pub mod csharp;
+pub mod dart;
 pub mod ejs;
+pub mod elixir;
 pub mod go;
+pub mod haskell;
 pub mod html;
 pub mod java;
 pub mod kotlin;
+pub mod lua;
 pub mod markdown;
 pub mod markup;
+pub mod perl;
 pub mod php;
 pub mod python;
 pub mod regex_base;
 pub mod ruby;
+pub mod scala;
+pub mod sql;
 pub mod svelte;
+pub mod swift;
 pub mod ts_block;
 pub mod typescript;
 pub mod util;
@@ -70,6 +78,14 @@ impl ParserRegistry {
                 Box::new(markdown::MarkdownPlugin),
                 Box::new(ejs::EjsPlugin),
                 Box::new(astro::AstroPlugin),
+                Box::new(sql::SqlPlugin),
+                Box::new(swift::SwiftPlugin),
+                Box::new(dart::DartPlugin),
+                Box::new(scala::ScalaPlugin),
+                Box::new(lua::LuaPlugin),
+                Box::new(elixir::ElixirPlugin),
+                Box::new(perl::PerlPlugin),
+                Box::new(haskell::HaskellPlugin),
             ],
         }
     }

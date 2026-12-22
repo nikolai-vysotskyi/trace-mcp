@@ -1,0 +1,266 @@
+[
+  {
+    "calls": [],
+    "imports": [
+      {
+        "line": 2,
+        "specifier": "MyApp.Accounts"
+      },
+      {
+        "line": 3,
+        "specifier": "MyApp.Controllers.UserController"
+      },
+      {
+        "line": 3,
+        "specifier": "MyApp.Controllers.PostController"
+      },
+      {
+        "line": 4,
+        "specifier": "MyApp.Helpers"
+      },
+      {
+        "line": 5,
+        "specifier": "GenServer"
+      },
+      {
+        "line": 6,
+        "specifier": "Logger"
+      }
+    ],
+    "language": "elixir",
+    "path": "lib/app.ex",
+    "symbols": [
+      {
+        "byte_end": 714,
+        "byte_start": 0,
+        "fqn": "MyApp.App",
+        "kind": "class",
+        "line_end": 42,
+        "line_start": 1,
+        "metadata": {
+          "module": true
+        },
+        "name": "MyApp.App",
+        "parent_index": null,
+        "signature": "defmodule MyApp.App do",
+        "symbol_id": "lib/app.ex::MyApp.App#class"
+      },
+      {
+        "byte_end": 211,
+        "byte_start": 188,
+        "fqn": "MyApp.App.defstruct",
+        "kind": "type",
+        "line_end": 8,
+        "line_start": 8,
+        "metadata": {
+          "struct": true
+        },
+        "name": "defstruct",
+        "parent_index": 0,
+        "signature": "defstruct [:name, :age]",
+        "symbol_id": "lib/app.ex::MyApp.App.defstruct#type"
+      },
+      {
+        "byte_end": 234,
+        "byte_start": 215,
+        "fqn": "MyApp.App.user",
+        "kind": "type",
+        "line_end": 10,
+        "line_start": 10,
+        "metadata": null,
+        "name": "user",
+        "parent_index": 0,
+        "signature": "@type user :: map()",
+        "symbol_id": "lib/app.ex::MyApp.App.user#type"
+      },
+      {
+        "byte_end": 262,
+        "byte_start": 237,
+        "fqn": "MyApp.App.internal",
+        "kind": "type",
+        "line_end": 11,
+        "line_start": 11,
+        "metadata": {
+          "private": true
+        },
+        "name": "internal",
+        "parent_index": 0,
+        "signature": "@typep internal :: term()",
+        "symbol_id": "lib/app.ex::MyApp.App.internal#type"
+      },
+      {
+        "byte_end": 289,
+        "byte_start": 265,
+        "fqn": "MyApp.App.secret",
+        "kind": "type",
+        "line_end": 12,
+        "line_start": 12,
+        "metadata": {
+          "opaque": true
+        },
+        "name": "secret",
+        "parent_index": 0,
+        "signature": "@opaque secret :: term()",
+        "symbol_id": "lib/app.ex::MyApp.App.secret#type"
+      },
+      {
+        "byte_end": 325,
+        "byte_start": 292,
+        "fqn": "MyApp.App.on_event",
+        "kind": "function",
+        "line_end": 13,
+        "line_start": 13,
+        "metadata": {
+          "callback": true
+        },
+        "name": "on_event",
+        "parent_index": 0,
+        "signature": "@callback on_event(term()) :: :ok",
+        "symbol_id": "lib/app.ex::MyApp.App.on_event#function"
+      },
+      {
+        "byte_end": 362,
+        "byte_start": 329,
+        "fqn": "MyApp.App.hello",
+        "kind": "function",
+        "line_end": 17,
+        "line_start": 15,
+        "metadata": null,
+        "name": "hello",
+        "parent_index": 0,
+        "signature": "def hello(name) do",
+        "symbol_id": "lib/app.ex::MyApp.App.hello#function"
+      },
+      {
+        "byte_end": 414,
+        "byte_start": 366,
+        "fqn": "MyApp.App.validate_name",
+        "kind": "function",
+        "line_end": 21,
+        "line_start": 19,
+        "metadata": {
+          "private": true
+        },
+        "name": "validate_name",
+        "parent_index": 0,
+        "signature": "defp validate_name(name) do",
+        "symbol_id": "lib/app.ex::MyApp.App.validate_name#function"
+      },
+      {
+        "byte_end": 457,
+        "byte_start": 418,
+        "fqn": "MyApp.App.my_macro",
+        "kind": "function",
+        "line_end": 25,
+        "line_start": 23,
+        "metadata": {
+          "macro": true
+        },
+        "name": "my_macro",
+        "parent_index": 0,
+        "signature": "defmacro my_macro(arg) do",
+        "symbol_id": "lib/app.ex::MyApp.App.my_macro#function"
+      },
+      {
+        "byte_end": 502,
+        "byte_start": 461,
+        "fqn": "MyApp.App.my_macrop",
+        "kind": "function",
+        "line_end": 29,
+        "line_start": 27,
+        "metadata": {
+          "macro": true,
+          "private": true
+        },
+        "name": "my_macrop",
+        "parent_index": 0,
+        "signature": "defmacrop my_macrop(arg) do",
+        "symbol_id": "lib/app.ex::MyApp.App.my_macrop#function"
+      },
+      {
+        "byte_end": 644,
+        "byte_start": 609,
+        "fqn": "MyApp.App.fetch",
+        "kind": "function",
+        "line_end": 35,
+        "line_start": 35,
+        "metadata": {
+          "delegate": true
+        },
+        "name": "fetch",
+        "parent_index": 0,
+        "signature": "defdelegate fetch(id), to: Accounts",
+        "symbol_id": "lib/app.ex::MyApp.App.fetch#function"
+      },
+      {
+        "byte_end": 710,
+        "byte_start": 648,
+        "fqn": "MyApp.App.Inner",
+        "kind": "class",
+        "line_end": 41,
+        "line_start": 37,
+        "metadata": {
+          "module": true
+        },
+        "name": "Inner",
+        "parent_index": 0,
+        "signature": "defmodule Inner do",
+        "symbol_id": "lib/app.ex::MyApp.App.Inner#class"
+      },
+      {
+        "byte_end": 704,
+        "byte_start": 671,
+        "fqn": "MyApp.App.Inner.inner_fn",
+        "kind": "function",
+        "line_end": 40,
+        "line_start": 38,
+        "metadata": null,
+        "name": "inner_fn",
+        "parent_index": 11,
+        "signature": "def inner_fn do",
+        "symbol_id": "lib/app.ex::MyApp.App.Inner.inner_fn#function"
+      },
+      {
+        "byte_end": 797,
+        "byte_start": 716,
+        "fqn": "MyApp.Describable",
+        "kind": "interface",
+        "line_end": 47,
+        "line_start": 44,
+        "metadata": null,
+        "name": "MyApp.Describable",
+        "parent_index": null,
+        "signature": "defprotocol MyApp.Describable do",
+        "symbol_id": "lib/app.ex::MyApp.Describable#interface"
+      },
+      {
+        "byte_end": 793,
+        "byte_start": 775,
+        "fqn": "MyApp.Describable.describe",
+        "kind": "function",
+        "line_end": 46,
+        "line_start": 46,
+        "metadata": null,
+        "name": "describe",
+        "parent_index": 13,
+        "signature": "def describe(data)",
+        "symbol_id": "lib/app.ex::MyApp.Describable.describe#function"
+      },
+      {
+        "byte_end": 888,
+        "byte_start": 799,
+        "fqn": "MyApp.Describable",
+        "kind": "class",
+        "line_end": 51,
+        "line_start": 49,
+        "metadata": {
+          "impl": true
+        },
+        "name": "MyApp.Describable",
+        "parent_index": null,
+        "signature": "defimpl MyApp.Describable, for: Integer do",
+        "symbol_id": "lib/app.ex::MyApp.Describable#class"
+      }
+    ]
+  }
+]

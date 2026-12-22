@@ -25,6 +25,14 @@ pub enum Language {
     Markdown,
     Ejs,
     Astro,
+    Sql,
+    Swift,
+    Dart,
+    Scala,
+    Lua,
+    Elixir,
+    Perl,
+    Haskell,
 }
 
 impl Language {
@@ -57,6 +65,14 @@ impl Language {
             "md" | "mdx" | "markdown" | "qmd" => Some(Language::Markdown),
             "ejs" => Some(Language::Ejs),
             "astro" => Some(Language::Astro),
+            "sql" => Some(Language::Sql),
+            "swift" => Some(Language::Swift),
+            "dart" => Some(Language::Dart),
+            "scala" | "sc" => Some(Language::Scala),
+            "lua" | "luau" => Some(Language::Lua),
+            "ex" | "exs" => Some(Language::Elixir),
+            "pl" | "pm" | "t" => Some(Language::Perl),
+            "hs" | "lhs" => Some(Language::Haskell),
             _ => None,
         }
     }
@@ -82,6 +98,14 @@ impl Language {
             "markdown" | "md" => Some(Language::Markdown),
             "ejs" => Some(Language::Ejs),
             "astro" => Some(Language::Astro),
+            "sql" => Some(Language::Sql),
+            "swift" => Some(Language::Swift),
+            "dart" => Some(Language::Dart),
+            "scala" => Some(Language::Scala),
+            "lua" => Some(Language::Lua),
+            "elixir" | "ex" => Some(Language::Elixir),
+            "perl" | "pl" => Some(Language::Perl),
+            "haskell" | "hs" => Some(Language::Haskell),
             _ => None,
         }
     }
@@ -107,6 +131,14 @@ impl Language {
             Language::Markdown => "markdown",
             Language::Ejs => "ejs",
             Language::Astro => "astro",
+            Language::Sql => "sql",
+            Language::Swift => "swift",
+            Language::Dart => "dart",
+            Language::Scala => "scala",
+            Language::Lua => "lua",
+            Language::Elixir => "elixir",
+            Language::Perl => "perl",
+            Language::Haskell => "haskell",
         }
     }
 
@@ -131,6 +163,14 @@ impl Language {
             Language::Markdown,
             Language::Ejs,
             Language::Astro,
+            Language::Sql,
+            Language::Swift,
+            Language::Dart,
+            Language::Scala,
+            Language::Lua,
+            Language::Elixir,
+            Language::Perl,
+            Language::Haskell,
         ]
     }
 
@@ -155,6 +195,14 @@ impl Language {
             Language::Markdown => &["md", "mdx", "markdown", "qmd"],
             Language::Ejs => &["ejs"],
             Language::Astro => &["astro"],
+            Language::Sql => &["sql"],
+            Language::Swift => &["swift"],
+            Language::Dart => &["dart"],
+            Language::Scala => &["scala", "sc"],
+            Language::Lua => &["lua", "luau"],
+            Language::Elixir => &["ex", "exs"],
+            Language::Perl => &["pl", "pm", "t"],
+            Language::Haskell => &["hs", "lhs"],
         }
     }
 }
