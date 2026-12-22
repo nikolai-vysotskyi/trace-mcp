@@ -8,6 +8,7 @@ publish = false
 
 [dependencies]
 clap.workspace = true
+libc = "0.2"
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

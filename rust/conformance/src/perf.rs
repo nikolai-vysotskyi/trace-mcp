@@ -16,8 +16,8 @@ use serde_json::{json, Value};
 
 use crate::mcp::McpServer;
 use crate::paths::{
-    copy_dir_recursive, default_perf_thresholds, default_shared_repo, parse_max_rss_bytes,
-    process_rss_bytes, run_command, time_wrapped, TempDir,
+    copy_dir_recursive, default_perf_thresholds, default_shared_repo, process_rss_bytes,
+    run_command, TempDir,
 };
 use crate::replay::{read_json, write_pretty_json};
 
@@ -45,11 +45,25 @@ pub struct Thresholds {
     pub query_p50_speedup_min: f64,
     /// Maximum Rust/TS server RSS ratio (research gate: core RSS ≤50%).
     pub server_rss_ratio_max: f64,
+    /// Maximum Rust/TS server peak RSS ratio (measured with `ru_maxrss`).
+    #[serde(default = "default_server_peak_rss_ratio_max")]
+    pub server_peak_rss_ratio_max: f64,
     /// Absolute sanity budget on the generated fixture (CI safe, generous).
     pub cold_index_max_ms: f64,
     pub incremental_index_max_ms: f64,
     pub query_p95_max_ms: f64,
     pub server_rss_max_mb: f64,
+    /// Absolute budget for the Rust server's lifetime peak RSS.
+    #[serde(default = "default_server_peak_rss_max_mb")]
+    pub server_peak_rss_max_mb: f64,
+}
+
+fn default_server_peak_rss_ratio_max() -> f64 {
+    0.5
+}
+
+fn default_server_peak_rss_max_mb() -> f64 {
+    128.0
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -100,20 +114,28 @@ pub struct RuntimeMetrics {
     pub cold_index_runs_ms: Vec<f64>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub cold_index_median_ms: Option<f64>,
+    /// Peak RSS across cold index runs (`getrusage` `ru_maxrss`).
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub cold_index_rss_bytes: Option<u64>,
     #[serde(default)]
     pub incremental_index_runs_ms: Vec<f64>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub incremental_index_median_ms: Option<f64>,
+    /// Peak RSS across incremental index runs (`getrusage` `ru_maxrss`).
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub incremental_index_rss_bytes: Option<u64>,
     #[serde(default)]
     pub query_samples_ms: Vec<f64>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub query_p50_ms: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub query_p95_ms: Option<f64>,
+    /// Post-query server RSS (`ps -o rss=`, sampled right after the last query).
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub server_rss_bytes: Option<u64>,
+    /// True lifetime peak RSS of the server process (`getrusage` `ru_maxrss`).
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub server_peak_rss_bytes: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub version: Option<String>,
 }
@@ -177,10 +199,12 @@ pub fn default_thresholds() -> PerfThresholds {
             incremental_index_speedup_min: 1.5,
             query_p50_speedup_min: 1.0,
             server_rss_ratio_max: 0.5,
+            server_peak_rss_ratio_max: 0.5,
             cold_index_max_ms: 15_000.0,
             incremental_index_max_ms: 5_000.0,
             query_p95_max_ms: 250.0,
             server_rss_max_mb: 128.0,
+            server_peak_rss_max_mb: 128.0,
         },
     }
 }
@@ -333,7 +357,8 @@ fn measure_rust(
 ) -> Result<RuntimeMetrics, String> {
     let mut metrics = RuntimeMetrics::default();
     let corpus_str = corpus.to_string_lossy().to_string();
-    let mut peak_rss: Vec<u64> = Vec::new();
+    let mut cold_peak_rss: Vec<u64> = Vec::new();
+    let mut incremental_peak_rss: Vec<u64> = Vec::new();
     let changed_file = changed_file_path(corpus)?;
 
     for run in 0..thresholds.runs {
@@ -345,8 +370,7 @@ fn measure_rust(
 
         let mut cold = Command::new(&options.rust_bin);
         cold.args(["index", &corpus_str, "--db", &db_str, "--json"]);
-        let mut wrapped = time_wrapped(&mut cold);
-        let output = run_command(&mut wrapped, options.timeout)?;
+        let output = run_command(&mut cold, options.timeout)?;
         if !output.status.success() {
             return Err(format!(
                 "rust cold index failed: {}{}",
@@ -354,16 +378,15 @@ fn measure_rust(
             ));
         }
         validate_index_json(&output.stdout, "rust cold index")?;
-        if let Some(rss) = parse_max_rss_bytes(&output.stderr) {
-            peak_rss.push(rss);
+        if let Some(rss) = output.peak_rss_bytes {
+            cold_peak_rss.push(rss);
         }
         metrics.cold_index_runs_ms.push(ms(output.duration));
 
         append_incremental_marker(&changed_file, &format!("rust run {run}"))?;
         let mut inc = Command::new(&options.rust_bin);
         inc.args(["index", &corpus_str, "--db", &db_str, "--json"]);
-        let mut wrapped = time_wrapped(&mut inc);
-        let output = run_command(&mut wrapped, options.timeout)?;
+        let output = run_command(&mut inc, options.timeout)?;
         if !output.status.success() {
             return Err(format!(
                 "rust incremental index failed: {}{}",
@@ -376,6 +399,9 @@ fn measure_rust(
             return Err(
                 "rust incremental index did not pick up the changed file (files_indexed=0)".into(),
             );
+        }
+        if let Some(rss) = output.peak_rss_bytes {
+            incremental_peak_rss.push(rss);
         }
         metrics.incremental_index_runs_ms.push(ms(output.duration));
     }
@@ -396,6 +422,7 @@ fn measure_rust(
     let query_metrics = measure_queries(cmd, thresholds, "rust[perf]", options.timeout)?;
     metrics.query_samples_ms = query_metrics.samples_ms;
     metrics.server_rss_bytes = query_metrics.server_rss_bytes;
+    metrics.server_peak_rss_bytes = query_metrics.server_peak_rss_bytes;
     if metrics.version.is_none() {
         metrics.version = query_metrics.version;
     }
@@ -403,7 +430,8 @@ fn measure_rust(
     metrics.incremental_index_median_ms = median(&metrics.incremental_index_runs_ms);
     metrics.query_p50_ms = median(&metrics.query_samples_ms);
     metrics.query_p95_ms = percentile(&metrics.query_samples_ms, 0.95);
-    metrics.cold_index_rss_bytes = peak_rss.into_iter().max();
+    metrics.cold_index_rss_bytes = cold_peak_rss.into_iter().max();
+    metrics.incremental_index_rss_bytes = incremental_peak_rss.into_iter().max();
     Ok(metrics)
 }
 
@@ -416,7 +444,8 @@ fn measure_ts(
 ) -> Result<RuntimeMetrics, String> {
     let mut metrics = RuntimeMetrics::default();
     let changed_file = changed_file_path(corpus)?;
-    let mut peak_rss: Vec<u64> = Vec::new();
+    let mut cold_peak_rss: Vec<u64> = Vec::new();
+    let mut incremental_peak_rss: Vec<u64> = Vec::new();
     let mut last_home = None;
 
     let version_out = run_command(
@@ -439,8 +468,7 @@ fn measure_ts(
             .env("TRACE_MCP_DATA_DIR", &home)
             .env("TRACE_MCP_NO_DAEMON", "1")
             .env("NO_COLOR", "1");
-        let mut wrapped = time_wrapped(&mut cold);
-        let output = run_command(&mut wrapped, options.timeout)?;
+        let output = run_command(&mut cold, options.timeout)?;
         if !output.status.success() {
             return Err(format!(
                 "ts cold index failed: {}{}",
@@ -448,8 +476,8 @@ fn measure_ts(
                 tail(&output.stderr, 500)
             ));
         }
-        if let Some(rss) = parse_max_rss_bytes(&output.stderr) {
-            peak_rss.push(rss);
+        if let Some(rss) = output.peak_rss_bytes {
+            cold_peak_rss.push(rss);
         }
         metrics.cold_index_runs_ms.push(ms(output.duration));
 
@@ -461,14 +489,16 @@ fn measure_ts(
             .env("TRACE_MCP_DATA_DIR", &home)
             .env("TRACE_MCP_NO_DAEMON", "1")
             .env("NO_COLOR", "1");
-        let mut wrapped = time_wrapped(&mut inc);
-        let output = run_command(&mut wrapped, options.timeout)?;
+        let output = run_command(&mut inc, options.timeout)?;
         if !output.status.success() {
             return Err(format!(
                 "ts incremental index failed: {}{}",
                 tail(&output.stdout, 500),
                 tail(&output.stderr, 500)
             ));
+        }
+        if let Some(rss) = output.peak_rss_bytes {
+            incremental_peak_rss.push(rss);
         }
         metrics.incremental_index_runs_ms.push(ms(output.duration));
         last_home = Some(home);
@@ -487,6 +517,7 @@ fn measure_ts(
     let query_metrics = measure_queries(cmd, thresholds, "ts[perf]", options.timeout)?;
     metrics.query_samples_ms = query_metrics.samples_ms;
     metrics.server_rss_bytes = query_metrics.server_rss_bytes;
+    metrics.server_peak_rss_bytes = query_metrics.server_peak_rss_bytes;
     if metrics.version.is_none() {
         metrics.version = query_metrics.version;
     }
@@ -494,13 +525,15 @@ fn measure_ts(
     metrics.incremental_index_median_ms = median(&metrics.incremental_index_runs_ms);
     metrics.query_p50_ms = median(&metrics.query_samples_ms);
     metrics.query_p95_ms = percentile(&metrics.query_samples_ms, 0.95);
-    metrics.cold_index_rss_bytes = peak_rss.into_iter().max();
+    metrics.cold_index_rss_bytes = cold_peak_rss.into_iter().max();
+    metrics.incremental_index_rss_bytes = incremental_peak_rss.into_iter().max();
     Ok(metrics)
 }
 
 struct QueryMetrics {
     samples_ms: Vec<f64>,
     server_rss_bytes: Option<u64>,
+    server_peak_rss_bytes: Option<u64>,
     version: Option<String>,
 }
 
@@ -571,6 +604,7 @@ fn measure_queries(
     Ok(QueryMetrics {
         samples_ms: samples,
         server_rss_bytes: rss,
+        server_peak_rss_bytes: shutdown.peak_rss_bytes,
         version,
     })
 }
@@ -718,6 +752,13 @@ pub fn evaluate_checks(
         t.server_rss_max_mb,
         "MB",
     );
+    absolute(
+        "server_peak_rss_max_mb",
+        rust.server_peak_rss_bytes
+            .map(|bytes| bytes as f64 / (1024.0 * 1024.0)),
+        t.server_peak_rss_max_mb,
+        "MB",
+    );
 
     // Ratio gates require a measured TS baseline.
     let mut ratio_check = |name: &str,
@@ -835,6 +876,14 @@ pub fn evaluate_checks(
         Some(t.server_rss_ratio_max),
         "B",
     );
+    ratio_check(
+        "server_peak_rss_ratio",
+        rust.server_peak_rss_bytes.map(|b| b as f64),
+        ts.and_then(|m| m.server_peak_rss_bytes).map(|b| b as f64),
+        None,
+        Some(t.server_peak_rss_ratio_max),
+        "B",
+    );
 
     (checks, failures)
 }
@@ -866,29 +915,33 @@ pub fn format_perf_summary(report: &PerfReport) -> String {
         v.map(|x| format!("{x:.2} ms"))
             .unwrap_or_else(|| "n/a".into())
     };
+    let fmt_mb = |v: Option<u64>| {
+        v.map(|b| format!("{:.2} MB", b as f64 / (1024.0 * 1024.0)))
+            .unwrap_or_else(|| "n/a".into())
+    };
     out.push_str(&format!(
-        "  Rust: cold {} (median), incremental {}, query p50 {} p95 {}, server RSS {} MB, version {:?}\n",
+        "  Rust: cold {} (peak {}), incremental {} (peak {}), query p50 {} p95 {}, server RSS {} (post-query) / {} (peak), version {:?}\n",
         fmt_ms(report.rust.cold_index_median_ms),
+        fmt_mb(report.rust.cold_index_rss_bytes),
         fmt_ms(report.rust.incremental_index_median_ms),
+        fmt_mb(report.rust.incremental_index_rss_bytes),
         fmt_ms(report.rust.query_p50_ms),
         fmt_ms(report.rust.query_p95_ms),
-        report
-            .rust
-            .server_rss_bytes
-            .map(|b| format!("{:.2}", b as f64 / (1024.0 * 1024.0)))
-            .unwrap_or_else(|| "n/a".into()),
+        fmt_mb(report.rust.server_rss_bytes),
+        fmt_mb(report.rust.server_peak_rss_bytes),
         report.rust.version
     ));
     if let Some(ts) = &report.ts {
         out.push_str(&format!(
-            "  TS:   cold {} (median), incremental {}, query p50 {} p95 {}, server RSS {} MB, version {:?}\n",
+            "  TS:   cold {} (peak {}), incremental {} (peak {}), query p50 {} p95 {}, server RSS {} (post-query) / {} (peak), version {:?}\n",
             fmt_ms(ts.cold_index_median_ms),
+            fmt_mb(ts.cold_index_rss_bytes),
             fmt_ms(ts.incremental_index_median_ms),
+            fmt_mb(ts.incremental_index_rss_bytes),
             fmt_ms(ts.query_p50_ms),
             fmt_ms(ts.query_p95_ms),
-            ts.server_rss_bytes
-                .map(|b| format!("{:.2}", b as f64 / (1024.0 * 1024.0)))
-                .unwrap_or_else(|| "n/a".into()),
+            fmt_mb(ts.server_rss_bytes),
+            fmt_mb(ts.server_peak_rss_bytes),
             ts.version
         ));
     } else {
@@ -913,15 +966,19 @@ mod tests {
     use super::*;
 
     fn sample_metrics(cold: f64, inc: f64, p50: f64, rss_mb: f64) -> RuntimeMetrics {
+        let bytes = (rss_mb * 1024.0 * 1024.0) as u64;
         RuntimeMetrics {
             cold_index_runs_ms: vec![cold],
             cold_index_median_ms: Some(cold),
+            cold_index_rss_bytes: Some(bytes),
             incremental_index_runs_ms: vec![inc],
             incremental_index_median_ms: Some(inc),
+            incremental_index_rss_bytes: Some(bytes),
             query_samples_ms: vec![p50],
             query_p50_ms: Some(p50),
             query_p95_ms: Some(p50),
-            server_rss_bytes: Some((rss_mb * 1024.0 * 1024.0) as u64),
+            server_rss_bytes: Some(bytes),
+            server_peak_rss_bytes: Some(bytes),
             ..Default::default()
         }
     }
@@ -960,6 +1017,7 @@ mod tests {
             "incremental_index_max_ms",
             "query_p95_max_ms",
             "server_rss_max_mb",
+            "server_peak_rss_max_mb",
         ] {
             assert!(
                 failures.iter().any(|failure| failure.contains(name)),
@@ -986,6 +1044,7 @@ mod tests {
             "incremental_index_speedup",
             "query_p50_speedup",
             "server_rss_ratio",
+            "server_peak_rss_ratio",
         ] {
             assert!(
                 failures
@@ -1010,8 +1069,27 @@ mod tests {
         let (checks, failures) = evaluate_checks(&thresholds, &slow_rust, None);
         assert!(failures
             .iter()
-            .all(|f| !f.contains("speedup") && !f.contains("server_rss_ratio")));
+            .all(|f| !f.contains("speedup") && !f.contains("ratio")));
         let skipped = checks.iter().filter(|c| c.status == "skipped").count();
-        assert_eq!(skipped, 4);
+        assert_eq!(skipped, 5);
+    }
+
+    #[test]
+    fn peak_rss_gate_fails_when_peak_exceeds_budget_or_ratio() {
+        let thresholds = default_thresholds();
+        let mut rust = sample_metrics(200.0, 20.0, 0.5, 10.0);
+        rust.server_peak_rss_bytes = Some(200 * 1024 * 1024);
+        let ts = sample_metrics(800.0, 500.0, 4.0, 180.0);
+        let (checks, failures) = evaluate_checks(&thresholds, &rust, Some(&ts));
+        assert!(failures
+            .iter()
+            .any(|f| f.contains("server_peak_rss_max_mb")));
+        assert!(failures.iter().any(|f| f.contains("server_peak_rss_ratio")));
+        assert!(checks
+            .iter()
+            .any(|c| c.name == "server_peak_rss_max_mb" && c.status == "fail"));
+        assert!(checks
+            .iter()
+            .any(|c| c.name == "server_peak_rss_ratio" && c.status == "fail"));
     }
 }
