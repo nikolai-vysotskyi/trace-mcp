@@ -6,9 +6,7 @@
       "line": 3,
       "name": "a",
       "recommendation": "delete_symbol",
-      "signals": [
-        "not_imported"
-      ],
+      "signals": ["not_imported"],
       "symbol_id": "src/cycle/a.ts::a#function"
     },
     {
@@ -17,9 +15,7 @@
       "line": 3,
       "name": "b",
       "recommendation": "delete_symbol",
-      "signals": [
-        "not_imported"
-      ],
+      "signals": ["not_imported"],
       "symbol_id": "src/cycle/b.ts::b#function"
     },
     {
@@ -28,9 +24,7 @@
       "line": 3,
       "name": "badImport",
       "recommendation": "delete_symbol",
-      "signals": [
-        "not_imported"
-      ],
+      "signals": ["not_imported"],
       "symbol_id": "src/domain/bad.ts::badImport#function"
     },
     {
@@ -39,9 +33,7 @@
       "line": 1,
       "name": "Entity",
       "recommendation": "delete_symbol",
-      "signals": [
-        "not_imported"
-      ],
+      "signals": ["not_imported"],
       "symbol_id": "src/domain/entity.ts::Entity#interface"
     },
     {
@@ -50,9 +42,7 @@
       "line": 5,
       "name": "BaseEntity",
       "recommendation": "delete_symbol",
-      "signals": [
-        "not_imported"
-      ],
+      "signals": ["not_imported"],
       "symbol_id": "src/domain/entity.ts::BaseEntity#class"
     },
     {
@@ -61,9 +51,7 @@
       "line": 9,
       "name": "normalizeId",
       "recommendation": "delete_symbol",
-      "signals": [
-        "not_imported"
-      ],
+      "signals": ["not_imported"],
       "symbol_id": "src/domain/entity.ts::normalizeId#function"
     },
     {
@@ -72,9 +60,7 @@
       "line": 13,
       "name": "unusedHelper",
       "recommendation": "delete_symbol",
-      "signals": [
-        "not_imported"
-      ],
+      "signals": ["not_imported"],
       "symbol_id": "src/domain/entity.ts::unusedHelper#function"
     },
     {
@@ -83,9 +69,7 @@
       "line": 3,
       "name": "UserEntity",
       "recommendation": "delete_symbol",
-      "signals": [
-        "not_imported"
-      ],
+      "signals": ["not_imported"],
       "symbol_id": "src/domain/user.ts::UserEntity#class"
     },
     {
@@ -94,9 +78,7 @@
       "line": 13,
       "name": "createUser",
       "recommendation": "delete_symbol",
-      "signals": [
-        "not_imported"
-      ],
+      "signals": ["not_imported"],
       "symbol_id": "src/domain/user.ts::createUser#function"
     },
     {
@@ -105,9 +87,7 @@
       "line": 3,
       "name": "loadUser",
       "recommendation": "delete_symbol",
-      "signals": [
-        "not_imported"
-      ],
+      "signals": ["not_imported"],
       "symbol_id": "src/infrastructure/repo.ts::loadUser#function"
     }
   ],

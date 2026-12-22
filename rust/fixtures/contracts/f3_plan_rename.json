@@ -19,10 +19,7 @@
       "original_text": "return normalizeId(this.email);"
     }
   ],
-  "files_modified": [
-    "src/domain/entity.ts",
-    "src/domain/user.ts"
-  ],
+  "files_modified": ["src/domain/entity.ts", "src/domain/user.ts"],
   "success": true,
   "tool": "apply_rename",
   "warnings": []

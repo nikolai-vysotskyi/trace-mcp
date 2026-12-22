@@ -53,24 +53,13 @@
   "framework_plugins": [],
   "language_plugins": [
     {
-      "extensions": [
-        ".ts",
-        ".tsx",
-        ".mts",
-        ".cts",
-        ".js",
-        ".jsx",
-        ".mjs",
-        ".cjs"
-      ],
+      "extensions": [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"],
       "name": "typescript-language",
       "priority": 5,
       "version": "1.0.0"
     },
     {
-      "extensions": [
-        ".php"
-      ],
+      "extensions": [".php"],
       "name": "php-language",
       "priority": 0,
       "version": "1.0.0"

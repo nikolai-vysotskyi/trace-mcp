@@ -6,11 +6,7 @@
       "fileCount": 3,
       "id": 0,
       "internalEdges": 4,
-      "keyFiles": [
-        "src/__tests__/user.test.ts",
-        "src/domain/entity.ts",
-        "src/domain/user.ts"
-      ],
+      "keyFiles": ["src/__tests__/user.test.ts", "src/domain/entity.ts", "src/domain/user.ts"],
       "label": "domain"
     },
     {
@@ -19,10 +15,7 @@
       "fileCount": 2,
       "id": 1,
       "internalEdges": 4,
-      "keyFiles": [
-        "src/cycle/a.ts",
-        "src/cycle/b.ts"
-      ],
+      "keyFiles": ["src/cycle/a.ts", "src/cycle/b.ts"],
       "label": "cycle"
     },
     {
@@ -31,10 +24,7 @@
       "fileCount": 2,
       "id": 2,
       "internalEdges": 2,
-      "keyFiles": [
-        "src/domain/bad.ts",
-        "src/infrastructure/repo.ts"
-      ],
+      "keyFiles": ["src/domain/bad.ts", "src/infrastructure/repo.ts"],
       "label": "src/domain"
     }
   ],

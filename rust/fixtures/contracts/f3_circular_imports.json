@@ -1,10 +1,7 @@
 {
   "cycles": [
     {
-      "files": [
-        "src/cycle/a.ts",
-        "src/cycle/b.ts"
-      ],
+      "files": ["src/cycle/a.ts", "src/cycle/b.ts"],
       "length": 2
     }
   ],

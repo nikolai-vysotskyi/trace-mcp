@@ -1,10 +1,5 @@
 {
-  "layers_checked": [
-    "domain",
-    "application",
-    "infrastructure",
-    "presentation"
-  ],
+  "layers_checked": ["domain", "application", "infrastructure", "presentation"],
   "total_violations": 1,
   "violations": [
     {

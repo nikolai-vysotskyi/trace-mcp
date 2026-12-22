@@ -8,9 +8,7 @@
       "relation": "implements",
       "signature": "class BaseEntity implements Entity",
       "symbol_id": "src/domain/entity.ts::BaseEntity#class",
-      "via": [
-        "Entity"
-      ]
+      "via": ["Entity"]
     },
     {
       "file": "src/domain/user.ts",
@@ -20,9 +18,7 @@
       "relation": "implements",
       "signature": "class UserEntity extends BaseEntity implements Entity",
       "symbol_id": "src/domain/user.ts::UserEntity#class",
-      "via": [
-        "Entity"
-      ]
+      "via": ["Entity"]
     }
   ],
   "target": "Entity",

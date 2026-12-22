@@ -10,9 +10,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "name"
-        ],
+        "required": ["name"],
         "type": "object"
       },
       "name": "get_implementations"
@@ -60,9 +58,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "name"
-        ],
+        "required": ["name"],
         "type": "object"
       },
       "name": "get_type_hierarchy"
@@ -77,9 +73,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "file_path"
-        ],
+        "required": ["file_path"],
         "type": "object"
       },
       "name": "get_import_graph"
@@ -99,11 +93,7 @@
           },
           "level": {
             "description": "Which tier to return. unreached (default): source files no test reaches — the actionable set. imported_not_called: test imports the file but never references the symbol by name — a weak signal, since test_covers records direct call edges only, so anything exercised transitively lands here and swamps the count. all: both tiers (pre-TRA-515 behaviour). Ignored when scope=\"exports_only\".",
-            "enum": [
-              "unreached",
-              "imported_not_called",
-              "all"
-            ],
+            "enum": ["unreached", "imported_not_called", "all"],
             "type": "string"
           },
           "max_results": {
@@ -114,19 +104,12 @@
           },
           "output_format": {
             "description": "Output format: \"json\" (default), \"markdown\" (tool-specific), or \"toon\" (30-60% fewer tokens on tabular data).",
-            "enum": [
-              "json",
-              "markdown",
-              "toon"
-            ],
+            "enum": ["json", "markdown", "toon"],
             "type": "string"
           },
           "scope": {
             "description": "all_symbols (default): full classification. exports_only: fast export-only scan.",
-            "enum": [
-              "all_symbols",
-              "exports_only"
-            ],
+            "enum": ["all_symbols", "exports_only"],
             "type": "string"
           }
         },
@@ -163,12 +146,7 @@
         "properties": {
           "assessment": {
             "description": "Filter by stability assessment",
-            "enum": [
-              "stable",
-              "neutral",
-              "unstable",
-              "isolated"
-            ],
+            "enum": ["stable", "neutral", "unstable", "isolated"],
             "type": "string"
           },
           "limit": {
@@ -179,11 +157,7 @@
           },
           "output_format": {
             "description": "Output format: \"json\" (default), \"markdown\" (tool-specific), or \"toon\" (30-60% fewer tokens on tabular data).",
-            "enum": [
-              "json",
-              "markdown",
-              "toon"
-            ],
+            "enum": ["json", "markdown", "toon"],
             "type": "string"
           }
         },
@@ -220,11 +194,7 @@
           },
           "output_format": {
             "description": "Output format: \"json\" (default), \"markdown\" (tool-specific), or \"toon\" (30-60% fewer tokens on tabular data).",
-            "enum": [
-              "json",
-              "markdown",
-              "toon"
-            ],
+            "enum": ["json", "markdown", "toon"],
             "type": "string"
           }
         },
@@ -244,10 +214,7 @@
           },
           "sampling": {
             "description": "auto (default): √V source sampling for graphs >500 nodes; full: always compute exactly",
-            "enum": [
-              "auto",
-              "full"
-            ],
+            "enum": ["auto", "full"],
             "type": "string"
           },
           "top_n": {
@@ -285,11 +252,7 @@
           },
           "output_format": {
             "description": "Output format: \"json\" (default), \"markdown\" (tool-specific), or \"toon\" (30-60% fewer tokens on tabular data).",
-            "enum": [
-              "json",
-              "markdown",
-              "toon"
-            ],
+            "enum": ["json", "markdown", "toon"],
             "type": "string"
           }
         },
@@ -336,11 +299,7 @@
                   "type": "array"
                 }
               },
-              "required": [
-                "name",
-                "path_prefixes",
-                "may_not_import"
-              ],
+              "required": ["name", "path_prefixes", "may_not_import"],
               "type": "object"
             },
             "maxItems": 20,
@@ -348,10 +307,7 @@
           },
           "preset": {
             "description": "Use a built-in layer preset (auto-detected if omitted)",
-            "enum": [
-              "clean-architecture",
-              "hexagonal"
-            ],
+            "enum": ["clean-architecture", "hexagonal"],
             "type": "string"
           }
         },
@@ -374,9 +330,7 @@
             "type": "array"
           }
         },
-        "required": [
-          "file_paths"
-        ],
+        "required": ["file_paths"],
         "type": "object"
       },
       "name": "get_code_owners"
@@ -391,9 +345,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "symbol_id"
-        ],
+        "required": ["symbol_id"],
         "type": "object"
       },
       "name": "get_symbol_owners"
@@ -414,9 +366,7 @@
             "type": "integer"
           }
         },
-        "required": [
-          "file_path"
-        ],
+        "required": ["file_path"],
         "type": "object"
       },
       "name": "get_complexity_trend"
@@ -443,9 +393,7 @@
             "type": "integer"
           }
         },
-        "required": [
-          "file_path"
-        ],
+        "required": ["file_path"],
         "type": "object"
       },
       "name": "get_coupling_trend"
@@ -473,9 +421,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "symbol_id"
-        ],
+        "required": ["symbol_id"],
         "type": "object"
       },
       "name": "get_symbol_complexity_trend"
@@ -503,14 +449,7 @@
           },
           "kind": {
             "description": "Symbol kind to narrow search (default: function)",
-            "enum": [
-              "function",
-              "class",
-              "method",
-              "interface",
-              "type_alias",
-              "enum"
-            ],
+            "enum": ["function", "class", "method", "interface", "type_alias", "enum"],
             "type": "string"
           },
           "name": {
@@ -629,9 +568,7 @@
             "type": "integer"
           }
         },
-        "required": [
-          "file"
-        ],
+        "required": ["file"],
         "type": "object"
       },
       "name": "get_co_changes"
@@ -667,11 +604,7 @@
           },
           "output_format": {
             "description": "Output format: \"json\" (default), \"markdown\" (tool-specific), or \"toon\" (30-60% fewer tokens on tabular data).",
-            "enum": [
-              "json",
-              "markdown",
-              "toon"
-            ],
+            "enum": ["json", "markdown", "toon"],
             "type": "string"
           },
           "since": {
@@ -707,11 +640,7 @@
           },
           "group_by": {
             "description": "Group results by: file, category (added/modified/removed), or risk level (default: category)",
-            "enum": [
-              "file",
-              "category",
-              "risk"
-            ],
+            "enum": ["file", "category", "risk"],
             "type": "string"
           },
           "include_blast_radius": {
@@ -725,9 +654,7 @@
             "type": "integer"
           }
         },
-        "required": [
-          "branch"
-        ],
+        "required": ["branch"],
         "type": "object"
       },
       "name": "compare_branches"
@@ -772,9 +699,7 @@
             "type": "integer"
           }
         },
-        "required": [
-          "id"
-        ],
+        "required": ["id"],
         "type": "object"
       },
       "name": "get_community"
@@ -850,11 +775,7 @@
         "properties": {
           "format": {
             "description": "Output format (default: mermaid)",
-            "enum": [
-              "json",
-              "mermaid",
-              "ascii"
-            ],
+            "enum": ["json", "mermaid", "ascii"],
             "type": "string"
           },
           "fqn": {
@@ -882,11 +803,7 @@
         "properties": {
           "direction": {
             "description": "Direction (default: both)",
-            "enum": [
-              "dependents",
-              "dependencies",
-              "both"
-            ],
+            "enum": ["dependents", "dependencies", "both"],
             "type": "string"
           },
           "package": {
@@ -914,11 +831,7 @@
           },
           "direction": {
             "description": "doc→code (default), code→doc, or both",
-            "enum": [
-              "forward",
-              "reverse",
-              "both"
-            ],
+            "enum": ["forward", "reverse", "both"],
             "type": "string"
           },
           "path": {
@@ -933,9 +846,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "path"
-        ],
+        "required": ["path"],
         "type": "object"
       },
       "name": "verify_docs"
@@ -946,10 +857,7 @@
         "properties": {
           "format": {
             "description": "Output format (default: markdown)",
-            "enum": [
-              "markdown",
-              "html"
-            ],
+            "enum": ["markdown", "html"],
             "type": "string"
           },
           "path": {
@@ -959,11 +867,7 @@
           },
           "scope": {
             "description": "Scope (default: project)",
-            "enum": [
-              "project",
-              "module",
-              "directory"
-            ],
+            "enum": ["project", "module", "directory"],
             "type": "string"
           },
           "sections": {
@@ -997,11 +901,7 @@
           },
           "format": {
             "description": "Output format (default: markdown)",
-            "enum": [
-              "xml",
-              "markdown",
-              "json"
-            ],
+            "enum": ["xml", "markdown", "json"],
             "type": "string"
           },
           "include": {
@@ -1042,26 +942,16 @@
           },
           "scope": {
             "description": "Scope: project (whole repo), module (subdirectory), feature (NL query)",
-            "enum": [
-              "project",
-              "module",
-              "feature"
-            ],
+            "enum": ["project", "module", "feature"],
             "type": "string"
           },
           "strategy": {
             "description": "Packing strategy (default most_relevant). core_first = PageRank always wins; compact = drops source bodies for wider outline coverage.",
-            "enum": [
-              "most_relevant",
-              "core_first",
-              "compact"
-            ],
+            "enum": ["most_relevant", "core_first", "compact"],
             "type": "string"
           }
         },
-        "required": [
-          "scope"
-        ],
+        "required": ["scope"],
         "type": "object"
       },
       "name": "pack_context"
@@ -1082,33 +972,21 @@
             "description": "Inline config overrides (merged with project config)",
             "properties": {
               "fail_on": {
-                "enum": [
-                  "error",
-                  "warning",
-                  "none"
-                ],
+                "enum": ["error", "warning", "none"],
                 "type": "string"
               },
               "rules": {
                 "additionalProperties": {
                   "properties": {
                     "severity": {
-                      "enum": [
-                        "error",
-                        "warning"
-                      ],
+                      "enum": ["error", "warning"],
                       "type": "string"
                     },
                     "threshold": {
-                      "type": [
-                        "number",
-                        "string"
-                      ]
+                      "type": ["number", "string"]
                     }
                   },
-                  "required": [
-                    "threshold"
-                  ],
+                  "required": ["threshold"],
                   "type": "object"
                 },
                 "propertyNames": {
@@ -1121,18 +999,12 @@
           },
           "output_format": {
             "description": "\"json\" (default, native gate report) or \"sarif\" (2.1.0 log, warning/error gates only) for code-scanning ingestion.",
-            "enum": [
-              "json",
-              "sarif"
-            ],
+            "enum": ["json", "sarif"],
             "type": "string"
           },
           "scope": {
             "description": "Scope: \"project\" (all) or \"changed\" (git diff). Default: project",
-            "enum": [
-              "project",
-              "changed"
-            ],
+            "enum": ["project", "changed"],
             "type": "string"
           },
           "since": {
@@ -1175,11 +1047,7 @@
         "properties": {
           "depth": {
             "description": "verdict (default): blocker-tier verdict. score: same as assess_change_risk (continuous risk score + factors). full: same as get_change_impact (dependents, affected tests, breaking changes).",
-            "enum": [
-              "verdict",
-              "score",
-              "full"
-            ],
+            "enum": ["verdict", "score", "full"],
             "type": "string"
           },
           "file_path": {
@@ -1203,11 +1071,7 @@
         "properties": {
           "checker": {
             "description": "Checker (tsc, mypy, pyright)",
-            "enum": [
-              "tsc",
-              "mypy",
-              "pyright"
-            ],
+            "enum": ["tsc", "mypy", "pyright"],
             "type": "string"
           },
           "file_path": {
@@ -1271,10 +1135,7 @@
             "type": "boolean"
           }
         },
-        "required": [
-          "symbol_id",
-          "new_name"
-        ],
+        "required": ["symbol_id", "new_name"],
         "type": "object"
       },
       "name": "apply_rename"
@@ -1294,9 +1155,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "symbol_id"
-        ],
+        "required": ["symbol_id"],
         "type": "object"
       },
       "name": "remove_dead_code"
@@ -1338,12 +1197,7 @@
             "type": "boolean"
           }
         },
-        "required": [
-          "file_path",
-          "start_line",
-          "end_line",
-          "function_name"
-        ],
+        "required": ["file_path", "start_line", "end_line", "function_name"],
         "type": "object"
       },
       "name": "extract_function"
@@ -1363,11 +1217,7 @@
           },
           "engine": {
             "description": "Engine: \"auto\" (default, AST for ast-grep patterns on supported files, else regex), \"ast\" (force), \"regex\" (force).",
-            "enum": [
-              "auto",
-              "ast",
-              "regex"
-            ],
+            "enum": ["auto", "ast", "regex"],
             "type": "string"
           },
           "file_pattern": {
@@ -1397,11 +1247,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "pattern",
-          "replacement",
-          "file_pattern"
-        ],
+        "required": ["pattern", "replacement", "file_pattern"],
         "type": "object"
       },
       "name": "apply_codemod"
@@ -1473,9 +1319,7 @@
                       "type": "string"
                     }
                   },
-                  "required": [
-                    "name"
-                  ],
+                  "required": ["name"],
                   "type": "object"
                 },
                 "remove_param": {
@@ -1486,9 +1330,7 @@
                       "type": "string"
                     }
                   },
-                  "required": [
-                    "name"
-                  ],
+                  "required": ["name"],
                   "type": "object"
                 },
                 "rename_param": {
@@ -1504,10 +1346,7 @@
                       "type": "string"
                     }
                   },
-                  "required": [
-                    "old_name",
-                    "new_name"
-                  ],
+                  "required": ["old_name", "new_name"],
                   "type": "object"
                 },
                 "reorder_params": {
@@ -1540,10 +1379,7 @@
             "type": "boolean"
           }
         },
-        "required": [
-          "symbol_id",
-          "changes"
-        ],
+        "required": ["symbol_id", "changes"],
         "type": "object"
       },
       "name": "change_signature"
@@ -1577,9 +1413,7 @@
                       "type": "string"
                     }
                   },
-                  "required": [
-                    "name"
-                  ],
+                  "required": ["name"],
                   "type": "object"
                 },
                 "remove_param": {
@@ -1590,9 +1424,7 @@
                       "type": "string"
                     }
                   },
-                  "required": [
-                    "name"
-                  ],
+                  "required": ["name"],
                   "type": "object"
                 },
                 "rename_param": {
@@ -1608,10 +1440,7 @@
                       "type": "string"
                     }
                   },
-                  "required": [
-                    "old_name",
-                    "new_name"
-                  ],
+                  "required": ["old_name", "new_name"],
                   "type": "object"
                 },
                 "reorder_params": {
@@ -1676,18 +1505,11 @@
           },
           "type": {
             "description": "Type of refactoring to preview",
-            "enum": [
-              "rename",
-              "move",
-              "extract",
-              "signature"
-            ],
+            "enum": ["rename", "move", "extract", "signature"],
             "type": "string"
           }
         },
-        "required": [
-          "type"
-        ],
+        "required": ["type"],
         "type": "object"
       },
       "name": "plan_refactoring"
