@@ -1,0 +1,1590 @@
+{
+  "django": {
+    "detected": ["django"],
+    "extraction": {
+      "django": {
+        "myapp/admin.py": {
+          "edges": [
+            {
+              "edgeType": "django_admin_registers",
+              "metadata": {
+                "adminClass": "UserAdmin",
+                "filePath": "myapp/admin.py",
+                "line": 5,
+                "modelName": "User"
+              }
+            },
+            {
+              "edgeType": "django_admin_registers",
+              "metadata": {
+                "filePath": "myapp/admin.py",
+                "line": 10,
+                "modelName": "Post"
+              }
+            },
+            {
+              "edgeType": "django_admin_registers",
+              "metadata": {
+                "adminClass": "TagAdmin",
+                "filePath": "myapp/admin.py",
+                "line": 11,
+                "modelName": "Role"
+              }
+            },
+            {
+              "edgeType": "django_admin_registers",
+              "metadata": {
+                "adminClass": "TagAdmin",
+                "filePath": "myapp/admin.py",
+                "line": 11,
+                "modelName": "Tag"
+              }
+            }
+          ],
+          "frameworkRole": "admin"
+        },
+        "myapp/forms.py": {
+          "edges": [
+            {
+              "edgeType": "django_form_meta_model",
+              "metadata": {
+                "filePath": "myapp/forms.py",
+                "formClass": "UserForm",
+                "modelName": "User"
+              }
+            }
+          ],
+          "frameworkRole": "form"
+        },
+        "myapp/models.py": {
+          "frameworkRole": "model",
+          "ormAssociations": [
+            {
+              "kind": "foreign_key",
+              "line": 3,
+              "options": {
+                "fieldName": "role"
+              },
+              "sourceModelName": "User",
+              "targetModelName": "Role"
+            },
+            {
+              "kind": "many_to_many",
+              "line": 4,
+              "options": {
+                "fieldName": "tags"
+              },
+              "sourceModelName": "User",
+              "targetModelName": "Tag"
+            },
+            {
+              "kind": "one_to_one",
+              "line": 1,
+              "options": {
+                "fieldName": "user"
+              },
+              "sourceModelName": "Profile",
+              "targetModelName": "User"
+            }
+          ],
+          "ormModels": [
+            {
+              "collectionOrTable": "users",
+              "fields": [
+                {
+                  "maxLength": 100,
+                  "name": "name",
+                  "type": "CharField"
+                },
+                {
+                  "name": "email",
+                  "type": "EmailField",
+                  "unique": true
+                },
+                {
+                  "blank": true,
+                  "name": "tags",
+                  "relatedModel": "Tag",
+                  "type": "ManyToManyField"
+                },
+                {
+                  "index": true,
+                  "name": "created_at",
+                  "type": "DateTimeField"
+                }
+              ],
+              "metadata": {
+                "bases": "models.Model",
+                "filePath": "myapp/models.py",
+                "framework": "django",
+                "ordering": ["-created_at"]
+              },
+              "name": "User",
+              "orm": "django"
+            },
+            {
+              "fields": [
+                {
+                  "name": "user",
+                  "onDelete": "CASCADE",
+                  "relatedModel": "User",
+                  "type": "OneToOneField"
+                },
+                {
+                  "blank": true,
+                  "name": "bio",
+                  "type": "TextField"
+                }
+              ],
+              "metadata": {
+                "bases": "models.Model",
+                "filePath": "myapp/models.py",
+                "framework": "django"
+              },
+              "name": "Profile",
+              "orm": "django"
+            },
+            {
+              "fields": [
+                {
+                  "maxLength": 50,
+                  "name": "name",
+                  "type": "CharField",
+                  "unique": true
+                }
+              ],
+              "metadata": {
+                "bases": "models.Model",
+                "filePath": "myapp/models.py",
+                "framework": "django"
+              },
+              "name": "Role",
+              "orm": "django"
+            },
+            {
+              "fields": [
+                {
+                  "maxLength": 50,
+                  "name": "label",
+                  "type": "CharField"
+                }
+              ],
+              "metadata": {
+                "bases": "models.Model",
+                "filePath": "myapp/models.py",
+                "framework": "django"
+              },
+              "name": "Tag",
+              "orm": "django"
+            }
+          ]
+        },
+        "myapp/signals.py": {
+          "edges": [
+            {
+              "edgeType": "django_signal_receiver",
+              "metadata": {
+                "filePath": "myapp/signals.py",
+                "handler": "send_welcome_email",
+                "line": 5,
+                "sender": "User",
+                "signal": "post_save"
+              }
+            },
+            {
+              "edgeType": "django_signal_receiver",
+              "metadata": {
+                "filePath": "myapp/signals.py",
+                "handler": "audit_profile",
+                "line": 11,
+                "sender": "Profile",
+                "signal": "post_save"
+              }
+            },
+            {
+              "edgeType": "django_signal_receiver",
+              "metadata": {
+                "filePath": "myapp/signals.py",
+                "handler": "audit_profile",
+                "line": 11,
+                "sender": "Profile",
+                "signal": "post_delete"
+              }
+            },
+            {
+              "edgeType": "django_signal_receiver",
+              "metadata": {
+                "filePath": "myapp/signals.py",
+                "handler": "handle_role_change",
+                "line": 16,
+                "sender": "Role",
+                "signal": "post_save"
+              }
+            }
+          ],
+          "frameworkRole": "signals"
+        },
+        "myapp/urls.py": {
+          "edges": [
+            {
+              "edgeType": "django_includes_urls",
+              "metadata": {
+                "includedModule": "myapp.api.urls",
+                "prefix": "api/"
+              }
+            },
+            {
+              "edgeType": "django_includes_urls",
+              "metadata": {
+                "includedModule": "myapp.urls",
+                "namespace": "myapp",
+                "prefix": "namespaced/"
+              }
+            }
+          ],
+          "frameworkRole": "url_config",
+          "routes": [
+            {
+              "controllerSymbolId": "views.UserListView",
+              "method": "GET",
+              "name": "user-list",
+              "uri": "/users/"
+            },
+            {
+              "controllerSymbolId": "views.UserDetailView",
+              "method": "GET",
+              "name": "user-detail",
+              "uri": "/users/<int:pk>/"
+            },
+            {
+              "controllerSymbolId": "views.report_view",
+              "method": "GET",
+              "name": "report",
+              "uri": "/reports/{pk}/"
+            }
+          ]
+        },
+        "myapp/views.py": {
+          "edges": [
+            {
+              "edgeType": "django_view_uses_model",
+              "metadata": {
+                "filePath": "myapp/views.py",
+                "modelName": "User",
+                "viewClass": "UserListView"
+              }
+            },
+            {
+              "edgeType": "django_view_template",
+              "metadata": {
+                "filePath": "myapp/views.py",
+                "templateName": "users/list.html",
+                "viewClass": "UserListView"
+              }
+            },
+            {
+              "edgeType": "django_view_uses_model",
+              "metadata": {
+                "filePath": "myapp/views.py",
+                "modelName": "Profile",
+                "via": "queryset",
+                "viewClass": "UserDetailView"
+              }
+            },
+            {
+              "edgeType": "django_view_template",
+              "metadata": {
+                "filePath": "myapp/views.py",
+                "templateName": "users/detail.html",
+                "viewClass": "UserDetailView"
+              }
+            },
+            {
+              "edgeType": "django_view_uses_model",
+              "metadata": {
+                "filePath": "myapp/views.py",
+                "serializerClass": "UserSerializer",
+                "via": "serializer",
+                "viewClass": "UserViewSet"
+              }
+            }
+          ],
+          "frameworkRole": "view"
+        }
+      }
+    }
+  },
+  "echo": {
+    "detected": ["echo"],
+    "extraction": {
+      "echo": {
+        "main.go": {
+          "frameworkRole": "echo_route",
+          "routes": [
+            {
+              "method": "GET",
+              "uri": "/ping"
+            },
+            {
+              "method": "CONNECT",
+              "uri": "/tunnel"
+            },
+            {
+              "method": "POST",
+              "uri": "/items"
+            },
+            {
+              "method": "GET",
+              "uri": "/assets"
+            },
+            {
+              "method": "USE",
+              "uri": "/v1"
+            },
+            {
+              "method": "USE",
+              "uri": "/"
+            },
+            {
+              "method": "USE",
+              "uri": "/"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "fastapi": {
+    "detected": ["fastapi"],
+    "extraction": {
+      "fastapi": {
+        "main.py": {
+          "edges": [
+            {
+              "edgeType": "fastapi_route",
+              "metadata": {
+                "filePath": "main.py",
+                "handler": "health",
+                "line": 12,
+                "method": "GET",
+                "uri": "/health"
+              }
+            },
+            {
+              "edgeType": "fastapi_router_mounts",
+              "metadata": {
+                "filePath": "main.py",
+                "line": 7,
+                "prefix": "/api/v1",
+                "router": "users_router",
+                "tags": ""
+              }
+            },
+            {
+              "edgeType": "fastapi_router_mounts",
+              "metadata": {
+                "filePath": "main.py",
+                "line": 8,
+                "prefix": "/api/v1",
+                "router": "orders_router",
+                "tags": "[\"orders\"]"
+              }
+            }
+          ],
+          "frameworkRole": "fastapi_routes",
+          "routes": [
+            {
+              "controllerSymbolId": "health",
+              "line": 12,
+              "metadata": {
+                "baseUri": "/health",
+                "router": "app"
+              },
+              "method": "GET",
+              "uri": "/health"
+            }
+          ]
+        },
+        "routers/orders.py": {
+          "edges": [
+            {
+              "edgeType": "fastapi_route",
+              "metadata": {
+                "filePath": "routers/orders.py",
+                "handler": "get_order",
+                "line": 7,
+                "method": "GET",
+                "uri": "/orders/{order_id}"
+              }
+            },
+            {
+              "edgeType": "fastapi_route",
+              "metadata": {
+                "filePath": "routers/orders.py",
+                "handler": "update_order",
+                "line": 12,
+                "method": "PUT",
+                "uri": "/orders/{order_id}"
+              }
+            },
+            {
+              "edgeType": "fastapi_request_model",
+              "metadata": {
+                "filePath": "routers/orders.py",
+                "handler": "update_order",
+                "requestModel": "OrderUpdate"
+              }
+            }
+          ],
+          "frameworkRole": "fastapi_routes",
+          "routes": [
+            {
+              "controllerSymbolId": "get_order",
+              "line": 7,
+              "metadata": {
+                "baseUri": "/orders/{order_id}",
+                "router": "router"
+              },
+              "method": "GET",
+              "uri": "/orders/{order_id}"
+            },
+            {
+              "controllerSymbolId": "update_order",
+              "line": 12,
+              "metadata": {
+                "baseUri": "/orders/{order_id}",
+                "router": "router"
+              },
+              "method": "PUT",
+              "uri": "/orders/{order_id}"
+            }
+          ]
+        },
+        "routers/users.py": {
+          "edges": [
+            {
+              "edgeType": "fastapi_route",
+              "metadata": {
+                "filePath": "routers/users.py",
+                "handler": "list_items",
+                "line": 7,
+                "method": "GET",
+                "uri": "/items"
+              }
+            },
+            {
+              "edgeType": "fastapi_depends",
+              "metadata": {
+                "dependency": "get_session",
+                "filePath": "routers/users.py",
+                "handler": "list_items"
+              }
+            },
+            {
+              "edgeType": "fastapi_depends",
+              "metadata": {
+                "dependency": "get_current_user",
+                "filePath": "routers/users.py",
+                "handler": "list_items"
+              }
+            },
+            {
+              "edgeType": "fastapi_route",
+              "metadata": {
+                "filePath": "routers/users.py",
+                "handler": "create_item",
+                "line": 12,
+                "method": "POST",
+                "uri": "/items"
+              }
+            },
+            {
+              "edgeType": "fastapi_response_model",
+              "metadata": {
+                "filePath": "routers/users.py",
+                "handler": "create_item",
+                "responseModel": "UserResponse"
+              }
+            },
+            {
+              "edgeType": "fastapi_depends",
+              "metadata": {
+                "dependency": "get_session",
+                "filePath": "routers/users.py",
+                "handler": "create_item"
+              }
+            },
+            {
+              "edgeType": "fastapi_request_model",
+              "metadata": {
+                "filePath": "routers/users.py",
+                "handler": "create_item",
+                "requestModel": "UserCreate"
+              }
+            },
+            {
+              "edgeType": "fastapi_route",
+              "metadata": {
+                "filePath": "routers/users.py",
+                "handler": "get_item",
+                "line": 17,
+                "method": "GET",
+                "uri": "/items/{item_id}"
+              }
+            }
+          ],
+          "frameworkRole": "fastapi_routes",
+          "routes": [
+            {
+              "controllerSymbolId": "list_items",
+              "line": 7,
+              "metadata": {
+                "baseUri": "/items",
+                "router": "router"
+              },
+              "method": "GET",
+              "uri": "/items"
+            },
+            {
+              "controllerSymbolId": "create_item",
+              "line": 12,
+              "metadata": {
+                "baseUri": "/items",
+                "router": "router"
+              },
+              "method": "POST",
+              "uri": "/items"
+            },
+            {
+              "controllerSymbolId": "get_item",
+              "line": 17,
+              "metadata": {
+                "baseUri": "/items/{item_id}",
+                "router": "router"
+              },
+              "method": "GET",
+              "uri": "/items/{item_id}"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "flask": {
+    "detected": ["flask"],
+    "extraction": {
+      "flask": {
+        "app.py": {
+          "edges": [
+            {
+              "edgeType": "flask_route",
+              "metadata": {
+                "filePath": "app.py",
+                "handler": "health",
+                "line": 8,
+                "method": "GET",
+                "uri": "/health"
+              }
+            },
+            {
+              "edgeType": "flask_route",
+              "metadata": {
+                "filePath": "app.py",
+                "handler": "users",
+                "line": 13,
+                "method": "GET",
+                "uri": "/users"
+              }
+            },
+            {
+              "edgeType": "flask_route",
+              "metadata": {
+                "filePath": "app.py",
+                "handler": "users",
+                "line": 13,
+                "method": "POST",
+                "uri": "/users"
+              }
+            },
+            {
+              "edgeType": "flask_route",
+              "metadata": {
+                "filePath": "app.py",
+                "handler": "item",
+                "line": 18,
+                "method": "GET",
+                "uri": "/items/<int:item_id>"
+              }
+            },
+            {
+              "edgeType": "flask_blueprint_mounts",
+              "metadata": {
+                "blueprint": "bp",
+                "filePath": "app.py",
+                "line": 22,
+                "urlPrefix": "/api"
+              }
+            },
+            {
+              "edgeType": "flask_before_request",
+              "metadata": {
+                "filePath": "app.py",
+                "handler": "load_user",
+                "hookType": "before_request",
+                "line": 28
+              }
+            },
+            {
+              "edgeType": "flask_before_request",
+              "metadata": {
+                "filePath": "app.py",
+                "handler": "load_blueprint_user",
+                "hookType": "before_app_request",
+                "line": 33
+              }
+            },
+            {
+              "edgeType": "flask_error_handler",
+              "metadata": {
+                "errorCode": "404",
+                "filePath": "app.py",
+                "handler": "not_found",
+                "line": 38
+              }
+            }
+          ],
+          "frameworkRole": "flask_routes",
+          "routes": [
+            {
+              "controllerSymbolId": "health",
+              "line": 8,
+              "method": "GET",
+              "uri": "/health"
+            },
+            {
+              "controllerSymbolId": "users",
+              "line": 13,
+              "method": "GET",
+              "uri": "/users"
+            },
+            {
+              "controllerSymbolId": "users",
+              "line": 13,
+              "method": "POST",
+              "uri": "/users"
+            },
+            {
+              "controllerSymbolId": "item",
+              "line": 18,
+              "method": "GET",
+              "uri": "/items/<int:item_id>"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "gin": {
+    "detected": ["gin"],
+    "extraction": {
+      "gin": {
+        "main.go": {
+          "frameworkRole": "gin_route",
+          "routes": [
+            {
+              "method": "GET",
+              "uri": "/ping"
+            },
+            {
+              "method": "POST",
+              "uri": "/users"
+            },
+            {
+              "method": "GET",
+              "uri": "/items"
+            },
+            {
+              "method": "GET",
+              "uri": "/assets"
+            },
+            {
+              "method": "USE",
+              "uri": "/api"
+            },
+            {
+              "method": "USE",
+              "uri": "/"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "laravel": {
+    "detected": ["laravel"],
+    "extraction": {
+      "laravel": {
+        "app/Http/Requests/StoreUserRequest.php": {
+          "frameworkRole": "form_request"
+        },
+        "app/Models/Post.php": {
+          "frameworkRole": "model"
+        },
+        "app/Models/Role.php": {
+          "frameworkRole": "model"
+        },
+        "app/Models/User.php": {
+          "frameworkRole": "model"
+        },
+        "app/Providers/EventServiceProvider.php": {
+          "frameworkRole": "event_provider"
+        },
+        "database/migrations/2024_01_01_000000_create_users_table.php": {
+          "frameworkRole": "migration",
+          "migrations": [
+            {
+              "columns": [
+                {
+                  "autoIncrement": true,
+                  "name": "id",
+                  "primary": true,
+                  "type": "bigint"
+                },
+                {
+                  "name": "name",
+                  "type": "varchar"
+                },
+                {
+                  "name": "email",
+                  "type": "varchar",
+                  "unique": true
+                },
+                {
+                  "name": "password",
+                  "type": "varchar"
+                },
+                {
+                  "name": "email_verified_at",
+                  "nullable": true,
+                  "type": "timestamp"
+                },
+                {
+                  "name": "created_at",
+                  "nullable": true,
+                  "type": "timestamp"
+                },
+                {
+                  "name": "updated_at",
+                  "nullable": true,
+                  "type": "timestamp"
+                }
+              ],
+              "operation": "create",
+              "tableName": "users",
+              "timestamp": "2024_01_01_000000"
+            }
+          ]
+        },
+        "database/migrations/2024_01_02_000000_create_posts_table.php": {
+          "frameworkRole": "migration",
+          "migrations": [
+            {
+              "columns": [
+                {
+                  "autoIncrement": true,
+                  "name": "id",
+                  "primary": true,
+                  "type": "bigint"
+                },
+                {
+                  "foreign": true,
+                  "name": "user_id",
+                  "type": "bigint"
+                },
+                {
+                  "name": "title",
+                  "type": "varchar"
+                },
+                {
+                  "name": "body",
+                  "nullable": true,
+                  "type": "text"
+                },
+                {
+                  "name": "created_at",
+                  "nullable": true,
+                  "type": "timestamp"
+                },
+                {
+                  "name": "updated_at",
+                  "nullable": true,
+                  "type": "timestamp"
+                }
+              ],
+              "operation": "create",
+              "tableName": "posts",
+              "timestamp": "2024_01_02_000000"
+            }
+          ]
+        },
+        "database/migrations/2024_02_01_000000_add_phone_to_users.php": {
+          "frameworkRole": "migration",
+          "migrations": [
+            {
+              "columns": [
+                {
+                  "name": "phone",
+                  "nullable": true,
+                  "type": "varchar"
+                },
+                {
+                  "default": "true",
+                  "name": "active",
+                  "type": "boolean"
+                }
+              ],
+              "operation": "alter",
+              "tableName": "users",
+              "timestamp": "2024_02_01_000000"
+            }
+          ]
+        },
+        "routes/api.php": {
+          "frameworkRole": "route",
+          "routes": [
+            {
+              "controllerSymbolId": "App\\Http\\Controllers\\UserController::me",
+              "method": "GET",
+              "middleware": ["auth:sanctum"],
+              "uri": "/user"
+            },
+            {
+              "controllerSymbolId": "App\\Http\\Controllers\\UserController::index",
+              "method": "GET",
+              "middleware": ["auth:sanctum"],
+              "name": "users.index",
+              "uri": "/users"
+            },
+            {
+              "controllerSymbolId": "App\\Http\\Controllers\\UserController::store",
+              "method": "POST",
+              "middleware": ["auth:sanctum"],
+              "name": "users.store",
+              "uri": "/users"
+            },
+            {
+              "controllerSymbolId": "App\\Http\\Controllers\\UserController::show",
+              "method": "GET",
+              "middleware": ["auth:sanctum"],
+              "name": "users.show",
+              "uri": "/users/{id}"
+            },
+            {
+              "controllerSymbolId": "App\\Http\\Controllers\\UserController::update",
+              "method": "PUT",
+              "middleware": ["auth:sanctum"],
+              "name": "users.update",
+              "uri": "/users/{id}"
+            },
+            {
+              "controllerSymbolId": "App\\Http\\Controllers\\UserController::destroy",
+              "method": "DELETE",
+              "middleware": ["auth:sanctum"],
+              "name": "users.destroy",
+              "uri": "/users/{id}"
+            },
+            {
+              "method": "GET",
+              "middleware": ["auth"],
+              "uri": "/v2/status"
+            }
+          ]
+        },
+        "routes/web.php": {
+          "frameworkRole": "route",
+          "routes": [
+            {
+              "controllerSymbolId": "App\\Http\\Controllers\\DashboardController::index",
+              "method": "GET",
+              "middleware": ["auth", "verified"],
+              "name": "admin.dashboard",
+              "uri": "/admin/dashboard"
+            },
+            {
+              "controllerSymbolId": "App\\Http\\Controllers\\UserController::index",
+              "method": "GET",
+              "name": "users.index",
+              "uri": "/users"
+            },
+            {
+              "controllerSymbolId": "App\\Http\\Controllers\\UserController::store",
+              "method": "POST",
+              "middleware": ["auth"],
+              "name": "users.store",
+              "uri": "/users"
+            },
+            {
+              "controllerSymbolId": "App\\Http\\Controllers\\UserController::show",
+              "method": "GET",
+              "name": "users.show",
+              "uri": "/users/{user}"
+            },
+            {
+              "controllerSymbolId": "App\\Http\\Controllers\\PostController::index",
+              "method": "GET",
+              "name": "posts.index",
+              "uri": "/posts"
+            },
+            {
+              "controllerSymbolId": "App\\Http\\Controllers\\PostController::create",
+              "method": "GET",
+              "name": "posts.create",
+              "uri": "/posts/create"
+            },
+            {
+              "controllerSymbolId": "App\\Http\\Controllers\\PostController::store",
+              "method": "POST",
+              "name": "posts.store",
+              "uri": "/posts"
+            },
+            {
+              "controllerSymbolId": "App\\Http\\Controllers\\PostController::show",
+              "method": "GET",
+              "name": "posts.show",
+              "uri": "/posts/{id}"
+            },
+            {
+              "controllerSymbolId": "App\\Http\\Controllers\\PostController::edit",
+              "method": "GET",
+              "name": "posts.edit",
+              "uri": "/posts/{id}/edit"
+            },
+            {
+              "controllerSymbolId": "App\\Http\\Controllers\\PostController::update",
+              "method": "PUT",
+              "name": "posts.update",
+              "uri": "/posts/{id}"
+            },
+            {
+              "controllerSymbolId": "App\\Http\\Controllers\\PostController::destroy",
+              "method": "DELETE",
+              "name": "posts.destroy",
+              "uri": "/posts/{id}"
+            },
+            {
+              "method": "GET",
+              "uri": "/"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "rails": {
+    "detected": ["rails"],
+    "extraction": {
+      "rails": {
+        "app/controllers/users_controller.rb": {
+          "edges": [
+            {
+              "edgeType": "rails_before_action",
+              "metadata": {
+                "callback": "before_action",
+                "method": "authenticate_user"
+              }
+            },
+            {
+              "edgeType": "rails_before_action",
+              "metadata": {
+                "callback": "before_action",
+                "method": "set_user"
+              }
+            },
+            {
+              "edgeType": "rails_before_action",
+              "metadata": {
+                "callback": "after_action",
+                "method": "track_activity"
+              }
+            }
+          ],
+          "frameworkRole": "controller"
+        },
+        "app/models/user.rb": {
+          "edges": [
+            {
+              "edgeType": "rails_has_many",
+              "metadata": {
+                "target": "posts"
+              }
+            },
+            {
+              "edgeType": "rails_belongs_to",
+              "metadata": {
+                "target": "organization"
+              }
+            },
+            {
+              "edgeType": "rails_has_one",
+              "metadata": {
+                "target": "profile"
+              }
+            },
+            {
+              "edgeType": "rails_habtm",
+              "metadata": {
+                "target": "roles"
+              }
+            },
+            {
+              "edgeType": "rails_validates",
+              "metadata": {
+                "field": "email",
+                "rules": "presence: true, uniqueness: true"
+              }
+            },
+            {
+              "edgeType": "rails_validates",
+              "metadata": {
+                "field": "name"
+              }
+            }
+          ],
+          "frameworkRole": "model"
+        },
+        "config/routes.rb": {
+          "routes": [
+            {
+              "line": 2,
+              "method": "GET",
+              "name": "home#index",
+              "uri": "/"
+            },
+            {
+              "line": 4,
+              "method": "GET",
+              "uri": "/api/posts"
+            },
+            {
+              "line": 4,
+              "method": "GET",
+              "uri": "/api/posts/:id"
+            },
+            {
+              "line": 4,
+              "method": "POST",
+              "uri": "/api/posts"
+            },
+            {
+              "line": 4,
+              "method": "PUT",
+              "uri": "/api/posts/:id"
+            },
+            {
+              "line": 4,
+              "method": "PATCH",
+              "uri": "/api/posts/:id"
+            },
+            {
+              "line": 4,
+              "method": "DELETE",
+              "uri": "/api/posts/:id"
+            },
+            {
+              "line": 7,
+              "method": "GET",
+              "name": "pages#about",
+              "uri": "/v1/about"
+            },
+            {
+              "line": 9,
+              "method": "GET",
+              "uri": "/users"
+            },
+            {
+              "line": 9,
+              "method": "GET",
+              "uri": "/users/:id"
+            },
+            {
+              "line": 9,
+              "method": "POST",
+              "uri": "/users"
+            },
+            {
+              "line": 9,
+              "method": "PUT",
+              "uri": "/users/:id"
+            },
+            {
+              "line": 9,
+              "method": "PATCH",
+              "uri": "/users/:id"
+            },
+            {
+              "line": 9,
+              "method": "DELETE",
+              "uri": "/users/:id"
+            },
+            {
+              "line": 10,
+              "method": "GET",
+              "uri": "/profile"
+            },
+            {
+              "line": 10,
+              "method": "POST",
+              "uri": "/profile"
+            },
+            {
+              "line": 10,
+              "method": "PUT",
+              "uri": "/profile"
+            },
+            {
+              "line": 10,
+              "method": "PATCH",
+              "uri": "/profile"
+            },
+            {
+              "line": 10,
+              "method": "DELETE",
+              "uri": "/profile"
+            },
+            {
+              "line": 11,
+              "method": "GET",
+              "name": "legacy#show",
+              "uri": "/legacy"
+            }
+          ]
+        },
+        "db/migrate/20230101000000_create_users.rb": {
+          "frameworkRole": "migration",
+          "migrations": [
+            {
+              "columns": [
+                {
+                  "name": "name",
+                  "type": "string"
+                },
+                {
+                  "name": "email",
+                  "type": "string"
+                }
+              ],
+              "operation": "create",
+              "tableName": "users",
+              "timestamp": "20230101000000"
+            }
+          ]
+        },
+        "db/migrate/20230202000000_add_age_to_users.rb": {
+          "frameworkRole": "migration",
+          "migrations": [
+            {
+              "columns": [
+                {
+                  "name": "age",
+                  "type": "integer"
+                }
+              ],
+              "operation": "alter",
+              "tableName": "users",
+              "timestamp": "20230202000000"
+            },
+            {
+              "operation": "drop",
+              "tableName": "legacy_users",
+              "timestamp": "20230202000000"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "spring": {
+    "detected": ["spring"],
+    "extraction": {
+      "spring": {
+        "src/main/java/com/example/demo/Order.java": {
+          "edges": [
+            {
+              "edgeType": "spring_entity_relation",
+              "metadata": {
+                "fieldName": "items",
+                "kind": "OneToMany",
+                "targetEntity": null
+              }
+            },
+            {
+              "edgeType": "spring_entity_relation",
+              "metadata": {
+                "fieldName": "user",
+                "kind": "ManyToOne",
+                "targetEntity": null
+              }
+            }
+          ],
+          "frameworkRole": "entity"
+        },
+        "src/main/java/com/example/demo/OrderService.java": {
+          "edges": [
+            {
+              "edgeType": "spring_injects",
+              "metadata": {
+                "fieldName": "userRepo",
+                "methodHints": ["findById", "isActive"],
+                "ownerClass": "OrderService",
+                "style": "field",
+                "targetType": "UserRepository"
+              }
+            },
+            {
+              "edgeType": "spring_config_value",
+              "metadata": {
+                "expression": "${orders.max}",
+                "ownerClass": "OrderService"
+              }
+            }
+          ],
+          "frameworkRole": "service"
+        },
+        "src/main/java/com/example/demo/UserController.java": {
+          "frameworkRole": "controller",
+          "routes": [
+            {
+              "line": 6,
+              "method": "GET",
+              "uri": "/api/users/{id}"
+            },
+            {
+              "line": 9,
+              "method": "POST",
+              "uri": "/api/users"
+            },
+            {
+              "line": 12,
+              "method": "GET",
+              "uri": "/api/users/search"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "sqlalchemy": {
+    "detected": ["sqlalchemy"],
+    "extraction": {
+      "sqlalchemy": {
+        "alembic/versions/001_init.py": {
+          "edges": [
+            {
+              "edgeType": "sqla_migrates",
+              "metadata": {
+                "filePath": "alembic/versions/001_init.py",
+                "line": 6,
+                "method": "create_table",
+                "operation": "create",
+                "tableName": "users"
+              }
+            },
+            {
+              "edgeType": "sqla_migrates",
+              "metadata": {
+                "filePath": "alembic/versions/001_init.py",
+                "line": 7,
+                "method": "add_column",
+                "operation": "alter",
+                "tableName": "users"
+              }
+            },
+            {
+              "edgeType": "sqla_migrates",
+              "metadata": {
+                "filePath": "alembic/versions/001_init.py",
+                "line": 8,
+                "method": "drop_table",
+                "operation": "drop",
+                "tableName": "legacy_users"
+              }
+            },
+            {
+              "edgeType": "sqla_migrates",
+              "metadata": {
+                "filePath": "alembic/versions/001_init.py",
+                "line": 12,
+                "method": "drop_table",
+                "operation": "drop",
+                "tableName": "users"
+              }
+            }
+          ],
+          "frameworkRole": "alembic_migration",
+          "migrations": [
+            {
+              "operation": "create",
+              "tableName": "users",
+              "timestamp": "001"
+            },
+            {
+              "operation": "alter",
+              "tableName": "users",
+              "timestamp": "001"
+            },
+            {
+              "operation": "drop",
+              "tableName": "legacy_users",
+              "timestamp": "001"
+            },
+            {
+              "operation": "drop",
+              "tableName": "users",
+              "timestamp": "001"
+            }
+          ]
+        },
+        "models.py": {
+          "edges": [
+            {
+              "edgeType": "sqla_fk",
+              "metadata": {
+                "columnName": "role_id",
+                "filePath": "models.py",
+                "sourceModel": "User",
+                "sourceTable": "users",
+                "targetColumn": "id",
+                "targetTable": "roles"
+              }
+            },
+            {
+              "edgeType": "sqla_relationship",
+              "metadata": {
+                "attributeName": "posts",
+                "backPopulates": "user",
+                "backRef": null,
+                "filePath": "models.py",
+                "sourceModel": "User",
+                "targetModel": "Post",
+                "uselist": null
+              }
+            },
+            {
+              "edgeType": "sqla_relationship",
+              "metadata": {
+                "attributeName": "profile",
+                "backPopulates": null,
+                "backRef": null,
+                "filePath": "models.py",
+                "sourceModel": "User",
+                "targetModel": "Profile",
+                "uselist": false
+              }
+            },
+            {
+              "edgeType": "sqla_relationship",
+              "metadata": {
+                "attributeName": "users",
+                "backPopulates": null,
+                "backRef": "role",
+                "filePath": "models.py",
+                "sourceModel": "Role",
+                "targetModel": "User",
+                "uselist": null
+              }
+            },
+            {
+              "edgeType": "sqla_fk",
+              "metadata": {
+                "columnName": "user_id",
+                "filePath": "models.py",
+                "sourceModel": "Profile",
+                "sourceTable": "profiles",
+                "targetColumn": "id",
+                "targetTable": "users"
+              }
+            },
+            {
+              "edgeType": "sqla_relationship",
+              "metadata": {
+                "attributeName": "user",
+                "backPopulates": "profile",
+                "backRef": null,
+                "filePath": "models.py",
+                "sourceModel": "Profile",
+                "targetModel": "User",
+                "uselist": null
+              }
+            },
+            {
+              "edgeType": "sqla_fk",
+              "metadata": {
+                "columnName": "user_id",
+                "filePath": "models.py",
+                "sourceModel": "Post",
+                "sourceTable": "posts",
+                "targetColumn": "id",
+                "targetTable": "users"
+              }
+            },
+            {
+              "edgeType": "sqla_relationship",
+              "metadata": {
+                "attributeName": "user",
+                "backPopulates": "posts",
+                "backRef": null,
+                "filePath": "models.py",
+                "sourceModel": "Post",
+                "targetModel": "User",
+                "uselist": null
+              }
+            }
+          ],
+          "frameworkRole": "sqlalchemy_model",
+          "ormAssociations": [
+            {
+              "kind": "one_to_many",
+              "line": 15,
+              "options": {
+                "backPopulates": "user",
+                "backRef": null
+              },
+              "sourceModelName": "User",
+              "targetModelName": "Post"
+            },
+            {
+              "kind": "one_to_one",
+              "line": 16,
+              "options": {
+                "backPopulates": null,
+                "backRef": null
+              },
+              "sourceModelName": "User",
+              "targetModelName": "Profile"
+            },
+            {
+              "kind": "one_to_many",
+              "line": 23,
+              "options": {
+                "backPopulates": null,
+                "backRef": "role"
+              },
+              "sourceModelName": "Role",
+              "targetModelName": "User"
+            },
+            {
+              "kind": "one_to_many",
+              "line": 31,
+              "options": {
+                "backPopulates": "profile",
+                "backRef": null
+              },
+              "sourceModelName": "Profile",
+              "targetModelName": "User"
+            },
+            {
+              "kind": "one_to_many",
+              "line": 39,
+              "options": {
+                "backPopulates": "posts",
+                "backRef": null
+              },
+              "sourceModelName": "Post",
+              "targetModelName": "User"
+            }
+          ],
+          "ormModels": [
+            {
+              "collectionOrTable": "users",
+              "fields": [
+                {
+                  "definition": "mapped_column(Integer, primary_key=True)",
+                  "line": 12,
+                  "name": "id"
+                },
+                {
+                  "definition": "Column(String(50), nullable=False)",
+                  "line": 13,
+                  "name": "name"
+                },
+                {
+                  "definition": "mapped_column(ForeignKey(\"roles.id\"))",
+                  "line": 14,
+                  "name": "role_id"
+                }
+              ],
+              "metadata": {
+                "bases": "Base",
+                "filePath": "models.py",
+                "line": 9
+              },
+              "name": "User",
+              "orm": "sqlalchemy"
+            },
+            {
+              "collectionOrTable": "roles",
+              "fields": [
+                {
+                  "definition": "mapped_column(Integer, primary_key=True)",
+                  "line": 22,
+                  "name": "id"
+                }
+              ],
+              "metadata": {
+                "bases": "Base",
+                "filePath": "models.py",
+                "line": 19
+              },
+              "name": "Role",
+              "orm": "sqlalchemy"
+            },
+            {
+              "collectionOrTable": "profiles",
+              "fields": [
+                {
+                  "definition": "Column(Integer, primary_key=True)",
+                  "line": 29,
+                  "name": "id"
+                },
+                {
+                  "definition": "Column(Integer, ForeignKey(\"users.id\"))",
+                  "line": 30,
+                  "name": "user_id"
+                }
+              ],
+              "metadata": {
+                "bases": "Base",
+                "filePath": "models.py",
+                "line": 26
+              },
+              "name": "Profile",
+              "orm": "sqlalchemy"
+            },
+            {
+              "collectionOrTable": "posts",
+              "fields": [
+                {
+                  "definition": "Column(Integer, primary_key=True)",
+                  "line": 37,
+                  "name": "id"
+                },
+                {
+                  "definition": "mapped_column(ForeignKey(\"users.id\"))",
+                  "line": 38,
+                  "name": "user_id"
+                }
+              ],
+              "metadata": {
+                "bases": "Base",
+                "filePath": "models.py",
+                "line": 34
+              },
+              "name": "Post",
+              "orm": "sqlalchemy"
+            }
+          ]
+        }
+      }
+    }
+  }
+}
