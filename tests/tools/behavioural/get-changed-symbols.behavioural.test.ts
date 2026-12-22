@@ -390,4 +390,66 @@ describe('getChangedSymbols() — behavioural contract', () => {
     expect(result.value.staleFiles).toEqual([]);
     expect(result.value.changedSymbols.some((s) => s.file === 'src/auth/login.ts')).toBe(true);
   });
+
+  it('reports the method changed by a hunk, not its enclosing class and module wrapper', async () => {
+    const NESTED_CONTENT = [
+      'export class Auth {',
+      '  login() {',
+      '    return 1;',
+      '  }',
+      '  logout() {',
+      '    return 2;',
+      '  }',
+      '}',
+      '',
+    ].join('\n');
+    const NESTED_HASH = contentHash(Buffer.from(NESTED_CONTENT));
+    const nestedFile = store.insertFile('src/auth/nested.ts', 'typescript', NESTED_HASH, 900);
+    store.insertSymbol(nestedFile, {
+      symbolId: 'src/auth/nested.ts::__module__#namespace',
+      name: '__module__:nested',
+      kind: 'namespace',
+      fqn: '__module__:nested',
+      byteStart: 0,
+      byteEnd: NESTED_CONTENT.length,
+      lineStart: 1,
+      lineEnd: 8,
+      signature: '(module body) src/auth/nested.ts',
+      metadata: JSON.stringify({ synthetic: true }),
+    });
+    store.insertSymbol(nestedFile, {
+      symbolId: 'src/auth/nested.ts::Auth#class',
+      name: 'Auth',
+      kind: 'class',
+      fqn: 'Auth',
+      byteStart: 0,
+      byteEnd: NESTED_CONTENT.length,
+      lineStart: 1,
+      lineEnd: 8,
+      signature: 'class Auth',
+    });
+    store.insertSymbol(nestedFile, {
+      symbolId: 'src/auth/nested.ts::Auth.login#method',
+      name: 'login',
+      kind: 'method',
+      fqn: 'Auth.login',
+      byteStart: 19,
+      byteEnd: 55,
+      lineStart: 2,
+      lineEnd: 4,
+      signature: 'login()',
+    });
+    mockGit({
+      nameStatus: 'M\tsrc/auth/nested.ts',
+      unified: '+++ b/src/auth/nested.ts\n@@ -2,3 +2,3 @@\n',
+      show: { 'src/auth/nested.ts': NESTED_CONTENT },
+    });
+
+    const result = await getChangedSymbols(store, '/proj', { since: 'main', until: 'HEAD' });
+    expect(result.isOk()).toBe(true);
+    if (result.isErr()) return;
+    expect(result.value.changedSymbols.map((s) => s.symbolId)).toEqual([
+      'src/auth/nested.ts::Auth.login#method',
+    ]);
+  });
 });

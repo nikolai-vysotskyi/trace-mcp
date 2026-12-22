@@ -1,7 +1,7 @@
 /**
  * Structured context assembly for AI tools.
  * Groups items by role (primary, dependencies, callers, type context)
- * and allocates token budget proportionally.
+ * and allocates token budget proportionally or by priority.
  */
 import { type AssembledItem, assembleContext, type ContextItem } from './assembly.js';
 
@@ -12,6 +12,19 @@ interface StructuredContextRequest {
   typeContext: ContextItem[];
   totalBudget: number;
   budgetWeights?: { primary: number; dependencies: number; callers: number; typeContext: number };
+  /**
+   * 'weighted' (default, backward compatible) splits the budget by category
+   * weights, so a category can be truncated even while another category leaves
+   * budget unused.
+   *
+   * 'priority' spends the budget sequentially — primary first, then
+   * dependencies, callers, type context — so requested symbol bodies are
+   * guaranteed first call on the budget and low-value dependents only receive
+   * what remains. This is the review/PR-context packing policy.
+   */
+  allocation?: 'weighted' | 'priority';
+  /** Prefer full bodies before signature/omission fallbacks (default true in priority mode). */
+  fullFirst?: boolean;
 }
 
 interface StructuredContextResult {
@@ -28,8 +41,38 @@ const DEFAULT_WEIGHTS = { primary: 0.4, dependencies: 0.3, callers: 0.2, typeCon
 export function assembleStructuredContext(
   request: StructuredContextRequest,
 ): StructuredContextResult {
+  if (request.allocation === 'priority') {
+    return assembleByPriority(request);
+  }
+  return assembleByWeights(request);
+}
+
+function assembleByPriority(request: StructuredContextRequest): StructuredContextResult {
+  const fullFirst = request.fullFirst ?? true;
+  let remaining = Math.max(0, request.totalBudget);
+  let totalTokens = 0;
+  let truncated = false;
+
+  const take = (items: ContextItem[]): AssembledItem[] => {
+    const result = assembleContext(items, remaining, { fullFirst });
+    remaining -= result.totalTokens;
+    totalTokens += result.totalTokens;
+    truncated = truncated || result.truncated;
+    return result.items;
+  };
+
+  const primary = take(request.primary);
+  const dependencies = take(request.dependencies);
+  const callers = take(request.callers);
+  const typeContext = take(request.typeContext);
+
+  return { primary, dependencies, callers, typeContext, totalTokens, truncated };
+}
+
+function assembleByWeights(request: StructuredContextRequest): StructuredContextResult {
   const weights = request.budgetWeights ?? DEFAULT_WEIGHTS;
   const budget = request.totalBudget;
+  const fullFirst = request.fullFirst ?? false;
 
   // Redistribute budget from empty categories to non-empty ones proportionally
   type Category = 'primary' | 'dependencies' | 'callers' | 'typeContext';
@@ -69,18 +112,24 @@ export function assembleStructuredContext(
   const primaryResult = assembleContext(
     request.primary,
     Math.floor(budget * effectiveWeights.primary),
+    {
+      fullFirst,
+    },
   );
   const depsResult = assembleContext(
     request.dependencies,
     Math.floor(budget * effectiveWeights.dependencies),
+    { fullFirst },
   );
   const callersResult = assembleContext(
     request.callers,
     Math.floor(budget * effectiveWeights.callers),
+    { fullFirst },
   );
   const typeResult = assembleContext(
     request.typeContext,
     Math.floor(budget * effectiveWeights.typeContext),
+    { fullFirst },
   );
 
   return {

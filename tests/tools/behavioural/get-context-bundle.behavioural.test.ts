@@ -412,6 +412,92 @@ describe('getContextBundle() — a container and its member ship one copy', () =
   });
 });
 
+describe('getContextBundle() — a wrapper far larger than its changed symbols yields to them', () => {
+  const FILLER = `// module filler line\n`.repeat(400);
+  const SRC = [
+    "const TOP_LEVEL_ONLY = 'TOP_LEVEL_MARKER';",
+    FILLER,
+    'export function changed() {',
+    "  return 'CHANGED_BODY_MARKER';",
+    '}',
+    '',
+  ].join('\n');
+  let rootPath: string;
+  let store: Store;
+
+  beforeEach(() => {
+    rootPath = createTmpFixture({ 'src/large.ts': SRC });
+    store = createTestStore();
+    const fileId = store.insertFile('src/large.ts', 'typescript', 'h-large', SRC.length);
+    store.insertSymbol(fileId, {
+      symbolId: 'src/large.ts::__module__#namespace',
+      name: '__module__:large',
+      kind: 'namespace',
+      fqn: '__module__:large',
+      byteStart: 0,
+      byteEnd: SRC.length,
+      lineStart: 1,
+      lineEnd: SRC.split('\n').length,
+      signature: '(module body) src/large.ts',
+      metadata: JSON.stringify({ synthetic: true }),
+    });
+    store.insertSymbol(fileId, {
+      symbolId: 'src/large.ts::changed#function',
+      name: 'changed',
+      kind: 'function',
+      fqn: 'changed',
+      byteStart: SRC.indexOf('export function changed'),
+      byteEnd: SRC.lastIndexOf('}') + 1,
+      lineStart: SRC.slice(0, SRC.indexOf('export function changed')).split('\n').length,
+      lineEnd: SRC.split('\n').length - 1,
+      signature: 'function changed()',
+    });
+  });
+
+  afterEach(() => {
+    removeTmpDir(rootPath);
+  });
+
+  it('ships the changed member body, not the whole file, and explains the elided wrapper', () => {
+    const result = getContextBundle(store, rootPath, {
+      symbolIds: ['src/large.ts::__module__#namespace', 'src/large.ts::changed#function'],
+      outputFormat: 'markdown',
+      tokenBudget: 8000,
+    });
+    expect(result.isOk()).toBe(true);
+    const bundle = result._unsafeUnwrap();
+    expect(bundle.content ?? '').toContain('CHANGED_BODY_MARKER');
+    expect(bundle.content ?? '').not.toContain('TOP_LEVEL_MARKER');
+    expect(
+      bundle.primary.find((p) => p.symbol_id === 'src/large.ts::changed#function')?.detail,
+    ).toBe('full');
+    expect(
+      bundle.primary.find((p) => p.symbol_id === 'src/large.ts::__module__#namespace')?.detail,
+    ).not.toBe('full');
+    expect(bundle.coverage.primary.omitted).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          symbol_id: 'src/large.ts::__module__#namespace',
+          reason: 'container_elided',
+        }),
+      ]),
+    );
+  });
+
+  it('also demotes a large wrapper when it is the only requested symbol in the file', () => {
+    const result = getContextBundle(store, rootPath, {
+      symbolIds: ['src/large.ts::__module__#namespace'],
+      outputFormat: 'markdown',
+      tokenBudget: 8000,
+    });
+    expect(result.isOk()).toBe(true);
+    const bundle = result._unsafeUnwrap();
+    expect(bundle.content ?? '').not.toContain('TOP_LEVEL_MARKER');
+    expect(bundle.primary[0]?.detail).not.toBe('full');
+    expect(bundle.coverage.primary.omitted[0]?.reason).toBe('container_elided');
+  });
+});
+
 /**
  * Both cases below came out of review of the TRA-1141 change and are the two
  * ways it was still wrong: the reported delivery flag described what the bundle
@@ -689,6 +775,143 @@ describe('getContextBundle() — a body the budget refused is declared, not sile
  * report because their source was never read. Raised in review of TRA-1144: the
  * two routes land on the same tier and nothing pinned them apart.
  */
+describe('getContextBundle() — priority packing, coverage metadata and options', () => {
+  const bigBody = (marker: string, size: number) =>
+    `export function ${marker}() {\n  const body = '${marker}_BODY_MARKER';\n  ${'// filler\n'.repeat(size)}\n  return body;\n}\n`;
+
+  function seedPriority(): { store: Store; rootPath: string; primaryA: string; primaryB: string } {
+    const A_SRC = bigBody('primaryA', 800);
+    const B_SRC = bigBody('primaryB', 800);
+    const D1_SRC = bigBody('depOne', 800);
+    const D2_SRC = bigBody('depTwo', 800);
+    const rootPath = createTmpFixture({
+      'src/a.ts': A_SRC,
+      'src/b.ts': B_SRC,
+      'src/d1.ts': D1_SRC,
+      'src/d2.ts': D2_SRC,
+    });
+    const store = createTestStore();
+    const insert = (rel: string, src: string, name: string) => {
+      const file = store.insertFile(rel, 'typescript', `h-${name}`, src.length);
+      const internal = store.insertSymbol(file, {
+        symbolId: `${rel}::${name}#function`,
+        name,
+        kind: 'function',
+        fqn: name,
+        byteStart: 0,
+        byteEnd: src.length,
+        lineStart: 1,
+        lineEnd: src.split('\n').length,
+        signature: `function ${name}()`,
+      });
+      return store.getNodeId('symbol', internal)!;
+    };
+    const a = insert('src/a.ts', A_SRC, 'primaryA');
+    const b = insert('src/b.ts', B_SRC, 'primaryB');
+    const d1 = insert('src/d1.ts', D1_SRC, 'depOne');
+    const d2 = insert('src/d2.ts', D2_SRC, 'depTwo');
+    store.insertEdge(a, d1, 'esm_imports', true, undefined, false, 'ast_resolved');
+    store.insertEdge(a, d2, 'esm_imports', true, undefined, false, 'ast_resolved');
+    store.insertEdge(b, d1, 'esm_imports', true, undefined, false, 'ast_resolved');
+    return {
+      store,
+      rootPath,
+      primaryA: 'src/a.ts::primaryA#function',
+      primaryB: 'src/b.ts::primaryB#function',
+    };
+  }
+
+  it('delivers all requested bodies within the same budget where the legacy 40% split truncated one', () => {
+    const { store, rootPath, primaryA, primaryB } = seedPriority();
+    try {
+      // Each primary body is ~2.3k estimated tokens, so the pair (~4.6k) does
+      // not fit the legacy primary share (40% of 8,000 = 3,200) but fits the
+      // full bundle budget.
+      const symbols = getContextBundle(store, rootPath, {
+        symbolIds: [primaryA, primaryB],
+        tokenBudget: 8000,
+      })._unsafeUnwrap();
+      expect(symbols.primary.every((p) => p.detail === 'full')).toBe(true);
+      expect(symbols.coverage.primary).toMatchObject({
+        requested: 2,
+        full: 2,
+        degraded: 0,
+        dropped: 0,
+      });
+      expect(symbols.coverage.primary.omitted).toEqual([]);
+      expect(symbols.totalTokens).toBeLessThanOrEqual(8000);
+      // Dependents are lower value and either fit what is left or degrade.
+      expect(symbols.dependencies.some((d) => d.detail !== 'full')).toBe(true);
+
+      const balanced = getContextBundle(store, rootPath, {
+        symbolIds: [primaryA, primaryB],
+        tokenBudget: 8000,
+        focus: 'balanced',
+      })._unsafeUnwrap();
+      expect(balanced.primary.some((p) => p.detail !== 'full')).toBe(true);
+    } finally {
+      removeTmpDir(rootPath);
+    }
+  });
+
+  it('reports which requested symbol did not fit, why, and its body size', () => {
+    const { store, rootPath, primaryA } = seedPriority();
+    try {
+      const bundle = getContextBundle(store, rootPath, {
+        symbolIds: [primaryA],
+        tokenBudget: 200,
+      })._unsafeUnwrap();
+      expect(bundle.primary[0]?.detail).not.toBe('full');
+      expect(bundle.truncated).toBe(true);
+      expect(bundle.coverage.primary).toMatchObject({
+        requested: 1,
+        full: 0,
+        degraded: 1,
+        dropped: 0,
+      });
+      expect(bundle.coverage.primary.omitted).toHaveLength(1);
+      expect(bundle.coverage.primary.omitted[0]).toMatchObject({
+        symbol_id: primaryA,
+        reason: 'budget',
+      });
+      expect(bundle.coverage.primary.omitted[0].body_tokens).toBeGreaterThan(1000);
+    } finally {
+      removeTmpDir(rootPath);
+    }
+  });
+
+  it('include_bodies=false returns signatures/metadata and declares why bodies are absent', () => {
+    const { store, rootPath, primaryA } = seedPriority();
+    try {
+      const bundle = getContextBundle(store, rootPath, {
+        symbolIds: [primaryA],
+        tokenBudget: 8000,
+        includeBodies: false,
+        outputFormat: 'markdown',
+      })._unsafeUnwrap();
+      expect(bundle.primary.every((p) => p.detail === 'no_source')).toBe(true);
+      expect(bundle.content ?? '').toContain('function primaryA()');
+      expect(bundle.content ?? '').not.toContain('primaryA_BODY_MARKER');
+      expect(bundle.coverage.primary.omitted[0]?.reason).toBe('include_bodies_disabled');
+    } finally {
+      removeTmpDir(rootPath);
+    }
+  });
+
+  it('accepts maxTokens as an alias for tokenBudget and keeps total tokens within it', () => {
+    const { store, rootPath, primaryA } = seedPriority();
+    try {
+      const bundle = getContextBundle(store, rootPath, {
+        symbolIds: [primaryA],
+        maxTokens: 500,
+      })._unsafeUnwrap();
+      expect(bundle.totalTokens).toBeLessThanOrEqual(500);
+    } finally {
+      removeTmpDir(rootPath);
+    }
+  });
+});
+
 describe('getContextBundle() — no marker for an entry whose source was never read', () => {
   const DEP_SRC = 'export function depN() { return 1; }\n';
   const MAIN_SRC = 'export function main() { return 0; }\n';

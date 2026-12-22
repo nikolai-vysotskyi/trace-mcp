@@ -13,10 +13,19 @@ import {
   renderStructuredContext,
 } from '../../scoring/structured-assembly.js';
 import { readByteRange } from '../../utils/source-reader.js';
+import { estimateTokens } from '../../utils/token-counter.js';
 import { resolveSymbolFlexible } from '../shared/resolve.js';
 
 /** Import-category edge types to follow for dependency resolution */
 const IMPORT_EDGES = new Set(['esm_imports', 'imports', 'py_imports', 'py_reexports']);
+
+/**
+ * A whole-file wrapper (`__module__`, `<module>`, markdown note) is a pointer
+ * to the file, not a symbol body worth shipping in a review bundle. Above this
+ * size it yields to a signature pointer — otherwise an import-line change in a
+ * 6k-token test file ships the entire test file (hono#5288: 1.4k → 7k tokens).
+ */
+const WRAPPER_FULL_SOURCE_MAX_TOKENS = 500;
 
 /** Call/reference edge types for caller resolution */
 const CALL_EDGES = new Set([
@@ -50,12 +59,47 @@ interface BundleSymbolItem {
   detail: DetailLevel;
 }
 
+/**
+ * Tells a caller what did not fit instead of leaving it to infer from
+ * `detail` and missing entries. Requested changed symbols get an explicit
+ * per-symbol entry when they arrive without a full body; the dependency and
+ * caller groups get counts so a large neighbor set does not bloat the payload.
+ */
+interface BundleOmittedItem {
+  symbol_id: string;
+  name: string;
+  kind: string;
+  file: string;
+  line: number | null;
+  detail: DetailLevel | 'dropped';
+  reason: 'budget' | 'include_bodies_disabled' | 'missing_source' | 'container_elided';
+  /** Estimated tokens the full body would have cost, when the source exists. */
+  body_tokens?: number;
+}
+
+interface BundleGroupCoverage {
+  requested: number;
+  full: number;
+  degraded: number;
+  dropped: number;
+}
+
+interface BundleCoverage {
+  primary: BundleGroupCoverage & { omitted: BundleOmittedItem[] };
+  dependencies: BundleGroupCoverage;
+  callers: BundleGroupCoverage;
+}
+
+/** Budget packing policy for `getContextBundle`. */
+export type BundleFocus = 'symbols' | 'balanced';
+
 interface ContextBundleResult {
   primary: BundleSymbolItem[];
   dependencies: BundleSymbolItem[];
   callers: BundleSymbolItem[];
   totalTokens: number;
   truncated: boolean;
+  coverage: BundleCoverage;
   content?: string; // markdown output when output_format = 'markdown'
 }
 
@@ -138,7 +182,11 @@ function toContextItemCached(
  * entry stays in the reported symbol list, just without a second copy of the
  * source. Equal spans keep the earlier entry.
  */
-function containerIndexOf(entries: Array<{ sym: SymbolRow }>, i: number): number {
+function containerIndexOf(
+  entries: Array<{ sym: SymbolRow }>,
+  i: number,
+  skip?: (j: number) => boolean,
+): number {
   const e = entries[i].sym;
   if (e.byte_start == null || e.byte_end == null) return -1;
   // The *tightest* container, not the first one found: with class ⊇ method ⊇
@@ -149,6 +197,7 @@ function containerIndexOf(entries: Array<{ sym: SymbolRow }>, i: number): number
   let bestSpan = Number.POSITIVE_INFINITY;
   entries.forEach(({ sym: o }, j) => {
     if (j === i || o.file_id !== e.file_id) return;
+    if (skip?.(j)) return;
     if (o.byte_start == null || o.byte_end == null) return;
     if (o.byte_start > e.byte_start || o.byte_end < e.byte_end) return;
     const sameSpan = o.byte_start === e.byte_start && o.byte_end === e.byte_end;
@@ -160,6 +209,27 @@ function containerIndexOf(entries: Array<{ sym: SymbolRow }>, i: number): number
     }
   });
   return best;
+}
+
+/**
+ * A synthetic whole-file wrapper (`__module__`, `<module>`, a markdown note
+ * node) spans the entire file. When such a wrapper is requested *together with*
+ * a smaller symbol inside it — the changed-symbol review bundle's normal shape
+ * — emitting the wrapper means shipping the whole file for one changed
+ * function. With the priority budget that turns a small PR into a costlier one
+ * than reading every touched file (hono test files alone went from 1.4k to
+ * 7k tokens). The wrapper stays listed as a signature pointer; the contained
+ * changed symbols carry the actual bytes.
+ */
+function isWholeFileWrapper(sym: SymbolRow, file: FileRow): boolean {
+  if (isWholeFileContainer(sym)) return true;
+  if (sym.byte_start !== 0) return false;
+  if (file.byte_length == null || (sym.byte_end ?? 0) < file.byte_length) return false;
+  return (
+    sym.symbol_id.includes('::__module__#') ||
+    sym.symbol_id.includes('::<module>#') ||
+    file.language === 'markdown'
+  );
 }
 
 function isContainedInAnother(entries: Array<{ sym: SymbolRow }>, i: number): boolean {
@@ -230,11 +300,25 @@ export function getContextBundle(
     fqn?: string;
     includeCallers?: boolean;
     tokenBudget?: number;
+    /** Alias for `tokenBudget` (the MCP tool exposes `max_tokens`). */
+    maxTokens?: number;
+    /** Include full source bodies (default true). False returns signatures/metadata only. */
+    includeBodies?: boolean;
+    /**
+     * Budget packing policy. `'symbols'` (default) spends the budget on the
+     * requested symbol bodies first and gives dependencies/callers only what
+     * is left; `'balanced'` keeps the legacy weighted split.
+     */
+    focus?: BundleFocus;
     outputFormat?: 'json' | 'markdown';
   },
 ): TraceMcpResult<ContextBundleResult> {
-  const budget = opts.tokenBudget ?? 8000;
+  const budget = opts.tokenBudget ?? opts.maxTokens ?? 8000;
   const includeCallers = opts.includeCallers ?? false;
+  const includeBodies = opts.includeBodies ?? true;
+  const focus = opts.focus ?? 'symbols';
+  const allocation = focus === 'balanced' ? 'weighted' : 'priority';
+  const fullFirst = focus !== 'balanced';
 
   // Resolve primary symbols
   const ids = opts.symbolIds.length > 0 ? opts.symbolIds : [];
@@ -375,13 +459,52 @@ export function getContextBundle(
 
   // Primary symbols get full source, unless an enclosing primary already
   // carries their bytes (TRA-1141) — then the container alone is emitted.
-  const primaryContainer = primarySymbols.map((_, i) => containerIndexOf(primarySymbols, i));
+  // Whole-file wrappers inside a set that already names a contained symbol are
+  // the inverse: keep the wrapped changed symbols, demote the wrapper.
+  const primaryWholeFile = primarySymbols.map((p) => isWholeFileWrapper(p.sym, p.file));
+  const spanBytes = (sym: SymbolRow): number =>
+    sym.byte_start != null && sym.byte_end != null ? sym.byte_end - sym.byte_start : 0;
+  const elidedContainers = new Set<number>();
+  primarySymbols.forEach((p, i) => {
+    if (!primaryWholeFile[i] || spanBytes(p.sym) === 0) return;
+    const contained = primarySymbols.filter(
+      (o, j) =>
+        j !== i &&
+        o.sym.file_id === p.sym.file_id &&
+        o.sym.byte_start != null &&
+        o.sym.byte_end != null &&
+        o.sym.byte_start >= p.sym.byte_start! &&
+        o.sym.byte_end <= p.sym.byte_end! &&
+        (o.sym.byte_start > p.sym.byte_start! || o.sym.byte_end < p.sym.byte_end!),
+    );
+    // Keep a small wrapper when it is essentially the same bytes as the
+    // contained changed symbols (e.g. a one-function file): the wrapper body
+    // gives both symbols their bytes in one copy. A wrapper far larger than the
+    // changed members — or any whole-file wrapper larger than a small file —
+    // is a whole-file dump: demote it, keep the members.
+    const containedBytes = contained.reduce((sum, o) => sum + spanBytes(o.sym), 0);
+    const wrapperSource = fileCache.readSymbolSource(p.sym, p.file);
+    const wrapperTokens = wrapperSource ? estimateTokens(wrapperSource) : 0;
+    const largerThanMembers = contained.length > 0 && spanBytes(p.sym) > containedBytes * 2;
+    if (largerThanMembers || wrapperTokens > WRAPPER_FULL_SOURCE_MAX_TOKENS) {
+      elidedContainers.add(i);
+    }
+  });
+  const primaryContainer = primarySymbols.map((_, i) =>
+    containerIndexOf(primarySymbols, i, (j) => elidedContainers.has(j)),
+  );
   const buildPrimaryItems = (dropped: Set<number>): ContextItem[] =>
     primarySymbols
       .map((p, i) =>
         dropped.has(i)
           ? null
-          : toContextItemCached(p.sym, p.file, fileCache, 1.0 - i * 0.01, false),
+          : toContextItemCached(
+              p.sym,
+              p.file,
+              fileCache,
+              1.0 - i * 0.01,
+              !includeBodies || elidedContainers.has(i),
+            ),
       )
       .filter((x): x is ContextItem => x !== null);
   // Dependencies: top N get full source, rest get signature-only (lazy loading)
@@ -401,6 +524,7 @@ export function getContextBundle(
     i: number,
     unionOffset: number,
   ): boolean =>
+    !includeBodies ||
     i >= MAX_FULL_SOURCE_DEPS ||
     e.file.language === 'markdown' ||
     isWholeFileContainer(e.sym) ||
@@ -424,6 +548,8 @@ export function getContextBundle(
     callers: callerItems,
     typeContext: [],
     totalBudget: budget,
+    allocation,
+    fullFirst,
   });
 
   // Dropping a member in favour of its container is only free while the
@@ -466,6 +592,8 @@ export function getContextBundle(
       callers: callerItems,
       typeContext: [],
       totalBudget: budget,
+      allocation,
+      fullFirst,
     });
   }
 
@@ -508,12 +636,72 @@ export function getContextBundle(
     if (detail) containedPrimaries.push(toBundleItem(p.sym, p.file, detail));
   });
 
+  const primaryResult = [...fromAssembled(assembled.primary, primaryById), ...containedPrimaries];
+  const dependenciesResult = fromAssembled(assembled.dependencies, depById);
+  const callersResult = fromAssembled(assembled.callers, callerById);
+
+  const groupCoverage = (requested: number, delivered: BundleSymbolItem[]): BundleGroupCoverage => {
+    const full = delivered.filter((item) => item.detail === 'full').length;
+    return {
+      requested,
+      full,
+      degraded: delivered.length - full,
+      dropped: Math.max(0, requested - delivered.length),
+    };
+  };
+
+  // Per requested symbol: did its body ship, and if not, why? Dropped
+  // container members inherit the carrier's detail just like the returned
+  // primary list does, so the coverage record cannot disagree with `primary`.
+  const primaryOmitted: BundleOmittedItem[] = [];
+  primarySymbols.forEach((p, i) => {
+    let detail: DetailLevel | 'dropped';
+    if (dropped.has(i)) {
+      const carrier = ancestorsOf(i).find((a) => !dropped.has(a));
+      detail =
+        (carrier !== undefined
+          ? primaryDetailById.get(primarySymbols[carrier].sym.symbol_id)
+          : undefined) ?? 'dropped';
+    } else {
+      detail = primaryDetailById.get(p.sym.symbol_id) ?? 'dropped';
+    }
+    if (detail === 'full') return;
+    const source = includeBodies ? fileCache.readSymbolSource(p.sym, p.file) : undefined;
+    const reason: BundleOmittedItem['reason'] = elidedContainers.has(i)
+      ? 'container_elided'
+      : !includeBodies
+        ? 'include_bodies_disabled'
+        : source !== undefined
+          ? 'budget'
+          : 'missing_source';
+    primaryOmitted.push({
+      symbol_id: p.sym.symbol_id,
+      name: p.sym.name,
+      kind: p.sym.kind,
+      file: p.file.path,
+      line: p.sym.line_start,
+      detail,
+      reason,
+      ...(source !== undefined ? { body_tokens: estimateTokens(source) } : {}),
+    });
+  });
+
+  const coverage: BundleCoverage = {
+    primary: {
+      ...groupCoverage(primarySymbols.length, primaryResult),
+      omitted: primaryOmitted,
+    },
+    dependencies: groupCoverage(depSymbols.length, dependenciesResult),
+    callers: groupCoverage(callerSymbols.length, callersResult),
+  };
+
   const result: ContextBundleResult = {
-    primary: [...fromAssembled(assembled.primary, primaryById), ...containedPrimaries],
-    dependencies: fromAssembled(assembled.dependencies, depById),
-    callers: fromAssembled(assembled.callers, callerById),
+    primary: primaryResult,
+    dependencies: dependenciesResult,
+    callers: callersResult,
     totalTokens: assembled.totalTokens,
-    truncated: assembled.truncated,
+    truncated: assembled.truncated || primaryOmitted.some((o) => o.reason === 'budget'),
+    coverage,
   };
 
   if (opts.outputFormat === 'markdown') {

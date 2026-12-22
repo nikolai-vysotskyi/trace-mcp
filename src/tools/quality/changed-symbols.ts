@@ -6,6 +6,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import type { Store } from '../../db/store.js';
+import type { SymbolRow } from '../../db/types.js';
 import { err, ok, type TraceMcpResult } from '../../errors.js';
 import { contentHash, initContentHasher } from '../../util/hash.js';
 import { findUnsafeRef, isSafeGitRef, safeGitEnv } from '../../utils/git-env.js';
@@ -351,24 +352,30 @@ export async function getChangedSymbols(
       const hunkEnd = hunk.newStart + hunk.newCount;
       const changeKind = statusToChangeKind(hunk.filter);
 
-      // Find symbols whose line range overlaps with the hunk
-      for (const sym of symbols) {
-        if (seenSymbols.has(sym.symbol_id)) continue;
+      // Find the most specific symbols whose line range overlaps the hunk.
+      // A file's synthetic module node spans the whole file and a class spans
+      // its methods, so "every overlapping symbol" reported the same edit 2-4
+      // times and made the bundle ship whole files/classes for a one-line
+      // method change. Keep only symbols that do not enclose another overlapping
+      // symbol (equal-span ties prefer the non-wrapper over `__module__`/docs).
+      const overlapping = symbols.filter((sym) => {
         const symStart = sym.line_start ?? 0;
         const symEnd = sym.line_end ?? symStart;
-
-        if (symStart <= hunkEnd && symEnd >= hunk.newStart) {
-          seenSymbols.add(sym.symbol_id);
-          changedSymbols.push({
-            symbolId: sym.symbol_id,
-            name: sym.name,
-            kind: sym.kind,
-            fqn: sym.fqn,
-            file: filePath,
-            changeKind,
-            linesChanged: hunk.newCount,
-          });
-        }
+        return symStart <= hunkEnd && symEnd >= hunk.newStart;
+      });
+      const specific = mostSpecificSymbols(overlapping);
+      for (const sym of specific) {
+        if (seenSymbols.has(sym.symbol_id)) continue;
+        seenSymbols.add(sym.symbol_id);
+        changedSymbols.push({
+          symbolId: sym.symbol_id,
+          name: sym.name,
+          kind: sym.kind,
+          fqn: sym.fqn,
+          file: filePath,
+          changeKind,
+          linesChanged: hunk.newCount,
+        });
       }
     }
   }
@@ -387,7 +394,7 @@ export async function getChangedSymbols(
       }
       const symbols = store.getSymbolsByFile(file.id);
       const changeKind = status === 'A' ? 'added' : 'removed';
-      for (const sym of symbols) {
+      for (const sym of mostSpecificSymbols(symbols)) {
         if (seenSymbols.has(sym.symbol_id)) continue;
         seenSymbols.add(sym.symbol_id);
         changedSymbols.push({
@@ -444,6 +451,42 @@ function statusToChangeKind(status: string): ChangeKind {
     default:
       return 'modified';
   }
+}
+
+function isSyntheticWrapper(sym: SymbolRow): boolean {
+  if (sym.symbol_id.includes('::__module__#') || sym.symbol_id.includes('::<module>#')) {
+    return true;
+  }
+  try {
+    return (JSON.parse(sym.metadata ?? '{}') as { synthetic?: boolean }).synthetic === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Drop symbols that enclose another overlapping symbol. A hunk inside a method
+ * overlaps the method, its class and the file's module wrapper; only the method
+ * actually changed. Equal spans keep the non-wrapper (one-function files emit a
+ * module node covering the same lines as the function), then input order.
+ */
+function mostSpecificSymbols(symbols: SymbolRow[]): SymbolRow[] {
+  return symbols.filter((sym, idx) => {
+    const start = sym.line_start ?? 0;
+    const end = sym.line_end ?? start;
+    return !symbols.some((other, oi) => {
+      if (oi === idx) return false;
+      const oStart = other.line_start ?? 0;
+      const oEnd = other.line_end ?? oStart;
+      if (!(start <= oStart && end >= oEnd)) return false;
+      if (start < oStart || end > oEnd) return true;
+      // Equal spans: prefer the non-wrapper; otherwise the earlier row.
+      const symWrapper = isSyntheticWrapper(sym);
+      const otherWrapper = isSyntheticWrapper(other);
+      if (otherWrapper !== symWrapper) return !otherWrapper;
+      return oi < idx;
+    });
+  });
 }
 
 // --- Branch Comparison (sugar over getChangedSymbols) ---
