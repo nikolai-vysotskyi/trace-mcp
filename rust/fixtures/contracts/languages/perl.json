@@ -1,0 +1,82 @@
+[
+  {
+    "calls": [],
+    "imports": [
+      {
+        "line": 2,
+        "specifier": "strict"
+      },
+      {
+        "line": 4,
+        "specifier": "warnings"
+      },
+      {
+        "line": 5,
+        "specifier": "Data::Dumper"
+      },
+      {
+        "line": 6,
+        "specifier": "lib/helper.pl"
+      }
+    ],
+    "language": "perl",
+    "path": "lib/Module.pm",
+    "symbols": [
+      {
+        "byte_end": 19,
+        "byte_start": 0,
+        "fqn": "My::Module",
+        "kind": "namespace",
+        "line_end": 1,
+        "line_start": 1,
+        "metadata": null,
+        "name": "My::Module",
+        "parent_index": null,
+        "signature": "package My::Module;",
+        "symbol_id": "lib/Module.pm::My::Module#namespace"
+      },
+      {
+        "byte_end": 107,
+        "byte_start": 90,
+        "fqn": "process_data",
+        "kind": "function",
+        "line_end": 8,
+        "line_start": 7,
+        "metadata": null,
+        "name": "process_data",
+        "parent_index": null,
+        "signature": null,
+        "symbol_id": "lib/Module.pm::process_data#function"
+      },
+      {
+        "byte_end": 156,
+        "byte_start": 145,
+        "fqn": "helper",
+        "kind": "function",
+        "line_end": 13,
+        "line_start": 12,
+        "metadata": null,
+        "name": "helper",
+        "parent_index": null,
+        "signature": null,
+        "symbol_id": "lib/Module.pm::helper#function"
+      }
+    ]
+  },
+  {
+    "calls": [],
+    "imports": [
+      {
+        "line": 2,
+        "specifier": "strict"
+      },
+      {
+        "line": 3,
+        "specifier": "My::Module"
+      }
+    ],
+    "language": "perl",
+    "path": "script.pl",
+    "symbols": []
+  }
+]

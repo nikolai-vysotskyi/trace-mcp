@@ -1,0 +1,282 @@
+[
+  {
+    "calls": [],
+    "imports": [
+      {
+        "line": 3,
+        "specifier": "scala.collection.mutable"
+      },
+      {
+        "line": 4,
+        "specifier": "java.util"
+      }
+    ],
+    "language": "scala",
+    "path": "src/main/scala/App.scala",
+    "symbols": [
+      {
+        "byte_end": 14,
+        "byte_start": 0,
+        "fqn": "models",
+        "kind": "namespace",
+        "line_end": 1,
+        "line_start": 1,
+        "metadata": null,
+        "name": "models",
+        "parent_index": null,
+        "signature": "package models",
+        "symbol_id": "src/main/scala/App.scala::models#namespace"
+      },
+      {
+        "byte_end": 156,
+        "byte_start": 88,
+        "fqn": "models.User",
+        "kind": "class",
+        "line_end": 6,
+        "line_start": 6,
+        "metadata": {
+          "abstract": true,
+          "extends": ["Base"],
+          "mixins": ["Trait"],
+          "modifiers": ["sealed", "abstract"],
+          "sealed": true
+        },
+        "name": "User",
+        "parent_index": null,
+        "signature": "sealed abstract class User(val name: String) extends Base with Trait",
+        "symbol_id": "src/main/scala/App.scala::User#class"
+      },
+      {
+        "byte_end": 255,
+        "byte_start": 158,
+        "fqn": "models.App",
+        "kind": "class",
+        "line_end": 13,
+        "line_start": 8,
+        "metadata": {
+          "object": true
+        },
+        "name": "App",
+        "parent_index": null,
+        "signature": "object App",
+        "symbol_id": "src/main/scala/App.scala::App#class"
+      },
+      {
+        "byte_end": 213,
+        "byte_start": 173,
+        "fqn": "models.App.main",
+        "kind": "method",
+        "line_end": 9,
+        "line_start": 9,
+        "metadata": null,
+        "name": "main",
+        "parent_index": 2,
+        "signature": "def main(args: Array[String]): Unit =",
+        "symbol_id": "src/main/scala/App.scala::App::main#method"
+      },
+      {
+        "byte_end": 235,
+        "byte_start": 217,
+        "fqn": "models.App.MaxRetries",
+        "kind": "constant",
+        "line_end": 11,
+        "line_start": 11,
+        "metadata": null,
+        "name": "MaxRetries",
+        "parent_index": 2,
+        "signature": "val MaxRetries = 3",
+        "symbol_id": "src/main/scala/App.scala::App::MaxRetries#constant"
+      },
+      {
+        "byte_end": 253,
+        "byte_start": 238,
+        "fqn": "models.App.counter",
+        "kind": "variable",
+        "line_end": 12,
+        "line_start": 12,
+        "metadata": null,
+        "name": "counter",
+        "parent_index": 2,
+        "signature": "var counter = 0",
+        "symbol_id": "src/main/scala/App.scala::App::counter#variable"
+      },
+      {
+        "byte_end": 294,
+        "byte_start": 257,
+        "fqn": "models.Service",
+        "kind": "trait",
+        "line_end": 17,
+        "line_start": 15,
+        "metadata": null,
+        "name": "Service",
+        "parent_index": null,
+        "signature": "trait Service",
+        "symbol_id": "src/main/scala/App.scala::Service#trait"
+      },
+      {
+        "byte_end": 292,
+        "byte_start": 275,
+        "fqn": "models.Service.start",
+        "kind": "method",
+        "line_end": 16,
+        "line_start": 16,
+        "metadata": {
+          "abstract": true
+        },
+        "name": "start",
+        "parent_index": 6,
+        "signature": "def start(): Unit",
+        "symbol_id": "src/main/scala/App.scala::Service::start#method"
+      },
+      {
+        "byte_end": 338,
+        "byte_start": 296,
+        "fqn": "models.Config",
+        "kind": "class",
+        "line_end": 19,
+        "line_start": 19,
+        "metadata": {
+          "caseClass": true
+        },
+        "name": "Config",
+        "parent_index": null,
+        "signature": "case class Config(name: String, port: Int)",
+        "symbol_id": "src/main/scala/App.scala::Config#class"
+      },
+      {
+        "byte_end": 372,
+        "byte_start": 340,
+        "fqn": "models.Color",
+        "kind": "enum",
+        "line_end": 23,
+        "line_start": 21,
+        "metadata": null,
+        "name": "Color",
+        "parent_index": null,
+        "signature": "enum Color",
+        "symbol_id": "src/main/scala/App.scala::Color#enum"
+      },
+      {
+        "byte_end": 363,
+        "byte_start": 360,
+        "fqn": "models.Color.Red",
+        "kind": "enum_case",
+        "line_end": 22,
+        "line_start": 22,
+        "metadata": null,
+        "name": "Red",
+        "parent_index": 9,
+        "signature": null,
+        "symbol_id": "src/main/scala/App.scala::Color::Red#enum_case"
+      },
+      {
+        "byte_end": 370,
+        "byte_start": 365,
+        "fqn": "models.Color.Green",
+        "kind": "enum_case",
+        "line_end": 22,
+        "line_start": 22,
+        "metadata": null,
+        "name": "Green",
+        "parent_index": 9,
+        "signature": null,
+        "symbol_id": "src/main/scala/App.scala::Color::Green#enum_case"
+      },
+      {
+        "byte_end": 402,
+        "byte_start": 374,
+        "fqn": "models.intOrd",
+        "kind": "constant",
+        "line_end": 25,
+        "line_start": 25,
+        "metadata": {
+          "given": true
+        },
+        "name": "intOrd",
+        "parent_index": null,
+        "signature": "given intOrd: Ord[Int] = ???",
+        "symbol_id": "src/main/scala/App.scala::intOrd#constant"
+      },
+      {
+        "byte_end": 425,
+        "byte_start": 404,
+        "fqn": "models.TopLevel",
+        "kind": "constant",
+        "line_end": 27,
+        "line_start": 27,
+        "metadata": null,
+        "name": "TopLevel",
+        "parent_index": null,
+        "signature": "val TopLevel: Int = 1",
+        "symbol_id": "src/main/scala/App.scala::TopLevel#constant"
+      },
+      {
+        "byte_end": 446,
+        "byte_start": 427,
+        "fqn": "models.Alias",
+        "kind": "type",
+        "line_end": 29,
+        "line_start": 29,
+        "metadata": null,
+        "name": "Alias",
+        "parent_index": null,
+        "signature": "type Alias = String",
+        "symbol_id": "src/main/scala/App.scala::Alias#type"
+      },
+      {
+        "byte_end": 481,
+        "byte_start": 448,
+        "fqn": "models.topLevel",
+        "kind": "function",
+        "line_end": 31,
+        "line_start": 31,
+        "metadata": null,
+        "name": "topLevel",
+        "parent_index": null,
+        "signature": "def topLevel(x: Int): Int = x * 2",
+        "symbol_id": "src/main/scala/App.scala::topLevel#function"
+      },
+      {
+        "byte_end": 545,
+        "byte_start": 483,
+        "fqn": "models.Outer",
+        "kind": "class",
+        "line_end": 37,
+        "line_start": 33,
+        "metadata": {
+          "object": true
+        },
+        "name": "Outer",
+        "parent_index": null,
+        "signature": "object Outer",
+        "symbol_id": "src/main/scala/App.scala::Outer#class"
+      },
+      {
+        "byte_end": 543,
+        "byte_start": 500,
+        "fqn": "models.Outer.Inner",
+        "kind": "class",
+        "line_end": 36,
+        "line_start": 34,
+        "metadata": null,
+        "name": "Inner",
+        "parent_index": null,
+        "signature": "class Inner",
+        "symbol_id": "src/main/scala/App.scala::Inner#class"
+      },
+      {
+        "byte_end": 539,
+        "byte_start": 518,
+        "fqn": "models.Outer.Inner.ping",
+        "kind": "method",
+        "line_end": 35,
+        "line_start": 35,
+        "metadata": null,
+        "name": "ping",
+        "parent_index": 17,
+        "signature": "def ping(): Unit =",
+        "symbol_id": "src/main/scala/App.scala::Inner::ping#method"
+      }
+    ]
+  }
+]

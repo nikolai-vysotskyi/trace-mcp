@@ -1,0 +1,1030 @@
+[
+  {
+    "calls": [],
+    "imports": [],
+    "language": "sql",
+    "path": "schema.sql",
+    "symbols": [
+      {
+        "byte_end": 18,
+        "byte_start": 0,
+        "fqn": "users",
+        "kind": "class",
+        "line_end": 1,
+        "line_start": 1,
+        "metadata": {
+          "aliases": [],
+          "bindParams": [],
+          "cteCount": 0,
+          "dialect": "postgresql",
+          "extractor": "tree-sitter-sql",
+          "formatSlots": [],
+          "hasError": true,
+          "parseStatus": "partial",
+          "preprocessorApplied": [
+            "template_mustache",
+            "python_format_braces",
+            "bind_param",
+            "pg_distinct_on_join",
+            "pg_materialized_cte",
+            "pg_ilike_to_like",
+            "pg_at_time_zone_fold"
+          ],
+          "relationRefs": [
+            {
+              "confidence": "deterministic",
+              "lineStart": 1,
+              "text": "users"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 6,
+              "text": "staging_users"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 10,
+              "text": "user_summary"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 11,
+              "text": "users"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 13,
+              "text": "get_user"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 19,
+              "text": "AS"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 21,
+              "text": "idx_users_email"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 23,
+              "text": "analytics"
+            }
+          ],
+          "sqlKind": "table",
+          "templates": []
+        },
+        "name": "users",
+        "parent_index": null,
+        "signature": "CREATE TABLE users",
+        "symbol_id": "schema.sql::users#class"
+      },
+      {
+        "byte_end": 151,
+        "byte_start": 115,
+        "fqn": "user_summary",
+        "kind": "class",
+        "line_end": 10,
+        "line_start": 9,
+        "metadata": {
+          "aliases": [],
+          "bindParams": [],
+          "cteCount": 0,
+          "dialect": "postgresql",
+          "extractor": "tree-sitter-sql",
+          "formatSlots": [],
+          "hasError": true,
+          "parseStatus": "partial",
+          "preprocessorApplied": [
+            "template_mustache",
+            "python_format_braces",
+            "bind_param",
+            "pg_distinct_on_join",
+            "pg_materialized_cte",
+            "pg_ilike_to_like",
+            "pg_at_time_zone_fold"
+          ],
+          "relationRefs": [
+            {
+              "confidence": "deterministic",
+              "lineStart": 1,
+              "text": "users"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 6,
+              "text": "staging_users"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 10,
+              "text": "user_summary"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 11,
+              "text": "users"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 13,
+              "text": "get_user"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 19,
+              "text": "AS"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 21,
+              "text": "idx_users_email"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 23,
+              "text": "analytics"
+            }
+          ],
+          "sqlKind": "view",
+          "templates": []
+        },
+        "name": "user_summary",
+        "parent_index": null,
+        "signature": null,
+        "symbol_id": "schema.sql::user_summary#class"
+      },
+      {
+        "byte_end": 209,
+        "byte_start": 184,
+        "fqn": "get_user",
+        "kind": "function",
+        "line_end": 13,
+        "line_start": 12,
+        "metadata": {
+          "aliases": [],
+          "bindParams": [],
+          "cteCount": 0,
+          "dialect": "postgresql",
+          "extractor": "tree-sitter-sql",
+          "formatSlots": [],
+          "hasError": true,
+          "parseStatus": "partial",
+          "preprocessorApplied": [
+            "template_mustache",
+            "python_format_braces",
+            "bind_param",
+            "pg_distinct_on_join",
+            "pg_materialized_cte",
+            "pg_ilike_to_like",
+            "pg_at_time_zone_fold"
+          ],
+          "relationRefs": [
+            {
+              "confidence": "deterministic",
+              "lineStart": 1,
+              "text": "users"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 6,
+              "text": "staging_users"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 10,
+              "text": "user_summary"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 11,
+              "text": "users"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 13,
+              "text": "get_user"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 19,
+              "text": "AS"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 21,
+              "text": "idx_users_email"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 23,
+              "text": "analytics"
+            }
+          ],
+          "sqlKind": "function",
+          "templates": []
+        },
+        "name": "get_user",
+        "parent_index": null,
+        "signature": null,
+        "symbol_id": "schema.sql::get_user#function"
+      },
+      {
+        "byte_end": 312,
+        "byte_start": 281,
+        "fqn": "archive_users",
+        "kind": "function",
+        "line_end": 19,
+        "line_start": 18,
+        "metadata": {
+          "aliases": [],
+          "bindParams": [],
+          "cteCount": 0,
+          "dialect": "postgresql",
+          "extractor": "tree-sitter-sql",
+          "formatSlots": [],
+          "hasError": true,
+          "parseStatus": "partial",
+          "preprocessorApplied": [
+            "template_mustache",
+            "python_format_braces",
+            "bind_param",
+            "pg_distinct_on_join",
+            "pg_materialized_cte",
+            "pg_ilike_to_like",
+            "pg_at_time_zone_fold"
+          ],
+          "relationRefs": [
+            {
+              "confidence": "deterministic",
+              "lineStart": 1,
+              "text": "users"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 6,
+              "text": "staging_users"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 10,
+              "text": "user_summary"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 11,
+              "text": "users"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 13,
+              "text": "get_user"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 19,
+              "text": "AS"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 21,
+              "text": "idx_users_email"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 23,
+              "text": "analytics"
+            }
+          ],
+          "sqlKind": "procedure",
+          "templates": []
+        },
+        "name": "archive_users",
+        "parent_index": null,
+        "signature": null,
+        "symbol_id": "schema.sql::archive_users#function"
+      },
+      {
+        "byte_end": 383,
+        "byte_start": 347,
+        "fqn": "idx_users_email",
+        "kind": "variable",
+        "line_end": 21,
+        "line_start": 20,
+        "metadata": {
+          "aliases": [],
+          "bindParams": [],
+          "cteCount": 0,
+          "dialect": "postgresql",
+          "extractor": "tree-sitter-sql",
+          "formatSlots": [],
+          "hasError": true,
+          "parseStatus": "partial",
+          "preprocessorApplied": [
+            "template_mustache",
+            "python_format_braces",
+            "bind_param",
+            "pg_distinct_on_join",
+            "pg_materialized_cte",
+            "pg_ilike_to_like",
+            "pg_at_time_zone_fold"
+          ],
+          "relationRefs": [
+            {
+              "confidence": "deterministic",
+              "lineStart": 1,
+              "text": "users"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 6,
+              "text": "staging_users"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 10,
+              "text": "user_summary"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 11,
+              "text": "users"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 13,
+              "text": "get_user"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 19,
+              "text": "AS"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 21,
+              "text": "idx_users_email"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 23,
+              "text": "analytics"
+            }
+          ],
+          "sqlKind": "index",
+          "templates": []
+        },
+        "name": "idx_users_email",
+        "parent_index": null,
+        "signature": null,
+        "symbol_id": "schema.sql::idx_users_email#variable"
+      },
+      {
+        "byte_end": 426,
+        "byte_start": 402,
+        "fqn": "analytics",
+        "kind": "namespace",
+        "line_end": 23,
+        "line_start": 22,
+        "metadata": {
+          "aliases": [],
+          "bindParams": [],
+          "cteCount": 0,
+          "dialect": "postgresql",
+          "extractor": "tree-sitter-sql",
+          "formatSlots": [],
+          "hasError": true,
+          "parseStatus": "partial",
+          "preprocessorApplied": [
+            "template_mustache",
+            "python_format_braces",
+            "bind_param",
+            "pg_distinct_on_join",
+            "pg_materialized_cte",
+            "pg_ilike_to_like",
+            "pg_at_time_zone_fold"
+          ],
+          "relationRefs": [
+            {
+              "confidence": "deterministic",
+              "lineStart": 1,
+              "text": "users"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 6,
+              "text": "staging_users"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 10,
+              "text": "user_summary"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 11,
+              "text": "users"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 13,
+              "text": "get_user"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 19,
+              "text": "AS"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 21,
+              "text": "idx_users_email"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 23,
+              "text": "analytics"
+            }
+          ],
+          "sqlKind": "schema",
+          "templates": []
+        },
+        "name": "analytics",
+        "parent_index": null,
+        "signature": null,
+        "symbol_id": "schema.sql::analytics#namespace"
+      },
+      {
+        "byte_end": 459,
+        "byte_start": 428,
+        "fqn": "trg_users_audit",
+        "kind": "function",
+        "line_end": 25,
+        "line_start": 24,
+        "metadata": {
+          "aliases": [],
+          "bindParams": [],
+          "cteCount": 0,
+          "dialect": "postgresql",
+          "extractor": "tree-sitter-sql",
+          "formatSlots": [],
+          "hasError": true,
+          "parseStatus": "partial",
+          "preprocessorApplied": [
+            "template_mustache",
+            "python_format_braces",
+            "bind_param",
+            "pg_distinct_on_join",
+            "pg_materialized_cte",
+            "pg_ilike_to_like",
+            "pg_at_time_zone_fold"
+          ],
+          "relationRefs": [
+            {
+              "confidence": "deterministic",
+              "lineStart": 1,
+              "text": "users"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 6,
+              "text": "staging_users"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 10,
+              "text": "user_summary"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 11,
+              "text": "users"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 13,
+              "text": "get_user"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 19,
+              "text": "AS"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 21,
+              "text": "idx_users_email"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 23,
+              "text": "analytics"
+            }
+          ],
+          "sqlKind": "trigger",
+          "templates": []
+        },
+        "name": "trg_users_audit",
+        "parent_index": null,
+        "signature": null,
+        "symbol_id": "schema.sql::trg_users_audit#function"
+      },
+      {
+        "byte_end": 545,
+        "byte_start": 521,
+        "fqn": "user_status",
+        "kind": "type",
+        "line_end": 27,
+        "line_start": 26,
+        "metadata": {
+          "aliases": [],
+          "bindParams": [],
+          "cteCount": 0,
+          "dialect": "postgresql",
+          "extractor": "tree-sitter-sql",
+          "formatSlots": [],
+          "hasError": true,
+          "parseStatus": "partial",
+          "preprocessorApplied": [
+            "template_mustache",
+            "python_format_braces",
+            "bind_param",
+            "pg_distinct_on_join",
+            "pg_materialized_cte",
+            "pg_ilike_to_like",
+            "pg_at_time_zone_fold"
+          ],
+          "relationRefs": [
+            {
+              "confidence": "deterministic",
+              "lineStart": 1,
+              "text": "users"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 6,
+              "text": "staging_users"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 10,
+              "text": "user_summary"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 11,
+              "text": "users"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 13,
+              "text": "get_user"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 19,
+              "text": "AS"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 21,
+              "text": "idx_users_email"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 23,
+              "text": "analytics"
+            }
+          ],
+          "sqlKind": "type",
+          "templates": []
+        },
+        "name": "user_status",
+        "parent_index": null,
+        "signature": null,
+        "symbol_id": "schema.sql::user_status#type"
+      },
+      {
+        "byte_end": 100,
+        "byte_start": 68,
+        "fqn": "staging_users",
+        "kind": "class",
+        "line_end": 6,
+        "line_start": 5,
+        "metadata": {
+          "aliases": [],
+          "bindParams": [],
+          "cteCount": 0,
+          "dialect": "postgresql",
+          "extractor": "tree-sitter-sql",
+          "formatSlots": [],
+          "hasError": true,
+          "parseStatus": "partial",
+          "preprocessorApplied": [
+            "template_mustache",
+            "python_format_braces",
+            "bind_param",
+            "pg_distinct_on_join",
+            "pg_materialized_cte",
+            "pg_ilike_to_like",
+            "pg_at_time_zone_fold"
+          ],
+          "relationRefs": [
+            {
+              "confidence": "deterministic",
+              "lineStart": 1,
+              "text": "users"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 6,
+              "text": "staging_users"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 10,
+              "text": "user_summary"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 11,
+              "text": "users"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 13,
+              "text": "get_user"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 19,
+              "text": "AS"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 21,
+              "text": "idx_users_email"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 23,
+              "text": "analytics"
+            }
+          ],
+          "sqlKind": "temp_table",
+          "templates": []
+        },
+        "name": "staging_users",
+        "parent_index": null,
+        "signature": null,
+        "symbol_id": "schema.sql::staging_users#class"
+      },
+      {
+        "byte_end": 578,
+        "byte_start": 0,
+        "fqn": "schema.sql",
+        "kind": "module",
+        "line_end": 28,
+        "line_start": 1,
+        "metadata": {
+          "aliases": [],
+          "bindParams": [],
+          "cteCount": 0,
+          "dialect": "postgresql",
+          "extractor": "tree-sitter-sql",
+          "formatSlots": [],
+          "hasError": true,
+          "parseStatus": "partial",
+          "preprocessorApplied": [
+            "template_mustache",
+            "python_format_braces",
+            "bind_param",
+            "pg_distinct_on_join",
+            "pg_materialized_cte",
+            "pg_ilike_to_like",
+            "pg_at_time_zone_fold"
+          ],
+          "relationRefs": [
+            {
+              "confidence": "deterministic",
+              "lineStart": 1,
+              "text": "users"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 6,
+              "text": "staging_users"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 10,
+              "text": "user_summary"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 11,
+              "text": "users"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 13,
+              "text": "get_user"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 19,
+              "text": "AS"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 21,
+              "text": "idx_users_email"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 23,
+              "text": "analytics"
+            }
+          ],
+          "sqlKind": "file",
+          "templates": []
+        },
+        "name": "__sql",
+        "parent_index": null,
+        "signature": null,
+        "symbol_id": "schema.sql::__sql#module"
+      }
+    ]
+  },
+  {
+    "calls": [],
+    "imports": [],
+    "language": "sql",
+    "path": "corpus/etl/two_cte_join_sample.sql",
+    "symbols": [
+      {
+        "byte_end": 403,
+        "byte_start": 7,
+        "fqn": "scoped",
+        "kind": "variable",
+        "line_end": 19,
+        "line_start": 2,
+        "metadata": {
+          "aliases": [],
+          "bindParams": ["id_list", "run_mode"],
+          "cteCount": 2,
+          "defIndex": 0,
+          "dialect": "postgresql",
+          "extractor": "tree-sitter-sql",
+          "formatSlots": [],
+          "hasError": false,
+          "lineEnd": 19,
+          "lineStart": 2,
+          "name": "scoped",
+          "parseStatus": "ok",
+          "preprocessorApplied": [
+            "template_mustache",
+            "python_format_braces",
+            "bind_param",
+            "pg_distinct_on_join",
+            "pg_materialized_cte",
+            "pg_ilike_to_like",
+            "pg_at_time_zone_fold"
+          ],
+          "referencesCtes": [],
+          "relationRefs": [
+            {
+              "confidence": "deterministic",
+              "lineStart": 4,
+              "text": "d"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 6,
+              "text": "app.demo"
+            },
+            {
+              "confidence": "template-dependent",
+              "lineStart": 7,
+              "text": "__tpl_schema_name__.assignments"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 7,
+              "text": "a"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 7,
+              "text": "d"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 9,
+              "text": "a"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 11,
+              "text": "d"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 13,
+              "text": "max"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 15,
+              "text": "app.demo"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 17,
+              "text": "d"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 22,
+              "text": "split_part"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 23,
+              "text": "MIN"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 25,
+              "text": "hr.employees"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 27,
+              "text": "split_part"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 30,
+              "text": "s"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 32,
+              "text": "scoped"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 33,
+              "text": "emp_age"
+            }
+          ],
+          "sqlKind": "cte",
+          "templates": [
+            {
+              "name": "SCHEMA_NAME",
+              "original": "{{SCHEMA_NAME}}",
+              "placeholder": "__tpl_schema_name__"
+            }
+          ]
+        },
+        "name": "scoped",
+        "parent_index": null,
+        "signature": null,
+        "symbol_id": "corpus/etl/two_cte_join_sample.sql::scoped#variable"
+      },
+      {
+        "byte_end": 585,
+        "byte_start": 407,
+        "fqn": "emp_age",
+        "kind": "variable",
+        "line_end": 28,
+        "line_start": 20,
+        "metadata": {
+          "aliases": [],
+          "bindParams": ["id_list", "run_mode"],
+          "cteCount": 2,
+          "defIndex": 0,
+          "dialect": "postgresql",
+          "extractor": "tree-sitter-sql",
+          "formatSlots": [],
+          "hasError": false,
+          "lineEnd": 28,
+          "lineStart": 20,
+          "name": "emp_age",
+          "parseStatus": "ok",
+          "preprocessorApplied": [
+            "template_mustache",
+            "python_format_braces",
+            "bind_param",
+            "pg_distinct_on_join",
+            "pg_materialized_cte",
+            "pg_ilike_to_like",
+            "pg_at_time_zone_fold"
+          ],
+          "referencesCtes": [],
+          "relationRefs": [
+            {
+              "confidence": "deterministic",
+              "lineStart": 4,
+              "text": "d"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 6,
+              "text": "app.demo"
+            },
+            {
+              "confidence": "template-dependent",
+              "lineStart": 7,
+              "text": "__tpl_schema_name__.assignments"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 7,
+              "text": "a"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 7,
+              "text": "d"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 9,
+              "text": "a"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 11,
+              "text": "d"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 13,
+              "text": "max"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 15,
+              "text": "app.demo"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 17,
+              "text": "d"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 22,
+              "text": "split_part"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 23,
+              "text": "MIN"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 25,
+              "text": "hr.employees"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 27,
+              "text": "split_part"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 30,
+              "text": "s"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 32,
+              "text": "scoped"
+            },
+            {
+              "confidence": "deterministic",
+              "lineStart": 33,
+              "text": "emp_age"
+            }
+          ],
+          "sqlKind": "cte",
+          "templates": [
+            {
+              "name": "SCHEMA_NAME",
+              "original": "{{SCHEMA_NAME}}",
+              "placeholder": "__tpl_schema_name__"
+            }
+          ]
+        },
+        "name": "emp_age",
+        "parent_index": null,
+        "signature": null,
+        "symbol_id": "corpus/etl/two_cte_join_sample.sql::emp_age#variable"
+      }
+    ]
+  }
+]

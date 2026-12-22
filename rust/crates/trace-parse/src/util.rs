@@ -182,6 +182,63 @@ pub fn empty_parsed() -> ParsedFile {
     ParsedFile::default()
 }
 
+/// Precomputed line starts for a source string, with O(log n) line lookup
+/// (mirrors `buildLineIndex()` / `lineAtFast()` in `regex-base.ts`).
+///
+/// Build once per parse and reuse; rescanning the source per match is
+/// quadratic on large files.
+#[derive(Debug, Clone)]
+pub struct LineIndex {
+    starts: Vec<usize>,
+}
+
+impl LineIndex {
+    /// Build the line-start offset table for `source`.
+    pub fn new(source: &str) -> Self {
+        let mut starts = vec![0usize];
+        for (i, byte) in source.bytes().enumerate() {
+            if byte == b'\n' {
+                starts.push(i + 1);
+            }
+        }
+        Self { starts }
+    }
+
+    /// 1-based line number containing `byte_offset`.
+    pub fn line_at(&self, byte_offset: usize) -> i64 {
+        self.starts.partition_point(|&start| start <= byte_offset) as i64
+    }
+}
+
+/// Take at most `max_chars` Unicode scalar values from `text`.
+pub fn truncate_chars(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        text.to_string()
+    } else {
+        text.chars().take(max_chars).collect()
+    }
+}
+
+/// First-line signature used by the regex-based plugins: mirror
+/// `extractSignature()` (`regex-base.ts`): trim the first line, strip a body
+/// opener, truncate to `max_chars` with an ellipsis, and return `None` when
+/// empty.
+pub fn regex_signature(text: &str, max_chars: usize) -> Option<String> {
+    let first_line = text.lines().next().unwrap_or("").trim();
+    let without_body = match first_line.rfind('{') {
+        Some(idx) if idx > 0 => first_line[..idx].trim(),
+        _ => first_line,
+    };
+    if without_body.is_empty() {
+        return None;
+    }
+    if without_body.chars().count() > max_chars {
+        Some(format!("{}…", truncate_chars(without_body, max_chars)))
+    } else {
+        Some(without_body.to_string())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -199,6 +256,20 @@ mod tests {
         assert_eq!(strip_quotes("'./auth'"), "./auth");
         assert_eq!(strip_quotes("\"react\""), "react");
         assert_eq!(strip_quotes("plain"), "plain");
+    }
+
+    #[test]
+    fn line_index_maps_offsets() {
+        let src = "one\ntwo\n\nfour";
+        let index = LineIndex::new(src);
+        assert_eq!(index.line_at(0), 1);
+        assert_eq!(index.line_at(3), 1);
+        assert_eq!(index.line_at(4), 2);
+        assert_eq!(index.line_at(7), 2);
+        assert_eq!(index.line_at(8), 3);
+        assert_eq!(index.line_at(9), 4);
+        assert_eq!(index.line_at(100), 4);
+        assert_eq!(LineIndex::new("").line_at(0), 1);
     }
 
     #[test]

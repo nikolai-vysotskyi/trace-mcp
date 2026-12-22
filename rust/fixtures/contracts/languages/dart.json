@@ -1,0 +1,455 @@
+[
+  {
+    "calls": [],
+    "imports": [
+      {
+        "line": 1,
+        "specifier": "package:flutter/material.dart"
+      },
+      {
+        "line": 2,
+        "specifier": "dart:async"
+      },
+      {
+        "line": 3,
+        "specifier": "src/public_api.dart"
+      },
+      {
+        "line": 4,
+        "specifier": "src/part_file.dart"
+      },
+      {
+        "line": 5,
+        "specifier": "src/library.dart"
+      }
+    ],
+    "language": "dart",
+    "path": "lib/main.dart",
+    "symbols": [
+      {
+        "byte_end": 199,
+        "byte_start": 159,
+        "fqn": null,
+        "kind": "type",
+        "line_end": 7,
+        "line_start": 7,
+        "metadata": null,
+        "name": "Callback",
+        "parent_index": null,
+        "signature": "typedef Callback = void Function(int x);",
+        "symbol_id": "lib/main.dart::Callback#type"
+      },
+      {
+        "byte_end": 376,
+        "byte_start": 201,
+        "fqn": null,
+        "kind": "class",
+        "line_end": 19,
+        "line_start": 9,
+        "metadata": {
+          "modifiers": ["abstract"]
+        },
+        "name": "BaseService",
+        "parent_index": null,
+        "signature": "abstract class BaseService {",
+        "symbol_id": "lib/main.dart::BaseService#class"
+      },
+      {
+        "byte_end": 263,
+        "byte_start": 232,
+        "fqn": null,
+        "kind": "constant",
+        "line_end": 10,
+        "line_start": 10,
+        "metadata": null,
+        "name": "maxRetries",
+        "parent_index": 1,
+        "signature": "static const int maxRetries = 3",
+        "symbol_id": "lib/main.dart::BaseService.maxRetries#constant"
+      },
+      {
+        "byte_end": 293,
+        "byte_start": 267,
+        "fqn": null,
+        "kind": "property",
+        "line_end": 11,
+        "line_start": 11,
+        "metadata": null,
+        "name": "name",
+        "parent_index": 1,
+        "signature": "final String name = 'base'",
+        "symbol_id": "lib/main.dart::BaseService.name#property"
+      },
+      {
+        "byte_end": 309,
+        "byte_start": 298,
+        "fqn": null,
+        "kind": "method",
+        "line_end": 13,
+        "line_start": 13,
+        "metadata": null,
+        "name": "init",
+        "parent_index": 1,
+        "signature": "void init()",
+        "symbol_id": "lib/main.dart::BaseService.init#method"
+      },
+      {
+        "byte_end": 332,
+        "byte_start": 314,
+        "fqn": null,
+        "kind": "property",
+        "line_end": 15,
+        "line_start": 15,
+        "metadata": {
+          "dartKind": "getter"
+        },
+        "name": "size",
+        "parent_index": 1,
+        "signature": "int get size => 0;",
+        "symbol_id": "lib/main.dart::BaseService.size#property"
+      },
+      {
+        "byte_end": 357,
+        "byte_start": 335,
+        "fqn": null,
+        "kind": "property",
+        "line_end": 16,
+        "line_start": 16,
+        "metadata": {
+          "dartKind": "setter"
+        },
+        "name": "size",
+        "parent_index": 1,
+        "signature": "set size(int value)",
+        "symbol_id": "lib/main.dart::BaseService.size#property"
+      },
+      {
+        "byte_end": 374,
+        "byte_start": 361,
+        "fqn": null,
+        "kind": "method",
+        "line_end": 18,
+        "line_start": 18,
+        "metadata": null,
+        "name": "run",
+        "parent_index": 1,
+        "signature": "void run()",
+        "symbol_id": "lib/main.dart::BaseService.run#method"
+      },
+      {
+        "byte_end": 637,
+        "byte_start": 378,
+        "fqn": null,
+        "kind": "class",
+        "line_end": 34,
+        "line_start": 21,
+        "metadata": {
+          "extends": "BaseService",
+          "implements": ["Repository"],
+          "mixins": ["Logging"]
+        },
+        "name": "UserRepository",
+        "parent_index": null,
+        "signature": "class UserRepository extends BaseService with Logging implements Repository {",
+        "symbol_id": "lib/main.dart::UserRepository#class"
+      },
+      {
+        "byte_end": 498,
+        "byte_start": 458,
+        "fqn": null,
+        "kind": "method",
+        "line_end": 25,
+        "line_start": 22,
+        "metadata": {
+          "override": true
+        },
+        "name": "run",
+        "parent_index": 8,
+        "signature": "@override",
+        "symbol_id": "lib/main.dart::UserRepository.run#method"
+      },
+      {
+        "byte_end": 554,
+        "byte_start": 502,
+        "fqn": null,
+        "kind": "method",
+        "line_end": 29,
+        "line_start": 27,
+        "metadata": null,
+        "name": "loadName",
+        "parent_index": 8,
+        "signature": "Future<String> loadName() async",
+        "symbol_id": "lib/main.dart::UserRepository.loadName#method"
+      },
+      {
+        "byte_end": 612,
+        "byte_start": 558,
+        "fqn": null,
+        "kind": "method",
+        "line_end": 31,
+        "line_start": 31,
+        "metadata": {
+          "dartKind": "factory"
+        },
+        "name": "UserRepository",
+        "parent_index": 8,
+        "signature": "factory UserRepository.create() => UserRepository._();",
+        "symbol_id": "lib/main.dart::UserRepository.UserRepository#method"
+      },
+      {
+        "byte_end": 634,
+        "byte_start": 616,
+        "fqn": null,
+        "kind": "method",
+        "line_end": 33,
+        "line_start": 33,
+        "metadata": {
+          "dartKind": "constructor"
+        },
+        "name": "UserRepository",
+        "parent_index": 8,
+        "signature": "UserRepository._()",
+        "symbol_id": "lib/main.dart::UserRepository.UserRepository#method"
+      },
+      {
+        "byte_end": 710,
+        "byte_start": 639,
+        "fqn": null,
+        "kind": "trait",
+        "line_end": 40,
+        "line_start": 36,
+        "metadata": {
+          "dartKind": "mixin",
+          "on": ["BaseService"]
+        },
+        "name": "Printable",
+        "parent_index": null,
+        "signature": "mixin Printable on BaseService {",
+        "symbol_id": "lib/main.dart::Printable#trait"
+      },
+      {
+        "byte_end": 708,
+        "byte_start": 674,
+        "fqn": null,
+        "kind": "method",
+        "line_end": 39,
+        "line_start": 37,
+        "metadata": null,
+        "name": "printInfo",
+        "parent_index": 13,
+        "signature": "void printInfo()",
+        "symbol_id": "lib/main.dart::Printable.printInfo#method"
+      },
+      {
+        "byte_end": 737,
+        "byte_start": 712,
+        "fqn": null,
+        "kind": "enum",
+        "line_end": 42,
+        "line_start": 42,
+        "metadata": null,
+        "name": "Color",
+        "parent_index": null,
+        "signature": "enum Color { red, green }",
+        "symbol_id": "lib/main.dart::Color#enum"
+      },
+      {
+        "byte_end": 728,
+        "byte_start": 725,
+        "fqn": null,
+        "kind": "enum_case",
+        "line_end": 42,
+        "line_start": 42,
+        "metadata": null,
+        "name": "red",
+        "parent_index": 15,
+        "signature": null,
+        "symbol_id": "lib/main.dart::Color.red#enum_case"
+      },
+      {
+        "byte_end": 735,
+        "byte_start": 730,
+        "fqn": null,
+        "kind": "enum_case",
+        "line_end": 42,
+        "line_start": 42,
+        "metadata": null,
+        "name": "green",
+        "parent_index": 15,
+        "signature": null,
+        "symbol_id": "lib/main.dart::Color.green#enum_case"
+      },
+      {
+        "byte_end": 796,
+        "byte_start": 739,
+        "fqn": null,
+        "kind": "class",
+        "line_end": 46,
+        "line_start": 44,
+        "metadata": {
+          "dartKind": "extension",
+          "on": "String"
+        },
+        "name": "StringExt",
+        "parent_index": null,
+        "signature": "extension StringExt on String {",
+        "symbol_id": "lib/main.dart::StringExt#class"
+      },
+      {
+        "byte_end": 794,
+        "byte_start": 773,
+        "fqn": null,
+        "kind": "property",
+        "line_end": 45,
+        "line_start": 45,
+        "metadata": {
+          "dartKind": "getter"
+        },
+        "name": "length2",
+        "parent_index": 18,
+        "signature": "int get length2 => 0;",
+        "symbol_id": "lib/main.dart::StringExt.length2#property"
+      },
+      {
+        "byte_end": 851,
+        "byte_start": 798,
+        "fqn": null,
+        "kind": "class",
+        "line_end": 50,
+        "line_start": 48,
+        "metadata": {
+          "extends": "BaseService"
+        },
+        "name": "Config",
+        "parent_index": null,
+        "signature": "class Config extends BaseService {",
+        "symbol_id": "lib/main.dart::Config#class"
+      },
+      {
+        "byte_end": 849,
+        "byte_start": 835,
+        "fqn": null,
+        "kind": "method",
+        "line_end": 49,
+        "line_start": 49,
+        "metadata": null,
+        "name": "init",
+        "parent_index": 20,
+        "signature": "void init()",
+        "symbol_id": "lib/main.dart::Config.init#method"
+      },
+      {
+        "byte_end": 874,
+        "byte_start": 853,
+        "fqn": null,
+        "kind": "constant",
+        "line_end": 52,
+        "line_start": 52,
+        "metadata": null,
+        "name": "maxItems",
+        "parent_index": null,
+        "signature": "const maxItems = 100;",
+        "symbol_id": "lib/main.dart::maxItems#constant"
+      },
+      {
+        "byte_end": 906,
+        "byte_start": 875,
+        "fqn": null,
+        "kind": "variable",
+        "line_end": 53,
+        "line_start": 53,
+        "metadata": null,
+        "name": "appName",
+        "parent_index": null,
+        "signature": "final String appName = 'MyApp';",
+        "symbol_id": "lib/main.dart::appName#variable"
+      },
+      {
+        "byte_end": 929,
+        "byte_start": 907,
+        "fqn": null,
+        "kind": "variable",
+        "line_end": 54,
+        "line_start": 54,
+        "metadata": null,
+        "name": "globalCounter",
+        "parent_index": null,
+        "signature": "var globalCounter = 0;",
+        "symbol_id": "lib/main.dart::globalCounter#variable"
+      },
+      {
+        "byte_end": 967,
+        "byte_start": 931,
+        "fqn": null,
+        "kind": "function",
+        "line_end": 58,
+        "line_start": 56,
+        "metadata": {
+          "async": true
+        },
+        "name": "fetchData",
+        "parent_index": null,
+        "signature": "void fetchData() async {",
+        "symbol_id": "lib/main.dart::fetchData#function"
+      },
+      {
+        "byte_end": 1001,
+        "byte_start": 969,
+        "fqn": null,
+        "kind": "property",
+        "line_end": 60,
+        "line_start": 60,
+        "metadata": {
+          "dartKind": "getter"
+        },
+        "name": "currentName",
+        "parent_index": null,
+        "signature": "String get currentName => _name;",
+        "symbol_id": "lib/main.dart::currentName#property"
+      },
+      {
+        "byte_end": 1034,
+        "byte_start": 1002,
+        "fqn": null,
+        "kind": "property",
+        "line_end": 61,
+        "line_start": 61,
+        "metadata": {
+          "dartKind": "setter"
+        },
+        "name": "currentName",
+        "parent_index": null,
+        "signature": "set currentName(String value) {}",
+        "symbol_id": "lib/main.dart::currentName#property"
+      },
+      {
+        "byte_end": 1052,
+        "byte_start": 1036,
+        "fqn": null,
+        "kind": "trait",
+        "line_end": 63,
+        "line_start": 63,
+        "metadata": {
+          "dartKind": "mixin"
+        },
+        "name": "Logging",
+        "parent_index": null,
+        "signature": "mixin Logging {}",
+        "symbol_id": "lib/main.dart::Logging#trait"
+      },
+      {
+        "byte_end": 1072,
+        "byte_start": 1053,
+        "fqn": null,
+        "kind": "class",
+        "line_end": 64,
+        "line_start": 64,
+        "metadata": null,
+        "name": "Repository",
+        "parent_index": null,
+        "signature": "class Repository {}",
+        "symbol_id": "lib/main.dart::Repository#class"
+      }
+    ]
+  }
+]

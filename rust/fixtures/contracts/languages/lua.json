@@ -1,0 +1,235 @@
+[
+  {
+    "calls": [],
+    "imports": [
+      {
+        "line": 23,
+        "specifier": "dkjson"
+      },
+      {
+        "line": 24,
+        "specifier": "module.util"
+      },
+      {
+        "line": 25,
+        "specifier": "optional_mod"
+      },
+      {
+        "line": 26,
+        "specifier": "module.long"
+      },
+      {
+        "line": 33,
+        "specifier": "real.mod"
+      }
+    ],
+    "language": "lua",
+    "path": "src/main.lua",
+    "symbols": [
+      {
+        "byte_end": 52,
+        "byte_start": 14,
+        "fqn": null,
+        "kind": "function",
+        "line_end": 5,
+        "line_start": 3,
+        "metadata": null,
+        "name": "greet",
+        "parent_index": null,
+        "signature": "function greet(name)",
+        "symbol_id": "src/main.lua::greet#function"
+      },
+      {
+        "byte_end": 97,
+        "byte_start": 54,
+        "fqn": null,
+        "kind": "function",
+        "line_end": 9,
+        "line_start": 7,
+        "metadata": {
+          "local": true
+        },
+        "name": "helper",
+        "parent_index": null,
+        "signature": "local function helper(x)",
+        "symbol_id": "src/main.lua::helper#function"
+      },
+      {
+        "byte_end": 131,
+        "byte_start": 99,
+        "fqn": null,
+        "kind": "method",
+        "line_end": 13,
+        "line_start": 11,
+        "metadata": null,
+        "name": "new",
+        "parent_index": 5,
+        "signature": "function M.new()",
+        "symbol_id": "src/main.lua::M.new#method"
+      },
+      {
+        "byte_end": 175,
+        "byte_start": 133,
+        "fqn": null,
+        "kind": "method",
+        "line_end": 17,
+        "line_start": 15,
+        "metadata": {
+          "selfMethod": true
+        },
+        "name": "process",
+        "parent_index": 5,
+        "signature": "function M:process(data)",
+        "symbol_id": "src/main.lua::M.process#method"
+      },
+      {
+        "byte_end": 194,
+        "byte_start": 177,
+        "fqn": null,
+        "kind": "method",
+        "line_end": 19,
+        "line_start": 19,
+        "metadata": null,
+        "name": "run",
+        "parent_index": 5,
+        "signature": "M.run = function(",
+        "symbol_id": "src/main.lua::M.run#method"
+      },
+      {
+        "byte_end": 9,
+        "byte_start": 0,
+        "fqn": null,
+        "kind": "variable",
+        "line_end": 1,
+        "line_start": 1,
+        "metadata": {
+          "local": true
+        },
+        "name": "M",
+        "parent_index": null,
+        "signature": "local M =",
+        "symbol_id": "src/main.lua::M#variable"
+      },
+      {
+        "byte_end": 225,
+        "byte_start": 213,
+        "fqn": null,
+        "kind": "variable",
+        "line_end": 23,
+        "line_start": 23,
+        "metadata": {
+          "local": true
+        },
+        "name": "json",
+        "parent_index": null,
+        "signature": "local json =",
+        "symbol_id": "src/main.lua::json#variable"
+      },
+      {
+        "byte_end": 256,
+        "byte_start": 244,
+        "fqn": null,
+        "kind": "variable",
+        "line_end": 24,
+        "line_start": 24,
+        "metadata": {
+          "local": true
+        },
+        "name": "util",
+        "parent_index": null,
+        "signature": "local util =",
+        "symbol_id": "src/main.lua::util#variable"
+      },
+      {
+        "byte_end": 343,
+        "byte_start": 331,
+        "fqn": null,
+        "kind": "variable",
+        "line_end": 26,
+        "line_start": 26,
+        "metadata": {
+          "local": true
+        },
+        "name": "long",
+        "parent_index": null,
+        "signature": "local long =",
+        "symbol_id": "src/main.lua::long#variable"
+      },
+      {
+        "byte_end": 387,
+        "byte_start": 372,
+        "fqn": null,
+        "kind": "variable",
+        "line_end": 28,
+        "line_start": 28,
+        "metadata": {
+          "local": true
+        },
+        "name": "ignored",
+        "parent_index": null,
+        "signature": "local ignored =",
+        "symbol_id": "src/main.lua::ignored#variable"
+      },
+      {
+        "byte_end": 432,
+        "byte_start": 416,
+        "fqn": null,
+        "kind": "variable",
+        "line_end": 30,
+        "line_start": 30,
+        "metadata": {
+          "local": true
+        },
+        "name": "ignored2",
+        "parent_index": null,
+        "signature": "local ignored2 =",
+        "symbol_id": "src/main.lua::ignored2#variable"
+      },
+      {
+        "byte_end": 473,
+        "byte_start": 459,
+        "fqn": null,
+        "kind": "variable",
+        "line_end": 33,
+        "line_start": 33,
+        "metadata": {
+          "local": true
+        },
+        "name": "marker",
+        "parent_index": null,
+        "signature": "local marker =",
+        "symbol_id": "src/main.lua::marker#variable"
+      },
+      {
+        "byte_end": 505,
+        "byte_start": 493,
+        "fqn": null,
+        "kind": "variable",
+        "line_end": 33,
+        "line_start": 33,
+        "metadata": {
+          "local": true
+        },
+        "name": "real",
+        "parent_index": null,
+        "signature": "local real =",
+        "symbol_id": "src/main.lua::real#variable"
+      },
+      {
+        "byte_end": 538,
+        "byte_start": 526,
+        "fqn": null,
+        "kind": "variable",
+        "line_end": 34,
+        "line_start": 34,
+        "metadata": {
+          "local": true
+        },
+        "name": "text",
+        "parent_index": null,
+        "signature": "local text =",
+        "symbol_id": "src/main.lua::text#variable"
+      }
+    ]
+  }
+]

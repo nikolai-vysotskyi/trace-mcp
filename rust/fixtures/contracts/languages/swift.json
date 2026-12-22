@@ -1,0 +1,358 @@
+[
+  {
+    "calls": [],
+    "imports": [
+      {
+        "line": 1,
+        "specifier": "Foundation"
+      },
+      {
+        "line": 2,
+        "specifier": "UIKit"
+      }
+    ],
+    "language": "swift",
+    "path": "Sources/App.swift",
+    "symbols": [
+      {
+        "byte_end": 94,
+        "byte_start": 32,
+        "fqn": "Drawable",
+        "kind": "interface",
+        "line_end": 7,
+        "line_start": 4,
+        "metadata": {
+          "swiftKind": "protocol"
+        },
+        "name": "Drawable",
+        "parent_index": null,
+        "signature": "protocol Drawable {",
+        "symbol_id": "Sources/App.swift::Drawable#interface"
+      },
+      {
+        "byte_end": 65,
+        "byte_start": 54,
+        "fqn": "Drawable.draw",
+        "kind": "method",
+        "line_end": 5,
+        "line_start": 5,
+        "metadata": null,
+        "name": "draw",
+        "parent_index": 0,
+        "signature": "func draw()",
+        "symbol_id": "Sources/App.swift::Drawable::draw#method"
+      },
+      {
+        "byte_end": 146,
+        "byte_start": 96,
+        "fqn": "Direction",
+        "kind": "enum",
+        "line_end": 12,
+        "line_start": 9,
+        "metadata": null,
+        "name": "Direction",
+        "parent_index": null,
+        "signature": "enum Direction {",
+        "symbol_id": "Sources/App.swift::Direction#enum"
+      },
+      {
+        "byte_end": 132,
+        "byte_start": 115,
+        "fqn": "Direction.north",
+        "kind": "enum_case",
+        "line_end": 10,
+        "line_start": 10,
+        "metadata": null,
+        "name": "north",
+        "parent_index": 2,
+        "signature": "case north",
+        "symbol_id": "Sources/App.swift::Direction::north#enum_case"
+      },
+      {
+        "byte_end": 132,
+        "byte_start": 115,
+        "fqn": "Direction.south",
+        "kind": "enum_case",
+        "line_end": 10,
+        "line_start": 10,
+        "metadata": null,
+        "name": "south",
+        "parent_index": 2,
+        "signature": "case south",
+        "symbol_id": "Sources/App.swift::Direction::south#enum_case"
+      },
+      {
+        "byte_end": 144,
+        "byte_start": 135,
+        "fqn": "Direction.east",
+        "kind": "enum_case",
+        "line_end": 11,
+        "line_start": 11,
+        "metadata": null,
+        "name": "east",
+        "parent_index": 2,
+        "signature": "case east",
+        "symbol_id": "Sources/App.swift::Direction::east#enum_case"
+      },
+      {
+        "byte_end": 527,
+        "byte_start": 148,
+        "fqn": "Vehicle",
+        "kind": "class",
+        "line_end": 38,
+        "line_start": 14,
+        "metadata": {
+          "extends": "Base",
+          "implements": ["Proto"],
+          "modifiers": ["final"],
+          "visibility": "public"
+        },
+        "name": "Vehicle",
+        "parent_index": null,
+        "signature": "public final class Vehicle: Base, Proto {",
+        "symbol_id": "Sources/App.swift::Vehicle#class"
+      },
+      {
+        "byte_end": 218,
+        "byte_start": 192,
+        "fqn": "Vehicle.speed",
+        "kind": "property",
+        "line_end": 15,
+        "line_start": 15,
+        "metadata": {
+          "visibility": "private"
+        },
+        "name": "speed",
+        "parent_index": 6,
+        "signature": "private var speed: Int = 0",
+        "symbol_id": "Sources/App.swift::Vehicle::speed#property"
+      },
+      {
+        "byte_end": 246,
+        "byte_start": 221,
+        "fqn": "Vehicle.maxSpeed",
+        "kind": "property",
+        "line_end": 16,
+        "line_start": 16,
+        "metadata": {
+          "static": true
+        },
+        "name": "maxSpeed",
+        "parent_index": 6,
+        "signature": "static let maxSpeed = 240",
+        "symbol_id": "Sources/App.swift::Vehicle::maxSpeed#property"
+      },
+      {
+        "byte_end": 275,
+        "byte_start": 249,
+        "fqn": "Vehicle.engine",
+        "kind": "property",
+        "line_end": 17,
+        "line_start": 17,
+        "metadata": {
+          "lazy": true
+        },
+        "name": "engine",
+        "parent_index": 6,
+        "signature": "lazy var engine = Engine()",
+        "symbol_id": "Sources/App.swift::Vehicle::engine#property"
+      },
+      {
+        "byte_end": 324,
+        "byte_start": 279,
+        "fqn": "Vehicle.init",
+        "kind": "method",
+        "line_end": 21,
+        "line_start": 19,
+        "metadata": {
+          "swiftKind": "initializer"
+        },
+        "name": "init",
+        "parent_index": 6,
+        "signature": "init(speed: Int) {",
+        "symbol_id": "Sources/App.swift::Vehicle::init_L19#method"
+      },
+      {
+        "byte_end": 354,
+        "byte_start": 328,
+        "fqn": "Vehicle.deinit",
+        "kind": "method",
+        "line_end": 25,
+        "line_start": 23,
+        "metadata": {
+          "swiftKind": "deinitializer"
+        },
+        "name": "deinit",
+        "parent_index": 6,
+        "signature": "deinit {",
+        "symbol_id": "Sources/App.swift::Vehicle::deinit#method"
+      },
+      {
+        "byte_end": 409,
+        "byte_start": 358,
+        "fqn": "Vehicle.subscript",
+        "kind": "method",
+        "line_end": 29,
+        "line_start": 27,
+        "metadata": {
+          "swiftKind": "subscript"
+        },
+        "name": "subscript",
+        "parent_index": 6,
+        "signature": "subscript(index: Int) -> Int {",
+        "symbol_id": "Sources/App.swift::Vehicle::subscript_L27#method"
+      },
+      {
+        "byte_end": 477,
+        "byte_start": 413,
+        "fqn": "Vehicle.make",
+        "kind": "method",
+        "line_end": 33,
+        "line_start": 31,
+        "metadata": {
+          "static": true
+        },
+        "name": "make",
+        "parent_index": 6,
+        "signature": "static func make() -> Vehicle {",
+        "symbol_id": "Sources/App.swift::Vehicle::make#method"
+      },
+      {
+        "byte_end": 525,
+        "byte_start": 481,
+        "fqn": "Vehicle.drive",
+        "kind": "method",
+        "line_end": 37,
+        "line_start": 35,
+        "metadata": {
+          "override": true
+        },
+        "name": "drive",
+        "parent_index": 6,
+        "signature": "override func drive() {",
+        "symbol_id": "Sources/App.swift::Vehicle::drive#method"
+      },
+      {
+        "byte_end": 577,
+        "byte_start": 529,
+        "fqn": "Point",
+        "kind": "class",
+        "line_end": 43,
+        "line_start": 40,
+        "metadata": {
+          "swiftKind": "struct"
+        },
+        "name": "Point",
+        "parent_index": null,
+        "signature": "struct Point {",
+        "symbol_id": "Sources/App.swift::Point#class"
+      },
+      {
+        "byte_end": 559,
+        "byte_start": 546,
+        "fqn": "Point.x",
+        "kind": "property",
+        "line_end": 41,
+        "line_start": 41,
+        "metadata": null,
+        "name": "x",
+        "parent_index": 15,
+        "signature": "var x: Double",
+        "symbol_id": "Sources/App.swift::Point::x#property"
+      },
+      {
+        "byte_end": 575,
+        "byte_start": 562,
+        "fqn": "Point.y",
+        "kind": "property",
+        "line_end": 42,
+        "line_start": 42,
+        "metadata": null,
+        "name": "y",
+        "parent_index": 15,
+        "signature": "var y: Double",
+        "symbol_id": "Sources/App.swift::Point::y#property"
+      },
+      {
+        "byte_end": 597,
+        "byte_start": 579,
+        "fqn": "maxRetries",
+        "kind": "constant",
+        "line_end": 45,
+        "line_start": 45,
+        "metadata": null,
+        "name": "maxRetries",
+        "parent_index": null,
+        "signature": "let maxRetries = 5",
+        "symbol_id": "Sources/App.swift::maxRetries#constant"
+      },
+      {
+        "byte_end": 618,
+        "byte_start": 598,
+        "fqn": "currentCount",
+        "kind": "variable",
+        "line_end": 46,
+        "line_start": 46,
+        "metadata": null,
+        "name": "currentCount",
+        "parent_index": null,
+        "signature": "var currentCount = 0",
+        "symbol_id": "Sources/App.swift::currentCount#variable"
+      },
+      {
+        "byte_end": 657,
+        "byte_start": 620,
+        "fqn": "Completion",
+        "kind": "type",
+        "line_end": 48,
+        "line_start": 48,
+        "metadata": null,
+        "name": "Completion",
+        "parent_index": null,
+        "signature": "typealias Completion = (Bool) -> Void",
+        "symbol_id": "Sources/App.swift::Completion#type"
+      },
+      {
+        "byte_end": 761,
+        "byte_start": 659,
+        "fqn": "String",
+        "kind": "class",
+        "line_end": 56,
+        "line_start": 50,
+        "metadata": {
+          "swiftKind": "extension"
+        },
+        "name": "String",
+        "parent_index": null,
+        "signature": "extension String {",
+        "symbol_id": "Sources/App.swift::String#class"
+      },
+      {
+        "byte_end": 709,
+        "byte_start": 680,
+        "fqn": "String.Chars",
+        "kind": "type",
+        "line_end": 51,
+        "line_start": 51,
+        "metadata": null,
+        "name": "Chars",
+        "parent_index": 21,
+        "signature": "typealias Chars = [Character]",
+        "symbol_id": "Sources/App.swift::String::Chars#type"
+      },
+      {
+        "byte_end": 759,
+        "byte_start": 713,
+        "fqn": "String.trimmed",
+        "kind": "method",
+        "line_end": 55,
+        "line_start": 53,
+        "metadata": null,
+        "name": "trimmed",
+        "parent_index": 21,
+        "signature": "func trimmed() -> String {",
+        "symbol_id": "Sources/App.swift::String::trimmed#method"
+      }
+    ]
+  }
+]

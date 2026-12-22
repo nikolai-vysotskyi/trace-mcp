@@ -1,0 +1,150 @@
+[
+  {
+    "calls": [],
+    "imports": [
+      {
+        "line": 2,
+        "specifier": "Data.Map"
+      },
+      {
+        "line": 4,
+        "specifier": "Data.Set"
+      }
+    ],
+    "language": "haskell",
+    "path": "src/Main.hs",
+    "symbols": [
+      {
+        "byte_end": 18,
+        "byte_start": 0,
+        "fqn": "Data.Sample",
+        "kind": "namespace",
+        "line_end": 1,
+        "line_start": 1,
+        "metadata": null,
+        "name": "Data.Sample",
+        "parent_index": null,
+        "signature": "module Data.Sample",
+        "symbol_id": "src/Main.hs::Data.Sample#namespace"
+      },
+      {
+        "byte_end": 86,
+        "byte_start": 75,
+        "fqn": "Maybe",
+        "kind": "type",
+        "line_end": 6,
+        "line_start": 5,
+        "metadata": {
+          "dataType": true
+        },
+        "name": "Maybe",
+        "parent_index": null,
+        "signature": null,
+        "symbol_id": "src/Main.hs::Maybe#type"
+      },
+      {
+        "byte_end": 123,
+        "byte_start": 108,
+        "fqn": "UserId",
+        "kind": "type",
+        "line_end": 8,
+        "line_start": 7,
+        "metadata": {
+          "newtype": true
+        },
+        "name": "UserId",
+        "parent_index": null,
+        "signature": null,
+        "symbol_id": "src/Main.hs::UserId#type"
+      },
+      {
+        "byte_end": 147,
+        "byte_start": 137,
+        "fqn": "Name",
+        "kind": "type",
+        "line_end": 10,
+        "line_start": 9,
+        "metadata": {
+          "typeAlias": true
+        },
+        "name": "Name",
+        "parent_index": null,
+        "signature": null,
+        "symbol_id": "src/Main.hs::Name#type"
+      },
+      {
+        "byte_end": 174,
+        "byte_start": 157,
+        "fqn": "Elem",
+        "kind": "type",
+        "line_end": 12,
+        "line_start": 11,
+        "metadata": {
+          "typeFamily": true
+        },
+        "name": "Elem",
+        "parent_index": null,
+        "signature": null,
+        "symbol_id": "src/Main.hs::Elem#type"
+      },
+      {
+        "byte_end": 186,
+        "byte_start": 177,
+        "fqn": "Eq",
+        "kind": "interface",
+        "line_end": 14,
+        "line_start": 13,
+        "metadata": {
+          "typeClass": true
+        },
+        "name": "Eq",
+        "parent_index": null,
+        "signature": null,
+        "symbol_id": "src/Main.hs::Eq#interface"
+      },
+      {
+        "byte_end": 244,
+        "byte_start": 220,
+        "fqn": "Show",
+        "kind": "class",
+        "line_end": 17,
+        "line_start": 16,
+        "metadata": {
+          "instance": true
+        },
+        "name": "Show",
+        "parent_index": null,
+        "signature": null,
+        "symbol_id": "src/Main.hs::Show#class"
+      },
+      {
+        "byte_end": 267,
+        "byte_start": 254,
+        "fqn": "main",
+        "kind": "function",
+        "line_end": 19,
+        "line_start": 19,
+        "metadata": null,
+        "name": "main",
+        "parent_index": null,
+        "signature": "main :: IO ()",
+        "symbol_id": "src/Main.hs::main#function"
+      },
+      {
+        "byte_end": 98,
+        "byte_start": 75,
+        "fqn": "Nothing",
+        "kind": "enum_case",
+        "line_end": 6,
+        "line_start": 5,
+        "metadata": {
+          "constructor": true
+        },
+        "name": "Nothing",
+        "parent_index": null,
+        "signature": null,
+        "symbol_id": "src/Main.hs::Nothing#enum_case"
+      }
+    ]
+  }
+]
