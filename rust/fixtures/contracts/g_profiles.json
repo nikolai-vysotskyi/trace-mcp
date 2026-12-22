@@ -3,10 +3,7 @@
   "client_profiles": {
     "claude-code": {
       "name": "claude-code",
-      "suppress": [
-        "search_text",
-        "discover_hermes_sessions"
-      ],
+      "suppress": ["search_text", "discover_hermes_sessions"],
       "hostTools": {
         "rubric": "your host's own tools are `Read`, `Grep`, `Glob`, `Edit`",
         "read": "`Read`",
@@ -17,10 +14,7 @@
     },
     "codex": {
       "name": "codex",
-      "suppress": [
-        "search_text",
-        "discover_hermes_sessions"
-      ],
+      "suppress": ["search_text", "discover_hermes_sessions"],
       "hostTools": {
         "rubric": "your host reads and searches through `shell` — cat, rg, find — and edits with `apply_patch`",
         "read": "`shell` (cat)",
@@ -31,10 +25,7 @@
     },
     "cursor": {
       "name": "cursor",
-      "suppress": [
-        "search_text",
-        "discover_hermes_sessions"
-      ],
+      "suppress": ["search_text", "discover_hermes_sessions"],
       "hostTools": {
         "rubric": "your host's own tools are `read_file`, `grep_search`, `file_search`, `edit_file`",
         "read": "`read_file`",
@@ -45,10 +36,7 @@
     },
     "vscode": {
       "name": "vscode",
-      "suppress": [
-        "search_text",
-        "discover_hermes_sessions"
-      ],
+      "suppress": ["search_text", "discover_hermes_sessions"],
       "hostTools": {
         "rubric": "your host's own tools are `readFile`, `textSearch`, `fileSearch`, `editFile`",
         "read": "`readFile`",
@@ -59,10 +47,7 @@
     },
     "opencode": {
       "name": "opencode",
-      "suppress": [
-        "search_text",
-        "discover_hermes_sessions"
-      ],
+      "suppress": ["search_text", "discover_hermes_sessions"],
       "hostTools": {
         "rubric": "your host's own tools are `read_file`, `grep`, `glob`, `edit_file`",
         "read": "`read_file`",
@@ -73,10 +58,7 @@
     },
     "antigravity": {
       "name": "antigravity",
-      "suppress": [
-        "search_text",
-        "discover_hermes_sessions"
-      ],
+      "suppress": ["search_text", "discover_hermes_sessions"],
       "hostTools": {
         "rubric": "your host's own tools are `view_file`, `grep_search`, `find_by_name`, `replace_file_content`",
         "read": "`view_file`",
@@ -114,30 +96,12 @@
     ],
     "applied_at": "StdioSession wire boundary (src/daemon/router/session.ts), NOT inside createServer()",
     "suppresses_by_profile": {
-      "claude-code": [
-        "search_text",
-        "discover_hermes_sessions"
-      ],
-      "codex": [
-        "search_text",
-        "discover_hermes_sessions"
-      ],
-      "cursor": [
-        "search_text",
-        "discover_hermes_sessions"
-      ],
-      "vscode": [
-        "search_text",
-        "discover_hermes_sessions"
-      ],
-      "opencode": [
-        "search_text",
-        "discover_hermes_sessions"
-      ],
-      "antigravity": [
-        "search_text",
-        "discover_hermes_sessions"
-      ],
+      "claude-code": ["search_text", "discover_hermes_sessions"],
+      "codex": ["search_text", "discover_hermes_sessions"],
+      "cursor": ["search_text", "discover_hermes_sessions"],
+      "vscode": ["search_text", "discover_hermes_sessions"],
+      "opencode": ["search_text", "discover_hermes_sessions"],
+      "antigravity": ["search_text", "discover_hermes_sessions"],
       "generic": []
     },
     "hidden_but_callable": true,

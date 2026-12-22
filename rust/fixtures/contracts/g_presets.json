@@ -357,13 +357,7 @@
     "batch",
     "load_tools"
   ],
-  "navigation_lookup_floor": [
-    "search",
-    "search_text",
-    "get_outline",
-    "get_symbol",
-    "find_usages"
-  ],
+  "navigation_lookup_floor": ["search", "search_text", "get_outline", "get_symbol", "find_usages"],
   "default_preset": "minimal",
   "unknown_preset_fallback": "minimal"
 }
