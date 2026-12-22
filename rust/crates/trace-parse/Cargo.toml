@@ -23,4 +23,5 @@ tree-sitter-go.workspace = true
 tree-sitter-ruby.workspace = true
 
 [dev-dependencies]
+trace-store = { path = "../trace-store" }
 trace-testkit = { path = "../trace-testkit" }

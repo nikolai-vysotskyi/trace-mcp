@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 
 use trace_core::{Language, ParsedFile};
 use trace_parse::ParserRegistry;
+use trace_store::Store;
 use trace_testkit::{assert_contract_matches, fixture_path};
 
 fn parse_fixture(lang_dir: &str, rel: &str, expected_language: Language) -> (Language, ParsedFile) {
@@ -256,6 +257,63 @@ fn go_language_contract_matches_snapshot() {
     assert!(parsed.calls.is_empty(), "Go plugin emits no call edges");
     // Type aliases (`type Alias = string`) are skipped, matching TS.
     assert!(!parsed.symbols.iter().any(|s| s.name == "Alias"));
+}
+
+#[test]
+fn go_method_before_receiver_type_persists_parent_id() {
+    let rel = "pkg/models/method_before_type.go";
+    let source_path = fixture_path("languages/go").join(rel);
+    let source = fs::read_to_string(&source_path)
+        .unwrap_or_else(|e| panic!("failed to read {}: {e}", source_path.display()));
+
+    let registry = ParserRegistry::new();
+    let extracted = registry.parse_file(rel, &source).unwrap().expect("go file");
+    let user_idx = extracted
+        .symbols
+        .iter()
+        .position(|s| s.symbol_id == "pkg/models/method_before_type.go::User#class")
+        .expect("User struct");
+    let label_idx = extracted
+        .symbols
+        .iter()
+        .position(|s| s.symbol_id == "pkg/models/method_before_type.go::User::Label#method")
+        .expect("Label method");
+    let name_idx = extracted
+        .symbols
+        .iter()
+        .position(|s| s.symbol_id == "pkg/models/method_before_type.go::User::Name#property")
+        .expect("Name field");
+
+    // Source declares Label() before User; emission must be parent-first so
+    // persistence keeps the parent_id links.
+    assert!(user_idx < label_idx, "receiver type must precede method");
+    assert!(user_idx < name_idx, "receiver type must precede field");
+    assert_eq!(extracted.symbols[label_idx].parent_index, Some(user_idx));
+    assert_eq!(extracted.symbols[name_idx].parent_index, Some(user_idx));
+
+    let store = Store::open_in_memory().unwrap();
+    store.persist_extracted_file(&extracted, None).unwrap();
+    let file = store
+        .get_file_by_path(rel)
+        .unwrap()
+        .expect("persisted file row");
+    let persisted = store.get_symbols_by_file(file.id).unwrap();
+
+    let user = persisted
+        .iter()
+        .find(|s| s.symbol_id == "pkg/models/method_before_type.go::User#class")
+        .expect("persisted User");
+    let label = persisted
+        .iter()
+        .find(|s| s.symbol_id == "pkg/models/method_before_type.go::User::Label#method")
+        .expect("persisted Label");
+    let name = persisted
+        .iter()
+        .find(|s| s.symbol_id == "pkg/models/method_before_type.go::User::Name#property")
+        .expect("persisted Name");
+
+    assert_eq!(label.parent_id, Some(user.id));
+    assert_eq!(name.parent_id, Some(user.id));
 }
 
 #[test]

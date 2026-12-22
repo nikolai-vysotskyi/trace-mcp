@@ -77,7 +77,7 @@ impl LanguagePlugin for GoPlugin {
             }
         }
 
-        extractor.resolve_pending_parents();
+        extractor.finalize_symbols();
         let imports = extract_imports(root, source);
 
         Ok(ParsedFile {
@@ -409,20 +409,71 @@ impl<'a> GoExtractor<'a> {
         }
     }
 
-    fn resolve_pending_parents(&mut self) {
+    /// Resolve member → container parent links and emit symbols parent-first.
+    ///
+    /// Go allows methods to be declared before their receiver type; a forward
+    /// `parent_index` would be dropped by persistence (which only honors
+    /// earlier parents). Reorder stably so every resolvable parent precedes
+    /// its members while preserving source order otherwise.
+    fn finalize_symbols(&mut self) {
+        let n = self.symbols.len();
+        if n == 0 {
+            return;
+        }
         let by_id: HashMap<String, usize> = self
             .symbols
             .iter()
             .enumerate()
             .map(|(idx, s)| (s.symbol_id.clone(), idx))
             .collect();
+        let mut parent_of: Vec<Option<usize>> = vec![None; n];
         for (idx, parent_id) in &self.pending_parents {
-            if let Some(parent_idx) = by_id.get(parent_id) {
-                if let Some(sym) = self.symbols.get_mut(*idx) {
-                    sym.parent_index = Some(*parent_idx);
+            if *idx >= n {
+                continue;
+            }
+            if let Some(parent_idx) = by_id.get(parent_id).copied() {
+                if parent_idx != *idx {
+                    parent_of[*idx] = Some(parent_idx);
                 }
             }
         }
+
+        // Stable topological order: first ready symbol in source order.
+        let mut order: Vec<usize> = Vec::with_capacity(n);
+        let mut emitted = vec![false; n];
+        let mut remaining: Vec<usize> = (0..n).collect();
+        while !remaining.is_empty() {
+            let picked = remaining
+                .iter()
+                .position(|&idx| parent_of[idx].map(|p| emitted[p]).unwrap_or(true))
+                // Cycles (unexpected) fall back to source order and drop links.
+                .unwrap_or(0);
+            let idx = remaining.remove(picked);
+            emitted[idx] = true;
+            order.push(idx);
+        }
+
+        let mut old_to_new = vec![0usize; n];
+        for (new_idx, &old_idx) in order.iter().enumerate() {
+            old_to_new[old_idx] = new_idx;
+        }
+
+        let mut old_symbols: Vec<Option<ExtractedSymbol>> = std::mem::take(&mut self.symbols)
+            .into_iter()
+            .map(Some)
+            .collect();
+        let mut new_symbols = Vec::with_capacity(n);
+        for (new_idx, &old_idx) in order.iter().enumerate() {
+            let Some(mut sym) = old_symbols[old_idx].take() else {
+                continue;
+            };
+            sym.parent_index = parent_of[old_idx].and_then(|old_parent| {
+                let new_parent = old_to_new[old_parent];
+                (new_parent < new_idx).then_some(new_parent)
+            });
+            new_symbols.push(sym);
+        }
+        self.symbols = new_symbols;
     }
 }
 
@@ -724,6 +775,42 @@ func (u *User) FullName() string { return u.Name }
             .map(|i| i.specifier.as_str())
             .collect();
         assert_eq!(specs, vec!["fmt", "github.com/sirupsen/logrus"]);
+    }
+
+    #[test]
+    fn reorders_method_before_receiver_type_parent_first() {
+        let src = r#"
+package models
+
+func (u *User) Label() string {
+  return u.Name
+}
+
+type User struct {
+  Name string
+}
+"#;
+        let parsed = parse("pkg/models/method_before_type.go", src);
+        let user_idx = parsed
+            .symbols
+            .iter()
+            .position(|s| s.symbol_id == "pkg/models/method_before_type.go::User#class")
+            .expect("User struct");
+        let label_idx = parsed
+            .symbols
+            .iter()
+            .position(|s| s.symbol_id == "pkg/models/method_before_type.go::User::Label#method")
+            .expect("Label method");
+        let name_idx = parsed
+            .symbols
+            .iter()
+            .position(|s| s.symbol_id == "pkg/models/method_before_type.go::User::Name#property")
+            .expect("Name field");
+
+        assert!(user_idx < label_idx, "parent must precede method");
+        assert!(user_idx < name_idx, "parent must precede field");
+        assert_eq!(parsed.symbols[label_idx].parent_index, Some(user_idx));
+        assert_eq!(parsed.symbols[name_idx].parent_index, Some(user_idx));
     }
 
     #[test]

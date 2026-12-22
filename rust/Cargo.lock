@@ -519,6 +519,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "trace-core",
+ "trace-store",
  "trace-testkit",
  "tree-sitter",
  "tree-sitter-c-sharp",
