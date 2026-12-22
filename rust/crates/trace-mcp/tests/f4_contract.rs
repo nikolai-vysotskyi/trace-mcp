@@ -94,7 +94,14 @@ fn f4_tools_list_matches_manifest_contract() {
             .collect::<Vec<_>>(),
         &["get_outline", "get_symbol", "search"]
     );
-    let f4: Vec<Value> = tools[tools.len() - 59..].to_vec();
+    // WP-C navigation + WP-F2 memory tools register first; WP-F4 follows, then
+    // later families (e.g. WP-F1 core/projects/git) append after it. Locate
+    // the F4 block by its first tool instead of assuming it is last.
+    let f4_start = tools
+        .iter()
+        .position(|t| t["name"] == "get_component_tree")
+        .expect("WP-F4 tool block start");
+    let f4: Vec<Value> = tools[f4_start..f4_start + 59].to_vec();
     assert_eq!(f4.len(), 59);
     assert_eq!(f4[0]["name"], "get_component_tree");
     for tool in &f4 {

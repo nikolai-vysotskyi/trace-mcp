@@ -26,7 +26,8 @@ use crate::paths::{
     default_server_contract, extract_fixture_project, run_command, TempDir,
 };
 use crate::response::{
-    analyze_response, check_envelope, is_unknown_tool_error, outcome_hash_value, payload_error_code,
+    analyze_response, check_envelope, is_unknown_tool_error, outcome_hash_value,
+    payload_error_code, strip_baseline_volatile,
 };
 use crate::wire::{group_sessions, load_wire, WireRecord};
 
@@ -1461,14 +1462,16 @@ fn validate_golden_against_server_contract(
 }
 
 fn baseline_drift(expected: &ReplayBaseline, actual: &ReplayBaseline) -> Vec<String> {
-    let expected_value = match serde_json::to_value(expected) {
+    let mut expected_value = match serde_json::to_value(expected) {
         Ok(value) => value,
         Err(_) => return vec!["failed to serialize expected baseline".into()],
     };
-    let actual_value = match serde_json::to_value(actual) {
+    let mut actual_value = match serde_json::to_value(actual) {
         Ok(value) => value,
         Err(_) => return vec!["failed to serialize current baseline".into()],
     };
+    strip_baseline_volatile(&mut expected_value);
+    strip_baseline_volatile(&mut actual_value);
     let (diffs, total) = diff_values(&expected_value, &actual_value, 200);
     let mut out = Vec::new();
     for diff in diffs {

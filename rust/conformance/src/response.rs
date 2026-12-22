@@ -113,6 +113,26 @@ pub fn payload_error_code(payload: &Value) -> Option<String> {
         .map(|code| code.to_string())
 }
 
+/// Remove per-exchange response hashes before baseline drift comparison.
+/// Their inputs include wall-clock-derived scores (e.g. task-context recency),
+/// so hashes legitimately change between runs; outcome/diff fields stay pinned.
+pub fn strip_baseline_volatile(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            map.remove("rust_sha256");
+            for child in map.values_mut() {
+                strip_baseline_volatile(child);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                strip_baseline_volatile(item);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Stable hash input combining outcome and payload.
 pub fn outcome_hash_value(outcome: &str, payload: &Value) -> Value {
     serde_json::json!({ "outcome": outcome, "payload": payload })
