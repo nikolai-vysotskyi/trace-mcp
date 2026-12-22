@@ -87,8 +87,8 @@ impl ProjectIntegrations {
             f.relative_path == "prisma/schema.prisma" || f.relative_path == "schema.prisma"
         });
 
-        let express = deps.contains("express");
-        let typeorm = deps.contains("typeorm");
+        let express = all_deps.contains("express");
+        let typeorm = all_deps.contains("typeorm");
         let prisma = deps.contains("@prisma/client")
             || deps.contains("prisma")
             || all_deps.contains("@prisma/client")
@@ -149,7 +149,7 @@ impl ProjectIntegrations {
     ) -> Vec<IntegrationOutput> {
         let lang = language.map(|l| l.to_ascii_lowercase());
         let lang_str = lang.as_deref().unwrap_or("");
-        let is_js = matches!(lang_str, "typescript" | "javascript");
+        let is_js = matches!(lang_str, "typescript" | "javascript" | "tsx" | "jsx");
         let is_php = lang_str == "php";
         let is_python = lang_str == "python" || rel_path.ends_with(".py");
 
@@ -403,5 +403,37 @@ mod tests {
         assert!(plan
             .extract_file("src/app.ts", Some("typescript"), "app.get('/x', fn)")
             .is_empty());
+    }
+
+    #[test]
+    fn detects_dev_dependency_integrations() {
+        let tmp = trace_testkit::TempDir::new("integration-dev-deps");
+        trace_testkit::write_file(
+            tmp.path(),
+            "package.json",
+            r#"{"devDependencies":{"express":"^4","typeorm":"^0.3"}}"#,
+        );
+        let walked = walk_repo(tmp.path(), &WalkOptions::default()).unwrap();
+        let plan = ProjectIntegrations::detect(tmp.path(), &walked);
+        assert!(plan.express);
+        assert!(plan.typeorm);
+    }
+
+    #[test]
+    fn tsx_and_jsx_labels_run_js_integrations() {
+        let plan = ProjectIntegrations {
+            express: true,
+            typeorm: true,
+            ..ProjectIntegrations::default()
+        };
+        let express_path = "routes/routes.jsx";
+        let express_src = "app.get('/jsx-route', handler);";
+        let express_out = plan.extract_file(express_path, Some("jsx"), express_src);
+        assert!(express_out.iter().any(|o| !o.routes.is_empty()));
+
+        let tsx_path = "src/entities/User.tsx";
+        let tsx_src = "@Entity('users')\nclass User {\n  @Column()\n  email: string;\n}\n";
+        let tsx_out = plan.extract_file(tsx_path, Some("tsx"), tsx_src);
+        assert!(tsx_out.iter().any(|o| !o.orm_models.is_empty()));
     }
 }

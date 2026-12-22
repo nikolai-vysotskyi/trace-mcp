@@ -79,7 +79,15 @@ pub fn resolve_import(
         "php" | "phtml" => php.resolve_import(specifier, files),
         "python" | "py" => python::resolve_python_import(from_path, specifier, files),
         "go" => go.resolve_import(specifier, files),
-        _ => None,
+        // Languages without a dedicated resolver (e.g. Ruby `require_relative`)
+        // keep the base pipeline behavior for dot-relative specifiers.
+        _ => {
+            if specifier.starts_with('.') {
+                resolve_relative_import(from_path, specifier, files)
+            } else {
+                None
+            }
+        }
     }
 }
 
@@ -125,6 +133,39 @@ mod tests {
                 "app/Models/User.php",
                 Some("php"),
                 "App\\Support\\helpers",
+                &set,
+                &ts,
+                &php,
+                &go
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn default_arm_resolves_dot_relative_imports_for_other_languages() {
+        let set = files(&["app/main.rb", "lib/foo.rb"]);
+        let ts = TsConfig::default();
+        let php = PhpResolver::default();
+        let go = GoResolver::default();
+        assert_eq!(
+            resolve_import(
+                "app/main.rb",
+                Some("ruby"),
+                "../lib/foo.rb",
+                &set,
+                &ts,
+                &php,
+                &go
+            )
+            .as_deref(),
+            Some("lib/foo.rb")
+        );
+        assert_eq!(
+            resolve_import(
+                "app/main.rb",
+                Some("ruby"),
+                "some_gem",
                 &set,
                 &ts,
                 &php,

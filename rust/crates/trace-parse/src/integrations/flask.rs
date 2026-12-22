@@ -155,7 +155,7 @@ fn first_arg_text(args: &str) -> Option<String> {
 /// return `(def name, def byte offset)`.
 fn find_decorated_def(source: &str, mut pos: usize) -> (Option<String>, Option<usize>) {
     let bytes = source.as_bytes();
-    let def_re = Regex::new(r"^\s*def\s+(\w+)").expect("def regex");
+    let def_re = Regex::new(r"^\s*(?:async\s+)?def\s+(\w+)").expect("def regex");
     while pos < bytes.len() {
         // Skip whitespace/newlines.
         while pos < bytes.len() && (bytes[pos] as char).is_ascii_whitespace() {
@@ -199,7 +199,13 @@ fn find_decorated_def(source: &str, mut pos: usize) -> (Option<String>, Option<u
         let rest = &source[pos..];
         if let Some(m) = def_re.captures(rest) {
             let name = m[1].to_string();
-            let offset = pos + rest.find("def").unwrap_or(0);
+            let whole = m.get(0).expect("full def regex match");
+            let keyword = whole
+                .as_str()
+                .find("async")
+                .or_else(|| whole.as_str().find("def"))
+                .unwrap_or(0);
+            let offset = pos + whole.start() + keyword;
             return (Some(name), Some(offset));
         }
         break;
@@ -276,5 +282,22 @@ app.register_blueprint(bp, url_prefix='/api')
         let out = extract("def add(a, b):\n    return a + b\n");
         assert!(out.framework_role.is_none());
         assert!(out.routes.is_empty());
+    }
+
+    #[test]
+    fn extracts_async_route_handlers() {
+        let src = r#"
+@app.route('/async')
+async def handler():
+    return 'ok'
+"#;
+        let out = extract(src);
+        let route = out
+            .routes
+            .iter()
+            .find(|r| r.uri == "/async")
+            .expect("async route");
+        assert_eq!(route.controller_ref.as_deref(), Some("handler"));
+        assert_eq!(route.line, Some(3));
     }
 }

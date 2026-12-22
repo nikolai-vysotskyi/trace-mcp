@@ -27,16 +27,17 @@ default confidence (`0.95`), matching the TS `storeRawEdges` default.
 
 | Resolver | Covered | Notes / gaps |
 |---|---|---|
-| `ts_js` | relative `.`/`..`, extension probing (`.ts/.tsx/.js/.jsx/.mjs/.cjs/.vue`), TS ESM `.js → .ts` remap, `/index.*`, `tsconfig.json`/`jsconfig.json` `baseUrl` + `paths` (with JSONC comments/trailing commas) | No `node_modules`/phantom package nodes, workspace packages or tsconfig `extends`; root config only |
-| `php` | `composer.json` `autoload.psr-4` + `autoload-dev.psr-4` (string or array dirs), longer-prefix-first matching, leading `\` normalization, empty root mapping, `autoload.classmap` single-file fallback | No PSR-0, vendor packages, or multi-`composer.json` workspace merge; root `composer.json` only |
+| `ts_js` | relative `.`/`..`, extension probing (`.ts/.tsx/.mts/.cts/.js/.jsx/.mjs/.cjs/.vue`), TS ESM `.js → .ts` remap, NodeNext `.mjs → .mts` / `.cjs → .cts` (preferred first), `/index.*`, `tsconfig.json`/`jsconfig.json` `baseUrl` + `paths` ordered by longest prefix before `*` (with JSONC comments/trailing commas) | No `node_modules`/phantom package nodes, workspace packages or tsconfig `extends`; root config only |
+| `php` | `composer.json` `autoload.psr-4` + `autoload-dev.psr-4` (string or array dirs), longer-prefix-first matching, leading `\` normalization, empty root mapping, `autoload.classmap` single-file fallback (basename keyed, namespaced FQNs fall back to the last segment) | No PSR-0, vendor packages, or multi-`composer.json` workspace merge; root `composer.json` only |
 | `python` | dotted modules, packages (`__init__.py`), relative imports (`.`, `..`), progressive shortening for `from pkg.mod import name` | Active with the WP-B1 Python language plugin (imports resolve in the pipeline; see `resolvers-app`) |
 | `go` | `go.mod` module path → package directory `.go` file (prefers non-test, lexicographic) | Active with the WP-B1 Go language plugin (fixture import resolves) |
 
 `resolvers::resolve_import` dispatches by language name (or file extension);
-with WP-B1 landed, Python (`app.views → app/utils.py`) and Go
-(`example.com/app/internal/handler → internal/handler/handler.go`) imports
-resolve in the pipeline alongside TS/JS and PHP (`resolvers-app` fixture).
-Ruby imports (also WP-B1) have no WP-E resolver yet.
+languages without a dedicated resolver keep the base dot-relative fallback
+(e.g. Ruby `require_relative`). With WP-B1 landed, Python and Go
+imports (`app.views → app/utils.py`, `example.com/app/internal/handler →
+internal/handler/handler.go`) resolve in the pipeline alongside TS/JS and PHP
+(`resolvers-app` fixture); Ruby non-relative imports are unresolved.
 
 ## 3. Pipeline integration (minimal edits to `pipeline.rs`)
 

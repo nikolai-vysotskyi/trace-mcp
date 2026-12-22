@@ -11,7 +11,9 @@ use std::collections::HashSet;
 use serde_json::Value;
 
 /// TS/JS source extensions tried in order.
-const TS_EXTENSIONS: &[&str] = &[".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue"];
+const TS_EXTENSIONS: &[&str] = &[
+    ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".vue",
+];
 
 /// `tsconfig.json` / `jsconfig.json` resolution options.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -59,9 +61,15 @@ pub fn parse_tsconfig(json_text: &str, config_dir: &str) -> TsConfig {
                 paths.push((pattern.clone(), resolved_targets));
             }
         }
-        // Deterministic order (serde_json Map may be ordered alphabetically or
-        // preserve insertion depending on features).
-        paths.sort_by(|a, b| a.0.cmp(&b.0));
+        // Match TypeScript/oxc-resolver specificity: longest prefix before the
+        // wildcard first (exact patterns have the longest prefix), then
+        // deterministic alphabetical tie-break.
+        let prefix_len = |pattern: &str| pattern.find('*').unwrap_or(pattern.len());
+        paths.sort_by(|a, b| {
+            prefix_len(&b.0)
+                .cmp(&prefix_len(&a.0))
+                .then_with(|| a.0.cmp(&b.0))
+        });
     }
 
     TsConfig { base_url, paths }
@@ -264,6 +272,17 @@ fn resolve_path_with_extensions(base: &str, files: &HashSet<String>) -> Option<S
         }
     }
 
+    // NodeNext-style suffix aliases: `.mjs` prefers `.mts` and `.cjs`
+    // prefers `.cts` before the generic TS extension list.
+    for (suffix, preferred) in [(".mjs", ".mts"), (".cjs", ".cts")] {
+        if let Some(stripped) = base.strip_suffix(suffix) {
+            let candidate = format!("{stripped}{preferred}");
+            if files.contains(&candidate) {
+                return Some(candidate);
+            }
+        }
+    }
+
     // TypeScript ESM style: `import './foo.js'` resolves to `foo.ts`.
     for suffix in [".js", ".jsx", ".mjs", ".cjs"] {
         if let Some(stripped) = base.strip_suffix(suffix) {
@@ -411,5 +430,48 @@ mod tests {
         let v: Value = serde_json::from_str(&stripped).unwrap();
         assert_eq!(v["a"][1], 2);
         assert_eq!(v["b"], "x // not comment");
+    }
+
+    #[test]
+    fn prefers_longest_tsconfig_path_prefix() {
+        let config = r#"{
+            "compilerOptions": {
+                "baseUrl": ".",
+                "paths": {
+                    "@/*": ["src/*"],
+                    "@/app/*": ["lib/*"]
+                }
+            }
+        }"#;
+        let ts = parse_tsconfig(config, "");
+        let set = files(&["src/app/x.ts", "lib/x.ts"]);
+        assert_eq!(
+            resolve_ts_import("main.ts", "@/app/x", &set, &ts).as_deref(),
+            Some("lib/x.ts")
+        );
+        assert_eq!(resolve_ts_import("main.ts", "@/other/y", &set, &ts), None);
+    }
+
+    #[test]
+    fn remaps_mjs_to_mts_and_cjs_to_cts_before_generic_extensions() {
+        let set = files(&[
+            "src/foo.mts",
+            "src/foo.ts",
+            "src/bar.cts",
+            "src/bar.ts",
+            "src/plain.js",
+        ]);
+        assert_eq!(
+            resolve_relative_import("src/main.ts", "./foo.mjs", &set).as_deref(),
+            Some("src/foo.mts")
+        );
+        assert_eq!(
+            resolve_relative_import("src/main.ts", "./bar.cjs", &set).as_deref(),
+            Some("src/bar.cts")
+        );
+        assert_eq!(
+            resolve_relative_import("src/main.ts", "./plain.js", &set).as_deref(),
+            Some("src/plain.js")
+        );
     }
 }

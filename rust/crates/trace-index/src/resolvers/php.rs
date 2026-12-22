@@ -152,6 +152,16 @@ impl PhpResolver {
                 }
             }
         }
+        // Classmap entries are keyed by file basename (no PHP parsing here),
+        // so namespaced FQNs fall back to their last segment after exact and
+        // PSR-4 lookups miss.
+        if let Some(short) = fqn.rsplit('\\').next() {
+            if let Some(path) = self.classmap.get(short) {
+                if files.contains(path) {
+                    return Some(path.clone());
+                }
+            }
+        }
         None
     }
 }
@@ -243,5 +253,19 @@ mod tests {
                 .as_deref(),
             Some("packages/blog/app/Models/Post.php")
         );
+    }
+
+    #[test]
+    fn falls_back_to_classmap_basename_for_namespaced_fqn() {
+        let resolver = parse_composer_json(
+            r#"{"autoload":{"classmap":["src/legacy/OldUser.php"]}}"#,
+            "",
+        );
+        let set = files(&["src/legacy/OldUser.php"]);
+        assert_eq!(
+            resolver.resolve_import("Legacy\\OldUser", &set).as_deref(),
+            Some("src/legacy/OldUser.php")
+        );
+        assert_eq!(resolver.resolve_import("Legacy\\Missing", &set), None);
     }
 }
