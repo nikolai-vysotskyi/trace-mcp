@@ -2,21 +2,56 @@
 
 //! Shared helpers for tree-sitter extractors.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+
 use sha2::{Digest, Sha256};
-use tree_sitter::Node;
+use tree_sitter::{Language as TsLanguage, Node, Parser, Tree};
 
 use trace_core::{CallSite, ExtractedSymbol, ParsedFile};
 
+thread_local! {
+    /// Per-thread tree-sitter parsers keyed by language; `Parser` is not
+    /// thread-safe, so each worker thread owns its own instances.
+    static PARSER_CACHE: RefCell<HashMap<TsLanguage, Parser>> = RefCell::new(HashMap::new());
+}
+
+/// Parse `source` with a cached per-thread tree-sitter parser for `language`.
+///
+/// The parser is reset before every parse so error-recovery state from a
+/// previous file can never leak into the next one. Returns the `set_language`
+/// error message on failure and `Ok(None)` when tree-sitter produces no tree.
+pub fn parse_tree(language: TsLanguage, source: &str) -> std::result::Result<Option<Tree>, String> {
+    PARSER_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some(parser) = cache.get_mut(&language) {
+            parser.reset();
+            return Ok(parser.parse(source, None));
+        }
+        let mut parser = Parser::new();
+        parser
+            .set_language(&language)
+            .map_err(|e| format!("set_language: {e}"))?;
+        parser.reset();
+        let tree = parser.parse(source, None);
+        cache.insert(language, parser);
+        Ok(tree)
+    })
+}
+
 /// SHA-256 hex digest of file bytes.
 pub fn sha256_hex(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut hasher = Sha256::new();
     hasher.update(bytes);
     let digest = hasher.finalize();
-    let mut out = String::with_capacity(64);
+    let mut out = Vec::with_capacity(64);
     for byte in digest.iter() {
-        out.push_str(&format!("{byte:02x}"));
+        out.push(HEX[(byte >> 4) as usize]);
+        out.push(HEX[(byte & 0x0f) as usize]);
     }
-    out
+    // Every emitted byte is an ASCII hex digit.
+    String::from_utf8(out).expect("hex digest is ASCII")
 }
 
 /// UTF-8 text of `node` (empty string when the slice is invalid).
@@ -249,6 +284,42 @@ mod tests {
             sha256_hex(b"abc"),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
+        assert_eq!(
+            sha256_hex(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        let hex = sha256_hex(&[0x00, 0x0f, 0x7f, 0x80, 0xff]);
+        assert_eq!(hex.len(), 64);
+        assert!(hex
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
+    }
+
+    #[test]
+    fn cached_parser_is_reused_per_language_and_reset_between_files() {
+        PARSER_CACHE.with(|cache| cache.borrow_mut().clear());
+
+        let js = || -> TsLanguage { tree_sitter_javascript::LANGUAGE.into() };
+        let tsx = || -> TsLanguage { tree_sitter_typescript::LANGUAGE_TSX.into() };
+
+        let first = parse_tree(js(), "function a() {}").unwrap().unwrap();
+        assert!(!first.root_node().has_error());
+        let broken = parse_tree(js(), "function ( {").unwrap().unwrap();
+        assert!(broken.root_node().has_error());
+        let next = parse_tree(js(), "const b = 1;").unwrap().unwrap();
+        assert!(!next.root_node().has_error());
+        assert_eq!(next.root_node().named_child_count(), 1);
+
+        let tsx_tree = parse_tree(tsx(), "const App = () => <div />;")
+            .unwrap()
+            .unwrap();
+        assert!(!tsx_tree.root_node().has_error());
+        let js_again = parse_tree(js(), "let c = 2;").unwrap().unwrap();
+        assert!(!js_again.root_node().has_error());
+
+        // Repeated parses in the same language reuse one parser; the new TSX
+        // language adds exactly one more entry.
+        assert_eq!(PARSER_CACHE.with(|cache| cache.borrow().len()), 2);
     }
 
     #[test]

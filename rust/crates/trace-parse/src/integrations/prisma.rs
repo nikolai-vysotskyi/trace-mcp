@@ -9,10 +9,10 @@
 //! registry edge types `prisma_relation` are not seeded in v37 and are never
 //! emitted by the TS plugin).
 
-use regex::Regex;
 use serde_json::{json, Map, Value};
 
 use super::{IntegrationOutput, RawOrmAssociation, RawOrmModel};
+use crate::regex_base::static_regex;
 
 /// Extract Prisma models, enums, and associations from a `.prisma` file.
 pub fn extract(source: &str) -> IntegrationOutput {
@@ -20,24 +20,25 @@ pub fn extract(source: &str) -> IntegrationOutput {
     out.framework_role = Some("prisma_schema".to_string());
 
     // Strip line comments.
-    let comment_re = Regex::new(r"//[^\n]*").expect("valid comment regex");
+    let comment_re = static_regex(r"//[^\n]*").expect("valid comment regex");
     let stripped = comment_re.replace_all(source, "");
 
     let block_re =
-        Regex::new(r"\b(model|enum|type)\s+(\w+)\s*\{([^}]*)\}").expect("valid block regex");
-    let map_re = Regex::new(r#"@@map\s*\(\s*["']([^"']+)["']\s*\)"#).expect("valid @@map regex");
-    let field_re = Regex::new(r"^(\w+)\s+([\w?\[\]]+)(.*)?$").expect("valid field regex");
-    let default_re = Regex::new(r"@default\(([^)]+)\)").expect("valid default regex");
-    let map_attr_re = Regex::new(r#"@map\s*\(\s*["']([^"']+)["']\s*\)"#).expect("valid @map regex");
-    let relation_name_re = Regex::new(r#"@relation\s*\(\s*(?:name\s*:\s*)?["']([^"']+)["']"#)
+        static_regex(r"\b(model|enum|type)\s+(\w+)\s*\{([^}]*)\}").expect("valid block regex");
+    let map_re = static_regex(r#"@@map\s*\(\s*["']([^"']+)["']\s*\)"#).expect("valid @@map regex");
+    let field_re = static_regex(r"^(\w+)\s+([\w?\[\]]+)(.*)?$").expect("valid field regex");
+    let default_re = static_regex(r"@default\(([^)]+)\)").expect("valid default regex");
+    let map_attr_re =
+        static_regex(r#"@map\s*\(\s*["']([^"']+)["']\s*\)"#).expect("valid @map regex");
+    let relation_name_re = static_regex(r#"@relation\s*\(\s*(?:name\s*:\s*)?["']([^"']+)["']"#)
         .expect("valid relation name regex");
-    let fields_re = Regex::new(r"fields\s*:\s*\[([^\]]+)\]").expect("valid fields regex");
+    let fields_re = static_regex(r"fields\s*:\s*\[([^\]]+)\]").expect("valid fields regex");
     let references_re =
-        Regex::new(r"references\s*:\s*\[([^\]]+)\]").expect("valid references regex");
-    let id_attr_re = Regex::new(r"@id\b").expect("valid @id regex");
-    let unique_attr_re = Regex::new(r"@unique\b").expect("valid @unique regex");
-    let updated_attr_re = Regex::new(r"@updatedAt\b").expect("valid @updatedAt regex");
-    let relation_attr_re = Regex::new(r"@relation\b").expect("valid @relation regex");
+        static_regex(r"references\s*:\s*\[([^\]]+)\]").expect("valid references regex");
+    let id_attr_re = static_regex(r"@id\b").expect("valid @id regex");
+    let unique_attr_re = static_regex(r"@unique\b").expect("valid @unique regex");
+    let updated_attr_re = static_regex(r"@updatedAt\b").expect("valid @updatedAt regex");
+    let relation_attr_re = static_regex(r"@relation\b").expect("valid @relation regex");
 
     for caps in block_re.captures_iter(&stripped) {
         let block_kind = &caps[1];

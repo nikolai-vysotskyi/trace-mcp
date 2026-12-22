@@ -12,9 +12,9 @@
 
 use std::path::Path;
 
-use regex::Regex;
 use serde_json::{json, Value};
 
+use super::common::{cached_regex, static_regex};
 use super::model::{metadata, IntegrationResult, RawEdge, RawMigration, RawRoute};
 
 /// Fixed Rails detection: Gemfile depends on `rails`, OR the standard Rails
@@ -22,7 +22,7 @@ use super::model::{metadata, IntegrationResult, RawEdge, RawMigration, RawRoute}
 pub fn detect_rails(root: &Path) -> bool {
     let gemfile = root.join("Gemfile");
     if let Ok(content) = std::fs::read_to_string(&gemfile) {
-        if Regex::new(r#"(?m)^\s*gem\s+['"]rails['"]"#)
+        if static_regex(r#"(?m)^\s*gem\s+['"]rails['"]"#)
             .map(|re| re.is_match(&content))
             .unwrap_or(false)
         {
@@ -38,25 +38,25 @@ pub fn detect_rails(root: &Path) -> bool {
 pub fn extract_rails_file(rel_path: &str, source: &str) -> IntegrationResult {
     let mut result = IntegrationResult::default();
 
-    if Regex::new(r"config/routes")
+    if static_regex(r"config/routes")
         .map(|re| re.is_match(rel_path))
         .unwrap_or(false)
     {
         extract_routes(source, &mut result);
-    } else if Regex::new(r"< ApplicationRecord\b|< ActiveRecord::Base\b")
+    } else if static_regex(r"< ApplicationRecord\b|< ActiveRecord::Base\b")
         .map(|re| re.is_match(source))
         .unwrap_or(false)
     {
         result.framework_role = Some("model".to_string());
         extract_model_associations(source, &mut result);
         extract_validations(source, &mut result);
-    } else if Regex::new(r"< ApplicationController\b|< ActionController::Base\b")
+    } else if static_regex(r"< ApplicationController\b|< ActionController::Base\b")
         .map(|re| re.is_match(source))
         .unwrap_or(false)
     {
         result.framework_role = Some("controller".to_string());
         extract_callbacks(source, &mut result);
-    } else if Regex::new(r"< ActiveRecord::Migration\b")
+    } else if static_regex(r"< ActiveRecord::Migration\b")
         .map(|re| re.is_match(source))
         .unwrap_or(false)
     {
@@ -68,15 +68,15 @@ pub fn extract_rails_file(rel_path: &str, source: &str) -> IntegrationResult {
 
 fn extract_routes(source: &str, result: &mut IntegrationResult) {
     let mut prefix_stack: Vec<String> = Vec::new();
-    let ns_re = Regex::new(r"namespace\s+:(\w+)").expect("namespace regex");
-    let scope_re = Regex::new(r#"scope\s+['"]([^'"]+)['"]"#).expect("scope regex");
-    let end_re = Regex::new(r"^\s*end\s*$").expect("end regex");
-    let resources_re = Regex::new(r"resources?\s+:(\w+)").expect("resources regex");
+    let ns_re = static_regex(r"namespace\s+:(\w+)").expect("namespace regex");
+    let scope_re = static_regex(r#"scope\s+['"]([^'"]+)['"]"#).expect("scope regex");
+    let end_re = static_regex(r"^\s*end\s*$").expect("end regex");
+    let resources_re = static_regex(r"resources?\s+:(\w+)").expect("resources regex");
     let verb_re =
-        Regex::new(r#"(?:get|post|put|patch|delete)\s+['"]([^'"]+)['"]"#).expect("verb regex");
-    let method_re = Regex::new(r"(?i)^(get|post|put|patch|delete)").expect("method regex");
-    let to_re = Regex::new(r#"to:\s*['"](\w+)#(\w+)['"]"#).expect("to regex");
-    let root_re = Regex::new(r#"root\s+(?:to:\s*)?['"](\w+)#(\w+)['"]"#).expect("root regex");
+        static_regex(r#"(?:get|post|put|patch|delete)\s+['"]([^'"]+)['"]"#).expect("verb regex");
+    let method_re = static_regex(r"(?i)^(get|post|put|patch|delete)").expect("method regex");
+    let to_re = static_regex(r#"to:\s*['"](\w+)#(\w+)['"]"#).expect("to regex");
+    let root_re = static_regex(r#"root\s+(?:to:\s*)?['"](\w+)#(\w+)['"]"#).expect("root regex");
 
     for (i, raw_line) in source.split('\n').enumerate() {
         let line = raw_line.trim();
@@ -188,7 +188,7 @@ fn extract_model_associations(source: &str, result: &mut IntegrationResult) {
         ("has_and_belongs_to_many", "rails_habtm"),
     ];
     for (pattern, edge_type) in assoc_types {
-        let re = Regex::new(&format!(r"{pattern}\s+:(\w+)")).expect("assoc regex");
+        let re = cached_regex(&format!(r"{pattern}\s+:(\w+)")).expect("assoc regex");
         for cap in re.captures_iter(source) {
             let target = cap.get(1).map(|m| m.as_str()).unwrap_or("");
             result.edges.push(RawEdge::metadata_only(
@@ -200,7 +200,7 @@ fn extract_model_associations(source: &str, result: &mut IntegrationResult) {
 }
 
 fn extract_validations(source: &str, result: &mut IntegrationResult) {
-    let re = Regex::new(r"(?m)validates?\s+:(\w+)(?:\s*,\s*(.+?))?$").expect("validates regex");
+    let re = static_regex(r"(?m)validates?\s+:(\w+)(?:\s*,\s*(.+?))?$").expect("validates regex");
     for cap in re.captures_iter(source) {
         let field = cap.get(1).map(|m| m.as_str()).unwrap_or("");
         let rules = cap
@@ -223,7 +223,7 @@ fn extract_callbacks(source: &str, result: &mut IntegrationResult) {
         "around_action",
         "skip_before_action",
     ] {
-        let re = Regex::new(&format!(r"{callback}\s+:(\w+)")).expect("callback regex");
+        let re = cached_regex(&format!(r"{callback}\s+:(\w+)")).expect("callback regex");
         for cap in re.captures_iter(source) {
             let method = cap.get(1).map(|m| m.as_str()).unwrap_or("");
             result.edges.push(RawEdge::metadata_only(
@@ -235,14 +235,14 @@ fn extract_callbacks(source: &str, result: &mut IntegrationResult) {
 }
 
 fn extract_migrations(source: &str, file_path: &str, result: &mut IntegrationResult) {
-    let timestamp = Regex::new(r"(\d{14})_")
+    let timestamp = static_regex(r"(\d{14})_")
         .ok()
         .and_then(|re| re.captures(file_path))
         .and_then(|c| c.get(1).map(|m| m.as_str().to_string()));
 
-    let create_re = Regex::new(r#"create_table\s+:(\w+)|create_table\s+['"](\w+)['"]"#)
+    let create_re = static_regex(r#"create_table\s+:(\w+)|create_table\s+['"](\w+)['"]"#)
         .expect("create_table regex");
-    let col_re = Regex::new(r"t\.(\w+)\s+:(\w+)").expect("columns regex");
+    let col_re = static_regex(r"t\.(\w+)\s+:(\w+)").expect("columns regex");
     for cap in create_re.captures_iter(source) {
         let table_name = cap
             .get(1)
@@ -271,7 +271,7 @@ fn extract_migrations(source: &str, file_path: &str, result: &mut IntegrationRes
     }
 
     let add_re =
-        Regex::new(r"add_column\s+:(\w+)\s*,\s*:(\w+)\s*,\s*:(\w+)").expect("add_column regex");
+        static_regex(r"add_column\s+:(\w+)\s*,\s*:(\w+)\s*,\s*:(\w+)").expect("add_column regex");
     for cap in add_re.captures_iter(source) {
         result.migrations.push(RawMigration {
             table_name: cap
@@ -288,7 +288,7 @@ fn extract_migrations(source: &str, file_path: &str, result: &mut IntegrationRes
         });
     }
 
-    let drop_re = Regex::new(r#"drop_table\s+[:"'](\w+)"#).expect("drop_table regex");
+    let drop_re = static_regex(r#"drop_table\s+[:"'](\w+)"#).expect("drop_table regex");
     for cap in drop_re.captures_iter(source) {
         result.migrations.push(RawMigration {
             table_name: cap

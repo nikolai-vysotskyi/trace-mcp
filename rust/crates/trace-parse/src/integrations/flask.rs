@@ -10,9 +10,8 @@
 //! `routes` rows (`framework_role = "flask_routes"`); the metadata-only
 //! `flask_*` edges are dropped at persistence in TS, so none are emitted here.
 
-use regex::Regex;
-
 use super::{line_at, IntegrationOutput, RawRoute};
+use crate::regex_base::static_regex;
 
 /// Extract Flask routes and the `flask_routes` role from Python source.
 pub fn extract(source: &str) -> IntegrationOutput {
@@ -27,9 +26,9 @@ pub fn extract(source: &str) -> IntegrationOutput {
         return out;
     }
 
-    let route_re = Regex::new(r"@\s*([A-Za-z_][\w.]*)\s*\.\s*route\s*\(").expect("route regex");
-    let methods_re = Regex::new(r"methods\s*=\s*\[([^\]]*)\]").expect("methods regex");
-    let string_re = Regex::new(r#"['"]([^'"]+)['"]"#).expect("string regex");
+    let route_re = static_regex(r"@\s*([A-Za-z_][\w.]*)\s*\.\s*route\s*\(").expect("route regex");
+    let methods_re = static_regex(r"methods\s*=\s*\[([^\]]*)\]").expect("methods regex");
+    let string_re = static_regex(r#"['"]([^'"]+)['"]"#).expect("string regex");
 
     let mut positions = Vec::new();
     for m in route_re.captures_iter(source) {
@@ -75,7 +74,7 @@ pub fn extract(source: &str) -> IntegrationOutput {
 
     // The remaining constructs only contribute to the role in TS (their edges
     // are metadata-only and dropped at persistence).
-    let mount_re = Regex::new(r"\w+\.register_blueprint\s*\(").expect("blueprint mount regex");
+    let mount_re = static_regex(r"\w+\.register_blueprint\s*\(").expect("blueprint mount regex");
     let mut has_mounts = false;
     for m in mount_re.find_iter(source) {
         if let Some(args) = balanced_parens(source, m.end()) {
@@ -84,10 +83,11 @@ pub fn extract(source: &str) -> IntegrationOutput {
             }
         }
     }
-    let hook_re = Regex::new(r"@\s*[\w.]+\s*\.\s*(?:before_request|before_app_request)\b")
+    let hook_re = static_regex(r"@\s*[\w.]+\s*\.\s*(?:before_request|before_app_request)\b")
         .expect("before_request regex");
     let has_hooks = hook_re.is_match(source);
-    let error_re = Regex::new(r"@\s*[\w.]+\s*\.\s*errorhandler\s*\(").expect("errorhandler regex");
+    let error_re =
+        static_regex(r"@\s*[\w.]+\s*\.\s*errorhandler\s*\(").expect("errorhandler regex");
     let has_errors = error_re.is_match(source);
 
     if !out.routes.is_empty() || has_mounts || has_hooks || has_errors {
@@ -155,7 +155,7 @@ fn first_arg_text(args: &str) -> Option<String> {
 /// return `(def name, def byte offset)`.
 fn find_decorated_def(source: &str, mut pos: usize) -> (Option<String>, Option<usize>) {
     let bytes = source.as_bytes();
-    let def_re = Regex::new(r"^\s*(?:async\s+)?def\s+(\w+)").expect("def regex");
+    let def_re = static_regex(r"^\s*(?:async\s+)?def\s+(\w+)").expect("def regex");
     while pos < bytes.len() {
         // Skip whitespace/newlines.
         while pos < bytes.len() && (bytes[pos] as char).is_ascii_whitespace() {

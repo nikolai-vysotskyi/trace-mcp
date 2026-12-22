@@ -14,9 +14,9 @@
 //! - F13 fixed: the `django_includes_urls` edge no longer embeds the entire
 //!   source file in `metadata.sourceFile`.
 
-use regex::Regex;
 use serde_json::{json, Map, Value};
 
+use super::common::{cached_regex, static_regex};
 use super::common::{extract_indented_body, keyword_value, unquote_python};
 use super::model::{
     metadata, IntegrationResult, RawEdge, RawOrmAssociation, RawOrmModel, RawRoute,
@@ -74,13 +74,13 @@ const CBV_BASES_PASS2: &[&str] = &[
 ];
 
 fn is_url_file(path: &str) -> bool {
-    Regex::new(r"urls\.py$")
+    static_regex(r"urls\.py$")
         .map(|re| re.is_match(path))
         .unwrap_or(false)
 }
 
 fn is_admin_file(path: &str) -> bool {
-    Regex::new(r"admin\.py$")
+    static_regex(r"admin\.py$")
         .map(|re| re.is_match(path))
         .unwrap_or(false)
         || path.contains("/admin/")
@@ -140,8 +140,8 @@ fn extract_dedented_class_body(source: &str, start_index: usize) -> Option<Strin
 }
 
 pub fn extract_django_models(source: &str, file_path: &str) -> Vec<DjangoModelResult> {
-    let class_re =
-        Regex::new(r"(?m)^class\s+(\w+)\s*\(\s*([\w.,\s]+)\s*\)\s*:").expect("django class regex");
+    let class_re = static_regex(r"(?m)^class\s+(\w+)\s*\(\s*([\w.,\s]+)\s*\)\s*:")
+        .expect("django class regex");
     let mut results = Vec::new();
     for cap in class_re.captures_iter(source) {
         let class_name = cap.get(1).map(|m| m.as_str()).unwrap_or("").to_string();
@@ -204,18 +204,19 @@ fn is_django_model(bases: &str) -> bool {
 
 fn extract_django_fields(class_body: &str) -> Vec<Value> {
     let field_re =
-        Regex::new(r"(?m)^(\w+)\s*=\s*(?:models\.)?(\w+Field)\s*\(([^)]*(?:\([^)]*\)[^)]*)*)\)")
+        static_regex(r"(?m)^(\w+)\s*=\s*(?:models\.)?(\w+Field)\s*\(([^)]*(?:\([^)]*\)[^)]*)*)\)")
             .expect("django field regex");
-    let max_len_re = Regex::new(r"max_length\s*=\s*(\d+)").expect("max_length regex");
-    let default_re = Regex::new(r"default\s*=\s*([^,)]+)").expect("default regex");
+    let max_len_re = static_regex(r"max_length\s*=\s*(\d+)").expect("max_length regex");
+    let default_re = static_regex(r"default\s*=\s*([^,)]+)").expect("default regex");
     let related_name_re =
-        Regex::new(r#"related_name\s*=\s*['"]([^'"]+)['"]"#).expect("related_name regex");
-    let on_delete_re = Regex::new(r"on_delete\s*=\s*(?:models\.)?(\w+)").expect("on_delete regex");
-    let null_re = Regex::new(r"null\s*=\s*True").unwrap();
-    let blank_re = Regex::new(r"blank\s*=\s*True").unwrap();
-    let unique_re = Regex::new(r"unique\s*=\s*True").unwrap();
-    let primary_key_re = Regex::new(r"primary_key\s*=\s*True").unwrap();
-    let index_re = Regex::new(r"db_index\s*=\s*True").unwrap();
+        static_regex(r#"related_name\s*=\s*['"]([^'"]+)['"]"#).expect("related_name regex");
+    let on_delete_re =
+        static_regex(r"on_delete\s*=\s*(?:models\.)?(\w+)").expect("on_delete regex");
+    let null_re = static_regex(r"null\s*=\s*True").unwrap();
+    let blank_re = static_regex(r"blank\s*=\s*True").unwrap();
+    let unique_re = static_regex(r"unique\s*=\s*True").unwrap();
+    let primary_key_re = static_regex(r"primary_key\s*=\s*True").unwrap();
+    let index_re = static_regex(r"db_index\s*=\s*True").unwrap();
 
     let mut fields = Vec::new();
     for cap in field_re.captures_iter(class_body) {
@@ -281,26 +282,26 @@ fn extract_django_fields(class_body: &str) -> Vec<Value> {
 }
 
 fn extract_relationship_target(args: &str) -> Option<String> {
-    if let Some(cap) = Regex::new(r#"^\s*['"]([^'"]+)['"]"#).ok()?.captures(args) {
+    if let Some(cap) = static_regex(r#"^\s*['"]([^'"]+)['"]"#).ok()?.captures(args) {
         return Some(cap.get(1)?.as_str().to_string());
     }
-    if let Some(cap) = Regex::new(r"^\s*(\w+)").ok()?.captures(args) {
+    if let Some(cap) = static_regex(r"^\s*(\w+)").ok()?.captures(args) {
         let word = cap.get(1)?.as_str();
         if word != "to" && word != "self" {
             return Some(word.to_string());
         }
     }
-    if let Some(cap) = Regex::new(r#"to\s*=\s*['"]([^'"]+)['"]"#)
+    if let Some(cap) = static_regex(r#"to\s*=\s*['"]([^'"]+)['"]"#)
         .ok()?
         .captures(args)
     {
         return Some(cap.get(1)?.as_str().to_string());
     }
-    if let Some(cap) = Regex::new(r"to\s*=\s*(\w+)").ok()?.captures(args) {
+    if let Some(cap) = static_regex(r"to\s*=\s*(\w+)").ok()?.captures(args) {
         return Some(cap.get(1)?.as_str().to_string());
     }
-    if Regex::new(r#"^\s*['"]self['"]"#).ok()?.is_match(args)
-        || Regex::new(r"^\s*self\b").ok()?.is_match(args)
+    if static_regex(r#"^\s*['"]self['"]"#).ok()?.is_match(args)
+        || static_regex(r"^\s*self\b").ok()?.is_match(args)
     {
         return Some("self".to_string());
     }
@@ -316,7 +317,7 @@ fn extract_django_associations(
         let line = line.trim();
         for (field_type, kind) in RELATIONSHIP_FIELDS {
             let pattern = format!(r"^(\w+)\s*=\s*(?:models\.)?{field_type}\s*\((.*)\)");
-            let Ok(re) = Regex::new(&pattern) else {
+            let Ok(re) = cached_regex(&pattern) else {
                 continue;
             };
             let Some(cap) = re.captures(line) else {
@@ -383,24 +384,24 @@ fn extract_django_meta(class_body: &str) -> DjangoMeta {
     let Some(meta_body) = extract_nested_meta_body(class_body) else {
         return meta;
     };
-    if let Some(cap) = Regex::new(r#"db_table\s*=\s*['"]([^'"]+)['"]"#)
+    if let Some(cap) = static_regex(r#"db_table\s*=\s*['"]([^'"]+)['"]"#)
         .ok()
         .and_then(|re| re.captures(&meta_body))
     {
         meta.db_table = cap.get(1).map(|m| m.as_str().to_string());
     }
-    if Regex::new(r"abstract\s*=\s*True")
+    if static_regex(r"abstract\s*=\s*True")
         .map(|re| re.is_match(&meta_body))
         .unwrap_or(false)
     {
         meta.abstract_flag = Some(true);
     }
-    if let Some(cap) = Regex::new(r"ordering\s*=\s*\[([^\]]*)\]")
+    if let Some(cap) = static_regex(r"ordering\s*=\s*\[([^\]]*)\]")
         .ok()
         .and_then(|re| re.captures(&meta_body))
     {
         let inner = cap.get(1).map(|m| m.as_str()).unwrap_or("");
-        let items = Regex::new(r#"['"]([^'"]+)['"]"#)
+        let items = static_regex(r#"['"]([^'"]+)['"]"#)
             .map(|re| {
                 re.captures_iter(inner)
                     .filter_map(|c| c.get(1).map(|m| m.as_str().to_string()))
@@ -436,7 +437,7 @@ pub fn extract_django_urls(source: &str) -> UrlExtractionResult {
 
 fn extract_path_calls(source: &str, routes: &mut Vec<RawRoute>, edges: &mut Vec<RawEdge>) {
     use super::common::{scan_python_calls, split_top_level_args};
-    let quoted_re = Regex::new(r#"['"]([^'"]+)['"]"#).unwrap();
+    let quoted_re = static_regex(r#"['"]([^'"]+)['"]"#).unwrap();
     for call in scan_python_calls(source, &["path"]) {
         let parts = split_top_level_args(&call.args);
         let uri = parts.first().map(|s| s.trim()).and_then(|s| {
@@ -601,11 +602,11 @@ fn extract_legacy_url_calls(source: &str, routes: &mut Vec<RawRoute>, edges: &mu
 }
 
 fn extract_drf_router_patterns(source: &str, routes: &mut Vec<RawRoute>) {
-    let re = Regex::new(
+    let re = static_regex(
         r#"(\w+)\.register\s*\(\s*r?['"]([^'"]+)['"]\s*,\s*(\w+)(?:\s*,\s*([^)]*))?\s*\)"#,
     )
     .expect("router register regex");
-    let basename_re = Regex::new(r#"basename\s*=\s*['"]([^'"]+)['"]"#).unwrap();
+    let basename_re = static_regex(r#"basename\s*=\s*['"]([^'"]+)['"]"#).unwrap();
     let actions = [
         ("GET", "/", "list"),
         ("POST", "/", "create"),
@@ -635,7 +636,7 @@ fn extract_drf_router_patterns(source: &str, routes: &mut Vec<RawRoute>) {
 }
 
 fn extract_route_name(extra_args: &str) -> Option<String> {
-    Regex::new(r#"name\s*=\s*['"]([^'"]+)['"]"#)
+    static_regex(r#"name\s*=\s*['"]([^'"]+)['"]"#)
         .ok()?
         .captures(extra_args)?
         .get(1)
@@ -643,7 +644,7 @@ fn extract_route_name(extra_args: &str) -> Option<String> {
 }
 
 fn normalize_view_ref(handler: &str) -> String {
-    Regex::new(r"\.as_view\s*\(\s*\)")
+    static_regex(r"\.as_view\s*\(\s*\)")
         .map(|re| re.replace(handler.trim(), "").to_string())
         .unwrap_or_else(|_| handler.trim().to_string())
 }
@@ -653,9 +654,9 @@ fn regex_pattern_to_uri(pattern: &str) -> String {
         .trim_start_matches('^')
         .trim_end_matches('$')
         .to_string();
-    let named = Regex::new(r"\(\?P<(\w+)>[^)]+\)").expect("named group regex");
+    let named = static_regex(r"\(\?P<(\w+)>[^)]+\)").expect("named group regex");
     uri = named.replace_all(&uri, "{$1}").to_string();
-    let unknown = Regex::new(r"\([^)]+\)").expect("group regex");
+    let unknown = static_regex(r"\([^)]+\)").expect("group regex");
     uri = unknown.replace_all(&uri, "{param}").to_string();
     if !uri.starts_with('/') {
         format!("/{uri}")
@@ -673,7 +674,7 @@ fn find_cbv_bodies(source: &str, bases: &[&str]) -> Vec<(String, String)> {
         .collect::<Vec<_>>()
         .join("|");
     let pattern = format!(r"class\s+(\w+)\s*\((?:[\w.,\s]*(?:{alt})[\w.,\s]*)\)\s*:");
-    let Ok(re) = Regex::new(&pattern) else {
+    let Ok(re) = cached_regex(&pattern) else {
         return Vec::new();
     };
     let mut out = Vec::new();
@@ -691,10 +692,10 @@ fn find_cbv_bodies(source: &str, bases: &[&str]) -> Vec<(String, String)> {
 }
 
 fn extract_view_edges(source: &str, file_path: &str, result: &mut IntegrationResult) {
-    let model_re = Regex::new(r"model\s*=\s*(\w+)").unwrap();
-    let queryset_re = Regex::new(r"queryset\s*=\s*(\w+)\.objects").unwrap();
-    let template_re = Regex::new(r#"template_name\s*=\s*['"]([^'"]+)['"]"#).unwrap();
-    let serializer_re = Regex::new(r"serializer_class\s*=\s*(\w+)").unwrap();
+    let model_re = static_regex(r"model\s*=\s*(\w+)").unwrap();
+    let queryset_re = static_regex(r"queryset\s*=\s*(\w+)\.objects").unwrap();
+    let template_re = static_regex(r#"template_name\s*=\s*['"]([^'"]+)['"]"#).unwrap();
+    let serializer_re = static_regex(r"serializer_class\s*=\s*(\w+)").unwrap();
     for (class_name, body) in find_cbv_bodies(source, CBV_BASES_ALL) {
         if !body.contains("model")
             && !body.contains("queryset")
@@ -765,8 +766,8 @@ fn extract_view_edges(source: &str, file_path: &str, result: &mut IntegrationRes
 
 fn extract_form_edges(source: &str, file_path: &str, result: &mut IntegrationResult) {
     let re =
-        Regex::new(r"class\s+(\w+)\s*\(\s*(?:forms\.)?ModelForm\s*\)\s*:").expect("form regex");
-    let meta_re = Regex::new(r"(?s)class\s+Meta\s*:.*?model\s*=\s*(\w+)").unwrap();
+        static_regex(r"class\s+(\w+)\s*\(\s*(?:forms\.)?ModelForm\s*\)\s*:").expect("form regex");
+    let meta_re = static_regex(r"(?s)class\s+Meta\s*:.*?model\s*=\s*(\w+)").unwrap();
     for cap in re.captures_iter(source) {
         let form_class = cap
             .get(1)
@@ -806,8 +807,8 @@ pub fn extract_signal_connections(source: &str) -> Vec<SignalConnection> {
     let mut connections = Vec::new();
 
     // @receiver(...) decorators
-    let decorator_re = Regex::new(r"^@receiver\s*\(\s*(.+)\s*\)\s*$").expect("receiver regex");
-    let func_re = Regex::new(r"^(?:async\s+)?def\s+(\w+)").expect("signal def regex");
+    let decorator_re = static_regex(r"^@receiver\s*\(\s*(.+)\s*\)\s*$").expect("receiver regex");
+    let func_re = static_regex(r"^(?:async\s+)?def\s+(\w+)").expect("signal def regex");
     for (i, raw_line) in lines.iter().enumerate() {
         let line = raw_line.trim();
         let Some(cap) = decorator_re.captures(line) else {
@@ -844,7 +845,7 @@ pub fn extract_signal_connections(source: &str) -> Vec<SignalConnection> {
 
     // signal.connect(handler, sender=Model)
     let connect_re =
-        Regex::new(r"(?:(?:signals?\.)?(\w+))\.connect\s*\(\s*(\w+)(?:\s*,\s*(.+))?\s*\)")
+        static_regex(r"(?:(?:signals?\.)?(\w+))\.connect\s*\(\s*(\w+)(?:\s*,\s*(.+))?\s*\)")
             .expect("connect regex");
     for (i, raw_line) in lines.iter().enumerate() {
         let line = raw_line.trim();
@@ -868,7 +869,7 @@ pub fn extract_signal_connections(source: &str) -> Vec<SignalConnection> {
 }
 
 fn extract_sender(args: &str) -> Option<String> {
-    let re = Regex::new(r#"sender\s*=\s*(?:['"]([^'"]+)['"]|(\w+))"#).ok()?;
+    let re = static_regex(r#"sender\s*=\s*(?:['"]([^'"]+)['"]|(\w+))"#).ok()?;
     let cap = re.captures(args)?;
     let raw = cap.get(1).or_else(|| cap.get(2))?.as_str().to_string();
     Some(raw.rsplit('.').next().unwrap_or(&raw).to_string())
@@ -876,9 +877,9 @@ fn extract_sender(args: &str) -> Option<String> {
 
 fn extract_signal_names(args: &str) -> Vec<String> {
     let sender_re =
-        Regex::new(r#",?\s*sender\s*=\s*(?:['"][^'"]+['"]|\w+)"#).expect("sender strip regex");
+        static_regex(r#",?\s*sender\s*=\s*(?:['"][^'"]+['"]|\w+)"#).expect("sender strip regex");
     let signal_part = sender_re.replace(args, "").trim().to_string();
-    if let Some(cap) = Regex::new(r"^\[([^\]]+)\]")
+    if let Some(cap) = static_regex(r"^\[([^\]]+)\]")
         .ok()
         .and_then(|r| r.captures(&signal_part))
     {
@@ -892,7 +893,7 @@ fn extract_signal_names(args: &str) -> Vec<String> {
             .map(normalize_signal_name)
             .collect();
     }
-    if let Some(cap) = Regex::new(r"^(?:signals?\.)?(\w+)")
+    if let Some(cap) = static_regex(r"^(?:signals?\.)?(\w+)")
         .ok()
         .and_then(|r| r.captures(&signal_part))
     {
@@ -904,7 +905,7 @@ fn extract_signal_names(args: &str) -> Vec<String> {
 }
 
 fn normalize_signal_name(name: &str) -> String {
-    Regex::new(r"^signals?\.")
+    static_regex(r"^signals?\.")
         .map(|re| re.replace(name, "").trim().to_string())
         .unwrap_or_else(|_| name.trim().to_string())
 }
@@ -921,9 +922,9 @@ pub fn extract_admin_registrations(source: &str) -> Vec<AdminRegistration> {
     let mut registrations = Vec::new();
 
     let decorator_re =
-        Regex::new(r"^@admin\.register\s*\(\s*([^)]+)\s*\)").expect("admin dec regex");
-    let class_re = Regex::new(r"^class\s+(\w+)").expect("admin class regex");
-    let site_re = Regex::new(r"\bsite\s*=\s*\w+").unwrap();
+        static_regex(r"^@admin\.register\s*\(\s*([^)]+)\s*\)").expect("admin dec regex");
+    let class_re = static_regex(r"^class\s+(\w+)").expect("admin class regex");
+    let site_re = static_regex(r"\bsite\s*=\s*\w+").unwrap();
     for (i, raw_line) in lines.iter().enumerate() {
         let line = raw_line.trim();
         let Some(cap) = decorator_re.captures(line) else {
@@ -955,9 +956,9 @@ pub fn extract_admin_registrations(source: &str) -> Vec<AdminRegistration> {
         }
     }
 
-    let single_re = Regex::new(r"admin\.site\.register\s*\(\s*(\w+)(?:\s*,\s*(\w+))?\s*\)")
+    let single_re = static_regex(r"admin\.site\.register\s*\(\s*(\w+)(?:\s*,\s*(\w+))?\s*\)")
         .expect("site regex");
-    let list_re = Regex::new(r"admin\.site\.register\s*\(\s*\[([^\]]+)\](?:\s*,\s*(\w+))?\s*\)")
+    let list_re = static_regex(r"admin\.site\.register\s*\(\s*\[([^\]]+)\](?:\s*,\s*(\w+))?\s*\)")
         .expect("site list regex");
     for (i, raw_line) in lines.iter().enumerate() {
         let line = raw_line.trim();
@@ -1076,10 +1077,10 @@ pub fn extract_django_file(rel_path: &str, source: &str) -> IntegrationResult {
 pub fn resolve_django_edges(files: &[SourceFile], symbols: &SymbolIndex) -> Vec<ResolvedEdge> {
     let python_files: Vec<&SourceFile> = files.iter().filter(|f| f.language == "python").collect();
     let python_file_ids: Vec<i64> = python_files.iter().map(|f| f.file_id).collect();
-    let form_re = Regex::new(r"class\s+(\w+)\s*\(\s*(?:forms\.)?ModelForm\s*\)\s*:").unwrap();
-    let meta_re = Regex::new(r"(?s)class\s+Meta\s*:.*?model\s*=\s*(\w+)").unwrap();
-    let view_model_re = Regex::new(r"model\s*=\s*(\w+)").unwrap();
-    let view_queryset_re = Regex::new(r"queryset\s*=\s*(\w+)\.objects").unwrap();
+    let form_re = static_regex(r"class\s+(\w+)\s*\(\s*(?:forms\.)?ModelForm\s*\)\s*:").unwrap();
+    let meta_re = static_regex(r"(?s)class\s+Meta\s*:.*?model\s*=\s*(\w+)").unwrap();
+    let view_model_re = static_regex(r"model\s*=\s*(\w+)").unwrap();
+    let view_queryset_re = static_regex(r"queryset\s*=\s*(\w+)\.objects").unwrap();
     let mut edges = Vec::new();
 
     for file in python_files {

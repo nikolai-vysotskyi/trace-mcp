@@ -19,7 +19,7 @@ use std::sync::OnceLock;
 use regex::Regex;
 use serde_json::{json, Map, Value};
 use trace_core::{ExtractedSymbol, Language, ParsedFile, Result};
-use tree_sitter::{Language as TsLanguage, Node, Parser};
+use tree_sitter::{Language as TsLanguage, Node};
 
 use crate::util;
 use crate::LanguagePlugin;
@@ -439,26 +439,28 @@ struct SpikeResult {
 fn spike_parse_sql_source(original: &str) -> SpikeResult {
     let preprocess = preprocess_sql(original);
     let language: TsLanguage = tree_sitter_sequel::LANGUAGE.into();
-    let mut parser = Parser::new();
-    if let Err(e) = parser.set_language(&language) {
-        return SpikeResult {
-            status: ParseStatus::Failed,
-            has_error: true,
-            preprocess,
-            ctes: Vec::new(),
-            relation_refs: Vec::new(),
-            error: Some(format!("set_language: {e}")),
-        };
-    }
-    let Some(tree) = parser.parse(preprocess.source.as_str(), None) else {
-        return SpikeResult {
-            status: ParseStatus::Failed,
-            has_error: true,
-            preprocess,
-            ctes: Vec::new(),
-            relation_refs: Vec::new(),
-            error: Some("tree-sitter returned null tree".to_string()),
-        };
+    let tree = match util::parse_tree(language, &preprocess.source) {
+        Err(e) => {
+            return SpikeResult {
+                status: ParseStatus::Failed,
+                has_error: true,
+                preprocess,
+                ctes: Vec::new(),
+                relation_refs: Vec::new(),
+                error: Some(e),
+            }
+        }
+        Ok(None) => {
+            return SpikeResult {
+                status: ParseStatus::Failed,
+                has_error: true,
+                preprocess,
+                ctes: Vec::new(),
+                relation_refs: Vec::new(),
+                error: Some("tree-sitter returned null tree".to_string()),
+            }
+        }
+        Ok(Some(tree)) => tree,
     };
     let root = tree.root_node();
 

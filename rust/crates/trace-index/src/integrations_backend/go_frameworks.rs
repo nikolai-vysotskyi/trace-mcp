@@ -10,8 +10,7 @@
 
 use std::path::Path;
 
-use regex::Regex;
-
+use super::common::{cached_regex, static_regex};
 use super::model::{IntegrationResult, RawRoute};
 
 fn detect_go_dependency(root: &Path, needle: &str) -> bool {
@@ -73,7 +72,7 @@ fn extract_go_router_file(source: &str, spec: &GoRouterSpec) -> IntegrationResul
     let mut result = IntegrationResult::default();
 
     // Route calls: r.GET("/path", handler)
-    let route_re = Regex::new(&format!(
+    let route_re = cached_regex(&format!(
         r#"\b(\w+)\s*\.\s*({})\s*\(\s*"([^"]+)""#,
         spec.methods
     ))
@@ -94,7 +93,7 @@ fn extract_go_router_file(source: &str, spec: &GoRouterSpec) -> IntegrationResul
         .collect();
 
     // Static serving: r.Static("/assets", "./public") -> GET /assets
-    let static_re = Regex::new(r#"\b(\w+)\s*\.\s*Static\s*\(\s*"([^"]+)"\s*,\s*"([^"]+)""#)
+    let static_re = static_regex(r#"\b(\w+)\s*\.\s*Static\s*\(\s*"([^"]+)"\s*,\s*"([^"]+)""#)
         .expect("go static regex");
     for cap in static_re.captures_iter(source) {
         routes.push(RawRoute {
@@ -113,7 +112,8 @@ fn extract_go_router_file(source: &str, spec: &GoRouterSpec) -> IntegrationResul
     }
 
     // Groups: r.Group("/api") -> USE /api
-    let group_re = Regex::new(r#"\b(\w+)\s*\.\s*Group\s*\(\s*"([^"]+)""#).expect("go group regex");
+    let group_re =
+        static_regex(r#"\b(\w+)\s*\.\s*Group\s*\(\s*"([^"]+)""#).expect("go group regex");
     let groups: Vec<String> = group_re
         .captures_iter(source)
         .filter_map(|cap| cap.get(2).map(|m| m.as_str().to_string()))
@@ -135,7 +135,7 @@ fn extract_go_router_file(source: &str, spec: &GoRouterSpec) -> IntegrationResul
     } else {
         r"\b(\w+)\s*\.\s*Use\s*\(\s*(\w[\w.]*)"
     };
-    let middleware_re = Regex::new(middleware_pattern).expect("go middleware regex");
+    let middleware_re = cached_regex(middleware_pattern).expect("go middleware regex");
     let middleware_count = middleware_re.captures_iter(source).count();
     if middleware_count > 0 {
         result.set_role_if_none(spec.middleware_role);

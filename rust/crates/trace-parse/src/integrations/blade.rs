@@ -10,10 +10,10 @@
 
 use std::collections::HashSet;
 
-use regex::Regex;
 use serde_json::json;
 
 use super::{line_at, Endpoint, IntegrationEdge, IntegrationOutput};
+use crate::regex_base::{cached_regex, static_regex};
 
 /// True for Blade template files.
 pub fn is_blade_file(path: &str) -> bool {
@@ -138,7 +138,7 @@ fn builtin_calls() -> HashSet<&'static str> {
 pub fn extract(path: &str, source: &str) -> IntegrationOutput {
     let mut out = IntegrationOutput::new("blade");
 
-    let yield_re = Regex::new(r#"@yield\(\s*['"]([\w.-]+)['"]"#).expect("yield regex");
+    let yield_re = static_regex(r#"@yield\(\s*['"]([\w.-]+)['"]"#).expect("yield regex");
     out.framework_role = Some(if yield_re.is_match(source) {
         "blade_layout".to_string()
     } else {
@@ -165,7 +165,7 @@ pub fn extract(path: &str, source: &str) -> IntegrationOutput {
         ("x-component", r"<x-([\w.-]+)", "blade_component"),
     ];
     for (directive, pattern, edge_type) in directive_res {
-        let re = Regex::new(pattern).expect("directive regex");
+        let re = cached_regex(pattern).expect("directive regex");
         for m in re.captures_iter(source) {
             let name = m[1].to_string();
             let line = line_at(source, m.get(0).unwrap().start());
@@ -205,7 +205,7 @@ pub fn extract(path: &str, source: &str) -> IntegrationOutput {
     }
 
     // `<script src="...">` asset references.
-    let script_re = Regex::new(r#"(?i)<script\b[^>]*\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)')"#)
+    let script_re = static_regex(r#"(?i)<script\b[^>]*\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)')"#)
         .expect("script src regex");
     for m in script_re.captures_iter(source) {
         let raw = m
@@ -243,13 +243,15 @@ struct BladeFunctionCall {
 fn extract_function_calls(source: &str) -> Vec<BladeFunctionCall> {
     let builtins = builtin_calls();
     let region_res = [
-        Regex::new(r"\{\{([\s\S]*?)\}\}").expect("expr regex"),
-        Regex::new(r"\{!!([\s\S]*?)!!\}").expect("raw expr regex"),
-        Regex::new(r"@php\b([\s\S]*?)@endphp").expect("php block regex"),
-        Regex::new(r"@(?:if|elseif|while|for|foreach|switch|unless|isset|empty)\s*\(([\s\S]*?)\)")
-            .expect("directive expr regex"),
+        static_regex(r"\{\{([\s\S]*?)\}\}").expect("expr regex"),
+        static_regex(r"\{!!([\s\S]*?)!!\}").expect("raw expr regex"),
+        static_regex(r"@php\b([\s\S]*?)@endphp").expect("php block regex"),
+        static_regex(
+            r"@(?:if|elseif|while|for|foreach|switch|unless|isset|empty)\s*\(([\s\S]*?)\)",
+        )
+        .expect("directive expr regex"),
     ];
-    let call_re = Regex::new(r"([a-z_][a-zA-Z0-9_]*)\s*\(").expect("function call regex");
+    let call_re = static_regex(r"([a-z_][a-zA-Z0-9_]*)\s*\(").expect("function call regex");
 
     let mut calls = Vec::new();
     let mut seen: HashSet<(String, i64)> = HashSet::new();
@@ -308,7 +310,7 @@ pub fn script_candidates(raw: &str, blade_path: &str) -> Option<Vec<String>> {
         return None;
     }
     let helper_re =
-        Regex::new(r#"(?:mix|asset|secure_asset|url|Vite::asset)\(\s*['"]([^'"]+)['"]\s*\)"#)
+        static_regex(r#"(?:mix|asset|secure_asset|url|Vite::asset)\(\s*['"]([^'"]+)['"]\s*\)"#)
             .expect("helper regex");
     let inner_path = if let Some(m) = helper_re.captures(trimmed) {
         m[1].to_string()
@@ -321,7 +323,7 @@ pub fn script_candidates(raw: &str, blade_path: &str) -> Option<Vec<String>> {
             .to_string();
         if clean.contains("{{")
             || clean.contains("${")
-            || Regex::new(r"\$[a-zA-Z_]")
+            || static_regex(r"\$[a-zA-Z_]")
                 .expect("dynamic regex")
                 .is_match(&clean)
         {

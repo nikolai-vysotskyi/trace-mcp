@@ -9,16 +9,16 @@
 //! this pass produces no graph edges (the `typeorm_*` edge types are not
 //! seeded in v37 and the plugin's `resolveEdges` returns `[]`).
 
-use regex::Regex;
 use serde_json::{json, Map, Value};
 
 use super::{IntegrationOutput, RawOrmAssociation, RawOrmModel};
+use crate::regex_base::static_regex;
 
 /// Extract a TypeORM entity model from TS/JS source, when one is present.
 pub fn extract(source: &str) -> IntegrationOutput {
     let mut out = IntegrationOutput::new("typeorm");
 
-    let entity_re = Regex::new(
+    let entity_re = static_regex(
         r#"@Entity\s*\(\s*(?:['"]([^'"]+)['"]|\{[^}]*tableName\s*:\s*['"]([^'"]+)['"][^}]*\})?\s*\)[\s\S]*?class\s+(\w+)"#,
     )
     .expect("valid @Entity regex");
@@ -36,7 +36,7 @@ pub fn extract(source: &str) -> IntegrationOutput {
     let mut associations: Vec<RawOrmAssociation> = Vec::new();
     let mut indices: Vec<String> = Vec::new();
 
-    let column_re = Regex::new(
+    let column_re = static_regex(
         r"@(PrimaryGeneratedColumn|PrimaryColumn|Column|CreateDateColumn|UpdateDateColumn|DeleteDateColumn)\s*(?:\([^)]*\))?\s*(?:\w+\s*[?!]?\s*:\s*[\w|]+\s*)*\s*(\w+)\s*[?!]?\s*:\s*([\w|\[\]<>]+)",
     )
     .expect("valid column regex");
@@ -69,7 +69,7 @@ pub fn extract(source: &str) -> IntegrationOutput {
     }
 
     let relation_re =
-        Regex::new(r"@(OneToMany|ManyToOne|OneToOne|ManyToMany)\s*\(\s*\(\)\s*=>\s*(\w+)")
+        static_regex(r"@(OneToMany|ManyToOne|OneToOne|ManyToMany)\s*\(\s*\(\)\s*=>\s*(\w+)")
             .expect("valid relation regex");
     for rel in relation_re.captures_iter(source) {
         associations.push(RawOrmAssociation {
@@ -81,7 +81,7 @@ pub fn extract(source: &str) -> IntegrationOutput {
         });
     }
 
-    let index_re = Regex::new(r"@Index\s*\(\s*\[([^\]]+)\]").expect("valid @Index regex");
+    let index_re = static_regex(r"@Index\s*\(\s*\[([^\]]+)\]").expect("valid @Index regex");
     for idx in index_re.captures_iter(source) {
         indices.push(idx[1].to_string());
     }
