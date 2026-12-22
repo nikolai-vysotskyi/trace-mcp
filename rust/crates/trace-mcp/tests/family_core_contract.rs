@@ -46,7 +46,7 @@ fn setup_repo() -> (TempDir, Server) {
     let options = IndexOptions::new(tmp.path(), tmp.db_path());
     let report = index_repository(&options).unwrap();
     assert_eq!(report.files_indexed, 8);
-    let server = Server::new(tmp.path(), tmp.db_path()).unwrap();
+    let server = Server::with_preset(tmp.path(), tmp.db_path(), "full").unwrap();
     (tmp, server)
 }
 
@@ -55,7 +55,7 @@ fn setup_fixture(fixture: &str) -> (TempDir, Server) {
     let options = IndexOptions::new(tmp.path(), tmp.db_path());
     let report = index_repository(&options).unwrap();
     assert!(report.files_indexed >= 1, "fixture {fixture} should index");
-    let server = Server::new(tmp.path(), tmp.db_path()).unwrap();
+    let server = Server::with_preset(tmp.path(), tmp.db_path(), "full").unwrap();
     (tmp, server)
 }
 
@@ -647,7 +647,7 @@ fn f1_generate_sbom() {
         "package.json",
         r#"{"name":"demo","version":"1.0.0","dependencies":{"react":"^18.0.0"},"devDependencies":{"typescript":"^5.0.0"}}"#,
     );
-    let server = Server::new(tmp.path(), tmp.db_path()).unwrap();
+    let server = Server::with_preset(tmp.path(), tmp.db_path(), "full").unwrap();
     let (is_error, sbom) = call_tool(&server, "generate_sbom", json!({}));
     assert!(!is_error);
     assert_contract_matches("f1_generate_sbom_json.json", &sbom);
@@ -665,7 +665,7 @@ fn f1_generate_sbom() {
     assert_eq!(spdx["formatted"]["spdxVersion"], "SPDX-2.3");
 
     let empty = TempDir::new("f1-sbom-empty");
-    let empty_server = Server::new(empty.path(), empty.db_path()).unwrap();
+    let empty_server = Server::with_preset(empty.path(), empty.db_path(), "full").unwrap();
     let (is_error, none) = call_tool(&empty_server, "generate_sbom", json!({}));
     assert!(is_error);
     assert_eq!(none["error"]["code"], "invalid_input");
@@ -687,7 +687,7 @@ fn f1_scan_code_smells_tolerates_stale_multibyte_offsets() {
         &tmp.db_path(),
         "UPDATE symbols SET byte_start = 7, byte_end = 10 WHERE name = 'emptyFn';",
     );
-    let server = Server::new(tmp.path(), tmp.db_path()).unwrap();
+    let server = Server::with_preset(tmp.path(), tmp.db_path(), "full").unwrap();
     let (is_error, payload) = call_tool(
         &server,
         "scan_code_smells",
@@ -765,7 +765,7 @@ fn f1_git_churn_and_risk_hotspots() {
         "UPDATE symbols SET cyclomatic = 12 WHERE symbol_id = 'src/auth.ts::AuthService::login#method';\
          UPDATE symbols SET cyclomatic = 7 WHERE symbol_id = 'src/utils/math.js::add#function';",
     );
-    let server = Server::new(tmp.path(), tmp.db_path()).unwrap();
+    let server = Server::with_preset(tmp.path(), tmp.db_path(), "full").unwrap();
 
     let (is_error, churn) = call_tool(&server, "get_git_churn", json!({ "limit": 1 }));
     assert!(!is_error);
