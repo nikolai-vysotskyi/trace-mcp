@@ -129,19 +129,12 @@
         "line_end": 41,
         "line_start": 16,
         "metadata": {
-          "bases": [
-            "BaseModel"
-          ],
+          "bases": ["BaseModel"],
           "docstring": "A user record.",
           "exported": true,
           "pydantic": true,
-          "slots": [
-            "id",
-            "name"
-          ],
-          "typeRefs": [
-            "User"
-          ]
+          "slots": ["id", "name"],
+          "typeRefs": ["User"]
         },
         "name": "User",
         "parent_index": null,
@@ -171,9 +164,7 @@
         "line_end": 33,
         "line_start": 30,
         "metadata": {
-          "decorators": [
-            "property"
-          ],
+          "decorators": ["property"],
           "docstring": "Display label.",
           "property": true
         },
@@ -190,9 +181,7 @@
         "line_end": 37,
         "line_start": 35,
         "metadata": {
-          "decorators": [
-            "display_name.setter"
-          ],
+          "decorators": ["display_name.setter"],
           "docstring": "Display label.",
           "propertyAccessor": "setter",
           "propertyName": "display_name"
@@ -345,9 +334,7 @@
           ],
           "exported": true,
           "is_entry_point": "name_main",
-          "typeRefs": [
-            "User"
-          ]
+          "typeRefs": ["User"]
         },
         "name": "helper",
         "parent_index": null,

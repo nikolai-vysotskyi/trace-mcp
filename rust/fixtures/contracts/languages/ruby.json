@@ -26,9 +26,7 @@
         "line_end": 12,
         "line_start": 4,
         "metadata": {
-          "includes": [
-            "Searchable"
-          ]
+          "includes": ["Searchable"]
         },
         "name": "Concerns",
         "parent_index": null,
@@ -83,15 +81,9 @@
         "line_start": 14,
         "metadata": {
           "extends": "ApplicationRecord",
-          "extends_modules": [
-            "ClassMethods"
-          ],
-          "includes": [
-            "Comparable"
-          ],
-          "prepends": [
-            "Trackable"
-          ]
+          "extends_modules": ["ClassMethods"],
+          "includes": ["Comparable"],
+          "prepends": ["Trackable"]
         },
         "name": "User",
         "parent_index": null,

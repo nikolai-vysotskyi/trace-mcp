@@ -22,9 +22,7 @@
         "line_end": 13,
         "line_start": 9,
         "metadata": {
-          "embeds": [
-            "Base"
-          ],
+          "embeds": ["Base"],
           "exported": 1
         },
         "name": "User",
