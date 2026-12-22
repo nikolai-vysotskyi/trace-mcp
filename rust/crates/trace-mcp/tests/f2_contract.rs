@@ -30,7 +30,7 @@ fn setup() -> TestCtx {
     std::env::set_var("TRACE_MCP_DATA_DIR", &data_dir);
     let options = IndexOptions::new(tmp.path(), tmp.db_path());
     let report = index_repository(&options).unwrap();
-    assert_eq!(report.files_indexed, 7);
+    assert_eq!(report.files_indexed, 8);
     let server = Server::new(tmp.path(), tmp.db_path()).unwrap();
     TestCtx {
         _guard: guard,
@@ -1321,7 +1321,7 @@ fn analytics_savings_and_benchmark_shapes() {
         obj.insert("project".into(), json!("<ROOT>"));
     }
     assert_contract_matches("f2_benchmark.json", &benchmark);
-    assert_eq!(benchmark["index_stats"]["files"], json!(7));
+    assert_eq!(benchmark["index_stats"]["files"], json!(8));
     let names: Vec<&str> = benchmark["scenarios"]
         .as_array()
         .unwrap()

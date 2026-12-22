@@ -12,7 +12,7 @@
     "tokenizer_calibrated": false
   },
   "index_stats": {
-    "files": 7,
+    "files": 8,
     "frameworks": [],
     "symbols": 34
   },
@@ -50,15 +50,15 @@
       "trace_mcp_tokens": 35
     },
     {
-      "baseline_tokens": 419,
+      "baseline_tokens": 112,
       "description": "Understand file structure (baseline: read entire file)",
       "details": [
         {
-          "baseline_tokens": 363,
-          "file": "src/auth.ts",
-          "query": "src/auth.ts",
-          "reduction_pct": 65.0,
-          "trace_mcp_tokens": 127
+          "baseline_tokens": 56,
+          "file": "app/Support/helpers.php",
+          "query": "app/Support/helpers.php",
+          "reduction_pct": 57.1,
+          "trace_mcp_tokens": 24
         },
         {
           "baseline_tokens": 56,
@@ -70,14 +70,14 @@
       ],
       "name": "file_exploration",
       "queries": 2,
-      "reduction_pct": 64.0,
+      "reduction_pct": 57.1,
       "reduction_stats": {
-        "mean": 62.82,
-        "p95": 68.0,
+        "mean": 66.4,
+        "p95": 73.4,
         "samples": 5,
-        "stddev": 5.51
+        "stddev": 6.77
       },
-      "trace_mcp_tokens": 151
+      "trace_mcp_tokens": 48
     },
     {
       "baseline_tokens": 4000,
@@ -351,20 +351,20 @@
     }
   ],
   "totals": {
-    "baseline_tokens": 7864,
+    "baseline_tokens": 7557,
     "estimated_cost_saved_per_query": {
       "claude-haiku-5-5": "$0.0001",
       "claude-opus-5-5": "$0.0011",
-      "claude-sonnet-5-5": "$0.0006"
+      "claude-sonnet-5-5": "$0.0005"
     },
-    "reduction_pct": 77.9,
+    "reduction_pct": 78.4,
     "reduction_stats": {
-      "mean": 89.17,
+      "mean": 88.55,
       "p95": 94.9,
       "samples": 11,
-      "stddev": 12.2
+      "stddev": 13.71
     },
     "total_queries": 22,
-    "trace_mcp_tokens": 1736
+    "trace_mcp_tokens": 1633
   }
 }
