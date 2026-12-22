@@ -750,6 +750,98 @@ fn index_paths_accepts_symlinked_absolute_spelling() {
         .is_some());
 }
 
+#[cfg(unix)]
+#[test]
+fn index_paths_rejects_symlinked_ancestor_directories() {
+    use std::os::unix::fs::symlink;
+
+    let (tmp, options) = setup();
+    index_repository(&options).unwrap();
+
+    // Symlinked directory pointing at another indexed directory inside root:
+    // the aliased path must not create a duplicate file row.
+    symlink(tmp.join("src/utils"), tmp.join("src/alias")).unwrap();
+    let report = index_paths(&options, &["src/alias/format.ts".to_string()]).unwrap();
+    assert_eq!(report.files_scanned, 0);
+    assert_eq!(report.files_indexed, 0);
+    assert_eq!(report.files_removed, 0);
+    let store = Store::open(&options.db_path).unwrap();
+    assert!(store
+        .get_file_by_path("src/alias/format.ts")
+        .unwrap()
+        .is_none());
+    assert!(store
+        .get_file_by_path("src/utils/format.ts")
+        .unwrap()
+        .is_some());
+
+    // Symlinked directory pointing outside the project root must not let a
+    // dirty path index external files.
+    let external = TempDir::new("external-symlink-target");
+    write_file(external.path(), "secret.ts", "export const secret = 1;\n");
+    symlink(external.path(), tmp.join("src/external")).unwrap();
+    let report = index_paths(&options, &["src/external/secret.ts".to_string()]).unwrap();
+    assert_eq!(report.files_scanned, 0);
+    assert_eq!(report.files_indexed, 0);
+    assert_eq!(report.files_removed, 0);
+    let store = Store::open(&options.db_path).unwrap();
+    assert!(store
+        .get_file_by_path("src/external/secret.ts")
+        .unwrap()
+        .is_none());
+    assert!(!store
+        .list_files()
+        .unwrap()
+        .iter()
+        .any(|file| file.path.ends_with("secret.ts")));
+}
+
+#[cfg(unix)]
+#[test]
+fn index_paths_preserves_rows_on_non_notfound_stat_errors() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (tmp, options) = setup();
+    index_repository(&options).unwrap();
+    let locked = tmp.join("src/utils");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    let still_readable = fs::symlink_metadata(tmp.join("src/utils/format.ts")).is_ok();
+    if still_readable {
+        // Privileged run ignores directory permissions; the trigger cannot be
+        // reproduced here (same guard as incomplete_walk_skips_pruning).
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        return;
+    }
+
+    let before = Store::open(&options.db_path).unwrap().stats().unwrap();
+    let report = index_paths(&options, &["src/utils/format.ts".to_string()]).unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+
+    assert_eq!(report.files_removed, 0);
+    assert_eq!(report.files_indexed, 0);
+    assert_eq!(report.files_failed, 1);
+    assert!(
+        report.errors.iter().any(|e| e.contains("stat failed")),
+        "errors: {:?}",
+        report.errors
+    );
+    let store = Store::open(&options.db_path).unwrap();
+    assert!(store
+        .get_file_by_path("src/utils/format.ts")
+        .unwrap()
+        .is_some());
+    let after = store.stats().unwrap();
+    assert_eq!(after.files, before.files);
+    assert_eq!(after.symbols, before.symbols);
+    assert_eq!(after.edges, before.edges);
+
+    // Once readable again, the unchanged file is a normal skipped dirty path.
+    let report = index_paths(&options, &["src/utils/format.ts".to_string()]).unwrap();
+    assert_eq!(report.files_scanned, 1);
+    assert_eq!(report.files_skipped, 1);
+    assert_eq!(report.files_failed, 0);
+}
+
 #[test]
 fn parallel_index_many_files_matches_single_threaded() {
     let single = TempDir::new("parallel-many-single");

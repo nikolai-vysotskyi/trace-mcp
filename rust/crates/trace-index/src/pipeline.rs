@@ -10,6 +10,7 @@
 use std::collections::{HashMap, HashSet};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use rayon::prelude::*;
@@ -221,14 +222,21 @@ pub fn index_paths<P: AsRef<str>>(options: &IndexOptions, paths: &[P]) -> Result
     let mut removed: HashSet<String> = HashSet::new();
     for rel in &requested {
         match resolve_dirty_file(&root, rel, &walk_options) {
-            Some(file) => candidates.push(file),
-            None => {
-                // Absent, non-regular, hidden/ignored or oversize: a full walk
-                // would omit (and prune) exactly this path; never prune others.
+            DirtyResolution::Candidate(file) => candidates.push(file),
+            DirtyResolution::Excluded => {
+                // Absent, non-regular, symlinked ancestor/file, hidden/ignored
+                // or oversize: a full walk would omit (and prune) exactly this
+                // path; never prune others.
                 if existing.contains_key(rel) && store.delete_file(rel)? {
                     report.files_removed += 1;
                     removed.insert(rel.clone());
                 }
+            }
+            DirtyResolution::StatFailed(message) => {
+                // Transient/permission stat failure: preserve the existing row
+                // instead of treating it as deleted (walk_complete guard).
+                report.files_failed += 1;
+                report.errors.push(message);
             }
         }
     }
@@ -295,20 +303,11 @@ fn dirty_relative_path(root: &Path, raw: &str) -> Option<String> {
         Ok(rel) => rel.to_path_buf(),
         Err(_) => {
             // Registry roots are stored canonically, while callers may pass a
-            // symlinked spelling (e.g. /var vs /private/var on macOS). Match
-            // via canonical paths; for a deleted file canonicalize its parent.
-            let canonical_root = std::fs::canonicalize(root).ok()?;
-            let canonical_absolute = match std::fs::canonicalize(&absolute) {
-                Ok(path) => path,
-                Err(_) => {
-                    let parent = std::fs::canonicalize(absolute.parent()?).ok()?;
-                    parent.join(absolute.file_name()?)
-                }
-            };
-            canonical_absolute
-                .strip_prefix(&canonical_root)
-                .ok()?
-                .to_path_buf()
+            // symlinked spelling (e.g. /var vs /private/var on macOS). Map the
+            // raw path relative to the canonical root without canonicalizing
+            // components below the root, so symlinked descendant directories
+            // remain visible to `resolve_dirty_file` and are rejected there.
+            relative_from_canonical_root(root, &absolute)?
         }
     };
     let mut parts = Vec::new();
@@ -326,39 +325,108 @@ fn dirty_relative_path(root: &Path, raw: &str) -> Option<String> {
     }
 }
 
-/// Materialize one dirty path as a walk-equivalent file candidate. Returns
-/// `None` when the path is absent, non-regular (symlink/directory), hidden,
-/// inside an ignored directory, or over the size cap — matching what
-/// `walk_repo` would include.
-fn resolve_dirty_file(root: &Path, rel: &str, walk_options: &WalkOptions) -> Option<WalkedFile> {
+/// Map an absolute path under a differently-spelled (symlinked) root spelling
+/// back to a repo-relative path. Only ancestor prefixes up to the canonical
+/// root are canonicalized; descendant components are kept lexical so a
+/// symlinked directory inside the repo is not silently rewritten to its target.
+fn relative_from_canonical_root(root: &Path, absolute: &Path) -> Option<PathBuf> {
+    let canonical_root = std::fs::canonicalize(root).ok()?;
+    let mut prefix = PathBuf::new();
+    let mut rel = PathBuf::new();
+    let mut matched = false;
+    for component in absolute.components() {
+        if matched {
+            match component {
+                Component::Normal(part) => rel.push(part),
+                Component::CurDir => {}
+                _ => return None,
+            }
+            continue;
+        }
+        prefix.push(component.as_os_str());
+        if std::fs::canonicalize(&prefix).ok().as_deref() == Some(canonical_root.as_path()) {
+            matched = true;
+        }
+    }
+    if matched && !rel.as_os_str().is_empty() {
+        Some(rel)
+    } else {
+        None
+    }
+}
+
+/// Resolution of a dirty-set path against the walker's eligibility rules.
+enum DirtyResolution {
+    /// Regular, non-symlink file that `walk_repo` would include.
+    Candidate(WalkedFile),
+    /// Known exclusion or definitive absence: a complete walk would omit this
+    /// path, so an existing row for exactly this path may be pruned.
+    Excluded,
+    /// Non-NotFound stat failure (permissions/transient I/O): keep existing
+    /// rows untouched and surface the error, mirroring the incomplete-walk
+    /// pruning guard.
+    StatFailed(String),
+}
+
+/// Materialize one dirty path as a walk-equivalent file candidate. Rejects
+/// hidden/ignored paths, oversize files, non-regular entries, and any path
+/// traversing a symlinked ancestor directory (matching `walk_repo`, which does
+/// not follow directory or file symlinks).
+fn resolve_dirty_file(root: &Path, rel: &str, walk_options: &WalkOptions) -> DirtyResolution {
     let parts: Vec<&str> = rel.split('/').filter(|part| !part.is_empty()).collect();
     if parts.is_empty() {
-        return None;
+        return DirtyResolution::Excluded;
     }
     let last = parts.len() - 1;
     for (index, part) in parts.iter().enumerate() {
         if *part == "." || *part == ".." || part.starts_with('.') {
-            return None;
+            return DirtyResolution::Excluded;
         }
         if index != last && walk_options.ignored_dirs.iter().any(|dir| dir == part) {
-            return None;
+            return DirtyResolution::Excluded;
         }
     }
-    let normalized_rel = parts.join("/");
-    let absolute_path = root.join(&normalized_rel);
-    let metadata = std::fs::symlink_metadata(&absolute_path).ok()?;
-    if !metadata.file_type().is_file() || metadata.len() > walk_options.max_file_bytes {
-        return None;
+
+    let mut current = root.to_path_buf();
+    let mut size = 0u64;
+    let mut mtime_ms = None;
+    for (index, part) in parts.iter().enumerate() {
+        current.push(part);
+        let is_last = index == last;
+        let metadata = match std::fs::symlink_metadata(&current) {
+            Ok(metadata) => metadata,
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                return DirtyResolution::Excluded;
+            }
+            Err(err) => return DirtyResolution::StatFailed(format!("{rel}: stat failed: {err}")),
+        };
+        if metadata.file_type().is_symlink() {
+            return DirtyResolution::Excluded;
+        }
+        if is_last {
+            if !metadata.file_type().is_file() || metadata.len() > walk_options.max_file_bytes {
+                return DirtyResolution::Excluded;
+            }
+            size = metadata.len();
+            mtime_ms = metadata
+                .modified()
+                .ok()
+                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|duration| duration.as_millis() as i64);
+        } else if !metadata.file_type().is_dir() {
+            return DirtyResolution::Excluded;
+        }
     }
-    let mtime_ms = metadata
-        .modified()
-        .ok()
-        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|duration| duration.as_millis() as i64);
-    Some(WalkedFile {
-        relative_path: normalized_rel,
-        absolute_path,
-        size: metadata.len(),
+
+    DirtyResolution::Candidate(WalkedFile {
+        relative_path: parts.join("/"),
+        absolute_path: current,
+        size,
         mtime_ms,
     })
 }
@@ -657,6 +725,27 @@ fn index_candidates(
     Ok(had_pending)
 }
 
+/// Long-lived rayon pool reused across index runs for a given worker count
+/// (one shared pool per distinct resolved thread count).
+fn shared_thread_pool(threads: usize) -> Result<Arc<rayon::ThreadPool>> {
+    static POOLS: OnceLock<Mutex<HashMap<usize, Arc<rayon::ThreadPool>>>> = OnceLock::new();
+    let pools = POOLS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut pools = pools
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(pool) = pools.get(&threads) {
+        return Ok(Arc::clone(pool));
+    }
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .thread_name(|index| format!("trace-index-{index}"))
+        .build()
+        .map_err(|err| TraceError::Io(std::io::Error::other(err.to_string())))?;
+    let pool = Arc::new(pool);
+    pools.insert(threads, Arc::clone(&pool));
+    Ok(pool)
+}
+
 /// Bounded, ordered extraction pipeline: rayon workers read/hash/parse/
 /// integrate one bounded batch of files at a time while the main thread
 /// persists each batch strictly in input order (deterministic DB rows, error
@@ -681,11 +770,7 @@ fn run_parallel_extraction(
 ) -> Result<()> {
     let batch_size = threads.saturating_mul(4).max(1);
     let force = options.force;
-    let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(threads)
-        .thread_name(|index| format!("trace-index-{index}"))
-        .build()
-        .map_err(|err| TraceError::Io(std::io::Error::other(err.to_string())))?;
+    let pool = shared_thread_pool(threads)?;
 
     for batch in planned.chunks(batch_size) {
         let outcomes: Vec<_> = pool.install(|| {
