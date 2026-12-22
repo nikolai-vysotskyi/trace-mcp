@@ -1,0 +1,11 @@
+{
+  "item": {
+    "file": "src/auth.ts",
+    "fqn": "AuthService.login",
+    "kind": "method",
+    "line": 18,
+    "name": "login",
+    "symbol_id": "src/auth.ts::AuthService::login#method"
+  },
+  "mode": "get"
+}

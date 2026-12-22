@@ -8,8 +8,10 @@
 //! [`crate::repositories`]; this module holds core file/symbol/graph/search
 //! operations and cross-repository helpers.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use rusqlite::types::Value;
@@ -198,9 +200,20 @@ fn metadata_i64(metadata: Option<&serde_json::Value>, key: &str) -> Option<i64> 
     value.as_i64().or_else(|| value.as_f64().map(|f| f as i64))
 }
 
+/// Edge-count-validated PageRank memo (mirrors the TS per-Database WeakMap
+/// cache, keyed additionally by iterations and damping).
+#[derive(Debug)]
+struct PageRankCacheEntry {
+    edge_count: i64,
+    iterations: usize,
+    damping_bits: u64,
+    scores: Arc<HashMap<i64, f64>>,
+}
+
 /// Handle to a trace-mcp project database.
 pub struct Store {
     pub(crate) conn: Connection,
+    pagerank_cache: RefCell<Option<PageRankCacheEntry>>,
 }
 
 impl Store {
@@ -226,7 +239,10 @@ impl Store {
         Self::configure(&conn, true)?;
         schema::ensure_schema(&conn)?;
         schema::ensure_fts5_triggers(&conn)?;
-        let store = Self { conn };
+        let store = Self {
+            conn,
+            pagerank_cache: RefCell::new(None),
+        };
         store.repair_pending_fts_rebuild()?;
         Ok(store)
     }
@@ -239,7 +255,10 @@ impl Store {
         Self::configure(&conn, false)?;
         schema::init_schema(&conn)?;
         schema::ensure_fts5_triggers(&conn)?;
-        Ok(Self { conn })
+        Ok(Self {
+            conn,
+            pagerank_cache: RefCell::new(None),
+        })
     }
 
     fn configure(conn: &Connection, wal: bool) -> Result<()> {
@@ -663,6 +682,7 @@ impl Store {
         tx.execute("DELETE FROM files WHERE id = ?1", [file_id])
             .map_err(TraceError::db)?;
         tx.commit().map_err(TraceError::db)?;
+        self.invalidate_pagerank_cache();
         Ok(true)
     }
 
@@ -706,6 +726,7 @@ impl Store {
         let tx = self.conn.unchecked_transaction().map_err(TraceError::db)?;
         let result = Self::persist_in_tx(&tx, extracted, source, mtime_ms)?;
         tx.commit().map_err(TraceError::db)?;
+        self.invalidate_pagerank_cache();
         Ok(result)
     }
 
@@ -896,6 +917,9 @@ impl Store {
                 [file_path],
             )
             .map_err(TraceError::db)?;
+        if changed > 0 {
+            self.invalidate_pagerank_cache();
+        }
         Ok(changed)
     }
 
@@ -1181,7 +1205,11 @@ impl Store {
 
     /// Insert a single edge (idempotent: duplicate `(src, dst, type)` ignored).
     pub fn insert_edge(&self, edge: &EdgeSpec) -> Result<bool> {
-        insert_edge_conn(&self.conn, edge)
+        let inserted = insert_edge_conn(&self.conn, edge)?;
+        if inserted {
+            self.invalidate_pagerank_cache();
+        }
+        Ok(inserted)
     }
 
     /// Insert many edges in one transaction, returning the number newly added.
@@ -1197,6 +1225,9 @@ impl Store {
             }
         }
         tx.commit().map_err(TraceError::db)?;
+        if inserted > 0 {
+            self.invalidate_pagerank_cache();
+        }
         Ok(inserted)
     }
 
@@ -1486,6 +1517,44 @@ impl Store {
         let total = hits.len();
         let hits = hits.into_iter().skip(offset).take(limit).collect();
         Ok(SearchOutcome { hits, total })
+    }
+
+    // ── PageRank cache ──────────────────────────────────────────────────
+
+    /// Edge-count-validated PageRank result for the current graph. Mirrors TS
+    /// `computePageRank`'s per-Database cache (validated by an unfiltered
+    /// `COUNT(*) FROM edges`), additionally keyed by `iterations`/`damping`.
+    pub fn cached_pagerank(
+        &self,
+        iterations: usize,
+        damping: f64,
+    ) -> Result<Arc<HashMap<i64, f64>>> {
+        let edge_count: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM edges", [], |row| row.get(0))
+            .map_err(TraceError::db)?;
+        if let Some(entry) = self.pagerank_cache.borrow().as_ref() {
+            if entry.edge_count == edge_count
+                && entry.iterations == iterations
+                && entry.damping_bits == damping.to_bits()
+            {
+                return Ok(Arc::clone(&entry.scores));
+            }
+        }
+        let computed = crate::search::compute_pagerank(&self.conn, iterations, damping)?;
+        let scores = Arc::new(computed);
+        *self.pagerank_cache.borrow_mut() = Some(PageRankCacheEntry {
+            edge_count,
+            iterations,
+            damping_bits: damping.to_bits(),
+            scores: Arc::clone(&scores),
+        });
+        Ok(scores)
+    }
+
+    /// Drop the PageRank memo after edge mutations.
+    pub fn invalidate_pagerank_cache(&self) {
+        *self.pagerank_cache.borrow_mut() = None;
     }
 
     // ── Stats / maintenance ──────────────────────────────────────────────

@@ -189,6 +189,24 @@
       "name": "haskell-language",
       "priority": 6,
       "version": "1.0.0"
+    },
+    {
+      "extensions": [".c", ".h"],
+      "name": "c-language",
+      "priority": 6,
+      "version": "1.0.0"
+    },
+    {
+      "extensions": [".cpp", ".cxx", ".cc", ".hpp", ".hxx", ".hh", ".h++", ".ino", ".pde"],
+      "name": "cpp-language",
+      "priority": 6,
+      "version": "1.0.0"
+    },
+    {
+      "extensions": [".rs"],
+      "name": "rust-language",
+      "priority": 6,
+      "version": "1.0.0"
     }
   ]
 }

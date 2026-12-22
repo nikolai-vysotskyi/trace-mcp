@@ -225,12 +225,10 @@
       "additive_fields",
       "missing_fields",
       "tool_annotations_missing",
-      "tool_description_diff",
       "tool_input_schema_diff",
       "tool_not_in_ts_fixture",
       "tool_schema_diff",
-      "ts_only_tools_present",
-      "value_divergence"
+      "ts_only_tools_present"
     ],
     "notes": ["ts_only_tools_count=2"],
     "shared_tools": [
@@ -431,8 +429,8 @@
       "visualize_graph",
       "visualize_subproject_topology"
     ],
-    "schema_diff_count": 187,
-    "value_diff_count": 13,
+    "schema_diff_count": 186,
+    "value_diff_count": 0,
     "diff_paths": [
       "added:/tools/add_decision",
       "added:/tools/analyze_perf",
@@ -576,19 +574,6 @@
       "added:/tools/verify_index",
       "added:/tools/visualize_graph",
       "added:/tools/visualize_subproject_topology",
-      "changed:/tools/search/tool/inputSchema/properties/decorator/description",
-      "changed:/tools/search/tool/inputSchema/properties/detail_level/description",
-      "changed:/tools/search/tool/inputSchema/properties/detail_level/enum/1",
-      "changed:/tools/search/tool/inputSchema/properties/extends/description",
-      "changed:/tools/search/tool/inputSchema/properties/fusion/description",
-      "changed:/tools/search/tool/inputSchema/properties/fuzzy/description",
-      "changed:/tools/search/tool/inputSchema/properties/implements/description",
-      "changed:/tools/search/tool/inputSchema/properties/mode/description",
-      "changed:/tools/search/tool/inputSchema/properties/output_format/description",
-      "changed:/tools/search/tool/inputSchema/properties/output_format/enum/1",
-      "changed:/tools/search/tool/inputSchema/properties/output_format/enum/2",
-      "changed:/tools/search/tool/inputSchema/properties/retriever/description",
-      "changed:/tools/search/tool/inputSchema/properties/semantic/description",
       "removed:/tools/apply_codemod/tool/annotations",
       "removed:/tools/assess_change_risk/tool/annotations",
       "removed:/tools/batch/tool/annotations",
@@ -631,7 +616,6 @@
       "removed:/tools/remember_decision/tool/annotations",
       "removed:/tools/remove_dead_code/tool/annotations",
       "removed:/tools/search/tool/annotations",
-      "removed:/tools/search/tool/inputSchema/properties/retriever/enum",
       "removed:/tools/search_text/tool/annotations",
       "removed:/tools/self_audit/tool/annotations"
     ]
@@ -717,18 +701,12 @@
       "golden_outcome": "success",
       "rust_outcome": "success",
       "status": "gap",
-      "categories": ["additive_fields", "missing_fields", "search_parity_gap", "value_divergence"],
+      "categories": ["additive_fields", "search_parity_gap", "value_divergence"],
       "notes": [],
-      "schema_diff_count": 3,
-      "value_diff_count": 2,
-      "diff_paths": [
-        "added:/items/0/fqn",
-        "added:/items/0/summary",
-        "changed:/items/0/score",
-        "changed:/search_mode",
-        "removed:/mode"
-      ],
-      "rust_sha256": "314c7fd12d57c4cb6ea4576e1a69fca042a53ed91118572ec3f901e951472bdd"
+      "schema_diff_count": 1,
+      "value_diff_count": 1,
+      "diff_paths": ["added:/items/0/fqn", "changed:/items/0/score"],
+      "rust_sha256": "bf7b9f593f50f171a91c59f3ac1e08cd1c73c1d8360958832a109acc768fbe3d"
     },
     {
       "id": "search_auth",
@@ -739,18 +717,15 @@
       "categories": [
         "additive_fields",
         "array_length_divergence",
-        "missing_fields",
         "search_parity_gap",
         "value_divergence"
       ],
       "notes": [],
-      "schema_diff_count": 8,
-      "value_diff_count": 7,
+      "schema_diff_count": 5,
+      "value_diff_count": 6,
       "diff_paths": [
         "added:/items/0/fqn",
-        "added:/items/0/summary",
         "added:/items/1/fqn",
-        "added:/items/1/summary",
         "added:/items/2",
         "added:/items/3",
         "added:/items/4",
@@ -758,12 +733,10 @@
         "changed:/items/0/signature",
         "changed:/items/1/score",
         "changed:/items/1/signature",
-        "changed:/search_mode",
         "changed:/total",
-        "length_changed:/items",
-        "removed:/mode"
+        "length_changed:/items"
       ],
-      "rust_sha256": "5b45bb6ad0b9061ca95c9d33dbc6f5d59c8594b19806b8eb8a77a697af005985"
+      "rust_sha256": "1da0c6341222272b95ded89262f2967348323f88da495b7562491d2812ae7306"
     },
     {
       "id": "outline_missing",
@@ -817,18 +790,17 @@
       "error_payload_diff": 2,
       "initialize_capabilities_diff": 1,
       "initialize_instructions_diff": 1,
-      "missing_fields": 5,
+      "missing_fields": 3,
       "outline_parity_gap": 2,
       "search_parity_gap": 2,
       "symbol_parity_gap": 2,
       "tool_annotations_missing": 1,
-      "tool_description_diff": 1,
       "tool_input_schema_diff": 1,
       "tool_not_in_ts_fixture": 1,
       "tool_schema_diff": 1,
       "ts_only_tools_present": 1,
       "type_mismatch": 1,
-      "value_divergence": 6
+      "value_divergence": 5
     }
   }
 }

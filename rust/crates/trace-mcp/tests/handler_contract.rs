@@ -333,7 +333,8 @@ fn search_matches_contract_snapshot_and_supports_filters() {
     assert!(!is_error);
     assert_contract_matches("search_login.json", &payload);
     assert_eq!(payload["total"], 1);
-    assert_eq!(payload["search_mode"], "single");
+    assert_eq!(payload["search_mode"], "fts");
+    assert_eq!(payload["mode"], "single");
     assert_eq!(
         payload["items"][0]["symbol_id"],
         "src/auth.ts::AuthService::login#method"
@@ -408,7 +409,7 @@ fn search_matches_contract_snapshot_and_supports_filters() {
     assert_eq!(item["name"], "login");
     assert!(item.get("symbol_id").is_none());
 
-    // mode=flat behaves like single in the slice.
+    // mode=flat returns raw BM25 hits normalized to 0..1.
     let (is_error, flat) = call_tool(
         &server,
         "search",
@@ -416,18 +417,27 @@ fn search_matches_contract_snapshot_and_supports_filters() {
     );
     assert!(!is_error);
     assert_eq!(flat["total"], 1);
+    assert_eq!(flat["mode"], "flat");
+    assert_eq!(flat["search_mode"], "flat");
+    assert_eq!(flat["items"][0]["score"], 1.0);
 }
 
 #[test]
-fn search_reports_unsupported_features_instead_of_silently_ignoring() {
+fn search_accepts_former_unsupported_params_and_rejects_invalid_input() {
     let (_tmp, server) = setup();
+    // Every search parameter that used to return `unsupported` now answers a
+    // normal payload (see trace-mcp/tests/search_contract.rs for full parity).
     for (args, needle) in [
-        (json!({ "query": "login", "mode": "tiered" }), "mode"),
+        (json!({ "query": "login", "mode": "tiered" }), "tiered"),
         (json!({ "query": "login", "fuzzy": true }), "fuzzy"),
-        (json!({ "query": "login", "semantic": "only" }), "semantic"),
+        (json!({ "query": "login", "semantic": "on" }), "semantic on"),
+        (
+            json!({ "query": "login", "semantic": "only" }),
+            "semantic only",
+        ),
         (json!({ "query": "login", "fusion": true }), "fusion"),
         (
-            json!({ "query": "login", "retriever": "bm25" }),
+            json!({ "query": "login", "retriever": "lexical" }),
             "retriever",
         ),
         (
@@ -436,11 +446,11 @@ fn search_reports_unsupported_features_instead_of_silently_ignoring() {
         ),
     ] {
         let (is_error, payload) = call_tool(&server, "search", args);
-        assert!(is_error, "expected error for {needle}");
-        assert_eq!(payload["error"]["code"], "unsupported", "{payload}");
+        assert!(!is_error, "expected success for {needle}: {payload}");
+        assert!(payload.is_object(), "expected JSON object for {needle}");
     }
 
-    // Validation errors.
+    // Validation errors (including invalid enum values).
     for args in [
         json!({}),
         json!({ "query": "" }),
@@ -448,6 +458,12 @@ fn search_reports_unsupported_features_instead_of_silently_ignoring() {
         json!({ "query": "x", "limit": 9999 }),
         json!({ "query": "x", "offset": -1 }),
         json!({ "query": "x", "kind": 5 }),
+        json!({ "query": "x", "mode": "grep" }),
+        json!({ "query": "x", "retriever": "bm25" }),
+        json!({ "query": "x", "semantic": "bogus" }),
+        json!({ "query": "x", "fuzzy_threshold": 2.0 }),
+        json!({ "query": "x", "max_edit_distance": 0 }),
+        json!({ "query": "x", "detail_level": "medium" }),
     ] {
         let label = args.clone();
         let (is_error, payload) = call_tool(&server, "search", args);

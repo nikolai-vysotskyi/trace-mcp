@@ -1,0 +1,60 @@
+{
+  "_hints": [
+    {
+      "args": {
+        "symbol_id": "src/auth.ts::AuthService::login#method"
+      },
+      "tool": "get_symbol",
+      "why": "Read the full source of the top result"
+    },
+    {
+      "args": {
+        "symbol_id": "src/auth.ts::AuthService::login#method"
+      },
+      "tool": "get_context_bundle",
+      "why": "Get the symbol + its imports in one call"
+    }
+  ],
+  "_meta": {
+    "confidence": 1.0,
+    "confidence_signals": {
+      "freshness": 1.0,
+      "identity_match": 1.0,
+      "top1_strength": 1.0,
+      "top_gap": 1.0
+    },
+    "freshness": {
+      "edited_uncommitted": 0,
+      "fresh": 1,
+      "repo_is_stale": false,
+      "stale_index": 0
+    },
+    "fusion": {
+      "contributions": {
+        "identity": 1,
+        "lexical": 1,
+        "similarity": 0,
+        "structural": 1
+      },
+      "reason": "no AI provider — configure ollama/openai and run `embed_repo` to enable the similarity channel",
+      "semantic_channel": "skipped"
+    }
+  },
+  "items": [
+    {
+      "_freshness": "fresh",
+      "decorators": ["Log"],
+      "file": "src/auth.ts",
+      "fqn": "AuthService.login",
+      "kind": "method",
+      "line": 18,
+      "name": "login",
+      "score": 0.017,
+      "signature": "async login(email: string, password: string): Promise<User | null>",
+      "symbol_id": "src/auth.ts::AuthService::login#method"
+    }
+  ],
+  "mode": "single",
+  "search_mode": "fusion",
+  "total": 1
+}
