@@ -482,6 +482,13 @@ fn module_body_symbols_are_filtered_unless_requested() {
 #[test]
 fn zero_index_fallback_scans_the_project_root() {
     let tmp = TempDir::from_fixture("wp-d-zero", "wp-d/search-repo");
+    // Root ignore rules: .traceignore must win over .gitignore content; both
+    // skip files before their contents are scanned.
+    std::fs::write(tmp.join(".traceignore"), "secret.txt\n").unwrap();
+    std::fs::write(tmp.join(".gitignore"), "ignored.txt\n").unwrap();
+    std::fs::write(tmp.join("secret.txt"), "AuthService SECRET_MARKER\n").unwrap();
+    std::fs::write(tmp.join("ignored.txt"), "AuthService IGNORED_MARKER\n").unwrap();
+
     let server = Server::new(tmp.path(), tmp.db_path()).unwrap();
     let payload = assert_ok(&server, json!({ "query": "AuthService" }));
     assert_eq!(payload["fallback"], true);
@@ -496,7 +503,10 @@ fn zero_index_fallback_scans_the_project_root() {
         .as_str()
         .unwrap()
         .starts_with("Empty index for "));
-    let first = &payload["matches"][0];
+    let matches = payload["matches"].as_array().unwrap();
+    assert!(matches.iter().all(|m| m["file"] != "secret.txt"));
+    assert!(matches.iter().all(|m| m["file"] != "ignored.txt"));
+    let first = &matches[0];
     assert_eq!(first["file"], "src/auth.ts");
     assert!(first["line"].is_number());
     assert!(first["text"].as_str().unwrap().contains("AuthService"));

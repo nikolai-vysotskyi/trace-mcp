@@ -17,8 +17,8 @@
 //!   against `symbols_name_tri` (LIKE fallback for queries shorter than three
 //!   chars), Jaccard similarity, Levenshtein re-ranking.
 //! - `compute_pagerank` mirrors `src/scoring/pagerank.ts` (20 iterations,
-//!   damping 0.85, sink-mass redistribution). The TS cache is intentionally
-//!   omitted: results are deterministic and fixture queries are cheap.
+//!   damping 0.85, sink-mass redistribution). `Store::cached_pagerank` adds the
+//!   same edge-count-validated memo used by the TS hot path.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 

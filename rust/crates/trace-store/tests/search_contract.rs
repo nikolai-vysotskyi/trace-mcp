@@ -4,6 +4,8 @@
 //! module-body guards, trigram fuzzy search, PageRank, outgoing traversal and
 //! the batched lookup helpers used by the `search` tool.
 
+use std::sync::Arc;
+
 use trace_core::{EdgeSpec, ExtractedFile, ExtractedSymbol, Language, NodeRef};
 use trace_store::search::{
     compute_pagerank, count_embeddings, escape_fts_query, file_pattern_to_like,
@@ -418,6 +420,51 @@ fn pagerank_and_outgoing_traversal_follow_edges() {
     assert_eq!(root.kind, "symbol");
     let child = nodes.iter().find(|n| n.depth == 1).unwrap();
     assert_eq!(child.name, "beta");
+}
+
+#[test]
+fn pagerank_cache_is_validated_by_edge_count_and_parameters() {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .persist_extracted_file(
+            &file(
+                "src/graph.ts",
+                vec![
+                    sym("src/graph.ts", "alpha", "function", "alpha", 1, None),
+                    sym("src/graph.ts", "beta", "function", "beta", 2, None),
+                ],
+                "hash-graph",
+            ),
+            None,
+        )
+        .unwrap();
+
+    let first = store.cached_pagerank(20, 0.85).unwrap();
+    let second = store.cached_pagerank(20, 0.85).unwrap();
+    assert!(Arc::ptr_eq(&first, &second), "same edge count reuses cache");
+
+    let different_iterations = store.cached_pagerank(10, 0.85).unwrap();
+    assert!(!Arc::ptr_eq(&first, &different_iterations));
+    let different_damping = store.cached_pagerank(20, 0.5).unwrap();
+    assert!(!Arc::ptr_eq(&first, &different_damping));
+
+    // Edge mutation changes the count and invalidates the memo.
+    store
+        .insert_edge(&EdgeSpec::new(
+            NodeRef::Symbol("src/graph.ts::alpha#function".into()),
+            NodeRef::Symbol("src/graph.ts::beta#function".into()),
+            "calls",
+        ))
+        .unwrap();
+    let after_edge = store.cached_pagerank(20, 0.85).unwrap();
+    assert!(!Arc::ptr_eq(&first, &after_edge));
+    assert!(after_edge.len() == 2);
+    let after_edge_hit = store.cached_pagerank(20, 0.85).unwrap();
+    assert!(Arc::ptr_eq(&after_edge, &after_edge_hit));
+
+    store.invalidate_pagerank_cache();
+    let after_invalidate = store.cached_pagerank(20, 0.85).unwrap();
+    assert!(!Arc::ptr_eq(&after_edge, &after_invalidate));
 }
 
 #[test]

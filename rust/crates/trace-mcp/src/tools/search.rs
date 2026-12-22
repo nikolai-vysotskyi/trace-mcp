@@ -932,7 +932,7 @@ fn execute_search(store: &Store, options: &SearchOptions) -> Result<SearchResult
     let file_map = store_search::get_files_by_ids(conn, &file_ids)?;
     let symbol_numeric_ids: Vec<i64> = symbol_map.values().map(|s| s.id).collect();
     let node_map = store_search::get_node_ids_batch(conn, "symbol", &symbol_numeric_ids)?;
-    let pagerank = store_search::compute_pagerank(conn, PAGERANK_ITERATIONS, PAGERANK_DAMPING)?;
+    let pagerank = store.cached_pagerank(PAGERANK_ITERATIONS, PAGERANK_DAMPING)?;
     let max_pr = min_max(pagerank.values().copied())
         .map(|(_, max)| max.max(0.001))
         .unwrap_or(0.001);
@@ -1247,7 +1247,7 @@ fn run_fusion_search(store: &Store, options: &SearchOptions) -> Result<SearchRes
         exclude_module_bodies: true,
     };
     let fts_results = store_search::search_fts(conn, &options.query, fetch_limit, 0, &fts_filters)?;
-    let pagerank = store_search::compute_pagerank(conn, PAGERANK_ITERATIONS, PAGERANK_DAMPING)?;
+    let pagerank = store.cached_pagerank(PAGERANK_ITERATIONS, PAGERANK_DAMPING)?;
 
     // No AI provider configured; embeddings may be populated in the DB, but
     // `aiAvailable` is false. Mirrors the TS early-reason chain.
@@ -2481,80 +2481,297 @@ fn is_env_file(path: &str) -> bool {
     base.starts_with(".env.") && base.len() > 5
 }
 
+/// Maximum total brace expansions accepted for a glob pattern. Pathological
+/// patterns like `{a,b}` repeated 100 times would otherwise expand to 2^100
+/// strings; rejected patterns simply match nothing.
+const MAX_BRACE_EXPANSIONS: usize = 64;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GlobToken {
+    Char(char),
+    AnyOne,
+    Star,
+    DoubleStar,
+}
+
+fn tokenize_glob(pattern: &str) -> Vec<GlobToken> {
+    let chars: Vec<char> = pattern.chars().collect();
+    let mut tokens = Vec::with_capacity(chars.len());
+    let mut i = 0;
+    while i < chars.len() {
+        match chars[i] {
+            '*' => {
+                if i + 1 < chars.len() && chars[i + 1] == '*' {
+                    tokens.push(GlobToken::DoubleStar);
+                    i += 2;
+                } else {
+                    tokens.push(GlobToken::Star);
+                    i += 1;
+                }
+            }
+            '?' => {
+                tokens.push(GlobToken::AnyOne);
+                i += 1;
+            }
+            c => {
+                tokens.push(GlobToken::Char(c));
+                i += 1;
+            }
+        }
+    }
+    tokens
+}
+
+/// Polynomial (O(tokens × path)) DP glob matcher. Wildcards never branch
+/// recursively, so a pattern like `*a*a*a...` cannot blow up exponentially.
+/// `allow_dir_suffix` mirrors gitignore's directory semantics (`(?:$|/.*)`).
+fn glob_tokens_match(tokens: &[GlobToken], path: &[char], allow_dir_suffix: bool) -> bool {
+    let t = tokens.len();
+    let n = path.len();
+    let mut dp = vec![vec![false; n + 1]; t + 1];
+    for j in 0..=n {
+        dp[t][j] = j == n || (allow_dir_suffix && path[j] == '/');
+    }
+    for i in (0..t).rev() {
+        for j in (0..=n).rev() {
+            dp[i][j] = match tokens[i] {
+                GlobToken::Char(c) => j < n && path[j] == c && dp[i + 1][j + 1],
+                GlobToken::AnyOne => j < n && path[j] != '/' && dp[i + 1][j + 1],
+                GlobToken::Star => dp[i + 1][j] || (j < n && path[j] != '/' && dp[i][j + 1]),
+                GlobToken::DoubleStar => {
+                    let mut matched = dp[i + 1][j] || (j < n && dp[i][j + 1]);
+                    if i + 1 < t && tokens[i + 1] == GlobToken::Char('/') {
+                        // `**/` may match zero directory segments.
+                        matched = matched || dp[i + 2][j];
+                    }
+                    matched
+                }
+            };
+        }
+    }
+    dp[0][0]
+}
+
+fn find_brace_group(chars: &[char]) -> Option<(usize, usize)> {
+    let mut depth = 0usize;
+    let mut open = None;
+    for (i, ch) in chars.iter().enumerate() {
+        match ch {
+            '{' => {
+                if depth == 0 {
+                    open = Some(i);
+                }
+                depth += 1;
+            }
+            '}' if depth > 0 => {
+                depth -= 1;
+                if depth == 0 {
+                    return open.map(|o| (o, i));
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Bounded brace expansion (`{a,b}` alternatives). Returns `None` when the
+/// expansion budget is exceeded.
+fn expand_braces_limited(pattern: &str, limit: usize) -> Option<Vec<String>> {
+    let mut results = vec![pattern.to_string()];
+    loop {
+        let found = results.iter().enumerate().find_map(|(idx, entry)| {
+            let chars: Vec<char> = entry.chars().collect();
+            find_brace_group(&chars).map(|group| (idx, group))
+        });
+        let Some((idx, (open, close))) = found else {
+            return Some(results);
+        };
+        let current = results.remove(idx);
+        let chars: Vec<char> = current.chars().collect();
+        let prefix: String = chars[..open].iter().collect();
+        let inner: Vec<char> = chars[open + 1..close].to_vec();
+        let suffix: String = chars[close + 1..].iter().collect();
+        let mut alternatives: Vec<String> = Vec::new();
+        let mut depth = 0usize;
+        let mut start = 0usize;
+        for (i, ch) in inner.iter().enumerate() {
+            match ch {
+                '{' => depth += 1,
+                '}' if depth > 0 => depth -= 1,
+                ',' if depth == 0 => {
+                    alternatives.push(inner[start..i].iter().collect());
+                    start = i + 1;
+                }
+                _ => {}
+            }
+        }
+        alternatives.push(inner[start..].iter().collect());
+        if results.len() + alternatives.len() > limit {
+            return None;
+        }
+        for alt in alternatives {
+            results.push(format!("{prefix}{alt}{suffix}"));
+        }
+    }
+}
+
 fn glob_to_regex_match(pattern: &str, path: &str) -> bool {
-    // Minimal picomatch-like matcher: supports `**`, `*`, `?`, `{a,b}` groups.
-    let pattern = expand_braces(pattern);
-    pattern.iter().any(|p| glob_match_single(p, path))
-}
-
-fn expand_braces(pattern: &str) -> Vec<String> {
-    let Some(open) = pattern.find('{') else {
-        return vec![pattern.to_string()];
-    };
-    let Some(close_rel) = pattern[open + 1..].find('}') else {
-        return vec![pattern.to_string()];
-    };
-    let close = open + 1 + close_rel;
-    let prefix = &pattern[..open];
-    let suffix = &pattern[close + 1..];
-    let inner = &pattern[open + 1..close];
-    let mut out = Vec::new();
-    for alternative in inner.split(',') {
-        let expanded = format!("{prefix}{alternative}{suffix}");
-        out.extend(expand_braces(&expanded));
+    if pattern.is_empty() {
+        return path.is_empty();
     }
-    out
+    let Some(expanded) = expand_braces_limited(pattern, MAX_BRACE_EXPANSIONS) else {
+        return false;
+    };
+    let path_chars: Vec<char> = path.chars().collect();
+    expanded
+        .iter()
+        .any(|entry| glob_tokens_match(&tokenize_glob(entry), &path_chars, false))
 }
 
-fn glob_match_single(pattern: &str, path: &str) -> bool {
-    let p: Vec<char> = pattern.chars().collect();
-    let s: Vec<char> = path.chars().collect();
-    glob_match_rec(&p, 0, &s, 0)
+/// Directories always skipped by the zero-index fallback walk (mirrors the TS
+/// `TraceignoreMatcher.DEFAULT_SKIP_DIRS` plus the walker's legacy extras).
+const DEFAULT_SKIP_DIRS: &[&str] = &[
+    "node_modules",
+    ".git",
+    "dist",
+    "build",
+    ".next",
+    "__pycache__",
+    ".venv",
+    "venv",
+    "vendor",
+    ".trace-mcp",
+    ".trace",
+    "coverage",
+    ".turbo",
+    ".claude",
+    ".cursor",
+    ".windsurf",
+    ".codeium",
+    ".aider",
+    ".copilot",
+    ".amp",
+    ".factory",
+    ".junie",
+    ".codex",
+    ".nuxt",
+    ".output",
+    ".svelte-kit",
+    ".cache",
+    ".parcel-cache",
+    "target",
+    "out",
+];
+
+fn is_skipped_dir(name: &str) -> bool {
+    DEFAULT_SKIP_DIRS.contains(&name)
 }
 
-fn glob_match_rec(p: &[char], pi: usize, s: &[char], si: usize) -> bool {
-    if pi == p.len() {
-        return si == s.len();
+/// One parsed `.gitignore` / `.traceignore` rule (gitignore-style syntax).
+#[derive(Debug, Clone)]
+struct IgnoreRule {
+    tokens: Vec<GlobToken>,
+    anchored: bool,
+    negated: bool,
+}
+
+impl IgnoreRule {
+    fn parse(line: &str) -> Option<Self> {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            return None;
+        }
+        let mut text = trimmed;
+        let negated = text.starts_with('!');
+        if negated {
+            text = &text[1..];
+        }
+        let text = text.trim_end();
+        if text.is_empty() {
+            return None;
+        }
+        let text = text.strip_suffix('/').unwrap_or(text);
+        if text.is_empty() {
+            return None;
+        }
+        let anchored = text.contains('/');
+        let text = text.strip_prefix('/').unwrap_or(text);
+        Some(Self {
+            tokens: tokenize_glob(text),
+            anchored,
+            negated,
+        })
     }
-    if p[pi] == '*' {
-        let double = pi + 1 < p.len() && p[pi + 1] == '*';
-        let mut next_pi = pi + 1;
-        if double {
-            next_pi = pi + 2;
-            // `**/` may match zero path segments.
-            if next_pi < p.len() && p[next_pi] == '/' && glob_match_rec(p, next_pi + 1, s, si) {
-                return true;
+
+    fn matches(&self, path: &[char]) -> bool {
+        if self.anchored {
+            return glob_tokens_match(&self.tokens, path, true);
+        }
+        // Unanchored patterns match at any path segment boundary.
+        let mut starts = vec![0usize];
+        for (i, ch) in path.iter().enumerate() {
+            if *ch == '/' {
+                starts.push(i + 1);
             }
         }
-        // Match zero or more characters (double-star crosses '/', single does not).
-        let mut k = si;
-        loop {
-            if glob_match_rec(p, next_pi, s, k) {
-                return true;
+        starts
+            .into_iter()
+            .any(|start| glob_tokens_match(&self.tokens, &path[start..], true))
+    }
+}
+
+/// Root ignore rules (`.gitignore` first, then `.traceignore`) parsed once per
+/// zero-index fallback search. Later rules win, matching gitignore semantics.
+struct IgnoreMatcher {
+    rules: Vec<IgnoreRule>,
+}
+
+impl IgnoreMatcher {
+    fn from_root(root: &Path) -> Self {
+        let mut rules = Vec::new();
+        for name in [".gitignore", ".traceignore"] {
+            let Ok(content) = std::fs::read_to_string(root.join(name)) else {
+                continue;
+            };
+            for line in content.lines() {
+                if let Some(rule) = IgnoreRule::parse(line) {
+                    rules.push(rule);
+                }
             }
-            if k >= s.len() {
-                break;
-            }
-            if !double && s[k] == '/' {
-                break;
-            }
-            k += 1;
         }
-        return false;
+        Self { rules }
     }
-    if si >= s.len() {
-        return false;
-    }
-    if p[pi] == '?' {
-        if s[si] == '/' {
+
+    fn is_ignored(&self, rel_path: &str) -> bool {
+        if self.rules.is_empty() {
             return false;
         }
-        return glob_match_rec(p, pi + 1, s, si + 1);
+        let normalized = rel_path.replace('\\', "/");
+        let path_chars: Vec<char> = normalized.chars().collect();
+        let mut ignored = false;
+        for rule in &self.rules {
+            if rule.matches(&path_chars) {
+                ignored = !rule.negated;
+            }
+        }
+        ignored
     }
-    if p[pi] == s[si] {
-        return glob_match_rec(p, pi + 1, s, si + 1);
-    }
-    false
+}
+
+/// Wall-clock budget for the synchronous zero-hit text fallback (TS searchText
+/// default: 2000 ms).
+const TEXT_FALLBACK_TIMEOUT: Duration = Duration::from_millis(2000);
+
+struct TextFallbackRequest<'a> {
+    store: &'a Store,
+    project_root: &'a Path,
+    query: &'a str,
+    file_pattern: Option<&'a str>,
+    language: Option<&'a str>,
+    max_results: usize,
+    context_lines: usize,
+    budget: Duration,
 }
 
 fn search_text_fallback(
@@ -2566,17 +2783,32 @@ fn search_text_fallback(
     max_results: usize,
     context_lines: usize,
 ) -> Result<(Vec<Value>, usize)> {
-    let conn = store.connection();
-    let files = store_search::files_for_text_search(conn, language)?;
-    let query_lower = query.to_lowercase();
+    run_search_text_fallback(&TextFallbackRequest {
+        store,
+        project_root,
+        query,
+        file_pattern,
+        language,
+        max_results,
+        context_lines,
+        budget: TEXT_FALLBACK_TIMEOUT,
+    })
+}
+
+fn run_search_text_fallback(req: &TextFallbackRequest<'_>) -> Result<(Vec<Value>, usize)> {
+    let started = Instant::now();
+    let budget_expired = || started.elapsed() >= req.budget;
+    let conn = req.store.connection();
+    let files = store_search::files_for_text_search(conn, req.language)?;
+    let query_lower = req.query.to_lowercase();
 
     let mut matches: Vec<Value> = Vec::new();
     let mut total_matches = 0usize;
     for file in files {
-        if matches.len() >= max_results {
+        if matches.len() >= req.max_results || budget_expired() {
             break;
         }
-        if let Some(pattern) = file_pattern {
+        if let Some(pattern) = req.file_pattern {
             if !glob_to_regex_match(pattern, &file.path) {
                 continue;
             }
@@ -2584,12 +2816,15 @@ fn search_text_fallback(
         if file.language.as_deref() == Some("env") || is_env_file(&file.path) {
             continue;
         }
-        let abs = project_root.join(&file.path);
+        let abs = req.project_root.join(&file.path);
         let Ok(metadata) = std::fs::metadata(&abs) else {
             continue;
         };
         if metadata.len() > 1_048_576 {
             continue;
+        }
+        if budget_expired() {
+            break;
         }
         let Ok(bytes) = std::fs::read(&abs) else {
             continue;
@@ -2597,8 +2832,13 @@ fn search_text_fallback(
         let content = String::from_utf8_lossy(&bytes).into_owned();
         let lines: Vec<&str> = content.split('\n').collect();
         for (i, line) in lines.iter().enumerate() {
-            if matches.len() >= max_results {
+            if matches.len() >= req.max_results {
                 break;
+            }
+            // Amortized budget check (every 64 lines) so catastrophic-huge
+            // files cannot pin the synchronous handler past the deadline.
+            if (i & 63) == 0 && budget_expired() {
+                return Ok((matches, total_matches));
             }
             let line_lower = line.to_lowercase();
             let Some(byte_index) = line_lower.find(&query_lower) else {
@@ -2611,11 +2851,11 @@ fn search_text_fallback(
             let matched_text: String = line
                 .chars()
                 .skip(char_index)
-                .take(query.chars().count())
+                .take(req.query.chars().count())
                 .collect();
             total_matches += 1;
-            let ctx_start = i.saturating_sub(context_lines);
-            let ctx_end = (i + context_lines).min(lines.len().saturating_sub(1));
+            let ctx_start = i.saturating_sub(req.context_lines);
+            let ctx_end = (i + req.context_lines).min(lines.len().saturating_sub(1));
             let mut context: Vec<String> = Vec::new();
             for (ci, ctx_line) in lines.iter().enumerate().take(ctx_end + 1).skip(ctx_start) {
                 let prefix = if ci == i { '>' } else { ' ' };
@@ -2646,50 +2886,37 @@ fn empty_index_hint(project_root: &Path, capability: &str) -> String {
     )
 }
 
+struct FallbackWalk<'a> {
+    root: &'a Path,
+    file_pattern: Option<&'a str>,
+    query_lower: &'a str,
+    max_results: usize,
+    ignore: IgnoreMatcher,
+}
+
 fn fallback_search(
     project_root: &Path,
     query: &str,
     file_pattern: Option<&str>,
     max_results: usize,
 ) -> Vec<Value> {
-    // Manual tree walk mirroring the TS manual fallback (no ripgrep dependency).
-    const SKIP_DIRS: [&str; 20] = [
-        "node_modules",
-        "vendor",
-        ".git",
-        "dist",
-        "build",
-        ".next",
-        ".nuxt",
-        ".output",
-        ".svelte-kit",
-        ".turbo",
-        ".cache",
-        ".parcel-cache",
-        ".venv",
-        "venv",
-        "__pycache__",
-        "target",
-        "coverage",
-        ".trace-mcp",
-        ".trace",
-        "out",
-    ];
+    // Manual tree walk mirroring the TS manual fallback (no ripgrep dependency),
+    // honoring root .traceignore/.gitignore rules like TraceignoreMatcher.
     let query_lower = query.to_lowercase();
     let mut matches: Vec<Value> = Vec::new();
     if query_lower.is_empty() {
         return matches;
     }
-    fn walk(
-        root: &Path,
-        dir: &Path,
-        depth: usize,
-        file_pattern: Option<&str>,
-        query_lower: &str,
-        max_results: usize,
-        matches: &mut Vec<Value>,
-    ) {
-        if depth > 20 || matches.len() >= max_results {
+    let ctx = FallbackWalk {
+        root: project_root,
+        file_pattern,
+        query_lower: &query_lower,
+        max_results,
+        ignore: IgnoreMatcher::from_root(project_root),
+    };
+
+    fn walk(ctx: &FallbackWalk<'_>, dir: &Path, depth: usize, matches: &mut Vec<Value>) {
+        if depth > 20 || matches.len() >= ctx.max_results {
             return;
         }
         let Ok(entries) = std::fs::read_dir(dir) else {
@@ -2698,11 +2925,11 @@ fn fallback_search(
         let mut entries: Vec<_> = entries.filter_map(|e| e.ok()).collect();
         entries.sort_by_key(|e| e.file_name());
         for entry in entries {
-            if matches.len() >= max_results {
+            if matches.len() >= ctx.max_results {
                 return;
             }
             let name = entry.file_name().to_string_lossy().to_string();
-            if name.starts_with('.') || SKIP_DIRS.contains(&name.as_str()) {
+            if is_skipped_dir(&name) {
                 continue;
             }
             let path = entry.path();
@@ -2710,15 +2937,7 @@ fn fallback_search(
                 continue;
             };
             if file_type.is_dir() {
-                walk(
-                    root,
-                    &path,
-                    depth + 1,
-                    file_pattern,
-                    query_lower,
-                    max_results,
-                    matches,
-                );
+                walk(ctx, &path, depth + 1, matches);
             } else if file_type.is_file() {
                 let Ok(metadata) = std::fs::metadata(&path) else {
                     continue;
@@ -2726,11 +2945,14 @@ fn fallback_search(
                 if metadata.len() >= 512 * 1024 {
                     continue;
                 }
-                let Ok(relative) = path.strip_prefix(root) else {
+                let Ok(relative) = path.strip_prefix(ctx.root) else {
                     continue;
                 };
                 let rel = relative.to_string_lossy().replace('\\', "/");
-                if let Some(pattern) = file_pattern {
+                if ctx.ignore.is_ignored(&rel) {
+                    continue;
+                }
+                if let Some(pattern) = ctx.file_pattern {
                     if !glob_to_regex_match(pattern, &rel) {
                         continue;
                     }
@@ -2740,11 +2962,11 @@ fn fallback_search(
                 };
                 let content = String::from_utf8_lossy(&bytes).into_owned();
                 for (i, line) in content.split('\n').enumerate() {
-                    if matches.len() >= max_results {
+                    if matches.len() >= ctx.max_results {
                         return;
                     }
                     let lower = line.to_lowercase();
-                    if let Some(byte_index) = lower.find(query_lower) {
+                    if let Some(byte_index) = lower.find(ctx.query_lower) {
                         let char_index = lower[..byte_index].chars().count();
                         matches.push(json!({
                             "file": rel,
@@ -2757,15 +2979,8 @@ fn fallback_search(
             }
         }
     }
-    walk(
-        project_root,
-        project_root,
-        0,
-        file_pattern,
-        &query_lower,
-        max_results,
-        &mut matches,
-    );
+
+    walk(&ctx, project_root, 0, &mut matches);
     matches
 }
 
@@ -3065,5 +3280,89 @@ mod tests {
         assert!(!glob_to_regex_match("src/?.ts", "src/auth.ts"));
         assert!(sanitize_string("</tool_use>").contains('\u{200b}'));
         assert_eq!(sanitize_string("a\u{2028}b"), "a\nb");
+    }
+
+    #[test]
+    fn glob_matching_is_polynomial_and_brace_expansion_bounded() {
+        assert!(glob_to_regex_match("src/*.{ts,tsx}", "src/app.tsx"));
+        assert!(glob_to_regex_match("**/*.{ts,js}", "a.ts"));
+        assert!(glob_to_regex_match("**/payment*", "payment.ts"));
+        assert!(glob_to_regex_match("**/payment*", "src/nested/payment.ts"));
+        assert!(glob_to_regex_match("src/**.ts", "src/nested/auth.ts"));
+
+        // 2^40 brace expansions must be rejected, never materialized.
+        let pathological = "{a,b}".repeat(40);
+        assert!(expand_braces_limited(&pathological, MAX_BRACE_EXPANSIONS).is_none());
+        assert!(!glob_to_regex_match(&pathological, "aaaa"));
+
+        // Hundreds of stars use the polynomial DP table, not recursive branching.
+        let stars = format!("{}x", "*".repeat(400));
+        let path = "a".repeat(2000);
+        assert!(!glob_to_regex_match(&stars, &path));
+        assert!(glob_to_regex_match(
+            &stars,
+            &format!("{}x", "a".repeat(500))
+        ));
+    }
+
+    #[test]
+    fn ignore_rules_match_gitignore_semantics() {
+        let tmp = trace_testkit::TempDir::new("ignore-rules");
+        std::fs::write(
+            tmp.path().join(".gitignore"),
+            "*.log\nbuild-output/\n!keep.log\n",
+        )
+        .unwrap();
+        std::fs::write(tmp.path().join(".traceignore"), "secret.txt\n").unwrap();
+        let ignore = IgnoreMatcher::from_root(tmp.path());
+        assert!(ignore.is_ignored("debug.log"));
+        assert!(ignore.is_ignored("nested/debug.log"));
+        assert!(!ignore.is_ignored("keep.log"));
+        assert!(ignore.is_ignored("build-output/generated.ts"));
+        assert!(ignore.is_ignored("secret.txt"));
+        assert!(ignore.is_ignored("nested/secret.txt"));
+        assert!(!ignore.is_ignored("src/auth.ts"));
+        assert!(!IgnoreMatcher::from_root(&tmp.path().join("missing")).is_ignored("a.ts"));
+    }
+
+    #[test]
+    fn text_fallback_respects_time_budget_and_finds_matches() {
+        let tmp = trace_testkit::TempDir::new("text-budget");
+        let store = Store::open_in_memory().unwrap();
+        let body = format!("{}NEEDLE_TOKEN line\n", "no match here\n".repeat(2000));
+        for name in ["a.txt", "b.txt"] {
+            std::fs::write(tmp.path().join(name), &body).unwrap();
+            let extracted = trace_core::ExtractedFile {
+                path: name.to_string(),
+                language: trace_core::Language::TypeScript,
+                content_hash: format!("hash-{name}"),
+                byte_length: body.len(),
+                symbols: Vec::new(),
+                calls: Vec::new(),
+                imports: Vec::new(),
+            };
+            store.persist_extracted_file(&extracted, None).unwrap();
+        }
+        let generous = TextFallbackRequest {
+            store: &store,
+            project_root: tmp.path(),
+            query: "NEEDLE_TOKEN",
+            file_pattern: None,
+            language: None,
+            max_results: 10,
+            context_lines: 0,
+            budget: Duration::from_secs(5),
+        };
+        let (matches, total) = run_search_text_fallback(&generous).unwrap();
+        assert_eq!(total, 2);
+        assert_eq!(matches.len(), 2);
+
+        let expired = TextFallbackRequest {
+            budget: Duration::ZERO,
+            ..generous
+        };
+        let (matches, total) = run_search_text_fallback(&expired).unwrap();
+        assert!(matches.is_empty());
+        assert_eq!(total, 0);
     }
 }
