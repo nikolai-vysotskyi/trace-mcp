@@ -1,0 +1,16 @@
+{
+  "evidence": {
+    "indexed_files": 6,
+    "indexed_symbols": 12,
+    "query_expanded": false,
+    "scope": "full_index",
+    "suggestion": "No text matches found in the indexed files. Check spelling or try a broader pattern.",
+    "verdict": "not_found"
+  },
+  "files": [],
+  "files_matched": 0,
+  "files_searched": 6,
+  "timed_out": false,
+  "total_matches": 0,
+  "truncated": false
+}

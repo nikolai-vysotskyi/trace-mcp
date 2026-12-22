@@ -530,6 +530,7 @@ dependencies = [
 name = "trace-mcp"
 version = "3.48.1"
 dependencies = [
+ "regex",
  "rusqlite",
  "serde",
  "serde_json",

@@ -1,0 +1,25 @@
+{
+  "domains": [
+    {
+      "children": [],
+      "confidence": 0.7,
+      "description": "Business domain: authentication",
+      "id": 1,
+      "name": "authentication",
+      "symbol_count": 7
+    },
+    {
+      "children": [],
+      "confidence": 0.7,
+      "description": "Business domain: notifications",
+      "id": 2,
+      "name": "notifications",
+      "symbol_count": 2
+    }
+  ],
+  "stats": {
+    "mappedSymbols": 9,
+    "totalDomains": 2,
+    "unmappedSymbols": 3
+  }
+}

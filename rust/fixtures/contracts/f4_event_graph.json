@@ -1,0 +1,17 @@
+{
+  "events": [
+    {
+      "dispatchers": [
+        {
+          "fqn": "startSession",
+          "name": "startSession",
+          "symbolId": "src/session.ts::startSession#function"
+        }
+      ],
+      "fqn": "AuthService",
+      "listeners": [],
+      "name": "AuthService",
+      "symbolId": "src/auth.ts::AuthService#class"
+    }
+  ]
+}

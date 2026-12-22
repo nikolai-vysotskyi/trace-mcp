@@ -1,0 +1,6 @@
+{
+  "diagram": "graph LR\n  src_auth_ts[auth.ts]\n  src_utils_format_ts[format.ts]\n  src_session_ts[session.ts]\n  src_token_ts[token.ts]\n  src_auth_test_ts[auth.test.ts]\n  src_ui_Badge_ts[Badge.ts]\n  src_auth_test_ts -->|imports| src_auth_ts\n  src_auth_ts -->|calls| src_token_ts\n  src_auth_ts -->|calls| src_utils_format_ts\n  src_session_ts -->|calls| src_auth_ts",
+  "edges": 4,
+  "format": "mermaid",
+  "nodes": 6
+}

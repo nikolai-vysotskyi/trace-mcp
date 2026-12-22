@@ -1,0 +1,51 @@
+{
+  "files": [
+    {
+      "file": "src/auth.test.ts",
+      "hits": [
+        {
+          "column": 27,
+          "context": [
+            "> 6:     const token = service.login('user@example.com', 'password123');"
+          ],
+          "line": 6,
+          "match": "login"
+        }
+      ],
+      "language": "typescript"
+    },
+    {
+      "file": "src/auth.ts",
+      "hits": [
+        {
+          "column": 9,
+          "context": [
+            "> 7:   async login(email: string, password: string): Promise<string | null> {"
+          ],
+          "line": 7,
+          "match": "login"
+        }
+      ],
+      "language": "typescript"
+    },
+    {
+      "file": "src/session.ts",
+      "hits": [
+        {
+          "column": 15,
+          "context": [
+            "> 4:   return auth.login(email, password);"
+          ],
+          "line": 4,
+          "match": "login"
+        }
+      ],
+      "language": "typescript"
+    }
+  ],
+  "files_matched": 3,
+  "files_searched": 6,
+  "timed_out": false,
+  "total_matches": 3,
+  "truncated": false
+}

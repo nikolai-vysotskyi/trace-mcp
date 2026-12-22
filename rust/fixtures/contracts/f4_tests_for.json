@@ -1,0 +1,16 @@
+{
+  "symbol_filtered": true,
+  "target": {
+    "file": "src/auth.ts",
+    "symbol_id": "src/auth.ts::AuthService::login#method"
+  },
+  "tests": [
+    {
+      "confidence": "import_and_call",
+      "edge_type": "heuristic_path",
+      "line": 6,
+      "test_file": "src/auth.test.ts"
+    }
+  ],
+  "total": 1
+}

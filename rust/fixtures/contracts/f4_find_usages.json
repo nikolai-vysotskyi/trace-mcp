@@ -1,0 +1,46 @@
+{
+  "_meta": {
+    "confidence": 0.55,
+    "confidence_signals": {
+      "freshness": 1.0,
+      "identity_match": 0.0,
+      "top1_strength": 1.0,
+      "top_gap": 0.0
+    },
+    "freshness": {
+      "edited_uncommitted": 0,
+      "fresh": 1,
+      "repo_is_stale": false,
+      "stale_index": 0
+    }
+  },
+  "references": [
+    {
+      "_freshness": "fresh",
+      "edge_type": "calls",
+      "file": "src/session.ts",
+      "resolution_tier": "ast_inferred",
+      "symbol": {
+        "fqn": "startSession",
+        "kind": "function",
+        "line_start": 3,
+        "name": "startSession",
+        "signature": "function startSession(auth: AuthService, email: string, password: string): string | null",
+        "symbol_id": "src/session.ts::startSession#function"
+      }
+    }
+  ],
+  "resolution_tiers": {
+    "ast_inferred": 1,
+    "ast_resolved": 0,
+    "lsp_resolved": 0,
+    "scip_resolved": 0,
+    "text_matched": 0
+  },
+  "target": {
+    "file": "src/auth.ts",
+    "fqn": "AuthService.login",
+    "symbol_id": "src/auth.ts::AuthService::login#method"
+  },
+  "total": 1
+}

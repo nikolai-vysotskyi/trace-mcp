@@ -1,0 +1,28 @@
+{
+  "consumed_by": {},
+  "cross_workspace_edges": 5,
+  "depends_on": {
+    "app": {
+      "count": 2,
+      "symbols": [
+        "formatEmail",
+        "signToken"
+      ]
+    }
+  },
+  "public_api": [
+    {
+      "file": "src/utils/format.ts",
+      "fqn": "formatEmail",
+      "kind": "function",
+      "name": "formatEmail"
+    },
+    {
+      "file": "src/token.ts",
+      "fqn": "signToken",
+      "kind": "function",
+      "name": "signToken"
+    }
+  ],
+  "workspace": "core"
+}

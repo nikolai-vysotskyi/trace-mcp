@@ -274,6 +274,8 @@ fn mcp_stdio_session_against_real_binary() {
     assert!(names.contains(&"get_changed_symbols"));
     assert!(names.contains(&"get_type_hierarchy"));
     assert!(names.contains(&"get_implementations"));
+    assert!(names.contains(&"find_usages"));
+    assert!(names.contains(&"search_text"));
     assert_eq!(tools["result"], read_contract_json("tools_list.json"));
 
     // 4. tools/call get_outline → matches contract snapshot.

@@ -1,0 +1,12 @@
+{
+  "dependencies": [
+    {
+      "edge_count": 1,
+      "edge_types": [
+        "calls"
+      ],
+      "source_domain": "authentication",
+      "target_domain": "notifications"
+    }
+  ]
+}

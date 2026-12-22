@@ -1,0 +1,54 @@
+{
+  "data_points": [
+    {
+      "bug_score": 0.7,
+      "churn": 1.5,
+      "complexity_avg": 3.0,
+      "coupling": 0.25,
+      "date": "2026-01-01T00:00:00Z",
+      "test_coverage": 0.5
+    },
+    {
+      "bug_score": 0.65,
+      "churn": 1.5,
+      "complexity_avg": 3.0,
+      "coupling": 0.25,
+      "date": "2026-01-02T00:00:00Z",
+      "test_coverage": 0.5
+    },
+    {
+      "bug_score": 0.6,
+      "churn": 1.5,
+      "complexity_avg": 3.0,
+      "coupling": 0.25,
+      "date": "2026-01-03T00:00:00Z",
+      "test_coverage": 0.5
+    },
+    {
+      "bug_score": 0.35,
+      "churn": 1.5,
+      "complexity_avg": 2.0,
+      "coupling": 0.25,
+      "date": "2026-01-04T00:00:00Z",
+      "test_coverage": 0.5
+    },
+    {
+      "bug_score": 0.3,
+      "churn": 1.5,
+      "complexity_avg": 2.0,
+      "coupling": 0.25,
+      "date": "2026-01-05T00:00:00Z",
+      "test_coverage": 0.5
+    },
+    {
+      "bug_score": 0.25,
+      "churn": 1.5,
+      "complexity_avg": 2.0,
+      "coupling": 0.25,
+      "date": "2026-01-06T00:00:00Z",
+      "test_coverage": 0.5
+    }
+  ],
+  "target": "src/auth.ts",
+  "trend": "improving"
+}

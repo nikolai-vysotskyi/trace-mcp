@@ -135,6 +135,11 @@ fn tools_list_matches_contract_snapshot() {
         "get_type_hierarchy",
         "get_implementations",
     ]));
+    // WP-F4 registers the framework + advanced families after the slice and
+    // memory/knowledge tool families.
+    assert!(names.contains(&"find_usages"));
+    assert!(names.contains(&"get_call_graph"));
+    assert!(names.contains(&"search_text"));
     for tool in result["tools"].as_array().unwrap() {
         assert!(tool["description"].as_str().unwrap().len() > 40);
         assert_eq!(tool["inputSchema"]["type"], "object");

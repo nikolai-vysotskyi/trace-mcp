@@ -1,0 +1,20 @@
+{
+  "root": {
+    "children": [
+      {
+        "children": [],
+        "name": "Badge",
+        "path": "src/ui/Badge.ts"
+      }
+    ],
+    "emits": [
+      "submit"
+    ],
+    "name": "AuthScreen",
+    "path": "src/auth.ts",
+    "props": [
+      "email"
+    ]
+  },
+  "totalComponents": 2
+}

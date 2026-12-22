@@ -1,0 +1,80 @@
+{
+  "assess_change_risk": {
+    "error": {
+      "code": "unsupported",
+      "message": "unsupported: assess_change_risk: git-backed predictive intelligence is not ported yet"
+    }
+  },
+  "detect_drift": {
+    "error": {
+      "code": "unsupported",
+      "message": "unsupported: detect_drift: git-backed predictive intelligence is not ported yet"
+    }
+  },
+  "discover_claude_sessions": {
+    "error": {
+      "code": "unsupported",
+      "message": "unsupported: discover_claude_sessions: add_as_subprojects=true needs the multi-repo topology store, which is not available in this build"
+    }
+  },
+  "discover_hermes_sessions": {
+    "error": {
+      "code": "unsupported",
+      "message": "unsupported: discover_hermes_sessions: Hermes session provider is not ported yet"
+    }
+  },
+  "get_endpoint_analytics": {
+    "error": {
+      "code": "unsupported",
+      "message": "unsupported: get_endpoint_analytics: runtime intelligence (OTLP trace ingestion) is not available in this build"
+    }
+  },
+  "get_file_health_timeline": {
+    "error": {
+      "code": "unsupported",
+      "message": "unsupported: get_file_health_timeline: git-backed predictive intelligence is not ported yet"
+    }
+  },
+  "get_graph_timeline": {
+    "error": {
+      "code": "unsupported",
+      "message": "unsupported: get_graph_timeline: git-history timeline sampling is not ported yet"
+    }
+  },
+  "get_runtime_profile": {
+    "error": {
+      "code": "unsupported",
+      "message": "unsupported: get_runtime_profile: runtime intelligence (OTLP trace ingestion) is not available in this build"
+    }
+  },
+  "get_service_map": {
+    "error": {
+      "code": "unsupported",
+      "message": "unsupported: get_service_map: multi-repo topology store is not available in this build (framework/advanced family)"
+    }
+  },
+  "get_subproject_graph": {
+    "error": {
+      "code": "unsupported",
+      "message": "unsupported: get_subproject_graph: multi-repo topology store is not available in this build (framework/advanced family)"
+    }
+  },
+  "get_tech_debt": {
+    "error": {
+      "code": "unsupported",
+      "message": "unsupported: get_tech_debt: git-backed predictive intelligence is not ported yet"
+    }
+  },
+  "predict_bugs": {
+    "error": {
+      "code": "unsupported",
+      "message": "unsupported: predict_bugs: git-backed predictive intelligence is not ported yet"
+    }
+  },
+  "subproject_add_repo": {
+    "error": {
+      "code": "unsupported",
+      "message": "unsupported: subproject_add_repo: multi-repo topology store is not available in this build (framework/advanced family)"
+    }
+  }
+}

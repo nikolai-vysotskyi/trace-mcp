@@ -1,0 +1,23 @@
+{
+  "detail_level": "minimal",
+  "references": [
+    {
+      "file": "src/session.ts",
+      "line": 3,
+      "name": "startSession"
+    }
+  ],
+  "resolution_tiers": {
+    "ast_inferred": 1,
+    "ast_resolved": 0,
+    "lsp_resolved": 0,
+    "scip_resolved": 0,
+    "text_matched": 0
+  },
+  "target": {
+    "file": "src/auth.ts",
+    "fqn": "AuthService.login",
+    "symbol_id": "src/auth.ts::AuthService::login#method"
+  },
+  "total": 1
+}

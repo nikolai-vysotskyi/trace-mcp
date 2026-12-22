@@ -1,0 +1,114 @@
+{
+  "anchors": [
+    "src/session.ts::startSession#function",
+    "src/token.ts::signToken#function"
+  ],
+  "edges": [
+    {
+      "edge_type": "calls",
+      "source": "src/session.ts::startSession#function",
+      "target": "src/auth.ts::AuthService::login#method"
+    },
+    {
+      "edge_type": "calls",
+      "source": "src/auth.ts::AuthService::login#method",
+      "target": "src/utils/format.ts::formatEmail#function"
+    },
+    {
+      "edge_type": "calls",
+      "source": "src/auth.ts::AuthService::login#method",
+      "target": "src/auth.ts::AuthService::checkPassword#method"
+    },
+    {
+      "edge_type": "calls",
+      "source": "src/auth.ts::AuthService::login#method",
+      "target": "src/token.ts::signToken#function"
+    },
+    {
+      "edge_type": "calls",
+      "source": "src/auth.ts::normalizeEmail#function",
+      "target": "src/utils/format.ts::formatEmail#function"
+    }
+  ],
+  "intent": "path",
+  "mermaid": "graph LR\n  n0[\"method:login\"]\n  n1[\"function:formatEmail\"]\n  n2[\"method:checkPassword\"]\n  n3[\"function:signToken\"]\n  n4[\"function:normalizeEmail\"]\n  n5[\"function:startSession\"]\n  style n0,n3,n5 fill:#f9f,stroke:#333,stroke-width:2px\n  n5 -->|calls| n0\n  n0 -->|calls| n1\n  n0 -->|calls| n2\n  n0 -->|calls| n3\n  n4 -->|calls| n1",
+  "nodes": [
+    {
+      "file": "src/auth.ts",
+      "fqn": "AuthService.login",
+      "kind": "method",
+      "line": 7,
+      "name": "login",
+      "symbol_id": "src/auth.ts::AuthService::login#method"
+    },
+    {
+      "file": "src/utils/format.ts",
+      "fqn": "formatEmail",
+      "kind": "function",
+      "line": 1,
+      "name": "formatEmail",
+      "symbol_id": "src/utils/format.ts::formatEmail#function"
+    },
+    {
+      "file": "src/auth.ts",
+      "fqn": "AuthService.checkPassword",
+      "kind": "method",
+      "line": 19,
+      "name": "checkPassword",
+      "symbol_id": "src/auth.ts::AuthService::checkPassword#method"
+    },
+    {
+      "file": "src/token.ts",
+      "fqn": "signToken",
+      "kind": "function",
+      "line": 1,
+      "name": "signToken",
+      "symbol_id": "src/token.ts::signToken#function"
+    },
+    {
+      "file": "src/auth.ts",
+      "fqn": "normalizeEmail",
+      "kind": "function",
+      "line": 28,
+      "name": "normalizeEmail",
+      "symbol_id": "src/auth.ts::normalizeEmail#function"
+    },
+    {
+      "file": "src/session.ts",
+      "fqn": "startSession",
+      "kind": "function",
+      "line": 3,
+      "name": "startSession",
+      "symbol_id": "src/session.ts::startSession#function"
+    }
+  ],
+  "paths": [
+    [
+      {
+        "edge_to_next": "calls",
+        "file": "src/session.ts",
+        "kind": "function",
+        "line": 3,
+        "name": "startSession",
+        "symbol_id": "src/session.ts::startSession#function"
+      },
+      {
+        "edge_to_next": "calls",
+        "file": "src/auth.ts",
+        "kind": "method",
+        "line": 7,
+        "name": "login",
+        "symbol_id": "src/auth.ts::AuthService::login#method"
+      },
+      {
+        "edge_to_next": null,
+        "file": "src/token.ts",
+        "kind": "function",
+        "line": 1,
+        "name": "signToken",
+        "symbol_id": "src/token.ts::signToken#function"
+      }
+    ]
+  ],
+  "query": "How does startSession flow to signToken?"
+}

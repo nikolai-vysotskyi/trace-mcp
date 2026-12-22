@@ -1,0 +1,22 @@
+{
+  "dispatches": [
+    {
+      "action": "auth/login",
+      "file": "src/auth.ts"
+    }
+  ],
+  "stores": [
+    {
+      "handler": "useAuthStore",
+      "metadata": {
+        "stateFields": [
+          "token"
+        ]
+      },
+      "name": "authStore",
+      "type": "zustand"
+    }
+  ],
+  "totalDispatches": 1,
+  "totalStores": 1
+}

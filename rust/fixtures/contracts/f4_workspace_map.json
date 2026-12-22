@@ -1,0 +1,31 @@
+{
+  "dependencies": [
+    {
+      "edges": 5,
+      "from": "app",
+      "to": "core",
+      "types": [
+        "calls",
+        "imports"
+      ]
+    }
+  ],
+  "workspaces": [
+    {
+      "files": 2,
+      "languages": [
+        "typescript"
+      ],
+      "name": "app",
+      "symbols": 7
+    },
+    {
+      "files": 2,
+      "languages": [
+        "typescript"
+      ],
+      "name": "core",
+      "symbols": 3
+    }
+  ]
+}

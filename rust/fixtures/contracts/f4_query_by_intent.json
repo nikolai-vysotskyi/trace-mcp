@@ -1,0 +1,49 @@
+{
+  "domains_touched": [
+    "authentication",
+    "uncategorized"
+  ],
+  "query": "AuthService",
+  "symbols": [
+    {
+      "domain": "authentication",
+      "file": "src/auth.ts",
+      "kind": "class",
+      "name": "AuthService",
+      "relevance": 0.5,
+      "symbol_id": "src/auth.ts::AuthService#class"
+    },
+    {
+      "domain": "authentication",
+      "file": "src/auth.ts",
+      "kind": "method",
+      "name": "logout",
+      "relevance": 0.5,
+      "symbol_id": "src/auth.ts::AuthService::logout#method"
+    },
+    {
+      "domain": "uncategorized",
+      "file": "src/auth.ts",
+      "kind": "method",
+      "name": "checkPassword",
+      "relevance": 0.0,
+      "symbol_id": "src/auth.ts::AuthService::checkPassword#method"
+    },
+    {
+      "domain": "authentication",
+      "file": "src/auth.ts",
+      "kind": "method",
+      "name": "clearSession",
+      "relevance": 0.5,
+      "symbol_id": "src/auth.ts::AuthService::clearSession#method"
+    },
+    {
+      "domain": "authentication",
+      "file": "src/auth.ts",
+      "kind": "method",
+      "name": "login",
+      "relevance": 0.5,
+      "symbol_id": "src/auth.ts::AuthService::login#method"
+    }
+  ]
+}

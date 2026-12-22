@@ -1,0 +1,18 @@
+{
+  "component": "ProfileScreen",
+  "deepLink": "app://profile",
+  "filePath": "src/auth.ts",
+  "nativeModulesUsed": [
+    "Camera"
+  ],
+  "navigatedFrom": [],
+  "navigatesTo": [
+    "SettingsScreen"
+  ],
+  "navigatorType": "stack",
+  "params": null,
+  "platformSpecific": {
+    "ios": "ProfileScreen.ios"
+  },
+  "screen": "ProfileScreen"
+}
