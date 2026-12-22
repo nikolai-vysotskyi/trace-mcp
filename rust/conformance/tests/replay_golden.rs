@@ -50,31 +50,56 @@ fn golden_wire_replay_matches_baseline_and_reports_gaps() {
     assert_eq!(report.fixture.files_unsupported, 1);
     assert_eq!(report.fixture.symbols_indexed, 56);
 
-    // The slice advertises only its three implemented tools.
+    // Navigation + memory + framework/advanced families are advertised.
+    assert_eq!(report.summary.rust_tools.len(), 121);
     assert_eq!(
-        report.summary.rust_tools,
+        report
+            .summary
+            .rust_tools
+            .iter()
+            .take(3)
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
         vec!["get_outline", "get_symbol", "search"]
     );
+    for tool in [
+        "get_related_symbols",
+        "get_wake_up",
+        "find_usages",
+        "get_component_tree",
+        "search_text",
+    ] {
+        assert!(
+            report.summary.rust_tools.iter().any(|name| name == tool),
+            "expected {tool} to be advertised"
+        );
+    }
     assert_eq!(report.rust_version.as_deref(), Some("3.48.1"));
 
     // Current unsupported tools are reported explicitly.
     let unsupported = &report.summary.unsupported_tools;
-    assert_eq!(unsupported.len(), 53);
+    assert_eq!(unsupported.len(), 25);
     for tool in [
-        "find_usages",
-        "get_change_impact",
-        "get_changed_symbols",
-        "get_context_bundle",
-        "get_task_context",
         "batch",
-        "load_tools",
+        "get_dead_code",
+        "apply_codemod",
+        "get_feature_context",
+        "get_env_vars",
+        "check_rename",
     ] {
         assert!(
             unsupported.iter().any(|name| name == tool),
             "expected {tool} to be listed as unsupported"
         );
     }
-    for tool in ["get_outline", "get_symbol", "search"] {
+    for tool in [
+        "get_outline",
+        "get_symbol",
+        "search",
+        "get_wake_up",
+        "find_usages",
+        "get_component_tree",
+    ] {
         assert!(!unsupported.iter().any(|name| name == tool));
     }
 
@@ -100,7 +125,7 @@ fn golden_wire_replay_matches_baseline_and_reports_gaps() {
             "expected gap category {category} in {gaps:?}"
         );
     }
-    assert_eq!(gaps.get("unsupported_tools"), Some(&7));
+    assert_eq!(gaps.get("unsupported_tools"), Some(&5));
 
     // Baseline snapshot records the same unsupported surface and exchange
     // count, and is free of machine-specific paths.

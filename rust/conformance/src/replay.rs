@@ -1145,6 +1145,21 @@ fn compare_tool_call(
         return ex;
     }
 
+    // An advertised tool that explicitly reports `unsupported` (stub for a
+    // deferred family) is a gap, not a hard failure.
+    if golden_info.outcome == "success"
+        && actual_info.outcome == "tool_error"
+        && payload_error_code(&actual_info.payload).as_deref() == Some("unsupported")
+    {
+        push_unique(&mut ex.categories, "unsupported_tool");
+        ex.rust_sha256 = Some(canonical_sha256(&outcome_hash_value(
+            actual_info.outcome,
+            &ctx.normalize(&actual_info.payload),
+        )));
+        ex.status = "gap".into();
+        return ex;
+    }
+
     if golden_info.outcome != actual_info.outcome {
         ex.rust_sha256 = Some(canonical_sha256(&outcome_hash_value(
             actual_info.outcome,

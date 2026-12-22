@@ -147,6 +147,16 @@ impl NormalizeContext {
                 }
                 Value::Object(out)
             }
+            Value::Number(n) if !n.is_i64() && !n.is_u64() => {
+                // Quantize float noise (e.g. wall-clock recency scores differing
+                // in the 8th decimal between runs) so baselines stay stable.
+                n.as_f64()
+                    .map(|f| (f * 1_000_000.0).round() / 1_000_000.0)
+                    .filter(|f| f.is_finite())
+                    .and_then(serde_json::Number::from_f64)
+                    .map(Value::Number)
+                    .unwrap_or_else(|| value.clone())
+            }
             other => other.clone(),
         }
     }
