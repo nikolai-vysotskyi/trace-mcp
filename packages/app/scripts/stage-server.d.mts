@@ -22,9 +22,83 @@ export declare function assertStagedArch(
   inspect?: (file: string) => string | null,
 ): void;
 
-export declare function stageServer(opts?: { targetArch?: string; targetOs?: string }): {
+export declare function rustTargetFor(
+  targetOs: string,
+  targetCpu: string,
+  libc?: string,
+): {
+  label: string;
+  triple: string;
+  pkg: string;
+  os: string;
+  cpu: string;
+  libc: string | null;
+  arch: string;
+  binaryFormat: string;
+  archiveExt: string;
+  exe: boolean;
+};
+
+export declare function findRustBinary(opts?: {
+  targetOs?: string;
+  targetCpu?: string;
+  targetArch?: string;
+  libc?: string;
+  repoRoot?: string;
+  rustBin?: string;
+  rustBinariesDir?: string;
+}): {
+  path: string | null;
+  target: { label: string; triple: string; exe: boolean };
+};
+
+export declare function stageRustBinary(
+  payloadDir: string,
+  opts?: {
+    targetArch?: string;
+    targetOs?: string;
+    libc?: string;
+    version?: string;
+    requireRust?: boolean;
+    repoRoot?: string;
+    rustBin?: string;
+    rustBinariesDir?: string;
+  },
+):
+  | { staged: false; label: string; reason: string }
+  | {
+      staged: true;
+      label: string;
+      binName: string;
+      version: string;
+      directPath: string;
+      packagePath: string;
+      launcher: boolean;
+      source: string;
+    };
+
+export declare function stageServer(opts?: {
+  targetArch?: string;
+  targetOs?: string;
+  libc?: string;
+  rustBin?: string;
+  rustBinariesDir?: string;
+  requireRust?: boolean;
+}): {
   version: string;
   packages: number;
+  rust:
+    | { staged: false; label: string; reason: string }
+    | {
+        staged: true;
+        label: string;
+        binName: string;
+        version: string;
+        directPath: string;
+        packagePath: string;
+        launcher: boolean;
+        source: string;
+      };
 };
 
 declare function beforePack(context?: { arch?: number; electronPlatformName?: string }): void;

@@ -304,16 +304,24 @@ function readCurrentVersion() {
 
 // ── Engine-aware launcher.env / native launcher preservation (WP-K) ──────
 //
-// Mirrors the packaging spec §4.2/§4.5:
-//   - `ts` (default) keeps the exact legacy launcher.env shape;
-//   - `auto`/`rust` adds TRACE_MCP_ENGINE plus TRACE_MCP_RUST_CLI/VERSION when
-//     the optional @trace-mcp/cli-<target> binary is present and non-empty;
+// Mirrors the packaging spec §4.2/§4.5 and extends it for safe rollout:
+//   - precedence stays TRACE_MCP_NO_RUST → env → persisted launcher.env →
+//     default;
+//   - the default is `auto`: select Rust only when a usable platform binary
+//     exists (optional @trace-mcp/cli-<target>, a binary staged under the
+//     package's node_modules, or a bundled bin/trace-mcp), otherwise fall back
+//     to the exact legacy `ts` launcher.env shape;
+//   - `auto`/`rust` append TRACE_MCP_ENGINE plus TRACE_MCP_RUST_CLI/VERSION
+//     when the binary resolves; a missing/invalid binary falls back to `ts`
+//     instead of writing an engine key with no executable behind it;
+//   - default-auto detection also requires the executable bit on POSIX so an
+//     unextracted/corrupt optional package cannot silently arm the engine;
 //   - a verified native launcher (sha256 matching the ownership sidecar) is
-//     never overwritten with the shell shim unless engine selection is `ts`.
-// Existing TypeScript tests run with no engine env/persisted selection and see
-// byte-identical old behavior.
+//     preserved while an engine is active; explicit `ts` (or a ts fallback)
+//     restores the shell shim.
 
 const VALID_ENGINES = new Set(['ts', 'rust', 'auto']);
+const DEFAULT_ENGINE = 'auto';
 
 function readLauncherEnvRaw() {
   try {
@@ -331,11 +339,17 @@ function engineFromRaw(raw) {
   return VALID_ENGINES.has(value) ? value : null;
 }
 
-function resolveEngineSelection(raw = readLauncherEnvRaw()) {
-  if (process.env.TRACE_MCP_NO_RUST === '1') return 'ts';
+function resolveConfiguredEngine(raw = readLauncherEnvRaw()) {
+  if (process.env.TRACE_MCP_NO_RUST === '1') {
+    return { engine: 'ts', source: 'TRACE_MCP_NO_RUST' };
+  }
   const envValue = (process.env.TRACE_MCP_ENGINE || process.env.TRACE_ENGINE || '').trim();
-  if (envValue) return VALID_ENGINES.has(envValue) ? envValue : 'ts';
-  return engineFromRaw(raw) || 'ts';
+  if (envValue) {
+    return { engine: VALID_ENGINES.has(envValue) ? envValue : 'ts', source: 'env' };
+  }
+  const persisted = engineFromRaw(raw);
+  if (persisted) return { engine: persisted, source: 'launcher.env' };
+  return { engine: DEFAULT_ENGINE, source: 'default' };
 }
 
 function detectRustTargetLabel() {
@@ -364,26 +378,88 @@ function detectRustTargetLabel() {
   return `linux-${arch}-${libc}`;
 }
 
-function resolveOptionalRustBinary(fallbackVersion) {
-  const label = detectRustTargetLabel();
-  if (!label) return null;
-  const binName = IS_WINDOWS ? 'trace-mcp.exe' : 'trace-mcp';
-  const pkgDir = path.join(path.dirname(PKG_ROOT), '@trace-mcp', `cli-${label}`);
-  const binPath = path.join(pkgDir, 'bin', binName);
+function usableRustBinary(binPath, requireExecutable) {
   try {
     const stat = fs.lstatSync(binPath);
-    if (!stat.isFile() || stat.isSymbolicLink() || stat.size === 0) return null;
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size === 0) return false;
+    if (requireExecutable && !IS_WINDOWS && (stat.mode & 0o111) === 0) return false;
+    return true;
   } catch {
-    return null;
+    return false;
   }
-  let version = fallbackVersion;
+}
+
+function readRustPackageVersion(pkgDir, fallbackVersion) {
   try {
     const pkg = JSON.parse(fs.readFileSync(path.join(pkgDir, 'package.json'), 'utf-8'));
-    if (typeof pkg.version === 'string' && pkg.version.trim()) version = pkg.version.trim();
+    if (typeof pkg.version === 'string' && pkg.version.trim()) return pkg.version.trim();
   } catch {
     /* optional package manifest missing — fall back to root version */
   }
-  return { cliPath: binPath, version };
+  return fallbackVersion;
+}
+
+function resolveOptionalRustBinary(fallbackVersion, opts = {}) {
+  const requireExecutable = opts.requireExecutable === true;
+  const label = detectRustTargetLabel();
+  if (!label) return null;
+  const binName = IS_WINDOWS ? 'trace-mcp.exe' : 'trace-mcp';
+  const pkgRel = path.join('@trace-mcp', `cli-${label}`);
+  // 1. npm optional-dependency sibling (node_modules/@trace-mcp/cli-<label>).
+  // 2. Bundled server payload: same optional-package layout inside the package.
+  const packageDirs = [
+    path.join(path.dirname(PKG_ROOT), pkgRel),
+    path.join(PKG_ROOT, 'node_modules', pkgRel),
+  ];
+  for (const pkgDir of packageDirs) {
+    const binPath = path.join(pkgDir, 'bin', binName);
+    if (!usableRustBinary(binPath, requireExecutable)) continue;
+    return {
+      cliPath: binPath,
+      version: readRustPackageVersion(pkgDir, fallbackVersion),
+    };
+  }
+  // 3. Direct embedded path used by the desktop app payload (server-payload/bin).
+  const directBin = path.join(PKG_ROOT, 'bin', binName);
+  if (usableRustBinary(directBin, requireExecutable)) {
+    return { cliPath: directBin, version: fallbackVersion };
+  }
+  return null;
+}
+
+function resolveEngineSelection(raw = readLauncherEnvRaw(), version = readPackageVersion()) {
+  const configured = resolveConfiguredEngine(raw);
+  if (configured.engine === 'ts') {
+    return {
+      configured: 'ts',
+      engine: 'ts',
+      source: configured.source,
+      rust: null,
+      fallback: false,
+    };
+  }
+  // The unconfigured default is the only path that may silently choose Rust;
+  // keep it conservative (executable bit on POSIX). Explicit env/persisted
+  // selections retain the WP-K "present and non-empty" detection contract.
+  const rust = resolveOptionalRustBinary(version, {
+    requireExecutable: configured.source === 'default',
+  });
+  if (!rust) {
+    return {
+      configured: configured.engine,
+      engine: 'ts',
+      source: configured.source,
+      rust: null,
+      fallback: true,
+    };
+  }
+  return {
+    configured: configured.engine,
+    engine: configured.engine,
+    source: configured.source,
+    rust,
+    fallback: false,
+  };
 }
 
 function isNativeOwnedLauncher(destPath) {
@@ -404,7 +480,7 @@ function writeLauncherEnv(nodePath, cliPath, version) {
   // has to re-escape. cliPath is passed to node as a script arg, so '/' is safe.
   const cliPathPortable = cliPath.replaceAll('\\', '/');
   const existingRaw = readLauncherEnvRaw();
-  const engine = resolveEngineSelection(existingRaw);
+  const selection = resolveEngineSelection(existingRaw, version);
   const lines = [
     '# Managed by trace-mcp postinstall — do not edit by hand.',
     '# Regenerated each time npm install -g trace-mcp runs.',
@@ -412,13 +488,22 @@ function writeLauncherEnv(nodePath, cliPath, version) {
     `TRACE_MCP_CLI=${quoteEnvValue(cliPathPortable)}`,
     `TRACE_MCP_VERSION=${quoteEnvValue(version)}`,
   ];
-  if (engine !== 'ts') {
-    lines.push(`TRACE_MCP_ENGINE=${quoteEnvValue(engine)}`);
-    const rust = resolveOptionalRustBinary(version);
-    if (rust) {
-      lines.push(`TRACE_MCP_RUST_CLI=${quoteEnvValue(rust.cliPath.replaceAll('\\', '/'))}`);
-      lines.push(`TRACE_MCP_RUST_VERSION=${quoteEnvValue(rust.version)}`);
-    }
+  if (selection.engine !== 'ts' && selection.rust) {
+    const rustPath = selection.rust.cliPath.replaceAll('\\', '/');
+    lines.push(`TRACE_MCP_ENGINE=${quoteEnvValue(selection.engine)}`);
+    lines.push(`TRACE_MCP_RUST_CLI=${quoteEnvValue(rustPath)}`);
+    lines.push(`TRACE_MCP_RUST_VERSION=${quoteEnvValue(selection.rust.version)}`);
+    log(
+      'engine',
+      `${selection.engine} selected (source=${selection.source}) rust_cli=${rustPath} version=${selection.rust.version}`,
+    );
+  } else if (selection.fallback) {
+    log(
+      'engine',
+      `${selection.configured} requested (source=${selection.source}) but no usable Rust binary — falling back to ts`,
+    );
+  } else {
+    log('engine', `ts selected (source=${selection.source})`);
   }
   lines.push('');
   atomicWrite(LAUNCHER_ENV_PATH, lines.join('\n'), 0o600);
@@ -459,16 +544,16 @@ function installLauncherShim() {
     : [{ src: 'trace-mcp-launcher.sh', dest: 'trace' }];
 
   ensureDir(LAUNCHER_DIR);
-  const engine = resolveEngineSelection(readLauncherEnvRaw());
+  const selection = resolveEngineSelection(readLauncherEnvRaw());
   for (const a of artifacts) {
     const srcPath = path.join(PKG_ROOT, 'hooks', a.src);
     if (!fs.existsSync(srcPath)) {
       throw new Error(`missing launcher source: ${srcPath}`);
     }
     const destPath = path.join(LAUNCHER_DIR, a.dest);
-    // Never clobber a verified native launcher while an opt-in engine is
-    // selected; `ts` is the explicit rollback that restores the shell shim.
-    if (engine !== 'ts' && isNativeOwnedLauncher(destPath)) {
+    // Never clobber a verified native launcher while an engine is active;
+    // `ts` (including a no-binary fallback) restores the shell shim.
+    if (selection.engine !== 'ts' && selection.rust && isNativeOwnedLauncher(destPath)) {
       log('shim', `preserving native launcher at ${destPath}`);
       continue;
     }
