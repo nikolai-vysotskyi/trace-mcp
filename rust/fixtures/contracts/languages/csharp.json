@@ -1,0 +1,395 @@
+{
+  "calls": [],
+  "imports": [
+    {
+      "from": "System",
+      "line": 1
+    },
+    {
+      "from": "System.Collections.Generic",
+      "line": 2
+    },
+    {
+      "from": "System.Math",
+      "line": 3
+    },
+    {
+      "from": "System.Collections.Generic.List<string>",
+      "line": 4
+    }
+  ],
+  "language": "csharp",
+  "path": "src/Program.cs",
+  "symbols": [
+    {
+      "byteEnd": 1078,
+      "byteStart": 130,
+      "fqn": "MyApp.Models",
+      "kind": "namespace",
+      "lineEnd": 56,
+      "lineStart": 6,
+      "name": "MyApp.Models",
+      "signature": "namespace MyApp.Models",
+      "symbolId": "src/Program.cs::MyApp.Models#namespace"
+    },
+    {
+      "byteEnd": 683,
+      "byteStart": 159,
+      "fqn": "MyApp.Models.User",
+      "kind": "class",
+      "lineEnd": 31,
+      "lineStart": 8,
+      "metadata": {
+        "attributes": [
+          "Serializable"
+        ],
+        "baseTypes": [
+          "BaseEntity",
+          "IComparable<User>"
+        ],
+        "visibility": "public"
+      },
+      "name": "User",
+      "signature": "[Serializable]",
+      "symbolId": "src/Program.cs::User#class"
+    },
+    {
+      "byteEnd": 509,
+      "byteStart": 440,
+      "kind": "method",
+      "lineEnd": 20,
+      "lineStart": 17,
+      "metadata": {
+        "isConstructor": true,
+        "visibility": "public"
+      },
+      "name": "User",
+      "parentSymbolId": "src/Program.cs::User#class",
+      "signature": "public User(string name)",
+      "symbolId": "src/Program.cs::User::User#method"
+    },
+    {
+      "byteEnd": 596,
+      "byteStart": 519,
+      "kind": "method",
+      "lineEnd": 25,
+      "lineStart": 22,
+      "metadata": {
+        "async": true,
+        "visibility": "public"
+      },
+      "name": "CountAsync",
+      "parentSymbolId": "src/Program.cs::User#class",
+      "signature": "public async Task<int> CountAsync()",
+      "symbolId": "src/Program.cs::User::CountAsync#method"
+    },
+    {
+      "byteEnd": 274,
+      "byteStart": 242,
+      "kind": "property",
+      "lineEnd": 11,
+      "lineStart": 11,
+      "metadata": {
+        "visibility": "public"
+      },
+      "name": "Name",
+      "parentSymbolId": "src/Program.cs::User#class",
+      "signature": "public string Name",
+      "symbolId": "src/Program.cs::User::Name#property"
+    },
+    {
+      "byteEnd": 310,
+      "byteStart": 283,
+      "kind": "constant",
+      "lineEnd": 12,
+      "lineStart": 12,
+      "metadata": {
+        "const": true,
+        "visibility": "private"
+      },
+      "name": "MAX",
+      "parentSymbolId": "src/Program.cs::User#class",
+      "signature": "private const int MAX = 10",
+      "symbolId": "src/Program.cs::User::MAX#constant"
+    },
+    {
+      "byteEnd": 362,
+      "byteStart": 319,
+      "kind": "variable",
+      "lineEnd": 13,
+      "lineStart": 13,
+      "metadata": {
+        "readonly": true,
+        "static": true,
+        "visibility": "public"
+      },
+      "name": "Tag",
+      "parentSymbolId": "src/Program.cs::User#class",
+      "signature": "public static readonly string Tag = \"user\"",
+      "symbolId": "src/Program.cs::User::Tag#variable"
+    },
+    {
+      "byteEnd": 430,
+      "byteStart": 414,
+      "kind": "variable",
+      "lineEnd": 15,
+      "lineStart": 15,
+      "metadata": {
+        "visibility": "private"
+      },
+      "name": "age",
+      "parentSymbolId": "src/Program.cs::User#class",
+      "signature": "private int age",
+      "symbolId": "src/Program.cs::User::age#variable"
+    },
+    {
+      "byteEnd": 405,
+      "byteStart": 371,
+      "kind": "property",
+      "lineEnd": 14,
+      "lineStart": 14,
+      "metadata": {
+        "csharpKind": "event",
+        "visibility": "public"
+      },
+      "name": "Changed",
+      "parentSymbolId": "src/Program.cs::User#class",
+      "signature": "public event EventHandler Changed",
+      "symbolId": "src/Program.cs::User::Changed#property"
+    },
+    {
+      "byteEnd": 677,
+      "byteStart": 606,
+      "fqn": "MyApp.Models.Nested",
+      "kind": "class",
+      "lineEnd": 30,
+      "lineStart": 27,
+      "metadata": {
+        "visibility": "public"
+      },
+      "name": "Nested",
+      "signature": "public class Nested",
+      "symbolId": "src/Program.cs::Nested#class"
+    },
+    {
+      "byteEnd": 667,
+      "byteStart": 648,
+      "kind": "method",
+      "lineEnd": 29,
+      "lineStart": 29,
+      "metadata": {
+        "visibility": "public"
+      },
+      "name": "Go",
+      "parentSymbolId": "src/Program.cs::Nested#class",
+      "signature": "public void Go()",
+      "symbolId": "src/Program.cs::Nested::Go#method"
+    },
+    {
+      "byteEnd": 813,
+      "byteStart": 689,
+      "fqn": "MyApp.Models.IService",
+      "kind": "interface",
+      "lineEnd": 38,
+      "lineStart": 33,
+      "metadata": {
+        "visibility": "public"
+      },
+      "name": "IService",
+      "signature": "public interface IService",
+      "symbolId": "src/Program.cs::IService#interface"
+    },
+    {
+      "byteEnd": 742,
+      "byteStart": 729,
+      "kind": "method",
+      "lineEnd": 35,
+      "lineStart": 35,
+      "name": "Start",
+      "parentSymbolId": "src/Program.cs::IService#interface",
+      "signature": "void Start()",
+      "symbolId": "src/Program.cs::IService::Start#method"
+    },
+    {
+      "byteEnd": 771,
+      "byteStart": 751,
+      "kind": "property",
+      "lineEnd": 36,
+      "lineStart": 36,
+      "name": "Name",
+      "parentSymbolId": "src/Program.cs::IService#interface",
+      "signature": "string Name",
+      "symbolId": "src/Program.cs::IService::Name#property"
+    },
+    {
+      "byteEnd": 807,
+      "byteStart": 780,
+      "kind": "property",
+      "lineEnd": 37,
+      "lineStart": 37,
+      "metadata": {
+        "csharpKind": "event"
+      },
+      "name": "Changed",
+      "parentSymbolId": "src/Program.cs::IService#interface",
+      "signature": "event EventHandler Changed",
+      "symbolId": "src/Program.cs::IService::Changed#property"
+    },
+    {
+      "byteEnd": 900,
+      "byteStart": 819,
+      "fqn": "MyApp.Models.Point",
+      "kind": "class",
+      "lineEnd": 44,
+      "lineStart": 40,
+      "metadata": {
+        "csharpKind": "struct",
+        "visibility": "public"
+      },
+      "name": "Point",
+      "signature": "public struct Point",
+      "symbolId": "src/Program.cs::Point#class"
+    },
+    {
+      "byteEnd": 869,
+      "byteStart": 853,
+      "kind": "variable",
+      "lineEnd": 42,
+      "lineStart": 42,
+      "metadata": {
+        "visibility": "public"
+      },
+      "name": "X",
+      "parentSymbolId": "src/Program.cs::Point#class",
+      "signature": "public double X",
+      "symbolId": "src/Program.cs::Point::X#variable"
+    },
+    {
+      "byteEnd": 894,
+      "byteStart": 878,
+      "kind": "variable",
+      "lineEnd": 43,
+      "lineStart": 43,
+      "metadata": {
+        "visibility": "public"
+      },
+      "name": "Y",
+      "parentSymbolId": "src/Program.cs::Point#class",
+      "signature": "public double Y",
+      "symbolId": "src/Program.cs::Point::Y#variable"
+    },
+    {
+      "byteEnd": 976,
+      "byteStart": 906,
+      "fqn": "MyApp.Models.Color",
+      "kind": "enum",
+      "lineEnd": 51,
+      "lineStart": 46,
+      "metadata": {
+        "visibility": "public"
+      },
+      "name": "Color",
+      "signature": "public enum Color",
+      "symbolId": "src/Program.cs::Color#enum"
+    },
+    {
+      "byteEnd": 941,
+      "byteStart": 938,
+      "kind": "enum_case",
+      "lineEnd": 48,
+      "lineStart": 48,
+      "name": "Red",
+      "parentSymbolId": "src/Program.cs::Color#enum",
+      "symbolId": "src/Program.cs::Color::Red#enum_case"
+    },
+    {
+      "byteEnd": 956,
+      "byteStart": 951,
+      "kind": "enum_case",
+      "lineEnd": 49,
+      "lineStart": 49,
+      "name": "Green",
+      "parentSymbolId": "src/Program.cs::Color#enum",
+      "symbolId": "src/Program.cs::Color::Green#enum_case"
+    },
+    {
+      "byteEnd": 970,
+      "byteStart": 966,
+      "kind": "enum_case",
+      "lineEnd": 50,
+      "lineStart": 50,
+      "name": "Blue",
+      "parentSymbolId": "src/Program.cs::Color#enum",
+      "symbolId": "src/Program.cs::Color::Blue#enum_case"
+    },
+    {
+      "byteEnd": 1025,
+      "byteStart": 982,
+      "fqn": "MyApp.Models.Person",
+      "kind": "class",
+      "lineEnd": 53,
+      "lineStart": 53,
+      "metadata": {
+        "csharpKind": "record",
+        "visibility": "public"
+      },
+      "name": "Person",
+      "signature": "public record Person(string Name, int Age)",
+      "symbolId": "src/Program.cs::Person#class"
+    },
+    {
+      "byteEnd": 1076,
+      "byteStart": 1031,
+      "fqn": "MyApp.Models.Handler",
+      "kind": "type",
+      "lineEnd": 55,
+      "lineStart": 55,
+      "metadata": {
+        "csharpKind": "delegate",
+        "visibility": "public"
+      },
+      "name": "Handler",
+      "signature": "public delegate void Handler(string message)",
+      "symbolId": "src/Program.cs::Handler#type"
+    },
+    {
+      "byteEnd": 1170,
+      "byteStart": 1080,
+      "fqn": "Outer.Inner",
+      "kind": "namespace",
+      "lineEnd": 64,
+      "lineStart": 58,
+      "name": "Outer.Inner",
+      "signature": "namespace Outer.Inner",
+      "symbolId": "src/Program.cs::Outer.Inner#namespace"
+    },
+    {
+      "byteEnd": 1168,
+      "byteStart": 1108,
+      "fqn": "Outer.Inner.Scoped",
+      "kind": "class",
+      "lineEnd": 63,
+      "lineStart": 60,
+      "metadata": {
+        "visibility": "public"
+      },
+      "name": "Scoped",
+      "signature": "public class Scoped",
+      "symbolId": "src/Program.cs::Scoped#class"
+    },
+    {
+      "byteEnd": 1162,
+      "byteStart": 1142,
+      "kind": "method",
+      "lineEnd": 62,
+      "lineStart": 62,
+      "metadata": {
+        "visibility": "public"
+      },
+      "name": "Run",
+      "parentSymbolId": "src/Program.cs::Scoped#class",
+      "signature": "public void Run()",
+      "symbolId": "src/Program.cs::Scoped::Run#method"
+    }
+  ]
+}

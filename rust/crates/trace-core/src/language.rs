@@ -3,7 +3,8 @@ use std::path::Path;
 /// Source language handled by a parser plugin.
 ///
 /// The string form matches the `files.language` values stored by the
-/// TypeScript implementation (`typescript`, `javascript`, `tsx`, `php`).
+/// TypeScript implementation (`typescript`, `javascript`, `tsx`, `php`,
+/// `java`, `kotlin`, `csharp`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Language {
     TypeScript,
@@ -11,6 +12,9 @@ pub enum Language {
     Tsx,
     Jsx,
     Php,
+    Java,
+    Kotlin,
+    CSharp,
 }
 
 impl Language {
@@ -23,6 +27,9 @@ impl Language {
             "js" | "mjs" | "cjs" => Some(Language::JavaScript),
             "jsx" => Some(Language::Jsx),
             "php" | "phtml" => Some(Language::Php),
+            "java" => Some(Language::Java),
+            "kt" | "kts" => Some(Language::Kotlin),
+            "cs" => Some(Language::CSharp),
             _ => None,
         }
     }
@@ -35,6 +42,9 @@ impl Language {
             "tsx" => Some(Language::Tsx),
             "jsx" => Some(Language::Jsx),
             "php" => Some(Language::Php),
+            "java" => Some(Language::Java),
+            "kotlin" | "kt" | "kts" => Some(Language::Kotlin),
+            "csharp" | "c#" | "cs" => Some(Language::CSharp),
             _ => None,
         }
     }
@@ -47,6 +57,9 @@ impl Language {
             Language::Tsx => "tsx",
             Language::Jsx => "jsx",
             Language::Php => "php",
+            Language::Java => "java",
+            Language::Kotlin => "kotlin",
+            Language::CSharp => "csharp",
         }
     }
 
@@ -58,6 +71,9 @@ impl Language {
             Language::Tsx,
             Language::Jsx,
             Language::Php,
+            Language::Java,
+            Language::Kotlin,
+            Language::CSharp,
         ]
     }
 
@@ -69,6 +85,9 @@ impl Language {
             Language::Tsx => &["tsx"],
             Language::Jsx => &["jsx"],
             Language::Php => &["php", "phtml"],
+            Language::Java => &["java"],
+            Language::Kotlin => &["kt", "kts"],
+            Language::CSharp => &["cs"],
         }
     }
 }

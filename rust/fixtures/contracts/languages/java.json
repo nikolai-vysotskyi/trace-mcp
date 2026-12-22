@@ -1,0 +1,261 @@
+{
+  "calls": [],
+  "imports": [
+    {
+      "from": "java.util.List",
+      "line": 3
+    },
+    {
+      "from": "java.util.*",
+      "line": 4
+    },
+    {
+      "from": "java.lang.Math.PI",
+      "line": 5
+    }
+  ],
+  "language": "java",
+  "path": "com/example/App.java",
+  "symbols": [
+    {
+      "byteEnd": 739,
+      "byteStart": 99,
+      "fqn": "com.example.ApiController",
+      "kind": "class",
+      "lineEnd": 38,
+      "lineStart": 7,
+      "metadata": {
+        "annotations": [
+          "RestController",
+          "RequestMapping"
+        ],
+        "extends": "BaseService",
+        "implements": [
+          "UserService",
+          "Serializable"
+        ]
+      },
+      "name": "ApiController",
+      "signature": "@RestController",
+      "symbolId": "com/example/App.java::ApiController#class"
+    },
+    {
+      "byteEnd": 390,
+      "byteStart": 323,
+      "kind": "method",
+      "lineEnd": 16,
+      "lineStart": 14,
+      "metadata": {
+        "isConstructor": true,
+        "visibility": "public"
+      },
+      "name": "ApiController",
+      "parentSymbolId": "com/example/App.java::ApiController#class",
+      "signature": "public ApiController(String name)",
+      "symbolId": "com/example/App.java::ApiController::ApiController#method"
+    },
+    {
+      "byteEnd": 479,
+      "byteStart": 396,
+      "kind": "method",
+      "lineEnd": 21,
+      "lineStart": 18,
+      "metadata": {
+        "annotations": [
+          "GetMapping"
+        ],
+        "visibility": "public"
+      },
+      "name": "getUsers",
+      "parentSymbolId": "com/example/App.java::ApiController#class",
+      "signature": "@GetMapping(\"/users\")",
+      "symbolId": "com/example/App.java::ApiController::getUsers#method"
+    },
+    {
+      "byteEnd": 508,
+      "byteStart": 485,
+      "kind": "method",
+      "lineEnd": 23,
+      "lineStart": 23,
+      "metadata": {
+        "visibility": "public"
+      },
+      "name": "helper",
+      "parentSymbolId": "com/example/App.java::ApiController#class",
+      "signature": "public void helper()",
+      "symbolId": "com/example/App.java::ApiController::helper#method"
+    },
+    {
+      "byteEnd": 255,
+      "byteStart": 229,
+      "kind": "property",
+      "lineEnd": 10,
+      "lineStart": 10,
+      "metadata": {
+        "final": true,
+        "visibility": "private"
+      },
+      "name": "name",
+      "parentSymbolId": "com/example/App.java::ApiController#class",
+      "signature": "private final String name",
+      "symbolId": "com/example/App.java::ApiController::name#property"
+    },
+    {
+      "byteEnd": 294,
+      "byteStart": 260,
+      "kind": "constant",
+      "lineEnd": 11,
+      "lineStart": 11,
+      "metadata": {
+        "final": true,
+        "static": true,
+        "visibility": "public"
+      },
+      "name": "MAX",
+      "parentSymbolId": "com/example/App.java::ApiController#class",
+      "signature": "public static final int MAX = 100",
+      "symbolId": "com/example/App.java::ApiController::MAX#constant"
+    },
+    {
+      "byteEnd": 317,
+      "byteStart": 299,
+      "kind": "property",
+      "lineEnd": 12,
+      "lineStart": 12,
+      "metadata": {
+        "visibility": "private"
+      },
+      "name": "count",
+      "parentSymbolId": "com/example/App.java::ApiController#class",
+      "signature": "private int count",
+      "symbolId": "com/example/App.java::ApiController::count#property"
+    },
+    {
+      "byteEnd": 581,
+      "byteStart": 514,
+      "fqn": "com.example.Color",
+      "kind": "enum",
+      "lineEnd": 29,
+      "lineStart": 25,
+      "name": "Color",
+      "signature": "public enum Color",
+      "symbolId": "com/example/App.java::Color#enum"
+    },
+    {
+      "byteEnd": 545,
+      "byteStart": 542,
+      "kind": "enum_case",
+      "lineEnd": 26,
+      "lineStart": 26,
+      "name": "RED",
+      "parentSymbolId": "com/example/App.java::Color#enum",
+      "symbolId": "com/example/App.java::Color::RED#enum_case"
+    },
+    {
+      "byteEnd": 560,
+      "byteStart": 555,
+      "kind": "enum_case",
+      "lineEnd": 27,
+      "lineStart": 27,
+      "name": "GREEN",
+      "parentSymbolId": "com/example/App.java::Color#enum",
+      "symbolId": "com/example/App.java::Color::GREEN#enum_case"
+    },
+    {
+      "byteEnd": 574,
+      "byteStart": 570,
+      "kind": "enum_case",
+      "lineEnd": 28,
+      "lineStart": 28,
+      "name": "BLUE",
+      "parentSymbolId": "com/example/App.java::Color#enum",
+      "symbolId": "com/example/App.java::Color::BLUE#enum_case"
+    },
+    {
+      "byteEnd": 677,
+      "byteStart": 587,
+      "fqn": "com.example.Repository",
+      "kind": "interface",
+      "lineEnd": 33,
+      "lineStart": 31,
+      "name": "Repository",
+      "signature": "public interface Repository extends CrudRepository",
+      "symbolId": "com/example/App.java::Repository#interface"
+    },
+    {
+      "byteEnd": 671,
+      "byteStart": 648,
+      "kind": "method",
+      "lineEnd": 32,
+      "lineStart": 32,
+      "name": "findById",
+      "parentSymbolId": "com/example/App.java::Repository#interface",
+      "signature": "User findById(long id)",
+      "symbolId": "com/example/App.java::Repository::findById#method"
+    },
+    {
+      "byteEnd": 737,
+      "byteStart": 683,
+      "fqn": "com.example.Inner",
+      "kind": "class",
+      "lineEnd": 37,
+      "lineStart": 35,
+      "name": "Inner",
+      "signature": "public static class Inner",
+      "symbolId": "com/example/App.java::Inner#class"
+    },
+    {
+      "byteEnd": 731,
+      "byteStart": 719,
+      "kind": "method",
+      "lineEnd": 36,
+      "lineStart": 36,
+      "name": "go",
+      "parentSymbolId": "com/example/App.java::Inner#class",
+      "signature": "void go()",
+      "symbolId": "com/example/App.java::Inner::go#method"
+    },
+    {
+      "byteEnd": 781,
+      "byteStart": 741,
+      "fqn": "com.example.Status",
+      "kind": "enum",
+      "lineEnd": 43,
+      "lineStart": 40,
+      "name": "Status",
+      "signature": "enum Status",
+      "symbolId": "com/example/App.java::Status#enum"
+    },
+    {
+      "byteEnd": 765,
+      "byteStart": 759,
+      "kind": "enum_case",
+      "lineEnd": 41,
+      "lineStart": 41,
+      "name": "ACTIVE",
+      "parentSymbolId": "com/example/App.java::Status#enum",
+      "symbolId": "com/example/App.java::Status::ACTIVE#enum_case"
+    },
+    {
+      "byteEnd": 779,
+      "byteStart": 771,
+      "kind": "enum_case",
+      "lineEnd": 42,
+      "lineStart": 42,
+      "name": "INACTIVE",
+      "parentSymbolId": "com/example/App.java::Status#enum",
+      "symbolId": "com/example/App.java::Status::INACTIVE#enum_case"
+    },
+    {
+      "byteEnd": 824,
+      "byteStart": 783,
+      "fqn": "com.example.MyAnno",
+      "kind": "decorator",
+      "lineEnd": 47,
+      "lineStart": 45,
+      "name": "MyAnno",
+      "signature": "@interface MyAnno",
+      "symbolId": "com/example/App.java::MyAnno#decorator"
+    }
+  ]
+}
