@@ -14,27 +14,6 @@
       "symbol_id": "src/auth.ts::AuthService#class"
     },
     {
-      "file": "src/session.ts",
-      "kind": "function",
-      "name": "startSession",
-      "relevance": 0.5,
-      "symbol_id": "src/session.ts::startSession#function"
-    },
-    {
-      "file": "src/token.ts",
-      "kind": "function",
-      "name": "signToken",
-      "relevance": 0.5,
-      "symbol_id": "src/token.ts::signToken#function"
-    },
-    {
-      "file": "src/token.ts",
-      "kind": "function",
-      "name": "verifyToken",
-      "relevance": 0.5,
-      "symbol_id": "src/token.ts::verifyToken#function"
-    },
-    {
       "file": "src/auth.ts",
       "kind": "method",
       "name": "login",
@@ -54,6 +33,27 @@
       "name": "clearSession",
       "relevance": 0.5,
       "symbol_id": "src/auth.ts::AuthService::clearSession#method"
+    },
+    {
+      "file": "src/session.ts",
+      "kind": "function",
+      "name": "startSession",
+      "relevance": 0.5,
+      "symbol_id": "src/session.ts::startSession#function"
+    },
+    {
+      "file": "src/token.ts",
+      "kind": "function",
+      "name": "signToken",
+      "relevance": 0.5,
+      "symbol_id": "src/token.ts::signToken#function"
+    },
+    {
+      "file": "src/token.ts",
+      "kind": "function",
+      "name": "verifyToken",
+      "relevance": 0.5,
+      "symbol_id": "src/token.ts::verifyToken#function"
     }
   ]
 }

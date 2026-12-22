@@ -114,6 +114,8 @@ fn f4_find_usages_contract() {
     assert!(refs.iter().any(|r| r["edge_type"] == "calls"
         && r["symbol"]["symbol_id"] == "src/session.ts::startSession#function"));
     assert_eq!(payload["resolution_tiers"]["ast_inferred"], 1);
+    assert_eq!(payload["_meta"]["confidence"], 0.8);
+    assert_eq!(payload["_meta"]["confidence_signals"]["top_gap"], 1.0);
 
     let minimal = ok(
         &server,
@@ -434,6 +436,39 @@ fn f4_export_diagram_visualize_contract() {
         json!({}),
         "invalid_input",
     );
+
+    // Depth expansion: depth=2 reaches files two hops from the seed file.
+    let shallow = ok(
+        &server,
+        "get_dependency_diagram",
+        json!({ "scope": "src/session.ts", "depth": 1, "max_nodes": 10 }),
+    );
+    let deep = ok(
+        &server,
+        "get_dependency_diagram",
+        json!({ "scope": "src/session.ts", "depth": 2, "max_nodes": 10 }),
+    );
+    assert!(
+        deep["nodes"].as_i64().unwrap() > shallow["nodes"].as_i64().unwrap(),
+        "shallow={shallow} deep={deep}"
+    );
+    assert!(deep["diagram"].as_str().unwrap().contains("token.ts"));
+
+    // Symlink output must not be followed or overwritten.
+    #[cfg(unix)]
+    {
+        let target = tmp.join("symlink-target.txt");
+        let link = tmp.join("symlink-viz.html");
+        std::fs::write(&target, "unchanged").unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert_error(
+            &server,
+            "visualize_graph",
+            json!({ "scope": "src/", "output": link.display().to_string() }),
+            "invalid_input",
+        );
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "unchanged");
+    }
 }
 
 fn symbol_id(conn: &rusqlite::Connection, symbol_id: &str) -> i64 {
@@ -507,6 +542,25 @@ fn seed_framework_metadata(server: &Server) {
         "INSERT INTO routes (method, uri, name, controller_symbol_id, middleware, file_id, line) \
          VALUES ('GET', '/api/login', 'auth.login', ?1, '{\"middleware\":[\"auth\",\"throttle\"],\"controllerRef\":\"AuthService::login\"}', ?2, 10)",
         rusqlite::params![login_sym, auth_file],
+    )
+    .unwrap();
+    // Placeholder routes: :param, {param}, <int:param>.
+    conn.execute(
+        "INSERT INTO routes (method, uri, name, middleware, file_id, line) \
+         VALUES ('GET', '/api/users/:id', 'auth.user', '{\"middleware\":[\"auth\"]}', ?1, 11)",
+        [auth_file],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO routes (method, uri, name, middleware, file_id, line) \
+         VALUES ('GET', '/api/orders/{orderId}', 'orders.get', '{\"middleware\":[\"throttle\"]}', ?1, 12)",
+        [auth_file],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO routes (method, uri, name, middleware, file_id, line) \
+         VALUES ('GET', '/api/items/<int:pk>', 'items.get', '{\"middleware\":[\"auth\"]}', ?1, 13)",
+        [auth_file],
     )
     .unwrap();
     // Zustand / Redux state stores + dispatch.
@@ -651,6 +705,19 @@ fn f4_framework_metadata_contract() {
     assert_eq!(chain["url"], "/api/login");
     assert_eq!(chain["chain"].as_array().unwrap().len(), 2);
 
+    for (url, expected_route, expected_mw) in [
+        ("/api/users/42", "/api/users/:id", "auth"),
+        ("/api/orders/99", "/api/orders/{orderId}", "throttle"),
+        ("/api/items/7", "/api/items/<int:pk>", "auth"),
+    ] {
+        let matched = ok(&server, "get_middleware_chain", json!({ "url": url }));
+        assert_eq!(matched["chain"][0]["name"], expected_mw, "{url}: {matched}");
+        assert_eq!(
+            matched["chain"][0]["path"], expected_route,
+            "{url}: {matched}"
+        );
+    }
+
     let schema = ok(&server, "get_schema", json!({ "table_name": "users" }));
     assert_contract_matches("f4_schema.json", &schema);
     assert_eq!(schema["tables"][0]["tableName"], "users");
@@ -763,6 +830,8 @@ fn f4_workspace_and_intent_contract() {
     assert_eq!(impact["workspace"], "core");
     assert!(!impact["public_api"].as_array().unwrap().is_empty());
     assert_eq!(impact["cross_workspace_edges"], 5);
+    assert_eq!(impact["consumed_by"]["app"]["count"], 2);
+    assert!(impact["depends_on"].as_object().unwrap().is_empty());
 
     let no_deps = ok(
         &server,
@@ -885,4 +954,77 @@ fn f4_deferred_tools_report_clear_unsupported_errors() {
         out.insert(name.to_string(), payload);
     }
     assert_contract_matches("f4_deferred_errors.json", &Value::Object(out));
+}
+
+#[test]
+fn f4_domain_builder_classifies_beyond_sample_cap() {
+    let (_tmp, server) = setup();
+    let conn = server.context().store.connection();
+    let auth_file: i64 = conn
+        .query_row("SELECT id FROM files WHERE path = 'src/auth.ts'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    for i in 0..520 {
+        conn.execute(
+            "INSERT INTO symbols (file_id, symbol_id, name, kind, byte_start, byte_end, line_start, line_end) \
+             VALUES (?1, ?2, ?3, 'function', 0, 0, 1, 1)",
+            rusqlite::params![
+                auth_file,
+                format!("src/auth.ts::payments_{i}#function"),
+                format!("payments_{i}")
+            ],
+        )
+        .unwrap();
+    }
+    let map = ok(&server, "get_domain_map", json!({}));
+    assert!(
+        map["stats"]["mappedSymbols"].as_i64().unwrap() >= 520,
+        "{map}"
+    );
+    assert!(
+        map["domains"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["name"] == "payments"),
+        "{map}"
+    );
+}
+
+#[test]
+fn f4_symbol_prefix_resolution_escapes_like_wildcards() {
+    let (_tmp, server) = setup();
+    {
+        let conn = server.context().store.connection();
+        let auth_file: i64 = conn
+            .query_row("SELECT id FROM files WHERE path = 'src/auth.ts'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        for symbol_id in [
+            "src/auth.ts::payments_1#function",
+            "src/auth.ts::paymentsX1#function",
+        ] {
+            conn.execute(
+                "INSERT INTO symbols (file_id, symbol_id, name, kind, byte_start, byte_end, line_start, line_end) \
+                 VALUES (?1, ?2, ?3, 'function', 0, 0, 1, 1)",
+                rusqlite::params![
+                    auth_file,
+                    symbol_id,
+                    symbol_id.rsplit("::").next().unwrap().split('#').next().unwrap()
+                ],
+            )
+            .unwrap();
+        }
+    }
+    let payload = ok(
+        &server,
+        "find_usages",
+        json!({ "symbol_id": "src/auth.ts::payments_1" }),
+    );
+    assert_eq!(
+        payload["target"]["symbol_id"],
+        "src/auth.ts::payments_1#function"
+    );
 }

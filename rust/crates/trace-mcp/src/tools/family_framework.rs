@@ -11,6 +11,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Instant;
@@ -464,7 +465,7 @@ fn edges_by_type(conn: &rusqlite::Connection, name: &str) -> Result<Vec<EdgeLite
             "SELECT e.source_node_id, e.target_node_id, et.name, e.resolution_tier, \
                     e.resolved, e.confidence, e.metadata \
              FROM edges e JOIN edge_types et ON et.id = e.edge_type_id \
-             WHERE et.name = ?1",
+             WHERE et.name = ?1 ORDER BY e.id",
         )
         .map_err(TraceError::db)?;
     let rows = stmt.query_map([name], map_edge).map_err(TraceError::db)?;
@@ -882,7 +883,7 @@ fn resolve_symbol_flexible(
                 "SELECT id, file_id, symbol_id, name, kind, fqn, parent_id, signature, summary, \
                         byte_start, byte_end, line_start, line_end, metadata, cyclomatic, \
                         max_nesting, param_count FROM symbols \
-                 WHERE symbol_id LIKE ?1 ORDER BY id LIMIT 6",
+                 WHERE symbol_id LIKE ?1 ESCAPE '\\' ORDER BY id LIMIT 6",
             )
             .map_err(TraceError::db)?;
         let pattern = format!(
@@ -1702,6 +1703,22 @@ fn resolve_edge_target_symbol(
     Ok(None)
 }
 
+fn route_uri_regex(uri: &str) -> Option<regex::Regex> {
+    const PARAM: &str = "\u{0}PARAM\u{0}";
+    let colon = regex::Regex::new(r":[^/]+").ok()?;
+    let brace = regex::Regex::new(r"\{[^}]+\}").ok()?;
+    let angle = regex::Regex::new(r"<[^>]+>").ok()?;
+    let normalized = angle.replace_all(uri, PARAM);
+    let normalized = brace.replace_all(&normalized, PARAM);
+    let normalized = colon.replace_all(&normalized, PARAM);
+    let pattern = normalized
+        .split(PARAM)
+        .map(regex::escape)
+        .collect::<Vec<_>>()
+        .join("[^/]+");
+    regex::Regex::new(&format!("^{pattern}$")).ok()
+}
+
 fn get_middleware_chain(ctx: &ToolContext, args: &Map<String, Value>) -> Result<Value> {
     let url = req_str(args, "url")?.to_string();
     let conn = ctx.store.connection();
@@ -1716,25 +1733,10 @@ fn get_middleware_chain(ctx: &ToolContext, args: &Map<String, Value>) -> Result<
         rows
     };
     let matching = all_routes.into_iter().find(|r| {
-        let pattern = r
-            .uri
-            .split(['{', ':'])
-            .map(|segment| {
-                let base = match segment.find('}') {
-                    Some(i) => &segment[i + 1..],
-                    None => segment,
-                };
-                base.split('/')
-                    .map(regex::escape)
-                    .collect::<Vec<_>>()
-                    .join("/")
-            })
-            .collect::<Vec<_>>()
-            .join("[^/]+");
-        regex::Regex::new(&format!("^{pattern}$"))
-            .map(|re| re.is_match(&url))
-            .unwrap_or(false)
-            || r.uri == url
+        r.uri == url
+            || route_uri_regex(&r.uri)
+                .map(|re| re.is_match(&url))
+                .unwrap_or(false)
     });
     let Some(route) = matching else {
         return Err(TraceError::NotFound(format!(
@@ -3729,9 +3731,14 @@ fn find_usages(ctx: &ToolContext, args: &Map<String, Value>) -> Result<Value> {
             .collect();
         let total_assessed = enriched.len() as f64;
         if total_assessed > 0.0 {
-            let top1_strength = 1.0;
-            let top_gap = 0.0;
-            let identity_match = 0.0;
+            let count = enriched.len();
+            // Mirrors computeRetrievalConfidence with scores = [1.0; references.len()].
+            let max_score = 1.0_f64;
+            let top1 = 1.0_f64;
+            let top2 = if count > 1 { 1.0_f64 } else { 0.0_f64 };
+            let top1_strength = (top1 / max_score).clamp(0.0, 1.0);
+            let top_gap = ((top1 - top2).max(0.0) / max_score).clamp(0.0, 1.0);
+            let identity_match = 0.0_f64;
             let freshness_signal = freshness_counts[0] as f64 / total_assessed;
             let confidence = 0.4 * top1_strength
                 + 0.25 * top_gap
@@ -5019,30 +5026,38 @@ fn classify_symbol_domain(file_path: &str, name: &str) -> Option<(String, f64)> 
     best
 }
 
+fn classifiable_symbols_batch(
+    conn: &rusqlite::Connection,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<(i64, String, String)>> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT s.id, s.name, f.path FROM symbols s JOIN files f ON f.id = s.file_id \
+             WHERE s.kind IN ('class','function','method','interface','trait','enum','type') \
+             ORDER BY s.id LIMIT ?1 OFFSET ?2",
+        )
+        .map_err(TraceError::db)?;
+    let rows = stmt
+        .query_map(params![limit, offset], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .map_err(TraceError::db)?;
+    collect_rows(rows)
+}
+
 fn ensure_domains(ctx: &ToolContext) -> Result<()> {
     let conn = ctx.store.connection();
     let existing = domain_rows(conn)?;
     if !existing.is_empty() {
         return Ok(());
     }
-    // Sample classifiable symbols and build domain taxonomy heuristically.
-    let mut stmt = conn
-        .prepare(
-            "SELECT s.id, s.name, s.kind, f.path FROM symbols s JOIN files f ON f.id = s.file_id \
-             WHERE s.kind IN ('class','function','method','interface','trait','enum','type') \
-             LIMIT 500",
-        )
-        .map_err(TraceError::db)?;
-    let symbols: Vec<(i64, String, String)> = collect_rows(
-        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(3)?)))
-            .map_err(TraceError::db)?,
-    )?;
+    // Step 1: infer taxonomy from a bounded sample (matches TS DOMAIN_SAMPLE_LIMIT=500).
+    let sample = classifiable_symbols_batch(conn, 500, 0)?;
     let mut counts: HashMap<String, usize> = HashMap::new();
-    let mut assignments: Vec<(i64, String, f64)> = Vec::new();
-    for (id, name, path) in symbols {
-        if let Some((domain, conf)) = classify_symbol_domain(&path, &name) {
-            *counts.entry(domain.clone()).or_insert(0) += 1;
-            assignments.push((id, domain, conf));
+    for (_, name, path) in &sample {
+        if let Some((domain, _)) = classify_symbol_domain(path, name) {
+            *counts.entry(domain).or_insert(0) += 1;
         }
     }
     let mut domain_ids: HashMap<String, i64> = HashMap::new();
@@ -5055,16 +5070,36 @@ fn ensure_domains(ctx: &ToolContext) -> Result<()> {
         let id = ensure_domain_row(conn, &domain)?;
         domain_ids.insert(domain, id);
     }
-    for (symbol_id, domain, conf) in assignments {
-        let Some(domain_id) = domain_ids.get(&domain) else {
-            continue;
-        };
-        conn.execute(
-            "INSERT OR REPLACE INTO symbol_domains (symbol_id, domain_id, relevance, inferred_by, is_manual) \
-             VALUES (?1, ?2, ?3, 'heuristic', 0)",
-            params![symbol_id, domain_id, conf],
-        )
-        .map_err(TraceError::db)?;
+    // Step 2: classify every classifiable symbol in batches (no sample cap).
+    const BATCH: i64 = 500;
+    let mut offset = 0i64;
+    loop {
+        let batch = classifiable_symbols_batch(conn, BATCH, offset)?;
+        if batch.is_empty() {
+            break;
+        }
+        for (symbol_id, name, path) in &batch {
+            let Some((domain, conf)) = classify_symbol_domain(path, name) else {
+                continue;
+            };
+            let domain_id = if let Some(id) = domain_ids.get(&domain) {
+                *id
+            } else {
+                let id = ensure_domain_row(conn, &domain)?;
+                domain_ids.insert(domain, id);
+                id
+            };
+            conn.execute(
+                "INSERT OR REPLACE INTO symbol_domains (symbol_id, domain_id, relevance, inferred_by, is_manual) \
+                 VALUES (?1, ?2, ?3, 'heuristic', 0)",
+                params![symbol_id, domain_id, conf],
+            )
+            .map_err(TraceError::db)?;
+        }
+        offset += BATCH;
+        if (batch.len() as i64) < BATCH {
+            break;
+        }
     }
     Ok(())
 }
@@ -5216,7 +5251,7 @@ fn search_symbol_rows(ctx: &ToolContext, query: &str, limit: usize) -> Result<Ve
                         byte_start, byte_end, line_start, line_end, metadata, cyclomatic, \
                         max_nesting, param_count FROM symbols \
                  WHERE name LIKE ?1 ESCAPE '\\' OR fqn LIKE ?1 ESCAPE '\\' \
-                 ORDER BY name COLLATE NOCASE LIMIT ?2",
+                 ORDER BY name COLLATE NOCASE, id LIMIT ?2",
             )
             .map_err(TraceError::db)?;
         let rows = stmt
@@ -7592,6 +7627,115 @@ struct FileVizGraph {
     edges: Vec<(String, String, String, f64)>, // source, target, type, weight
 }
 
+fn sql_placeholders(count: usize) -> String {
+    vec!["?"; count].join(",")
+}
+
+fn node_ids_for_files(conn: &rusqlite::Connection, files: &HashSet<i64>) -> Result<Vec<i64>> {
+    let mut ids: Vec<i64> = files.iter().copied().collect();
+    ids.sort_unstable();
+    let mut out = Vec::new();
+    for chunk in ids.chunks(400) {
+        let ph = sql_placeholders(chunk.len());
+        let mut stmt = conn
+            .prepare(&format!(
+                "SELECT id FROM nodes WHERE node_type = 'file' AND ref_id IN ({ph}) ORDER BY id"
+            ))
+            .map_err(TraceError::db)?;
+        let rows = stmt
+            .query_map(rusqlite::params_from_iter(chunk.iter()), |r| r.get(0))
+            .map_err(TraceError::db)?;
+        for row in rows {
+            out.push(row.map_err(TraceError::db)?);
+        }
+        let mut stmt = conn
+            .prepare(&format!(
+                "SELECT n.id FROM nodes n JOIN symbols s ON s.id = n.ref_id \
+                 WHERE n.node_type = 'symbol' AND s.file_id IN ({ph}) ORDER BY n.id"
+            ))
+            .map_err(TraceError::db)?;
+        let rows = stmt
+            .query_map(rusqlite::params_from_iter(chunk.iter()), |r| r.get(0))
+            .map_err(TraceError::db)?;
+        for row in rows {
+            out.push(row.map_err(TraceError::db)?);
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    Ok(out)
+}
+
+fn resolve_node_files(
+    conn: &rusqlite::Connection,
+    node_ids: &[i64],
+    cache: &mut HashMap<i64, i64>,
+) -> Result<()> {
+    let mut missing: Vec<i64> = node_ids
+        .iter()
+        .copied()
+        .filter(|id| !cache.contains_key(id))
+        .collect();
+    missing.sort_unstable();
+    missing.dedup();
+    for chunk in missing.chunks(400) {
+        let ph = sql_placeholders(chunk.len());
+        let mut stmt = conn
+            .prepare(&format!(
+                "SELECT n.id, CASE n.node_type WHEN 'file' THEN n.ref_id \
+                        WHEN 'symbol' THEN s.file_id END AS fid \
+                 FROM nodes n LEFT JOIN symbols s ON n.node_type = 'symbol' AND s.id = n.ref_id \
+                 WHERE n.id IN ({ph})"
+            ))
+            .map_err(TraceError::db)?;
+        let rows = stmt
+            .query_map(rusqlite::params_from_iter(chunk.iter()), |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?))
+            })
+            .map_err(TraceError::db)?;
+        for row in rows {
+            let (nid, fid) = row.map_err(TraceError::db)?;
+            if let Some(fid) = fid {
+                cache.insert(nid, fid);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn edges_incident_to_nodes(
+    conn: &rusqlite::Connection,
+    node_ids: &[i64],
+) -> Result<Vec<(i64, i64, i64, String)>> {
+    if node_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut out = Vec::new();
+    for chunk in node_ids.chunks(400) {
+        let ph = sql_placeholders(chunk.len());
+        let mut stmt = conn
+            .prepare(&format!(
+                "SELECT e.id, e.source_node_id, e.target_node_id, et.name \
+                 FROM edges e JOIN edge_types et ON et.id = e.edge_type_id \
+                 WHERE e.source_node_id IN ({ph}) OR e.target_node_id IN ({ph}) \
+                 ORDER BY e.id"
+            ))
+            .map_err(TraceError::db)?;
+        let rows = stmt
+            .query_map(
+                rusqlite::params_from_iter(chunk.iter().chain(chunk.iter())),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .map_err(TraceError::db)?;
+        for row in rows {
+            out.push(row.map_err(TraceError::db)?);
+        }
+    }
+    out.sort_by_key(|e| e.0);
+    out.dedup_by_key(|e| e.0);
+    Ok(out)
+}
+
 fn build_file_viz_graph(
     conn: &rusqlite::Connection,
     scope: &str,
@@ -7630,97 +7774,103 @@ fn build_file_viz_graph(
     }
     let seed_ids: HashSet<i64> = seed_files.iter().map(|(id, _)| *id).collect();
 
-    let mut edge_stmt = conn
-        .prepare(
-            "SELECT e.source_node_id, e.target_node_id, et.name \
-             FROM edges e JOIN edge_types et ON et.id = e.edge_type_id ORDER BY e.id",
-        )
-        .map_err(TraceError::db)?;
-    let all_edges: Vec<(i64, i64, String)> = collect_rows(
-        edge_stmt
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-            .map_err(TraceError::db)?,
-    )?;
-    let filtered_edges: Vec<(i64, i64, String)> = all_edges
-        .into_iter()
-        .filter(|(_, _, t)| edge_filter.map(|f| f.contains(t)).unwrap_or(true))
-        .collect();
-
-    // node_id -> file_id for file nodes and symbol nodes.
     let mut node_to_file: HashMap<i64, i64> = HashMap::new();
-    {
-        let mut stmt = conn
-            .prepare(
-                "SELECT n.id, CASE n.node_type WHEN 'file' THEN n.ref_id \
-                        WHEN 'symbol' THEN s.file_id END AS fid \
-                 FROM nodes n LEFT JOIN symbols s ON n.node_type = 'symbol' AND s.id = n.ref_id",
-            )
-            .map_err(TraceError::db)?;
-        let rows = stmt
-            .query_map([], |r| {
-                Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?))
-            })
-            .map_err(TraceError::db)?;
-        for row in rows {
-            let (nid, fid) = row.map_err(TraceError::db)?;
-            if let Some(fid) = fid {
-                node_to_file.insert(nid, fid);
-            }
-        }
-    }
-
     let mut visited_files: HashSet<i64> = seed_ids.clone();
-    let mut frontier: HashSet<i64> = seed_ids.clone();
-    let mut collected_edges: Vec<(i64, i64, String)> = Vec::new();
-    for d in 0..depth {
+    let mut scanned_files: HashSet<i64> = HashSet::new();
+    let mut frontier: Vec<i64> = seed_ids.iter().copied().collect();
+    frontier.sort_unstable();
+    let mut collected_edges: Vec<(i64, i64, i64, String)> = Vec::new();
+    let mut seen_edge_ids: HashSet<i64> = HashSet::new();
+
+    for _ in 0..depth {
         if frontier.is_empty() {
             break;
         }
+        let frontier_set: HashSet<i64> = frontier.iter().copied().collect();
+        scanned_files.extend(frontier_set.iter().copied());
+        let nodes = node_ids_for_files(conn, &frontier_set)?;
+        let edges = edges_incident_to_nodes(conn, &nodes)?;
+        let endpoints: Vec<i64> = edges
+            .iter()
+            .flat_map(|(_, src, dst, _)| [*src, *dst])
+            .collect();
+        resolve_node_files(conn, &endpoints, &mut node_to_file)?;
         let mut next: HashSet<i64> = HashSet::new();
-        for (src, dst, et) in &filtered_edges {
-            let src_file = node_to_file.get(src).copied();
-            let dst_file = node_to_file.get(dst).copied();
-            let touches = src_file.is_some_and(|f| frontier.contains(&f))
-                || dst_file.is_some_and(|f| frontier.contains(&f));
-            if !touches {
-                continue;
-            }
-            collected_edges.push((*src, *dst, et.clone()));
-            if d < depth - 1 {
-                if let Some(f) = dst_file {
-                    if visited_files.insert(f) {
-                        next.insert(f);
-                    }
+        for (eid, src, dst, edge_type) in &edges {
+            if let Some(filter) = edge_filter {
+                if !filter.contains(edge_type) {
+                    continue;
                 }
-                if let Some(f) = src_file {
-                    if visited_files.insert(f) {
-                        next.insert(f);
+            }
+            if seen_edge_ids.insert(*eid) {
+                collected_edges.push((*eid, *src, *dst, edge_type.clone()));
+            }
+            for endpoint in [src, dst] {
+                if let Some(file) = node_to_file.get(endpoint) {
+                    if visited_files.insert(*file) {
+                        next.insert(*file);
                     }
                 }
             }
         }
-        frontier = next;
+        frontier = next.into_iter().collect();
+        frontier.sort_unstable();
     }
 
-    // File paths for visited ids.
+    // Include edges between newly reached frontier files (matches TS uncovered-node pass)
+    // without relaxing the depth boundary.
+    let mut unscanned: Vec<i64> = visited_files.difference(&scanned_files).copied().collect();
+    unscanned.sort_unstable();
+    if !unscanned.is_empty() {
+        let unscanned_set: HashSet<i64> = unscanned.iter().copied().collect();
+        let nodes = node_ids_for_files(conn, &unscanned_set)?;
+        let edges = edges_incident_to_nodes(conn, &nodes)?;
+        let endpoints: Vec<i64> = edges
+            .iter()
+            .flat_map(|(_, src, dst, _)| [*src, *dst])
+            .collect();
+        resolve_node_files(conn, &endpoints, &mut node_to_file)?;
+        for (eid, src, dst, edge_type) in &edges {
+            if let Some(filter) = edge_filter {
+                if !filter.contains(edge_type) {
+                    continue;
+                }
+            }
+            let src_visited = node_to_file
+                .get(src)
+                .is_some_and(|f| visited_files.contains(f));
+            let dst_visited = node_to_file
+                .get(dst)
+                .is_some_and(|f| visited_files.contains(f));
+            if src_visited && dst_visited && seen_edge_ids.insert(*eid) {
+                collected_edges.push((*eid, *src, *dst, edge_type.clone()));
+            }
+        }
+    }
+
+    // File paths for visited files only.
     let mut file_paths: HashMap<i64, String> = HashMap::new();
     for (id, path) in &seed_files {
         file_paths.insert(*id, path.clone());
     }
-    {
+    let mut extra_ids: Vec<i64> = visited_files.difference(&seed_ids).copied().collect();
+    extra_ids.sort_unstable();
+    for chunk in extra_ids.chunks(400) {
+        let ph = sql_placeholders(chunk.len());
         let mut stmt = conn
-            .prepare("SELECT id, path FROM files")
+            .prepare(&format!("SELECT id, path FROM files WHERE id IN ({ph})"))
             .map_err(TraceError::db)?;
         let rows = stmt
-            .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+            .query_map(rusqlite::params_from_iter(chunk.iter()), |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+            })
             .map_err(TraceError::db)?;
         for row in rows {
             let (id, path) = row.map_err(TraceError::db)?;
-            if visited_files.contains(&id) {
-                file_paths.insert(id, path);
-            }
+            file_paths.insert(id, path);
         }
     }
+
     let mut nodes_map: HashMap<String, (String, String, f64)> = HashMap::new();
     for (id, path) in &file_paths {
         if !visited_files.contains(id) || excluded_viz_dir(path) {
@@ -7730,7 +7880,7 @@ fn build_file_viz_graph(
         nodes_map.insert(path.clone(), (path.clone(), label, 0.0));
     }
     let mut edge_map: HashMap<String, (String, String, String, f64)> = HashMap::new();
-    for (src_nid, dst_nid, edge_type) in collected_edges {
+    for (_eid, src_nid, dst_nid, edge_type) in collected_edges {
         let Some(src_fid) = node_to_file.get(&src_nid) else {
             continue;
         };
@@ -7877,6 +8027,40 @@ fn get_dependency_diagram(ctx: &ToolContext, args: &Map<String, Value>) -> Resul
     }))
 }
 
+fn write_output_no_symlink(path: &Path, content: &str) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)?;
+        }
+    }
+    // Match TS `writeTmpFileSync` (O_NOFOLLOW): never follow a symlink target.
+    if let Ok(meta) = fs::symlink_metadata(path) {
+        if meta.file_type().is_symlink() {
+            return Err(TraceError::InvalidInput(format!(
+                "refusing to write through symlink: {}",
+                path.display()
+            )));
+        }
+        if meta.is_dir() {
+            return Err(TraceError::InvalidInput(format!(
+                "output path is a directory: {}",
+                path.display()
+            )));
+        }
+    }
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    file.write_all(content.as_bytes())?;
+    file.flush()?;
+    Ok(())
+}
+
 fn visualize_graph(ctx: &ToolContext, args: &Map<String, Value>) -> Result<Value> {
     let scope = req_str(args, "scope")?.to_string();
     let depth = clamp_i64(opt_i64(args, "depth")?, 2, 1, 5);
@@ -7925,12 +8109,7 @@ fn visualize_graph(ctx: &ToolContext, args: &Map<String, Value>) -> Result<Value
          <script>const GRAPH = {};</script></body></html>",
         json!({ "nodes": nodes_json, "edges": edges_json })
     );
-    if let Some(parent) = output.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent)?;
-        }
-    }
-    fs::write(&output, html)?;
+    write_output_no_symlink(&output, &html)?;
     Ok(json!({
         "outputPath": output.to_string_lossy(),
         "nodes": graph.nodes.len(),
@@ -8334,7 +8513,7 @@ fn get_workspace_map(ctx: &ToolContext, args: &Map<String, Value>) -> Result<Val
             "SELECT f.workspace, COUNT(DISTINCT f.id), COUNT(DISTINCT s.id), \
                     GROUP_CONCAT(DISTINCT f.language) \
              FROM files f LEFT JOIN symbols s ON s.file_id = f.id \
-             WHERE f.workspace IS NOT NULL GROUP BY f.workspace ORDER BY 2 DESC",
+             WHERE f.workspace IS NOT NULL GROUP BY f.workspace ORDER BY 2 DESC, f.workspace",
         )
         .map_err(TraceError::db)?;
     let workspaces: Vec<(String, i64, i64, Option<String>)> = collect_rows(
@@ -8383,7 +8562,7 @@ fn get_workspace_map(ctx: &ToolContext, args: &Map<String, Value>) -> Result<Val
                  LEFT JOIN files tf ON (tn.node_type = 'file' AND tn.ref_id = tf.id) OR ts.file_id = tf.id \
                  WHERE e.is_cross_ws = 1 AND sf.workspace IS NOT NULL AND tf.workspace IS NOT NULL \
                    AND sf.workspace != tf.workspace \
-                 GROUP BY sf.workspace, tf.workspace ORDER BY 3 DESC",
+                 GROUP BY sf.workspace, tf.workspace ORDER BY 3 DESC, sf.workspace, tf.workspace",
             )
             .map_err(TraceError::db)?;
         let deps: Vec<(String, String, i64, Option<String>)> = collect_rows(
@@ -8431,9 +8610,8 @@ fn get_cross_workspace_impact(ctx: &ToolContext, args: &Map<String, Value>) -> R
     )?;
     let mut stmt = conn
         .prepare(
-            "SELECT et.name, sf.workspace, tf.workspace, ts.name \
+            "SELECT sf.workspace, tf.workspace, ts.name \
              FROM edges e \
-             JOIN edge_types et ON e.edge_type_id = et.id \
              JOIN nodes sn ON e.source_node_id = sn.id \
              JOIN nodes tn ON e.target_node_id = tn.id \
              LEFT JOIN symbols ss ON sn.node_type = 'symbol' AND sn.ref_id = ss.id \
@@ -8446,9 +8624,9 @@ fn get_cross_workspace_impact(ctx: &ToolContext, args: &Map<String, Value>) -> R
     let cross: Vec<(Option<String>, Option<String>, Option<String>)> = collect_rows(
         stmt.query_map([workspace.as_str()], |r| {
             Ok((
-                r.get::<_, Option<String>>(2)?,
+                r.get::<_, Option<String>>(0)?,
                 r.get::<_, Option<String>>(1)?,
-                r.get::<_, Option<String>>(3)?,
+                r.get::<_, Option<String>>(2)?,
             ))
         })
         .map_err(TraceError::db)?,

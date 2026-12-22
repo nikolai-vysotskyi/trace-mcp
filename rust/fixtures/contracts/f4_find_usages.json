@@ -1,11 +1,11 @@
 {
   "_meta": {
-    "confidence": 0.55,
+    "confidence": 0.8,
     "confidence_signals": {
       "freshness": 1.0,
       "identity_match": 0.0,
       "top1_strength": 1.0,
-      "top_gap": 0.0
+      "top_gap": 1.0
     },
     "freshness": {
       "edited_uncommitted": 0,

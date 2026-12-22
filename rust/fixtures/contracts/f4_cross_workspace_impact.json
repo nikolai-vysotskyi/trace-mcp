@@ -1,12 +1,12 @@
 {
-  "consumed_by": {},
-  "cross_workspace_edges": 5,
-  "depends_on": {
+  "consumed_by": {
     "app": {
       "count": 2,
       "symbols": ["formatEmail", "signToken"]
     }
   },
+  "cross_workspace_edges": 5,
+  "depends_on": {},
   "public_api": [
     {
       "file": "src/utils/format.ts",
