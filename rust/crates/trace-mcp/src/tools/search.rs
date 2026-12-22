@@ -362,52 +362,63 @@ impl Tool for SearchTool {
             fusion,
             fusion_weights,
         };
-        let result = if effective_mode == "flat" {
+        let mut result = if effective_mode == "flat" {
             run_flat_search(&ctx.store, query, &filters, run_limit, run_offset)?
         } else {
             execute_search(&ctx.store, &options)?
         };
 
         // ── Projection ───────────────────────────────────────────────
-        let projected: Vec<ProjectedItem> = result.items.iter().map(project_item).collect();
+        let result_items_empty = result.items.is_empty();
+        let source_items = std::mem::take(&mut result.items);
+        let projected: Vec<ProjectedItem> = source_items.into_iter().map(project_item).collect();
         let mode_filtered: Vec<ProjectedItem> =
             if effective_mode == "drill" && !drill_scope.is_empty() {
+                let scope = DrillScope::new(&drill_scope);
                 projected
-                    .iter()
-                    .filter(|it| drill_matches(it, &drill_scope))
-                    .cloned()
+                    .into_iter()
+                    .filter(|it| scope.matches(it))
                     .collect()
             } else {
-                projected.clone()
+                projected
             };
         let minimal = detail_level.as_deref() == Some("minimal");
-        let item_values: Vec<Value> = if minimal {
-            mode_filtered.iter().map(compact_item_value).collect()
-        } else {
-            mode_filtered
-                .iter()
-                .map(|it| serde_json::to_value(it).unwrap_or(Value::Null))
-                .collect()
-        };
-
-        // ── Response assembly ────────────────────────────────────────
-        let mut payload = Map::new();
-        payload.insert("items".into(), Value::Array(item_values));
         let total = if effective_mode == "drill" {
             mode_filtered.len()
         } else {
             result.total
         };
+        let (item_values, bucket_values): (Vec<Value>, Option<Value>) = if minimal {
+            let buckets = if effective_mode == "tiered" {
+                Some(bucketize_values(&mode_filtered))
+            } else {
+                None
+            };
+            (
+                mode_filtered.iter().map(compact_item_value).collect(),
+                buckets,
+            )
+        } else {
+            let values: Vec<Value> = mode_filtered
+                .into_iter()
+                .map(ProjectedItem::into_value)
+                .collect();
+            let buckets = if effective_mode == "tiered" {
+                Some(bucketize_serialized(&values))
+            } else {
+                None
+            };
+            (values, buckets)
+        };
+
+        // ── Response assembly ────────────────────────────────────────
+        let mut payload = Map::new();
+        payload.insert("items".into(), Value::Array(item_values));
         payload.insert("total".into(), json!(total));
         payload.insert("search_mode".into(), json!(result.search_mode));
         payload.insert("mode".into(), json!(effective_mode));
-        if effective_mode == "tiered" {
-            let bucket_source: Vec<ProjectedItem> = mode_filtered
-                .iter()
-                .take(TIERED_TOTAL_LIMIT)
-                .cloned()
-                .collect();
-            payload.insert("buckets".into(), bucketize_values(&bucket_source));
+        if let Some(buckets) = bucket_values {
+            payload.insert("buckets".into(), buckets);
         }
         if effective_mode == "drill" {
             payload.insert("parent".into(), json!(drill_scope));
@@ -416,33 +427,32 @@ impl Tool for SearchTool {
             payload.insert("detail_level".into(), json!("minimal"));
         }
         if let Some(fusion_meta) = &result.fusion_meta {
-            let mut meta = payload
-                .get("_meta")
-                .and_then(Value::as_object)
-                .cloned()
-                .unwrap_or_default();
-            meta.insert("fusion".into(), fusion_meta.to_value());
-            payload.insert("_meta".into(), Value::Object(meta));
+            if let Some(Value::Object(meta)) = payload.get_mut("_meta") {
+                meta.insert("fusion".into(), fusion_meta.to_value());
+            } else {
+                let mut meta = Map::new();
+                meta.insert("fusion".into(), fusion_meta.to_value());
+                payload.insert("_meta".into(), Value::Object(meta));
+            }
         }
         if !result.near_misses.is_empty() {
-            let misses: Vec<Value> = result
-                .near_misses
-                .iter()
+            let misses: Vec<Value> = std::mem::take(&mut result.near_misses)
+                .into_iter()
                 .map(|m| {
-                    json!({
-                        "name": m.name,
-                        "file": m.file,
-                        "symbol_id": m.symbol_id,
-                        "distance": m.distance,
-                        "similarity": m.similarity,
-                    })
+                    let mut map = Map::new();
+                    map.insert("name".into(), Value::String(m.name));
+                    map.insert("file".into(), Value::String(m.file));
+                    map.insert("symbol_id".into(), Value::String(m.symbol_id));
+                    map.insert("distance".into(), json!(m.distance));
+                    map.insert("similarity".into(), json!(m.similarity));
+                    Value::Object(map)
                 })
                 .collect();
             payload.insert("_near_misses".into(), Value::Array(misses));
         }
 
         // ── Zero-item text fallback / negative evidence ──────────────
-        if result.items.is_empty() {
+        if result_items_empty {
             let text_max = limit.unwrap_or(DEFAULT_LIMIT as i64).clamp(0, 10) as usize;
             let (matches, total_matches) = search_text_fallback(
                 &ctx.store,
@@ -474,9 +484,14 @@ impl Tool for SearchTool {
         }
 
         // ── Freshness + confidence metadata ──────────────────────────
-        if let Some(Value::Array(items)) = payload.get("items").cloned() {
-            if !items.is_empty() {
-                let (enriched, mut summary) =
+        let has_items =
+            matches!(payload.get("items"), Some(Value::Array(items)) if !items.is_empty());
+        if has_items {
+            let (summary, confidence, repo_freshness) = {
+                let Some(Value::Array(items)) = payload.get_mut("items") else {
+                    unreachable!("has_items checked above");
+                };
+                let mut summary =
                     enrich_items_with_freshness(&ctx.store, &ctx.project_root, items)?;
                 let repo_freshness = compute_repo_freshness(&ctx.store, &ctx.project_root);
                 if let Some(repo) = &repo_freshness {
@@ -484,36 +499,21 @@ impl Tool for SearchTool {
                         summary.repo_is_stale = true;
                     }
                 }
-                let scores: Vec<f64> = enriched
+                let scores: Vec<f64> = items
                     .iter()
                     .map(|it| it.get("score").and_then(Value::as_f64).unwrap_or(0.0))
                     .collect();
-                let top_name = enriched[0].get("name").and_then(Value::as_str);
-                let top_fqn = enriched[0].get("fqn").and_then(Value::as_str);
+                let top_name = items[0].get("name").and_then(Value::as_str);
+                let top_fqn = items[0].get("fqn").and_then(Value::as_str);
                 let confidence =
                     compute_retrieval_confidence(&scores, top_name, top_fqn, query, &summary);
-                let mut meta = payload
-                    .get("_meta")
-                    .and_then(Value::as_object)
-                    .cloned()
-                    .unwrap_or_default();
-                meta.insert("freshness".into(), summary.to_value());
-                if let Some(repo) = repo_freshness {
-                    meta.insert("repo_freshness".into(), repo);
-                }
-                if let Some(conf) = confidence {
-                    meta.insert("confidence".into(), json!(conf.confidence));
-                    meta.insert(
-                        "confidence_signals".into(),
-                        json!({
-                            "top1_strength": conf.signals.top1_strength,
-                            "top_gap": conf.signals.top_gap,
-                            "identity_match": conf.signals.identity_match,
-                            "freshness": conf.signals.freshness,
-                        }),
-                    );
-                }
-                payload.insert("items".into(), Value::Array(enriched));
+                (summary, confidence, repo_freshness)
+            };
+            if let Some(Value::Object(meta)) = payload.get_mut("_meta") {
+                apply_freshness_meta(meta, &summary, repo_freshness, confidence);
+            } else {
+                let mut meta = Map::new();
+                apply_freshness_meta(&mut meta, &summary, repo_freshness, confidence);
                 payload.insert("_meta".into(), Value::Object(meta));
             }
         }
@@ -751,41 +751,94 @@ struct ProjectedItem {
     decorators: Option<Vec<String>>,
 }
 
-fn project_item(item: &ScoredItem) -> ProjectedItem {
-    let symbol = &item.symbol;
+fn project_item(item: ScoredItem) -> ProjectedItem {
+    let ScoredItem {
+        symbol,
+        file,
+        score,
+    } = item;
+    let decorators = decorators_from_metadata(symbol.metadata.as_deref());
     ProjectedItem {
-        symbol_id: symbol.symbol_id.clone(),
-        name: symbol.name.clone(),
-        kind: symbol.kind.clone(),
-        fqn: symbol.fqn.clone(),
-        signature: symbol.signature.clone(),
-        summary: symbol.summary.clone(),
-        file: item.file.path.clone(),
+        symbol_id: symbol.symbol_id,
+        name: symbol.name,
+        kind: symbol.kind,
+        fqn: symbol.fqn,
+        signature: symbol.signature,
+        summary: symbol.summary,
+        file: file.path,
         line: symbol.line_start,
-        score: round3(item.score),
-        decorators: decorators_from_metadata(symbol.metadata.as_deref()),
+        score: round3(score),
+        decorators,
+    }
+}
+
+impl ProjectedItem {
+    /// Consume a projected item into its JSON object, moving its strings
+    /// instead of cloning them through `serde_json::to_value`.
+    fn into_value(self) -> Value {
+        let mut map = Map::new();
+        map.insert("symbol_id".into(), Value::String(self.symbol_id));
+        map.insert("name".into(), Value::String(self.name));
+        map.insert("kind".into(), Value::String(self.kind));
+        if let Some(fqn) = self.fqn {
+            map.insert("fqn".into(), Value::String(fqn));
+        }
+        if let Some(signature) = self.signature {
+            map.insert("signature".into(), Value::String(signature));
+        }
+        if let Some(summary) = self.summary {
+            map.insert("summary".into(), Value::String(summary));
+        }
+        map.insert("file".into(), Value::String(self.file));
+        if let Some(line) = self.line {
+            map.insert("line".into(), Value::from(line));
+        }
+        map.insert("score".into(), Value::from(self.score));
+        if let Some(decorators) = self.decorators {
+            map.insert(
+                "decorators".into(),
+                Value::Array(decorators.into_iter().map(Value::String).collect()),
+            );
+        }
+        Value::Object(map)
     }
 }
 
 fn compact_item_value(item: &ProjectedItem) -> Value {
     let mut map = Map::new();
-    map.insert("name".into(), json!(item.name));
-    map.insert("kind".into(), json!(item.kind));
-    map.insert("file".into(), json!(item.file));
+    map.insert("name".into(), Value::String(item.name.clone()));
+    map.insert("kind".into(), Value::String(item.kind.clone()));
+    map.insert("file".into(), Value::String(item.file.clone()));
     if let Some(line) = item.line {
         map.insert("line".into(), json!(line));
     }
     Value::Object(map)
 }
 
-fn drill_matches(item: &ProjectedItem, scope: &str) -> bool {
-    if item.file == scope || item.file.starts_with(&format!("{scope}/")) {
-        return true;
+struct DrillScope {
+    scope: String,
+    slash: String,
+    colon: String,
+}
+
+impl DrillScope {
+    fn new(scope: &str) -> Self {
+        Self {
+            scope: scope.to_string(),
+            slash: format!("{scope}/"),
+            colon: format!("{scope}:"),
+        }
     }
-    if item.file.starts_with(scope) {
-        return true;
+
+    fn matches(&self, item: &ProjectedItem) -> bool {
+        if item.file == self.scope || item.file.starts_with(&self.slash) {
+            return true;
+        }
+        if item.file.starts_with(&self.scope) {
+            return true;
+        }
+        item.symbol_id == self.scope || item.symbol_id.starts_with(&self.colon)
     }
-    item.symbol_id == scope || item.symbol_id.starts_with(&format!("{scope}:"))
 }
 
 // ── Mode selection ──────────────────────────────────────────────────────────
@@ -914,16 +967,10 @@ fn execute_search(store: &Store, options: &SearchOptions) -> Result<SearchResult
             spread
         }
     };
-    let candidates: Vec<(String, f64)> = fts_results
+    let candidate_symbol_ids: Vec<String> = fts_results
         .iter()
-        .map(|r| {
-            (
-                r.symbol_id_str.clone(),
-                1.0 - (r.rank - min_rank) / rank_spread,
-            )
-        })
+        .map(|r| r.symbol_id_str.clone())
         .collect();
-    let candidate_symbol_ids: Vec<String> = candidates.iter().map(|(id, _)| id.clone()).collect();
     let symbol_map = store_search::get_symbols_by_symbol_ids(conn, &candidate_symbol_ids)?;
 
     let mut file_ids: Vec<i64> = Vec::new();
@@ -941,11 +988,17 @@ fn execute_search(store: &Store, options: &SearchOptions) -> Result<SearchResult
         .map(|(_, max)| max.max(0.001))
         .unwrap_or(0.001);
 
+    struct RankedRef<'a> {
+        symbol: &'a SymbolRow,
+        file: &'a FileRow,
+        score: f64,
+    }
     let now = SystemTime::now();
     let drop_module_bodies = !store_search::query_wants_module_bodies(&options.query);
-    let mut scored: Vec<ScoredItem> = Vec::new();
-    for (symbol_id_str, relevance) in &candidates {
-        let Some(symbol) = symbol_map.get(symbol_id_str) else {
+    let query_lower = options.query.to_lowercase();
+    let mut ranked: Vec<RankedRef<'_>> = Vec::with_capacity(fts_results.len());
+    for r in &fts_results {
+        let Some(symbol) = symbol_map.get(&r.symbol_id_str) else {
             continue;
         };
         if drop_module_bodies && store_search::is_module_body_name(&symbol.name) {
@@ -963,24 +1016,31 @@ fn execute_search(store: &Store, options: &SearchOptions) -> Result<SearchResult
             .unwrap_or(0.0);
         let recency = compute_recency(&file.indexed_at, now);
         let type_bonus = get_type_bonus(&symbol.kind);
-        let identity = compute_identity_score(&options.query, &symbol.name, symbol.fqn.as_deref());
-        let score = hybrid_score(*relevance, pr, recency, type_bonus, identity);
-        scored.push(ScoredItem {
-            symbol: symbol.clone(),
-            file: file.clone(),
+        let relevance = 1.0 - (r.rank - min_rank) / rank_spread;
+        let identity =
+            compute_identity_score_with_lower(&query_lower, &symbol.name, symbol.fqn.as_deref());
+        let score = hybrid_score(relevance, pr, recency, type_bonus, identity);
+        ranked.push(RankedRef {
+            symbol,
+            file,
             score,
         });
     }
-    scored.sort_by(|a, b| {
+    ranked.sort_by(|a, b| {
         b.score
             .partial_cmp(&a.score)
             .unwrap_or(std::cmp::Ordering::Equal)
     });
-    let total = scored.len();
-    let items: Vec<ScoredItem> = scored
+    let total = ranked.len();
+    let items: Vec<ScoredItem> = ranked
         .into_iter()
         .skip(options.offset)
         .take(options.limit)
+        .map(|c| ScoredItem {
+            symbol: c.symbol.clone(),
+            file: c.file.clone(),
+            score: c.score,
+        })
         .collect();
 
     if items.is_empty() && !options.fuzzy {
@@ -1050,7 +1110,9 @@ fn run_flat_search(
         }
     };
 
-    let mut items: Vec<ScoredItem> = Vec::new();
+    let has_metadata_filter = filters.has_metadata_filter();
+    let mut total = 0usize;
+    let mut items: Vec<ScoredItem> = Vec::with_capacity(limit.min(64));
     for r in &fts_results {
         let Some(symbol) = symbol_map.get(&r.symbol_id) else {
             continue;
@@ -1058,18 +1120,19 @@ fn run_flat_search(
         let Some(file) = file_map.get(&symbol.file_id) else {
             continue;
         };
-        if filters.has_metadata_filter() && !metadata_passes(symbol.metadata.as_deref(), filters) {
+        if has_metadata_filter && !metadata_passes(symbol.metadata.as_deref(), filters) {
             continue;
         }
-        let score = 1.0 - (r.rank - min_rank) / rank_spread;
-        items.push(ScoredItem {
-            symbol: symbol.clone(),
-            file: file.clone(),
-            score,
-        });
+        if total >= offset && items.len() < limit {
+            let score = 1.0 - (r.rank - min_rank) / rank_spread;
+            items.push(ScoredItem {
+                symbol: symbol.clone(),
+                file: file.clone(),
+                score,
+            });
+        }
+        total += 1;
     }
-    let total = items.len();
-    let items = items.into_iter().skip(offset).take(limit).collect();
     Ok(SearchResult {
         items,
         total,
@@ -1123,7 +1186,9 @@ fn run_fuzzy_search(
     }
     let file_map = store_search::get_files_by_ids(conn, &file_ids)?;
 
-    let mut items: Vec<ScoredItem> = Vec::new();
+    let query_char_count = query.chars().count();
+    let mut total = 0usize;
+    let mut items: Vec<ScoredItem> = Vec::with_capacity(limit.min(64));
     for m in &matches {
         let Some(symbol) = symbol_map.get(&m.symbol_id) else {
             continue;
@@ -1131,21 +1196,22 @@ fn run_fuzzy_search(
         let Some(file) = file_map.get(&m.file_id) else {
             continue;
         };
-        let max_name = query.chars().count().max(m.name.chars().count()) as f64;
-        let edit_score = if max_name > 0.0 {
-            1.0 - m.edit_distance as f64 / max_name
-        } else {
-            0.0
-        };
-        let score = 0.6 * m.similarity + 0.4 * edit_score;
-        items.push(ScoredItem {
-            symbol: symbol.clone(),
-            file: file.clone(),
-            score,
-        });
+        if total >= offset && items.len() < limit {
+            let max_name = query_char_count.max(m.name.chars().count()) as f64;
+            let edit_score = if max_name > 0.0 {
+                1.0 - m.edit_distance as f64 / max_name
+            } else {
+                0.0
+            };
+            let score = 0.6 * m.similarity + 0.4 * edit_score;
+            items.push(ScoredItem {
+                symbol: symbol.clone(),
+                file: file.clone(),
+                score,
+            });
+        }
+        total += 1;
     }
-    let total = items.len();
-    let items = items.into_iter().skip(offset).take(limit).collect();
     Ok(SearchResult {
         items,
         total,
@@ -1173,10 +1239,11 @@ fn find_near_misses(store: &Store, query: &str, filters: &SearchFilters) -> Resu
     if wider.is_empty() {
         return Ok(Vec::new());
     }
+    let query_char_count = query.chars().count();
     let mut ranked: Vec<(&store_search::FuzzyMatch, f64)> = wider
         .iter()
         .map(|m| {
-            let max_name = query.chars().count().max(m.name.chars().count()) as f64;
+            let max_name = query_char_count.max(m.name.chars().count()) as f64;
             let edit_score = if max_name > 0.0 {
                 1.0 - m.edit_distance as f64 / max_name
             } else {
@@ -1282,13 +1349,13 @@ fn run_fusion_search(store: &Store, options: &SearchOptions) -> Result<SearchRes
     let _ = use_ai;
 
     // Collect candidate ids in insertion order.
-    let mut candidate_id_strs: Vec<String> = Vec::new();
-    let mut candidate_id_str_set: HashSet<String> = HashSet::new();
+    let mut candidate_id_strs: Vec<&str> = Vec::new();
+    let mut candidate_id_str_set: HashSet<&str> = HashSet::new();
     let mut candidate_num_ids: Vec<i64> = Vec::new();
     let mut candidate_num_set: HashSet<i64> = HashSet::new();
     for r in &fts_results {
-        if candidate_id_str_set.insert(r.symbol_id_str.clone()) {
-            candidate_id_strs.push(r.symbol_id_str.clone());
+        if candidate_id_str_set.insert(r.symbol_id_str.as_str()) {
+            candidate_id_strs.push(r.symbol_id_str.as_str());
         }
         if candidate_num_set.insert(r.symbol_id) {
             candidate_num_ids.push(r.symbol_id);
@@ -1301,15 +1368,15 @@ fn run_fusion_search(store: &Store, options: &SearchOptions) -> Result<SearchRes
     }
 
     let symbol_by_id = store_search::get_symbols_by_ids(conn, &candidate_num_ids)?;
-    let mut all_symbols: Vec<SymbolRow> = symbol_by_id.values().cloned().collect();
+    let mut all_symbols: Vec<&SymbolRow> = symbol_by_id.values().collect();
     all_symbols.sort_by_key(|s| s.id);
-    let mut symbol_by_id_str: HashMap<String, SymbolRow> = HashMap::new();
+    let mut symbol_by_id_str: HashMap<&str, &SymbolRow> = HashMap::with_capacity(all_symbols.len());
     for symbol in &all_symbols {
-        symbol_by_id_str.insert(symbol.symbol_id.clone(), symbol.clone());
+        symbol_by_id_str.insert(symbol.symbol_id.as_str(), *symbol);
     }
     for symbol in &all_symbols {
-        if candidate_id_str_set.insert(symbol.symbol_id.clone()) {
-            candidate_id_strs.push(symbol.symbol_id.clone());
+        if candidate_id_str_set.insert(symbol.symbol_id.as_str()) {
+            candidate_id_strs.push(symbol.symbol_id.as_str());
         }
     }
 
@@ -1325,15 +1392,15 @@ fn run_fusion_search(store: &Store, options: &SearchOptions) -> Result<SearchRes
     let node_map = store_search::get_node_ids_batch(conn, "symbol", &numeric_ids)?;
 
     let drop_module_bodies = !store_search::query_wants_module_bodies(&options.query);
-    struct ValidCandidate {
-        id: String,
-        symbol: SymbolRow,
-        file: FileRow,
+    struct ValidCandidate<'a> {
+        id: &'a str,
+        symbol: &'a SymbolRow,
+        file: &'a FileRow,
         node_id: Option<i64>,
     }
-    let mut valid_candidates: Vec<ValidCandidate> = Vec::new();
-    for id in &candidate_id_strs {
-        let Some(symbol) = symbol_by_id_str.get(id) else {
+    let mut valid_candidates: Vec<ValidCandidate<'_>> = Vec::new();
+    for &id in &candidate_id_strs {
+        let Some(&symbol) = symbol_by_id_str.get(id) else {
             continue;
         };
         if !metadata_passes(symbol.metadata.as_deref(), &options.filters) {
@@ -1346,9 +1413,9 @@ fn run_fusion_search(store: &Store, options: &SearchOptions) -> Result<SearchRes
             continue;
         };
         valid_candidates.push(ValidCandidate {
-            id: id.clone(),
-            symbol: symbol.clone(),
-            file: file.clone(),
+            id,
+            symbol,
+            file,
             node_id: node_map.get(&symbol.id).copied(),
         });
     }
@@ -1374,11 +1441,11 @@ fn run_fusion_search(store: &Store, options: &SearchOptions) -> Result<SearchRes
     }
 
     // Lexical channel: FTS rank order for symbols that resolved.
-    let lexical_items: Vec<ChannelItem> = fts_results
+    let lexical_items: Vec<ChannelItem<'_>> = fts_results
         .iter()
-        .filter(|r| symbol_by_id_str.contains_key(&r.symbol_id_str))
+        .filter(|r| symbol_by_id_str.contains_key(r.symbol_id_str.as_str()))
         .map(|r| ChannelItem {
-            id: r.symbol_id_str.clone(),
+            id: r.symbol_id_str.as_str(),
             raw_score: Some(r.rank),
         })
         .collect();
@@ -1387,7 +1454,7 @@ fn run_fusion_search(store: &Store, options: &SearchOptions) -> Result<SearchRes
     let max_pr = min_max(pagerank.values().copied())
         .map(|(_, max)| max.max(0.001))
         .unwrap_or(0.001);
-    let mut structural_items: Vec<ChannelItem> = valid_candidates
+    let mut structural_items: Vec<ChannelItem<'_>> = valid_candidates
         .iter()
         .map(|c| {
             let raw = c
@@ -1395,7 +1462,7 @@ fn run_fusion_search(store: &Store, options: &SearchOptions) -> Result<SearchRes
                 .map(|node_id| pagerank.get(&node_id).copied().unwrap_or(0.0) / max_pr)
                 .unwrap_or(0.0);
             ChannelItem {
-                id: c.id.clone(),
+                id: c.id,
                 raw_score: Some(raw),
             }
         })
@@ -1409,16 +1476,20 @@ fn run_fusion_search(store: &Store, options: &SearchOptions) -> Result<SearchRes
     });
 
     // Similarity channel: empty without an AI provider.
-    let similarity_items: Vec<ChannelItem> = Vec::new();
+    let similarity_items: Vec<ChannelItem<'_>> = Vec::new();
 
     // Identity channel: name/FQN match quality over valid candidates.
-    let mut identity_items: Vec<ChannelItem> = valid_candidates
+    let query_lower = options.query.to_lowercase();
+    let mut identity_items: Vec<ChannelItem<'_>> = valid_candidates
         .iter()
         .map(|c| {
-            let raw =
-                compute_identity_score(&options.query, &c.symbol.name, c.symbol.fqn.as_deref());
+            let raw = compute_identity_score_with_lower(
+                &query_lower,
+                &c.symbol.name,
+                c.symbol.fqn.as_deref(),
+            );
             ChannelItem {
-                id: c.id.clone(),
+                id: c.id,
                 raw_score: Some(raw),
             }
         })
@@ -1431,7 +1502,7 @@ fn run_fusion_search(store: &Store, options: &SearchOptions) -> Result<SearchRes
             .unwrap_or(std::cmp::Ordering::Equal)
     });
 
-    let mut channels: Vec<(Channel, Vec<ChannelItem>)> = Vec::new();
+    let mut channels: Vec<(Channel, Vec<ChannelItem<'_>>)> = Vec::new();
     channels.push((Channel::Lexical, lexical_items));
     channels.push((Channel::Structural, structural_items));
     if !similarity_items.is_empty() {
@@ -1466,25 +1537,23 @@ fn run_fusion_search(store: &Store, options: &SearchOptions) -> Result<SearchRes
     let candidate_index: HashMap<&str, usize> = valid_candidates
         .iter()
         .enumerate()
-        .map(|(i, c)| (c.id.as_str(), i))
+        .map(|(i, c)| (c.id, i))
         .collect();
-    let mut scored: Vec<ScoredItem> = Vec::new();
+    let mut total = 0usize;
+    let mut items: Vec<ScoredItem> = Vec::with_capacity(options.limit.min(64));
     for (id, score) in fused {
-        if let Some(&idx) = candidate_index.get(id.as_str()) {
-            let c = &valid_candidates[idx];
-            scored.push(ScoredItem {
-                symbol: c.symbol.clone(),
-                file: c.file.clone(),
-                score,
-            });
+        if let Some(&idx) = candidate_index.get(id) {
+            if total >= options.offset && items.len() < options.limit {
+                let c = &valid_candidates[idx];
+                items.push(ScoredItem {
+                    symbol: c.symbol.clone(),
+                    file: c.file.clone(),
+                    score,
+                });
+            }
+            total += 1;
         }
     }
-    let total = scored.len();
-    let items = scored
-        .into_iter()
-        .skip(options.offset)
-        .take(options.limit)
-        .collect();
     Ok(SearchResult {
         items,
         total,
@@ -1513,15 +1582,15 @@ enum Channel {
 }
 
 #[derive(Debug, Clone)]
-struct ChannelItem {
-    id: String,
+struct ChannelItem<'a> {
+    id: &'a str,
     raw_score: Option<f64>,
 }
 
-fn signal_fusion(
-    channels: &[(Channel, Vec<ChannelItem>)],
+fn signal_fusion<'a>(
+    channels: &[(Channel, Vec<ChannelItem<'a>>)],
     weights_override: Option<FusionWeights>,
-) -> Vec<(String, f64)> {
+) -> Vec<(&'a str, f64)> {
     let default_weights = weights_override.unwrap_or_default();
     let raw_weight = |channel: Channel| match channel {
         Channel::Lexical => default_weights.lexical,
@@ -1530,7 +1599,7 @@ fn signal_fusion(
         Channel::Identity => default_weights.identity,
     };
 
-    let active: Vec<&(Channel, Vec<ChannelItem>)> = channels
+    let active: Vec<&(Channel, Vec<ChannelItem<'a>>)> = channels
         .iter()
         .filter(|(_, items)| !items.is_empty())
         .collect();
@@ -1554,31 +1623,31 @@ fn signal_fusion(
     }
 
     // Rank maps: id → (0-based rank, raw score)
-    type RankMap = HashMap<String, (usize, Option<f64>)>;
-    let mut rank_maps: Vec<(Channel, RankMap)> = Vec::new();
+    type RankMap<'a> = HashMap<&'a str, (usize, Option<f64>)>;
+    let mut rank_maps: Vec<(Channel, RankMap<'a>)> = Vec::new();
     for (channel, items) in &active {
         let mut map = HashMap::new();
         for (rank, item) in items.iter().enumerate() {
-            map.insert(item.id.clone(), (rank, item.raw_score));
+            map.insert(item.id, (rank, item.raw_score));
         }
         rank_maps.push((*channel, map));
     }
 
-    let mut all_ids: Vec<String> = Vec::new();
-    let mut seen: HashSet<String> = HashSet::new();
+    let mut all_ids: Vec<&'a str> = Vec::new();
+    let mut seen: HashSet<&'a str> = HashSet::new();
     for (_, items) in &active {
         for item in items {
-            if seen.insert(item.id.clone()) {
-                all_ids.push(item.id.clone());
+            if seen.insert(item.id) {
+                all_ids.push(item.id);
             }
         }
     }
 
-    let mut results: Vec<(String, f64)> = Vec::new();
+    let mut results: Vec<(&'a str, f64)> = Vec::new();
     for id in all_ids {
         let mut score = 0.0;
         for (channel, map) in &rank_maps {
-            if let Some((rank, _)) = map.get(&id) {
+            if let Some((rank, _)) = map.get(id) {
                 let w = weights.get(channel).copied().unwrap_or(0.0);
                 score += w * (1.0 / (RRF_K + *rank as f64));
             }
@@ -1653,53 +1722,77 @@ fn run_named_search_mode(
         }
     };
 
+    // Resolve symbols/files in batches instead of two queries per hit.
+    let conn = store.connection();
+    let symbol_ids: Vec<String> = raw.iter().map(|item| item.id.clone()).collect();
+    let symbol_by_symbol_id = store_search::get_symbols_by_symbol_ids(conn, &symbol_ids)?;
+    let mut numeric_ids: Vec<i64> = Vec::new();
+    let mut numeric_set: HashSet<i64> = HashSet::new();
+    for item in &raw {
+        if symbol_by_symbol_id.contains_key(&item.id) {
+            continue;
+        }
+        if !item.id.is_empty() && item.id.chars().all(|c| c.is_ascii_digit()) {
+            if let Ok(numeric) = item.id.parse::<i64>() {
+                if numeric_set.insert(numeric) {
+                    numeric_ids.push(numeric);
+                }
+            }
+        }
+    }
+    let symbol_by_id = store_search::get_symbols_by_ids(conn, &numeric_ids)?;
+    let mut file_ids: Vec<i64> = Vec::new();
+    let mut seen_files: HashSet<i64> = HashSet::new();
+    for row in symbol_by_symbol_id.values().chain(symbol_by_id.values()) {
+        if seen_files.insert(row.file_id) {
+            file_ids.push(row.file_id);
+        }
+    }
+    let file_map = store_search::get_files_by_ids(conn, &file_ids)?;
+
     let drop_module_bodies = !store_search::query_wants_module_bodies(query);
-    let mut items: Vec<Value> = Vec::new();
+    let mut items: Vec<Value> = Vec::with_capacity(raw.len());
     for item in raw {
-        let (row, file_path) = resolve_named_row(store, &item.id)?;
-        let name = row.as_ref().map(|r| r.name.clone());
+        let row = match symbol_by_symbol_id.get(&item.id) {
+            Some(row) => Some(row),
+            None => {
+                let numeric = if !item.id.is_empty() && item.id.chars().all(|c| c.is_ascii_digit())
+                {
+                    item.id.parse::<i64>().ok()
+                } else {
+                    None
+                };
+                numeric.and_then(|id| symbol_by_id.get(&id))
+            }
+        };
         if drop_module_bodies {
-            if let Some(name) = &name {
-                if store_search::is_module_body_name(name) {
+            if let Some(row) = row {
+                if store_search::is_module_body_name(&row.name) {
                     continue;
                 }
             }
         }
         let mut map = Map::new();
-        map.insert("symbol_id".into(), json!(item.id));
-        if let Some(name) = name {
-            map.insert("name".into(), json!(name));
-        }
-        if let Some(file) = file_path {
-            map.insert("file".into(), json!(file));
-        }
-        if let Some(line) = row.as_ref().and_then(|r| r.line_start) {
-            map.insert("line".into(), json!(line));
+        map.insert("symbol_id".into(), Value::String(item.id));
+        if let Some(row) = row {
+            map.insert("name".into(), Value::String(row.name.clone()));
+            if let Some(file) = file_map.get(&row.file_id) {
+                map.insert("file".into(), Value::String(file.path.clone()));
+            }
+            if let Some(line) = row.line_start {
+                map.insert("line".into(), Value::from(line));
+            }
         }
         map.insert("score".into(), json!(item.score));
         if let Some(snippet) = item.summary_snippet {
             if !snippet.is_empty() {
-                map.insert("snippet".into(), json!(snippet));
+                map.insert("snippet".into(), Value::String(snippet));
             }
         }
         items.push(Value::Object(map));
     }
     let total = items.len();
     Ok((items, total))
-}
-
-fn resolve_named_row(store: &Store, id: &str) -> Result<(Option<SymbolRow>, Option<String>)> {
-    let mut row = store.get_symbol_by_symbol_id(id)?;
-    if row.is_none() && !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()) {
-        if let Ok(numeric) = id.parse::<i64>() {
-            row = store.get_symbol_by_id(numeric)?;
-        }
-    }
-    let file_path = match &row {
-        Some(symbol) => store.get_file_by_id(symbol.file_id)?.map(|file| file.path),
-        None => None,
-    };
-    Ok((row, file_path))
 }
 
 fn named_lexical(store: &Store, query: &str, limit: Option<i64>) -> Result<Vec<NamedRaw>> {
@@ -1709,6 +1802,7 @@ fn named_lexical(store: &Store, query: &str, limit: Option<i64>) -> Result<Vec<N
         return Ok(Vec::new());
     }
     let limit = limit.unwrap_or(DEFAULT_LIMIT as i64).max(1) as usize;
+    let limit = limit.min(DEFAULT_LIMIT);
     let rows =
         store_search::search_fts(conn, text, limit, 0, &store_search::FtsFilters::default())?;
     let mut out: Vec<NamedRaw> = rows
@@ -1738,7 +1832,6 @@ fn named_hybrid(store: &Store, query: &str, limit: Option<i64>) -> Result<Vec<Na
 }
 
 fn fuse_rrf(lexical: &[NamedRaw], semantic: &[NamedRaw], k: f64) -> Vec<NamedRaw> {
-    let mut order: Vec<String> = Vec::new();
     let mut index: HashMap<String, usize> = HashMap::new();
     let mut out: Vec<NamedRaw> = Vec::new();
     let mut add = |item: &NamedRaw, rank: usize, out: &mut Vec<NamedRaw>| {
@@ -1746,8 +1839,7 @@ fn fuse_rrf(lexical: &[NamedRaw], semantic: &[NamedRaw], k: f64) -> Vec<NamedRaw
         if let Some(&idx) = index.get(&item.id) {
             out[idx].score += score;
         } else {
-            index.insert(item.id.clone(), order.len());
-            order.push(item.id.clone());
+            index.insert(item.id.clone(), out.len());
             out.push(NamedRaw {
                 id: item.id.clone(),
                 score,
@@ -1776,8 +1868,10 @@ fn named_summary(store: &Store, query: &str, limit: Option<i64>) -> Result<Vec<N
     }
     let limit = limit.unwrap_or(DEFAULT_LIMIT as i64).max(1);
     let mut lexical = named_lexical(store, text, Some(limit))?;
+    let symbol_ids: Vec<String> = lexical.iter().map(|item| item.id.clone()).collect();
+    let mut symbol_map = store_search::get_symbols_by_symbol_ids(store.connection(), &symbol_ids)?;
     for item in &mut lexical {
-        if let Some(row) = store.get_symbol_by_symbol_id(&item.id)? {
+        if let Some(row) = symbol_map.remove(&item.id) {
             if let Some(summary) = row.summary {
                 if !summary.is_empty() {
                     item.summary_snippet = Some(summary);
@@ -1895,22 +1989,24 @@ fn named_graph_completion(store: &Store, query: &str) -> Result<Vec<NamedRaw>> {
         .collect();
 
     if GRAPH_COMPLETION_HOP_LIMIT > 0 {
-        for seed in &raw_items.clone() {
+        let seed_count = raw_items.len();
+        for i in 0..seed_count {
+            let seed_id = raw_items[i].id.clone();
+            let seed_score = raw_items[i].score;
             let walk = store_search::traverse_outgoing(
                 conn,
-                &seed.id,
+                &seed_id,
                 GRAPH_COMPLETION_HOP_LIMIT,
                 GRAPH_COMPLETION_EXPAND_PER_SEED + 1,
             )?;
-            let neighbours: Vec<_> = walk
+            for neighbour in walk
                 .into_iter()
                 .filter(|n| n.depth > 0 && n.kind == "symbol")
                 .take(GRAPH_COMPLETION_EXPAND_PER_SEED)
-                .collect();
-            for neighbour in neighbours {
+            {
                 raw_items.push(GraphItem {
                     id: neighbour.id,
-                    score: seed.score * EXPANSION_PENALTY,
+                    score: seed_score * EXPANSION_PENALTY,
                 });
             }
         }
@@ -1920,21 +2016,19 @@ fn named_graph_completion(store: &Store, query: &str) -> Result<Vec<NamedRaw>> {
     let mut best_order: Vec<String> = Vec::new();
     let mut best: HashMap<String, f64> = HashMap::new();
     for item in raw_items {
-        match best.get(&item.id) {
-            None => {
-                best_order.push(item.id.clone());
-                best.insert(item.id, item.score);
+        if let Some(prev) = best.get_mut(&item.id) {
+            if item.score > *prev {
+                *prev = item.score;
             }
-            Some(prev) if item.score > *prev => {
-                best.insert(item.id, item.score);
-            }
-            _ => {}
+        } else {
+            best_order.push(item.id.clone());
+            best.insert(item.id, item.score);
         }
     }
     let mut out: Vec<NamedRaw> = best_order
         .into_iter()
         .map(|id| NamedRaw {
-            score: best.get(&id).copied().unwrap_or(0.0),
+            score: best.remove(&id).unwrap_or(0.0),
             id,
             summary_snippet: None,
         })
@@ -2021,63 +2115,76 @@ fn hybrid_score(
 }
 
 fn split_segments(name: &str) -> Vec<String> {
-    let mut split_camel = String::with_capacity(name.len());
-    let chars: Vec<char> = name.chars().collect();
-    for (i, ch) in chars.iter().enumerate() {
-        if i > 0 && chars[i - 1].is_ascii_lowercase() && ch.is_ascii_uppercase() {
-            split_camel.push('_');
+    const SEPARATORS: [char; 7] = ['_', '-', '.', ':', '#', '/', ' '];
+    let mut out: Vec<String> = Vec::new();
+    let mut segment = String::new();
+    let mut prev: Option<char> = None;
+    let finish = |segment: &mut String, out: &mut Vec<String>| {
+        if !segment.is_empty() {
+            out.push(segment.to_lowercase());
+            segment.clear();
         }
-        split_camel.push(*ch);
+    };
+    for ch in name.chars() {
+        if SEPARATORS.contains(&ch) {
+            finish(&mut segment, &mut out);
+        } else {
+            if let Some(previous) = prev {
+                if previous.is_ascii_lowercase() && ch.is_ascii_uppercase() {
+                    finish(&mut segment, &mut out);
+                }
+            }
+            segment.push(ch);
+        }
+        prev = Some(ch);
     }
-    split_camel
-        .split(['_', '-', '.', ':', '#', '/', ' '])
-        .filter(|s| !s.is_empty())
-        .map(|s| s.to_lowercase())
-        .collect()
+    finish(&mut segment, &mut out);
+    out
 }
 
+#[cfg(test)]
 fn compute_identity_score(query: &str, symbol_name: &str, symbol_fqn: Option<&str>) -> f64 {
     let q = query.to_lowercase();
+    compute_identity_score_with_lower(&q, symbol_name, symbol_fqn)
+}
+
+fn compute_identity_score_with_lower(q: &str, symbol_name: &str, symbol_fqn: Option<&str>) -> f64 {
     if q.is_empty() {
         // Defensive: query is schema-validated non-empty, but match TS defaults.
         return 0.0;
     }
     let name = symbol_name.to_lowercase();
     let fqn_lower = symbol_fqn.unwrap_or("").to_lowercase();
-    if name == q {
+    if name.as_str() == q {
         return 1.0;
     }
-    if fqn_lower == q {
+    if fqn_lower.as_str() == q {
         return 1.0;
     }
-    if !fqn_lower.is_empty() && fqn_lower.ends_with(&q) {
+    if !fqn_lower.is_empty() && fqn_lower.ends_with(q) {
         return 0.9;
     }
-    if name.starts_with(&q) {
+    if name.starts_with(q) {
         return 0.8;
     }
     let segments = split_segments(symbol_name);
-    if segments.contains(&q) {
+    if segments.iter().any(|s| s.as_str() == q) {
         return 0.7;
     }
-    if let Some(fqn) = symbol_fqn {
-        let fqn_segments: Vec<String> = fqn
-            .to_lowercase()
+    if symbol_fqn.is_some()
+        && fqn_lower
             .split([':', '#', '.', '/', '-'])
-            .filter(|s| !s.is_empty())
-            .map(|s| s.to_string())
-            .collect();
-        if fqn_segments.contains(&q) {
-            return 0.6;
-        }
+            .any(|s| !s.is_empty() && s == q)
+    {
+        return 0.6;
     }
-    if segments.iter().any(|s| s.starts_with(&q)) {
+    if segments.iter().any(|s| s.starts_with(q)) {
         return 0.5;
     }
-    if name.contains(&q) {
+    if name.contains(q) {
         return 0.3;
     }
-    if fqn_lower.contains(&q) {
+    if fqn_lower.contains(q) {
         return 0.2;
     }
     0.0
@@ -2225,16 +2332,13 @@ fn exact_item_value(symbol: &SymbolRow, file: &FileRow) -> Value {
 
 // ── Response shaping / tiered buckets ───────────────────────────────────────
 
-fn bucketize_values(items: &[ProjectedItem]) -> Value {
-    let full: Vec<Value> = items
-        .iter()
-        .map(|it| serde_json::to_value(it).unwrap_or(Value::Null))
-        .collect();
+fn bucketize_serialized(items: &[Value]) -> Value {
+    let source = &items[..items.len().min(TIERED_TOTAL_LIMIT)];
     let slice = |start: usize, len: usize| -> Value {
-        if start >= full.len() {
+        if start >= source.len() {
             Value::Array(Vec::new())
         } else {
-            Value::Array(full[start..start.saturating_add(len).min(full.len())].to_vec())
+            Value::Array(source[start..start.saturating_add(len).min(source.len())].to_vec())
         }
     };
     json!({
@@ -2242,6 +2346,15 @@ fn bucketize_values(items: &[ProjectedItem]) -> Value {
         "medium": slice(TIERED_HIGH, TIERED_MEDIUM),
         "low": slice(TIERED_HIGH + TIERED_MEDIUM, TIERED_LOW),
     })
+}
+
+fn bucketize_values(items: &[ProjectedItem]) -> Value {
+    let full: Vec<Value> = items
+        .iter()
+        .take(TIERED_TOTAL_LIMIT)
+        .map(|it| serde_json::to_value(it).unwrap_or(Value::Null))
+        .collect();
+    bucketize_serialized(&full)
 }
 
 // ── Freshness & confidence ──────────────────────────────────────────────────
@@ -2294,26 +2407,28 @@ fn missing_file_freshness(root: &Path, relative: &str) -> &'static str {
 fn enrich_items_with_freshness(
     store: &Store,
     root: &Path,
-    items: Vec<Value>,
-) -> Result<(Vec<Value>, FreshnessSummary)> {
+    items: &mut [Value],
+) -> Result<FreshnessSummary> {
     let conn = store.connection();
     let mut unique_paths: Vec<String> = Vec::new();
-    let mut seen = HashSet::new();
-    for item in &items {
-        if let Some(path) = item.get("file").and_then(Value::as_str) {
-            if seen.insert(path.to_string()) {
-                unique_paths.push(path.to_string());
+    {
+        let mut seen: HashSet<&str> = HashSet::new();
+        for item in items.iter() {
+            if let Some(path) = item.get("file").and_then(Value::as_str) {
+                if seen.insert(path) {
+                    unique_paths.push(path.to_string());
+                }
             }
         }
     }
     let file_map = store_search::get_files_by_paths(conn, &unique_paths)?;
-    let mut levels: HashMap<String, &'static str> = HashMap::new();
+    let mut levels: HashMap<&str, &'static str> = HashMap::with_capacity(unique_paths.len());
     for path in &unique_paths {
         let level = match file_map.get(path) {
             Some(file) => compute_file_freshness(root, file),
             None => missing_file_freshness(root, path),
         };
-        levels.insert(path.clone(), level);
+        levels.insert(path.as_str(), level);
     }
 
     let mut summary = FreshnessSummary {
@@ -2322,8 +2437,7 @@ fn enrich_items_with_freshness(
         stale_index: 0,
         repo_is_stale: false,
     };
-    let mut enriched: Vec<Value> = Vec::with_capacity(items.len());
-    for item in items {
+    for item in items.iter_mut() {
         let level = item
             .get("file")
             .and_then(Value::as_str)
@@ -2334,12 +2448,36 @@ fn enrich_items_with_freshness(
             "stale_index" => summary.stale_index += 1,
             _ => summary.fresh += 1,
         }
-        let mut map = item.as_object().cloned().unwrap_or_default();
-        map.insert("_freshness".into(), json!(level));
-        enriched.push(Value::Object(map));
+        if let Some(map) = item.as_object_mut() {
+            map.insert("_freshness".into(), json!(level));
+        }
     }
     summary.repo_is_stale = summary.edited_uncommitted + summary.stale_index > 0;
-    Ok((enriched, summary))
+    Ok(summary)
+}
+
+fn apply_freshness_meta(
+    meta: &mut Map<String, Value>,
+    summary: &FreshnessSummary,
+    repo_freshness: Option<Value>,
+    confidence: Option<RetrievalConfidence>,
+) {
+    meta.insert("freshness".into(), summary.to_value());
+    if let Some(repo) = repo_freshness {
+        meta.insert("repo_freshness".into(), repo);
+    }
+    if let Some(conf) = confidence {
+        meta.insert("confidence".into(), json!(conf.confidence));
+        meta.insert(
+            "confidence_signals".into(),
+            json!({
+                "top1_strength": conf.signals.top1_strength,
+                "top_gap": conf.signals.top_gap,
+                "identity_match": conf.signals.identity_match,
+                "freshness": conf.signals.freshness,
+            }),
+        );
+    }
 }
 
 fn compute_repo_freshness(store: &Store, root: &Path) -> Option<Value> {
@@ -2799,12 +2937,35 @@ fn search_text_fallback(
     })
 }
 
+/// Character index of the first case-insensitive occurrence of `query_lower`
+/// in `line`. ASCII lines/queries take an allocation-free byte scan; other
+/// input falls back to exactly matching `line.to_lowercase().find(query_lower)`.
+fn find_lowercase_char_index(line: &str, query_lower: &str) -> Option<usize> {
+    if query_lower.is_empty() {
+        return None;
+    }
+    if line.is_ascii() && query_lower.is_ascii() {
+        let bytes = line.as_bytes();
+        let needle = query_lower.as_bytes();
+        if needle.len() > bytes.len() {
+            return None;
+        }
+        return bytes
+            .windows(needle.len())
+            .position(|window| window.eq_ignore_ascii_case(needle));
+    }
+    let lower = line.to_lowercase();
+    let byte_index = lower.find(query_lower)?;
+    Some(lower[..byte_index].chars().count())
+}
+
 fn run_search_text_fallback(req: &TextFallbackRequest<'_>) -> Result<(Vec<Value>, usize)> {
     let started = Instant::now();
     let budget_expired = || started.elapsed() >= req.budget;
     let conn = req.store.connection();
     let files = store_search::files_for_text_search(conn, req.language)?;
     let query_lower = req.query.to_lowercase();
+    let query_char_count = req.query.chars().count();
 
     let mut matches: Vec<Value> = Vec::new();
     let mut total_matches = 0usize;
@@ -2833,7 +2994,7 @@ fn run_search_text_fallback(req: &TextFallbackRequest<'_>) -> Result<(Vec<Value>
         let Ok(bytes) = std::fs::read(&abs) else {
             continue;
         };
-        let content = String::from_utf8_lossy(&bytes).into_owned();
+        let content = String::from_utf8_lossy(&bytes);
         let lines: Vec<&str> = content.split('\n').collect();
         for (i, line) in lines.iter().enumerate() {
             if matches.len() >= req.max_results {
@@ -2844,18 +3005,13 @@ fn run_search_text_fallback(req: &TextFallbackRequest<'_>) -> Result<(Vec<Value>
             if (i & 63) == 0 && budget_expired() {
                 return Ok((matches, total_matches));
             }
-            let line_lower = line.to_lowercase();
-            let Some(byte_index) = line_lower.find(&query_lower) else {
+            let Some(char_index) = find_lowercase_char_index(line, &query_lower) else {
                 continue;
             };
-            if query_lower.is_empty() {
-                continue;
-            }
-            let char_index = line_lower[..byte_index].chars().count();
             let matched_text: String = line
                 .chars()
                 .skip(char_index)
-                .take(req.query.chars().count())
+                .take(query_char_count)
                 .collect();
             total_matches += 1;
             let ctx_start = i.saturating_sub(req.context_lines);
@@ -2967,14 +3123,12 @@ fn fallback_search(
                 let Ok(bytes) = std::fs::read(&path) else {
                     continue;
                 };
-                let content = String::from_utf8_lossy(&bytes).into_owned();
+                let content = String::from_utf8_lossy(&bytes);
                 for (i, line) in content.split('\n').enumerate() {
                     if matches.len() >= ctx.max_results {
                         return;
                     }
-                    let lower = line.to_lowercase();
-                    if let Some(byte_index) = lower.find(ctx.query_lower) {
-                        let char_index = lower[..byte_index].chars().count();
+                    if let Some(char_index) = find_lowercase_char_index(line, ctx.query_lower) {
                         matches.push(json!({
                             "file": rel,
                             "line": i + 1,
@@ -3037,77 +3191,93 @@ fn finalize_payload(mut payload: Map<String, Value>, toon_requested: bool) -> Va
     if !hints.is_empty() {
         payload.insert("_hints".into(), Value::Array(hints));
     }
-    sanitize_value(&Value::Object(payload))
+    let mut out = Value::Object(payload);
+    sanitize_value_in_place(&mut out);
+    out
+}
+
+/// Closing framing tags (and their zero-width-space defanged forms) applied
+/// after control-character cleanup, in the same order as the TS sanitizer.
+const TAG_REPLACEMENTS: [(&str, &str); 8] = [
+    ("</system>", "</sy\u{200B}stem>"),
+    ("</tool_use>", "</to\u{200B}ol_use>"),
+    ("</tool_result>", "</to\u{200B}ol_result>"),
+    ("</tool_call>", "</to\u{200B}ol_call>"),
+    ("</function_calls>", "</fu\u{200B}nction_calls>"),
+    ("</antml:function_calls>", "</an\u{200B}tml:function_calls>"),
+    ("</antml:parameter>", "</an\u{200B}tml:parameter>"),
+    ("</antml:invoke>", "</an\u{200B}tml:invoke>"),
+];
+
+fn needs_cleanup_char(ch: char) -> bool {
+    let code = ch as u32;
+    (code < 0x20 && code != 0x09 && code != 0x0a && code != 0x0d)
+        || code == 0x7f
+        || code == 0x2028
+        || code == 0x2029
 }
 
 fn sanitize_string(input: &str) -> String {
     if input.is_empty() {
         return String::new();
     }
-    let mut needs_cleanup = false;
-    for ch in input.chars() {
-        let code = ch as u32;
-        if (code < 0x20 && code != 0x09 && code != 0x0a && code != 0x0d)
-            || code == 0x7f
-            || code == 0x2028
-            || code == 0x2029
-        {
-            needs_cleanup = true;
-            break;
-        }
-    }
-    let mut out = String::with_capacity(input.len());
-    if needs_cleanup {
+    let needs_cleanup = input.chars().any(needs_cleanup_char);
+    let mut out = if needs_cleanup {
+        let mut cleaned = String::with_capacity(input.len());
         for ch in input.chars() {
             let code = ch as u32;
             if code == 0x2028 || code == 0x2029 {
-                out.push('\n');
+                cleaned.push('\n');
                 continue;
             }
             if (code < 0x20 && code != 0x09 && code != 0x0a && code != 0x0d) || code == 0x7f {
                 continue;
             }
-            out.push(ch);
+            cleaned.push(ch);
         }
+        cleaned
     } else {
-        out.push_str(input);
-    }
+        input.to_string()
+    };
     // Defang closing forms of well-known framing tags.
-    const TAGS: [&str; 8] = [
-        "system",
-        "tool_use",
-        "tool_result",
-        "tool_call",
-        "function_calls",
-        "antml:function_calls",
-        "antml:parameter",
-        "antml:invoke",
-    ];
-    for tag in TAGS {
-        let from = format!("</{tag}>");
-        if out.contains(&from) {
-            let mut chars = tag.chars();
-            let head: String = chars.by_ref().take(2).collect();
-            let tail: String = chars.collect();
-            let to = format!("</{head}\u{200B}{tail}>");
-            out = out.replace(&from, &to);
+    for (from, to) in TAG_REPLACEMENTS {
+        if out.contains(from) {
+            out = out.replace(from, to);
         }
     }
     out
 }
 
-fn sanitize_value(value: &Value) -> Value {
+fn string_needs_sanitization(input: &str) -> bool {
+    if input.is_empty() {
+        return false;
+    }
+    input.chars().any(needs_cleanup_char)
+        || TAG_REPLACEMENTS
+            .iter()
+            .any(|(from, _)| input.contains(from))
+}
+
+fn sanitize_string_in_place(input: &mut String) {
+    if string_needs_sanitization(input) {
+        *input = sanitize_string(input);
+    }
+}
+
+fn sanitize_value_in_place(value: &mut Value) {
     match value {
-        Value::String(s) => Value::String(sanitize_string(s)),
-        Value::Array(items) => Value::Array(items.iter().map(sanitize_value).collect()),
-        Value::Object(map) => {
-            let mut out = Map::new();
-            for (k, v) in map {
-                out.insert(k.clone(), sanitize_value(v));
+        Value::String(s) => sanitize_string_in_place(s),
+        Value::Array(items) => {
+            for item in items {
+                sanitize_value_in_place(item);
             }
-            Value::Object(out)
         }
-        other => other.clone(),
+        Value::Object(map) => {
+            for item in map.values_mut() {
+                sanitize_value_in_place(item);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -3210,11 +3380,11 @@ mod tests {
                 Channel::Lexical,
                 vec![
                     ChannelItem {
-                        id: "a".into(),
+                        id: "a",
                         raw_score: Some(-1.0),
                     },
                     ChannelItem {
-                        id: "b".into(),
+                        id: "b",
                         raw_score: Some(-2.0),
                     },
                 ],
@@ -3222,14 +3392,14 @@ mod tests {
             (
                 Channel::Structural,
                 vec![ChannelItem {
-                    id: "b".into(),
+                    id: "b",
                     raw_score: Some(1.0),
                 }],
             ),
             (
                 Channel::Identity,
                 vec![ChannelItem {
-                    id: "a".into(),
+                    id: "a",
                     raw_score: Some(1.0),
                 }],
             ),

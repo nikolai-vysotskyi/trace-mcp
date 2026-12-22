@@ -81,9 +81,25 @@ pub fn query_wants_module_bodies(query: &str) -> bool {
 /// strip FTS syntax characters, drop whole-word boolean operators, then quote
 /// each remaining term so terms combine with implicit AND.
 pub fn escape_fts_query(query: &str) -> String {
-    // 1. Replace FTS5 syntax characters with spaces.
-    //    TS regex: /['"(){}[\]*:^~!@#$%&]/g
-    let mut cleaned = String::with_capacity(query.len());
+    // 1. Replace FTS5 syntax characters with spaces and 2. strip whole-word
+    //    case-insensitive OR / AND / NOT in one pass. A word boundary in JS
+    //    `\b` sits between a word char ([A-Za-z0-9_]) and a non-word char, so
+    //    scanning ASCII word runs is equivalent for the patterns we care
+    //    about. The TS pipeline maps syntax chars and other non-word chars to
+    //    separators too, so treating both as a flush + separator is identical.
+    let mut stripped = String::with_capacity(query.len());
+    let mut word = String::new();
+    let flush = |word: &mut String, out: &mut String| {
+        if word.eq_ignore_ascii_case("OR")
+            || word.eq_ignore_ascii_case("AND")
+            || word.eq_ignore_ascii_case("NOT")
+        {
+            out.push(' ');
+        } else {
+            out.push_str(word);
+        }
+        word.clear();
+    };
     for ch in query.chars() {
         if matches!(
             ch,
@@ -105,30 +121,9 @@ pub fn escape_fts_query(query: &str) -> String {
                 | '%'
                 | '&'
         ) {
-            cleaned.push(' ');
-        } else {
-            cleaned.push(ch);
-        }
-    }
-    // 2. Strip whole-word case-insensitive OR / AND / NOT. A word boundary in
-    //    JS `\b` sits between a word char ([A-Za-z0-9_]) and a non-word char,
-    //    so scanning ASCII word runs is equivalent for the patterns we care
-    //    about.
-    let mut stripped = String::with_capacity(cleaned.len());
-    let mut word = String::new();
-    let flush = |word: &mut String, out: &mut String| {
-        if word.eq_ignore_ascii_case("OR")
-            || word.eq_ignore_ascii_case("AND")
-            || word.eq_ignore_ascii_case("NOT")
-        {
-            out.push(' ');
-        } else {
-            out.push_str(word);
-        }
-        word.clear();
-    };
-    for ch in cleaned.chars() {
-        if ch.is_ascii_alphanumeric() || ch == '_' {
+            flush(&mut word, &mut stripped);
+            stripped.push(' ');
+        } else if ch.is_ascii_alphanumeric() || ch == '_' {
             word.push(ch);
         } else {
             flush(&mut word, &mut stripped);
@@ -141,21 +136,40 @@ pub fn escape_fts_query(query: &str) -> String {
     if trimmed.is_empty() {
         return String::new();
     }
-    trimmed
-        .split_whitespace()
-        .filter(|t| !t.is_empty())
-        .map(|t| format!("\"{t}\""))
-        .collect::<Vec<_>>()
-        .join(" ")
+    let mut out = String::with_capacity(trimmed.len() + 4);
+    let mut first = true;
+    for term in trimmed.split_whitespace() {
+        if first {
+            first = false;
+        } else {
+            out.push(' ');
+        }
+        out.push('"');
+        out.push_str(term);
+        out.push('"');
+    }
+    out
 }
 
 /// Convert `file_pattern` to a SQL LIKE pattern: plain patterns match as a
 /// substring (`%pattern%`), patterns with `*`/`?` map to LIKE wildcards.
 pub fn file_pattern_to_like(pattern: &str) -> String {
     if !pattern.contains(['*', '?']) {
-        return format!("%{pattern}%");
+        let mut out = String::with_capacity(pattern.len() + 2);
+        out.push('%');
+        out.push_str(pattern);
+        out.push('%');
+        return out;
     }
-    pattern.replace('*', "%").replace('?', "_")
+    let mut out = String::with_capacity(pattern.len());
+    for ch in pattern.chars() {
+        match ch {
+            '*' => out.push('%'),
+            '?' => out.push('_'),
+            other => out.push(other),
+        }
+    }
+    out
 }
 
 fn asking_for_markdown_files(file_pattern: &str) -> bool {
@@ -254,14 +268,14 @@ pub fn search_fts(
          JOIN symbols s ON s.id = fts.rowid \
          {file_join} \
          WHERE {} \
-         ORDER BY bm25(symbols_fts, 10.0, 5.0, 3.0, 1.0) \
+         ORDER BY 2 \
          LIMIT ? OFFSET ?",
         conditions.join(" AND ")
     );
     params.push(Value::Integer(limit as i64));
     params.push(Value::Integer(offset as i64));
 
-    let mut stmt = conn.prepare(&sql).map_err(TraceError::db)?;
+    let mut stmt = conn.prepare_cached(&sql).map_err(TraceError::db)?;
     let rows = stmt
         .query_map(params_from_iter(params.iter()), |row| {
             Ok(FtsResult {
@@ -275,7 +289,11 @@ pub fn search_fts(
             })
         })
         .map_err(TraceError::db)?;
-    collect_rows(rows)
+    let mut out = Vec::with_capacity(limit.min(256));
+    for row in rows {
+        out.push(row.map_err(TraceError::db)?);
+    }
+    Ok(out)
 }
 
 // ── Fuzzy search ────────────────────────────────────────────────────────────
@@ -335,7 +353,38 @@ pub fn generate_trigrams(text: &str) -> Vec<String> {
     out
 }
 
-fn jaccard_similarity(a: &HashSet<String>, b: &HashSet<String>) -> f64 {
+/// Trigram set of an already-lowercased string, borrowing slices of `lower`
+/// so candidate scoring does not allocate a `String` per trigram.
+fn trigram_set_lower(lower: &str) -> HashSet<&str> {
+    if lower.is_ascii() {
+        let bytes = lower.as_bytes();
+        if bytes.len() < 3 {
+            let mut set = HashSet::with_capacity(1);
+            set.insert(lower);
+            return set;
+        }
+        let mut set = HashSet::with_capacity(bytes.len() - 2);
+        for i in 0..=bytes.len() - 3 {
+            set.insert(&lower[i..i + 3]);
+        }
+        return set;
+    }
+    let mut boundaries: Vec<usize> = lower.char_indices().map(|(i, _)| i).collect();
+    boundaries.push(lower.len());
+    let count = boundaries.len() - 1;
+    if count < 3 {
+        let mut set = HashSet::with_capacity(1);
+        set.insert(lower);
+        return set;
+    }
+    let mut set = HashSet::with_capacity(count - 2);
+    for i in 0..=count - 3 {
+        set.insert(&lower[boundaries[i]..boundaries[i + 3]]);
+    }
+    set
+}
+
+fn jaccard_similarity(a: &HashSet<&str>, b: &HashSet<&str>) -> f64 {
     if a.is_empty() && b.is_empty() {
         return 1.0;
     }
@@ -348,32 +397,55 @@ fn jaccard_similarity(a: &HashSet<String>, b: &HashSet<String>) -> f64 {
     }
 }
 
-/// Levenshtein edit distance (port of `fastest-levenshtein` for the ASCII /
-/// BMP identifiers search compares).
-pub fn levenshtein(a: &str, b: &str) -> i64 {
-    let a: Vec<char> = a.chars().collect();
-    let b: Vec<char> = b.chars().collect();
+fn levenshtein_rows<T: PartialEq>(
+    a: &[T],
+    b: &[T],
+    prev: &mut Vec<i64>,
+    curr: &mut Vec<i64>,
+) -> i64 {
     if a.is_empty() {
         return b.len() as i64;
     }
     if b.is_empty() {
         return a.len() as i64;
     }
-    let mut prev: Vec<i64> = (0..=b.len() as i64).collect();
-    let mut curr = vec![0i64; b.len() + 1];
+    prev.clear();
+    prev.extend(0..=b.len() as i64);
+    curr.clear();
+    curr.resize(b.len() + 1, 0);
     for (i, ca) in a.iter().enumerate() {
         curr[0] = (i + 1) as i64;
         for (j, cb) in b.iter().enumerate() {
             let cost = if ca == cb { 0 } else { 1 };
             curr[j + 1] = (prev[j + 1] + 1).min(curr[j] + 1).min(prev[j] + cost);
         }
-        std::mem::swap(&mut prev, &mut curr);
+        std::mem::swap(prev, curr);
     }
     prev[b.len()]
 }
 
-fn quote_trigram_for_match(trigram: &str) -> String {
-    format!("\"{}\"", trigram.replace('"', "\"\""))
+/// Levenshtein edit distance (port of `fastest-levenshtein` for the ASCII /
+/// BMP identifiers search compares).
+pub fn levenshtein(a: &str, b: &str) -> i64 {
+    let mut prev = Vec::new();
+    let mut curr = Vec::new();
+    if a.is_ascii() && b.is_ascii() {
+        return levenshtein_rows(a.as_bytes(), b.as_bytes(), &mut prev, &mut curr);
+    }
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    levenshtein_rows(&a, &b, &mut prev, &mut curr)
+}
+
+fn append_quoted_trigram(out: &mut String, trigram: &str) {
+    out.push('"');
+    for ch in trigram.chars() {
+        if ch == '"' {
+            out.push('"');
+        }
+        out.push(ch);
+    }
+    out.push('"');
 }
 
 /// Port of `fuzzySearch` (`src/db/fuzzy.ts`): trigram candidates + Jaccard +
@@ -390,14 +462,15 @@ pub fn fuzzy_search(
 
     let trigrams = generate_trigrams(query);
     // Preserve insertion order (`Set` in TS) for deterministic MATCH strings.
-    let mut seen = HashSet::new();
-    let mut ordered_trigrams: Vec<String> = Vec::new();
-    for t in trigrams {
-        if seen.insert(t.clone()) {
-            ordered_trigrams.push(t);
+    let mut seen: HashSet<&str> = HashSet::with_capacity(trigrams.len());
+    let mut ordered_trigrams: Vec<&str> = Vec::with_capacity(trigrams.len());
+    for t in &trigrams {
+        if seen.insert(t.as_str()) {
+            ordered_trigrams.push(t.as_str());
         }
     }
-    let query_trigram_set: HashSet<String> = ordered_trigrams.iter().cloned().collect();
+    let query_lower = query.to_lowercase();
+    let query_trigram_set = trigram_set_lower(&query_lower);
 
     let filters = &options.filters;
     let mut filter_joins = Vec::new();
@@ -428,15 +501,17 @@ pub fn fuzzy_search(
     let use_like_fallback = query.chars().count() < 3;
     let mut sql_params: Vec<Value> = Vec::new();
     let candidate_sql = if use_like_fallback {
-        let mut escaped = String::with_capacity(query.len());
+        let mut pattern = String::with_capacity(query.len() + 2);
+        pattern.push('%');
         for ch in query.chars() {
             if matches!(ch, '\\' | '%' | '_') {
-                escaped.push('\\');
+                pattern.push('\\');
             }
-            escaped.push(ch);
+            pattern.push(ch);
         }
-        sql_params.push(Value::Text(format!("%{escaped}%")));
-        sql_params.extend(filter_params.iter().cloned());
+        pattern.push('%');
+        sql_params.push(Value::Text(pattern));
+        sql_params.append(&mut filter_params);
         format!(
             "SELECT s.id, s.symbol_id, s.name, s.fqn, s.kind, s.file_id \
              FROM symbols s \
@@ -447,13 +522,15 @@ pub fn fuzzy_search(
              LIMIT 200"
         )
     } else {
-        let match_expr = ordered_trigrams
-            .iter()
-            .map(|t| quote_trigram_for_match(t))
-            .collect::<Vec<_>>()
-            .join(" OR ");
+        let mut match_expr = String::new();
+        for (i, t) in ordered_trigrams.iter().enumerate() {
+            if i > 0 {
+                match_expr.push_str(" OR ");
+            }
+            append_quoted_trigram(&mut match_expr, t);
+        }
         sql_params.push(Value::Text(match_expr));
-        sql_params.extend(filter_params.iter().cloned());
+        sql_params.append(&mut filter_params);
         format!(
             "SELECT s.id, s.symbol_id, s.name, s.fqn, s.kind, s.file_id \
              FROM symbols_name_tri tri \
@@ -466,7 +543,9 @@ pub fn fuzzy_search(
         )
     };
 
-    let mut stmt = conn.prepare(&candidate_sql).map_err(TraceError::db)?;
+    let mut stmt = conn
+        .prepare_cached(&candidate_sql)
+        .map_err(TraceError::db)?;
     let rows = stmt
         .query_map(params_from_iter(sql_params.iter()), |row| {
             Ok((
@@ -484,15 +563,33 @@ pub fn fuzzy_search(
         return Ok(Vec::new());
     }
 
-    let query_lower = query.to_lowercase();
+    let query_char_count = query_lower.chars().count();
+    let mut lev_prev = Vec::new();
+    let mut lev_curr = Vec::new();
     let mut results: Vec<FuzzyMatch> = Vec::new();
     for (id, symbol_id_str, name, fqn, kind, file_id) in candidates {
-        let name_trigrams: HashSet<String> = generate_trigrams(&name).into_iter().collect();
+        let name_lower = name.to_lowercase();
+        let name_trigrams = trigram_set_lower(&name_lower);
         let similarity = jaccard_similarity(&query_trigram_set, &name_trigrams);
         if similarity < options.threshold {
             continue;
         }
-        let edit_distance = levenshtein(&query_lower, &name.to_lowercase());
+        let name_char_count = name_lower.chars().count();
+        if (query_char_count as i64 - name_char_count as i64).abs() > options.max_edit_distance {
+            continue;
+        }
+        let edit_distance = if query_lower.is_ascii() && name_lower.is_ascii() {
+            levenshtein_rows(
+                query_lower.as_bytes(),
+                name_lower.as_bytes(),
+                &mut lev_prev,
+                &mut lev_curr,
+            )
+        } else {
+            let q_chars: Vec<char> = query_lower.chars().collect();
+            let n_chars: Vec<char> = name_lower.chars().collect();
+            levenshtein_rows(&q_chars, &n_chars, &mut lev_prev, &mut lev_curr)
+        };
         if edit_distance > options.max_edit_distance {
             continue;
         }
@@ -532,7 +629,7 @@ pub fn compute_pagerank(
     damping: f64,
 ) -> Result<HashMap<i64, f64>> {
     let mut stmt = conn
-        .prepare("SELECT source_node_id, target_node_id FROM edges WHERE resolved = 1")
+        .prepare_cached("SELECT source_node_id, target_node_id FROM edges WHERE resolved = 1")
         .map_err(TraceError::db)?;
     let edge_iter = stmt
         .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))
@@ -665,7 +762,7 @@ pub fn get_symbols_by_ids(conn: &Connection, ids: &[i64]) -> Result<HashMap<i64,
             placeholders(chunk.len())
         );
         let values: Vec<Value> = chunk.iter().map(|id| Value::Integer(*id)).collect();
-        let mut stmt = conn.prepare(&sql).map_err(TraceError::db)?;
+        let mut stmt = conn.prepare_cached(&sql).map_err(TraceError::db)?;
         let rows = stmt
             .query_map(params_from_iter(values.iter()), |row| {
                 map_symbol_offset(row, 0)
@@ -693,7 +790,7 @@ pub fn get_symbols_by_symbol_ids(
             placeholders(chunk.len())
         );
         let values: Vec<Value> = chunk.iter().map(|id| Value::Text(id.clone())).collect();
-        let mut stmt = conn.prepare(&sql).map_err(TraceError::db)?;
+        let mut stmt = conn.prepare_cached(&sql).map_err(TraceError::db)?;
         let rows = stmt
             .query_map(params_from_iter(values.iter()), |row| {
                 map_symbol_offset(row, 0)
@@ -718,7 +815,7 @@ pub fn get_files_by_ids(conn: &Connection, ids: &[i64]) -> Result<HashMap<i64, F
             placeholders(chunk.len())
         );
         let values: Vec<Value> = chunk.iter().map(|id| Value::Integer(*id)).collect();
-        let mut stmt = conn.prepare(&sql).map_err(TraceError::db)?;
+        let mut stmt = conn.prepare_cached(&sql).map_err(TraceError::db)?;
         let rows = stmt
             .query_map(params_from_iter(values.iter()), |row| {
                 map_file_offset(row, 0)
@@ -743,7 +840,7 @@ pub fn get_files_by_paths(conn: &Connection, paths: &[String]) -> Result<HashMap
             placeholders(chunk.len())
         );
         let values: Vec<Value> = chunk.iter().map(|p| Value::Text(p.clone())).collect();
-        let mut stmt = conn.prepare(&sql).map_err(TraceError::db)?;
+        let mut stmt = conn.prepare_cached(&sql).map_err(TraceError::db)?;
         let rows = stmt
             .query_map(params_from_iter(values.iter()), |row| {
                 map_file_offset(row, 0)
@@ -774,7 +871,7 @@ pub fn get_node_ids_batch(
         let mut values: Vec<Value> = Vec::with_capacity(chunk.len() + 1);
         values.push(Value::Text(node_type.to_string()));
         values.extend(chunk.iter().map(|id| Value::Integer(*id)));
-        let mut stmt = conn.prepare(&sql).map_err(TraceError::db)?;
+        let mut stmt = conn.prepare_cached(&sql).map_err(TraceError::db)?;
         let rows = stmt
             .query_map(params_from_iter(values.iter()), |row| {
                 Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
@@ -791,7 +888,8 @@ pub fn get_node_ids_batch(
 /// statement used by `resolveExactLookup`.
 pub fn get_symbol_by_fqn(conn: &Connection, fqn: &str) -> Result<Option<SymbolRow>> {
     let sql = format!("SELECT {SYMBOL_COLS} FROM symbols s WHERE s.fqn = ?1 LIMIT 1");
-    conn.query_row(&sql, [fqn], |row| map_symbol_offset(row, 0))
+    let mut stmt = conn.prepare_cached(&sql).map_err(TraceError::db)?;
+    stmt.query_row([fqn], |row| map_symbol_offset(row, 0))
         .optional()
         .map_err(TraceError::db)
 }
@@ -838,7 +936,7 @@ pub fn files_for_text_search(
             Vec::new(),
         ),
     };
-    let mut stmt = conn.prepare(sql).map_err(TraceError::db)?;
+    let mut stmt = conn.prepare_cached(sql).map_err(TraceError::db)?;
     let rows = stmt
         .query_map(params_from_iter(params.iter()), |row| {
             Ok(TextSearchFile {
@@ -934,7 +1032,7 @@ fn describe_node(conn: &Connection, node_id: i64) -> Option<TraverseNode> {
 
 fn fetch_outgoing_neighbors(conn: &Connection, node_id: i64) -> Vec<i64> {
     let mut out = Vec::new();
-    let Ok(mut stmt) = conn.prepare(
+    let Ok(mut stmt) = conn.prepare_cached(
         "SELECT e.target_node_id \
          FROM edges e \
          JOIN edge_types et ON e.edge_type_id = et.id \
@@ -1010,7 +1108,8 @@ pub fn first_symbol_of_file(conn: &Connection, file_id: i64) -> Result<Option<Sy
         "SELECT {SYMBOL_COLS} FROM symbols s WHERE s.file_id = ?1 \
          ORDER BY (s.line_start IS NULL), s.line_start, s.id LIMIT 1"
     );
-    conn.query_row(&sql, [file_id], |row| map_symbol_offset(row, 0))
+    let mut stmt = conn.prepare_cached(&sql).map_err(TraceError::db)?;
+    stmt.query_row([file_id], |row| map_symbol_offset(row, 0))
         .optional()
         .map_err(TraceError::db)
 }
