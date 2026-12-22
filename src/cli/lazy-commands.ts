@@ -168,8 +168,13 @@ function entryFor(token: string | undefined): LazyCommandEntry | undefined {
  * `[runtime, script, ...args]`).
  *
  * Rules mirror Commander's top-level dispatch:
- *  - empty argv / a leading option → default `serve` or `--version`; no lazy
- *    command needed. `--help` / `-h` is the exception: it lists every command.
+ *  - empty argv → default `serve`; no lazy command needed.
+ *  - leading `--`: Commander consumes the separator and still dispatches the
+ *    following command token (`trace -- add .`); load all to match it exactly.
+ *  - leading option (e.g. `--version`, `--preset`) → default serve/version,
+ *    except any `--help`/`-h` in the option-leading argv makes Commander print
+ *    the full command catalog, so load all then (unless `-v`/`--version` wins
+ *    by coming first).
  *  - `help [target]` → load only the target's module (or all for bare/unknown).
  *  - a known module command (or alias) → load just that module.
  *  - an inline command → nothing to load.
@@ -186,9 +191,17 @@ function selectedEntries(argv: readonly string[]): readonly LazyCommandEntry[] {
     const target = entryFor(args[1]);
     return target ? [target] : LAZY_COMMANDS;
   }
-  // Global option (e.g. --version) or a default-serve option (--preset) —
-  // Commander routes these without a subcommand or uses the inline serve one.
-  if (first.startsWith('-')) return [];
+  if (first === '--') return LAZY_COMMANDS;
+  // Global option (e.g. --version) or a default-serve option (--preset).
+  // Commander may still discover --help in the unknown option list and print
+  // top-level help, which must include every lazy command.
+  if (first.startsWith('-')) {
+    for (const arg of args) {
+      if (arg === '-v' || arg === '--version') return [];
+      if (arg === '-h' || arg === '--help') return LAZY_COMMANDS;
+    }
+    return [];
+  }
 
   if (INLINE_COMMANDS.has(first)) return [];
   const entry = entryFor(first);
