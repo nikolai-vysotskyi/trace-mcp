@@ -298,6 +298,57 @@ fn strict_mode_first_run_stamps_without_throwing() {
     );
 }
 
+struct ProbeDimensionService {
+    reported_dims: usize,
+    probed: Option<usize>,
+    out_dims: usize,
+}
+
+impl EmbeddingService for ProbeDimensionService {
+    fn embed(&self, text: &str, task: EmbeddingTask) -> AiResult<Vec<f32>> {
+        let mut out = self.embed_batch(&[text.to_string()], task)?;
+        Ok(out.pop().unwrap_or_default())
+    }
+
+    fn embed_batch(&self, texts: &[String], _task: EmbeddingTask) -> AiResult<Vec<Vec<f32>>> {
+        Ok(texts.iter().map(|_| vec![0.5; self.out_dims]).collect())
+    }
+
+    fn dimensions(&self) -> usize {
+        self.reported_dims
+    }
+
+    fn model_name(&self) -> String {
+        "probed-model".to_string()
+    }
+
+    fn probe_dimensions(&self) -> AiResult<Option<usize>> {
+        Ok(self.probed)
+    }
+}
+
+#[test]
+fn positive_probe_dimensions_result_is_used_even_when_dimensions_reports_zero() {
+    let store = Store::open_in_memory().unwrap();
+    let conn = store.connection();
+    seed_symbols(conn);
+    let vectors = BlobVectorStore::new(conn).unwrap();
+
+    // dimensions() deliberately stays 0; only probe_dimensions() knows 4.
+    let service = ProbeDimensionService {
+        reported_dims: 0,
+        probed: Some(4),
+        out_dims: 4,
+    };
+    let mut pipeline = EmbeddingPipeline::new(conn, &service, &vectors);
+    assert_eq!(pipeline.index_unembedded().unwrap(), 3);
+    assert_eq!(vectors.count().unwrap(), 3);
+    let meta = vectors.get_meta().unwrap().unwrap();
+    assert_eq!(meta.model, "probed-model");
+    assert_eq!(meta.dim, 4);
+    assert_eq!(meta.provider.as_deref(), Some("unknown"));
+}
+
 #[test]
 fn fallback_service_with_zero_dims_never_stamps_meta() {
     let store = Store::open_in_memory().unwrap();

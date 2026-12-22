@@ -170,6 +170,23 @@ fn split_pipe_output_handles_tensor_rows_and_bare_single() {
 }
 
 #[test]
+fn split_pipe_output_rejects_overflowing_dims() {
+    // Product count * width overflows usize (2 * usize::MAX): must return
+    // None rather than panic in debug or wrap to 0 and slice OOB in release.
+    let overflow = PipelineOutput::Flat(TensorOutput {
+        data: Vec::new(),
+        dims: Some(vec![2, usize::MAX]),
+    });
+    assert_eq!(split_pipe_output(&overflow, 2), None);
+
+    let overflow_two = PipelineOutput::Flat(TensorOutput {
+        data: Vec::new(),
+        dims: Some(vec![3, usize::MAX / 2]),
+    });
+    assert_eq!(split_pipe_output(&overflow_two, 3), None);
+}
+
+#[test]
 fn embedding_service_batches_once_truncates_and_prefixes() {
     let pipeline = MockPipeline::new(Mode::FlatRows);
     let service = OnnxEmbeddingService::new("Xenova/all-MiniLM-L6-v2", 2, OnnxDtype::Q8, &pipeline);
@@ -303,6 +320,20 @@ fn sidecar_pipeline_round_trips_json_and_reports_failures() {
         .extract(&["a".to_string()], &ExtractOptions::mean_normalized())
         .unwrap_err();
     assert!(err.to_string().contains("sidecar exited"));
+
+    // A sidecar that exits before consuming a request larger than the pipe
+    // buffer triggers a stdin write error; the child must be killed/reaped
+    // before the error is propagated, not dropped as a zombie/orphan.
+    let closes_stdin_early =
+        SidecarPipeline::new(SidecarConfig::new("/bin/sh").with_args(["-c", "exit 0"]));
+    let huge = "x".repeat(1_000_000);
+    let err = closes_stdin_early
+        .extract(&[huge], &ExtractOptions::mean_normalized())
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("write sidecar request"),
+        "expected stdin write error, got: {err}"
+    );
 }
 
 #[test]

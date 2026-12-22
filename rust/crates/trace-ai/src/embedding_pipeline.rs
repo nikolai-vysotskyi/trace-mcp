@@ -357,9 +357,13 @@ impl<'a> EmbeddingPipeline<'a> {
             return Ok(());
         }
         // Providers with variable dims (Ollama) probe the real output length
-        // before we stamp the vector store.
-        self.embedding_service.probe_dimensions()?;
-        let dim = self.embedding_service.dimensions();
+        // before we stamp the vector store. A positive probe result wins even
+        // if the provider did not also update `dimensions()` behind `&self`.
+        let probed = self.embedding_service.probe_dimensions()?;
+        let dim = match probed {
+            Some(dim) if dim > 0 => dim,
+            _ => self.embedding_service.dimensions(),
+        };
         let model = self.embedding_service.model_name();
         let provider = self
             .embedding_service

@@ -222,12 +222,19 @@ pub fn split_pipe_output(output: &PipelineOutput, count: usize) -> Option<Vec<Ve
             if let Some(dims) = &tensor.dims {
                 if dims.len() == 2 && dims[0] == count {
                     let width = dims[1];
-                    if tensor.data.len() != count * width {
+                    // A hostile/buggy backend can report a width whose product
+                    // with `count` overflows; reject before indexing so debug
+                    // builds don't panic and release builds don't wrap.
+                    let total = count.checked_mul(width)?;
+                    if tensor.data.len() != total {
                         return None;
                     }
                     let mut out = Vec::with_capacity(count);
                     for i in 0..count {
-                        out.push(tensor.data[i * width..(i + 1) * width].to_vec());
+                        let start = i.checked_mul(width)?;
+                        let end = start.checked_add(width)?;
+                        let row = tensor.data.get(start..end)?;
+                        out.push(row.to_vec());
                     }
                     return Some(out);
                 }
@@ -519,11 +526,25 @@ impl OnnxPipeline for SidecarPipeline {
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| AiError::Backend(format!("spawn sidecar {}: {e}", self.config.program)))?;
-        if let Some(mut stdin) = child.stdin.take() {
-            stdin
-                .write_all(&payload)
-                .and_then(|_| stdin.write_all(b"\n"))
-                .map_err(|e| AiError::Backend(format!("write sidecar request: {e}")))?;
+        let write_result = match child.stdin.take() {
+            Some(mut stdin) => {
+                let result = stdin
+                    .write_all(&payload)
+                    .and_then(|_| stdin.write_all(b"\n"));
+                // Close the pipe so a child that reads to EOF can finish.
+                drop(stdin);
+                result
+            }
+            None => Ok(()),
+        };
+        if let Err(err) = write_result {
+            // Reap the spawned process before returning: dropping a `Child`
+            // does not wait, and broken-pipe errors happen exactly when the
+            // sidecar exited/closed stdin early. Kill first (best-effort) in
+            // case it is still running, then wait to avoid a zombie.
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(AiError::Backend(format!("write sidecar request: {err}")));
         }
         let output = child
             .wait_with_output()
