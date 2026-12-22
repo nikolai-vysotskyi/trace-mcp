@@ -8,7 +8,10 @@
 //! `search` / `symbol` debug helpers. Config discovery, env/DB-path rules and
 //! state-home layout mirror the TypeScript CLI (see `docs/rust-rewrite.md`).
 
+mod clients;
 mod commands;
+mod fsutil;
+mod launcher;
 
 use std::path::PathBuf;
 
@@ -90,6 +93,8 @@ enum Commands {
     Search(SearchArgs),
     /// Print one symbol's source from an index (debug helper for get_symbol)
     Symbol(SymbolArgs),
+    /// Inspect the launcher shim / launcher.env / version stamp (debug helper)
+    Launcher(LauncherArgs),
     /// (repair alias) Run doctor --fix
     #[command(hide = true)]
     Repair(UnportedArgs),
@@ -528,6 +533,94 @@ struct ProjectArgs {
     db: Option<PathBuf>,
 }
 
+#[derive(Args, Debug)]
+struct LauncherArgs {
+    #[command(subcommand)]
+    command: LauncherCommand,
+}
+
+#[derive(Subcommand, Debug)]
+enum LauncherCommand {
+    /// Report launcher shim health, launcher.env config, engine selection and version stamp drift
+    Status(LauncherStatusArgs),
+    /// Print the resolved launcher shim and config paths
+    Path(LauncherStatusArgs),
+}
+
+#[derive(Args, Debug)]
+struct LauncherStatusArgs {
+    /// Output machine-readable JSON
+    #[arg(long)]
+    json: bool,
+}
+
+fn run_launcher_command(args: LauncherArgs) -> Result<i32> {
+    let env = clients::ClientEnv::from_process();
+    match args.command {
+        LauncherCommand::Status(opts) => {
+            let health = launcher::launcher_health(&env, env!("CARGO_PKG_VERSION"));
+            if opts.json {
+                let rendered = serde_json::to_string_pretty(&health)
+                    .map_err(|e| trace_core::TraceError::Parse(e.to_string()))?;
+                println!("{rendered}");
+            } else {
+                println!("Launcher: {}", health.launcher_path);
+                println!("Config:   {}", health.config_path);
+                println!(
+                    "Shim:     {:?} — {}",
+                    health.check.status, health.check.detail
+                );
+                println!(
+                    "Version:  {}",
+                    health
+                        .installed_version
+                        .as_deref()
+                        .unwrap_or("(not installed)")
+                );
+                println!("Engine:   {}", health.engine.as_str());
+                if let Some(rust_bin) = &health.rust_bin {
+                    println!("Rust bin: {rust_bin}");
+                }
+                println!(
+                    "Legacy:   {} ({})",
+                    health.legacy_path,
+                    if health.legacy_delegates {
+                        "delegating"
+                    } else if health.legacy_exists {
+                        "present, not delegating"
+                    } else {
+                        "absent"
+                    }
+                );
+                println!("Stamp:    {}", health.stamp.as_deref().unwrap_or("(none)"));
+                if health.version_drift {
+                    println!("Drift:    {}", health.version_drift_message);
+                }
+            }
+            Ok(0)
+        }
+        LauncherCommand::Path(opts) => {
+            let path = launcher::launcher_path(&env);
+            let config = launcher::read_launcher_config(&env);
+            if opts.json {
+                let payload = serde_json::json!({
+                    "launcherDir": env.launcher_dir().to_string_lossy(),
+                    "launcherPath": path.to_string_lossy(),
+                    "configPath": env.launcher_config_path().to_string_lossy(),
+                    "config": config,
+                });
+                let rendered = serde_json::to_string_pretty(&payload)
+                    .map_err(|e| trace_core::TraceError::Parse(e.to_string()))?;
+                println!("{rendered}");
+            } else {
+                println!("launcher: {}", path.to_string_lossy());
+                println!("config:   {}", env.launcher_config_path().to_string_lossy());
+            }
+            Ok(0)
+        }
+    }
+}
+
 fn port_str(opt: Option<String>, paths: &Paths) -> String {
     opt.unwrap_or_else(|| paths.default_daemon_port.to_string())
 }
@@ -641,6 +734,7 @@ fn run(cli: Cli) -> Result<i32> {
                 commands::clients::run_prompts(&paths, a.project.as_deref(), a.json)
             }
         },
+        Commands::Launcher(args) => run_launcher_command(args),
         Commands::Consent(args) => match args.command {
             ConsentCommands::Grant { provider } => commands::consent::grant(&paths, &provider),
             ConsentCommands::Revoke { provider } => commands::consent::revoke(&paths, &provider),

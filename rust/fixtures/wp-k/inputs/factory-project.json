@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "trace-mcp": { "type": "stdio", "command": "/old/trace", "args": ["serve"] }
+  }
+}

@@ -1,0 +1,12 @@
+# Codex config
+model = "gpt-5"
+
+[profiles.dev]
+approval = "never"
+
+[mcp_servers.trace]
+command = "<HOME>/.trace/bin/trace"
+args = ["serve"]
+
+[other]
+keep = true

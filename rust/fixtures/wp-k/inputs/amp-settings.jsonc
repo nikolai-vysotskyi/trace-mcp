@@ -1,0 +1,9 @@
+{
+  // AMP user config
+  "amp.mcpServers": {
+    // old name lingers
+    "trace-mcp": { "command": "/old/trace", "args": ["serve"] },
+    "other": { "command": "other", "args": [] }
+  },
+  "theme": "dark" // trailing comment
+}

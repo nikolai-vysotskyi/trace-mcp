@@ -36,7 +36,7 @@
  */
 
 import { execFileSync, spawnSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -302,19 +302,128 @@ function readCurrentVersion() {
   return null;
 }
 
+// ── Engine-aware launcher.env / native launcher preservation (WP-K) ──────
+//
+// Mirrors the packaging spec §4.2/§4.5:
+//   - `ts` (default) keeps the exact legacy launcher.env shape;
+//   - `auto`/`rust` adds TRACE_MCP_ENGINE plus TRACE_MCP_RUST_CLI/VERSION when
+//     the optional @trace-mcp/cli-<target> binary is present and non-empty;
+//   - a verified native launcher (sha256 matching the ownership sidecar) is
+//     never overwritten with the shell shim unless engine selection is `ts`.
+// Existing TypeScript tests run with no engine env/persisted selection and see
+// byte-identical old behavior.
+
+const VALID_ENGINES = new Set(['ts', 'rust', 'auto']);
+
+function readLauncherEnvRaw() {
+  try {
+    return fs.readFileSync(LAUNCHER_ENV_PATH, 'utf-8');
+  } catch {
+    return '';
+  }
+}
+
+function engineFromRaw(raw) {
+  if (!raw) return null;
+  const mcp = raw.match(/^TRACE_MCP_ENGINE="([^"]*)"/m);
+  const short = raw.match(/^TRACE_ENGINE="([^"]*)"/m);
+  const value = ((mcp && mcp[1]) || (short && short[1]) || '').trim();
+  return VALID_ENGINES.has(value) ? value : null;
+}
+
+function resolveEngineSelection(raw = readLauncherEnvRaw()) {
+  if (process.env.TRACE_MCP_NO_RUST === '1') return 'ts';
+  const envValue = (
+    process.env.TRACE_MCP_ENGINE ||
+    process.env.TRACE_ENGINE ||
+    ''
+  ).trim();
+  if (envValue) return VALID_ENGINES.has(envValue) ? envValue : 'ts';
+  return engineFromRaw(raw) || 'ts';
+}
+
+function detectRustTargetLabel() {
+  const arch = process.arch === 'arm64' ? 'arm64' : process.arch === 'x64' ? 'x64' : null;
+  if (!arch) return null;
+  if (process.platform === 'darwin') return `darwin-${arch}`;
+  if (process.platform === 'win32') return arch === 'x64' ? 'win32-x64' : null;
+  if (process.platform !== 'linux') return null;
+  let libc = 'gnu';
+  try {
+    const report = typeof process.report?.getReport === 'function' ? process.report.getReport() : null;
+    if (report?.header?.glibcVersionRuntime) {
+      libc = 'gnu';
+    } else if (fs.existsSync('/etc/alpine-release')) {
+      libc = 'musl';
+    } else if (
+      fs.existsSync('/lib') &&
+      fs.readdirSync('/lib').some((name) => String(name).startsWith('ld-musl'))
+    ) {
+      libc = 'musl';
+    }
+  } catch {
+    libc = 'gnu';
+  }
+  return `linux-${arch}-${libc}`;
+}
+
+function resolveOptionalRustBinary(fallbackVersion) {
+  const label = detectRustTargetLabel();
+  if (!label) return null;
+  const binName = IS_WINDOWS ? 'trace-mcp.exe' : 'trace-mcp';
+  const pkgDir = path.join(path.dirname(PKG_ROOT), '@trace-mcp', `cli-${label}`);
+  const binPath = path.join(pkgDir, 'bin', binName);
+  try {
+    const stat = fs.lstatSync(binPath);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size === 0) return null;
+  } catch {
+    return null;
+  }
+  let version = fallbackVersion;
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(pkgDir, 'package.json'), 'utf-8'));
+    if (typeof pkg.version === 'string' && pkg.version.trim()) version = pkg.version.trim();
+  } catch {
+    /* optional package manifest missing — fall back to root version */
+  }
+  return { cliPath: binPath, version };
+}
+
+function isNativeOwnedLauncher(destPath) {
+  try {
+    const sidecarPath = path.join(path.dirname(destPath), '.trace-mcp-launcher.json');
+    const sidecar = JSON.parse(fs.readFileSync(sidecarPath, 'utf-8'));
+    if (sidecar?.kind !== 'trace-mcp-launcher' || typeof sidecar.sha256 !== 'string') return false;
+    const digest = createHash('sha256').update(fs.readFileSync(destPath)).digest('hex');
+    return digest === sidecar.sha256;
+  } catch {
+    return false;
+  }
+}
+
 function writeLauncherEnv(nodePath, cliPath, version) {
   // Forward slashes in launcher.env: node accepts them everywhere, and it keeps
   // the file portable instead of baking in Windows backslashes the shim then
   // has to re-escape. cliPath is passed to node as a script arg, so '/' is safe.
   const cliPathPortable = cliPath.replaceAll('\\', '/');
+  const existingRaw = readLauncherEnvRaw();
+  const engine = resolveEngineSelection(existingRaw);
   const lines = [
     '# Managed by trace-mcp postinstall — do not edit by hand.',
     '# Regenerated each time npm install -g trace-mcp runs.',
     `TRACE_MCP_NODE=${quoteEnvValue(nodePath)}`,
     `TRACE_MCP_CLI=${quoteEnvValue(cliPathPortable)}`,
     `TRACE_MCP_VERSION=${quoteEnvValue(version)}`,
-    '',
   ];
+  if (engine !== 'ts') {
+    lines.push(`TRACE_MCP_ENGINE=${quoteEnvValue(engine)}`);
+    const rust = resolveOptionalRustBinary(version);
+    if (rust) {
+      lines.push(`TRACE_MCP_RUST_CLI=${quoteEnvValue(rust.cliPath.replaceAll('\\', '/'))}`);
+      lines.push(`TRACE_MCP_RUST_VERSION=${quoteEnvValue(rust.version)}`);
+    }
+  }
+  lines.push('');
   atomicWrite(LAUNCHER_ENV_PATH, lines.join('\n'), 0o600);
   recordPkgRoot(cliPath);
 }
@@ -353,12 +462,19 @@ function installLauncherShim() {
     : [{ src: 'trace-mcp-launcher.sh', dest: 'trace' }];
 
   ensureDir(LAUNCHER_DIR);
+  const engine = resolveEngineSelection(readLauncherEnvRaw());
   for (const a of artifacts) {
     const srcPath = path.join(PKG_ROOT, 'hooks', a.src);
     if (!fs.existsSync(srcPath)) {
       throw new Error(`missing launcher source: ${srcPath}`);
     }
     const destPath = path.join(LAUNCHER_DIR, a.dest);
+    // Never clobber a verified native launcher while an opt-in engine is
+    // selected; `ts` is the explicit rollback that restores the shell shim.
+    if (engine !== 'ts' && isNativeOwnedLauncher(destPath)) {
+      log('shim', `preserving native launcher at ${destPath}`);
+      continue;
+    }
     const content = fs.readFileSync(srcPath);
     const rand = randomBytes(6).toString('hex');
     const tmp = `${destPath}.tmp.${process.pid}.${rand}`;

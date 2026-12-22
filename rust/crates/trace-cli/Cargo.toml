@@ -30,6 +30,10 @@ trace-daemon = { path = "../trace-daemon" }
 clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+jsonc-parser = { version = "0.34", features = ["cst", "serde"] }
+toml_edit = "0.25"
+yaml-edit = "0.3"
+sha2.workspace = true
 rusqlite.workspace = true
 libc = "0.2"
 

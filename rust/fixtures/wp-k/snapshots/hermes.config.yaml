@@ -1,0 +1,14 @@
+# Hermes config
+model: claude
+mcp_servers:
+  # legacy entry
+  other:
+    command: other
+  trace:
+    command: <HOME>/.trace/bin/trace
+    args:
+    - serve
+    timeout: 180
+    connect_timeout: 120
+hooks:
+  pre_tool_call: []

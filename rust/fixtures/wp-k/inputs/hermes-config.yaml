@@ -1,0 +1,12 @@
+# Hermes config
+model: claude
+mcp_servers:
+  # legacy entry
+  trace-mcp:
+    command: /old/trace
+    args:
+      - serve
+  other:
+    command: other
+hooks:
+  pre_tool_call: []
