@@ -74,18 +74,32 @@ pub struct ProjectIntegrations {
 impl ProjectIntegrations {
     /// Detect active integrations from project manifests and walked files.
     pub fn detect(root: &Path, walked: &[WalkedFile]) -> Self {
+        Self::detect_from_paths(root, walked.iter().map(|f| f.relative_path.as_str()))
+    }
+
+    /// Like [`detect`](Self::detect), but from an iterator of repo-relative
+    /// paths. Used by the scoped dirty-set pipeline (`index_paths`) so
+    /// single-file updates do not have to walk the repository.
+    pub(crate) fn detect_from_paths<'a>(root: &Path, paths: impl Iterator<Item = &'a str>) -> Self {
         let package_json = read_json(&root.join("package.json"));
         let (deps, all_deps) = package_deps(package_json.as_ref());
         let composer_json = read_json(&root.join("composer.json"));
         let composer_deps = composer_deps(composer_json.as_ref());
 
-        let has_vue_file = walked.iter().any(|f| f.relative_path.ends_with(".vue"));
-        let has_blade_file = walked
-            .iter()
-            .any(|f| f.relative_path.ends_with(".blade.php"));
-        let has_prisma_schema = walked.iter().any(|f| {
-            f.relative_path == "prisma/schema.prisma" || f.relative_path == "schema.prisma"
-        });
+        let mut has_vue_file = false;
+        let mut has_blade_file = false;
+        let mut has_prisma_schema = false;
+        for rel in paths {
+            if rel.ends_with(".vue") {
+                has_vue_file = true;
+            }
+            if rel.ends_with(".blade.php") {
+                has_blade_file = true;
+            }
+            if rel == "prisma/schema.prisma" || rel == "schema.prisma" {
+                has_prisma_schema = true;
+            }
+        }
 
         let express = all_deps.contains("express");
         let typeorm = all_deps.contains("typeorm");

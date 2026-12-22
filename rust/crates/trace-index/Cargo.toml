@@ -10,6 +10,7 @@ trace-core = { path = "../trace-core" }
 trace-store = { path = "../trace-store" }
 trace-parse = { path = "../trace-parse" }
 rusqlite.workspace = true
+rayon.workspace = true
 regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use serde_json::json;
 use trace_core::{normalize_abs, Result, TraceError};
-use trace_index::{index_repository, IndexOptions, IndexReport};
+use trace_index::{index_paths, index_repository, IndexOptions, IndexReport};
 use trace_store::Store;
 
 use super::config::{load_config, Config};
@@ -244,6 +244,6 @@ pub fn run_index_file(paths: &Paths, file: PathBuf, wait: bool) -> Result<i32> {
         return Err(TraceError::Io(err));
     }
     let options = build_index_options(&root_path, &db_path, false, &config);
-    index_repository(&options)?;
+    index_paths(&options, &[file_str.as_str()])?;
     Ok(0)
 }

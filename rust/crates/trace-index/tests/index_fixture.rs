@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::fs;
 
-use trace_index::{index_repository, walk_repo, IndexOptions, WalkOptions};
+use trace_index::{index_paths, index_repository, walk_repo, IndexOptions, WalkOptions};
 use trace_parse::ParserRegistry;
 use trace_store::Store;
 use trace_testkit::{write_file, TempDir};
@@ -542,4 +542,365 @@ fn missing_root_is_a_clear_error() {
     let options = IndexOptions::new(tmp.join("nope"), tmp.join("x.db"));
     let err = index_repository(&options).unwrap_err();
     assert!(err.to_string().contains("does not exist"), "{err}");
+    let err = index_paths(&options, &["src/app.ts".to_string()]).unwrap_err();
+    assert!(err.to_string().contains("does not exist"), "{err}");
+}
+
+#[test]
+fn index_paths_scans_only_the_dirty_file_and_matches_incremental_semantics() {
+    let (tmp, options) = setup();
+    let first = index_repository(&options).unwrap();
+    assert_eq!(first.files_indexed, 8);
+
+    // Unchanged dirty file: only that single path is hashed; the other 7 are
+    // never read or scanned.
+    let report = index_paths(&options, &["src/auth.ts".to_string()]).unwrap();
+    assert_eq!(report.files_scanned, 1);
+    assert_eq!(report.files_skipped, 1);
+    assert_eq!(report.files_indexed, 0);
+    assert_eq!(report.files_removed, 0);
+    assert_eq!(report.errors, Vec::<String>::new());
+
+    // Edit one file and pass its absolute path: only that file re-indexes,
+    // matching the full-incremental edit result (and preserves incoming edges).
+    let path = tmp.join("src/utils/format.ts");
+    let original = fs::read_to_string(&path).unwrap();
+    fs::write(
+        &path,
+        format!(
+            "{original}\nexport function shortenEmail(email: string): string {{\n  return truncate(formatEmail(email), 12);\n}}\n"
+        ),
+    )
+    .unwrap();
+    let report = index_paths(&options, &[path.to_string_lossy().to_string()]).unwrap();
+    assert_eq!(report.files_scanned, 1);
+    assert_eq!(report.files_indexed, 1);
+    assert_eq!(report.files_skipped, 0);
+    assert_eq!(report.symbols_indexed, 3);
+    assert_eq!(report.edges_calls, 2);
+    assert_eq!(report.edges_imports, 0);
+
+    let store = Store::open(&options.db_path).unwrap();
+    assert!(store
+        .get_symbol_by_symbol_id("src/utils/format.ts::shortenEmail#function")
+        .unwrap()
+        .is_some());
+    let incoming: i64 = store
+        .connection()
+        .query_row(
+            "SELECT COUNT(*) FROM edges e \
+             JOIN edge_types et ON et.id = e.edge_type_id \
+             JOIN nodes n2 ON n2.id = e.target_node_id \
+             JOIN symbols s2 ON s2.id = n2.ref_id \
+             WHERE et.name = 'calls' AND s2.symbol_id = 'src/utils/format.ts::formatEmail#function'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(incoming, 3);
+    assert_eq!(store.stats().unwrap().files, 8);
+
+    // Repeat with no change: the dirty path is scanned and skipped.
+    let report = index_paths(&options, &["src/utils/format.ts".to_string()]).unwrap();
+    assert_eq!(report.files_scanned, 1);
+    assert_eq!(report.files_skipped, 1);
+    assert_eq!(report.files_indexed, 0);
+}
+
+#[test]
+fn index_paths_removes_only_missing_dirty_paths_and_ignores_escapes() {
+    let (tmp, options) = setup();
+    index_repository(&options).unwrap();
+
+    fs::remove_file(tmp.join("src/auth.ts")).unwrap();
+    let report = index_paths(
+        &options,
+        &[
+            "src/auth.ts".to_string(),
+            "../escape.ts".to_string(),
+            "src/never-indexed.ts".to_string(),
+        ],
+    )
+    .unwrap();
+    assert_eq!(report.files_removed, 1);
+    assert_eq!(report.files_scanned, 0);
+    assert_eq!(report.files_indexed, 0);
+    assert_eq!(report.files_failed, 0);
+
+    let store = Store::open(&options.db_path).unwrap();
+    assert!(store.get_file_by_path("src/auth.ts").unwrap().is_none());
+    assert_eq!(store.stats().unwrap().files, 7);
+    assert!(store
+        .get_file_by_path("src/utils/format.ts")
+        .unwrap()
+        .is_some());
+
+    // Dirty set with one deleted and one edited path in a single call.
+    fs::remove_file(tmp.join("src/token.ts")).unwrap();
+    let format_path = tmp.join("src/utils/format.ts");
+    let original = fs::read_to_string(&format_path).unwrap();
+    fs::write(
+        &format_path,
+        format!("{original}\nexport const extra = 1;\n"),
+    )
+    .unwrap();
+    let report = index_paths(
+        &options,
+        &[
+            "src/token.ts".to_string(),
+            "src/utils/format.ts".to_string(),
+        ],
+    )
+    .unwrap();
+    assert_eq!(report.files_removed, 1);
+    assert_eq!(report.files_scanned, 1);
+    assert_eq!(report.files_indexed, 1);
+    assert_eq!(
+        Store::open(&options.db_path)
+            .unwrap()
+            .stats()
+            .unwrap()
+            .files,
+        6
+    );
+}
+
+fn comparable_report(report: &trace_index::IndexReport) -> serde_json::Value {
+    let mut value = serde_json::to_value(report).unwrap();
+    let object = value.as_object_mut().unwrap();
+    object.remove("root");
+    object.remove("db_path");
+    object.remove("duration_ms");
+    value
+}
+
+fn graph_dump(db_path: &std::path::Path) -> Vec<String> {
+    let store = Store::open(db_path).unwrap();
+    let conn = store.connection();
+    let mut out = Vec::new();
+    let queries = [
+        "SELECT CAST(id AS TEXT) || '|' || path || '|' || COALESCE(language,'') || '|' || \
+                COALESCE(content_hash,'') || '|' || COALESCE(CAST(byte_length AS TEXT),'') || '|' || \
+                COALESCE(metadata,'') FROM files ORDER BY id",
+        "SELECT CAST(s.id AS TEXT) || '|' || f.path || '|' || s.symbol_id || '|' || s.name || '|' || \
+                s.kind || '|' || COALESCE(s.fqn,'') || '|' || COALESCE(s.signature,'') || '|' || \
+                CAST(s.byte_start AS TEXT) || '|' || CAST(s.byte_end AS TEXT) || '|' || \
+                COALESCE(CAST(s.line_start AS TEXT),'') || '|' || COALESCE(CAST(s.line_end AS TEXT),'') || '|' || \
+                COALESCE(s.metadata,'') FROM symbols s JOIN files f ON f.id = s.file_id ORDER BY s.id",
+        "SELECT CAST(n.id AS TEXT) || '|' || n.node_type || '|' || \
+                COALESCE(f.path, s.symbol_id, '') FROM nodes n \
+                LEFT JOIN files f ON n.node_type = 'file' AND f.id = n.ref_id \
+                LEFT JOIN symbols s ON n.node_type = 'symbol' AND s.id = n.ref_id ORDER BY n.id",
+        "SELECT CAST(e.id AS TEXT) || '|' || et.name || '|' || sn.node_type || '|' || \
+                COALESCE(sf.path, ss.symbol_id, '') || '|' || tn.node_type || '|' || \
+                COALESCE(tf.path, ts.symbol_id, '') || '|' || e.resolution_tier || '|' || \
+                CAST(e.confidence AS TEXT) || '|' || COALESCE(e.metadata,'') FROM edges e \
+                JOIN edge_types et ON et.id = e.edge_type_id \
+                JOIN nodes sn ON sn.id = e.source_node_id \
+                JOIN nodes tn ON tn.id = e.target_node_id \
+                LEFT JOIN files sf ON sn.node_type = 'file' AND sf.id = sn.ref_id \
+                LEFT JOIN symbols ss ON sn.node_type = 'symbol' AND ss.id = sn.ref_id \
+                LEFT JOIN files tf ON tn.node_type = 'file' AND tf.id = tn.ref_id \
+                LEFT JOIN symbols ts ON tn.node_type = 'symbol' AND ts.id = tn.ref_id ORDER BY e.id",
+    ];
+    for sql in queries {
+        let mut stmt = conn.prepare(sql).unwrap();
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        out.extend(rows);
+    }
+    out
+}
+
+#[cfg(unix)]
+#[test]
+fn index_paths_accepts_symlinked_absolute_spelling() {
+    use std::os::unix::fs::symlink;
+
+    let (tmp, mut options) = setup();
+    options.root = fs::canonicalize(tmp.path()).unwrap();
+    index_repository(&options).unwrap();
+
+    let holder = TempDir::new("symlink-holder");
+    let alias = holder.path().join("repo-alias");
+    symlink(tmp.path(), &alias).unwrap();
+
+    let path = tmp.join("src/utils/format.ts");
+    let original = fs::read_to_string(&path).unwrap();
+    fs::write(&path, format!("{original}\nexport const viaAlias = 1;\n")).unwrap();
+
+    let report = index_paths(
+        &options,
+        &[alias
+            .join("src/utils/format.ts")
+            .to_string_lossy()
+            .to_string()],
+    )
+    .unwrap();
+    assert_eq!(report.files_scanned, 1);
+    assert_eq!(report.files_indexed, 1);
+    assert_eq!(report.files_skipped, 0);
+    let store = Store::open(&options.db_path).unwrap();
+    assert!(store
+        .get_symbol_by_symbol_id("src/utils/format.ts::viaAlias#variable")
+        .unwrap()
+        .is_some());
+}
+
+#[cfg(unix)]
+#[test]
+fn index_paths_rejects_symlinked_ancestor_directories() {
+    use std::os::unix::fs::symlink;
+
+    let (tmp, options) = setup();
+    index_repository(&options).unwrap();
+
+    // Symlinked directory pointing at another indexed directory inside root:
+    // the aliased path must not create a duplicate file row.
+    symlink(tmp.join("src/utils"), tmp.join("src/alias")).unwrap();
+    let report = index_paths(&options, &["src/alias/format.ts".to_string()]).unwrap();
+    assert_eq!(report.files_scanned, 0);
+    assert_eq!(report.files_indexed, 0);
+    assert_eq!(report.files_removed, 0);
+    let store = Store::open(&options.db_path).unwrap();
+    assert!(store
+        .get_file_by_path("src/alias/format.ts")
+        .unwrap()
+        .is_none());
+    assert!(store
+        .get_file_by_path("src/utils/format.ts")
+        .unwrap()
+        .is_some());
+
+    // Symlinked directory pointing outside the project root must not let a
+    // dirty path index external files.
+    let external = TempDir::new("external-symlink-target");
+    write_file(external.path(), "secret.ts", "export const secret = 1;\n");
+    symlink(external.path(), tmp.join("src/external")).unwrap();
+    let report = index_paths(&options, &["src/external/secret.ts".to_string()]).unwrap();
+    assert_eq!(report.files_scanned, 0);
+    assert_eq!(report.files_indexed, 0);
+    assert_eq!(report.files_removed, 0);
+    let store = Store::open(&options.db_path).unwrap();
+    assert!(store
+        .get_file_by_path("src/external/secret.ts")
+        .unwrap()
+        .is_none());
+    assert!(!store
+        .list_files()
+        .unwrap()
+        .iter()
+        .any(|file| file.path.ends_with("secret.ts")));
+}
+
+#[cfg(unix)]
+#[test]
+fn index_paths_preserves_rows_on_non_notfound_stat_errors() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (tmp, options) = setup();
+    index_repository(&options).unwrap();
+    let locked = tmp.join("src/utils");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    let still_readable = fs::symlink_metadata(tmp.join("src/utils/format.ts")).is_ok();
+    if still_readable {
+        // Privileged run ignores directory permissions; the trigger cannot be
+        // reproduced here (same guard as incomplete_walk_skips_pruning).
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        return;
+    }
+
+    let before = Store::open(&options.db_path).unwrap().stats().unwrap();
+    let report = index_paths(&options, &["src/utils/format.ts".to_string()]).unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+
+    assert_eq!(report.files_removed, 0);
+    assert_eq!(report.files_indexed, 0);
+    assert_eq!(report.files_failed, 1);
+    assert!(
+        report.errors.iter().any(|e| e.contains("stat failed")),
+        "errors: {:?}",
+        report.errors
+    );
+    let store = Store::open(&options.db_path).unwrap();
+    assert!(store
+        .get_file_by_path("src/utils/format.ts")
+        .unwrap()
+        .is_some());
+    let after = store.stats().unwrap();
+    assert_eq!(after.files, before.files);
+    assert_eq!(after.symbols, before.symbols);
+    assert_eq!(after.edges, before.edges);
+
+    // Once readable again, the unchanged file is a normal skipped dirty path.
+    let report = index_paths(&options, &["src/utils/format.ts".to_string()]).unwrap();
+    assert_eq!(report.files_scanned, 1);
+    assert_eq!(report.files_skipped, 1);
+    assert_eq!(report.files_failed, 0);
+}
+
+#[test]
+fn parallel_index_many_files_matches_single_threaded() {
+    let single = TempDir::new("parallel-many-single");
+    let parallel = TempDir::new("parallel-many-multi");
+    for tmp in [&single, &parallel] {
+        write_file(tmp.path(), "package.json", "{\"name\":\"many\"}\n");
+        for i in 0..64 {
+            write_file(
+                tmp.path(),
+                &format!("src/mod_{i}.ts"),
+                &format!(
+                    "export function fn_{i}(value: number): number {{\n  return value + {i};\n}}\n"
+                ),
+            );
+        }
+    }
+    let single_options = IndexOptions::new(single.path(), single.db_path()).threads(1);
+    let parallel_options = IndexOptions::new(parallel.path(), parallel.db_path()).threads(4);
+    let single_report = index_repository(&single_options).unwrap();
+    let parallel_report = index_repository(&parallel_options).unwrap();
+    assert_eq!(parallel_report.files_indexed, 64);
+    assert_eq!(parallel_report.files_failed, 0);
+    assert_eq!(
+        comparable_report(&single_report),
+        comparable_report(&parallel_report)
+    );
+    assert_eq!(
+        graph_dump(&single.db_path()),
+        graph_dump(&parallel.db_path())
+    );
+}
+
+#[test]
+fn parallel_and_single_threaded_index_produce_identical_reports_and_graphs() {
+    let single = TempDir::from_fixture("parallel-single", "sample-repo");
+    let parallel = TempDir::from_fixture("parallel-many", "sample-repo");
+    let single_options = IndexOptions::new(single.path(), single.db_path()).threads(1);
+    let parallel_options = IndexOptions::new(parallel.path(), parallel.db_path()).threads(4);
+
+    let single_report = index_repository(&single_options).unwrap();
+    let parallel_report = index_repository(&parallel_options).unwrap();
+    assert_eq!(
+        comparable_report(&single_report),
+        comparable_report(&parallel_report)
+    );
+    assert_eq!(
+        graph_dump(&single.db_path()),
+        graph_dump(&parallel.db_path())
+    );
+
+    // Force reindex path too: deterministic DB and report under parallelism.
+    let single_force = index_repository(&single_options.clone().force(true)).unwrap();
+    let parallel_force = index_repository(&parallel_options.clone().force(true)).unwrap();
+    assert_eq!(
+        comparable_report(&single_force),
+        comparable_report(&parallel_force)
+    );
+    assert_eq!(
+        graph_dump(&single.db_path()),
+        graph_dump(&parallel.db_path())
+    );
 }

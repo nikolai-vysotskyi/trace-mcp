@@ -8,14 +8,17 @@
 //! relative imports to file edges (`imports`).
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use trace_core::{
-    CallSite, EdgeSpec, ExtractedSymbol, ImportRef, Language, NodeRef, Result, TraceConfig,
-    TraceError,
+    CallSite, EdgeSpec, ExtractedFile, ExtractedSymbol, FileRow, ImportRef, Language, NodeRef,
+    Result, TraceConfig, TraceError,
 };
 use trace_parse::integrations::IntegrationOutput;
 use trace_parse::util::sha256_hex;
@@ -26,7 +29,7 @@ use crate::integrations::persist;
 use crate::integrations::resolve::{node_key, EdgeIndexes};
 use crate::integrations::ProjectIntegrations;
 use crate::resolvers;
-use crate::walk::{walk_repo_report, WalkOptions, WalkReport};
+use crate::walk::{walk_repo_report, WalkOptions, WalkReport, WalkedFile};
 
 /// Options for `index_repository`.
 #[derive(Debug, Clone)]
@@ -37,6 +40,11 @@ pub struct IndexOptions {
     pub max_file_bytes: u64,
     /// Re-parse every file even when the content hash is unchanged.
     pub force: bool,
+    /// Extraction worker threads. `None` resolves from the environment
+    /// (`TRACE_INDEX_THREADS`, then `TRACE_MCP_WORKERS`, then
+    /// `RAYON_NUM_THREADS`) and finally `min(available_parallelism, 8)`.
+    /// `Some(0)` or env `0` keeps extraction single-threaded.
+    pub threads: Option<usize>,
 }
 
 impl IndexOptions {
@@ -48,6 +56,7 @@ impl IndexOptions {
             ignored_dirs: defaults.ignored_dirs,
             max_file_bytes: defaults.max_file_bytes,
             force: false,
+            threads: None,
         }
     }
 
@@ -58,6 +67,16 @@ impl IndexOptions {
     pub fn force(mut self, force: bool) -> Self {
         self.force = force;
         self
+    }
+
+    /// Explicit worker count (`0` disables the worker pool).
+    pub fn threads(mut self, threads: usize) -> Self {
+        self.threads = Some(threads);
+        self
+    }
+
+    pub fn with_threads(self, threads: usize) -> Self {
+        self.threads(threads)
     }
 }
 
@@ -104,7 +123,7 @@ pub fn index_repository(options: &IndexOptions) -> Result<IndexReport> {
     let root = trace_core::normalize_abs(&options.root);
     let db_path = trace_core::normalize_abs(&options.db_path);
 
-    let store = Store::open(&db_path)?;
+    let mut store = Store::open(&db_path)?;
     let registry = ParserRegistry::new();
     let walk_options = WalkOptions {
         ignored_dirs: options.ignored_dirs.clone(),
@@ -117,11 +136,7 @@ pub fn index_repository(options: &IndexOptions) -> Result<IndexReport> {
         oversized: _,
     } = walk_repo_report(&root, &walk_options)?;
 
-    let mut report = IndexReport {
-        root: root.display().to_string(),
-        db_path: db_path.display().to_string(),
-        ..Default::default()
-    };
+    let mut report = new_report(&root, &db_path);
     report.errors.extend(walk_errors);
 
     // Prune files that disappeared from disk (deleted, renamed, or now hidden/
@@ -145,82 +160,463 @@ pub fn index_repository(options: &IndexOptions) -> Result<IndexReport> {
     }
 
     let integrations = ProjectIntegrations::detect(&root, &walked);
+    let existing = load_existing_files(&store)?;
 
-    let mut pending: Vec<PendingFile> = Vec::new();
-    for file in walked {
-        let rel = file.relative_path.clone();
-        let parse_supported = registry.supports(&rel);
-        let integration_only_lang = if parse_supported {
-            None
-        } else {
-            integrations.integration_only_language(&rel)
-        };
-        if !parse_supported && integration_only_lang.is_none() {
-            report.files_unsupported += 1;
-            continue;
-        }
-        report.files_scanned += 1;
+    let mut had_pending = false;
+    if !walked.is_empty() {
+        had_pending = index_candidates(
+            &mut store,
+            &registry,
+            &integrations,
+            &root,
+            &walked,
+            &existing,
+            options,
+            &mut report,
+        )?;
+    }
+    run_web_integrations_if_needed(&store, &root, &mut report, !had_pending)?;
 
-        let bytes = match std::fs::read(&file.absolute_path) {
-            Ok(bytes) => bytes,
-            Err(err) => {
-                report.files_failed += 1;
-                report.errors.push(format!("{rel}: read failed: {err}"));
-                continue;
-            }
-        };
-        let content_hash = sha256_hex(&bytes);
+    report.duration_ms = started.elapsed().as_millis() as u64;
+    Ok(report)
+}
 
-        let existing = store.get_file_by_path(&rel)?;
-        if !options.force {
-            if let Some(existing) = &existing {
-                // A file whose previous indexing pass was interrupted between
-                // persist and edge resolution carries a pending-resolution
-                // marker; re-process it instead of skipping on hash match.
-                if existing.content_hash.as_deref() == Some(content_hash.as_str())
-                    && !needs_edge_resolution(existing)
-                {
-                    report.files_skipped += 1;
-                    continue;
+/// Incremental dirty-set indexing: process only the supplied paths (absolute
+/// or repo-relative) without re-walking or re-hashing the rest of the
+/// repository. Missing or ineligible dirty paths remove a prior row for
+/// exactly that path; every other indexed file is left untouched.
+pub fn index_paths<P: AsRef<str>>(options: &IndexOptions, paths: &[P]) -> Result<IndexReport> {
+    let started = Instant::now();
+    let root = trace_core::normalize_abs(&options.root);
+    let db_path = trace_core::normalize_abs(&options.db_path);
+    if !root.exists() {
+        return Err(TraceError::NotFound(format!(
+            "project root does not exist: {}",
+            root.display()
+        )));
+    }
+    if !root.is_dir() {
+        return Err(TraceError::InvalidInput(format!(
+            "project root is not a directory: {}",
+            root.display()
+        )));
+    }
+
+    let mut store = Store::open(&db_path)?;
+    let registry = ParserRegistry::new();
+    let walk_options = WalkOptions {
+        ignored_dirs: options.ignored_dirs.clone(),
+        max_file_bytes: options.max_file_bytes,
+    };
+    let mut report = new_report(&root, &db_path);
+
+    let mut requested: Vec<String> = paths
+        .iter()
+        .filter_map(|raw| dirty_relative_path(&root, raw.as_ref()))
+        .collect();
+    requested.sort();
+    requested.dedup();
+
+    let existing = load_existing_files(&store)?;
+    let mut candidates: Vec<WalkedFile> = Vec::new();
+    let mut removed: HashSet<String> = HashSet::new();
+    for rel in &requested {
+        match resolve_dirty_file(&root, rel, &walk_options) {
+            DirtyResolution::Candidate(file) => candidates.push(file),
+            DirtyResolution::Excluded => {
+                // Absent, non-regular, symlinked ancestor/file, hidden/ignored
+                // or oversize: a full walk would omit (and prune) exactly this
+                // path; never prune others.
+                if existing.contains_key(rel) && store.delete_file(rel)? {
+                    report.files_removed += 1;
+                    removed.insert(rel.clone());
                 }
             }
-        }
-
-        // Strict UTF-8: tree-sitter offsets and `get_symbol`'s disk slice are
-        // only consistent when the indexed text is the exact file bytes.
-        let text = match std::str::from_utf8(&bytes) {
-            Ok(text) => text,
-            Err(_) => {
+            DirtyResolution::StatFailed(message) => {
+                // Transient/permission stat failure: preserve the existing row
+                // instead of treating it as deleted (walk_complete guard).
                 report.files_failed += 1;
-                report.errors.push(format!("{rel}: invalid UTF-8"));
-                continue;
+                report.errors.push(message);
             }
-        };
-        let parsed_language = Language::from_path(Path::new(&rel));
-        let language_name = parsed_language
-            .map(|l| l.as_str())
-            .or(integration_only_lang);
-        let integration_outputs = integrations.extract_file(&rel, language_name, text);
+        }
+    }
 
-        if !parse_supported {
-            let language = integration_only_lang.unwrap_or("unknown");
+    let known_paths: Vec<String> = existing
+        .keys()
+        .filter(|path| !removed.contains(*path))
+        .cloned()
+        .chain(candidates.iter().map(|file| file.relative_path.clone()))
+        .collect();
+    let integrations =
+        ProjectIntegrations::detect_from_paths(&root, known_paths.iter().map(String::as_str));
+
+    let mut had_pending = false;
+    if !candidates.is_empty() {
+        had_pending = index_candidates(
+            &mut store,
+            &registry,
+            &integrations,
+            &root,
+            &candidates,
+            &existing,
+            options,
+            &mut report,
+        )?;
+    }
+    run_web_integrations_if_needed(&store, &root, &mut report, !had_pending)?;
+
+    report.duration_ms = started.elapsed().as_millis() as u64;
+    Ok(report)
+}
+
+fn new_report(root: &Path, db_path: &Path) -> IndexReport {
+    IndexReport {
+        root: root.display().to_string(),
+        db_path: db_path.display().to_string(),
+        ..Default::default()
+    }
+}
+
+fn load_existing_files(store: &Store) -> Result<HashMap<String, FileRow>> {
+    Ok(store
+        .list_files()?
+        .into_iter()
+        .map(|file| (file.path.clone(), file))
+        .collect())
+}
+
+/// Normalize a dirty-set path to a repo-relative forward-slash path. Absolute
+/// paths are accepted when they lie inside `root`; paths escaping `root` are
+/// ignored.
+fn dirty_relative_path(root: &Path, raw: &str) -> Option<String> {
+    let cleaned = raw.replace('\\', "/");
+    if cleaned.is_empty() {
+        return None;
+    }
+    let path = Path::new(&cleaned);
+    let absolute = if path.is_absolute() {
+        trace_core::normalize_abs(path)
+    } else {
+        trace_core::normalize_abs(&root.join(path))
+    };
+    let rel = match absolute.strip_prefix(root) {
+        Ok(rel) => rel.to_path_buf(),
+        Err(_) => {
+            // Registry roots are stored canonically, while callers may pass a
+            // symlinked spelling (e.g. /var vs /private/var on macOS). Map the
+            // raw path relative to the canonical root without canonicalizing
+            // components below the root, so symlinked descendant directories
+            // remain visible to `resolve_dirty_file` and are rejected there.
+            relative_from_canonical_root(root, &absolute)?
+        }
+    };
+    let mut parts = Vec::new();
+    for component in rel.components() {
+        match component {
+            Component::Normal(part) => parts.push(part.to_string_lossy().into_owned()),
+            Component::CurDir => {}
+            _ => return None,
+        }
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join("/"))
+    }
+}
+
+/// Map an absolute path under a differently-spelled (symlinked) root spelling
+/// back to a repo-relative path. Only ancestor prefixes up to the canonical
+/// root are canonicalized; descendant components are kept lexical so a
+/// symlinked directory inside the repo is not silently rewritten to its target.
+fn relative_from_canonical_root(root: &Path, absolute: &Path) -> Option<PathBuf> {
+    let canonical_root = std::fs::canonicalize(root).ok()?;
+    let mut prefix = PathBuf::new();
+    let mut rel = PathBuf::new();
+    let mut matched = false;
+    for component in absolute.components() {
+        if matched {
+            match component {
+                Component::Normal(part) => rel.push(part),
+                Component::CurDir => {}
+                _ => return None,
+            }
+            continue;
+        }
+        prefix.push(component.as_os_str());
+        if std::fs::canonicalize(&prefix).ok().as_deref() == Some(canonical_root.as_path()) {
+            matched = true;
+        }
+    }
+    if matched && !rel.as_os_str().is_empty() {
+        Some(rel)
+    } else {
+        None
+    }
+}
+
+/// Resolution of a dirty-set path against the walker's eligibility rules.
+enum DirtyResolution {
+    /// Regular, non-symlink file that `walk_repo` would include.
+    Candidate(WalkedFile),
+    /// Known exclusion or definitive absence: a complete walk would omit this
+    /// path, so an existing row for exactly this path may be pruned.
+    Excluded,
+    /// Non-NotFound stat failure (permissions/transient I/O): keep existing
+    /// rows untouched and surface the error, mirroring the incomplete-walk
+    /// pruning guard.
+    StatFailed(String),
+}
+
+/// Materialize one dirty path as a walk-equivalent file candidate. Rejects
+/// hidden/ignored paths, oversize files, non-regular entries, and any path
+/// traversing a symlinked ancestor directory (matching `walk_repo`, which does
+/// not follow directory or file symlinks).
+fn resolve_dirty_file(root: &Path, rel: &str, walk_options: &WalkOptions) -> DirtyResolution {
+    let parts: Vec<&str> = rel.split('/').filter(|part| !part.is_empty()).collect();
+    if parts.is_empty() {
+        return DirtyResolution::Excluded;
+    }
+    let last = parts.len() - 1;
+    for (index, part) in parts.iter().enumerate() {
+        if *part == "." || *part == ".." || part.starts_with('.') {
+            return DirtyResolution::Excluded;
+        }
+        if index != last && walk_options.ignored_dirs.iter().any(|dir| dir == part) {
+            return DirtyResolution::Excluded;
+        }
+    }
+
+    let mut current = root.to_path_buf();
+    let mut size = 0u64;
+    let mut mtime_ms = None;
+    for (index, part) in parts.iter().enumerate() {
+        current.push(part);
+        let is_last = index == last;
+        let metadata = match std::fs::symlink_metadata(&current) {
+            Ok(metadata) => metadata,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return DirtyResolution::Excluded;
+            }
+            Err(err) => return DirtyResolution::StatFailed(format!("{rel}: stat failed: {err}")),
+        };
+        if metadata.file_type().is_symlink() {
+            return DirtyResolution::Excluded;
+        }
+        if is_last {
+            if !metadata.file_type().is_file() || metadata.len() > walk_options.max_file_bytes {
+                return DirtyResolution::Excluded;
+            }
+            size = metadata.len();
+            mtime_ms = metadata
+                .modified()
+                .ok()
+                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|duration| duration.as_millis() as i64);
+        } else if !metadata.file_type().is_dir() {
+            return DirtyResolution::Excluded;
+        }
+    }
+
+    DirtyResolution::Candidate(WalkedFile {
+        relative_path: parts.join("/"),
+        absolute_path: current,
+        size,
+        mtime_ms,
+    })
+}
+
+/// Worker-pool extraction outcome for one file. Produced off the main thread
+/// (read, hash, UTF-8 check, parse, integration extraction); persistence is
+/// applied on the main thread in walk order.
+enum FileOutcome {
+    /// Extension neither parsed nor handled by an integration.
+    UnsupportedExtension,
+    /// Unchanged content hash without a pending edge-resolution marker.
+    Skipped,
+    /// `parse_file_with_meta` returned `Ok(None)` (no plugin handled it).
+    UnsupportedParser,
+    /// Read, UTF-8 or parse failure (message already formatted for `errors`).
+    Failed(String),
+    /// File handled by integration-only ingestion (no parser symbols).
+    IntegrationOnly {
+        language: &'static str,
+        content_hash: String,
+        byte_length: usize,
+        integrations: Vec<IntegrationOutput>,
+    },
+    /// Parsed file ready for `persist_extracted_file_with_source`.
+    Parsed {
+        extracted: Box<ExtractedFile>,
+        source: String,
+        integrations: Vec<IntegrationOutput>,
+    },
+}
+
+#[derive(Clone, Copy)]
+struct PlannedTask {
+    index: usize,
+    parse_supported: bool,
+    integration_only_lang: Option<&'static str>,
+}
+
+/// Resolve the extraction worker count: explicit option, then env
+/// (`TRACE_INDEX_THREADS`, `TRACE_MCP_WORKERS`, `RAYON_NUM_THREADS`), then
+/// `min(available_parallelism, 8)`. `0` from option/`TRACE_*` keeps the
+/// pipeline single-threaded.
+fn resolve_thread_count(options: &IndexOptions) -> usize {
+    if let Some(threads) = options.threads {
+        return threads.max(1);
+    }
+    for key in ["TRACE_INDEX_THREADS", "TRACE_MCP_WORKERS"] {
+        if let Ok(raw) = std::env::var(key) {
+            if let Ok(parsed) = raw.trim().parse::<usize>() {
+                return parsed.max(1);
+            }
+        }
+    }
+    if let Ok(raw) = std::env::var("RAYON_NUM_THREADS") {
+        if let Ok(parsed) = raw.trim().parse::<usize>() {
+            if parsed > 0 {
+                return parsed;
+            }
+        }
+    }
+    std::thread::available_parallelism()
+        .map(|threads| threads.get())
+        .unwrap_or(1)
+        .clamp(1, 8)
+}
+
+fn extract_file_outcome(
+    file: &WalkedFile,
+    parse_supported: bool,
+    integration_only_lang: Option<&'static str>,
+    existing: Option<&FileRow>,
+    force: bool,
+    registry: &ParserRegistry,
+    integrations: &ProjectIntegrations,
+) -> FileOutcome {
+    let rel = file.relative_path.as_str();
+    if !parse_supported && integration_only_lang.is_none() {
+        return FileOutcome::UnsupportedExtension;
+    }
+
+    let bytes = match std::fs::read(&file.absolute_path) {
+        Ok(bytes) => bytes,
+        Err(err) => return FileOutcome::Failed(format!("{rel}: read failed: {err}")),
+    };
+    let content_hash = sha256_hex(&bytes);
+    let byte_length = bytes.len();
+
+    if !force {
+        if let Some(existing) = existing {
+            // A file whose previous indexing pass was interrupted between
+            // persist and edge resolution carries a pending-resolution
+            // marker; re-process it instead of skipping on hash match.
+            if existing.content_hash.as_deref() == Some(content_hash.as_str())
+                && !needs_edge_resolution(existing)
+            {
+                return FileOutcome::Skipped;
+            }
+        }
+    }
+
+    // Strict UTF-8: tree-sitter offsets and `get_symbol`'s disk slice are
+    // only consistent when the indexed text is the exact file bytes.
+    let text = match String::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(_) => return FileOutcome::Failed(format!("{rel}: invalid UTF-8")),
+    };
+    let parsed_language = Language::from_path(Path::new(rel));
+    let language_name = parsed_language
+        .map(|language| language.as_str())
+        .or(integration_only_lang);
+    let integration_outputs = integrations.extract_file(rel, language_name, &text);
+
+    if !parse_supported {
+        return FileOutcome::IntegrationOnly {
+            language: integration_only_lang.unwrap_or("unknown"),
+            content_hash,
+            byte_length,
+            integrations: integration_outputs,
+        };
+    }
+
+    match registry.parse_file_with_meta(rel, &text, content_hash.clone(), byte_length) {
+        Ok(Some(extracted)) => FileOutcome::Parsed {
+            extracted: Box::new(extracted),
+            source: text,
+            integrations: integration_outputs,
+        },
+        Ok(None) => FileOutcome::UnsupportedParser,
+        Err(err) => {
+            // A parser failure on a file handled by an integration (e.g. Blade
+            // templates parsed as PHP) still persists integration facts via
+            // integration-only ingestion; other parse failures stay failures.
+            let fallback_language = integration_only_lang.or(if integration_outputs.is_empty() {
+                None
+            } else {
+                language_name
+            });
+            if let Some(language) = fallback_language {
+                FileOutcome::IntegrationOnly {
+                    language,
+                    content_hash,
+                    byte_length,
+                    integrations: integration_outputs,
+                }
+            } else {
+                FileOutcome::Failed(format!("{rel}: parse failed: {err}"))
+            }
+        }
+    }
+}
+
+fn apply_outcome(
+    store: &mut Store,
+    file: &WalkedFile,
+    outcome: FileOutcome,
+    report: &mut IndexReport,
+    pending: &mut Vec<PendingFile>,
+) {
+    if let FileOutcome::UnsupportedExtension = &outcome {
+        report.files_unsupported += 1;
+        return;
+    }
+    let rel = file.relative_path.as_str();
+    report.files_scanned += 1;
+    match outcome {
+        FileOutcome::UnsupportedExtension => {}
+        FileOutcome::Skipped => report.files_skipped += 1,
+        FileOutcome::UnsupportedParser => report.files_unsupported += 1,
+        FileOutcome::Failed(message) => {
+            report.files_failed += 1;
+            report.errors.push(message);
+        }
+        FileOutcome::IntegrationOnly {
+            language,
+            content_hash,
+            byte_length,
+            integrations,
+        } => {
             match persist::ensure_integration_file(
-                &store,
-                &rel,
+                store,
+                rel,
                 language,
                 &content_hash,
-                bytes.len(),
+                byte_length,
                 file.mtime_ms,
             ) {
                 Ok(_) => {
                     report.files_indexed += 1;
                     pending.push(PendingFile {
-                        path: rel,
+                        path: rel.to_string(),
                         language: None,
                         symbols: Vec::new(),
                         calls: Vec::new(),
                         imports: Vec::new(),
-                        integrations: integration_outputs,
+                        integrations,
                     });
                 }
                 Err(err) => {
@@ -228,111 +624,224 @@ pub fn index_repository(options: &IndexOptions) -> Result<IndexReport> {
                     report.errors.push(format!("{rel}: persist failed: {err}"));
                 }
             }
-            continue;
         }
-
-        let extracted =
-            match registry.parse_file_with_meta(&rel, text, content_hash.clone(), bytes.len()) {
-                Ok(Some(extracted)) => extracted,
-                Ok(None) => {
-                    report.files_unsupported += 1;
-                    continue;
-                }
-                Err(err) => {
-                    // A parser failure on a file handled by an integration
-                    // (e.g. Blade templates parsed as PHP) still persists
-                    // integration facts via integration-only ingestion; other
-                    // parse failures stay failures.
-                    let fallback_language =
-                        integration_only_lang.or(if integration_outputs.is_empty() {
-                            None
-                        } else {
-                            language_name
-                        });
-                    if let Some(language) = fallback_language {
-                        match persist::ensure_integration_file(
-                            &store,
-                            &rel,
-                            language,
-                            &content_hash,
-                            bytes.len(),
-                            file.mtime_ms,
-                        ) {
-                            Ok(_) => {
-                                report.files_indexed += 1;
-                                pending.push(PendingFile {
-                                    path: rel,
-                                    language: None,
-                                    symbols: Vec::new(),
-                                    calls: Vec::new(),
-                                    imports: Vec::new(),
-                                    integrations: integration_outputs,
-                                });
-                            }
-                            Err(persist_err) => {
-                                report.files_failed += 1;
-                                report
-                                    .errors
-                                    .push(format!("{rel}: persist failed: {persist_err}"));
-                            }
-                        }
-                    } else {
-                        report.files_failed += 1;
-                        report.errors.push(format!("{rel}: parse failed: {err}"));
-                    }
-                    continue;
-                }
-            };
-
-        match store.persist_extracted_file_with_source(&extracted, text, file.mtime_ms) {
+        FileOutcome::Parsed {
+            extracted,
+            source,
+            integrations,
+        } => match store.persist_extracted_file_with_source(&extracted, &source, file.mtime_ms) {
             Ok(_) => {
                 report.files_indexed += 1;
-                report.symbols_indexed += extracted.symbols.len();
+                let ExtractedFile {
+                    path,
+                    language,
+                    symbols,
+                    calls,
+                    imports,
+                    ..
+                } = *extracted;
+                report.symbols_indexed += symbols.len();
                 pending.push(PendingFile {
-                    path: extracted.path.clone(),
-                    language: Some(extracted.language),
-                    symbols: extracted.symbols,
-                    calls: extracted.calls,
-                    imports: extracted.imports,
-                    integrations: integration_outputs,
+                    path,
+                    language: Some(language),
+                    symbols,
+                    calls,
+                    imports,
+                    integrations,
                 });
             }
             Err(err) => {
                 report.files_failed += 1;
                 report.errors.push(format!("{rel}: persist failed: {err}"));
             }
+        },
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn index_candidates(
+    store: &mut Store,
+    registry: &ParserRegistry,
+    integrations: &ProjectIntegrations,
+    root: &Path,
+    files: &[WalkedFile],
+    existing: &HashMap<String, FileRow>,
+    options: &IndexOptions,
+    report: &mut IndexReport,
+) -> Result<bool> {
+    let mut planned = Vec::with_capacity(files.len());
+    for (index, file) in files.iter().enumerate() {
+        let parse_supported = registry.supports(&file.relative_path);
+        let integration_only_lang = if parse_supported {
+            None
+        } else {
+            integrations.integration_only_language(&file.relative_path)
+        };
+        planned.push(PlannedTask {
+            index,
+            parse_supported,
+            integration_only_lang,
+        });
+    }
+
+    let mut pending: Vec<PendingFile> = Vec::new();
+    let threads = resolve_thread_count(options);
+    if threads <= 1 || planned.len() <= 1 {
+        for task in &planned {
+            let file = &files[task.index];
+            let outcome = extract_file_outcome(
+                file,
+                task.parse_supported,
+                task.integration_only_lang,
+                existing.get(&file.relative_path),
+                options.force,
+                registry,
+                integrations,
+            );
+            apply_outcome(store, file, outcome, report, &mut pending);
+        }
+    } else {
+        run_parallel_extraction(
+            store,
+            registry,
+            integrations,
+            files,
+            existing,
+            options,
+            &planned,
+            report,
+            &mut pending,
+            threads,
+        )?;
+    }
+
+    let had_pending = !pending.is_empty();
+    finish_edges(store, pending, root, report)?;
+    Ok(had_pending)
+}
+
+/// Long-lived rayon pool reused across index runs for a given worker count
+/// (one shared pool per distinct resolved thread count).
+fn shared_thread_pool(threads: usize) -> Result<Arc<rayon::ThreadPool>> {
+    static POOLS: OnceLock<Mutex<HashMap<usize, Arc<rayon::ThreadPool>>>> = OnceLock::new();
+    let pools = POOLS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut pools = pools
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(pool) = pools.get(&threads) {
+        return Ok(Arc::clone(pool));
+    }
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .thread_name(|index| format!("trace-index-{index}"))
+        .build()
+        .map_err(|err| TraceError::Io(std::io::Error::other(err.to_string())))?;
+    let pool = Arc::new(pool);
+    pools.insert(threads, Arc::clone(&pool));
+    Ok(pool)
+}
+
+/// Bounded, ordered extraction pipeline: rayon workers read/hash/parse/
+/// integrate one bounded batch of files at a time while the main thread
+/// persists each batch strictly in input order (deterministic DB rows, error
+/// order and per-file semantics).
+///
+/// The coordination loop must stay on the calling thread: blocking a rayon
+/// worker inside `ThreadPool::scope` prevents its local-deque tasks from being
+/// stolen (sleeping workers never pick them up), which deadlocks. Standard
+/// parallel iterators use rayon's join/steal machinery instead.
+#[allow(clippy::too_many_arguments)]
+fn run_parallel_extraction(
+    store: &mut Store,
+    registry: &ParserRegistry,
+    integrations: &ProjectIntegrations,
+    files: &[WalkedFile],
+    existing: &HashMap<String, FileRow>,
+    options: &IndexOptions,
+    planned: &[PlannedTask],
+    report: &mut IndexReport,
+    pending: &mut Vec<PendingFile>,
+    threads: usize,
+) -> Result<()> {
+    let batch_size = threads.saturating_mul(4).max(1);
+    let force = options.force;
+    let pool = shared_thread_pool(threads)?;
+
+    for batch in planned.chunks(batch_size) {
+        let outcomes: Vec<_> = pool.install(|| {
+            batch
+                .par_iter()
+                .map(|task| {
+                    let file = &files[task.index];
+                    let existing_row = existing.get(&file.relative_path);
+                    catch_unwind(AssertUnwindSafe(|| {
+                        extract_file_outcome(
+                            file,
+                            task.parse_supported,
+                            task.integration_only_lang,
+                            existing_row,
+                            force,
+                            registry,
+                            integrations,
+                        )
+                    }))
+                })
+                .collect()
+        });
+        for (task, outcome) in batch.iter().zip(outcomes) {
+            match outcome {
+                Ok(outcome) => {
+                    apply_outcome(store, &files[task.index], outcome, report, pending);
+                }
+                Err(payload) => std::panic::resume_unwind(payload),
+            }
         }
     }
+    Ok(())
+}
 
-    if !pending.is_empty() {
-        let resolve = resolve_edges(&store, &pending, &root)?;
-        // Only clear the per-file pending-resolution marker after the edge
-        // transaction succeeded, so an interrupted run is retried next time.
-        let resolved_paths: Vec<String> = pending.iter().map(|p| p.path.clone()).collect();
-        store.clear_edge_resolution_markers(&resolved_paths)?;
-        report.edges_calls = resolve.calls_attempted;
-        report.edges_imports = resolve.imports_attempted;
-        report.edges_integrations = resolve.integrations_attempted;
-        report.edges_inserted = resolve.inserted;
+fn finish_edges(
+    store: &Store,
+    pending: Vec<PendingFile>,
+    root: &Path,
+    report: &mut IndexReport,
+) -> Result<()> {
+    if pending.is_empty() {
+        return Ok(());
     }
+    let resolve = resolve_edges(store, &pending, root)?;
+    // Only clear the per-file pending-resolution marker after the edge
+    // transaction succeeded, so an interrupted run is retried next time.
+    let resolved_paths: Vec<String> = pending.iter().map(|p| p.path.clone()).collect();
+    store.clear_edge_resolution_markers(&resolved_paths)?;
+    report.edges_calls = resolve.calls_attempted;
+    report.edges_imports = resolve.imports_attempted;
+    report.edges_integrations = resolve.integrations_attempted;
+    report.edges_inserted = resolve.inserted;
+    Ok(())
+}
 
-    // Web/framework integrations (WP-E2): Pass 1 entities + Pass 2 edges over
-    // all indexed files. Runs on source changes (cold index, re-indexed or
-    // pruned files) and on detection-input changes (manifest-only edits such
-    // as package.json/composer.json, or a failed prior pass whose completion
-    // marker was invalidated), while staying a no-op when both are unchanged.
-    let web_detection_changed = if pending.is_empty() && report.files_removed == 0 {
-        crate::integrations_web::detection_inputs_changed(&root, &store)?
+/// Web/framework integrations (WP-E2): Pass 1 entities + Pass 2 edges over
+/// all indexed files. Runs on source changes (cold index, re-indexed or
+/// pruned files) and on detection-input changes (manifest-only edits such
+/// as package.json/composer.json, or a failed prior pass whose completion
+/// marker was invalidated), while staying a no-op when both are unchanged.
+fn run_web_integrations_if_needed(
+    store: &Store,
+    root: &Path,
+    report: &mut IndexReport,
+    pending_empty: bool,
+) -> Result<()> {
+    let web_detection_changed = if pending_empty && report.files_removed == 0 {
+        crate::integrations_web::detection_inputs_changed(root, store)?
     } else {
         false
     };
-    if !pending.is_empty() || report.files_removed > 0 || web_detection_changed {
-        let integration_edges = crate::integrations_web::run_web_integrations(&root, &store)?;
+    if !pending_empty || report.files_removed > 0 || web_detection_changed {
+        let integration_edges = crate::integrations_web::run_web_integrations(root, store)?;
         report.edges_inserted += integration_edges;
     }
-
-    report.duration_ms = started.elapsed().as_millis() as u64;
-    Ok(report)
+    Ok(())
 }
 
 /// True when `files.metadata` carries the pending-edge-resolution marker set

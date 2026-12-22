@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use trace_core::{normalize_abs, project_hash, project_name};
-use trace_index::{index_repository, IndexOptions};
+use trace_index::{index_paths, index_repository, IndexOptions};
 
 use crate::daemon::{project_status_event, ClientEntry, ProjectRuntime, ProjectStatus, State};
 use crate::http::{self, HttpRequest, HttpResponse, SseStream};
@@ -860,7 +860,7 @@ fn handle_reindex_file(state: &Arc<State>, request: &HttpRequest) -> HttpRespons
             }
         };
         let options = IndexOptions::new(&runtime.root, &runtime.db_path);
-        match index_repository(&options) {
+        match index_paths(&options, &[rel_str.as_str()]) {
             Ok(_) => {
                 state
                     .registry
@@ -872,14 +872,15 @@ fn handle_reindex_file(state: &Arc<State>, request: &HttpRequest) -> HttpRespons
     } else {
         let root = runtime.root.clone();
         let db_path = runtime.db_path.clone();
+        let dirty_path = rel_str.clone();
         state.spawn_bg(move |bg_state| {
-            run_reindex_file_job(bg_state, root, db_path);
+            run_reindex_file_job(bg_state, root, db_path, dirty_path);
         });
         HttpResponse::json(202, &json!({"status": "queued", "path": rel_str}))
     }
 }
 
-fn run_reindex_file_job(state: Arc<State>, root: String, db_path: PathBuf) {
+fn run_reindex_file_job(state: Arc<State>, root: String, db_path: PathBuf, dirty_path: String) {
     let Some(runtime) = state.runtime_by_root(&root) else {
         return;
     };
@@ -909,7 +910,7 @@ fn run_reindex_file_job(state: Arc<State>, root: String, db_path: PathBuf) {
         }
     };
     let options = IndexOptions::new(&root, &db_path);
-    match index_repository(&options) {
+    match index_paths(&options, &[dirty_path.as_str()]) {
         Ok(_) => {
             state.registry.update_last_indexed(&root, &iso8601_now());
             if runtime.status() != ProjectStatus::Ready {
