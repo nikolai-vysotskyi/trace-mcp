@@ -376,10 +376,43 @@ fn load_symbols(store: &Store) -> Result<Vec<Sym>> {
 }
 
 fn load_symbols_by_file(store: &Store, file_id: i64) -> Result<Vec<Sym>> {
-    Ok(load_symbols(store)?
-        .into_iter()
-        .filter(|s| s.file_id == file_id)
-        .collect())
+    let mut stmt = store
+        .connection()
+        .prepare(
+            "SELECT s.id, s.file_id, s.symbol_id, s.name, s.kind, s.fqn, s.signature, \
+             s.line_start, s.line_end, s.metadata, s.cyclomatic, s.param_count, \
+             s.byte_start, s.byte_end, f.path \
+             FROM symbols s JOIN files f ON f.id = s.file_id \
+             WHERE s.file_id = ?1 \
+             ORDER BY COALESCE(s.line_start, 0), s.id",
+        )
+        .map_err(TraceError::db)?;
+    let rows = stmt
+        .query_map([file_id], |row| {
+            Ok(Sym {
+                id: row.get(0)?,
+                file_id: row.get(1)?,
+                symbol_id: row.get(2)?,
+                name: row.get(3)?,
+                kind: row.get(4)?,
+                fqn: row.get(5)?,
+                signature: row.get(6)?,
+                line_start: row.get(7)?,
+                line_end: row.get(8)?,
+                metadata: row.get(9)?,
+                cyclomatic: row.get(10)?,
+                param_count: row.get(11)?,
+                byte_start: row.get(12)?,
+                byte_end: row.get(13)?,
+                file_path: row.get(14)?,
+            })
+        })
+        .map_err(TraceError::db)?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row.map_err(TraceError::db)?);
+    }
+    Ok(out)
 }
 
 fn resolve_symbol_input(store: &Store, input: &str) -> Result<(SymbolRow, FileRow)> {
@@ -6435,6 +6468,13 @@ fn h_verify_docs(ctx: &ToolContext, args: &Map<String, Value>, _name: &str) -> R
     Ok(Value::Object(payload))
 }
 
+fn escape_html(input: &str) -> String {
+    input
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
 fn markdown_to_basic_html(md: &str) -> String {
     let mut out = String::from(
         "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Documentation</title></head><body>\n",
@@ -6453,12 +6493,7 @@ fn markdown_to_basic_html(md: &str) -> String {
             continue;
         }
         if in_code {
-            out.push_str(
-                &line
-                    .replace('&', "&amp;")
-                    .replace('<', "&lt;")
-                    .replace('>', "&gt;"),
-            );
+            out.push_str(&escape_html(line));
             out.push('\n');
             continue;
         }
@@ -6473,12 +6508,7 @@ fn markdown_to_basic_html(md: &str) -> String {
             let cells: Vec<String> = line
                 .split('|')
                 .filter(|c| !c.is_empty())
-                .map(|c| {
-                    c.trim()
-                        .replace('&', "&amp;")
-                        .replace('<', "&lt;")
-                        .replace('>', "&gt;")
-                })
+                .map(|c| escape_html(c.trim()))
                 .collect();
             out.push_str("<tr>");
             for cell in cells {
@@ -6492,15 +6522,15 @@ fn markdown_to_basic_html(md: &str) -> String {
             in_table = false;
         }
         if let Some(rest) = line.strip_prefix("# ") {
-            out.push_str(&format!("<h1>{rest}</h1>\n"));
+            out.push_str(&format!("<h1>{}</h1>\n", escape_html(rest)));
         } else if let Some(rest) = line.strip_prefix("## ") {
-            out.push_str(&format!("<h2>{rest}</h2>\n"));
+            out.push_str(&format!("<h2>{}</h2>\n", escape_html(rest)));
         } else if let Some(rest) = line.strip_prefix("### ") {
-            out.push_str(&format!("<h3>{rest}</h3>\n"));
+            out.push_str(&format!("<h3>{}</h3>\n", escape_html(rest)));
         } else if let Some(rest) = line.strip_prefix("- ") {
-            out.push_str(&format!("<li>{rest}</li>\n"));
+            out.push_str(&format!("<li>{}</li>\n", escape_html(rest)));
         } else if !line.trim().is_empty() {
-            out.push_str(&format!("<p>{line}</p>\n"));
+            out.push_str(&format!("<p>{}</p>\n", escape_html(line)));
         }
     }
     if in_table {
@@ -6744,6 +6774,209 @@ fn h_generate_docs(ctx: &ToolContext, args: &Map<String, Value>, _name: &str) ->
     }))
 }
 
+fn is_env_scope_file(file: &FileRow) -> bool {
+    if file.language.as_deref() == Some("env") {
+        return true;
+    }
+    let base = file.path.rsplit('/').next().unwrap_or(&file.path);
+    base == ".env" || base.starts_with(".env.") || base.ends_with(".env")
+}
+
+fn env_detectors() -> &'static Vec<(&'static str, Regex)> {
+    static DETECTORS: OnceLock<Vec<(&'static str, Regex)>> = OnceLock::new();
+    DETECTORS.get_or_init(|| {
+        [
+            (
+                "uuid",
+                r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            ),
+            (
+                "url",
+                r"(?i)^(?:https?|wss?|ftp|ftps|ssh|redis|amqp|mqtt|postgres(?:ql)?|mysql|sqlite|mongodb(?:\+srv)?)://.+",
+            ),
+            ("dsn", r"(?i)^[a-z][a-z0-9+.-]*://.+"),
+            ("email", r"^[^@\s]+@[^@\s]+\.[^@\s]+$"),
+            ("semver", r"^v?\d+\.\d+\.\d+(-[\w.]+)?(\+[\w.]+)?$"),
+            ("ip", r"^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$"),
+            ("host:port", r"^[\w.-]+:\d{1,5}$"),
+        ]
+        .into_iter()
+        .map(|(name, pattern)| (name, Regex::new(pattern).expect("env format regex")))
+        .collect()
+    })
+}
+
+fn infer_env_type(value: &str) -> (&'static str, Option<&'static str>) {
+    if value.is_empty() {
+        return ("empty", None);
+    }
+    let lower = value.to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        "true" | "false" | "yes" | "no" | "on" | "off" | "1" | "0"
+    ) {
+        return ("boolean", None);
+    }
+    static INT_RE: OnceLock<Regex> = OnceLock::new();
+    let int_re = INT_RE.get_or_init(|| Regex::new(r"^-?\d+$").expect("int regex"));
+    if int_re.is_match(value) {
+        return ("number", Some("integer"));
+    }
+    static FLOAT_RE: OnceLock<Regex> = OnceLock::new();
+    let float_re = FLOAT_RE.get_or_init(|| Regex::new(r"^-?\d+\.\d+$").expect("float regex"));
+    if float_re.is_match(value) {
+        return ("number", Some("float"));
+    }
+    for (format, re) in env_detectors() {
+        if re.is_match(value) {
+            return ("string", Some(*format));
+        }
+    }
+    static CRON_RE: OnceLock<Regex> = OnceLock::new();
+    let cron_re = CRON_RE.get_or_init(|| Regex::new(r"^(?:\S+\s+){4,5}\S+$").expect("cron regex"));
+    if cron_re.is_match(value) && value.contains(['*', '/', ',', '-']) {
+        return ("string", Some("cron"));
+    }
+    if (value.starts_with('{') && value.ends_with('}'))
+        || (value.starts_with('[') && value.ends_with(']'))
+    {
+        return ("string", Some("json"));
+    }
+    if value.contains(',') && !value.starts_with('{') && !value.starts_with('[') {
+        return ("string", Some("csv"));
+    }
+    static DURATION_RE: OnceLock<Regex> = OnceLock::new();
+    let duration_re =
+        DURATION_RE.get_or_init(|| Regex::new(r"(?i)^\d+(?:ms|s|m|h|d)$").expect("duration regex"));
+    if duration_re.is_match(value) {
+        return ("string", Some("duration"));
+    }
+    static HEX_RE: OnceLock<Regex> = OnceLock::new();
+    let hex_re =
+        HEX_RE.get_or_init(|| Regex::new(r"(?i)^(?:0x)?[0-9a-f]{8,}$").expect("hex regex"));
+    if hex_re.is_match(value) && !int_re.is_match(value) {
+        return ("string", Some("hex"));
+    }
+    if value.len() >= 16
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '/' || c == '=')
+        && value.chars().any(|c| c.is_ascii_uppercase())
+        && value.chars().any(|c| c.is_ascii_lowercase())
+    {
+        return ("string", Some("base64"));
+    }
+    static PATH_RE: OnceLock<Regex> = OnceLock::new();
+    let path_re =
+        PATH_RE.get_or_init(|| Regex::new(r"^(?:/[\w.-]+)+/?$|^[A-Z]:\\").expect("path regex"));
+    if path_re.is_match(value) {
+        return ("string", Some("path"));
+    }
+    ("string", None)
+}
+
+fn env_type_hint(value_type: &str, value_format: Option<&str>) -> String {
+    if value_type == "empty" {
+        return "<empty>".to_string();
+    }
+    match value_format {
+        Some(format) => format!("<{value_type}:{format}>"),
+        None => format!("<{value_type}>"),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum EnvBlob {
+    Pem,
+    Quote(char),
+}
+
+fn env_detect_blob_open(raw_line: &str) -> Option<EnvBlob> {
+    let eq = raw_line.find('=')?;
+    let value_part = &raw_line[eq + 1..];
+    static BEGIN_RE: OnceLock<Regex> = OnceLock::new();
+    static END_RE: OnceLock<Regex> = OnceLock::new();
+    let begin_re =
+        BEGIN_RE.get_or_init(|| Regex::new(r"-----BEGIN [^-]+-----").expect("pem begin regex"));
+    let end_re = END_RE.get_or_init(|| Regex::new(r"-----END [^-]+-----").expect("pem end regex"));
+    if begin_re.is_match(value_part) && !end_re.is_match(value_part) {
+        return Some(EnvBlob::Pem);
+    }
+    let trimmed = value_part.trim_start();
+    let first = trimmed.chars().next()?;
+    if first == '"' || first == '\'' {
+        let count = value_part.chars().filter(|c| *c == first).count();
+        if count == 1 {
+            return Some(EnvBlob::Quote(first));
+        }
+    }
+    None
+}
+
+fn redact_env_file(content: &str) -> String {
+    static VAR_RE: OnceLock<Regex> = OnceLock::new();
+    static END_RE: OnceLock<Regex> = OnceLock::new();
+    let var_re = VAR_RE.get_or_init(|| {
+        Regex::new(r"^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$").expect("env var regex")
+    });
+    let end_re = END_RE.get_or_init(|| Regex::new(r"-----END [^-]+-----").expect("pem end regex"));
+    let lines: Vec<&str> = content.split('\n').collect();
+    let mut hints: HashMap<usize, String> = HashMap::new();
+    for (idx, raw_line) in lines.iter().enumerate() {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let Some(caps) = var_re.captures(trimmed) else {
+            continue;
+        };
+        let key = &caps[1];
+        let raw_value = caps[2].trim();
+        let mut effective_raw = raw_value.to_string();
+        if !raw_value.starts_with('"') && !raw_value.starts_with('\'') {
+            if let Some(comment_idx) = raw_value.find(" #") {
+                effective_raw = raw_value[..comment_idx].trim().to_string();
+            }
+        }
+        let unquoted = if (effective_raw.starts_with('"') && effective_raw.ends_with('"'))
+            || (effective_raw.starts_with('\'') && effective_raw.ends_with('\''))
+        {
+            &effective_raw[1..effective_raw.len().saturating_sub(1)]
+        } else {
+            effective_raw.as_str()
+        };
+        let (value_type, value_format) = infer_env_type(unquoted);
+        hints.insert(
+            idx + 1,
+            format!("{key}={}", env_type_hint(value_type, value_format)),
+        );
+    }
+    let mut result: Vec<String> = Vec::with_capacity(lines.len());
+    let mut blob: Option<EnvBlob> = None;
+    for (idx, raw_line) in lines.iter().enumerate() {
+        if let Some(active) = &blob {
+            result.push("# <redacted>".to_string());
+            let done = match active {
+                EnvBlob::Pem => end_re.is_match(raw_line),
+                EnvBlob::Quote(quote) => raw_line.contains(*quote),
+            };
+            if done {
+                blob = None;
+            }
+            continue;
+        }
+        if let Some(hint) = hints.get(&(idx + 1)) {
+            result.push(hint.clone());
+            blob = env_detect_blob_open(raw_line);
+        } else if raw_line.trim().is_empty() || raw_line.trim().starts_with('#') {
+            result.push((*raw_line).to_string());
+        } else {
+            result.push("# <redacted>".to_string());
+        }
+    }
+    result.join("\n")
+}
+
 fn h_pack_context(ctx: &ToolContext, args: &Map<String, Value>, _name: &str) -> Result<Value> {
     let scope = match optional_enum(args, "scope", &["project", "module", "feature"])? {
         Some(s) => s,
@@ -6966,7 +7199,9 @@ fn h_pack_context(ctx: &ToolContext, args: &Map<String, Value>, _name: &str) -> 
                 files_included += 1;
             }
             body.push_str(&format!("\n## {}\n```\n", file.path));
-            if compress {
+            if is_env_scope_file(file) {
+                body.push_str(&redact_env_file(&content));
+            } else if compress {
                 let syms = ctx.store.get_symbols_by_file(file.id)?;
                 for sym in syms {
                     if let Some(sig) = sym.signature {
@@ -7855,11 +8090,14 @@ fn h_export_security_context(
             continue;
         }
         for (idx, (start, tool_name)) in matches.iter().enumerate() {
-            let end = matches
+            let mut end = matches
                 .get(idx + 1)
                 .map(|(next_start, _)| *next_start)
                 .unwrap_or(content.len())
                 .min(start + 8000);
+            while end > *start && !content.is_char_boundary(end) {
+                end -= 1;
+            }
             let body = &content[*start..end];
             let line = content[..*start].matches('\n').count() as i64 + 1;
             let mut annotations = Map::new();
@@ -9742,7 +9980,6 @@ fn rewrite_imports_in_file(
     rel_file: &str,
     old_target: &str,
     new_target: &str,
-    dry_run: bool,
 ) -> Result<(Vec<Value>, Option<String>)> {
     let Some(content) = read_file_text(&ctx.project_root, rel_file) else {
         return Ok((Vec::new(), None));
@@ -9782,9 +10019,7 @@ fn rewrite_imports_in_file(
             new_lines.push(line.to_string());
         }
     }
-    if changed && !dry_run {
-        std::fs::write(ctx.project_root.join(rel_file), new_lines.join("\n"))?;
-    }
+    let _ = ctx;
     Ok((
         edits,
         if changed {
@@ -9823,17 +10058,19 @@ fn do_apply_move_file(
     let importers = importing_files(ctx, file_row.id)?;
     let mut edits: Vec<Value> = Vec::new();
     let mut files_modified: Vec<String> = Vec::new();
-    let mut warnings: Vec<String> = Vec::new();
+    let warnings: Vec<String> = Vec::new();
+    let mut pending_importers: Vec<(String, String)> = Vec::new();
 
     for importer in &importers {
-        let (imp_edits, _) =
-            rewrite_imports_in_file(ctx, &importer.path, &source_rel, &target_rel, dry_run)?;
-        if !imp_edits.is_empty() {
+        let (imp_edits, new_content) =
+            rewrite_imports_in_file(ctx, &importer.path, &source_rel, &target_rel)?;
+        if let Some(new_content) = new_content {
             let rel = importer.path.clone();
             edits.extend(imp_edits);
             if !files_modified.contains(&rel) {
-                files_modified.push(rel);
+                files_modified.push(rel.clone());
             }
+            pending_importers.push((rel, new_content));
         }
     }
 
@@ -9907,11 +10144,14 @@ fn do_apply_move_file(
         } else {
             std::fs::rename(&source_abs, &target_abs)?;
         }
+        for (rel, new_content) in &pending_importers {
+            std::fs::write(ctx.project_root.join(rel), new_content)?;
+        }
     }
     files_modified.push(source_rel);
     files_modified.push(target_rel);
     files_modified.dedup();
-    let _ = &mut warnings;
+    let _ = &warnings;
     Ok(renamed_result(
         "apply_move",
         edits,

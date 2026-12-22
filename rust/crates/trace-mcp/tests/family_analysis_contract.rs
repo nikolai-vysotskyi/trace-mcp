@@ -710,3 +710,108 @@ fn git_backed_quality_and_trend_tools() {
     );
     assert!(coupling_trend["current"]["ca"].as_i64().unwrap() >= 1);
 }
+
+#[test]
+fn review_fixes_pack_context_redacts_env_when_uncompressed() {
+    let (tmp, server) = setup();
+    trace_testkit::write_file(
+        tmp.path(),
+        ".env",
+        "API_KEY=supersecretvalue\nDATABASE_URL=postgres://user:pass@host/db\nEMPTY=\n# comment\nBAD LINE WITHOUT EQUALS\n",
+    );
+    server
+        .context()
+        .store
+        .connection()
+        .execute(
+            "INSERT INTO files (path, language, indexed_at, gitignored) VALUES (?1, 'env', datetime('now'), 0)",
+            [".env"],
+        )
+        .unwrap();
+    let packed = call_ok(
+        &server,
+        "pack_context",
+        json!({
+            "scope": "project",
+            "format": "markdown",
+            "include": ["source"],
+            "compress": false,
+            "max_tokens": 50000
+        }),
+    );
+    let content = packed["content"].as_str().unwrap();
+    assert!(content.contains("API_KEY=<string>"), "{content}");
+    assert!(content.contains("DATABASE_URL=<string:url>"), "{content}");
+    assert!(content.contains("EMPTY=<empty>"), "{content}");
+    assert!(!content.contains("supersecretvalue"), "{content}");
+    assert!(!content.contains("user:pass"), "{content}");
+    assert!(content.contains("# <redacted>"), "{content}");
+}
+
+#[test]
+fn review_fixes_export_security_context_utf8_boundary_is_safe() {
+    let tmp = TempDir::new("f3-utf8");
+    let repo = tmp.path().join("repo");
+    let mut content = String::from(".tool('x')");
+    // Make byte offset 8000 land inside a 4-byte emoji.
+    while content.len() < 7999 {
+        content.push('a');
+    }
+    content.push('😀');
+    content.push_str("bbbb");
+    trace_testkit::write_file(&repo, "src/server.ts", &content);
+    let options = IndexOptions::new(&repo, tmp.db_path());
+    index_repository(&options).unwrap();
+    let server = Server::new(&repo, tmp.db_path()).unwrap();
+    let result = call_ok(&server, "export_security_context", json!({}));
+    let registrations = result["tool_registrations"].as_array().unwrap();
+    assert_eq!(registrations.len(), 1);
+    assert_eq!(registrations[0]["name"], "x");
+}
+
+#[test]
+fn review_fixes_generate_docs_html_escapes_repo_names() {
+    let tmp = TempDir::new("f3-html");
+    let repo = tmp.path().join("evil<script>x");
+    trace_testkit::write_file(
+        &repo,
+        "src/app.ts",
+        "export function hello(): string {\n  return 'hi';\n}\n",
+    );
+    let options = IndexOptions::new(&repo, tmp.db_path());
+    index_repository(&options).unwrap();
+    let server = Server::new(&repo, tmp.db_path()).unwrap();
+    let docs = call_ok(
+        &server,
+        "generate_docs",
+        json!({ "format": "html", "sections": ["overview"] }),
+    );
+    let content = docs["content"].as_str().unwrap();
+    assert!(content.contains("&lt;script&gt;"), "{content}");
+    assert!(!content.contains("<script>"), "{content}");
+}
+
+#[test]
+fn review_fixes_file_move_failure_leaves_importers_untouched() {
+    let (tmp, server) = setup();
+    trace_testkit::write_file(tmp.path(), "src/blocker", "not a directory\n");
+    let before = std::fs::read_to_string(tmp.join("src/domain/user.ts")).unwrap();
+    let err = call(
+        &server,
+        "apply_move",
+        json!({
+            "source_file": "src/domain/entity.ts",
+            "new_path": "src/blocker/entity.ts",
+            "dry_run": false
+        }),
+    )
+    .expect_err("target parent is a regular file");
+    assert_eq!(err.code(), "io_error");
+    let after = std::fs::read_to_string(tmp.join("src/domain/user.ts")).unwrap();
+    assert_eq!(
+        before, after,
+        "importer must not be rewritten before the move"
+    );
+    assert!(tmp.join("src/domain/entity.ts").exists());
+    assert!(!tmp.join("src/blocker/entity.ts").exists());
+}
