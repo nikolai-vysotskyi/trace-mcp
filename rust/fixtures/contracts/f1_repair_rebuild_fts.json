@@ -1,0 +1,6 @@
+{
+  "affected": 39,
+  "detail": "Rebuilt symbols_fts + symbols_name_tri (39 rows reloaded)",
+  "mode": "rebuild-fts",
+  "ok": true
+}

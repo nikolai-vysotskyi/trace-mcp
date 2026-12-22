@@ -1,0 +1,89 @@
+{
+  "_methodology": {
+    "algorithm": "rule_based_static_graph_analysis",
+    "confidence_formula": "Each rule emits a per-finding numeric confidence (0..1) based on how strong its static evidence is. confidence_level: <0.4=low, <0.75=medium, ≥0.75=high.",
+    "limitations": [
+      "ORM-scoped signals (n_plus_one_risk, missing_eager_load, unbounded_query, missing_index, circular_dependency) return 0 findings on projects without an active ORM plugin",
+      "string-based / dynamic ORM calls are not traced",
+      "eager-load detection only checks documented hints; programmatic preloading is missed",
+      "listener-leak cleanup pairing is file-scoped (intra-file); listeners registered in one file and cleaned up in another are false positives",
+      "rules are static heuristics — runtime behavior may differ (cached queries, lazy proxies)",
+      "requires the relevant ORM/framework plugin to be active for that file"
+    ],
+    "signals": [
+      "n_plus_one_risk: to-many associations (hasMany/belongsToMany/OneToMany) without eager-load hints, with evidence that the model is accessed from at least one handler/controller/resolver",
+      "missing_eager_load: models with 2+ relationships lacking eager-load hints, accessed from multiple files",
+      "unbounded_query: ORM models with no default pagination whose table name suggests high cardinality (logs/events/sessions/...) OR which are reached from route/call edges",
+      "event_listener_leak: listener-registration callees (addEventListener/on/subscribe/setInterval/setTimeout) recorded in symbols.metadata.callSites without a matching cleanup callee (removeEventListener/off/unsubscribe/clearInterval/clearTimeout) in the same file. Framework-managed registrations (Livewire, Socket.IO, NestJS gateways, Mongoose/Sequelize hooks) are excluded.",
+      "circular_dependency: ORM association cycles (A hasMany B, B belongsTo A) via Tarjan SCC over the association graph. Does NOT detect ES/CJS import cycles — use get_circular_imports for that.",
+      "missing_index: foreign-key columns on owning-side associations (belongsTo/ManyToOne/ref) without an index in migrations. Explicit FKs from association options and implicit FKs (snake_case target + \"_id\") are both checked.",
+      "memory_leak: cache-like Map/Set variables with growth calls (set/push/add) in their file but no cleanup calls (delete/clear/splice) or bounded-cache hints (WeakMap/LRU/TTL); plus event handlers whose callSites both register a listener and push to a collection without cleanup",
+      "god_class: class symbols with excessive number of child methods (>=25) or excessive line count (>=500). Aggregates member counts via parent_id relationship in the symbols table.",
+      "long_method: function/method symbols whose body spans >=60 lines (line_end - line_start). Excludes classes, trivial getters/setters.",
+      "long_parameter_list: function/method symbols with >=6 parameters parsed from the stored signature. Indicates that parameters should be grouped into a data object / config struct.",
+      "deep_nesting: function/method bodies with indentation depth >=5 levels (nested conditionals / loops). Scans source file content, skipping string literals, counting leading whitespace normalized to the file base indent."
+    ]
+  },
+  "categories_checked": [
+    "n_plus_one_risk",
+    "missing_eager_load",
+    "unbounded_query",
+    "event_listener_leak",
+    "circular_dependency",
+    "missing_index",
+    "memory_leak",
+    "god_class",
+    "long_method",
+    "long_parameter_list",
+    "deep_nesting"
+  ],
+  "files_analyzed": 7,
+  "findings": [],
+  "models_analyzed": 0,
+  "scope_by_category": {
+    "circular_dependency": {
+      "files_scanned": 0,
+      "models_scanned": 0
+    },
+    "deep_nesting": {
+      "files_scanned": 7
+    },
+    "event_listener_leak": {
+      "files_scanned": 0
+    },
+    "god_class": {
+      "files_scanned": 7
+    },
+    "long_method": {
+      "files_scanned": 7
+    },
+    "long_parameter_list": {
+      "files_scanned": 7
+    },
+    "memory_leak": {
+      "files_scanned": 0
+    },
+    "missing_eager_load": {
+      "files_scanned": 0,
+      "models_scanned": 0
+    },
+    "missing_index": {
+      "files_scanned": 0,
+      "models_scanned": 0
+    },
+    "n_plus_one_risk": {
+      "files_scanned": 0,
+      "models_scanned": 0
+    },
+    "unbounded_query": {
+      "files_scanned": 0,
+      "models_scanned": 0
+    }
+  },
+  "summary": {
+    "critical": 0,
+    "high": 0,
+    "low": 0,
+    "medium": 0
+  }
+}

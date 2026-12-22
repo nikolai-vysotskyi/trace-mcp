@@ -1,0 +1,39 @@
+{
+  "files_scanned": 1,
+  "findings": [
+    {
+      "category": "todo_comment",
+      "description": "remove debug logging before release",
+      "file": "src/smelly.ts",
+      "line": 1,
+      "priority": "medium",
+      "snippet": "// TODO: remove debug logging before release",
+      "tag": "TODO"
+    },
+    {
+      "category": "debug_artifact",
+      "description": "Debug console statement — remove before production",
+      "file": "src/smelly.ts",
+      "line": 3,
+      "priority": "medium",
+      "snippet": "console.log(value);",
+      "tag": "console_log"
+    },
+    {
+      "category": "empty_function",
+      "description": "Empty function 'emptyStub' — no implementation",
+      "file": "src/smelly.ts",
+      "line": 7,
+      "priority": "medium",
+      "snippet": "function emptyStub(): void",
+      "symbol": "emptyStub"
+    }
+  ],
+  "summary": {
+    "debug_artifact": 1,
+    "empty_function": 1,
+    "hardcoded_value": 0,
+    "todo_comment": 1
+  },
+  "total": 3
+}

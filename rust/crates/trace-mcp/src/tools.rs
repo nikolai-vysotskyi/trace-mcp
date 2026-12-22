@@ -21,6 +21,7 @@ use serde_json::{json, Map, Value};
 use trace_core::{Result, TraceError};
 use trace_store::{SearchFilter, Store};
 
+pub mod family_core;
 pub mod navigation;
 
 pub use navigation::{
@@ -49,6 +50,11 @@ pub trait Tool: Send + Sync {
     fn description(&self) -> &'static str;
     /// JSON Schema for `tools/call` arguments (`inputSchema` on the wire).
     fn input_schema(&self) -> Value;
+    /// Optional MCP `annotations` object emitted in `tools/list` (WP-G owns
+    /// global annotation defaults; family workers may supply their own).
+    fn annotations(&self) -> Option<Value> {
+        None
+    }
     fn call(&self, ctx: &ToolContext, args: &Value) -> Result<Value>;
 }
 
@@ -83,6 +89,7 @@ impl ToolRegistry {
         };
         registry.tools.extend(family_memory::builtin_tools());
         crate::tools::family_framework::register(&mut registry);
+        family_core::register(&mut registry);
         registry
     }
 
@@ -107,11 +114,15 @@ impl ToolRegistry {
             .tools
             .iter()
             .map(|tool| {
-                json!({
+                let mut entry = json!({
                     "name": tool.name(),
                     "description": tool.description(),
                     "inputSchema": tool.input_schema(),
-                })
+                });
+                if let Some(annotations) = tool.annotations() {
+                    entry["annotations"] = annotations;
+                }
+                entry
             })
             .collect();
         json!({ "tools": tools })

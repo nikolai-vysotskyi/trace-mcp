@@ -1,0 +1,25 @@
+{
+  "symbols": [
+    {
+      "cyclomatic": 10,
+      "file": "src/auth.ts",
+      "kind": "method",
+      "line": 26,
+      "max_nesting": 4,
+      "name": "login",
+      "param_count": 3,
+      "symbol_id": "src/auth.ts::AuthService::login#method"
+    },
+    {
+      "cyclomatic": 6,
+      "file": "src/auth.ts",
+      "kind": "class",
+      "line": 23,
+      "max_nesting": 2,
+      "name": "AuthService",
+      "param_count": 0,
+      "symbol_id": "src/auth.ts::AuthService#class"
+    }
+  ],
+  "total": 2
+}

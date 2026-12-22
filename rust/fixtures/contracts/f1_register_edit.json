@@ -1,0 +1,10 @@
+{
+  "durationMs": 0,
+  "errors": 0,
+  "file": "src/token.ts",
+  "indexed": 1,
+  "postprocess": "minimal",
+  "skipped": 7,
+  "status": "reindexed",
+  "totalFiles": 7
+}

@@ -1,0 +1,213 @@
+{
+  "dead_exports": [
+    {
+      "file": "src/auth.ts",
+      "kind": "interface",
+      "line": 5,
+      "name": "User",
+      "recommendation": "remove_export_keyword",
+      "signals": [
+        "not_imported",
+        "intra_file_usage"
+      ],
+      "symbol_id": "src/auth.ts::User#interface"
+    },
+    {
+      "file": "src/auth.ts",
+      "kind": "type",
+      "line": 11,
+      "name": "UserId",
+      "recommendation": "remove_export_keyword",
+      "signals": [
+        "not_imported",
+        "intra_file_usage"
+      ],
+      "symbol_id": "src/auth.ts::UserId#type"
+    },
+    {
+      "file": "src/auth.ts",
+      "kind": "enum",
+      "line": 13,
+      "name": "Role",
+      "recommendation": "remove_export_keyword",
+      "signals": [
+        "not_imported",
+        "intra_file_usage"
+      ],
+      "symbol_id": "src/auth.ts::Role#enum"
+    },
+    {
+      "file": "src/auth.ts",
+      "kind": "variable",
+      "line": 18,
+      "name": "MAX_ATTEMPTS",
+      "recommendation": "delete_symbol",
+      "signals": [
+        "not_imported"
+      ],
+      "symbol_id": "src/auth.ts::MAX_ATTEMPTS#variable"
+    },
+    {
+      "file": "src/auth.ts",
+      "kind": "class",
+      "line": 23,
+      "name": "AuthService",
+      "recommendation": "remove_export_keyword",
+      "signals": [
+        "not_imported",
+        "intra_file_usage"
+      ],
+      "symbol_id": "src/auth.ts::AuthService#class"
+    },
+    {
+      "file": "src/auth.ts",
+      "kind": "function",
+      "line": 53,
+      "name": "normalizeEmail",
+      "recommendation": "delete_symbol",
+      "signals": [
+        "not_imported"
+      ],
+      "symbol_id": "src/auth.ts::normalizeEmail#function"
+    },
+    {
+      "file": "src/auth.ts",
+      "kind": "function",
+      "line": 57,
+      "name": "verify",
+      "recommendation": "delete_symbol",
+      "signals": [
+        "not_imported"
+      ],
+      "symbol_id": "src/auth.ts::verify#function"
+    },
+    {
+      "file": "src/auth.ts",
+      "kind": "function",
+      "line": 59,
+      "name": "createAuthService",
+      "recommendation": "delete_symbol",
+      "signals": [
+        "not_imported"
+      ],
+      "symbol_id": "src/auth.ts::createAuthService#function"
+    },
+    {
+      "file": "src/token.ts",
+      "kind": "interface",
+      "line": 1,
+      "name": "TokenPayload",
+      "recommendation": "delete_symbol",
+      "signals": [
+        "not_imported"
+      ],
+      "symbol_id": "src/token.ts::TokenPayload#interface"
+    },
+    {
+      "file": "src/token.ts",
+      "kind": "function",
+      "line": 6,
+      "name": "signToken",
+      "recommendation": "delete_symbol",
+      "signals": [
+        "not_imported"
+      ],
+      "symbol_id": "src/token.ts::signToken#function"
+    },
+    {
+      "file": "src/token.ts",
+      "kind": "function",
+      "line": 10,
+      "name": "verifyToken",
+      "recommendation": "delete_symbol",
+      "signals": [
+        "not_imported"
+      ],
+      "symbol_id": "src/token.ts::verifyToken#function"
+    },
+    {
+      "file": "src/ui/Button.tsx",
+      "kind": "function",
+      "line": 6,
+      "name": "Button",
+      "recommendation": "delete_symbol",
+      "signals": [
+        "not_imported"
+      ],
+      "symbol_id": "src/ui/Button.tsx::Button#function"
+    },
+    {
+      "file": "src/ui/Button.tsx",
+      "kind": "function",
+      "line": 10,
+      "name": "IconButton",
+      "recommendation": "delete_symbol",
+      "signals": [
+        "not_imported"
+      ],
+      "symbol_id": "src/ui/Button.tsx::IconButton#function"
+    },
+    {
+      "file": "src/utils/format.ts",
+      "kind": "function",
+      "line": 1,
+      "name": "formatEmail",
+      "recommendation": "delete_symbol",
+      "signals": [
+        "not_imported"
+      ],
+      "symbol_id": "src/utils/format.ts::formatEmail#function"
+    },
+    {
+      "file": "src/utils/format.ts",
+      "kind": "function",
+      "line": 5,
+      "name": "truncate",
+      "recommendation": "delete_symbol",
+      "signals": [
+        "not_imported"
+      ],
+      "symbol_id": "src/utils/format.ts::truncate#function"
+    },
+    {
+      "file": "src/utils/math.js",
+      "kind": "function",
+      "line": 1,
+      "name": "add",
+      "recommendation": "remove_export_keyword",
+      "signals": [
+        "not_imported",
+        "intra_file_usage"
+      ],
+      "symbol_id": "src/utils/math.js::add#function"
+    },
+    {
+      "file": "src/utils/math.js",
+      "kind": "function",
+      "line": 5,
+      "name": "double",
+      "recommendation": "delete_symbol",
+      "signals": [
+        "not_imported"
+      ],
+      "symbol_id": "src/utils/math.js::double#function"
+    },
+    {
+      "file": "src/utils/math.js",
+      "kind": "function",
+      "line": 7,
+      "name": "sumAll",
+      "recommendation": "delete_symbol",
+      "signals": [
+        "not_imported"
+      ],
+      "symbol_id": "src/utils/math.js::sumAll#function"
+    }
+  ],
+  "file_pattern": null,
+  "total_dead": 18,
+  "total_exports": 18,
+  "unsupported_languages": [
+    "php"
+  ]
+}

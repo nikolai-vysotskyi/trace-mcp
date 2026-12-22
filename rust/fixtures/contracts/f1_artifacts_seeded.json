@@ -1,0 +1,51 @@
+{
+  "artifacts": [
+    {
+      "category": "database",
+      "details": {
+        "orm": "eloquent",
+        "table": "users"
+      },
+      "file": "app/Models/User.php",
+      "kind": "orm_model",
+      "line": 8,
+      "name": "User"
+    },
+    {
+      "category": "database",
+      "details": {
+        "operation": "create",
+        "table": "users"
+      },
+      "file": "app/Models/User.php",
+      "kind": "migration",
+      "name": "users"
+    },
+    {
+      "category": "api",
+      "details": {
+        "handler": "UserController@index",
+        "method": "GET",
+        "uri": "/users"
+      },
+      "file": "src/auth.ts",
+      "kind": "route",
+      "name": "GET /users"
+    },
+    {
+      "category": "config",
+      "details": {
+        "format": "host:port",
+        "type": "string"
+      },
+      "file": "src/auth.ts",
+      "kind": "env_var",
+      "name": "DB_HOST"
+    }
+  ],
+  "summary": {
+    "api": 1,
+    "config": 1,
+    "database": 2
+  }
+}

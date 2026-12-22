@@ -1,0 +1,16 @@
+{
+  "src/auth.ts": [
+    {
+      "comment": "primary db",
+      "format": "host:port",
+      "key": "DB_HOST",
+      "type": "string"
+    },
+    {
+      "comment": null,
+      "format": null,
+      "key": "API_TOKEN",
+      "type": "string"
+    }
+  ]
+}

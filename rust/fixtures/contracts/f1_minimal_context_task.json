@@ -1,0 +1,64 @@
+{
+  "_meta": {
+    "intent_inferred": false,
+    "task": "debug"
+  },
+  "communities": {
+    "_hints": [
+      {
+        "tool": "detect_communities",
+        "why": "Community detection hasn't been run yet — call detect_communities to populate this section."
+      }
+    ],
+    "top": [],
+    "total": 0
+  },
+  "health": {
+    "top_central": [
+      {
+        "file": "src/token.ts",
+        "pagerank": 0.2646
+      },
+      {
+        "file": "src/ui/Button.tsx",
+        "pagerank": 0.2646
+      },
+      {
+        "file": "src/utils/format.ts",
+        "pagerank": 0.2646
+      }
+    ],
+    "top_hotspots": []
+  },
+  "next_steps": [
+    {
+      "args": {
+        "task": "investigate why login is broken"
+      },
+      "hint": "Full execution context for the supplied task (tests + entry points)",
+      "tool": "get_task_context"
+    },
+    {
+      "hint": "Multi-signal prediction of which files are likely to contain a bug",
+      "tool": "predict_bugs"
+    },
+    {
+      "hint": "Files with both high cyclomatic complexity and high git churn",
+      "tool": "get_risk_hotspots"
+    },
+    {
+      "hint": "Data-flow trace from untrusted sources to dangerous sinks",
+      "tool": "taint_analysis"
+    },
+    {
+      "hint": "Bidirectional view of what reaches the suspect symbol",
+      "tool": "get_call_graph"
+    }
+  ],
+  "project": {
+    "fileCount": 7,
+    "frameworks": [],
+    "name": "repo",
+    "symbolCount": 39
+  }
+}

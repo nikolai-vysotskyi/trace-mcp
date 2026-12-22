@@ -1,0 +1,177 @@
+{
+  "_methodology": {
+    "algorithm": "forward_reachability_bfs",
+    "confidence_formula": "binary: reached or unreached (no probabilistic score)",
+    "limitations": [
+      "dynamic dispatch and reflection are not tracked",
+      "string-based references (dynamic imports, runtime require) are missed",
+      "manual entry points must be provided for non-standard layouts",
+      "methods are excluded — only top-level exports are evaluated",
+      "edges only as good as the indexer — missing call edges yield false positives"
+    ],
+    "signals": [
+      "BFS from entry points through calls/references/imports/renders/dispatches edges",
+      "entry points: tests, package.json main/bin, src/{cli,main,index}, routes, symbols with frameworkRole metadata",
+      "reaching a file node propagates to all its symbol nodes"
+    ]
+  },
+  "_warnings": [
+    "No entry points were detected. Reachability analysis is meaningless without entry points — every exported symbol will be reported as dead. Pass `entryPoints` explicitly or ensure tests/main/bin/routes exist.",
+    "Language(s) [php] have limited call/import edge extraction. Symbols in these files may appear unreachable simply because the indexer did not trace their edges. Review dead symbols in these languages manually."
+  ],
+  "dead_symbols": [
+    {
+      "file": "src/auth.ts",
+      "kind": "class",
+      "line": 23,
+      "name": "AuthService",
+      "reason": "unreachable_from_entry_points",
+      "symbol_id": "src/auth.ts::AuthService#class"
+    },
+    {
+      "file": "src/auth.ts",
+      "kind": "variable",
+      "line": 18,
+      "name": "MAX_ATTEMPTS",
+      "reason": "unreachable_from_entry_points",
+      "symbol_id": "src/auth.ts::MAX_ATTEMPTS#variable"
+    },
+    {
+      "file": "src/auth.ts",
+      "kind": "enum",
+      "line": 13,
+      "name": "Role",
+      "reason": "unreachable_from_entry_points",
+      "symbol_id": "src/auth.ts::Role#enum"
+    },
+    {
+      "file": "src/auth.ts",
+      "kind": "interface",
+      "line": 5,
+      "name": "User",
+      "reason": "unreachable_from_entry_points",
+      "symbol_id": "src/auth.ts::User#interface"
+    },
+    {
+      "file": "src/auth.ts",
+      "kind": "type",
+      "line": 11,
+      "name": "UserId",
+      "reason": "unreachable_from_entry_points",
+      "symbol_id": "src/auth.ts::UserId#type"
+    },
+    {
+      "file": "src/auth.ts",
+      "kind": "function",
+      "line": 59,
+      "name": "createAuthService",
+      "reason": "unreachable_from_entry_points",
+      "symbol_id": "src/auth.ts::createAuthService#function"
+    },
+    {
+      "file": "src/auth.ts",
+      "kind": "function",
+      "line": 53,
+      "name": "normalizeEmail",
+      "reason": "unreachable_from_entry_points",
+      "symbol_id": "src/auth.ts::normalizeEmail#function"
+    },
+    {
+      "file": "src/auth.ts",
+      "kind": "function",
+      "line": 57,
+      "name": "verify",
+      "reason": "unreachable_from_entry_points",
+      "symbol_id": "src/auth.ts::verify#function"
+    },
+    {
+      "file": "src/token.ts",
+      "kind": "interface",
+      "line": 1,
+      "name": "TokenPayload",
+      "reason": "unreachable_from_entry_points",
+      "symbol_id": "src/token.ts::TokenPayload#interface"
+    },
+    {
+      "file": "src/token.ts",
+      "kind": "function",
+      "line": 6,
+      "name": "signToken",
+      "reason": "unreachable_from_entry_points",
+      "symbol_id": "src/token.ts::signToken#function"
+    },
+    {
+      "file": "src/token.ts",
+      "kind": "function",
+      "line": 10,
+      "name": "verifyToken",
+      "reason": "unreachable_from_entry_points",
+      "symbol_id": "src/token.ts::verifyToken#function"
+    },
+    {
+      "file": "src/ui/Button.tsx",
+      "kind": "function",
+      "line": 6,
+      "name": "Button",
+      "reason": "unreachable_from_entry_points",
+      "symbol_id": "src/ui/Button.tsx::Button#function"
+    },
+    {
+      "file": "src/ui/Button.tsx",
+      "kind": "function",
+      "line": 10,
+      "name": "IconButton",
+      "reason": "unreachable_from_entry_points",
+      "symbol_id": "src/ui/Button.tsx::IconButton#function"
+    },
+    {
+      "file": "src/utils/format.ts",
+      "kind": "function",
+      "line": 1,
+      "name": "formatEmail",
+      "reason": "unreachable_from_entry_points",
+      "symbol_id": "src/utils/format.ts::formatEmail#function"
+    },
+    {
+      "file": "src/utils/format.ts",
+      "kind": "function",
+      "line": 5,
+      "name": "truncate",
+      "reason": "unreachable_from_entry_points",
+      "symbol_id": "src/utils/format.ts::truncate#function"
+    },
+    {
+      "file": "src/utils/math.js",
+      "kind": "function",
+      "line": 1,
+      "name": "add",
+      "reason": "unreachable_from_entry_points",
+      "symbol_id": "src/utils/math.js::add#function"
+    },
+    {
+      "file": "src/utils/math.js",
+      "kind": "function",
+      "line": 5,
+      "name": "double",
+      "reason": "unreachable_from_entry_points",
+      "symbol_id": "src/utils/math.js::double#function"
+    },
+    {
+      "file": "src/utils/math.js",
+      "kind": "function",
+      "line": 7,
+      "name": "sumAll",
+      "reason": "unreachable_from_entry_points",
+      "symbol_id": "src/utils/math.js::sumAll#function"
+    }
+  ],
+  "entry_points": {
+    "sources": {},
+    "total": 0
+  },
+  "file_pattern": null,
+  "mode": "reachability",
+  "reached_symbols": 0,
+  "total_dead": 18,
+  "total_exports": 18
+}

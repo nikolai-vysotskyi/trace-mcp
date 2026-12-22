@@ -1,0 +1,34 @@
+{
+  "frameworks": [],
+  "languages": [
+    {
+      "count": 3,
+      "language": "typescript"
+    },
+    {
+      "count": 2,
+      "language": "php"
+    },
+    {
+      "count": 1,
+      "language": "javascript"
+    },
+    {
+      "count": 1,
+      "language": "tsx"
+    }
+  ],
+  "stats": {
+    "errorFiles": 0,
+    "partialFiles": 0,
+    "totalComponents": 0,
+    "totalEdges": 19,
+    "totalFiles": 7,
+    "totalMigrations": 0,
+    "totalNodes": 28,
+    "totalResourceRoutes": 0,
+    "totalRoutes": 0,
+    "totalSymbols": 39,
+    "totalTestFixtureRoutes": 0
+  }
+}

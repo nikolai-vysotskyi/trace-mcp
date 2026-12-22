@@ -1,0 +1,60 @@
+{
+  "_meta": {
+    "intent_inferred": false
+  },
+  "communities": {
+    "_hints": [
+      {
+        "tool": "detect_communities",
+        "why": "Community detection hasn't been run yet — call detect_communities to populate this section."
+      }
+    ],
+    "top": [],
+    "total": 0
+  },
+  "health": {
+    "top_central": [
+      {
+        "file": "src/token.ts",
+        "pagerank": 0.2646
+      },
+      {
+        "file": "src/ui/Button.tsx",
+        "pagerank": 0.2646
+      },
+      {
+        "file": "src/utils/format.ts",
+        "pagerank": 0.2646
+      }
+    ],
+    "top_hotspots": []
+  },
+  "next_steps": [
+    {
+      "args": {
+        "focus": "broad",
+        "task": "<paste the user request verbatim>"
+      },
+      "hint": "One-call execution context for an unfamiliar task",
+      "tool": "get_task_context"
+    },
+    {
+      "hint": "Read a file by path — signatures only, ~80% cheaper than Read",
+      "tool": "get_outline"
+    },
+    {
+      "args": {
+        "detail_level": "minimal",
+        "fusion": true
+      },
+      "hint": "Locate a symbol by name; minimal mode keeps the response under 100 tokens",
+      "tool": "search"
+    }
+  ],
+  "project": {
+    "fileCount": 7,
+    "frameworks": [],
+    "name": "repo",
+    "symbolCount": 39
+  }
+}

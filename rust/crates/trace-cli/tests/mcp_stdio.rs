@@ -267,15 +267,36 @@ fn mcp_stdio_session_against_real_binary() {
         .map(|t| t["name"].as_str().unwrap())
         .collect();
     assert!(names.starts_with(&["get_outline", "get_symbol", "search"]));
-    assert!(names.contains(&"get_related_symbols"));
-    assert!(names.contains(&"get_change_impact"));
-    assert!(names.contains(&"get_context_bundle"));
-    assert!(names.contains(&"get_task_context"));
-    assert!(names.contains(&"get_changed_symbols"));
-    assert!(names.contains(&"get_type_hierarchy"));
-    assert!(names.contains(&"get_implementations"));
     assert!(names.contains(&"find_usages"));
     assert!(names.contains(&"search_text"));
+    for expected in [
+        "get_index_health",
+        "reindex",
+        "embed_repo",
+        "verify_index",
+        "repair_index",
+        "register_edit",
+        "get_minimal_context",
+        "get_project_map",
+        "get_env_vars",
+        "list_projects",
+        "call_project_tool",
+        "get_git_churn",
+        "get_risk_hotspots",
+        "get_dead_code",
+        "scan_security",
+        "detect_antipatterns",
+        "scan_code_smells",
+        "detect_ast_clones",
+        "taint_analysis",
+        "generate_sbom",
+        "get_artifacts",
+        "plan_batch_change",
+        "get_complexity_report",
+        "check_rename",
+    ] {
+        assert!(names.contains(&expected), "missing tool {expected}");
+    }
     assert_eq!(tools["result"], read_contract_json("tools_list.json"));
 
     // 4. tools/call get_outline → matches contract snapshot.
