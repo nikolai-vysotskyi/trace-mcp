@@ -109,7 +109,13 @@ impl<'a> Extractor<'a> {
             "preproc_ifdef" | "preproc_if" | "preproc_elif" | "preproc_elifdef"
             | "preproc_else" => self.walk_children(node, ns_parts),
             "linkage_specification" => match node.child_by_field_name("body") {
-                Some(body) => self.walk_children(body, ns_parts),
+                // `extern "C" { ... }` wraps a declaration list; the
+                // unbraced `extern "C" int f() {}` form has the single
+                // declaration directly as the body.
+                Some(body) if body.kind() == "declaration_list" => {
+                    self.walk_children(body, ns_parts)
+                }
+                Some(body) => self.walk_node(body, ns_parts),
                 None => {
                     for i in 0..node.named_child_count() {
                         if let Some(child) = node.named_child(i as u32) {
@@ -193,6 +199,11 @@ impl<'a> Extractor<'a> {
         cpp_kind: Option<&str>,
         template_params: Option<String>,
     ) {
+        // A bodyless specifier is a forward declaration (`class Point;`):
+        // skip it so a later definition is not shadowed by a duplicate id.
+        if node.child_by_field_name("body").is_none() {
+            return;
+        }
         let Some(name) = get_node_name(node, self.source) else {
             return;
         };
@@ -239,7 +250,6 @@ impl<'a> Extractor<'a> {
     }
 
     fn extract_class_fields(&mut self, body: Node, fqn_parts: &[String], class_index: usize) {
-        let full_fqn = make_fqn(fqn_parts);
         let mut current_access: Option<String> = None;
         for i in 0..body.named_child_count() {
             let Some(child) = body.named_child(i as u32) else {
@@ -255,48 +265,96 @@ impl<'a> Extractor<'a> {
                     };
                     // Method declarations parse as field_declaration with a
                     // function_declarator — handled by extract_class_methods.
-                    if contains_function_declarator(declarator) {
+                    // Function-pointer data members (`void (*cb)(int)`) also
+                    // parse as a function_declarator wrapping a
+                    // parenthesized_declarator; they stay properties.
+                    if is_method_declarator(declarator) {
                         continue;
                     }
-                    let Some((name, _qualifier)) =
-                        extract_name_from_declarator(declarator, self.source)
-                    else {
+                    self.push_class_property(
+                        child,
+                        declarator,
+                        fqn_parts,
+                        class_index,
+                        &current_access,
+                        None,
+                    );
+                }
+                "template_declaration" => {
+                    // Template static data members (`template<class T> static
+                    // T value;`) are data, not methods.
+                    let Some(inner) = get_template_inner(child) else {
                         continue;
                     };
-                    let mut meta: Vec<(&str, Value)> = Vec::new();
-                    if let Some(access) = &current_access {
-                        meta.push(("access", Value::String(access.clone())));
+                    if !matches!(inner.kind(), "declaration" | "field_declaration") {
+                        continue;
                     }
-                    if let Some(type_node) = child.child_by_field_name("type") {
-                        meta.push((
-                            "type",
-                            Value::String(util::node_text(type_node, self.source).to_string()),
-                        ));
+                    let Some(declarator) = inner.child_by_field_name("declarator") else {
+                        continue;
+                    };
+                    if is_method_declarator(declarator) {
+                        continue;
                     }
-                    if util::node_text(child, self.source)
-                        .trim()
-                        .starts_with("static ")
-                    {
-                        meta.push(("static", Value::Bool(true)));
-                    }
-                    let symbol_id =
-                        trace_core::make_member_symbol_id(self.path, &full_fqn, &name, "property");
-                    let mut parts: Vec<String> = fqn_parts.to_vec();
-                    parts.push(name.clone());
-                    self.push(
-                        child,
-                        symbol_id,
-                        &name,
-                        "property",
-                        make_fqn(&parts),
-                        Some(class_index),
-                        Some(first_line_strip_semi(child, self.source)),
-                        meta_object(meta),
+                    let tparams = extract_template_params(child, self.source);
+                    self.push_class_property(
+                        inner,
+                        declarator,
+                        fqn_parts,
+                        class_index,
+                        &current_access,
+                        tparams.as_deref(),
                     );
                 }
                 _ => {}
             }
         }
+    }
+
+    fn push_class_property(
+        &mut self,
+        node: Node,
+        declarator: Node,
+        fqn_parts: &[String],
+        class_index: usize,
+        access: &Option<String>,
+        template_params: Option<&str>,
+    ) {
+        let Some((name, _qualifier)) = extract_name_from_declarator(declarator, self.source) else {
+            return;
+        };
+        let full_fqn = make_fqn(fqn_parts);
+        let mut meta: Vec<(&str, Value)> = Vec::new();
+        if let Some(access) = access {
+            meta.push(("access", Value::String(access.clone())));
+        }
+        if let Some(type_node) = node.child_by_field_name("type") {
+            meta.push((
+                "type",
+                Value::String(util::node_text(type_node, self.source).to_string()),
+            ));
+        }
+        if util::node_text(node, self.source)
+            .trim()
+            .starts_with("static ")
+        {
+            meta.push(("static", Value::Bool(true)));
+        }
+        if let Some(params) = template_params {
+            meta.push(("template", Value::String(params.to_string())));
+        }
+        let symbol_id = trace_core::make_member_symbol_id(self.path, &full_fqn, &name, "property");
+        let mut parts: Vec<String> = fqn_parts.to_vec();
+        parts.push(name.clone());
+        self.push(
+            node,
+            symbol_id,
+            &name,
+            "property",
+            make_fqn(&parts),
+            Some(class_index),
+            Some(first_line_strip_semi(node, self.source)),
+            meta_object(meta),
+        );
     }
 
     fn extract_class_methods(&mut self, body: Node, fqn_parts: &[String], class_index: usize) {
@@ -316,18 +374,26 @@ impl<'a> Extractor<'a> {
                     &current_access,
                     None,
                 ),
-                "declaration" => self.extract_method_declaration(
-                    child,
-                    fqn_parts,
-                    class_index,
-                    &current_access,
-                    None,
-                ),
+                "declaration" => {
+                    if child
+                        .child_by_field_name("declarator")
+                        .map(is_method_declarator)
+                        .unwrap_or(false)
+                    {
+                        self.extract_method_declaration(
+                            child,
+                            fqn_parts,
+                            class_index,
+                            &current_access,
+                            None,
+                        );
+                    }
+                }
                 "field_declaration" => {
                     // In-class method declaration (see module docs).
                     let is_method = child
                         .child_by_field_name("declarator")
-                        .map(contains_function_declarator)
+                        .map(is_method_declarator)
                         .unwrap_or(false);
                     if is_method {
                         self.extract_method_declaration(
@@ -350,13 +416,21 @@ impl<'a> Extractor<'a> {
                                 &current_access,
                                 tparams,
                             ),
-                            "declaration" | "field_declaration" => self.extract_method_declaration(
-                                inner,
-                                fqn_parts,
-                                class_index,
-                                &current_access,
-                                tparams,
-                            ),
+                            "declaration" | "field_declaration" => {
+                                let is_method = inner
+                                    .child_by_field_name("declarator")
+                                    .map(is_method_declarator)
+                                    .unwrap_or(false);
+                                if is_method {
+                                    self.extract_method_declaration(
+                                        inner,
+                                        fqn_parts,
+                                        class_index,
+                                        &current_access,
+                                        tparams,
+                                    );
+                                }
+                            }
                             _ => {}
                         }
                     }
@@ -545,6 +619,11 @@ impl<'a> Extractor<'a> {
         prefix_parts: &[String],
         template_params: Option<String>,
     ) {
+        // `enum class Color;` is a forward declaration without a body;
+        // skip it so the later definition keeps its symbol id.
+        if node.child_by_field_name("body").is_none() {
+            return;
+        }
         let Some(name) = get_node_name(node, self.source) else {
             return;
         };
@@ -728,18 +807,25 @@ impl<'a> Extractor<'a> {
         template_params: Option<String>,
     ) {
         // `struct Point { ... } origin;` — surface the inner class-like
-        // type from the declaration's type field.
+        // type from the declaration's type field. Only when it carries a
+        // body: a bodyless specifier is a forward/elaborated reference
+        // (`struct Point;`, `struct Point *p;`) and must not emit a second
+        // symbol competing with the later definition.
         if let Some(type_node) = node.child_by_field_name("type") {
-            match type_node.kind() {
-                "struct_specifier" => {
-                    self.extract_class_like(type_node, prefix_parts, Some("struct"), None)
+            if type_node.child_by_field_name("body").is_some() {
+                match type_node.kind() {
+                    "struct_specifier" => {
+                        self.extract_class_like(type_node, prefix_parts, Some("struct"), None)
+                    }
+                    "class_specifier" => {
+                        self.extract_class_like(type_node, prefix_parts, None, None)
+                    }
+                    "union_specifier" => {
+                        self.extract_class_like(type_node, prefix_parts, Some("union"), None)
+                    }
+                    "enum_specifier" => self.extract_enum(type_node, prefix_parts, None),
+                    _ => {}
                 }
-                "class_specifier" => self.extract_class_like(type_node, prefix_parts, None, None),
-                "union_specifier" => {
-                    self.extract_class_like(type_node, prefix_parts, Some("union"), None)
-                }
-                "enum_specifier" => self.extract_enum(type_node, prefix_parts, None),
-                _ => {}
             }
         }
         // TS parity: only `constexpr` variable declarations are symbols.
@@ -938,18 +1024,28 @@ fn extract_name_from_declarator(decl: Node, source: &str) -> Option<(String, Opt
     }
 }
 
-fn contains_function_declarator(node: Node) -> bool {
-    if node.kind() == "function_declarator" {
-        return true;
+/// True when a class-member declarator is a method declaration.
+///
+/// Only an outermost `function_declarator` whose inner declarator is not a
+/// `parenthesized_declarator` counts: a function-pointer data member such as
+/// `void (*callback)(int)` parses as a `function_declarator` wrapping a
+/// `parenthesized_declarator` and must stay a property. `init_declarator`
+/// wrappers (`= nullptr` in some positions) are unwrapped first.
+fn is_method_declarator(declarator: Node) -> bool {
+    let mut decl = declarator;
+    while decl.kind() == "init_declarator" {
+        let Some(inner) = decl.child_by_field_name("declarator") else {
+            return false;
+        };
+        decl = inner;
     }
-    for i in 0..node.named_child_count() {
-        if let Some(child) = node.named_child(i as u32) {
-            if contains_function_declarator(child) {
-                return true;
-            }
-        }
+    if decl.kind() != "function_declarator" {
+        return false;
     }
-    false
+    let Some(inner) = decl.child_by_field_name("declarator") else {
+        return false;
+    };
+    inner.kind() != "parenthesized_declarator"
 }
 
 fn extract_template_params(node: Node, source: &str) -> Option<String> {
@@ -1311,6 +1407,99 @@ using namespace std;
             specs,
             vec!["always.hpp", "win.hpp", "posix.hpp", "fallback.hpp", "std"]
         );
+    }
+
+    #[test]
+    fn function_pointer_fields_stay_properties() {
+        let src = r#"
+class Callbacks {
+public:
+    void (*callback)(int);
+    void (*cb)(int) = nullptr;
+    template<class T> static T value;
+    virtual void speak() = 0;
+    void draw();
+    void move() { step(); }
+};
+"#;
+        let parsed = parse(src);
+        let callback =
+            by_id(&parsed, "src/main.cpp::Callbacks::callback#property").expect("callback");
+        assert_eq!(callback.metadata.as_ref().unwrap()["type"], "void");
+        assert!(
+            by_id(&parsed, "src/main.cpp::Callbacks::callback#method").is_none(),
+            "function pointer field must not be a method"
+        );
+        let cb = by_id(&parsed, "src/main.cpp::Callbacks::cb#property").expect("cb");
+        assert_eq!(cb.metadata.as_ref().unwrap()["type"], "void");
+        assert!(by_id(&parsed, "src/main.cpp::Callbacks::cb#method").is_none());
+
+        let value = by_id(&parsed, "src/main.cpp::Callbacks::value#property").expect("value");
+        assert_eq!(value.metadata.as_ref().unwrap()["template"], "<class T>");
+        assert_eq!(value.metadata.as_ref().unwrap()["static"], true);
+        assert!(by_id(&parsed, "src/main.cpp::Callbacks::value#method").is_none());
+
+        // Real method declarations still become methods.
+        assert!(by_id(&parsed, "src/main.cpp::Callbacks::speak#method").is_some());
+        assert!(by_id(&parsed, "src/main.cpp::Callbacks::draw#method").is_some());
+        let mv = by_id(&parsed, "src/main.cpp::Callbacks::move#method").expect("move");
+        assert_eq!(mv.metadata.as_ref().unwrap()["access"], "public");
+    }
+
+    #[test]
+    fn extern_c_single_and_braced_declarations() {
+        let src = r#"
+extern "C" int exported() { return 1; }
+extern "C" { int inside() { return 2; } }
+extern "C" int declared();
+"#;
+        let parsed = parse(src);
+        assert!(by_id(&parsed, "src/main.cpp::exported#function").is_some());
+        assert!(by_id(&parsed, "src/main.cpp::inside#function").is_some());
+        // A non-constexpr declaration is skipped (TS parity).
+        assert!(by_id(&parsed, "src/main.cpp::declared#function").is_none());
+    }
+
+    #[test]
+    fn forward_declarations_do_not_duplicate_definition_ids() {
+        let src = r#"
+struct Point;
+struct Point {
+    int x;
+};
+enum class Color;
+enum class Color {
+    Red
+};
+"#;
+        let parsed = parse(src);
+        let points: Vec<&ExtractedSymbol> = parsed
+            .symbols
+            .iter()
+            .filter(|s| s.symbol_id == "src/main.cpp::Point#class")
+            .collect();
+        assert_eq!(points.len(), 1, "single Point class symbol");
+        let point_idx = parsed
+            .symbols
+            .iter()
+            .position(|s| s.symbol_id == "src/main.cpp::Point#class")
+            .unwrap();
+        let x = by_id(&parsed, "src/main.cpp::Point::x#property").expect("x field");
+        assert_eq!(x.parent_index, Some(point_idx));
+
+        let colors: Vec<&ExtractedSymbol> = parsed
+            .symbols
+            .iter()
+            .filter(|s| s.symbol_id == "src/main.cpp::Color#enum")
+            .collect();
+        assert_eq!(colors.len(), 1, "single Color enum symbol");
+        let color_idx = parsed
+            .symbols
+            .iter()
+            .position(|s| s.symbol_id == "src/main.cpp::Color#enum")
+            .unwrap();
+        let red = by_id(&parsed, "src/main.cpp::Color::Red#enum_case").expect("Red");
+        assert_eq!(red.parent_index, Some(color_idx));
     }
 
     #[test]

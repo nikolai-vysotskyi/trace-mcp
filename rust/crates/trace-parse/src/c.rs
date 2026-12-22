@@ -172,6 +172,12 @@ impl<'a> Extractor<'a> {
     }
 
     fn extract_struct_like(&mut self, node: Node, c_kind: &str) {
+        // A bodyless specifier is a forward declaration (`struct Point;`) or
+        // an elaborated type reference (`struct Point *p;`): skip it so a
+        // later definition is not shadowed by a duplicate symbol id.
+        if node.child_by_field_name("body").is_none() {
+            return;
+        }
         let Some(name) = get_node_name(node, self.source) else {
             return;
         };
@@ -233,6 +239,11 @@ impl<'a> Extractor<'a> {
     }
 
     fn extract_enum(&mut self, node: Node) {
+        // Forward declarations (`enum Color;`) have no body: skip like
+        // struct/union so they cannot duplicate the definition's id.
+        if node.child_by_field_name("body").is_none() {
+            return;
+        }
         let Some(name) = get_node_name(node, self.source) else {
             return;
         };
@@ -321,15 +332,19 @@ impl<'a> Extractor<'a> {
     }
 
     fn extract_declaration(&mut self, node: Node) {
-        // `struct Point { ... } origin;` / `struct Point;` — the type field
-        // carries the specifier; extract it before the declarator (the same
-        // inner-first order the TS typedef handler uses).
+        // `struct Point { ... } origin;` — the type field carries the
+        // specifier; extract it before the declarator (the same inner-first
+        // order the TS typedef handler uses). Only when it has a body: a
+        // bodyless specifier is a forward/elaborated reference and must not
+        // duplicate a later definition's symbol id.
         if let Some(type_node) = node.child_by_field_name("type") {
-            match type_node.kind() {
-                "struct_specifier" => self.extract_struct_like(type_node, "struct"),
-                "enum_specifier" => self.extract_enum(type_node),
-                "union_specifier" => self.extract_struct_like(type_node, "union"),
-                _ => {}
+            if type_node.child_by_field_name("body").is_some() {
+                match type_node.kind() {
+                    "struct_specifier" => self.extract_struct_like(type_node, "struct"),
+                    "enum_specifier" => self.extract_enum(type_node),
+                    "union_specifier" => self.extract_struct_like(type_node, "union"),
+                    _ => {}
+                }
             }
         }
         let Some(declarator) = node.child_by_field_name("declarator") else {
@@ -784,5 +799,47 @@ int compute(int x);
         // Broken syntax still parses (tree-sitter error recovery), no panic.
         let parsed = parse("int broken( {\n}\n");
         let _ = parsed;
+    }
+
+    #[test]
+    fn forward_declarations_do_not_duplicate_definition_ids() {
+        let src = r#"
+struct Point;
+struct Point {
+    int x;
+};
+enum Color;
+enum Color {
+    RED
+};
+"#;
+        let parsed = parse(src);
+        let points: Vec<&ExtractedSymbol> = parsed
+            .symbols
+            .iter()
+            .filter(|s| s.symbol_id == "src/main.c::Point#class")
+            .collect();
+        assert_eq!(points.len(), 1, "single Point class symbol");
+        let point_idx = parsed
+            .symbols
+            .iter()
+            .position(|s| s.symbol_id == "src/main.c::Point#class")
+            .unwrap();
+        let x = by_id(&parsed, "src/main.c::Point::x#property").expect("x field");
+        assert_eq!(x.parent_index, Some(point_idx));
+
+        let colors: Vec<&ExtractedSymbol> = parsed
+            .symbols
+            .iter()
+            .filter(|s| s.symbol_id == "src/main.c::Color#enum")
+            .collect();
+        assert_eq!(colors.len(), 1, "single Color enum symbol");
+        let red = by_id(&parsed, "src/main.c::Color::RED#enum_case").expect("RED");
+        let color_idx = parsed
+            .symbols
+            .iter()
+            .position(|s| s.symbol_id == "src/main.c::Color#enum")
+            .unwrap();
+        assert_eq!(red.parent_index, Some(color_idx));
     }
 }
