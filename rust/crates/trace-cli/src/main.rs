@@ -49,9 +49,8 @@ enum Commands {
 
 #[derive(Args, Debug)]
 struct IndexArgs {
-    /// Project root to index (default: current directory)
-    #[arg(default_value = ".")]
-    path: PathBuf,
+    /// Project root to index (default: $TRACE_PROJECT_ROOT or current directory)
+    path: Option<PathBuf>,
     /// SQLite database path (default: $TRACE_MCP_DB_PATH or ~/.trace/index/<name>-<hash>.db)
     #[arg(long)]
     db: Option<PathBuf>,
@@ -140,7 +139,7 @@ fn resolve_root_db(root: Option<PathBuf>, db: Option<PathBuf>) -> (PathBuf, Path
 fn run(cli: Cli) -> Result<()> {
     match cli.command {
         Commands::Index(args) => {
-            let (root, db) = resolve_root_db(Some(args.path), args.db);
+            let (root, db) = resolve_root_db(args.path, args.db);
             let options = IndexOptions::new(&root, &db).force(args.force);
             let report = index_repository(&options)?;
             if args.json {

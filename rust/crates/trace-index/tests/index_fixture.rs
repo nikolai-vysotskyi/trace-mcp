@@ -453,6 +453,59 @@ fn interrupted_run_recovers_edges_from_pending_marker() {
     assert_eq!(report.files_skipped, 7);
 }
 
+#[cfg(unix)]
+#[test]
+fn incomplete_walk_skips_pruning() {
+    use std::os::unix::fs::PermissionsExt;
+    use trace_index::{walk_repo_report, WalkOptions};
+
+    let (tmp, options) = setup();
+    index_repository(&options).unwrap();
+
+    // Make an indexed subdirectory unreadable; a transient permission error
+    // must not make its files look deleted.
+    let locked = tmp.join("src/utils");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    let walk = walk_repo_report(tmp.path(), &WalkOptions::default()).unwrap();
+    let complete = walk.complete;
+    let report = index_repository(&options).unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+
+    if complete {
+        // Running with privileges that ignore directory permissions (root):
+        // the trigger does not reproduce here.
+        eprintln!("skipping incomplete-walk assertions: unreadable dir was still read");
+        return;
+    }
+    assert_eq!(
+        report.files_removed, 0,
+        "incomplete walk must not prune files: {:?}",
+        report.errors
+    );
+    assert!(
+        report.errors.iter().any(|e| e.contains("walk incomplete")),
+        "walk-incomplete diagnostics missing: {:?}",
+        report.errors
+    );
+    let store = Store::open(&options.db_path).unwrap();
+    assert!(store
+        .get_file_by_path("src/utils/format.ts")
+        .unwrap()
+        .is_some());
+    assert!(store
+        .get_file_by_path("src/utils/math.js")
+        .unwrap()
+        .is_some());
+    assert_eq!(store.stats().unwrap().files, 7);
+    assert_eq!(store.stats().unwrap().edges, 19);
+
+    // Once readable again, everything is unchanged: 0 removed, 7 skipped.
+    let report = index_repository(&options).unwrap();
+    assert_eq!(report.files_removed, 0);
+    assert_eq!(report.files_indexed, 0);
+    assert_eq!(report.files_skipped, 7);
+}
+
 #[test]
 fn invalid_utf8_file_fails_cleanly_and_is_not_indexed() {
     let (tmp, options) = setup();

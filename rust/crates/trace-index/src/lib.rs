@@ -7,4 +7,7 @@ pub mod pipeline;
 pub mod walk;
 
 pub use pipeline::{index_project, index_repository, IndexOptions, IndexReport};
-pub use walk::{walk_repo, WalkOptions, WalkedFile, DEFAULT_IGNORED_DIRS, DEFAULT_MAX_FILE_BYTES};
+pub use walk::{
+    walk_repo, walk_repo_report, WalkOptions, WalkReport, WalkedFile, DEFAULT_IGNORED_DIRS,
+    DEFAULT_MAX_FILE_BYTES,
+};

@@ -140,6 +140,57 @@ fn index_is_incremental_and_helpful_helpers_work() {
 }
 
 #[test]
+fn index_without_path_uses_trace_project_root() {
+    let tmp = TempDir::from_fixture("cli-project-root", "sample-repo");
+    let cwd = TempDir::new("cli-cwd");
+    let db = tmp.db_path();
+    let db_str = db.to_string_lossy().to_string();
+
+    // No path argument: project root comes from TRACE_PROJECT_ROOT, not cwd
+    // (cwd is an empty temp dir, so ignoring the env var would index 0 files).
+    let out = Command::new(trace_bin())
+        .args(["index", "--db", &db_str, "--json"])
+        .current_dir(cwd.path())
+        .env("TRACE_PROJECT_ROOT", tmp.path())
+        .output()
+        .expect("spawn trace index");
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["files_indexed"], 7);
+    assert_eq!(report["symbols_indexed"], 39);
+    assert_eq!(report["files_removed"], 0);
+    assert_eq!(
+        report["root"].as_str().unwrap(),
+        tmp.path().to_string_lossy()
+    );
+
+    // Explicit path argument still wins over the env var.
+    let other = TempDir::from_fixture("cli-project-root-explicit", "sample-repo");
+    let out = Command::new(trace_bin())
+        .args([
+            "index",
+            other.path().to_str().unwrap(),
+            "--db",
+            &db_str,
+            "--json",
+        ])
+        .current_dir(cwd.path())
+        .env("TRACE_PROJECT_ROOT", tmp.path())
+        .output()
+        .expect("spawn trace index with explicit path");
+    assert!(out.status.success());
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        report["root"].as_str().unwrap(),
+        other.path().to_string_lossy()
+    );
+}
+
+#[test]
 fn mcp_stdio_session_against_real_binary() {
     let tmp = TempDir::from_fixture("cli-mcp-e2e", "sample-repo");
     let db = tmp.db_path();

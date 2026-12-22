@@ -296,6 +296,188 @@ fn delete_file_removes_rows_nodes_and_edges() {
 }
 
 #[test]
+fn delete_file_cleans_ts_entities_routes_and_associations_fk_safely() {
+    // Simulates a DB populated by the TS indexer: entity tables, route rows
+    // pointing at a controller symbol in another file, and ORM associations
+    // whose target_model_id (no ON DELETE action) points at this file's model.
+    let store = Store::open_in_memory().unwrap();
+    let file_a = file_with(
+        "src/a.ts",
+        vec![symbol("src/a.ts", "controllerIndex", "function", None, 1)],
+        "hash-a",
+    );
+    let file_b = file_with(
+        "src/b.ts",
+        vec![symbol("src/b.ts", "helper", "function", None, 1)],
+        "hash-b",
+    );
+    store.persist_extracted_file(&file_a, None).unwrap();
+    store.persist_extracted_file(&file_b, None).unwrap();
+    let file_a_row = store.get_file_by_path("src/a.ts").unwrap().unwrap();
+    let file_b_row = store.get_file_by_path("src/b.ts").unwrap().unwrap();
+    let sym_a = store
+        .get_symbol_by_symbol_id("src/a.ts::controllerIndex#function")
+        .unwrap()
+        .unwrap();
+    let sym_b = store
+        .get_symbol_by_symbol_id("src/b.ts::helper#function")
+        .unwrap()
+        .unwrap();
+
+    let (model_a, model_b, route_cross, comp, mig, rn) = {
+        let conn = store.connection();
+        conn.execute(
+            "INSERT INTO orm_models (file_id, name, orm) VALUES (?1, 'User', 'sequelize')",
+            [file_a_row.id],
+        )
+        .unwrap();
+        let model_a = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO orm_models (file_id, name, orm) VALUES (?1, 'Post', 'sequelize')",
+            [file_b_row.id],
+        )
+        .unwrap();
+        let model_b = conn.last_insert_rowid();
+        // Association in B pointing at A's model (target_model_id must be nulled).
+        conn.execute(
+            "INSERT INTO orm_associations (source_model_id, target_model_id, kind, file_id) \
+             VALUES (?1, ?2, 'belongsTo', ?3)",
+            rusqlite::params![model_b, model_a, file_b_row.id],
+        )
+        .unwrap();
+        // Association owned by file A (file_id FK, no cascade).
+        conn.execute(
+            "INSERT INTO orm_associations (source_model_id, target_model_id, kind, file_id) \
+             VALUES (?1, ?2, 'hasMany', ?3)",
+            rusqlite::params![model_a, model_b, file_a_row.id],
+        )
+        .unwrap();
+        // Route lives in file B but its controller symbol is in file A.
+        conn.execute(
+            "INSERT INTO routes (method, uri, handler, controller_symbol_id, file_id) \
+             VALUES ('GET', '/a', 'c@index', ?1, ?2)",
+            rusqlite::params![sym_a.id, file_b_row.id],
+        )
+        .unwrap();
+        let route_cross = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO routes (method, uri, handler, file_id) VALUES ('GET', '/owned', 'h', ?1)",
+            [file_a_row.id],
+        )
+        .unwrap();
+        // Entity rows owned by file A (cascade from files, nodes must be cleaned).
+        conn.execute(
+            "INSERT INTO components (file_id, name, kind, framework) \
+             VALUES (?1, 'Button', 'component', 'vue')",
+            [file_a_row.id],
+        )
+        .unwrap();
+        let comp = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO migrations (file_id, table_name, operation) \
+             VALUES (?1, 'users', 'create')",
+            [file_a_row.id],
+        )
+        .unwrap();
+        let mig = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO rn_screens (file_id, name) VALUES (?1, 'Home')",
+            [file_a_row.id],
+        )
+        .unwrap();
+        let rn = conn.last_insert_rowid();
+        for (node_type, ref_id) in [
+            ("symbol", sym_a.id),
+            ("symbol", sym_b.id),
+            ("file", file_a_row.id),
+            ("file", file_b_row.id),
+            ("route", route_cross),
+            ("component", comp),
+            ("migration", mig),
+            ("orm_model", model_a),
+            ("orm_model", model_b),
+            ("rn_screen", rn),
+        ] {
+            conn.execute(
+                "INSERT OR IGNORE INTO nodes (node_type, ref_id) VALUES (?1, ?2)",
+                rusqlite::params![node_type, ref_id],
+            )
+            .unwrap();
+        }
+        (model_a, model_b, route_cross, comp, mig, rn)
+    };
+    let _ = (route_cross, comp, mig, rn);
+
+    // Must not raise FK violations on routes.controller_symbol_id /
+    // orm_associations.target_model_id, and must clean entity nodes.
+    assert!(store.delete_file("src/a.ts").unwrap());
+
+    let count = |sql: &str| -> i64 { store.connection().query_row(sql, [], |r| r.get(0)).unwrap() };
+    assert_eq!(count("SELECT COUNT(*) FROM files"), 1);
+    assert!(store.get_file_by_path("src/a.ts").unwrap().is_none());
+    assert!(store.get_file_by_path("src/b.ts").unwrap().is_some());
+
+    // Routes: both the A-owned route and the cross-file controller route are gone.
+    assert_eq!(count("SELECT COUNT(*) FROM routes"), 0);
+    assert_eq!(count("SELECT COUNT(*) FROM components"), 0);
+    assert_eq!(count("SELECT COUNT(*) FROM migrations"), 0);
+    assert_eq!(count("SELECT COUNT(*) FROM rn_screens"), 0);
+
+    // B's model survives; B's association survives with target_model_id NULL;
+    // A-owned association is gone.
+    assert_eq!(count("SELECT COUNT(*) FROM orm_models"), 1);
+    let (source, target): (i64, Option<i64>) = store
+        .connection()
+        .query_row(
+            "SELECT source_model_id, target_model_id FROM orm_associations",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(source, model_b);
+    assert_eq!(target, None);
+    assert_ne!(model_a, model_b);
+
+    // Unified nodes: only B's file node, symbol node and orm_model node
+    // remain; every node created for file A's symbols/entities is gone.
+    assert_eq!(count("SELECT COUNT(*) FROM nodes"), 3);
+    assert_eq!(
+        count("SELECT COUNT(*) FROM nodes WHERE node_type IN ('route','component','migration','rn_screen')"),
+        0
+    );
+    assert_eq!(
+        count("SELECT COUNT(*) FROM nodes WHERE node_type = 'orm_model'"),
+        1
+    );
+    assert_eq!(
+        count("SELECT COUNT(*) FROM nodes WHERE node_type = 'symbol'"),
+        1
+    );
+    assert_eq!(
+        count("SELECT COUNT(*) FROM nodes WHERE node_type = 'file'"),
+        1
+    );
+    assert_eq!(
+        count(&format!(
+            "SELECT COUNT(*) FROM nodes WHERE node_type = 'file' AND ref_id = {}",
+            file_b_row.id
+        )),
+        1
+    );
+    assert_eq!(
+        count(&format!(
+            "SELECT COUNT(*) FROM nodes WHERE node_type = 'symbol' AND ref_id = {}",
+            sym_b.id
+        )),
+        1
+    );
+    assert!(store
+        .get_symbol_by_symbol_id("src/b.ts::helper#function")
+        .unwrap()
+        .is_some());
+}
+
+#[test]
 fn persist_marks_pending_edge_resolution_and_clear_preserves_metadata() {
     let store = Store::open_in_memory().unwrap();
     let file = file_with(

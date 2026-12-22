@@ -21,7 +21,7 @@ use trace_parse::util::sha256_hex;
 use trace_parse::ParserRegistry;
 use trace_store::Store;
 
-use crate::walk::{walk_repo, WalkOptions};
+use crate::walk::{walk_repo_report, WalkOptions, WalkReport};
 
 /// Options for `index_repository`.
 #[derive(Debug, Clone)]
@@ -101,25 +101,38 @@ pub fn index_repository(options: &IndexOptions) -> Result<IndexReport> {
         ignored_dirs: options.ignored_dirs.clone(),
         max_file_bytes: options.max_file_bytes,
     };
-    let walked = walk_repo(&root, &walk_options)?;
+    let WalkReport {
+        files: walked,
+        complete: walk_complete,
+        errors: walk_errors,
+        oversized: _,
+    } = walk_repo_report(&root, &walk_options)?;
 
     let mut report = IndexReport {
         root: root.display().to_string(),
         db_path: db_path.display().to_string(),
         ..Default::default()
     };
+    report.errors.extend(walk_errors);
 
     // Prune files that disappeared from disk (deleted, renamed, or now hidden/
     // ignored) so their rows, symbols, nodes and edges are removed. This runs
-    // even with `force` and on zero-change runs.
-    let walked_paths: HashSet<&str> = walked
-        .iter()
-        .map(|file| file.relative_path.as_str())
-        .collect();
-    for indexed in store.list_files()? {
-        if !walked_paths.contains(indexed.path.as_str()) && store.delete_file(&indexed.path)? {
-            report.files_removed += 1;
+    // even with `force` and on zero-change runs — but only after a COMPLETE
+    // walk: an unreadable directory must not make its files look deleted.
+    if walk_complete {
+        let walked_paths: HashSet<&str> = walked
+            .iter()
+            .map(|file| file.relative_path.as_str())
+            .collect();
+        for indexed in store.list_files()? {
+            if !walked_paths.contains(indexed.path.as_str()) && store.delete_file(&indexed.path)? {
+                report.files_removed += 1;
+            }
         }
+    } else {
+        report
+            .errors
+            .push("walk incomplete: skipped pruning of files absent from the walk".to_string());
     }
 
     let mut pending: Vec<PendingFile> = Vec::new();

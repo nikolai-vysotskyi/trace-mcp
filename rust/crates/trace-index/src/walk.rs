@@ -67,10 +67,33 @@ pub struct WalkedFile {
     pub mtime_ms: Option<i64>,
 }
 
+/// Result of a repository walk.
+///
+/// `complete == false` means at least one directory/entry could not be
+/// inspected (permissions, transient IO error). Callers must not treat
+/// absence from `files` as deletion (skip pruning) when the walk is
+/// incomplete.
+#[derive(Debug, Clone, Default)]
+pub struct WalkReport {
+    pub files: Vec<WalkedFile>,
+    pub complete: bool,
+    /// Human-readable reasons for `complete == false`.
+    pub errors: Vec<String>,
+    /// Files skipped because they exceed `max_file_bytes`.
+    pub oversized: usize,
+}
+
 /// Recursively list regular files under `root`, sorted by relative path.
 /// Hidden directories/files and `ignored_dirs` are skipped; symlinks are not
 /// followed. Files larger than `max_file_bytes` are skipped.
 pub fn walk_repo(root: &Path, options: &WalkOptions) -> Result<Vec<WalkedFile>> {
+    Ok(walk_repo_report(root, options)?.files)
+}
+
+/// Like [`walk_repo`], but reports whether the walk was complete and why it
+/// was not, so the indexer can avoid pruning files when the filesystem could
+/// not be read reliably.
+pub fn walk_repo_report(root: &Path, options: &WalkOptions) -> Result<WalkReport> {
     if !root.exists() {
         return Err(TraceError::NotFound(format!(
             "project root does not exist: {}",
@@ -83,30 +106,53 @@ pub fn walk_repo(root: &Path, options: &WalkOptions) -> Result<Vec<WalkedFile>> 
             root.display()
         )));
     }
-    let mut out = Vec::new();
-    walk_dir(root, root, options, &mut out)?;
-    out.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
-    Ok(out)
+    let mut report = WalkReport {
+        files: Vec::new(),
+        complete: true,
+        errors: Vec::new(),
+        oversized: 0,
+    };
+    walk_dir(root, root, options, &mut report)?;
+    report
+        .files
+        .sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
+    Ok(report)
 }
 
-fn walk_dir(
-    root: &Path,
-    dir: &Path,
-    options: &WalkOptions,
-    out: &mut Vec<WalkedFile>,
-) -> Result<()> {
+fn record_walk_error(report: &mut WalkReport, message: String) {
+    report.complete = false;
+    report.errors.push(format!("walk incomplete: {message}"));
+}
+
+fn walk_dir(root: &Path, dir: &Path, options: &WalkOptions, report: &mut WalkReport) -> Result<()> {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(err) => {
-            // Unreadable subdirectory: skip instead of failing the whole index.
+            // An unreadable root is a hard error; an unreadable subdirectory
+            // marks the walk incomplete so pruning is skipped.
             if dir == root {
                 return Err(TraceError::Io(err));
             }
+            record_walk_error(
+                report,
+                format!("cannot read directory {}: {err}", dir.display()),
+            );
             return Ok(());
         }
     };
 
-    let mut children: Vec<_> = entries.filter_map(|e| e.ok()).collect();
+    let mut children = Vec::new();
+    for entry in entries {
+        match entry {
+            Ok(entry) => children.push(entry),
+            Err(err) => {
+                record_walk_error(
+                    report,
+                    format!("cannot read entry in {}: {err}", dir.display()),
+                );
+            }
+        }
+    }
     children.sort_by_key(|entry| entry.file_name());
 
     for entry in children {
@@ -115,8 +161,12 @@ fn walk_dir(
             continue;
         }
         let path = entry.path();
-        let Ok(file_type) = entry.file_type() else {
-            continue;
+        let file_type = match entry.file_type() {
+            Ok(file_type) => file_type,
+            Err(err) => {
+                record_walk_error(report, format!("cannot stat {}: {err}", path.display()));
+                continue;
+            }
         };
         if file_type.is_symlink() {
             continue;
@@ -125,19 +175,31 @@ fn walk_dir(
             if options.ignored_dirs.iter().any(|d| d == &name) {
                 continue;
             }
-            walk_dir(root, &path, options, out)?;
+            walk_dir(root, &path, options, report)?;
             continue;
         }
         if !file_type.is_file() {
             continue;
         }
-        let Ok(metadata) = entry.metadata() else {
-            continue;
+        let metadata = match entry.metadata() {
+            Ok(metadata) => metadata,
+            Err(err) => {
+                record_walk_error(
+                    report,
+                    format!("cannot read metadata of {}: {err}", path.display()),
+                );
+                continue;
+            }
         };
         if metadata.len() > options.max_file_bytes {
+            report.oversized += 1;
             continue;
         }
         let Ok(relative) = path.strip_prefix(root) else {
+            record_walk_error(
+                report,
+                format!("path {} is outside {}", path.display(), root.display()),
+            );
             continue;
         };
         let relative_path = relative
@@ -150,7 +212,7 @@ fn walk_dir(
             .ok()
             .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
             .map(|d| d.as_millis() as i64);
-        out.push(WalkedFile {
+        report.files.push(WalkedFile {
             relative_path,
             absolute_path: path,
             size: metadata.len(),

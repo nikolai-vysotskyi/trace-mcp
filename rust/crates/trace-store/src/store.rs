@@ -355,6 +355,65 @@ impl Store {
         let Some(file_id) = file_id else {
             return Ok(false);
         };
+
+        // Mirror TS FileRepository.deleteEntitiesByFile + FK-safe cleanup so
+        // this works on databases populated by the TS indexer:
+        // 1. Associations in other files may point at this file's models via
+        //    target_model_id (no ON DELETE action) — unresolve them first.
+        tx.execute(
+            "UPDATE orm_associations SET target_model_id = NULL \
+             WHERE target_model_id IN (SELECT id FROM orm_models WHERE file_id = ?1)",
+            [file_id],
+        )
+        .map_err(TraceError::db)?;
+
+        // 2. Routes owned by this file, or whose controller_symbol_id points
+        //    at a symbol in this file (no ON DELETE action): drop their
+        //    unified `route` nodes and the route rows before deleting symbols.
+        tx.execute(
+            "DELETE FROM nodes WHERE node_type = 'route' AND ref_id IN ( \
+               SELECT id FROM routes WHERE file_id = ?1 \
+               OR controller_symbol_id IN (SELECT id FROM symbols WHERE file_id = ?1))",
+            [file_id],
+        )
+        .map_err(TraceError::db)?;
+        tx.execute(
+            "DELETE FROM routes WHERE file_id = ?1 \
+             OR controller_symbol_id IN (SELECT id FROM symbols WHERE file_id = ?1)",
+            [file_id],
+        )
+        .map_err(TraceError::db)?;
+
+        // 3. Per-file entity tables that cascade from the file row, plus their
+        //    unified node rows (routes handled above).
+        for (table, node_type) in [
+            ("components", "component"),
+            ("migrations", "migration"),
+            ("orm_models", "orm_model"),
+            ("rn_screens", "rn_screen"),
+        ] {
+            tx.execute(
+                &format!(
+                    "DELETE FROM nodes WHERE node_type = ?1 \
+                     AND ref_id IN (SELECT id FROM {table} WHERE file_id = ?2)"
+                ),
+                params![node_type, file_id],
+            )
+            .map_err(TraceError::db)?;
+            tx.execute(
+                &format!("DELETE FROM {table} WHERE file_id = ?1"),
+                [file_id],
+            )
+            .map_err(TraceError::db)?;
+        }
+        // Associations belonging to this file (file_id has no ON DELETE
+        // action); associations owned by models of this file cascade above.
+        tx.execute("DELETE FROM orm_associations WHERE file_id = ?1", [file_id])
+            .map_err(TraceError::db)?;
+
+        // 4. Symbol nodes, file node, then symbol and file rows. Edges cascade
+        //    via the nodes FK; symbols.parent_id self-FK resolves because the
+        //    whole file's symbols are removed in one statement.
         tx.execute(
             "DELETE FROM nodes WHERE node_type = 'symbol' \
              AND ref_id IN (SELECT id FROM symbols WHERE file_id = ?1)",

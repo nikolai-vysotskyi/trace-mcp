@@ -314,6 +314,11 @@ caller requests them):
 - `files.metadata` is used by the Rust indexer for `{"needsEdgeResolution":true}`
   while a file's outgoing edges are pending; TS ignores the key, but do not
   store other file metadata under that key.
+- Walker only applies the built-in ignore list (`node_modules`, `target`, hidden
+  files/dirs, …) — `.gitignore` / `.traceignore` parsing is still a placeholder.
+- Ephemeral workdir DB routing (`~/.trace/index/ephemeral`, legacy/tmp-root
+  heuristics from TS `isEphemeralProjectRoot`) is not ported: every project uses
+  the standard per-project DB path.
 - No client profiles, presets, resources, prompts, annotations, or TOON.
 - No AI/embeddings/onnx, no Electron/desktop integration, no updater.
 
