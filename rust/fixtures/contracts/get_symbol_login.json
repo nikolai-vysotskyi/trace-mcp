@@ -1,0 +1,12 @@
+{
+  "file": "src/auth.ts",
+  "fqn": "AuthService.login",
+  "kind": "method",
+  "line_end": 34,
+  "line_start": 26,
+  "name": "login",
+  "signature": "async login(email: string, password: string): Promise<User | null>",
+  "source": "async login(email: string, password: string): Promise<User | null> {\n    const normalized = formatEmail(email);\n    const user = await this.findUser(normalized);\n    if (!user || !this.checkPassword(user, password)) {\n      return null;\n    }\n    const token = signToken(user.id);\n    return { ...user, token };\n  }",
+  "summary": null,
+  "symbol_id": "src/auth.ts::AuthService::login#method"
+}

@@ -1,0 +1,16 @@
+[package]
+name = "trace-index"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+description = "Repository walker, indexing pipeline and edge resolution for trace-mcp"
+
+[dependencies]
+trace-core = { path = "../trace-core" }
+trace-store = { path = "../trace-store" }
+trace-parse = { path = "../trace-parse" }
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+trace-testkit = { path = "../trace-testkit" }

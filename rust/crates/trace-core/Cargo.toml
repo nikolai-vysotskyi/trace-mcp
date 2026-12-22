@@ -1,0 +1,12 @@
+[package]
+name = "trace-core"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+description = "Core types, identifiers, config and errors for trace-mcp (Rust rewrite)"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true

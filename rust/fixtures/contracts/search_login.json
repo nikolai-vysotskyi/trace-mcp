@@ -1,0 +1,17 @@
+{
+  "items": [
+    {
+      "file": "src/auth.ts",
+      "fqn": "AuthService.login",
+      "kind": "method",
+      "line": 26,
+      "name": "login",
+      "score": 4.5756,
+      "signature": "async login(email: string, password: string): Promise<User | null>",
+      "summary": null,
+      "symbol_id": "src/auth.ts::AuthService::login#method"
+    }
+  ],
+  "search_mode": "single",
+  "total": 1
+}

@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Nikolai Vysotskyi. MIT licensed; see LICENSE.
+
+//! Indexing pipeline for trace-mcp: deterministic walker, parser dispatch,
+//! SQLite persistence and AST-level edge resolution.
+
+pub mod pipeline;
+pub mod walk;
+
+pub use pipeline::{index_project, index_repository, IndexOptions, IndexReport};
+pub use walk::{
+    walk_repo, walk_repo_report, WalkOptions, WalkReport, WalkedFile, DEFAULT_IGNORED_DIRS,
+    DEFAULT_MAX_FILE_BYTES,
+};

@@ -1,0 +1,19 @@
+{
+  "capabilities": {
+    "resources": {
+      "listChanged": false
+    },
+    "tools": {
+      "listChanged": false
+    }
+  },
+  "instructions": "trace-mcp (Rust scaffold): precomputed code graph MCP server. Use get_outline for a file's symbols, get_symbol for one symbol's source, and search for symbol lookup instead of raw file reads. Lexical search only in this scaffold; AI/semantic tools are not present yet.",
+  "protocolVersion": "2025-06-18",
+  "serverInfo": {
+    "description": "Precomputed code graph for AI agents: symbol search, file outlines, call graphs, and change-impact analysis, served instead of raw file reads. Not a distributed-tracing or logging server.",
+    "name": "trace",
+    "title": "Trace — Code Intelligence",
+    "version": "3.48.1",
+    "websiteUrl": "https://trace-mcp.com"
+  }
+}

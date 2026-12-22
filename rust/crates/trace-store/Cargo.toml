@@ -1,0 +1,15 @@
+[package]
+name = "trace-store"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+description = "SQLite (WAL + FTS5) persistence layer, schema-compatible with trace-mcp schema v37"
+
+[dependencies]
+trace-core = { path = "../trace-core" }
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+trace-testkit = { path = "../trace-testkit" }

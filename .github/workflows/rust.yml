@@ -1,0 +1,59 @@
+name: Rust
+
+# Rust rewrite workspace (rust/). Kept separate from the TypeScript CI so the
+# existing pipeline is untouched; path-filtered to rust/** changes.
+#
+# Local equivalents (from rust/):
+#   cargo fmt --all -- --check
+#   cargo clippy --workspace --all-targets -- -D warnings
+#   cargo test --workspace
+#   cargo build --workspace
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'rust/**'
+      - '.github/workflows/rust.yml'
+  pull_request:
+    paths:
+      - 'rust/**'
+      - '.github/workflows/rust.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+
+jobs:
+  rust:
+    name: rust (fmt, clippy, test)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # No third-party toolchain action: repo policy requires every action to
+      # be pinned to a full commit SHA. GitHub's ubuntu-latest image ships
+      # rustup/cargo; install stable as a fallback if a future image drops it.
+      - name: Ensure Rust toolchain
+        run: |
+          if ! command -v cargo >/dev/null 2>&1; then
+            echo "::error::cargo is not preinstalled on this runner image; pin a toolchain action by full commit SHA" >&2
+            exit 1
+          fi
+          rustup component add rustfmt clippy
+          rustc --version
+          cargo --version
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Build
+        run: cargo build --workspace
+      - name: Test
+        run: cargo test --workspace

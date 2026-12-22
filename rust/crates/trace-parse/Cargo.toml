@@ -1,0 +1,16 @@
+[package]
+name = "trace-parse"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+description = "tree-sitter language plugins (TypeScript/JavaScript, PHP) for trace-mcp"
+
+[dependencies]
+trace-core = { path = "../trace-core" }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tree-sitter.workspace = true
+tree-sitter-typescript.workspace = true
+tree-sitter-javascript.workspace = true
+tree-sitter-php.workspace = true

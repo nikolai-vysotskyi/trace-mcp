@@ -1,0 +1,17 @@
+[package]
+name = "trace-mcp"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+description = "MCP stdio JSON-RPC server and tool implementations for trace-mcp (Rust)"
+
+[dependencies]
+trace-core = { path = "../trace-core" }
+trace-store = { path = "../trace-store" }
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+trace-parse = { path = "../trace-parse" }
+trace-index = { path = "../trace-index" }
+trace-testkit = { path = "../trace-testkit" }
