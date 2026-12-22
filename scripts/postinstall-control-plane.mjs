@@ -380,8 +380,19 @@ function detectRustTargetLabel() {
 
 function usableRustBinary(binPath, requireExecutable) {
   try {
-    const stat = fs.lstatSync(binPath);
-    if (!stat.isFile() || stat.isSymbolicLink() || stat.size === 0) return false;
+    const linkStat = fs.lstatSync(binPath);
+    let stat = linkStat;
+    if (linkStat.isSymbolicLink()) {
+      // App payloads dedupe the WP-K package layout as a relative symlink to
+      // the one staged binary (`server/bin/trace-mcp`); follow it, but only a
+      // target that is a real non-empty file can arm the engine.
+      try {
+        stat = fs.statSync(binPath);
+      } catch {
+        return false;
+      }
+    }
+    if (!stat.isFile() || stat.size === 0) return false;
     if (requireExecutable && !IS_WINDOWS && (stat.mode & 0o111) === 0) return false;
     return true;
   } catch {

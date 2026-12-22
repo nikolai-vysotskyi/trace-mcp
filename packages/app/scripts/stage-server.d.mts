@@ -4,7 +4,11 @@
 
 export declare const PAYLOAD_ROOTS: string[];
 
+export declare const CLI_FALLBACK_ROOTS: string[];
+
 export declare const PAYLOAD_GRAMMARS: string[];
+
+export declare function rustBridgeSource(): string;
 
 export declare function collectClosure(
   roots: string[],
@@ -73,6 +77,7 @@ export declare function stageRustBinary(
       version: string;
       directPath: string;
       packagePath: string;
+      packageLayout: 'symlink' | 'hardlink' | 'copy';
       launcher: boolean;
       source: string;
     };
@@ -84,9 +89,14 @@ export declare function stageServer(opts?: {
   rustBin?: string;
   rustBinariesDir?: string;
   requireRust?: boolean;
+  fullTsPayload?: boolean;
+  slimRustPayload?: boolean;
+  repoRoot?: string;
+  payloadDir?: string;
 }): {
   version: string;
   packages: number;
+  mode: 'rust' | 'ts';
   rust:
     | { staged: false; label: string; reason: string }
     | {
@@ -96,6 +106,7 @@ export declare function stageServer(opts?: {
         version: string;
         directPath: string;
         packagePath: string;
+        packageLayout: 'symlink' | 'hardlink' | 'copy';
         launcher: boolean;
         source: string;
       };
