@@ -1,0 +1,13 @@
+[package]
+name = "trace-conformance"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+description = "Conformance harness for trace-mcp: golden MCP wire replay, TS-vs-Rust differential runs and perf gates"
+publish = false
+
+[dependencies]
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true

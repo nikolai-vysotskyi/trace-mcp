@@ -1,0 +1,178 @@
+# trace-conformance (WP-L)
+
+Conformance harness for the trace-mcp Rust rewrite. It sits beside the workspace
+crates (package `trace-conformance`, workspace member) and contains **no
+production code**: only fixtures, a replay/differential driver and perf gates.
+
+| Deliverable | Where | What it does |
+|---|---|---|
+| Golden wire replay | `src/replay.rs`, `src/wire.rs` | Feeds every recorded TS MCP request from `rust/fixtures/wp-l/golden-mcp-wire.jsonl` to the Rust `trace serve --stdio` binary on the extracted golden fixture project, normalizes responses and compares them to the recorded TS responses and `tools/list` schemas. |
+| Differential runner | `src/differential.rs` | Runs the same MCP session (`initialize` → `tools/list` → 8-call matrix) against the TS reference server and the Rust binary on `rust/fixtures/wp-l/shared-repo`, or compares Rust to the recorded TS responses offline. Strips volatile fields/absolute paths and reports outcome/schema/value divergence. |
+| Perf gate | `src/perf.rs` | Generates a corpus from `shared-repo` copies and measures cold index, incremental index (1 changed file), query p50/p95, and server RSS for Rust vs the TS baseline, evaluating thresholds in `rust/fixtures/contracts/conformance_perf_gate.json`. |
+| Baselines/contracts | `rust/fixtures/contracts/conformance_*.json` | Reviewable snapshots of the current gap surface (unsupported tools, per-exchange classifications, diff paths, Rust response hashes) and perf thresholds. |
+| CI | `.github/workflows/rust.yml` → `cargo test --workspace` | The Rust CI job runs the conformance tests (replay, recorded differential, perf smoke); the commands below produce JSON reports on demand. |
+
+Fixture provenance is documented in
+[`rust/fixtures/wp-l/README.md`](../fixtures/wp-l/README.md). Inputs come from
+the capture artifacts `trace-mcp-27` (golden wire/schemas/fixture project) and
+`trace-mcp-17` (`server-contract.json`).
+
+## Quick start
+
+From `rust/` (the Cargo workspace). Build the workspace first after Rust
+changes so the `trace` binary used by the harness is current (`cargo build
+--workspace`; the CI job does this before tests):
+
+```bash
+cargo build --workspace
+cargo test -p trace-conformance            # unit + replay + recorded differential + perf smoke
+cargo run -p trace-conformance -- replay   # replay golden wire, compare baseline
+cargo run -p trace-conformance -- differential
+cargo run -p trace-conformance -- perf
+```
+
+The binary is resolved in this order: `--rust-bin`, `$TRACE_BIN`,
+`target/debug/trace`, `target/release/trace`, otherwise `cargo build -p
+trace-cli` is invoked. The TS CLI is resolved from `--ts-cli`, `$TRACE_TS_CLI`,
+`dist/cli.js`, or the macOS app bundle
+(`~/Applications/trace-mcp.app/Contents/Resources/server/dist/cli.js`).
+
+Useful flags:
+
+```bash
+# Replay: write a full JSON report / refresh the baseline after intentional changes
+cargo run -p trace-conformance -- replay --report target/conformance/replay-report.json
+cargo run -p trace-conformance -- replay --update-baseline
+cargo run -p trace-conformance -- replay --fail-on-gaps   # future strict mode
+
+# Differential: live TS run + record its responses; offline run from the recording
+cargo run -p trace-conformance -- differential \
+  --record fixtures/wp-l/shared-repo-ts-recorded.json --update-baseline
+cargo run -p trace-conformance -- differential \
+  --recorded fixtures/wp-l/shared-repo-ts-recorded.json
+cargo run -p trace-conformance -- differential --require-ts --fail-on-divergence
+
+# Perf: TS live baseline ratios; override corpus size/runs for quick local loops
+cargo run -p trace-conformance -- perf --report target/conformance/perf-report.json
+cargo run -p trace-conformance -- perf --require-ts
+cargo run -p trace-conformance -- perf --runs 1 --corpus-copies 4
+```
+
+`UPDATE_CONTRACTS=1 cargo test -p trace-conformance` rewrites the replay and
+differential baselines from the current run (only for intentional changes —
+review the diff before committing). Baseline and recorded-fixture JSON are
+committed Biome-formatted; after refreshing them run
+`pnpm exec biome format --write rust/fixtures/contracts/conformance_*.json rust/fixtures/wp-l/*.json`
+so the repo `biome ci` job stays green.
+
+When `differential` finds no live TS CLI and no `--recorded` path, the CLI
+falls back to the committed `shared-repo-ts-recorded.json`; a library caller
+gets `DifferentialOutcome::Skipped` unless `--require-ts` is set.
+
+## What is normalized
+
+`normalize.rs` removes TS-side enrichment/volatile fields recursively before
+comparison and hashing:
+`_freshness`, `_meta`, `_hints`, `_warnings`, `_budget_warning`,
+`_budget_level`, `_dedup`, `_duplicate_warning`, `_optimization_hint`,
+`stale_on_branch`, `timing_ms`, `duration_ms`, `durationMs`, `elapsed_ms`.
+Absolute project/DB paths are replaced with `<PROJECT_ROOT>` / `<DB_PATH>`.
+Everything else is diffed structurally (`added`, `removed`, `changed`,
+`type_changed`, `length_changed`) with JSON-pointer paths. Tool payloads are
+parsed out of `content[0].text` before diffing; JSON-RPC envelopes, outcome
+(`success` / `tool_error` / `protocol_error`) and error codes are checked
+separately.
+
+Baselines contain stable diff signatures (`added:/items/0/fqn`), counts, and a
+SHA-256 of the canonical normalized Rust outcome/payload per exchange, so a
+behavioral regression fails the baseline comparison even when the set of diff
+paths is unchanged. No temp paths, timings or machine identifiers are stored.
+
+## Current status (Rust slice `3.48.1`)
+
+Replay passes with zero hard failures and **clearly reports the current
+unsupported surface**:
+
+- Rust advertises 3 tools: `get_outline`, `get_symbol`, `search`.
+- **53 tools** present in the golden standard `tools/list` (56 tools) are
+  reported as unsupported, e.g. `find_usages`, `get_change_impact`,
+  `get_changed_symbols`, `get_context_bundle`, `get_task_context`, `batch`,
+  `load_tools`, `get_index_health`, `get_project_map`, `get_call_graph`, ...
+- All 6 golden sessions are replayed (66 records): HTTP is replayed over stdio
+  because the Rust daemon is not ported; non-`standard` presets (`minimal` 29
+  tools, `router` 10 tools) are flagged `preset_not_implemented`.
+- Known payload/schema gaps are reported as categorized gaps rather than
+  failures: initialize capabilities/instructions, tool schema description/enum
+  differences, missing annotations/`_meta`, preset ordering, additive Rust
+  fields (`fqn`, `summary`), signature/source `export` prefix differences,
+  search ranking/`search_mode`/`mode` differences, lowercase error codes and
+  error envelope differences, HTTP-vs-stdio unknown-tool error envelopes.
+- Golden fixture project: Rust now indexes all 15 TS/PHP/Python files (56
+  symbols, 46 edges after WP-B1/WP-B4); only `package.json` remains
+  unsupported. TS indexes 19 files / 61 symbols.
+- Differential on `shared-repo` (8 calls): all outcomes match (6 success,
+  2 tool-error); all 8 calls report payload parity gaps (search ranking,
+  outline/symbol fields/signatures, error payload format) documented in the
+  baseline.
+- Perf gate thresholds follow the migration research acceptance gate:
+  cold/incremental ≥1.5× (target 2×), query p50 ≥1.0×, server RSS ratio ≤0.5.
+  On the dev MacBook (20 copies / 161 files, 3 runs): Rust cold ~229 ms vs TS
+  ~1241 ms (5.4×), incremental ~33 ms vs ~980 ms (29.8×), query p50 ~0.86 ms
+  vs ~1.45 ms (1.7×), server RSS ~6.5 MB vs ~194 MB (0.033 ratio). CI without
+  the TS CLI still enforces absolute budgets and reports ratio checks as
+  skipped.
+
+## Current contract/decision gaps
+
+These are visible in the reports/baselines and need a decision or later WP:
+
+1. **Presets / deferred tools / `load_tools`** are not implemented in Rust
+   (WP-G): golden `minimal`/`router` `tools/list` and disabled-tool calls cannot
+   match until presets exist. `tool_not_in_golden_fixture` in preset sessions is
+   the Rust slice advertising its 3 tools where the router preset advertises
+   only meta-tools.
+2. **Tool schemas/descriptions intentionally differ in the slice** (slice notes
+   added, `detail_level` enum `minimal|medium|full` vs `minimal|default|full`,
+   output_format enum order) and annotations/`_meta` are not emitted. WP-F/G
+   should converge them; replay baseline will drift and must be refreshed.
+3. **Search payload parity** (WP-D): bm25-only ranking, `search_mode:"single"`
+   vs TS `"fts"` plus `"mode"`, Rust adds `fqn`/`summary`, lacks `_meta`/`_hints`.
+4. **Outline/symbol signatures & source**: Rust parser/serializer omits the
+   `export` modifier in `signature`/`source` and adds `fqn`/`summary` fields
+   (TS `get_symbol` has no `fqn`). WP-C/parser work.
+5. **Error payloads**: Rust uses lowercase codes (`not_found`,
+   `invalid_input`) and structured `{error:{code,message}}`; TS golden uses
+   uppercase `NOT_FOUND` plus `projectRoot`/`reason`/`help`, and validation
+   errors arrive as plain `MCP error -32602: ...` strings. HTTP transport turns
+   unknown-tool errors into `isError` results while Rust stdio returns JSON-RPC
+   `-32602` (expected transport difference, tracked as `http_error_envelope_diff`).
+6. **Golden fixture includes Python** (5 files), parsed since WP-B1, plus PHP
+   extras from WP-B4; gap categories/baseline reflect the parser symbols
+   (56 vs TS 61 symbols). Remaining language differences are WP-B/parser
+   coverage.
+7. **Perf numbers are machine-dependent**; ratio gates require a live TS CLI
+   (`--require-ts` to enforce in a dedicated job). The committed thresholds are
+   contract, not a recorded machine baseline.
+
+## Layout
+
+```
+conformance/
+  Cargo.toml
+  README.md
+  src/
+    main.rs           # trace-conformance {replay,differential,perf}
+    lib.rs
+    paths.rs          # workspace paths, binary/TS CLI resolution, temp dirs, process/time helpers
+    normalize.rs      # volatile stripping, path placeholders, JSON diff, canonical hashing
+    response.rs       # envelope checks + tool payload/outcome analysis
+    wire.rs           # golden-mcp-wire.jsonl parser/session grouper
+    mcp.rs            # async-reader MCP stdio client with timeouts
+    replay.rs         # golden replay engine + report/baseline
+    differential.rs   # TS-vs-Rust live/recorded runner + report/baseline
+    perf.rs           # corpus generator, timing/RSS measurement, threshold evaluation
+  tests/
+    replay_golden.rs
+    differential_recorded.rs
+    perf_gate.rs
+```

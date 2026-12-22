@@ -1,0 +1,395 @@
+// Copyright (c) 2026 Nikolai Vysotskyi. MIT licensed; see LICENSE.
+
+//! Shared filesystem/process helpers for the conformance harness: workspace
+//! paths, fixture extraction, isolated temp directories, binary resolution and
+//! bounded-time child processes.
+
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// `rust/` Cargo workspace root.
+pub fn workspace_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("conformance crate lives directly under rust/")
+        .to_path_buf()
+}
+
+/// Repository root (parent of `rust/`).
+pub fn repo_root() -> PathBuf {
+    workspace_root()
+        .parent()
+        .expect("rust/ lives at the repository root")
+        .to_path_buf()
+}
+
+/// `rust/fixtures/`.
+pub fn fixtures_dir() -> PathBuf {
+    workspace_root().join("fixtures")
+}
+
+/// `rust/fixtures/wp-l/`.
+pub fn wp_l_dir() -> PathBuf {
+    fixtures_dir().join("wp-l")
+}
+
+/// `rust/fixtures/contracts/`.
+pub fn contracts_dir() -> PathBuf {
+    fixtures_dir().join("contracts")
+}
+
+pub fn default_golden_wire() -> PathBuf {
+    wp_l_dir().join("golden-mcp-wire.jsonl")
+}
+
+pub fn default_golden_schemas() -> PathBuf {
+    wp_l_dir().join("golden-mcp-schemas.json")
+}
+
+pub fn default_fixture_tarball() -> PathBuf {
+    wp_l_dir().join("golden-mcp-fixture-project.tar.gz")
+}
+
+pub fn default_server_contract() -> PathBuf {
+    wp_l_dir().join("server-contract.json")
+}
+
+pub fn default_shared_repo() -> PathBuf {
+    wp_l_dir().join("shared-repo")
+}
+
+pub fn default_recorded_ts() -> PathBuf {
+    wp_l_dir().join("shared-repo-ts-recorded.json")
+}
+
+pub fn default_replay_baseline() -> PathBuf {
+    contracts_dir().join("conformance_replay_baseline.json")
+}
+
+pub fn default_differential_baseline() -> PathBuf {
+    contracts_dir().join("conformance_differential_baseline.json")
+}
+
+pub fn default_perf_thresholds() -> PathBuf {
+    contracts_dir().join("conformance_perf_gate.json")
+}
+
+pub fn exe_name(stem: &str) -> String {
+    format!("{stem}{}", std::env::consts::EXE_SUFFIX)
+}
+
+/// Target directory Cargo used for this build (`$CARGO_TARGET_DIR` or
+/// `<rust>/target`).
+pub fn target_dir() -> PathBuf {
+    std::env::var_os("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| workspace_root().join("target"))
+}
+
+/// Find the Rust `trace` binary, building `trace-cli` when it is not built yet.
+pub fn resolve_rust_bin(explicit: Option<&Path>) -> Result<PathBuf, String> {
+    if let Some(path) = explicit {
+        if path.is_file() {
+            return Ok(path.to_path_buf());
+        }
+        return Err(format!(
+            "Rust binary not found at {} (pass --rust-bin or build trace-cli)",
+            path.display()
+        ));
+    }
+    if let Some(path) = std::env::var_os("TRACE_BIN").map(PathBuf::from) {
+        if path.is_file() {
+            return Ok(path);
+        }
+        return Err(format!(
+            "TRACE_BIN points to missing file: {}",
+            path.display()
+        ));
+    }
+    let name = exe_name("trace");
+    for profile in ["debug", "release"] {
+        let candidate = target_dir().join(profile).join(&name);
+        if candidate.is_file() {
+            return Ok(candidate);
+        }
+    }
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let status = Command::new(cargo)
+        .args(["build", "-p", "trace-cli", "--quiet"])
+        .current_dir(workspace_root())
+        .status()
+        .map_err(|e| format!("failed to run cargo build -p trace-cli: {e}"))?;
+    if !status.success() {
+        return Err(format!(
+            "`cargo build -p trace-cli` failed with {status}; build the binary first or pass --rust-bin"
+        ));
+    }
+    let candidate = target_dir().join("debug").join(&name);
+    if candidate.is_file() {
+        Ok(candidate)
+    } else {
+        Err(format!(
+            "built trace-cli but {} is missing",
+            candidate.display()
+        ))
+    }
+}
+
+/// Locate the TypeScript CLI (3.48.1 reference implementation), if installed.
+///
+/// Order: explicit `--ts-cli` (must exist when provided), `$TRACE_TS_CLI`,
+/// repository build (`dist/cli.js`), then the macOS app bundle in
+/// `~/Applications` and `/Applications`.
+pub fn resolve_ts_cli(explicit: Option<&Path>) -> Result<Option<PathBuf>, String> {
+    if let Some(path) = explicit {
+        if path.is_file() {
+            return Ok(Some(path.to_path_buf()));
+        }
+        return Err(format!(
+            "TypeScript CLI not found at {} (pass --ts-cli or TRACE_TS_CLI)",
+            path.display()
+        ));
+    }
+    if let Some(path) = std::env::var_os("TRACE_TS_CLI").map(PathBuf::from) {
+        if path.is_file() {
+            return Ok(Some(path));
+        }
+        return Err(format!(
+            "TRACE_TS_CLI points to missing file: {}",
+            path.display()
+        ));
+    }
+    let mut candidates = vec![repo_root().join("dist").join("cli.js")];
+    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+        candidates
+            .push(home.join("Applications/trace-mcp.app/Contents/Resources/server/dist/cli.js"));
+    }
+    candidates.push(PathBuf::from(
+        "/Applications/trace-mcp.app/Contents/Resources/server/dist/cli.js",
+    ));
+    Ok(candidates.into_iter().find(|p| p.is_file()))
+}
+
+/// Isolated temp directory removed on drop unless `keep()` was called.
+#[derive(Debug)]
+pub struct TempDir {
+    root: PathBuf,
+    keep: bool,
+}
+
+impl TempDir {
+    pub fn new(tag: &str) -> Result<Self, String> {
+        let sanitized: String = tag
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let root = std::env::temp_dir().join(format!(
+            "trace-conformance-{}-{}-{n}-{nanos}",
+            std::process::id(),
+            sanitized
+        ));
+        fs::create_dir_all(&root)
+            .map_err(|e| format!("failed to create temp dir {}: {e}", root.display()))?;
+        Ok(Self { root, keep: false })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn keep(&mut self) {
+        self.keep = true;
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        if !self.keep {
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+}
+
+/// Recursively copy `src` into `dst` (creating `dst`).
+pub fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
+    fs::create_dir_all(dst).map_err(|e| format!("failed to create {}: {e}", dst.display()))?;
+    let entries =
+        fs::read_dir(src).map_err(|e| format!("failed to read {}: {e}", src.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("failed to read entry in {}: {e}", src.display()))?;
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        let file_type = entry
+            .file_type()
+            .map_err(|e| format!("failed to stat {}: {e}", from.display()))?;
+        if file_type.is_dir() {
+            copy_dir_recursive(&from, &to)?;
+        } else if file_type.is_file() {
+            fs::copy(&from, &to).map_err(|e| {
+                format!("failed to copy {} -> {}: {e}", from.display(), to.display())
+            })?;
+        }
+    }
+    Ok(())
+}
+
+/// Extract `golden-mcp-fixture-project.tar.gz` (preserving `.git`) into a temp
+/// directory and return the extracted `project/` path.
+pub fn extract_fixture_project(tarball: &Path, dest: &Path) -> Result<PathBuf, String> {
+    fs::create_dir_all(dest).map_err(|e| format!("failed to create {}: {e}", dest.display()))?;
+    let output = Command::new("tar")
+        .arg("-xzf")
+        .arg(tarball)
+        .arg("-C")
+        .arg(dest)
+        .output()
+        .map_err(|e| format!("failed to run tar: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "tar -xzf {} failed: {}",
+            tarball.display(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    let project = dest.join("project");
+    if !project.is_dir() {
+        return Err(format!(
+            "fixture archive {} did not contain project/",
+            tarball.display()
+        ));
+    }
+    Ok(project)
+}
+
+/// Result of a bounded child process run.
+#[derive(Debug, Clone)]
+pub struct CommandOutput {
+    pub status: std::process::ExitStatus,
+    pub stdout: String,
+    pub stderr: String,
+    pub duration: Duration,
+}
+
+/// Run `cmd` with piped stdout/stderr and a wall-clock timeout; kill on expiry.
+pub fn run_command(cmd: &mut Command, timeout: Duration) -> Result<CommandOutput, String> {
+    let started = Instant::now();
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("failed to spawn command: {e}"))?;
+    let mut stdout_pipe = child.stdout.take().expect("piped stdout");
+    let mut stderr_pipe = child.stderr.take().expect("piped stderr");
+    let stdout_thread = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stdout_pipe.read_to_end(&mut buf);
+        buf
+    });
+    let stderr_thread = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stderr_pipe.read_to_end(&mut buf);
+        buf
+    });
+
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                if started.elapsed() >= timeout {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!(
+                        "command timed out after {} ms",
+                        timeout.as_millis()
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            Err(e) => return Err(format!("failed while waiting for command: {e}")),
+        }
+    };
+    let stdout = stdout_thread
+        .join()
+        .map_err(|_| "stdout reader thread panicked".to_string())?;
+    let stderr = stderr_thread
+        .join()
+        .map_err(|_| "stderr reader thread panicked".to_string())?;
+    Ok(CommandOutput {
+        status,
+        stdout: String::from_utf8_lossy(&stdout).to_string(),
+        stderr: String::from_utf8_lossy(&stderr).to_string(),
+        duration: started.elapsed(),
+    })
+}
+
+/// Wrap a command with `/usr/bin/time` so peak RSS can be read from stderr.
+pub fn time_wrapped(cmd: &mut Command) -> Command {
+    let mut wrapper = Command::new("/usr/bin/time");
+    #[cfg(target_os = "macos")]
+    wrapper.arg("-l");
+    #[cfg(not(target_os = "macos"))]
+    wrapper.arg("-v");
+    let program = cmd.get_program().to_os_string();
+    let args: Vec<std::ffi::OsString> = cmd.get_args().map(|a| a.to_os_string()).collect();
+    wrapper.arg(program);
+    wrapper.args(args);
+    if let Some(cwd) = cmd.get_current_dir() {
+        wrapper.current_dir(cwd);
+    }
+    for (key, value) in cmd.get_envs() {
+        if let Some(value) = value {
+            wrapper.env(key, value);
+        }
+    }
+    wrapper
+}
+
+/// Parse `maximum resident set size` from `/usr/bin/time -l|-v` stderr.
+pub fn parse_max_rss_bytes(stderr: &str) -> Option<u64> {
+    for line in stderr.lines() {
+        let lower = line.to_ascii_lowercase();
+        if !lower.contains("maximum resident set size") {
+            continue;
+        }
+        let numeric = line
+            .split_whitespace()
+            .find_map(|token| token.trim_end_matches(':').parse::<u64>().ok())?;
+        if lower.contains("kbytes") {
+            return Some(numeric.saturating_mul(1024));
+        }
+        return Some(numeric);
+    }
+    None
+}
+
+/// Current resident set size of `pid` from `ps -o rss=` (bytes).
+pub fn process_rss_bytes(pid: u32) -> Option<u64> {
+    let output = Command::new("ps")
+        .args(["-o", "rss=", "-p", &pid.to_string()])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let kb: u64 = text.trim().parse().ok()?;
+    Some(kb.saturating_mul(1024))
+}

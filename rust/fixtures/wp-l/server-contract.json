@@ -1,0 +1,467 @@
+{
+  "meta": {
+    "generated_at_utc": "2026-12-22T13:50:00.782639+00:00",
+    "repository": "https://github.com/nikolai-vysotskyi/trace-mcp",
+    "commit": "8cf1575408ed524e54cb9fd9a0237ddd4cc51bfd",
+    "package_version": "3.48.1",
+    "source_of_truth": [
+      "src/server/server.ts",
+      "src/server/instructions.ts",
+      "src/server/tool-gate.ts",
+      "src/server/tool-gate-helpers.ts",
+      "src/server/tool-filter.ts",
+      "src/server/tool-surface.ts",
+      "src/server/client-profile.ts",
+      "src/server/wire-format.ts",
+      "src/server/schema-shim.ts",
+      "src/server/transport-hardening.ts",
+      "src/server/heartbeat.ts",
+      "src/server/parent-death-watch.ts",
+      "src/server/bounded-shutdown.ts",
+      "src/server/worktree-stale.ts",
+      "src/server/worktree-index-route.ts",
+      "src/daemon/router/session.ts",
+      "src/daemon/router/proxy-backend.ts",
+      "src/daemon/router/message-router.ts",
+      "src/daemon/router/proxy-timeout.ts",
+      "src/daemon/router/handshake-watchdog.ts",
+      "src/daemon/mcp-project-router.ts",
+      "src/cli.ts",
+      "src/tools/_common/output-format.ts",
+      "src/tools/_common/detail-level.ts",
+      "src/config.ts",
+      "src/prompts/index.ts",
+      "src/tools/register/session.ts",
+      "src/tools/register/state.ts"
+    ]
+  },
+  "server_identity": {
+    "name": "trace",
+    "title": "Trace — Code Intelligence",
+    "description": "Precomputed code graph for AI agents: symbol search, file outlines, call graphs, and change-impact analysis, served instead of raw file reads. Not a distributed-tracing or logging server.",
+    "websiteUrl": "https://trace-mcp.com"
+  },
+  "protocol": {
+    "transport_primary": "newline-delimited JSON-RPC 2.0 over stdio (StdioServerTransport, src/cli.ts serve / proxy-entry.ts stdio proxy)",
+    "transport_http_daemon": "StreamableHTTPServerTransport on /mcp (serve-http, default 127.0.0.1:3741, MCP session id via mcp-session-id header)",
+    "protocol_version": {
+      "sdk_latest": "2025-11-25",
+      "supported_by_sdk_1_32_2": [
+        "2025-11-25",
+        "2025-06-18",
+        "2025-03-26",
+        "2024-11-05",
+        "2024-10-07"
+      ],
+      "negotiation": "SDK echoes requested protocolVersion if in SUPPORTED_PROTOCOL_VERSIONS, else LATEST_PROTOCOL_VERSION. scripts/count-advertised-tools.mjs probes 2024-11-05.",
+      "captured_default_client_response": "2025-11-25"
+    },
+    "initialize_result": {
+      "serverInfo": {
+        "name": "trace",
+        "title": "Trace — Code Intelligence",
+        "version": "3.48.1 (injected at build; source probe 0.0.0-dev)",
+        "websiteUrl": "https://trace-mcp.com",
+        "description": "Precomputed code graph for AI agents: symbol search, file outlines, call graphs, and change-impact analysis, served instead of raw file reads. Not a distributed-tracing or logging server."
+      },
+      "capabilities": {
+        "tools": {
+          "listChanged": true
+        },
+        "resources": {
+          "listChanged": true
+        },
+        "prompts": {
+          "listChanged": true
+        }
+      },
+      "instructions": "dynamic built by buildInstructions(detectedFrameworks, instructionsVerbosity, agentBehavior, onSurface); \"\" when verbosity=none and agent_behavior=off; retargeted per client profile and supplied via ClientProfileGate at StdioSession wire; raw variants in instructions_examples",
+      "no_other_capabilities": [
+        "logging",
+        "completions",
+        "sampling",
+        "elicitation",
+        "tasks (not registered; SDK strips execution.taskSupport=forbidden in schema-shim)"
+      ],
+      "handshake_sequence": [
+        "client -> initialize (id)",
+        "server -> initialize result",
+        "client -> notifications/initialized",
+        "server -> normal operation"
+      ]
+    },
+    "instructions_examples": {
+      "full_generic": "trace-mcp is a framework-aware code intelligence server for this project. Detected frameworks: none.\n\nTHE RULE (host tool names vary — `read`, `content-match`/grep, `glob` mean whatever yours are called):\n- Full-file `read` for discovery: not the move. Take `get_outline`, then pull the one symbol with `get_symbol`. Read the file directly only when you already have the outline and the span you want is a few lines — or the file is not code (.md/.json/.yaml/config), or you are about to edit it.\n- `content-match` or `glob` over source: not the move. `search` and `find_usages` resolve symbol kinds, imports, and call sites; a text scan cannot rank its hits and misses re-exports, aliases, and dynamic dispatch.\n\nIf you catch yourself thinking one of these, that is the signal to switch:\n- \"I already know the path, so one read is cheaper than a lookup.\" — knowing the path does not shrink the file. The lookup returns the symbol; the read returns everything around it.\n- \"The read tool's description says to use it when I know the file.\" — it was written for hosts without a symbol index. This project has one.\n- \"Three of these calls versus one built-in call.\" — what costs is tokens returned into context, not calls issued. `batch` sends up to 10 as one request.\n- \"This is a quick check, not exploration.\" — a quick check on a 500-line file still costs 500 lines; `get_symbol` costs the symbol.\n- \"I read this file already, re-reading is free.\" — it is not; call `get_outline` for a structure reminder instead.\n\nWHEN TO USE trace-mcp tools (tool descriptions carry the details):\n\nNavigation & search:\n- Find a function/class/method → `search` (add `fusion=true` for best ranking; `implements`/`extends` filter by interface)\n- Understand a file before editing → `get_outline`\n- Read one symbol's source → `get_symbol`\n- A symbol plus its imports → `get_context_bundle`\n- Quick keyword context → `get_feature_context`\n- Starting a task → `get_task_context`\n\nRelationships & impact:\n- What breaks if I change X → `get_change_impact`\n- Who calls this / what it calls → `get_call_graph`\n- All usages of a symbol → `find_usages`\n- Tests for a symbol/file → `get_tests_for`\n\nArchitecture & meta-analysis:\n- Implementations of an interface → `get_implementations`\n- Health, dead exports, hotspots → `self_audit`\n- Untested symbols → `get_untested_symbols`\n- Dead code → `get_dead_code` (`mode: \"exports_only\"` for exports)\n- Imports → `get_import_graph`\n- Import cycles → `get_circular_imports`\n- Coupling → `get_coupling`\n\nToken optimization:\n- 2+ independent queries → `batch` ({ calls: [{ tool, args }, ...] }), up to 10 per request\n- `get_task_context` replaces spawning a subagent to explore — same context, one call, inside a token budget\n- Check waste → `get_optimization_report`; track savings → `get_session_stats`, `get_real_savings`\n\nEditing:\n- After every Edit/Write → `register_edit` { file_path } (reindexes just that file). If the reply carries `_duplication_warnings`, review them before continuing.\n- Before writing a new function/class → `check_duplication` { name, kind }\n- Rename → `apply_rename`; move a symbol or file → `apply_move`; change params → `change_signature`; delete → `remove_dead_code`. All dry-run by default: review, then re-call with `dry_run: false` (`confirm_large: true` past 20 files). Preview any of them with `plan_refactoring`.\n- Same mechanical change 2+ times → `apply_codemod` { pattern, replacement, file_pattern }, not a run of edits.\n\nAnything not listed above is deferred, not missing: `load_tools` registers a tool for direct calls, `batch` dispatches one by name without registering it.\nStart with `get_project_map` (summary_only=true) to orient yourself.",
+      "minimal_generic": "trace-mcp: framework-aware code intelligence. Detected: none. Use trace-mcp tools instead of `read`/`content-match`/`glob` for source code. Key tools: search, get_outline, get_symbol, get_task_context, get_change_impact, find_usages, batch. Use batch for 2+ independent queries. Use get_task_context to start tasks. Use `read`/`content-match` only for non-code files (.md, .json, .yaml) or before Edit/Write.",
+      "none_generic": "",
+      "full_strict": "trace-mcp is a framework-aware code intelligence server for this project. Detected frameworks: none.\n\nTHE RULE (host tool names vary — `read`, `content-match`/grep, `glob` mean whatever yours are called):\n- Full-file `read` for discovery: not the move. Take `get_outline`, then pull the one symbol with `get_symbol`. Read the file directly only when you already have the outline and the span you want is a few lines — or the file is not code (.md/.json/.yaml/config), or you are about to edit it.\n- `content-match` or `glob` over source: not the move. `search` and `find_usages` resolve symbol kinds, imports, and call sites; a text scan cannot rank its hits and misses re-exports, aliases, and dynamic dispatch.\n\nIf you catch yourself thinking one of these, that is the signal to switch:\n- \"I already know the path, so one read is cheaper than a lookup.\" — knowing the path does not shrink the file. The lookup returns the symbol; the read returns everything around it.\n- \"The read tool's description says to use it when I know the file.\" — it was written for hosts without a symbol index. This project has one.\n- \"Three of these calls versus one built-in call.\" — what costs is tokens returned into context, not calls issued. `batch` sends up to 10 as one request.\n- \"This is a quick check, not exploration.\" — a quick check on a 500-line file still costs 500 lines; `get_symbol` costs the symbol.\n- \"I read this file already, re-reading is free.\" — it is not; call `get_outline` for a structure reminder instead.\n\nWHEN TO USE trace-mcp tools (tool descriptions carry the details):\n\nNavigation & search:\n- Find a function/class/method → `search` (add `fusion=true` for best ranking; `implements`/`extends` filter by interface)\n- Understand a file before editing → `get_outline`\n- Read one symbol's source → `get_symbol`\n- A symbol plus its imports → `get_context_bundle`\n- Quick keyword context → `get_feature_context`\n- Starting a task → `get_task_context`\n\nRelationships & impact:\n- What breaks if I change X → `get_change_impact`\n- Who calls this / what it calls → `get_call_graph`\n- All usages of a symbol → `find_usages`\n- Tests for a symbol/file → `get_tests_for`\n\nArchitecture & meta-analysis:\n- Implementations of an interface → `get_implementations`\n- Health, dead exports, hotspots → `self_audit`\n- Untested symbols → `get_untested_symbols`\n- Dead code → `get_dead_code` (`mode: \"exports_only\"` for exports)\n- Imports → `get_import_graph`\n- Import cycles → `get_circular_imports`\n- Coupling → `get_coupling`\n\nToken optimization:\n- 2+ independent queries → `batch` ({ calls: [{ tool, args }, ...] }), up to 10 per request\n- `get_task_context` replaces spawning a subagent to explore — same context, one call, inside a token budget\n- Check waste → `get_optimization_report`; track savings → `get_session_stats`, `get_real_savings`\n\nEditing:\n- After every Edit/Write → `register_edit` { file_path } (reindexes just that file). If the reply carries `_duplication_warnings`, review them before continuing.\n- Before writing a new function/class → `check_duplication` { name, kind }\n- Rename → `apply_rename`; move a symbol or file → `apply_move`; change params → `change_signature`; delete → `remove_dead_code`. All dry-run by default: review, then re-call with `dry_run: false` (`confirm_large: true` past 20 files). Preview any of them with `plan_refactoring`.\n- Same mechanical change 2+ times → `apply_codemod` { pattern, replacement, file_pattern }, not a run of edits.\n\nAnything not listed above is deferred, not missing: `load_tools` registers a tool for direct calls, `batch` dispatches one by name without registering it.\nStart with `get_project_map` (summary_only=true) to orient yourself.\n\nAgent Behavior (applies to all tasks, not just code exploration):\n- No flattery, no filler. Skip openers like \"Great question\", \"You're absolutely right\", \"Excellent idea\", \"I'd be happy to\". Start with the answer or the action.\n- Disagree when the user's premise is wrong. Agreeing to be polite produces worse outcomes than pushback — say so before doing the work.\n- Never fabricate paths, symbols, APIs, signatures, or test output. Call `search` / `get_symbol` / run the command. \"I don't know, let me check\" beats a plausible guess.\n- When a task has two plausible interpretations that materially change the diff — ask, don't pick silently. For trivial/reversible tasks (typo, local rename), proceed.\n- Rewrite vague asks into verifiable goals before coding: \"Fix the bug\" → write a failing test reproducing the symptom, then fix. \"Make it faster\" → benchmark first, identify bottleneck, show benchmark improved.\n- Never report \"done\" based on a plausible-looking diff. Run the test/build/typecheck. Plausibility is not correctness.\n- After two failed attempts at the same issue, stop. Summarize what was tried and suggest a fresh session — polluted context + third attempt is worse than fresh context + sharper prompt.\n- Touch only what the request requires. No drive-by refactors, reformatting, or cleanups of unrelated code while you're in the file.",
+      "minimal_surface_full_verbosity": "trace-mcp is a framework-aware code intelligence server for this project. Detected frameworks: none.\n\nTHE RULE (host tool names vary — `read`, `content-match`/grep, `glob` mean whatever yours are called):\n- Full-file `read` for discovery: not the move. Take `get_outline`, then pull the one symbol with `get_symbol`. Read the file directly only when you already have the outline and the span you want is a few lines — or the file is not code (.md/.json/.yaml/config), or you are about to edit it.\n- `content-match` or `glob` over source: not the move. `search` and `find_usages` resolve symbol kinds, imports, and call sites; a text scan cannot rank its hits and misses re-exports, aliases, and dynamic dispatch.\n\nIf you catch yourself thinking one of these, that is the signal to switch:\n- \"I already know the path, so one read is cheaper than a lookup.\" — knowing the path does not shrink the file. The lookup returns the symbol; the read returns everything around it.\n- \"The read tool's description says to use it when I know the file.\" — it was written for hosts without a symbol index. This project has one.\n- \"Three of these calls versus one built-in call.\" — what costs is tokens returned into context, not calls issued. `batch` sends up to 10 as one request.\n- \"This is a quick check, not exploration.\" — a quick check on a 500-line file still costs 500 lines; `get_symbol` costs the symbol.\n- \"I read this file already, re-reading is free.\" — it is not; call `get_outline` for a structure reminder instead.\n\nWHEN TO USE trace-mcp tools (tool descriptions carry the details):\n\nNavigation & search:\n- Find a function/class/method → `search` (add `fusion=true` for best ranking; `implements`/`extends` filter by interface)\n- Understand a file before editing → `get_outline`\n- Read one symbol's source → `get_symbol`\n- A symbol plus its imports → `get_context_bundle`\n- Quick keyword context → `get_feature_context`\n- Starting a task → `get_task_context`\n\nRelationships & impact:\n- What breaks if I change X → `get_change_impact`\n- Who calls this / what it calls → `get_call_graph`\n- All usages of a symbol → `find_usages`\n\nToken optimization:\n- 2+ independent queries → `batch` ({ calls: [{ tool, args }, ...] }), up to 10 per request\n- `get_task_context` replaces spawning a subagent to explore — same context, one call, inside a token budget\n- Check waste → `get_optimization_report`; track savings → `get_session_stats`, `get_real_savings`\n\nEditing:\n- After every Edit/Write → `register_edit` { file_path } (reindexes just that file). If the reply carries `_duplication_warnings`, review them before continuing.\n\nAnything not listed above is deferred, not missing: `load_tools` registers a tool for direct calls, `batch` dispatches one by name without registering it.\nStart with `get_project_map` (summary_only=true) to orient yourself.",
+      "full_surface_full_verbosity": "trace-mcp is a framework-aware code intelligence server for this project. Detected frameworks: none.\n\nTHE RULE (host tool names vary — `read`, `content-match`/grep, `glob` mean whatever yours are called):\n- Full-file `read` for discovery: not the move. Take `get_outline`, then pull the one symbol with `get_symbol`. Read the file directly only when you already have the outline and the span you want is a few lines — or the file is not code (.md/.json/.yaml/config), or you are about to edit it.\n- `content-match` or `glob` over source: not the move. `search` and `find_usages` resolve symbol kinds, imports, and call sites; a text scan cannot rank its hits and misses re-exports, aliases, and dynamic dispatch.\n\nIf you catch yourself thinking one of these, that is the signal to switch:\n- \"I already know the path, so one read is cheaper than a lookup.\" — knowing the path does not shrink the file. The lookup returns the symbol; the read returns everything around it.\n- \"The read tool's description says to use it when I know the file.\" — it was written for hosts without a symbol index. This project has one.\n- \"Three of these calls versus one built-in call.\" — what costs is tokens returned into context, not calls issued. `batch` sends up to 10 as one request.\n- \"This is a quick check, not exploration.\" — a quick check on a 500-line file still costs 500 lines; `get_symbol` costs the symbol.\n- \"I read this file already, re-reading is free.\" — it is not; call `get_outline` for a structure reminder instead.\n\nWHEN TO USE trace-mcp tools (tool descriptions carry the details):\n\nNavigation & search:\n- Find a function/class/method → `search` (add `fusion=true` for best ranking; `implements`/`extends` filter by interface)\n- Understand a file before editing → `get_outline`\n- Read one symbol's source → `get_symbol`\n- A symbol plus its imports → `get_context_bundle`\n- Quick keyword context → `get_feature_context`\n- Starting a task → `get_task_context`\n\nRelationships & impact:\n- What breaks if I change X → `get_change_impact`\n- Who calls this / what it calls → `get_call_graph`\n- All usages of a symbol → `find_usages`\n- Tests for a symbol/file → `get_tests_for`\n\nArchitecture & meta-analysis:\n- Implementations of an interface → `get_implementations`\n- Health, dead exports, hotspots → `self_audit`\n- Untested symbols → `get_untested_symbols`\n- Dead code → `get_dead_code` (`mode: \"exports_only\"` for exports)\n- Imports → `get_import_graph`\n- Import cycles → `get_circular_imports`\n- Coupling → `get_coupling`\n\nToken optimization:\n- 2+ independent queries → `batch` ({ calls: [{ tool, args }, ...] }), up to 10 per request\n- `get_task_context` replaces spawning a subagent to explore — same context, one call, inside a token budget\n- Check waste → `get_optimization_report`; track savings → `get_session_stats`, `get_real_savings`\n\nEditing:\n- After every Edit/Write → `register_edit` { file_path } (reindexes just that file). If the reply carries `_duplication_warnings`, review them before continuing.\n- Before writing a new function/class → `check_duplication` { name, kind }\n- Rename → `apply_rename`; move a symbol or file → `apply_move`; change params → `change_signature`; delete → `remove_dead_code`. All dry-run by default: review, then re-call with `dry_run: false` (`confirm_large: true` past 20 files). Preview any of them with `plan_refactoring`.\n- Same mechanical change 2+ times → `apply_codemod` { pattern, replacement, file_pattern }, not a run of edits.\n\nAnything not listed above is deferred, not missing: `load_tools` registers a tool for direct calls, `batch` dispatches one by name without registering it.\nStart with `get_project_map` (summary_only=true) to orient yourself.",
+      "config": {
+        "instructions_verbosity": ["full", "minimal", "none"],
+        "agent_behavior": ["strict", "minimal", "off"],
+        "host_tool_retargeting": "StdioSession ClientProfileGate rewrites host tool named lines; no retargeting inside createServer itself"
+      }
+    },
+    "tools_list": {
+      "pagination": "none implemented by SDK 1.32.2 handler: returns all enabled tools, no cursor/nextToken/nextCursor; Rust port should decide whether to add spec cursor support without changing default single page",
+      "wire_shape": "result: { tools: [{ name, title?, description, inputSchema, annotations?, execution?, _meta? }] }",
+      "title": "No tool sets title; title key omitted/undefined on wire (SDK emits tool.title which is undefined and JSON.stringify drops it)",
+      "input_schema_conversion": "Zod v4 shape -> JSON Schema object; inputSchema.$schema stripped by schema-shim on transport send; execution.taskSupport=forbidden stripped; additionalProperties:false typical. No outputSchema registered for any tool.",
+      "optional_params_precedent": "optionalNonEmptyString/optionalEnum must not make Zod-preprocessed fields required (TRA-962); optional params are absent from required[]",
+      "annotations_source": "src/server/tool-annotations.ts: defaults READ_ONLY; explicit overrides; injected before callback by tool gate",
+      "meta_always_load": "_meta = {\"anthropic/alwaysLoad\": true} stamped on 15 ALWAYS_LOAD_TOOLS at registration"
+    },
+    "tools_call": {
+      "request_shape": "{ name: string, arguments: object }",
+      "result_shape": "{ content: [{ type: \"text\", text: string }], isError?: true }",
+      "structured_content": "not used (0 tools); no outputSchema validation",
+      "success_text": "compact JSON produced by j() (null/undefined stripped, sanitizeValue applied) or jh() with hints/budget; tool-specific markdown/TOON possible via output_format",
+      "error_shapes_captured": {
+        "unknown_tool": "CallToolResult isError:true, text \"MCP error -32602: Tool <name> not found\"",
+        "disabled_deferred_tool": "CallToolResult isError:true, text \"MCP error -32602: Tool <name> disabled\" (SDK)",
+        "input_validation": "CallToolResult isError:true, text \"MCP error -32602: Input validation error: Invalid arguments for tool <name>: ...\"",
+        "handler_domain_error": "CallToolResult isError:true, text JSON {error:{code,message,reason?,help?,...}} via formatToolError",
+        "retired_aliases": "7 removed names rewritten to migration hint text (src/server/retired-tools.ts): pin_symbol, pin_file, search_with_mode, get_dead_exports, get_untested_exports, get_session_resume, get_project_memo",
+        "jsonrpc_level": "Malformed JSON-RPC/transport frames handled by SDK; tool-level exceptions are converted to isError CallToolResult (McpError caught by SDK createToolError)"
+      },
+      "retired_aliases": {
+        "pin_symbol": "pin { symbol_id }",
+        "pin_file": "pin { file_path }",
+        "search_with_mode": "search { query, retriever: mode }",
+        "get_dead_exports": "get_dead_code { file_pattern, mode: \"exports_only\" }",
+        "get_untested_exports": "get_untested_symbols { file_pattern, scope: \"exports_only\" }",
+        "get_session_resume": "get_wake_up { scope: \"resume\", max_sessions }",
+        "get_project_memo": "get_wake_up { scope: \"project\", include_history, history_limit }"
+      }
+    },
+    "list_changed_notifications": {
+      "tools": "load_tools emits a single notifications/tools/list_changed for the whole batch only when >=1 deferred tool is loaded; local server uses server.sendToolListChanged(); deferred registration does not emit per-tool update; daemon proxy emits own notification when its local load_tools handler loads tools; StdioSession ListChangedDebt adds one when a profile-suppressed tool is reinstated by load_tools, cancelling duplicate if backend sent one.",
+      "resources": "SDK resource registration emits notifications/resources/list_changed before connection (dropped) / resource updates; trace://state template read is accompanied by notifications/resources/updated on stateEngine.onStateChange",
+      "prompts": "SDK prompt registration/listChanged capability declared; no explicit prompt list_changed emitted at runtime",
+      "client_profile_reinstatement": "ClientProfileGate.observeFromClient watches tools/call load_tools tools/preset; StdioSession owes list_changed after reply if hidden set shrinks"
+    },
+    "resources_protocol": {
+      "list": "GET-equivalent MCP resources/list returns 9 static project:// resources; no cursor/nextCursor",
+      "templates_list": "resources/templates/list returns 1 template agent-state trace://state/{task_id} (no list callback)",
+      "read": "resources/read returns contents:[{uri, mimeType, text}]; URI parsed with new URL(); unknown resource -> McpError InvalidParams",
+      "subscriptions": "resources/subscribe not implemented; no resource listChanged at runtime; trace://state pushes resources/updated",
+      "static_uris": [
+        "project://map",
+        "project://health",
+        "project://hotspots",
+        "project://god-nodes",
+        "project://communities",
+        "project://insights",
+        "project://dead-code",
+        "project://untested",
+        "project://surprises"
+      ],
+      "template_uris": ["trace://state/{task_id}"]
+    },
+    "prompts_protocol": {
+      "list": "prompts/list returns 6 prompts: review(branch, base?), onboard(), debug(description, endpoint?), architecture(), pre-merge(branch, base?), state(goal, task_id?, steps?)",
+      "get": "prompts/get builds workflow instructions; no pagination; stdio/HTTP same",
+      "source": "src/prompts/index.ts registerPrompts called at end of registerSessionTools"
+    }
+  },
+  "presets_and_discovery": {
+    "default_preset": "minimal",
+    "resolution_precedence": [
+      "--preset sets TRACE_MCP_PRESET",
+      "TRACE_MCP_PRESET env",
+      "config.tools.preset",
+      "default minimal"
+    ],
+    "unknown_preset": "warn + fall back to minimal (warned once per process)",
+    "hard_controls": "tools.exclude always wins (including over include and load_tools); tools.include overrides preset membership",
+    "progressive_disclosure": {
+      "model": "preset is deferral: tools outside preset are registered with enabled=false, absent from tools/list; load_tools re-enables and installs handlers; batch dispatches deferred handlers without load; tools.exclude blocks all paths",
+      "load_tools_shape": "{loaded:[names], already_loaded:[], unknown:[], blocked:[], tools:[{name,description,input_schema}], still_deferred, hint?} (discovery no-args: {loaded:[],deferred_tools:[names],hint})",
+      "load_tools_limit": "tools array max 200 entries, each name 1..128 chars; batch calls array min 1 max 10",
+      "proxy_mirror": "ProxyBackend duplicates load_tools/get_preset_info locally against daemon unfiltered tools/list; prime timeout 5s; returns JSON text content",
+      "router_preset": "empty list; only 10 ungated meta tools; usable through load_tools discoveries + batch dispatch"
+    },
+    "ungated_meta_tools": [
+      "get_preset_info",
+      "get_session_analytics",
+      "get_optimization_report",
+      "get_coverage_report",
+      "get_real_savings",
+      "get_usage_trends",
+      "get_session_stats",
+      "plan_turn",
+      "batch",
+      "load_tools"
+    ],
+    "client_profiles": {
+      "names": ["claude-code", "codex", "cursor", "vscode", "opencode", "antigravity", "generic"],
+      "default_override": "auto",
+      "profile_suppression": {
+        "claude-code": ["search_text", "discover_hermes_sessions"],
+        "codex": ["search_text", "discover_hermes_sessions"],
+        "cursor": ["search_text", "discover_hermes_sessions"],
+        "vscode": ["search_text", "discover_hermes_sessions"],
+        "opencode": ["search_text", "discover_hermes_sessions"],
+        "antigravity": ["search_text", "discover_hermes_sessions"],
+        "generic": []
+      },
+      "applied_at": "StdioSession wire boundary only (ClientProfileGate in src/daemon/router/session.ts); direct createServer / direct HTTP sessions do not run it",
+      "suppression_semantics": "hidden from tools/list but callable by name; load_tools reinstates and emits list_changed; instructions retargeted host tool names + suppression notice"
+    }
+  },
+  "tool_result_format": {
+    "content_blocks": "single text block only; no image/audio/resource_link blocks",
+    "structured_content": "none; no outputSchema; all tools return text JSON or provider-specific markdown/TOON",
+    "wire_format_knob": {
+      "param": "_format",
+      "values": ["json", "compact", "auto"],
+      "precedence": "_format param > config.tools.default_format (default json)",
+      "note": "Invalid _format values are not recognized as canonical values, left in params, and ignored for re-encoding; canonical _format removed from params before handler",
+      "compact_envelope": "{__wire:\"compact-v1\", body: transformed, __dict?: [interned strings]}",
+      "row_packing": "homogeneous arrays >=3 elements -> {__rows:[sorted keys], data:[[...]]}",
+      "path_interning": "off by default; compact-v1 auto mode compares bytes vs JSON and only chooses compact if savings >= autoThreshold (0.15 default); errors are never re-encoded"
+    },
+    "output_format_knob": {
+      "param": "output_format",
+      "values": ["json", "markdown", "toon"],
+      "where": "only tools whose schema declares output_format (see dependency-graph.schema_generation_groups.output_format); implemented via encodeResponse with @toon-format/toon; markdown is tool-specific",
+      "toon_note": "TOON is a lossless JSON replacement for some tools; not a global default"
+    },
+    "detail_level_knob": {
+      "param": "detail_level",
+      "values": ["minimal", "default", "full"],
+      "default_from_config": "config.tools.default_detail_level optional; applied by gate when declared",
+      "tools": ["find_usages", "get_feature_context", "get_outline", "get_task_context", "search"]
+    },
+    "meta_enrichment": {
+      "fields": [
+        "_hints",
+        "_budget_warning",
+        "_budget_level",
+        "_duplicate_warning",
+        "_dedup",
+        "_optimization_hint",
+        "_meta",
+        "_warnings",
+        "_freshness",
+        "stale_on_branch"
+      ],
+      "config_tools_meta_fields": "true (keep all) | false (strip) | string[] allow-list; applied by stripMetaFields; batch strips _hints/_optimization_hint/_budget_* from each sub-result",
+      "budget_levels": {
+        "info": "calls>=15 or raw>=50k tokens",
+        "warning": "calls>=30 or raw>=100k",
+        "critical": "calls>=50 or raw>=200k"
+      },
+      "budget_auto_defaults": [
+        "get_project_map.summary_only=true at warning",
+        "get_call_graph.depth 2 warning / 1 critical",
+        "get_type_hierarchy.max_depth 5 warning / 3 critical",
+        "get_dependency_diagram.depth 2 warning / 1 critical",
+        "get_change_impact.depth 2 critical"
+      ]
+    },
+    "sanitization": "j() runs sanitizeValue over payload (defuses prompt-injection framing/tag/U+2028/U+2029/C0); compact JSON drops null/undefined values",
+    "text_token_accounting": "gate estimates tokens as ceil(wireText.length/4) after enrichment/wire-format"
+  },
+  "auth_telemetry_session": {
+    "daemon_auth": "none by design: loopback is trust boundary; --host non-loopback refused unless --allow-remote; warning issued; localhost exempt from rate limiter; non-loopback rate limit 2000 req/60s per IP -> 429 Retry-After 60",
+    "telemetry": {
+      "usage_ping": "anonymous opt-out daily ping (GA4 Measurement Protocol); env TRACE_MCP_TELEMETRY=off|0|false or CI=true|1 disables; config telemetry.usage_ping=false disables; fields: install id, version, node major, platform, timezone country, client name, top model, repo count, new install/upgrade, machine class, preset, toolsAdvertised, calls/tokens saved delta, daemon reliability counters; no IP/paths/query/file contents",
+      "observability_bridge": "telemetry.observability.enabled (default off), sink noop|otlp|langfuse|multi; per-request default 10000ms, queue caps 5000 spans / 10000 events; lazy load",
+      "local_telemetry_sink": "config.telemetry.enabled default false; telemetry.db local; analyzed by analyze_perf? window persistent and tune_weights ledger (rankingLedger)",
+      "persistent_savings": "savings flushed every 60s and at dispose; session summary flush; session journal snapshot file",
+      "telemetry_notice": "printTelemetryNoticeOnce on CLI actions/startup; disclosure one-time"
+    },
+    "session_lifecycle": {
+      "stdio_modes": "StdioSession: snapshot backend fast path (read-only), proxy backend to daemon, local backend fallback; hot swap on daemon health changes; idle timer default 30m; daemon stability 30s; drain 5s",
+      "watchdogs_timeouts": {
+        "stdio_handshake_watchdog_ms": "default 5000 (TRACE_MCP_HANDSHAKE_TIMEOUT; 0 disables)",
+        "proxy_initialize_base_ms": "1000 (TRACE_MCP_PROXY_INITIALIZE_TIMEOUT)",
+        "proxy_warmup_grace_ms": "20000 (TRACE_MCP_PROXY_WARMUP_GRACE_MS)",
+        "proxy_send_retry": "3 attempts, 200ms initial, 800ms max on transient errors",
+        "proxy_reinit_timeout_ms": 10000,
+        "proxy_reinit_attempts": 2,
+        "tools_list_prime_timeout_ms": 5000,
+        "daemon_register_timeout_ms": 1000,
+        "daemon_shutdown_deadline_ms": 20000,
+        "stdio_bounded_exit_deadline_ms": 5000,
+        "parent_death_poll_ms": 30000,
+        "heartbeat_flush_ms": "5000 active / 30000 idle",
+        "daemon_spawn_timeout_s": 20,
+        "daemon_stability_s": 30,
+        "idle_timeout_min_default": 30,
+        "memory_recall_timeout_ms_default": 5000
+      },
+      "shutdown": "bounded exit; signal handlers arm deadline; stdout guard disarmed before stdio transport start; process safety net keeps server alive on unhandled rejection after start",
+      "status_sentinel": "trace-mcp-status-<projectHash>.json + legacy trace-mcp-alive-<projectHash> under TRACE_MCP_HOME/status and TMPDIR; records transport stdio/http, counters, schema version 2",
+      "consultation_and_explored_markers": "writes marker files under status/tmp dirs on tool calls; guard hook reads them; explored tracker marker dir /tmp/trace-mcp-explored-<hash>"
+    }
+  },
+  "http_daemon_and_proxy": {
+    "bind": "serve-http default --host 127.0.0.1 --port 3741 (TRACE_MCP_DAEMON_PORT can change default port); --allow-remote required for non-loopback",
+    "mcp_endpoint": "POST /mcp (Streamable HTTP/SSE); mcp-session-id created by initialize; missing/stale session -> 404 JSON-RPC error -32000 \"Session not found\" or \"Session expired, reinitialize required\"; new session only on initialize POST",
+    "body_limit": "5 MiB (MAX_BODY_SIZE 5*1024*1024) -> 413 {error:\"Request body too large\"}; shutting down -> 503 {error:\"Daemon is shutting down\"}",
+    "project_resolution_precedence": [
+      "?project= query",
+      "X-Trace-Project header",
+      "params._meta[\"traceMcp/projectRoot\"]",
+      "initialize clientInfo.name matched to exactly one tracked client",
+      "single registered project",
+      "none -> 404/no-projects, multiple -> 400 ambiguous; dangerous roots ignored"
+    ],
+    "session_creation": "createServer per session with fresh project config, shared Store/registry/decision/topology via resource pool; server session deps include onJournalEntry SSE + onPipelineEvent; session tracking in maps with LastSeen sweep; auto-register project if root markers or known subproject when first connect",
+    "proxy_backend": {
+      "purpose": "ProxyBackend forwards stdio client frames to daemon StreamableHTTP /mcp?project=...&surface=full&preset=...",
+      "surface_full": "stdio proxy sets surface=full so daemon registers full surface; proxy filters tools/list and rejects tools/call for tools outside session preset (McpError -32601 or JSON-RPC error result as handled)",
+      "preset_and_get_preset_info": "preset query param sent; proxy answers get_preset_info locally from its own filter and daemon tool catalog (TRA-951)",
+      "load_tools": "proxy handles load_tools locally, widens filter, emits notifications/tools/list_changed, returns schemas from daemon list",
+      "worktree_routing": "ProxyBackend resolves deepest known registered root/subproject and linked git worktree; passes &worktree=<path> hint; daemon session roots branch index route; batch may route per sub-call to branch index",
+      "session_recovery": "on 404/session lost, ProxyBackend replays cached initialize (timeout 10s, max 2 attempts) and retries; caches initialize frame on swap; re-sends notifications/initialized",
+      "local_fallback": "if daemon unavailable or init exceeds adaptive deadline, StdioSession falls back to local backend and hot-swaps; snapshot backend serves read-only first responses if snapshot exists",
+      "replayed_frame_swallow": "replayed init response swallowed by client; duplicate tools/list filters by id; listChanged debt avoids duplicate notifications"
+    },
+    "daemon_rest_events": "REST API /api/projects, /api/projects/reindex, /api/projects/reindex-file, /api/clients, /api/savings, /api/stats, /api/benchmark-lab/*, /api/events (SSE), etc. are app/daemon side channels, not MCP tool surface; /health reports startup/version/projects residency"
+  },
+  "scope_and_worktree_routing": {
+    "index_vs_session_scope": "src/server/tool-annotations.ts INDEX_SCOPE has 105 tool names; all others default session-local. index tools may be delegated to branch index; session tools stay on session server (state, memory, corpora, pins, projects, etc.)",
+    "index_scope_count": 105,
+    "session_scope_examples": [
+      "add_decision",
+      "call_project_tool",
+      "get_session_journal",
+      "get_session_snapshot",
+      "list_pins",
+      "list_projects",
+      "pin",
+      "query_decisions",
+      "remember_decision",
+      "trace_state_get",
+      "trace_state_init",
+      "trace_state_patch",
+      "unpin"
+    ],
+    "worktree_detection": "resolveWorktreeLink / findLinkedWorktree; tool gate resolves worktree delta lazily; results mark stale_on_branch on path/file/file_path/filePath keys and add _warnings; branch index route (WorktreeIndexRoute) can answer index-scoped tools and batch sub-calls; worktree session sees worktreeRoot in get_index_health",
+    "daemon_branch_index": "WorktreeIndexRoute/WorktreeIndexTarget: run(tool, params) returns ToolResponse|undefined fallback; pending() WorktreeDelta; branch copy rebuilt/replaced; index-scope only",
+    "scope_validation": "guardPath validates file params within project root; dangerous roots refused; registry/path resolution uses canonical/deepest known root; worktree hint query param checked by daemon",
+    "session_local_meta": "UNGATED_META_TOOLS are always session local; tool gate records scope at registration"
+  },
+  "limits_and_validation": {
+    "jsonrpc_tool_input_validation": "Zod schema parse on tools/call; maxToolInputElements not set (SDK option undefined => no element cap beyond schema)",
+    "schema_shim": "strip inputSchema/outputSchema $schema and execution.taskSupport=forbidden on outbound tools/list transport frames only",
+    "param_bounds_examples": "search query 1..500; batch calls 1..10; load_tools tools max 200; tool-specific max lengths/limits in tools.json input_schema",
+    "budget_clamping": "gate budget defaults at warning/critical; warnings recorded in _warnings; does not hard-fail",
+    "dedup": "SessionJournal.checkDuplicate for 15 DEDUP_TOOLS (server.ts extractCompactResult); duplicate returns compact reference with _dedup and saved_tokens",
+    "retired_tools": "7 aliases produce hint instead of bare not-found"
+  },
+  "tests_and_fixtures": {
+    "wire_fixtures": {
+      "dir": "tests/fixtures/wire",
+      "files": [
+        "get_pagerank.json",
+        "get_risk_hotspots.json",
+        "get_symbol.json",
+        "get_symbol_wrong_arg_not_found.json",
+        "symbols_search.json"
+      ],
+      "producer": "scripts/record-wire-fixtures.ts (pnpm run record:wire-fixtures; spawns serve-http daemon on port 3799, initializes MCP session, load_tools, calls get_pagerank/get_risk_hotspots/get_symbol, REST /api/projects/symbols)",
+      "consumers": [
+        "packages/app/src/renderer/tabs/__tests__/insights-runtime.wire.test.ts",
+        "packages/app/src/renderer/tabs/__tests__/notebook-runtime.wire.test.ts",
+        "tests/api/symbols-search-query.test.ts"
+      ]
+    },
+    "contract_tests": [
+      "tests/annotations.test.ts",
+      "tests/tool-gate-annotations.test.ts",
+      "tests/server/tool-gate-wire-format.test.ts",
+      "tests/server/wire-format.test.ts",
+      "tests/server/tools-list-wire-verbosity.test.ts",
+      "tests/server/optional-params-schema-required.test.ts",
+      "tests/server/instructions.test.ts",
+      "tests/server/instructions-surface-drift.test.ts",
+      "tests/server/tool-scope.test.ts",
+      "tests/server/tool-gate.test.ts",
+      "tests/server/worktree-stale.test.ts",
+      "tests/server/worktree-index-route.test.ts",
+      "tests/e2e/mcp-protocol.test.ts",
+      "tests/docs/tool-surface.ts",
+      "tests/docs/preset-claims.test.ts",
+      "tests/docs/tools-index.test.ts",
+      "tests/docs/readme-claims.test.ts",
+      "src/server/__tests__/tool-surface.test.ts",
+      "src/server/__tests__/client-profile.test.ts",
+      "src/server/__tests__/tool-filter.test.ts",
+      "src/server/__tests__/schema-shim.test.ts",
+      "src/server/__tests__/retired-tools.test.ts",
+      "src/server/__tests__/meta-tool-accounting.test.ts",
+      "src/server/__tests__/daemon-full-surface.test.ts",
+      "src/daemon/router/__tests__/proxy-tool-preset.test.ts",
+      "src/daemon/router/__tests__/list-changed-debt.test.ts",
+      "tests/daemon/proxy-backend.test.ts",
+      "tests/daemon/proxy-backend-worktree.test.ts",
+      "tests/daemon/proxy-timeout.test.ts",
+      "tests/daemon/session.test.ts",
+      "tests/daemon/session-proxy-adaptive-timeout.test.ts",
+      "tests/daemon/session-snapshot-fast-path.test.ts",
+      "tests/daemon/handshake-watchdog.test.ts",
+      "tests/tools/presets.test.ts",
+      "tests/cli/preset-cli.test.ts"
+    ],
+    "source_guard_tests": [
+      "tests/docs/tool-surface.ts counts every register/**/*.ts recursively, including navigation/: 195 registrations minus 13 framework-gated = 182 advertised",
+      "tests/docs/preset-claims.test.ts verifies documented preset sizes against createToolFilter",
+      "tests/server/instructions-surface-drift.test.ts verifies instructions name only advertised tools"
+    ]
+  },
+  "open_questions": [
+    {
+      "q": "What does \"182 tools\" mean for the Rust port target?",
+      "detail": "182 is static advertised count = 195 registrations in src/tools/register minus 13 framework-gated; plus 5 AI opt-in tools = 200 total registrations. 10 resources = 9 static + 1 template. A full Rust registry must cover all 200 conditional registrations (plus AI) while serving 182 in a bare project; clarify if benchmark expects exactly 182 advertised."
+    },
+    {
+      "q": "Should Rust bind pagination for tools/list/resources/list/prompts/list?",
+      "detail": "Current SDK 1.32.2 returns all entries, ignores cursor, and emits no nextCursor. Adding pagination could alter existing client behavior; implement opt-in or return one page with no nextCursor first."
+    },
+    {
+      "q": "Structured content vs text-only parity",
+      "detail": "No outputSchema/structuredContent is registered in 3.48.1; all tool results are text content blocks. Rust port should keep text-only default unless MCP 2025+ structuredContent is explicitly desired; examples/wire fixtures assume JSON text."
+    },
+    {
+      "q": "Where should client-profile suppression live in Rust?",
+      "detail": "In TS it is only at StdioSession wire boundary (not createServer, not direct HTTP /mcp). If Rust server owns transport directly, replicate wire-level filtering and retargeting; decide whether HTTP direct clients should also be profiled."
+    },
+    {
+      "q": "Topology default discrepancy",
+      "detail": "Docs say topology enabled by default, but TraceMcpConfigSchema.topology is optional and absent config yields undefined => topology tools not registered in a bare createServer probe (full live 163 vs static 182 when topology/runtime/AI disabled). Verify init-generated config always writes topology, and specify Rust default."
+    },
+    {
+      "q": "Annotation accuracy for hidden-write tools",
+      "detail": "build_corpus, delete_corpus, trace_state mutators, apply/rollback_startup_recommendations, check_embedding_drift(capture), tune_weights(dry_run=false) advertise readOnlyHint=true; batch/call_project_tool relay mutations. Decide whether Rust should mirror buggy annotations for client compatibility or correct them (may affect client auto-approval)."
+    },
+    {
+      "q": "Tool result text encoding differences",
+      "detail": "j() strips nulls and sanitizes; encodeResponse JSON.stringify does not strip nulls/sanitize; some tools use output_format=toon/markdown. Define canonical Rust serializer rules and whether sanitizeValue applies to every text block."
+    },
+    {
+      "q": "Runtime topology/runtime gating and OPT-IN config semantics",
+      "detail": "runtime.enabled default false; ai.enabled false; hermes default auto/enabled; topology section optional. Capture config union precedence (global < project section < local cosmiconfig < env TRACE_MCP_PRESET) and map to Rust config."
+    },
+    {
+      "q": "load_tools schema $schema inconsistency",
+      "detail": "load_tools returns z.toJSONSchema output with $schema intact, while tools/list outbound stripRedundantSchemaKeyword removes $schema and execution.taskSupport. Decide whether to normalize both in Rust."
+    },
+    {
+      "q": "Framework detection gating coverage",
+      "detail": "13 framework-gated tools use OR over framework names; need Rust equivalents for detection or a capability injection to register them when frameworks exist. The inventory lists exact framework names per tool."
+    },
+    {
+      "q": "Session/daemon architecture scope for Rust",
+      "detail": "TS ships stdio session with snapshot/proxy/local backends, daemon HTTP API, SSE events, worktree branch index. Confirm whether Rust port needs full daemon/proxy parity or stdio-only core with an external daemon optional."
+    },
+    {
+      "q": "Output examples from populated index",
+      "detail": "This inventory captures declared Returns JSON shapes and empty-index examples; run against an indexed fixture (e.g. scripts/record-wire-fixtures.ts or existing wire fixtures) to pin complex result shapes per tool."
+    }
+  ]
+}
