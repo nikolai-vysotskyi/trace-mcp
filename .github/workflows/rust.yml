@@ -37,9 +37,19 @@ jobs:
         working-directory: rust
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
+      # No third-party toolchain action: repo policy requires every action to
+      # be pinned to a full commit SHA. GitHub's ubuntu-latest image ships
+      # rustup/cargo; install stable as a fallback if a future image drops it.
+      - name: Ensure Rust toolchain
+        run: |
+          if ! command -v cargo >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+              | sh -s -- -y --profile minimal --default-toolchain stable
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          fi
+          rustup component add rustfmt clippy
+          rustc --version
+          cargo --version
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Clippy
