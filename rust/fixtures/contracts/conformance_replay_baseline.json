@@ -235,7 +235,7 @@
             "length_changed:/items",
             "removed:/mode"
           ],
-          "rust_sha256": "c90bc610f77926ebc384b28f2a127bd2096b036c72e7864605be348086eec066"
+          "rust_sha256": "08382fd0ce504466c35bdd10dfba50ac53243ce6662d460552b4403ed461ed3c"
         },
         {
           "seq": 5,
@@ -277,6 +277,7 @@
             "changed:/items/2/score",
             "changed:/items/3/file",
             "changed:/items/3/fqn",
+            "changed:/items/3/kind",
             "changed:/items/3/line",
             "changed:/items/3/name",
             "changed:/items/3/score",
@@ -284,6 +285,7 @@
             "changed:/items/3/symbol_id",
             "changed:/items/4/file",
             "changed:/items/4/fqn",
+            "changed:/items/4/kind",
             "changed:/items/4/line",
             "changed:/items/4/name",
             "changed:/items/4/score",
@@ -296,25 +298,23 @@
             "changed:/items/5/score",
             "changed:/items/5/signature",
             "changed:/items/5/symbol_id",
+            "changed:/items/6/file",
             "changed:/items/6/fqn",
             "changed:/items/6/line",
             "changed:/items/6/name",
             "changed:/items/6/score",
             "changed:/items/6/signature",
             "changed:/items/6/symbol_id",
-            "changed:/items/7/file",
             "changed:/items/7/fqn",
             "changed:/items/7/kind",
-            "changed:/items/7/line",
             "changed:/items/7/name",
             "changed:/items/7/score",
             "changed:/items/7/signature",
             "changed:/items/7/symbol_id",
             "changed:/search_mode",
-            "changed:/total",
             "removed:/mode"
           ],
-          "rust_sha256": "511fbf8bbfa2083b143732537a11e806b7c07b66bc9fce0ff9112d83f60809ca"
+          "rust_sha256": "502b6144aa43387f9600ea14601dae2f39bb3054e398e9d38007b3e782d70cb1"
         },
         {
           "seq": 6,
@@ -347,7 +347,7 @@
             "length_changed:/items",
             "removed:/mode"
           ],
-          "rust_sha256": "0d5ff0e2b702071c662b62d412ff86fe6ac1d1536a19421f27b474ccb7962f70"
+          "rust_sha256": "e68d3eccb95b7ac5767ffc95582437b2bf1b724a84b4b49069abc9e002ff61d1"
         },
         {
           "seq": 7,
@@ -744,7 +744,7 @@
           "schema_diff_count": 0,
           "value_diff_count": 0,
           "diff_paths": [],
-          "rust_sha256": "b2f102e5439992a304ced97c72e6164fc212a60db576fde573f3cd6b141974e1"
+          "rust_sha256": "4ef1c57cfbb335db787cf2ad4bb8a9a0d2c0f198d446902b106e918a99bbdb5f"
         },
         {
           "seq": 5,
@@ -843,7 +843,7 @@
           "schema_diff_count": 0,
           "value_diff_count": 0,
           "diff_paths": [],
-          "rust_sha256": "bb028c9971d3e9b0f7c9c9fe6c6f377bf113d006614a1bda0101cfad5e0010d3"
+          "rust_sha256": "fecff0d4c2a4d0f2ffa0ddd02e00c70d0996863dd2c5a5f34e7b9ad690a857a1"
         },
         {
           "seq": 5,
@@ -1012,7 +1012,7 @@
             "length_changed:/items",
             "removed:/mode"
           ],
-          "rust_sha256": "c90bc610f77926ebc384b28f2a127bd2096b036c72e7864605be348086eec066"
+          "rust_sha256": "08382fd0ce504466c35bdd10dfba50ac53243ce6662d460552b4403ed461ed3c"
         },
         {
           "seq": 5,
@@ -1054,6 +1054,7 @@
             "changed:/items/2/score",
             "changed:/items/3/file",
             "changed:/items/3/fqn",
+            "changed:/items/3/kind",
             "changed:/items/3/line",
             "changed:/items/3/name",
             "changed:/items/3/score",
@@ -1061,6 +1062,7 @@
             "changed:/items/3/symbol_id",
             "changed:/items/4/file",
             "changed:/items/4/fqn",
+            "changed:/items/4/kind",
             "changed:/items/4/line",
             "changed:/items/4/name",
             "changed:/items/4/score",
@@ -1073,25 +1075,23 @@
             "changed:/items/5/score",
             "changed:/items/5/signature",
             "changed:/items/5/symbol_id",
+            "changed:/items/6/file",
             "changed:/items/6/fqn",
             "changed:/items/6/line",
             "changed:/items/6/name",
             "changed:/items/6/score",
             "changed:/items/6/signature",
             "changed:/items/6/symbol_id",
-            "changed:/items/7/file",
             "changed:/items/7/fqn",
             "changed:/items/7/kind",
-            "changed:/items/7/line",
             "changed:/items/7/name",
             "changed:/items/7/score",
             "changed:/items/7/signature",
             "changed:/items/7/symbol_id",
             "changed:/search_mode",
-            "changed:/total",
             "removed:/mode"
           ],
-          "rust_sha256": "511fbf8bbfa2083b143732537a11e806b7c07b66bc9fce0ff9112d83f60809ca"
+          "rust_sha256": "502b6144aa43387f9600ea14601dae2f39bb3054e398e9d38007b3e782d70cb1"
         },
         {
           "seq": 6,
@@ -1124,7 +1124,7 @@
             "length_changed:/items",
             "removed:/mode"
           ],
-          "rust_sha256": "0d5ff0e2b702071c662b62d412ff86fe6ac1d1536a19421f27b474ccb7962f70"
+          "rust_sha256": "e68d3eccb95b7ac5767ffc95582437b2bf1b724a84b4b49069abc9e002ff61d1"
         },
         {
           "seq": 7,
@@ -1477,7 +1477,7 @@
           "schema_diff_count": 0,
           "value_diff_count": 0,
           "diff_paths": [],
-          "rust_sha256": "b2f102e5439992a304ced97c72e6164fc212a60db576fde573f3cd6b141974e1"
+          "rust_sha256": "4ef1c57cfbb335db787cf2ad4bb8a9a0d2c0f198d446902b106e918a99bbdb5f"
         },
         {
           "seq": 5,
@@ -1656,7 +1656,7 @@
           "schema_diff_count": 0,
           "value_diff_count": 0,
           "diff_paths": [],
-          "rust_sha256": "bb028c9971d3e9b0f7c9c9fe6c6f377bf113d006614a1bda0101cfad5e0010d3"
+          "rust_sha256": "fecff0d4c2a4d0f2ffa0ddd02e00c70d0996863dd2c5a5f34e7b9ad690a857a1"
         },
         {
           "seq": 5,

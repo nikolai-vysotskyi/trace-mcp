@@ -107,9 +107,9 @@ unsupported surface**:
   fields (`fqn`, `summary`), signature/source `export` prefix differences,
   search ranking/`search_mode`/`mode` differences, lowercase error codes and
   error envelope differences, HTTP-vs-stdio unknown-tool error envelopes.
-- Golden fixture project: Rust now indexes all 15 TS/PHP/Python files (54
-  symbols, 46 edges after WP-B1); only `package.json` remains unsupported. TS
-  indexes 19 files / 61 symbols.
+- Golden fixture project: Rust now indexes all 15 TS/PHP/Python files (56
+  symbols, 46 edges after WP-B1/WP-B4); only `package.json` remains
+  unsupported. TS indexes 19 files / 61 symbols.
 - Differential on `shared-repo` (8 calls): all outcomes match (6 success,
   2 tool-error); all 8 calls report payload parity gaps (search ranking,
   outline/symbol fields/signatures, error payload format) documented in the
@@ -146,9 +146,10 @@ These are visible in the reports/baselines and need a decision or later WP:
    errors arrive as plain `MCP error -32602: ...` strings. HTTP transport turns
    unknown-tool errors into `isError` results while Rust stdio returns JSON-RPC
    `-32602` (expected transport difference, tracked as `http_error_envelope_diff`).
-6. **Golden fixture includes Python** (5 files), parsed since WP-B1; gap
-   categories/baseline reflect the new Python symbols (54 vs TS 61 symbols).
-   Remaining language differences are WP-B/parser coverage.
+6. **Golden fixture includes Python** (5 files), parsed since WP-B1, plus PHP
+   extras from WP-B4; gap categories/baseline reflect the parser symbols
+   (56 vs TS 61 symbols). Remaining language differences are WP-B/parser
+   coverage.
 7. **Perf numbers are machine-dependent**; ratio gates require a live TS CLI
    (`--require-ts` to enforce in a dedicated job). The committed thresholds are
    contract, not a recorded machine baseline.

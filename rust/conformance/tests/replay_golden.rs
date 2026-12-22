@@ -44,11 +44,11 @@ fn golden_wire_replay_matches_baseline_and_reports_gaps() {
         .contract_checks
         .iter()
         .any(|check| check.contains("golden-mcp-schemas.presets.standard")));
-    // WP-B1 added Python: all 15 TS/PHP/Python files index; only package.json
-    // remains unsupported.
+    // WP-B1 added Python and WP-B4 added PHP extras: all 15 TS/PHP/Python
+    // files index; only package.json remains unsupported.
     assert_eq!(report.fixture.files_indexed, 15);
     assert_eq!(report.fixture.files_unsupported, 1);
-    assert_eq!(report.fixture.symbols_indexed, 54);
+    assert_eq!(report.fixture.symbols_indexed, 56);
 
     // The slice advertises only its three implemented tools.
     assert_eq!(
