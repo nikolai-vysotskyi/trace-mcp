@@ -15,6 +15,10 @@
     },
     {
       "count": 1,
+      "language": "markdown"
+    },
+    {
+      "count": 1,
       "language": "tsx"
     }
   ],
@@ -23,12 +27,12 @@
     "partialFiles": 0,
     "totalComponents": 0,
     "totalEdges": 19,
-    "totalFiles": 7,
+    "totalFiles": 8,
     "totalMigrations": 0,
     "totalNodes": 28,
     "totalResourceRoutes": 0,
     "totalRoutes": 0,
-    "totalSymbols": 39,
+    "totalSymbols": 42,
     "totalTestFixtureRoutes": 0
   }
 }

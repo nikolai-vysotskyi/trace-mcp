@@ -37,7 +37,7 @@
     "long_parameter_list",
     "deep_nesting"
   ],
-  "files_analyzed": 7,
+  "files_analyzed": 8,
   "findings": [],
   "models_analyzed": 0,
   "scope_by_category": {
@@ -46,19 +46,19 @@
       "models_scanned": 0
     },
     "deep_nesting": {
-      "files_scanned": 7
+      "files_scanned": 8
     },
     "event_listener_leak": {
       "files_scanned": 0
     },
     "god_class": {
-      "files_scanned": 7
+      "files_scanned": 8
     },
     "long_method": {
-      "files_scanned": 7
+      "files_scanned": 8
     },
     "long_parameter_list": {
-      "files_scanned": 7
+      "files_scanned": 8
     },
     "memory_leak": {
       "files_scanned": 0

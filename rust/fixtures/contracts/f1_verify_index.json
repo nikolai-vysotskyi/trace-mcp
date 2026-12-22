@@ -36,7 +36,7 @@
       "status": "ok"
     },
     {
-      "detail": "All 7 indexed files exist on disk",
+      "detail": "All 8 indexed files exist on disk",
       "name": "missing_on_disk",
       "status": "ok"
     },

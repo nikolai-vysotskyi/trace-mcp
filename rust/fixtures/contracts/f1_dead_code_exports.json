@@ -166,5 +166,5 @@
   "file_pattern": null,
   "total_dead": 18,
   "total_exports": 18,
-  "unsupported_languages": ["php"]
+  "unsupported_languages": ["markdown", "php"]
 }

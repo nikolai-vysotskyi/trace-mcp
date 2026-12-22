@@ -45,7 +45,7 @@ fn setup_repo() -> (TempDir, Server) {
     let tmp = TempDir::from_fixture("f1-mcp-contract", "sample-repo");
     let options = IndexOptions::new(tmp.path(), tmp.db_path());
     let report = index_repository(&options).unwrap();
-    assert_eq!(report.files_indexed, 7);
+    assert_eq!(report.files_indexed, 8);
     let server = Server::new(tmp.path(), tmp.db_path()).unwrap();
     (tmp, server)
 }
@@ -166,16 +166,16 @@ fn f1_get_index_health() {
     let (is_error, payload) = call_tool(&server, "get_index_health", json!({}));
     assert!(!is_error);
     assert_eq!(payload["status"], "ok");
-    assert_eq!(payload["stats"]["totalFiles"], 7);
-    assert_eq!(payload["stats"]["totalSymbols"], 39);
+    assert_eq!(payload["stats"]["totalFiles"], 8);
+    assert_eq!(payload["stats"]["totalSymbols"], 42);
     assert_eq!(payload["schemaVersion"], 37);
     assert!(payload["config"]["dbPath"]
         .as_str()
         .unwrap()
         .ends_with("trace-index.db"));
     assert_eq!(payload["embedding"]["enabled"], false);
-    assert_eq!(payload["embedding"]["totalSymbols"], 39);
-    assert_eq!(payload["embedding"]["queued"], 39);
+    assert_eq!(payload["embedding"]["totalSymbols"], 42);
+    assert_eq!(payload["embedding"]["queued"], 42);
     assert_eq!(payload["embedding"]["coveragePct"], 0);
 
     let root = tmp.path().display().to_string();
@@ -201,7 +201,7 @@ fn f1_verify_and_repair_index() {
     let (is_error, rebuilt) = call_tool(&server, "repair_index", json!({ "mode": "rebuild-fts" }));
     assert!(!is_error);
     assert_eq!(rebuilt["ok"], true);
-    assert_eq!(rebuilt["affected"], 39);
+    assert_eq!(rebuilt["affected"], 42);
     assert_contract_matches("f1_repair_rebuild_fts.json", &rebuilt);
 
     let (is_error, dropped) = call_tool(&server, "repair_index", json!({ "mode": "drop-vec" }));
@@ -227,9 +227,9 @@ fn f1_verify_and_repair_index() {
     assert!(!is_error, "health failed after drop-vec: {health_after}");
     assert_eq!(health_after["status"], "ok");
     assert_eq!(health_after["embedding"]["enabled"], false);
-    assert_eq!(health_after["embedding"]["totalSymbols"], 39);
+    assert_eq!(health_after["embedding"]["totalSymbols"], 42);
     assert_eq!(health_after["embedding"]["embedded"], 0);
-    assert_eq!(health_after["embedding"]["queued"], 39);
+    assert_eq!(health_after["embedding"]["queued"], 42);
     assert_eq!(health_after["embedding"]["coveragePct"], 0);
     let _ = tmp;
 }
@@ -291,20 +291,20 @@ fn f1_project_map_and_minimal_context() {
     let (is_error, summary) =
         call_tool(&server, "get_project_map", json!({ "summary_only": true }));
     assert!(!is_error);
-    assert_eq!(summary["fileCount"], 7);
-    assert_eq!(summary["symbolCount"], 39);
+    assert_eq!(summary["fileCount"], 8);
+    assert_eq!(summary["symbolCount"], 42);
     assert_eq!(summary["frameworks"], json!([]));
     assert_contract_matches("f1_project_map_summary.json", &summary);
 
     let (is_error, full) = call_tool(&server, "get_project_map", json!({}));
     assert!(!is_error);
-    assert_eq!(full["stats"]["totalFiles"], 7);
+    assert_eq!(full["stats"]["totalFiles"], 8);
     assert_contract_matches("f1_project_map.json", &full);
 
     let (is_error, minimal) = call_tool(&server, "get_minimal_context", json!({}));
     assert!(!is_error);
     assert_eq!(minimal["project"]["name"], "repo");
-    assert_eq!(minimal["project"]["fileCount"], 7);
+    assert_eq!(minimal["project"]["fileCount"], 8);
     assert_eq!(minimal["_meta"]["intent_inferred"], false);
     assert_contract_matches("f1_minimal_context.json", &minimal);
 
@@ -420,7 +420,7 @@ fn f1_projects_list_and_relay() {
     let target = TempDir::from_fixture("f1-target", "sample-repo");
     let target_report =
         index_repository(&IndexOptions::new(target.path(), target.db_path())).unwrap();
-    assert_eq!(target_report.files_indexed, 7);
+    assert_eq!(target_report.files_indexed, 8);
     let (_caller_tmp, caller) = setup_repo();
 
     let registry = json!({
@@ -725,7 +725,7 @@ fn f1_scan_code_smells_and_antipatterns() {
     let (is_error, antipatterns) = call_tool(&repo_server, "detect_antipatterns", json!({}));
     assert!(!is_error);
     assert_eq!(antipatterns["findings"], json!([]));
-    assert_eq!(antipatterns["files_analyzed"], 7);
+    assert_eq!(antipatterns["files_analyzed"], 8);
     assert_contract_matches("f1_detect_antipatterns.json", &antipatterns);
 
     let (is_error, sarif) = call_tool(
@@ -759,7 +759,7 @@ fn f1_git_churn_and_risk_hotspots() {
     );
 
     let report = index_repository(&IndexOptions::new(tmp.path(), tmp.db_path())).unwrap();
-    assert_eq!(report.files_indexed, 7);
+    assert_eq!(report.files_indexed, 8);
     exec_sql(
         &tmp.db_path(),
         "UPDATE symbols SET cyclomatic = 12 WHERE symbol_id = 'src/auth.ts::AuthService::login#method';\

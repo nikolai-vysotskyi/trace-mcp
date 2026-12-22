@@ -8,8 +8,8 @@
     "coveragePct": 0,
     "embedded": 0,
     "enabled": false,
-    "queued": 39,
-    "totalSymbols": 39
+    "queued": 42,
+    "totalSymbols": 42
   },
   "projectRoot": "<ROOT>",
   "schemaVersion": 37,
@@ -18,16 +18,16 @@
     "partialFiles": 0,
     "totalComponents": 0,
     "totalEdges": 19,
-    "totalFiles": 7,
+    "totalFiles": 8,
     "totalMigrations": 0,
     "totalNodes": 28,
     "totalResourceRoutes": 0,
     "totalRoutes": 0,
-    "totalSymbols": 39,
+    "totalSymbols": 42,
     "totalTestFixtureRoutes": 0
   },
   "status": "ok",
   "warnings": [
-    "Semantic search is disabled (ai.enabled=false or ai.features.embedding=false): 0/39 symbols have vectors but none are used — search is FTS-only. Enable an AI provider and run embed_repo for hybrid ranking."
+    "Semantic search is disabled (ai.enabled=false or ai.features.embedding=false): 0/42 symbols have vectors but none are used — search is FTS-only. Enable an AI provider and run embed_repo for hybrid ranking."
   ]
 }

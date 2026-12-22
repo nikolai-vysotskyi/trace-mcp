@@ -1,6 +1,6 @@
 {
-  "fileCount": 7,
+  "fileCount": 8,
   "frameworks": [],
-  "languages": ["typescript", "php", "javascript", "tsx"],
-  "symbolCount": 39
+  "languages": ["typescript", "php", "javascript", "markdown", "tsx"],
+  "symbolCount": 42
 }
