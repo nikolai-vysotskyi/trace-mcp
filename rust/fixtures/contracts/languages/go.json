@@ -1,0 +1,187 @@
+[
+  {
+    "calls": [],
+    "imports": [
+      {
+        "line": 4,
+        "specifier": "fmt"
+      },
+      {
+        "line": 6,
+        "specifier": "github.com/sirupsen/logrus"
+      }
+    ],
+    "language": "go",
+    "path": "pkg/models/user.go",
+    "symbols": [
+      {
+        "byte_end": 151,
+        "byte_start": 77,
+        "fqn": "models.User",
+        "kind": "class",
+        "line_end": 13,
+        "line_start": 9,
+        "metadata": {
+          "embeds": [
+            "Base"
+          ],
+          "exported": 1
+        },
+        "name": "User",
+        "parent_index": null,
+        "signature": "type User struct",
+        "symbol_id": "pkg/models/user.go::User#class"
+      },
+      {
+        "byte_end": 115,
+        "byte_start": 92,
+        "fqn": "User.ID",
+        "kind": "property",
+        "line_end": 10,
+        "line_start": 10,
+        "metadata": {
+          "tag": "json:\"id\"",
+          "type": "int"
+        },
+        "name": "ID",
+        "parent_index": 0,
+        "signature": "ID   int    `json:\"id\"`",
+        "symbol_id": "pkg/models/user.go::User::ID#property"
+      },
+      {
+        "byte_end": 142,
+        "byte_start": 117,
+        "fqn": "User.Name",
+        "kind": "property",
+        "line_end": 11,
+        "line_start": 11,
+        "metadata": {
+          "tag": "json:\"name\"",
+          "type": "string"
+        },
+        "name": "Name",
+        "parent_index": 0,
+        "signature": "Name string `json:\"name\"`",
+        "symbol_id": "pkg/models/user.go::User::Name#property"
+      },
+      {
+        "byte_end": 239,
+        "byte_start": 158,
+        "fqn": "models.Repository",
+        "kind": "interface",
+        "line_end": 18,
+        "line_start": 15,
+        "metadata": {
+          "exported": 1
+        },
+        "name": "Repository",
+        "parent_index": null,
+        "signature": "type Repository interface",
+        "symbol_id": "pkg/models/user.go::Repository#interface"
+      },
+      {
+        "byte_end": 213,
+        "byte_start": 182,
+        "fqn": "Repository.FindByID",
+        "kind": "method",
+        "line_end": 16,
+        "line_start": 16,
+        "metadata": null,
+        "name": "FindByID",
+        "parent_index": 3,
+        "signature": "FindByID(id int) (*User, error)",
+        "symbol_id": "pkg/models/user.go::Repository::FindByID#method"
+      },
+      {
+        "byte_end": 237,
+        "byte_start": 215,
+        "fqn": "Repository.Save",
+        "kind": "method",
+        "line_end": 17,
+        "line_start": 17,
+        "metadata": null,
+        "name": "Save",
+        "parent_index": 3,
+        "signature": "Save(user *User) error",
+        "symbol_id": "pkg/models/user.go::Repository::Save#method"
+      },
+      {
+        "byte_end": 282,
+        "byte_start": 268,
+        "fqn": "models.MaxRetries",
+        "kind": "constant",
+        "line_end": 22,
+        "line_start": 22,
+        "metadata": {
+          "exported": 1
+        },
+        "name": "MaxRetries",
+        "parent_index": null,
+        "signature": "MaxRetries = 3",
+        "symbol_id": "pkg/models/user.go::MaxRetries#constant"
+      },
+      {
+        "byte_end": 304,
+        "byte_start": 288,
+        "fqn": "models.DefaultUser",
+        "kind": "variable",
+        "line_end": 24,
+        "line_start": 24,
+        "metadata": {
+          "exported": 1
+        },
+        "name": "DefaultUser",
+        "parent_index": null,
+        "signature": "DefaultUser User",
+        "symbol_id": "pkg/models/user.go::DefaultUser#variable"
+      },
+      {
+        "byte_end": 399,
+        "byte_start": 306,
+        "fqn": "models.NewUser",
+        "kind": "function",
+        "line_end": 29,
+        "line_start": 26,
+        "metadata": {
+          "exported": 1
+        },
+        "name": "NewUser",
+        "parent_index": null,
+        "signature": "func NewUser(name string) *User",
+        "symbol_id": "pkg/models/user.go::NewUser#function"
+      },
+      {
+        "byte_end": 452,
+        "byte_start": 401,
+        "fqn": "models.User.FullName",
+        "kind": "method",
+        "line_end": 33,
+        "line_start": 31,
+        "metadata": {
+          "exported": 1,
+          "receiver": "u *User"
+        },
+        "name": "FullName",
+        "parent_index": 0,
+        "signature": "func (u *User) FullName() string",
+        "symbol_id": "pkg/models/user.go::User::FullName#method"
+      },
+      {
+        "byte_end": 502,
+        "byte_start": 454,
+        "fqn": "models.User.String",
+        "kind": "method",
+        "line_end": 37,
+        "line_start": 35,
+        "metadata": {
+          "exported": 1,
+          "receiver": "u User"
+        },
+        "name": "String",
+        "parent_index": 0,
+        "signature": "func (u User) String() string",
+        "symbol_id": "pkg/models/user.go::User::String#method"
+      }
+    ]
+  }
+]
