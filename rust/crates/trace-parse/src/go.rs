@@ -21,16 +21,8 @@ use tree_sitter::{Language as TsLanguage, Node};
 use trace_core::{ExtractedSymbol, ImportRef, Language, ParsedFile, Result, TraceError};
 
 use crate::util;
+use crate::util::named_children;
 use crate::LanguagePlugin;
-
-fn named_children<'tree>(node: Node<'tree>) -> Vec<Node<'tree>> {
-    let mut cursor = node.walk();
-    let mut out = Vec::new();
-    for child in node.named_children(&mut cursor) {
-        out.push(child);
-    }
-    out
-}
 
 const LANGS: &[Language] = &[Language::Go];
 
@@ -482,12 +474,14 @@ fn make_member_symbol_id(path: &str, parent: &str, name: &str, kind: &str) -> St
 }
 
 fn make_fqn(parts: &[&str]) -> String {
-    parts
-        .iter()
-        .filter(|p| !p.is_empty())
-        .copied()
-        .collect::<Vec<_>>()
-        .join(".")
+    let mut out = String::new();
+    for part in parts.iter().copied().filter(|p| !p.is_empty()) {
+        if !out.is_empty() {
+            out.push('.');
+        }
+        out.push_str(part);
+    }
+    out
 }
 
 fn get_node_name<'a>(node: Node, source: &'a str) -> Option<&'a str> {
@@ -503,7 +497,10 @@ fn get_node_name<'a>(node: Node, source: &'a str) -> Option<&'a str> {
 /// JS `name[0] === name[0].toUpperCase()` equivalent (Go exported marker).
 fn looks_exported(name: &str) -> bool {
     match name.chars().next() {
-        Some(c) => c.to_uppercase().to_string() == c.to_string(),
+        Some(c) => {
+            let mut upper = c.to_uppercase();
+            upper.next() == Some(c) && upper.next().is_none()
+        }
         None => false,
     }
 }

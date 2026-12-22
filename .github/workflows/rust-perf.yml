@@ -1,0 +1,330 @@
+name: Rust Perf
+
+# Scheduled / manually dispatched performance regression gate for rust/.
+# Kept separate from rust.yml on purpose:
+#   - triggers only on weekly schedule and workflow_dispatch, never on push or
+#     pull_request, so noisy shared-runner timings cannot block PRs and PR CI
+#     gains no extra runtime;
+#   - measures the release `trace` binary with `trace-conformance perf` against
+#     the committed thresholds in
+#     rust/fixtures/contracts/conformance_perf_gate.json. When the TypeScript
+#     baseline is not built (default), absolute budgets (cold/incremental ms,
+#     query p95 ms, server RSS / peak RSS MB) are still enforced and the 5
+#     Rust-vs-TS ratio checks are reported as `skipped` in the summary/report.
+#
+# Default run is a release build + cheap binary warmup + perf gate (committed
+# corpus/runs defaults). Manual workflow_dispatch options:
+#   - ts_baseline: build dist/cli.js (Node 22 + pnpm) and run the perf gate with
+#     --ts-cli and --require-ts so the 5 ratio gates are enforced too;
+#   - compile_benches: also run `cargo bench --workspace --no-run` (bench-profile
+#     compilation already runs on PRs in rust.yml, so it is off by default).
+#
+# Local equivalent (from rust/, without TS baseline):
+#   cargo build --release -p trace-cli -p trace-conformance
+#   ./target/release/trace-conformance perf \
+#     --rust-bin target/release/trace \
+#     --thresholds fixtures/contracts/conformance_perf_gate.json \
+#     --report perf-report.json
+
+on:
+  schedule:
+    # Mondays at 02:17 UTC (off the top-of-hour cron rush; clear of scorecard
+    # 03:31, dependabot 06:00, codeql 06:27 and semgrep 07:42 UTC on Mondays).
+    - cron: '17 2 * * 1'
+  workflow_dispatch:
+    inputs:
+      ts_baseline:
+        description: 'Build TS CLI and enforce Rust-vs-TS ratio gates (--require-ts)'
+        type: boolean
+        default: false
+      compile_benches:
+        description: 'Also compile criterion benches (cargo bench --workspace --no-run)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-perf-${{ github.ref }}
+  # Never cancel an in-flight benchmark mid-measurement.
+  cancel-in-progress: false
+
+env:
+  # Same first-party postinstall opt-out contract as ci.yml, used only if the
+  # opt-in TS baseline runs pnpm install.
+  TRACE_MCP_NO_POSTINSTALL: '1'
+  TRACE_MCP_NO_AUTO_UPDATE: '1'
+  CI: 'true'
+
+jobs:
+  perf:
+    name: rust (perf gate)
+    runs-on: ubuntu-latest
+    # Generous ceiling for a cold thin-LTO release build plus opt-in benches/TS
+    # baseline; warm runs are expected to finish in a few minutes.
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    # No job-level defaults.run.working-directory: composite action run steps
+    # (setup-pnpm) inherit it and need ./package.json at the repo root. Cargo
+    # and target-relative run steps set working-directory: rust explicitly.
+    env:
+      PERF_REPORT: ${{ github.workspace }}/perf-report.json
+      PERF_LOG: ${{ github.workspace }}/perf-gate.log
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Same toolchain policy as rust.yml: no third-party toolchain action;
+      # ubuntu-latest ships rustup/cargo preinstalled.
+      - name: Ensure Rust toolchain
+        id: toolchain
+        run: |
+          if ! command -v cargo >/dev/null 2>&1; then
+            echo "::error::cargo is not preinstalled on this runner image; pin a toolchain action by full commit SHA" >&2
+            exit 1
+          fi
+          rustc --version
+          cargo --version
+          # Key target caches by exact compiler build (rust.yml convention).
+          echo "rustc=$(rustc -vV | awk '/^release:/ {r=$2} /^commit-hash:/ {h=$2} END {print r "-" h}')" >> "$GITHUB_OUTPUT"
+
+      # Save under -perf suffixed namespaces so this job never races rust.yml's
+      # parallel jobs on an exact cache key, while restore-keys reuse rust.yml's
+      # existing registry and release/bench dependency artifacts.
+      - name: Restore cargo registry cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/src
+          key: cargo-registry-v1-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock') }}-perf
+          restore-keys: |
+            cargo-registry-v1-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock') }}
+            cargo-registry-v1-${{ runner.os }}-
+
+      - name: Restore release target cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: rust/target/release
+          key: cargo-target-perf-v1-${{ runner.os }}-${{ steps.toolchain.outputs.rustc }}-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: |
+            cargo-target-perf-v1-${{ runner.os }}-${{ steps.toolchain.outputs.rustc }}-
+            cargo-target-bench-v1-${{ runner.os }}-${{ steps.toolchain.outputs.rustc }}-
+
+      - name: Setup Node (TS baseline)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.ts_baseline }}
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+
+      # Local composite action (corepack + pinned pnpm); runs after setup-node
+      # because it relies on Node >=22's corepack, same order as ci.yml.
+      - name: Setup pnpm (TS baseline)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.ts_baseline }}
+        uses: ./.github/actions/setup-pnpm
+
+      - name: Install and build TS CLI (TS baseline)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.ts_baseline }}
+        working-directory: ${{ github.workspace }}
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run build
+          test -f dist/cli.js
+
+      - name: Build release binaries
+        id: build
+        working-directory: rust
+        run: cargo build --release -p trace-cli -p trace-conformance
+
+      - name: Compile benchmarks (no run)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.compile_benches }}
+        working-directory: rust
+        run: cargo bench --workspace --no-run
+
+      - name: Warmup release binaries
+        working-directory: rust
+        run: |
+          ./target/release/trace --version
+          ./target/release/trace-conformance --version
+
+      # continue-on-error lets the summary and artifact upload steps run even
+      # when the gate fails or errors; the final step restores the failure exit
+      # status from steps.perf.outcome so regressions still turn the run red.
+      - name: Run trace-conformance perf gate
+        id: perf
+        continue-on-error: true
+        working-directory: rust
+        shell: bash
+        env:
+          TS_BASELINE: ${{ github.event_name == 'workflow_dispatch' && inputs.ts_baseline }}
+        run: |
+          set -euo pipefail
+          args=(
+            perf
+            --rust-bin "$GITHUB_WORKSPACE/rust/target/release/trace"
+            --thresholds "$GITHUB_WORKSPACE/rust/fixtures/contracts/conformance_perf_gate.json"
+            --report "$PERF_REPORT"
+          )
+          # Without TS baseline, omit --require-ts (its default is false): the
+          # gate enforces absolute budgets and reports ratio checks as skipped.
+          if [ "$TS_BASELINE" = "true" ]; then
+            args+=(--ts-cli "$GITHUB_WORKSPACE/dist/cli.js" --require-ts)
+          fi
+          ./target/release/trace-conformance "${args[@]}" 2>&1 | tee "$PERF_LOG"
+
+      - name: Upload perf report
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trace-perf-report-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ github.workspace }}/perf-report.json
+            ${{ github.workspace }}/perf-gate.log
+          if-no-files-found: warn
+          retention-days: 90
+
+      - name: Write job summary
+        if: ${{ always() }}
+        shell: bash
+        env:
+          PERF_STEP_OUTCOME: ${{ steps.perf.outcome }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+
+          report_path = os.environ["PERF_REPORT"]
+          log_path = os.environ["PERF_LOG"]
+          summary_path = os.environ["GITHUB_STEP_SUMMARY"]
+          outcome = os.environ.get("PERF_STEP_OUTCOME", "")
+          event = os.environ.get("GITHUB_EVENT_NAME", "")
+          sha = os.environ.get("GITHUB_SHA", "")[:12]
+          ref = os.environ.get("GITHUB_REF_NAME", "")
+
+          def esc(text):
+              return str(text).replace("|", "\\|").replace("\n", " ")
+
+          def fmt_ms(val):
+              return f"{val:.2f} ms" if val is not None else "n/a"
+
+          def fmt_mb(val):
+              return f"{val / (1024 * 1024):.2f} MB" if val is not None else "n/a"
+
+          def fmt_num(val, unit):
+              if val is None:
+                  return "n/a"
+              if unit == "x":
+                  return f"{val:.2f}x"
+              if unit == "ratio":
+                  return f"{val:.3f}"
+              return f"{val:.2f} {unit}".strip()
+
+          lines = ["## Rust performance regression gate", ""]
+          report = None
+          if os.path.isfile(report_path):
+              try:
+                  with open(report_path, encoding="utf-8") as fh:
+                      report = json.load(fh)
+              except Exception as exc:  # malformed report should not hide step status
+                  lines.append(f"Could not parse `{report_path}` as JSON: `{esc(exc)}`.")
+                  lines.append("")
+
+          lines.append(
+              f"- Trigger: `{event}` | Ref: `{esc(ref)}` | Commit: `{esc(sha)}` | "
+              f"Perf step outcome: `{outcome or 'unknown'}`"
+          )
+
+          if report is None:
+              lines.append("")
+              lines.append(
+                  "No JSON perf report was produced (release build failed before the gate, "
+                  "or the gate exited before writing `--report`). Check the workflow log."
+              )
+              if os.path.isfile(log_path):
+                  with open(log_path, encoding="utf-8", errors="replace") as fh:
+                      tail = fh.read().splitlines()[-30:]
+                  if tail:
+                      lines += ["", "### Last lines of perf gate output", "", "```", *tail, "```"]
+              with open(summary_path, "a", encoding="utf-8") as fh:
+                  fh.write("\n".join(lines) + "\n")
+              raise SystemExit(0)
+
+          gate = report.get("gate", {})
+          passed = gate.get("passed", False)
+          ts_available = bool(gate.get("ts_available", False))
+          verdict = "PASS" if passed else "FAIL"
+          if outcome not in ("success", "") and passed:
+              verdict = f"ERROR (step {outcome})"
+
+          lines += [
+              f"- Gate result: **{verdict}**",
+              f"- TS baseline measured: `{'yes' if ts_available else 'no'}`",
+              f"- Corpus: `{report.get('corpus_copies')}` copies / "
+              f"`{report.get('corpus_files')}` files, `runs={report.get('runs')}`, "
+              f"queries per run: `{report.get('query_calls')}`",
+              "",
+              "### Key metrics (Rust release binary vs TS baseline)",
+              "",
+              "| Metric | Rust | TS |",
+              "|---|---|---|",
+          ]
+          rust = report.get("rust") or {}
+          ts = report.get("ts") or {}
+          for label, key, fmt in [
+              ("Cold index median", "cold_index_median_ms", fmt_ms),
+              ("Cold index peak RSS", "cold_index_rss_bytes", fmt_mb),
+              ("Incremental index median", "incremental_index_median_ms", fmt_ms),
+              ("Incremental index peak RSS", "incremental_index_rss_bytes", fmt_mb),
+              ("Query p50", "query_p50_ms", fmt_ms),
+              ("Query p95", "query_p95_ms", fmt_ms),
+              ("Server post-query RSS", "server_rss_bytes", fmt_mb),
+              ("Server peak RSS", "server_peak_rss_bytes", fmt_mb),
+          ]:
+              ts_cell = fmt(ts.get(key)) if ts_available else "—"
+              lines.append(f"| {label} | {fmt(rust.get(key))} | {ts_cell} |")
+
+          checks = report.get("checks") or []
+          skipped = [c for c in checks if c.get("status") == "skipped"]
+          lines += ["", "### Gate checks", "", "| Check | Status | Actual | Threshold | Detail |", "|---|---|---|---|---|"]
+          for check in checks:
+              unit = check.get("unit", "")
+              lines.append(
+                  f"| `{esc(check.get('name'))}` | {esc(check.get('status'))} | "
+                  f"{fmt_num(check.get('actual'), unit)} | {fmt_num(check.get('threshold'), unit)} | "
+                  f"{esc(check.get('detail', ''))} |"
+              )
+
+          if not ts_available or skipped:
+              lines += [
+                  "",
+                  "> **Note: TS-vs-Rust ratio checks skipped.** The TypeScript baseline "
+                  "(`dist/cli.js`) was not built, so this run enforced only the committed "
+                  f"absolute budgets (`{len(checks) - len(skipped)}` non-skipped checks) and "
+                  f"recorded `{len(skipped)}` ratio checks as `skipped`. Trigger a manual run "
+                  "with `ts_baseline: true` to build the TS CLI and enforce `--require-ts` "
+                  "ratio gates (cold/incremental speedup, query p50 speedup, server RSS ratio, "
+                  "server peak RSS ratio).",
+              ]
+
+          failures = gate.get("failures") or []
+          if failures:
+              lines += ["", "### Gate failures", ""]
+              for failure in failures:
+                  lines.append(f"- `{esc(failure)}`")
+
+          lines += [
+              "",
+              "Download this run's `trace-perf-report-*` artifact for the raw "
+              "`perf-report.json` and `perf-gate.log`.",
+          ]
+          with open(summary_path, "a", encoding="utf-8") as fh:
+              fh.write("\n".join(lines) + "\n")
+          PY
+
+      - name: Fail job if perf gate failed
+        if: ${{ steps.perf.outcome == 'failure' }}
+        run: |
+          echo "::error::trace-conformance perf gate failed; see job summary and uploaded perf-report.json"
+          exit 1

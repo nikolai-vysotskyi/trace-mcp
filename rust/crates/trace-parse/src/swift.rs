@@ -76,12 +76,14 @@ fn make_symbol_id(path: &str, name: &str, kind: &str, parent: Option<&str>) -> S
 }
 
 fn make_fqn(parts: &[&str]) -> String {
-    parts
-        .iter()
-        .filter(|p| !p.is_empty())
-        .copied()
-        .collect::<Vec<_>>()
-        .join(".")
+    let mut out = String::new();
+    for part in parts.iter().copied().filter(|p| !p.is_empty()) {
+        if !out.is_empty() {
+            out.push('.');
+        }
+        out.push_str(part);
+    }
+    out
 }
 
 fn first_line_signature(node: Node, source: &str) -> Option<String> {
@@ -100,35 +102,37 @@ fn meta_to_option(map: Map<String, Value>) -> Option<Value> {
 
 fn declaration_name(node: Node, source: &str) -> Option<String> {
     let kind = node.kind();
+    let mut type_identifier = None;
+    let mut user_type = None;
+    let mut simple_identifier = None;
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        match child.kind() {
+            "type_identifier" if type_identifier.is_none() => {
+                let text = util::node_text(child, source).trim();
+                if !text.is_empty() {
+                    type_identifier = Some(text);
+                }
+            }
+            "user_type" if user_type.is_none() => {
+                let text = util::node_text(child, source).trim();
+                if !text.is_empty() {
+                    user_type = Some(text);
+                }
+            }
+            "simple_identifier" if simple_identifier.is_none() => {
+                simple_identifier = Some(util::node_text(child, source).trim());
+            }
+            _ => {}
+        }
+    }
     if kind == "function_declaration" || kind == "protocol_function_declaration" {
-        {
-            let mut cursor = node.walk();
-            for child in node.named_children(&mut cursor) {
-                {
-                    if child.kind() == "simple_identifier" {
-                        return Some(util::node_text(child, source).trim().to_string());
-                    }
-                }
-            }
-        }
-        return None;
+        return simple_identifier.map(str::to_string);
     }
-    for target in ["type_identifier", "user_type", "simple_identifier"] {
-        {
-            let mut cursor = node.walk();
-            for child in node.named_children(&mut cursor) {
-                {
-                    if child.kind() == target {
-                        let text = util::node_text(child, source).trim();
-                        if !text.is_empty() {
-                            return Some(text.to_string());
-                        }
-                    }
-                }
-            }
-        }
-    }
-    None
+    type_identifier
+        .or(user_type)
+        .or(simple_identifier.filter(|text| !text.is_empty()))
+        .map(str::to_string)
 }
 
 fn detect_class_keyword(node: Node) -> &'static str {
@@ -150,47 +154,32 @@ fn detect_class_keyword(node: Node) -> &'static str {
     "class"
 }
 
-fn extract_modifier_texts(node: Node, source: &str) -> Vec<String> {
+fn extract_modifier_texts<'a>(node: Node<'_>, source: &'a str) -> Vec<&'a str> {
     let mut mods = Vec::new();
-    {
-        let mut cursor = node.walk();
-        for child in node.named_children(&mut cursor) {
-            {
-                if child.kind() == "modifiers" {
-                    {
-                        let mut cursor = child.walk();
-                        for sub in child.named_children(&mut cursor) {
-                            {
-                                mods.push(util::node_text(sub, source).trim().to_string());
-                            }
-                        }
-                    }
-                }
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        if child.kind() == "modifiers" {
+            let mut sub_cursor = child.walk();
+            for sub in child.named_children(&mut sub_cursor) {
+                mods.push(util::node_text(sub, source).trim());
             }
         }
     }
     mods
 }
 
-fn extract_visibility(mods: &[String]) -> Option<String> {
-    for m in mods {
-        if ["open", "public", "internal", "fileprivate", "private"].contains(&m.as_str()) {
-            return Some(m.clone());
-        }
-    }
-    None
+fn extract_visibility<'a>(mods: &[&'a str]) -> Option<&'a str> {
+    mods.iter()
+        .find(|m| ["open", "public", "internal", "fileprivate", "private"].contains(m))
+        .copied()
 }
 
-fn extract_inheritance(node: Node, source: &str) -> Vec<String> {
+fn extract_inheritance<'a>(node: Node<'_>, source: &'a str) -> Vec<&'a str> {
     let mut out = Vec::new();
-    {
-        let mut cursor = node.walk();
-        for child in node.named_children(&mut cursor) {
-            {
-                if child.kind() == "inheritance_specifier" {
-                    out.push(util::node_text(child, source).trim().to_string());
-                }
-            }
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        if child.kind() == "inheritance_specifier" {
+            out.push(util::node_text(child, source).trim());
         }
     }
     out
@@ -218,6 +207,11 @@ fn find_body<'tree>(node: Node<'tree>) -> Option<Node<'tree>> {
 fn property_name_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| Regex::new(r"(?:let|var)\s+([A-Za-z0-9_]+)").expect("swift property regex"))
+}
+
+fn let_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"\blet\b").expect("swift let regex"))
 }
 
 fn extract_property_name(node: Node, source: &str) -> Option<String> {
@@ -357,8 +351,8 @@ impl Extractor<'_> {
         }
         let mod_keywords: Vec<&str> = mods
             .iter()
-            .filter(|m| ["final", "open", "indirect"].contains(&m.as_str()))
-            .map(|m| m.as_str())
+            .copied()
+            .filter(|m| ["final", "open", "indirect"].contains(m))
             .collect();
         if !mod_keywords.is_empty() {
             meta.insert("modifiers".into(), json!(mod_keywords));
@@ -454,13 +448,13 @@ impl Extractor<'_> {
         if let Some(vis) = extract_visibility(&mods) {
             meta.insert("visibility".into(), json!(vis));
         }
-        if mods.iter().any(|m| m == "static" || m == "class") {
+        if mods.contains(&"static") || mods.contains(&"class") {
             meta.insert("static".into(), json!(true));
         }
-        if mods.iter().any(|m| m == "override") {
+        if mods.contains(&"override") {
             meta.insert("override".into(), json!(true));
         }
-        if mods.iter().any(|m| m == "mutating") {
+        if mods.contains(&"mutating") {
             meta.insert("mutating".into(), json!(true));
         }
         let fqn = make_fqn(&[parent_name.unwrap_or(""), &name]);
@@ -483,10 +477,10 @@ impl Extractor<'_> {
         if let Some(vis) = extract_visibility(&mods) {
             meta.insert("visibility".into(), json!(vis));
         }
-        if mods.iter().any(|m| m == "convenience") {
+        if mods.contains(&"convenience") {
             meta.insert("convenience".into(), json!(true));
         }
-        if mods.iter().any(|m| m == "required") {
+        if mods.contains(&"required") {
             meta.insert("required".into(), json!(true));
         }
         let line = node.start_position().row as i64 + 1;
@@ -539,7 +533,7 @@ impl Extractor<'_> {
         if let Some(vis) = extract_visibility(&mods) {
             meta.insert("visibility".into(), json!(vis));
         }
-        if mods.iter().any(|m| m == "static" || m == "class") {
+        if mods.contains(&"static") || mods.contains(&"class") {
             meta.insert("static".into(), json!(true));
         }
         let id_name = format!("subscript_L{line}");
@@ -616,9 +610,7 @@ impl Extractor<'_> {
         };
         let text = util::node_text(node, self.source);
         let first_line = text.lines().next().unwrap_or("");
-        let is_let = Regex::new(r"\blet\b")
-            .map(|re| re.is_match(first_line))
-            .unwrap_or(false);
+        let is_let = let_re().is_match(first_line);
         let kind = if parent_name.is_some() {
             "property"
         } else if is_let {
@@ -631,19 +623,19 @@ impl Extractor<'_> {
         if let Some(vis) = extract_visibility(&mods) {
             meta.insert("visibility".into(), json!(vis));
         }
-        if mods.iter().any(|m| m == "static" || m == "class") {
+        if mods.contains(&"static") || mods.contains(&"class") {
             meta.insert("static".into(), json!(true));
         }
-        if mods.iter().any(|m| m == "lazy") {
+        if mods.contains(&"lazy") {
             meta.insert("lazy".into(), json!(true));
         }
-        if mods.iter().any(|m| m == "weak") {
+        if mods.contains(&"weak") {
             meta.insert("weak".into(), json!(true));
         }
-        if mods.iter().any(|m| m == "unowned") {
+        if mods.contains(&"unowned") {
             meta.insert("unowned".into(), json!(true));
         }
-        if mods.iter().any(|m| m == "override") {
+        if mods.contains(&"override") {
             meta.insert("override".into(), json!(true));
         }
         let fqn = make_fqn(&[parent_name.unwrap_or(""), &name]);

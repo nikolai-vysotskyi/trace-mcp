@@ -37,9 +37,6 @@ importers:
 
   .:
     dependencies:
-      '@ast-grep/napi':
-        specifier: ^0.51.3
-        version: 0.51.3
       '@clack/prompts':
         specifier: ^1.2.0
         version: 1.8.1
@@ -52,9 +49,6 @@ importers:
       '@toon-format/toon':
         specifier: 4.4.0
         version: 4.4.0
-      '@vue/compiler-sfc':
-        specifier: ^3.5.32
-        version: 3.5.46
       better-sqlite3:
         specifier: ^13.2.0
         version: 13.2.0
@@ -85,9 +79,6 @@ importers:
       pino:
         specifier: ^10.3.1
         version: 10.4.0
-      tree-sitter-wasm:
-        specifier: 2.0.4
-        version: 2.0.4
       web-tree-sitter:
         specifier: ^0.27.2
         version: 0.27.2
@@ -137,6 +128,9 @@ importers:
       simple-git-hooks:
         specifier: 2.14.0
         version: 2.14.0
+      tree-sitter-wasm:
+        specifier: 2.0.4
+        version: 2.0.4
       tsup:
         specifier: ^8.4.0
         version: 8.5.1(postcss@8.5.33)(tsx@4.23.15)(typescript@6.0.3)(yaml@2.9.1)
@@ -156,9 +150,15 @@ importers:
         specifier: ^5.0.0
         version: 5.0.4(@types/node@22.20.5)(jsdom@30.1.2)(vite@8.3.4(@types/node@22.20.5)(esbuild@0.28.1)(tsx@4.23.15)(yaml@2.9.1))
     optionalDependencies:
+      '@ast-grep/napi':
+        specifier: ^0.51.3
+        version: 0.51.3
       '@huggingface/transformers':
         specifier: ^4.0.1
         version: 4.3.2(@types/node@22.20.5)
+      '@vue/compiler-sfc':
+        specifier: ^3.5.32
+        version: 3.5.46
       sqlite-vec:
         specifier: ^0.1.9
         version: 0.1.9
@@ -3072,6 +3072,7 @@ snapshots:
       '@ast-grep/napi-win32-arm64-msvc': 0.51.3
       '@ast-grep/napi-win32-ia32-msvc': 0.51.3
       '@ast-grep/napi-win32-x64-msvc': 0.51.3
+    optional: true
 
   '@babel/code-frame@7.29.7':
     dependencies:
@@ -3079,13 +3080,15 @@ snapshots:
       js-tokens: 4.0.0
       picocolors: 1.1.1
 
-  '@babel/helper-string-parser@7.29.14': {}
+  '@babel/helper-string-parser@7.29.14':
+    optional: true
 
   '@babel/helper-validator-identifier@7.29.7': {}
 
   '@babel/parser@7.29.14':
     dependencies:
       '@babel/types': 7.29.14
+    optional: true
 
   '@babel/runtime@7.29.7': {}
 
@@ -3093,6 +3096,7 @@ snapshots:
     dependencies:
       '@babel/helper-string-parser': 7.29.14
       '@babel/helper-validator-identifier': 7.29.7
+    optional: true
 
   '@biomejs/biome@2.6.9':
     optionalDependencies:
@@ -3881,11 +3885,13 @@ snapshots:
       entities: 7.0.1
       estree-walker: 2.0.2
       source-map-js: 1.2.4
+    optional: true
 
   '@vue/compiler-dom@3.5.46':
     dependencies:
       '@vue/compiler-core': 3.5.46
       '@vue/shared': 3.5.46
+    optional: true
 
   '@vue/compiler-sfc@3.5.46':
     dependencies:
@@ -3898,13 +3904,16 @@ snapshots:
       magic-string: 0.30.21
       postcss: 8.5.33
       source-map-js: 1.2.4
+    optional: true
 
   '@vue/compiler-ssr@3.5.46':
     dependencies:
       '@vue/compiler-dom': 3.5.46
       '@vue/shared': 3.5.46
+    optional: true
 
-  '@vue/shared@3.5.46': {}
+  '@vue/shared@3.5.46':
+    optional: true
 
   accepts@2.0.0:
     dependencies:
@@ -4117,7 +4126,8 @@ snapshots:
 
   encodeurl@2.0.0: {}
 
-  entities@7.0.1: {}
+  entities@7.0.1:
+    optional: true
 
   entities@8.1.0: {}
 
@@ -4202,7 +4212,8 @@ snapshots:
   escape-string-regexp@4.0.0:
     optional: true
 
-  estree-walker@2.0.2: {}
+  estree-walker@2.0.2:
+    optional: true
 
   estree-walker@3.0.3:
     dependencies:
@@ -4827,6 +4838,7 @@ snapshots:
       nanoid: 6.0.2
       picocolors: 1.1.1
       source-map-js: 1.2.4
+    optional: true
 
   pretty-format@27.5.1:
     dependencies:

@@ -9,10 +9,12 @@
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, Read, Write};
 use std::net::TcpStream;
+#[cfg(not(unix))]
 use std::time::Duration;
 
+use serde::Serialize;
 use serde_json::Value;
 
 /// Request body cap mirroring `MAX_BODY_SIZE` in `src/cli.ts`.
@@ -113,6 +115,67 @@ impl From<io::Error> for ReadRequestError {
     }
 }
 
+/// Small stack-buffered reader for one HTTP request. Keeps the per-connection
+/// read buffer on the handler thread stack instead of heap-allocating a
+/// `BufReader` for every request while worker threads are reused.
+pub struct StackBufReader<R> {
+    inner: R,
+    buf: [u8; 4096],
+    pos: usize,
+    cap: usize,
+}
+
+impl<R: Read> StackBufReader<R> {
+    pub fn new(inner: R) -> Self {
+        Self {
+            inner,
+            buf: [0u8; 4096],
+            pos: 0,
+            cap: 0,
+        }
+    }
+
+    fn refill(&mut self) -> io::Result<usize> {
+        self.pos = 0;
+        self.cap = self.inner.read(&mut self.buf)?;
+        Ok(self.cap)
+    }
+}
+
+impl<R: Read> Read for StackBufReader<R> {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        if out.is_empty() {
+            return Ok(0);
+        }
+        if self.pos == self.cap {
+            if out.len() >= self.buf.len() {
+                return self.inner.read(out);
+            }
+            self.refill()?;
+            if self.pos == self.cap {
+                return Ok(0);
+            }
+        }
+        let n = (self.cap - self.pos).min(out.len());
+        out[..n].copy_from_slice(&self.buf[self.pos..self.pos + n]);
+        self.pos += n;
+        Ok(n)
+    }
+}
+
+impl<R: Read> BufRead for StackBufReader<R> {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        if self.pos == self.cap {
+            self.refill()?;
+        }
+        Ok(&self.buf[self.pos..self.cap])
+    }
+
+    fn consume(&mut self, amt: usize) {
+        self.pos = (self.pos + amt).min(self.cap);
+    }
+}
+
 fn read_line_limited_into<R: BufRead>(
     reader: &mut R,
     max: usize,
@@ -194,7 +257,7 @@ pub fn read_request_with_continue<R: BufRead>(
         (method.to_ascii_uppercase(), target.to_string())
     };
 
-    let mut headers: HashMap<String, String> = HashMap::with_capacity(16);
+    let mut headers: HashMap<String, String> = HashMap::with_capacity(8);
     let mut header_bytes = 0usize;
     let mut last_header: Option<String> = None;
     loop {
@@ -286,15 +349,24 @@ pub fn read_request_with_continue<R: BufRead>(
         on_continue();
     }
 
-    let mut body = vec![0u8; content_length];
+    // Read the declared body without zero-filling a temporary buffer first;
+    // `read_to_end` grows into the pre-reserved capacity and reports EOF
+    // separately from a short body.
+    let mut body = Vec::with_capacity(content_length);
     if content_length > 0 {
-        reader.read_exact(&mut body).map_err(|err| {
+        let mut limited = (&mut *reader).take(content_length as u64);
+        limited.read_to_end(&mut body).map_err(|err| {
             if err.kind() == io::ErrorKind::UnexpectedEof {
                 ReadRequestError::Invalid("incomplete request body".to_string())
             } else {
                 ReadRequestError::Io(err)
             }
         })?;
+        if body.len() != content_length {
+            return Err(ReadRequestError::Invalid(
+                "incomplete request body".to_string(),
+            ));
+        }
     }
 
     let (path, query) = parse_target(&target);
@@ -409,7 +481,18 @@ impl HttpResponse {
 
     /// JSON response (`Content-Type: application/json`).
     pub fn json(status: u16, value: &Value) -> Self {
-        let body = serde_json::to_vec(value).unwrap_or_else(|_| b"{}".to_vec());
+        Self::json_serialize(status, value)
+    }
+
+    /// JSON response serialized from any `Serialize` value straight into the
+    /// response buffer (avoids building an intermediate `Value` for typed
+    /// API payloads).
+    pub fn json_serialize<T: Serialize + ?Sized>(status: u16, value: &T) -> Self {
+        let mut body = Vec::with_capacity(256);
+        if serde_json::to_writer(&mut body, value).is_err() {
+            body.clear();
+            body.extend_from_slice(b"{}");
+        }
         Self {
             status,
             headers: vec![("Content-Type".into(), "application/json".into())],
@@ -491,39 +574,110 @@ pub fn reason_phrase(status: u16) -> &'static str {
 /// caller drops the socket). CORS headers and `Connection: close` are always
 /// present unless already supplied.
 pub fn write_response(stream: &mut TcpStream, resp: &HttpResponse) -> io::Result<()> {
-    let mut head = String::with_capacity(160 + resp.headers.len() * 48);
-    let _ = write!(
-        head,
-        "HTTP/1.1 {} {}\r\n",
-        resp.status,
-        reason_phrase(resp.status)
-    );
+    let mut head = Vec::with_capacity(160 + resp.headers.len() * 48);
+    head.extend_from_slice(b"HTTP/1.1 ");
+    push_decimal(&mut head, resp.status as usize);
+    head.push(b' ');
+    head.extend_from_slice(reason_phrase(resp.status).as_bytes());
+    head.extend_from_slice(b"\r\n");
+    let mut has_origin = false;
+    let mut has_expose = false;
+    let mut has_connection = false;
+    let mut has_content_length = false;
     for (name, value) in &resp.headers {
-        let _ = write!(head, "{name}: {value}\r\n");
-    }
-    let has_header = |name: &str| {
-        resp.headers
-            .iter()
-            .any(|(key, _)| key.eq_ignore_ascii_case(name))
-    };
-    for (name, value) in CORS_HEADERS {
-        if !has_header(name) {
-            let _ = write!(head, "{name}: {value}\r\n");
+        if name.eq_ignore_ascii_case("access-control-allow-origin") {
+            has_origin = true;
+        } else if name.eq_ignore_ascii_case("access-control-expose-headers") {
+            has_expose = true;
+        } else if name.eq_ignore_ascii_case("connection") {
+            has_connection = true;
+        } else if name.eq_ignore_ascii_case("content-length") {
+            has_content_length = true;
         }
+        head.extend_from_slice(name.as_bytes());
+        head.extend_from_slice(b": ");
+        head.extend_from_slice(value.as_bytes());
+        head.extend_from_slice(b"\r\n");
     }
-    if !has_header("connection") {
-        head.push_str("Connection: close\r\n");
+    let (origin_name, origin_value) = CORS_HEADERS[0];
+    if !has_origin {
+        head.extend_from_slice(origin_name.as_bytes());
+        head.extend_from_slice(b": ");
+        head.extend_from_slice(origin_value.as_bytes());
+        head.extend_from_slice(b"\r\n");
+    }
+    let (expose_name, expose_value) = CORS_HEADERS[1];
+    if !has_expose {
+        head.extend_from_slice(expose_name.as_bytes());
+        head.extend_from_slice(b": ");
+        head.extend_from_slice(expose_value.as_bytes());
+        head.extend_from_slice(b"\r\n");
+    }
+    if !has_connection {
+        head.extend_from_slice(b"Connection: close\r\n");
     }
     let no_body_status = resp.status == 204 || resp.status == 304;
-    if !no_body_status && !has_header("content-length") {
-        let _ = write!(head, "Content-Length: {}\r\n", resp.body.len());
+    if !no_body_status && !has_content_length {
+        head.extend_from_slice(b"Content-Length: ");
+        push_decimal(&mut head, resp.body.len());
+        head.extend_from_slice(b"\r\n");
     }
-    head.push_str("\r\n");
-    stream.write_all(head.as_bytes())?;
-    if !no_body_status && !resp.body.is_empty() {
-        stream.write_all(&resp.body)?;
+    head.extend_from_slice(b"\r\n");
+    if no_body_status || resp.body.is_empty() {
+        stream.write_all(&head)?;
+    } else {
+        write_all_two(stream, &head, &resp.body)?;
     }
     stream.flush()
+}
+
+fn push_decimal(out: &mut Vec<u8>, mut value: usize) {
+    if value == 0 {
+        out.push(b'0');
+        return;
+    }
+    let mut digits = [0u8; 20];
+    let mut count = 0usize;
+    while value > 0 {
+        digits[count] = b'0' + (value % 10) as u8;
+        value /= 10;
+        count += 1;
+    }
+    while count > 0 {
+        count -= 1;
+        out.push(digits[count]);
+    }
+}
+
+fn write_all_two(stream: &mut TcpStream, first: &[u8], second: &[u8]) -> io::Result<()> {
+    use std::io::IoSlice;
+    let mut first_off = 0usize;
+    let mut second_off = 0usize;
+    while first_off < first.len() || second_off < second.len() {
+        let bufs = [
+            IoSlice::new(&first[first_off..]),
+            IoSlice::new(&second[second_off..]),
+        ];
+        let written = match stream.write_vectored(&bufs) {
+            Ok(0) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::WriteZero,
+                    "failed to write response",
+                ))
+            }
+            Ok(n) => n,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err),
+        };
+        let first_remaining = first.len() - first_off;
+        if written >= first_remaining {
+            second_off += written - first_remaining;
+            first_off = first.len();
+        } else {
+            first_off += written;
+        }
+    }
+    Ok(())
 }
 
 /// Response for an HTTP `OPTIONS` preflight (matches TS preflight headers:
@@ -562,8 +716,7 @@ fn push_chunk_len(out: &mut Vec<u8>, mut len: usize) {
 }
 
 impl SseStream {
-    /// Write `200 OK` SSE headers and switch the socket into 1 ms read
-    /// timeouts so [`SseStream::peer_closed`] can poll for disconnect.
+    /// Write `200 OK` SSE headers and switch the socket into chunked mode.
     pub fn start(mut stream: TcpStream, extra_headers: &[(&str, &str)]) -> io::Result<Self> {
         let mut head = String::with_capacity(192 + extra_headers.len() * 32);
         head.push_str(
@@ -582,12 +735,59 @@ impl SseStream {
         head.push_str("\r\n");
         stream.write_all(head.as_bytes())?;
         stream.flush()?;
+        #[cfg(not(unix))]
         stream.set_read_timeout(Some(Duration::from_millis(1)))?;
         Ok(Self {
             stream,
             frame_buf: Vec::with_capacity(512),
             json_buf: Vec::with_capacity(512),
         })
+    }
+
+    /// Wait up to `timeout_ms` for the SSE socket (readable/hangup) or an
+    /// optional shutdown wake fd. Returns true when the socket side became
+    /// readable; false on timeout or wake-fd readiness.
+    #[cfg(unix)]
+    pub fn poll_socket_or_wake(
+        &self,
+        wake_fd: Option<std::os::unix::io::RawFd>,
+        timeout_ms: i32,
+    ) -> bool {
+        use std::os::unix::io::AsRawFd;
+        let mut fds = [
+            libc::pollfd {
+                fd: self.stream.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            },
+            libc::pollfd {
+                fd: wake_fd.unwrap_or(-1),
+                events: libc::POLLIN,
+                revents: 0,
+            },
+        ];
+        let count = if wake_fd.is_some() { 2 } else { 1 };
+        loop {
+            let rc = unsafe { libc::poll(fds.as_mut_ptr(), count, timeout_ms) };
+            if rc < 0 {
+                if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return false;
+            }
+            if rc == 0 {
+                return false;
+            }
+            return (fds[0].revents
+                & (libc::POLLIN | libc::POLLHUP | libc::POLLERR | libc::POLLNVAL))
+                != 0;
+        }
+    }
+
+    #[cfg(not(unix))]
+    pub fn poll_socket_or_wake(&self, _wake_fd: Option<i32>, timeout_ms: i32) -> bool {
+        std::thread::sleep(Duration::from_millis(timeout_ms.clamp(1, 50) as u64));
+        false
     }
 
     fn write_frame(&mut self) -> io::Result<()> {
@@ -653,21 +853,46 @@ impl SseStream {
 
     /// Non-destructive poll: true when the peer has closed its side.
     pub fn peer_closed(&mut self) -> bool {
-        let mut buf = [0u8; 1];
-        match self.stream.peek(&mut buf) {
-            Ok(0) => true,
-            Ok(_) => false,
-            Err(err)
-                if matches!(
-                    err.kind(),
-                    io::ErrorKind::WouldBlock
-                        | io::ErrorKind::TimedOut
-                        | io::ErrorKind::Interrupted
-                ) =>
-            {
-                false
+        #[cfg(unix)]
+        {
+            use std::os::unix::io::AsRawFd;
+            let mut byte = 0u8;
+            let rc = unsafe {
+                libc::recv(
+                    self.stream.as_raw_fd(),
+                    &mut byte as *mut u8 as *mut libc::c_void,
+                    1,
+                    libc::MSG_PEEK | libc::MSG_DONTWAIT,
+                )
+            };
+            if rc == 0 {
+                return true;
             }
-            Err(_) => true,
+            if rc > 0 {
+                return false;
+            }
+            let err = io::Error::last_os_error();
+            let kind = err.kind();
+            !(kind == io::ErrorKind::WouldBlock || kind == io::ErrorKind::Interrupted)
+        }
+        #[cfg(not(unix))]
+        {
+            let mut buf = [0u8; 1];
+            match self.stream.peek(&mut buf) {
+                Ok(0) => true,
+                Ok(_) => false,
+                Err(err)
+                    if matches!(
+                        err.kind(),
+                        io::ErrorKind::WouldBlock
+                            | io::ErrorKind::TimedOut
+                            | io::ErrorKind::Interrupted
+                    ) =>
+                {
+                    false
+                }
+                Err(_) => true,
+            }
         }
     }
 }
@@ -675,14 +900,17 @@ impl SseStream {
 /// Render JSON-RPC messages as SSE `event: message` frames for a
 /// `Content-Length`-framed `text/event-stream` POST response.
 pub fn sse_message_body(messages: &[Value]) -> String {
-    let mut out = String::new();
+    let mut out = Vec::with_capacity(messages.len() * 128);
     for message in messages {
-        let rendered = serde_json::to_string(message).unwrap_or_else(|_| "{}".to_string());
-        out.push_str("event: message\ndata: ");
-        out.push_str(&rendered);
-        out.push_str("\n\n");
+        out.extend_from_slice(b"event: message\ndata: ");
+        let start = out.len();
+        if serde_json::to_writer(&mut out, message).is_err() {
+            out.truncate(start);
+            out.extend_from_slice(b"{}");
+        }
+        out.extend_from_slice(b"\n\n");
     }
-    out
+    String::from_utf8(out).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -691,6 +919,7 @@ mod tests {
     use std::io::{BufReader, Read};
     use std::net::{SocketAddr, TcpListener};
     use std::thread;
+    use std::time::Duration;
 
     fn read_one(raw: &[u8]) -> Result<Option<HttpRequest>, ReadRequestError> {
         let mut reader = BufReader::new(raw);
@@ -874,5 +1103,39 @@ mod tests {
         let parsed: serde_json::Value = serde_json::from_str(data).unwrap();
         assert_eq!(parsed["jsonrpc"], "2.0");
         assert_eq!(parsed["id"], 1);
+        let multiple = sse_message_body(&[
+            serde_json::json!({"jsonrpc": "2.0", "id": 1}),
+            serde_json::json!({"jsonrpc": "2.0", "id": 2}),
+        ]);
+        assert_eq!(multiple.matches("event: message\ndata: ").count(), 2);
+    }
+
+    #[test]
+    fn stack_buf_reader_refills_and_handles_large_reads() {
+        let mut raw = Vec::new();
+        raw.extend_from_slice(&vec![b'a'; 5000]);
+        raw.extend_from_slice(&vec![b'b'; 9000]);
+        let mut reader = StackBufReader::new(raw.as_slice());
+        let mut small = [0u8; 3];
+        reader.read_exact(&mut small).unwrap();
+        assert_eq!(&small, b"aaa");
+        let mut big = vec![0u8; 6000];
+        reader.read_exact(&mut big).unwrap();
+        assert!(big[..4997].iter().all(|&b| b == b'a'));
+        assert!(big[4997..].iter().all(|&b| b == b'b'));
+    }
+
+    #[test]
+    fn parses_request_over_stack_buf_reader() {
+        let raw = b"POST /mcp?project=%2Fp HTTP/1.1\r\n\
+                    Content-Length: 8\r\n\
+                    Accept: application/json\r\n\r\n\
+                    {\"id\":1}";
+        let mut reader = StackBufReader::new(&raw[..]);
+        let req = read_request(&mut reader).unwrap().unwrap();
+        assert_eq!(req.method, "POST");
+        assert_eq!(req.path, "/mcp");
+        assert_eq!(req.query_param("project"), Some("/p"));
+        assert_eq!(req.body, b"{\"id\":1}");
     }
 }

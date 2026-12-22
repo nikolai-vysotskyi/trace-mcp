@@ -14,6 +14,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Map, Value};
@@ -132,28 +133,46 @@ pub fn read_resource(
     uri: &str,
     now: &str,
 ) -> Result<Value> {
-    if let Some(descriptor) = STATIC_RESOURCES.iter().find(|r| r.uri == uri) {
-        let payload = match descriptor.uri {
-            "project://map" => project_map(store, project_root)?,
-            "project://health" => project_health(store, project_root, db_path)?,
-            "project://hotspots" => project_hotspots(store)?,
-            "project://god-nodes" => project_god_nodes(store)?,
-            "project://communities" => project_communities(store)?,
-            "project://insights" => project_insights(store, now)?,
-            "project://dead-code" => project_dead_code(),
-            "project://untested" => project_untested(),
-            "project://surprises" => project_surprises(),
+    if STATIC_RESOURCES.iter().any(|r| r.uri == uri) {
+        let text = match uri {
+            "project://map" => resource_payload_text(&project_map(store, project_root)?)?,
+            "project://health" => {
+                resource_payload_text(&project_health(store, project_root, db_path)?)?
+            }
+            "project://hotspots" => resource_payload_text(&project_hotspots(store)?)?,
+            "project://god-nodes" => resource_payload_text(&project_god_nodes(store)?)?,
+            "project://communities" => resource_payload_text(&project_communities(store)?)?,
+            "project://insights" => resource_payload_text(&project_insights(store, now)?)?,
+            "project://dead-code" => {
+                static CACHE: OnceLock<String> = OnceLock::new();
+                CACHE
+                    .get_or_init(|| serde_json::to_string(&project_dead_code()).unwrap_or_default())
+                    .clone()
+            }
+            "project://untested" => {
+                static CACHE: OnceLock<String> = OnceLock::new();
+                CACHE
+                    .get_or_init(|| serde_json::to_string(&project_untested()).unwrap_or_default())
+                    .clone()
+            }
+            "project://surprises" => {
+                static CACHE: OnceLock<String> = OnceLock::new();
+                CACHE
+                    .get_or_init(|| serde_json::to_string(&project_surprises()).unwrap_or_default())
+                    .clone()
+            }
             _ => unreachable!("static resource table and dispatch stay in sync"),
         };
-        let text = serde_json::to_string(&payload)
-            .map_err(|e| TraceError::Parse(format!("resource serialization failed: {e}")))?;
-        return Ok(json!({
-            "contents": [{
-                "uri": uri,
-                "mimeType": descriptor.mime_type,
-                "text": text,
-            }]
-        }));
+        let mut entry = Map::with_capacity(3);
+        entry.insert("uri".into(), Value::String(uri.to_string()));
+        entry.insert(
+            "mimeType".into(),
+            Value::String("application/json".to_string()),
+        );
+        entry.insert("text".into(), Value::String(text));
+        let mut root = Map::with_capacity(1);
+        root.insert("contents".into(), Value::Array(vec![Value::Object(entry)]));
+        return Ok(Value::Object(root));
     }
     if let Some(raw_task_id) = uri.strip_prefix("trace://state/") {
         if !raw_task_id.is_empty() && !raw_task_id.contains('/') {
@@ -174,6 +193,11 @@ pub fn read_resource(
 }
 
 // ── Shared helpers ────────────────────────────────────────────────────────
+
+fn resource_payload_text(payload: &Value) -> Result<String> {
+    serde_json::to_string(payload)
+        .map_err(|e| TraceError::Parse(format!("resource serialization failed: {e}")))
+}
 
 fn query_i64(store: &Store, sql: &str) -> Result<i64> {
     store
@@ -197,38 +221,62 @@ pub fn js_number(value: f64) -> Value {
 }
 
 /// Exact SQL shape of TS `analytics.getStats()`.
+///
+/// All eleven `COUNT(*)` aggregates run inside a single prepared statement
+/// (scalar subqueries) instead of eleven separate prepare/step round trips.
 pub fn index_stats(store: &Store) -> Result<Value> {
-    let files = query_i64(store, "SELECT COUNT(*) FROM files")?;
-    let symbols = query_i64(store, "SELECT COUNT(*) FROM symbols")?;
-    let edges = query_i64(store, "SELECT COUNT(*) FROM edges")?;
-    let nodes = query_i64(store, "SELECT COUNT(*) FROM nodes")?;
-    let http_routes = query_i64(
-        store,
-        "SELECT COUNT(*) FROM routes WHERE method IN ('GET','POST','PUT','DELETE','PATCH','OPTIONS','HEAD')",
-    )?;
-    let test_fixture_routes = query_i64(
-        store,
-        "SELECT COUNT(*) FROM routes WHERE method LIKE 'TEST%'",
-    )?;
-    let total_routes = query_i64(store, "SELECT COUNT(*) FROM routes")?;
+    let counts: [i64; 11] = store
+        .connection()
+        .query_row(
+            "SELECT \
+               (SELECT COUNT(*) FROM files), \
+               (SELECT COUNT(*) FROM symbols), \
+               (SELECT COUNT(*) FROM edges), \
+               (SELECT COUNT(*) FROM nodes), \
+               (SELECT COUNT(*) FROM routes WHERE method IN ('GET','POST','PUT','DELETE','PATCH','OPTIONS','HEAD')), \
+               (SELECT COUNT(*) FROM routes WHERE method LIKE 'TEST%'), \
+               (SELECT COUNT(*) FROM routes), \
+               (SELECT COUNT(*) FROM components), \
+               (SELECT COUNT(*) FROM migrations), \
+               (SELECT COUNT(*) FROM files WHERE status = 'partial'), \
+               (SELECT COUNT(*) FROM files WHERE status = 'error')",
+            [],
+            |row| {
+                Ok([
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, i64>(3)?,
+                    row.get::<_, i64>(4)?,
+                    row.get::<_, i64>(5)?,
+                    row.get::<_, i64>(6)?,
+                    row.get::<_, i64>(7)?,
+                    row.get::<_, i64>(8)?,
+                    row.get::<_, i64>(9)?,
+                    row.get::<_, i64>(10)?,
+                ])
+            },
+        )
+        .map_err(TraceError::db)?;
+    let [files, symbols, edges, nodes, http_routes, test_fixture_routes, total_routes, components, migrations, partial_files, error_files] =
+        counts;
     let resource_routes = (total_routes - http_routes - test_fixture_routes).max(0);
-    let components = query_i64(store, "SELECT COUNT(*) FROM components")?;
-    let migrations = query_i64(store, "SELECT COUNT(*) FROM migrations")?;
-    let partial_files = query_i64(store, "SELECT COUNT(*) FROM files WHERE status = 'partial'")?;
-    let error_files = query_i64(store, "SELECT COUNT(*) FROM files WHERE status = 'error'")?;
-    Ok(json!({
-        "totalFiles": files,
-        "totalSymbols": symbols,
-        "totalEdges": edges,
-        "totalNodes": nodes,
-        "totalRoutes": http_routes,
-        "totalResourceRoutes": resource_routes,
-        "totalTestFixtureRoutes": test_fixture_routes,
-        "totalComponents": components,
-        "totalMigrations": migrations,
-        "partialFiles": partial_files,
-        "errorFiles": error_files,
-    }))
+    let mut out = Map::with_capacity(11);
+    out.insert("totalFiles".into(), Value::from(files));
+    out.insert("totalSymbols".into(), Value::from(symbols));
+    out.insert("totalEdges".into(), Value::from(edges));
+    out.insert("totalNodes".into(), Value::from(nodes));
+    out.insert("totalRoutes".into(), Value::from(http_routes));
+    out.insert("totalResourceRoutes".into(), Value::from(resource_routes));
+    out.insert(
+        "totalTestFixtureRoutes".into(),
+        Value::from(test_fixture_routes),
+    );
+    out.insert("totalComponents".into(), Value::from(components));
+    out.insert("totalMigrations".into(), Value::from(migrations));
+    out.insert("partialFiles".into(), Value::from(partial_files));
+    out.insert("errorFiles".into(), Value::from(error_files));
+    Ok(Value::Object(out))
 }
 
 fn languages_json(store: &Store) -> Result<Vec<Value>> {
@@ -316,8 +364,8 @@ fn package_json_info(project_root: &Path) -> Option<(Vec<Value>, Value)> {
         }
     }
 
-    let mut all_deps: Vec<(String, String, bool)> = Vec::new();
-    let mut pkg_versions: HashMap<String, String> = HashMap::new();
+    let mut all_deps: HashSet<(&str, &str, bool)> = HashSet::new();
+    let mut pkg_versions: HashMap<&str, &str> = HashMap::new();
     for (section, dev) in [
         ("dependencies", false),
         ("devDependencies", true),
@@ -328,15 +376,9 @@ fn package_json_info(project_root: &Path) -> Option<(Vec<Value>, Value)> {
                 let Some(version) = version.as_str() else {
                     continue;
                 };
-                let key = (name.clone(), version.to_string(), dev);
-                if !all_deps
-                    .iter()
-                    .any(|(n, v, d)| *n == key.0 && *v == key.1 && *d == key.2)
-                {
-                    all_deps.push(key);
-                }
+                all_deps.insert((name.as_str(), version, dev));
                 // Later sections win, matching TS `allPkgDeps[name] = version`.
-                pkg_versions.insert(name.clone(), version.to_string());
+                pkg_versions.insert(name.as_str(), version);
             }
         }
     }
@@ -372,20 +414,25 @@ fn artifact_diagnostics(store: &Store, frameworks: &[String]) -> Result<Option<V
     if !frameworks.is_empty() {
         return Ok(None);
     }
+    let (r, c, m, o): (i64, i64, i64, i64) = store
+        .connection()
+        .query_row(
+            "SELECT (SELECT COUNT(*) FROM routes), (SELECT COUNT(*) FROM components), \
+             (SELECT COUNT(*) FROM migrations), (SELECT COUNT(*) FROM orm_models)",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .map_err(TraceError::db)?;
     let mut counts: Vec<String> = Vec::new();
-    let r = query_i64(store, "SELECT COUNT(*) FROM routes")?;
     if r > 0 {
         counts.push(format!("{r} routes"));
     }
-    let c = query_i64(store, "SELECT COUNT(*) FROM components")?;
     if c > 0 {
         counts.push(format!("{c} components"));
     }
-    let m = query_i64(store, "SELECT COUNT(*) FROM migrations")?;
     if m > 0 {
         counts.push(format!("{m} migrations"));
     }
-    let o = query_i64(store, "SELECT COUNT(*) FROM orm_models")?;
     if o > 0 {
         counts.push(format!("{o} orm_models"));
     }
@@ -732,6 +779,7 @@ pub fn project_communities(store: &Store) -> Result<Value> {
         .map_err(TraceError::db)?;
     let mut rows = stmt.query([]).map_err(TraceError::db)?;
     let mut communities: Vec<Value> = Vec::new();
+    let mut members_stmt: Option<rusqlite::Statement<'_>> = None;
     let mut total_files = 0i64;
     while let Some(row) = rows.next().map_err(TraceError::db)? {
         let id: i64 = row.get(0).map_err(TraceError::db)?;
@@ -742,10 +790,17 @@ pub fn project_communities(store: &Store) -> Result<Value> {
         let external_edges: Option<i64> = row.get(5).map_err(TraceError::db)?;
         let file_count = file_count.unwrap_or(0);
         total_files += file_count;
-        let mut members_stmt = conn
-            .prepare("SELECT file_path FROM community_members WHERE community_id = ?1 LIMIT 5")
-            .map_err(TraceError::db)?;
+        if members_stmt.is_none() {
+            members_stmt = Some(
+                conn.prepare(
+                    "SELECT file_path FROM community_members WHERE community_id = ?1 LIMIT 5",
+                )
+                .map_err(TraceError::db)?,
+            );
+        }
         let key_files: Vec<String> = members_stmt
+            .as_mut()
+            .expect("members statement initialized above")
             .query_map([id], |r| r.get::<_, String>(0))
             .map_err(TraceError::db)?
             .collect::<std::result::Result<Vec<_>, _>>()
@@ -1077,6 +1132,9 @@ pub fn now_rfc3339() -> String {
 }
 
 fn percent_decode(input: &str) -> String {
+    if !input.as_bytes().contains(&b'%') {
+        return input.to_string();
+    }
     let bytes = input.as_bytes();
     let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -1099,7 +1157,10 @@ fn percent_decode(input: &str) -> String {
         out.push(bytes[i]);
         i += 1;
     }
-    String::from_utf8_lossy(&out).into_owned()
+    match String::from_utf8(out) {
+        Ok(s) => s,
+        Err(err) => String::from_utf8_lossy(err.as_bytes()).into_owned(),
+    }
 }
 
 #[cfg(test)]
@@ -1159,6 +1220,57 @@ mod tests {
             result["contents"][0]["text"],
             "# State: demo-task (not initialized)\nUse `trace_state_init` to start tracking state."
         );
+    }
+
+    #[test]
+    fn package_json_info_dedups_triples_and_last_section_wins() {
+        // Overlapping sections exercise exact `(name, version, dev)` dedup
+        // semantics and `allPkgDeps[name] = version` later-section precedence.
+        let dir = std::env::temp_dir().join(format!(
+            "trace-mcp-pkg-json-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("package.json"),
+            r#"{
+                "engines": { "node": ">=20", "npm": ">=10" },
+                "dependencies": { "typescript": "5.0.0", "react": "18.0.0" },
+                "devDependencies": { "typescript": "5.1.0", "jest": "29.0.0" },
+                "peerDependencies": { "react": "18.0.0", "typescript": "5.0.0" }
+            }"#,
+        )
+        .unwrap();
+
+        let (detected, summary) = package_json_info(&dir).unwrap();
+        let detected_names: Vec<(&str, &str)> = detected
+            .iter()
+            .map(|v| {
+                (
+                    v["runtime"].as_str().unwrap(),
+                    v["version"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            detected_names,
+            vec![
+                ("node", ">=20"),
+                ("npm", ">=10"),
+                ("typescript", "5.0.0"),
+                ("jest", "29.0.0"),
+                ("react", "18.0.0"),
+            ]
+        );
+        assert_eq!(summary["total"], 4);
+        assert_eq!(summary["dev"], 2);
+        assert_eq!(summary["byEcosystem"]["npm"], 4);
+
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

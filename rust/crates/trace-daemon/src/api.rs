@@ -17,6 +17,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use serde::Serialize;
 use serde_json::{json, Value};
 
 use trace_core::{normalize_abs, project_hash, project_name};
@@ -66,9 +67,41 @@ fn basename(root: &str) -> String {
 
 // ── /health ──────────────────────────────────────────────────────────────
 
+#[derive(Serialize)]
+struct HealthProject<'a> {
+    root: &'a str,
+    status: &'static str,
+    resident: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+#[derive(Serialize)]
+struct StartupProgress {
+    #[serde(rename = "projectsReady")]
+    projects_ready: usize,
+    #[serde(rename = "projectsTotal")]
+    projects_total: usize,
+}
+
+#[derive(Serialize)]
+struct HealthPayload<'a> {
+    status: &'static str,
+    transport: &'static str,
+    version: &'static str,
+    uptime: u64,
+    pid: u32,
+    projects: Vec<HealthProject<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    phase: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    progress: Option<StartupProgress>,
+}
+
 fn handle_health(state: &Arc<State>) -> HttpResponse {
-    let mut projects: Vec<Value> = Vec::new();
     let runtimes = state.runtime_snapshot();
+    let registry_roots = state.registry.roots();
+    let mut projects: Vec<HealthProject<'_>> = Vec::with_capacity(runtimes.len());
     let loaded_roots: HashSet<&str> = runtimes.iter().map(|rt| rt.root.as_str()).collect();
     for rt in &runtimes {
         let status = rt.status();
@@ -78,107 +111,121 @@ fn handle_health(state: &Arc<State>) -> HttpResponse {
             // TRA-1715: never advertise a live status for a vanished root.
             "missing"
         };
-        let mut entry = json!({
-            "root": rt.root,
-            "status": status_str,
-            "resident": true,
+        projects.push(HealthProject {
+            root: rt.root.as_str(),
+            status: status_str,
+            resident: true,
+            error: status.error().map(str::to_owned),
         });
-        if let Some(error) = status.error() {
-            entry["error"] = json!(error);
-        }
-        projects.push(entry);
     }
-    for entry_root in state.registry.roots() {
+    for entry_root in &registry_roots {
         if !loaded_roots.contains(entry_root.as_str()) {
-            projects.push(json!({
-                "root": entry_root,
-                "status": "unloaded",
-                "resident": false,
-            }));
+            projects.push(HealthProject {
+                root: entry_root.as_str(),
+                status: "unloaded",
+                resident: false,
+                error: None,
+            });
         }
     }
     let startup_complete = state
         .startup_complete
         .load(std::sync::atomic::Ordering::SeqCst);
-    let mut payload = json!({
-        "status": if startup_complete { "ok" } else { "starting" },
-        "transport": "http",
-        "version": env!("CARGO_PKG_VERSION"),
-        "uptime": state.started_at.elapsed().as_secs(),
-        "pid": std::process::id(),
-        "projects": projects,
-    });
-    if !startup_complete {
-        payload["phase"] = json!("startup_index");
+    let progress = if startup_complete {
+        None
+    } else {
         let ready = projects
             .iter()
-            .filter(|p| p.get("status").and_then(Value::as_str) == Some("ready"))
+            .filter(|project| project.status == "ready")
             .count();
-        payload["progress"] = json!({
-            "projectsReady": ready,
-            "projectsTotal": projects.len(),
-        });
-    }
-    HttpResponse::json(200, &payload)
+        Some(StartupProgress {
+            projects_ready: ready,
+            projects_total: projects.len(),
+        })
+    };
+    let payload = HealthPayload {
+        status: if startup_complete { "ok" } else { "starting" },
+        transport: "http",
+        version: env!("CARGO_PKG_VERSION"),
+        uptime: state.started_at.elapsed().as_secs(),
+        pid: std::process::id(),
+        projects,
+        phase: if startup_complete {
+            None
+        } else {
+            Some("startup_index")
+        },
+        progress,
+    };
+    HttpResponse::json_serialize(200, &payload)
 }
 
 // ── /api/projects ────────────────────────────────────────────────────────
 
+#[derive(Serialize)]
+struct ProjectEntry<'a> {
+    root: &'a str,
+    status: &'static str,
+    resident: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+#[derive(Serialize)]
+struct ProjectsPayload<'a> {
+    projects: Vec<ProjectEntry<'a>>,
+}
+
 fn handle_list_projects(state: &Arc<State>) -> HttpResponse {
     let runtimes = state.runtime_snapshot();
-    let mut resident: HashMap<&str, (String, Option<String>)> =
+    let mut resident: HashMap<&str, (&'static str, Option<String>)> =
         HashMap::with_capacity(runtimes.len());
     for rt in &runtimes {
         let status = rt.status();
         resident.insert(
             rt.root.as_str(),
-            (
-                status.as_str().to_string(),
-                status.error().map(str::to_string),
-            ),
+            (status.as_str(), status.error().map(str::to_owned)),
         );
     }
-    let mut projects: Vec<Value> = Vec::new();
-    let mut seen: HashSet<String> = HashSet::new();
-    for entry_root in state.registry.roots() {
-        seen.insert(entry_root.clone());
-        if let Some((status, error)) = resident.get(entry_root.as_str()) {
-            let mut value = json!({
-                "root": entry_root,
-                "status": status,
-                "resident": true,
+    let registry_roots = state.registry.roots();
+    let mut projects: Vec<ProjectEntry<'_>> =
+        Vec::with_capacity(registry_roots.len() + runtimes.len());
+    let mut seen: HashSet<&str> = HashSet::with_capacity(registry_roots.len());
+    for entry_root in &registry_roots {
+        let root = entry_root.as_str();
+        seen.insert(root);
+        if let Some((status, error)) = resident.get(root) {
+            projects.push(ProjectEntry {
+                root,
+                status,
+                resident: true,
+                error: error.clone(),
             });
-            if let Some(error) = error {
-                value["error"] = json!(error);
-            }
-            projects.push(value);
         } else {
             // TRA-1052: registered-but-unloaded reports index-readiness (`ready`).
-            projects.push(json!({
-                "root": entry_root,
-                "status": "ready",
-                "resident": false,
-            }));
+            projects.push(ProjectEntry {
+                root,
+                status: "ready",
+                resident: false,
+                error: None,
+            });
         }
     }
     for rt in &runtimes {
-        if seen.contains(&rt.root) {
+        if seen.contains(rt.root.as_str()) {
             continue;
         }
         let Some((status, error)) = resident.get(rt.root.as_str()) else {
             continue;
         };
-        let mut value = json!({
-            "root": rt.root,
-            "status": status,
-            "resident": true,
+        projects.push(ProjectEntry {
+            root: rt.root.as_str(),
+            status,
+            resident: true,
+            error: error.clone(),
         });
-        if let Some(error) = error {
-            value["error"] = json!(error);
-        }
-        projects.push(value);
     }
-    HttpResponse::json(200, &json!({ "projects": projects }))
+    HttpResponse::json_serialize(200, &ProjectsPayload { projects })
 }
 
 fn handle_add_project(state: &Arc<State>, request: &HttpRequest) -> HttpResponse {
@@ -916,8 +963,14 @@ fn run_reindex_file_job(state: Arc<State>, root: String, db_path: PathBuf, dirty
 
 // ── clients ──────────────────────────────────────────────────────────────
 
+#[derive(Serialize)]
+struct ClientsPayload<'a> {
+    clients: &'a [ClientEntry],
+}
+
 fn handle_list_clients(state: &Arc<State>) -> HttpResponse {
-    HttpResponse::json(200, &json!({ "clients": state.clients_list() }))
+    let guard = state.clients.lock().unwrap_or_else(|e| e.into_inner());
+    HttpResponse::json_serialize(200, &ClientsPayload { clients: &guard })
 }
 
 fn handle_register_client(state: &Arc<State>, request: &HttpRequest) -> HttpResponse {
@@ -1060,12 +1113,21 @@ fn handle_events(state: &Arc<State>, writer: &mut TcpStream) {
         }
     }
     let ping_interval = state.config.sse_ping_interval;
-    let mut last_ping = Instant::now();
+    let mut next_ping = Instant::now() + ping_interval;
     loop {
         if state.shutting_down() {
             break;
         }
-        match receiver.recv_timeout(Duration::from_millis(100)) {
+        if Instant::now() >= next_ping {
+            if sse.send_comment("ping").is_err() {
+                break;
+            }
+            next_ping = Instant::now() + ping_interval;
+        }
+        let wait = next_ping
+            .saturating_duration_since(Instant::now())
+            .min(Duration::from_secs(1));
+        match receiver.recv_timeout(wait) {
             Ok(event) => {
                 if sse.send_event(&event).is_err() {
                     break;
@@ -1073,12 +1135,6 @@ fn handle_events(state: &Arc<State>, writer: &mut TcpStream) {
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
-        }
-        if last_ping.elapsed() >= ping_interval {
-            if sse.send_comment("ping").is_err() {
-                break;
-            }
-            last_ping = Instant::now();
         }
         if sse.peer_closed() {
             break;

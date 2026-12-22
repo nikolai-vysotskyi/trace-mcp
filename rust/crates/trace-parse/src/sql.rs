@@ -21,6 +21,7 @@ use serde_json::{json, Map, Value};
 use trace_core::{ExtractedSymbol, Language, ParsedFile, Result};
 use tree_sitter::{Language as TsLanguage, Node};
 
+use crate::regex_base::static_regex;
 use crate::util;
 use crate::LanguagePlugin;
 
@@ -180,55 +181,93 @@ impl SourceMapBuilder {
         }
     }
 
-    fn splice(&mut self, start: usize, end: usize, insert: &str, orig_span_start: usize) {
+    /// Apply non-overlapping, ascending replacements in a single pass over
+    /// `text` and `to_orig` (the old per-match `splice` rebuilt both on every
+    /// match, which is O(source * matches) on files with many slots).
+    fn apply_replacements(&mut self, replacements: Vec<(usize, usize, String)>) {
+        debug_assert!(replacements.windows(2).all(|w| w[0].1 <= w[1].0));
         let max_index = self.original.len().saturating_sub(1);
-        let anchor = orig_span_start.min(max_index);
-        let mut new_map = Vec::with_capacity(self.to_orig.len() - (end - start) + insert.len());
-        new_map.extend_from_slice(&self.to_orig[..start]);
-        for _ in 0..insert.len() {
-            new_map.push(anchor);
+        let mut new_len = self.text.len();
+        for (start, end, insert) in &replacements {
+            new_len = new_len - (end - start) + insert.len();
         }
-        new_map.extend_from_slice(&self.to_orig[end..]);
-        self.to_orig = new_map;
-        let mut new_text = String::with_capacity(self.text.len() - (end - start) + insert.len());
-        new_text.push_str(&self.text[..start]);
-        new_text.push_str(insert);
-        new_text.push_str(&self.text[end..]);
-        self.text = new_text;
+        let mut text = String::with_capacity(new_len);
+        let mut to_orig = Vec::with_capacity(new_len);
+        let mut pos = 0usize;
+        for (start, end, insert) in replacements {
+            if start > pos {
+                text.push_str(&self.text[pos..start]);
+                to_orig.extend_from_slice(&self.to_orig[pos..start]);
+            }
+            let anchor = start.min(max_index);
+            to_orig.resize(to_orig.len() + insert.len(), anchor);
+            text.push_str(&insert);
+            pos = end;
+        }
+        if pos < self.text.len() {
+            text.push_str(&self.text[pos..]);
+            to_orig.extend_from_slice(&self.to_orig[pos..]);
+        }
+        self.text = text;
+        self.to_orig = to_orig;
     }
 
     /// Mirror `SqlSourceMapBuilder.replaceAll`: replacer runs for matches in
     /// reverse document order (so slot side-effects are recorded right-to-left,
-    /// matching the TS implementation), and each replacement maps to the
-    /// pre-replacement `start` offset.
+    /// matching the TS implementation), then replacements are applied in one
+    /// ascending rebuild. Returns whether anything matched.
     fn replace_all(
         &mut self,
         re: &Regex,
-        mut replacer: impl FnMut(&str, &[Option<String>]) -> String,
-    ) {
-        let mut matches: Vec<(usize, usize, String, Vec<Option<String>>)> = Vec::new();
+        mut replacer: impl FnMut(&str, &[Option<&str>]) -> String,
+    ) -> bool {
+        let group_count = re.captures_len().saturating_sub(1);
+        let mut matches: Vec<(usize, usize)> = Vec::new();
+        let mut group_offsets: Vec<Option<(usize, usize)>> = Vec::new();
         for caps in re.captures_iter(&self.text) {
             let Some(m0) = caps.get(0) else { continue };
-            let groups: Vec<Option<String>> = (1..caps.len())
-                .map(|i| caps.get(i).map(|m| m.as_str().to_string()))
-                .collect();
-            matches.push((m0.start(), m0.end(), m0.as_str().to_string(), groups));
+            matches.push((m0.start(), m0.end()));
+            for i in 1..caps.len() {
+                group_offsets.push(caps.get(i).map(|m| (m.start(), m.end())));
+            }
         }
-        for (start, end, full, groups) in matches.into_iter().rev() {
-            let insert = replacer(&full, &groups);
-            self.splice(start, end, &insert, start);
+        if matches.is_empty() {
+            return false;
         }
+        let mut replacements: Vec<(usize, usize, String)> = Vec::with_capacity(matches.len());
+        {
+            let mut slices: Vec<Option<&str>> = Vec::with_capacity(group_count);
+            for idx in (0..matches.len()).rev() {
+                let (start, end) = matches[idx];
+                slices.clear();
+                for g in &group_offsets[idx * group_count..(idx + 1) * group_count] {
+                    slices.push(g.map(|(s, e)| &self.text[s..e]));
+                }
+                let insert = replacer(&self.text[start..end], &slices);
+                replacements.push((start, end, insert));
+            }
+        }
+        replacements.reverse();
+        self.apply_replacements(replacements);
+        true
     }
 
-    fn replace_all_manual(
+    fn replace_ranges(
         &mut self,
-        matches: Vec<(usize, usize, String, Vec<String>)>,
-        mut replacer: impl FnMut(&str, &[String]) -> String,
+        matches: Vec<(usize, usize)>,
+        mut replacer: impl FnMut(&str) -> String,
     ) {
-        for (start, end, full, groups) in matches.into_iter().rev() {
-            let insert = replacer(&full, &groups);
-            self.splice(start, end, &insert, start);
+        if matches.is_empty() {
+            return;
         }
+        let mut replacements: Vec<(usize, usize, String)> = Vec::with_capacity(matches.len());
+        for (start, end) in matches.into_iter().rev() {
+            let full = &self.text[start..end];
+            let insert = replacer(full);
+            replacements.push((start, end, insert));
+        }
+        replacements.reverse();
+        self.apply_replacements(replacements);
     }
 
     fn finish(self) -> SourceMap {
@@ -263,7 +302,7 @@ fn ident_continue(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
 
-fn find_format_slots(text: &str) -> Vec<(usize, usize, String, Vec<String>)> {
+fn find_format_slots(text: &str) -> Vec<(usize, usize)> {
     let bytes = text.as_bytes();
     let re = format_brace_re();
     let mut out = Vec::new();
@@ -277,13 +316,12 @@ fn find_format_slots(text: &str) -> Vec<(usize, usize, String, Vec<String>)> {
         if bytes.get(end) == Some(&b'}') {
             continue;
         }
-        let name = &text[start + 1..end - 1];
-        out.push((start, end, m.as_str().to_string(), vec![name.to_string()]));
+        out.push((start, end));
     }
     out
 }
 
-fn find_bind_params(text: &str) -> Vec<(usize, usize, String, Vec<String>)> {
+fn find_bind_params(text: &str) -> Vec<(usize, usize)> {
     let bytes = text.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
@@ -295,9 +333,7 @@ fn find_bind_params(text: &str) -> Vec<(usize, usize, String, Vec<String>)> {
                 while j < bytes.len() && ident_continue(bytes[j]) {
                     j += 1;
                 }
-                let name = text[next..j].to_string();
-                let full = text[i..j].to_string();
-                out.push((i, j, full, vec![name]));
+                out.push((i, j));
                 i = j;
                 continue;
             }
@@ -315,10 +351,10 @@ fn preprocess_sql(original: &str) -> PreprocessResult {
 
     // applyTemplateMustache
     builder.replace_all(template_re(), |full, groups| {
-        let name = groups.first().and_then(|g| g.clone()).unwrap_or_default();
+        let name = groups.first().and_then(|g| *g).unwrap_or_default();
         let placeholder = format!("__tpl_{}__", name.to_lowercase());
         templates.push(TemplateSlot {
-            name,
+            name: name.to_string(),
             placeholder: placeholder.clone(),
             original: full.to_string(),
         });
@@ -327,11 +363,11 @@ fn preprocess_sql(original: &str) -> PreprocessResult {
 
     // applyFormatBraces
     let format_matches = find_format_slots(&builder.text);
-    builder.replace_all_manual(format_matches, |full, groups| {
-        let name = groups.first().cloned().unwrap_or_default();
-        let placeholder = format!("/* __fmt_{}__ */", name);
+    builder.replace_ranges(format_matches, |full| {
+        let name = &full[1..full.len() - 1];
+        let placeholder = format!("/* __fmt_{name}__ */");
         format_slots.push(FormatSlot {
-            name,
+            name: name.to_string(),
             placeholder: placeholder.clone(),
             original: full.to_string(),
         });
@@ -340,45 +376,42 @@ fn preprocess_sql(original: &str) -> PreprocessResult {
 
     // applyBindParams
     let bind_matches = find_bind_params(&builder.text);
-    builder.replace_all_manual(bind_matches, |_full, groups| {
-        let name = groups.first().cloned().unwrap_or_default();
-        if !bind_params.contains(&name) {
-            bind_params.push(name.clone());
+    builder.replace_ranges(bind_matches, |full| {
+        let name = &full[1..];
+        if !bind_params.iter().any(|p| p == name) {
+            bind_params.push(name.to_string());
         }
-        format!("__bind_{}__", name)
+        format!("__bind_{name}__")
     });
 
     // normalizePgDistinctOn
-    let distinct_on_re = Regex::new(r"(?i)\bDISTINCT(?:\s*\n\s*|\s+)ON\s*\(").expect("distinct on");
-    builder.replace_all(&distinct_on_re, |_full, _groups| {
-        "DISTINCT ON (".to_string()
-    });
+    let distinct_on_re =
+        static_regex(r"(?i)\bDISTINCT(?:\s*\n\s*|\s+)ON\s*\(").expect("distinct on");
+    builder.replace_all(distinct_on_re, |_full, _groups| "DISTINCT ON (".to_string());
 
     // normalizePgMaterializedCte
-    let materialized_re = Regex::new(r"(?i)\bAS\s+MATERIALIZED\s*\(").expect("materialized cte");
-    builder.replace_all(&materialized_re, |_full, _groups| "AS (".to_string());
+    let materialized_re = static_regex(r"(?i)\bAS\s+MATERIALIZED\s*\(").expect("materialized cte");
+    builder.replace_all(materialized_re, |_full, _groups| "AS (".to_string());
 
     // normalizePgIlike
-    let ilike_re = Regex::new(r"(?i)\bILIKE\b").expect("ilike");
-    builder.replace_all(&ilike_re, |_full, _groups| "LIKE".to_string());
+    let ilike_re = static_regex(r"(?i)\bILIKE\b").expect("ilike");
+    builder.replace_all(ilike_re, |_full, _groups| "LIKE".to_string());
 
     // normalizePgAtTimeZone
-    let chained_re = Regex::new(
+    let chained_re = static_regex(
         r"(?i)\(\s*([^()]+?)\s+AT\s+TIME\s+ZONE\s+'[^']*'\s*\)\s+AT\s+TIME\s+ZONE\s+'[^']*'",
     )
     .expect("chained at time zone");
-    let at_tz_re = Regex::new(r"(?i)\s+AT\s+TIME\s+ZONE\s+'[^']*'").expect("at time zone");
+    let at_tz_re = static_regex(r"(?i)\s+AT\s+TIME\s+ZONE\s+'[^']*'").expect("at time zone");
     for _ in 0..32 {
-        let before = builder.text.clone();
-        builder.replace_all(&chained_re, |_full, groups| {
-            let inner = groups.first().and_then(|g| g.clone()).unwrap_or_default();
+        if !builder.replace_all(chained_re, |_full, groups| {
+            let inner = groups.first().and_then(|g| *g).unwrap_or_default();
             format!("({inner})")
-        });
-        if builder.text == before {
+        }) {
             break;
         }
     }
-    builder.replace_all(&at_tz_re, |_full, _groups| String::new());
+    builder.replace_all(at_tz_re, |_full, _groups| String::new());
 
     let position_map = builder.finish();
     let source = position_map.preprocessed.clone();
@@ -464,9 +497,8 @@ fn spike_parse_sql_source(original: &str) -> SpikeResult {
     };
     let root = tree.root_node();
 
-    let mut raw_ctes = extract_ctes_from_tree(root, &preprocess.source);
-    let raw_refs = extract_relation_refs_from_tree(root, &preprocess.source);
-    attach_cte_references(root, &mut raw_ctes, &preprocess.source);
+    let (mut raw_ctes, cte_nodes, raw_refs) = extract_tree_data(root, &preprocess.source);
+    attach_cte_references(&cte_nodes, &mut raw_ctes, &preprocess.source);
 
     // Remap spans back to the original source.
     for cte in &mut raw_ctes {
@@ -514,76 +546,69 @@ fn spike_parse_sql_source(original: &str) -> SpikeResult {
     }
 }
 
-fn extract_ctes_from_tree(root: Node, source: &str) -> Vec<ExtractedCte> {
-    let mut out = Vec::new();
+/// Single preorder walk collecting CTEs, their nodes, and relation refs.
+/// Keeping `cte_nodes` avoids a second root walk in `attach_cte_references`.
+fn extract_tree_data<'tree>(
+    root: Node<'tree>,
+    source: &str,
+) -> (Vec<ExtractedCte>, Vec<Node<'tree>>, Vec<RelationRef>) {
+    let mut out_ctes = Vec::new();
+    let mut cte_nodes = Vec::new();
+    let mut relation_refs = Vec::new();
     let mut name_counts: HashMap<String, usize> = HashMap::new();
-    fn walk(
-        node: Node,
-        source: &str,
-        out: &mut Vec<ExtractedCte>,
-        name_counts: &mut HashMap<String, usize>,
-    ) {
-        if node.kind() == "cte" {
-            let id = {
-                let mut cur = node.walk();
-                let found = node.children(&mut cur).find(|c| c.kind() == "identifier");
-                found
-            };
-            if let Some(id) = id {
-                let name = util::node_text(id, source).to_string();
-                let prev = *name_counts.get(&name).unwrap_or(&0);
-                name_counts.insert(name.clone(), prev + 1);
-                out.push(ExtractedCte {
-                    name,
-                    line_start: id.start_position().row as i64 + 1,
-                    line_end: node.end_position().row as i64 + 1,
-                    byte_start: id.start_byte(),
-                    byte_end: node.end_byte(),
-                    references_ctes: Vec::new(),
-                    def_index: prev,
-                });
-            }
-        }
-        {
-            let mut cursor = node.walk();
-            for child in node.named_children(&mut cursor) {
-                {
-                    walk(child, source, out, name_counts);
+    let mut cursor = root.walk();
+    util::walk_named(root, &mut cursor, |node, _ancestors| {
+        match node.kind() {
+            "cte" => {
+                let id = {
+                    let mut cur = node.walk();
+                    let mut found = None;
+                    for child in node.children(&mut cur) {
+                        if child.kind() == "identifier" {
+                            found = Some(child);
+                            break;
+                        }
+                    }
+                    found
+                };
+                if let Some(id) = id {
+                    cte_nodes.push(node);
+                    let name = util::node_text(id, source).to_string();
+                    let prev = *name_counts.get(&name).unwrap_or(&0);
+                    name_counts.insert(name.clone(), prev + 1);
+                    out_ctes.push(ExtractedCte {
+                        name,
+                        line_start: id.start_position().row as i64 + 1,
+                        line_end: node.end_position().row as i64 + 1,
+                        byte_start: id.start_byte(),
+                        byte_end: node.end_byte(),
+                        references_ctes: Vec::new(),
+                        def_index: prev,
+                    });
                 }
             }
+            "object_reference" => {
+                let text = util::node_text(node, source);
+                let trimmed = text.trim();
+                if !trimmed.is_empty() {
+                    relation_refs.push(RelationRef {
+                        text: trimmed.to_string(),
+                        line_start: node.start_position().row as i64 + 1,
+                    });
+                }
+            }
+            _ => {}
         }
-    }
-    walk(root, source, &mut out, &mut name_counts);
-    out
+        true
+    });
+    (out_ctes, cte_nodes, relation_refs)
 }
 
-fn attach_cte_references(root: Node, ctes: &mut [ExtractedCte], source: &str) {
+fn attach_cte_references(cte_nodes: &[Node], ctes: &mut [ExtractedCte], source: &str) {
     if ctes.is_empty() {
         return;
     }
     let names: HashSet<String> = ctes.iter().map(|c| c.name.clone()).collect();
-    let mut cte_nodes: Vec<Node> = Vec::new();
-    fn walk<'tree>(node: Node<'tree>, cte_nodes: &mut Vec<Node<'tree>>) {
-        if node.kind() == "cte" {
-            let id = {
-                let mut cur = node.walk();
-                let found = node.children(&mut cur).find(|c| c.kind() == "identifier");
-                found
-            };
-            if id.is_some() {
-                cte_nodes.push(node);
-            }
-        }
-        {
-            let mut cursor = node.walk();
-            for child in node.named_children(&mut cursor) {
-                {
-                    walk(child, cte_nodes);
-                }
-            }
-        }
-    }
-    walk(root, &mut cte_nodes);
 
     fn walk_refs(
         node: Node,
@@ -603,13 +628,9 @@ fn attach_cte_references(root: Node, ctes: &mut [ExtractedCte], source: &str) {
                 refs.insert(trimmed.to_string());
             }
         }
-        {
-            let mut cursor = node.walk();
-            for child in node.named_children(&mut cursor) {
-                {
-                    walk_refs(child, source, names, cte_name, refs);
-                }
-            }
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            walk_refs(child, source, names, cte_name, refs);
         }
     }
 
@@ -618,44 +639,17 @@ fn attach_cte_references(root: Node, ctes: &mut [ExtractedCte], source: &str) {
             continue;
         };
         let mut refs: BTreeSet<String> = BTreeSet::new();
-        let cte_name = cte.name.clone();
         {
             let mut cursor = node.walk();
             for child in node.named_children(&mut cursor) {
                 if child.kind() == "identifier" {
                     continue;
                 }
-                walk_refs(child, source, &names, &cte_name, &mut refs);
+                walk_refs(child, source, &names, &cte.name, &mut refs);
             }
         }
         cte.references_ctes = refs.into_iter().collect();
     }
-}
-
-fn extract_relation_refs_from_tree(root: Node, source: &str) -> Vec<RelationRef> {
-    let mut out = Vec::new();
-    fn walk(node: Node, source: &str, out: &mut Vec<RelationRef>) {
-        if node.kind() == "object_reference" {
-            let text = util::node_text(node, source);
-            let trimmed = text.trim();
-            if !trimmed.is_empty() {
-                out.push(RelationRef {
-                    text: trimmed.to_string(),
-                    line_start: node.start_position().row as i64 + 1,
-                });
-            }
-        }
-        {
-            let mut cursor = node.walk();
-            for child in node.named_children(&mut cursor) {
-                {
-                    walk(child, source, out);
-                }
-            }
-        }
-    }
-    walk(root, source, &mut out);
-    out
 }
 
 // ── SQL symbol patterns (DDL + CTE fallback) ─────────────────────────────

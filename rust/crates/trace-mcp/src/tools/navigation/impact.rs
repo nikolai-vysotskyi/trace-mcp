@@ -400,14 +400,15 @@ fn compute_change_impact(conn: &Connection, root: &Path, opts: &ImpactOptions) -
     if let Some(symbol_ids) = opts.symbol_ids.as_ref().filter(|v| !v.is_empty()) {
         scoped_to_symbols = Some(symbol_ids.clone());
         let mut first_sym: Option<SymbolRow> = None;
+        let symbols_by_id = store::get_symbols_by_symbol_ids(conn, symbol_ids)?;
         for sid in symbol_ids {
-            let Some(sym) = store::get_symbol_by_symbol_id(conn, sid)? else {
+            let Some(sym) = symbols_by_id.get(sid) else {
                 continue;
             };
             if first_sym.is_none() {
                 first_sym = Some(sym.clone());
             }
-            let cha = get_cha_node_ids(conn, &sym)?;
+            let cha = get_cha_node_ids(conn, sym)?;
             if !cha.is_empty() {
                 for node in cha {
                     start_push(node, &mut start_node_ids);
@@ -422,9 +423,7 @@ fn compute_change_impact(conn: &Connection, root: &Path, opts: &ImpactOptions) -
                 symbol_ids[0]
             )));
         };
-        let file_path = store::get_files_by_ids(conn, &[first.file_id])?
-            .into_iter()
-            .next()
+        let file_path = store::get_file_by_id(conn, first.file_id)?
             .map(|f| f.path)
             .unwrap_or_else(|| "unknown".to_string());
         target_path = file_path;
@@ -480,9 +479,13 @@ fn compute_change_impact(conn: &Connection, root: &Path, opts: &ImpactOptions) -
             target_symbol_name = Some(primary.name.clone());
             target_kind = Some(primary.kind.clone());
         }
+        let symbol_node_map = {
+            let symbol_ids: Vec<i64> = symbols.iter().map(|s| s.id).collect();
+            store::get_node_ids_for_symbols(conn, &symbol_ids)?
+        };
         for sym in &symbols {
-            if let Some(node) = store::get_node_id(conn, "symbol", sym.id)? {
-                start_push(node, &mut start_node_ids);
+            if let Some(node) = symbol_node_map.get(&sym.id) {
+                start_push(*node, &mut start_node_ids);
             }
         }
     } else {
@@ -604,18 +607,15 @@ fn compute_change_impact(conn: &Connection, root: &Path, opts: &ImpactOptions) -
             .into_iter()
             .map(|s| (s.id, s))
             .collect();
-        let files: HashMap<i64, trace_core::FileRow> = store::get_files_by_ids(conn, &file_ids)?
+        let mut all_file_ids: Vec<i64> = file_ids;
+        all_file_ids.extend(symbols.values().map(|s| s.file_id));
+        let unique_file_ids: Vec<i64> = all_file_ids
             .into_iter()
-            .map(|f| (f.id, f))
-            .collect();
-        let sym_file_ids: Vec<i64> = symbols
-            .values()
-            .map(|s| s.file_id)
             .collect::<HashSet<_>>()
             .into_iter()
             .collect();
-        let sym_files: HashMap<i64, trace_core::FileRow> =
-            store::get_files_by_ids(conn, &sym_file_ids)?
+        let file_map: HashMap<i64, trace_core::FileRow> =
+            store::get_files_by_ids(conn, &unique_file_ids)?
                 .into_iter()
                 .map(|f| (f.id, f))
                 .collect();
@@ -641,7 +641,7 @@ fn compute_change_impact(conn: &Connection, root: &Path, opts: &ImpactOptions) -
                     symbol_id = Some(sym.symbol_id.clone());
                     symbol_name = Some(sym.name.clone());
                     symbol_kind = Some(sym.kind.clone());
-                    file_path = sym_files.get(&sym.file_id).map(|f| f.path.clone());
+                    file_path = file_map.get(&sym.file_id).map(|f| f.path.clone());
                     file_id = Some(sym.file_id);
                     complexity = sym.cyclomatic;
                     if let Some(raw) = sym.metadata.as_deref() {
@@ -667,7 +667,7 @@ fn compute_change_impact(conn: &Connection, root: &Path, opts: &ImpactOptions) -
                     }
                 }
             } else if node_type == "file" {
-                if let Some(f) = files.get(ref_id) {
+                if let Some(f) = file_map.get(ref_id) {
                     file_path = Some(f.path.clone());
                     file_id = Some(f.id);
                 }
@@ -711,10 +711,11 @@ fn compute_change_impact(conn: &Connection, root: &Path, opts: &ImpactOptions) -
 
     let bfs_truncated = raw_deps.len() >= opts.max_dependents;
 
-    let filtered_deps: Vec<RawDependent> = match &opts.decorator_filter {
+    let filtered_owned: Vec<RawDependent>;
+    let filtered_deps: &[RawDependent] = match &opts.decorator_filter {
         Some(filter) => {
             let filter = filter.to_lowercase();
-            raw_deps
+            filtered_owned = raw_deps
                 .iter()
                 .filter(|d| {
                     d.decorators
@@ -730,16 +731,17 @@ fn compute_change_impact(conn: &Connection, root: &Path, opts: &ImpactOptions) -
                         .unwrap_or(false)
                 })
                 .cloned()
-                .collect()
+                .collect();
+            &filtered_owned
         }
-        None => raw_deps.clone(),
+        None => &raw_deps,
     };
 
-    let dependents = deduplicate_by_file(&filtered_deps);
+    let dependents = deduplicate_by_file(filtered_deps);
 
     let mut by_edge_type: Vec<(String, i64)> = Vec::new();
     let mut by_depth: Vec<(i64, i64)> = Vec::new();
-    for raw in &filtered_deps {
+    for raw in filtered_deps {
         if let Some(entry) = by_edge_type.iter_mut().find(|(k, _)| *k == raw.edge_type) {
             entry.1 += 1;
         } else {
@@ -839,19 +841,13 @@ fn compute_change_impact(conn: &Connection, root: &Path, opts: &ImpactOptions) -
         })
         .collect();
 
-    let target_file = store::get_files_by_paths(conn, std::slice::from_ref(&target_path))?
-        .into_iter()
-        .next();
+    let target_file = store::get_file_exact(conn, &target_path)?;
     let target_has_tests = target_file
         .as_ref()
         .map(|f| tested_file_ids.contains(&f.id))
         .unwrap_or(false);
 
-    let churn_commits = if common::git_is_repo(root) {
-        get_file_churn(root, &target_path, 180)
-    } else {
-        0
-    };
+    let churn_commits = get_file_churn(root, &target_path, 180);
 
     let total_files = dependents.len().max(1) as f64;
     let untested_ratio = round2(untested_dependents as f64 / total_files);
@@ -1000,15 +996,16 @@ fn compute_change_impact(conn: &Connection, root: &Path, opts: &ImpactOptions) -
     }
 
     // Emission cap.
+    let total_affected = dependents.len();
     let mut truncated = bfs_truncated;
     let emit_dependents: Vec<EnrichedDependent> = if opts.emit_all_dependents {
-        rank_dependents(dependents.clone())
+        rank_dependents(dependents)
             .into_iter()
             .map(trim_dependent_symbols)
             .collect()
     } else {
-        let ranked = rank_dependents(dependents.clone());
-        if dependents.len() > MAX_EMITTED_DEPENDENTS {
+        let ranked = rank_dependents(dependents);
+        if total_affected > MAX_EMITTED_DEPENDENTS {
             truncated = true;
         }
         ranked
@@ -1024,11 +1021,10 @@ fn compute_change_impact(conn: &Connection, root: &Path, opts: &ImpactOptions) -
             })
             .collect()
     };
-    if emit_dependents.len() < dependents.len() {
+    if emit_dependents.len() < total_affected {
         truncated = true;
     }
 
-    let total_affected = dependents.len();
     let mut result = Map::new();
     let mut target = Map::new();
     target.insert("path".into(), json!(target_path));
@@ -1045,7 +1041,7 @@ fn compute_change_impact(conn: &Connection, root: &Path, opts: &ImpactOptions) -
     result.insert(
         "summary".into(),
         json!({
-            "totalFiles": dependents.len(),
+            "totalFiles": total_affected,
             "totalSymbols": sym_count,
             "maxDepth": max_depth_seen,
             "crossBoundary": cross_boundary,
@@ -1198,29 +1194,41 @@ fn find_affected_tests(
     target_path: &str,
     dependent_paths: &[String],
 ) -> Result<Value> {
-    let mut seen_order: Vec<String> = Vec::new();
-    let mut seen: HashSet<String> = HashSet::new();
     let mut all_paths = vec![target_path.to_string()];
     all_paths.extend(dependent_paths.iter().cloned());
-    for p in &all_paths {
-        let Some(file) = store::get_file_exact(conn, p)?.into_iter().next() else {
-            continue;
-        };
-        if let Some(node_id) = store::get_node_id(conn, "file", file.id)? {
-            collect_test_files(conn, node_id, &mut seen, &mut seen_order)?;
-        }
-        for sym in store::get_symbols_by_file_byte(conn, file.id)? {
-            if let Some(node_id) = store::get_node_id(conn, "symbol", sym.id)? {
-                collect_test_files(conn, node_id, &mut seen, &mut seen_order)?;
+
+    let mut first_file_by_path: HashMap<String, i64> = HashMap::new();
+    for file in store::get_files_by_paths(conn, &all_paths)? {
+        first_file_by_path.entry(file.path).or_insert(file.id);
+    }
+    let mut file_ids: Vec<i64> = Vec::new();
+    let mut seen_file_ids: HashSet<i64> = HashSet::new();
+    for path in &all_paths {
+        if let Some(id) = first_file_by_path.get(path) {
+            if seen_file_ids.insert(*id) {
+                file_ids.push(*id);
             }
         }
     }
+
+    let symbols = store::get_symbols_by_file_ids(conn, &file_ids, false)?;
+    let file_node_ids = store::get_node_ids_for_files(conn, &file_ids)?;
+    let symbol_ids: Vec<i64> = symbols.iter().map(|s| s.id).collect();
+    let symbol_node_ids = store::get_node_ids_for_symbols(conn, &symbol_ids)?;
+    let mut target_node_ids: Vec<i64> = file_node_ids.values().copied().collect();
+    target_node_ids.extend(symbol_node_ids.values().copied());
+    target_node_ids.sort_unstable();
+    target_node_ids.dedup();
+
+    let source_node_ids = store::get_incoming_test_cover_sources(conn, &target_node_ids)?;
+    let node_paths = store::get_node_file_paths(conn, &source_node_ids)?;
+    let mut seen_order: Vec<String> = node_paths.into_values().collect();
     seen_order.sort();
+    seen_order.dedup();
     let total = seen_order.len();
     let files: Vec<String> = seen_order
-        .iter()
+        .into_iter()
         .take(MAX_AFFECTED_TEST_FILES)
-        .cloned()
         .collect();
     Ok(json!({
         "total": total,
@@ -1229,50 +1237,16 @@ fn find_affected_tests(
     }))
 }
 
-fn collect_test_files(
-    conn: &Connection,
-    node_id: i64,
-    seen: &mut HashSet<String>,
-    seen_order: &mut Vec<String>,
-) -> Result<()> {
-    for edge in store::get_incoming_edges(conn, node_id)? {
-        if edge.edge_type_name != "test_covers" {
-            continue;
-        }
-        let Some((node_type, ref_id)) = store::get_node_ref(conn, edge.source_node_id)? else {
-            continue;
-        };
-        let file_id = if node_type == "file" {
-            Some(ref_id)
-        } else if node_type == "symbol" {
-            store::get_symbol_by_id(conn, ref_id)?.map(|s| s.file_id)
-        } else {
-            None
-        };
-        if let Some(file_id) = file_id {
-            if let Some(f) = store::get_files_by_ids(conn, &[file_id])?
-                .into_iter()
-                .next()
-            {
-                if seen.insert(f.path.clone()) {
-                    seen_order.push(f.path);
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
 fn detect_breaking_changes(
     conn: &Connection,
     target_path: &str,
     scoped: Option<&[String]>,
 ) -> Result<Vec<Value>> {
-    let Some(file) = store::get_file_exact(conn, target_path)?.into_iter().next() else {
+    let Some(file) = store::get_file_exact(conn, target_path)? else {
         return Ok(Vec::new());
     };
     let symbols = store::get_symbols_by_file_byte(conn, file.id)?;
-    let mut breaking: Vec<(i64, Value)> = Vec::new();
+    let mut exported_symbols = Vec::new();
     for sym in &symbols {
         let Some(raw) = sym.metadata.as_deref() else {
             continue;
@@ -1292,33 +1266,47 @@ fn detect_breaking_changes(
                 continue;
             }
         }
-        let Some(node_id) = store::get_node_id(conn, "symbol", sym.id)? else {
+        exported_symbols.push(sym);
+    }
+    if exported_symbols.is_empty() {
+        return Ok(Vec::new());
+    }
+    let symbol_ids: Vec<i64> = exported_symbols.iter().map(|s| s.id).collect();
+    let node_map = store::get_node_ids_for_symbols(conn, &symbol_ids)?;
+    let node_ids: Vec<i64> = node_map.values().copied().collect();
+    let mut edges_by_node: HashMap<i64, Vec<NavEdge>> = HashMap::new();
+    for edge in store::get_incoming_edges_batch(conn, &node_ids)? {
+        if edge.edge_type_name == "test_covers" {
+            continue;
+        }
+        edges_by_node
+            .entry(edge.target_node_id)
+            .or_default()
+            .push(edge);
+    }
+    let mut source_set: HashSet<i64> = HashSet::new();
+    for edges in edges_by_node.values() {
+        for edge in edges {
+            source_set.insert(edge.source_node_id);
+        }
+    }
+    let source_ids: Vec<i64> = source_set.into_iter().collect();
+    let node_paths = store::get_node_file_paths(conn, &source_ids)?;
+
+    let mut breaking: Vec<(i64, Value)> = Vec::new();
+    for sym in exported_symbols {
+        let Some(node_id) = node_map.get(&sym.id) else {
             continue;
         };
         let mut consumer_files: Vec<String> = Vec::new();
         let mut consumer_set: HashSet<String> = HashSet::new();
-        for edge in store::get_incoming_edges(conn, node_id)? {
-            if edge.edge_type_name == "test_covers" {
-                continue;
-            }
-            let Some((node_type, ref_id)) = store::get_node_ref(conn, edge.source_node_id)? else {
-                continue;
-            };
-            let file_id = if node_type == "symbol" {
-                store::get_symbol_by_id(conn, ref_id)?.map(|s| s.file_id)
-            } else if node_type == "file" {
-                Some(ref_id)
-            } else {
-                None
-            };
-            if let Some(file_id) = file_id {
-                if let Some(f) = store::get_files_by_ids(conn, &[file_id])?
-                    .into_iter()
-                    .next()
-                {
-                    if f.path != target_path && consumer_set.insert(f.path.clone()) {
-                        consumer_files.push(f.path);
-                    }
+        if let Some(edges) = edges_by_node.get(node_id) {
+            for edge in edges {
+                let Some(path) = node_paths.get(&edge.source_node_id) else {
+                    continue;
+                };
+                if path != target_path && consumer_set.insert(path.clone()) {
+                    consumer_files.push(path.clone());
                 }
             }
         }
@@ -1468,42 +1456,33 @@ fn get_pennant_impact(conn: &Connection, name: &str) -> Result<Option<Value>> {
     let mut defined_in: Vec<Value> = Vec::new();
     let mut checked_by: Vec<Value> = Vec::new();
     let mut gated_routes: Vec<Value> = Vec::new();
-    for edge_type in [
-        "feature_defined_in",
-        "feature_checked_by",
-        "feature_gates_route",
-    ] {
-        for edge in store::get_edges_by_type(conn, edge_type)? {
-            let Some(raw) = edge.metadata.as_deref() else {
-                continue;
-            };
-            let Ok(Value::Object(meta)) = serde_json::from_str::<Value>(raw) else {
-                continue;
-            };
-            if meta.get("featureName").and_then(Value::as_str) != Some(name) {
-                continue;
+    for edge in store::get_feature_edges(conn, name)? {
+        let Some(raw) = edge.metadata.as_deref() else {
+            continue;
+        };
+        let Ok(Value::Object(meta)) = serde_json::from_str::<Value>(raw) else {
+            continue;
+        };
+        if meta.get("featureName").and_then(Value::as_str) != Some(name) {
+            continue;
+        }
+        let file_path = meta
+            .get("filePath")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let line = meta.get("line").and_then(Value::as_i64).unwrap_or(0);
+        match edge.edge_type_name.as_str() {
+            "feature_defined_in" => defined_in.push(json!({ "filePath": file_path, "line": line })),
+            "feature_checked_by" => {
+                let usage = meta
+                    .get("usageType")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                checked_by.push(json!({ "filePath": file_path, "line": line, "usageType": usage }));
             }
-            let file_path = meta
-                .get("filePath")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let line = meta.get("line").and_then(Value::as_i64).unwrap_or(0);
-            match edge_type {
-                "feature_defined_in" => {
-                    defined_in.push(json!({ "filePath": file_path, "line": line }))
-                }
-                "feature_checked_by" => {
-                    let usage = meta
-                        .get("usageType")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_string();
-                    checked_by
-                        .push(json!({ "filePath": file_path, "line": line, "usageType": usage }));
-                }
-                _ => gated_routes.push(json!({ "filePath": file_path, "line": line })),
-            }
+            _ => gated_routes.push(json!({ "filePath": file_path, "line": line })),
         }
     }
     if defined_in.is_empty() && checked_by.is_empty() && gated_routes.is_empty() {

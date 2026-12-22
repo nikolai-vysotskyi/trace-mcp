@@ -564,14 +564,16 @@ fn create_session_response(
 ) -> HttpResponse {
     let rpc_id = extract_rpc_id(Some(body));
     let projects: Vec<String> = state.registry.roots();
-    let tracked_clients: Vec<TrackedClient> = state
-        .clients_list()
-        .into_iter()
-        .map(|client| TrackedClient {
-            name: client.name,
-            project: client.project,
-        })
-        .collect();
+    let tracked_clients: Vec<TrackedClient> = {
+        let guard = state.clients.lock().unwrap_or_else(|e| e.into_inner());
+        guard
+            .iter()
+            .map(|client| TrackedClient {
+                name: client.name.clone(),
+                project: client.project.clone(),
+            })
+            .collect()
+    };
     let resolution = resolve_project_for_mcp_request(ResolveProjectArgs {
         query_project: request.query_param("project"),
         header_project: request.header("x-trace-project"),
@@ -785,20 +787,25 @@ fn handle_mcp_get(state: &Arc<State>, request: &HttpRequest, writer: &mut TcpStr
         return;
     }
     let ping_interval = state.config.sse_ping_interval;
-    let mut last_ping = Instant::now();
+    let mut next_ping = Instant::now() + ping_interval;
+    let wake_fd = state.wake_fd();
     let mut clean_exit = false;
     loop {
         if state.shutting_down() || sse.peer_closed() {
             clean_exit = true;
             break;
         }
-        if last_ping.elapsed() >= ping_interval {
+        if Instant::now() >= next_ping {
             if sse.send_comment("ping").is_err() {
                 break;
             }
-            last_ping = Instant::now();
+            next_ping = Instant::now() + ping_interval;
         }
-        std::thread::sleep(Duration::from_millis(50));
+        let wait = next_ping.saturating_duration_since(Instant::now());
+        let wait_ms = wait.as_millis().min(i32::MAX as u128) as i32;
+        if sse.poll_socket_or_wake(wake_fd, wait_ms) && !sse.peer_closed() {
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
     if clean_exit {
         sse.finish();
@@ -813,11 +820,11 @@ fn handle_mcp_delete(state: &Arc<State>, request: &HttpRequest) -> HttpResponse 
     let Some(session_id) = session_id else {
         return session_expired_response();
     };
-    if !state.has_session(session_id) {
-        return session_not_found_response();
+    if state.close_session(session_id, true).is_some() {
+        HttpResponse::empty(200)
+    } else {
+        session_not_found_response()
     }
-    state.close_session(session_id, true);
-    HttpResponse::empty(200)
 }
 
 #[cfg(test)]

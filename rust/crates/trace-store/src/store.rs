@@ -516,6 +516,27 @@ impl Store {
     /// shorthand ids like `src/auth.ts::AuthService` or `file::Class::method`).
     pub fn find_symbols_by_symbol_prefix(&self, prefix: &str) -> Result<Vec<SymbolRow>> {
         let pattern = format!("{}#%", escape_like(prefix));
+        // `LIKE` is ASCII case-insensitive, so a plain prefix `LIKE` cannot use
+        // the BINARY autoindex on `symbol_id`. When the prefix is ASCII we can
+        // still seek a superset range through the index: `upper(prefix)` is a
+        // lower bound for every ASCII-case variant and `lower(prefix)` with its
+        // last byte incremented is an upper bound. The `LIKE` predicate keeps
+        // exact semantics and filters any rows that only fall in the range.
+        if let Some((lower_bound, upper_bound)) = like_prefix_range_bounds(prefix) {
+            let sql = format!(
+                "SELECT {SYMBOL_COLS} FROM symbols s \
+                 WHERE s.symbol_id >= ?1 AND s.symbol_id < ?2 \
+                   AND s.symbol_id LIKE ?3 ESCAPE '\\' \
+                 ORDER BY s.id LIMIT 10"
+            );
+            let mut stmt = self.conn.prepare_cached(&sql).map_err(TraceError::db)?;
+            let rows = stmt
+                .query_map(params![lower_bound, upper_bound, pattern], |row| {
+                    map_symbol_offset(row, 0)
+                })
+                .map_err(TraceError::db)?;
+            return collect_rows(rows);
+        }
         let sql = format!(
             "SELECT {SYMBOL_COLS} FROM symbols s WHERE s.symbol_id LIKE ?1 ESCAPE '\\' \
              ORDER BY s.id LIMIT 10"
@@ -1576,11 +1597,20 @@ impl Store {
         limit: usize,
         offset: usize,
     ) -> Result<SearchOutcome> {
-        let match_expr = tokens
-            .iter()
-            .map(|t| format!("\"{}\"", t.replace('"', "\"\"")))
-            .collect::<Vec<_>>()
-            .join(" OR ");
+        let mut match_expr = String::new();
+        for (i, t) in tokens.iter().enumerate() {
+            if i > 0 {
+                match_expr.push_str(" OR ");
+            }
+            match_expr.push('"');
+            for ch in t.chars() {
+                if ch == '"' {
+                    match_expr.push('"');
+                }
+                match_expr.push(ch);
+            }
+            match_expr.push('"');
+        }
 
         let mut where_sql = String::from("symbols_fts MATCH ?");
         let mut values: Vec<Value> = vec![Value::Text(match_expr)];
@@ -1598,11 +1628,14 @@ impl Store {
             values.push(Value::Text(pattern.clone()));
         }
 
-        let total_sql = format!(
-            "SELECT COUNT(*) FROM symbols_fts \
-             JOIN symbols s ON s.id = symbols_fts.rowid \
-             JOIN files f ON f.id = s.file_id WHERE {where_sql}"
-        );
+        let mut count_from = String::from("symbols_fts");
+        if where_sql != "symbols_fts MATCH ?" {
+            count_from.push_str(" JOIN symbols s ON s.id = symbols_fts.rowid");
+            if filter.language.is_some() || filter.file_pattern.is_some() {
+                count_from.push_str(" JOIN files f ON f.id = s.file_id");
+            }
+        }
+        let total_sql = format!("SELECT COUNT(*) FROM {count_from} WHERE {where_sql}");
         let total: i64 = query_row_cached(
             &self.conn,
             &total_sql,
@@ -1682,44 +1715,93 @@ impl Store {
             values.push(Value::Text(pattern.clone()));
         }
 
+        // Fetch only the columns needed to score and order candidates; the
+        // full symbol/file rows are loaded for the requested page afterwards.
         let sql = format!(
-            "SELECT {SYMBOL_COLS}, {FILE_COLS} FROM symbols s \
+            "SELECT s.id, s.name, s.fqn, s.signature FROM symbols s \
              JOIN files f ON f.id = s.file_id WHERE {where_sql} LIMIT 5000"
         );
         let mut stmt = self.conn.prepare_cached(&sql).map_err(TraceError::db)?;
         let rows = stmt
             .query_map(params_from_iter(values.iter()), |row| {
-                let symbol = map_symbol_offset(row, 0)?;
-                let file = map_file_offset(row, SYMBOL_COL_COUNT)?;
-                Ok((symbol, file))
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                ))
             })
             .map_err(TraceError::db)?;
 
+        struct LikeCandidate {
+            id: i64,
+            name_lower: String,
+            score: f64,
+        }
+
         let query_lower = query.trim().to_ascii_lowercase();
-        let mut hits: Vec<SearchHit> = Vec::new();
+        let mut candidates: Vec<LikeCandidate> = Vec::new();
         for row in rows {
-            let (symbol, file) = row.map_err(TraceError::db)?;
-            let score = like_score(&symbol, &query_lower);
-            hits.push(SearchHit {
-                symbol,
-                file,
+            let (id, mut name_lower, fqn, signature) = row.map_err(TraceError::db)?;
+            name_lower.make_ascii_lowercase();
+            let score = like_score_lower(
+                &name_lower,
+                fqn.as_deref(),
+                signature.as_deref(),
+                &query_lower,
+            );
+            candidates.push(LikeCandidate {
+                id,
+                name_lower,
                 score,
             });
         }
-        hits.sort_by(|a, b| {
+        candidates.sort_by(|a, b| {
             b.score
                 .partial_cmp(&a.score)
                 .unwrap_or(std::cmp::Ordering::Equal)
-                .then_with(|| {
-                    a.symbol
-                        .name
-                        .to_ascii_lowercase()
-                        .cmp(&b.symbol.name.to_ascii_lowercase())
-                })
-                .then_with(|| a.symbol.id.cmp(&b.symbol.id))
+                .then_with(|| a.name_lower.cmp(&b.name_lower))
+                .then_with(|| a.id.cmp(&b.id))
         });
-        let total = hits.len();
-        let hits = hits.into_iter().skip(offset).take(limit).collect();
+        let total = candidates.len();
+        let page: Vec<(i64, f64)> = candidates
+            .iter()
+            .skip(offset)
+            .take(limit)
+            .map(|c| (c.id, c.score))
+            .collect();
+        if page.is_empty() {
+            return Ok(SearchOutcome {
+                hits: Vec::new(),
+                total,
+            });
+        }
+        let page_ids: Vec<i64> = page.iter().map(|(id, _)| *id).collect();
+        let mut symbol_map = crate::search::get_symbols_by_ids(&self.conn, &page_ids)?;
+        let mut file_ids: Vec<i64> = Vec::new();
+        let mut seen_files = HashSet::new();
+        for (id, _) in &page {
+            if let Some(symbol) = symbol_map.get(id) {
+                if seen_files.insert(symbol.file_id) {
+                    file_ids.push(symbol.file_id);
+                }
+            }
+        }
+        let file_map = crate::search::get_files_by_ids(&self.conn, &file_ids)?;
+        let mut hits = Vec::with_capacity(page.len());
+        for (id, score) in page {
+            let Some(symbol) = symbol_map.remove(&id) else {
+                continue;
+            };
+            let Some(file) = file_map.get(&symbol.file_id) else {
+                continue;
+            };
+            hits.push(SearchHit {
+                symbol,
+                file: file.clone(),
+                score,
+            });
+        }
         Ok(SearchOutcome { hits, total })
     }
 
@@ -2485,27 +2567,73 @@ pub(crate) fn escape_like(input: &str) -> String {
         .replace('_', "\\_")
 }
 
-fn like_score(symbol: &SymbolRow, query_lower: &str) -> f64 {
-    let name = symbol.name.to_ascii_lowercase();
-    if name == query_lower {
+/// Superset range bounds for an ASCII prefix matched case-insensitively (the
+/// default `LIKE` behavior). Returns `(lower, upper)` such that every string
+/// whose first `prefix.len()` bytes equal `prefix` under ASCII case folding
+/// lies in `[lower, upper)`, or `None` when the prefix needs the plain scan.
+fn like_prefix_range_bounds(prefix: &str) -> Option<(String, String)> {
+    if prefix.is_empty() || !prefix.is_ascii() {
+        return None;
+    }
+    let last = *prefix.as_bytes().last()?;
+    if last >= 0x7F {
+        return None;
+    }
+    let lower_bound = prefix.to_ascii_uppercase();
+    let mut lower = prefix.as_bytes().to_vec();
+    lower.make_ascii_lowercase();
+    let mut upper = lower;
+    *upper.last_mut()? += 1;
+    let upper_bound = String::from_utf8(upper).ok()?;
+    Some((lower_bound, upper_bound))
+}
+
+/// Allocation-free ASCII case-insensitive substring test equivalent to
+/// `haystack.to_ascii_lowercase().contains(needle_lower)`.
+fn contains_ascii_lower(haystack: &str, needle_lower: &str) -> bool {
+    let needle = needle_lower.as_bytes();
+    if needle.is_empty() {
+        return true;
+    }
+    let hay = haystack.as_bytes();
+    if needle.len() > hay.len() {
+        return false;
+    }
+    let first = needle[0];
+    let first_upper = first.to_ascii_uppercase();
+    let last_start = hay.len() - needle.len();
+    let mut start = 0;
+    while start <= last_start {
+        let byte = hay[start];
+        if (byte == first || byte == first_upper)
+            && hay[start..start + needle.len()].eq_ignore_ascii_case(needle)
+        {
+            return true;
+        }
+        start += 1;
+    }
+    false
+}
+
+fn like_score_lower(
+    name_lower: &str,
+    fqn: Option<&str>,
+    signature: Option<&str>,
+    query_lower: &str,
+) -> f64 {
+    if name_lower == query_lower {
         return 10.0;
     }
-    if name.starts_with(query_lower) {
+    if name_lower.starts_with(query_lower) {
         return 6.0;
     }
-    if name.contains(query_lower) {
+    if name_lower.contains(query_lower) {
         return 4.0;
     }
-    let fqn = symbol.fqn.as_deref().unwrap_or("").to_ascii_lowercase();
-    if fqn.contains(query_lower) {
+    if fqn.is_some_and(|fqn| contains_ascii_lower(fqn, query_lower)) {
         return 2.5;
     }
-    let signature = symbol
-        .signature
-        .as_deref()
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    if signature.contains(query_lower) {
+    if signature.is_some_and(|signature| contains_ascii_lower(signature, query_lower)) {
         return 1.5;
     }
     0.5
@@ -3087,6 +3215,306 @@ mod tests {
                 .unwrap()
                 .metadata,
             None
+        );
+    }
+
+    fn insert_test_symbol(
+        store: &Store,
+        file_id: i64,
+        symbol_id: &str,
+        name: &str,
+        kind: &str,
+        fqn: Option<&str>,
+        signature: Option<&str>,
+    ) {
+        store
+            .insert_symbol(
+                file_id,
+                RawSymbol {
+                    symbol_id: Some(symbol_id.into()),
+                    name: name.into(),
+                    kind: kind.into(),
+                    fqn: fqn.map(Into::into),
+                    signature: signature.map(Into::into),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn search_like_preserves_scores_ordering_and_pagination() {
+        let store = Store::open_in_memory().unwrap();
+        let file_id = store
+            .insert_file("src/a.ts", Some("typescript"), None, None, None, None)
+            .unwrap();
+        insert_test_symbol(
+            &store,
+            file_id,
+            "src/a.ts::Login#function",
+            "Login",
+            "function",
+            None,
+            None,
+        );
+        insert_test_symbol(
+            &store,
+            file_id,
+            "src/a.ts::loginHelper#function",
+            "loginHelper",
+            "function",
+            None,
+            None,
+        );
+        insert_test_symbol(
+            &store,
+            file_id,
+            "src/a.ts::doLogin#function",
+            "doLogin",
+            "function",
+            None,
+            None,
+        );
+        insert_test_symbol(
+            &store,
+            file_id,
+            "src/a.ts::Other#function",
+            "Other",
+            "function",
+            Some("pkg.login"),
+            None,
+        );
+        insert_test_symbol(
+            &store,
+            file_id,
+            "src/a.ts::Sig#function",
+            "Sig",
+            "function",
+            None,
+            Some("fn login()"),
+        );
+        insert_test_symbol(
+            &store,
+            file_id,
+            "src/a.ts::NoMatch#function",
+            "NoMatch",
+            "function",
+            None,
+            None,
+        );
+
+        let tokens = vec!["login".to_string()];
+        let outcome = store
+            .search_like(&tokens, "login", &SearchFilter::default(), 20, 0)
+            .unwrap();
+        assert_eq!(outcome.total, 5);
+        let names: Vec<(&str, f64)> = outcome
+            .hits
+            .iter()
+            .map(|hit| (hit.symbol.name.as_str(), hit.score))
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                ("Login", 10.0),
+                ("loginHelper", 6.0),
+                ("doLogin", 4.0),
+                ("Other", 2.5),
+                ("Sig", 1.5),
+            ]
+        );
+
+        // Pagination keeps the same order and reports the unpaginated total.
+        let page = store
+            .search_like(&tokens, "login", &SearchFilter::default(), 2, 1)
+            .unwrap();
+        assert_eq!(page.total, 5);
+        let page_names: Vec<&str> = page
+            .hits
+            .iter()
+            .map(|hit| hit.symbol.name.as_str())
+            .collect();
+        assert_eq!(page_names, vec!["loginHelper", "doLogin"]);
+
+        // Ties order by ASCII-lowercased name, then row id.
+        let file_b = store
+            .insert_file("src/b.ts", Some("typescript"), None, None, None, None)
+            .unwrap();
+        insert_test_symbol(
+            &store,
+            file_id,
+            "src/a.ts::Zed#function",
+            "Zed",
+            "function",
+            Some("pkg.login"),
+            None,
+        );
+        insert_test_symbol(
+            &store,
+            file_b,
+            "src/b.ts::alpha#function",
+            "alpha",
+            "function",
+            Some("pkg.login"),
+            None,
+        );
+        let tied = store
+            .search_like(&tokens, "login", &SearchFilter::default(), 20, 0)
+            .unwrap();
+        let tied_names: Vec<&str> = tied
+            .hits
+            .iter()
+            .filter(|hit| hit.score == 2.5)
+            .map(|hit| hit.symbol.name.as_str())
+            .collect();
+        assert_eq!(tied_names, vec!["alpha", "Other", "Zed"]);
+    }
+
+    #[test]
+    fn search_fts_total_survives_empty_page() {
+        let store = Store::open_in_memory().unwrap();
+        let file_id = store
+            .insert_file("src/a.ts", Some("typescript"), None, None, None, None)
+            .unwrap();
+        insert_test_symbol(
+            &store,
+            file_id,
+            "src/a.ts::login#function",
+            "login",
+            "function",
+            Some("auth.login"),
+            None,
+        );
+        insert_test_symbol(
+            &store,
+            file_id,
+            "src/a.ts::other#function",
+            "other",
+            "function",
+            Some("other.login"),
+            None,
+        );
+        let tokens = vec!["login".to_string()];
+        let filter = SearchFilter::default();
+
+        let some = store.search_fts(&tokens, &filter, 1, 0).unwrap();
+        assert_eq!(some.total, 2);
+        assert_eq!(some.hits.len(), 1);
+
+        // Empty page because offset is past the matches still returns total.
+        let past = store.search_fts(&tokens, &filter, 10, 10).unwrap();
+        assert!(past.hits.is_empty());
+        assert_eq!(past.total, 2);
+
+        // Limit zero also falls back to the count-only query.
+        let zero = store.search_fts(&tokens, &filter, 0, 0).unwrap();
+        assert!(zero.hits.is_empty());
+        assert_eq!(zero.total, 2);
+    }
+
+    #[test]
+    fn find_symbols_by_symbol_prefix_matches_like_semantics() {
+        let store = Store::open_in_memory().unwrap();
+        let file_id = store
+            .insert_file("src/a.ts", Some("typescript"), None, None, None, None)
+            .unwrap();
+        insert_test_symbol(
+            &store,
+            file_id,
+            "src/auth.ts::AuthService#class",
+            "AuthService",
+            "class",
+            None,
+            None,
+        );
+        insert_test_symbol(
+            &store,
+            file_id,
+            "SRC/Auth.ts::authservice#class",
+            "authservice",
+            "class",
+            None,
+            None,
+        );
+        insert_test_symbol(
+            &store,
+            file_id,
+            "src/auth.ts::AuthServiceExtra#class",
+            "AuthServiceExtra",
+            "class",
+            None,
+            None,
+        );
+        insert_test_symbol(
+            &store,
+            file_id,
+            "src/a_b.ts::foo#function",
+            "foo",
+            "function",
+            None,
+            None,
+        );
+        insert_test_symbol(
+            &store,
+            file_id,
+            "src/aXb.ts::foo#function",
+            "foo",
+            "function",
+            None,
+            None,
+        );
+        insert_test_symbol(
+            &store,
+            file_id,
+            "src/z.ts::Zoo#class",
+            "Zoo",
+            "class",
+            None,
+            None,
+        );
+        insert_test_symbol(
+            &store,
+            file_id,
+            "src/é.ts::Café#function",
+            "Café",
+            "function",
+            None,
+            None,
+        );
+
+        let ids = |prefix: &str| -> Vec<String> {
+            store
+                .find_symbols_by_symbol_prefix(prefix)
+                .unwrap()
+                .into_iter()
+                .map(|row| row.symbol_id)
+                .collect()
+        };
+
+        assert_eq!(
+            ids("src/auth.ts::AuthService"),
+            vec![
+                "src/auth.ts::AuthService#class".to_string(),
+                "SRC/Auth.ts::authservice#class".to_string(),
+            ]
+        );
+        // Case-insensitive prefix and a prefix ending in `z` (upper bound `{`).
+        assert!(
+            ids("SRC/AUTH.TS::AUTHSERVICE").contains(&"src/auth.ts::AuthService#class".to_string())
+        );
+        assert_eq!(
+            ids("src/z.ts::zoo"),
+            vec!["src/z.ts::Zoo#class".to_string()]
+        );
+        // `_` is literal, not a LIKE wildcard.
+        assert_eq!(
+            ids("src/a_b.ts::foo"),
+            vec!["src/a_b.ts::foo#function".to_string()]
+        );
+        // Non-ASCII prefixes take the plain LIKE path and still match ASCII case.
+        assert_eq!(
+            ids("src/é.ts::café"),
+            vec!["src/é.ts::Café#function".to_string()]
         );
     }
 }
