@@ -6,11 +6,7 @@
         "properties": {
           "detail_level": {
             "description": "Output verbosity. \"minimal\" saves ~40-60% tokens (drops scores, fqn, signatures, summaries). Use to pick a candidate before get_symbol. Default: \"default\".",
-            "enum": [
-              "minimal",
-              "default",
-              "full"
-            ],
+            "enum": ["minimal", "default", "full"],
             "type": "string"
           },
           "min_loc_for_nesting": {
@@ -25,11 +21,7 @@
           },
           "output_format": {
             "description": "\"json\" (default) or \"toon\" (lossless, 30-60% fewer tokens). \"markdown\" is unsupported here and behaves as json.",
-            "enum": [
-              "json",
-              "markdown",
-              "toon"
-            ],
+            "enum": ["json", "markdown", "toon"],
             "type": "string"
           },
           "path": {
@@ -38,9 +30,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "path"
-        ],
+        "required": ["path"],
         "type": "object"
       },
       "name": "get_outline"
@@ -85,11 +75,7 @@
           },
           "detail_level": {
             "description": "Response detail level; minimal compacts items to { name, kind, file, line }",
-            "enum": [
-              "minimal",
-              "medium",
-              "full"
-            ],
+            "enum": ["minimal", "medium", "full"],
             "type": "string"
           },
           "drill_from": {
@@ -150,13 +136,7 @@
           },
           "mode": {
             "description": "single (default): top-K. tiered: high/medium/low buckets. drill: scoped to drill_from. flat: raw FTS. get: exact lookup. Omit to auto-pick. (Rust slice supports single and flat.)",
-            "enum": [
-              "single",
-              "tiered",
-              "drill",
-              "flat",
-              "get"
-            ],
+            "enum": ["single", "tiered", "drill", "flat", "get"],
             "type": "string"
           },
           "offset": {
@@ -167,11 +147,7 @@
           },
           "output_format": {
             "description": "\"json\" (default) or \"toon\" (30-60% fewer tokens). TOON encoding is not ported yet; the slice answers JSON.",
-            "enum": [
-              "json",
-              "toon",
-              "markdown"
-            ],
+            "enum": ["json", "toon", "markdown"],
             "type": "string"
           },
           "query": {
@@ -186,12 +162,7 @@
           },
           "semantic": {
             "description": "auto (default): hybrid if AI available. on: force hybrid. off: lexical-only. only: pure vector. Non-\"off\" needs an AI provider. (Rust slice: lexical only; auto behaves as off.)",
-            "enum": [
-              "auto",
-              "on",
-              "off",
-              "only"
-            ],
+            "enum": ["auto", "on", "off", "only"],
             "type": "string"
           },
           "semantic_weight": {
@@ -201,9 +172,7 @@
             "type": "number"
           }
         },
-        "required": [
-          "query"
-        ],
+        "required": ["query"],
         "type": "object"
       },
       "name": "search"
@@ -224,9 +193,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "symbol_id"
-        ],
+        "required": ["symbol_id"],
         "type": "object"
       },
       "name": "get_related_symbols"
@@ -295,10 +262,7 @@
         "properties": {
           "focus": {
             "description": "\"symbols\" (default) fits requested bodies first; \"balanced\" splits budget by group.",
-            "enum": [
-              "symbols",
-              "balanced"
-            ],
+            "enum": ["symbols", "balanced"],
             "type": "string"
           },
           "fqn": {
@@ -322,10 +286,7 @@
           },
           "output_format": {
             "description": "Output format (default json).",
-            "enum": [
-              "json",
-              "markdown"
-            ],
+            "enum": ["json", "markdown"],
             "type": "string"
           },
           "symbol_id": {
@@ -359,20 +320,12 @@
         "properties": {
           "detail_level": {
             "description": "Output verbosity. \"minimal\" saves ~40-60% tokens (drops scores, fqn, signatures, summaries). Use to pick a candidate before get_symbol. Default: \"default\".",
-            "enum": [
-              "minimal",
-              "default",
-              "full"
-            ],
+            "enum": ["minimal", "default", "full"],
             "type": "string"
           },
           "focus": {
             "description": "Context strategy: minimal (fast, essential only), broad (default, wide net), deep (follow full execution chains)",
-            "enum": [
-              "minimal",
-              "broad",
-              "deep"
-            ],
+            "enum": ["minimal", "broad", "deep"],
             "type": "string"
           },
           "include_tests": {
@@ -381,10 +334,7 @@
           },
           "output_format": {
             "description": "\"json\" (default, structured fields) or \"markdown\" (single LLM-optimized document with code fences, ~15-20% cheaper).",
-            "enum": [
-              "json",
-              "markdown"
-            ],
+            "enum": ["json", "markdown"],
             "type": "string"
           },
           "task": {
@@ -400,9 +350,7 @@
             "type": "integer"
           }
         },
-        "required": [
-          "task"
-        ],
+        "required": ["task"],
         "type": "object"
       },
       "name": "get_task_context"
@@ -423,11 +371,7 @@
           },
           "output_format": {
             "description": "Output format: \"json\" (default), \"markdown\" (tool-specific), or \"toon\" (30-60% fewer tokens on tabular data).",
-            "enum": [
-              "json",
-              "markdown",
-              "toon"
-            ],
+            "enum": ["json", "markdown", "toon"],
             "type": "string"
           },
           "since": {
@@ -462,9 +406,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "name"
-        ],
+        "required": ["name"],
         "type": "object"
       },
       "name": "get_type_hierarchy"
@@ -479,9 +421,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "name"
-        ],
+        "required": ["name"],
         "type": "object"
       },
       "name": "get_implementations"
@@ -3541,11 +3481,7 @@
           },
           "postprocess": {
             "description": "Postprocess level. full = everything (default). minimal = skips LSP/env/snapshots. none = also skips edge resolution.",
-            "enum": [
-              "full",
-              "minimal",
-              "none"
-            ],
+            "enum": ["full", "minimal", "none"],
             "type": "string"
           }
         },
@@ -3604,17 +3540,11 @@
         "properties": {
           "mode": {
             "description": "Repair mode — see tool description for what each mode does.",
-            "enum": [
-              "drop-orphans",
-              "drop-vec",
-              "rebuild-fts"
-            ],
+            "enum": ["drop-orphans", "drop-vec", "rebuild-fts"],
             "type": "string"
           }
         },
-        "required": [
-          "mode"
-        ],
+        "required": ["mode"],
         "type": "object"
       },
       "name": "repair_index"
@@ -3636,9 +3566,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "file_path"
-        ],
+        "required": ["file_path"],
         "type": "object"
       },
       "name": "register_edit"
@@ -3655,13 +3583,7 @@
         "properties": {
           "intent": {
             "description": "Explicit intent override. Wins over keyword inference from `task`.",
-            "enum": [
-              "understand",
-              "review",
-              "refactor",
-              "debug",
-              "add_feature"
-            ],
+            "enum": ["understand", "review", "refactor", "debug", "add_feature"],
             "type": "string"
           },
           "task": {
@@ -3772,10 +3694,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "project",
-          "tool"
-        ],
+        "required": ["project", "tool"],
         "type": "object"
       },
       "name": "call_project_tool"
@@ -3803,11 +3722,7 @@
           },
           "output_format": {
             "description": "Output format: \"json\" (default), \"markdown\" (tool-specific), or \"toon\" (30-60% fewer tokens on tabular data).",
-            "enum": [
-              "json",
-              "markdown",
-              "toon"
-            ],
+            "enum": ["json", "markdown", "toon"],
             "type": "string"
           },
           "since_days": {
@@ -3845,11 +3760,7 @@
           },
           "output_format": {
             "description": "Output format: \"json\" (default), \"markdown\" (tool-specific), or \"toon\" (30-60% fewer tokens on tabular data).",
-            "enum": [
-              "json",
-              "markdown",
-              "toon"
-            ],
+            "enum": ["json", "markdown", "toon"],
             "type": "string"
           },
           "since_days": {
@@ -3895,11 +3806,7 @@
           },
           "mode": {
             "description": "Detection algorithm (default: multi-signal)",
-            "enum": [
-              "multi-signal",
-              "reachability",
-              "exports_only"
-            ],
+            "enum": ["multi-signal", "reachability", "exports_only"],
             "type": "string"
           },
           "threshold": {
@@ -3929,10 +3836,7 @@
           },
           "output_format": {
             "description": "\"json\" (default, native finding shape) or \"sarif\" (2.1.0 log) for GitHub/GitLab/Azure code-scanning ingestion.",
-            "enum": [
-              "json",
-              "sarif"
-            ],
+            "enum": ["json", "sarif"],
             "type": "string"
           },
           "rules": {
@@ -3961,18 +3865,11 @@
           },
           "severity_threshold": {
             "description": "Minimum severity to report (default: low)",
-            "enum": [
-              "critical",
-              "high",
-              "medium",
-              "low"
-            ],
+            "enum": ["critical", "high", "medium", "low"],
             "type": "string"
           }
         },
-        "required": [
-          "rules"
-        ],
+        "required": ["rules"],
         "type": "object"
       },
       "name": "scan_security"
@@ -4020,20 +3917,12 @@
           },
           "output_format": {
             "description": "\"json\" (default, native finding shape) or \"sarif\" (2.1.0 log) for code-scanning ingestion.",
-            "enum": [
-              "json",
-              "sarif"
-            ],
+            "enum": ["json", "sarif"],
             "type": "string"
           },
           "severity_threshold": {
             "description": "Minimum severity to report (default: low)",
-            "enum": [
-              "critical",
-              "high",
-              "medium",
-              "low"
-            ],
+            "enum": ["critical", "high", "medium", "low"],
             "type": "string"
           }
         },
@@ -4054,12 +3943,7 @@
           "category": {
             "description": "Categories to scan (default: all)",
             "items": {
-              "enum": [
-                "todo_comment",
-                "empty_function",
-                "hardcoded_value",
-                "debug_artifact"
-              ],
+              "enum": ["todo_comment", "empty_function", "hardcoded_value", "debug_artifact"],
               "type": "string"
             },
             "type": "array"
@@ -4076,11 +3960,7 @@
           },
           "priority_threshold": {
             "description": "Minimum priority to report (default: low)",
-            "enum": [
-              "high",
-              "medium",
-              "low"
-            ],
+            "enum": ["high", "medium", "low"],
             "type": "string"
           },
           "scope": {
@@ -4215,11 +4095,7 @@
         "properties": {
           "format": {
             "description": "Output format (default: json)",
-            "enum": [
-              "cyclonedx",
-              "spdx",
-              "json"
-            ],
+            "enum": ["cyclonedx", "spdx", "json"],
             "type": "string"
           },
           "include_dev": {
@@ -4247,14 +4123,7 @@
         "properties": {
           "category": {
             "description": "Filter by artifact category (default: all)",
-            "enum": [
-              "database",
-              "api",
-              "infra",
-              "ci",
-              "config",
-              "all"
-            ],
+            "enum": ["database", "api", "infra", "ci", "config", "all"],
             "type": "string"
           },
           "limit": {
@@ -4309,9 +4178,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "package"
-        ],
+        "required": ["package"],
         "type": "object"
       },
       "name": "plan_batch_change"
@@ -4345,20 +4212,12 @@
           },
           "output_format": {
             "description": "Output format: \"json\" (default), \"markdown\" (tool-specific), or \"toon\" (30-60% fewer tokens on tabular data).",
-            "enum": [
-              "json",
-              "markdown",
-              "toon"
-            ],
+            "enum": ["json", "markdown", "toon"],
             "type": "string"
           },
           "sort_by": {
             "description": "Sort by metric (default: cyclomatic)",
-            "enum": [
-              "cyclomatic",
-              "nesting",
-              "params"
-            ],
+            "enum": ["cyclomatic", "nesting", "params"],
             "type": "string"
           }
         },
@@ -4388,10 +4247,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "symbol_id",
-          "target_name"
-        ],
+        "required": ["symbol_id", "target_name"],
         "type": "object"
       },
       "name": "check_rename"
