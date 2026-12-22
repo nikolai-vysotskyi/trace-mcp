@@ -86,6 +86,7 @@ fn f4_tools_list_matches_manifest_contract() {
         }))
         .unwrap();
     let tools = response["result"]["tools"].as_array().unwrap();
+    // WP-C registers the 10 navigation tools first; WP-F4 appends after.
     assert_eq!(
         &tools[..3]
             .iter()
@@ -93,7 +94,7 @@ fn f4_tools_list_matches_manifest_contract() {
             .collect::<Vec<_>>(),
         &["get_outline", "get_symbol", "search"]
     );
-    let f4: Vec<Value> = tools[3..].to_vec();
+    let f4: Vec<Value> = tools[10..].to_vec();
     assert_eq!(f4.len(), 59);
     for tool in &f4 {
         assert!(tool["description"].as_str().unwrap().len() > 40);
