@@ -1,0 +1,1546 @@
+{
+  "tools": [
+    {
+      "description": "Mine Claude Code / Claw Code session logs for architectural decisions, tech choices, bug root causes, and preferences. Strategies: \"regex\" (default, free, ~20-40% recall), \"llm\" (higher recall, costs tokens), \"hybrid\" (regex + LLM safety net). Skips already-mined sessions unless force=true. Mutates the decision store; idempotent. Returns JSON: { mined, decisions_extracted, sessions_processed, strategy?, llm_sessions?, llm_decisions_extracted? }.",
+      "inputSchema": {
+        "properties": {
+          "force": {
+            "description": "Re-mine already processed sessions (default: false)",
+            "type": "boolean"
+          },
+          "incremental_cursor": {
+            "description": "Per-call override for `memory.mining.incrementalCursor`. true (default) reuses byte-offset cursors for appended turns; false falls back to legacy mined/unmined semantics.",
+            "type": "boolean"
+          },
+          "min_confidence": {
+            "description": "Legacy reject floor — drops decisions below this. Superseded by reject_threshold; kept for back-compat.",
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          },
+          "project_root": {
+            "description": "Only mine sessions for this project path (default: all projects)",
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "reject_threshold": {
+            "description": "Reject floor (default: config decisions.reject_threshold, fallback 0.45). Decisions in [reject_threshold, review_threshold) queue for review; below it, dropped.",
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          },
+          "review_threshold": {
+            "description": "Auto-approve cutoff (default: config decisions.review_threshold, fallback 0.75). Decisions ≥ this enter the active graph immediately.",
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          },
+          "strategy": {
+            "description": "Extraction strategy: regex (default, free/fast/low recall), llm (AI provider, costs tokens, higher recall), hybrid (regex + LLM safety net). Falls back to regex with a warning if no AI provider is configured.",
+            "enum": [
+              "regex",
+              "llm",
+              "hybrid"
+            ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "mine_sessions"
+    },
+    {
+      "description": "Manually record an architectural decision, tech choice, preference, or convention. Links to code symbols/files and optionally to a specific subproject for code-aware memory. Decisions have temporal validity — they can be invalidated later when they become outdated. Mutates the decision store (creates a new record). For automated extraction from session logs use mine_sessions instead. Returns JSON: { added: { id, title, type } }.",
+      "inputSchema": {
+        "properties": {
+          "content": {
+            "description": "Full decision text — reasoning, context, tradeoffs",
+            "maxLength": 5000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "file_path": {
+            "description": "File path this decision is about",
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "git_branch": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Git branch this decision belongs to. Omit to auto-detect; pass null for branch-agnostic (visible from every branch)."
+          },
+          "service_name": {
+            "description": "Subproject name this decision is about (e.g., \"auth-api\", \"user-service\")",
+            "maxLength": 256,
+            "type": "string"
+          },
+          "symbol_id": {
+            "description": "Symbol FQN this decision is about (e.g., \"src/auth/provider.ts::AuthProvider#class\")",
+            "maxLength": 512,
+            "type": "string"
+          },
+          "tags": {
+            "description": "Tags for categorization (e.g., [\"auth\", \"security\"])",
+            "items": {
+              "maxLength": 64,
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "title": {
+            "description": "Short summary of the decision",
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": {
+            "description": "Decision type",
+            "enum": [
+              "architecture_decision",
+              "tech_choice",
+              "bug_root_cause",
+              "preference",
+              "tradeoff",
+              "discovery",
+              "convention"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "content",
+          "type"
+        ],
+        "type": "object"
+      },
+      "name": "add_decision"
+    },
+    {
+      "description": "Live agent write into the decision knowledge graph. Confidence-scores the input and routes it through the memoir review queue: high-confidence rows enter the active graph immediately, mid-confidence rows queue for human approval, low-confidence rows are dropped without persistence. Per-session dedup + rate-limit. Use during a session to capture decisions in real time. For manual high-confidence writes use add_decision; for post-hoc extraction from session logs use mine_sessions. Returns JSON: { id, review_status, confidence, deduplicated? }.",
+      "inputSchema": {
+        "properties": {
+          "content": {
+            "description": "Full decision text — reasoning, context, tradeoffs",
+            "maxLength": 5000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "file_path": {
+            "description": "File path this decision is about",
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "git_branch": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Git branch this decision belongs to. Omit to auto-detect, or pass null to make it branch-agnostic."
+          },
+          "service_name": {
+            "description": "Subproject name this decision is about (e.g., \"auth-api\", \"user-service\")",
+            "maxLength": 256,
+            "type": "string"
+          },
+          "session_id": {
+            "description": "Session identifier for dedup/rate-limit (default: \"_default\")",
+            "maxLength": 256,
+            "type": "string"
+          },
+          "symbol_id": {
+            "description": "Symbol FQN this decision is about (e.g., \"src/auth/provider.ts::AuthProvider#class\")",
+            "maxLength": 512,
+            "type": "string"
+          },
+          "tags": {
+            "description": "Tags for categorization (e.g., [\"auth\", \"security\"])",
+            "items": {
+              "maxLength": 64,
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "title": {
+            "description": "Short summary of the decision",
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": {
+            "description": "Decision type",
+            "enum": [
+              "architecture_decision",
+              "tech_choice",
+              "bug_root_cause",
+              "preference",
+              "tradeoff",
+              "discovery",
+              "convention"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "content",
+          "type"
+        ],
+        "type": "object"
+      },
+      "name": "remember_decision"
+    },
+    {
+      "description": "Query the decision knowledge graph. Filter by type, subproject, code symbol, file path, tag, or time — answers \"why was this architecture chosen?\" with the actual decision record. Defaults to approved decisions; use include_pending or review_status for other tiers. Read-only. Returns JSON: { decisions: [{ id, title, type, content, tags, review_status, cluster_ids? }], clusters_summary?, total_results }. Supports `output_format: \"toon\"`.",
+      "inputSchema": {
+        "properties": {
+          "as_of": {
+            "description": "Only decisions active at this ISO timestamp",
+            "maxLength": 30,
+            "type": "string"
+          },
+          "file_path": {
+            "description": "Filter by linked file path",
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "git_branch": {
+            "description": "Branch filter: \"current\" (default), \"all\", or a branch name",
+            "maxLength": 256,
+            "type": "string"
+          },
+          "include_invalidated": {
+            "description": "Include invalidated decisions (default: false)",
+            "type": "boolean"
+          },
+          "include_pending": {
+            "description": "Also return pending review-queue decisions (default: approved only)",
+            "type": "boolean"
+          },
+          "index_only": {
+            "description": "Omit full `content` (default false) — pick ids cheaply, then pull content with `get_decision`",
+            "type": "boolean"
+          },
+          "limit": {
+            "description": "Max results (default: 50)",
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "order_by": {
+            "description": "Result ordering: \"recency\" (default), \"created_at\", or \"heat\" (popular + fresh; falls back to recency when disabled)",
+            "enum": [
+              "recency",
+              "heat",
+              "created_at"
+            ],
+            "type": "string"
+          },
+          "output_format": {
+            "description": "Output format: \"json\" (default), \"markdown\" (tool-specific), or \"toon\" (30-60% fewer tokens on tabular data).",
+            "enum": [
+              "json",
+              "markdown",
+              "toon"
+            ],
+            "type": "string"
+          },
+          "review_status": {
+            "description": "Restrict to one review tier (\"pending\" = review queue; overrides default)",
+            "enum": [
+              "pending",
+              "approved",
+              "rejected"
+            ],
+            "type": "string"
+          },
+          "search": {
+            "description": "Full-text search query (FTS5 with porter stemming)",
+            "maxLength": 500,
+            "type": "string"
+          },
+          "service_name": {
+            "description": "Filter by subproject name (e.g., \"auth-api\")",
+            "maxLength": 256,
+            "type": "string"
+          },
+          "symbol_id": {
+            "description": "Filter by linked symbol FQN",
+            "maxLength": 512,
+            "type": "string"
+          },
+          "tag": {
+            "description": "Filter by tag",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "type": {
+            "description": "Filter by decision type",
+            "enum": [
+              "architecture_decision",
+              "tech_choice",
+              "bug_root_cause",
+              "preference",
+              "tradeoff",
+              "discovery",
+              "convention"
+            ],
+            "type": "string"
+          },
+          "verification": {
+            "description": "Filter by verification verdict (implies verify=true): \"stale\" or \"ok\"",
+            "enum": [
+              "ok",
+              "symbol_missing",
+              "code_changed",
+              "stale"
+            ],
+            "type": "string"
+          },
+          "verify": {
+            "description": "Verify linked code is still fresh (default true); stale rows are flagged `stale: true`. false skips the check.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "name": "query_decisions"
+    },
+    {
+      "description": "Fetch a single decision by id, including its full `content`. Companion to query_decisions `index_only: true` (progressive disclosure): list cheaply with index_only, then pull full content on demand for the ids you care about. Read-only. Returns JSON: { decision: { id, title, content, type, tags, ... } } or { error } when not found.",
+      "inputSchema": {
+        "properties": {
+          "id": {
+            "description": "Decision id to fetch (from an index_only query).",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "verify": {
+            "description": "Staleness verification (default true). Adds `verification` + `stale` when the linked symbol was deleted/renamed or its source changed since `created_at`.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "get_decision"
+    },
+    {
+      "description": "Export decisions to JSONL or Markdown. Read-only; no schema mutations. Use for audit, sharing with external tooling, or pre-LLM digestion. JSONL emits one decision per line with `tags` parsed from the on-disk JSON column into a real array. Markdown groups by type (and by service when multi-service). Hard-capped at 5000 rows per call as a cost guard. Returns JSON: { format, content, count, scope }.",
+      "inputSchema": {
+        "properties": {
+          "format": {
+            "default": "jsonl",
+            "description": "Output format (default: jsonl).",
+            "enum": [
+              "jsonl",
+              "markdown"
+            ],
+            "type": "string"
+          },
+          "git_branch": {
+            "description": "Branch filter. \"all\" → every branch (default); any other value → that branch + branch-agnostic rows.",
+            "maxLength": 256,
+            "type": "string"
+          },
+          "include_invalidated": {
+            "description": "Include invalidated decisions (default: false).",
+            "type": "boolean"
+          },
+          "limit": {
+            "description": "Max rows to export (default: 500, hard max: 5000).",
+            "maximum": 5000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "project_root": {
+            "description": "Project root to filter by (default: server projectRoot).",
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "service_name": {
+            "description": "Filter by subproject name (e.g., \"auth-api\").",
+            "maxLength": 256,
+            "type": "string"
+          },
+          "type": {
+            "description": "Filter by decision type.",
+            "enum": [
+              "architecture_decision",
+              "tech_choice",
+              "bug_root_cause",
+              "preference",
+              "tradeoff",
+              "discovery",
+              "convention"
+            ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "export_decisions"
+    },
+    {
+      "description": "Mark a decision as no longer valid. The decision remains in the knowledge graph for historical queries but is excluded from active queries. Use when a decision is superseded or reversed. Mutates the decision store; idempotent. Returns JSON: { invalidated: { id, title, valid_until } }.",
+      "inputSchema": {
+        "properties": {
+          "id": {
+            "description": "Decision ID to invalidate",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "valid_until": {
+            "description": "ISO timestamp when decision became invalid (default: now)",
+            "maxLength": 30,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "invalidate_decision"
+    },
+    {
+      "description": "Approve a decision currently in the memoir-style review queue (review_status=\"pending\"). Sets review_status=\"approved\" so the row appears in default query_decisions results. Mutates the decision store; idempotent (re-approving an already-approved row is a no-op). Pair with reject_decision to clear out the review queue. Returns JSON: { approved: { id, title, review_status } }.",
+      "inputSchema": {
+        "properties": {
+          "id": {
+            "description": "Decision ID to approve",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "approve_decision"
+    },
+    {
+      "description": "Reject a decision currently in the memoir-style review queue (review_status=\"pending\"). Sets review_status=\"rejected\" so the row is hidden from default query_decisions results but kept for audit. Mutates the decision store; idempotent. Use approve_decision for the opposite. Returns JSON: { rejected: { id, title, review_status } }.",
+      "inputSchema": {
+        "properties": {
+          "id": {
+            "description": "Decision ID to reject",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "reject_decision"
+    },
+    {
+      "description": "Decision memory, not retrieval ranking (that is `tune_weights`): re-fit decision confidence weights from accumulated review feedback (approve/reject events). Requires >= min_events reviews and at least one of each label. Mutating: when dry_run=false and the fit succeeds, persists to ~/.trace-mcp/confidence_weights.json and resets the in-memory weight cache so subsequent remember_decision calls use the new weights. Returns: { ok, reason, events_used, weights?, before?, loss_before?, loss_after?, applied }.",
+      "inputSchema": {
+        "properties": {
+          "dry_run": {
+            "description": "When true (default), compute weights without persisting to disk. Set false to apply the fit.",
+            "type": "boolean"
+          },
+          "min_events": {
+            "description": "Minimum review events before tuning will fit (default: 25, configurable via memory.weight_tuning.min_events).",
+            "maximum": 10000,
+            "minimum": 10,
+            "type": "integer"
+          },
+          "project_root": {
+            "description": "Filter review events to a specific project (default: current project root).",
+            "maxLength": 1024,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "tune_decision_weights"
+    },
+    {
+      "description": "Chronological timeline of decisions for a project, symbol, or file. Shows when decisions were made and invalidated — like git log but for architectural decisions. Read-only. Use to review decision history. Returns JSON: { timeline: [{ id, title, type, created_at, valid_until }], count }.",
+      "inputSchema": {
+        "properties": {
+          "file_path": {
+            "description": "Filter timeline to decisions about this file",
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "limit": {
+            "description": "Max entries (default: 100)",
+            "maximum": 200,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "symbol_id": {
+            "description": "Filter timeline to decisions about this symbol",
+            "maxLength": 512,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_decision_timeline"
+    },
+    {
+      "description": "Overview of the decision knowledge graph: total decisions, active/invalidated counts, breakdown by type and source. Shows how much institutional knowledge is captured. Read-only. Returns JSON: { total, active, invalidated, by_type, by_source, sessions_mined }.",
+      "inputSchema": {
+        "properties": {},
+        "type": "object"
+      },
+      "name": "get_decision_stats"
+    },
+    {
+      "description": "Recompute the L2 thematic cluster overlay over the decision store using the configured LLM. Stable cluster ids: a fresh cluster whose title matches an existing one (trigram Jaccard >=0.8) updates the existing row in place. Mutates the cluster store; idempotent. Requires an active AI provider — returns a structured error otherwise. Returns JSON: { created, updated, removed, total_after, clusters, strategy_used }.",
+      "inputSchema": {
+        "properties": {
+          "dry_run": {
+            "description": "Compute clusters but do not write to the DB (default: false).",
+            "type": "boolean"
+          },
+          "force": {
+            "description": "Drop existing clusters in scope before rebuilding (default: false).",
+            "type": "boolean"
+          },
+          "max_clusters": {
+            "description": "Hard cap on returned clusters (default: 8).",
+            "maximum": 20,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "project_root": {
+            "description": "Project root to cluster (default: current project).",
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "service_name": {
+            "description": "Filter input + scope of stored clusters to this subproject.",
+            "maxLength": 256,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "build_decision_clusters"
+    },
+    {
+      "description": "LLM-driven semantic dedup of the decision store. For each decision in scope, finds top-K similar candidates (FTS + title-trigram) and asks the LLM to merge / replace / invalidate where appropriate. Mutating; respects dry_run (default true). Requires an active AI provider. Returns: { evaluated, verdicts: [{subject_id, verdict, affected_ids}], applied_count, dry_run }.",
+      "inputSchema": {
+        "properties": {
+          "dry_run": {
+            "description": "When true (default), compute verdicts without writing. Set false to apply merges / invalidations.",
+            "type": "boolean"
+          },
+          "max_decisions": {
+            "description": "Cost guard: max subject decisions evaluated per call (default: config.memory.consolidation.defaultMaxDecisions or 50).",
+            "maximum": 500,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "min_title_similarity": {
+            "description": "Minimum trigram-title similarity for candidate consideration (default: config.memory.consolidation.defaultMinTitleSimilarity or 0.4).",
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          },
+          "project_root": {
+            "description": "Project root to consolidate (default: current project).",
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "purge_low_quality": {
+            "description": "Maintenance mode (no AI required). true invalidates active MINED/AUTO decisions failing the quality gate (truncated titles, broken-encoding summaries, non-English fragments). Respects dry_run (default true = preview). Manual decisions are never touched.",
+            "type": "boolean"
+          },
+          "same_type_only": {
+            "description": "When true, only compare decisions of the same DecisionType (more conservative; default: config or false).",
+            "type": "boolean"
+          },
+          "service_name": {
+            "description": "Filter input + scope of consolidation to this subproject.",
+            "maxLength": 256,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "consolidate_decisions"
+    },
+    {
+      "description": "List decision clusters with optional full-text filter. Each row carries a short noun-phrase title, 1-3 sentence summary, member count, and a preview of member decision titles. Use to navigate the decision store by topic instead of chronologically. Read-only. Returns JSON: { clusters, total }.",
+      "inputSchema": {
+        "properties": {
+          "limit": {
+            "description": "Max clusters to return (default: 20).",
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "order_by": {
+            "description": "Sort order. decision_count (default) = largest first; updated_at = most-recently-rebuilt first; title = alphabetical.",
+            "enum": [
+              "decision_count",
+              "updated_at",
+              "title"
+            ],
+            "type": "string"
+          },
+          "project_root": {
+            "description": "Filter by project root (default: current project).",
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "search": {
+            "description": "Full-text search across cluster title, summary, and tags (FTS5).",
+            "maxLength": 500,
+            "type": "string"
+          },
+          "service_name": {
+            "description": "Filter by subproject name.",
+            "maxLength": 256,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_decision_clusters"
+    },
+    {
+      "description": "Return the member decisions of a cluster, plus the cluster header. Use after get_decision_clusters to drill into a specific topic. Read-only. Returns JSON: { cluster, decisions }.",
+      "inputSchema": {
+        "properties": {
+          "id": {
+            "description": "Cluster id (from get_decision_clusters).",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "include_invalidated": {
+            "description": "Include invalidated decisions (default: false).",
+            "type": "boolean"
+          },
+          "limit": {
+            "description": "Max member decisions to return (default: 100).",
+            "maximum": 500,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "get_cluster_decisions"
+    },
+    {
+      "description": "Synthesise (or refresh) the project memo — a 250-400 word LLM-written orientation digest over the decision store. Skips work when fewer than `memory.memo.regenerateEveryN` decisions have been added since the last memo unless `force=true`. Requires an active AI provider — structured error otherwise.",
+      "inputSchema": {
+        "properties": {
+          "force": {
+            "description": "Regenerate unconditionally, ignoring the decisions-since-last-memo threshold (default: false).",
+            "type": "boolean"
+          },
+          "project_root": {
+            "description": "Project root to memo (default: current project).",
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "service_name": {
+            "description": "Filter input + scope of stored memo to this subproject.",
+            "maxLength": 256,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "regenerate_project_memo"
+    },
+    {
+      "description": "Index conversation content from Claude Code / Claw Code sessions for cross-session search. Stores chunked messages in FTS5 — enables \"what did we discuss about X?\" queries across all past sessions. Skips already-indexed sessions unless force=true. Mutates the session index; idempotent. Use before search_sessions. Returns JSON: { indexed, sessions_processed, chunks_stored }.",
+      "inputSchema": {
+        "properties": {
+          "force": {
+            "description": "Re-index already processed sessions (default: false)",
+            "type": "boolean"
+          },
+          "project_root": {
+            "description": "Only index sessions for this project path (default: current project)",
+            "maxLength": 1024,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "index_sessions"
+    },
+    {
+      "description": "Search across all past session conversations. Finds what was discussed, decided, or debugged in previous sessions. Full-text search with porter stemming — e.g., \"why did we switch to GraphQL\", \"auth middleware bug\", \"database migration approach\". Requires index_sessions to be run first. Read-only. Returns JSON: { results: [{ session_id, text, score }], total_results }.",
+      "inputSchema": {
+        "properties": {
+          "limit": {
+            "description": "Max results (default: 20)",
+            "maximum": 50,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "query": {
+            "description": "Search query (FTS5 with porter stemming)",
+            "maxLength": 500,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      },
+      "name": "search_sessions"
+    },
+    {
+      "description": "Compact orientation context (~300 tokens) for session start. By default returns a {stable, dynamic} split: stable content (project identity, conventions, architecture) is provider-cacheable when injected into system_prompt; dynamic content (recent activity) goes into the user message to avoid busting the system-prompt cache. Pass cache_split: false for the legacy flat shape. See `scope` to fetch cross-session activity or the project memo instead. Hard-capped by `memory.recall.timeoutMs` (default 5000 ms); on timeout returns a degraded empty payload with `degraded: true` so the agent turn never blocks on slow IO.",
+      "inputSchema": {
+        "properties": {
+          "auto_mine": {
+            "description": "Auto-mine sessions if decision store is empty (default: true)",
+            "type": "boolean"
+          },
+          "cache_split": {
+            "description": "Return the {stable, dynamic} split shape for prompt-cache friendliness (default: true). Pass false for the legacy flat WakeUpContext shape.",
+            "type": "boolean"
+          },
+          "history_limit": {
+            "description": "[scope=\"project\"] Max history rows when include_history=true (default: 10)",
+            "maximum": 50,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "include_history": {
+            "description": "[scope=\"project\"] Include prior memo versions (default: false)",
+            "type": "boolean"
+          },
+          "max_decisions": {
+            "description": "Max recent decisions to include (default: 10 for flat shape; 5 for split shape recent_decisions section)",
+            "maximum": 30,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "max_sessions": {
+            "description": "[scope=\"resume\"] Number of past sessions to include (default: 5)",
+            "maximum": 20,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "scope": {
+            "description": "session (default): this wake-up context. resume: cross-session activity. project: the synthesised project memo. Ignores max_decisions/auto_mine/cache_split when set.",
+            "enum": [
+              "session",
+              "resume",
+              "project"
+            ],
+            "type": "string"
+          },
+          "service_name": {
+            "description": "Subproject name to scope topics + memo lookups to. Project-wide when omitted.",
+            "maxLength": 256,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_wake_up"
+    },
+    {
+      "description": "Pack a slice of project context into a persistent corpus on disk so future query_corpus calls can prime an LLM with the same snapshot without re-running the pack pipeline. Mutates the corpora store; returns JSON with the saved manifest. Pair with query_corpus for \"ask this codebase\" workflows.",
+      "inputSchema": {
+        "properties": {
+          "description": {
+            "description": "Optional human-readable description stored on the manifest",
+            "maxLength": 500,
+            "type": "string"
+          },
+          "feature_query": {
+            "description": "Natural-language query when scope=feature (e.g. \"JWT auth and refresh flow\")",
+            "maxLength": 500,
+            "type": "string"
+          },
+          "module_path": {
+            "description": "Subdirectory path when scope=module (e.g. \"src/auth\")",
+            "maxLength": 512,
+            "type": "string"
+          },
+          "name": {
+            "description": "Corpus slug — alphanumeric + dash + underscore, ≤64 chars, must start with a letter or digit",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "overwrite": {
+            "description": "Replace an existing corpus with the same name (default false)",
+            "type": "boolean"
+          },
+          "pack_strategy": {
+            "description": "Pack strategy: most_relevant (default, feature/PageRank ranked), core_first (PageRank wins, surfaces architecturally central code), compact (signatures only, no source bodies).",
+            "enum": [
+              "most_relevant",
+              "core_first",
+              "compact"
+            ],
+            "type": "string"
+          },
+          "scope": {
+            "description": "Pack scope: project (whole repo), module (subdirectory), feature (NL query rank)",
+            "enum": [
+              "project",
+              "module",
+              "feature"
+            ],
+            "type": "string"
+          },
+          "token_budget": {
+            "description": "Token budget for the packed body (default 50000)",
+            "maximum": 200000,
+            "minimum": 1000,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "scope"
+        ],
+        "type": "object"
+      },
+      "name": "build_corpus"
+    },
+    {
+      "description": "List every corpus saved on disk with its manifest (scope, project_root, sizes, timestamps). Read-only. Use to discover what corpora are available to query.",
+      "inputSchema": {
+        "properties": {},
+        "type": "object"
+      },
+      "name": "list_corpora"
+    },
+    {
+      "description": "Answer a natural-language question against a saved corpus. Loads the corpus body, primes the configured AI provider with it as system context, and returns the response. When mode=\"prompt-only\" returns the assembled system+user prompt instead of calling the AI — useful for users without an AI provider configured, or for piping into another LLM. Returns JSON: { answer | prompt, corpus, tokens_used }.",
+      "inputSchema": {
+        "properties": {
+          "max_tokens": {
+            "description": "Cap on the AI response length (default 1024)",
+            "maximum": 8192,
+            "minimum": 64,
+            "type": "integer"
+          },
+          "mode": {
+            "description": "answer (default) calls the AI provider and returns its reply; prompt-only returns the assembled prompt without calling the AI.",
+            "enum": [
+              "answer",
+              "prompt-only"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "description": "Corpus slug — alphanumeric + dash + underscore, ≤64 chars, must start with a letter or digit",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "question": {
+            "description": "Natural-language question",
+            "maxLength": 2000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "temperature": {
+            "description": "Sampling temperature for the AI call (default 0.2)",
+            "maximum": 2,
+            "minimum": 0,
+            "type": "number"
+          }
+        },
+        "required": [
+          "name",
+          "question"
+        ],
+        "type": "object"
+      },
+      "name": "query_corpus"
+    },
+    {
+      "description": "Remove a saved corpus (manifest + packed body). Returns JSON: { deleted: bool, name }.",
+      "inputSchema": {
+        "properties": {
+          "name": {
+            "description": "Corpus slug — alphanumeric + dash + underscore, ≤64 chars, must start with a letter or digit",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "delete_corpus"
+    },
+    {
+      "description": "Initialize structured execution state for a task (arXiv:2608.26263). Saves state to SQLite and returns compact initial state.",
+      "inputSchema": {
+        "properties": {
+          "format": {
+            "description": "Output format: \"compact\" (default markdown) or \"json\"",
+            "enum": [
+              "compact",
+              "json"
+            ],
+            "type": "string"
+          },
+          "goal": {
+            "description": "High-level goal or problem statement",
+            "type": "string"
+          },
+          "initial_plan": {
+            "description": "Initial ordered plan step titles",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "task_id": {
+            "description": "Unique task identifier (e.g. TRA-596)",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "goal"
+        ],
+        "type": "object"
+      },
+      "name": "trace_state_init"
+    },
+    {
+      "description": "Apply an RFC 7396 JSON Merge Patch to update state atomically. Validates schema and increments version. Returns compact status.",
+      "inputSchema": {
+        "properties": {
+          "format": {
+            "description": "Response format (default: compact)",
+            "enum": [
+              "compact",
+              "json"
+            ],
+            "type": "string"
+          },
+          "patch": {
+            "additionalProperties": {},
+            "description": "RFC 7396 patch object (null deletes fields, objects merge recursively)",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "task_id": {
+            "description": "Task identifier",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "patch"
+        ],
+        "type": "object"
+      },
+      "name": "trace_state_patch"
+    },
+    {
+      "description": "Retrieve current execution state for a task in compact markdown (~150 tokens) or full JSON.",
+      "inputSchema": {
+        "properties": {
+          "format": {
+            "description": "Format: \"compact\" (default markdown), \"markdown\", or \"json\"",
+            "enum": [
+              "compact",
+              "json",
+              "markdown"
+            ],
+            "type": "string"
+          },
+          "task_id": {
+            "description": "Task identifier",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id"
+        ],
+        "type": "object"
+      },
+      "name": "trace_state_get"
+    },
+    {
+      "description": "Save a named state checkpoint snapshot for safe rollback if a future exploration path fails.",
+      "inputSchema": {
+        "properties": {
+          "label": {
+            "description": "Checkpoint name (e.g. \"before-refactor\")",
+            "type": "string"
+          },
+          "task_id": {
+            "description": "Task identifier",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "label"
+        ],
+        "type": "object"
+      },
+      "name": "trace_state_checkpoint"
+    },
+    {
+      "description": "Rollback task execution state to a previously saved checkpoint snapshot by label or ID.",
+      "inputSchema": {
+        "properties": {
+          "checkpoint": {
+            "description": "Checkpoint label or numeric ID to restore",
+            "type": "string"
+          },
+          "format": {
+            "description": "Output format (default: compact)",
+            "enum": [
+              "compact",
+              "json"
+            ],
+            "type": "string"
+          },
+          "task_id": {
+            "description": "Task identifier",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "checkpoint"
+        ],
+        "type": "object"
+      },
+      "name": "trace_state_rollback"
+    },
+    {
+      "description": "Shortcut to record a failed approach or dead end into task state without a full patch.",
+      "inputSchema": {
+        "properties": {
+          "approach": {
+            "description": "The attempted approach (defaults to current next_action)",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why this approach failed or should not be retried",
+            "type": "string"
+          },
+          "task_id": {
+            "description": "Task identifier",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "name": "trace_state_add_dead_end"
+    },
+    {
+      "description": "List recent agent execution task states and their status in storage.",
+      "inputSchema": {
+        "properties": {
+          "limit": {
+            "description": "Maximum task states to list (default: 30)",
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "name": "trace_state_list"
+    },
+    {
+      "description": "Search pre-indexed bundles for symbols from popular libraries (React, Express, etc.). Returns symbol definitions from dependency bundles — useful for go-to-definition into node_modules/vendor. Install bundles via CLI: `trace-mcp bundles export`. For project source code search use search instead. Read-only. Returns JSON: { results: [{ name, kind, signature, bundle }], bundles_searched }.",
+      "inputSchema": {
+        "properties": {
+          "kind": {
+            "description": "Filter by symbol kind (function, class, interface, etc.)",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "limit": {
+            "description": "Max results (default: 20)",
+            "maximum": 50,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "query": {
+            "description": "Symbol name or FQN to search",
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      },
+      "name": "search_bundles"
+    },
+    {
+      "description": "List installed pre-indexed bundles for dependency libraries. Shows package name, version, symbol/edge counts, and size. Read-only. Returns JSON: { bundles: [{ name, version, symbols, edges, size }], total }.",
+      "inputSchema": {
+        "properties": {},
+        "type": "object"
+      },
+      "name": "list_bundles"
+    },
+    {
+      "description": "Show active tool preset, available presets, which tools are registered in this session, and which are deferred (loadable via load_tools). Read-only. Returns JSON: { active_preset, registered_tools, tool_names, available_presets, deferred_tools }.",
+      "inputSchema": {
+        "properties": {},
+        "type": "object"
+      },
+      "name": "get_preset_info"
+    },
+    {
+      "description": "Load tools this session's preset deferred, by preset name and/or explicit tool names. Call with no arguments to list what is deferred. Emits notifications/tools/list_changed and returns the loaded tools' schemas, so they are usable even if your client ignores that notification (call them through `batch`). Returns JSON: { loaded, already_loaded, unknown, blocked, tools, hint }.",
+      "inputSchema": {
+        "properties": {
+          "preset": {
+            "description": "Preset whose members to load (minimal, standard, review, architecture, full). \"full\" loads everything deferred.",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "tools": {
+            "description": "Explicit tool names to load. Unions with `preset` when both are given.",
+            "items": {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 200,
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "name": "load_tools"
+    },
+    {
+      "description": "Analyze AI agent session logs: token usage, prompt-cache hit rate (blended and split by provider/model), cost breakdown by tool/server, top files, models used. Parses Claude Code JSONL logs automatically. Read-only. For waste detection use get_optimization_report; for cost trends use get_usage_trends. Returns JSON: { sessionsCount, totals, cacheHitRate: { blended, byModel, byProvider }, byToolServer, topTools, topFiles, modelsUsed }.",
+      "inputSchema": {
+        "properties": {
+          "period": {
+            "description": "Time period (default: week)",
+            "enum": [
+              "today",
+              "week",
+              "month",
+              "all"
+            ],
+            "type": "string"
+          },
+          "session_id": {
+            "description": "Specific session ID to analyze",
+            "maxLength": 128,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_session_analytics"
+    },
+    {
+      "description": "Detect token waste patterns in AI agent sessions: repeated file reads, Bash grep instead of search, large file reads, unused trace-mcp tools. Provides savings estimates. Read-only. For usage/cost overview use get_session_analytics; for A/B savings comparison use get_real_savings. Returns JSON: { patterns: [{ type, description, savings_estimate }], total_waste }.",
+      "inputSchema": {
+        "properties": {
+          "period": {
+            "description": "Time period (default: week)",
+            "enum": [
+              "today",
+              "week",
+              "month",
+              "all"
+            ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_optimization_report"
+    },
+    {
+      "description": "Synthetic token efficiency benchmark: compare raw file reads vs trace-mcp compact responses across symbol lookup, file exploration, search, and impact analysis scenarios. Read-only, no side effects. Use to quantify token savings. Returns JSON: { scenarios: [{ name, raw_tokens, compact_tokens, savings_pct }], summary }.",
+      "inputSchema": {
+        "properties": {
+          "format": {
+            "description": "Output format (default: json)",
+            "enum": [
+              "json",
+              "markdown"
+            ],
+            "type": "string"
+          },
+          "queries": {
+            "description": "Queries per scenario (default 10)",
+            "maximum": 50,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "seed": {
+            "description": "Random seed for reproducibility (default 42)",
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "name": "benchmark_project"
+    },
+    {
+      "description": "What every session pays before your first message, what it costs, and what went unused: source decomposition, cache-rebuild prices, and removals proven unused — never merely big. `textCompression` finds text the block says twice, as a delete-only diff. Read-only, local. Returns JSON: { startupTokens, sources, cost, cacheBreakers, mcpServers, instructionFiles, recommendations, textCompression, observationWindow }.",
+      "inputSchema": {
+        "properties": {},
+        "type": "object"
+      },
+      "name": "get_startup_context_audit"
+    },
+    {
+      "description": "Apply or preview a get_startup_context_audit recommendation: disable an unused MCP server, move an unused skill aside, or delete duplicated instruction lines. dry_run defaults to true; every write is backed up first. Returns JSON: { dryRun, backupId, outcomes }.",
+      "inputSchema": {
+        "properties": {
+          "dry_run": {
+            "description": "Preview only, no writes (default true)",
+            "type": "boolean"
+          },
+          "requests": {
+            "description": "One entry per recommendation — never \"apply all\"",
+            "items": {
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "unusedMcpServer",
+                    "unusedSkill",
+                    "duplicateInstructions"
+                  ],
+                  "type": "string"
+                },
+                "target": {
+                  "description": "Recommendation's `target`, verbatim",
+                  "maxLength": 1024,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "target"
+              ],
+              "type": "object"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "requests"
+        ],
+        "type": "object"
+      },
+      "name": "apply_startup_recommendations"
+    },
+    {
+      "description": "Undo one apply_startup_recommendations(dry_run:false) call byte-for-byte: restores files and moved skills. Defaults to the latest backup. Returns JSON: { backupId, restored, errors }.",
+      "inputSchema": {
+        "properties": {
+          "backup_id": {
+            "description": "Backup id to restore (default: latest)",
+            "maxLength": 128,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "rollback_startup_recommendations"
+    },
+    {
+      "description": "Technology profile of the project: detected frameworks/ORMs/UI libs from manifests (package.json, composer.json, etc.), which are covered by trace-mcp plugins, and coverage gaps. Read-only. Returns JSON: { detected, covered, gaps }.",
+      "inputSchema": {
+        "properties": {},
+        "type": "object"
+      },
+      "name": "get_coverage_report"
+    },
+    {
+      "description": "A/B comparison: how many tokens could be saved by using trace-mcp instead of raw Read/Bash file reads. Per-file breakdown. Read-only. For pattern-based waste detection use get_optimization_report instead. Returns JSON: { files: [{ file, raw_tokens, compact_tokens, savings }], total_savings }.",
+      "inputSchema": {
+        "properties": {
+          "period": {
+            "description": "Time period (default: week)",
+            "enum": [
+              "today",
+              "week",
+              "month",
+              "all"
+            ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_real_savings"
+    },
+    {
+      "description": "Daily token usage time-series: sessions, tokens, estimated cost, tool calls, prompt-cache hit rate per day. For spotting cost spikes. Read-only. For detailed session breakdown use get_session_analytics instead. Returns JSON: { days, daily: [{ date, sessions, tokens, cost_usd, tool_calls, cache_hit_rate, cache_hit_rate_by_provider }], totals }.",
+      "inputSchema": {
+        "properties": {
+          "days": {
+            "description": "Number of days to show (default: 30)",
+            "maximum": 365,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_usage_trends"
+    },
+    {
+      "description": "Token savings stats for this session: per-tool call counts, estimated token savings, reduction percentage, dedup savings, and per-tool latency (p50/p95/max/error_rate). Read-only. Returns JSON: { session: { ..., latency_per_tool }, cumulative, dedup_saved_tokens, report }.",
+      "inputSchema": {
+        "properties": {},
+        "type": "object"
+      },
+      "name": "get_session_stats"
+    },
+    {
+      "description": "Pin and re-check a 16-string canary against the active embedding provider. Catches silent provider model swaps (OpenAI/Voyage/etc.) that quietly degrade hybrid retrieval. First call (or with capture=true) saves the baseline; subsequent calls report max cosine distance vs baseline. Read-only or write-only (capture). Returns JSON: { status, message, max_distance?, mean_distance?, per_string? }.",
+      "inputSchema": {
+        "properties": {
+          "capture": {
+            "description": "Force a fresh baseline capture, overwriting any existing canary file.",
+            "type": "boolean"
+          },
+          "threshold": {
+            "description": "Cosine-distance threshold for flagging drift (default 0.05).",
+            "maximum": 2,
+            "minimum": 0,
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "name": "check_embedding_drift"
+    },
+    {
+      "description": "Retrieval fusion ranking for `search`, not decision memory (that is `tune_decision_weights`): read the persistent ranking ledger and learn per-repo signal-fusion weights, written to ~/.trace-mcp/tuning.jsonc. Requires telemetry.enabled in config. Read-only by default (dry_run=true unless explicitly disabled). Returns JSON: { applied, reason, weights?, before?, events_used? }.",
+      "inputSchema": {
+        "properties": {
+          "dry_run": {
+            "description": "When true (default), compute weights without persisting to disk.",
+            "type": "boolean"
+          },
+          "min_events": {
+            "description": "Minimum ledger events required before writing a tuning override (default 25).",
+            "maximum": 10000,
+            "minimum": 5,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "name": "tune_weights"
+    },
+    {
+      "description": "Per-tool latency telemetry: p50/p95/max, count, error_rate. Default reads the current session ring; `window=1h|24h|7d|all` reads from ~/.trace-mcp/telemetry.db (requires telemetry.enabled in config). Sorted by p95 descending so the slowest tools surface first. Read-only. Returns JSON: { tools: [{ tool, p50, p95, max, count, errors, error_rate }], total_tools, source }. Set `output_format: \"toon\"` for lossless, cheaper tabular encoding.",
+      "inputSchema": {
+        "properties": {
+          "output_format": {
+            "description": "Output format: \"json\" (default), \"markdown\" (tool-specific), or \"toon\" (30-60% fewer tokens on tabular data).",
+            "enum": [
+              "json",
+              "markdown",
+              "toon"
+            ],
+            "type": "string"
+          },
+          "tool": {
+            "description": "Filter to a single tool by name",
+            "maxLength": 128,
+            "type": "string"
+          },
+          "top": {
+            "description": "Cap on number of tools returned (default 20)",
+            "maximum": 200,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "window": {
+            "description": "Time window. \"session\" (default) uses the in-memory ring. \"1h\"/\"24h\"/\"7d\"/\"all\" read from the persistent telemetry DB.",
+            "enum": [
+              "session",
+              "1h",
+              "24h",
+              "7d",
+              "all"
+            ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "analyze_perf"
+    },
+    {
+      "description": "Session history: all tool calls made, files read, zero-result searches, and duplicate queries. Use to avoid repeating work. For a compact snapshot use get_session_snapshot instead. Read-only. Returns JSON: { calls, filesRead, zeroResults, duplicates }.",
+      "inputSchema": {
+        "properties": {},
+        "type": "object"
+      },
+      "name": "get_session_journal"
+    },
+    {
+      "description": "Compact session snapshot (~200 tokens) for context recovery after compaction. Returns focus files (by read count), edited files, key searches, and dead ends. Also used by the PreCompact hook to preserve session orientation automatically. Read-only. For full journal use get_session_journal; for cross-session context use get_wake_up with scope: \"resume\". Returns JSON: { focusFiles, editedFiles, keySearches, deadEnds }.",
+      "inputSchema": {
+        "properties": {
+          "include_negative_evidence": {
+            "description": "Include dead-end searches (default: true)",
+            "type": "boolean"
+          },
+          "max_edits": {
+            "description": "Max edited files to include (default: 10)",
+            "maximum": 50,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "max_files": {
+            "description": "Max focus files to include (default: 10)",
+            "maximum": 50,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "max_searches": {
+            "description": "Max key searches to include (default: 5)",
+            "maximum": 20,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_session_snapshot"
+    },
+    {
+      "description": "Opening-move router for new tasks. Combines BM25/PageRank search + session journal (negative evidence + focus signals) + framework-aware insertion-point suggestions + change-risk + turn-budget advisor into ONE call. Returns verdict (exists/partial/missing/ambiguous), confidence, ranked targets with provenance, scaffold hints when missing, and recommended next tool calls. Call this FIRST on a new task to break the empty-result hallucination chain. Read-only. For broader task context with source code use get_task_context instead. Returns JSON: { verdict, confidence, targets, scaffoldHints, nextSteps }.",
+      "inputSchema": {
+        "properties": {
+          "intent": {
+            "description": "Optional intent hint; auto-classified from task if omitted",
+            "enum": [
+              "bugfix",
+              "new_feature",
+              "refactor",
+              "understand"
+            ],
+            "type": "string"
+          },
+          "max_targets": {
+            "description": "Cap on returned targets (default 5)",
+            "maximum": 20,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "skip_risk": {
+            "description": "Skip change-risk assessment for the top target (default false)",
+            "type": "boolean"
+          },
+          "task": {
+            "description": "Natural-language task description (e.g. \"add a webhook endpoint for stripe payments\")",
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "task"
+        ],
+        "type": "object"
+      },
+      "name": "plan_turn"
+    },
+    {
+      "description": "Execute multiple trace-mcp tools in a single MCP request. Dispatches any registered tool by name, including tools this session's preset defers — so a deferred tool is callable here without a load_tools round-trip (tools.exclude stays a hard restriction). Use to reduce round-trips when you need several independent queries (e.g., get_outline for 3 files, or search + get_symbol together). Read-only (delegates to other tools). Returns JSON: { batch_results: [{ tool, result }], total }.",
+      "inputSchema": {
+        "properties": {
+          "calls": {
+            "description": "Array of tool calls to execute (max 10)",
+            "items": {
+              "properties": {
+                "args": {
+                  "additionalProperties": {},
+                  "description": "Tool arguments",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "type": "object"
+                },
+                "tool": {
+                  "description": "Tool name (e.g., \"get_outline\", \"get_symbol\", \"search\")",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "tool",
+                "args"
+              ],
+              "type": "object"
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "calls"
+        ],
+        "type": "object"
+      },
+      "name": "batch"
+    }
+  ]
+}

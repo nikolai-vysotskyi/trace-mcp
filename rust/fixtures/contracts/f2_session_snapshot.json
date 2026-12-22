@@ -1,0 +1,13 @@
+{
+  "estimated_tokens": 23,
+  "snapshot": "## Session Snapshot (trace-mcp)\n**Duration:** 0s | **Files explored:** 0 | **Tool calls:** 0",
+  "structured": {
+    "dead_ends": [],
+    "duration_seconds": 0,
+    "edited_files": [],
+    "files_explored": 0,
+    "focus_files": [],
+    "key_searches": [],
+    "total_calls": 0
+  }
+}
