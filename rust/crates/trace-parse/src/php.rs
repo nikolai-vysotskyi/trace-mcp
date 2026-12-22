@@ -7,7 +7,7 @@
 //! - fqn uses `\` for namespaces and `::` for members:
 //!   `App\Models\User::find`, `App\helpers\format`
 
-use trace_core::{CallSite, ExtractedSymbol, ImportRef, Language, ParsedFile, Result, TraceError};
+use trace_core::{ExtractedSymbol, ImportRef, Language, ParsedFile, Result, TraceError};
 use tree_sitter::{Language as TsLanguage, Node};
 
 use crate::util;
@@ -29,11 +29,14 @@ impl LanguagePlugin for PhpPlugin {
 
     fn parse(&self, path: &str, source: &str) -> Result<ParsedFile> {
         let language: TsLanguage = tree_sitter_php::LANGUAGE_PHP.into();
+        let fields = PhpFields {
+            name: util::field_id(&language, "name"),
+            function: util::field_id(&language, "function"),
+        };
         let tree = util::parse_tree(language, source)
             .map_err(TraceError::Parse)?
             .ok_or_else(|| TraceError::Parse(format!("failed to parse {path}")))?;
         let root = tree.root_node();
-
         let mut extractor = Extractor {
             path,
             source,
@@ -41,16 +44,62 @@ impl LanguagePlugin for PhpPlugin {
             imports: Vec::new(),
         };
         extractor.visit_container(root, None);
+        let symbols = extractor.symbols;
+        let mut imports = extractor.imports;
+        let symbol_index = util::EnclosingSymbolIndex::new(&symbols, FUNCTION_KINDS);
         let mut calls = Vec::new();
-        walk_calls(root, source, &extractor.symbols, &mut calls);
-        extractor.collect_imports(root);
+
+        // One pre-order pass for call sites and `use` imports.
+        let mut cursor = root.walk();
+        util::walk_named(root, &mut cursor, |node, _ancestors| {
+            match node.kind() {
+                "function_call_expression" => {
+                    if let Some(function) = node.child_by_field_id(fields.function) {
+                        let callee = php_callee_name(function, source);
+                        util::push_call_indexed(
+                            &mut calls,
+                            &symbol_index,
+                            node.start_byte(),
+                            node.start_position().row as i64 + 1,
+                            callee,
+                        );
+                    }
+                }
+                "member_call_expression"
+                | "nullsafe_member_call_expression"
+                | "scoped_call_expression" => {
+                    if let Some(name) = node.child_by_field_id(fields.name) {
+                        let callee = php_callee_name(name, source);
+                        util::push_call_indexed(
+                            &mut calls,
+                            &symbol_index,
+                            node.start_byte(),
+                            node.start_position().row as i64 + 1,
+                            callee,
+                        );
+                    }
+                }
+                "namespace_use_declaration" => {
+                    let line = node.start_position().row as i64 + 1;
+                    collect_use_clauses(node, line, source, &mut imports);
+                }
+                _ => {}
+            }
+            true
+        });
 
         Ok(ParsedFile {
-            symbols: extractor.symbols,
+            symbols,
             calls,
-            imports: extractor.imports,
+            imports,
         })
     }
+}
+
+#[derive(Clone, Copy)]
+struct PhpFields {
+    name: u16,
+    function: u16,
 }
 
 #[derive(Clone)]
@@ -69,11 +118,9 @@ struct Extractor<'a> {
 
 impl<'a> Extractor<'a> {
     /// Walk a program / namespace / declaration-list container.
-    fn visit_container(&mut self, node: Node, mut namespace: Option<String>) {
-        for i in 0..node.named_child_count() {
-            let Some(child) = node.named_child(i as u32) else {
-                continue;
-            };
+    fn visit_container(&mut self, node: Node<'a>, mut namespace: Option<String>) {
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
             match child.kind() {
                 "namespace_definition" => {
                     let ns_name = child
@@ -161,10 +208,8 @@ impl<'a> Extractor<'a> {
             name: name.to_string(),
             fqn,
         };
-        for i in 0..body.named_child_count() {
-            let Some(member) = body.named_child(i as u32) else {
-                continue;
-            };
+        let mut cursor = body.walk();
+        for member in body.named_children(&mut cursor) {
             match member.kind() {
                 "method_declaration" => self.add_member(member, "method", &ctx),
                 "enum_case" => self.add_member(member, "enum_case", &ctx),
@@ -183,21 +228,19 @@ impl<'a> Extractor<'a> {
         let fqn = format!("{}::{}", ctx.fqn, name);
         let signature = php_signature(node, self.source);
         let attributes = php_attributes(node, self.source);
-        let mut sym = ExtractedSymbol::new(
-            self.path,
-            name,
-            kind,
-            Some(fqn),
-            Some(ctx.index),
+        self.symbols.push(ExtractedSymbol {
+            symbol_id,
+            name: name.to_string(),
+            kind: kind.to_string(),
+            fqn: Some(fqn),
+            parent_index: Some(ctx.index),
             signature,
-            node.start_byte(),
-            node.end_byte(),
-            node.start_position().row as i64 + 1,
-            node.end_position().row as i64 + 1,
-        );
-        sym.symbol_id = symbol_id;
-        sym.metadata = util::metadata_object(None, &attributes, None);
-        self.symbols.push(sym);
+            byte_start: node.start_byte(),
+            byte_end: node.end_byte(),
+            line_start: node.start_position().row as i64 + 1,
+            line_end: node.end_position().row as i64 + 1,
+            metadata: util::metadata_object(None, &attributes, None),
+        });
 
         if kind == "method" && name == "__construct" {
             self.add_promoted_properties(node, ctx);
@@ -261,10 +304,8 @@ impl<'a> Extractor<'a> {
             .child_by_field_name("type")
             .or_else(|| direct_type_child(node));
         let type_text = type_node.map(|n| util::node_text(n, self.source).trim().to_string());
-        for i in 0..node.named_child_count() {
-            let Some(element) = node.named_child(i as u32) else {
-                continue;
-            };
+        let mut cursor = node.walk();
+        for element in node.named_children(&mut cursor) {
             if element.kind() != "const_element" {
                 continue;
             }
@@ -324,10 +365,8 @@ impl<'a> Extractor<'a> {
         else {
             return;
         };
-        for i in 0..params.named_child_count() {
-            let Some(param) = params.named_child(i as u32) else {
-                continue;
-            };
+        let mut cursor = params.walk();
+        for param in params.named_children(&mut cursor) {
             if param.kind() != "property_promotion_parameter" {
                 continue;
             }
@@ -365,46 +404,29 @@ impl<'a> Extractor<'a> {
             });
         }
     }
+}
 
-    fn collect_imports(&mut self, root: Node) {
-        let mut stack = vec![root];
-        while let Some(node) = stack.pop() {
-            if node.kind() == "namespace_use_declaration" {
-                let line = node.start_position().row as i64 + 1;
-                self.collect_use_clauses(node, line);
-            }
-            for i in (0..node.named_child_count()).rev() {
-                if let Some(child) = node.named_child(i as u32) {
-                    stack.push(child);
+fn collect_use_clauses(node: Node, line: i64, source: &str, imports: &mut Vec<ImportRef>) {
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        match child.kind() {
+            "namespace_use_clause" => {
+                let text = util::node_text(child, source).trim();
+                let head = text.split(" as ").next().unwrap_or(text).trim();
+                let specifier = head.trim_start_matches('\\').to_string();
+                if !specifier.is_empty() {
+                    imports.push(ImportRef { specifier, line });
                 }
             }
-        }
-    }
-
-    fn collect_use_clauses(&mut self, node: Node, line: i64) {
-        for i in 0..node.named_child_count() {
-            let Some(child) = node.named_child(i as u32) else {
-                continue;
-            };
-            match child.kind() {
-                "namespace_use_clause" => {
-                    let text = util::node_text(child, self.source).trim();
-                    let head = text.split(" as ").next().unwrap_or(text).trim();
-                    let specifier = head.trim_start_matches('\\').to_string();
-                    if !specifier.is_empty() {
-                        self.imports.push(ImportRef { specifier, line });
-                    }
+            "namespace_use_group" => collect_use_clauses(child, line, source, imports),
+            "namespace_use_group_clause" => {
+                let text = util::node_text(child, source).trim();
+                let specifier = text.split(" as ").next().unwrap_or(text).trim().to_string();
+                if !specifier.is_empty() {
+                    imports.push(ImportRef { specifier, line });
                 }
-                "namespace_use_group" => self.collect_use_clauses(child, line),
-                "namespace_use_group_clause" => {
-                    let text = util::node_text(child, self.source).trim();
-                    let specifier = text.split(" as ").next().unwrap_or(text).trim().to_string();
-                    if !specifier.is_empty() {
-                        self.imports.push(ImportRef { specifier, line });
-                    }
-                }
-                _ => {}
             }
+            _ => {}
         }
     }
 }
@@ -417,14 +439,11 @@ fn join_ns(namespace: Option<&str>, name: &str, sep: &str) -> String {
 }
 
 fn direct_named_child<'tree>(node: Node<'tree>, kind: &str) -> Option<Node<'tree>> {
-    for i in 0..node.named_child_count() {
-        if let Some(child) = node.named_child(i as u32) {
-            if child.kind() == kind {
-                return Some(child);
-            }
-        }
-    }
-    None
+    let mut cursor = node.walk();
+    let found = node
+        .named_children(&mut cursor)
+        .find(|child| child.kind() == kind);
+    found
 }
 
 fn has_direct_child_kind(node: Node, kind: &str) -> bool {
@@ -450,11 +469,9 @@ fn modifier_text(node: Node, kind: &str, source: &str) -> Option<String> {
 }
 
 fn direct_type_child<'tree>(node: Node<'tree>) -> Option<Node<'tree>> {
-    for i in 0..node.named_child_count() {
-        let Some(child) = node.named_child(i as u32) else {
-            continue;
-        };
-        if matches!(
+    let mut cursor = node.walk();
+    let found = node.named_children(&mut cursor).find(|child| {
+        matches!(
             child.kind(),
             "named_type"
                 | "optional_type"
@@ -462,11 +479,9 @@ fn direct_type_child<'tree>(node: Node<'tree>) -> Option<Node<'tree>> {
                 | "union_type"
                 | "intersection_type"
                 | "disjunctive_normal_form_type"
-        ) {
-            return Some(child);
-        }
-    }
-    None
+        )
+    });
+    found
 }
 
 fn php_type_ref(node: Node, source: &str) -> Option<String> {
@@ -479,8 +494,8 @@ fn php_type_ref(node: Node, source: &str) -> Option<String> {
 fn extract_simple_type_ref(node: Node, source: &str) -> Option<String> {
     match node.kind() {
         "named_type" => {
-            for i in 0..node.named_child_count() {
-                let child = node.named_child(i as u32)?;
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
                 if matches!(child.kind(), "name" | "qualified_name") {
                     let text = util::node_text(child, source).trim();
                     if !text.is_empty() {
@@ -517,11 +532,10 @@ fn find_variable_name_text(node: Node, source: &str) -> Option<String> {
             .to_string();
         return if text.is_empty() { None } else { Some(text) };
     }
-    for i in 0..node.named_child_count() {
-        if let Some(child) = node.named_child(i as u32) {
-            if let Some(text) = find_variable_name_text(child, source) {
-                return Some(text);
-            }
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        if let Some(text) = find_variable_name_text(child, source) {
+            return Some(text);
         }
     }
     None
@@ -529,6 +543,43 @@ fn find_variable_name_text(node: Node, source: &str) -> Option<String> {
 
 /// First non-attribute line of a PHP declaration, body opener stripped.
 fn php_signature(node: Node, source: &str) -> Option<String> {
+    // Iterate lines over raw bytes so we only decode the first signature lines
+    // rather than validating UTF-8 on the entire function/class body.
+    let raw = source
+        .as_bytes()
+        .get(node.start_byte()..node.end_byte())
+        .unwrap_or(&[]);
+    for raw_line in raw.split(|&b| b == b'\n') {
+        let Ok(line) = std::str::from_utf8(raw_line) else {
+            return php_signature_fallback(node, source);
+        };
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with("#[") {
+            continue;
+        }
+        let without_body = match trimmed.find('{') {
+            Some(idx) if idx > 0 => &trimmed[..idx],
+            _ => trimmed,
+        };
+        let cleaned = without_body
+            .trim_end_matches(';')
+            .trim_end_matches('{')
+            .trim();
+        if cleaned.is_empty() {
+            continue;
+        }
+        if let Some((byte_idx, _)) = cleaned.char_indices().nth(240) {
+            let mut out = String::with_capacity(byte_idx + '…'.len_utf8());
+            out.push_str(&cleaned[..byte_idx]);
+            out.push('…');
+            return Some(out);
+        }
+        return Some(cleaned.to_string());
+    }
+    None
+}
+
+fn php_signature_fallback(node: Node, source: &str) -> Option<String> {
     let text = util::node_text(node, source);
     for line in text.lines() {
         let trimmed = line.trim();
@@ -546,9 +597,8 @@ fn php_signature(node: Node, source: &str) -> Option<String> {
         if cleaned.is_empty() {
             continue;
         }
-        if cleaned.chars().count() > 240 {
-            let truncated: String = cleaned.chars().take(240).collect();
-            return Some(format!("{truncated}…"));
+        if let Some((byte_idx, _)) = cleaned.char_indices().nth(240) {
+            return Some(format!("{}…", &cleaned[..byte_idx]));
         }
         return Some(cleaned.to_string());
     }
@@ -558,10 +608,8 @@ fn php_signature(node: Node, source: &str) -> Option<String> {
 /// Names of PHP attributes on a declaration: `#[Route('/x'), IsGranted]`.
 fn php_attributes(node: Node, source: &str) -> Vec<String> {
     let mut out = Vec::new();
-    for i in 0..node.named_child_count() {
-        let Some(child) = node.named_child(i as u32) else {
-            continue;
-        };
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
         if child.kind() != "attribute_list" {
             continue;
         }
@@ -619,51 +667,14 @@ fn split_top_level(input: &str) -> Vec<String> {
     parts
 }
 
-fn walk_calls(node: Node, source: &str, symbols: &[ExtractedSymbol], calls: &mut Vec<CallSite>) {
-    match node.kind() {
-        "function_call_expression" => {
-            if let Some(function) = node.child_by_field_name("function") {
-                let callee = php_callee_name(function, source);
-                util::push_call(
-                    calls,
-                    symbols,
-                    FUNCTION_KINDS,
-                    node.start_byte(),
-                    node.start_position().row as i64 + 1,
-                    callee.as_deref(),
-                );
-            }
-        }
-        "member_call_expression" | "nullsafe_member_call_expression" | "scoped_call_expression" => {
-            if let Some(name) = node.child_by_field_name("name") {
-                let callee = php_callee_name(name, source);
-                util::push_call(
-                    calls,
-                    symbols,
-                    FUNCTION_KINDS,
-                    node.start_byte(),
-                    node.start_position().row as i64 + 1,
-                    callee.as_deref(),
-                );
-            }
-        }
-        _ => {}
-    }
-    for i in 0..node.named_child_count() {
-        if let Some(child) = node.named_child(i as u32) {
-            walk_calls(child, source, symbols, calls);
-        }
-    }
-}
-
-fn php_callee_name(node: Node, source: &str) -> Option<String> {
+fn php_callee_name<'a>(node: Node<'a>, source: &'a str) -> Option<&'a str> {
     match node.kind() {
         "name" => {
             let text = util::node_text(node, source).trim();
             if text.is_empty() {
                 None
             } else {
-                Some(text.to_string())
+                Some(text)
             }
         }
         "qualified_name" => {
@@ -672,14 +683,14 @@ fn php_callee_name(node: Node, source: &str) -> Option<String> {
             if last.is_empty() {
                 None
             } else {
-                Some(last.to_string())
+                Some(last)
             }
         }
         "variable_name" => None,
         _ => {
             let text = util::node_text(node, source).trim();
             if util::is_identifier_like(text) {
-                Some(text.to_string())
+                Some(text)
             } else {
                 None
             }

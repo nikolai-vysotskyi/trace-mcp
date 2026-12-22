@@ -11,7 +11,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use trace_core::{CallSite, ExtractedSymbol, ImportRef, Language, ParsedFile, Result, TraceError};
+use trace_core::{ExtractedSymbol, ImportRef, Language, ParsedFile, Result, TraceError};
 use tree_sitter::{Language as TsLanguage, Node};
 
 use crate::util;
@@ -51,27 +51,144 @@ impl LanguagePlugin for TypeScriptPlugin {
             }
         };
 
+        let fields = FieldIds::new(&ts_language);
         let tree = util::parse_tree(ts_language, source)
             .map_err(TraceError::Parse)?
             .ok_or_else(|| TraceError::Parse(format!("failed to parse {path}")))?;
         let root = tree.root_node();
-
         let mut extractor = Extractor {
             path,
             source,
+            fields,
             symbols: Vec::new(),
             imports: Vec::new(),
         };
         extractor.visit_children(root, None);
+        let symbols = extractor.symbols;
+        let mut imports = extractor.imports;
+        let symbol_index = util::EnclosingSymbolIndex::new(&symbols, FUNCTION_KINDS);
         let mut calls = Vec::new();
-        walk_calls(root, source, &extractor.symbols, &mut calls);
-        extractor.collect_imports(root);
+        let mut dynamic_imports = Vec::new();
+        let mut seen: HashSet<&str> = HashSet::new();
+
+        // Single pre-order pass for call sites, static imports and dynamic
+        // imports (static imports first, then dynamic, matching the previous
+        // multi-pass output order).
+        let mut cursor = root.walk();
+        util::walk_named(root, &mut cursor, |node, ancestors| {
+            match node.kind() {
+                "call_expression" => {
+                    if let Some(function) = node.child_by_field_id(fields.function) {
+                        let callee = callee_name(function, source, 0, &fields);
+                        util::push_call_indexed(
+                            &mut calls,
+                            &symbol_index,
+                            node.start_byte(),
+                            node.start_position().row as i64 + 1,
+                            callee,
+                        );
+                        // WP-B3 TS extra: dynamic `import('./x')` and CommonJS
+                        // `require('./x')`, de-duplicated among themselves.
+                        let is_require = function.kind() == "identifier"
+                            && util::node_text(function, source).trim() == "require";
+                        let is_dynamic_import = function.kind() == "import";
+                        if (is_require || is_dynamic_import) && !is_in_type_position(ancestors) {
+                            if let Some(arguments) = node.child_by_field_id(fields.arguments) {
+                                if let Some(first) = arguments.named_child(0) {
+                                    if matches!(first.kind(), "string" | "template_string") {
+                                        let raw =
+                                            util::strip_quotes_str(util::node_text(first, source));
+                                        if !raw.is_empty()
+                                            && !raw.contains("${")
+                                            && seen.insert(raw)
+                                        {
+                                            dynamic_imports.push(ImportRef {
+                                                specifier: raw.to_string(),
+                                                line: node.start_position().row as i64 + 1,
+                                            });
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                "new_expression" => {
+                    if let Some(constructor) = node.child_by_field_id(fields.constructor) {
+                        let callee = callee_name(constructor, source, 0, &fields);
+                        util::push_call_indexed(
+                            &mut calls,
+                            &symbol_index,
+                            node.start_byte(),
+                            node.start_position().row as i64 + 1,
+                            callee,
+                        );
+                    }
+                }
+                "jsx_opening_element" | "jsx_self_closing_element" => {
+                    if let Some(name_node) = node.child_by_field_id(fields.name) {
+                        let callee = jsx_callee_name(name_node, source, &fields);
+                        util::push_call_indexed(
+                            &mut calls,
+                            &symbol_index,
+                            node.start_byte(),
+                            node.start_position().row as i64 + 1,
+                            callee,
+                        );
+                    }
+                }
+                "import_statement" | "export_statement" => {
+                    if let Some(source_node) = node.child_by_field_id(fields.source) {
+                        let specifier =
+                            util::strip_quotes_str(util::node_text(source_node, source));
+                        if !specifier.is_empty() {
+                            imports.push(ImportRef {
+                                specifier: specifier.to_string(),
+                                line: node.start_position().row as i64 + 1,
+                            });
+                        }
+                    }
+                }
+                _ => {}
+            }
+            true
+        });
+        imports.extend(dynamic_imports);
 
         Ok(ParsedFile {
-            symbols: extractor.symbols,
+            symbols,
             calls,
-            imports: extractor.imports,
+            imports,
         })
+    }
+}
+
+#[derive(Clone, Copy)]
+struct FieldIds {
+    name: u16,
+    body: u16,
+    value: u16,
+    source: u16,
+    function: u16,
+    arguments: u16,
+    constructor: u16,
+    property: u16,
+    object: u16,
+}
+
+impl FieldIds {
+    fn new(language: &TsLanguage) -> Self {
+        Self {
+            name: util::field_id(language, "name"),
+            body: util::field_id(language, "body"),
+            value: util::field_id(language, "value"),
+            source: util::field_id(language, "source"),
+            function: util::field_id(language, "function"),
+            arguments: util::field_id(language, "arguments"),
+            constructor: util::field_id(language, "constructor"),
+            property: util::field_id(language, "property"),
+            object: util::field_id(language, "object"),
+        }
     }
 }
 
@@ -86,35 +203,35 @@ struct ParentCtx {
 struct Extractor<'a> {
     path: &'a str,
     source: &'a str,
+    fields: FieldIds,
     symbols: Vec<ExtractedSymbol>,
     imports: Vec<ImportRef>,
 }
 
 impl<'a> Extractor<'a> {
-    fn visit_children(&mut self, node: Node, parent: Option<ParentCtx>) {
-        for i in 0..node.named_child_count() {
-            if let Some(child) = node.named_child(i as u32) {
-                self.visit(child, parent.clone());
-            }
+    fn visit_children(&mut self, node: Node<'a>, parent: Option<&ParentCtx>) {
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            self.visit(child, parent, node);
         }
     }
 
-    fn visit(&mut self, node: Node, parent: Option<ParentCtx>) {
+    fn visit(&mut self, node: Node<'a>, parent: Option<&ParentCtx>, parent_node: Node<'a>) {
         match node.kind() {
             "export_statement" => {
                 // `export default function () {}` / `export default class {}`
                 // parse as `value: (function_expression | class)` with no
                 // declaration name; expose them as kind function/class named
                 // `default`.
-                if let Some(value) = node.child_by_field_name("value") {
+                if let Some(value) = node.child_by_field_id(self.fields.value) {
                     match value.kind() {
                         "function_expression" | "generator_function" => {
                             self.add_default_export(value, "function");
                         }
                         "class" => {
                             if let Some(ctx) = self.add_default_export(value, "class") {
-                                if let Some(body) = value.child_by_field_name("body") {
-                                    self.visit_children(body, Some(ctx));
+                                if let Some(body) = value.child_by_field_id(self.fields.body) {
+                                    self.visit_children(body, Some(&ctx));
                                 }
                             }
                         }
@@ -124,19 +241,19 @@ impl<'a> Extractor<'a> {
                 self.visit_children(node, parent);
             }
             "function_declaration" | "generator_function_declaration" => {
-                self.add_symbol(node, "function", &parent);
+                self.add_symbol(node, "function", parent, Some(parent_node));
             }
             "class_declaration" | "abstract_class_declaration" => {
-                if let Some(ctx) = self.add_symbol(node, "class", &parent) {
-                    if let Some(body) = node.child_by_field_name("body") {
-                        self.visit_children(body, Some(ctx));
+                if let Some(ctx) = self.add_symbol(node, "class", parent, Some(parent_node)) {
+                    if let Some(body) = node.child_by_field_id(self.fields.body) {
+                        self.visit_children(body, Some(&ctx));
                     }
                 }
             }
             "method_definition" => {
                 // Only class/interface members carry a parent context.
                 if parent.is_some() {
-                    self.add_member(node, "method", &parent);
+                    self.add_member(node, "method", parent, parent_node);
                 }
             }
             // Interface and abstract-class member signatures (method_signature,
@@ -145,26 +262,26 @@ impl<'a> Extractor<'a> {
             // and the WP-C outline contract (`wp_c_get_outline_auth.json`)
             // pins that behavior. Revisit with a coordinated snapshot change.
             "interface_declaration" => {
-                self.add_symbol(node, "interface", &parent);
+                self.add_symbol(node, "interface", parent, Some(parent_node));
             }
             "type_alias_declaration" => {
-                self.add_symbol(node, "type", &parent);
+                self.add_symbol(node, "type", parent, Some(parent_node));
             }
             "enum_declaration" => {
-                self.add_symbol(node, "enum", &parent);
+                self.add_symbol(node, "enum", parent, Some(parent_node));
             }
             "internal_module" => {
-                if let Some(ctx) = self.add_symbol(node, "namespace", &parent) {
+                if let Some(ctx) = self.add_symbol(node, "namespace", parent, Some(parent_node)) {
                     let body = node
-                        .child_by_field_name("body")
+                        .child_by_field_id(self.fields.body)
                         .or_else(|| find_child_of_kind(node, "statement_block"));
                     if let Some(body) = body {
-                        self.visit_children(body, Some(ctx));
+                        self.visit_children(body, Some(&ctx));
                     }
                 }
             }
             "lexical_declaration" | "variable_declaration" => {
-                self.add_variable_declaration(node, &parent);
+                self.add_variable_declaration(node, parent, parent_node);
             }
             _ => {}
         }
@@ -172,9 +289,10 @@ impl<'a> Extractor<'a> {
 
     fn add_symbol(
         &mut self,
-        node: Node,
+        node: Node<'a>,
         kind: &str,
-        parent: &Option<ParentCtx>,
+        parent: Option<&ParentCtx>,
+        parent_node: Option<Node<'a>>,
     ) -> Option<ParentCtx> {
         let name = util::declaration_name(node, self.source)?;
         let symbol_id = match parent {
@@ -188,28 +306,25 @@ impl<'a> Extractor<'a> {
             _ => name.to_string(),
         };
         let signature = util::header_signature(node, self.source, 240);
-        let decorators = decorators_of(node, self.source);
-        let exported = node
-            .parent()
+        let decorators = decorators_of(node, self.source, parent_node);
+        let exported = parent_node
             .map(|p| p.kind() == "export_statement")
             .unwrap_or(false);
         let metadata = util::metadata_object(exported.then_some(true), &decorators, None);
         let idx = self.symbols.len();
-        let mut sym = ExtractedSymbol::new(
-            self.path,
-            name,
-            kind,
-            Some(fqn.clone()),
-            parent.as_ref().map(|p| p.index),
+        self.symbols.push(ExtractedSymbol {
+            symbol_id,
+            name: name.to_string(),
+            kind: kind.to_string(),
+            fqn: Some(fqn.clone()),
+            parent_index: parent.map(|p| p.index),
             signature,
-            node.start_byte(),
-            node.end_byte(),
-            node.start_position().row as i64 + 1,
-            node.end_position().row as i64 + 1,
-        );
-        sym.symbol_id = symbol_id;
-        sym.metadata = metadata;
-        self.symbols.push(sym);
+            byte_start: node.start_byte(),
+            byte_end: node.end_byte(),
+            line_start: node.start_position().row as i64 + 1,
+            line_end: node.end_position().row as i64 + 1,
+            metadata,
+        });
         Some(ParentCtx {
             index: idx,
             name: name.to_string(),
@@ -218,28 +333,26 @@ impl<'a> Extractor<'a> {
         })
     }
 
-    fn add_default_export(&mut self, node: Node, kind: &str) -> Option<ParentCtx> {
+    fn add_default_export(&mut self, node: Node<'a>, kind: &str) -> Option<ParentCtx> {
         let name = "default";
         let symbol_id = trace_core::make_symbol_id(self.path, name, kind);
         let fqn = "default".to_string();
         let signature = util::header_signature(node, self.source, 240);
         let metadata = util::metadata_object(Some(true), &[], None);
         let idx = self.symbols.len();
-        let mut sym = ExtractedSymbol::new(
-            self.path,
-            name,
-            kind,
-            Some(fqn.clone()),
-            None,
+        self.symbols.push(ExtractedSymbol {
+            symbol_id,
+            name: name.to_string(),
+            kind: kind.to_string(),
+            fqn: Some(fqn.clone()),
+            parent_index: None,
             signature,
-            node.start_byte(),
-            node.end_byte(),
-            node.start_position().row as i64 + 1,
-            node.end_position().row as i64 + 1,
-        );
-        sym.symbol_id = symbol_id;
-        sym.metadata = metadata;
-        self.symbols.push(sym);
+            byte_start: node.start_byte(),
+            byte_end: node.end_byte(),
+            line_start: node.start_position().row as i64 + 1,
+            line_end: node.end_position().row as i64 + 1,
+            metadata,
+        });
         Some(ParentCtx {
             index: idx,
             name: name.to_string(),
@@ -250,11 +363,12 @@ impl<'a> Extractor<'a> {
 
     fn add_member(
         &mut self,
-        node: Node,
+        node: Node<'a>,
         kind: &str,
-        parent: &Option<ParentCtx>,
+        parent: Option<&ParentCtx>,
+        parent_node: Node<'a>,
     ) -> Option<ParentCtx> {
-        let p = parent.as_ref()?;
+        let p = parent?;
         let name = util::declaration_name(node, self.source)?;
         let symbol_id = trace_core::make_member_symbol_id(self.path, &p.name, name, kind);
         let fqn = if p.fqn.is_empty() {
@@ -263,24 +377,22 @@ impl<'a> Extractor<'a> {
             format!("{}.{}", p.fqn, name)
         };
         let signature = util::header_signature(node, self.source, 240);
-        let decorators = decorators_of(node, self.source);
+        let decorators = decorators_of(node, self.source, Some(parent_node));
         let metadata = util::metadata_object(None, &decorators, None);
         let idx = self.symbols.len();
-        let mut sym = ExtractedSymbol::new(
-            self.path,
-            name,
-            kind,
-            Some(fqn.clone()),
-            Some(p.index),
+        self.symbols.push(ExtractedSymbol {
+            symbol_id,
+            name: name.to_string(),
+            kind: kind.to_string(),
+            fqn: Some(fqn.clone()),
+            parent_index: Some(p.index),
             signature,
-            node.start_byte(),
-            node.end_byte(),
-            node.start_position().row as i64 + 1,
-            node.end_position().row as i64 + 1,
-        );
-        sym.symbol_id = symbol_id;
-        sym.metadata = metadata;
-        self.symbols.push(sym);
+            byte_start: node.start_byte(),
+            byte_end: node.end_byte(),
+            line_start: node.start_position().row as i64 + 1,
+            line_end: node.end_position().row as i64 + 1,
+            metadata,
+        });
         Some(ParentCtx {
             index: idx,
             name: name.to_string(),
@@ -289,20 +401,20 @@ impl<'a> Extractor<'a> {
         })
     }
 
-    fn add_variable_declaration(&mut self, node: Node, parent: &Option<ParentCtx>) {
+    fn add_variable_declaration(
+        &mut self,
+        node: Node<'a>,
+        parent: Option<&ParentCtx>,
+        parent_node: Node<'a>,
+    ) {
         let signature = util::header_signature(node, self.source, 240);
-        let exported = node
-            .parent()
-            .map(|p| p.kind() == "export_statement")
-            .unwrap_or(false);
-        for i in 0..node.named_child_count() {
-            let Some(declarator) = node.named_child(i as u32) else {
-                continue;
-            };
+        let exported = parent_node.kind() == "export_statement";
+        let mut cursor = node.walk();
+        for declarator in node.named_children(&mut cursor) {
             if declarator.kind() != "variable_declarator" {
                 continue;
             }
-            let Some(name_node) = declarator.child_by_field_name("name") else {
+            let Some(name_node) = declarator.child_by_field_id(self.fields.name) else {
                 continue;
             };
             if name_node.kind() != "identifier" {
@@ -312,7 +424,7 @@ impl<'a> Extractor<'a> {
             if name.is_empty() || name == "__proto__" {
                 continue;
             }
-            let value_node = declarator.child_by_field_name("value");
+            let value_node = declarator.child_by_field_id(self.fields.value);
             let kind = match value_node.map(|v| v.kind()) {
                 Some("arrow_function")
                 | Some("function_expression")
@@ -327,103 +439,35 @@ impl<'a> Extractor<'a> {
             };
             let symbol_id = trace_core::make_symbol_id(self.path, name, kind);
             let idx = self.symbols.len();
-            let mut sym = ExtractedSymbol::new(
-                self.path,
-                name,
-                kind,
-                Some(fqn.clone()),
-                parent.as_ref().map(|p| p.index),
-                signature.clone(),
-                node.start_byte(),
-                node.end_byte(),
-                node.start_position().row as i64 + 1,
-                node.end_position().row as i64 + 1,
-            );
-            sym.symbol_id = symbol_id;
-            sym.metadata = util::metadata_object(exported.then_some(true), &[], None);
-            self.symbols.push(sym);
+            self.symbols.push(ExtractedSymbol {
+                symbol_id,
+                name: name.to_string(),
+                kind: kind.to_string(),
+                fqn: Some(fqn.clone()),
+                parent_index: parent.map(|p| p.index),
+                signature: signature.clone(),
+                byte_start: node.start_byte(),
+                byte_end: node.end_byte(),
+                line_start: node.start_position().row as i64 + 1,
+                line_end: node.end_position().row as i64 + 1,
+                metadata: util::metadata_object(exported.then_some(true), &[], None),
+            });
 
             // `const Foo = class { bar() {} }`: emit `Foo#class` and extract
             // its methods with the new class as parent (mirrors TS
             // `extractVariable`).
             if let Some(value) = value_node {
                 if value.kind() == "class" {
-                    if let Some(body) = value.child_by_field_name("body") {
-                        self.visit_children(
-                            body,
-                            Some(ParentCtx {
-                                index: idx,
-                                name: name.to_string(),
-                                fqn,
-                                is_class: true,
-                            }),
-                        );
+                    if let Some(body) = value.child_by_field_id(self.fields.body) {
+                        let ctx = ParentCtx {
+                            index: idx,
+                            name: name.to_string(),
+                            fqn,
+                            is_class: true,
+                        };
+                        self.visit_children(body, Some(&ctx));
                     }
                 }
-            }
-        }
-    }
-
-    fn collect_imports(&mut self, root: Node) {
-        let mut stack = vec![root];
-        while let Some(node) = stack.pop() {
-            match node.kind() {
-                "import_statement" | "export_statement" => {
-                    if let Some(source) = node.child_by_field_name("source") {
-                        let raw = util::node_text(source, self.source);
-                        let specifier = util::strip_quotes(raw);
-                        if !specifier.is_empty() {
-                            self.imports.push(ImportRef {
-                                specifier,
-                                line: node.start_position().row as i64 + 1,
-                            });
-                        }
-                    }
-                }
-                _ => {}
-            }
-            for i in (0..node.named_child_count()).rev() {
-                if let Some(child) = node.named_child(i as u32) {
-                    stack.push(child);
-                }
-            }
-        }
-        // WP-B3 TS extra: dynamic `import('./x')` and CommonJS
-        // `require('./x')` (TS helpers pass 2), appended after the static
-        // imports and de-duplicated among themselves.
-        let mut seen: HashSet<String> = HashSet::new();
-        self.collect_dynamic_imports(root, &mut seen);
-    }
-
-    fn collect_dynamic_imports(&mut self, node: Node, seen: &mut HashSet<String>) {
-        if node.kind() == "call_expression" && !is_in_type_position(node) {
-            if let Some(function) = node.child_by_field_name("function") {
-                let is_require = function.kind() == "identifier"
-                    && util::node_text(function, self.source).trim() == "require";
-                let is_dynamic_import = function.kind() == "import";
-                if is_require || is_dynamic_import {
-                    if let Some(arguments) = node.child_by_field_name("arguments") {
-                        if let Some(first) = arguments.named_child(0) {
-                            if matches!(first.kind(), "string" | "template_string") {
-                                let raw = util::strip_quotes(util::node_text(first, self.source));
-                                if !raw.is_empty()
-                                    && !raw.contains("${")
-                                    && seen.insert(raw.clone())
-                                {
-                                    self.imports.push(ImportRef {
-                                        specifier: raw,
-                                        line: node.start_position().row as i64 + 1,
-                                    });
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        for i in 0..node.named_child_count() {
-            if let Some(child) = node.named_child(i as u32) {
-                self.collect_dynamic_imports(child, seen);
             }
         }
     }
@@ -432,7 +476,8 @@ impl<'a> Extractor<'a> {
 /// Port of the TS helpers' `isInTypePosition`: true when an ancestor
 /// (within 12 levels) is a type-context node, e.g. the call inside
 /// `type T = import('./x').Foo` is a type query, not a runtime import.
-fn is_in_type_position(node: Node) -> bool {
+/// `ancestors` is root-first (`ancestors.last()` is the immediate parent).
+fn is_in_type_position(ancestors: &[Node]) -> bool {
     const TYPE_POSITION_NODES: &[&str] = &[
         "type_annotation",
         "opting_type_annotation",
@@ -465,67 +510,64 @@ fn is_in_type_position(node: Node) -> bool {
         "readonly_type",
         "nested_type_identifier",
     ];
-    let mut current = node.parent();
-    for _ in 0..12 {
-        let Some(parent) = current else { break };
+    for parent in ancestors.iter().rev().take(12) {
         let kind = parent.kind();
-        if TYPE_POSITION_NODES.contains(&kind)
-            || kind.ends_with("_type")
+        if kind.ends_with("_type")
             || kind.starts_with("type_")
+            || TYPE_POSITION_NODES.contains(&kind)
         {
             return true;
         }
-        current = parent.parent();
     }
     false
 }
 
 fn find_child_of_kind<'tree>(node: Node<'tree>, kind: &str) -> Option<Node<'tree>> {
-    for i in 0..node.named_child_count() {
-        if let Some(child) = node.named_child(i as u32) {
-            if child.kind() == kind {
-                return Some(child);
-            }
-        }
-    }
-    None
+    let mut cursor = node.walk();
+    let found = node
+        .named_children(&mut cursor)
+        .find(|child| child.kind() == kind);
+    found
 }
 
-fn decorators_of(node: Node, source: &str) -> Vec<String> {
+fn decorators_of(node: Node, source: &str, parent_node: Option<Node>) -> Vec<String> {
     // Decorators can be: direct children (non-exported class), children of the
     // wrapping `export_statement`, or preceding siblings on the method's
     // `class_body` (tree-sitter-typescript attaches `@Get()` there).
     let mut nodes: Vec<Node> = Vec::new();
-    for i in 0..node.named_child_count() {
-        if let Some(child) = node.named_child(i as u32) {
+    {
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
             if child.kind() == "decorator" {
                 nodes.push(child);
             }
         }
     }
-    if let Some(parent) = node.parent() {
+    if let Some(parent) = parent_node {
         if parent.kind() == "export_statement" {
-            for i in 0..parent.named_child_count() {
-                if let Some(child) = parent.named_child(i as u32) {
-                    if child.kind() == "decorator" {
-                        nodes.push(child);
-                    }
+            let mut cursor = parent.walk();
+            for child in parent.named_children(&mut cursor) {
+                if child.kind() == "decorator" {
+                    nodes.push(child);
                 }
             }
         }
     }
     let mut prev_nodes: Vec<Node> = Vec::new();
-    let mut cursor = node.prev_named_sibling();
-    while let Some(sibling) = cursor {
+    let mut prev = node.prev_named_sibling();
+    while let Some(sibling) = prev {
         if sibling.kind() == "decorator" {
             prev_nodes.push(sibling);
-            cursor = sibling.prev_named_sibling();
+            prev = sibling.prev_named_sibling();
         } else {
             break;
         }
     }
     prev_nodes.reverse();
     nodes.extend(prev_nodes);
+    if nodes.is_empty() {
+        return Vec::new();
+    }
     nodes.sort_by_key(|n| n.start_byte());
     nodes.dedup_by_key(|n| n.start_byte());
 
@@ -545,62 +587,14 @@ fn decorators_of(node: Node, source: &str) -> Vec<String> {
     out
 }
 
-fn walk_calls(node: Node, source: &str, symbols: &[ExtractedSymbol], calls: &mut Vec<CallSite>) {
-    match node.kind() {
-        "call_expression" => {
-            if let Some(function) = node.child_by_field_name("function") {
-                let callee = callee_name(function, source, 0);
-                util::push_call(
-                    calls,
-                    symbols,
-                    FUNCTION_KINDS,
-                    node.start_byte(),
-                    node.start_position().row as i64 + 1,
-                    callee.as_deref(),
-                );
-            }
-        }
-        "new_expression" => {
-            if let Some(constructor) = node.child_by_field_name("constructor") {
-                let callee = callee_name(constructor, source, 0);
-                util::push_call(
-                    calls,
-                    symbols,
-                    FUNCTION_KINDS,
-                    node.start_byte(),
-                    node.start_position().row as i64 + 1,
-                    callee.as_deref(),
-                );
-            }
-        }
-        // WP-B3 TS extra: JSX component usage as a call site (TS helpers
-        // `parseJsxElement` in call-site extraction). Native lowercase
-        // tags (`<div>`) are ignored.
-        "jsx_opening_element" | "jsx_self_closing_element" => {
-            if let Some(name_node) = node.child_by_field_name("name") {
-                let callee = jsx_callee_name(name_node, source);
-                util::push_call(
-                    calls,
-                    symbols,
-                    FUNCTION_KINDS,
-                    node.start_byte(),
-                    node.start_position().row as i64 + 1,
-                    callee.as_deref(),
-                );
-            }
-        }
-        _ => {}
-    }
-    for i in 0..node.named_child_count() {
-        if let Some(child) = node.named_child(i as u32) {
-            walk_calls(child, source, symbols, calls);
-        }
-    }
-}
-
 /// Best-effort callee name: `foo()` → `foo`, `obj.bar()` → `bar`,
 /// `(expr).baz()` / `a?.b()` unwrap to the final property identifier.
-fn callee_name(node: Node, source: &str, depth: usize) -> Option<String> {
+fn callee_name<'a>(
+    node: Node<'a>,
+    source: &'a str,
+    depth: usize,
+    fields: &FieldIds,
+) -> Option<&'a str> {
     if depth > 4 {
         return None;
     }
@@ -610,25 +604,25 @@ fn callee_name(node: Node, source: &str, depth: usize) -> Option<String> {
             if text.is_empty() {
                 None
             } else {
-                Some(text.to_string())
+                Some(text)
             }
         }
         "member_expression" => node
-            .child_by_field_name("property")
-            .and_then(|p| callee_name(p, source, depth + 1)),
+            .child_by_field_id(fields.property)
+            .and_then(|p| callee_name(p, source, depth + 1, fields)),
         "non_null_expression" | "parenthesized_expression" => node
             .named_child(0)
-            .and_then(|c| callee_name(c, source, depth + 1)),
+            .and_then(|c| callee_name(c, source, depth + 1, fields)),
         "call_expression" => node
-            .child_by_field_name("function")
-            .and_then(|f| callee_name(f, source, depth + 1)),
+            .child_by_field_id(fields.function)
+            .and_then(|f| callee_name(f, source, depth + 1, fields)),
         _ => None,
     }
 }
 
 /// Component name for a JSX element: `<Button>` -> `Button`,
 /// `<Foo.Bar>` -> `Bar`. Lowercase/native tags yield `None`.
-fn jsx_callee_name(node: Node, source: &str) -> Option<String> {
+fn jsx_callee_name<'a>(node: Node<'a>, source: &'a str, fields: &FieldIds) -> Option<&'a str> {
     fn starts_uppercase(text: &str) -> bool {
         text.chars().next().is_some_and(|c| c.is_uppercase())
     }
@@ -636,22 +630,22 @@ fn jsx_callee_name(node: Node, source: &str) -> Option<String> {
         "identifier" => {
             let text = util::node_text(node, source).trim();
             if starts_uppercase(text) {
-                Some(text.to_string())
+                Some(text)
             } else {
                 None
             }
         }
         "member_expression" => {
-            let object = node.child_by_field_name("object")?;
+            let object = node.child_by_field_id(fields.object)?;
             if !starts_uppercase(util::node_text(object, source).trim()) {
                 return None;
             }
-            let property = node.child_by_field_name("property")?;
+            let property = node.child_by_field_id(fields.property)?;
             let text = util::node_text(property, source).trim();
             if text.is_empty() {
                 None
             } else {
-                Some(text.to_string())
+                Some(text)
             }
         }
         "jsx_namespace_name" => {
@@ -663,7 +657,7 @@ fn jsx_callee_name(node: Node, source: &str) -> Option<String> {
             if last.is_empty() {
                 None
             } else {
-                Some(last.to_string())
+                Some(last)
             }
         }
         _ => None,
