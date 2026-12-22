@@ -8,6 +8,7 @@
 //! - class method id: `path::ClassName::method#method`
 //! - kinds: class, function, method, interface, type, enum, namespace, variable
 
+use std::collections::HashSet;
 use std::path::Path;
 
 use trace_core::{CallSite, ExtractedSymbol, ImportRef, Language, ParsedFile, Result, TraceError};
@@ -142,8 +143,22 @@ impl<'a> Extractor<'a> {
                     self.add_member(node, "method", &parent);
                 }
             }
+            // WP-B3 TS extra: interface method signatures and abstract
+            // method signatures become `method` members of their
+            // interface/class. (`property_signature` members stay
+            // unemitted for now — emitting them would change the
+            // scaffold sample-repo outline snapshot, see WP-B3 report.)
+            "method_signature" | "abstract_method_signature" => {
+                if parent.is_some() {
+                    self.add_member(node, "method", &parent);
+                }
+            }
             "interface_declaration" => {
-                self.add_symbol(node, "interface", &parent);
+                if let Some(ctx) = self.add_symbol(node, "interface", &parent) {
+                    if let Some(body) = node.child_by_field_name("body") {
+                        self.visit_children(body, Some(ctx));
+                    }
+                }
             }
             "type_alias_declaration" => {
                 self.add_symbol(node, "type", &parent);
@@ -386,7 +401,96 @@ impl<'a> Extractor<'a> {
                 }
             }
         }
+        // WP-B3 TS extra: dynamic `import('./x')` and CommonJS
+        // `require('./x')` (TS helpers pass 2), appended after the static
+        // imports and de-duplicated among themselves.
+        let mut seen: HashSet<String> = HashSet::new();
+        self.collect_dynamic_imports(root, &mut seen);
     }
+
+    fn collect_dynamic_imports(&mut self, node: Node, seen: &mut HashSet<String>) {
+        if node.kind() == "call_expression" && !is_in_type_position(node) {
+            if let Some(function) = node.child_by_field_name("function") {
+                let is_require = function.kind() == "identifier"
+                    && util::node_text(function, self.source).trim() == "require";
+                let is_dynamic_import = function.kind() == "import";
+                if is_require || is_dynamic_import {
+                    if let Some(arguments) = node.child_by_field_name("arguments") {
+                        if let Some(first) = arguments.named_child(0) {
+                            if matches!(first.kind(), "string" | "template_string") {
+                                let raw = util::strip_quotes(util::node_text(first, self.source));
+                                if !raw.is_empty()
+                                    && !raw.contains("${")
+                                    && seen.insert(raw.clone())
+                                {
+                                    self.imports.push(ImportRef {
+                                        specifier: raw,
+                                        line: node.start_position().row as i64 + 1,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for i in 0..node.named_child_count() {
+            if let Some(child) = node.named_child(i as u32) {
+                self.collect_dynamic_imports(child, seen);
+            }
+        }
+    }
+}
+
+/// Port of the TS helpers' `isInTypePosition`: true when an ancestor
+/// (within 12 levels) is a type-context node, e.g. the call inside
+/// `type T = import('./x').Foo` is a type query, not a runtime import.
+fn is_in_type_position(node: Node) -> bool {
+    const TYPE_POSITION_NODES: &[&str] = &[
+        "type_annotation",
+        "opting_type_annotation",
+        "asserts_annotation",
+        "type_alias_declaration",
+        "type_parameter",
+        "type_parameters",
+        "type_arguments",
+        "type_query",
+        "predefined_type",
+        "generic_type",
+        "function_type",
+        "constructor_type",
+        "tuple_type",
+        "array_type",
+        "object_type",
+        "union_type",
+        "intersection_type",
+        "parenthesized_type",
+        "conditional_type",
+        "infer_type",
+        "index_type_query",
+        "lookup_type",
+        "mapped_type_clause",
+        "template_literal_type",
+        "template_type",
+        "literal_type",
+        "existential_type",
+        "import_type",
+        "readonly_type",
+        "nested_type_identifier",
+    ];
+    let mut current = node.parent();
+    for _ in 0..12 {
+        let Some(parent) = current else { break };
+        let kind = parent.kind();
+        if TYPE_POSITION_NODES.contains(&kind)
+            || kind.ends_with("_type")
+            || kind.starts_with("type_")
+        {
+            return true;
+        }
+        current = parent.parent();
+    }
+    false
 }
 
 fn find_child_of_kind<'tree>(node: Node<'tree>, kind: &str) -> Option<Node<'tree>> {
@@ -482,6 +586,22 @@ fn walk_calls(node: Node, source: &str, symbols: &[ExtractedSymbol], calls: &mut
                 );
             }
         }
+        // WP-B3 TS extra: JSX component usage as a call site (TS helpers
+        // `parseJsxElement` in call-site extraction). Native lowercase
+        // tags (`<div>`) are ignored.
+        "jsx_opening_element" | "jsx_self_closing_element" => {
+            if let Some(name_node) = node.child_by_field_name("name") {
+                let callee = jsx_callee_name(name_node, source);
+                util::push_call(
+                    calls,
+                    symbols,
+                    FUNCTION_KINDS,
+                    node.start_byte(),
+                    node.start_position().row as i64 + 1,
+                    callee.as_deref(),
+                );
+            }
+        }
         _ => {}
     }
     for i in 0..node.named_child_count() {
@@ -515,6 +635,50 @@ fn callee_name(node: Node, source: &str, depth: usize) -> Option<String> {
         "call_expression" => node
             .child_by_field_name("function")
             .and_then(|f| callee_name(f, source, depth + 1)),
+        _ => None,
+    }
+}
+
+/// Component name for a JSX element: `<Button>` -> `Button`,
+/// `<Foo.Bar>` -> `Bar`. Lowercase/native tags yield `None`.
+fn jsx_callee_name(node: Node, source: &str) -> Option<String> {
+    fn starts_uppercase(text: &str) -> bool {
+        text.chars().next().is_some_and(|c| c.is_uppercase())
+    }
+    match node.kind() {
+        "identifier" => {
+            let text = util::node_text(node, source).trim();
+            if starts_uppercase(text) {
+                Some(text.to_string())
+            } else {
+                None
+            }
+        }
+        "member_expression" => {
+            let object = node.child_by_field_name("object")?;
+            if !starts_uppercase(util::node_text(object, source).trim()) {
+                return None;
+            }
+            let property = node.child_by_field_name("property")?;
+            let text = util::node_text(property, source).trim();
+            if text.is_empty() {
+                None
+            } else {
+                Some(text.to_string())
+            }
+        }
+        "jsx_namespace_name" => {
+            let text = util::node_text(node, source).trim();
+            if !starts_uppercase(text) {
+                return None;
+            }
+            let last = text.rsplit(':').next().unwrap_or(text);
+            if last.is_empty() {
+                None
+            } else {
+                Some(last.to_string())
+            }
+        }
         _ => None,
     }
 }
@@ -667,5 +831,74 @@ export default function () {}
             .iter()
             .any(|s| s.symbol_id == "src/greet.js::helper#function"));
         assert!(file.calls.iter().any(|c| c.callee == "format"));
+    }
+
+    #[test]
+    fn extracts_interface_abstract_methods_jsx_calls_and_dynamic_imports() {
+        // WP-B3 TS extras.
+        let src = r#"
+export interface Service {
+  start(): void;
+  stop(): void;
+  name: string;
+}
+
+export abstract class Base {
+  abstract run(): number;
+  concrete() { return helper(); }
+}
+
+export function App() {
+  return <div><Button label="x" /><Foo.Bar /></div>;
+}
+
+const lazy = import('./lazy');
+const cjs = require('./cjs');
+const lazyAgain = import('./lazy');
+type T = import('./types').Foo;
+"#;
+        let parsed = TypeScriptPlugin.parse("src/App.tsx", src).unwrap();
+        let by_id = |id: &str| parsed.symbols.iter().find(|s| s.symbol_id == id);
+
+        let start = by_id("src/App.tsx::Service::start#method").expect("interface start");
+        assert_eq!(start.fqn.as_deref(), Some("Service.start"));
+        let iface_idx = parsed
+            .symbols
+            .iter()
+            .position(|s| s.symbol_id == "src/App.tsx::Service#interface")
+            .unwrap();
+        assert_eq!(start.parent_index, Some(iface_idx));
+        assert!(by_id("src/App.tsx::Service::stop#method").is_some());
+        // property_signature members are not emitted yet (WP-B3 report).
+        assert!(by_id("src/App.tsx::Service::name#property").is_none());
+
+        let run = by_id("src/App.tsx::Base::run#method").expect("abstract run");
+        assert_eq!(run.kind, "method");
+        assert!(by_id("src/App.tsx::Base::concrete#method").is_some());
+
+        // JSX component calls attributed to App; `<div>` ignored.
+        let app_idx = parsed
+            .symbols
+            .iter()
+            .position(|s| s.symbol_id == "src/App.tsx::App#function")
+            .unwrap();
+        let app_calls: Vec<&str> = parsed
+            .calls
+            .iter()
+            .filter(|c| c.caller_index == Some(app_idx))
+            .map(|c| c.callee.as_str())
+            .collect();
+        assert!(app_calls.contains(&"Button"), "calls: {app_calls:?}");
+        assert!(app_calls.contains(&"Bar"), "calls: {app_calls:?}");
+        assert!(!app_calls.contains(&"div"), "calls: {app_calls:?}");
+
+        // Dynamic import/require collected once; the type-position
+        // `import('./types')` is excluded.
+        let specs: Vec<&str> = parsed
+            .imports
+            .iter()
+            .map(|i| i.specifier.as_str())
+            .collect();
+        assert_eq!(specs, vec!["./lazy", "./cjs"], "imports: {specs:?}");
     }
 }
