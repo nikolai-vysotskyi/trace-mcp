@@ -1,0 +1,51 @@
+{
+  "_meta": {
+    "confidence": 0.35,
+    "confidence_signals": {
+      "freshness": 1.0,
+      "identity_match": 1.0,
+      "top1_strength": 0.0,
+      "top_gap": 0.0
+    },
+    "freshness": {
+      "edited_uncommitted": 0,
+      "fresh": 4,
+      "repo_is_stale": false,
+      "stale_index": 0
+    }
+  },
+  "detail_level": "minimal",
+  "items": [
+    {
+      "_freshness": "fresh",
+      "file": "src/auth.ts",
+      "kind": "interface",
+      "line": 8,
+      "name": "User"
+    },
+    {
+      "_freshness": "fresh",
+      "file": "app/UserController.php",
+      "kind": "function",
+      "line": 20,
+      "name": "normalize_user"
+    },
+    {
+      "_freshness": "fresh",
+      "file": "src/auth.ts",
+      "kind": "method",
+      "line": 18,
+      "name": "login"
+    },
+    {
+      "_freshness": "fresh",
+      "file": "src/billing.ts",
+      "kind": "method",
+      "line": 10,
+      "name": "constructor"
+    }
+  ],
+  "mode": "single",
+  "search_mode": "fts",
+  "total": 4
+}

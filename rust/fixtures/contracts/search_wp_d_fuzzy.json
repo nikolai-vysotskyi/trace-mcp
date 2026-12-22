@@ -1,0 +1,52 @@
+{
+  "_hints": [
+    {
+      "args": {
+        "symbol_id": "src/auth.ts::AuthService#class"
+      },
+      "tool": "get_symbol",
+      "why": "Read the full source of the top result"
+    },
+    {
+      "args": {
+        "symbol_id": "src/auth.ts::AuthService#class"
+      },
+      "tool": "get_context_bundle",
+      "why": "Get the symbol + its imports in one call"
+    }
+  ],
+  "_meta": {
+    "confidence": 0.8,
+    "confidence_signals": {
+      "freshness": 1.0,
+      "identity_match": 0.0,
+      "top1_strength": 1.0,
+      "top_gap": 1.0
+    },
+    "freshness": {
+      "edited_uncommitted": 0,
+      "fresh": 1,
+      "repo_is_stale": false,
+      "stale_index": 0
+    }
+  },
+  "items": [
+    {
+      "_freshness": "fresh",
+      "decorators": [
+        "Injectable"
+      ],
+      "file": "src/auth.ts",
+      "fqn": "AuthService",
+      "kind": "class",
+      "line": 14,
+      "name": "AuthService",
+      "score": 0.691,
+      "signature": "class AuthService implements TokenSource",
+      "symbol_id": "src/auth.ts::AuthService#class"
+    }
+  ],
+  "mode": "single",
+  "search_mode": "fuzzy",
+  "total": 1
+}

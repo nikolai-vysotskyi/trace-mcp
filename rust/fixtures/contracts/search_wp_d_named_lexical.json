@@ -1,0 +1,50 @@
+{
+  "_hints": [
+    {
+      "args": {
+        "symbol_id": "src/auth.ts::User#interface"
+      },
+      "tool": "get_symbol",
+      "why": "Read the full source of the top result"
+    },
+    {
+      "args": {
+        "symbol_id": "src/auth.ts::User#interface"
+      },
+      "tool": "get_context_bundle",
+      "why": "Get the symbol + its imports in one call"
+    }
+  ],
+  "items": [
+    {
+      "file": "src/auth.ts",
+      "line": 8,
+      "name": "User",
+      "score": 2.736787562316932,
+      "symbol_id": "src/auth.ts::User#interface"
+    },
+    {
+      "file": "app/UserController.php",
+      "line": 20,
+      "name": "normalize_user",
+      "score": 2.6150752819089367,
+      "symbol_id": "app/UserController.php::normalize_user#function"
+    },
+    {
+      "file": "src/billing.ts",
+      "line": 10,
+      "name": "constructor",
+      "score": 1.937913603448525,
+      "symbol_id": "src/billing.ts::BillingService::constructor#method"
+    },
+    {
+      "file": "src/auth.ts",
+      "line": 18,
+      "name": "login",
+      "score": 1.786514103179109,
+      "symbol_id": "src/auth.ts::AuthService::login#method"
+    }
+  ],
+  "retriever": "lexical",
+  "total": 4
+}

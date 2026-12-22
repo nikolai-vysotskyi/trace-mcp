@@ -1,0 +1,85 @@
+{
+  "_hints": [
+    {
+      "args": {
+        "symbol_id": "src/auth.ts::User#interface"
+      },
+      "tool": "get_symbol",
+      "why": "Read the full source of the top result"
+    },
+    {
+      "args": {
+        "symbol_id": "src/auth.ts::User#interface"
+      },
+      "tool": "get_context_bundle",
+      "why": "Get the symbol + its imports in one call"
+    }
+  ],
+  "_meta": {
+    "confidence": 0.776,
+    "confidence_signals": {
+      "freshness": 1.0,
+      "identity_match": 1.0,
+      "top1_strength": 1.0,
+      "top_gap": 0.104
+    },
+    "freshness": {
+      "edited_uncommitted": 0,
+      "fresh": 4,
+      "repo_is_stale": false,
+      "stale_index": 0
+    }
+  },
+  "items": [
+    {
+      "_freshness": "fresh",
+      "file": "src/auth.ts",
+      "fqn": "User",
+      "kind": "interface",
+      "line": 8,
+      "name": "User",
+      "score": 0.845,
+      "signature": "interface User",
+      "symbol_id": "src/auth.ts::User#interface"
+    },
+    {
+      "_freshness": "fresh",
+      "file": "app/UserController.php",
+      "fqn": "App\\normalize_user",
+      "kind": "function",
+      "line": 20,
+      "name": "normalize_user",
+      "score": 0.757,
+      "signature": "function normalize_user(string $email): string",
+      "symbol_id": "app/UserController.php::normalize_user#function"
+    },
+    {
+      "_freshness": "fresh",
+      "decorators": [
+        "Log"
+      ],
+      "file": "src/auth.ts",
+      "fqn": "AuthService.login",
+      "kind": "method",
+      "line": 18,
+      "name": "login",
+      "score": 0.307,
+      "signature": "async login(email: string, password: string): Promise<User | null>",
+      "symbol_id": "src/auth.ts::AuthService::login#method"
+    },
+    {
+      "_freshness": "fresh",
+      "file": "src/billing.ts",
+      "fqn": "BillingService.constructor",
+      "kind": "method",
+      "line": 10,
+      "name": "constructor",
+      "score": 0.29,
+      "signature": "constructor(private readonly users: User | null)",
+      "symbol_id": "src/billing.ts::BillingService::constructor#method"
+    }
+  ],
+  "mode": "single",
+  "search_mode": "fts",
+  "total": 4
+}

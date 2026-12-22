@@ -1,0 +1,20 @@
+{
+  "fallback_text_matches": [
+    {
+      "column": 4,
+      "context": [
+        "> 1: // API_FALLBACK_MARKER: auth docs live beside the service.",
+        "  2: import { signToken } from './token';"
+      ],
+      "file": "src/auth.ts",
+      "language": "typescript",
+      "line": 1,
+      "match": "API_FALLBACK_MARKER"
+    }
+  ],
+  "fallback_total": 1,
+  "items": [],
+  "mode": "single",
+  "search_mode": "symbol_miss_text_fallback",
+  "total": 0
+}

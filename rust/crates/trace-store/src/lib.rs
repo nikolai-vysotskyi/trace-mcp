@@ -9,6 +9,7 @@ pub mod offset;
 pub mod repair;
 pub mod repositories;
 pub mod schema;
+pub mod search;
 pub mod stats;
 pub mod store;
 pub mod util;

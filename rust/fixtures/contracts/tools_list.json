@@ -6,7 +6,11 @@
         "properties": {
           "detail_level": {
             "description": "Output verbosity. \"minimal\" saves ~40-60% tokens (drops scores, fqn, signatures, summaries). Use to pick a candidate before get_symbol. Default: \"default\".",
-            "enum": ["minimal", "default", "full"],
+            "enum": [
+              "minimal",
+              "default",
+              "full"
+            ],
             "type": "string"
           },
           "min_loc_for_nesting": {
@@ -21,7 +25,11 @@
           },
           "output_format": {
             "description": "\"json\" (default) or \"toon\" (lossless, 30-60% fewer tokens). \"markdown\" is unsupported here and behaves as json.",
-            "enum": ["json", "markdown", "toon"],
+            "enum": [
+              "json",
+              "markdown",
+              "toon"
+            ],
             "type": "string"
           },
           "path": {
@@ -30,7 +38,9 @@
             "type": "string"
           }
         },
-        "required": ["path"],
+        "required": [
+          "path"
+        ],
         "type": "object"
       },
       "name": "get_outline"
@@ -69,13 +79,17 @@
       "inputSchema": {
         "properties": {
           "decorator": {
-            "description": "Filter to symbols carrying this decorator/annotation/attribute (not ported in the Rust slice)",
+            "description": "Filter to symbols carrying this decorator/annotation/attribute",
             "maxLength": 256,
             "type": "string"
           },
           "detail_level": {
-            "description": "Response detail level; minimal compacts items to { name, kind, file, line }",
-            "enum": ["minimal", "medium", "full"],
+            "description": "Output verbosity. \"minimal\" saves ~40-60% tokens (drops scores, fqn, signatures, summaries). Use to pick a candidate before get_symbol. Default: \"default\".",
+            "enum": [
+              "minimal",
+              "default",
+              "full"
+            ],
             "type": "string"
           },
           "drill_from": {
@@ -84,7 +98,7 @@
             "type": "string"
           },
           "extends": {
-            "description": "Filter to classes/interfaces extending this name (not ported in the Rust slice)",
+            "description": "Filter to classes/interfaces extending this name",
             "maxLength": 256,
             "type": "string"
           },
@@ -94,11 +108,11 @@
             "type": "string"
           },
           "fusion": {
-            "description": "Enable Signal Fusion — WRR ranking across lexical, structural, similarity, and identity channels.",
+            "description": "Enable Signal Fusion — WRR ranking across lexical, structural, similarity, and identity channels. Weights come from `tune_weights`.",
             "type": "boolean"
           },
           "fuzzy": {
-            "description": "Typo-tolerant search. Auto-enabled when exact search returns 0 results. (Fuzzy matching not ported in the Rust slice.)",
+            "description": "Typo-tolerant search. Auto-enabled when exact search returns 0 results.",
             "type": "boolean"
           },
           "fuzzy_threshold": {
@@ -108,7 +122,7 @@
             "type": "number"
           },
           "implements": {
-            "description": "Filter to classes implementing this interface (not ported in the Rust slice)",
+            "description": "Filter to classes implementing this interface",
             "maxLength": 256,
             "type": "string"
           },
@@ -135,8 +149,14 @@
             "type": "integer"
           },
           "mode": {
-            "description": "single (default): top-K. tiered: high/medium/low buckets. drill: scoped to drill_from. flat: raw FTS. get: exact lookup. Omit to auto-pick. (Rust slice supports single and flat.)",
-            "enum": ["single", "tiered", "drill", "flat", "get"],
+            "description": "single (default): top-K. tiered: high/medium/low buckets. drill: scoped to drill_from. flat: raw FTS. get: exact lookup. Omit to auto-pick.",
+            "enum": [
+              "single",
+              "tiered",
+              "drill",
+              "flat",
+              "get"
+            ],
             "type": "string"
           },
           "offset": {
@@ -146,8 +166,12 @@
             "type": "integer"
           },
           "output_format": {
-            "description": "\"json\" (default) or \"toon\" (30-60% fewer tokens). TOON encoding is not ported yet; the slice answers JSON.",
-            "enum": ["json", "toon", "markdown"],
+            "description": "\"json\" (default) or \"toon\" (lossless, 30-60% fewer tokens). \"markdown\" behaves as json here.",
+            "enum": [
+              "json",
+              "markdown",
+              "toon"
+            ],
             "type": "string"
           },
           "query": {
@@ -157,12 +181,25 @@
             "type": "string"
           },
           "retriever": {
-            "description": "Run one named retrieval algorithm instead of the mode dispatcher. (Not ported in the Rust slice.)",
+            "description": "Run one named retrieval algorithm instead of the mode dispatcher. Ignores mode/filters/fuzzy/fusion.",
+            "enum": [
+              "lexical",
+              "semantic",
+              "hybrid",
+              "summary",
+              "feeling_lucky",
+              "graph_completion"
+            ],
             "type": "string"
           },
           "semantic": {
-            "description": "auto (default): hybrid if AI available. on: force hybrid. off: lexical-only. only: pure vector. Non-\"off\" needs an AI provider. (Rust slice: lexical only; auto behaves as off.)",
-            "enum": ["auto", "on", "off", "only"],
+            "description": "auto (default): hybrid if AI available. on: force hybrid. off: lexical-only. only: pure vector. Non-\"off\" needs an AI provider.",
+            "enum": [
+              "auto",
+              "on",
+              "off",
+              "only"
+            ],
             "type": "string"
           },
           "semantic_weight": {
@@ -172,7 +209,9 @@
             "type": "number"
           }
         },
-        "required": ["query"],
+        "required": [
+          "query"
+        ],
         "type": "object"
       },
       "name": "search"
@@ -193,7 +232,9 @@
             "type": "string"
           }
         },
-        "required": ["symbol_id"],
+        "required": [
+          "symbol_id"
+        ],
         "type": "object"
       },
       "name": "get_related_symbols"
@@ -262,7 +303,10 @@
         "properties": {
           "focus": {
             "description": "\"symbols\" (default) fits requested bodies first; \"balanced\" splits budget by group.",
-            "enum": ["symbols", "balanced"],
+            "enum": [
+              "symbols",
+              "balanced"
+            ],
             "type": "string"
           },
           "fqn": {
@@ -286,7 +330,10 @@
           },
           "output_format": {
             "description": "Output format (default json).",
-            "enum": ["json", "markdown"],
+            "enum": [
+              "json",
+              "markdown"
+            ],
             "type": "string"
           },
           "symbol_id": {
@@ -320,12 +367,20 @@
         "properties": {
           "detail_level": {
             "description": "Output verbosity. \"minimal\" saves ~40-60% tokens (drops scores, fqn, signatures, summaries). Use to pick a candidate before get_symbol. Default: \"default\".",
-            "enum": ["minimal", "default", "full"],
+            "enum": [
+              "minimal",
+              "default",
+              "full"
+            ],
             "type": "string"
           },
           "focus": {
             "description": "Context strategy: minimal (fast, essential only), broad (default, wide net), deep (follow full execution chains)",
-            "enum": ["minimal", "broad", "deep"],
+            "enum": [
+              "minimal",
+              "broad",
+              "deep"
+            ],
             "type": "string"
           },
           "include_tests": {
@@ -334,7 +389,10 @@
           },
           "output_format": {
             "description": "\"json\" (default, structured fields) or \"markdown\" (single LLM-optimized document with code fences, ~15-20% cheaper).",
-            "enum": ["json", "markdown"],
+            "enum": [
+              "json",
+              "markdown"
+            ],
             "type": "string"
           },
           "task": {
@@ -350,7 +408,9 @@
             "type": "integer"
           }
         },
-        "required": ["task"],
+        "required": [
+          "task"
+        ],
         "type": "object"
       },
       "name": "get_task_context"
@@ -371,7 +431,11 @@
           },
           "output_format": {
             "description": "Output format: \"json\" (default), \"markdown\" (tool-specific), or \"toon\" (30-60% fewer tokens on tabular data).",
-            "enum": ["json", "markdown", "toon"],
+            "enum": [
+              "json",
+              "markdown",
+              "toon"
+            ],
             "type": "string"
           },
           "since": {
@@ -406,7 +470,9 @@
             "type": "string"
           }
         },
-        "required": ["name"],
+        "required": [
+          "name"
+        ],
         "type": "object"
       },
       "name": "get_type_hierarchy"
@@ -421,7 +487,9 @@
             "type": "string"
           }
         },
-        "required": ["name"],
+        "required": [
+          "name"
+        ],
         "type": "object"
       },
       "name": "get_implementations"

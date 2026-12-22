@@ -1,0 +1,23 @@
+{
+  "_near_misses": [
+    {
+      "distance": 1,
+      "file": "src/auth.ts",
+      "name": "AuthService",
+      "similarity": 0.5455,
+      "symbol_id": "src/auth.ts::AuthService#class"
+    }
+  ],
+  "evidence": {
+    "indexed_files": 4,
+    "indexed_symbols": 20,
+    "query_expanded": true,
+    "scope": "full_index",
+    "suggestion": "No symbols matched this query. Do not retry with similar terms. Try fuzzy=true or use search_text for raw content matching.",
+    "verdict": "not_found"
+  },
+  "items": [],
+  "mode": "single",
+  "search_mode": "fuzzy",
+  "total": 0
+}

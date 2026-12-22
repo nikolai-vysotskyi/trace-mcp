@@ -1,17 +1,49 @@
 {
+  "_hints": [
+    {
+      "args": {
+        "symbol_id": "src/auth.ts::AuthService::login#method"
+      },
+      "tool": "get_symbol",
+      "why": "Read the full source of the top result"
+    },
+    {
+      "args": {
+        "symbol_id": "src/auth.ts::AuthService::login#method"
+      },
+      "tool": "get_context_bundle",
+      "why": "Get the symbol + its imports in one call"
+    }
+  ],
+  "_meta": {
+    "confidence": 1.0,
+    "confidence_signals": {
+      "freshness": 1.0,
+      "identity_match": 1.0,
+      "top1_strength": 1.0,
+      "top_gap": 1.0
+    },
+    "freshness": {
+      "edited_uncommitted": 0,
+      "fresh": 1,
+      "repo_is_stale": false,
+      "stale_index": 0
+    }
+  },
   "items": [
     {
+      "_freshness": "fresh",
       "file": "src/auth.ts",
       "fqn": "AuthService.login",
       "kind": "method",
       "line": 26,
       "name": "login",
-      "score": 4.6878,
+      "score": 0.886,
       "signature": "async login(email: string, password: string): Promise<User | null>",
-      "summary": null,
       "symbol_id": "src/auth.ts::AuthService::login#method"
     }
   ],
-  "search_mode": "single",
+  "mode": "single",
+  "search_mode": "fts",
   "total": 1
 }

@@ -1,0 +1,14 @@
+{
+  "evidence": {
+    "indexed_files": 4,
+    "indexed_symbols": 20,
+    "query_expanded": false,
+    "scope": "full_index",
+    "suggestion": "No symbols matched this query. Do not retry with similar terms. Try fuzzy=true or use search_text for raw content matching.",
+    "verdict": "not_found"
+  },
+  "items": [],
+  "mode": "single",
+  "search_mode": "fts",
+  "total": 0
+}
