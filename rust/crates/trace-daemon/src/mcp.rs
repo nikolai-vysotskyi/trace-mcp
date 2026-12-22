@@ -213,22 +213,29 @@ pub fn resolve_project_for_mcp_request(args: ResolveProjectArgs<'_>) -> ProjectR
         }
         if is_initialize_request(Some(body)) {
             if let Some(client_name) = extract_initialize_client_name(body) {
-                let matches: Vec<&TrackedClient> = args
-                    .tracked_clients
-                    .iter()
-                    .filter(|client| {
-                        client.name.as_deref() == Some(client_name.as_str())
-                            && args.projects.iter().any(|root| root == &client.project)
-                    })
-                    .collect();
-                if matches.len() == 1 {
-                    return ProjectResolution {
-                        kind: ResolutionKind::Resolved {
-                            project_root: matches[0].project.clone(),
-                            via: ResolutionSource::TrackedClient,
-                        },
-                        ignored_dangerous_hint: ignored,
-                    };
+                let mut matched: Option<&str> = None;
+                let mut ambiguous = false;
+                for client in args.tracked_clients {
+                    if client.name.as_deref() == Some(client_name.as_str())
+                        && args.projects.iter().any(|root| root == &client.project)
+                    {
+                        if matched.is_some() {
+                            ambiguous = true;
+                            break;
+                        }
+                        matched = Some(client.project.as_str());
+                    }
+                }
+                if !ambiguous {
+                    if let Some(project) = matched {
+                        return ProjectResolution {
+                            kind: ResolutionKind::Resolved {
+                                project_root: project.to_string(),
+                                via: ResolutionSource::TrackedClient,
+                            },
+                            ignored_dangerous_hint: ignored,
+                        };
+                    }
                 }
             }
         }
@@ -556,12 +563,7 @@ fn create_session_response(
     body: &Value,
 ) -> HttpResponse {
     let rpc_id = extract_rpc_id(Some(body));
-    let projects: Vec<String> = state
-        .registry
-        .list()
-        .into_iter()
-        .map(|entry| entry.root)
-        .collect();
+    let projects: Vec<String> = state.registry.roots();
     let tracked_clients: Vec<TrackedClient> = state
         .clients_list()
         .into_iter()
@@ -609,7 +611,7 @@ fn create_session_response(
         is_dangerous_root(&project_root, &state.config.data_dir)
     };
     let has_markers = !folder_missing && has_root_markers(Path::new(&project_root));
-    let is_registered = state.registry.get(&project_root).is_some();
+    let is_registered = state.registry.contains(&project_root);
     let can_auto_add = !folder_missing && danger_reason.is_none() && (has_markers || is_registered);
 
     if state.is_project_deleting(&project_root) {
@@ -811,7 +813,7 @@ fn handle_mcp_delete(state: &Arc<State>, request: &HttpRequest) -> HttpResponse 
     let Some(session_id) = session_id else {
         return session_expired_response();
     };
-    if state.session_get(session_id).is_none() {
+    if !state.has_session(session_id) {
         return session_not_found_response();
     }
     state.close_session(session_id, true);

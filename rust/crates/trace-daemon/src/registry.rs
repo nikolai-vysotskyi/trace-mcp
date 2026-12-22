@@ -305,25 +305,33 @@ impl Default for RegistryFile {
 
 const DANGEROUS_REGISTRY_KEYS: &[&str] = &["__proto__", "constructor", "prototype"];
 
-fn map_get_alias(map: &BTreeMap<String, RegistryEntry>, root: &str) -> Option<RegistryEntry> {
+fn map_get_alias_ref<'a>(
+    map: &'a BTreeMap<String, RegistryEntry>,
+    root: &str,
+) -> Option<&'a RegistryEntry> {
     let abs = normalize_abs(Path::new(root));
-    let key = abs.to_string_lossy().into_owned();
-    if let Some(entry) = map.get(&key) {
-        return Some(entry.clone());
+    let key = abs.to_string_lossy();
+    if let Some(entry) = map.get(key.as_ref()) {
+        return Some(entry);
     }
     // Alias-tolerant lookup: `/tmp/x` vs `/private/tmp/x` on macOS.
     let real = fs::canonicalize(&abs).ok()?;
-    if let Some(entry) = map.get(real.to_string_lossy().as_ref()) {
-        return Some(entry.clone());
+    let real_key = real.to_string_lossy();
+    if let Some(entry) = map.get(real_key.as_ref()) {
+        return Some(entry);
     }
     for entry in map.values() {
         if let Ok(entry_real) = fs::canonicalize(&entry.root) {
             if entry_real == real {
-                return Some(entry.clone());
+                return Some(entry);
             }
         }
     }
     None
+}
+
+fn map_get_alias(map: &BTreeMap<String, RegistryEntry>, root: &str) -> Option<RegistryEntry> {
+    map_get_alias_ref(map, root).cloned()
 }
 
 fn map_key_alias(map: &BTreeMap<String, RegistryEntry>, root: &str) -> Option<String> {
@@ -424,6 +432,52 @@ impl RegistryStore {
         map_get_alias(&guard.file.projects, root)
     }
 
+    /// Resolve a registered root (or alias) to its canonical root string
+    /// without cloning the whole entry (including `extra` fields).
+    pub fn root_for(&self, root: &str) -> Option<String> {
+        let mut guard = self.lock();
+        self.sync_locked(&mut guard);
+        map_get_alias_ref(&guard.file.projects, root).map(|entry| entry.root.clone())
+    }
+
+    /// Normalised DB path for a registered root, without cloning the entry.
+    pub fn db_path_for(&self, root: &str) -> Option<PathBuf> {
+        let mut guard = self.lock();
+        self.sync_locked(&mut guard);
+        map_get_alias_ref(&guard.file.projects, root)
+            .map(|entry| normalize_abs(Path::new(&entry.db_path)))
+    }
+
+    /// True when `root` (or its filesystem alias) is registered.
+    pub fn contains(&self, root: &str) -> bool {
+        let mut guard = self.lock();
+        self.sync_locked(&mut guard);
+        map_get_alias_ref(&guard.file.projects, root).is_some()
+    }
+
+    /// Registered root strings only (no per-entry clone).
+    pub fn roots(&self) -> Vec<String> {
+        let mut guard = self.lock();
+        self.sync_locked(&mut guard);
+        guard
+            .file
+            .projects
+            .values()
+            .map(|entry| entry.root.clone())
+            .collect()
+    }
+
+    /// True when another registered root references the same `db_path`.
+    pub fn db_shared_with_sibling(&self, db_path: &Path, root: &str) -> bool {
+        let mut guard = self.lock();
+        self.sync_locked(&mut guard);
+        guard
+            .file
+            .projects
+            .values()
+            .any(|entry| entry.root != root && normalize_abs(Path::new(&entry.db_path)) == db_path)
+    }
+
     /// Register `root` unless it already exists. Existing rows keep their
     /// original `dbPath`/`addedAt` (and any TS-specific extra fields).
     ///
@@ -499,9 +553,26 @@ impl RegistryStore {
         let mut dir = Some(abs.as_path());
         while let Some(current) = dir {
             if let Some(entry) =
-                map_get_alias(&guard.file.projects, current.to_string_lossy().as_ref())
+                map_get_alias_ref(&guard.file.projects, current.to_string_lossy().as_ref())
             {
-                return Some(entry);
+                return Some(entry.clone());
+            }
+            dir = current.parent();
+        }
+        None
+    }
+
+    /// Like [`RegistryStore::resolve_ancestor`] but only returns the root.
+    pub fn resolve_ancestor_root(&self, root: &str) -> Option<String> {
+        let mut guard = self.lock();
+        self.sync_locked(&mut guard);
+        let abs = normalize_abs(Path::new(root));
+        let mut dir = Some(abs.as_path());
+        while let Some(current) = dir {
+            if let Some(entry) =
+                map_get_alias_ref(&guard.file.projects, current.to_string_lossy().as_ref())
+            {
+                return Some(entry.root.clone());
             }
             dir = current.parent();
         }
@@ -511,8 +582,8 @@ impl RegistryStore {
     /// Most-specific known root for a client cwd: registered ancestor if any,
     /// otherwise the raw normalised path (mirrors `resolveDeepestKnownRoot`).
     pub fn resolve_deepest_known_root(&self, root: &str) -> String {
-        match self.resolve_ancestor(root) {
-            Some(entry) => entry.root,
+        match self.resolve_ancestor_root(root) {
+            Some(root) => root,
             None => normalize_abs(Path::new(root))
                 .to_string_lossy()
                 .into_owned(),
@@ -707,6 +778,42 @@ mod tests {
         let removed = reloaded.unregister(&root).unwrap();
         assert_eq!(removed.root, root);
         assert!(reloaded.list().is_empty());
+    }
+
+    #[test]
+    fn borrowed_lookups_and_shared_db_detection() {
+        let tmp = TempDir::new("registry-borrowed");
+        let data = tmp.db_path().parent().unwrap().join("data");
+        let repo_a = tmp.path().join("a");
+        let repo_b = tmp.path().join("b");
+        fs::create_dir_all(&repo_a).unwrap();
+        fs::create_dir_all(&repo_b).unwrap();
+        let root_a = normalize_abs(&repo_a).to_string_lossy().into_owned();
+        let root_b = normalize_abs(&repo_b).to_string_lossy().into_owned();
+        let shared_db = db_path_for(&data, &root_a);
+        let store = RegistryStore::load(&data);
+        store
+            .register(&root_a, shared_db.to_string_lossy().as_ref())
+            .unwrap();
+        store
+            .register(&root_b, shared_db.to_string_lossy().as_ref())
+            .unwrap();
+
+        assert!(store.contains(&root_a));
+        assert_eq!(store.root_for(&root_a).as_deref(), Some(root_a.as_str()));
+        assert_eq!(store.db_path_for(&root_a).as_ref(), Some(&shared_db));
+        assert_eq!(
+            store.roots(),
+            vec![root_a.clone(), root_b.clone()],
+            "roots keep BTreeMap order"
+        );
+        assert!(store.db_shared_with_sibling(&shared_db, &root_a));
+        assert!(
+            store.db_shared_with_sibling(&shared_db, "not-a-registered-root"),
+            "any sibling root keeps the DB"
+        );
+        store.unregister(&root_b);
+        assert!(!store.db_shared_with_sibling(&shared_db, &root_a));
     }
 
     #[test]
