@@ -25,7 +25,7 @@ use trace_core::{
 
 use crate::offset::utf8_to_utf16_offset_map;
 use crate::repositories::delete_entities_by_file as delete_entities_for_file;
-use crate::repositories::symbol_heritage::sync_symbol_heritage;
+use crate::repositories::symbol_heritage::{extract_heritage_entries, sync_symbol_heritage};
 use crate::schema;
 use crate::util::table_exists;
 
@@ -853,6 +853,33 @@ impl Store {
         };
         let existed = existing.is_some();
 
+        // Precompute UTF-8 -> UTF-16 offsets once per file (sorted single
+        // scan) instead of rescanning the source prefix for every symbol.
+        let offset_map = source.map(|text| {
+            utf8_to_utf16_offset_map(
+                text,
+                extracted
+                    .symbols
+                    .iter()
+                    .flat_map(|sym| [sym.byte_start, sym.byte_end]),
+            )
+        });
+
+        // Fast path (mirrors TS `tryFastSymbolUpdate`): when the file's
+        // symbols are structurally identical (same symbol ids/names/kinds/
+        // fqn/signatures and parent links) update positions and metadata in
+        // place instead of delete+reinsert. This keeps symbol/node ids, skips
+        // heritage/FTS churn, and is only taken when it cannot change the
+        // outcome of the full delete+reinsert path (heritage rows and any
+        // cascade-dependent symbol rows must be absent/equal).
+        if existed {
+            if let Some(persisted) = try_fast_symbol_update(conn, file_id, extracted, &offset_map)?
+            {
+                delete_symbol_outgoing_edges(conn, file_id)?;
+                return Ok(persisted);
+            }
+        }
+
         // Capture unified node rows of the old symbols so retained symbols keep
         // their node ids (and therefore incoming edges from other files). A
         // brand-new file row has no symbols yet, so this query is skipped on
@@ -882,18 +909,6 @@ impl Store {
                 .map_err(TraceError::db)?;
             stmt.execute([file_id]).map_err(TraceError::db)?;
         }
-
-        // Precompute UTF-8 -> UTF-16 offsets once per file (sorted single
-        // scan) instead of rescanning the source prefix for every symbol.
-        let offset_map = source.map(|text| {
-            utf8_to_utf16_offset_map(
-                text,
-                extracted
-                    .symbols
-                    .iter()
-                    .flat_map(|sym| [sym.byte_start, sym.byte_end]),
-            )
-        });
 
         let mut inserted: Vec<Option<i64>> = Vec::with_capacity(extracted.symbols.len());
         // Only re-persisted files can have retained nodes to relink.
@@ -989,16 +1004,7 @@ impl Store {
                 }
             }
         }
-        {
-            let mut stmt = conn
-                .prepare_cached(
-                    "DELETE FROM edges WHERE source_node_id IN ( \
-                       SELECT n.id FROM nodes n JOIN symbols s ON s.id = n.ref_id \
-                       WHERE n.node_type = 'symbol' AND s.file_id = ?1)",
-                )
-                .map_err(TraceError::db)?;
-            stmt.execute([file_id]).map_err(TraceError::db)?;
-        }
+        delete_symbol_outgoing_edges(conn, file_id)?;
 
         Ok(PersistedFile {
             file_id,
@@ -1708,6 +1714,209 @@ impl Store {
 
 // ── Free helpers ──────────────────────────────────────────────────────────
 
+struct ExistingSymbolRow {
+    id: i64,
+    name: String,
+    kind: String,
+    fqn: Option<String>,
+    signature: Option<String>,
+    parent_id: Option<i64>,
+}
+
+fn delete_symbol_outgoing_edges(conn: &Connection, file_id: i64) -> Result<()> {
+    let mut stmt = conn
+        .prepare_cached(
+            "DELETE FROM edges WHERE source_node_id IN ( \
+               SELECT n.id FROM nodes n JOIN symbols s ON s.id = n.ref_id \
+               WHERE n.node_type = 'symbol' AND s.file_id = ?1)",
+        )
+        .map_err(TraceError::db)?;
+    stmt.execute([file_id]).map_err(TraceError::db)?;
+    Ok(())
+}
+
+fn symbol_byte_span(
+    sym: &ExtractedSymbol,
+    offset_map: &Option<HashMap<usize, usize>>,
+) -> (i64, i64) {
+    match offset_map {
+        Some(map) => (
+            *map.get(&sym.byte_start).unwrap_or(&sym.byte_start) as i64,
+            *map.get(&sym.byte_end).unwrap_or(&sym.byte_end) as i64,
+        ),
+        None => (sym.byte_start as i64, sym.byte_end as i64),
+    }
+}
+
+/// In-place update for a re-persisted file whose symbols are structurally
+/// identical. Returns `None` whenever the full delete+reinsert path must run
+/// (different symbol set, changed heritage, or cascade-dependent rows exist)
+/// so the observable outcome is identical to that path.
+fn try_fast_symbol_update(
+    conn: &Connection,
+    file_id: i64,
+    extracted: &ExtractedFile,
+    offset_map: &Option<HashMap<usize, usize>>,
+) -> Result<Option<PersistedFile>> {
+    if extracted.symbols.is_empty() {
+        return Ok(None);
+    }
+    let existing_count: i64 = {
+        let mut stmt = conn
+            .prepare_cached("SELECT COUNT(*) FROM symbols WHERE file_id = ?1")
+            .map_err(TraceError::db)?;
+        stmt.query_row([file_id], |row| row.get(0))
+            .map_err(TraceError::db)?
+    };
+    if existing_count as usize != extracted.symbols.len() {
+        return Ok(None);
+    }
+
+    let mut existing: HashMap<String, ExistingSymbolRow> =
+        HashMap::with_capacity(extracted.symbols.len());
+    {
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT id, symbol_id, name, kind, fqn, signature, parent_id \
+                 FROM symbols WHERE file_id = ?1",
+            )
+            .map_err(TraceError::db)?;
+        let rows = stmt
+            .query_map([file_id], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    ExistingSymbolRow {
+                        id: 0,
+                        name: row.get(2)?,
+                        kind: row.get(3)?,
+                        fqn: row.get(4)?,
+                        signature: row.get(5)?,
+                        parent_id: row.get(6)?,
+                    },
+                ))
+            })
+            .map_err(TraceError::db)?;
+        for row in rows {
+            let (id, symbol_id, mut old) = row.map_err(TraceError::db)?;
+            old.id = id;
+            if existing.insert(symbol_id, old).is_some() {
+                return Ok(None);
+            }
+        }
+    }
+
+    let mut new_heritage: Vec<(String, String, String)> = Vec::new();
+    for sym in &extracted.symbols {
+        for entry in extract_heritage_entries(sym.metadata.as_ref()) {
+            new_heritage.push((sym.symbol_id.clone(), entry.parent_name, entry.kind));
+        }
+    }
+    new_heritage.sort();
+
+    let mut ids: Vec<i64> = Vec::with_capacity(extracted.symbols.len());
+    for (idx, sym) in extracted.symbols.iter().enumerate() {
+        let Some(old) = existing.remove(&sym.symbol_id) else {
+            return Ok(None);
+        };
+        if old.name != sym.name
+            || old.kind != sym.kind
+            || old.fqn != sym.fqn
+            || old.signature != sym.signature
+        {
+            return Ok(None);
+        }
+        let expected_parent = sym
+            .parent_index
+            .filter(|p| *p < idx)
+            .and_then(|p| ids.get(p).copied());
+        if old.parent_id != expected_parent {
+            return Ok(None);
+        }
+        ids.push(old.id);
+    }
+    if !existing.is_empty() {
+        return Ok(None);
+    }
+
+    let mut old_heritage: Vec<(String, String, String)> = Vec::new();
+    {
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT s.symbol_id, h.parent_name, h.kind FROM symbol_heritage h \
+                 JOIN symbols s ON s.id = h.symbol_id WHERE s.file_id = ?1",
+            )
+            .map_err(TraceError::db)?;
+        let rows = stmt
+            .query_map([file_id], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })
+            .map_err(TraceError::db)?;
+        for row in rows {
+            old_heritage.push(row.map_err(TraceError::db)?);
+        }
+    }
+    old_heritage.sort();
+    if old_heritage != new_heritage {
+        return Ok(None);
+    }
+
+    // The full path deletes symbol rows, cascading these dependent tables.
+    // Only take the fast path when that cascade would be a no-op.
+    let dependents: i64 = {
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM symbol_embeddings \
+                    WHERE symbol_id IN (SELECT id FROM symbols WHERE file_id = ?1)) \
+                 OR EXISTS(SELECT 1 FROM symbol_domains \
+                    WHERE symbol_id IN (SELECT id FROM symbols WHERE file_id = ?1))",
+            )
+            .map_err(TraceError::db)?;
+        stmt.query_row([file_id], |row| row.get(0))
+            .map_err(TraceError::db)?
+    };
+    if dependents != 0 {
+        return Ok(None);
+    }
+
+    let mut update = conn
+        .prepare_cached(
+            "UPDATE symbols SET byte_start = ?1, byte_end = ?2, line_start = ?3, \
+             line_end = ?4, cyclomatic = ?5, max_nesting = ?6, param_count = ?7, \
+             metadata = ?8, summary = NULL WHERE id = ?9",
+        )
+        .map_err(TraceError::db)?;
+    for (sym, id) in extracted.symbols.iter().zip(ids.iter().copied()) {
+        let (start, end) = symbol_byte_span(sym, offset_map);
+        let metadata = sym.metadata.as_ref().map(|value| value.to_string());
+        let cyclomatic = metadata_i64(sym.metadata.as_ref(), "cyclomatic");
+        let max_nesting = metadata_i64(sym.metadata.as_ref(), "max_nesting");
+        let param_count = metadata_i64(sym.metadata.as_ref(), "param_count");
+        update
+            .execute(params![
+                start,
+                end,
+                sym.line_start,
+                sym.line_end,
+                cyclomatic,
+                max_nesting,
+                param_count,
+                metadata,
+                id,
+            ])
+            .map_err(TraceError::db)?;
+    }
+
+    Ok(Some(PersistedFile {
+        file_id,
+        symbol_db_ids: ids,
+    }))
+}
+
 fn insert_symbol_conn(
     conn: &Connection,
     file_id: i64,
@@ -2118,6 +2327,128 @@ mod tests {
         assert_eq!(metadata_i64(Some(&value), "cyclomatic"), Some(4));
         assert_eq!(metadata_i64(Some(&value), "max_nesting"), Some(2));
         assert_eq!(metadata_i64(Some(&value), "missing"), None);
+    }
+
+    #[test]
+    fn re_persist_structurally_identical_file_updates_in_place() {
+        let store = Store::open_in_memory().unwrap();
+        let mk = |path: &str,
+                  name: &str,
+                  parent: Option<usize>,
+                  start: usize,
+                  end: usize,
+                  meta: Option<serde_json::Value>| {
+            let mut sym = ExtractedSymbol::new(
+                path,
+                name,
+                "class",
+                Some(format!("A.{name}")),
+                parent,
+                Some(format!("class {name}")),
+                start,
+                end,
+                1,
+                3,
+            );
+            sym.metadata = meta;
+            sym
+        };
+        let file_a = ExtractedFile {
+            path: "src/a.ts".into(),
+            language: trace_core::Language::TypeScript,
+            content_hash: "h-a1".into(),
+            byte_length: 100,
+            symbols: vec![
+                mk(
+                    "src/a.ts",
+                    "Base",
+                    None,
+                    0,
+                    10,
+                    Some(serde_json::json!({"extends": "Root"})),
+                ),
+                mk("src/a.ts", "run", Some(0), 11, 20, None),
+            ],
+            calls: Vec::new(),
+            imports: Vec::new(),
+        };
+        let first = store.persist_extracted_file(&file_a, Some(1)).unwrap();
+        // Another file after A gives it higher symbol rowids, so a
+        // delete+reinsert of A would change A's ids (proving the fast path).
+        let file_b = ExtractedFile {
+            path: "src/b.ts".into(),
+            language: trace_core::Language::TypeScript,
+            content_hash: "h-b1".into(),
+            byte_length: 50,
+            symbols: vec![mk("src/b.ts", "Other", None, 0, 5, None)],
+            calls: Vec::new(),
+            imports: Vec::new(),
+        };
+        store.persist_extracted_file(&file_b, Some(1)).unwrap();
+
+        let same_structure = ExtractedFile {
+            path: "src/a.ts".into(),
+            language: trace_core::Language::TypeScript,
+            content_hash: "h-a2".into(),
+            byte_length: 120,
+            symbols: vec![
+                mk(
+                    "src/a.ts",
+                    "Base",
+                    None,
+                    5,
+                    15,
+                    Some(serde_json::json!({"extends": "Root", "cyclomatic": 3})),
+                ),
+                mk("src/a.ts", "run", Some(0), 16, 30, None),
+            ],
+            calls: Vec::new(),
+            imports: Vec::new(),
+        };
+        let second = store
+            .persist_extracted_file(&same_structure, Some(2))
+            .unwrap();
+        assert_eq!(second.symbol_db_ids, first.symbol_db_ids);
+        let rows = store.get_symbols_by_file(first.file_id).unwrap();
+        let base = rows.iter().find(|s| s.name == "Base").unwrap();
+        let run = rows.iter().find(|s| s.name == "run").unwrap();
+        assert_eq!((base.byte_start, base.byte_end), (5, 15));
+        assert_eq!(base.cyclomatic, Some(3));
+        assert_eq!(run.parent_id, Some(base.id));
+        assert_eq!(store.find_implementors("Root").unwrap().len(), 1);
+        assert_eq!(
+            store
+                .search_symbols("run", &SearchFilter::default(), 10, 0)
+                .unwrap()
+                .total,
+            1
+        );
+
+        // Changed heritage must fall back to the full delete+reinsert path.
+        let changed_heritage = ExtractedFile {
+            path: "src/a.ts".into(),
+            language: trace_core::Language::TypeScript,
+            content_hash: "h-a3".into(),
+            byte_length: 120,
+            symbols: vec![
+                mk(
+                    "src/a.ts",
+                    "Base",
+                    None,
+                    5,
+                    15,
+                    Some(serde_json::json!({"extends": "NewRoot"})),
+                ),
+                mk("src/a.ts", "run", Some(0), 16, 30, None),
+            ],
+            calls: Vec::new(),
+            imports: Vec::new(),
+        };
+        store
+            .persist_extracted_file(&changed_heritage, Some(3))
+            .unwrap();
+        assert_eq!(store.find_implementors("Root").unwrap().len(), 0);
+        assert_eq!(store.find_implementors("NewRoot").unwrap().len(), 1);
     }
 
     #[test]
