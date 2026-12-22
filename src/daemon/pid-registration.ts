@@ -42,6 +42,7 @@ export function writeServerPidOffThread(
       workerData: { sqliteModule, dbPath, pid: process.pid, startedAt: new Date().toISOString() },
     });
     let settled = false;
+    let timedOut = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
 
     const settle = (error?: Error): void => {
@@ -55,10 +56,12 @@ export function writeServerPidOffThread(
 
     timer = setTimeout(() => {
       if (settled) return;
-      settle(new Error(`PID registration worker timed out after ${timeoutMs}ms`));
-      // Terminate off the normal path so the worker thread cannot outlive the
-      // project load that spawned it.
-      void worker.terminate().catch(() => {});
+      timedOut = true;
+      // Reject only after termination completes: callers (and Windows test
+      // cleanup) otherwise race a worker that still holds the SQLite handle.
+      void worker.terminate().finally(() => {
+        settle(new Error(`PID registration worker timed out after ${timeoutMs}ms`));
+      });
     }, timeoutMs);
 
     worker.once('message', (error: string | null) => {
@@ -69,7 +72,14 @@ export function writeServerPidOffThread(
       void worker.terminate().catch(() => {});
     });
     worker.once('exit', (code) => {
-      if (!settled) settle(new Error(`PID registration worker exited with code ${code}`));
+      if (settled) return;
+      settle(
+        new Error(
+          timedOut
+            ? `PID registration worker timed out after ${timeoutMs}ms`
+            : `PID registration worker exited with code ${code}`,
+        ),
+      );
     });
   });
 }

@@ -8,7 +8,9 @@ import { writeServerPidOffThread } from '../pid-registration.js';
 
 const dirs: string[] = [];
 afterEach(() => {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  for (const dir of dirs.splice(0)) {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  }
 });
 
 it('keeps the event loop responsive while several projects register against held writers', async () => {
