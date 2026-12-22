@@ -1,9 +1,13 @@
 import { configDefaults, defineConfig } from 'vitest/config';
+import BalancedShardSequencer from './tests/balanced-shard-sequencer.js';
 
 export default defineConfig({
   test: {
     globals: true,
     testTimeout: 10000,
+    // Balanced sharding: --shard deals neighbouring (same-directory) files
+    // across shards instead of contiguous slices of a hash-sorted list, so one
+    // slow directory cannot pin the slowest CI shard (see the sequencer file).
     // TRA-2427: cap worker concurrency on Windows in CI to 2.
     // On 4-vCPU Windows Server 2025 runners with 7 GB RAM, unconstrained Vitest
     // forks (4 workers) concurrently spawning subprocesses (cmd.exe, powershell,
@@ -20,6 +24,7 @@ export default defineConfig({
     // BEFORE any project module resolves it at import time, so the suite never
     // reads or writes the developer's real topology.db / decisions.db / registry.
     setupFiles: ['./tests/setup/isolate-home.ts'],
+    sequence: { sequencer: BalancedShardSequencer },
     reporters: ['default', './tests/force-exit-reporter.ts'],
   },
 });
