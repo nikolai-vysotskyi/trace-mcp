@@ -55,15 +55,9 @@ export function signBinary({ file, identity, keychain, run }) {
   if (!fs.existsSync(file) || !fs.statSync(file).isFile()) {
     throw new Error(`Binary not found or not a regular file: ${file}`);
   }
-  const exec =
-    run ??
-    ((command, args) =>
-      spawnSync(command, args, { encoding: 'utf-8' }));
+  const exec = run ?? ((command, args) => spawnSync(command, args, { encoding: 'utf-8' }));
   const resolvedIdentity =
-    identity ||
-    process.env.CODESIGN_IDENTITY ||
-    process.env.APPLE_SIGNING_IDENTITY ||
-    '';
+    identity || process.env.CODESIGN_IDENTITY || process.env.APPLE_SIGNING_IDENTITY || '';
   const signArgs = buildCodesignArgs(file, { identity: resolvedIdentity, keychain });
   const sign = exec('codesign', signArgs);
   if (sign.error || sign.status !== 0) {
@@ -95,9 +89,7 @@ export function signBinary({ file, identity, keychain, run }) {
 
 /** Verify-only mode for an already-signed binary. */
 export function verifySignature({ file, run }) {
-  const exec =
-    run ??
-    ((command, args) => spawnSync(command, args, { encoding: 'utf-8' }));
+  const exec = run ?? ((command, args) => spawnSync(command, args, { encoding: 'utf-8' }));
   const verify = exec('codesign', ['--verify', '--strict', '--verbose=2', file]);
   if (verify.error || verify.status !== 0) {
     throw new Error(

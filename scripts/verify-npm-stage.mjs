@@ -127,7 +127,12 @@ export function verifyNpmStage({ stageDir, version, tarballsDir }) {
   const problems = [];
   const checked = [];
   if (!stageDir || !fs.existsSync(stageDir)) {
-    return { ok: false, version: version ?? '', problems: [`Stage directory not found: ${stageDir}`], checked };
+    return {
+      ok: false,
+      version: version ?? '',
+      problems: [`Stage directory not found: ${stageDir}`],
+      checked,
+    };
   }
   const rootManifestPath = path.join(stageDir, 'root', 'package.json');
   let rootManifest = null;
@@ -180,7 +185,9 @@ export function verifyNpmStage({ stageDir, version, tarballsDir }) {
   const actualDirs = listDirNames(packagesDir);
   for (const dir of actualDirs) {
     if (!expectedDirs.has(dir)) {
-      problems.push(`Unexpected staged package directory for an unsupported target: packages/${dir}`);
+      problems.push(
+        `Unexpected staged package directory for an unsupported target: packages/${dir}`,
+      );
     }
   }
 
@@ -230,7 +237,9 @@ export function verifyNpmStage({ stageDir, version, tarballsDir }) {
           problems.push(`packages/${dirName}: license '${manifest.license}' != 'MIT'`);
         }
         if (JSON.stringify(manifest.os) !== JSON.stringify([target.os])) {
-          problems.push(`packages/${dirName}: os ${JSON.stringify(manifest.os)} != ['${target.os}']`);
+          problems.push(
+            `packages/${dirName}: os ${JSON.stringify(manifest.os)} != ['${target.os}']`,
+          );
         }
         if (JSON.stringify(manifest.cpu) !== JSON.stringify([target.cpu])) {
           problems.push(
@@ -244,13 +253,12 @@ export function verifyNpmStage({ stageDir, version, tarballsDir }) {
             );
           }
         } else if (manifest.libc !== undefined) {
-          problems.push(`packages/${dirName}: unexpected libc field ${JSON.stringify(manifest.libc)}`);
+          problems.push(
+            `packages/${dirName}: unexpected libc field ${JSON.stringify(manifest.libc)}`,
+          );
         }
         const files = Array.isArray(manifest.files) ? manifest.files : [];
-        for (const required of [
-          ...binaries.map((bin) => `bin/${bin}`),
-          'LICENSE',
-        ]) {
+        for (const required of [...binaries.map((bin) => `bin/${bin}`), 'LICENSE']) {
           if (!files.includes(required)) {
             problems.push(`packages/${dirName}: files[] missing '${required}'`);
           }
@@ -325,9 +333,7 @@ export function verifyNpmStage({ stageDir, version, tarballsDir }) {
         }
         problems.push(...verifyTarball(tarballPath, item, resolvedVersion));
       }
-      const actualTarballs = fs
-        .readdirSync(tarballsDir)
-        .filter((name) => name.endsWith('.tgz'));
+      const actualTarballs = fs.readdirSync(tarballsDir).filter((name) => name.endsWith('.tgz'));
       for (const name of actualTarballs) {
         if (!expectedTarballs.has(name) && name.startsWith('trace-mcp-cli-')) {
           problems.push(`Unexpected platform tarball for an unsupported target: ${name}`);

@@ -150,9 +150,8 @@ function resolveTargetBinaries({ binariesDir, target, version, extractDir }) {
   const resolved = {};
   for (const name of names) {
     const file = path.join(searchDir, name);
-    const found = fs.existsSync(file) && fs.statSync(file).isFile()
-      ? file
-      : findFileRecursive(searchDir, name);
+    const found =
+      fs.existsSync(file) && fs.statSync(file).isFile() ? file : findFileRecursive(searchDir, name);
     if (!found) {
       throw new Error(`Missing binary '${name}' for ${target.label} under ${searchDir}`);
     }

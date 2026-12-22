@@ -285,7 +285,9 @@ function runTool(command, args) {
   if (result.error && result.error.code === 'ENOENT') return { missing: true };
   if (result.error) return { error: result.error.message };
   if (result.status !== 0) {
-    return { error: (result.stderr || result.stdout || `${command} exited ${result.status}`).trim() };
+    return {
+      error: (result.stderr || result.stdout || `${command} exited ${result.status}`).trim(),
+    };
   }
   return { stdout: result.stdout ?? '', stderr: result.stderr ?? '' };
 }
@@ -297,7 +299,8 @@ export function dependencyAudit(file, target, detectedFormat) {
   if (format === 'macho') {
     const res = runTool('otool', ['-L', file]);
     if (res.missing) return { tool: 'otool', skipped: true, problems };
-    if (res.error) return { tool: 'otool', skipped: false, problems: [`otool -L failed: ${res.error}`] };
+    if (res.error)
+      return { tool: 'otool', skipped: false, problems: [`otool -L failed: ${res.error}`] };
     problems.push(...auditMachOLibraries(parseOtoolLibraries(res.stdout)));
     return { tool: 'otool', skipped: false, problems };
   }
@@ -307,7 +310,9 @@ export function dependencyAudit(file, target, detectedFormat) {
     if (res.error) {
       return { tool: 'readelf', skipped: false, problems: [`readelf -d failed: ${res.error}`] };
     }
-    problems.push(...auditElfNeeded(parseReadelfNeeded(res.stdout), { musl: target.libc === 'musl' }));
+    problems.push(
+      ...auditElfNeeded(parseReadelfNeeded(res.stdout), { musl: target.libc === 'musl' }),
+    );
     return { tool: 'readelf', skipped: false, problems };
   }
   if (format === 'pe') {
@@ -322,7 +327,11 @@ export function dependencyAudit(file, target, detectedFormat) {
     }
     if (res.missing) return { tool: 'objdump', skipped: true, problems };
     if (res.error) {
-      return { tool, skipped: false, problems: [`${tool} dependency listing failed: ${res.error}`] };
+      return {
+        tool,
+        skipped: false,
+        problems: [`${tool} dependency listing failed: ${res.error}`],
+      };
     }
     problems.push(...auditPeDlls(parsePeDlls(res.stdout)));
     return { tool, skipped: false, problems };

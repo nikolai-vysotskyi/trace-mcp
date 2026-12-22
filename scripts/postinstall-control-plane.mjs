@@ -333,11 +333,7 @@ function engineFromRaw(raw) {
 
 function resolveEngineSelection(raw = readLauncherEnvRaw()) {
   if (process.env.TRACE_MCP_NO_RUST === '1') return 'ts';
-  const envValue = (
-    process.env.TRACE_MCP_ENGINE ||
-    process.env.TRACE_ENGINE ||
-    ''
-  ).trim();
+  const envValue = (process.env.TRACE_MCP_ENGINE || process.env.TRACE_ENGINE || '').trim();
   if (envValue) return VALID_ENGINES.has(envValue) ? envValue : 'ts';
   return engineFromRaw(raw) || 'ts';
 }
@@ -350,7 +346,8 @@ function detectRustTargetLabel() {
   if (process.platform !== 'linux') return null;
   let libc = 'gnu';
   try {
-    const report = typeof process.report?.getReport === 'function' ? process.report.getReport() : null;
+    const report =
+      typeof process.report?.getReport === 'function' ? process.report.getReport() : null;
     if (report?.header?.glibcVersionRuntime) {
       libc = 'gnu';
     } else if (fs.existsSync('/etc/alpine-release')) {

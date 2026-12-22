@@ -3,15 +3,10 @@
   "workPackage": "WP-K",
   "sourceContract": "artifacts/trace-mcp-20/client-config-contract.md (trace-mcp v3.48.1)",
   "rustCrate": "trace-cli",
-  "rustModules": [
-    "src/clients/*",
-    "src/launcher.rs"
-  ],
+  "rustModules": ["src/clients/*", "src/launcher.rs"],
   "serverKey": "trace",
   "legacyServerKey": "trace-mcp",
-  "entryArgs": [
-    "serve"
-  ],
+  "entryArgs": ["serve"],
   "clientCount": 21,
   "scopeClasses": {
     "projectCapable": [
@@ -37,10 +32,7 @@
       "kimi",
       "orchestrator"
     ],
-    "manualOnly": [
-      "jetbrains-ai",
-      "warp"
-    ]
+    "manualOnly": ["jetbrains-ai", "warp"]
   },
   "launcher": {
     "launcherDir": "${TRACE_MCP_HOME:-$HOME/.trace}",
@@ -49,11 +41,7 @@
     "legacyShimPosix": "$HOME/.trace-mcp/bin/trace-mcp",
     "legacyShimWindows": "$HOME/.trace-mcp/bin/trace-mcp.cmd",
     "config": "launcher.env",
-    "existingKeys": [
-      "TRACE_MCP_NODE",
-      "TRACE_MCP_CLI",
-      "TRACE_MCP_VERSION"
-    ],
+    "existingKeys": ["TRACE_MCP_NODE", "TRACE_MCP_CLI", "TRACE_MCP_VERSION"],
     "additiveKeys": [
       "TRACE_MCP_ENGINE",
       "TRACE_MCP_RUST_CLI",
@@ -122,10 +110,7 @@
       "writes": true,
       "pickup": "restart-session",
       "hookConfigDir": ".claude",
-      "snapshots": [
-        "claude.mcp.json",
-        "claude-code.project.json"
-      ]
+      "snapshots": ["claude.mcp.json", "claude-code.project.json"]
     },
     {
       "id": "claw-code",
@@ -234,9 +219,7 @@
       "projectCwd": true,
       "writes": true,
       "pickup": "restart-session",
-      "snapshots": [
-        "codex.config.toml"
-      ]
+      "snapshots": ["codex.config.toml"]
     },
     {
       "id": "hermes",
@@ -250,9 +233,7 @@
       "projectCwd": false,
       "writes": true,
       "pickup": "restart-session",
-      "snapshots": [
-        "hermes.config.yaml"
-      ]
+      "snapshots": ["hermes.config.yaml"]
     },
     {
       "id": "amp",
@@ -266,9 +247,7 @@
       "projectCwd": true,
       "writes": true,
       "pickup": "restart-session",
-      "snapshots": [
-        "amp.settings.jsonc"
-      ],
+      "snapshots": ["amp.settings.jsonc"],
       "notes": "Existing settings.jsonc wins else settings.json; literal dot key amp.mcpServers."
     },
     {
@@ -297,9 +276,7 @@
       "projectCwd": true,
       "writes": true,
       "pickup": "restart-session",
-      "snapshots": [
-        "factory-droid.project.json"
-      ]
+      "snapshots": ["factory-droid.project.json"]
     },
     {
       "id": "cline",
@@ -366,9 +343,7 @@
       "projectCwd": true,
       "writes": true,
       "pickup": "restart-app",
-      "snapshots": [
-        "zed.settings.json"
-      ],
+      "snapshots": ["zed.settings.json"],
       "notes": "source field ignored by matcher (UI-added entries may omit it)."
     },
     {
@@ -396,9 +371,7 @@
       "projectCwd": false,
       "writes": true,
       "pickup": "restart-session",
-      "snapshots": [
-        "opencode.jsonc"
-      ],
+      "snapshots": ["opencode.jsonc"],
       "deviations": [
         "Comments/formatting preserved on write (TS normalizes and drops them; see deviations doc)."
       ]
