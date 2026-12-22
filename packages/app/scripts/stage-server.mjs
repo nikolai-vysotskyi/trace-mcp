@@ -50,11 +50,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { binaryName, targetByLabel } from '../../../scripts/rust-package-matrix.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_ROOT = path.resolve(__dirname, '..');
 const REPO_ROOT = path.resolve(APP_ROOT, '..', '..');
 const PAYLOAD = path.join(APP_ROOT, 'server-payload');
+
+const RUST_BIN = 'trace-mcp';
+const RUST_LAUNCHER_BIN = 'trace-mcp-launcher';
 
 /**
  * Keep in sync with NATIVE_EXTERNALS in `tsup.config.ts`, minus
@@ -130,6 +134,204 @@ function resolvePackageDir(name, from) {
     if (parent === dir) return null;
     dir = parent;
   }
+}
+
+// ── Rust engine payload embedding (WP-K) ────────────────────────────────
+//
+// The app ships its own server so a DMG-only machine needs no npm install.
+// Once a Rust engine binary is staged for the target architecture it is
+// embedded twice, on purpose:
+//   1. `payload/bin/trace-mcp(.exe)` — stable direct path for the app runtime;
+//   2. `payload/node_modules/@trace-mcp/cli-<label>/bin/trace-mcp(.exe)` plus
+//      its package.json — the WP-K optional-package layout the npm launcher /
+//      postinstall resolver already understands (`TRACE_MCP_RUST_CLI`).
+//
+// Missing binaries keep the existing TS-only payload (safe rollout). Release
+// builds set TRACE_MCP_REQUIRE_RUST=1 so a broken build fails loudly instead
+// of silently shipping without Rust.
+
+function detectHostLinuxLibc() {
+  try {
+    const report =
+      typeof process.report?.getReport === 'function' ? process.report.getReport() : null;
+    if (report?.header?.glibcVersionRuntime) return 'gnu';
+    if (fs.existsSync('/etc/alpine-release')) return 'musl';
+    if (
+      fs.existsSync('/lib') &&
+      fs.readdirSync('/lib').some((n) => String(n).startsWith('ld-musl'))
+    ) {
+      return 'musl';
+    }
+  } catch {
+    /* default */
+  }
+  return 'gnu';
+}
+
+/** Matrix target for the app platform/architecture being packaged. */
+export function rustTargetFor(targetOs, targetCpu, libc = detectHostLinuxLibc()) {
+  if (targetOs === 'linux') {
+    return targetByLabel(`linux-${targetCpu}-${libc === 'musl' ? 'musl' : 'gnu'}`);
+  }
+  return targetByLabel(`${targetOs}-${targetCpu}`);
+}
+
+function usableRustFile(file) {
+  try {
+    const stat = fs.lstatSync(file);
+    return stat.isFile() && !stat.isSymbolicLink() && stat.size > 0;
+  } catch {
+    return false;
+  }
+}
+
+function rustBinaryCandidates(target, opts = {}) {
+  const repoRoot = opts.repoRoot ?? REPO_ROOT;
+  const exe = target.exe ? '.exe' : '';
+  // Release/staged name first; `trace` is the cargo [[bin]] name in trace-cli.
+  const names = [`${RUST_BIN}${exe}`, `trace${exe}`];
+  // TRACE_MCP_RUST_BIN is a host runtime/diagnostic override (launcher.rs), not
+  // a per-target packaging input; honour only an explicit packaging override so
+  // one host binary cannot be staged into the other architecture's slice.
+  const explicit = opts.rustBin;
+  if (explicit) {
+    const resolved = path.resolve(explicit);
+    if (usableRustFile(resolved)) return [resolved];
+  }
+  const dirs = [];
+  const binariesDir = opts.rustBinariesDir ?? process.env.TRACE_MCP_RUST_BINARIES_DIR;
+  if (binariesDir) {
+    const base = path.resolve(binariesDir);
+    dirs.push(path.join(base, target.label), path.join(base, target.label, 'bin'));
+  }
+  dirs.push(
+    path.join(repoRoot, 'build', 'rust-binaries', target.label),
+    path.join(repoRoot, 'build', 'rust-binaries', target.label, 'bin'),
+    path.join(repoRoot, 'rust', 'target', target.triple, 'release'),
+  );
+  // Host build is safe only for the matching target (never embed the host
+  // architecture into the other macOS slice).
+  if (target.os === process.platform && target.cpu === process.arch) {
+    dirs.push(path.join(repoRoot, 'rust', 'target', 'release'));
+  }
+  dirs.push(path.join(repoRoot, 'node_modules', '@trace-mcp', `cli-${target.label}`, 'bin'));
+  const out = [];
+  for (const dir of dirs) for (const name of names) out.push(path.join(dir, name));
+  return out;
+}
+
+/** Locate the staged/release Rust CLI binary for one packaging target. */
+export function findRustBinary({ targetOs, targetCpu, libc, ...opts } = {}) {
+  const target = rustTargetFor(
+    targetOs ?? opts.targetOs ?? process.platform,
+    targetCpu ?? opts.targetCpu ?? opts.targetArch ?? process.arch,
+    libc ?? opts.libc,
+  );
+  for (const candidate of rustBinaryCandidates(target, opts)) {
+    if (usableRustFile(candidate)) return { path: candidate, target };
+  }
+  return { path: null, target };
+}
+
+function findRustLauncherBinary(target, opts, cliPath) {
+  const exe = target.exe ? '.exe' : '';
+  const name = `${RUST_LAUNCHER_BIN}${exe}`;
+  const dirs = new Set();
+  if (cliPath) dirs.add(path.dirname(cliPath));
+  const binariesDir = opts.rustBinariesDir ?? process.env.TRACE_MCP_RUST_BINARIES_DIR;
+  if (binariesDir) {
+    const base = path.resolve(binariesDir);
+    dirs.add(path.join(base, target.label));
+    dirs.add(path.join(base, target.label, 'bin'));
+  }
+  const repoRoot = opts.repoRoot ?? REPO_ROOT;
+  dirs.add(path.join(repoRoot, 'build', 'rust-binaries', target.label));
+  dirs.add(path.join(repoRoot, 'rust', 'target', target.triple, 'release'));
+  for (const dir of dirs) {
+    const candidate = path.join(dir, name);
+    if (usableRustFile(candidate)) return candidate;
+  }
+  return null;
+}
+
+function copyExecutable(src, dest, isWindows) {
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  fs.copyFileSync(src, dest);
+  if (!isWindows) fs.chmodSync(dest, 0o755);
+}
+
+/**
+ * Embed the target-architecture Rust engine into a staged server payload.
+ * Returns `{ staged: false, reason }` when no binary exists unless
+ * `requireRust` / TRACE_MCP_REQUIRE_RUST=1 asks to fail closed.
+ */
+export function stageRustBinary(
+  payloadDir,
+  { targetArch, targetOs, version, requireRust, ...opts } = {},
+) {
+  const cpu = targetArch ?? process.arch;
+  const os = targetOs ?? process.platform;
+  const { path: cliSrc, target } = findRustBinary({
+    targetOs: os,
+    targetCpu: cpu,
+    libc: opts.libc,
+    ...opts,
+  });
+  const required = requireRust === true || process.env.TRACE_MCP_REQUIRE_RUST === '1';
+  if (!cliSrc) {
+    const reason = `no Rust binary for ${target.label} — keeping TS server only`;
+    if (required) {
+      throw new Error(
+        `${reason}; build the Rust workspace first or unset TRACE_MCP_REQUIRE_RUST (expected ${RUST_BIN} for ${target.triple})`,
+      );
+    }
+    return { staged: false, label: target.label, reason };
+  }
+  const payloadBinDir = path.join(payloadDir, 'bin');
+  const binName = binaryName(RUST_BIN, target);
+  const launcherName = binaryName(RUST_LAUNCHER_BIN, target);
+  const resolvedVersion =
+    version ??
+    JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf-8')).version ??
+    '0.0.0';
+  const pkgDir = path.join(payloadDir, 'node_modules', '@trace-mcp', `cli-${target.label}`);
+  const pkgBinDir = path.join(pkgDir, 'bin');
+  const directCli = path.join(payloadBinDir, binName);
+  const pkgCli = path.join(pkgBinDir, binName);
+  copyExecutable(cliSrc, directCli, target.exe);
+  copyExecutable(cliSrc, pkgCli, target.exe);
+
+  const launcherSrc = findRustLauncherBinary(target, opts, cliSrc);
+  if (launcherSrc) {
+    copyExecutable(launcherSrc, path.join(payloadBinDir, launcherName), target.exe);
+    copyExecutable(launcherSrc, path.join(pkgBinDir, launcherName), target.exe);
+  }
+  const pkgManifest = {
+    name: `@trace-mcp/cli-${target.label}`,
+    version: resolvedVersion,
+    license: 'MIT',
+    os: [target.os],
+    cpu: [target.cpu],
+    ...(target.libc ? { libc: [target.libc] } : {}),
+    files: [`bin/${binName}`, ...(launcherSrc ? [`bin/${launcherName}`] : [])],
+  };
+  fs.mkdirSync(pkgDir, { recursive: true });
+  fs.writeFileSync(path.join(pkgDir, 'package.json'), `${JSON.stringify(pkgManifest, null, 2)}\n`);
+  const license = path.join(REPO_ROOT, 'LICENSE');
+  if (fs.existsSync(license)) fs.copyFileSync(license, path.join(pkgDir, 'LICENSE'));
+
+  return {
+    staged: true,
+    label: target.label,
+    binName,
+    version: resolvedVersion,
+    directPath: path.relative(payloadDir, directCli).split(path.sep).join('/'),
+    packagePath: path.join('node_modules', '@trace-mcp', `cli-${target.label}`)
+      .split(path.sep)
+      .join('/'),
+    launcher: Boolean(launcherSrc),
+    source: path.relative(REPO_ROOT, cliSrc).split(path.sep).join('/'),
+  };
 }
 
 /**
@@ -278,7 +480,14 @@ function payloadFilter(name, pkgDir, targetOs, targetCpu) {
   };
 }
 
-export function stageServer({ targetArch, targetOs } = {}) {
+export function stageServer({
+  targetArch,
+  targetOs,
+  rustBin,
+  rustBinariesDir,
+  requireRust,
+  libc,
+} = {}) {
   const cpu = targetArch ?? process.arch;
   const os = targetOs ?? process.platform;
 
@@ -364,13 +573,26 @@ export function stageServer({ targetArch, targetOs } = {}) {
     throw new Error(`tree-sitter-wasm ships no grammar for: ${absent.join(', ')}`);
   }
 
+  const rust = stageRustBinary(PAYLOAD, {
+    targetArch: cpu,
+    targetOs: os,
+    version: rootPkg.version,
+    rustBin,
+    rustBinariesDir,
+    requireRust,
+    libc,
+  });
+
   if (os === 'darwin') assertStagedArch(PAYLOAD, cpu);
 
   const { version } = JSON.parse(fs.readFileSync(path.join(PAYLOAD, 'package.json'), 'utf-8'));
+  const rustSummary = rust.staged
+    ? `rust=${rust.label} (${rust.directPath})`
+    : 'rust=fallback(ts)';
   console.log(
-    `[stage-server] staged trace-mcp ${version} + ${found.size} packages for ${os}-${cpu} → ${PAYLOAD}`,
+    `[stage-server] staged trace-mcp ${version} + ${found.size} packages + ${rustSummary} for ${os}-${cpu} → ${PAYLOAD}`,
   );
-  return { version, packages: found.size };
+  return { version, packages: found.size, rust };
 }
 
 /**
