@@ -1,3 +1,10 @@
+---
+layout: default
+title: "WP-K — Rust client configs, launcher and packaging hooks"
+description: "Compatibility matrix, intentional deviations and verification notes for the WP-K Rust client-config and launcher port."
+noindex: true
+---
+
 # WP-K — Rust client configs, launcher and packaging hooks
 
 Status: **implemented in `rust/crates/trace-cli`** (modules `clients/*`,
