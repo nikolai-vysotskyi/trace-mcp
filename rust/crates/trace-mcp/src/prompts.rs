@@ -7,8 +7,10 @@
 //! the slice's store/search/git-diff data and omit analysis sections whose
 //! backing tools are not ported yet (see `docs/rust-wp-g.md`).
 
+use std::io::Read;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
 
@@ -173,7 +175,7 @@ pub fn get_prompt(name: &str, args: &Value, store: &Store, project_root: &Path) 
         "onboard" => render_onboard(store, project_root)?,
         "debug" => render_debug(&args, store)?,
         "architecture" => render_architecture(store)?,
-        "pre-merge" => render_pre_merge(&args, store, project_root)?,
+        "pre-merge" => render_pre_merge(&args, project_root)?,
         "state" => render_state(&args)?,
         other => return Err(TraceError::NotFound(format!("Prompt {other} not found"))),
     };
@@ -263,12 +265,24 @@ fn is_safe_git_ref(value: &str) -> bool {
     })
 }
 
+/// TS prompt call sites use `execFileSync(..., { timeout: 10000 })`.
+const GIT_DIFF_TIMEOUT: Duration = Duration::from_secs(10);
+
 fn git_diff_names(project_root: &Path, base: &str, branch: &str) -> GitDiff {
+    git_diff_names_with_timeout(project_root, base, branch, GIT_DIFF_TIMEOUT)
+}
+
+fn git_diff_names_with_timeout(
+    project_root: &Path,
+    base: &str,
+    branch: &str,
+    timeout: Duration,
+) -> GitDiff {
     if !is_safe_git_ref(base) || !is_safe_git_ref(branch) {
         return GitDiff::UnsafeRef;
     }
     let spec = format!("{base}...{branch}");
-    let output = Command::new("git")
+    let mut child = match Command::new("git")
         .args(["diff", "--name-only", &spec])
         .current_dir(project_root)
         .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -276,14 +290,51 @@ fn git_diff_names(project_root: &Path, base: &str, branch: &str) -> GitDiff {
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_EDITOR", "true")
         .env("GIT_ADVICE", "0")
-        .output();
-    let Ok(output) = output else {
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(_) => return GitDiff::Failed,
+    };
+    // Drain stdout on a helper thread so a large diff cannot block the child
+    // on a full pipe before the timeout loop observes its exit.
+    let stdout = child.stdout.take();
+    let reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut stdout) = stdout {
+            let _ = stdout.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break None;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+        }
+    };
+    let stdout_buf = reader.join().unwrap_or_default();
+    let Some(status) = status else {
         return GitDiff::Failed;
     };
-    if !output.status.success() {
+    if !status.success() {
         return GitDiff::Failed;
     }
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stdout = String::from_utf8_lossy(&stdout_buf);
     let trimmed = stdout.trim();
     let files: Vec<String> = if trimmed.is_empty() {
         Vec::new()
@@ -460,11 +511,7 @@ fn render_architecture(store: &Store) -> Result<String> {
     ))
 }
 
-fn render_pre_merge(
-    args: &Map<String, Value>,
-    store: &Store,
-    project_root: &Path,
-) -> Result<String> {
+fn render_pre_merge(args: &Map<String, Value>, project_root: &Path) -> Result<String> {
     let branch = required_str(args, "branch")?;
     let base_ref = optional_str(args, "base").unwrap_or_else(|| "main".to_string());
     let mut sections: Vec<String> = Vec::new();
@@ -481,12 +528,9 @@ fn render_pre_merge(
 
     sections.push(format!("## Changed Files: {}\n", changed_files.len()));
 
-    let hotspots = resources::hotspots(store, 5)?;
-    if !hotspots.is_empty() {
-        sections.push("## High Blast Radius\n".to_string());
-        sections.push("- ⚠ high-complexity files in the change set".to_string());
-        sections.push(String::new());
-    }
+    // Blast-radius warnings need `get_change_impact` (dependents per changed
+    // file), which is not ported; omit the section rather than warning about
+    // unrelated project-wide complexity hotspots.
 
     sections.push("## Checklist\n".to_string());
     sections.push("- [ ] All changed files have corresponding tests".to_string());

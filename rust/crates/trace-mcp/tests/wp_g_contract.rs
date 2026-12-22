@@ -320,6 +320,112 @@ fn preset_registry_matches_golden_fixture() {
 }
 
 #[test]
+fn project_map_filters_detected_versions_and_counts_peer_dependencies() {
+    let tmp = TempDir::new("wp-g-package-json");
+    std::fs::write(
+        tmp.path().join("package.json"),
+        r#"{
+          "engines": { "node": ">=22", "npm": ">=10", "deno": "2" },
+          "dependencies": { "react": "18.2.0", "left-pad": "1.3.0" },
+          "devDependencies": { "typescript": "5.5.0", "vitest": "2.0.0" },
+          "peerDependencies": { "react": "18.2.0", "react-dom": "18.2.0" }
+        }"#,
+    )
+    .unwrap();
+    let server = Server::with_options(tmp.path(), tmp.db_path(), base_options()).unwrap();
+    let map = resources::project_map(&server.context().store, tmp.path()).unwrap();
+    let detected = map["detectedVersions"].as_array().unwrap();
+    let runtimes: Vec<&str> = detected
+        .iter()
+        .map(|v| v["runtime"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        runtimes,
+        vec!["node", "npm", "typescript", "vitest", "react", "react"]
+    );
+    let sources: Vec<&str> = detected
+        .iter()
+        .map(|v| v["source"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        sources,
+        vec![
+            "package.json#engines.node",
+            "package.json#engines.npm",
+            "package.json#typescript",
+            "package.json#vitest",
+            "package.json#react",
+            "package.json#react-dom",
+        ]
+    );
+    // Non-notable deps and unlisted engines are not advertised as runtimes.
+    let text = map.to_string();
+    assert!(!text.contains("left-pad"));
+    assert!(!text.contains("deno"));
+    assert_eq!(
+        map["dependencySummary"],
+        json!({ "total": 5, "dev": 2, "byEcosystem": { "npm": 5 } })
+    );
+}
+
+#[test]
+fn project_health_counts_symbol_embeddings() {
+    let tmp = indexed_fixture("wp-g-health-embeddings");
+    let server = Server::with_options(tmp.path(), tmp.db_path(), base_options()).unwrap();
+    let store = &server.context().store;
+    store
+        .connection()
+        .execute(
+            "INSERT INTO symbol_embeddings (symbol_id, embedding) SELECT id, X'00' FROM symbols LIMIT 10",
+            [],
+        )
+        .unwrap();
+    let db_path = tmp.db_path().to_string_lossy().to_string();
+    let result = resources::read_resource(
+        store,
+        &server.context().project_root,
+        &db_path,
+        "project://health",
+        "2026-12-22T13:53:58.000Z",
+    )
+    .unwrap();
+    let health: Value =
+        serde_json::from_str(result["contents"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(health["embedding"]["totalSymbols"], 39);
+    assert_eq!(health["embedding"]["embedded"], 10);
+    assert_eq!(health["embedding"]["queued"], 29);
+    assert_eq!(health["embedding"]["coveragePct"], 26);
+    assert_eq!(health["embedding"]["enabled"], false);
+    assert!(health["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|w| w.as_str().unwrap().contains("10/39 symbols have vectors")));
+}
+
+#[test]
+fn pre_merge_does_not_warn_from_unrelated_project_hotspots() {
+    let tmp = indexed_fixture("wp-g-pre-merge");
+    let server = Server::with_options(tmp.path(), tmp.db_path(), base_options()).unwrap();
+    server
+        .context()
+        .store
+        .connection()
+        .execute("UPDATE symbols SET cyclomatic = 50", [])
+        .unwrap();
+    let result = prompts::get_prompt(
+        "pre-merge",
+        &json!({ "branch": "feature/x", "base": "main" }),
+        &server.context().store,
+        &server.context().project_root,
+    )
+    .unwrap();
+    let text = result["messages"][0]["content"]["text"].as_str().unwrap();
+    assert!(!text.contains("High Blast Radius"), "{text}");
+    assert!(text.contains("## Checklist"));
+}
+
+#[test]
 fn annotations_match_golden_fixture_for_every_tool() {
     let fixture = read_contract_json("g_annotations.json");
     let annotations = fixture["annotations"].as_object().unwrap();

@@ -84,11 +84,16 @@ unit tests in the new modules.
 ### Resources
 
 - `project://map`: `frameworks` is always `[]` (framework/plugin registry is
-  not ported); `detectedVersions` / `dependencySummary` only parse
-  `package.json` (npm; composer/go.mod/Cargo.toml/pyproject/gemfile not parsed).
-  Diagnostics only count routes/components/migrations/orm_models.
-- `project://health`: `projectRoot`, `dbPath`, stats, schema version, embedding
-  disabled block and semantic-disabled warning match TS shapes on defaults.
+  not ported); `detectedVersions` / `dependencySummary` only parse the root
+  `package.json`: engines `node`/`npm` plus the fixed `NPM_TOOL_RUNTIMES`
+  table, and summary counts for dependencies/devDependencies/peerDependencies
+  (peer deps non-dev) for the npm ecosystem. Other manifests (composer.json,
+  go.mod, Cargo.toml, pyproject.toml, Gemfile, subdirectory manifests) are not
+  scanned. Diagnostics only count routes/components/migrations/orm_models.
+- `project://health`: `projectRoot`, `dbPath`, stats, schema version and
+  embedding counts match TS defaults; `embedded`/`queued`/`coveragePct` come
+  from a `LEFT JOIN` over `symbol_embeddings` so an existing shared DB reports
+  real vector coverage, and the disabled-semantic warning quotes that count.
   Not ported: watcher dropped-event stats, `security.max_files` truncation,
   unindexable-skip stats, embedding breaker rows, `.trace-mcp.json` config
   include/exclude patterns (defaults `["**/*"]` / `[]` used).
@@ -122,10 +127,12 @@ unit tests in the new modules.
 - Prompt names/descriptions/argument schemas match TS (listed in
   `g_prompts_list.json`).
 - `review` / `pre-merge`: changed-file list comes from `git diff --name-only
-  <base>...<branch>` with the TS safe-ref whitelist and hardened git env; no
-  explicit 10 s timeout. Impact analysis (`get_change_impact`), dead-code and
+  <base>...<branch>` with the TS safe-ref whitelist, hardened git env and the
+  same 10 s timeout budget (the child is killed on expiry and the fallback
+  section renders). Impact analysis (`get_change_impact`), dead-code and
   (pre-merge) blast-radius sections are omitted because those tools aren't
-  ported. Hotspot sections only appear if complexity data exists.
+  ported (pre-merge never warns from unrelated project-wide hotspots). Hotspot
+  sections in `review` only appear if complexity data exists.
 - `onboard`: embeds the Rust `project://map` payload; entry points come from
   the slice lexical search, not `getFeatureContext`; dependency cycles always
   0; architecture-health lines are stats-only.

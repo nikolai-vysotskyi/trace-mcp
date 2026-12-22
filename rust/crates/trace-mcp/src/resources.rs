@@ -249,45 +249,113 @@ fn languages_json(store: &Store) -> Result<Vec<Value>> {
     Ok(out)
 }
 
-/// Minimal `package.json` detection (npm ecosystem only; see WP-G gaps).
+/// `NPM_TOOL_RUNTIMES` table from `src/indexer/project-context.ts` (order matters:
+/// this order is the emitted `detectedVersions` order).
+const NPM_TOOL_RUNTIMES: [(&str, &str); 35] = [
+    ("typescript", "typescript"),
+    ("sass", "sass"),
+    ("node-sass", "sass"),
+    ("less", "less"),
+    ("stylus", "stylus"),
+    ("tailwindcss", "tailwindcss"),
+    ("postcss", "postcss"),
+    ("autoprefixer", "autoprefixer"),
+    ("webpack", "webpack"),
+    ("vite", "vite"),
+    ("esbuild", "esbuild"),
+    ("tsup", "tsup"),
+    ("rollup", "rollup"),
+    ("babel-core", "babel"),
+    ("@babel/core", "babel"),
+    ("eslint", "eslint"),
+    ("prettier", "prettier"),
+    ("jest", "jest"),
+    ("vitest", "vitest"),
+    ("mocha", "mocha"),
+    ("react", "react"),
+    ("react-dom", "react"),
+    ("vue", "vue"),
+    ("svelte", "svelte"),
+    ("next", "nextjs"),
+    ("nuxt", "nuxt"),
+    ("@angular/core", "angular"),
+    ("express", "express"),
+    ("fastify", "fastify"),
+    ("hono", "hono"),
+    ("prisma", "prisma"),
+    ("@prisma/client", "prisma"),
+    ("drizzle-orm", "drizzle"),
+    ("electron", "electron"),
+    ("react-native", "react-native"),
+];
+
+/// Minimal `package.json` detection mirroring TS `buildProjectContext`:
+/// emits `engines.node` / `engines.npm` and only notable tool runtimes from
+/// `NPM_TOOL_RUNTIMES` (not every dependency). `dependencySummary` counts
+/// dependencies, devDependencies and peerDependencies (peer deps are non-dev).
+/// Other manifests/languages are not scanned in this slice.
 fn package_json_info(project_root: &Path) -> Option<(Vec<Value>, Value)> {
     let raw = std::fs::read_to_string(project_root.join("package.json")).ok()?;
     let parsed: Value = serde_json::from_str(&raw).ok()?;
     let obj = parsed.as_object()?;
     let mut detected: Vec<Value> = Vec::new();
     if let Some(engines) = obj.get("engines").and_then(Value::as_object) {
-        for (runtime, version) in engines {
-            if let Some(version) = version.as_str() {
-                detected.push(json!({
-                    "runtime": runtime,
-                    "version": version,
-                    "source": format!("package.json#engines.{runtime}"),
-                }));
-            }
+        if let Some(version) = engines.get("node").and_then(Value::as_str) {
+            detected.push(json!({
+                "runtime": "node",
+                "version": version,
+                "source": "package.json#engines.node",
+            }));
+        }
+        if let Some(version) = engines.get("npm").and_then(Value::as_str) {
+            detected.push(json!({
+                "runtime": "npm",
+                "version": version,
+                "source": "package.json#engines.npm",
+            }));
         }
     }
-    let mut total = 0usize;
-    let mut dev = 0usize;
-    for (section, is_dev) in [("dependencies", false), ("devDependencies", true)] {
+
+    let mut all_deps: Vec<(String, String, bool)> = Vec::new();
+    let mut pkg_versions: HashMap<String, String> = HashMap::new();
+    for (section, dev) in [
+        ("dependencies", false),
+        ("devDependencies", true),
+        ("peerDependencies", false),
+    ] {
         if let Some(deps) = obj.get(section).and_then(Value::as_object) {
             for (name, version) in deps {
-                if let Some(version) = version.as_str() {
-                    total += 1;
-                    if is_dev {
-                        dev += 1;
-                    }
-                    detected.push(json!({
-                        "runtime": name,
-                        "version": version,
-                        "source": format!("package.json#{name}"),
-                    }));
+                let Some(version) = version.as_str() else {
+                    continue;
+                };
+                let key = (name.clone(), version.to_string(), dev);
+                if !all_deps
+                    .iter()
+                    .any(|(n, v, d)| *n == key.0 && *v == key.1 && *d == key.2)
+                {
+                    all_deps.push(key);
                 }
+                // Later sections win, matching TS `allPkgDeps[name] = version`.
+                pkg_versions.insert(name.clone(), version.to_string());
             }
         }
     }
-    if detected.is_empty() {
+
+    for (pkg, runtime) in NPM_TOOL_RUNTIMES {
+        if let Some(version) = pkg_versions.get(pkg) {
+            detected.push(json!({
+                "runtime": runtime,
+                "version": version,
+                "source": format!("package.json#{pkg}"),
+            }));
+        }
+    }
+
+    if detected.is_empty() && all_deps.is_empty() {
         return None;
     }
+    let total = all_deps.len();
+    let dev = all_deps.iter().filter(|(_, _, dev)| *dev).count();
     let summary = if total > 0 {
         json!({
             "total": total,
@@ -390,9 +458,16 @@ pub fn project_health(store: &Store, project_root: &Path, db_path: &str) -> Resu
 
     let mut embedding: Option<Value> = None;
     if total_symbols > 0 {
-        let queued = total_symbols;
-        let embedded = 0i64;
-        let coverage_pct = 0i64;
+        let queued = query_i64(
+            store,
+            "SELECT COUNT(*) FROM symbols s LEFT JOIN symbol_embeddings se ON se.symbol_id = s.id WHERE se.symbol_id IS NULL",
+        )?;
+        let embedded = (total_symbols - queued).max(0);
+        let coverage_pct = if total_symbols > 0 {
+            ((embedded as f64 / total_symbols as f64) * 100.0).round() as i64
+        } else {
+            100
+        };
         embedding = Some(json!({
             "enabled": false,
             "totalSymbols": total_symbols,
