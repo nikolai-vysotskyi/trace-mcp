@@ -156,10 +156,43 @@ pub fn extract_heritage_entries(metadata: Option<&serde_json::Value>) -> Vec<Her
     out
 }
 
-fn insert_heritage_entries(
+/// Borrowed `(parent_name, kind)` pairs in `extract_heritage_entries` order
+/// without allocating `String`s (skips `Vec` allocation when the metadata has
+/// no `extends`/`implements` keys).
+pub(crate) fn borrowed_heritage_names(metadata: Option<&serde_json::Value>) -> Vec<(&str, &str)> {
+    let Some(serde_json::Value::Object(meta)) = metadata else {
+        return Vec::new();
+    };
+    let extends = meta.get("extends");
+    let implements = meta.get("implements");
+    if extends.is_none() && implements.is_none() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for (value, kind) in [(extends, "extends"), (implements, "implements")] {
+        match value {
+            Some(serde_json::Value::String(name)) if !name.is_empty() => {
+                out.push((name.as_str(), kind));
+            }
+            Some(serde_json::Value::Array(items)) => {
+                for item in items {
+                    if let serde_json::Value::String(name) = item {
+                        if !name.is_empty() {
+                            out.push((name.as_str(), kind));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn insert_borrowed_heritage(
     conn: &Connection,
     symbol_id: i64,
-    entries: &[HeritageEntry],
+    entries: &[(&str, &str)],
 ) -> Result<usize> {
     if entries.is_empty() {
         return Ok(0);
@@ -170,13 +203,11 @@ fn insert_heritage_entries(
              VALUES (?1, ?2, ?3)",
         )
         .map_err(TraceError::db)?;
-    let mut count = 0usize;
-    for entry in entries {
-        stmt.execute(params![symbol_id, entry.parent_name, entry.kind])
+    for (parent_name, kind) in entries {
+        stmt.execute(params![symbol_id, parent_name, kind])
             .map_err(TraceError::db)?;
-        count += 1;
     }
-    Ok(count)
+    Ok(entries.len())
 }
 
 /// Insert heritage edges for a freshly inserted symbol row (no prior rows can
@@ -186,8 +217,8 @@ pub(crate) fn insert_symbol_heritage(
     symbol_id: i64,
     metadata: Option<&serde_json::Value>,
 ) -> Result<usize> {
-    let entries = extract_heritage_entries(metadata);
-    insert_heritage_entries(conn, symbol_id, &entries)
+    let entries = borrowed_heritage_names(metadata);
+    insert_borrowed_heritage(conn, symbol_id, &entries)
 }
 
 /// Refresh materialized heritage rows for one symbol: delete stale rows then
@@ -198,14 +229,13 @@ pub fn sync_symbol_heritage(
     symbol_id: i64,
     metadata: Option<&serde_json::Value>,
 ) -> Result<usize> {
-    {
-        let mut stmt = conn
-            .prepare_cached("DELETE FROM symbol_heritage WHERE symbol_id = ?1")
-            .map_err(TraceError::db)?;
-        stmt.execute([symbol_id]).map_err(TraceError::db)?;
-    }
-    let entries = extract_heritage_entries(metadata);
-    insert_heritage_entries(conn, symbol_id, &entries)
+    crate::repositories::execute_cached(
+        conn,
+        "DELETE FROM symbol_heritage WHERE symbol_id = ?1",
+        [symbol_id],
+    )?;
+    let entries = borrowed_heritage_names(metadata);
+    insert_borrowed_heritage(conn, symbol_id, &entries)
 }
 
 /// Backfill `symbol_heritage` from existing `symbols.metadata` rows.
@@ -214,45 +244,30 @@ pub fn sync_symbol_heritage(
 /// are skipped instead of aborting the migration with `SQLITE_ERROR`; lenient
 /// parsing mirrors TS `extractFromStoredJson`.
 pub fn backfill_symbol_heritage(conn: &Connection) -> Result<usize> {
-    if conn.is_autocommit() {
-        let tx = conn.unchecked_transaction().map_err(TraceError::db)?;
-        let count = backfill_in_conn(&tx)?;
-        tx.commit().map_err(TraceError::db)?;
-        Ok(count)
-    } else {
-        backfill_in_conn(conn)
-    }
+    crate::util::run_write_tx(conn, backfill_in_conn)
 }
 
 fn backfill_in_conn(conn: &Connection) -> Result<usize> {
-    let rows: Vec<(i64, Option<String>)> = {
-        let mut stmt = conn
-            .prepare_cached(
-                "SELECT id, metadata FROM symbols \
-                 WHERE json_valid(metadata) \
-                   AND (json_extract(metadata, '$.extends') IS NOT NULL \
-                     OR json_extract(metadata, '$.implements') IS NOT NULL)",
-            )
-            .map_err(TraceError::db)?;
-        let mapped = stmt
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
-            .map_err(TraceError::db)?;
-        let mut out = Vec::new();
-        for row in mapped {
-            out.push(row.map_err(TraceError::db)?);
-        }
-        out
-    };
-
     let mut count = 0usize;
-    for (symbol_id, stored) in rows {
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT id, metadata FROM symbols \
+             WHERE json_valid(metadata) \
+               AND (json_extract(metadata, '$.extends') IS NOT NULL \
+                 OR json_extract(metadata, '$.implements') IS NOT NULL)",
+        )
+        .map_err(TraceError::db)?;
+    let mut rows = stmt.query([]).map_err(TraceError::db)?;
+    while let Some(row) = rows.next().map_err(TraceError::db)? {
+        let symbol_id: i64 = row.get(0).map_err(TraceError::db)?;
+        let stored: Option<String> = row.get(1).map_err(TraceError::db)?;
         let Some(stored) = stored else { continue };
         let parsed: serde_json::Value = match serde_json::from_str(&stored) {
             Ok(value) => value,
             Err(_) => continue,
         };
-        let entries = extract_heritage_entries(Some(&parsed));
-        count += insert_heritage_entries(conn, symbol_id, &entries)?;
+        let entries = borrowed_heritage_names(Some(&parsed));
+        count += insert_borrowed_heritage(conn, symbol_id, &entries)?;
     }
     Ok(count)
 }

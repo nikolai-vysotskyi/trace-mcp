@@ -2,11 +2,77 @@
 
 //! Small helpers shared by the schema bootstrap, repositories and repair code.
 
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::Connection;
 
 use trace_core::{Result, TraceError};
+
+/// Execute a parameterless SQL statement through the prepared-statement cache
+/// (used for `BEGIN`/`COMMIT`/`ROLLBACK`/`SAVEPOINT` so transaction control does
+/// not re-parse SQL on every call).
+pub(crate) fn exec_cached(conn: &Connection, sql: &str) -> rusqlite::Result<usize> {
+    let mut stmt = conn.prepare_cached(sql)?;
+    stmt.execute([])
+}
+
+/// `BEGIN IMMEDIATE` … `COMMIT` guard that rolls back on drop (error or unwind)
+/// using cached control statements.
+struct ImmediateTx<'c> {
+    conn: &'c Connection,
+    finished: bool,
+}
+
+impl ImmediateTx<'_> {
+    fn commit(mut self) -> Result<()> {
+        exec_cached(self.conn, "COMMIT").map_err(TraceError::db)?;
+        self.finished = true;
+        Ok(())
+    }
+}
+
+impl Drop for ImmediateTx<'_> {
+    fn drop(&mut self) {
+        if !self.finished {
+            let _ = exec_cached(self.conn, "ROLLBACK");
+        }
+    }
+}
+
+/// Run `f` inside one `BEGIN IMMEDIATE` transaction when `conn` is in
+/// autocommit mode (rolling back on error or unwind), or directly inside the
+/// caller's active transaction otherwise (nested callers isolate their own
+/// work with savepoints).
+pub(crate) fn run_write_tx<T>(
+    conn: &Connection,
+    f: impl FnOnce(&Connection) -> Result<T>,
+) -> Result<T> {
+    if !conn.is_autocommit() {
+        return f(conn);
+    }
+    exec_cached(conn, "BEGIN IMMEDIATE").map_err(TraceError::db)?;
+    let tx = ImmediateTx {
+        conn,
+        finished: false,
+    };
+    // Catch unwind only to guarantee rollback happens before any outer
+    // catch_unwind finalizer observes the connection (same order as before).
+    match catch_unwind(AssertUnwindSafe(|| f(tx.conn))) {
+        Ok(Ok(value)) => {
+            tx.commit()?;
+            Ok(value)
+        }
+        Ok(Err(err)) => {
+            drop(tx);
+            Err(err)
+        }
+        Err(payload) => {
+            drop(tx);
+            resume_unwind(payload);
+        }
+    }
+}
 
 /// Current UTC time as an ISO-8601 string with millisecond precision, matching
 /// JavaScript's `new Date().toISOString()` (`YYYY-MM-DDTHH:mm:ss.sssZ`).
@@ -111,5 +177,47 @@ mod tests {
         assert!(!table_exists(&conn, "missing").unwrap());
         assert!(column_exists(&conn, "t", "b").unwrap());
         assert!(!column_exists(&conn, "t", "c").unwrap());
+    }
+
+    #[test]
+    fn run_write_tx_rolls_back_on_error_and_panic_and_nests() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE t (x INTEGER NOT NULL)")
+            .unwrap();
+
+        run_write_tx(&conn, |conn| {
+            conn.execute("INSERT INTO t (x) VALUES (1)", []).unwrap();
+            // Nested call participates in the ambient transaction.
+            run_write_tx(conn, |conn| {
+                conn.execute("INSERT INTO t (x) VALUES (2)", []).unwrap();
+                Ok(())
+            })?;
+            Ok(())
+        })
+        .unwrap();
+
+        let err: Result<()> = run_write_tx(&conn, |conn| {
+            conn.execute("INSERT INTO t (x) VALUES (3)", []).unwrap();
+            Err(TraceError::InvalidInput("rollback".into()))
+        });
+        assert!(err.is_err());
+
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _: Result<()> = run_write_tx(&conn, |conn| {
+                conn.execute("INSERT INTO t (x) VALUES (4)", []).unwrap();
+                panic!("boom")
+            });
+        }));
+        assert!(panicked.is_err());
+
+        let values: Vec<i64> = conn
+            .prepare("SELECT x FROM t ORDER BY x")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        assert_eq!(values, vec![1, 2]);
+        assert!(conn.is_autocommit());
     }
 }

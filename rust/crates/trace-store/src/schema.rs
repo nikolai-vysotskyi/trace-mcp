@@ -23,8 +23,8 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use trace_core::{Result, TraceError};
 
-use crate::repositories::symbol_heritage::backfill_symbol_heritage;
-use crate::util::{column_exists, now_iso8601};
+use crate::repositories::{execute_cached, symbol_heritage::backfill_symbol_heritage};
+use crate::util::{column_exists, now_iso8601, run_write_tx, table_exists};
 
 /// Canonical DDL for the `symbols_fts` bm25 index (kept in sync with the DDL
 /// block and TS `createSymbolsFtsTable`).
@@ -91,6 +91,7 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
         for name in SEED_NODE_TYPES {
             nt.execute([name]).map_err(TraceError::db)?;
         }
+        drop(nt);
         let mut et = tx
             .prepare_cached(
                 "INSERT OR IGNORE INTO edge_types (name, category, directed, description) \
@@ -101,6 +102,7 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
             et.execute(params![name, category, description])
                 .map_err(TraceError::db)?;
         }
+        drop(et);
         tx.execute_batch(
             "INSERT OR IGNORE INTO indexing_progress (pipeline) VALUES ('indexing');\
              INSERT OR IGNORE INTO indexing_progress (pipeline) VALUES ('summarization');\
@@ -121,6 +123,7 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
         for version in 2..=SCHEMA_VERSION {
             sm.execute(params![version, &now]).map_err(TraceError::db)?;
         }
+        drop(sm);
     }
     tx.commit().map_err(TraceError::db)?;
     Ok(())
@@ -133,43 +136,37 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
 /// with a newer version is rejected so Rust never downgrades a DB written by a
 /// newer runtime.
 pub fn ensure_schema(conn: &Connection) -> Result<()> {
-    let has_meta: i64 = {
-        let mut stmt = conn
-            .prepare_cached(
-                "SELECT EXISTS(SELECT 1 FROM sqlite_master \
-                 WHERE type = 'table' AND name = 'schema_meta')",
-            )
-            .map_err(TraceError::db)?;
-        stmt.query_row([], |row| row.get(0))
-            .map_err(TraceError::db)?
+    // Probe `schema_meta` directly so an up-to-date database needs one query;
+    // only fall back to `sqlite_master` when the table itself is absent.
+    let current: Option<String> = match conn
+        .prepare_cached("SELECT value FROM schema_meta WHERE key = 'schema_version'")
+        .and_then(|mut stmt| stmt.query_row([], |row| row.get(0)).optional())
+    {
+        Ok(value) => value,
+        Err(err) => {
+            if !table_exists(conn, "schema_meta")? {
+                return init_schema(conn);
+            }
+            return Err(TraceError::db(err));
+        }
     };
 
-    if has_meta > 0 {
-        let current: Option<String> = {
-            let mut stmt = conn
-                .prepare_cached("SELECT value FROM schema_meta WHERE key = 'schema_version'")
-                .map_err(TraceError::db)?;
-            stmt.query_row([], |row| row.get(0))
-                .optional()
-                .map_err(TraceError::db)?
-        };
-        if let Some(raw) = current {
-            let version = raw
-                .trim()
-                .parse::<i64>()
-                .map_err(|e| TraceError::Db(format!("invalid schema_version {raw:?}: {e}")))?;
-            if version == SCHEMA_VERSION {
-                return Ok(());
-            }
-            if version < SCHEMA_VERSION {
-                run_migrations(conn, version)?;
-                return Ok(());
-            }
-            return Err(TraceError::Unsupported(format!(
-                "database schema version {version} is newer than supported {SCHEMA_VERSION} \
-                 (opened read-only or upgrade the runtime)"
-            )));
+    if let Some(raw) = current {
+        let version = raw
+            .trim()
+            .parse::<i64>()
+            .map_err(|e| TraceError::Db(format!("invalid schema_version {raw:?}: {e}")))?;
+        if version == SCHEMA_VERSION {
+            return Ok(());
         }
+        if version < SCHEMA_VERSION {
+            run_migrations(conn, version)?;
+            return Ok(());
+        }
+        return Err(TraceError::Unsupported(format!(
+            "database schema version {version} is newer than supported {SCHEMA_VERSION} \
+             (opened read-only or upgrade the runtime)"
+        )));
     }
 
     init_schema(conn)
@@ -203,19 +200,20 @@ pub fn run_migrations(conn: &Connection, from_version: i64) -> Result<usize> {
         if version <= from_version {
             continue;
         }
-        let tx = conn.unchecked_transaction().map_err(TraceError::db)?;
-        apply_migration(&tx, version)?;
-        tx.execute(
-            "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
-            params![version, now_iso8601()],
-        )
-        .map_err(TraceError::db)?;
-        tx.execute(
-            "INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('schema_version', ?1)",
-            params![version.to_string()],
-        )
-        .map_err(TraceError::db)?;
-        tx.commit().map_err(TraceError::db)?;
+        run_write_tx(conn, |tx| {
+            apply_migration(tx, version)?;
+            execute_cached(
+                tx,
+                "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
+                params![version, now_iso8601()],
+            )?;
+            execute_cached(
+                tx,
+                "INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('schema_version', ?1)",
+                params![version.to_string()],
+            )?;
+            Ok(())
+        })?;
         applied += 1;
     }
     Ok(applied)
@@ -864,18 +862,18 @@ pub fn ensure_name_tri_triggers(conn: &Connection) -> Result<()> {
         .map_err(TraceError::db)
 }
 
-/// Count the armed FTS trigger families and whether the trigram table exists.
+const FTS_TRIGGER_STATE_SQL: &str = "\
+    SELECT \
+      COALESCE(SUM(CASE WHEN type = 'trigger' AND name IN ('symbols_ai','symbols_ad','symbols_au') THEN 1 ELSE 0 END), 0), \
+      COALESCE(SUM(CASE WHEN type = 'trigger' AND name IN ('symbols_tri_ai','symbols_tri_ad','symbols_tri_au') THEN 1 ELSE 0 END), 0), \
+      COALESCE(MAX(CASE WHEN type = 'table' AND name = 'symbols_name_tri' THEN 1 ELSE 0 END), 0) \
+    FROM sqlite_master";
+
+/// Count the armed FTS trigger families and whether the trigram table exists
+/// in a single scan of `sqlite_master`.
 fn fts_trigger_state(conn: &Connection) -> Result<(i64, i64, bool)> {
     let mut stmt = conn
-        .prepare_cached(
-            "SELECT \
-               (SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' \
-                  AND name IN ('symbols_ai','symbols_ad','symbols_au')), \
-               (SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' \
-                  AND name IN ('symbols_tri_ai','symbols_tri_ad','symbols_tri_au')), \
-               (SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' \
-                  AND name = 'symbols_name_tri')",
-        )
+        .prepare_cached(FTS_TRIGGER_STATE_SQL)
         .map_err(TraceError::db)?;
     let (fts, tri, has_tri): (i64, i64, i64) = stmt
         .query_row([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
@@ -883,10 +881,7 @@ fn fts_trigger_state(conn: &Connection) -> Result<(i64, i64, bool)> {
     Ok((fts, tri, has_tri > 0))
 }
 
-/// (Re)create the 6 FTS sync triggers without touching rows. Idempotent
-/// repair for a bulk run that crashed between disable and re-enable.
-pub fn ensure_fts5_triggers(conn: &Connection) -> Result<()> {
-    let (fts, tri, has_tri) = fts_trigger_state(conn)?;
+fn ensure_fts5_triggers_state(conn: &Connection, fts: i64, tri: i64, has_tri: bool) -> Result<()> {
     if has_tri {
         if fts == 3 && tri == 3 {
             return Ok(());
@@ -906,6 +901,49 @@ pub fn ensure_fts5_triggers(conn: &Connection) -> Result<()> {
         conn.execute_batch(SYMBOLS_FTS_TRIGGERS)
             .map_err(TraceError::db)
     }
+}
+
+/// (Re)create the 6 FTS sync triggers without touching rows. Idempotent
+/// repair for a bulk run that crashed between disable and re-enable.
+pub fn ensure_fts5_triggers(conn: &Connection) -> Result<()> {
+    let (fts, tri, has_tri) = fts_trigger_state(conn)?;
+    ensure_fts5_triggers_state(conn, fts, tri, has_tri)
+}
+
+/// Startup check combining the pending bulk-FTS marker and trigger probe into
+/// one `SELECT`. Runs pending-repair when needed, otherwise only arms missing
+/// triggers.
+pub(crate) fn ensure_open_fts_ready(conn: &Connection) -> Result<()> {
+    let (pending, fts, tri, has_tri): (Option<String>, i64, i64, i64) = {
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT \
+                   (SELECT value FROM repo_metadata WHERE key = 'fts_rebuild_pending'), \
+                   COALESCE(SUM(CASE WHEN type = 'trigger' AND name IN ('symbols_ai','symbols_ad','symbols_au') THEN 1 ELSE 0 END), 0), \
+                   COALESCE(SUM(CASE WHEN type = 'trigger' AND name IN ('symbols_tri_ai','symbols_tri_ad','symbols_tri_au') THEN 1 ELSE 0 END), 0), \
+                   COALESCE(MAX(CASE WHEN type = 'table' AND name = 'symbols_name_tri' THEN 1 ELSE 0 END), 0) \
+                 FROM sqlite_master",
+            )
+            .map_err(TraceError::db)?;
+        stmt.query_row([], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })
+        .map_err(TraceError::db)?
+    };
+    if pending.as_deref() == Some("1") {
+        run_write_tx(conn, |conn| {
+            enable_fts5_triggers(conn)?;
+            execute_cached(
+                conn,
+                "DELETE FROM repo_metadata WHERE key = ?1",
+                [crate::store::FTS_REBUILD_PENDING_KEY],
+            )?;
+            Ok(())
+        })?;
+        return Ok(());
+    }
+    ensure_fts5_triggers_state(conn, fts, tri, has_tri != 0)?;
+    Ok(())
 }
 
 /// Drop both trigger families (`symbols_{ai,ad,au}` and
@@ -928,11 +966,12 @@ pub fn disable_fts5_triggers(conn: &Connection) -> Result<()> {
 pub fn enable_fts5_triggers(conn: &Connection) -> Result<()> {
     conn.execute_batch("INSERT INTO symbols_fts(symbols_fts) VALUES('rebuild');")
         .map_err(TraceError::db)?;
-    if crate::util::table_exists(conn, "symbols_name_tri")? {
+    let (fts, tri, has_tri) = fts_trigger_state(conn)?;
+    if has_tri {
         conn.execute_batch("INSERT INTO symbols_name_tri(symbols_name_tri) VALUES('rebuild');")
             .map_err(TraceError::db)?;
     }
-    ensure_fts5_triggers(conn)
+    ensure_fts5_triggers_state(conn, fts, tri, has_tri)
 }
 
 #[cfg(test)]
@@ -1031,5 +1070,68 @@ mod tests {
             )
             .unwrap();
         assert_eq!(rows, 2);
+    }
+
+    #[test]
+    fn ensure_schema_handles_present_but_unstamped_meta_table() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            .unwrap();
+        ensure_schema(&conn).unwrap();
+        assert_eq!(schema_version(&conn).unwrap(), 37);
+    }
+
+    #[test]
+    fn ensure_open_fts_ready_repairs_pending_and_arms_missing() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        conn.execute_batch(
+            "INSERT INTO files (path, indexed_at) VALUES ('a.ts', 'now');\
+             DROP TRIGGER symbols_tri_au;",
+        )
+        .unwrap();
+        ensure_open_fts_ready(&conn).unwrap();
+        let (fts, tri, has_tri) = fts_trigger_state(&conn).unwrap();
+        assert_eq!((fts, tri, has_tri), (3, 3, true));
+
+        // Simulate crashed bulk run: markers set, triggers gone, new row unindexed.
+        conn.execute_batch(
+            "INSERT INTO symbols (file_id, symbol_id, name, kind, byte_start, byte_end) \
+             VALUES (1, 'a.ts::crashed#function', 'crashedfn', 'function', 0, 5);\
+             DROP TRIGGER symbols_ai; DROP TRIGGER symbols_ad; DROP TRIGGER symbols_au;\
+             DROP TRIGGER symbols_tri_ai; DROP TRIGGER symbols_tri_ad; DROP TRIGGER symbols_tri_au;",
+        )
+        .unwrap();
+        execute_cached(
+            &conn,
+            "INSERT OR REPLACE INTO repo_metadata (key, value) VALUES ('fts_rebuild_pending', '1')",
+            [],
+        )
+        .unwrap();
+        ensure_open_fts_ready(&conn).unwrap();
+        let (fts, tri, has_tri) = fts_trigger_state(&conn).unwrap();
+        assert_eq!((fts, tri, has_tri), (3, 3, true));
+        let pending: Option<String> = conn
+            .query_row(
+                "SELECT value FROM repo_metadata WHERE key = 'fts_rebuild_pending'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()
+            .unwrap();
+        assert_eq!(pending, None);
+        let hits: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM symbols_fts WHERE symbols_fts MATCH 'crashedfn'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(hits, 1);
+        conn.execute_batch(
+            "INSERT INTO symbols_fts(symbols_fts) VALUES('integrity-check');\
+             INSERT INTO symbols_name_tri(symbols_name_tri) VALUES('integrity-check');",
+        )
+        .unwrap();
     }
 }

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use trace_core::{Result, TraceError};
 
-use crate::repositories::{create_node, execute_cached};
+use crate::repositories::{create_node, execute_cached, query_row_cached};
 use crate::store::Store;
 
 const COMPONENT_COLS: &str =
@@ -106,14 +106,14 @@ fn serialize_string_list(value: &Option<Vec<String>>) -> Result<Option<String>> 
 
 pub fn get_component_by_file_id(conn: &Connection, file_id: i64) -> Result<Option<ComponentRow>> {
     let sql = format!("SELECT {COMPONENT_COLS} FROM components c WHERE c.file_id = ?1 LIMIT 1");
-    conn.query_row(&sql, [file_id], map_component)
+    query_row_cached(conn, &sql, [file_id], map_component)
         .optional()
         .map_err(TraceError::db)
 }
 
 pub fn get_component_by_name(conn: &Connection, name: &str) -> Result<Option<ComponentRow>> {
     let sql = format!("SELECT {COMPONENT_COLS} FROM components c WHERE c.name = ?1 LIMIT 1");
-    conn.query_row(&sql, [name], map_component)
+    query_row_cached(conn, &sql, [name], map_component)
         .optional()
         .map_err(TraceError::db)
 }

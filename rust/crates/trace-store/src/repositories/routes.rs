@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use trace_core::{Result, TraceError};
 
-use crate::repositories::{create_node, execute_cached};
+use crate::repositories::{create_node, execute_cached, query_row_cached};
 use crate::store::Store;
 
 const ROUTE_COLS: &str =
@@ -151,7 +151,7 @@ pub fn get_route_by_uri_and_method(
     method: &str,
 ) -> Result<Option<RouteRow>> {
     let sql = format!("SELECT {ROUTE_COLS} FROM routes r WHERE r.uri = ?1 AND r.method = ?2");
-    conn.query_row(&sql, params![uri, method], map_route)
+    query_row_cached(conn, &sql, params![uri, method], map_route)
         .optional()
         .map_err(TraceError::db)
 }
