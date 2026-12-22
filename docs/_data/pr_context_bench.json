@@ -1,8 +1,8 @@
 {
-  "generated_at": "2026-12-22T13:16:08.131Z",
+  "generated_at": "2026-12-22T13:44:29.603Z",
   "measured_build": {
     "version": "3.48.1",
-    "commit": "75ba2cbe"
+    "commit": "e5ae1038"
   },
   "pr_count": 60,
   "repo_count": 6,
@@ -26,7 +26,7 @@
   "trace_dependent_pointed": "100%",
   "baseline_changed_symbol_readable": "100%",
   "trace_changed_symbol_readable": "100%",
-  "median_index_ms": 331,
+  "median_index_ms": 425,
   "loss_count": 10,
   "loss_reasons": {
     "truncated": 2,
@@ -34,11 +34,11 @@
     "marginal": 6
   },
   "symbol_coverage": {
-    "total": 243,
-    "full": 180,
+    "total": 244,
+    "full": 181,
     "missing": 63,
-    "non_module_total": 175,
-    "non_module_full": 173,
+    "non_module_total": 176,
+    "non_module_full": 174,
     "non_module_missing": 2
   },
   "losses": [

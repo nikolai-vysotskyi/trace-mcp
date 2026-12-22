@@ -1,8 +1,8 @@
 {
-  "generated_at": "2026-12-22T13:16:08.131Z",
+  "generated_at": "2026-12-22T13:44:29.603Z",
   "measured_build": {
     "version": "3.48.1",
-    "commit": "75ba2cbe"
+    "commit": "e5ae1038"
   },
   "model_for_pricing": "claude-sonnet-4-5",
   "input_usd_per_mtok": 3,
@@ -100,7 +100,7 @@
     "trace_dependent_readable": 1,
     "baseline_dependent_pointed": 0.6458333333333333,
     "trace_dependent_pointed": 1,
-    "median_index_ms": 331,
+    "median_index_ms": 424.5,
     "loss_reasons": {
       "truncated": 2,
       "costlier": 2,
@@ -241,7 +241,7 @@
         "dependent_pointed": 1
       },
       "savings_pct": 86.52471559448304,
-      "index_ms": 1995
+      "index_ms": 5819
     },
     {
       "repo": "honojs/hono",
@@ -264,7 +264,7 @@
         "dependent_pointed": 1
       },
       "savings_pct": 83.52718143157247,
-      "index_ms": 1881
+      "index_ms": 4901
     },
     {
       "repo": "honojs/hono",
@@ -287,7 +287,7 @@
         "dependent_pointed": 1
       },
       "savings_pct": 59.25269769689161,
-      "index_ms": 1827
+      "index_ms": 4774
     },
     {
       "repo": "honojs/hono",
@@ -310,7 +310,7 @@
         "dependent_pointed": 1
       },
       "savings_pct": 85.83855957920291,
-      "index_ms": 1855
+      "index_ms": 3546
     },
     {
       "repo": "honojs/hono",
@@ -333,7 +333,7 @@
         "dependent_pointed": 1
       },
       "savings_pct": 91.64229001253656,
-      "index_ms": 1847
+      "index_ms": 2852
     },
     {
       "repo": "honojs/hono",
@@ -356,7 +356,7 @@
         "dependent_pointed": 1
       },
       "savings_pct": 87.43933103327291,
-      "index_ms": 1963
+      "index_ms": 2660
     },
     {
       "repo": "honojs/hono",
@@ -379,7 +379,7 @@
         "dependent_pointed": 1
       },
       "savings_pct": 86.1004384577137,
-      "index_ms": 1937
+      "index_ms": 1867
     },
     {
       "repo": "honojs/hono",
@@ -402,7 +402,7 @@
         "dependent_pointed": 1
       },
       "savings_pct": 85.08495269101638,
-      "index_ms": 1838
+      "index_ms": 2168
     },
     {
       "repo": "honojs/hono",
@@ -425,7 +425,7 @@
         "dependent_pointed": 1
       },
       "savings_pct": 84.71295428224784,
-      "index_ms": 1834
+      "index_ms": 2035
     },
     {
       "repo": "honojs/hono",
@@ -448,7 +448,7 @@
         "dependent_pointed": 1
       },
       "savings_pct": 86.81929968380372,
-      "index_ms": 1806
+      "index_ms": 3321
     },
     {
       "repo": "honojs/hono",
@@ -471,7 +471,7 @@
         "dependent_pointed": null
       },
       "savings_pct": 90.40369483407457,
-      "index_ms": 1831
+      "index_ms": 3945
     },
     {
       "repo": "honojs/hono",
@@ -494,7 +494,7 @@
         "dependent_pointed": 1
       },
       "savings_pct": 87.06432105552501,
-      "index_ms": 1826
+      "index_ms": 3990
     },
     {
       "repo": "axios/axios",
@@ -517,7 +517,7 @@
         "dependent_pointed": 1
       },
       "savings_pct": 57.28595125685849,
-      "index_ms": 259
+      "index_ms": 451
     },
     {
       "repo": "axios/axios",
@@ -540,7 +540,7 @@
         "dependent_pointed": 1
       },
       "savings_pct": 44.83244156575613,
-      "index_ms": 665
+      "index_ms": 1070
     },
     {
       "repo": "axios/axios",
@@ -563,7 +563,7 @@
         "dependent_pointed": null
       },
       "savings_pct": 98.5378675866601,
-      "index_ms": 651
+      "index_ms": 1074
     },
     {
       "repo": "axios/axios",
@@ -586,7 +586,7 @@
         "dependent_pointed": 1
       },
       "savings_pct": 88.13212718519675,
-      "index_ms": 672
+      "index_ms": 889
     },
     {
       "repo": "axios/axios",
@@ -609,7 +609,7 @@
         "dependent_pointed": 1
       },
       "savings_pct": 62.606996650539635,
-      "index_ms": 674
+      "index_ms": 1369
     },
     {
       "repo": "axios/axios",
@@ -632,14 +632,14 @@
         "dependent_pointed": 1
       },
       "savings_pct": 46.39576955190648,
-      "index_ms": 691
+      "index_ms": 1070
     },
     {
       "repo": "axios/axios",
       "number": 11094,
       "url": "https://github.com/axios/axios/pull/11094",
       "changed_files": 6,
-      "changed_symbols": 11,
+      "changed_symbols": 12,
       "whole_file_wrappers": 2,
       "dependents": 2,
       "baseline": {
@@ -649,13 +649,13 @@
         "dependent_pointed": 1
       },
       "trace": {
-        "tokens": 4051,
+        "tokens": 4072,
         "changed_symbol_readable": 1,
         "dependent_readable": 0.5,
         "dependent_pointed": 1
       },
-      "savings_pct": 63.03832116788322,
-      "index_ms": 659
+      "savings_pct": 62.84671532846715,
+      "index_ms": 1040
     },
     {
       "repo": "axios/axios",
@@ -678,7 +678,7 @@
         "dependent_pointed": null
       },
       "savings_pct": 45.26737203317129,
-      "index_ms": 664
+      "index_ms": 964
     },
     {
       "repo": "axios/axios",
@@ -701,7 +701,7 @@
         "dependent_pointed": null
       },
       "savings_pct": 42.839352428393525,
-      "index_ms": 770
+      "index_ms": 800
     },
     {
       "repo": "axios/axios",
@@ -724,7 +724,7 @@
         "dependent_pointed": 1
       },
       "savings_pct": -182.61124121779858,
-      "index_ms": 703
+      "index_ms": 870
     },
     {
       "repo": "axios/axios",
@@ -747,7 +747,7 @@
         "dependent_pointed": 1
       },
       "savings_pct": -134.58755426917511,
-      "index_ms": 667
+      "index_ms": 720
     },
     {
       "repo": "axios/axios",
@@ -770,7 +770,7 @@
         "dependent_pointed": null
       },
       "savings_pct": 58.229166666666664,
-      "index_ms": 620
+      "index_ms": 638
     },
     {
       "repo": "expressjs/express",
@@ -793,7 +793,7 @@
         "dependent_pointed": null
       },
       "savings_pct": 96.7468733322505,
-      "index_ms": 289
+      "index_ms": 368
     },
     {
       "repo": "expressjs/express",
@@ -816,7 +816,7 @@
         "dependent_pointed": null
       },
       "savings_pct": 93.25554923164485,
-      "index_ms": 205
+      "index_ms": 217
     },
     {
       "repo": "expressjs/express",
@@ -839,7 +839,7 @@
         "dependent_pointed": null
       },
       "savings_pct": 98.87200241098722,
-      "index_ms": 274
+      "index_ms": 272
     },
     {
       "repo": "expressjs/express",
@@ -862,7 +862,7 @@
         "dependent_pointed": null
       },
       "savings_pct": 98.01997411478355,
-      "index_ms": 292
+      "index_ms": 307
     },
     {
       "repo": "expressjs/express",
@@ -885,7 +885,7 @@
         "dependent_pointed": null
       },
       "savings_pct": 87.11580254579323,
-      "index_ms": 216
+      "index_ms": 237
     },
     {
       "repo": "expressjs/express",
@@ -908,7 +908,7 @@
         "dependent_pointed": null
       },
       "savings_pct": 91.79151061173533,
-      "index_ms": 212
+      "index_ms": 214
     },
     {
       "repo": "expressjs/express",
@@ -931,7 +931,7 @@
         "dependent_pointed": null
       },
       "savings_pct": 73.78293881196963,
-      "index_ms": 258
+      "index_ms": 384
     },
     {
       "repo": "expressjs/express",
@@ -954,7 +954,7 @@
         "dependent_pointed": null
       },
       "savings_pct": 21.942110177404295,
-      "index_ms": 223
+      "index_ms": 373
     },
     {
       "repo": "psf/requests",
@@ -977,7 +977,7 @@
         "dependent_pointed": 1
       },
       "savings_pct": 77.46385241814858,
-      "index_ms": 290
+      "index_ms": 265
     },
     {
       "repo": "psf/requests",
@@ -1000,7 +1000,7 @@
         "dependent_pointed": null
       },
       "savings_pct": 93.60999140950241,
-      "index_ms": 286
+      "index_ms": 213
     },
     {
       "repo": "psf/requests",
@@ -1023,7 +1023,7 @@
         "dependent_pointed": 1
       },
       "savings_pct": 81.50528496308493,
-      "index_ms": 252
+      "index_ms": 273
     },
     {
       "repo": "psf/requests",
@@ -1046,7 +1046,7 @@
         "dependent_pointed": 1
       },
       "savings_pct": 86.99632559008532,
-      "index_ms": 216
+      "index_ms": 230
     },
     {
       "repo": "psf/requests",
@@ -1069,7 +1069,7 @@
         "dependent_pointed": 1
       },
       "savings_pct": 94.42640848105266,
-      "index_ms": 244
+      "index_ms": 251
     },
     {
       "repo": "psf/requests",
@@ -1092,7 +1092,7 @@
         "dependent_pointed": 1
       },
       "savings_pct": 70.74235807860262,
-      "index_ms": 228
+      "index_ms": 249
     },
     {
       "repo": "psf/requests",
@@ -1115,7 +1115,7 @@
         "dependent_pointed": 1
       },
       "savings_pct": 94.92459867034214,
-      "index_ms": 241
+      "index_ms": 214
     },
     {
       "repo": "psf/requests",
@@ -1138,7 +1138,7 @@
         "dependent_pointed": null
       },
       "savings_pct": 98.18629201889114,
-      "index_ms": 304
+      "index_ms": 279
     },
     {
       "repo": "psf/requests",
@@ -1161,7 +1161,7 @@
         "dependent_pointed": 1
       },
       "savings_pct": 94.79121825226001,
-      "index_ms": 249
+      "index_ms": 227
     },
     {
       "repo": "psf/requests",
@@ -1184,7 +1184,7 @@
         "dependent_pointed": 1
       },
       "savings_pct": 58.71313672922251,
-      "index_ms": 228
+      "index_ms": 351
     },
     {
       "repo": "pallets/flask",
@@ -1207,7 +1207,7 @@
         "dependent_pointed": 1
       },
       "savings_pct": 91.3748358928953,
-      "index_ms": 476
+      "index_ms": 558
     },
     {
       "repo": "pallets/flask",
@@ -1230,7 +1230,7 @@
         "dependent_pointed": 1
       },
       "savings_pct": 90.2642472532603,
-      "index_ms": 414
+      "index_ms": 497
     },
     {
       "repo": "pallets/flask",
@@ -1253,7 +1253,7 @@
         "dependent_pointed": null
       },
       "savings_pct": 95.70616223743762,
-      "index_ms": 409
+      "index_ms": 464
     },
     {
       "repo": "pallets/flask",
@@ -1276,7 +1276,7 @@
         "dependent_pointed": 1
       },
       "savings_pct": 93.69745833538174,
-      "index_ms": 338
+      "index_ms": 360
     },
     {
       "repo": "pallets/flask",
@@ -1299,7 +1299,7 @@
         "dependent_pointed": 1
       },
       "savings_pct": 80.30728453020059,
-      "index_ms": 353
+      "index_ms": 637
     },
     {
       "repo": "pallets/flask",
@@ -1322,7 +1322,7 @@
         "dependent_pointed": 1
       },
       "savings_pct": 67.09279259422526,
-      "index_ms": 312
+      "index_ms": 398
     },
     {
       "repo": "sindresorhus/got",
@@ -1345,7 +1345,7 @@
         "dependent_pointed": null
       },
       "savings_pct": 93.53944828445108,
-      "index_ms": 506
+      "index_ms": 542
     },
     {
       "repo": "sindresorhus/got",
@@ -1368,7 +1368,7 @@
         "dependent_pointed": 1
       },
       "savings_pct": 82.52954933316478,
-      "index_ms": 399
+      "index_ms": 541
     },
     {
       "repo": "sindresorhus/got",
@@ -1391,7 +1391,7 @@
         "dependent_pointed": null
       },
       "savings_pct": 87.97066384394375,
-      "index_ms": 324
+      "index_ms": 398
     },
     {
       "repo": "sindresorhus/got",
@@ -1414,7 +1414,7 @@
         "dependent_pointed": null
       },
       "savings_pct": 97.60234023079269,
-      "index_ms": 252
+      "index_ms": 277
     },
     {
       "repo": "sindresorhus/got",
@@ -1437,7 +1437,7 @@
         "dependent_pointed": 1
       },
       "savings_pct": 74.31482782853126,
-      "index_ms": 270
+      "index_ms": 355
     },
     {
       "repo": "sindresorhus/got",
@@ -1460,7 +1460,7 @@
         "dependent_pointed": null
       },
       "savings_pct": 88.39498333068741,
-      "index_ms": 185
+      "index_ms": 195
     },
     {
       "repo": "sindresorhus/got",
@@ -1483,7 +1483,7 @@
         "dependent_pointed": null
       },
       "savings_pct": 94.83971044467425,
-      "index_ms": 182
+      "index_ms": 198
     },
     {
       "repo": "sindresorhus/got",
@@ -1506,7 +1506,7 @@
         "dependent_pointed": 1
       },
       "savings_pct": 88.19106273274133,
-      "index_ms": 175
+      "index_ms": 187
     },
     {
       "repo": "sindresorhus/got",
@@ -1529,7 +1529,7 @@
         "dependent_pointed": 1
       },
       "savings_pct": 10.683760683760683,
-      "index_ms": 180
+      "index_ms": 211
     },
     {
       "repo": "sindresorhus/got",
@@ -1552,7 +1552,7 @@
         "dependent_pointed": 1
       },
       "savings_pct": 92.83698141343133,
-      "index_ms": 181
+      "index_ms": 233
     },
     {
       "repo": "sindresorhus/got",
@@ -1575,7 +1575,7 @@
         "dependent_pointed": 1
       },
       "savings_pct": 70.1847365233192,
-      "index_ms": 196
+      "index_ms": 246
     },
     {
       "repo": "sindresorhus/got",
@@ -1598,7 +1598,7 @@
         "dependent_pointed": null
       },
       "savings_pct": 96.59243915069912,
-      "index_ms": 233
+      "index_ms": 265
     }
   ]
 }

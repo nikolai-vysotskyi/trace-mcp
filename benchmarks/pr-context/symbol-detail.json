@@ -1,13 +1,13 @@
 {
-  "generated_at": "2026-12-22T13:16:08.174Z",
+  "generated_at": "2026-12-22T13:44:29.657Z",
   "measured_build": {
     "version": "3.48.1",
-    "commit": "75ba2cbe"
+    "commit": "e5ae1038"
   },
-  "total": 243,
+  "total": 244,
   "counts": {
     "module:no_source": 61,
-    "symbol:full": 173,
+    "symbol:full": 174,
     "module:full": 7,
     "symbol:no_source": 2
   },
@@ -921,6 +921,14 @@
       "number": 11094,
       "symbol_id": "tests/unit/adapters/xhr.test.js::importAxiosForPage#function",
       "kind": "function",
+      "detail": "full",
+      "module_level": false
+    },
+    {
+      "repo": "axios/axios",
+      "number": 11094,
+      "symbol_id": "tests/unit/adapters/xhr.test.js::StubXMLHttpRequest#class",
+      "kind": "class",
       "detail": "full",
       "module_level": false
     },
