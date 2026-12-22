@@ -1,0 +1,4 @@
+{
+  "name": "vue-app",
+  "dependencies": { "vue": "^3.4.0" }
+}

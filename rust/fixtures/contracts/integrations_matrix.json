@@ -1,0 +1,1093 @@
+{
+  "express-app": {
+    "components": [],
+    "edges": [],
+    "files": [
+      {
+        "framework_role": null,
+        "language": "javascript",
+        "path": "handlers/users.js"
+      },
+      {
+        "framework_role": "express_middleware",
+        "language": "javascript",
+        "path": "middleware.js"
+      },
+      {
+        "framework_role": "express_router",
+        "language": "javascript",
+        "path": "routes/users.js"
+      },
+      {
+        "framework_role": "express_router",
+        "language": "javascript",
+        "path": "server.js"
+      }
+    ],
+    "orm_associations": [],
+    "orm_models": [],
+    "report": {
+      "edges_calls": 0,
+      "edges_imports": 0,
+      "edges_inserted": 0,
+      "edges_integrations": 0,
+      "files_failed": 0,
+      "files_indexed": 4,
+      "files_scanned": 4,
+      "files_skipped": 0,
+      "files_unsupported": 1,
+      "symbols_indexed": 8
+    },
+    "routes": [
+      {
+        "controller_ref": null,
+        "file": "routes/users.js",
+        "line": null,
+        "metadata": null,
+        "method": "GET",
+        "middleware": [],
+        "name": null,
+        "uri": "/"
+      },
+      {
+        "controller_ref": null,
+        "file": "routes/users.js",
+        "line": null,
+        "metadata": null,
+        "method": "GET",
+        "middleware": [],
+        "name": null,
+        "uri": "/:id"
+      },
+      {
+        "controller_ref": null,
+        "file": "routes/users.js",
+        "line": null,
+        "metadata": null,
+        "method": "POST",
+        "middleware": [],
+        "name": null,
+        "uri": "/"
+      },
+      {
+        "controller_ref": null,
+        "file": "server.js",
+        "line": null,
+        "metadata": null,
+        "method": "GET",
+        "middleware": [],
+        "name": null,
+        "uri": "/health"
+      },
+      {
+        "controller_ref": null,
+        "file": "server.js",
+        "line": null,
+        "metadata": null,
+        "method": "POST",
+        "middleware": [],
+        "name": null,
+        "uri": "/users"
+      }
+    ]
+  },
+  "laravel-app": {
+    "components": [],
+    "edges": [
+      {
+        "edge_type": "belongs_to",
+        "metadata": {
+          "method": "author",
+          "relationType": "belongsTo"
+        },
+        "nodes": "symbol:app/Models/Post.php::Post#class->symbol:app/Models/User.php::User#class"
+      },
+      {
+        "edge_type": "belongs_to",
+        "metadata": {
+          "method": "user",
+          "relationType": "belongsTo"
+        },
+        "nodes": "symbol:app/Models/Profile.php::Profile#class->symbol:app/Models/User.php::User#class"
+      },
+      {
+        "edge_type": "belongs_to_many",
+        "metadata": {
+          "method": "tags",
+          "relationType": "belongsToMany"
+        },
+        "nodes": "symbol:app/Models/Post.php::Post#class->symbol:app/Models/Tag.php::Tag#class"
+      },
+      {
+        "edge_type": "blade_component",
+        "metadata": {
+          "directive": "x-component",
+          "line": 4,
+          "name": "alert"
+        },
+        "nodes": "file:resources/views/home.blade.php->file:resources/views/components/alert.blade.php"
+      },
+      {
+        "edge_type": "blade_component",
+        "metadata": {
+          "directive": "component",
+          "line": 5,
+          "name": "components.banner"
+        },
+        "nodes": "file:resources/views/home.blade.php->file:resources/views/components/banner.blade.php"
+      },
+      {
+        "edge_type": "blade_extends",
+        "metadata": {
+          "directive": "extends",
+          "line": 1,
+          "name": "layouts.app"
+        },
+        "nodes": "file:resources/views/home.blade.php->file:resources/views/layouts/app.blade.php"
+      },
+      {
+        "edge_type": "blade_includes",
+        "metadata": {
+          "directive": "include",
+          "line": 3,
+          "name": "partials.header"
+        },
+        "nodes": "file:resources/views/home.blade.php->file:resources/views/partials/header.blade.php"
+      },
+      {
+        "edge_type": "calls",
+        "metadata": {
+          "callee": "format_money",
+          "kind": "blade_expr",
+          "line": 6
+        },
+        "nodes": "file:resources/views/home.blade.php->symbol:app/Support/helpers.php::format_money#function"
+      },
+      {
+        "edge_type": "has_many",
+        "metadata": {
+          "method": "posts",
+          "relationType": "hasMany"
+        },
+        "nodes": "symbol:app/Models/User.php::User#class->symbol:app/Models/Post.php::Post#class"
+      },
+      {
+        "edge_type": "has_one",
+        "metadata": {
+          "method": "profile",
+          "relationType": "hasOne"
+        },
+        "nodes": "symbol:app/Models/User.php::User#class->symbol:app/Models/Profile.php::Profile#class"
+      },
+      {
+        "edge_type": "imports",
+        "metadata": null,
+        "nodes": "file:app/Models/Post.php->file:app/Models/User.php"
+      },
+      {
+        "edge_type": "imports",
+        "metadata": null,
+        "nodes": "file:routes/web.php->file:app/Http/Controllers/PostController.php"
+      },
+      {
+        "edge_type": "imports",
+        "metadata": null,
+        "nodes": "file:routes/web.php->file:app/Http/Controllers/UserController.php"
+      },
+      {
+        "edge_type": "imports",
+        "metadata": null,
+        "nodes": "file:routes/web.php->file:app/Support/helpers.php"
+      },
+      {
+        "edge_type": "uses_asset",
+        "metadata": {
+          "kind": "script",
+          "line": 4,
+          "resolved": "public/js/app.js",
+          "src": "{{ mix('/js/app.js') }}"
+        },
+        "nodes": "file:resources/views/layouts/app.blade.php->file:public/js/app.js"
+      }
+    ],
+    "files": [
+      {
+        "framework_role": null,
+        "language": "php",
+        "path": "app/Http/Controllers/PostController.php"
+      },
+      {
+        "framework_role": null,
+        "language": "php",
+        "path": "app/Http/Controllers/UserController.php"
+      },
+      {
+        "framework_role": "model",
+        "language": "php",
+        "path": "app/Models/Post.php"
+      },
+      {
+        "framework_role": "model",
+        "language": "php",
+        "path": "app/Models/Profile.php"
+      },
+      {
+        "framework_role": "model",
+        "language": "php",
+        "path": "app/Models/Tag.php"
+      },
+      {
+        "framework_role": "model",
+        "language": "php",
+        "path": "app/Models/User.php"
+      },
+      {
+        "framework_role": null,
+        "language": "php",
+        "path": "app/Support/helpers.php"
+      },
+      {
+        "framework_role": null,
+        "language": "javascript",
+        "path": "public/js/app.js"
+      },
+      {
+        "framework_role": "blade_view",
+        "language": "php",
+        "path": "resources/views/components/alert.blade.php"
+      },
+      {
+        "framework_role": "blade_view",
+        "language": "php",
+        "path": "resources/views/components/banner.blade.php"
+      },
+      {
+        "framework_role": "blade_view",
+        "language": "php",
+        "path": "resources/views/home.blade.php"
+      },
+      {
+        "framework_role": "blade_layout",
+        "language": "php",
+        "path": "resources/views/layouts/app.blade.php"
+      },
+      {
+        "framework_role": "blade_view",
+        "language": "php",
+        "path": "resources/views/partials/header.blade.php"
+      },
+      {
+        "framework_role": "route",
+        "language": "php",
+        "path": "routes/web.php"
+      }
+    ],
+    "orm_associations": [],
+    "orm_models": [],
+    "report": {
+      "edges_calls": 0,
+      "edges_imports": 4,
+      "edges_inserted": 15,
+      "edges_integrations": 11,
+      "files_failed": 0,
+      "files_indexed": 14,
+      "files_scanned": 14,
+      "files_skipped": 0,
+      "files_unsupported": 1,
+      "symbols_indexed": 21
+    },
+    "routes": [
+      {
+        "controller_ref": "App\\Http\\Controllers\\PostController::destroy",
+        "file": "routes/web.php",
+        "line": null,
+        "metadata": null,
+        "method": "DELETE",
+        "middleware": [],
+        "name": "posts.destroy",
+        "uri": "/posts/{id}"
+      },
+      {
+        "controller_ref": null,
+        "file": "routes/web.php",
+        "line": null,
+        "metadata": null,
+        "method": "GET",
+        "middleware": [],
+        "name": null,
+        "uri": "/"
+      },
+      {
+        "controller_ref": "App\\Http\\Controllers\\UserController::health",
+        "file": "routes/web.php",
+        "line": null,
+        "metadata": null,
+        "method": "GET",
+        "middleware": [
+          "auth:api"
+        ],
+        "name": null,
+        "uri": "/api/health"
+      },
+      {
+        "controller_ref": "App\\Http\\Controllers\\PostController::index",
+        "file": "routes/web.php",
+        "line": null,
+        "metadata": null,
+        "method": "GET",
+        "middleware": [],
+        "name": "posts.index",
+        "uri": "/posts"
+      },
+      {
+        "controller_ref": "App\\Http\\Controllers\\PostController::create",
+        "file": "routes/web.php",
+        "line": null,
+        "metadata": null,
+        "method": "GET",
+        "middleware": [],
+        "name": "posts.create",
+        "uri": "/posts/create"
+      },
+      {
+        "controller_ref": "App\\Http\\Controllers\\PostController::show",
+        "file": "routes/web.php",
+        "line": null,
+        "metadata": null,
+        "method": "GET",
+        "middleware": [],
+        "name": "posts.show",
+        "uri": "/posts/{id}"
+      },
+      {
+        "controller_ref": "App\\Http\\Controllers\\PostController::edit",
+        "file": "routes/web.php",
+        "line": null,
+        "metadata": null,
+        "method": "GET",
+        "middleware": [],
+        "name": "posts.edit",
+        "uri": "/posts/{id}/edit"
+      },
+      {
+        "controller_ref": "App\\Http\\Controllers\\UserController::index",
+        "file": "routes/web.php",
+        "line": null,
+        "metadata": null,
+        "method": "GET",
+        "middleware": [],
+        "name": "users.index",
+        "uri": "/users"
+      },
+      {
+        "controller_ref": "App\\Http\\Controllers\\PostController::store",
+        "file": "routes/web.php",
+        "line": null,
+        "metadata": null,
+        "method": "POST",
+        "middleware": [],
+        "name": "posts.store",
+        "uri": "/posts"
+      },
+      {
+        "controller_ref": "App\\Http\\Controllers\\UserController::store",
+        "file": "routes/web.php",
+        "line": null,
+        "metadata": null,
+        "method": "POST",
+        "middleware": [
+          "auth"
+        ],
+        "name": null,
+        "uri": "/users"
+      },
+      {
+        "controller_ref": "App\\Http\\Controllers\\PostController::update",
+        "file": "routes/web.php",
+        "line": null,
+        "metadata": null,
+        "method": "PUT",
+        "middleware": [],
+        "name": "posts.update",
+        "uri": "/posts/{id}"
+      }
+    ]
+  },
+  "orm-app": {
+    "components": [],
+    "edges": [
+      {
+        "edge_type": "imports",
+        "metadata": null,
+        "nodes": "file:src/entities/Post.ts->file:src/entities/User.ts"
+      },
+      {
+        "edge_type": "imports",
+        "metadata": null,
+        "nodes": "file:src/entities/User.ts->file:src/entities/Post.ts"
+      },
+      {
+        "edge_type": "imports",
+        "metadata": null,
+        "nodes": "file:src/index.ts->file:src/entities/Post.ts"
+      },
+      {
+        "edge_type": "imports",
+        "metadata": null,
+        "nodes": "file:src/index.ts->file:src/entities/User.ts"
+      }
+    ],
+    "files": [
+      {
+        "framework_role": "prisma_schema",
+        "language": "prisma",
+        "path": "prisma/schema.prisma"
+      },
+      {
+        "framework_role": "typeorm_entity",
+        "language": "typescript",
+        "path": "src/entities/Post.ts"
+      },
+      {
+        "framework_role": "typeorm_entity",
+        "language": "typescript",
+        "path": "src/entities/User.ts"
+      },
+      {
+        "framework_role": null,
+        "language": "typescript",
+        "path": "src/index.ts"
+      }
+    ],
+    "orm_associations": [
+      {
+        "kind": "ManyToOne",
+        "options": null,
+        "source": "Post",
+        "target": "User",
+        "target_model_name": "User"
+      },
+      {
+        "kind": "belongsTo",
+        "options": {
+          "fields": [
+            "authorId"
+          ],
+          "references": [
+            "id"
+          ]
+        },
+        "source": "Post",
+        "target": "User",
+        "target_model_name": "User"
+      },
+      {
+        "kind": "belongsTo",
+        "options": {
+          "fields": [
+            "userId"
+          ],
+          "references": [
+            "id"
+          ]
+        },
+        "source": "Profile",
+        "target": "User",
+        "target_model_name": "User"
+      },
+      {
+        "kind": "OneToMany",
+        "options": null,
+        "source": "User",
+        "target": "Post",
+        "target_model_name": "Post"
+      }
+    ],
+    "orm_models": [
+      {
+        "collection_or_table": "posts",
+        "fields": [
+          {
+            "default": "autoincrement(",
+            "id": true,
+            "list": false,
+            "name": "id",
+            "optional": false,
+            "type": "Int"
+          },
+          {
+            "list": false,
+            "name": "title",
+            "optional": false,
+            "type": "String"
+          },
+          {
+            "list": false,
+            "name": "author",
+            "optional": false,
+            "relation": true,
+            "relationTarget": "User",
+            "relationType": "belongsTo",
+            "type": "User"
+          },
+          {
+            "list": false,
+            "name": "authorId",
+            "optional": false,
+            "type": "Int"
+          },
+          {
+            "list": true,
+            "name": "tags",
+            "optional": false,
+            "type": "Tag"
+          }
+        ],
+        "file": "prisma/schema.prisma",
+        "metadata": {
+          "indices": [
+            "@@index([authorId])"
+          ],
+          "kind": "model"
+        },
+        "name": "Post",
+        "options": null,
+        "orm": "prisma"
+      },
+      {
+        "collection_or_table": null,
+        "fields": [
+          {
+            "id": true,
+            "list": false,
+            "name": "id",
+            "optional": false,
+            "type": "Int"
+          },
+          {
+            "list": false,
+            "name": "userId",
+            "optional": false,
+            "type": "Int",
+            "unique": true
+          },
+          {
+            "list": false,
+            "name": "user",
+            "optional": false,
+            "relation": true,
+            "relationTarget": "User",
+            "relationType": "belongsTo",
+            "type": "User"
+          }
+        ],
+        "file": "prisma/schema.prisma",
+        "metadata": {
+          "kind": "model"
+        },
+        "name": "Profile",
+        "options": null,
+        "orm": "prisma"
+      },
+      {
+        "collection_or_table": null,
+        "fields": null,
+        "file": "prisma/schema.prisma",
+        "metadata": {
+          "kind": "enum",
+          "values": [
+            "USER",
+            "ADMIN"
+          ]
+        },
+        "name": "Role",
+        "options": null,
+        "orm": "prisma"
+      },
+      {
+        "collection_or_table": null,
+        "fields": [
+          {
+            "default": "autoincrement(",
+            "id": true,
+            "list": false,
+            "name": "id",
+            "optional": false,
+            "type": "Int"
+          },
+          {
+            "list": false,
+            "name": "email",
+            "optional": false,
+            "type": "String",
+            "unique": true
+          },
+          {
+            "columnName": "full_name",
+            "list": false,
+            "name": "name",
+            "optional": true,
+            "type": "String"
+          },
+          {
+            "list": true,
+            "name": "posts",
+            "optional": false,
+            "type": "Post"
+          },
+          {
+            "list": false,
+            "name": "profile",
+            "optional": true,
+            "type": "Profile"
+          }
+        ],
+        "file": "prisma/schema.prisma",
+        "metadata": {
+          "kind": "model"
+        },
+        "name": "User",
+        "options": null,
+        "orm": "prisma"
+      },
+      {
+        "collection_or_table": "posts",
+        "fields": [
+          {
+            "autoIncrement": true,
+            "name": "id",
+            "primaryKey": true,
+            "type": "number"
+          },
+          {
+            "name": "title",
+            "type": "string"
+          },
+          {
+            "name": "authorId",
+            "type": "number"
+          }
+        ],
+        "file": "src/entities/Post.ts",
+        "metadata": {
+          "indices": [
+            "\"authorId\", \"title\""
+          ]
+        },
+        "name": "Post",
+        "options": null,
+        "orm": "typeorm"
+      },
+      {
+        "collection_or_table": "users",
+        "fields": [
+          {
+            "autoIncrement": true,
+            "name": "id",
+            "primaryKey": true,
+            "type": "number"
+          },
+          {
+            "name": "email",
+            "type": "string"
+          }
+        ],
+        "file": "src/entities/User.ts",
+        "metadata": null,
+        "name": "User",
+        "options": null,
+        "orm": "typeorm"
+      }
+    ],
+    "report": {
+      "edges_calls": 0,
+      "edges_imports": 4,
+      "edges_inserted": 4,
+      "edges_integrations": 0,
+      "files_failed": 0,
+      "files_indexed": 4,
+      "files_scanned": 4,
+      "files_skipped": 0,
+      "files_unsupported": 2,
+      "symbols_indexed": 3
+    },
+    "routes": []
+  },
+  "python-web": {
+    "components": [],
+    "edges": [],
+    "files": [
+      {
+        "framework_role": "url_config",
+        "language": "python",
+        "path": "api/urls.py"
+      },
+      {
+        "framework_role": "url_config",
+        "language": "python",
+        "path": "app/urls.py"
+      },
+      {
+        "framework_role": "flask_routes",
+        "language": "python",
+        "path": "app/views.py"
+      },
+      {
+        "framework_role": null,
+        "language": "python",
+        "path": "manage.py"
+      }
+    ],
+    "orm_associations": [],
+    "orm_models": [],
+    "report": {
+      "edges_calls": 0,
+      "edges_imports": 0,
+      "edges_inserted": 0,
+      "edges_integrations": 0,
+      "files_failed": 0,
+      "files_indexed": 4,
+      "files_scanned": 4,
+      "files_skipped": 0,
+      "files_unsupported": 1,
+      "symbols_indexed": 0
+    },
+    "routes": [
+      {
+        "controller_ref": "ItemViewSet.destroy",
+        "file": "api/urls.py",
+        "line": null,
+        "metadata": null,
+        "method": "DELETE",
+        "middleware": [],
+        "name": "item-destroy",
+        "uri": "/items/{pk}/"
+      },
+      {
+        "controller_ref": "ItemViewSet.list",
+        "file": "api/urls.py",
+        "line": null,
+        "metadata": null,
+        "method": "GET",
+        "middleware": [],
+        "name": "item-list",
+        "uri": "/items/"
+      },
+      {
+        "controller_ref": "ItemViewSet.retrieve",
+        "file": "api/urls.py",
+        "line": null,
+        "metadata": null,
+        "method": "GET",
+        "middleware": [],
+        "name": "item-retrieve",
+        "uri": "/items/{pk}/"
+      },
+      {
+        "controller_ref": "ItemViewSet.partial_update",
+        "file": "api/urls.py",
+        "line": null,
+        "metadata": null,
+        "method": "PATCH",
+        "middleware": [],
+        "name": "item-partial_update",
+        "uri": "/items/{pk}/"
+      },
+      {
+        "controller_ref": "ItemViewSet.create",
+        "file": "api/urls.py",
+        "line": null,
+        "metadata": null,
+        "method": "POST",
+        "middleware": [],
+        "name": "item-create",
+        "uri": "/items/"
+      },
+      {
+        "controller_ref": "ItemViewSet.update",
+        "file": "api/urls.py",
+        "line": null,
+        "metadata": null,
+        "method": "PUT",
+        "middleware": [],
+        "name": "item-update",
+        "uri": "/items/{pk}/"
+      },
+      {
+        "controller_ref": "views.home",
+        "file": "app/urls.py",
+        "line": null,
+        "metadata": null,
+        "method": "GET",
+        "middleware": [],
+        "name": "home",
+        "uri": "/"
+      },
+      {
+        "controller_ref": "views.year_archive",
+        "file": "app/urls.py",
+        "line": null,
+        "metadata": null,
+        "method": "GET",
+        "middleware": [],
+        "name": "archive",
+        "uri": "/articles/<int:year>/"
+      },
+      {
+        "controller_ref": "views.report",
+        "file": "app/urls.py",
+        "line": null,
+        "metadata": null,
+        "method": "GET",
+        "middleware": [],
+        "name": "report",
+        "uri": "/reports/{pk}/"
+      },
+      {
+        "controller_ref": "views.UserView",
+        "file": "app/urls.py",
+        "line": null,
+        "metadata": null,
+        "method": "GET",
+        "middleware": [],
+        "name": "user-detail",
+        "uri": "/users/<int:pk>/"
+      },
+      {
+        "controller_ref": "delete_user",
+        "file": "app/views.py",
+        "line": 18,
+        "metadata": null,
+        "method": "DELETE",
+        "middleware": [],
+        "name": null,
+        "uri": "/users/<int:user_id>"
+      },
+      {
+        "controller_ref": "health",
+        "file": "app/views.py",
+        "line": 8,
+        "metadata": null,
+        "method": "GET",
+        "middleware": [],
+        "name": null,
+        "uri": "/health"
+      },
+      {
+        "controller_ref": "users",
+        "file": "app/views.py",
+        "line": 13,
+        "metadata": null,
+        "method": "GET",
+        "middleware": [],
+        "name": null,
+        "uri": "/users"
+      },
+      {
+        "controller_ref": "blueprint_route",
+        "file": "app/views.py",
+        "line": 33,
+        "metadata": null,
+        "method": "POST",
+        "middleware": [],
+        "name": null,
+        "uri": "/blueprint"
+      },
+      {
+        "controller_ref": "users",
+        "file": "app/views.py",
+        "line": 13,
+        "metadata": null,
+        "method": "POST",
+        "middleware": [],
+        "name": null,
+        "uri": "/users"
+      }
+    ]
+  },
+  "resolvers-app": {
+    "components": [],
+    "edges": [
+      {
+        "edge_type": "imports",
+        "metadata": null,
+        "nodes": "file:src/Acme/Domain/Order.php->file:src/Acme/Domain/Money.php"
+      },
+      {
+        "edge_type": "imports",
+        "metadata": null,
+        "nodes": "file:src/main.ts->file:src/lib/format.ts"
+      },
+      {
+        "edge_type": "imports",
+        "metadata": null,
+        "nodes": "file:src/main.ts->file:src/shared/helper.ts"
+      }
+    ],
+    "files": [
+      {
+        "framework_role": null,
+        "language": "php",
+        "path": "src/Acme/Domain/Money.php"
+      },
+      {
+        "framework_role": null,
+        "language": "php",
+        "path": "src/Acme/Domain/Order.php"
+      },
+      {
+        "framework_role": null,
+        "language": "typescript",
+        "path": "src/lib/format.ts"
+      },
+      {
+        "framework_role": null,
+        "language": "typescript",
+        "path": "src/main.ts"
+      },
+      {
+        "framework_role": null,
+        "language": "typescript",
+        "path": "src/shared/helper.ts"
+      }
+    ],
+    "orm_associations": [],
+    "orm_models": [],
+    "report": {
+      "edges_calls": 0,
+      "edges_imports": 3,
+      "edges_inserted": 3,
+      "edges_integrations": 0,
+      "files_failed": 0,
+      "files_indexed": 5,
+      "files_scanned": 5,
+      "files_skipped": 0,
+      "files_unsupported": 8,
+      "symbols_indexed": 6
+    },
+    "routes": []
+  },
+  "vue-app": {
+    "components": [
+      {
+        "composables": [
+          "useUser"
+        ],
+        "emits": null,
+        "file": "src/App.vue",
+        "framework": "vue",
+        "kind": "component",
+        "name": "App",
+        "props": null,
+        "slots": null
+      },
+      {
+        "composables": null,
+        "emits": null,
+        "file": "src/components/UserBadge.vue",
+        "framework": "vue",
+        "kind": "component",
+        "name": "UserBadge",
+        "props": {
+          "name": {
+            "type": "unknown"
+          }
+        },
+        "slots": null
+      },
+      {
+        "composables": [
+          "useI18n"
+        ],
+        "emits": [
+          "select"
+        ],
+        "file": "src/components/UserCard.vue",
+        "framework": "vue",
+        "kind": "component",
+        "name": "UserCard",
+        "props": {
+          "count": {
+            "type": "unknown"
+          },
+          "user": {
+            "type": "unknown"
+          }
+        },
+        "slots": null
+      }
+    ],
+    "edges": [
+      {
+        "edge_type": "renders_component",
+        "metadata": {
+          "tag": "UserCard"
+        },
+        "nodes": "file:src/App.vue->file:src/components/UserCard.vue"
+      },
+      {
+        "edge_type": "renders_component",
+        "metadata": {
+          "tag": "user-badge"
+        },
+        "nodes": "file:src/components/UserCard.vue->file:src/components/UserBadge.vue"
+      },
+      {
+        "edge_type": "uses_composable",
+        "metadata": {
+          "composable": "useUser"
+        },
+        "nodes": "file:src/App.vue->symbol:src/composables/useUser.ts::useUser#function"
+      },
+      {
+        "edge_type": "uses_composable",
+        "metadata": {
+          "composable": "useI18n"
+        },
+        "nodes": "file:src/components/UserCard.vue->symbol:src/composables/useI18n.ts::useI18n#function"
+      }
+    ],
+    "files": [
+      {
+        "framework_role": null,
+        "language": "vue",
+        "path": "src/App.vue"
+      },
+      {
+        "framework_role": null,
+        "language": "vue",
+        "path": "src/components/UserBadge.vue"
+      },
+      {
+        "framework_role": null,
+        "language": "vue",
+        "path": "src/components/UserCard.vue"
+      },
+      {
+        "framework_role": null,
+        "language": "typescript",
+        "path": "src/composables/useI18n.ts"
+      },
+      {
+        "framework_role": null,
+        "language": "typescript",
+        "path": "src/composables/useUser.ts"
+      }
+    ],
+    "orm_associations": [],
+    "orm_models": [],
+    "report": {
+      "edges_calls": 0,
+      "edges_imports": 0,
+      "edges_inserted": 4,
+      "edges_integrations": 4,
+      "files_failed": 0,
+      "files_indexed": 5,
+      "files_scanned": 5,
+      "files_skipped": 0,
+      "files_unsupported": 1,
+      "symbols_indexed": 2
+    },
+    "routes": []
+  }
+}

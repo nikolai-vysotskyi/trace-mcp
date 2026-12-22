@@ -3,10 +3,13 @@
 //! Indexing pipeline for trace-mcp: deterministic walker, parser dispatch,
 //! SQLite persistence and AST-level edge resolution.
 
+pub mod integrations;
 pub mod integrations_backend;
 pub mod pipeline;
+pub mod resolvers;
 pub mod walk;
 
+pub use integrations::ProjectIntegrations;
 pub use pipeline::{index_project, index_repository, IndexOptions, IndexReport};
 pub use walk::{
     walk_repo, walk_repo_report, WalkOptions, WalkReport, WalkedFile, DEFAULT_IGNORED_DIRS,
