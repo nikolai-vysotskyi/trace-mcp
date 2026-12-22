@@ -3,13 +3,12 @@
 //! Nuxt 3/4 integration — mirrors
 //! `src/indexer/plugins/integration/framework/nuxt/index.ts`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 use regex::Regex;
 use serde_json::{json, Value};
 use trace_core::{FileRow, Language, SymbolRow};
-use trace_store::Store;
 
 use super::model::{Endpoint, FileExtraction, WebEdge, WebRoute};
 use super::project::ProjectInfo;
@@ -236,10 +235,176 @@ fn first_class(symbols: &[SymbolRow]) -> Option<&SymbolRow> {
     symbols.iter().find(|s| s.kind == "class")
 }
 
+fn server_route_prefixes(src_dir: &str) -> Vec<String> {
+    if src_dir == "." {
+        vec!["server/api/".into(), "server/routes/".into()]
+    } else {
+        vec![
+            "server/api/".into(),
+            "server/routes/".into(),
+            format!("{src_dir}/server/api/"),
+            format!("{src_dir}/server/routes/"),
+        ]
+    }
+}
+
+fn is_fetch_caller_path(path: &str) -> bool {
+    !path.contains("/server/")
+        && [".ts", ".tsx", ".js", ".jsx", ".vue"]
+            .iter()
+            .any(|ext| path.ends_with(ext))
+}
+
+/// Source scopes for `resolve_nuxt_scoped`. `None` in a source-set field means
+/// "all candidates of that kind" (full-pass behavior).
+#[derive(Debug, Clone)]
+pub(crate) struct NuxtScope {
+    pub auto_sources: Option<HashSet<i64>>,
+    pub meta_pages: Option<HashSet<i64>>,
+    pub global_mw: bool,
+    pub plugins: bool,
+    pub api_callers: Option<HashSet<i64>>,
+    pub touch_server_edges: bool,
+}
+
+impl NuxtScope {
+    pub fn all() -> Self {
+        Self {
+            auto_sources: None,
+            meta_pages: None,
+            global_mw: true,
+            plugins: true,
+            api_callers: None,
+            touch_server_edges: true,
+        }
+    }
+}
+
+/// Compute Nuxt source scopes and which edge groups must be deleted+recomputed
+/// for the given dirty set. Path-map changes (middleware/layout/composable/
+/// server routes) widen the corresponding source set to all dependents so new
+/// references from non-dirty files are never missed.
+pub(crate) fn nuxt_scope_plan(
+    files: &[FileRow],
+    src_dir: &str,
+    dirty_paths: &[String],
+    dirty_ids: &HashSet<i64>,
+) -> NuxtScope {
+    let composables_prefix = prefix(src_dir, "composables");
+    let middleware_prefix = prefix(src_dir, "middleware");
+    let layouts_prefix = prefix(src_dir, "layouts");
+    let plugins_prefix = prefix(src_dir, "plugins");
+    let pages_prefix = prefix(src_dir, "pages");
+
+    let auto_dirty = dirty_paths.iter().any(|rel| {
+        (rel.starts_with(&composables_prefix)
+            || rel.starts_with("shared/utils/")
+            || rel.starts_with("shared/types/"))
+            && is_ts_js_ext(rel)
+    });
+    let auto_sources = if auto_dirty {
+        None
+    } else {
+        Some(
+            files
+                .iter()
+                .filter(|f| f.path.ends_with(".vue") && dirty_ids.contains(&f.id))
+                .map(|f| f.id)
+                .collect(),
+        )
+    };
+
+    let meta_dirty = dirty_paths
+        .iter()
+        .any(|rel| rel.starts_with(&middleware_prefix) || rel.starts_with(&layouts_prefix));
+    let meta_pages = if meta_dirty {
+        None
+    } else {
+        Some(
+            files
+                .iter()
+                .filter(|f| {
+                    f.path.starts_with(&pages_prefix)
+                        && f.path.ends_with(".vue")
+                        && dirty_ids.contains(&f.id)
+                })
+                .map(|f| f.id)
+                .collect(),
+        )
+    };
+
+    let global_mw = dirty_paths
+        .iter()
+        .any(|rel| rel.starts_with(&pages_prefix) || rel.starts_with(&middleware_prefix));
+    let plugins = dirty_paths
+        .iter()
+        .any(|rel| rel.starts_with(&pages_prefix) || rel.starts_with(&plugins_prefix));
+
+    let server_prefixes = server_route_prefixes(src_dir);
+    let server_routes_dirty = dirty_paths
+        .iter()
+        .any(|rel| server_prefixes.iter().any(|p| rel.starts_with(p)));
+    let server_active = files.iter().any(|f| {
+        server_prefixes.iter().any(|p| f.path.starts_with(p)) && is_ts_js_mjs_ext(&f.path)
+    });
+
+    let api_callers = if server_routes_dirty {
+        None
+    } else {
+        Some(
+            files
+                .iter()
+                .filter(|f| is_fetch_caller_path(&f.path) && dirty_ids.contains(&f.id))
+                .map(|f| f.id)
+                .collect(),
+        )
+    };
+
+    NuxtScope {
+        auto_sources,
+        meta_pages,
+        global_mw,
+        plugins,
+        api_callers,
+        touch_server_edges: server_active || server_routes_dirty,
+    }
+}
+
 pub fn resolve_nuxt(ctx: &ResolveCtx, src_dir: &str, emit_renders: bool) -> Vec<WebEdge> {
-    let store: &Store = ctx.store;
+    resolve_nuxt_scoped(ctx, src_dir, emit_renders, &NuxtScope::all(), None)
+}
+
+pub(crate) fn resolve_nuxt_scoped(
+    ctx: &ResolveCtx,
+    src_dir: &str,
+    emit_renders: bool,
+    scope: &NuxtScope,
+    extra_api_hits: Option<&HashSet<i64>>,
+) -> Vec<WebEdge> {
     let files: &[FileRow] = ctx.files;
     let mut edges = Vec::new();
+
+    let in_auto = |id: i64| {
+        scope
+            .auto_sources
+            .as_ref()
+            .map(|s| s.contains(&id))
+            .unwrap_or(true)
+    };
+    let in_meta = |id: i64| {
+        scope
+            .meta_pages
+            .as_ref()
+            .map(|s| s.contains(&id))
+            .unwrap_or(true)
+    };
+    let in_api = |id: i64| {
+        scope
+            .api_callers
+            .as_ref()
+            .map(|s| s.contains(&id))
+            .unwrap_or(true)
+    };
 
     let composables_prefix = prefix(src_dir, "composables");
     let components_prefix = prefix(src_dir, "components");
@@ -248,13 +413,26 @@ pub fn resolve_nuxt(ctx: &ResolveCtx, src_dir: &str, emit_renders: bool) -> Vec<
     let plugins_prefix = prefix(src_dir, "plugins");
     let pages_prefix = prefix(src_dir, "pages");
 
+    let preload_ids: Vec<i64> = files
+        .iter()
+        .filter(|f| {
+            f.path.ends_with(".vue")
+                || ((f.path.starts_with(&composables_prefix)
+                    || f.path.starts_with("shared/utils/")
+                    || f.path.starts_with("shared/types/"))
+                    && is_ts_js_ext(&f.path))
+        })
+        .map(|f| f.id)
+        .collect();
+    ctx.preload_symbols(&preload_ids);
+
     // composableMap: function names starting with "use" in composables/.
     let mut composable_map: HashMap<String, SymbolRow> = HashMap::new();
     for file in files {
         if file.path.starts_with(&composables_prefix) && is_ts_js_ext(&file.path) {
-            for sym in store.get_symbols_by_file(file.id).unwrap_or_default() {
+            for sym in ctx.symbols_for(file.id).iter() {
                 if sym.kind == "function" && sym.name.starts_with("use") {
-                    composable_map.insert(sym.name.clone(), sym);
+                    composable_map.insert(sym.name.clone(), sym.clone());
                 }
             }
         }
@@ -265,12 +443,12 @@ pub fn resolve_nuxt(ctx: &ResolveCtx, src_dir: &str, emit_renders: bool) -> Vec<
         if (file.path.starts_with("shared/utils/") || file.path.starts_with("shared/types/"))
             && is_ts_js_ext(&file.path)
         {
-            for sym in store.get_symbols_by_file(file.id).unwrap_or_default() {
+            for sym in ctx.symbols_for(file.id).iter() {
                 if matches!(
                     sym.kind.as_str(),
                     "function" | "interface" | "type" | "variable"
                 ) {
-                    shared_map.insert(sym.name.clone(), sym);
+                    shared_map.insert(sym.name.clone(), sym.clone());
                 }
             }
         }
@@ -283,7 +461,7 @@ pub fn resolve_nuxt(ctx: &ResolveCtx, src_dir: &str, emit_renders: bool) -> Vec<
         if !file.path.ends_with(".vue") {
             continue;
         }
-        let symbols = store.get_symbols_by_file(file.id).unwrap_or_default();
+        let symbols = ctx.symbols_for(file.id);
         let Some(comp_sym) = first_class(&symbols) else {
             continue;
         };
@@ -325,7 +503,7 @@ pub fn resolve_nuxt(ctx: &ResolveCtx, src_dir: &str, emit_renders: bool) -> Vec<
         if !file.path.ends_with(".vue") {
             continue;
         }
-        let symbols = store.get_symbols_by_file(file.id).unwrap_or_default();
+        let symbols = ctx.symbols_for(file.id);
         let Some(comp_sym) = first_class(&symbols) else {
             continue;
         };
@@ -346,7 +524,7 @@ pub fn resolve_nuxt(ctx: &ResolveCtx, src_dir: &str, emit_renders: bool) -> Vec<
                 }
             }
         }
-        if !composable_map.is_empty() || !shared_map.is_empty() {
+        if in_auto(file.id) && (!composable_map.is_empty() || !shared_map.is_empty()) {
             if let Some(source) = ctx.read_source(&file.path) {
                 let source = source.as_str();
                 for (name, target) in &composable_map {
@@ -418,16 +596,7 @@ pub fn resolve_nuxt(ctx: &ResolveCtx, src_dir: &str, emit_renders: bool) -> Vec<
             .to_string();
         layout_by_name.insert(base, file.id);
     }
-    let server_prefixes: Vec<String> = if src_dir == "." {
-        vec!["server/api/".into(), "server/routes/".into()]
-    } else {
-        vec![
-            "server/api/".into(),
-            "server/routes/".into(),
-            format!("{src_dir}/server/api/"),
-            format!("{src_dir}/server/routes/"),
-        ]
-    };
+    let server_prefixes = server_route_prefixes(src_dir);
     let mut plugin_files: Vec<i64> = Vec::new();
     let mut server_route_files: Vec<(i64, String)> = Vec::new();
     for file in files {
@@ -454,6 +623,9 @@ pub fn resolve_nuxt(ctx: &ResolveCtx, src_dir: &str, emit_renders: bool) -> Vec<
             .unwrap();
 
     for (page_id, page_path) in &page_files {
+        if !in_meta(*page_id) {
+            continue;
+        }
         let Some(source) = ctx.read_source(page_path) else {
             continue;
         };
@@ -507,6 +679,9 @@ pub fn resolve_nuxt(ctx: &ResolveCtx, src_dir: &str, emit_renders: bool) -> Vec<
 
     if let Some(default_layout_id) = layout_by_name.get("default") {
         for (page_id, page_path) in &page_files {
+            if !in_meta(*page_id) {
+                continue;
+            }
             if let Some(source) = ctx.read_source(page_path) {
                 if layout_block_re.is_match(&source) {
                     continue;
@@ -525,29 +700,33 @@ pub fn resolve_nuxt(ctx: &ResolveCtx, src_dir: &str, emit_renders: bool) -> Vec<
         }
     }
 
-    for (gm_id, gm_path) in &global_middleware_files {
-        for (page_id, _) in &page_files {
-            edges.push(
-                WebEdge::new(
-                    Endpoint::FileId(*page_id),
-                    Some(Endpoint::FileId(*gm_id)),
-                    "nuxt_global_middleware",
-                )
-                .with_metadata(json!({ "path": gm_path })),
-            );
+    if scope.global_mw {
+        for (gm_id, gm_path) in &global_middleware_files {
+            for (page_id, _) in &page_files {
+                edges.push(
+                    WebEdge::new(
+                        Endpoint::FileId(*page_id),
+                        Some(Endpoint::FileId(*gm_id)),
+                        "nuxt_global_middleware",
+                    )
+                    .with_metadata(json!({ "path": gm_path })),
+                );
+            }
         }
     }
 
-    for plugin_id in &plugin_files {
-        for (page_id, _) in &page_files {
-            edges.push(
-                WebEdge::new(
-                    Endpoint::FileId(*page_id),
-                    Some(Endpoint::FileId(*plugin_id)),
-                    "nuxt_plugin_registered",
-                )
-                .with_metadata(json!({ "plugin": "boot" })),
-            );
+    if scope.plugins {
+        for plugin_id in &plugin_files {
+            for (page_id, _) in &page_files {
+                edges.push(
+                    WebEdge::new(
+                        Endpoint::FileId(*page_id),
+                        Some(Endpoint::FileId(*plugin_id)),
+                        "nuxt_plugin_registered",
+                    )
+                    .with_metadata(json!({ "plugin": "boot" })),
+                );
+            }
         }
     }
 
@@ -574,15 +753,15 @@ pub fn resolve_nuxt(ctx: &ResolveCtx, src_dir: &str, emit_renders: bool) -> Vec<
             }
         }
 
-        let mut hit_server_routes: std::collections::HashSet<i64> =
-            std::collections::HashSet::new();
+        let mut hit_server_routes: HashSet<i64> = extra_api_hits
+            .map(|s| s.iter().copied().collect())
+            .unwrap_or_default();
         let fetch_call_re = Regex::new(
             r#"\b(?:\$fetch|useFetch|useLazyFetch|useAsyncData|\$api)\s*[<(]?\s*[^,)]*?['"`]([^'"`]+)['"`]"#,
         )
         .unwrap();
-        let ext_match = Regex::new(r"\.(ts|tsx|js|jsx|vue)$").unwrap();
         for file in files {
-            if !ext_match.is_match(&file.path) || file.path.contains("/server/") {
+            if !in_api(file.id) || !is_fetch_caller_path(&file.path) {
                 continue;
             }
             let Some(source) = ctx.read_source(&file.path) else {

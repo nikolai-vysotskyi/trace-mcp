@@ -8,7 +8,6 @@ use std::sync::OnceLock;
 use regex::Regex;
 use serde_json::{json, Value};
 use trace_core::Language;
-use trace_store::Store;
 
 use super::model::{Endpoint, FileExtraction, WebEdge, WebRoute};
 use super::ResolveCtx;
@@ -512,9 +511,10 @@ fn extract_validated_classes(source: &str) -> Vec<ValidatedClass> {
 }
 
 fn class_validator_precheck(source: &str) -> bool {
+    static PRE_RE: OnceLock<Regex> = OnceLock::new();
     source.contains("class-validator")
-        || Regex::new(r"@(?:Is|Min|Max|Length|Matches|Validate)")
-            .unwrap()
+        || PRE_RE
+            .get_or_init(|| Regex::new(r"@(?:Is|Min|Max|Length|Matches|Validate)").unwrap())
             .is_match(source)
 }
 
@@ -560,8 +560,28 @@ pub fn extract_class_validator(source: &str, language: Language) -> FileExtracti
 }
 
 pub fn resolve_class_validator(ctx: &ResolveCtx) -> Vec<WebEdge> {
-    let store: &Store = ctx.store;
+    resolve_class_validator_scoped(ctx, None, None)
+}
+
+pub(crate) fn resolve_class_validator_scoped(
+    ctx: &ResolveCtx,
+    cross_scope: Option<&HashSet<i64>>,
+    field_scope: Option<&HashSet<i64>>,
+) -> Vec<WebEdge> {
     let mut edges = Vec::new();
+
+    let ts_js_ids: Vec<i64> = ctx
+        .files
+        .iter()
+        .filter(|f| {
+            matches!(
+                f.language.as_deref(),
+                Some("typescript") | Some("javascript")
+            )
+        })
+        .map(|f| f.id)
+        .collect();
+    ctx.preload_symbols(&ts_js_ids);
 
     // name → all matching class symbols across all TS/JS files.
     let mut classes_by_name: std::collections::HashMap<String, Vec<trace_core::SymbolRow>> =
@@ -573,14 +593,12 @@ pub fn resolve_class_validator(ctx: &ResolveCtx) -> Vec<WebEdge> {
         ) {
             continue;
         }
-        if let Ok(symbols) = store.get_symbols_by_file(file.id) {
-            for sym in symbols {
-                if sym.kind == "class" {
-                    classes_by_name
-                        .entry(sym.name.clone())
-                        .or_default()
-                        .push(sym);
-                }
+        for sym in ctx.symbols_for(file.id).iter() {
+            if sym.kind == "class" {
+                classes_by_name
+                    .entry(sym.name.clone())
+                    .or_default()
+                    .push(sym.clone());
             }
         }
     }
@@ -590,6 +608,11 @@ pub fn resolve_class_validator(ctx: &ResolveCtx) -> Vec<WebEdge> {
             file.language.as_deref(),
             Some("typescript") | Some("javascript")
         ) {
+            continue;
+        }
+        let in_cross = cross_scope.map(|s| s.contains(&file.id)).unwrap_or(true);
+        let in_field = field_scope.map(|s| s.contains(&file.id)).unwrap_or(true);
+        if !in_cross && !in_field {
             continue;
         }
         let Some(source) = ctx.read_source(&file.path) else {
@@ -603,43 +626,45 @@ pub fn resolve_class_validator(ctx: &ResolveCtx) -> Vec<WebEdge> {
         if classes.is_empty() {
             continue;
         }
-        let file_symbols = store.get_symbols_by_file(file.id).unwrap_or_default();
+        let file_symbols = ctx.symbols_for(file.id);
         let mut owner_by_name: std::collections::HashMap<String, trace_core::SymbolRow> =
             std::collections::HashMap::new();
-        for sym in file_symbols {
+        for sym in file_symbols.iter() {
             if sym.kind == "class" {
-                owner_by_name.insert(sym.name.clone(), sym);
+                owner_by_name.insert(sym.name.clone(), sym.clone());
             }
         }
         for cls in &classes {
             let Some(owner) = owner_by_name.get(&cls.name) else {
                 continue;
             };
-            for nested in &cls.nested_types {
-                let Some(targets) = classes_by_name.get(nested) else {
-                    continue;
-                };
-                if targets.is_empty() {
-                    continue;
-                }
-                for target in targets {
-                    let mut meta = serde_json::Map::new();
-                    meta.insert("via".into(), json!("ValidateNested+Type"));
-                    if targets.len() > 1 {
-                        meta.insert("ambiguous".into(), json!(targets.len()));
+            if in_cross {
+                for nested in &cls.nested_types {
+                    let Some(targets) = classes_by_name.get(nested) else {
+                        continue;
+                    };
+                    if targets.is_empty() {
+                        continue;
                     }
-                    edges.push(
-                        WebEdge::new(
-                            Endpoint::SymbolId(owner.symbol_id.clone()),
-                            Some(Endpoint::SymbolId(target.symbol_id.clone())),
-                            "class_validator_nested",
-                        )
-                        .with_tier("ast_inferred")
-                        .with_metadata(Value::Object(meta)),
-                    );
+                    for target in targets {
+                        let mut meta = serde_json::Map::new();
+                        meta.insert("via".into(), json!("ValidateNested+Type"));
+                        if targets.len() > 1 {
+                            meta.insert("ambiguous".into(), json!(targets.len()));
+                        }
+                        edges.push(
+                            WebEdge::new(
+                                Endpoint::SymbolId(owner.symbol_id.clone()),
+                                Some(Endpoint::SymbolId(target.symbol_id.clone())),
+                                "class_validator_nested",
+                            )
+                            .with_tier("ast_inferred")
+                            .with_metadata(Value::Object(meta)),
+                        );
+                    }
                 }
             }
-            if !cls.fields.is_empty() {
+            if in_field && !cls.fields.is_empty() {
                 let fields: Vec<Value> = cls
                     .fields
                     .iter()

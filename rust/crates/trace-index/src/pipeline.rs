@@ -175,7 +175,7 @@ pub fn index_repository(options: &IndexOptions) -> Result<IndexReport> {
             &mut report,
         )?;
     }
-    run_web_integrations_if_needed(&store, &root, &mut report, !had_pending)?;
+    run_web_integrations_if_needed(&store, &root, &mut report, !had_pending, None)?;
 
     report.duration_ms = started.elapsed().as_millis() as u64;
     Ok(report)
@@ -263,7 +263,13 @@ pub fn index_paths<P: AsRef<str>>(options: &IndexOptions, paths: &[P]) -> Result
             &mut report,
         )?;
     }
-    run_web_integrations_if_needed(&store, &root, &mut report, !had_pending)?;
+    run_web_integrations_if_needed(
+        &store,
+        &root,
+        &mut report,
+        !had_pending,
+        Some(requested.as_slice()),
+    )?;
 
     report.duration_ms = started.elapsed().as_millis() as u64;
     Ok(report)
@@ -1081,6 +1087,7 @@ fn run_web_integrations_if_needed(
     root: &Path,
     report: &mut IndexReport,
     pending_empty: bool,
+    dirty_paths: Option<&[String]>,
 ) -> Result<()> {
     let web_detection_changed = if pending_empty && report.files_removed == 0 {
         crate::integrations_web::detection_inputs_changed(root, store)?
@@ -1088,7 +1095,12 @@ fn run_web_integrations_if_needed(
         false
     };
     if !pending_empty || report.files_removed > 0 || web_detection_changed {
-        let integration_edges = crate::integrations_web::run_web_integrations(root, store)?;
+        let integration_edges = match dirty_paths {
+            Some(paths) if !web_detection_changed => {
+                crate::integrations_web::run_web_integrations_scoped(root, store, paths)?
+            }
+            _ => crate::integrations_web::run_web_integrations(root, store)?,
+        };
         report.edges_inserted += integration_edges;
     }
     Ok(())
