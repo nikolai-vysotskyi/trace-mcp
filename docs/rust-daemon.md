@@ -184,11 +184,12 @@ Body `{project:string, path:string}`.
   `Error` project status back to `ready` and broadcasts `project_status
   ready`; MCP initialize / lazy reload re-attempt a runtime settled in `Error`
   (single-flight on the status revision) instead of treating it as final.
-- MVP approximation: the indexer exposes whole-repository incremental runs, so
-  the file path is validated/confined and recorded in the response, then an
-  incremental walk (content-hash skip) refreshes the changed file. Response
-  and lock semantics match; true single-file `pipeline.indexFiles` parity is
-  post-MVP.
+- Scoped incremental indexing: the validated/confined repo-relative path is
+  fed to `index_paths`, so only that dirty path is read/hashed/parsed (no
+  repository walk or content-hash scan of untouched files). If the path no
+  longer exists (or is ignored/oversize/non-regular), its prior row is removed
+  and its nodes/edges cascade; cross-file edge resolution still uses the
+  indexed symbol graph. Response and lock semantics match.
 
 ### `GET/POST/PATCH/DELETE /api/clients`
 
