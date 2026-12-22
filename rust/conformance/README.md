@@ -19,9 +19,12 @@ the capture artifacts `trace-mcp-27` (golden wire/schemas/fixture project) and
 
 ## Quick start
 
-From `rust/` (the Cargo workspace):
+From `rust/` (the Cargo workspace). Build the workspace first after Rust
+changes so the `trace` binary used by the harness is current (`cargo build
+--workspace`; the CI job does this before tests):
 
 ```bash
+cargo build --workspace
 cargo test -p trace-conformance            # unit + replay + recorded differential + perf smoke
 cargo run -p trace-conformance -- replay   # replay golden wire, compare baseline
 cargo run -p trace-conformance -- differential
@@ -104,9 +107,9 @@ unsupported surface**:
   fields (`fqn`, `summary`), signature/source `export` prefix differences,
   search ranking/`search_mode`/`mode` differences, lowercase error codes and
   error envelope differences, HTTP-vs-stdio unknown-tool error envelopes.
-- Golden fixture project: Rust indexes 10 TS/PHP files (36 symbols, 36
-  edges); 6 files are unsupported (5 Python files — WP-B1 — plus
-  `package.json`). TS indexes 19 files / 61 symbols.
+- Golden fixture project: Rust now indexes all 15 TS/PHP/Python files (54
+  symbols, 46 edges after WP-B1); only `package.json` remains unsupported. TS
+  indexes 19 files / 61 symbols.
 - Differential on `shared-repo` (8 calls): all outcomes match (6 success,
   2 tool-error); all 8 calls report payload parity gaps (search ranking,
   outline/symbol fields/signatures, error payload format) documented in the
@@ -143,8 +146,9 @@ These are visible in the reports/baselines and need a decision or later WP:
    errors arrive as plain `MCP error -32602: ...` strings. HTTP transport turns
    unknown-tool errors into `isError` results while Rust stdio returns JSON-RPC
    `-32602` (expected transport difference, tracked as `http_error_envelope_diff`).
-6. **Golden fixture includes Python** (5 files) and the Rust slice cannot parse
-   it yet; replay only asserts TS/PHP content. Language coverage is WP-B.
+6. **Golden fixture includes Python** (5 files), parsed since WP-B1; gap
+   categories/baseline reflect the new Python symbols (54 vs TS 61 symbols).
+   Remaining language differences are WP-B/parser coverage.
 7. **Perf numbers are machine-dependent**; ratio gates require a live TS CLI
    (`--require-ts` to enforce in a dedicated job). The committed thresholds are
    contract, not a recorded machine baseline.
