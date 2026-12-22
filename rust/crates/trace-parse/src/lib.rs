@@ -4,6 +4,8 @@
 
 pub mod astro;
 pub mod blade;
+pub mod c;
+pub mod cpp;
 pub mod csharp;
 pub mod dart;
 pub mod ejs;
@@ -17,18 +19,16 @@ pub mod lua;
 pub mod markdown;
 pub mod markup;
 pub mod perl;
-pub mod c;
-pub mod cpp;
 pub mod php;
 pub mod python;
 pub mod regex_base;
 pub mod ruby;
 pub mod scala;
 pub mod sql;
+pub mod rust_lang;
 pub mod svelte;
 pub mod swift;
 pub mod ts_block;
-pub mod rust_lang;
 pub mod typescript;
 pub mod util;
 pub mod vue;
@@ -203,7 +203,7 @@ mod tests {
         assert!(registry.supports("src/main.cpp"));
         assert!(registry.supports("src/main.hpp"));
         assert!(registry.supports("src/main.rs"));
-        assert!(!registry.supports("README.md"));
+        assert!(!registry.supports("notes.xyz"));
     }
 
     #[test]

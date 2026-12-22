@@ -272,7 +272,7 @@ mod tests {
             Language::from_path(Path::new("a/b.rs")),
             Some(Language::Rust)
         );
-        assert_eq!(Language::from_path(Path::new("a/b.md")), None);
+        assert_eq!(Language::from_path(Path::new("a/b.xyz")), None);
     }
 
     #[test]
