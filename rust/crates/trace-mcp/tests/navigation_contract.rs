@@ -1435,6 +1435,95 @@ fn navigation_tool_schemas_match_golden_shape() {
 }
 
 #[test]
+fn get_task_context_refreshes_pagerank_after_register_edit_with_same_edge_count() {
+    let tmp = TempDir::from_fixture("nav-task-pagerank-refresh", "wp-c");
+    let options = IndexOptions::new(tmp.path(), tmp.db_path());
+    index_repository(&options).unwrap();
+    let server = full_server(&tmp);
+
+    // Warm the session Store's PageRank cache through the normal tool path.
+    let (is_error, before_ctx) = call_tool(
+        &server,
+        "get_task_context",
+        json!({ "task": "fix normalize order" }),
+    );
+    assert!(!is_error, "{before_ctx}");
+    let before_ranks = server.context().store.cached_pagerank(20, 0.85).unwrap();
+    let node_id = |symbol_id: &str| -> i64 {
+        server
+            .context()
+            .store
+            .connection()
+            .query_row(
+                "SELECT n.id FROM nodes n JOIN symbols s ON s.id = n.ref_id                  WHERE n.node_type = 'symbol' AND s.symbol_id = ?1",
+                [symbol_id],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    let edge_count = |server: &Server| -> i64 {
+        server
+            .context()
+            .store
+            .connection()
+            .query_row("SELECT COUNT(*) FROM edges", [], |r| r.get(0))
+            .unwrap()
+    };
+    let apply_id = node_id("src/orders.ts::applyDiscount#function");
+    let checkout_id = node_id("src/orders.ts::OrderService::checkout#method");
+    let before_edge_count = edge_count(&server);
+    assert!(
+        before_ranks[&apply_id] < before_ranks[&checkout_id],
+        "fixture precondition: applyDiscount ranks below checkout before edit"
+    );
+
+    // Reindex src/orders.ts after replacing describe's normalize call with
+    // applyDiscount: one resolved edge is swapped for another, edge count stays.
+    let orders_path = tmp.path().join("src/orders.ts");
+    let source = std::fs::read_to_string(&orders_path).unwrap();
+    let edited = source.replace(
+        "return normalize(sign(order.id)) + order.total;",
+        "return applyDiscount(order.total, 10) + sign(order.id);",
+    );
+    assert_ne!(source, edited);
+    write_file(tmp.path(), "src/orders.ts", &edited);
+    let (is_error, edit_result) = call_tool(
+        &server,
+        "register_edit",
+        json!({ "file_path": "src/orders.ts" }),
+    );
+    assert!(!is_error, "{edit_result}");
+    assert_eq!(edit_result["status"], "reindexed");
+    assert_eq!(edge_count(&server), before_edge_count);
+
+    // The session Store cache must not return the old scores.
+    let after_ranks = server.context().store.cached_pagerank(20, 0.85).unwrap();
+    assert_ne!(*before_ranks, *after_ranks);
+    let fresh_ranks = Store::open(tmp.db_path())
+        .unwrap()
+        .cached_pagerank(20, 0.85)
+        .unwrap();
+    assert_eq!(*after_ranks, *fresh_ranks);
+
+    // Ranking order reflects the new edge: applyDiscount now outranks checkout.
+    let apply_id = node_id("src/orders.ts::applyDiscount#function");
+    let checkout_id = node_id("src/orders.ts::OrderService::checkout#method");
+    assert!(
+        after_ranks[&apply_id] > after_ranks[&checkout_id],
+        "fresh pagerank order should move applyDiscount above checkout"
+    );
+
+    // A subsequent task-context call uses the refreshed graph/scores.
+    let (is_error, after_ctx) = call_tool(
+        &server,
+        "get_task_context",
+        json!({ "task": "fix normalize order" }),
+    );
+    assert!(!is_error, "{after_ctx}");
+    assert_eq!(after_ctx["intent"], "bugfix");
+}
+
+#[test]
 fn get_task_context_discovers_tests_from_test_covers_edges() {
     let tmp = TempDir::from_fixture("nav-task-tests", "wp-c");
     let options = IndexOptions::new(tmp.path(), tmp.db_path());
