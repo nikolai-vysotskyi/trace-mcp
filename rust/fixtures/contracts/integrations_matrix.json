@@ -1,7 +1,13 @@
 {
   "express-app": {
     "components": [],
-    "edges": [],
+    "edges": [
+      {
+        "edge_type": "imports",
+        "metadata": null,
+        "nodes": "file:server.js->file:routes/users.js"
+      }
+    ],
     "files": [
       {
         "framework_role": null,
@@ -28,8 +34,8 @@
     "orm_models": [],
     "report": {
       "edges_calls": 0,
-      "edges_imports": 0,
-      "edges_inserted": 0,
+      "edges_imports": 1,
+      "edges_inserted": 1,
       "edges_integrations": 0,
       "files_failed": 0,
       "files_indexed": 4,
