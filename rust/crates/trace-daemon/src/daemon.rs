@@ -1525,13 +1525,17 @@ fn dispatch_connection(state: &Arc<State>, stream: TcpStream, peer: SocketAddr) 
         .state
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    if pool.idle > 0 {
+    // Only reserve an idle worker that is not already matched to a queued
+    // job. A notified worker keeps `idle` counted until it wakes and takes its
+    // job, so checking `idle > 0` alone would queue several jobs behind one
+    // worker and strand them when it enters a long-lived SSE handler.
+    if pool.idle > pool.queue.len() {
         pool.queue.push_back(job);
         state.conn_pool.cv.notify_one();
         return;
     }
-    // No warm worker: spawn before queuing so a spawn failure drops the job
-    // and its active guard cleanly.
+    // No unreserved warm worker: spawn before queuing so a spawn failure drops
+    // the job and its active guard cleanly.
     pool.workers += 1;
     let worker_state = Arc::clone(state);
     let spawned = thread::Builder::new()
@@ -1777,5 +1781,104 @@ mod tests {
             )
         };
         assert_eq!(n, 1);
+    }
+
+    #[test]
+    fn burst_sse_connections_are_not_stranded_with_idle_workers() {
+        use std::io::{Read, Write};
+        use std::sync::Barrier;
+
+        let tmp = trace_testkit::TempDir::new("daemon-burst-sse");
+        let mut config = DaemonConfig::new(tmp.path().join("data"));
+        config.port = 0;
+        config.add_cwd_project = false;
+        config.sse_ping_interval = Duration::from_millis(20);
+        let daemon = Daemon::start(config).expect("start daemon");
+        let addr = daemon.local_addr();
+
+        // Warm one worker, then wait until it is back in the idle pool.
+        let mut warm = TcpStream::connect(addr).expect("connect warmup");
+        warm.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        warm.write_all(
+            format!("GET /health HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n").as_bytes(),
+        )
+        .unwrap();
+        warm.flush().unwrap();
+        let mut warm_raw = Vec::new();
+        warm.read_to_end(&mut warm_raw).expect("read warmup");
+        assert!(String::from_utf8_lossy(&warm_raw).starts_with("HTTP/1.1 200"));
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let idle = daemon
+                .state
+                .conn_pool
+                .state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .idle;
+            if idle > 0 {
+                break;
+            }
+            assert!(Instant::now() < deadline, "warm worker never became idle");
+            thread::sleep(Duration::from_millis(5));
+        }
+
+        const BURST: usize = 8;
+        let barrier = Arc::new(Barrier::new(BURST + 1));
+        let mut handles = Vec::with_capacity(BURST);
+        for _ in 0..BURST {
+            let barrier = Arc::clone(&barrier);
+            handles.push(thread::spawn(move || {
+                let mut stream = TcpStream::connect(addr).expect("connect burst SSE");
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                stream
+                    .set_write_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                barrier.wait();
+                let request = format!(
+                    "GET /api/events HTTP/1.1\r\nHost: {addr}\r\nAccept: text/event-stream\r\nConnection: keep-alive\r\n\r\n"
+                );
+                stream.write_all(request.as_bytes()).unwrap();
+                stream.flush().unwrap();
+                let mut raw = Vec::new();
+                let mut chunk = [0u8; 512];
+                let deadline = Instant::now() + Duration::from_secs(3);
+                while Instant::now() < deadline {
+                    match stream.read(&mut chunk) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            raw.extend_from_slice(&chunk[..n]);
+                            let text = String::from_utf8_lossy(&raw);
+                            if text.starts_with("HTTP/1.1 200")
+                                && text.contains("text/event-stream")
+                                && text.contains(": ping")
+                            {
+                                return true;
+                            }
+                        }
+                        Err(err)
+                            if matches!(
+                                err.kind(),
+                                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                            ) =>
+                        {
+                            break;
+                        }
+                        Err(_) => break,
+                    }
+                }
+                false
+            }));
+        }
+        barrier.wait();
+        for handle in handles {
+            assert!(
+                handle.join().expect("SSE client thread"),
+                "burst SSE connection was stranded or did not receive its initial ping"
+            );
+        }
+        drop(daemon);
     }
 }
