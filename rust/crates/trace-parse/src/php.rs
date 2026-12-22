@@ -172,6 +172,8 @@ impl<'a> Extractor<'a> {
             match member.kind() {
                 "method_declaration" => self.add_member(member, "method", &ctx),
                 "enum_case" => self.add_member(member, "enum_case", &ctx),
+                "property_declaration" if kind != "enum" => self.add_property(member, &ctx),
+                "const_declaration" if kind != "enum" => self.add_constant(member, &ctx),
                 _ => {}
             }
         }
@@ -200,6 +202,172 @@ impl<'a> Extractor<'a> {
         sym.symbol_id = symbol_id;
         sym.metadata = util::metadata_object(None, &attributes, None);
         self.symbols.push(sym);
+
+        if kind == "method" && name == "__construct" {
+            self.add_promoted_properties(node, ctx);
+        }
+    }
+
+    fn add_property(&mut self, node: Node, ctx: &ClassCtx) {
+        let Some(element) = direct_named_child(node, "property_element") else {
+            return;
+        };
+        let Some(name) = element
+            .child_by_field_name("name")
+            .map(|n| util::node_text(n, self.source))
+            .or_else(|| {
+                direct_named_child(element, "variable_name")
+                    .map(|n| util::node_text(n, self.source))
+            })
+            .map(|text| text.trim().trim_start_matches('$').to_string())
+            .filter(|s| !s.is_empty())
+        else {
+            return;
+        };
+        let symbol_id = trace_core::make_member_symbol_id(self.path, &ctx.name, &name, "property");
+        let fqn = format!("{}::{}", ctx.fqn, name);
+        let mut meta = serde_json::Map::new();
+        if has_direct_child_kind(node, "readonly_modifier") {
+            meta.insert("readonly".into(), serde_json::Value::Bool(true));
+        }
+        if let Some(visibility) = modifier_text(node, "visibility_modifier", self.source) {
+            meta.insert("visibility".into(), serde_json::Value::String(visibility));
+        }
+        if has_direct_child_kind(node, "static_modifier") {
+            meta.insert("static".into(), serde_json::Value::Bool(true));
+        }
+        if let Some(type_ref) = php_type_ref(node, self.source) {
+            meta.insert("type".into(), serde_json::Value::String(type_ref));
+        }
+        let metadata = if meta.is_empty() {
+            None
+        } else {
+            Some(serde_json::Value::Object(meta))
+        };
+        self.symbols.push(ExtractedSymbol {
+            symbol_id,
+            name,
+            kind: "property".to_string(),
+            fqn: Some(fqn),
+            parent_index: Some(ctx.index),
+            signature: None,
+            byte_start: node.start_byte(),
+            byte_end: node.end_byte(),
+            line_start: node.start_position().row as i64 + 1,
+            line_end: node.end_position().row as i64 + 1,
+            metadata,
+        });
+    }
+
+    fn add_constant(&mut self, node: Node, ctx: &ClassCtx) {
+        let visibility = modifier_text(node, "visibility_modifier", self.source);
+        let type_node = node
+            .child_by_field_name("type")
+            .or_else(|| direct_type_child(node));
+        let type_text = type_node.map(|n| util::node_text(n, self.source).trim().to_string());
+        for i in 0..node.named_child_count() {
+            let Some(element) = node.named_child(i as u32) else {
+                continue;
+            };
+            if element.kind() != "const_element" {
+                continue;
+            }
+            let Some(name) = element
+                .child_by_field_name("name")
+                .map(|n| util::node_text(n, self.source))
+                .or_else(|| {
+                    direct_named_child(element, "name").map(|n| util::node_text(n, self.source))
+                })
+                .map(|text| text.trim().to_string())
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            let symbol_id =
+                trace_core::make_member_symbol_id(self.path, &ctx.name, &name, "constant");
+            let fqn = format!("{}::{}", ctx.fqn, name);
+            let mut meta = serde_json::Map::new();
+            if let Some(visibility) = &visibility {
+                meta.insert(
+                    "visibility".into(),
+                    serde_json::Value::String(visibility.clone()),
+                );
+            }
+            if let Some(type_text) = &type_text {
+                meta.insert("type".into(), serde_json::Value::String(type_text.clone()));
+                meta.insert(
+                    "minPhpVersion".into(),
+                    serde_json::Value::String("8.3".to_string()),
+                );
+            }
+            let metadata = if meta.is_empty() {
+                None
+            } else {
+                Some(serde_json::Value::Object(meta))
+            };
+            self.symbols.push(ExtractedSymbol {
+                symbol_id,
+                name,
+                kind: "constant".to_string(),
+                fqn: Some(fqn),
+                parent_index: Some(ctx.index),
+                signature: None,
+                byte_start: element.start_byte(),
+                byte_end: element.end_byte(),
+                line_start: element.start_position().row as i64 + 1,
+                line_end: element.end_position().row as i64 + 1,
+                metadata,
+            });
+        }
+    }
+
+    fn add_promoted_properties(&mut self, method: Node, ctx: &ClassCtx) {
+        let Some(params) = method
+            .child_by_field_name("parameters")
+            .or_else(|| direct_named_child(method, "formal_parameters"))
+        else {
+            return;
+        };
+        for i in 0..params.named_child_count() {
+            let Some(param) = params.named_child(i as u32) else {
+                continue;
+            };
+            if param.kind() != "property_promotion_parameter" {
+                continue;
+            }
+            let Some(prop_name) = variable_name_of(param, self.source) else {
+                continue;
+            };
+            let symbol_id =
+                trace_core::make_member_symbol_id(self.path, &ctx.name, &prop_name, "property");
+            let fqn = format!("{}::{}", ctx.fqn, prop_name);
+            let mut meta = serde_json::Map::new();
+            if has_direct_child_kind(param, "readonly_modifier")
+                || param.child_by_field_name("readonly").is_some()
+            {
+                meta.insert("readonly".into(), serde_json::Value::Bool(true));
+            }
+            if let Some(visibility) = modifier_text(param, "visibility_modifier", self.source) {
+                meta.insert("visibility".into(), serde_json::Value::String(visibility));
+            }
+            if let Some(type_ref) = php_type_ref(param, self.source) {
+                meta.insert("type".into(), serde_json::Value::String(type_ref));
+            }
+            meta.insert("promoted".into(), serde_json::Value::Bool(true));
+            self.symbols.push(ExtractedSymbol {
+                symbol_id,
+                name: prop_name,
+                kind: "property".to_string(),
+                fqn: Some(fqn),
+                parent_index: Some(ctx.index),
+                signature: Some(util::node_text(param, self.source).trim().to_string()),
+                byte_start: param.start_byte(),
+                byte_end: param.end_byte(),
+                line_start: param.start_position().row as i64 + 1,
+                line_end: param.end_position().row as i64 + 1,
+                metadata: Some(serde_json::Value::Object(meta)),
+            });
+        }
     }
 
     fn collect_imports(&mut self, root: Node) {
@@ -250,6 +418,117 @@ fn join_ns(namespace: Option<&str>, name: &str, sep: &str) -> String {
         Some(ns) if !ns.is_empty() => format!("{ns}{sep}{name}"),
         _ => name.to_string(),
     }
+}
+
+fn direct_named_child<'tree>(node: Node<'tree>, kind: &str) -> Option<Node<'tree>> {
+    for i in 0..node.named_child_count() {
+        if let Some(child) = node.named_child(i as u32) {
+            if child.kind() == kind {
+                return Some(child);
+            }
+        }
+    }
+    None
+}
+
+fn has_direct_child_kind(node: Node, kind: &str) -> bool {
+    direct_named_child(node, kind).is_some()
+}
+
+fn modifier_text(node: Node, kind: &str, source: &str) -> Option<String> {
+    let child = direct_named_child(node, kind).or_else(|| {
+        // Some promoted parameters expose `visibility`/`readonly` as fields.
+        let field = match kind {
+            "visibility_modifier" => "visibility",
+            "readonly_modifier" => "readonly",
+            _ => return None,
+        };
+        node.child_by_field_name(field)
+    })?;
+    let text = util::node_text(child, source).trim();
+    if text.is_empty() {
+        None
+    } else {
+        Some(text.to_string())
+    }
+}
+
+fn direct_type_child<'tree>(node: Node<'tree>) -> Option<Node<'tree>> {
+    for i in 0..node.named_child_count() {
+        let Some(child) = node.named_child(i as u32) else {
+            continue;
+        };
+        if matches!(
+            child.kind(),
+            "named_type"
+                | "optional_type"
+                | "primitive_type"
+                | "union_type"
+                | "intersection_type"
+                | "disjunctive_normal_form_type"
+        ) {
+            return Some(child);
+        }
+    }
+    None
+}
+
+fn php_type_ref(node: Node, source: &str) -> Option<String> {
+    let type_node = node
+        .child_by_field_name("type")
+        .or_else(|| direct_type_child(node))?;
+    extract_simple_type_ref(type_node, source)
+}
+
+fn extract_simple_type_ref(node: Node, source: &str) -> Option<String> {
+    match node.kind() {
+        "named_type" => {
+            for i in 0..node.named_child_count() {
+                let child = node.named_child(i as u32)?;
+                if matches!(child.kind(), "name" | "qualified_name") {
+                    let text = util::node_text(child, source).trim();
+                    if !text.is_empty() {
+                        return Some(text.to_string());
+                    }
+                }
+            }
+            None
+        }
+        "optional_type" => node
+            .named_child(0)
+            .and_then(|inner| extract_simple_type_ref(inner, source)),
+        "type" => node
+            .named_child(0)
+            .and_then(|inner| extract_simple_type_ref(inner, source)),
+        _ => None,
+    }
+}
+
+fn variable_name_of(node: Node, source: &str) -> Option<String> {
+    if let Some(name_node) = node.child_by_field_name("name") {
+        if let Some(text) = find_variable_name_text(name_node, source) {
+            return Some(text);
+        }
+    }
+    find_variable_name_text(node, source)
+}
+
+fn find_variable_name_text(node: Node, source: &str) -> Option<String> {
+    if node.kind() == "variable_name" {
+        let text = util::node_text(node, source)
+            .trim()
+            .trim_start_matches('$')
+            .to_string();
+        return if text.is_empty() { None } else { Some(text) };
+    }
+    for i in 0..node.named_child_count() {
+        if let Some(child) = node.named_child(i as u32) {
+            if let Some(text) = find_variable_name_text(child, source) {
+                return Some(text);
+            }
+        }
+    }
+    None
 }
 
 /// First non-attribute line of a PHP declaration, body opener stripped.
@@ -503,6 +782,66 @@ function helper_fn(): void {}
             .collect();
         assert!(specs.contains(&"App\\Contracts\\Authenticatable"));
         assert!(specs.contains(&"Illuminate\\Database\\Eloquent\\Model"));
+    }
+
+    #[test]
+    fn extracts_php_properties_constants_and_promoted_properties() {
+        let src = r#"<?php
+
+namespace App\Models;
+
+class User
+{
+    public const string STATUS_ACTIVE = 'active';
+    protected static ?int $count = 0;
+    private readonly Account $owner;
+    private string $name;
+
+    public function __construct(
+        private string $email,
+        #[Inject] public readonly LoggerInterface $logger,
+        int $plain = 0,
+    ) {}
+}
+"#;
+        let parsed = PhpPlugin.parse("app/Models/User.php", src).unwrap();
+        let by_id = |id: &str| parsed.symbols.iter().find(|s| s.symbol_id == id);
+        let by_name_kind = |name: &str, kind: &str| {
+            parsed
+                .symbols
+                .iter()
+                .find(|s| s.name == name && s.kind == kind)
+        };
+
+        let constant =
+            by_id("app/Models/User.php::User::STATUS_ACTIVE#constant").expect("class constant");
+        assert_eq!(
+            constant.fqn.as_deref(),
+            Some("App\\Models\\User::STATUS_ACTIVE")
+        );
+        assert_eq!(constant.metadata.as_ref().unwrap()["visibility"], "public");
+        assert_eq!(constant.metadata.as_ref().unwrap()["type"], "string");
+        assert_eq!(constant.metadata.as_ref().unwrap()["minPhpVersion"], "8.3");
+
+        let count = by_name_kind("count", "property").expect("static property");
+        assert_eq!(count.metadata.as_ref().unwrap()["visibility"], "protected");
+        assert_eq!(count.metadata.as_ref().unwrap()["static"], true);
+
+        let owner = by_name_kind("owner", "property").expect("typed property");
+        assert_eq!(owner.metadata.as_ref().unwrap()["readonly"], true);
+        assert_eq!(owner.metadata.as_ref().unwrap()["type"], "Account");
+
+        let email = by_name_kind("email", "property").expect("promoted property");
+        assert_eq!(email.metadata.as_ref().unwrap()["promoted"], true);
+        assert_eq!(email.metadata.as_ref().unwrap()["visibility"], "private");
+        assert!(email.signature.as_deref().unwrap().contains("$email"));
+
+        let logger = by_id("app/Models/User.php::User::logger#property")
+            .expect("promoted readonly promoted property");
+        assert_eq!(logger.metadata.as_ref().unwrap()["promoted"], true);
+        assert_eq!(logger.metadata.as_ref().unwrap()["readonly"], true);
+        assert_eq!(logger.metadata.as_ref().unwrap()["type"], "LoggerInterface");
+        assert!(!parsed.symbols.iter().any(|s| s.name == "plain"));
     }
 
     #[test]

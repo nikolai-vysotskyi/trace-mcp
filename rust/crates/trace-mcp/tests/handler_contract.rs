@@ -14,7 +14,7 @@ fn setup() -> (TempDir, Server) {
     let tmp = TempDir::from_fixture("mcp-contract", "sample-repo");
     let options = IndexOptions::new(tmp.path(), tmp.db_path());
     let report = index_repository(&options).unwrap();
-    assert_eq!(report.files_indexed, 7);
+    assert_eq!(report.files_indexed, 8);
     let server = Server::new(tmp.path(), tmp.db_path()).unwrap();
     (tmp, server)
 }

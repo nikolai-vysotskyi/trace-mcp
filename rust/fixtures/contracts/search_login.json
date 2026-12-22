@@ -6,7 +6,7 @@
       "kind": "method",
       "line": 26,
       "name": "login",
-      "score": 4.5756,
+      "score": 4.6878,
       "signature": "async login(email: string, password: string): Promise<User | null>",
       "summary": null,
       "symbol_id": "src/auth.ts::AuthService::login#method"

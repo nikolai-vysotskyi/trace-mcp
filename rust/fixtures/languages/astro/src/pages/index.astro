@@ -1,0 +1,28 @@
+---
+import Layout from '../layouts/Layout.astro';
+import Button from '../components/Button.astro';
+import { getEntry } from 'astro:content';
+
+const post = await getEntry('blog', Astro.params.slug);
+const { title, description } = post.data;
+function greet(name: string): string {
+  return `Hello ${name}`;
+}
+interface PageProps {
+  title: string;
+}
+---
+<Layout title={title}>
+  <main id="main-content">
+    <h1>{greet(title)}</h1>
+    <p>{description}</p>
+    <Button label="Read more" />
+    <el-card />
+  </main>
+</Layout>
+<script is:inline>window.legacy = true;</script>
+<script lang="js">
+  import { createStore } from './store.js';
+  const store = createStore();
+</script>
+<style lang="scss">main { color: red; }</style>

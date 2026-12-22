@@ -1,0 +1,79 @@
+{
+  "files": [
+    {
+      "calls": [
+        {
+          "callee": "defineProps",
+          "callerIndex": 1,
+          "line": 5
+        },
+        {
+          "callee": "defineEmits",
+          "callerIndex": 1,
+          "line": 6
+        },
+        {
+          "callee": "defineExpose",
+          "callerIndex": 1,
+          "line": 7
+        },
+        {
+          "callee": "ref",
+          "callerIndex": 1,
+          "line": 9
+        }
+      ],
+      "imports": [
+        {
+          "line": 2,
+          "specifier": "vue"
+        },
+        {
+          "line": 3,
+          "specifier": "./UserCard.vue"
+        }
+      ],
+      "language": "vue",
+      "path": "languages/vue/src/components/UserList.vue",
+      "symbols": [
+        {
+          "byteEnd": 575,
+          "byteStart": 0,
+          "fqn": "UserList",
+          "kind": "class",
+          "lineEnd": 26,
+          "lineStart": 1,
+          "metadata": {
+            "emits": ["select"],
+            "exposed": ["refresh"],
+            "framework": "vue",
+            "props": ["users", "title"],
+            "sfc": true,
+            "templateComponents": ["UserCard", "el-button"]
+          },
+          "name": "UserList",
+          "parentIndex": null,
+          "signature": null,
+          "symbolId": "languages/vue/src/components/UserList.vue::UserList#class"
+        },
+        {
+          "byteEnd": 288,
+          "byteStart": 24,
+          "fqn": "__module___setup",
+          "kind": "namespace",
+          "lineEnd": 13,
+          "lineStart": 1,
+          "metadata": {
+            "moduleBody": true,
+            "synthetic": true
+          },
+          "name": "__module___setup:UserList",
+          "parentIndex": null,
+          "signature": "(sfc _setup body) languages/vue/src/components/UserList.vue",
+          "symbolId": "languages/vue/src/components/UserList.vue::__module___setup#namespace"
+        }
+      ]
+    }
+  ],
+  "language": "vue"
+}

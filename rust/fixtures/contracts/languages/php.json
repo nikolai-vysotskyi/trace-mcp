@@ -1,0 +1,145 @@
+{
+  "files": [
+    {
+      "calls": [],
+      "imports": [
+        {
+          "line": 5,
+          "specifier": "App\\Contracts\\Notifiable"
+        },
+        {
+          "line": 6,
+          "specifier": "App\\Support\\LoggerInterface"
+        }
+      ],
+      "language": "php",
+      "path": "languages/php/app/Models/Account.php",
+      "symbols": [
+        {
+          "byteEnd": 446,
+          "byteStart": 94,
+          "fqn": "App\\Models\\Account",
+          "kind": "class",
+          "lineEnd": 24,
+          "lineStart": 8,
+          "metadata": null,
+          "name": "Account",
+          "parentIndex": null,
+          "signature": "class Account",
+          "symbolId": "languages/php/app/Models/Account.php::Account#class"
+        },
+        {
+          "byteEnd": 158,
+          "byteStart": 134,
+          "fqn": "App\\Models\\Account::STATUS_ACTIVE",
+          "kind": "constant",
+          "lineEnd": 10,
+          "lineStart": 10,
+          "metadata": {
+            "minPhpVersion": "8.3",
+            "type": "string",
+            "visibility": "public"
+          },
+          "name": "STATUS_ACTIVE",
+          "parentIndex": 0,
+          "signature": null,
+          "symbolId": "languages/php/app/Models/Account.php::Account::STATUS_ACTIVE#constant"
+        },
+        {
+          "byteEnd": 199,
+          "byteStart": 164,
+          "fqn": "App\\Models\\Account::retries",
+          "kind": "property",
+          "lineEnd": 11,
+          "lineStart": 11,
+          "metadata": {
+            "static": true,
+            "visibility": "protected"
+          },
+          "name": "retries",
+          "parentIndex": 0,
+          "signature": null,
+          "symbolId": "languages/php/app/Models/Account.php::Account::retries#property"
+        },
+        {
+          "byteEnd": 238,
+          "byteStart": 204,
+          "fqn": "App\\Models\\Account::profile",
+          "kind": "property",
+          "lineEnd": 12,
+          "lineStart": 12,
+          "metadata": {
+            "readonly": true,
+            "type": "Profile",
+            "visibility": "private"
+          },
+          "name": "profile",
+          "parentIndex": 0,
+          "signature": null,
+          "symbolId": "languages/php/app/Models/Account.php::Account::profile#property"
+        },
+        {
+          "byteEnd": 366,
+          "byteStart": 244,
+          "fqn": "App\\Models\\Account::__construct",
+          "kind": "method",
+          "lineEnd": 18,
+          "lineStart": 14,
+          "metadata": null,
+          "name": "__construct",
+          "parentIndex": 0,
+          "signature": "public function __construct(",
+          "symbolId": "languages/php/app/Models/Account.php::Account::__construct#method"
+        },
+        {
+          "byteEnd": 302,
+          "byteStart": 281,
+          "fqn": "App\\Models\\Account::email",
+          "kind": "property",
+          "lineEnd": 15,
+          "lineStart": 15,
+          "metadata": {
+            "promoted": true,
+            "visibility": "private"
+          },
+          "name": "email",
+          "parentIndex": 0,
+          "signature": "private string $email",
+          "symbolId": "languages/php/app/Models/Account.php::Account::email#property"
+        },
+        {
+          "byteEnd": 351,
+          "byteStart": 312,
+          "fqn": "App\\Models\\Account::logger",
+          "kind": "property",
+          "lineEnd": 16,
+          "lineStart": 16,
+          "metadata": {
+            "promoted": true,
+            "readonly": true,
+            "type": "LoggerInterface",
+            "visibility": "public"
+          },
+          "name": "logger",
+          "parentIndex": 0,
+          "signature": "public readonly LoggerInterface $logger",
+          "symbolId": "languages/php/app/Models/Account.php::Account::logger#property"
+        },
+        {
+          "byteEnd": 444,
+          "byteStart": 372,
+          "fqn": "App\\Models\\Account::activate",
+          "kind": "method",
+          "lineEnd": 23,
+          "lineStart": 20,
+          "metadata": null,
+          "name": "activate",
+          "parentIndex": 0,
+          "signature": "public function activate(): void",
+          "symbolId": "languages/php/app/Models/Account.php::Account::activate#method"
+        }
+      ]
+    }
+  ],
+  "language": "php"
+}

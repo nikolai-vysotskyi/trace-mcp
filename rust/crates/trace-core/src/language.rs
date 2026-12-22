@@ -18,11 +18,26 @@ pub enum Language {
     Python,
     Go,
     Ruby,
+    Blade,
+    Vue,
+    Svelte,
+    Html,
+    Markdown,
+    Ejs,
+    Astro,
 }
 
 impl Language {
     /// Detect a language from a file extension.
     pub fn from_path(path: &Path) -> Option<Self> {
+        // Two-part extension wins over the final suffix (`.blade.php` must not
+        // be swallowed by the PHP plugin). Mirrors the intended longest-suffix
+        // lookup; note the TS registry's last-dot lookup resolves it to PHP.
+        if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+            if name.to_ascii_lowercase().ends_with(".blade.php") {
+                return Some(Language::Blade);
+            }
+        }
         let ext = path.extension()?.to_str()?.to_ascii_lowercase();
         match ext.as_str() {
             "ts" | "mts" | "cts" => Some(Language::TypeScript),
@@ -36,6 +51,12 @@ impl Language {
             "py" | "pyi" => Some(Language::Python),
             "go" => Some(Language::Go),
             "rb" | "rake" => Some(Language::Ruby),
+            "vue" => Some(Language::Vue),
+            "svelte" => Some(Language::Svelte),
+            "html" | "htm" => Some(Language::Html),
+            "md" | "mdx" | "markdown" | "qmd" => Some(Language::Markdown),
+            "ejs" => Some(Language::Ejs),
+            "astro" => Some(Language::Astro),
             _ => None,
         }
     }
@@ -54,6 +75,13 @@ impl Language {
             "python" | "py" => Some(Language::Python),
             "go" => Some(Language::Go),
             "ruby" | "rb" => Some(Language::Ruby),
+            "blade" => Some(Language::Blade),
+            "vue" => Some(Language::Vue),
+            "svelte" => Some(Language::Svelte),
+            "html" => Some(Language::Html),
+            "markdown" | "md" => Some(Language::Markdown),
+            "ejs" => Some(Language::Ejs),
+            "astro" => Some(Language::Astro),
             _ => None,
         }
     }
@@ -72,6 +100,13 @@ impl Language {
             Language::Python => "python",
             Language::Go => "go",
             Language::Ruby => "ruby",
+            Language::Blade => "blade",
+            Language::Vue => "vue",
+            Language::Svelte => "svelte",
+            Language::Html => "html",
+            Language::Markdown => "markdown",
+            Language::Ejs => "ejs",
+            Language::Astro => "astro",
         }
     }
 
@@ -89,6 +124,13 @@ impl Language {
             Language::Python,
             Language::Go,
             Language::Ruby,
+            Language::Blade,
+            Language::Vue,
+            Language::Svelte,
+            Language::Html,
+            Language::Markdown,
+            Language::Ejs,
+            Language::Astro,
         ]
     }
 
@@ -106,6 +148,13 @@ impl Language {
             Language::Python => &["py", "pyi"],
             Language::Go => &["go"],
             Language::Ruby => &["rb", "rake"],
+            Language::Blade => &["blade.php"],
+            Language::Vue => &["vue"],
+            Language::Svelte => &["svelte"],
+            Language::Html => &["html", "htm"],
+            Language::Markdown => &["md", "mdx", "markdown", "qmd"],
+            Language::Ejs => &["ejs"],
+            Language::Astro => &["astro"],
         }
     }
 }

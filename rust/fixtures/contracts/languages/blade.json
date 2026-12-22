@@ -1,0 +1,86 @@
+{
+  "files": [
+    {
+      "calls": [],
+      "imports": [
+        {
+          "line": 1,
+          "specifier": "layouts.app"
+        },
+        {
+          "line": 4,
+          "specifier": "partials.header"
+        },
+        {
+          "line": 13,
+          "specifier": "counter"
+        }
+      ],
+      "language": "blade",
+      "path": "languages/blade/resources/views/users/index.blade.php",
+      "symbols": [
+        {
+          "byteEnd": 43,
+          "byteStart": 24,
+          "fqn": "content",
+          "kind": "property",
+          "lineEnd": 2,
+          "lineStart": 2,
+          "metadata": {
+            "directive": "section"
+          },
+          "name": "content",
+          "parentIndex": null,
+          "signature": "@section('content')",
+          "symbolId": "languages/blade/resources/views/users/index.blade.php::content#property"
+        },
+        {
+          "byteEnd": 119,
+          "byteStart": 100,
+          "fqn": "alert",
+          "kind": "property",
+          "lineEnd": 5,
+          "lineStart": 5,
+          "metadata": {
+            "directive": "component"
+          },
+          "name": "alert",
+          "parentIndex": null,
+          "signature": "@component('alert')",
+          "symbolId": "languages/blade/resources/views/users/index.blade.php::alert#property"
+        },
+        {
+          "byteEnd": 191,
+          "byteStart": 175,
+          "fqn": "scripts",
+          "kind": "property",
+          "lineEnd": 9,
+          "lineStart": 9,
+          "metadata": {
+            "directive": "push"
+          },
+          "name": "scripts",
+          "parentIndex": null,
+          "signature": "@push('scripts')",
+          "symbolId": "languages/blade/resources/views/users/index.blade.php::scripts#property"
+        },
+        {
+          "byteEnd": 138,
+          "byteStart": 124,
+          "fqn": "title",
+          "kind": "property",
+          "lineEnd": 6,
+          "lineStart": 6,
+          "metadata": {
+            "directive": "slot"
+          },
+          "name": "title",
+          "parentIndex": null,
+          "signature": "@slot('title')",
+          "symbolId": "languages/blade/resources/views/users/index.blade.php::title#property"
+        }
+      ]
+    }
+  ],
+  "language": "blade"
+}

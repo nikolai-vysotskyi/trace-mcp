@@ -90,9 +90,9 @@ fn index_is_incremental_and_helpful_helpers_work() {
         String::from_utf8_lossy(&out.stderr)
     );
     let report: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(report["files_indexed"], 7);
+    assert_eq!(report["files_indexed"], 8);
     assert_eq!(report["files_skipped"], 0);
-    assert_eq!(report["symbols_indexed"], 39);
+    assert_eq!(report["symbols_indexed"], 42);
     assert_eq!(report["edges_inserted"], 19);
     assert_eq!(report["files_failed"], 0);
     assert!(db.is_file());
@@ -102,7 +102,7 @@ fn index_is_incremental_and_helpful_helpers_work() {
     assert!(out.status.success());
     let report: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(report["files_indexed"], 0);
-    assert_eq!(report["files_skipped"], 7);
+    assert_eq!(report["files_skipped"], 8);
     assert_eq!(report["edges_inserted"], 0);
 
     // Human-readable output.
@@ -110,7 +110,7 @@ fn index_is_incremental_and_helpful_helpers_work() {
     assert!(out.status.success());
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("Indexed 0 file(s)"), "{text}");
-    assert!(text.contains("7 skipped"), "{text}");
+    assert!(text.contains("8 skipped"), "{text}");
     assert!(text.contains("db:"), "{text}");
 
     // Debug helper subcommands go through the same tool implementations.
@@ -160,8 +160,8 @@ fn index_without_path_uses_trace_project_root() {
         String::from_utf8_lossy(&out.stderr)
     );
     let report: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(report["files_indexed"], 7);
-    assert_eq!(report["symbols_indexed"], 39);
+    assert_eq!(report["files_indexed"], 8);
+    assert_eq!(report["symbols_indexed"], 42);
     assert_eq!(report["files_removed"], 0);
     assert_eq!(
         report["root"].as_str().unwrap(),

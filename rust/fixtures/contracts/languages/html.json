@@ -1,0 +1,135 @@
+{
+  "files": [
+    {
+      "calls": [],
+      "imports": [
+        {
+          "line": 6,
+          "specifier": "/styles.css"
+        },
+        {
+          "line": 7,
+          "specifier": "/app.js"
+        },
+        {
+          "line": 16,
+          "specifier": "/logo.png"
+        }
+      ],
+      "language": "html",
+      "path": "languages/html/public/index.html",
+      "symbols": [
+        {
+          "byteEnd": 112,
+          "byteStart": 67,
+          "fqn": "meta:description",
+          "kind": "variable",
+          "lineEnd": 5,
+          "lineStart": 5,
+          "metadata": {
+            "metaContent": "Demo page",
+            "metaName": "description"
+          },
+          "name": "meta:description",
+          "parentIndex": null,
+          "signature": null,
+          "symbolId": "languages/html/public/index.html::meta:description#variable"
+        },
+        {
+          "byteEnd": 223,
+          "byteStart": 209,
+          "fqn": "#app",
+          "kind": "variable",
+          "lineEnd": 10,
+          "lineStart": 10,
+          "metadata": {
+            "htmlId": "app"
+          },
+          "name": "#app",
+          "parentIndex": null,
+          "signature": null,
+          "symbolId": "languages/html/public/index.html::#app#variable"
+        },
+        {
+          "byteEnd": 249,
+          "byteStart": 228,
+          "fqn": "#card-1",
+          "kind": "variable",
+          "lineEnd": 11,
+          "lineStart": 11,
+          "metadata": {
+            "htmlId": "card-1"
+          },
+          "name": "#card-1",
+          "parentIndex": null,
+          "signature": null,
+          "symbolId": "languages/html/public/index.html::#card-1#variable"
+        },
+        {
+          "byteEnd": 236,
+          "byteStart": 229,
+          "fqn": "<my-card>",
+          "kind": "variable",
+          "lineEnd": 11,
+          "lineStart": 11,
+          "metadata": {
+            "customElement": true
+          },
+          "name": "<my-card>",
+          "parentIndex": null,
+          "signature": null,
+          "symbolId": "languages/html/public/index.html::<my-card>#variable"
+        },
+        {
+          "byteEnd": 310,
+          "byteStart": 277,
+          "fqn": "form:email",
+          "kind": "variable",
+          "lineEnd": 13,
+          "lineStart": 13,
+          "metadata": {
+            "formElement": "input",
+            "formName": "email"
+          },
+          "name": "form:email",
+          "parentIndex": null,
+          "signature": null,
+          "symbolId": "languages/html/public/index.html::form:email#variable"
+        },
+        {
+          "byteEnd": 352,
+          "byteStart": 317,
+          "fqn": "form:submit",
+          "kind": "variable",
+          "lineEnd": 14,
+          "lineStart": 14,
+          "metadata": {
+            "formElement": "button",
+            "formName": "submit"
+          },
+          "name": "form:submit",
+          "parentIndex": null,
+          "signature": null,
+          "symbolId": "languages/html/public/index.html::form:submit#variable"
+        },
+        {
+          "byteEnd": 504,
+          "byteStart": 461,
+          "fqn": "inline-script",
+          "kind": "variable",
+          "lineEnd": 19,
+          "lineStart": 19,
+          "metadata": {
+            "inline": true,
+            "type": "text/javascript"
+          },
+          "name": "inline-script",
+          "parentIndex": null,
+          "signature": null,
+          "symbolId": "languages/html/public/index.html::inline-script@461#variable"
+        }
+      ]
+    }
+  ],
+  "language": "html"
+}

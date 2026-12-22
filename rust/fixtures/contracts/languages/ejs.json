@@ -1,0 +1,48 @@
+{
+  "files": [
+    {
+      "calls": [],
+      "imports": [
+        {
+          "line": 1,
+          "specifier": "partials/header"
+        },
+        {
+          "line": 5,
+          "specifier": "partials/footer"
+        }
+      ],
+      "language": "ejs",
+      "path": "languages/ejs/views/page.ejs",
+      "symbols": [
+        {
+          "byteEnd": 56,
+          "byteStart": 34,
+          "fqn": "formatDate",
+          "kind": "function",
+          "lineEnd": 2,
+          "lineStart": 2,
+          "metadata": null,
+          "name": "formatDate",
+          "parentIndex": null,
+          "signature": "<% function formatDate",
+          "symbolId": "languages/ejs/views/page.ejs::formatDate#function"
+        },
+        {
+          "byteEnd": 107,
+          "byteStart": 91,
+          "fqn": "title",
+          "kind": "variable",
+          "lineEnd": 3,
+          "lineStart": 3,
+          "metadata": null,
+          "name": "title",
+          "parentIndex": null,
+          "signature": "<% const title =",
+          "symbolId": "languages/ejs/views/page.ejs::title#variable"
+        }
+      ]
+    }
+  ],
+  "language": "ejs"
+}
