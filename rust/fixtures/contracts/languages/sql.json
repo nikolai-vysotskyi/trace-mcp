@@ -772,10 +772,7 @@
         "line_start": 2,
         "metadata": {
           "aliases": [],
-          "bindParams": [
-            "id_list",
-            "run_mode"
-          ],
+          "bindParams": ["id_list", "run_mode"],
           "cteCount": 2,
           "defIndex": 0,
           "dialect": "postgresql",
@@ -906,10 +903,7 @@
         "line_start": 20,
         "metadata": {
           "aliases": [],
-          "bindParams": [
-            "id_list",
-            "run_mode"
-          ],
+          "bindParams": ["id_list", "run_mode"],
           "cteCount": 2,
           "defIndex": 0,
           "dialect": "postgresql",

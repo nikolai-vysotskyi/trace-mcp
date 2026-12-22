@@ -47,9 +47,7 @@
         "line_end": 19,
         "line_start": 9,
         "metadata": {
-          "modifiers": [
-            "abstract"
-          ]
+          "modifiers": ["abstract"]
         },
         "name": "BaseService",
         "parent_index": null,
@@ -147,12 +145,8 @@
         "line_start": 21,
         "metadata": {
           "extends": "BaseService",
-          "implements": [
-            "Repository"
-          ],
-          "mixins": [
-            "Logging"
-          ]
+          "implements": ["Repository"],
+          "mixins": ["Logging"]
         },
         "name": "UserRepository",
         "parent_index": null,
@@ -226,9 +220,7 @@
         "line_start": 36,
         "metadata": {
           "dartKind": "mixin",
-          "on": [
-            "BaseService"
-          ]
+          "on": ["BaseService"]
         },
         "name": "Printable",
         "parent_index": null,

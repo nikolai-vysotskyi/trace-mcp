@@ -103,12 +103,8 @@
         "line_start": 14,
         "metadata": {
           "extends": "Base",
-          "implements": [
-            "Proto"
-          ],
-          "modifiers": [
-            "final"
-          ],
+          "implements": ["Proto"],
+          "modifiers": ["final"],
           "visibility": "public"
         },
         "name": "Vehicle",

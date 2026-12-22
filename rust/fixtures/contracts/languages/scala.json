@@ -36,17 +36,9 @@
         "line_start": 6,
         "metadata": {
           "abstract": true,
-          "extends": [
-            "Base",
-            "Trait"
-          ],
-          "mixins": [
-            "Trait"
-          ],
-          "modifiers": [
-            "sealed",
-            "abstract"
-          ],
+          "extends": ["Base", "Trait"],
+          "mixins": ["Trait"],
+          "modifiers": ["sealed", "abstract"],
           "sealed": true
         },
         "name": "User",
