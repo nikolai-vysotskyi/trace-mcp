@@ -689,6 +689,23 @@ fn f4_framework_metadata_contract() {
         .unwrap()
         .iter()
         .any(|s| s["type"] == "controller"));
+    let brace_flow = ok(
+        &server,
+        "get_request_flow",
+        json!({ "url": "/api/orders/{orderId}", "method": "GET" }),
+    );
+    assert_contract_matches("f4_request_flow_brace.json", &brace_flow);
+    assert_eq!(brace_flow["steps"][0]["type"], "route");
+    assert_eq!(
+        brace_flow["steps"][0]["details"]["uri"],
+        "/api/orders/{orderId}"
+    );
+    assert!(brace_flow["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|s| s["type"] == "middleware" && s["name"] == "throttle"));
+
     assert_error(
         &server,
         "get_request_flow",

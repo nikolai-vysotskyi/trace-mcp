@@ -430,6 +430,7 @@ type RnScreenRow = (
 );
 type StateRouteRow = (String, String, Option<String>, Option<String>, Option<i64>);
 type SubEdgeNames = (Vec<String>, Vec<String>, Vec<String>, Vec<String>);
+type ExportEdgeRow = (i64, i64, i64, String, f64);
 type HealthRow = (
     String,
     Option<f64>,
@@ -1477,13 +1478,9 @@ fn get_request_flow(ctx: &ToolContext, args: &Map<String, Value>) -> Result<Valu
         .unwrap_or_else(|| "GET".to_string())
         .to_uppercase();
     let conn = ctx.store.connection();
-    // findRouteByPattern
-    let like = url
-        .replace('{', "")
-        .split('}')
-        .map(|s| s.to_string())
-        .collect::<Vec<_>>()
-        .join("%");
+    // findRouteByPattern: replace whole `{param}` placeholders with `%`.
+    let brace_re = regex::Regex::new(r"\{[^}]+\}").map_err(|e| TraceError::Parse(e.to_string()))?;
+    let like = brace_re.replace_all(&url, "%").to_string();
     let mut stmt = conn
         .prepare(
             "SELECT id, method, uri, name, handler, controller_symbol_id, middleware, metadata, \
@@ -7298,38 +7295,17 @@ fn export_graph(ctx: &ToolContext, args: &Map<String, Value>) -> Result<Value> {
         }
     }
     let mut edges: Vec<Value> = Vec::new();
-    {
-        let mut stmt = conn
-            .prepare(
-                "SELECT e.source_node_id, e.target_node_id, et.name, e.confidence \
-                 FROM edges e JOIN edge_types et ON et.id = e.edge_type_id ORDER BY e.id",
-            )
-            .map_err(TraceError::db)?;
-        let rows = stmt
-            .query_map([], |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, i64>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, f64>(3)?,
-                ))
-            })
-            .map_err(TraceError::db)?;
-        for row in rows {
-            let (src, dst, edge_type, confidence) = row.map_err(TraceError::db)?;
-            if !id_set.contains(&src) || !id_set.contains(&dst) {
-                continue;
-            }
-            let (Some(src_id), Some(dst_id)) = (id_map.get(&src), id_map.get(&dst)) else {
-                continue;
-            };
-            edges.push(json!({
-                "source": src_id,
-                "target": dst_id,
-                "edge_type": edge_type,
-                "confidence": confidence,
-            }));
-        }
+    let selected_node_ids: Vec<i64> = id_set.iter().copied().collect();
+    for (_, src, dst, edge_type, confidence) in edges_between_nodes(conn, &selected_node_ids)? {
+        let (Some(src_id), Some(dst_id)) = (id_map.get(&src), id_map.get(&dst)) else {
+            continue;
+        };
+        edges.push(json!({
+            "source": src_id,
+            "target": dst_id,
+            "edge_type": edge_type,
+            "confidence": confidence,
+        }));
     }
     let graph = json!({ "nodes": nodes, "edges": edges });
     let content = match format.as_str() {
@@ -7726,6 +7702,52 @@ fn edges_incident_to_nodes(
                 rusqlite::params_from_iter(chunk.iter().chain(chunk.iter())),
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
+            .map_err(TraceError::db)?;
+        for row in rows {
+            out.push(row.map_err(TraceError::db)?);
+        }
+    }
+    out.sort_by_key(|e| e.0);
+    out.dedup_by_key(|e| e.0);
+    Ok(out)
+}
+
+fn edges_between_nodes(
+    conn: &rusqlite::Connection,
+    node_ids: &[i64],
+) -> Result<Vec<ExportEdgeRow>> {
+    if node_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut ids = node_ids.to_vec();
+    ids.sort_unstable();
+    ids.dedup();
+    let target_json = serde_json::to_string(&ids).map_err(|e| TraceError::Parse(e.to_string()))?;
+    let mut out = Vec::new();
+    for chunk in ids.chunks(400) {
+        let ph = sql_placeholders(chunk.len());
+        let target_param = chunk.len() + 1;
+        let sql = format!(
+            "SELECT e.id, e.source_node_id, e.target_node_id, et.name, e.confidence \
+             FROM edges e JOIN edge_types et ON et.id = e.edge_type_id \
+             WHERE e.source_node_id IN ({ph}) \
+               AND e.target_node_id IN (SELECT value FROM json_each(?{target_param})) \
+             ORDER BY e.id"
+        );
+        let mut stmt = conn.prepare(&sql).map_err(TraceError::db)?;
+        let mut bind: Vec<&dyn rusqlite::ToSql> =
+            chunk.iter().map(|v| v as &dyn rusqlite::ToSql).collect();
+        bind.push(&target_json);
+        let rows = stmt
+            .query_map(rusqlite::params_from_iter(bind), |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, f64>(4)?,
+                ))
+            })
             .map_err(TraceError::db)?;
         for row in rows {
             out.push(row.map_err(TraceError::db)?);
