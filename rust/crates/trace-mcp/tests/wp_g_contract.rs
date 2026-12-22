@@ -750,14 +750,31 @@ fn server_toon_output_matches_golden_and_markdown_falls_back() {
 #[test]
 fn server_tools_list_annotations_and_always_load_meta() {
     let tmp = indexed_fixture("wp-g-annotations");
-    let server = Server::with_options(tmp.path(), tmp.db_path(), base_options()).unwrap();
+    let server = Server::with_options(
+        tmp.path(),
+        tmp.db_path(),
+        base_options().with_preset("full"),
+    )
+    .unwrap();
     let list = request(&server, 1, "tools/list", Value::Null);
     let tools = list["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 4);
+    assert_eq!(tools.len(), 11);
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert_eq!(
         names,
-        vec!["get_outline", "get_symbol", "search", "load_tools"]
+        vec![
+            "get_outline",
+            "get_symbol",
+            "search",
+            "get_related_symbols",
+            "get_change_impact",
+            "get_context_bundle",
+            "get_task_context",
+            "get_changed_symbols",
+            "get_type_hierarchy",
+            "get_implementations",
+            "load_tools",
+        ]
     );
     for tool in tools {
         assert_eq!(
@@ -808,7 +825,18 @@ fn router_preset_defers_tools_and_load_tools_escalates() {
     assert_eq!(discovery["loaded"], json!([]));
     assert_eq!(
         discovery["deferred_tools"],
-        json!(["get_outline", "get_symbol", "search"])
+        json!([
+            "get_outline",
+            "get_symbol",
+            "search",
+            "get_related_symbols",
+            "get_change_impact",
+            "get_context_bundle",
+            "get_task_context",
+            "get_changed_symbols",
+            "get_type_hierarchy",
+            "get_implementations"
+        ])
     );
     assert_eq!(
         discovery["hint"],
@@ -833,7 +861,7 @@ fn router_preset_defers_tools_and_load_tools_escalates() {
         loaded["tools"][0]["input_schema"]["required"],
         json!(["query"])
     );
-    assert_eq!(loaded["still_deferred"], 2);
+    assert_eq!(loaded["still_deferred"], 9);
     assert_eq!(loaded["hint"], golden["load_hint"].as_str().unwrap());
     let notifications = server.take_notifications();
     assert_eq!(notifications.len(), 1);
@@ -872,7 +900,19 @@ fn router_preset_defers_tools_and_load_tools_escalates() {
         "load_tools",
         json!({ "preset": "standard", "tools": ["nope"] }),
     );
-    assert_eq!(by_preset["loaded"], json!(["get_outline", "get_symbol"]));
+    assert_eq!(
+        by_preset["loaded"],
+        json!([
+            "get_outline",
+            "get_symbol",
+            "get_change_impact",
+            "get_related_symbols",
+            "get_context_bundle",
+            "get_task_context",
+            "get_implementations",
+            "get_changed_symbols"
+        ])
+    );
     assert!(by_preset["unknown"]
         .as_array()
         .unwrap()
@@ -883,7 +923,7 @@ fn router_preset_defers_tools_and_load_tools_escalates() {
         .unwrap()
         .iter()
         .any(|v| v == "get_env_vars"));
-    assert_eq!(by_preset["still_deferred"], 0);
+    assert_eq!(by_preset["still_deferred"], 1);
     assert_eq!(server.take_notifications().len(), 1);
 
     // Unknown preset names surface as `preset:<name>`.

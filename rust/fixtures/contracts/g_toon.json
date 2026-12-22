@@ -350,9 +350,25 @@
             "lineStart": 59,
             "lineEnd": 61
           }
-        ]
+        ],
+        "_freshness": "fresh",
+        "_meta": {
+          "freshness": {
+            "fresh": 1,
+            "edited_uncommitted": 0,
+            "stale_index": 0,
+            "repo_is_stale": false
+          },
+          "confidence": 0.8,
+          "confidence_signals": {
+            "top1_strength": 1,
+            "top_gap": 1,
+            "identity_match": 0,
+            "freshness": 1
+          }
+        }
       },
-      "toon": "path: src/auth.ts\nlanguage: typescript\nsymbols[13]{symbolId,name,kind,fqn,signature,lineStart,lineEnd}:\n  \"src/auth.ts::User#interface\",User,interface,User,interface User,5,9\n  \"src/auth.ts::UserId#type\",UserId,type,UserId,type UserId = string,11,11\n  \"src/auth.ts::Role#enum\",Role,enum,Role,enum Role,13,16\n  \"src/auth.ts::MAX_ATTEMPTS#variable\",MAX_ATTEMPTS,variable,MAX_ATTEMPTS,const MAX_ATTEMPTS = 5,18,18\n  \"src/auth.ts::AuthService#class\",AuthService,class,AuthService,class AuthService implements TokenSource,23,51\n  \"src/auth.ts::AuthService::login#method\",login,method,AuthService.login,\"async login(email: string, password: string): Promise<User | null>\",26,34\n  \"src/auth.ts::AuthService::logout#method\",logout,method,AuthService.logout,\"logout(userId: UserId): void\",36,38\n  \"src/auth.ts::AuthService::findUser#method\",findUser,method,AuthService.findUser,\"private async findUser(email: string): Promise<User | null>\",40,42\n  \"src/auth.ts::AuthService::checkPassword#method\",checkPassword,method,AuthService.checkPassword,\"private checkPassword(user: User, password: string): boolean\",44,46\n  \"src/auth.ts::AuthService::clearSession#method\",clearSession,method,AuthService.clearSession,\"private clearSession(userId: UserId): void\",48,50\n  \"src/auth.ts::normalizeEmail#function\",normalizeEmail,function,normalizeEmail,\"function normalizeEmail(email: string): string\",53,55\n  \"src/auth.ts::verify#function\",verify,function,verify,\"const verify = (token: string): boolean => verifyToken(token)\",57,57\n  \"src/auth.ts::createAuthService#function\",createAuthService,function,createAuthService,\"function createAuthService(): AuthService\",59,61"
+      "toon": "path: src/auth.ts\nlanguage: typescript\nsymbols[13]{symbolId,name,kind,fqn,signature,lineStart,lineEnd}:\n  \"src/auth.ts::User#interface\",User,interface,User,interface User,5,9\n  \"src/auth.ts::UserId#type\",UserId,type,UserId,type UserId = string,11,11\n  \"src/auth.ts::Role#enum\",Role,enum,Role,enum Role,13,16\n  \"src/auth.ts::MAX_ATTEMPTS#variable\",MAX_ATTEMPTS,variable,MAX_ATTEMPTS,const MAX_ATTEMPTS = 5,18,18\n  \"src/auth.ts::AuthService#class\",AuthService,class,AuthService,class AuthService implements TokenSource,23,51\n  \"src/auth.ts::AuthService::login#method\",login,method,AuthService.login,\"async login(email: string, password: string): Promise<User | null>\",26,34\n  \"src/auth.ts::AuthService::logout#method\",logout,method,AuthService.logout,\"logout(userId: UserId): void\",36,38\n  \"src/auth.ts::AuthService::findUser#method\",findUser,method,AuthService.findUser,\"private async findUser(email: string): Promise<User | null>\",40,42\n  \"src/auth.ts::AuthService::checkPassword#method\",checkPassword,method,AuthService.checkPassword,\"private checkPassword(user: User, password: string): boolean\",44,46\n  \"src/auth.ts::AuthService::clearSession#method\",clearSession,method,AuthService.clearSession,\"private clearSession(userId: UserId): void\",48,50\n  \"src/auth.ts::normalizeEmail#function\",normalizeEmail,function,normalizeEmail,\"function normalizeEmail(email: string): string\",53,55\n  \"src/auth.ts::verify#function\",verify,function,verify,\"const verify = (token: string): boolean => verifyToken(token)\",57,57\n  \"src/auth.ts::createAuthService#function\",createAuthService,function,createAuthService,\"function createAuthService(): AuthService\",59,61\n_freshness: fresh\n_meta:\n  freshness:\n    fresh: 1\n    edited_uncommitted: 0\n    stale_index: 0\n    repo_is_stale: false\n  confidence: 0.8\n  confidence_signals:\n    top1_strength: 1\n    top_gap: 1\n    identity_match: 0\n    freshness: 1"
     },
     {
       "name": "search_login",

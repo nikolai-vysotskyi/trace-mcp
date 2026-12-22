@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 
 use trace_core::{EdgeSpec, NodeRef};
 use trace_index::{index_repository, IndexOptions};
-use trace_mcp::Server;
+use trace_mcp::{Server, ServerOptions};
 use trace_store::Store;
 use trace_testkit::{assert_contract_matches, write_file, TempDir};
 
@@ -23,8 +23,14 @@ fn index_and_server(tag: &str) -> (TempDir, Server) {
     let report = index_repository(&options).unwrap();
     assert_eq!(report.files_failed, 0, "errors: {:?}", report.errors);
     assert_eq!(report.files_indexed, 6);
-    let server = Server::new(tmp.path(), tmp.db_path()).unwrap();
+    let server = full_server(&tmp);
     (tmp, server)
+}
+
+fn full_server(tmp: &TempDir) -> Server {
+    let mut options = ServerOptions::from_env();
+    options.preset = Some("full".to_string());
+    Server::with_options(tmp.path(), tmp.db_path(), options).unwrap()
 }
 
 fn request(server: &Server, id: i64, method: &str, params: Value) -> Value {
@@ -207,7 +213,7 @@ fn get_outline_nested_expands_python_and_go_functions() {
 
     let options = IndexOptions::new(tmp.path(), tmp.db_path());
     index_repository(&options).unwrap();
-    let server = Server::new(tmp.path(), tmp.db_path()).unwrap();
+    let server = full_server(&tmp);
 
     let (is_error, py_outline) = call_tool(
         &server,
@@ -323,7 +329,7 @@ fn get_symbol_verify_against_git_detects_mismatch_and_skips_without_git() {
     // No git repo yet: verify is silently skipped.
     let options = IndexOptions::new(tmp.path(), tmp.db_path());
     index_repository(&options).unwrap();
-    let server = Server::new(tmp.path(), tmp.db_path()).unwrap();
+    let server = full_server(&tmp);
     let (_, no_git) = call_tool(
         &server,
         "get_symbol",
@@ -337,7 +343,7 @@ fn get_symbol_verify_against_git_detects_mismatch_and_skips_without_git() {
     git(tmp.path(), &["commit", "-q", "-m", "init"]);
     let options = IndexOptions::new(tmp.path(), tmp.db_path()).force(true);
     index_repository(&options).unwrap();
-    let server = Server::new(tmp.path(), tmp.db_path()).unwrap();
+    let server = full_server(&tmp);
 
     let (_, matching) = call_tool(
         &server,
@@ -389,7 +395,7 @@ fn get_related_symbols_scores_colocation_and_shared_importers() {
         let store = Store::open(tmp.db_path()).unwrap();
         seed_shared_importer_edges(&store);
     }
-    let server = Server::new(tmp.path(), tmp.db_path()).unwrap();
+    let server = full_server(&tmp);
     let (is_error, payload) = call_tool(
         &server,
         "get_related_symbols",
@@ -462,7 +468,7 @@ fn get_change_impact_dependents_risk_and_modes() {
             ])
             .unwrap();
     }
-    let server = Server::new(tmp.path(), tmp.db_path()).unwrap();
+    let server = full_server(&tmp);
     let symbol_id = "src/orders.ts::OrderService::checkout#method";
     let (is_error, payload) = call_tool(
         &server,
@@ -591,7 +597,7 @@ fn get_context_bundle_metadata_only_json_and_markdown_content() {
             ))
             .unwrap();
     }
-    let server = Server::new(tmp.path(), tmp.db_path()).unwrap();
+    let server = full_server(&tmp);
 
     let (is_error, payload) = call_tool(
         &server,
@@ -870,7 +876,7 @@ fn setup_git_repo(tag: &str, commit_change: bool) -> (TempDir, Store) {
 fn get_changed_symbols_maps_diff_to_symbols_and_blast_radius() {
     let (tmp, store) = setup_git_repo("nav-changed", true);
     drop(store);
-    let server = Server::new(tmp.path(), tmp.db_path()).unwrap();
+    let server = full_server(&tmp);
 
     let (is_error, payload) = call_tool(&server, "get_changed_symbols", json!({ "since": "main" }));
     assert!(!is_error, "{payload}");
@@ -962,7 +968,7 @@ fn get_changed_symbols_reports_most_specific_symbol_for_method_hunk() {
     git(tmp.path(), &["commit", "-q", "-m", "tweak login"]);
     let options = IndexOptions::new(tmp.path(), tmp.db_path());
     index_repository(&options).unwrap();
-    let server = Server::new(tmp.path(), tmp.db_path()).unwrap();
+    let server = full_server(&tmp);
 
     let (is_error, payload) = call_tool(&server, "get_changed_symbols", json!({ "since": "main" }));
     assert!(!is_error, "{payload}");
@@ -1003,7 +1009,7 @@ fn get_changed_symbols_reports_stale_files_and_validates_refs() {
     );
     git(tmp.path(), &["add", "-A"]);
     git(tmp.path(), &["commit", "-q", "-m", "feature change"]);
-    let server = Server::new(tmp.path(), tmp.db_path()).unwrap();
+    let server = full_server(&tmp);
     let (is_error, stale) = call_tool(&server, "get_changed_symbols", json!({ "since": "main" }));
     assert!(!is_error);
     assert_eq!(stale["staleFiles"], json!(["src/auth.ts"]));
@@ -1077,7 +1083,7 @@ fn get_implementations_and_type_hierarchy_contracts() {
     let options = IndexOptions::new(tmp.path(), tmp.db_path());
     index_repository(&options).unwrap();
     seed_heritage(&tmp);
-    let server = Server::new(tmp.path(), tmp.db_path()).unwrap();
+    let server = full_server(&tmp);
 
     // get_implementations — implements relation.
     let (is_error, impls) = call_tool(
@@ -1225,7 +1231,7 @@ fn get_context_bundle_focus_include_bodies_and_coverage_reasons() {
             ])
             .unwrap();
     }
-    let server = Server::new(tmp.path(), tmp.db_path()).unwrap();
+    let server = full_server(&tmp);
 
     // Default focus=symbols uses priority + full-first: the primary body gets
     // first claim on the total budget, even when a weighted split would cap it.
@@ -1342,7 +1348,7 @@ fn get_context_bundle_elides_large_whole_file_wrapper() {
         )
         .unwrap();
     }
-    let server = Server::new(tmp.path(), tmp.db_path()).unwrap();
+    let server = full_server(&tmp);
     let wrapper_id = "src/orders.ts::__module__#namespace";
     let checkout_id = "src/orders.ts::OrderService::checkout#method";
     let (is_error, payload) = call_tool(
@@ -1443,7 +1449,7 @@ fn get_task_context_discovers_tests_from_test_covers_edges() {
             ))
             .unwrap();
     }
-    let server = Server::new(tmp.path(), tmp.db_path()).unwrap();
+    let server = full_server(&tmp);
     let (is_error, payload) = call_tool(
         &server,
         "get_task_context",
@@ -1470,7 +1476,7 @@ fn get_change_impact_bundle_recalls_observation_pages() {
     let tmp = TempDir::from_fixture("nav-bundle-recall", "wp-c");
     let options = IndexOptions::new(tmp.path(), tmp.db_path());
     index_repository(&options).unwrap();
-    let server = Server::new(tmp.path(), tmp.db_path()).unwrap();
+    let server = full_server(&tmp);
 
     let session_dir = TempDir::new("nav-obs-home");
     let previous = std::env::var_os("TRACE_MCP_DATA_DIR");

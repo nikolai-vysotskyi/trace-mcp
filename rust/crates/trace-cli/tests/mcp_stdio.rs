@@ -263,6 +263,9 @@ fn mcp_stdio_session_against_real_binary() {
     let listed = tools["result"]["tools"].as_array().unwrap();
     let names: Vec<&str> = listed.iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert!(names.starts_with(&["get_outline", "get_symbol", "search"]));
+    assert!(names.contains(&"get_change_impact"));
+    assert!(names.contains(&"get_context_bundle"));
+    assert!(names.contains(&"get_task_context"));
     assert!(names.contains(&"find_usages"));
     assert!(names.contains(&"search_text"));
     assert!(names.contains(&"load_tools"));
@@ -275,6 +278,12 @@ fn mcp_stdio_session_against_real_binary() {
     let recorded = read_contract_json("tools_list.json");
     let recorded_tools = recorded["tools"].as_array().unwrap();
     assert_eq!(&listed[..recorded_tools.len()], recorded_tools.as_slice());
+    // Default preset (minimal) defers tools outside its membership.
+    assert!(!names.contains(&"get_related_symbols"));
+    assert!(!names.contains(&"get_changed_symbols"));
+    assert!(!names.contains(&"get_type_hierarchy"));
+    assert!(!names.contains(&"get_implementations"));
+    assert_eq!(tools["result"], read_contract_json("tools_list.json"));
 
     // 4. tools/call get_outline → matches contract snapshot.
     send(
