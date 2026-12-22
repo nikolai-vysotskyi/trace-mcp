@@ -480,6 +480,9 @@ name = "trace-cli"
 version = "3.48.1"
 dependencies = [
  "clap",
+ "libc",
+ "rusqlite",
+ "serde",
  "serde_json",
  "trace-ai",
  "trace-core",
