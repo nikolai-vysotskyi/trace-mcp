@@ -121,12 +121,16 @@ pub fn run_symbol(root: Option<PathBuf>, db: Option<PathBuf>, id: String) -> Res
 pub fn run_serve_stdio(
     root: Option<PathBuf>,
     db: Option<PathBuf>,
-    _preset: Option<String>,
+    preset: Option<String>,
 ) -> Result<i32> {
     let paths = Paths::resolve();
     let root = resolve_helper_root(root);
     let db = resolve_helper_db(&paths, &root, db);
-    let server = Server::new(&root, &db)?;
+    let mut options = trace_mcp::ServerOptions::from_env();
+    if let Some(preset) = preset {
+        options = options.with_preset(preset);
+    }
+    let server = Server::with_options(&root, &db, options)?;
     eprintln!(
         "trace-mcp (rust) {} serving MCP over stdio (root: {}, db: {})",
         env!("CARGO_PKG_VERSION"),

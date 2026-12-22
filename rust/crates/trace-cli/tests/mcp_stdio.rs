@@ -265,39 +265,9 @@ fn mcp_stdio_session_against_real_binary() {
     assert!(names.starts_with(&["get_outline", "get_symbol", "search"]));
     assert!(names.contains(&"find_usages"));
     assert!(names.contains(&"search_text"));
-    for expected in [
-        "get_related_symbols",
-        "get_change_impact",
-        "get_context_bundle",
-        "get_task_context",
-        "get_changed_symbols",
-        "get_type_hierarchy",
-        "get_implementations",
-        "get_index_health",
-        "reindex",
-        "embed_repo",
-        "verify_index",
-        "repair_index",
-        "register_edit",
-        "get_minimal_context",
-        "get_project_map",
-        "get_env_vars",
-        "list_projects",
-        "call_project_tool",
-        "get_git_churn",
-        "get_risk_hotspots",
-        "get_dead_code",
-        "scan_security",
-        "detect_antipatterns",
-        "scan_code_smells",
-        "detect_ast_clones",
-        "taint_analysis",
-        "generate_sbom",
-        "get_artifacts",
-        "plan_batch_change",
-        "get_complexity_report",
-        "check_rename",
-    ] {
+    assert!(names.contains(&"load_tools"));
+    // Default preset (minimal) advertises only tools in its membership.
+    for expected in ["get_index_health", "register_edit", "get_project_map"] {
         assert!(names.contains(&expected), "missing tool {expected}");
     }
     // The recorded snapshot covers the families merged before F3; assert it

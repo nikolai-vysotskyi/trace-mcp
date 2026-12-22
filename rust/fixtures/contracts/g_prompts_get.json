@@ -1,0 +1,79 @@
+{
+  "review:{\"branch\":\"feature/discounts\",\"base\":\"main\"}": {
+    "messages": [
+      {
+        "role": "user",
+        "content": {
+          "type": "text",
+          "text": "Review the following changes:\n\n# PR Review: feature/discounts vs main\n\n> Could not determine changed files via git diff.\n\n\nProvide a thorough code review with risk assessment, suggested tests, and architecture concerns."
+        }
+      }
+    ]
+  },
+  "onboard:{}": {
+    "messages": [
+      {
+        "role": "user",
+        "content": {
+          "type": "text",
+          "text": "# Project Onboarding\n\n## Project Map\n\n```json\n{\n  \"frameworks\": [],\n  \"stats\": {\n    \"totalFiles\": 7,\n    \"totalSymbols\": 39,\n    \"totalEdges\": 19,\n    \"totalNodes\": 28,\n    \"totalRoutes\": 0,\n    \"totalResourceRoutes\": 0,\n    \"totalTestFixtureRoutes\": 0,\n    \"totalComponents\": 0,\n    \"totalMigrations\": 0,\n    \"partialFiles\": 0,\n    \"errorFiles\": 0\n  },\n  \"languages\": [\n    {\n      \"language\": \"typescript\",\n      \"count\": 3\n    },\n    {\n      \"language\": \"php\",\n      \"count\": 2\n    },\n    {\n      \"language\": \"javascript\",\n      \"count\": 1\n    },\n    {\n      \"language\": \"tsx\",\n      \"count\": 1\n    }\n  ]\n}\n```\n\n## Architecture Health\n\n- Files in graph: 7\n- Dependency cycles: 0\n\n## Key Entry Points\n\n\n\nExplain this project's architecture, key modules, and how to get started as a new developer. Highlight the most important files to read first."
+        }
+      }
+    ]
+  },
+  "debug:{\"description\":\"login authentication\",\"endpoint\":\"/login\"}": {
+    "messages": [
+      {
+        "role": "user",
+        "content": {
+          "type": "text",
+          "text": "# Debug: login authentication\n\n## Relevant Code\n\n- **login** (method) in src/auth.ts:26\n\n## Endpoint: /login\n\nUse `get_request_flow` to trace the full request lifecycle.\n\n\nAnalyze this bug. Identify the most likely failure point, suggest debugging steps, and recommend a fix."
+        }
+      }
+    ]
+  },
+  "architecture:{}": {
+    "messages": [
+      {
+        "role": "user",
+        "content": {
+          "type": "text",
+          "text": "# Architecture Health Check\n\n## Coupling (0 files)\n\n- Unstable: 0\n- Stable: 0\n\n## Dependency Cycles: 0\n\n\n\nAnalyze this project's architecture health. Identify the most critical issues and provide actionable recommendations."
+        }
+      }
+    ]
+  },
+  "pre-merge:{\"branch\":\"feature/x\"}": {
+    "messages": [
+      {
+        "role": "user",
+        "content": {
+          "type": "text",
+          "text": "# Pre-Merge Checklist: feature/x → main\n\n> Could not determine changed files.\n\n## Changed Files: 0\n\n## Checklist\n\n- [ ] All changed files have corresponding tests\n- [ ] No high-risk files without reviewer approval\n- [ ] No new circular dependencies introduced\n- [ ] Dead code cleaned up\n\n\nReview this pre-merge checklist. Flag any risks and recommend whether it's safe to merge."
+        }
+      }
+    ]
+  },
+  "state:{\"goal\":\"Fix the flaky indexer test\",\"steps\":\"reproduce, isolate, fix\"}": {
+    "messages": [
+      {
+        "role": "user",
+        "content": {
+          "type": "text",
+          "text": "\n# SKILL.state Execution Protocol\n\nYou are operating with the trace-mcp State Engine. Instead of relying on quadratic conversation history, you maintain an explicit structured state.\n\n## How to call the state tools\nThe `trace_state_*` tools are **not advertised by the default preset** (`minimal`), so\n`tools/list` will usually not contain them. Do not call them directly unless you can see\nthem listed. Call them through `batch`, which is on every preset and dispatches any\nregistered tool by name:\n`batch({ calls: [{ tool: \"trace_state_patch\", args: { ... } }] })`\nEvery `trace_state_*` call below is written that way for that reason.\n\n## Two-Phase Execution Loop\nOn every execution cycle:\n1. **Action Phase**: Execute targeted code intelligence queries, edits, or tests (e.g. `get_symbol`, `find_usages`, `register_edit`).\n2. **State Patch Phase**: Atomically update your execution state with an RFC 7396 diff:\n   `batch({ calls: [{ tool: \"trace_state_patch\", args: { task_id: \"...\", patch: { ... } } }] })`\n   - Mark completed steps as `status: \"completed\"`.\n   - Update `active_step_id` and `next_action`.\n   - Record modified files in `working_context.modified_files`.\n   - Record key facts/discoveries in `facts.architecture_notes` or `facts.key_symbols`.\n\n## Checkpointing and Dead-End Recovery\n- Before initiating a risky or speculative refactoring, save a checkpoint:\n  `batch({ calls: [{ tool: \"trace_state_checkpoint\", args: { task_id: \"...\", label: \"before-refactor\" } }] })`\n- If an approach fails, immediately record the dead end and roll back:\n  `batch({ calls: [{ tool: \"trace_state_add_dead_end\", args: { task_id: \"...\", reason: \"Approach caused regression in X\" } }] })`\n  `batch({ calls: [{ tool: \"trace_state_rollback\", args: { task_id: \"...\", checkpoint: \"before-refactor\" } }] })`\n\n## Reading State\n- Read your state at any time via MCP Resource `trace://state/{task_id}` or\n  `batch({ calls: [{ tool: \"trace_state_get\", args: { task_id: \"...\" } }] })`.\nInitialize task state:\nbatch({\n  calls: [\n    {\n      tool: \"trace_state_init\",\n      args: {\n        task_id: \"fix-the-flaky-indexer-test-efceb923\",\n        goal: \"Fix the flaky indexer test\",\n        initial_plan: [\"reproduce\",\"isolate\",\"fix\"]\n      }\n    }\n  ]\n})"
+        }
+      }
+    ]
+  },
+  "state:{\"goal\":\"handle \\\"quoted\\\" input\",\"task_id\":\"t1\"}": {
+    "messages": [
+      {
+        "role": "user",
+        "content": {
+          "type": "text",
+          "text": "\n# SKILL.state Execution Protocol\n\nYou are operating with the trace-mcp State Engine. Instead of relying on quadratic conversation history, you maintain an explicit structured state.\n\n## How to call the state tools\nThe `trace_state_*` tools are **not advertised by the default preset** (`minimal`), so\n`tools/list` will usually not contain them. Do not call them directly unless you can see\nthem listed. Call them through `batch`, which is on every preset and dispatches any\nregistered tool by name:\n`batch({ calls: [{ tool: \"trace_state_patch\", args: { ... } }] })`\nEvery `trace_state_*` call below is written that way for that reason.\n\n## Two-Phase Execution Loop\nOn every execution cycle:\n1. **Action Phase**: Execute targeted code intelligence queries, edits, or tests (e.g. `get_symbol`, `find_usages`, `register_edit`).\n2. **State Patch Phase**: Atomically update your execution state with an RFC 7396 diff:\n   `batch({ calls: [{ tool: \"trace_state_patch\", args: { task_id: \"...\", patch: { ... } } }] })`\n   - Mark completed steps as `status: \"completed\"`.\n   - Update `active_step_id` and `next_action`.\n   - Record modified files in `working_context.modified_files`.\n   - Record key facts/discoveries in `facts.architecture_notes` or `facts.key_symbols`.\n\n## Checkpointing and Dead-End Recovery\n- Before initiating a risky or speculative refactoring, save a checkpoint:\n  `batch({ calls: [{ tool: \"trace_state_checkpoint\", args: { task_id: \"...\", label: \"before-refactor\" } }] })`\n- If an approach fails, immediately record the dead end and roll back:\n  `batch({ calls: [{ tool: \"trace_state_add_dead_end\", args: { task_id: \"...\", reason: \"Approach caused regression in X\" } }] })`\n  `batch({ calls: [{ tool: \"trace_state_rollback\", args: { task_id: \"...\", checkpoint: \"before-refactor\" } }] })`\n\n## Reading State\n- Read your state at any time via MCP Resource `trace://state/{task_id}` or\n  `batch({ calls: [{ tool: \"trace_state_get\", args: { task_id: \"...\" } }] })`.\nInitialize task state:\nbatch({\n  calls: [\n    {\n      tool: \"trace_state_init\",\n      args: {\n        task_id: \"t1\",\n        goal: \"handle \\\"quoted\\\" input\",\n        initial_plan: []\n      }\n    }\n  ]\n})"
+        }
+      }
+    ]
+  }
+}
