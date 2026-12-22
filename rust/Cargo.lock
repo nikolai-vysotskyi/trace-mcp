@@ -476,6 +476,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "trace-conformance"
+version = "3.48.1"
+dependencies = [
+ "clap",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "trace-core"
 version = "3.48.1"
 dependencies = [

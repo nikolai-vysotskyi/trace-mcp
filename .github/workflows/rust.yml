@@ -55,5 +55,12 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Build
         run: cargo build --workspace
+      - name: Conformance replay (golden wire fixtures)
+        run: |
+          cargo run --quiet -p trace-conformance -- replay \
+            --report target/conformance-replay-report.json
+          cargo run --quiet -p trace-conformance -- differential \
+            --recorded fixtures/wp-l/shared-repo-ts-recorded.json \
+            --report target/conformance-differential-report.json
       - name: Test
         run: cargo test --workspace

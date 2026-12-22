@@ -1,0 +1,26 @@
+{
+  "schema": "trace-mcp.perf-gate.v1",
+  "fixture": "fixtures/wp-l/shared-repo",
+  "corpus": {
+    "copies": 20
+  },
+  "runs": 3,
+  "queries_per_run": 12,
+  "query": {
+    "tool": "search",
+    "arguments": {
+      "query": "AuthService",
+      "limit": 10
+    }
+  },
+  "thresholds": {
+    "cold_index_speedup_min": 1.5,
+    "incremental_index_speedup_min": 1.5,
+    "query_p50_speedup_min": 1.0,
+    "server_rss_ratio_max": 0.5,
+    "cold_index_max_ms": 15000.0,
+    "incremental_index_max_ms": 5000.0,
+    "query_p95_max_ms": 250.0,
+    "server_rss_max_mb": 128.0
+  }
+}

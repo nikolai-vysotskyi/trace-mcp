@@ -1,0 +1,2552 @@
+{
+  "schema": "trace-mcp.differential-ts-recorded.v1",
+  "ts_version": "3.48.1",
+  "fixture": "wp-l/shared-repo",
+  "session": {
+    "initialize_response": {
+      "id": 1,
+      "jsonrpc": "2.0",
+      "result": {
+        "capabilities": {
+          "prompts": {
+            "listChanged": true
+          },
+          "resources": {
+            "listChanged": true
+          },
+          "tools": {
+            "listChanged": true
+          }
+        },
+        "instructions": "trace-mcp is a framework-aware code intelligence server for this project. Detected frameworks: none.\n\nTHE RULE (host tool names vary — `read`, `content-match`/grep, `glob` mean whatever yours are called):\n- Full-file `read` for discovery: not the move. Take `get_outline`, then pull the one symbol with `get_symbol`. Read the file directly only when you already have the outline and the span you want is a few lines — or the file is not code (.md/.json/.yaml/config), or you are about to edit it.\n- `content-match` or `glob` over source: not the move. `search` and `find_usages` resolve symbol kinds, imports, and call sites; a text scan cannot rank its hits and misses re-exports, aliases, and dynamic dispatch.\n\nIf you catch yourself thinking one of these, that is the signal to switch:\n- \"I already know the path, so one read is cheaper than a lookup.\" — knowing the path does not shrink the file. The lookup returns the symbol; the read returns everything around it.\n- \"The read tool's description says to use it when I know the file.\" — it was written for hosts without a symbol index. This project has one.\n- \"Three of these calls versus one built-in call.\" — what costs is tokens returned into context, not calls issued. `batch` sends up to 10 as one request.\n- \"This is a quick check, not exploration.\" — a quick check on a 500-line file still costs 500 lines; `get_symbol` costs the symbol.\n- \"I read this file already, re-reading is free.\" — it is not; call `get_outline` for a structure reminder instead.\n\nWHEN TO USE trace-mcp tools (tool descriptions carry the details):\n\nNavigation & search:\n- Find a function/class/method → `search` (add `fusion=true` for best ranking; `implements`/`extends` filter by interface)\n- Understand a file before editing → `get_outline`\n- Read one symbol's source → `get_symbol`\n- A symbol plus its imports → `get_context_bundle`\n- Quick keyword context → `get_feature_context`\n- Starting a task → `get_task_context`\n\nRelationships & impact:\n- What breaks if I change X → `get_change_impact`\n- Who calls this / what it calls → `get_call_graph`\n- All usages of a symbol → `find_usages`\n- Tests for a symbol/file → `get_tests_for`\n\nArchitecture & meta-analysis:\n- Implementations of an interface → `get_implementations`\n- Health, dead exports, hotspots → `self_audit`\n- Dead code → `get_dead_code` (`mode: \"exports_only\"` for exports)\n- Import cycles → `get_circular_imports`\n- Coupling → `get_coupling`\n\nToken optimization:\n- 2+ independent queries → `batch` ({ calls: [{ tool, args }, ...] }), up to 10 per request\n- `get_task_context` replaces spawning a subagent to explore — same context, one call, inside a token budget\n- Check waste → `get_optimization_report`; track savings → `get_session_stats`, `get_real_savings`\n\nEditing:\n- After every Edit/Write → `register_edit` { file_path } (reindexes just that file). If the reply carries `_duplication_warnings`, review them before continuing.\n- Before writing a new function/class → `check_duplication` { name, kind }\n- Delete → `remove_dead_code`. All dry-run by default: review, then re-call with `dry_run: false` (`confirm_large: true` past 20 files).\n- Same mechanical change 2+ times → `apply_codemod` { pattern, replacement, file_pattern }, not a run of edits.\n\nAnything not listed above is deferred, not missing: `load_tools` registers a tool for direct calls, `batch` dispatches one by name without registering it.\nStart with `get_project_map` (summary_only=true) to orient yourself.",
+        "protocolVersion": "2024-11-05",
+        "serverInfo": {
+          "description": "Precomputed code graph for AI agents: symbol search, file outlines, call graphs, and change-impact analysis, served instead of raw file reads. Not a distributed-tracing or logging server.",
+          "name": "trace",
+          "title": "Trace — Code Intelligence",
+          "version": "3.48.1",
+          "websiteUrl": "https://trace-mcp.com"
+        }
+      }
+    },
+    "tools_list_response": {
+      "id": 2,
+      "jsonrpc": "2.0",
+      "result": {
+        "tools": [
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": true
+            },
+            "description": "Get index status, statistics, health, and pipeline progress (indexing, summarization, embedding). Includes the session projectRoot; when the index is empty, next_steps names the empty root and points at list_projects + call_project_tool for other registered projects. Read-only, no side effects. Use to verify the index is ready before running queries. Returns JSON: { status, stats, projectRoot, next_steps?, config, warnings, pipelineProgress, embedding }.",
+            "inputSchema": {
+              "properties": {},
+              "type": "object"
+            },
+            "name": "get_index_health"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": false
+            },
+            "description": "Trigger (re)indexing of the project or a subdirectory. Mutates the local index (SQLite). Use after major file changes; for single-file updates prefer register_edit instead. The optional `postprocess` flag controls how much work runs after raw symbol extraction: \"full\" (default) does everything; \"minimal\" skips LSP enrichment + env-var scan + git history snapshots (~30-50% faster on warm CI runs); \"none\" also skips edge resolution and gives you raw symbols only. Idempotent — safe to re-run. Returns JSON: { status, totalFiles, indexed, skipped, errors, durationMs, postprocess }.",
+            "inputSchema": {
+              "properties": {
+                "force": {
+                  "description": "Skip hash check and reindex all files",
+                  "type": "boolean"
+                },
+                "path": {
+                  "description": "Subdirectory to index (default: project root)",
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                "postprocess": {
+                  "description": "Postprocess level. full = everything (default). minimal = skips LSP/env/snapshots. none = also skips edge resolution.",
+                  "enum": [
+                    "full",
+                    "minimal",
+                    "none"
+                  ],
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "name": "reindex"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": false
+            },
+            "description": "Notify trace-mcp that a file was edited. Reindexes the single file and invalidates search caches. Call after Edit/Write to keep index fresh — much lighter than full reindex. Also flags duplicate symbols — if `_duplication_warnings` appears, you may be recreating existing logic; review them. Each one is reported once per file, not on every edit; `check_duplication` re-asks. Mutates the index; idempotent. Returns JSON: { status, file, totalFiles, indexed, _duplication_warnings? }.",
+            "inputSchema": {
+              "properties": {
+                "file_path": {
+                  "description": "Relative path to the edited file",
+                  "maxLength": 512,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "file_path"
+              ],
+              "type": "object"
+            },
+            "name": "register_edit"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": true
+            },
+            "description": "Get project overview: detected frameworks, languages, file counts, structure. Read-only, no side effects. Call with summary_only=true at session start to orient yourself before diving into code. Use instead of manual ls/find. Returns JSON: { frameworks, languages, fileCount, symbolCount, structure }.",
+            "inputSchema": {
+              "properties": {
+                "summary_only": {
+                  "description": "Return only framework list + counts (default false)",
+                  "type": "boolean"
+                }
+              },
+              "type": "object"
+            },
+            "name": "get_project_map"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": true
+            },
+            "description": "List environment variable keys from .env files with inferred value types/formats. Never exposes actual values — only keys, types, and formats (url/email/ip/path/uuid/json/base64/csv/dsn/etc). Safe for secrets. Pass `redacted: true` with `file` for a line-by-line redacted view of one file (keys + type hints, no values, preserves order/comments). Returns JSON grouped by file: { [file]: [{ key, type, format, comment }] }.",
+            "inputSchema": {
+              "properties": {
+                "file": {
+                  "description": "Filter by specific .env file path",
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                "pattern": {
+                  "description": "Filter keys by pattern (e.g. \"DB_\" or \"REDIS\")",
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                "redacted": {
+                  "description": "Return a line-by-line redacted text view of the file (keys + type hints, no values). Requires `file`.",
+                  "type": "boolean"
+                }
+              },
+              "type": "object"
+            },
+            "name": "get_env_vars"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": true
+            },
+            "description": "Search symbols by name, kind, or text. Use instead of Grep for functions, classes, methods, variables. For raw text/comment search use search_text; for references to a known symbol use find_usages. Read-only. Returns JSON: { items: [{ symbol_id, name, kind, fqn, signature, file, line, score }], total, search_mode } — mode-specific shape when mode!=single. Supports `output_format: \"toon\"`.",
+            "inputSchema": {
+              "properties": {
+                "decorator": {
+                  "description": "Filter to symbols carrying this decorator/annotation/attribute",
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                "detail_level": {
+                  "description": "Output verbosity. \"minimal\" saves ~40-60% tokens (drops scores, fqn, signatures, summaries). Use to pick a candidate before get_symbol. Default: \"default\".",
+                  "enum": [
+                    "minimal",
+                    "default",
+                    "full"
+                  ],
+                  "type": "string"
+                },
+                "drill_from": {
+                  "description": "[mode=\"drill\"] File path or symbol_id to restrict results to.",
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                "extends": {
+                  "description": "Filter to classes/interfaces extending this name",
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                "file_pattern": {
+                  "description": "Filter by file path pattern",
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                "fusion": {
+                  "description": "Enable Signal Fusion — WRR ranking across lexical, structural, similarity, and identity channels. Weights come from `tune_weights`.",
+                  "type": "boolean"
+                },
+                "fuzzy": {
+                  "description": "Typo-tolerant search. Auto-enabled when exact search returns 0 results.",
+                  "type": "boolean"
+                },
+                "fuzzy_threshold": {
+                  "description": "[fuzzy] Min trigram similarity (default 0.3)",
+                  "maximum": 1,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "implements": {
+                  "description": "Filter to classes implementing this interface",
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                "kind": {
+                  "description": "Filter by symbol kind (class, method, function, etc.)",
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                "language": {
+                  "description": "Filter by language",
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                "limit": {
+                  "description": "Max results (default 20)",
+                  "maximum": 500,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "max_edit_distance": {
+                  "description": "[fuzzy] Max edit distance (default 3)",
+                  "maximum": 10,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "mode": {
+                  "description": "single (default): top-K. tiered: high/medium/low buckets. drill: scoped to drill_from. flat: raw FTS. get: exact lookup. Omit to auto-pick.",
+                  "enum": [
+                    "single",
+                    "tiered",
+                    "drill",
+                    "flat",
+                    "get"
+                  ],
+                  "type": "string"
+                },
+                "offset": {
+                  "description": "Offset for pagination",
+                  "maximum": 50000,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "output_format": {
+                  "description": "\"json\" (default) or \"toon\" (lossless, 30-60% fewer tokens). \"markdown\" behaves as json here.",
+                  "enum": [
+                    "json",
+                    "markdown",
+                    "toon"
+                  ],
+                  "type": "string"
+                },
+                "query": {
+                  "description": "Search query",
+                  "maxLength": 500,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "retriever": {
+                  "description": "Run one named retrieval algorithm instead of the mode dispatcher. Ignores mode/filters/fuzzy/fusion.",
+                  "enum": [
+                    "lexical",
+                    "semantic",
+                    "hybrid",
+                    "summary",
+                    "feeling_lucky",
+                    "graph_completion"
+                  ],
+                  "type": "string"
+                },
+                "semantic": {
+                  "description": "auto (default): hybrid if AI available. on: force hybrid. off: lexical-only. only: pure vector. Non-\"off\" needs an AI provider.",
+                  "enum": [
+                    "auto",
+                    "on",
+                    "off",
+                    "only"
+                  ],
+                  "type": "string"
+                },
+                "semantic_weight": {
+                  "description": "[semantic] 0 = lexical only, 0.5 = balanced (default), 1 = vector only.",
+                  "maximum": 1,
+                  "minimum": 0,
+                  "type": "number"
+                }
+              },
+              "required": [
+                "query"
+              ],
+              "type": "object"
+            },
+            "name": "search"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": true
+            },
+            "description": "Onboarding helper: shows top imported files, most connected symbols (PageRank), language stats, and example tool calls. Call this first when exploring an unfamiliar project. For a structured project map use get_project_map instead. Read-only. Returns JSON: { topFiles, topSymbols, languageStats, exampleQueries }.",
+            "inputSchema": {
+              "properties": {},
+              "type": "object"
+            },
+            "name": "suggest_queries"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": true
+            },
+            "description": "Look up a symbol by symbol_id or FQN and return its source code. Use instead of Read when you need one specific function/class/method — returns only the symbol, not the whole file. For multiple symbols at once, prefer get_context_bundle. Read-only. Returns JSON: { symbol_id, name, kind, fqn, signature, file, line_start, line_end, source }.",
+            "inputSchema": {
+              "properties": {
+                "fqn": {
+                  "description": "The fully qualified name to look up",
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                "max_lines": {
+                  "description": "Truncate source to this many lines (omit for full source)",
+                  "maximum": 10000,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "symbol_id": {
+                  "description": "The symbol_id to look up",
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                "verify_against_git": {
+                  "description": "Compare the indexed source against the current git HEAD slice; mismatches set `git_mismatch: true` in the response (index may be stale). Read-only. Silently skipped when git is unavailable or the file is untracked.",
+                  "type": "boolean"
+                }
+              },
+              "type": "object"
+            },
+            "name": "get_symbol"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": true
+            },
+            "description": "Get all symbols for a file (signatures only, no bodies) — cheaper than Read for understanding a file before editing. Follow up with get_symbol to read one symbol's source. `nested: true` expands large top-level symbols (default ≥100 LOC) into inner declarations, each carrying `parentId` + `depth` (max 3). Accepts project-relative or absolute file paths. For files in other registered projects, use call_project_tool. Read-only. Returns JSON: { path, language, symbols: [{ symbolId, name, kind, signature, lineStart, lineEnd, parentId?, depth? }] }. Supports `output_format: \"toon\"`.",
+            "inputSchema": {
+              "properties": {
+                "detail_level": {
+                  "description": "Output verbosity. \"minimal\" saves ~40-60% tokens (drops scores, fqn, signatures, summaries). Use to pick a candidate before get_symbol. Default: \"default\".",
+                  "enum": [
+                    "minimal",
+                    "default",
+                    "full"
+                  ],
+                  "type": "string"
+                },
+                "min_loc_for_nesting": {
+                  "description": "Minimum (line_end - line_start) for a top-level symbol to be expanded when nested=true. Default 100.",
+                  "maximum": 10000,
+                  "minimum": 10,
+                  "type": "integer"
+                },
+                "nested": {
+                  "description": "Walk the body of each top-level symbol past min_loc_for_nesting and emit inner declarations as extra rows carrying `parentId` + `depth`. Default false.",
+                  "type": "boolean"
+                },
+                "output_format": {
+                  "description": "\"json\" (default) or \"toon\" (lossless, 30-60% fewer tokens). \"markdown\" is unsupported here and behaves as json.",
+                  "enum": [
+                    "json",
+                    "markdown",
+                    "toon"
+                  ],
+                  "type": "string"
+                },
+                "path": {
+                  "description": "Relative file path from project root (or absolute path)",
+                  "maxLength": 512,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path"
+              ],
+              "type": "object"
+            },
+            "name": "get_outline"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": true
+            },
+            "description": "Full change impact report: risk score + mitigations, breaking change detection, enriched dependents (complexity, coverage, exports), module groups, affected tests, co-change hidden couplings. Pass symbol_ids to scope to changed symbols. Use before modifying code. For a quick risk score alone use assess_change_risk; for who-calls-what use get_call_graph. compact pages results; bundle recalls. Read-only. Returns JSON: { risk, dependents, affectedTests, breakingChanges, totalAffected }.",
+            "inputSchema": {
+              "properties": {
+                "bundle": {
+                  "description": "Handle; @N = page N.",
+                  "type": "string"
+                },
+                "compact": {
+                  "description": "Paged recall (opt-in).",
+                  "type": "boolean"
+                },
+                "decorator_filter": {
+                  "description": "Filter dependents to only those with this decorator/annotation/attribute (e.g. \"Route\", \"Transactional\", \"csrf_protect\")",
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                "depth": {
+                  "description": "Max traversal depth (default 3)",
+                  "maximum": 20,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "file_path": {
+                  "description": "Relative file path to analyze",
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                "fqn": {
+                  "description": "Fully qualified name to analyze (alternative to symbol_id)",
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                "max_dependents": {
+                  "description": "Cap on returned dependents (default 200)",
+                  "maximum": 5000,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "symbol_id": {
+                  "description": "Symbol ID to analyze",
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                "symbol_ids": {
+                  "description": "Diff-aware: only analyze impact of these specific symbols (e.g. from get_changed_symbols)",
+                  "items": {
+                    "maxLength": 512,
+                    "type": "string"
+                  },
+                  "maxItems": 50,
+                  "type": "array"
+                }
+              },
+              "type": "object"
+            },
+            "name": "get_change_impact"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": true
+            },
+            "description": "Find symbols related via co-location (same file), shared importers, and name similarity. Use when exploring a symbol to discover sibling code. For call-graph relationships use get_call_graph instead; for all usages use find_usages. Read-only. Returns JSON: { related: [{ symbol_id, name, kind, file, relation_type, score }] }.",
+            "inputSchema": {
+              "properties": {
+                "max_results": {
+                  "description": "Max results (default 20)",
+                  "maximum": 100,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "symbol_id": {
+                  "description": "Symbol ID to find related symbols for",
+                  "maxLength": 512,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "symbol_id"
+              ],
+              "type": "object"
+            },
+            "name": "get_related_symbols"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": true
+            },
+            "description": "Get a symbol's source code + its import dependencies + optional callers, packed within a token budget. Supports batch queries with shared-import deduplication. Use instead of chaining get_symbol calls. For a single symbol without imports, use get_symbol — lighter. Read-only. Returns JSON: { primary: [{ symbol_id, file, source }], imports: [{ file, source }], token_usage }.",
+            "inputSchema": {
+              "properties": {
+                "fqn": {
+                  "description": "Alternative: look up by FQN",
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                "include_callers": {
+                  "description": "Include who calls these symbols (default false)",
+                  "type": "boolean"
+                },
+                "output_format": {
+                  "description": "Output format (default json).",
+                  "enum": [
+                    "json",
+                    "markdown"
+                  ],
+                  "type": "string"
+                },
+                "symbol_id": {
+                  "description": "Single symbol ID",
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                "symbol_ids": {
+                  "description": "Batch: multiple symbol IDs",
+                  "items": {
+                    "maxLength": 512,
+                    "type": "string"
+                  },
+                  "maxItems": 20,
+                  "type": "array"
+                },
+                "token_budget": {
+                  "description": "Max tokens (default 8000)",
+                  "maximum": 100000,
+                  "minimum": 100,
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            },
+            "name": "get_context_bundle"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": true
+            },
+            "description": "Search code by keyword/topic → returns ranked source snippets within a token budget. Use when you need to READ actual code for a concept or feature. For structured task context with tests and entry points use get_task_context instead; for symbol metadata without source use search. Read-only. Returns JSON (default) or Markdown: { items: [{ symbol_id, name, file, source, score }], token_usage } | { content: \"...markdown...\" }. Supports `output_format: \"toon\"`. Capped by `memory.recall.timeoutMs` (default 5000ms); on timeout returns `{ items: [], token_usage, degraded: true }`.",
+            "inputSchema": {
+              "properties": {
+                "description": {
+                  "description": "Natural language description of the feature to find context for",
+                  "maxLength": 2000,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "detail_level": {
+                  "description": "Output verbosity. \"minimal\" saves ~40-60% tokens (drops scores, fqn, signatures, summaries). Use to pick a candidate before get_symbol. Default: \"default\".",
+                  "enum": [
+                    "minimal",
+                    "default",
+                    "full"
+                  ],
+                  "type": "string"
+                },
+                "output_format": {
+                  "description": "\"json\" (default, structured items), \"markdown\" (fenced code blocks, ~15-20% cheaper), or \"toon\" (lossless, 30-60% fewer tokens).",
+                  "enum": [
+                    "json",
+                    "markdown",
+                    "toon"
+                  ],
+                  "type": "string"
+                },
+                "token_budget": {
+                  "description": "Max tokens for assembled context (default 4000)",
+                  "maximum": 100000,
+                  "minimum": 100,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "description"
+              ],
+              "type": "object"
+            },
+            "name": "get_feature_context"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": true
+            },
+            "description": "All-in-one context for starting a dev task: execution paths, tests, entry points, adapted by task type. Use as your FIRST call when beginning any new task — replaces manual chaining of search → get_symbol → Read. For narrower feature-code lookup use get_feature_context instead. Read-only. Returns JSON (default) or Markdown.",
+            "inputSchema": {
+              "properties": {
+                "detail_level": {
+                  "description": "Output verbosity. \"minimal\" saves ~40-60% tokens (drops scores, fqn, signatures, summaries). Use to pick a candidate before get_symbol. Default: \"default\".",
+                  "enum": [
+                    "minimal",
+                    "default",
+                    "full"
+                  ],
+                  "type": "string"
+                },
+                "focus": {
+                  "description": "Context strategy: minimal (fast, essential only), broad (default, wide net), deep (follow full execution chains)",
+                  "enum": [
+                    "minimal",
+                    "broad",
+                    "deep"
+                  ],
+                  "type": "string"
+                },
+                "include_tests": {
+                  "description": "Include relevant test files (default true)",
+                  "type": "boolean"
+                },
+                "output_format": {
+                  "description": "\"json\" (default, structured fields) or \"markdown\" (single LLM-optimized document with code fences, ~15-20% cheaper).",
+                  "enum": [
+                    "json",
+                    "markdown"
+                  ],
+                  "type": "string"
+                },
+                "task": {
+                  "description": "Natural language description of the task",
+                  "maxLength": 2000,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "token_budget": {
+                  "description": "Max tokens (default 8000)",
+                  "maximum": 100000,
+                  "minimum": 100,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "task"
+              ],
+              "type": "object"
+            },
+            "name": "get_task_context"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": true
+            },
+            "description": "Find all references to a symbol or file (imports, calls, renders, dispatches). Use instead of Grep for symbol usages — semantic, not text matches. For raw text use search_text; for a bidirectional call graph use get_call_graph. Weakly-grounded `text_matched` edges into a name-colliding target are dropped by default (phantom god-node filter); `include_ambiguous_text_matched: true` keeps them. Read-only. Returns JSON: { references: [{ edge_type, resolution_tier, file, symbol }], total, truncated?, ambiguous_filtered? } — page caps at 50, `total` counts all.",
+            "inputSchema": {
+              "properties": {
+                "detail_level": {
+                  "description": "Output verbosity. \"minimal\" saves ~40-60% tokens (drops scores, fqn, signatures, summaries). Use to pick a candidate before get_symbol. Default: \"default\".",
+                  "enum": [
+                    "minimal",
+                    "default",
+                    "full"
+                  ],
+                  "type": "string"
+                },
+                "file_path": {
+                  "description": "File path to find references for",
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                "fqn": {
+                  "description": "Fully qualified name to find references for",
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                "include_ambiguous_text_matched": {
+                  "description": "Keep text_matched edges whose target name collides with >=3 other symbols (default false — they produce phantom god-nodes).",
+                  "type": "boolean"
+                },
+                "limit": {
+                  "description": "Max references returned (default 50).",
+                  "maximum": 1000,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "symbol_id": {
+                  "description": "Symbol ID to find references for",
+                  "maxLength": 512,
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "name": "find_usages"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": true
+            },
+            "description": "Build a bidirectional call graph centered on a symbol (who calls it + what it calls). Each branch keeps its direction: depth 2 = callers of callers, callees of callees. Use to understand control flow through a function. For flat list of all references use find_usages instead. Read-only. Returns JSON: { root: { symbol_id, name, calls: [...], called_by: [...] } }.",
+            "inputSchema": {
+              "properties": {
+                "depth": {
+                  "description": "Traversal depth on each side (default 2)",
+                  "maximum": 20,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "fqn": {
+                  "description": "Fully qualified name to center the graph on",
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                "symbol_id": {
+                  "description": "Symbol ID to center the graph on",
+                  "maxLength": 512,
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "name": "get_call_graph"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": true
+            },
+            "description": "Find test files/functions covering a given symbol or file. Understands test-to-source mapping, not just filename conventions. With symbol_id/fqn, narrows to tests that actually exercise it (direct_invocation, import_and_call, or text_match confidence tiers; default min_confidence is import_and_call). For project-wide coverage gaps use get_untested_symbols instead. Read-only. Returns JSON: { tests: [{ test_file, symbol_id, test_name, line, edge_type, confidence }], total, symbol_filtered?, fell_back_to_file_level? }.",
+            "inputSchema": {
+              "properties": {
+                "file_path": {
+                  "description": "File path to find tests for",
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                "fqn": {
+                  "description": "Fully qualified name to find tests for",
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                "min_confidence": {
+                  "description": "Minimum confidence when narrowing by symbol_id/fqn. Default: import_and_call. Ignored in file-level mode.",
+                  "enum": [
+                    "text_match",
+                    "import_and_call",
+                    "direct_invocation"
+                  ],
+                  "type": "string"
+                },
+                "symbol_id": {
+                  "description": "Symbol ID to find tests for",
+                  "maxLength": 512,
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "name": "get_tests_for"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": true
+            },
+            "description": "Find all classes that implement or extend a given interface or base class. Use when you know the interface name. For full hierarchy tree (ancestors + descendants) use get_type_hierarchy instead. Read-only. Returns JSON: { implementations: [{ symbol_id, name, kind, file, line }], total }.",
+            "inputSchema": {
+              "properties": {
+                "name": {
+                  "description": "Interface or base class name (e.g. UserRepositoryInterface)",
+                  "maxLength": 256,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "type": "object"
+            },
+            "name": "get_implementations"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": true
+            },
+            "description": "Dead code & coverage audit: dead exports, untested public symbols, heritage debt. Use as a one-shot health check combining dead exports + untested symbols + heritage debt. For individual checks use get_dead_code or get_untested_symbols separately. Read-only. Returns JSON: { deadExports, untestedSymbols, heritageDebt, summary }.",
+            "inputSchema": {
+              "properties": {},
+              "type": "object"
+            },
+            "name": "self_audit"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": true
+            },
+            "description": "Coupling analysis: afferent (Ca), efferent (Ce), instability index per file. Shows which modules are stable vs unstable. Use to identify fragile or overly-depended-on modules. For coupling changes over time use get_coupling_trend instead. Read-only. Returns JSON: [{ file, ca, ce, instability, assessment }]. Set `output_format: \"toon\"` for lossless, cheaper tabular encoding.",
+            "inputSchema": {
+              "properties": {
+                "assessment": {
+                  "description": "Filter by stability assessment",
+                  "enum": [
+                    "stable",
+                    "neutral",
+                    "unstable",
+                    "isolated"
+                  ],
+                  "type": "string"
+                },
+                "limit": {
+                  "description": "Max results (default: all)",
+                  "maximum": 500,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "output_format": {
+                  "description": "Output format: \"json\" (default), \"markdown\" (tool-specific), or \"toon\" (30-60% fewer tokens on tabular data).",
+                  "enum": [
+                    "json",
+                    "markdown",
+                    "toon"
+                  ],
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "name": "get_coupling"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": true
+            },
+            "description": "Find circular dependency chains in the import graph (Kosaraju SCC algorithm). Considers only import-typed edges (esm_imports / imports / py_imports / py_reexports); call, reference, member_of, and test_covers edges are NOT walked. Test files (paths matching tests/**, **/*.test.*, **/*.spec.*, **/__tests__/**) are excluded by default to suppress spurious test↔source cycles — pass include_tests: true to opt in. Use to detect and break dependency cycles. Read-only. Returns JSON: { total_cycles, cycles: [{ files, length }] }.",
+            "inputSchema": {
+              "properties": {
+                "include_tests": {
+                  "description": "Include test files in cycle detection. Default false — test paths are excluded because they routinely produce spurious cycles (test imports source, indexer adds a reverse edge into the fixture).",
+                  "type": "boolean"
+                }
+              },
+              "type": "object"
+            },
+            "name": "get_circular_imports"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": true
+            },
+            "description": "File complexity over git history: cyclomatic complexity at past commits. Shows if a file is getting more or less complex. Requires git. Use to track whether a file is improving or degrading. For current snapshot use get_complexity_report; for symbol-level trends use get_symbol_complexity_trend. Read-only. Returns JSON: { file, snapshots: [{ commit, date, complexity }] }.",
+            "inputSchema": {
+              "properties": {
+                "file_path": {
+                  "description": "File path to analyze",
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                "snapshots": {
+                  "description": "Number of historical snapshots (default: 5)",
+                  "maximum": 20,
+                  "minimum": 2,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "file_path"
+              ],
+              "type": "object"
+            },
+            "name": "get_complexity_trend"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": true
+            },
+            "description": "File coupling over git history: Ca/Ce/instability at past commits. Shows if a module is stabilizing or destabilizing. Requires git. Use to track module stability over time. For current coupling snapshot use get_coupling instead. Read-only. Returns JSON: { file, snapshots: [{ commit, date, ca, ce, instability }] }.",
+            "inputSchema": {
+              "properties": {
+                "file_path": {
+                  "description": "File path to analyze",
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                "since_days": {
+                  "description": "Analyze last N days (default: 90)",
+                  "maximum": 9007199254740991,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "snapshots": {
+                  "description": "Number of historical snapshots (default: 6)",
+                  "maximum": 20,
+                  "minimum": 2,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "file_path"
+              ],
+              "type": "object"
+            },
+            "name": "get_coupling_trend"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": true
+            },
+            "description": "Single symbol complexity over git history: cyclomatic, nesting, params, lines at past commits. Requires git. Use to track a specific function's complexity evolution. For file-level trends use get_complexity_trend instead. Read-only. Returns JSON: { symbol_id, snapshots: [{ commit, date, cyclomatic, nesting, params, lines }] }.",
+            "inputSchema": {
+              "properties": {
+                "since_days": {
+                  "description": "Analyze last N days (default: all history)",
+                  "maximum": 9007199254740991,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "snapshots": {
+                  "description": "Number of historical snapshots (default: 6)",
+                  "maximum": 20,
+                  "minimum": 2,
+                  "type": "integer"
+                },
+                "symbol_id": {
+                  "description": "Symbol ID to analyze (from search or outline)",
+                  "maxLength": 512,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "symbol_id"
+              ],
+              "type": "object"
+            },
+            "name": "get_symbol_complexity_trend"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": true
+            },
+            "description": "Check if a function/class name already exists before creating it. Pass `name` when planning new code, or `symbol_id` to check an existing symbol against others (excluded from its own results). `exclude_symbol_id` suppresses known matches. Score ≥0.7 means high likelihood of duplication — review before proceeding. Read-only. Returns JSON: { duplicates: [{ symbol_id, name, file, score }], hasDuplication }.",
+            "inputSchema": {
+              "properties": {
+                "exclude_symbol_id": {
+                  "anyOf": [
+                    {
+                      "maxLength": 512,
+                      "type": "string"
+                    },
+                    {
+                      "items": {
+                        "maxLength": 512,
+                        "type": "string"
+                      },
+                      "maxItems": 50,
+                      "type": "array"
+                    }
+                  ],
+                  "description": "Suppress specific symbol(s) from results — e.g. exclude a known canonical match when checking before adding a sibling symbol."
+                },
+                "kind": {
+                  "description": "Symbol kind to narrow search (default: function)",
+                  "enum": [
+                    "function",
+                    "class",
+                    "method",
+                    "interface",
+                    "type_alias",
+                    "enum"
+                  ],
+                  "type": "string"
+                },
+                "name": {
+                  "description": "Function/class name to check (when symbol_id not available)",
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                "symbol_id": {
+                  "description": "Existing symbol ID to check for duplicates (auto-excluded from its own results)",
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                "threshold": {
+                  "description": "Minimum similarity score to report (default: 0.60)",
+                  "maximum": 1,
+                  "minimum": 0.3,
+                  "type": "number"
+                }
+              },
+              "type": "object"
+            },
+            "name": "check_duplication"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": true
+            },
+            "description": "Dead code detection. Modes: \"multi-signal\" (default) combines import graph, call graph, and barrel-export analysis with confidence scores; \"reachability\" runs forward BFS from auto-detected entry points — stricter when entry points are enumerable; \"exports_only\" is the fast export-keyword-only scan. Pass entry_points for custom roots. To remove detected code use remove_dead_code. Read-only. Returns JSON: { dead_symbols: [{ symbol_id, name, file, confidence, signals }], total }.",
+            "inputSchema": {
+              "properties": {
+                "entry_points": {
+                  "description": "[reachability mode] Extra entry-point file paths (repo-relative)",
+                  "items": {
+                    "maxLength": 512,
+                    "type": "string"
+                  },
+                  "maxItems": 200,
+                  "type": "array"
+                },
+                "file_pattern": {
+                  "description": "Filter by file glob pattern (e.g. \"src/tools/%\")",
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                "limit": {
+                  "description": "Max results (default: 25, or 100 for exports_only)",
+                  "maximum": 500,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "mode": {
+                  "description": "Detection algorithm (default: multi-signal)",
+                  "enum": [
+                    "multi-signal",
+                    "reachability",
+                    "exports_only"
+                  ],
+                  "type": "string"
+                },
+                "threshold": {
+                  "description": "[multi-signal mode] Min confidence to report (default: 0.5 = at least 2 of 3 signals)",
+                  "maximum": 1,
+                  "minimum": 0,
+                  "type": "number"
+                }
+              },
+              "type": "object"
+            },
+            "name": "get_dead_code"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": true
+            },
+            "description": "Scan project files for OWASP Top-10 vulnerabilities (SQLi, XSS, command injection, path traversal, hardcoded secrets, insecure crypto, open redirects, SSRF — reported with CWE IDs). Skips test files. Low-confidence findings are held back by default and counted in suppressed_low_confidence — pass include_low_confidence to see them. For data-flow analysis use taint_analysis. Read-only. Returns JSON: { findings: [{ rule, severity, cwe, file, line, message }], total, summary, suppressed_low_confidence }.",
+            "inputSchema": {
+              "properties": {
+                "include_low_confidence": {
+                  "description": "Also report weakly-grounded \"low\" confidence findings (default: false — the main scanner-noise source).",
+                  "type": "boolean"
+                },
+                "output_format": {
+                  "description": "\"json\" (default, native finding shape) or \"sarif\" (2.1.0 log) for GitHub/GitLab/Azure code-scanning ingestion.",
+                  "enum": [
+                    "json",
+                    "sarif"
+                  ],
+                  "type": "string"
+                },
+                "rules": {
+                  "description": "Rules to apply (use [\"all\"] for full scan)",
+                  "items": {
+                    "enum": [
+                      "sql_injection",
+                      "xss",
+                      "command_injection",
+                      "path_traversal",
+                      "hardcoded_secrets",
+                      "insecure_crypto",
+                      "open_redirect",
+                      "ssrf",
+                      "all"
+                    ],
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "scope": {
+                  "description": "Directory to scan (default: whole project)",
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                "severity_threshold": {
+                  "description": "Minimum severity to report (default: low)",
+                  "enum": [
+                    "critical",
+                    "high",
+                    "medium",
+                    "low"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "rules"
+              ],
+              "type": "object"
+            },
+            "name": "scan_security"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": true
+            },
+            "description": "Detect performance & design antipatterns: N+1 queries, missing eager loading, unbounded queries, event listener leaks, circular ORM association cycles, missing FK indexes, memory leaks, god classes (>=25 methods or >=500 LOC), long methods (>=60 LOC), long parameter lists (>=6), deep nesting (>=5). ORM-scoped signals need an active ORM plugin; size/complexity detectors run on every symbol. For import cycles use get_circular_imports; for TODOs/debug artifacts use scan_code_smells; for security use scan_security. Read-only. Returns JSON: { findings: [{ category, severity, file, line, message, suggestion }], total }.",
+            "inputSchema": {
+              "properties": {
+                "category": {
+                  "description": "Antipattern categories to check (default: all)",
+                  "items": {
+                    "enum": [
+                      "n_plus_one_risk",
+                      "missing_eager_load",
+                      "unbounded_query",
+                      "event_listener_leak",
+                      "circular_dependency",
+                      "missing_index",
+                      "memory_leak",
+                      "god_class",
+                      "long_method",
+                      "long_parameter_list",
+                      "deep_nesting"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "file_pattern": {
+                  "description": "Filter to files matching this pattern",
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                "limit": {
+                  "description": "Max findings to return (default: 100)",
+                  "maximum": 500,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "output_format": {
+                  "description": "\"json\" (default, native finding shape) or \"sarif\" (2.1.0 log) for code-scanning ingestion.",
+                  "enum": [
+                    "json",
+                    "sarif"
+                  ],
+                  "type": "string"
+                },
+                "severity_threshold": {
+                  "description": "Minimum severity to report (default: low)",
+                  "enum": [
+                    "critical",
+                    "high",
+                    "medium",
+                    "low"
+                  ],
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "name": "detect_antipatterns"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": true
+            },
+            "description": "Get complexity metrics (cyclomatic, max nesting, param count) for symbols in a file or across the project. Use to identify complex code before refactoring. For historical trends use get_complexity_trend instead. Read-only. Returns JSON: { symbols: [{ symbol_id, name, kind, file, line, cyclomatic, max_nesting, param_count }], total }. Set `output_format: \"toon\"` for lossless, cheaper tabular encoding.",
+            "inputSchema": {
+              "properties": {
+                "file_path": {
+                  "description": "File path to report on (omit for project-wide top complex symbols)",
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                "limit": {
+                  "description": "Max results (default: 30)",
+                  "maximum": 200,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "min_cyclomatic": {
+                  "description": "Min cyclomatic complexity to include (default: 1 for file, 5 for project)",
+                  "maximum": 9007199254740991,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "output_format": {
+                  "description": "Output format: \"json\" (default), \"markdown\" (tool-specific), or \"toon\" (30-60% fewer tokens on tabular data).",
+                  "enum": [
+                    "json",
+                    "markdown",
+                    "toon"
+                  ],
+                  "type": "string"
+                },
+                "sort_by": {
+                  "description": "Sort by metric (default: cyclomatic)",
+                  "enum": [
+                    "cyclomatic",
+                    "nesting",
+                    "params"
+                  ],
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "name": "get_complexity_report"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": true
+            },
+            "description": "Pre-rename collision detection: checks the symbol's own file and all importing files for existing symbols with the target name. Use before apply_rename to verify safety. Read-only (does not modify files). Returns JSON: { safe, conflicts: [{ symbol_id, name, file }] }.",
+            "inputSchema": {
+              "properties": {
+                "symbol_id": {
+                  "description": "Symbol ID to rename",
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                "target_name": {
+                  "description": "Proposed new name",
+                  "maxLength": 256,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "symbol_id",
+                "target_name"
+              ],
+              "type": "object"
+            },
+            "name": "check_rename"
+          },
+          {
+            "annotations": {
+              "destructiveHint": true,
+              "idempotentHint": false,
+              "openWorldHint": false,
+              "readOnlyHint": false
+            },
+            "description": "Safely remove a dead symbol from its file. Verifies the symbol is actually dead (multi-signal detection or zero incoming edges) before removal. Warns about orphaned imports in other files. Dry-run by default — preview the plan, then re-call with dry_run: false to apply. Destructive when applied — deletes code from source files. Use get_dead_code first to identify candidates. Returns JSON: { success, removed: { symbol_id, file }, orphanedImports }.",
+            "inputSchema": {
+              "properties": {
+                "dry_run": {
+                  "default": true,
+                  "description": "Preview changes without applying (default: true). Set to false to apply.",
+                  "type": "boolean"
+                },
+                "symbol_id": {
+                  "description": "Symbol ID to remove (from get_dead_code results)",
+                  "maxLength": 512,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "symbol_id"
+              ],
+              "type": "object"
+            },
+            "name": "remove_dead_code"
+          },
+          {
+            "annotations": {
+              "destructiveHint": true,
+              "idempotentHint": false,
+              "openWorldHint": false,
+              "readOnlyHint": false
+            },
+            "description": "Structural (AST-aware) or regex find-and-replace across files. Default engine \"auto\": ast-grep patterns (e.g. \"foo($$$ARGS)\") match syntactically on .ts/.tsx/.js/.jsx — strings/comments untouched; plain regex falls back to the text engine. Dry-run by default (preview with engine_used); re-call with dry_run=false to apply. Potentially destructive — always preview first. Returns JSON: { success, engine_used, dry_run, matches, files_modified, total_replacements, total_files }.",
+            "inputSchema": {
+              "properties": {
+                "confirm_large": {
+                  "description": "Required when >20 files affected. Acknowledges large-scale change.",
+                  "type": "boolean"
+                },
+                "dry_run": {
+                  "default": true,
+                  "description": "Preview changes without writing (default: true). Set to false to apply.",
+                  "type": "boolean"
+                },
+                "engine": {
+                  "description": "Engine: \"auto\" (default, AST for ast-grep patterns on supported files, else regex), \"ast\" (force), \"regex\" (force).",
+                  "enum": [
+                    "auto",
+                    "ast",
+                    "regex"
+                  ],
+                  "type": "string"
+                },
+                "file_pattern": {
+                  "description": "Glob pattern for files to scan (e.g. \"tests/**/*.test.ts\", \"src/**/*.py\")",
+                  "maxLength": 512,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "filter_content": {
+                  "description": "Only process files containing this substring (narrows scope)",
+                  "maxLength": 500,
+                  "type": "string"
+                },
+                "multiline": {
+                  "description": "Regex engine only: multiline mode (dot matches newlines, patterns span lines)",
+                  "type": "boolean"
+                },
+                "pattern": {
+                  "description": "Pattern to match: ast-grep pattern (e.g. \"foo($$$ARGS)\") for the AST engine, or a JS regex for the text engine.",
+                  "maxLength": 1000,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "replacement": {
+                  "description": "Replacement template. AST engine: metavariables ($A, $$$ARGS, or $1/$2). Regex engine: $1, $2 capture groups.",
+                  "maxLength": 1000,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "pattern",
+                "replacement",
+                "file_pattern"
+              ],
+              "type": "object"
+            },
+            "name": "apply_codemod"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": true
+            },
+            "description": "Full-text search across all indexed files. Supports regex, glob file patterns, language filter. Use for finding strings, comments, TODOs, config values, error messages — anything not captured as a symbol. Skips .env files: secret values are never searched or returned, use get_env_vars for env keys. For symbol search (functions, classes) use search instead. Read-only. Returns JSON: { files: [{ file, language, hits: [{ line, column, match, context }] }], total_matches } — hits grouped per file, so a long path is paid once. Pass `grouping: \"flat\"` for the ungrouped matches[] shape.",
+            "inputSchema": {
+              "properties": {
+                "case_sensitive": {
+                  "description": "Case-sensitive search (default false)",
+                  "type": "boolean"
+                },
+                "context_lines": {
+                  "description": "Lines of context before/after each match (default 0 — set higher if you need surrounding code)",
+                  "maximum": 10,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "file_pattern": {
+                  "description": "Glob filter, e.g. \"src/**/*.ts\"",
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                "grouping": {
+                  "default": "by_file",
+                  "description": "Payload shape. \"by_file\" (default) groups hits per file, so a long path is paid once; \"flat\" is a single matches[] array.",
+                  "enum": [
+                    "flat",
+                    "by_file"
+                  ],
+                  "type": "string"
+                },
+                "is_regex": {
+                  "description": "Treat query as regex (default false)",
+                  "type": "boolean"
+                },
+                "language": {
+                  "description": "Filter by language (e.g. \"typescript\", \"python\")",
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                "max_results": {
+                  "description": "Max matches to return (default 50)",
+                  "maximum": 200,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "query": {
+                  "description": "Search string or regex pattern",
+                  "maxLength": 1000,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "timeout_ms": {
+                  "description": "Wall-clock budget in ms — caps a catastrophic-backtracking regex. Default 2000; 0 disables.",
+                  "maximum": 30000,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "query"
+              ],
+              "type": "object"
+            },
+            "name": "search_text"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": true
+            },
+            "description": "Heuristic bug-risk triage: ranks files by git churn, fix-commit ratio, complexity, coupling, PageRank, and author count — a prioritization heuristic, NOT a validated predictor (calibration notes in the response's _methodology field). Cached 1h; refresh=true to recompute. Requires git. Use to prioritize where to look, not to certify a file as buggy. For complexity+churn only use get_risk_hotspots, for one file's trend over time get_file_health_timeline. Read-only. Returns JSON: { predictions: [{ file, score, risk, confidence_level, signals }], total }.",
+            "inputSchema": {
+              "properties": {
+                "file_pattern": {
+                  "description": "Filter files containing this substring",
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                "limit": {
+                  "description": "Max results (default: 50)",
+                  "maximum": 200,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "min_score": {
+                  "description": "Min bug probability score to include (default: 0)",
+                  "maximum": 1,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "refresh": {
+                  "description": "Force recomputation (default: false)",
+                  "type": "boolean"
+                }
+              },
+              "type": "object"
+            },
+            "name": "predict_bugs"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": true
+            },
+            "description": "Per-module tech debt score (A–F grade) combining: complexity, coupling instability, test coverage gaps, and git churn. Includes actionable recommendations. Use for architecture review and prioritizing cleanup. Read-only. Returns JSON: { modules: [{ module, grade, score, factors, recommendations }] }.",
+            "inputSchema": {
+              "properties": {
+                "module": {
+                  "description": "Focus on a specific module path (e.g. \"src/tools\")",
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                "refresh": {
+                  "description": "Force recomputation (default: false)",
+                  "type": "boolean"
+                }
+              },
+              "type": "object"
+            },
+            "name": "get_tech_debt"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": true
+            },
+            "description": "Before modifying a file or symbol, predict risk level (low/medium/high/critical) with contributing factors and recommended mitigations. Combines blast radius, complexity, git churn, test coverage, and coupling. Use as a quick risk check. For full impact report with affected tests and dependents use get_change_impact instead. Read-only. Returns JSON: { risk, level, factors: [{ name, value }], mitigations }.",
+            "inputSchema": {
+              "properties": {
+                "file_path": {
+                  "description": "File path to assess",
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                "symbol_id": {
+                  "description": "Symbol ID to assess",
+                  "maxLength": 512,
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "name": "assess_change_risk"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": true
+            },
+            "description": "List all detected monorepo workspaces with file counts, symbol counts, and languages. Returns dependency graph between workspaces showing cross-workspace imports. Use for monorepo structure overview. For impact of changes on other workspaces use get_cross_workspace_impact instead. Read-only. Returns JSON: { workspaces: [{ name, files, symbols, languages }], dependencies }.",
+            "inputSchema": {
+              "properties": {
+                "include_dependencies": {
+                  "description": "Include cross-workspace dependency graph (default: true)",
+                  "type": "boolean"
+                }
+              },
+              "type": "object"
+            },
+            "name": "get_workspace_map"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": true
+            },
+            "description": "Map a git diff to affected symbols (functions, classes, methods), for PR review. If \"since\" is omitted, auto-detects main/master as the base. Requires git. For full branch comparison with risk assessment use compare_branches instead. Read-only. Returns JSON: { changes: [{ symbol_id, name, kind, file, changeType }], total }. Set `output_format: \"toon\"` for lossless, cheaper tabular encoding.",
+            "inputSchema": {
+              "properties": {
+                "include_blast_radius": {
+                  "description": "Include blast radius for each changed symbol (default false)",
+                  "type": "boolean"
+                },
+                "max_blast_depth": {
+                  "description": "Max blast radius traversal depth (default 3)",
+                  "maximum": 10,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "output_format": {
+                  "description": "Output format: \"json\" (default), \"markdown\" (tool-specific), or \"toon\" (30-60% fewer tokens on tabular data).",
+                  "enum": [
+                    "json",
+                    "markdown",
+                    "toon"
+                  ],
+                  "type": "string"
+                },
+                "since": {
+                  "description": "Git ref to compare from (SHA, branch, tag). If omitted, auto-detects main/master merge-base",
+                  "maxLength": 256,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "until": {
+                  "description": "Git ref to compare to (default: HEAD)",
+                  "maxLength": 256,
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "name": "get_changed_symbols"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": true
+            },
+            "description": "Build a Control Flow Graph (CFG) for a function/method: if/else branches, loops, try/catch, returns, throws. Shows logical paths through the code. Outputs Mermaid diagram, ASCII, or JSON. Use to understand branching logic before modifying complex functions. For call-level graph (who calls whom) use get_call_graph instead. Read-only. Returns Mermaid/ASCII/JSON: { nodes, edges, entryPoint, exitPoints }.",
+            "inputSchema": {
+              "properties": {
+                "format": {
+                  "description": "Output format (default: mermaid)",
+                  "enum": [
+                    "json",
+                    "mermaid",
+                    "ascii"
+                  ],
+                  "type": "string"
+                },
+                "fqn": {
+                  "description": "Fully qualified name of the function/method",
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                "simplify": {
+                  "description": "Collapse sequential statements (default: true)",
+                  "type": "boolean"
+                },
+                "symbol_id": {
+                  "description": "Symbol ID of the function/method",
+                  "maxLength": 512,
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "name": "get_control_flow"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": true
+            },
+            "description": "Run configurable quality gate checks (complexity, coupling, circular imports, dead exports, tech debt, security, antipatterns, code smells). Designed for CI / pre-commit verification. Read-only. With no gates configured, returns `NO_GATES_CONFIGURED` with a `_warnings` advisory — never a misleading `PASS`. Pass `use_default_gates: true` for a conservative built-in ruleset. Returns JSON: { gates, summary: { result: \"PASS\"|\"FAIL\"|\"WARNING\"|\"NO_GATES_CONFIGURED\", ... }, _warnings?, _defaults_used? }.",
+            "inputSchema": {
+              "properties": {
+                "config": {
+                  "description": "Inline config overrides (merged with project config)",
+                  "properties": {
+                    "fail_on": {
+                      "enum": [
+                        "error",
+                        "warning",
+                        "none"
+                      ],
+                      "type": "string"
+                    },
+                    "rules": {
+                      "additionalProperties": {
+                        "properties": {
+                          "severity": {
+                            "enum": [
+                              "error",
+                              "warning"
+                            ],
+                            "type": "string"
+                          },
+                          "threshold": {
+                            "type": [
+                              "number",
+                              "string"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "threshold"
+                        ],
+                        "type": "object"
+                      },
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "type": "object"
+                },
+                "output_format": {
+                  "description": "\"json\" (default, native gate report) or \"sarif\" (2.1.0 log, warning/error gates only) for code-scanning ingestion.",
+                  "enum": [
+                    "json",
+                    "sarif"
+                  ],
+                  "type": "string"
+                },
+                "scope": {
+                  "description": "Scope: \"project\" (all) or \"changed\" (git diff). Default: project",
+                  "enum": [
+                    "project",
+                    "changed"
+                  ],
+                  "type": "string"
+                },
+                "since": {
+                  "description": "Git ref for \"changed\" scope (e.g. \"main\")",
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                "use_default_gates": {
+                  "description": "Opt-in to the conservative built-in ruleset when no `quality_gates` config / inline `config.rules` exist. Default false — otherwise returns `NO_GATES_CONFIGURED`.",
+                  "type": "boolean"
+                }
+              },
+              "type": "object"
+            },
+            "name": "check_quality_gates"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": true
+            },
+            "description": "Execute type-checker (tsc, mypy, pyright) and map errors to enclosing AST symbols. Read-only.",
+            "inputSchema": {
+              "properties": {
+                "checker": {
+                  "description": "Checker (tsc, mypy, pyright)",
+                  "enum": [
+                    "tsc",
+                    "mypy",
+                    "pyright"
+                  ],
+                  "type": "string"
+                },
+                "file_path": {
+                  "description": "Filter by file path",
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                "max_files": {
+                  "description": "Max files reported",
+                  "maximum": 9007199254740991,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "max_per_file": {
+                  "description": "Max errors per file",
+                  "maximum": 9007199254740991,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "reduce_output": {
+                  "description": "Shrink long output to a receipt",
+                  "type": "boolean"
+                },
+                "timeout_ms": {
+                  "description": "Timeout in ms",
+                  "maximum": 9007199254740991,
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            },
+            "name": "get_diagnostics"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": false
+            },
+            "description": "Mine Claude Code / Claw Code session logs for architectural decisions, tech choices, bug root causes, and preferences. Strategies: \"regex\" (default, free, ~20-40% recall), \"llm\" (higher recall, costs tokens), \"hybrid\" (regex + LLM safety net). Skips already-mined sessions unless force=true. Mutates the decision store; idempotent. Returns JSON: { mined, decisions_extracted, sessions_processed, strategy?, llm_sessions?, llm_decisions_extracted? }.",
+            "inputSchema": {
+              "properties": {
+                "force": {
+                  "description": "Re-mine already processed sessions (default: false)",
+                  "type": "boolean"
+                },
+                "incremental_cursor": {
+                  "description": "Per-call override for `memory.mining.incrementalCursor`. true (default) reuses byte-offset cursors for appended turns; false falls back to legacy mined/unmined semantics.",
+                  "type": "boolean"
+                },
+                "min_confidence": {
+                  "description": "Legacy reject floor — drops decisions below this. Superseded by reject_threshold; kept for back-compat.",
+                  "maximum": 1,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "project_root": {
+                  "description": "Only mine sessions for this project path (default: all projects)",
+                  "maxLength": 1024,
+                  "type": "string"
+                },
+                "reject_threshold": {
+                  "description": "Reject floor (default: config decisions.reject_threshold, fallback 0.45). Decisions in [reject_threshold, review_threshold) queue for review; below it, dropped.",
+                  "maximum": 1,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "review_threshold": {
+                  "description": "Auto-approve cutoff (default: config decisions.review_threshold, fallback 0.75). Decisions ≥ this enter the active graph immediately.",
+                  "maximum": 1,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "strategy": {
+                  "description": "Extraction strategy: regex (default, free/fast/low recall), llm (AI provider, costs tokens, higher recall), hybrid (regex + LLM safety net). Falls back to regex with a warning if no AI provider is configured.",
+                  "enum": [
+                    "regex",
+                    "llm",
+                    "hybrid"
+                  ],
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "name": "mine_sessions"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": false,
+              "openWorldHint": false,
+              "readOnlyHint": false
+            },
+            "description": "Live agent write into the decision knowledge graph. Confidence-scores the input and routes it through the memoir review queue: high-confidence rows enter the active graph immediately, mid-confidence rows queue for human approval, low-confidence rows are dropped without persistence. Per-session dedup + rate-limit. Use during a session to capture decisions in real time. For manual high-confidence writes use add_decision; for post-hoc extraction from session logs use mine_sessions. Returns JSON: { id, review_status, confidence, deduplicated? }.",
+            "inputSchema": {
+              "properties": {
+                "content": {
+                  "description": "Full decision text — reasoning, context, tradeoffs",
+                  "maxLength": 5000,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "file_path": {
+                  "description": "File path this decision is about",
+                  "maxLength": 1024,
+                  "type": "string"
+                },
+                "git_branch": {
+                  "anyOf": [
+                    {
+                      "maxLength": 256,
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Git branch this decision belongs to. Omit to auto-detect, or pass null to make it branch-agnostic."
+                },
+                "service_name": {
+                  "description": "Subproject name this decision is about (e.g., \"auth-api\", \"user-service\")",
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                "session_id": {
+                  "description": "Session identifier for dedup/rate-limit (default: \"_default\")",
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                "symbol_id": {
+                  "description": "Symbol FQN this decision is about (e.g., \"src/auth/provider.ts::AuthProvider#class\")",
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                "tags": {
+                  "description": "Tags for categorization (e.g., [\"auth\", \"security\"])",
+                  "items": {
+                    "maxLength": 64,
+                    "type": "string"
+                  },
+                  "maxItems": 20,
+                  "type": "array"
+                },
+                "title": {
+                  "description": "Short summary of the decision",
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": {
+                  "description": "Decision type",
+                  "enum": [
+                    "architecture_decision",
+                    "tech_choice",
+                    "bug_root_cause",
+                    "preference",
+                    "tradeoff",
+                    "discovery",
+                    "convention"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "title",
+                "content",
+                "type"
+              ],
+              "type": "object"
+            },
+            "name": "remember_decision"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": true
+            },
+            "description": "Query the decision knowledge graph. Filter by type, subproject, code symbol, file path, tag, or time — answers \"why was this architecture chosen?\" with the actual decision record. Defaults to approved decisions; use include_pending or review_status for other tiers. Read-only. Returns JSON: { decisions: [{ id, title, type, content, tags, review_status, cluster_ids? }], clusters_summary?, total_results }. Supports `output_format: \"toon\"`.",
+            "inputSchema": {
+              "properties": {
+                "as_of": {
+                  "description": "Only decisions active at this ISO timestamp",
+                  "maxLength": 30,
+                  "type": "string"
+                },
+                "file_path": {
+                  "description": "Filter by linked file path",
+                  "maxLength": 1024,
+                  "type": "string"
+                },
+                "git_branch": {
+                  "description": "Branch filter: \"current\" (default), \"all\", or a branch name",
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                "include_invalidated": {
+                  "description": "Include invalidated decisions (default: false)",
+                  "type": "boolean"
+                },
+                "include_pending": {
+                  "description": "Also return pending review-queue decisions (default: approved only)",
+                  "type": "boolean"
+                },
+                "index_only": {
+                  "description": "Omit full `content` (default false) — pick ids cheaply, then pull content with `get_decision`",
+                  "type": "boolean"
+                },
+                "limit": {
+                  "description": "Max results (default: 50)",
+                  "maximum": 100,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "order_by": {
+                  "description": "Result ordering: \"recency\" (default), \"created_at\", or \"heat\" (popular + fresh; falls back to recency when disabled)",
+                  "enum": [
+                    "recency",
+                    "heat",
+                    "created_at"
+                  ],
+                  "type": "string"
+                },
+                "output_format": {
+                  "description": "Output format: \"json\" (default), \"markdown\" (tool-specific), or \"toon\" (30-60% fewer tokens on tabular data).",
+                  "enum": [
+                    "json",
+                    "markdown",
+                    "toon"
+                  ],
+                  "type": "string"
+                },
+                "review_status": {
+                  "description": "Restrict to one review tier (\"pending\" = review queue; overrides default)",
+                  "enum": [
+                    "pending",
+                    "approved",
+                    "rejected"
+                  ],
+                  "type": "string"
+                },
+                "search": {
+                  "description": "Full-text search query (FTS5 with porter stemming)",
+                  "maxLength": 500,
+                  "type": "string"
+                },
+                "service_name": {
+                  "description": "Filter by subproject name (e.g., \"auth-api\")",
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                "symbol_id": {
+                  "description": "Filter by linked symbol FQN",
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                "tag": {
+                  "description": "Filter by tag",
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                "type": {
+                  "description": "Filter by decision type",
+                  "enum": [
+                    "architecture_decision",
+                    "tech_choice",
+                    "bug_root_cause",
+                    "preference",
+                    "tradeoff",
+                    "discovery",
+                    "convention"
+                  ],
+                  "type": "string"
+                },
+                "verification": {
+                  "description": "Filter by verification verdict (implies verify=true): \"stale\" or \"ok\"",
+                  "enum": [
+                    "ok",
+                    "symbol_missing",
+                    "code_changed",
+                    "stale"
+                  ],
+                  "type": "string"
+                },
+                "verify": {
+                  "description": "Verify linked code is still fresh (default true); stale rows are flagged `stale: true`. false skips the check.",
+                  "type": "boolean"
+                }
+              },
+              "type": "object"
+            },
+            "name": "query_decisions"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": false
+            },
+            "description": "Mark a decision as no longer valid. The decision remains in the knowledge graph for historical queries but is excluded from active queries. Use when a decision is superseded or reversed. Mutates the decision store; idempotent. Returns JSON: { invalidated: { id, title, valid_until } }.",
+            "inputSchema": {
+              "properties": {
+                "id": {
+                  "description": "Decision ID to invalidate",
+                  "maximum": 9007199254740991,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "valid_until": {
+                  "description": "ISO timestamp when decision became invalid (default: now)",
+                  "maxLength": 30,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id"
+              ],
+              "type": "object"
+            },
+            "name": "invalidate_decision"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": true
+            },
+            "description": "Compact orientation context (~300 tokens) for session start. By default returns a {stable, dynamic} split: stable content (project identity, conventions, architecture) is provider-cacheable when injected into system_prompt; dynamic content (recent activity) goes into the user message to avoid busting the system-prompt cache. Pass cache_split: false for the legacy flat shape. See `scope` to fetch cross-session activity or the project memo instead. Hard-capped by `memory.recall.timeoutMs` (default 5000 ms); on timeout returns a degraded empty payload with `degraded: true` so the agent turn never blocks on slow IO.",
+            "inputSchema": {
+              "properties": {
+                "auto_mine": {
+                  "description": "Auto-mine sessions if decision store is empty (default: true)",
+                  "type": "boolean"
+                },
+                "cache_split": {
+                  "description": "Return the {stable, dynamic} split shape for prompt-cache friendliness (default: true). Pass false for the legacy flat WakeUpContext shape.",
+                  "type": "boolean"
+                },
+                "history_limit": {
+                  "description": "[scope=\"project\"] Max history rows when include_history=true (default: 10)",
+                  "maximum": 50,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "include_history": {
+                  "description": "[scope=\"project\"] Include prior memo versions (default: false)",
+                  "type": "boolean"
+                },
+                "max_decisions": {
+                  "description": "Max recent decisions to include (default: 10 for flat shape; 5 for split shape recent_decisions section)",
+                  "maximum": 30,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "max_sessions": {
+                  "description": "[scope=\"resume\"] Number of past sessions to include (default: 5)",
+                  "maximum": 20,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "scope": {
+                  "description": "session (default): this wake-up context. resume: cross-session activity. project: the synthesised project memo. Ignores max_decisions/auto_mine/cache_split when set.",
+                  "enum": [
+                    "session",
+                    "resume",
+                    "project"
+                  ],
+                  "type": "string"
+                },
+                "service_name": {
+                  "description": "Subproject name to scope topics + memo lookups to. Project-wide when omitted.",
+                  "maxLength": 256,
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "name": "get_wake_up"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": true
+            },
+            "description": "Show active tool preset, available presets, which tools are registered in this session, and which are deferred (loadable via load_tools). Read-only. Returns JSON: { active_preset, registered_tools, tool_names, available_presets, deferred_tools }.",
+            "inputSchema": {
+              "properties": {},
+              "type": "object"
+            },
+            "name": "get_preset_info"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": true
+            },
+            "description": "Load tools this session's preset deferred, by preset name and/or explicit tool names. Call with no arguments to list what is deferred. Emits notifications/tools/list_changed and returns the loaded tools' schemas, so they are usable even if your client ignores that notification (call them through `batch`). Returns JSON: { loaded, already_loaded, unknown, blocked, tools, hint }.",
+            "inputSchema": {
+              "properties": {
+                "preset": {
+                  "description": "Preset whose members to load (minimal, standard, review, architecture, full). \"full\" loads everything deferred.",
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                "tools": {
+                  "description": "Explicit tool names to load. Unions with `preset` when both are given.",
+                  "items": {
+                    "maxLength": 128,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "maxItems": 200,
+                  "type": "array"
+                }
+              },
+              "type": "object"
+            },
+            "name": "load_tools"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": true
+            },
+            "description": "Analyze AI agent session logs: token usage, prompt-cache hit rate (blended and split by provider/model), cost breakdown by tool/server, top files, models used. Parses Claude Code JSONL logs automatically. Read-only. For waste detection use get_optimization_report; for cost trends use get_usage_trends. Returns JSON: { sessionsCount, totals, cacheHitRate: { blended, byModel, byProvider }, byToolServer, topTools, topFiles, modelsUsed }.",
+            "inputSchema": {
+              "properties": {
+                "period": {
+                  "description": "Time period (default: week)",
+                  "enum": [
+                    "today",
+                    "week",
+                    "month",
+                    "all"
+                  ],
+                  "type": "string"
+                },
+                "session_id": {
+                  "description": "Specific session ID to analyze",
+                  "maxLength": 128,
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "name": "get_session_analytics"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": true
+            },
+            "description": "Detect token waste patterns in AI agent sessions: repeated file reads, Bash grep instead of search, large file reads, unused trace-mcp tools. Provides savings estimates. Read-only. For usage/cost overview use get_session_analytics; for A/B savings comparison use get_real_savings. Returns JSON: { patterns: [{ type, description, savings_estimate }], total_waste }.",
+            "inputSchema": {
+              "properties": {
+                "period": {
+                  "description": "Time period (default: week)",
+                  "enum": [
+                    "today",
+                    "week",
+                    "month",
+                    "all"
+                  ],
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "name": "get_optimization_report"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": true
+            },
+            "description": "Technology profile of the project: detected frameworks/ORMs/UI libs from manifests (package.json, composer.json, etc.), which are covered by trace-mcp plugins, and coverage gaps. Read-only. Returns JSON: { detected, covered, gaps }.",
+            "inputSchema": {
+              "properties": {},
+              "type": "object"
+            },
+            "name": "get_coverage_report"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": true
+            },
+            "description": "A/B comparison: how many tokens could be saved by using trace-mcp instead of raw Read/Bash file reads. Per-file breakdown. Read-only. For pattern-based waste detection use get_optimization_report instead. Returns JSON: { files: [{ file, raw_tokens, compact_tokens, savings }], total_savings }.",
+            "inputSchema": {
+              "properties": {
+                "period": {
+                  "description": "Time period (default: week)",
+                  "enum": [
+                    "today",
+                    "week",
+                    "month",
+                    "all"
+                  ],
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "name": "get_real_savings"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": true
+            },
+            "description": "Daily token usage time-series: sessions, tokens, estimated cost, tool calls, prompt-cache hit rate per day. For spotting cost spikes. Read-only. For detailed session breakdown use get_session_analytics instead. Returns JSON: { days, daily: [{ date, sessions, tokens, cost_usd, tool_calls, cache_hit_rate, cache_hit_rate_by_provider }], totals }.",
+            "inputSchema": {
+              "properties": {
+                "days": {
+                  "description": "Number of days to show (default: 30)",
+                  "maximum": 365,
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            },
+            "name": "get_usage_trends"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": true
+            },
+            "description": "Token savings stats for this session: per-tool call counts, estimated token savings, reduction percentage, dedup savings, and per-tool latency (p50/p95/max/error_rate). Read-only. Returns JSON: { session: { ..., latency_per_tool }, cumulative, dedup_saved_tokens, report }.",
+            "inputSchema": {
+              "properties": {},
+              "type": "object"
+            },
+            "name": "get_session_stats"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": true
+            },
+            "description": "Opening-move router for new tasks. Combines BM25/PageRank search + session journal (negative evidence + focus signals) + framework-aware insertion-point suggestions + change-risk + turn-budget advisor into ONE call. Returns verdict (exists/partial/missing/ambiguous), confidence, ranked targets with provenance, scaffold hints when missing, and recommended next tool calls. Call this FIRST on a new task to break the empty-result hallucination chain. Read-only. For broader task context with source code use get_task_context instead. Returns JSON: { verdict, confidence, targets, scaffoldHints, nextSteps }.",
+            "inputSchema": {
+              "properties": {
+                "intent": {
+                  "description": "Optional intent hint; auto-classified from task if omitted",
+                  "enum": [
+                    "bugfix",
+                    "new_feature",
+                    "refactor",
+                    "understand"
+                  ],
+                  "type": "string"
+                },
+                "max_targets": {
+                  "description": "Cap on returned targets (default 5)",
+                  "maximum": 20,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "skip_risk": {
+                  "description": "Skip change-risk assessment for the top target (default false)",
+                  "type": "boolean"
+                },
+                "task": {
+                  "description": "Natural-language task description (e.g. \"add a webhook endpoint for stripe payments\")",
+                  "maxLength": 512,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "task"
+              ],
+              "type": "object"
+            },
+            "name": "plan_turn"
+          },
+          {
+            "annotations": {
+              "destructiveHint": false,
+              "idempotentHint": true,
+              "openWorldHint": false,
+              "readOnlyHint": true
+            },
+            "description": "Execute multiple trace-mcp tools in a single MCP request. Dispatches any registered tool by name, including tools this session's preset defers — so a deferred tool is callable here without a load_tools round-trip (tools.exclude stays a hard restriction). Use to reduce round-trips when you need several independent queries (e.g., get_outline for 3 files, or search + get_symbol together). Read-only (delegates to other tools). Returns JSON: { batch_results: [{ tool, result }], total }.",
+            "inputSchema": {
+              "properties": {
+                "calls": {
+                  "description": "Array of tool calls to execute (max 10)",
+                  "items": {
+                    "properties": {
+                      "args": {
+                        "additionalProperties": {},
+                        "description": "Tool arguments",
+                        "propertyNames": {
+                          "type": "string"
+                        },
+                        "type": "object"
+                      },
+                      "tool": {
+                        "description": "Tool name (e.g., \"get_outline\", \"get_symbol\", \"search\")",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "tool",
+                      "args"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 10,
+                  "minItems": 1,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "calls"
+              ],
+              "type": "object"
+            },
+            "name": "batch"
+          }
+        ]
+      }
+    },
+    "calls": [
+      {
+        "id": "outline_auth",
+        "tool": "get_outline",
+        "arguments": {
+          "path": "src/auth.ts"
+        },
+        "request_id": 100,
+        "response": {
+          "id": 100,
+          "jsonrpc": "2.0",
+          "result": {
+            "content": [
+              {
+                "text": "{\"path\":\"src/auth.ts\",\"language\":\"typescript\",\"symbols\":[{\"symbolId\":\"src/auth.ts::User#interface\",\"name\":\"User\",\"kind\":\"interface\",\"signature\":\"export interface User\",\"lineStart\":5,\"lineEnd\":9},{\"symbolId\":\"src/auth.ts::UserId#type\",\"name\":\"UserId\",\"kind\":\"type\",\"signature\":\"export type UserId = string\",\"lineStart\":11,\"lineEnd\":11},{\"symbolId\":\"src/auth.ts::Role#enum\",\"name\":\"Role\",\"kind\":\"enum\",\"signature\":\"export enum Role\",\"lineStart\":13,\"lineEnd\":16},{\"symbolId\":\"src/auth.ts::MAX_ATTEMPTS#variable\",\"name\":\"MAX_ATTEMPTS\",\"kind\":\"variable\",\"signature\":\"export const MAX_ATTEMPTS = 5\",\"lineStart\":18,\"lineEnd\":18},{\"symbolId\":\"src/auth.ts::AuthService#class\",\"name\":\"AuthService\",\"kind\":\"class\",\"signature\":\"export class AuthService implements TokenSource\",\"lineStart\":23,\"lineEnd\":51},{\"symbolId\":\"src/auth.ts::AuthService::login#method\",\"name\":\"login\",\"kind\":\"method\",\"signature\":\"async login(email: string, password: string): Promise<User | null>\",\"lineStart\":26,\"lineEnd\":34},{\"symbolId\":\"src/auth.ts::AuthService::logout#method\",\"name\":\"logout\",\"kind\":\"method\",\"signature\":\"logout(userId: UserId): void\",\"lineStart\":36,\"lineEnd\":38},{\"symbolId\":\"src/auth.ts::AuthService::findUser#method\",\"name\":\"findUser\",\"kind\":\"method\",\"signature\":\"private async findUser(email: string): Promise<User | null>\",\"lineStart\":40,\"lineEnd\":42},{\"symbolId\":\"src/auth.ts::AuthService::checkPassword#method\",\"name\":\"checkPassword\",\"kind\":\"method\",\"signature\":\"private checkPassword(user: User, password: string): boolean\",\"lineStart\":44,\"lineEnd\":46},{\"symbolId\":\"src/auth.ts::AuthService::clearSession#method\",\"name\":\"clearSession\",\"kind\":\"method\",\"signature\":\"private clearSession(userId: UserId): void\",\"lineStart\":48,\"lineEnd\":50},{\"symbolId\":\"src/auth.ts::normalizeEmail#function\",\"name\":\"normalizeEmail\",\"kind\":\"function\",\"signature\":\"export function normalizeEmail(email: string): string\",\"lineStart\":53,\"lineEnd\":55},{\"symbolId\":\"src/auth.ts::verify#function\",\"name\":\"verify\",\"kind\":\"function\",\"signature\":\"export const verify = (token: string): boolean => verifyToken(token)\",\"lineStart\":57,\"lineEnd\":57},{\"symbolId\":\"src/auth.ts::createAuthService#function\",\"name\":\"createAuthService\",\"kind\":\"function\",\"signature\":\"export default function createAuthService(): AuthService\",\"lineStart\":59,\"lineEnd\":61}],\"_freshness\":\"fresh\",\"_meta\":{\"freshness\":{\"fresh\":1,\"edited_uncommitted\":0,\"stale_index\":0,\"repo_is_stale\":false},\"confidence\":0.8,\"confidence_signals\":{\"top1_strength\":1,\"top_gap\":1,\"identity_match\":0,\"freshness\":1}}}",
+                "type": "text"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "id": "outline_php_user",
+        "tool": "get_outline",
+        "arguments": {
+          "path": "app/Models/User.php"
+        },
+        "request_id": 101,
+        "response": {
+          "id": 101,
+          "jsonrpc": "2.0",
+          "result": {
+            "content": [
+              {
+                "text": "{\"path\":\"app/Models/User.php\",\"language\":\"php\",\"symbols\":[{\"symbolId\":\"app/Models/User.php::User#class\",\"name\":\"User\",\"kind\":\"class\",\"fqn\":\"App\\\\Models\\\\User\",\"signature\":\"class User extends Model\",\"lineStart\":8,\"lineEnd\":38},{\"symbolId\":\"app/Models/User.php::User::__construct#method\",\"name\":\"__construct\",\"kind\":\"method\",\"fqn\":\"App\\\\Models\\\\User::__construct\",\"signature\":\"public function __construct(private string $email)\",\"lineStart\":10,\"lineEnd\":12},{\"symbolId\":\"app/Models/User.php::User::email#property\",\"name\":\"email\",\"kind\":\"property\",\"fqn\":\"App\\\\Models\\\\User::email\",\"signature\":\"private string $email\",\"lineStart\":10,\"lineEnd\":10},{\"symbolId\":\"app/Models/User.php::User::find#method\",\"name\":\"find\",\"kind\":\"method\",\"fqn\":\"App\\\\Models\\\\User::find\",\"signature\":\"public function find(int $id): ?self\",\"lineStart\":14,\"lineEnd\":17},{\"symbolId\":\"app/Models/User.php::User::save#method\",\"name\":\"save\",\"kind\":\"method\",\"fqn\":\"App\\\\Models\\\\User::save\",\"signature\":\"public function save(): bool\",\"lineStart\":19,\"lineEnd\":22},{\"symbolId\":\"app/Models/User.php::User::loadRow#method\",\"name\":\"loadRow\",\"kind\":\"method\",\"fqn\":\"App\\\\Models\\\\User::loadRow\",\"signature\":\"private function loadRow(int $id): array\",\"lineStart\":24,\"lineEnd\":27},{\"symbolId\":\"app/Models/User.php::User::hydrate#method\",\"name\":\"hydrate\",\"kind\":\"method\",\"fqn\":\"App\\\\Models\\\\User::hydrate\",\"signature\":\"private function hydrate(array $row): self\",\"lineStart\":29,\"lineEnd\":32},{\"symbolId\":\"app/Models/User.php::User::persist#method\",\"name\":\"persist\",\"kind\":\"method\",\"fqn\":\"App\\\\Models\\\\User::persist\",\"signature\":\"private function persist(string $email): bool\",\"lineStart\":34,\"lineEnd\":37},{\"symbolId\":\"app/Models/User.php::Status#enum\",\"name\":\"Status\",\"kind\":\"enum\",\"fqn\":\"App\\\\Models\\\\Status\",\"signature\":\"enum Status: string\",\"lineStart\":40,\"lineEnd\":44},{\"symbolId\":\"app/Models/User.php::Status::Active#enum_case\",\"name\":\"Active\",\"kind\":\"enum_case\",\"fqn\":\"App\\\\Models\\\\Status::Active\",\"lineStart\":42,\"lineEnd\":42},{\"symbolId\":\"app/Models/User.php::Status::Banned#enum_case\",\"name\":\"Banned\",\"kind\":\"enum_case\",\"fqn\":\"App\\\\Models\\\\Status::Banned\",\"lineStart\":43,\"lineEnd\":43},{\"symbolId\":\"app/Models/User.php::make_user#function\",\"name\":\"make_user\",\"kind\":\"function\",\"fqn\":\"App\\\\Models\\\\make_user\",\"signature\":\"function make_user(string $email): User\",\"lineStart\":46,\"lineEnd\":49}],\"_freshness\":\"fresh\",\"_meta\":{\"freshness\":{\"fresh\":1,\"edited_uncommitted\":0,\"stale_index\":0,\"repo_is_stale\":false},\"confidence\":0.8,\"confidence_signals\":{\"top1_strength\":1,\"top_gap\":1,\"identity_match\":0,\"freshness\":1}}}",
+                "type": "text"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "id": "symbol_login",
+        "tool": "get_symbol",
+        "arguments": {
+          "symbol_id": "src/auth.ts::AuthService::login#method"
+        },
+        "request_id": 102,
+        "response": {
+          "id": 102,
+          "jsonrpc": "2.0",
+          "result": {
+            "content": [
+              {
+                "text": "{\"symbol_id\":\"src/auth.ts::AuthService::login#method\",\"name\":\"login\",\"kind\":\"method\",\"signature\":\"async login(email: string, password: string): Promise<User | null>\",\"file\":\"src/auth.ts\",\"line_start\":26,\"line_end\":34,\"source\":\"async login(email: string, password: string): Promise<User | null> {\\n    const normalized = formatEmail(email);\\n    const user = await this.findUser(normalized);\\n    if (!user || !this.checkPassword(user, password)) {\\n      return null;\\n    }\\n    const token = signToken(user.id);\\n    return { ...user, token };\\n  }\",\"_freshness\":\"fresh\",\"_meta\":{\"freshness\":{\"fresh\":1,\"edited_uncommitted\":0,\"stale_index\":0,\"repo_is_stale\":false},\"confidence\":1,\"confidence_signals\":{\"top1_strength\":1,\"top_gap\":1,\"identity_match\":1,\"freshness\":1}},\"_hints\":[{\"tool\":\"get_call_graph\",\"args\":{\"symbol_id\":\"src/auth.ts::AuthService::login#method\"},\"why\":\"See who calls this and what it calls\"},{\"tool\":\"get_change_impact\",\"args\":{\"symbol_id\":\"src/auth.ts::AuthService::login#method\"},\"why\":\"Check what breaks if you change this\"},{\"tool\":\"get_tests_for\",\"args\":{\"symbol_id\":\"src/auth.ts::AuthService::login#method\"},\"why\":\"Find tests covering this symbol\"}]}",
+                "type": "text"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "id": "symbol_login_fqn",
+        "tool": "get_symbol",
+        "arguments": {
+          "fqn": "AuthService.login"
+        },
+        "request_id": 103,
+        "response": {
+          "id": 103,
+          "jsonrpc": "2.0",
+          "result": {
+            "content": [
+              {
+                "text": "{\"symbol_id\":\"src/auth.ts::AuthService::login#method\",\"name\":\"login\",\"kind\":\"method\",\"signature\":\"async login(email: string, password: string): Promise<User | null>\",\"file\":\"src/auth.ts\",\"line_start\":26,\"line_end\":34,\"source\":\"async login(email: string, password: string): Promise<User | null> {\\n    const normalized = formatEmail(email);\\n    const user = await this.findUser(normalized);\\n    if (!user || !this.checkPassword(user, password)) {\\n      return null;\\n    }\\n    const token = signToken(user.id);\\n    return { ...user, token };\\n  }\",\"_freshness\":\"fresh\",\"_meta\":{\"freshness\":{\"fresh\":1,\"edited_uncommitted\":0,\"stale_index\":0,\"repo_is_stale\":false},\"confidence\":1,\"confidence_signals\":{\"top1_strength\":1,\"top_gap\":1,\"identity_match\":1,\"freshness\":1}},\"_hints\":[{\"tool\":\"get_call_graph\",\"args\":{\"symbol_id\":\"src/auth.ts::AuthService::login#method\"},\"why\":\"See who calls this and what it calls\"},{\"tool\":\"get_change_impact\",\"args\":{\"symbol_id\":\"src/auth.ts::AuthService::login#method\"},\"why\":\"Check what breaks if you change this\"},{\"tool\":\"get_tests_for\",\"args\":{\"symbol_id\":\"src/auth.ts::AuthService::login#method\"},\"why\":\"Find tests covering this symbol\"}]}",
+                "type": "text"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "id": "search_login",
+        "tool": "search",
+        "arguments": {
+          "query": "login"
+        },
+        "request_id": 104,
+        "response": {
+          "id": 104,
+          "jsonrpc": "2.0",
+          "result": {
+            "content": [
+              {
+                "text": "{\"items\":[{\"symbol_id\":\"src/auth.ts::AuthService::login#method\",\"name\":\"login\",\"kind\":\"method\",\"signature\":\"async login(email: string, password: string): Promise<User | null>\",\"file\":\"src/auth.ts\",\"line\":26,\"score\":0.852,\"_freshness\":\"fresh\"}],\"total\":1,\"search_mode\":\"fts\",\"mode\":\"single\",\"_meta\":{\"freshness\":{\"fresh\":1,\"edited_uncommitted\":0,\"stale_index\":0,\"repo_is_stale\":false},\"confidence\":1,\"confidence_signals\":{\"top1_strength\":1,\"top_gap\":1,\"identity_match\":1,\"freshness\":1}},\"_hints\":[{\"tool\":\"get_symbol\",\"args\":{\"symbol_id\":\"src/auth.ts::AuthService::login#method\"},\"why\":\"Read the full source of the top result\"},{\"tool\":\"get_context_bundle\",\"args\":{\"symbol_id\":\"src/auth.ts::AuthService::login#method\"},\"why\":\"Get the symbol + its imports in one call\"}]}",
+                "type": "text"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "id": "search_auth",
+        "tool": "search",
+        "arguments": {
+          "limit": 5,
+          "query": "AuthService"
+        },
+        "request_id": 105,
+        "response": {
+          "id": 105,
+          "jsonrpc": "2.0",
+          "result": {
+            "content": [
+              {
+                "text": "{\"items\":[{\"symbol_id\":\"src/auth.ts::AuthService#class\",\"name\":\"AuthService\",\"kind\":\"class\",\"signature\":\"export class AuthService implements TokenSource\",\"file\":\"src/auth.ts\",\"line\":23,\"score\":0.934,\"_freshness\":\"fresh\"},{\"symbol_id\":\"src/auth.ts::createAuthService#function\",\"name\":\"createAuthService\",\"kind\":\"function\",\"signature\":\"export default function createAuthService(): AuthService\",\"file\":\"src/auth.ts\",\"line\":59,\"score\":0.277,\"_freshness\":\"fresh\"}],\"total\":2,\"search_mode\":\"fts\",\"mode\":\"single\",\"_meta\":{\"freshness\":{\"fresh\":2,\"edited_uncommitted\":0,\"stale_index\":0,\"repo_is_stale\":false},\"confidence\":0.926,\"confidence_signals\":{\"top1_strength\":1,\"top_gap\":0.703,\"identity_match\":1,\"freshness\":1}},\"_hints\":[{\"tool\":\"get_symbol\",\"args\":{\"symbol_id\":\"src/auth.ts::AuthService#class\"},\"why\":\"Read the full source of the top result\"},{\"tool\":\"get_context_bundle\",\"args\":{\"symbol_id\":\"src/auth.ts::AuthService#class\"},\"why\":\"Get the symbol + its imports in one call\"}]}",
+                "type": "text"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "id": "outline_missing",
+        "tool": "get_outline",
+        "arguments": {
+          "path": "does/not/exist.ts"
+        },
+        "request_id": 106,
+        "response": {
+          "id": 106,
+          "jsonrpc": "2.0",
+          "result": {
+            "content": [
+              {
+                "text": "{\"error\":{\"code\":\"NOT_FOUND\",\"message\":\"'does/not/exist.ts' is not in the index\",\"projectRoot\":\"/private<PROJECT_ROOT>\",\"indexFiles\":12,\"reason\":\"not_found\",\"help\":\"No file exists at this path. Use search() to locate the correct path.\"}}",
+                "type": "text"
+              }
+            ],
+            "isError": true
+          }
+        }
+      },
+      {
+        "id": "search_empty_query",
+        "tool": "search",
+        "arguments": {
+          "query": ""
+        },
+        "request_id": 107,
+        "response": {
+          "id": 107,
+          "jsonrpc": "2.0",
+          "result": {
+            "content": [
+              {
+                "text": "MCP error -32602: Input validation error: Invalid arguments for tool search: Too small: expected string to have >=1 characters at query",
+                "type": "text"
+              }
+            ],
+            "isError": true
+          }
+        }
+      }
+    ]
+  }
+}

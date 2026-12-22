@@ -1,0 +1,99 @@
+// Copyright (c) 2026 Nikolai Vysotskyi. MIT licensed; see LICENSE.
+
+//! Offline differential check: Rust responses on the shared fixture repo are
+//! compared against the recorded TS 3.48.1 responses, normalized for volatile
+//! fields and checked against the committed baseline.
+
+use trace_conformance::differential::{
+    execute_differential, DifferentialOptions, DifferentialOutcome,
+};
+use trace_conformance::paths::{default_recorded_ts, resolve_rust_bin};
+
+fn rust_bin() -> std::path::PathBuf {
+    resolve_rust_bin(None).expect("locate/build trace binary")
+}
+
+#[test]
+fn differential_recorded_ts_matches_baseline_and_reports_divergences() {
+    let mut options = DifferentialOptions::defaults(rust_bin());
+    options.recorded = Some(default_recorded_ts());
+    options.update_baseline = std::env::var_os("UPDATE_CONTRACTS").is_some();
+    let outcome = execute_differential(&options).expect("differential should run");
+    let DifferentialOutcome::Completed { report, baseline } = outcome else {
+        panic!("recorded differential must not be skipped");
+    };
+
+    assert!(
+        report.gate.passed,
+        "differential gate failed: {:?}",
+        report.gate.failures
+    );
+    assert!(
+        report.gate.baseline_drift.is_empty(),
+        "baseline drift: {:?}",
+        report.gate.baseline_drift
+    );
+    assert!(report.gate.baseline_checked);
+    assert_eq!(report.mode, "recorded");
+    assert_eq!(report.fixture, "wp-l/shared-repo");
+    assert_eq!(report.ts_version.as_deref(), Some("3.48.1"));
+    assert_eq!(report.rust_version.as_deref(), Some("3.48.1"));
+
+    // Initialize and tool schema surfaces match on identity, diverge on
+    // documented capability/schema gaps.
+    assert_eq!(report.initialize.status, "gap");
+    assert!(report
+        .initialize
+        .categories
+        .iter()
+        .any(|category| category == "initialize_capabilities_diff"));
+    assert_eq!(report.tools_list.status, "gap");
+    assert_eq!(
+        report.tools_list.shared_tools,
+        vec!["get_outline", "get_symbol", "search"]
+    );
+    assert_eq!(report.tools_list.ts_only_tools.len(), 53);
+    assert!(report.tools_list.rust_only_tools.is_empty());
+
+    // All 8 shared-matrix calls match outcomes (success/error), with payload
+    // parity gaps reported for the slice's known divergences.
+    assert_eq!(report.summary.total_calls, 8);
+    assert_eq!(report.exchanges.len(), 8);
+    assert_eq!(report.summary.failures, 0);
+    assert!(report.summary.gaps >= 6);
+    for exchange in &report.exchanges {
+        assert_eq!(
+            exchange.golden_outcome, exchange.rust_outcome,
+            "outcome mismatch for {}: {}",
+            exchange.id, exchange.id
+        );
+        assert_ne!(
+            exchange.status, "fail",
+            "failed {}: {:?}",
+            exchange.id, exchange.message
+        );
+    }
+    for category in [
+        "search_parity_gap",
+        "outline_parity_gap",
+        "symbol_parity_gap",
+        "error_payload_diff",
+    ] {
+        assert!(
+            report
+                .summary
+                .gap_counts
+                .get(category)
+                .copied()
+                .unwrap_or(0)
+                > 0,
+            "expected differential gap category {category}"
+        );
+    }
+
+    assert_eq!(baseline.summary.total_calls, 8);
+    assert_eq!(baseline.ts_only_tools.len(), 53);
+    let baseline_json = serde_json::to_string(&baseline).unwrap();
+    assert!(!baseline_json.contains("/private/var/folders"));
+    assert!(!baseline_json.contains("/Users/"));
+}

@@ -8,6 +8,7 @@ members = [
   "crates/trace-mcp",
   "crates/trace-cli",
   "crates/trace-testkit",
+  "conformance",
 ]
 
 [workspace.package]
