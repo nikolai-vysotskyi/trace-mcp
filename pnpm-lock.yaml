@@ -129,8 +129,8 @@ importers:
         specifier: 2.14.0
         version: 2.14.0
       tree-sitter-wasm:
-        specifier: 2.0.4
-        version: 2.0.4
+        specifier: 2.0.5
+        version: 2.0.5
       tsup:
         specifier: ^8.4.0
         version: 8.5.1(postcss@8.5.33)(tsx@4.23.15)(typescript@6.0.3)(yaml@2.9.1)
@@ -2752,8 +2752,8 @@ packages:
     resolution: {integrity: sha512-L0Orpi8qGpRG//Nd+H90vFB+3iHnue1zSSGmNOOCh1GLJ7rUKVwV2HvijphGQS2UmhUZewS9VgvxYIdgr+fG1A==}
     hasBin: true
 
-  tree-sitter-wasm@2.0.4:
-    resolution: {integrity: sha512-U83TRmp3oC3DtFA7bMka+o9jtOjZDZpW5/Y5oLzVtSzkcBllQWaYwtQIeTh14aRzZ7feTweBMSFk8NAqwQWmkg==}
+  tree-sitter-wasm@2.0.5:
+    resolution: {integrity: sha512-aBpAQT6mm1ARdBq8sD2ynKk01GPDwmq7F8sZsz5CbfVi8ucYFfAF/IkZlHyGMfa13LSnjvSERcWHWgQmrYO8Yg==}
 
   ts-interface-checker@0.1.13:
     resolution: {integrity: sha512-Y/arvbn+rrz3JCKl9C4kVNfTfSm2/mEp5FSz5EsZSANGPSlQrpRI5M4PKF+mJnE52jOO90PnPSc3Ur3bTQw0gA==}
@@ -5251,7 +5251,7 @@ snapshots:
 
   tree-kill@1.2.2: {}
 
-  tree-sitter-wasm@2.0.4: {}
+  tree-sitter-wasm@2.0.5: {}
 
   ts-interface-checker@0.1.13: {}
 

@@ -134,7 +134,7 @@
     "jsdom": "^30.0.1",
     "lint-staged": "17.6.3",
     "simple-git-hooks": "2.14.0",
-    "tree-sitter-wasm": "2.0.4",
+    "tree-sitter-wasm": "2.0.5",
     "tsup": "^8.4.0",
     "tsx": "^4.23.13",
     "tweakcc": "4.4.0",
