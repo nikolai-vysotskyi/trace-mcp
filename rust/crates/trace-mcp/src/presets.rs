@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 
 use trace_core::{Result, TraceError};
 
-use crate::tools::{Tool, ToolContext};
+use crate::tools::{FastBuildHasher, Tool, ToolContext};
 
 pub const DEFAULT_PRESET: &str = "minimal";
 
@@ -473,21 +473,78 @@ pub fn expand_load_request(
     tools: &[String],
     deferred: &[String],
 ) -> Vec<String> {
-    let mut names: Vec<String> = Vec::new();
-    let mut seen: HashSet<String> = HashSet::new();
-    let mut push = |name: String| {
-        if seen.insert(name.clone()) {
+    expand_load_request_impl(preset, tools, deferred)
+}
+
+fn push_borrowed_name<'s>(
+    name: &'s str,
+    seen: &mut HashSet<&'s str, FastBuildHasher>,
+    names: &mut Vec<String>,
+) {
+    if seen.insert(name) {
+        names.push(name.to_owned());
+    }
+}
+
+/// Borrowed expansion used by the server: returns deduplicated borrowed name
+/// slices in the exact order of `expand_load_request` without allocating
+/// `String`s. `None` when `preset` names an unknown preset (the caller appends
+/// its `preset:<name>` marker).
+pub(crate) fn expand_load_request_refs<'s, T: AsRef<str>, U: AsRef<str>>(
+    preset: Option<&str>,
+    tools: &'s [T],
+    deferred: &'s [U],
+) -> Option<Vec<&'s str>> {
+    let mut names: Vec<&'s str> = Vec::new();
+    let mut seen: HashSet<&'s str, FastBuildHasher> = HashSet::default();
+    for tool in tools {
+        let name = tool.as_ref();
+        if seen.insert(name) {
             names.push(name);
         }
-    };
-    for tool in tools {
-        push(tool.clone());
     }
     if let Some(preset) = preset {
         match resolve_preset(preset) {
             Some(ResolvedPreset::All) => {
                 for name in deferred {
-                    push(name.clone());
+                    let name = name.as_ref();
+                    if seen.insert(name) {
+                        names.push(name);
+                    }
+                }
+            }
+            Some(ResolvedPreset::Tools(set)) => {
+                if let Some(list) = preset_members(preset) {
+                    for name in list {
+                        if set.contains(*name) && seen.insert(*name) {
+                            names.push(*name);
+                        }
+                    }
+                }
+            }
+            None => return None,
+        }
+    }
+    Some(names)
+}
+
+/// Shared `expand_load_request` core borrowing string slices for dedup instead
+/// of cloning every candidate name into a temporary `HashSet<String>`.
+pub(crate) fn expand_load_request_impl<'s, T: AsRef<str>, U: AsRef<str>>(
+    preset: Option<&str>,
+    tools: &'s [T],
+    deferred: &'s [U],
+) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    let mut seen: HashSet<&'s str, FastBuildHasher> = HashSet::default();
+    for tool in tools {
+        push_borrowed_name(tool.as_ref(), &mut seen, &mut names);
+    }
+    if let Some(preset) = preset {
+        match resolve_preset(preset) {
+            Some(ResolvedPreset::All) => {
+                for name in deferred {
+                    push_borrowed_name(name.as_ref(), &mut seen, &mut names);
                 }
             }
             Some(ResolvedPreset::Tools(set)) => {
@@ -495,18 +552,25 @@ pub fn expand_load_request(
                 if let Some(list) = preset_members(preset) {
                     for name in list {
                         if set.contains(*name) {
-                            push((*name).to_string());
+                            push_borrowed_name(name, &mut seen, &mut names);
                         }
                     }
                 } else {
                     let mut ordered: Vec<String> = set.into_iter().collect();
                     ordered.sort();
                     for name in ordered {
-                        push(name);
+                        if !names.iter().any(|existing| existing == &name) {
+                            names.push(name);
+                        }
                     }
                 }
             }
-            None => push(format!("preset:{preset}")),
+            None => {
+                let formatted = format!("preset:{preset}");
+                if !names.iter().any(|existing| existing == &formatted) {
+                    names.push(formatted);
+                }
+            }
         }
     }
     names
@@ -659,5 +723,44 @@ mod tests {
         assert_eq!(plan.already_loaded, vec!["search"]);
         assert_eq!(plan.unknown, vec!["missing"]);
         assert_eq!(plan.blocked, vec!["banned"]);
+    }
+
+    #[test]
+    fn expand_load_request_refs_matches_public_expansion() {
+        let deferred: Vec<String> = vec![
+            "trace_state_init".to_string(),
+            "get_pagerank".to_string(),
+            "search_text".to_string(),
+        ];
+        let deferred_refs: Vec<&str> = deferred.iter().map(String::as_str).collect();
+        for preset in [
+            None,
+            Some("minimal"),
+            Some("standard"),
+            Some("full"),
+            Some("router"),
+            Some("unknown-preset"),
+        ] {
+            let tools = vec![
+                "get_pagerank".to_string(),
+                "get_pagerank".to_string(),
+                "custom_tool".to_string(),
+            ];
+            let tool_refs: Vec<&str> = tools.iter().map(String::as_str).collect();
+            let public = expand_load_request(preset, &tools, &deferred);
+            let borrowed = expand_load_request_refs(preset, &tool_refs, &deferred_refs);
+            match borrowed {
+                Some(refs) => assert_eq!(refs, public, "preset={preset:?}"),
+                None => {
+                    assert_eq!(preset, Some("unknown-preset"));
+                    // Public expansion appends `preset:<name>` after deduped tools.
+                    assert_eq!(&public[..2], &["get_pagerank", "custom_tool"]);
+                    assert_eq!(
+                        public.last().map(String::as_str),
+                        Some("preset:unknown-preset")
+                    );
+                }
+            }
+        }
     }
 }

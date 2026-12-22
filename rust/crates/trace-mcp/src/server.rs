@@ -8,6 +8,7 @@ use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
+use serde::Serialize;
 use serde_json::{json, Map, Value};
 
 use trace_core::{Result, TraceError};
@@ -16,10 +17,12 @@ use trace_store::Store;
 use crate::instructions::{self, AgentBehavior, ClientProfile, Verbosity};
 use crate::presets::{self, ResolvedPreset};
 use crate::protocol::{
-    error, error_codes, negotiated_protocol_version, success, SERVER_DESCRIPTION, SERVER_NAME,
-    SERVER_TITLE, SERVER_VERSION, SERVER_WEBSITE_URL,
+    error, error_codes, negotiated_protocol_version_static, parse_wire_message, success,
+    write_error_envelope, write_success_raw_result, write_success_text_result,
+    write_success_value_result, ErrorDataRef, MethodField, WireMessage, SERVER_DESCRIPTION,
+    SERVER_NAME, SERVER_TITLE, SERVER_VERSION, SERVER_WEBSITE_URL,
 };
-use crate::tools::{ToolContext, ToolRegistry};
+use crate::tools::{FastBuildHasher, ToolContext, ToolRegistry};
 
 /// Static `null` payload used when an optional params field is absent.
 static NULL_VALUE: Value = Value::Null;
@@ -96,20 +99,35 @@ impl ServerOptions {
     }
 }
 
+/// Cached `tools/list` result: `Value` for `handle_message` callers plus its
+/// serialized bytes so stdio requests never deep-clone or re-serialize schemas.
+struct CachedPayload {
+    value: Value,
+    result_json: Box<[u8]>,
+}
+
+struct InitializeBytesCache {
+    profile_name: Option<&'static str>,
+    version: &'static str,
+    result_json: Box<[u8]>,
+}
+
 struct SessionState {
     options: ServerOptions,
     preset_name: String,
     preset: ResolvedPreset,
     /// Tools deferred by the preset and enabled mid-session via `load_tools`.
-    loaded: HashSet<String>,
+    loaded: HashSet<String, FastBuildHasher>,
     /// Profile-suppressed tools reinstated via `load_tools`.
     reinstated: HashSet<String>,
     profile: Option<ClientProfile>,
     notifications: Vec<Value>,
     /// Cached `tools/list` result payload; invalidated on surface changes.
-    tools_list_cache: Option<Value>,
+    tools_list_cache: Option<CachedPayload>,
     /// Cached `initialize` instructions for the current profile/reinstated set.
     instructions_cache: Option<(Option<&'static str>, String)>,
+    /// Serialized `initialize` `result` object for the current profile/version.
+    initialize_bytes_cache: Option<InitializeBytesCache>,
 }
 
 /// MCP server bound to one project root + SQLite store.
@@ -180,12 +198,13 @@ impl Server {
             options,
             preset_name,
             preset,
-            loaded: HashSet::new(),
+            loaded: HashSet::default(),
             reinstated: HashSet::new(),
             profile: None,
             notifications: Vec::new(),
             tools_list_cache: None,
             instructions_cache: None,
+            initialize_bytes_cache: None,
         };
         Self {
             registry: ToolRegistry::with_builtin(),
@@ -266,15 +285,15 @@ impl Server {
         true
     }
 
-    /// Registered tools outside the active preset that have not been loaded.
-    fn deferred_names(&self, session: &SessionState) -> Vec<String> {
+    /// Registered tools outside the active preset that have not been loaded
+    /// (borrowed from the registry's static name table; no String allocations).
+    fn deferred_names(&self, session: &SessionState) -> Vec<&'static str> {
         self.registry
             .names_slice()
             .iter()
             .copied()
             .filter(|name| !Self::preset_allows(session, name))
             .filter(|name| !session.loaded.contains(*name))
-            .map(str::to_string)
             .collect()
     }
 
@@ -293,7 +312,7 @@ impl Server {
     /// - `Some(response)` for requests,
     /// - `None` for notifications / messages that must not be answered.
     pub fn handle_message(&self, message: &Value) -> Option<Value> {
-        let Some(id) = message.get("id").cloned() else {
+        let Some(id) = message.get("id") else {
             // Notification (e.g. notifications/initialized) — never answered.
             return None;
         };
@@ -307,7 +326,7 @@ impl Server {
                     && !value.is_string()
                 {
                     return Some(error(
-                        id,
+                        id.clone(),
                         error_codes::INVALID_REQUEST,
                         "Invalid Request",
                         Some(json!({ "detail": invalid_string_detail(value) })),
@@ -318,7 +337,7 @@ impl Server {
 
         let Some(method) = message.get("method") else {
             return Some(error(
-                id,
+                id.clone(),
                 error_codes::INVALID_REQUEST,
                 "Invalid Request: missing method",
                 None,
@@ -328,7 +347,7 @@ impl Server {
             Value::String(method) => method.as_str(),
             Value::Null => {
                 return Some(error(
-                    id,
+                    id.clone(),
                     error_codes::INVALID_REQUEST,
                     "Invalid Request: missing method",
                     None,
@@ -341,19 +360,19 @@ impl Server {
         Some(self.dispatch(id, method, params))
     }
 
-    fn dispatch(&self, id: Value, method: &str, params: &Value) -> Value {
+    fn dispatch(&self, id: &Value, method: &str, params: &Value) -> Value {
         match method {
             "initialize" => self.handle_initialize(id, params),
-            "ping" => success(id, Value::Object(Map::new())),
+            "ping" => success(id.clone(), Value::Object(Map::new())),
             "tools/list" => self.handle_tools_list(id),
             "tools/call" => self.handle_tools_call(id, params),
-            "resources/list" => success(id, cached_resources_list()),
-            "resources/templates/list" => success(id, cached_resource_templates()),
+            "resources/list" => success(id.clone(), cached_resources_list()),
+            "resources/templates/list" => success(id.clone(), cached_resource_templates()),
             "resources/read" => self.handle_resources_read(id, params),
-            "prompts/list" => success(id, cached_prompts_list()),
+            "prompts/list" => success(id.clone(), cached_prompts_list()),
             "prompts/get" => self.handle_prompts_get(id, params),
             other => error(
-                id,
+                id.clone(),
                 error_codes::METHOD_NOT_FOUND,
                 &format!("Method not found: {other}"),
                 None,
@@ -361,27 +380,55 @@ impl Server {
         }
     }
 
-    fn handle_tools_list(&self, id: Value) -> Value {
+    fn handle_tools_list(&self, id: &Value) -> Value {
         let mut session = self.lock_session();
         if let Some(cached) = &session.tools_list_cache {
-            return success(id, cached.clone());
+            return success(id.clone(), cached.value.clone());
         }
         let value = self
             .registry
             .tools_list_filtered(|name| self.is_advertised(&session, name));
-        session.tools_list_cache = Some(value.clone());
-        success(id, value)
+        let result_json = serde_json::to_vec(&value)
+            .expect("serialize tools/list result")
+            .into_boxed_slice();
+        session.tools_list_cache = Some(CachedPayload {
+            value: value.clone(),
+            result_json,
+        });
+        success(id.clone(), value)
     }
 
-    fn handle_initialize(&self, id: Value, params: &Value) -> Value {
+    fn write_tools_list(&self, id: &Value, out: &mut Vec<u8>) {
+        let mut session = self.lock_session();
+        if let Some(cached) = &session.tools_list_cache {
+            write_success_raw_result(out, id, &cached.result_json);
+            return;
+        }
+        let value = self
+            .registry
+            .tools_list_filtered(|name| self.is_advertised(&session, name));
+        let result_json = serde_json::to_vec(&value).expect("serialize tools/list result");
+        write_success_raw_result(out, id, &result_json);
+        session.tools_list_cache = Some(CachedPayload {
+            value,
+            result_json: result_json.into_boxed_slice(),
+        });
+    }
+
+    /// Shared `initialize` session bookkeeping + instructions cache. Returns
+    /// negotiated version and resolved profile name (both `Copy`, no session borrow).
+    fn prepare_initialize_session(
+        &self,
+        session: &mut SessionState,
+        params: &Value,
+    ) -> (&'static str, Option<&'static str>) {
         let requested = params.get("protocolVersion").and_then(Value::as_str);
-        let version = negotiated_protocol_version(requested);
+        let version = negotiated_protocol_version_static(requested);
         let client_name = params
             .get("clientInfo")
             .and_then(|info| info.get("name"))
             .and_then(Value::as_str);
 
-        let mut session = self.lock_session();
         let profile = instructions::resolve_client_profile(
             client_name,
             session.options.client_profile.as_deref(),
@@ -390,19 +437,15 @@ impl Server {
         if session.profile.as_ref().map(|profile| profile.name) != profile_name {
             session.tools_list_cache = None;
             session.instructions_cache = None;
+            session.initialize_bytes_cache = None;
         }
         session.profile = profile;
 
-        let cached_instructions =
-            session
-                .instructions_cache
-                .as_ref()
-                .and_then(|(cached_profile, text)| {
-                    (*cached_profile == profile_name).then(|| text.clone())
-                });
-        let instructions_text = if let Some(text) = cached_instructions {
-            text
-        } else {
+        let cache_hit = match &session.instructions_cache {
+            Some((cached_profile, _)) => *cached_profile == profile_name,
+            None => false,
+        };
+        if !cache_hit {
             let mut text = {
                 let options = &session.options;
                 let preset = &session.preset;
@@ -428,46 +471,93 @@ impl Server {
                     };
                 }
             }
-            session.instructions_cache = Some((profile_name, text.clone()));
-            text
-        };
+            session.instructions_cache = Some((profile_name, text));
+        }
+
+        (version, profile_name)
+    }
+
+    fn handle_initialize(&self, id: &Value, params: &Value) -> Value {
+        let mut session = self.lock_session();
+        let (version, _) = self.prepare_initialize_session(&mut session, params);
+        let instructions_text = session
+            .instructions_cache
+            .as_ref()
+            .map(|(_, text)| text.as_str())
+            .unwrap_or("");
         success(
-            id,
-            json!({
-                "protocolVersion": version,
-                "capabilities": {
-                    "tools": { "listChanged": true },
-                    "resources": { "listChanged": true },
-                    "prompts": { "listChanged": true },
-                },
-                "serverInfo": {
-                    "name": SERVER_NAME,
-                    "title": SERVER_TITLE,
-                    "description": SERVER_DESCRIPTION,
-                    "websiteUrl": SERVER_WEBSITE_URL,
-                    "version": SERVER_VERSION,
-                },
-                "instructions": instructions_text,
-            }),
+            id.clone(),
+            initialize_result_value(version, instructions_text),
         )
     }
 
-    fn handle_tools_call(&self, id: Value, params: &Value) -> Value {
+    fn write_initialize(&self, id: &Value, params: &Value, out: &mut Vec<u8>) {
+        let mut session = self.lock_session();
+        let (version, profile_name) = self.prepare_initialize_session(&mut session, params);
+        let instructions_text = session
+            .instructions_cache
+            .as_ref()
+            .map(|(_, text)| text.as_str())
+            .unwrap_or("");
+        if let Some(cache) = &session.initialize_bytes_cache {
+            if cache.version == version && cache.profile_name == profile_name {
+                write_success_raw_result(out, id, &cache.result_json);
+                return;
+            }
+        }
+        let result_value = initialize_result_value(version, instructions_text);
+        let result_json = serde_json::to_vec(&result_value)
+            .expect("serialize initialize result")
+            .into_boxed_slice();
+        write_success_raw_result(out, id, &result_json);
+        session.initialize_bytes_cache = Some(InitializeBytesCache {
+            profile_name,
+            version,
+            result_json,
+        });
+    }
+
+    fn handle_tools_call(&self, id: &Value, params: &Value) -> Value {
+        let mut text_buf = String::new();
+        match self.execute_tool_call(params, &mut text_buf) {
+            Ok(is_error) => success(
+                id.clone(),
+                text_content_result(std::mem::take(&mut text_buf), is_error),
+            ),
+            Err(err) => {
+                let data = if err.available {
+                    Some(json!({ "available": self.registry.names() }))
+                } else {
+                    None
+                };
+                error(id.clone(), err.code, &err.message, data)
+            }
+        }
+    }
+
+    /// Shared `tools/call` execution core. On `Ok(is_error)` writes the text
+    /// content payload into `text_out`; on `Err` returns the JSON-RPC error to
+    /// emit. Uses caller-owned buffers so neither caller path needs extra
+    /// envelope `Value` trees beyond what each caller returns.
+    fn execute_tool_call(
+        &self,
+        params: &Value,
+        text_out: &mut String,
+    ) -> std::result::Result<bool, WireToolError> {
+        text_out.clear();
         let Some(name) = params.get("name").and_then(Value::as_str) else {
-            return error(
-                id,
-                error_codes::INVALID_PARAMS,
-                "Invalid params: `name` is required",
-                None,
-            );
+            return Err(WireToolError {
+                code: error_codes::INVALID_PARAMS,
+                message: "Invalid params: `name` is required".to_string(),
+                available: false,
+            });
         };
-        let Some(tool) = self.registry.get(name) else {
-            return error(
-                id,
-                error_codes::INVALID_PARAMS,
-                &format!("Unknown tool: {name}"),
-                Some(json!({ "available": self.registry.names() })),
-            );
+        let Some(registered) = self.registry.get_registered(name) else {
+            return Err(WireToolError {
+                code: error_codes::INVALID_PARAMS,
+                message: format!("Unknown tool: {name}"),
+                available: true,
+            });
         };
         let empty_args;
         let args = match params.get("arguments") {
@@ -479,22 +569,10 @@ impl Server {
         };
 
         if name == "load_tools" {
-            return match self.handle_load_tools(args) {
-                Ok(payload) => {
-                    let text = serialize_payload(&payload);
-                    success(id, text_content_result(text, false))
-                }
-                Err(err) => tool_error_result(id, &err),
-            };
+            return Ok(self.tool_payload_reply(self.handle_load_tools(args), text_out));
         }
         if name == "batch" {
-            return match self.handle_batch(args) {
-                Ok(payload) => {
-                    let text = serialize_payload(&payload);
-                    success(id, text_content_result(text, false))
-                }
-                Err(err) => tool_error_result(id, &err),
-            };
+            return Ok(self.tool_payload_reply(self.handle_batch(args), text_out));
         }
 
         let callable = {
@@ -502,10 +580,10 @@ impl Server {
             self.is_callable(&session, name)
         };
         if !callable {
-            return success(
-                id,
-                text_content_result(format!("MCP error -32602: Tool {name} disabled"), true),
-            );
+            text_out.push_str("MCP error -32602: Tool ");
+            text_out.push_str(name);
+            text_out.push_str(" disabled");
+            return Ok(true);
         }
 
         let call_result = if !args.is_object() && !args.is_null() {
@@ -513,20 +591,35 @@ impl Server {
                 "tool arguments must be a JSON object".to_string(),
             ))
         } else {
-            tool.call(&self.ctx, args)
+            registered.call_tool(&self.ctx, args)
         };
         match call_result {
             Ok(payload) => {
-                let supports_toon = self.registry.supports_toon(name);
                 let wants_toon = args.get("output_format").and_then(Value::as_str) == Some("toon");
-                let text = if wants_toon && supports_toon {
-                    crate::toon::encode(&payload)
+                if wants_toon && registered.supports_toon_flag() {
+                    crate::toon::encode_into(&payload, text_out);
                 } else {
-                    serialize_payload(&payload)
-                };
-                success(id, text_content_result(text, false))
+                    write_json_payload_text(&payload, text_out);
+                }
+                Ok(false)
             }
-            Err(err) => tool_error_result(id, &err),
+            Err(err) => {
+                write_tool_error_text(&err, text_out);
+                Ok(true)
+            }
+        }
+    }
+
+    fn tool_payload_reply(&self, res: Result<Value>, text_out: &mut String) -> bool {
+        match res {
+            Ok(payload) => {
+                write_json_payload_text(&payload, text_out);
+                false
+            }
+            Err(err) => {
+                write_tool_error_text(&err, text_out);
+                true
+            }
         }
     }
 
@@ -554,13 +647,27 @@ impl Server {
                 "calls must contain between 1 and 10 items".into(),
             ));
         }
-        let excluded = {
+        // Precompute per-call exclusion flags under one lock (no String clones).
+        let exclude_flags: Vec<bool> = {
             let session = self.lock_session();
-            session.options.exclude.clone()
+            if session.options.exclude.is_empty() {
+                Vec::new()
+            } else {
+                calls
+                    .iter()
+                    .map(|call| {
+                        call.get("tool")
+                            .and_then(Value::as_str)
+                            .is_some_and(|tool| {
+                                session.options.exclude.iter().any(|name| name == tool)
+                            })
+                    })
+                    .collect()
+            }
         };
         let empty_args = Value::Object(Map::new());
         let mut results: Vec<Value> = Vec::with_capacity(calls.len());
-        for call in calls {
+        for (i, call) in calls.iter().enumerate() {
             let Some(obj) = call.as_object() else {
                 return Err(TraceError::InvalidInput(
                     "each batch call must be an object".into(),
@@ -585,7 +692,7 @@ impl Server {
                     ))
                 }
             };
-            if excluded.iter().any(|name| name == tool) {
+            if exclude_flags.get(i).copied().unwrap_or(false) {
                 results.push(batch_entry(
                     tool,
                     "error",
@@ -593,14 +700,14 @@ impl Server {
                 ));
                 continue;
             }
-            if self.registry.get(tool).is_none() {
+            let Some(registered) = self.registry.get_registered(tool) else {
                 results.push(batch_entry(
                     tool,
                     "error",
                     Value::String(format!("Unknown tool: {tool}")),
                 ));
                 continue;
-            }
+            };
             if matches!(tool, "batch" | "load_tools") {
                 results.push(batch_entry(
                     tool,
@@ -609,7 +716,7 @@ impl Server {
                 ));
                 continue;
             }
-            match self.registry.call(&self.ctx, tool, call_args) {
+            match registered.call_tool(&self.ctx, call_args) {
                 Ok(payload) => results.push(batch_entry(tool, "result", payload)),
                 Err(err) => {
                     results.push(batch_entry(tool, "error", Value::String(err.to_string())))
@@ -619,7 +726,7 @@ impl Server {
         let total = results.len();
         let mut response = Map::with_capacity(2);
         response.insert("batch_results".into(), Value::Array(results));
-        response.insert("total".into(), json!(total));
+        response.insert("total".into(), Value::from(total));
         Ok(Value::Object(response))
     }
 
@@ -638,7 +745,8 @@ impl Server {
             Some(Value::String(value)) => Some(value.as_str()),
             Some(_) => return Err(TraceError::InvalidInput("preset must be a string".into())),
         };
-        let tools: Vec<String> = match map.and_then(|map| map.get("tools")) {
+        // Borrow tool names from `args` instead of cloning Strings upfront.
+        let tools: Vec<&str> = match map.and_then(|map| map.get("tools")) {
             None | Some(Value::Null) => Vec::new(),
             Some(Value::Array(items)) => {
                 if items.len() > 200 {
@@ -649,7 +757,7 @@ impl Server {
                 let mut out = Vec::with_capacity(items.len());
                 for item in items {
                     match item {
-                        Value::String(s) if !s.is_empty() && s.len() <= 128 => out.push(s.clone()),
+                        Value::String(s) if !s.is_empty() && s.len() <= 128 => out.push(s.as_str()),
                         _ => {
                             return Err(TraceError::InvalidInput(
                                 "tools must be an array of non-empty strings (max 128 chars)"
@@ -677,80 +785,137 @@ impl Server {
 
         // Client-profile reinstatement (mirrors ClientProfileGate.observeFromClient):
         // explicit tool names, or a preset's member names (full = all suppressed).
-        let suppressed_count = |session: &SessionState| -> usize {
-            session
-                .profile
-                .as_ref()
-                .map(|profile| instructions::hidden_suppressed(profile, &session.reinstated).len())
-                .unwrap_or(0)
-        };
-        let before = suppressed_count(&session);
+        let before = hidden_suppressed_count(&session);
         let before_reinstated = session.reinstated.len();
         for tool in &tools {
-            session.reinstated.insert(tool.clone());
+            if !session.reinstated.contains(*tool) {
+                session.reinstated.insert((*tool).to_string());
+            }
         }
         let profile_inserts: Vec<&'static str> = match (&session.profile, preset) {
             (Some(profile), Some(preset_name)) => match presets::preset_members(preset_name) {
                 Some(list) => list.to_vec(),
-                None => match presets::resolve_preset(preset_name) {
-                    Some(ResolvedPreset::All) => profile.suppress.clone(),
-                    _ => Vec::new(),
-                },
+                None => {
+                    if matches!(
+                        presets::resolve_preset(preset_name),
+                        Some(ResolvedPreset::All)
+                    ) {
+                        profile.suppress.clone()
+                    } else {
+                        Vec::new()
+                    }
+                }
             },
             _ => Vec::new(),
         };
         for name in profile_inserts {
-            session.reinstated.insert(name.to_string());
+            if !session.reinstated.contains(name) {
+                session.reinstated.insert(name.to_string());
+            }
         }
-        let profile_reinstated = suppressed_count(&session) < before;
+        let profile_reinstated = hidden_suppressed_count(&session) < before;
         let reinstated_changed = session.reinstated.len() != before_reinstated;
 
         let deferred = self.deferred_names(&session);
-        let requested = presets::expand_load_request(preset, &tools, &deferred);
-        let plan = {
-            let session_ref = &session;
-            presets::plan_tool_load(
-                &requested,
-                |name| self.is_callable(session_ref, name),
-                |name| deferred.iter().any(|candidate| candidate == name),
-                |name| {
-                    session_ref
-                        .options
-                        .exclude
-                        .iter()
-                        .any(|candidate| candidate == name)
-                },
-            )
-        };
+        let mut requested_refs: Vec<&str> =
+            presets::expand_load_request_refs(preset, &tools, &deferred).unwrap_or_else(|| {
+                // Unknown preset: `expand_load_request` still keeps explicit `tools`
+                // and appends `preset:<name>` at the end.
+                let mut refs: Vec<&str> = Vec::new();
+                for tool in &tools {
+                    if !refs.contains(tool) {
+                        refs.push(*tool);
+                    }
+                }
+                refs
+            });
+        let unknown_preset_marker = preset
+            .filter(|p| presets::resolve_preset(p).is_none())
+            .map(|p| format!("preset:{p}"))
+            .filter(|marker| !requested_refs.contains(&marker.as_str()));
+        if unknown_preset_marker.is_some() {
+            requested_refs.reserve(1);
+        }
 
-        let mut loaded_names: Vec<String> = Vec::new();
+        // Single-pass bucketing over deduplicated names. `plan_tool_load` puts
+        // excluded > loaded > deferred > unknown; inserting into `session.loaded`
+        // only affects the current name (all `requested` names are unique), so
+        // bucketing and applying `session.loaded` inserts in one pass is exact.
+        let mut loaded_names: Vec<Value> = Vec::new();
         let mut loaded_tools: Vec<Value> = Vec::new();
-        for name in &plan.load {
-            if let Some(descriptor) = self.registry.load_tools_descriptor(name) {
-                session.loaded.insert(name.clone());
-                loaded_names.push(name.clone());
-                loaded_tools.push(descriptor);
+        let mut already_loaded: Vec<Value> = Vec::new();
+        let mut unknown: Vec<Value> = Vec::new();
+        let mut blocked: Vec<Value> = Vec::new();
+
+        let mut bucket = |name: &str, session: &mut SessionState| {
+            let excluded = session
+                .options
+                .exclude
+                .iter()
+                .any(|candidate| candidate == name);
+            if excluded {
+                blocked.push(Value::String(name.to_owned()));
+            } else if self.is_callable(session, name) {
+                already_loaded.push(Value::String(name.to_owned()));
+            } else {
+                let deferred_name = self.registry.get_registered(name).is_some()
+                    && !Self::preset_allows(session, name)
+                    && !session.loaded.contains(name);
+                if deferred_name {
+                    if let Some(descriptor) = self.registry.load_tools_descriptor(name) {
+                        session.loaded.insert(name.to_owned());
+                        loaded_names.push(Value::String(name.to_owned()));
+                        loaded_tools.push(descriptor);
+                    }
+                } else {
+                    unknown.push(Value::String(name.to_owned()));
+                }
+            }
+        };
+        for name in &requested_refs {
+            bucket(name, &mut session);
+        }
+        if let Some(marker) = &unknown_preset_marker {
+            // Re-run the same bucketing predicate for the marker token.
+            let name = marker.as_str();
+            let excluded = session
+                .options
+                .exclude
+                .iter()
+                .any(|candidate| candidate == name);
+            if excluded {
+                blocked.push(Value::String(name.to_owned()));
+            } else if self.is_callable(&session, name) {
+                already_loaded.push(Value::String(name.to_owned()));
+            } else {
+                unknown.push(Value::String(name.to_owned()));
             }
         }
+
         let still_deferred = self.deferred_count(&session);
-        if !loaded_names.is_empty() || reinstated_changed {
+        let has_loaded = !loaded_names.is_empty();
+        if has_loaded || reinstated_changed {
             session.tools_list_cache = None;
         }
         if profile_reinstated {
             session.instructions_cache = None;
+            session.initialize_bytes_cache = None;
         }
 
         let mut response = Map::with_capacity(7);
-        response.insert("loaded".into(), json!(loaded_names));
-        response.insert("already_loaded".into(), json!(plan.already_loaded));
-        response.insert("unknown".into(), json!(plan.unknown));
-        response.insert("blocked".into(), json!(plan.blocked));
-        response.insert("tools".into(), json!(loaded_tools));
-        response.insert("still_deferred".into(), json!(still_deferred));
-        if !loaded_names.is_empty() {
-            response.insert("hint".into(), json!(presets::LOAD_TOOLS_HINT));
+        response.insert("loaded".into(), Value::Array(loaded_names));
+        response.insert("already_loaded".into(), Value::Array(already_loaded));
+        response.insert("unknown".into(), Value::Array(unknown));
+        response.insert("blocked".into(), Value::Array(blocked));
+        response.insert("tools".into(), Value::Array(loaded_tools));
+        response.insert("still_deferred".into(), Value::from(still_deferred));
+        if has_loaded {
+            response.insert(
+                "hint".into(),
+                Value::String(presets::LOAD_TOOLS_HINT.to_string()),
+            );
         }
-        if !loaded_names.is_empty() || profile_reinstated {
+        if has_loaded || profile_reinstated {
             session.notifications.push(json!({
                 "jsonrpc": "2.0",
                 "method": "notifications/tools/list_changed",
@@ -759,115 +924,247 @@ impl Server {
         Ok(Value::Object(response))
     }
 
-    fn handle_resources_read(&self, id: Value, params: &Value) -> Value {
-        let Some(uri) = params.get("uri").and_then(Value::as_str) else {
-            return error(
-                id,
-                error_codes::INVALID_PARAMS,
-                "Invalid params: `uri` is required",
-                None,
-            );
+    fn handle_resources_read(&self, id: &Value, params: &Value) -> Value {
+        match self.resources_read_result(params) {
+            Ok(value) => success(id.clone(), value),
+            Err(err) => error(id.clone(), err.code, &err.message, None),
+        }
+    }
+
+    fn handle_prompts_get(&self, id: &Value, params: &Value) -> Value {
+        match self.prompts_get_result(params) {
+            Ok(value) => success(id.clone(), value),
+            Err(err) => error(id.clone(), err.code, &err.message, None),
+        }
+    }
+
+    /// Parse a raw JSON line and write its response JSON (no trailing newline)
+    /// into `out`, clearing `out` first. Leaves `out` empty for notifications
+    /// and blank lines. Reuses `text_buf` for tool payload encoding.
+    fn write_line_response(&self, line: &str, out: &mut Vec<u8>, text_buf: &mut String) {
+        out.clear();
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let message = match parse_wire_message(trimmed) {
+            Ok(message) => message,
+            Err(err) => {
+                let detail = err.to_string();
+                write_error_envelope(
+                    out,
+                    &NULL_VALUE,
+                    error_codes::PARSE_ERROR,
+                    "Parse error",
+                    ErrorDataRef::Detail(&detail),
+                );
+                return;
+            }
         };
-        let now = crate::resources::now_rfc3339();
+        let obj = match message {
+            WireMessage::NonObject => {
+                write_error_envelope(
+                    out,
+                    &NULL_VALUE,
+                    error_codes::INVALID_REQUEST,
+                    "Invalid Request: expected a JSON object",
+                    ErrorDataRef::None,
+                );
+                return;
+            }
+            WireMessage::Object(obj) => obj,
+        };
+        if !obj.id_present {
+            return;
+        }
+
+        // Match handle_message's insertion-order check of `jsonrpc` and `method`
+        // types (first occurrence order, last value wins for duplicate keys).
+        let invalid_jsonrpc = match &obj.jsonrpc {
+            MethodField::Invalid(value) => Some((obj.jsonrpc_pos, value)),
+            _ => None,
+        };
+        let invalid_method = match &obj.method {
+            MethodField::Invalid(value) => Some((obj.method_pos, value)),
+            _ => None,
+        };
+        let first_invalid = match (invalid_jsonrpc, invalid_method) {
+            (Some(j), Some(m)) => {
+                if j.0 < m.0 {
+                    Some(j)
+                } else {
+                    Some(m)
+                }
+            }
+            (Some(j), None) => Some(j),
+            (None, Some(m)) => Some(m),
+            (None, None) => None,
+        };
+        if let Some((_, value)) = first_invalid {
+            let detail = invalid_string_detail(value);
+            write_error_envelope(
+                out,
+                &obj.id,
+                error_codes::INVALID_REQUEST,
+                "Invalid Request",
+                ErrorDataRef::Detail(&detail),
+            );
+            return;
+        }
+
+        let method = match &obj.method {
+            MethodField::Str(method) => method.as_ref(),
+            _ => {
+                write_error_envelope(
+                    out,
+                    &obj.id,
+                    error_codes::INVALID_REQUEST,
+                    "Invalid Request: missing method",
+                    ErrorDataRef::None,
+                );
+                return;
+            }
+        };
+
+        self.write_dispatch_wire(&obj.id, method, &obj.params, out, text_buf);
+    }
+
+    fn write_dispatch_wire(
+        &self,
+        id: &Value,
+        method: &str,
+        params: &Value,
+        out: &mut Vec<u8>,
+        text_buf: &mut String,
+    ) {
+        match method {
+            "initialize" => self.write_initialize(id, params, out),
+            "ping" => write_success_raw_result(out, id, b"{}"),
+            "tools/list" => self.write_tools_list(id, out),
+            "tools/call" => match self.execute_tool_call(params, text_buf) {
+                Ok(is_error) => write_success_text_result(out, id, text_buf, is_error),
+                Err(err) => {
+                    let data = if err.available {
+                        ErrorDataRef::Available(self.registry.names_slice())
+                    } else {
+                        ErrorDataRef::None
+                    };
+                    write_error_envelope(out, id, err.code, &err.message, data);
+                }
+            },
+            "resources/list" => {
+                write_success_raw_result(out, id, cached_resources_list_json());
+            }
+            "resources/templates/list" => {
+                write_success_raw_result(out, id, cached_resource_templates_json());
+            }
+            "resources/read" => {
+                // Compute result payload directly (avoid cloning `id` for envelope).
+                let result = self.resources_read_result(params);
+                write_value_or_error_envelope(out, id, result);
+            }
+            "prompts/list" => {
+                write_success_raw_result(out, id, cached_prompts_list_json());
+            }
+            "prompts/get" => {
+                let result = self.prompts_get_result(params);
+                write_value_or_error_envelope(out, id, result);
+            }
+            other => {
+                write_error_envelope(
+                    out,
+                    id,
+                    error_codes::METHOD_NOT_FOUND,
+                    &format!("Method not found: {other}"),
+                    ErrorDataRef::None,
+                );
+            }
+        }
+    }
+
+    /// Compute `resources/read` result without building the outer `Value`
+    /// envelope, so the wire path serializes straight into `out`.
+    fn resources_read_result(&self, params: &Value) -> std::result::Result<Value, WireErrorSpec> {
+        let Some(uri) = params.get("uri").and_then(Value::as_str) else {
+            return Err(WireErrorSpec {
+                code: error_codes::INVALID_PARAMS,
+                message: "Invalid params: `uri` is required".to_string(),
+            });
+        };
+        let now_storage;
+        let now = if uri == "project://insights" {
+            now_storage = crate::resources::now_rfc3339();
+            now_storage.as_str()
+        } else {
+            ""
+        };
         match crate::resources::read_resource(
             &self.ctx.store,
             &self.ctx.project_root,
             &self.db_path,
             uri,
-            &now,
+            now,
         ) {
-            Ok(value) => success(id, value),
-            Err(TraceError::NotFound(message)) => error(
-                id,
-                error_codes::INVALID_PARAMS,
-                &format!("MCP error -32602: {message}"),
-                None,
-            ),
-            Err(other) => error(
-                id,
-                error_codes::INTERNAL_ERROR,
-                &format!("MCP error -32603: {other}"),
-                None,
-            ),
+            Ok(value) => Ok(value),
+            Err(TraceError::NotFound(message)) => Err(WireErrorSpec {
+                code: error_codes::INVALID_PARAMS,
+                message: format!("MCP error -32602: {message}"),
+            }),
+            Err(other) => Err(WireErrorSpec {
+                code: error_codes::INTERNAL_ERROR,
+                message: format!("MCP error -32603: {other}"),
+            }),
         }
     }
 
-    fn handle_prompts_get(&self, id: Value, params: &Value) -> Value {
+    /// Compute `prompts/get` result without building the outer `Value` envelope.
+    fn prompts_get_result(&self, params: &Value) -> std::result::Result<Value, WireErrorSpec> {
         let Some(name) = params.get("name").and_then(Value::as_str) else {
-            return error(
-                id,
-                error_codes::INVALID_PARAMS,
-                "Invalid params: `name` is required",
-                None,
-            );
+            return Err(WireErrorSpec {
+                code: error_codes::INVALID_PARAMS,
+                message: "Invalid params: `name` is required".to_string(),
+            });
         };
         if crate::prompts::find_prompt(name).is_none() {
-            return error(
-                id,
-                error_codes::INVALID_PARAMS,
-                &format!("MCP error -32602: Prompt {name} not found"),
-                None,
-            );
+            return Err(WireErrorSpec {
+                code: error_codes::INVALID_PARAMS,
+                message: format!("MCP error -32602: Prompt {name} not found"),
+            });
         }
         let args = params.get("arguments").unwrap_or(&NULL_VALUE);
         match crate::prompts::get_prompt(name, args, &self.ctx.store, &self.ctx.project_root) {
-            Ok(value) => success(id, value),
-            Err(TraceError::InvalidInput(message)) => error(
-                id,
-                error_codes::INVALID_PARAMS,
-                &format!("MCP error -32602: Invalid arguments for prompt {name}: {message}"),
-                None,
-            ),
-            Err(TraceError::NotFound(message)) => error(
-                id,
-                error_codes::INVALID_PARAMS,
-                &format!("MCP error -32602: {message}"),
-                None,
-            ),
-            Err(other) => error(
-                id,
-                error_codes::INTERNAL_ERROR,
-                &format!("MCP error -32603: {other}"),
-                None,
-            ),
+            Ok(value) => Ok(value),
+            Err(TraceError::InvalidInput(message)) => Err(WireErrorSpec {
+                code: error_codes::INVALID_PARAMS,
+                message: format!(
+                    "MCP error -32602: Invalid arguments for prompt {name}: {message}"
+                ),
+            }),
+            Err(TraceError::NotFound(message)) => Err(WireErrorSpec {
+                code: error_codes::INVALID_PARAMS,
+                message: format!("MCP error -32602: {message}"),
+            }),
+            Err(other) => Err(WireErrorSpec {
+                code: error_codes::INTERNAL_ERROR,
+                message: format!("MCP error -32603: {other}"),
+            }),
         }
-    }
-
-    fn handle_line_value(&self, line: &str) -> Option<Value> {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            return None;
-        }
-        let message: Value = match serde_json::from_str(trimmed) {
-            Ok(value) => value,
-            Err(err) => {
-                let response = error(
-                    Value::Null,
-                    error_codes::PARSE_ERROR,
-                    "Parse error",
-                    Some(json!({ "detail": err.to_string() })),
-                );
-                return Some(response);
-            }
-        };
-        // JSON-RPC batch: MCP stdio does not use batches, but answer arrays
-        // with an empty response list rather than mis-parsing them.
-        if !message.is_object() {
-            let response = error(
-                Value::Null,
-                error_codes::INVALID_REQUEST,
-                "Invalid Request: expected a JSON object",
-                None,
-            );
-            return Some(response);
-        }
-        self.handle_message(&message)
     }
 
     /// Parse a raw JSON line and produce the response line (without trailing
     /// newline), or `None` for notifications.
     pub fn handle_line(&self, line: &str) -> Option<String> {
-        self.handle_line_value(line).map(|v| v.to_string())
+        let mut out = Vec::with_capacity(512);
+        let mut text_buf = String::new();
+        self.write_line_response(line, &mut out, &mut text_buf);
+        if out.is_empty() {
+            None
+        } else {
+            Some(
+                String::from_utf8(out)
+                    .expect("serde_json serialization always produces valid UTF-8"),
+            )
+        }
     }
 
     /// Serve newline-delimited JSON-RPC over stdin/stdout until EOF.
@@ -881,24 +1178,40 @@ impl Server {
 
     /// Serve newline-delimited JSON-RPC over arbitrary reader/writer streams
     /// until EOF (used by `serve_stdio`, embedders, and benchmarks).
+    ///
+    /// Reuses read/parse/write buffers across messages and flushes after each
+    /// input message (response plus any queued server notifications).
     pub fn serve_io(
         &self,
         reader: &mut (impl BufRead + ?Sized),
         writer: &mut (impl Write + ?Sized),
     ) -> Result<()> {
         let mut line = String::new();
-        let mut out = Vec::with_capacity(512);
+        let mut out = Vec::with_capacity(4096);
+        let mut text_buf = String::with_capacity(4096);
         loop {
             line.clear();
             let read = reader.read_line(&mut line)?;
             if read == 0 {
                 break;
             }
-            if let Some(response) = self.handle_line_value(&line) {
-                write_json_line(writer, &mut out, &response)?;
+            self.write_line_response(&line, &mut out, &mut text_buf);
+            {
+                let mut session = self.lock_session();
+                if !session.notifications.is_empty() {
+                    for notification in session.notifications.drain(..) {
+                        if !out.is_empty() {
+                            out.push(b'\n');
+                        }
+                        serde_json::to_writer(&mut out, &notification).map_err(|err| {
+                            TraceError::Parse(format!("serialize response: {err}"))
+                        })?;
+                    }
+                }
             }
-            for notification in self.take_notifications() {
-                write_json_line(writer, &mut out, &notification)?;
+            if !out.is_empty() {
+                out.push(b'\n');
+                writer.write_all(&out)?;
             }
             writer.flush()?;
         }
@@ -906,17 +1219,126 @@ impl Server {
     }
 }
 
-fn write_json_line(
-    writer: &mut (impl Write + ?Sized),
-    buffer: &mut Vec<u8>,
-    value: &Value,
-) -> Result<()> {
-    buffer.clear();
-    serde_json::to_writer(&mut *buffer, value)
-        .map_err(|err| TraceError::Parse(format!("serialize response: {err}")))?;
-    buffer.push(b'\n');
-    writer.write_all(buffer)?;
-    Ok(())
+struct WireToolError {
+    code: i64,
+    message: String,
+    available: bool,
+}
+
+struct WireErrorSpec {
+    code: i64,
+    message: String,
+}
+
+fn write_value_or_error_envelope(
+    out: &mut Vec<u8>,
+    id: &Value,
+    res: std::result::Result<Value, WireErrorSpec>,
+) {
+    match res {
+        Ok(value) => write_success_value_result(out, id, &value),
+        Err(err) => write_error_envelope(out, id, err.code, &err.message, ErrorDataRef::None),
+    }
+}
+
+fn initialize_result_value(version: &str, instructions_text: &str) -> Value {
+    json!({
+        "protocolVersion": version,
+        "capabilities": {
+            "tools": { "listChanged": true },
+            "resources": { "listChanged": true },
+            "prompts": { "listChanged": true },
+        },
+        "serverInfo": {
+            "name": SERVER_NAME,
+            "title": SERVER_TITLE,
+            "description": SERVER_DESCRIPTION,
+            "websiteUrl": SERVER_WEBSITE_URL,
+            "version": SERVER_VERSION,
+        },
+        "instructions": instructions_text,
+    })
+}
+
+fn hidden_suppressed_count(session: &SessionState) -> usize {
+    session
+        .profile
+        .as_ref()
+        .map(|profile| {
+            profile
+                .suppress
+                .iter()
+                .copied()
+                .filter(|name| !session.reinstated.contains(*name))
+                .count()
+        })
+        .unwrap_or(0)
+}
+
+#[derive(Serialize)]
+struct ErrorCodeMessage<'a> {
+    code: &'a str,
+    message: &'a str,
+}
+
+#[derive(Serialize)]
+struct ToolErrorRoot<'a> {
+    error: ErrorCodeMessage<'a>,
+}
+
+/// `std::io::Write` adapter over `String` for `serde_json::to_writer`.
+/// `serde_json` guarantees every fragment passed to `write` is valid UTF-8
+/// (`ser.rs`: "Serialization guarantees it only feeds valid UTF-8 sequences").
+struct StrWriter<'a>(&'a mut String);
+
+impl std::io::Write for StrWriter<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        match std::str::from_utf8(buf) {
+            Ok(s) => {
+                self.0.push_str(s);
+                Ok(buf.len())
+            }
+            Err(_) => Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "non-UTF-8 JSON fragment",
+            )),
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn write_error_payload_json(code: &str, message: &str, text_out: &mut String) {
+    text_out.clear();
+    let root = ToolErrorRoot {
+        error: ErrorCodeMessage { code, message },
+    };
+    if serde_json::to_writer(StrWriter(text_out), &root).is_ok() {
+        return;
+    }
+    // Static fallback cannot fail to serialize.
+    text_out.clear();
+    text_out.push_str(
+        "{\"error\":{\"code\":\"serialize_error\",\"message\":\"serialization failed\"}}",
+    );
+}
+
+fn write_tool_error_text(err: &TraceError, text_out: &mut String) {
+    let message = err.to_string();
+    write_error_payload_json(err.code(), &message, text_out);
+}
+
+fn write_json_payload_text(payload: &Value, text_out: &mut String) {
+    text_out.clear();
+    match serde_json::to_writer(StrWriter(text_out), payload) {
+        Ok(()) => {}
+        Err(err) => {
+            let message = err.to_string();
+            write_error_payload_json("serialize_error", &message, text_out);
+        }
+    }
 }
 
 /// `resources/list` is static; build once and hand out clones.
@@ -939,6 +1361,33 @@ fn cached_prompts_list() -> Value {
     CACHE.get_or_init(crate::prompts::list_prompts).clone()
 }
 
+fn cached_resources_list_json() -> &'static [u8] {
+    static CACHE: OnceLock<Box<[u8]>> = OnceLock::new();
+    &CACHE.get_or_init(|| {
+        serde_json::to_vec(&cached_resources_list())
+            .expect("serialize resources/list")
+            .into_boxed_slice()
+    })[..]
+}
+
+fn cached_resource_templates_json() -> &'static [u8] {
+    static CACHE: OnceLock<Box<[u8]>> = OnceLock::new();
+    &CACHE.get_or_init(|| {
+        serde_json::to_vec(&cached_resource_templates())
+            .expect("serialize resources/templates/list")
+            .into_boxed_slice()
+    })[..]
+}
+
+fn cached_prompts_list_json() -> &'static [u8] {
+    static CACHE: OnceLock<Box<[u8]>> = OnceLock::new();
+    &CACHE.get_or_init(|| {
+        serde_json::to_vec(&cached_prompts_list())
+            .expect("serialize prompts/list")
+            .into_boxed_slice()
+    })[..]
+}
+
 fn text_content_result(text: String, is_error: bool) -> Value {
     let mut content = Map::with_capacity(2);
     content.insert("type".into(), Value::String("text".to_string()));
@@ -947,20 +1396,6 @@ fn text_content_result(text: String, is_error: bool) -> Value {
     result.insert("content".into(), Value::Array(vec![Value::Object(content)]));
     result.insert("isError".into(), Value::Bool(is_error));
     Value::Object(result)
-}
-
-fn serialize_payload(payload: &Value) -> String {
-    match serde_json::to_string(payload) {
-        Ok(text) => text,
-        Err(err) => {
-            let mut error_obj = Map::with_capacity(2);
-            error_obj.insert("code".into(), Value::String("serialize_error".to_string()));
-            error_obj.insert("message".into(), Value::String(err.to_string()));
-            let mut root = Map::with_capacity(1);
-            root.insert("error".into(), Value::Object(error_obj));
-            Value::Object(root).to_string()
-        }
-    }
 }
 
 fn batch_entry(tool: &str, field: &str, value: Value) -> Value {
@@ -990,18 +1425,192 @@ fn invalid_string_detail(value: &Value) -> String {
     format!("invalid type: {unexpected}, expected a string")
 }
 
-fn tool_error_result(id: Value, err: &TraceError) -> Value {
-    let mut error_obj = Map::with_capacity(2);
-    error_obj.insert("code".into(), Value::String(err.code().to_string()));
-    error_obj.insert("message".into(), Value::String(err.to_string()));
-    let mut root = Map::with_capacity(1);
-    root.insert("error".into(), Value::Object(error_obj));
-    let payload = Value::Object(root).to_string();
-    success(id, text_content_result(payload, true))
-}
-
 /// Convenience: parse a JSON line into a `Value` or a `TraceError`.
 pub fn parse_json_line(line: &str) -> Result<Value> {
     serde_json::from_str(line.trim())
         .map_err(|e| TraceError::InvalidInput(format!("invalid JSON: {e}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn make_server_with_options(options: ServerOptions) -> Server {
+        let store = Store::open_in_memory().unwrap();
+        Server::with_store_and_options(
+            PathBuf::from("/tmp/trace-mcp-test-root"),
+            store,
+            options,
+            ":memory:".to_string(),
+        )
+    }
+
+    fn options_for(preset: &str) -> ServerOptions {
+        ServerOptions {
+            preset: Some(preset.to_string()),
+            instructions_verbosity: Verbosity::Full,
+            agent_behavior: AgentBehavior::Off,
+            client_profile: Some("off".to_string()),
+            include: Vec::new(),
+            exclude: Vec::new(),
+            detected_frameworks: "none".to_string(),
+        }
+    }
+
+    #[test]
+    fn wire_and_value_and_stdio_paths_match_byte_for_byte() {
+        let options = options_for("router");
+        let wire_server = make_server_with_options(options.clone());
+        let value_server = make_server_with_options(options.clone());
+        let io_server = make_server_with_options(options);
+
+        let lines = vec![
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":"claude-code"}}}"#.to_string(),
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#.to_string(),
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/list"}"#.to_string(),
+            r#"{"jsonrpc":"2.0","id":"s1","method":"ping"}"#.to_string(),
+            r#"{"jsonrpc":"2.0","id":null,"method":"ping"}"#.to_string(),
+            r#"{"jsonrpc":"2.0","method":"ping"}"#.to_string(),
+            r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"load_tools","arguments":{"tools":["search"]}}}"#.to_string(),
+            r#"{"jsonrpc":"2.0","id":5,"method":"tools/list"}"#.to_string(),
+            r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"load_tools","arguments":{"preset":"standard","tools":["bogus","search"]}}}"#.to_string(),
+            r#"{"jsonrpc":"2.0","id":7,"method":"tools/list"}"#.to_string(),
+            r#"{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"load_tools","arguments":{}}}"#.to_string(),
+            r#"{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"batch","arguments":{"calls":[{"tool":"batch"},{"tool":"unknown"}]}}}"#.to_string(),
+            r#"{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"missing_tool"}}"#.to_string(),
+            r#"{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"search","arguments":[1]}}"#.to_string(),
+            r#"{"jsonrpc":"2.0","id":12,"method":"resources/list"}"#.to_string(),
+            r#"{"jsonrpc":"2.0","id":13,"method":"resources/templates/list"}"#.to_string(),
+            r#"{"jsonrpc":"2.0","id":14,"method":"prompts/list"}"#.to_string(),
+            r#"{"jsonrpc":"2.0","id":15,"method":"prompts/get","params":{"name":"state","arguments":{"goal":"x"}}}"#.to_string(),
+            r#"{"jsonrpc":"2.0","id":16,"method":"prompts/get","params":{"name":"nope"}}"#.to_string(),
+            r#"{"jsonrpc":"2.0","id":17,"method":"resources/read","params":{"uri":"trace://state/a%20b"}}"#.to_string(),
+            r#"{"jsonrpc":"2.0","id":18,"method":"resources/read","params":{"uri":"project://nope"}}"#.to_string(),
+            r#"{"jsonrpc":"2.0","id":19,"method":"nope/method"}"#.to_string(),
+            r#"{"jsonrpc":"2.0","id":20}"#.to_string(),
+            r#"{"jsonrpc":"2.0","id":21,"method":null}"#.to_string(),
+            r#"{"jsonrpc":7,"method":false,"id":22}"#.to_string(),
+            r#"{"method":false,"jsonrpc":7,"id":23}"#.to_string(),
+            r#"{"jsonrpc":"2.0","id":24,"method":"ping","jsonrpc":"1.0"}"#.to_string(),
+            r#"{"jsonrpc":1,"jsonrpc":"2.0","method":"ping","id":25}"#.to_string(),
+            r#"{"jsonrpc":"2.0","id":26,"method":"1e999"}"#.to_string(),
+            "not json".to_string(),
+            "[1,2]".to_string(),
+            "null".to_string(),
+            "  ".to_string(),
+            r#"{"jsonrpc":"2.0","id":27,"method":"initialize","params":{"protocolVersion":"2024-11-05","clientInfo":{"name":"claude-code"}}}"#.to_string(),
+            r#"{"jsonrpc":"2.0","id":28,"method":"initialize","params":{"protocolVersion":"2024-11-05","clientInfo":{"name":"claude-code"}}}"#.to_string(),
+            r#"{"jsonrpc":"2.0","id":29,"method":"load_tools","params":{}}"#.to_string(),
+        ];
+
+        let mut io_input = String::new();
+        let mut expected_io = String::new();
+        for line in &lines {
+            io_input.push_str(line);
+            if !line.ends_with('\n') {
+                io_input.push('\n');
+            }
+
+            let wire_out = wire_server.handle_line(line);
+            let wire_notifs: Vec<String> = wire_server
+                .take_notifications()
+                .iter()
+                .map(Value::to_string)
+                .collect();
+
+            if let Some(w) = &wire_out {
+                expected_io.push_str(w);
+                expected_io.push('\n');
+            }
+            for n in &wire_notifs {
+                expected_io.push_str(n);
+                expected_io.push('\n');
+            }
+
+            // Value path on the parallel server (only defined for JSON objects).
+            if let Ok(parsed) = serde_json::from_str::<Value>(line) {
+                if parsed.is_object() {
+                    let value_out = value_server.handle_message(&parsed).map(|v| v.to_string());
+                    assert_eq!(wire_out, value_out, "mismatch for line: {line}");
+                    let value_notifs: Vec<String> = value_server
+                        .take_notifications()
+                        .iter()
+                        .map(Value::to_string)
+                        .collect();
+                    assert_eq!(wire_notifs, value_notifs, "notifications for line: {line}");
+                }
+            }
+        }
+
+        let mut reader = std::io::Cursor::new(io_input.into_bytes());
+        let mut writer = Vec::new();
+        io_server.serve_io(&mut reader, &mut writer).unwrap();
+        assert_eq!(
+            String::from_utf8(writer).unwrap(),
+            expected_io,
+            "serve_io framing mismatch"
+        );
+    }
+
+    #[test]
+    fn wire_parse_errors_match_serde_value_parse_errors() {
+        let (_tmp, server) = {
+            let store = Store::open_in_memory().unwrap();
+            ((), Server::with_store(PathBuf::from("/tmp"), store))
+        };
+        let cases = [
+            "not json",
+            "{",
+            r#"{"id":1,"method":"ping","params":{"x":1e999}}"#,
+            r#"{"id":1,"method":"ping","extra":1e999}"#,
+            "[1e999]",
+            r#"{"id":1,"method":"\uD800"}"#,
+            r#"{"id":1,"extra":"\uDFFF","method":"ping"}"#,
+            r#"{"id":1,"method":"ping"} extra"#,
+            r#"{"id":1,"method":"ping",}"#,
+        ];
+        for raw in cases {
+            let line_out = server.handle_line(raw).unwrap();
+            let parsed: Value = serde_json::from_str(&line_out).unwrap();
+            assert_eq!(parsed["error"]["code"], -32700, "{raw}");
+            let expected_err = serde_json::from_str::<Value>(raw).unwrap_err().to_string();
+            assert_eq!(
+                parsed["error"]["data"]["detail"].as_str().unwrap(),
+                expected_err,
+                "parse detail mismatch for {raw}"
+            );
+        }
+    }
+
+    #[test]
+    fn stdio_loop_matches_handle_line_and_notifications_sequence() {
+        let server = make_server_with_options(options_for("minimal"));
+        let input = concat!(
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n",
+            "\n",
+            "   \n",
+            "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"load_tools\",\"arguments\":{\"tools\":[\"trace_state_init\"]}}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"ping\"}"
+        );
+        let mut reader = std::io::Cursor::new(input.as_bytes());
+        let mut writer = Vec::new();
+        server.serve_io(&mut reader, &mut writer).unwrap();
+        let out = String::from_utf8(writer).unwrap();
+        assert!(out.ends_with('\n'));
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines.len(), 4);
+        assert_eq!(
+            serde_json::from_str::<Value>(lines[0]).unwrap()["result"],
+            json!({})
+        );
+        assert_eq!(serde_json::from_str::<Value>(lines[1]).unwrap()["id"], 2);
+        assert_eq!(
+            serde_json::from_str::<Value>(lines[2]).unwrap()["method"],
+            "notifications/tools/list_changed"
+        );
+        assert_eq!(serde_json::from_str::<Value>(lines[3]).unwrap()["id"], 3);
+        assert!(server.handle_line("").is_none());
+    }
 }

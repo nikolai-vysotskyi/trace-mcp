@@ -865,7 +865,7 @@ fn run_bench() {
                 0 | 1 => input.push_str(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#),
                 2 | 3 => input.push_str(r#"{"jsonrpc":"2.0","id":3,"method":"ping"}"#),
                 4 => input.push_str(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#),
-                5 | 6 | 7 => input.push_str(r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"get_symbol","arguments":{"symbol_id":"src/auth.ts::AuthService::login#method"}}}"#),
+                5..=7 => input.push_str(r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"get_symbol","arguments":{"symbol_id":"src/auth.ts::AuthService::login#method"}}}"#),
                 8 => input.push_str(r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"get_outline","arguments":{"path":"src/auth.ts","output_format":"toon"}}}"#),
                 _ => input.push_str(r#"{"jsonrpc":"2.0","id":7,"method":"unknown"}"#),
             }
@@ -880,11 +880,9 @@ fn run_bench() {
     }
 
     let mut results: BTreeMap<String, f64> = pending.into_iter().collect();
-    // Convert total loop time to per-line average for the stdio benchmarks.
-    for key in ["stdio.serve_io_2000_mixed_lines"] {
-        if let Some(v) = results.get_mut(key) {
-            *v /= 2000.0;
-        }
+    // Convert total loop time to per-line average for the stdio benchmark.
+    if let Some(v) = results.get_mut("stdio.serve_io_2000_mixed_lines") {
+        *v /= 2000.0;
     }
     results.remove("stdio.serve_io_avg_per_line");
 
