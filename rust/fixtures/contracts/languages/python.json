@@ -1,0 +1,466 @@
+[
+  {
+    "calls": [],
+    "imports": [
+      {
+        "line": 2,
+        "specifier": ".models"
+      }
+    ],
+    "language": "python",
+    "path": "pkg/__init__.py",
+    "symbols": []
+  },
+  {
+    "calls": [
+      {
+        "callee": "normalize",
+        "caller_index": 7,
+        "line": 40
+      },
+      {
+        "callee": "User",
+        "caller_index": 14,
+        "line": 45
+      },
+      {
+        "callee": "save",
+        "caller_index": 14,
+        "line": 46
+      },
+      {
+        "callee": "normalize",
+        "caller_index": 14,
+        "line": 47
+      },
+      {
+        "callee": "make_user",
+        "caller_index": 14,
+        "line": 49
+      },
+      {
+        "callee": "remove_user",
+        "caller_index": 14,
+        "line": 49
+      },
+      {
+        "callee": "inner",
+        "caller_index": 14,
+        "line": 50
+      },
+      {
+        "callee": "get",
+        "caller_index": 16,
+        "line": 59
+      },
+      {
+        "callee": "helper",
+        "caller_index": 21,
+        "line": 67
+      }
+    ],
+    "imports": [
+      {
+        "line": 2,
+        "specifier": "os.path"
+      },
+      {
+        "line": 3,
+        "specifier": "typing"
+      },
+      {
+        "line": 6,
+        "specifier": "myapp.services"
+      }
+    ],
+    "language": "python",
+    "path": "pkg/models.py",
+    "symbols": [
+      {
+        "byte_end": 171,
+        "byte_start": 153,
+        "fqn": "pkg.models.DEFAULT_LIMIT",
+        "kind": "constant",
+        "line_end": 8,
+        "line_start": 8,
+        "metadata": {
+          "exported": true
+        },
+        "name": "DEFAULT_LIMIT",
+        "parent_index": null,
+        "signature": "DEFAULT_LIMIT = 25",
+        "symbol_id": "pkg/models.py::DEFAULT_LIMIT#constant"
+      },
+      {
+        "byte_end": 192,
+        "byte_start": 172,
+        "fqn": "pkg.models._internal_cache",
+        "kind": "variable",
+        "line_end": 9,
+        "line_start": 9,
+        "metadata": {
+          "visibility": "private"
+        },
+        "name": "_internal_cache",
+        "parent_index": null,
+        "signature": "_internal_cache = {}",
+        "symbol_id": "pkg/models.py::_internal_cache#variable"
+      },
+      {
+        "byte_end": 220,
+        "byte_start": 195,
+        "fqn": "pkg.models.BaseModel",
+        "kind": "class",
+        "line_end": 13,
+        "line_start": 12,
+        "metadata": {
+          "exported": true
+        },
+        "name": "BaseModel",
+        "parent_index": null,
+        "signature": "class BaseModel",
+        "symbol_id": "pkg/models.py::BaseModel#class"
+      },
+      {
+        "byte_end": 788,
+        "byte_start": 223,
+        "fqn": "pkg.models.User",
+        "kind": "class",
+        "line_end": 41,
+        "line_start": 16,
+        "metadata": {
+          "bases": ["BaseModel"],
+          "docstring": "A user record.",
+          "exported": true,
+          "pydantic": true,
+          "slots": ["id", "name"],
+          "typeRefs": ["User"]
+        },
+        "name": "User",
+        "parent_index": null,
+        "signature": "class User(BaseModel)",
+        "symbol_id": "pkg/models.py::User#class"
+      },
+      {
+        "byte_end": 518,
+        "byte_start": 407,
+        "fqn": "pkg.models.User.__init__",
+        "kind": "method",
+        "line_end": 28,
+        "line_start": 26,
+        "metadata": {
+          "visibility": "dunder"
+        },
+        "name": "__init__",
+        "parent_index": 3,
+        "signature": "def __init__(self, name: str, email: Optional[str] = None)",
+        "symbol_id": "pkg/models.py::User::__init__#method"
+      },
+      {
+        "byte_end": 622,
+        "byte_start": 524,
+        "fqn": "pkg.models.User.display_name",
+        "kind": "method",
+        "line_end": 33,
+        "line_start": 30,
+        "metadata": {
+          "decorators": ["property"],
+          "docstring": "Display label.",
+          "property": true
+        },
+        "name": "display_name",
+        "parent_index": 3,
+        "signature": "def display_name(self) -> str",
+        "symbol_id": "pkg/models.py::User::display_name#method:L30"
+      },
+      {
+        "byte_end": 714,
+        "byte_start": 628,
+        "fqn": "pkg.models.User.display_name",
+        "kind": "method",
+        "line_end": 37,
+        "line_start": 35,
+        "metadata": {
+          "decorators": ["display_name.setter"],
+          "docstring": "Display label.",
+          "propertyAccessor": "setter",
+          "propertyName": "display_name"
+        },
+        "name": "display_name",
+        "parent_index": 3,
+        "signature": "def display_name(self, value: str)",
+        "symbol_id": "pkg/models.py::User::display_name#method:L35"
+      },
+      {
+        "byte_end": 788,
+        "byte_start": 720,
+        "fqn": "pkg.models.User.save",
+        "kind": "method",
+        "line_end": 41,
+        "line_start": 39,
+        "metadata": {
+          "callSites": [
+            {
+              "calleeName": "normalize",
+              "isSelfCall": true,
+              "line": 40,
+              "receiver": "self"
+            }
+          ]
+        },
+        "name": "save",
+        "parent_index": 3,
+        "signature": "def save(self) -> bool",
+        "symbol_id": "pkg/models.py::User::save#method"
+      },
+      {
+        "byte_end": 302,
+        "byte_start": 276,
+        "fqn": "pkg.models.User.__slots__",
+        "kind": "property",
+        "line_end": 19,
+        "line_start": 19,
+        "metadata": {
+          "visibility": "dunder"
+        },
+        "name": "__slots__",
+        "parent_index": 3,
+        "signature": null,
+        "symbol_id": "pkg/models.py::User::__slots__#property"
+      },
+      {
+        "byte_end": 320,
+        "byte_start": 307,
+        "fqn": "pkg.models.User.MAX_NAME",
+        "kind": "constant",
+        "line_end": 20,
+        "line_start": 20,
+        "metadata": null,
+        "name": "MAX_NAME",
+        "parent_index": 3,
+        "signature": null,
+        "symbol_id": "pkg/models.py::User::MAX_NAME#constant"
+      },
+      {
+        "byte_end": 355,
+        "byte_start": 325,
+        "fqn": "pkg.models.User.owner",
+        "kind": "property",
+        "line_end": 21,
+        "line_start": 21,
+        "metadata": null,
+        "name": "owner",
+        "parent_index": 3,
+        "signature": null,
+        "symbol_id": "pkg/models.py::User::owner#property"
+      },
+      {
+        "byte_end": 491,
+        "byte_start": 475,
+        "fqn": "pkg.models.User.name",
+        "kind": "property",
+        "line_end": 27,
+        "line_start": 27,
+        "metadata": null,
+        "name": "name",
+        "parent_index": 3,
+        "signature": null,
+        "symbol_id": "pkg/models.py::User::name#property"
+      },
+      {
+        "byte_end": 518,
+        "byte_start": 500,
+        "fqn": "pkg.models.User.email",
+        "kind": "property",
+        "line_end": 28,
+        "line_start": 28,
+        "metadata": null,
+        "name": "email",
+        "parent_index": 3,
+        "signature": null,
+        "symbol_id": "pkg/models.py::User::email#property"
+      },
+      {
+        "byte_end": 401,
+        "byte_start": 361,
+        "fqn": "pkg.models.User.Meta",
+        "kind": "class",
+        "line_end": 24,
+        "line_start": 23,
+        "metadata": {
+          "nested": true
+        },
+        "name": "Meta",
+        "parent_index": 3,
+        "signature": null,
+        "symbol_id": "pkg/models.py::User::Meta#class"
+      },
+      {
+        "byte_end": 1012,
+        "byte_start": 791,
+        "fqn": "pkg.models.helper",
+        "kind": "function",
+        "line_end": 50,
+        "line_start": 44,
+        "metadata": {
+          "callSites": [
+            {
+              "calleeName": "User",
+              "line": 45
+            },
+            {
+              "calleeName": "save",
+              "line": 46,
+              "receiver": "user",
+              "receiverType": "User"
+            },
+            {
+              "calleeName": "normalize",
+              "line": 47,
+              "receiver": "user"
+            },
+            {
+              "calleeName": "make_user",
+              "line": 49
+            },
+            {
+              "calleeName": "remove_user",
+              "line": 49
+            },
+            {
+              "calleeName": "inner",
+              "line": 50
+            }
+          ],
+          "exported": true,
+          "is_entry_point": "name_main",
+          "typeRefs": ["User"]
+        },
+        "name": "helper",
+        "parent_index": null,
+        "signature": "def helper(value: User) -> Optional[User]",
+        "symbol_id": "pkg/models.py::helper#function"
+      },
+      {
+        "byte_end": 1049,
+        "byte_start": 1015,
+        "fqn": "pkg.models.inner",
+        "kind": "function",
+        "line_end": 54,
+        "line_start": 53,
+        "metadata": {
+          "exported": true
+        },
+        "name": "inner",
+        "parent_index": null,
+        "signature": "def inner(value)",
+        "symbol_id": "pkg/models.py::inner#function"
+      },
+      {
+        "byte_end": 1142,
+        "byte_start": 1052,
+        "fqn": "pkg.models.fetch",
+        "kind": "function",
+        "line_end": 59,
+        "line_start": 57,
+        "metadata": {
+          "async": true,
+          "callSites": [
+            {
+              "calleeName": "get",
+              "line": 59,
+              "receiver": "client"
+            }
+          ],
+          "docstring": "Fetch a URL.",
+          "exported": true
+        },
+        "name": "fetch",
+        "parent_index": null,
+        "signature": "async def fetch(url: str) -> dict",
+        "symbol_id": "pkg/models.py::fetch#function"
+      },
+      {
+        "byte_end": 1160,
+        "byte_start": 1145,
+        "fqn": "pkg.models.MAX_RETRIES",
+        "kind": "constant",
+        "line_end": 62,
+        "line_start": 62,
+        "metadata": {
+          "exported": true
+        },
+        "name": "MAX_RETRIES",
+        "parent_index": null,
+        "signature": "MAX_RETRIES = 3",
+        "symbol_id": "pkg/models.py::MAX_RETRIES#constant"
+      },
+      {
+        "byte_end": 1182,
+        "byte_start": 1161,
+        "fqn": "pkg.models.limit",
+        "kind": "variable",
+        "line_end": 63,
+        "line_start": 63,
+        "metadata": {
+          "exported": true
+        },
+        "name": "limit",
+        "parent_index": null,
+        "signature": "limit = DEFAULT_LIMIT",
+        "symbol_id": "pkg/models.py::limit#variable"
+      },
+      {
+        "byte_end": 1203,
+        "byte_start": 1183,
+        "fqn": "pkg.models.first",
+        "kind": "variable",
+        "line_end": 64,
+        "line_start": 64,
+        "metadata": {
+          "exported": true
+        },
+        "name": "first",
+        "parent_index": null,
+        "signature": null,
+        "symbol_id": "pkg/models.py::first#variable"
+      },
+      {
+        "byte_end": 1203,
+        "byte_start": 1183,
+        "fqn": "pkg.models.second",
+        "kind": "variable",
+        "line_end": 64,
+        "line_start": 64,
+        "metadata": {
+          "exported": true
+        },
+        "name": "second",
+        "parent_index": null,
+        "signature": null,
+        "symbol_id": "pkg/models.py::second#variable"
+      },
+      {
+        "byte_end": 1249,
+        "byte_start": 0,
+        "fqn": "pkg.models.<module>",
+        "kind": "function",
+        "line_end": 68,
+        "line_start": 1,
+        "metadata": {
+          "callSites": [
+            {
+              "calleeName": "helper",
+              "line": 67
+            }
+          ],
+          "synthetic": true
+        },
+        "name": "<module>",
+        "parent_index": null,
+        "signature": "module pkg/models.py",
+        "symbol_id": "pkg/models.py::<module>#function"
+      }
+    ]
+  }
+]

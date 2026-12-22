@@ -1,0 +1,259 @@
+[
+  {
+    "calls": [],
+    "imports": [
+      {
+        "line": 1,
+        "specifier": "json"
+      },
+      {
+        "line": 2,
+        "specifier": "../services/greeter"
+      },
+      {
+        "line": 33,
+        "specifier": "json"
+      }
+    ],
+    "language": "ruby",
+    "path": "app/models/user.rb",
+    "symbols": [
+      {
+        "byte_end": 164,
+        "byte_start": 55,
+        "fqn": "Concerns",
+        "kind": "namespace",
+        "line_end": 12,
+        "line_start": 4,
+        "metadata": {
+          "includes": ["Searchable"]
+        },
+        "name": "Concerns",
+        "parent_index": null,
+        "signature": "module Concerns",
+        "symbol_id": "app/models/user.rb::Concerns#namespace"
+      },
+      {
+        "byte_end": 138,
+        "byte_start": 73,
+        "fqn": "Concerns::Searchable",
+        "kind": "namespace",
+        "line_end": 9,
+        "line_start": 5,
+        "metadata": null,
+        "name": "Searchable",
+        "parent_index": null,
+        "signature": "module Searchable",
+        "symbol_id": "app/models/user.rb::Concerns::Searchable#namespace"
+      },
+      {
+        "byte_end": 132,
+        "byte_start": 95,
+        "fqn": "Concerns::Searchable.search",
+        "kind": "method",
+        "line_end": 8,
+        "line_start": 6,
+        "metadata": null,
+        "name": "search",
+        "parent_index": 1,
+        "signature": "def search(query)",
+        "symbol_id": "app/models/user.rb::Searchable::search#method"
+      },
+      {
+        "byte_end": 132,
+        "byte_start": 95,
+        "fqn": "Concerns::Searchable.search",
+        "kind": "function",
+        "line_end": 8,
+        "line_start": 6,
+        "metadata": null,
+        "name": "search",
+        "parent_index": null,
+        "signature": "def search(query)",
+        "symbol_id": "app/models/user.rb::search#function"
+      },
+      {
+        "byte_end": 495,
+        "byte_start": 166,
+        "fqn": "User",
+        "kind": "class",
+        "line_end": 36,
+        "line_start": 14,
+        "metadata": {
+          "extends": "ApplicationRecord",
+          "extends_modules": ["ClassMethods"],
+          "includes": ["Comparable"],
+          "prepends": ["Trackable"]
+        },
+        "name": "User",
+        "parent_index": null,
+        "signature": "class User < ApplicationRecord",
+        "symbol_id": "app/models/user.rb::User#class"
+      },
+      {
+        "byte_end": 376,
+        "byte_start": 333,
+        "fqn": "User.initialize",
+        "kind": "method",
+        "line_end": 26,
+        "line_start": 24,
+        "metadata": null,
+        "name": "initialize",
+        "parent_index": 4,
+        "signature": "def initialize(name)",
+        "symbol_id": "app/models/user.rb::User::initialize#method"
+      },
+      {
+        "byte_end": 432,
+        "byte_start": 380,
+        "fqn": "User.full_name",
+        "kind": "method",
+        "line_end": 30,
+        "line_start": 28,
+        "metadata": null,
+        "name": "full_name",
+        "parent_index": 4,
+        "signature": "def full_name",
+        "symbol_id": "app/models/user.rb::User::full_name#method"
+      },
+      {
+        "byte_end": 491,
+        "byte_start": 436,
+        "fqn": "User.self.load",
+        "kind": "method",
+        "line_end": 35,
+        "line_start": 32,
+        "metadata": {
+          "static": true
+        },
+        "name": "self.load",
+        "parent_index": 4,
+        "signature": "def self.load(id)",
+        "symbol_id": "app/models/user.rb::User::self.load#method"
+      },
+      {
+        "byte_end": 282,
+        "byte_start": 277,
+        "fqn": "User.name",
+        "kind": "property",
+        "line_end": 19,
+        "line_start": 19,
+        "metadata": {
+          "accessor": "attr_accessor"
+        },
+        "name": "name",
+        "parent_index": 4,
+        "signature": null,
+        "symbol_id": "app/models/user.rb::User::name#property"
+      },
+      {
+        "byte_end": 290,
+        "byte_start": 284,
+        "fqn": "User.email",
+        "kind": "property",
+        "line_end": 19,
+        "line_start": 19,
+        "metadata": {
+          "accessor": "attr_accessor"
+        },
+        "name": "email",
+        "parent_index": 4,
+        "signature": null,
+        "symbol_id": "app/models/user.rb::User::email#property"
+      },
+      {
+        "byte_end": 308,
+        "byte_start": 305,
+        "fqn": "User.id",
+        "kind": "property",
+        "line_end": 20,
+        "line_start": 20,
+        "metadata": {
+          "accessor": "attr_reader"
+        },
+        "name": "id",
+        "parent_index": 4,
+        "signature": null,
+        "symbol_id": "app/models/user.rb::User::id#property"
+      },
+      {
+        "byte_end": 329,
+        "byte_start": 312,
+        "fqn": "User::VERSION",
+        "kind": "constant",
+        "line_end": 22,
+        "line_start": 22,
+        "metadata": null,
+        "name": "VERSION",
+        "parent_index": 4,
+        "signature": "VERSION = \"1.0.0\"",
+        "symbol_id": "app/models/user.rb::User::VERSION#constant"
+      },
+      {
+        "byte_end": 329,
+        "byte_start": 312,
+        "fqn": "User::VERSION",
+        "kind": "constant",
+        "line_end": 22,
+        "line_start": 22,
+        "metadata": null,
+        "name": "VERSION",
+        "parent_index": null,
+        "signature": "VERSION = \"1.0.0\"",
+        "symbol_id": "app/models/user.rb::VERSION#constant"
+      },
+      {
+        "byte_end": 376,
+        "byte_start": 333,
+        "fqn": "User.initialize",
+        "kind": "function",
+        "line_end": 26,
+        "line_start": 24,
+        "metadata": null,
+        "name": "initialize",
+        "parent_index": null,
+        "signature": "def initialize(name)",
+        "symbol_id": "app/models/user.rb::initialize#function"
+      },
+      {
+        "byte_end": 432,
+        "byte_start": 380,
+        "fqn": "User.full_name",
+        "kind": "function",
+        "line_end": 30,
+        "line_start": 28,
+        "metadata": null,
+        "name": "full_name",
+        "parent_index": null,
+        "signature": "def full_name",
+        "symbol_id": "app/models/user.rb::full_name#function"
+      },
+      {
+        "byte_end": 511,
+        "byte_start": 497,
+        "fqn": "top_fn",
+        "kind": "function",
+        "line_end": 39,
+        "line_start": 38,
+        "metadata": null,
+        "name": "top_fn",
+        "parent_index": null,
+        "signature": "def top_fn",
+        "symbol_id": "app/models/user.rb::top_fn#function"
+      },
+      {
+        "byte_end": 526,
+        "byte_start": 513,
+        "fqn": "TOP_CONST",
+        "kind": "constant",
+        "line_end": 41,
+        "line_start": 41,
+        "metadata": null,
+        "name": "TOP_CONST",
+        "parent_index": null,
+        "signature": "TOP_CONST = 1",
+        "symbol_id": "app/models/user.rb::TOP_CONST#constant"
+      }
+    ]
+  }
+]

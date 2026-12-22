@@ -3,9 +3,12 @@
 //! Parser plugin registry and shared tree-sitter helpers.
 
 pub mod csharp;
+pub mod go;
 pub mod java;
 pub mod kotlin;
 pub mod php;
+pub mod python;
+pub mod ruby;
 pub mod typescript;
 pub mod util;
 
@@ -37,8 +40,8 @@ impl Default for ParserRegistry {
 }
 
 impl ParserRegistry {
-    /// Registry with all built-in language plugins (TypeScript/JS/TSX/JSX,
-    /// PHP, Java, Kotlin, C#).
+    /// Registry with all built-in language plugins (TypeScript/JS/TSX/JSX, PHP,
+    /// Java, Kotlin, C#, Python, Go, Ruby).
     pub fn new() -> Self {
         Self {
             plugins: vec![
@@ -47,6 +50,9 @@ impl ParserRegistry {
                 Box::new(java::JavaPlugin),
                 Box::new(kotlin::KotlinPlugin),
                 Box::new(csharp::CSharpPlugin),
+                Box::new(python::PythonPlugin),
+                Box::new(go::GoPlugin),
+                Box::new(ruby::RubyPlugin),
             ],
         }
     }

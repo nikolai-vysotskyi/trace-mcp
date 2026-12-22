@@ -15,6 +15,9 @@ pub enum Language {
     Java,
     Kotlin,
     CSharp,
+    Python,
+    Go,
+    Ruby,
 }
 
 impl Language {
@@ -30,6 +33,9 @@ impl Language {
             "java" => Some(Language::Java),
             "kt" | "kts" => Some(Language::Kotlin),
             "cs" => Some(Language::CSharp),
+            "py" | "pyi" => Some(Language::Python),
+            "go" => Some(Language::Go),
+            "rb" | "rake" => Some(Language::Ruby),
             _ => None,
         }
     }
@@ -45,6 +51,9 @@ impl Language {
             "java" => Some(Language::Java),
             "kotlin" | "kt" | "kts" => Some(Language::Kotlin),
             "csharp" | "c#" | "cs" => Some(Language::CSharp),
+            "python" | "py" => Some(Language::Python),
+            "go" => Some(Language::Go),
+            "ruby" | "rb" => Some(Language::Ruby),
             _ => None,
         }
     }
@@ -60,6 +69,9 @@ impl Language {
             Language::Java => "java",
             Language::Kotlin => "kotlin",
             Language::CSharp => "csharp",
+            Language::Python => "python",
+            Language::Go => "go",
+            Language::Ruby => "ruby",
         }
     }
 
@@ -74,6 +86,9 @@ impl Language {
             Language::Java,
             Language::Kotlin,
             Language::CSharp,
+            Language::Python,
+            Language::Go,
+            Language::Ruby,
         ]
     }
 
@@ -88,6 +103,9 @@ impl Language {
             Language::Java => &["java"],
             Language::Kotlin => &["kt", "kts"],
             Language::CSharp => &["cs"],
+            Language::Python => &["py", "pyi"],
+            Language::Go => &["go"],
+            Language::Ruby => &["rb", "rake"],
         }
     }
 }
