@@ -72,14 +72,7 @@ pub fn repair_index(conn: &Connection, mode: RepairMode) -> Result<RepairResult>
 }
 
 fn run_in_tx<T>(conn: &Connection, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
-    if conn.is_autocommit() {
-        let tx = conn.unchecked_transaction().map_err(TraceError::db)?;
-        let out = f(&tx)?;
-        tx.commit().map_err(TraceError::db)?;
-        Ok(out)
-    } else {
-        f(conn)
-    }
+    crate::util::run_write_tx(conn, f)
 }
 
 fn drop_orphans(conn: &Connection) -> Result<RepairResult> {

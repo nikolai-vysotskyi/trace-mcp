@@ -15,7 +15,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use rusqlite::types::Value;
+use rusqlite::types::{Value, ValueRef};
 use rusqlite::{params, params_from_iter, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
@@ -26,9 +26,12 @@ use trace_core::{
 
 use crate::offset::utf8_to_utf16_offset_map;
 use crate::repositories::delete_entities_by_file as delete_entities_for_file;
-use crate::repositories::symbol_heritage::{extract_heritage_entries, sync_symbol_heritage};
+use crate::repositories::execute_cached;
+use crate::repositories::symbol_heritage::{
+    borrowed_heritage_names, insert_symbol_heritage, sync_symbol_heritage,
+};
 use crate::schema;
-use crate::util::table_exists;
+use crate::util::{exec_cached, run_write_tx, table_exists};
 
 const SYMBOL_COL_COUNT: usize = 17;
 const FILE_COL_COUNT: usize = 12;
@@ -47,6 +50,36 @@ pub const FTS_REBUILD_THRESHOLD: usize = 500;
 
 /// `repo_metadata` key persisted while a bulk FTS rebuild is in flight.
 pub const FTS_REBUILD_PENDING_KEY: &str = "fts_rebuild_pending";
+
+/// Fast non-cryptographic FNV-1a hasher for short-lived internal string maps
+/// keyed by symbol/path identifiers (avoids SipHash overhead on per-batch
+/// string keys; std's HashMap fallback growth/collision rules still apply).
+struct FnvHasher(u64);
+
+impl Default for FnvHasher {
+    fn default() -> Self {
+        Self(0xcbf29ce484222325)
+    }
+}
+
+impl std::hash::Hasher for FnvHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        let mut hash = self.0;
+        for b in bytes {
+            hash ^= u64::from(*b);
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+        self.0 = hash;
+    }
+}
+
+type FnvMap<K, V> = HashMap<K, V, std::hash::BuildHasherDefault<FnvHasher>>;
 
 /// Filter accepted by `Store::search_symbols`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -224,40 +257,47 @@ impl Store {
     /// databases, repairing dropped FTS triggers and pending bulk rebuilds).
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
-        if let Some(parent) = path.parent() {
-            if !parent.as_os_str().is_empty() {
-                std::fs::create_dir_all(parent)?;
-            }
-        }
         // page_size / auto_vacuum only take effect before the first table.
-        let fresh = std::fs::metadata(path)
+        let existing_meta = std::fs::metadata(path).ok();
+        let fresh = existing_meta
+            .as_ref()
             .map(|meta| meta.len() == 0)
             .unwrap_or(true);
+        // An existing database file already has a parent directory; skip the
+        // redundant `mkdir` syscall on warm opens.
+        if existing_meta.is_none() {
+            if let Some(parent) = path.parent() {
+                if !parent.as_os_str().is_empty() {
+                    std::fs::create_dir_all(parent)?;
+                }
+            }
+        }
         let conn = Connection::open(path).map_err(TraceError::db)?;
         if fresh {
             conn.execute_batch("PRAGMA page_size = 4096; PRAGMA auto_vacuum = INCREMENTAL;")
                 .map_err(TraceError::db)?;
         }
         Self::configure(&conn, true)?;
-        schema::ensure_schema(&conn)?;
-        let store = Self {
+        if fresh {
+            // Fresh DB: the v37 DDL already contains both FTS trigger families
+            // and `repo_metadata` is empty, so no trigger repair probe is needed.
+            schema::init_schema(&conn)?;
+        } else {
+            schema::ensure_schema(&conn)?;
+            // A pending bulk-FTS marker implies crashed triggers; repairing it
+            // rebuilds the indexes and re-arms all triggers. Otherwise the
+            // combined probe arms any missing triggers without a second query.
+            schema::ensure_open_fts_ready(&conn)?;
+        }
+        Ok(Self {
             conn,
             pagerank_cache: RefCell::new(None),
-        };
-        // A pending bulk-FTS marker implies crashed triggers; repairing it
-        // rebuilds the indexes and re-arms all triggers in one pass, so the
-        // idempotent trigger probe is only needed on the normal path.
-        if !store.repair_pending_fts_rebuild()? {
-            schema::ensure_fts5_triggers(store.connection())?;
-        }
-        Ok(store)
+        })
     }
 
     /// In-memory store with the full v37 schema (for tests and ephemeral work).
     pub fn open_in_memory() -> Result<Self> {
         let conn = Connection::open_in_memory().map_err(TraceError::db)?;
-        conn.execute_batch("PRAGMA page_size = 4096; PRAGMA auto_vacuum = INCREMENTAL;")
-            .map_err(TraceError::db)?;
         Self::configure(&conn, false)?;
         // `init_schema` applies the v37 DDL, which already contains both FTS
         // trigger families; no second trigger probe is needed here.
@@ -309,23 +349,21 @@ impl Store {
         if !self.conn.is_autocommit() {
             return f(self);
         }
-        self.conn
-            .execute_batch("BEGIN IMMEDIATE")
-            .map_err(TraceError::db)?;
+        exec_cached(&self.conn, "BEGIN IMMEDIATE").map_err(TraceError::db)?;
         match catch_unwind(AssertUnwindSafe(|| f(self))) {
             Ok(Ok(value)) => {
-                if let Err(err) = self.conn.execute_batch("COMMIT") {
-                    let _ = self.conn.execute_batch("ROLLBACK");
+                if let Err(err) = exec_cached(&self.conn, "COMMIT") {
+                    let _ = exec_cached(&self.conn, "ROLLBACK");
                     return Err(TraceError::db(err));
                 }
                 Ok(value)
             }
             Ok(Err(err)) => {
-                let _ = self.conn.execute_batch("ROLLBACK");
+                let _ = exec_cached(&self.conn, "ROLLBACK");
                 Err(err)
             }
             Err(payload) => {
-                let _ = self.conn.execute_batch("ROLLBACK");
+                let _ = exec_cached(&self.conn, "ROLLBACK");
                 resume_unwind(payload);
             }
         }
@@ -335,29 +373,21 @@ impl Store {
     /// are rolled back and the original error/panic is propagated; when called
     /// outside a transaction the savepoint itself is the transaction.
     pub fn with_savepoint<T>(&self, f: impl FnOnce(&Store) -> Result<T>) -> Result<T> {
-        self.conn
-            .execute_batch("SAVEPOINT trace_store_savepoint")
-            .map_err(TraceError::db)?;
+        exec_cached(&self.conn, "SAVEPOINT trace_store_savepoint").map_err(TraceError::db)?;
         match catch_unwind(AssertUnwindSafe(|| f(self))) {
             Ok(Ok(value)) => {
-                if let Err(err) = self.conn.execute_batch("RELEASE trace_store_savepoint") {
-                    let _ = self.conn.execute_batch(
-                        "ROLLBACK TO trace_store_savepoint; RELEASE trace_store_savepoint",
-                    );
+                if let Err(err) = exec_cached(&self.conn, "RELEASE trace_store_savepoint") {
+                    rollback_savepoint(&self.conn);
                     return Err(TraceError::db(err));
                 }
                 Ok(value)
             }
             Ok(Err(err)) => {
-                let _ = self.conn.execute_batch(
-                    "ROLLBACK TO trace_store_savepoint; RELEASE trace_store_savepoint",
-                );
+                rollback_savepoint(&self.conn);
                 Err(err)
             }
             Err(payload) => {
-                let _ = self.conn.execute_batch(
-                    "ROLLBACK TO trace_store_savepoint; RELEASE trace_store_savepoint",
-                );
+                rollback_savepoint(&self.conn);
                 resume_unwind(payload);
             }
         }
@@ -531,12 +561,11 @@ impl Store {
     }
 
     pub fn update_file_workspace(&self, file_id: i64, workspace: &str) -> Result<()> {
-        self.conn
-            .execute(
-                "UPDATE files SET workspace = ?1 WHERE id = ?2",
-                params![workspace, file_id],
-            )
-            .map_err(TraceError::db)?;
+        execute_cached(
+            &self.conn,
+            "UPDATE files SET workspace = ?1 WHERE id = ?2",
+            params![workspace, file_id],
+        )?;
         Ok(())
     }
 
@@ -556,23 +585,21 @@ impl Store {
         byte_length: i64,
         mtime_ms: Option<i64>,
     ) -> Result<()> {
-        self.conn
-            .execute(
-                "UPDATE files SET content_hash = ?1, byte_length = ?2, mtime_ms = ?3, \
-                 indexed_at = datetime('now') WHERE id = ?4",
-                params![hash, byte_length, mtime_ms, file_id],
-            )
-            .map_err(TraceError::db)?;
+        execute_cached(
+            &self.conn,
+            "UPDATE files SET content_hash = ?1, byte_length = ?2, mtime_ms = ?3, \
+             indexed_at = datetime('now') WHERE id = ?4",
+            params![hash, byte_length, mtime_ms, file_id],
+        )?;
         Ok(())
     }
 
     pub fn update_file_mtime(&self, file_id: i64, mtime_ms: Option<i64>) -> Result<()> {
-        self.conn
-            .execute(
-                "UPDATE files SET mtime_ms = ?1 WHERE id = ?2",
-                params![mtime_ms, file_id],
-            )
-            .map_err(TraceError::db)?;
+        execute_cached(
+            &self.conn,
+            "UPDATE files SET mtime_ms = ?1 WHERE id = ?2",
+            params![mtime_ms, file_id],
+        )?;
         Ok(())
     }
 
@@ -582,33 +609,30 @@ impl Store {
         status: &str,
         framework_role: Option<&str>,
     ) -> Result<()> {
-        self.conn
-            .execute(
-                "UPDATE files SET status = ?1, framework_role = COALESCE(?2, framework_role) \
-                 WHERE id = ?3",
-                params![status, framework_role, file_id],
-            )
-            .map_err(TraceError::db)?;
+        execute_cached(
+            &self.conn,
+            "UPDATE files SET status = ?1, framework_role = COALESCE(?2, framework_role) \
+             WHERE id = ?3",
+            params![status, framework_role, file_id],
+        )?;
         Ok(())
     }
 
     pub fn update_file_gitignored(&self, file_id: i64, gitignored: bool) -> Result<()> {
-        self.conn
-            .execute(
-                "UPDATE files SET gitignored = ?1 WHERE id = ?2",
-                params![if gitignored { 1 } else { 0 }, file_id],
-            )
-            .map_err(TraceError::db)?;
+        execute_cached(
+            &self.conn,
+            "UPDATE files SET gitignored = ?1 WHERE id = ?2",
+            params![if gitignored { 1 } else { 0 }, file_id],
+        )?;
         Ok(())
     }
 
     pub fn update_file_path(&self, file_id: i64, new_path: &str) -> Result<()> {
-        self.conn
-            .execute(
-                "UPDATE files SET path = ?1, indexed_at = datetime('now') WHERE id = ?2",
-                params![new_path, file_id],
-            )
-            .map_err(TraceError::db)?;
+        execute_cached(
+            &self.conn,
+            "UPDATE files SET path = ?1, indexed_at = datetime('now') WHERE id = ?2",
+            params![new_path, file_id],
+        )?;
         Ok(())
     }
 
@@ -668,92 +692,97 @@ impl Store {
     /// Delete a file by row id (entities, symbols, nodes, file row). Returns
     /// `false` when the id does not exist.
     pub fn delete_file_by_id(&self, file_id: i64) -> Result<bool> {
-        let exists: i64 = self
-            .conn
-            .query_row(
-                "SELECT COUNT(*) FROM files WHERE id = ?1",
-                [file_id],
-                |row| row.get(0),
-            )
-            .map_err(TraceError::db)?;
-        if exists == 0 {
+        let exists: bool = query_row_cached(
+            &self.conn,
+            "SELECT 1 FROM files WHERE id = ?1",
+            [file_id],
+            |_| Ok(()),
+        )
+        .optional()
+        .map_err(TraceError::db)?
+        .is_some();
+        if !exists {
             return Ok(false);
         }
-        let tx = self.conn.unchecked_transaction().map_err(TraceError::db)?;
-        // Mirror TS FileRepository.deleteEntitiesByFile + FK-safe cleanup so
-        // this works on databases populated by the TS indexer:
-        // 1. Associations in other files may point at this file's models via
-        //    target_model_id (no ON DELETE action) — unresolve them first.
-        tx.execute(
-            "UPDATE orm_associations SET target_model_id = NULL \
-             WHERE target_model_id IN (SELECT id FROM orm_models WHERE file_id = ?1)",
-            [file_id],
-        )
-        .map_err(TraceError::db)?;
-
-        // 2. Routes owned by this file, or whose controller_symbol_id points
-        //    at a symbol in this file (no ON DELETE action): drop their
-        //    unified `route` nodes and the route rows before deleting symbols.
-        tx.execute(
-            "DELETE FROM nodes WHERE node_type = 'route' AND ref_id IN ( \
-               SELECT id FROM routes WHERE file_id = ?1 \
-               OR controller_symbol_id IN (SELECT id FROM symbols WHERE file_id = ?1))",
-            [file_id],
-        )
-        .map_err(TraceError::db)?;
-        tx.execute(
-            "DELETE FROM routes WHERE file_id = ?1 \
-             OR controller_symbol_id IN (SELECT id FROM symbols WHERE file_id = ?1)",
-            [file_id],
-        )
-        .map_err(TraceError::db)?;
-
-        // 3. Per-file entity tables that cascade from the file row, plus their
-        //    unified node rows (routes handled above).
-        for (table, node_type) in [
-            ("components", "component"),
-            ("migrations", "migration"),
-            ("orm_models", "orm_model"),
-            ("rn_screens", "rn_screen"),
-        ] {
-            tx.execute(
-                &format!(
-                    "DELETE FROM nodes WHERE node_type = ?1 \
-                     AND ref_id IN (SELECT id FROM {table} WHERE file_id = ?2)"
-                ),
-                params![node_type, file_id],
-            )
-            .map_err(TraceError::db)?;
-            tx.execute(
-                &format!("DELETE FROM {table} WHERE file_id = ?1"),
+        run_write_tx(&self.conn, |conn| {
+            // Mirror TS FileRepository.deleteEntitiesByFile + FK-safe cleanup so
+            // this works on databases populated by the TS indexer:
+            // 1. Associations in other files may point at this file's models via
+            //    target_model_id (no ON DELETE action) — unresolve them first.
+            execute_cached(
+                conn,
+                "UPDATE orm_associations SET target_model_id = NULL \
+                 WHERE target_model_id IN (SELECT id FROM orm_models WHERE file_id = ?1)",
                 [file_id],
-            )
-            .map_err(TraceError::db)?;
-        }
-        // Associations belonging to this file (file_id has no ON DELETE
-        // action); associations owned by models of this file cascade above.
-        tx.execute("DELETE FROM orm_associations WHERE file_id = ?1", [file_id])
-            .map_err(TraceError::db)?;
+            )?;
 
-        // 4. Symbol nodes, file node, then symbol and file rows. Edges cascade
-        //    via the nodes FK; symbols.parent_id self-FK resolves because the
-        //    whole file's symbols are removed in one statement.
-        tx.execute(
-            "DELETE FROM nodes WHERE node_type = 'symbol' \
-             AND ref_id IN (SELECT id FROM symbols WHERE file_id = ?1)",
-            [file_id],
-        )
-        .map_err(TraceError::db)?;
-        tx.execute(
-            "DELETE FROM nodes WHERE node_type = 'file' AND ref_id = ?1",
-            [file_id],
-        )
-        .map_err(TraceError::db)?;
-        tx.execute("DELETE FROM symbols WHERE file_id = ?1", [file_id])
-            .map_err(TraceError::db)?;
-        tx.execute("DELETE FROM files WHERE id = ?1", [file_id])
-            .map_err(TraceError::db)?;
-        tx.commit().map_err(TraceError::db)?;
+            // 2. Routes owned by this file, or whose controller_symbol_id points
+            //    at a symbol in this file (no ON DELETE action).
+            execute_cached(
+                conn,
+                "DELETE FROM nodes WHERE node_type = 'route' AND ref_id IN ( \
+                   SELECT id FROM routes WHERE file_id = ?1 \
+                   OR controller_symbol_id IN (SELECT id FROM symbols WHERE file_id = ?1))",
+                [file_id],
+            )?;
+            execute_cached(
+                conn,
+                "DELETE FROM routes WHERE file_id = ?1 \
+                 OR controller_symbol_id IN (SELECT id FROM symbols WHERE file_id = ?1)",
+                [file_id],
+            )?;
+
+            // 3. Per-file entity tables that cascade from the file row, plus their
+            //    unified node rows (routes handled above).
+            for (delete_nodes, delete_rows) in [
+                (
+                    "DELETE FROM nodes WHERE node_type = 'component' \
+                     AND ref_id IN (SELECT id FROM components WHERE file_id = ?1)",
+                    "DELETE FROM components WHERE file_id = ?1",
+                ),
+                (
+                    "DELETE FROM nodes WHERE node_type = 'migration' \
+                     AND ref_id IN (SELECT id FROM migrations WHERE file_id = ?1)",
+                    "DELETE FROM migrations WHERE file_id = ?1",
+                ),
+                (
+                    "DELETE FROM nodes WHERE node_type = 'orm_model' \
+                     AND ref_id IN (SELECT id FROM orm_models WHERE file_id = ?1)",
+                    "DELETE FROM orm_models WHERE file_id = ?1",
+                ),
+                (
+                    "DELETE FROM nodes WHERE node_type = 'rn_screen' \
+                     AND ref_id IN (SELECT id FROM rn_screens WHERE file_id = ?1)",
+                    "DELETE FROM rn_screens WHERE file_id = ?1",
+                ),
+            ] {
+                execute_cached(conn, delete_nodes, [file_id])?;
+                execute_cached(conn, delete_rows, [file_id])?;
+            }
+            execute_cached(
+                conn,
+                "DELETE FROM orm_associations WHERE file_id = ?1",
+                [file_id],
+            )?;
+
+            // 4. Symbol nodes, file node, then symbol and file rows. Edges cascade
+            //    via the nodes FK; symbols.parent_id self-FK resolves because the
+            //    whole file's symbols are removed in one statement.
+            execute_cached(
+                conn,
+                "DELETE FROM nodes WHERE node_type = 'symbol' \
+                 AND ref_id IN (SELECT id FROM symbols WHERE file_id = ?1)",
+                [file_id],
+            )?;
+            execute_cached(
+                conn,
+                "DELETE FROM nodes WHERE node_type = 'file' AND ref_id = ?1",
+                [file_id],
+            )?;
+            execute_cached(conn, "DELETE FROM symbols WHERE file_id = ?1", [file_id])?;
+            execute_cached(conn, "DELETE FROM files WHERE id = ?1", [file_id])?;
+            Ok(())
+        })?;
         self.invalidate_pagerank_cache();
         Ok(true)
     }
@@ -796,16 +825,11 @@ impl Store {
         mtime_ms: Option<i64>,
     ) -> Result<PersistedFile> {
         // When the caller already opened a write transaction (chunked index
-        // persistence), participate in it instead of starting a nested one;
-        // the caller isolates each file with a savepoint.
-        if !self.conn.is_autocommit() {
-            let result = Self::persist_in_tx(&self.conn, extracted, source, mtime_ms)?;
-            self.invalidate_pagerank_cache();
-            return Ok(result);
-        }
-        let tx = self.conn.unchecked_transaction().map_err(TraceError::db)?;
-        let result = Self::persist_in_tx(&tx, extracted, source, mtime_ms)?;
-        tx.commit().map_err(TraceError::db)?;
+        // persistence), run_write_tx participates in it instead of starting a
+        // nested one; the caller isolates each file with a savepoint.
+        let result = run_write_tx(&self.conn, |conn| {
+            Self::persist_in_tx(conn, extracted, source, mtime_ms)
+        })?;
         self.invalidate_pagerank_cache();
         Ok(result)
     }
@@ -924,7 +948,7 @@ impl Store {
 
         let mut inserted: Vec<Option<i64>> = Vec::with_capacity(extracted.symbols.len());
         // Only re-persisted files can have retained nodes to relink.
-        let mut fresh_ids: HashMap<String, i64> = if existed {
+        let mut fresh_ids: HashMap<&str, i64> = if existed {
             HashMap::with_capacity(extracted.symbols.len())
         } else {
             HashMap::new()
@@ -943,7 +967,7 @@ impl Store {
                     .parent_index
                     .filter(|p| *p < idx)
                     .and_then(|p| inserted.get(p).copied().flatten());
-                let metadata = sym.metadata.as_ref().map(|value| value.to_string());
+                let metadata = metadata_json(sym.metadata.as_ref());
                 let (start, end) = match &offset_map {
                     Some(map) => (
                         *map.get(&sym.byte_start).unwrap_or(&sym.byte_start) as i64,
@@ -976,17 +1000,13 @@ impl Store {
                 if changed > 0 {
                     let db_id = conn.last_insert_rowid();
                     if existed {
-                        fresh_ids.insert(sym.symbol_id.clone(), db_id);
+                        fresh_ids.insert(sym.symbol_id.as_str(), db_id);
                     }
                     inserted.push(Some(db_id));
                     // The symbol row is freshly inserted (the file's prior
                     // symbols, and their cascade-deleted heritage rows, were
                     // removed above), so only new heritage entries are written.
-                    crate::repositories::symbol_heritage::insert_symbol_heritage(
-                        conn,
-                        db_id,
-                        sym.metadata.as_ref(),
-                    )?;
+                    insert_symbol_heritage(conn, db_id, sym.metadata.as_ref())?;
                 } else {
                     inserted.push(None);
                 }
@@ -1004,7 +1024,7 @@ impl Store {
                 .prepare_cached("DELETE FROM nodes WHERE id = ?1")
                 .map_err(TraceError::db)?;
             for (node_id, symbol_id) in old_nodes {
-                match fresh_ids.get(&symbol_id) {
+                match fresh_ids.get(symbol_id.as_str()) {
                     Some(new_id) => {
                         update_node
                             .execute(params![new_id, node_id])
@@ -1045,13 +1065,14 @@ impl Store {
     /// edges cascade via `ON DELETE CASCADE` with `foreign_keys=ON`), then the
     /// file row. Returns `false` when the path is not indexed.
     pub fn delete_file(&self, path: &str) -> Result<bool> {
-        let file_id: Option<i64> = self
-            .conn
-            .query_row("SELECT id FROM files WHERE path = ?1", [path], |row| {
-                row.get(0)
-            })
-            .optional()
-            .map_err(TraceError::db)?;
+        let file_id: Option<i64> = query_row_cached(
+            &self.conn,
+            "SELECT id FROM files WHERE path = ?1",
+            [path],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(TraceError::db)?;
         match file_id {
             Some(file_id) => self.delete_file_by_id(file_id),
             None => Ok(false),
@@ -1065,10 +1086,9 @@ impl Store {
         if paths.is_empty() {
             return Ok(0);
         }
-        let tx = self.conn.unchecked_transaction().map_err(TraceError::db)?;
-        let mut cleared = 0usize;
-        {
-            let mut stmt = tx
+        run_write_tx(&self.conn, |conn| {
+            let mut cleared = 0usize;
+            let mut stmt = conn
                 .prepare_cached(
                     "UPDATE files SET metadata = NULLIF(json_remove(metadata, \
                      '$.needsEdgeResolution'), '{}') \
@@ -1079,9 +1099,8 @@ impl Store {
             for path in paths {
                 cleared += stmt.execute([path]).map_err(TraceError::db)?;
             }
-        }
-        tx.commit().map_err(TraceError::db)?;
-        Ok(cleared)
+            Ok(cleared)
+        })
     }
 
     /// `(symbol_id, name)` for every indexed symbol (edge-resolution index).
@@ -1118,69 +1137,74 @@ impl Store {
         S: Into<RawSymbol>,
     {
         let converted: Vec<RawSymbol> = symbols.into_iter().map(Into::into).collect();
-        let tx = self.conn.unchecked_transaction().map_err(TraceError::db)?;
-        let mut parent_map: HashMap<String, i64> = HashMap::new();
+        run_write_tx(&self.conn, |conn| {
+            let mut parent_map: HashMap<String, i64> = HashMap::new();
 
-        let parent_ids: Vec<String> = converted
-            .iter()
-            .filter_map(|s| s.parent_symbol_id.clone())
-            .collect::<HashSet<_>>()
-            .into_iter()
-            .collect();
-        for chunk in parent_ids.chunks(900) {
-            let placeholders = vec!["?"; chunk.len()].join(",");
-            let sql =
-                format!("SELECT symbol_id, id FROM symbols WHERE symbol_id IN ({placeholders})");
-            let mut stmt = tx.prepare_cached(&sql).map_err(TraceError::db)?;
-            let rows = stmt
-                .query_map(params_from_iter(chunk.iter()), |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
-                })
-                .map_err(TraceError::db)?;
-            for row in rows {
-                let (symbol_id, id) = row.map_err(TraceError::db)?;
-                parent_map.insert(symbol_id, id);
+            // First index per symbol_id (mirrors `.position()` for duplicates).
+            let mut sym_index_by_id: HashMap<&str, usize> = HashMap::with_capacity(converted.len());
+            for (idx, s) in converted.iter().enumerate() {
+                if let Some(id) = s.symbol_id.as_deref() {
+                    sym_index_by_id.entry(id).or_insert(idx);
+                }
             }
-        }
 
-        let mut ids: Vec<i64> = Vec::with_capacity(converted.len());
-        for sym in &converted {
-            let mut parent_override: Option<Option<i64>> = None;
-            if let Some(parent_symbol_id) = &sym.parent_symbol_id {
-                let mut parent_id = parent_map.get(parent_symbol_id).copied();
-                if parent_id.is_none() {
-                    if let Some(idx) = converted
-                        .iter()
-                        .position(|s| s.symbol_id.as_deref() == Some(parent_symbol_id.as_str()))
-                    {
-                        if idx < ids.len() {
-                            parent_id = Some(ids[idx]);
+            let mut seen_parent_ids: HashSet<&str> = HashSet::new();
+            let parent_ids: Vec<&str> = converted
+                .iter()
+                .filter_map(|s| s.parent_symbol_id.as_deref())
+                .filter(|id| seen_parent_ids.insert(*id))
+                .collect();
+            for chunk in parent_ids.chunks(900) {
+                let placeholders = vec!["?"; chunk.len()].join(",");
+                let sql = format!(
+                    "SELECT symbol_id, id FROM symbols WHERE symbol_id IN ({placeholders})"
+                );
+                let mut stmt = conn.prepare_cached(&sql).map_err(TraceError::db)?;
+                let rows = stmt
+                    .query_map(params_from_iter(chunk.iter().copied()), |row| {
+                        Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+                    })
+                    .map_err(TraceError::db)?;
+                for row in rows {
+                    let (symbol_id, id) = row.map_err(TraceError::db)?;
+                    parent_map.insert(symbol_id, id);
+                }
+            }
+
+            let mut ids: Vec<i64> = Vec::with_capacity(converted.len());
+            for sym in &converted {
+                let mut parent_override: Option<Option<i64>> = None;
+                if let Some(parent_symbol_id) = &sym.parent_symbol_id {
+                    let mut parent_id = parent_map.get(parent_symbol_id.as_str()).copied();
+                    if parent_id.is_none() {
+                        if let Some(&idx) = sym_index_by_id.get(parent_symbol_id.as_str()) {
+                            if idx < ids.len() {
+                                parent_id = Some(ids[idx]);
+                            }
                         }
                     }
+                    parent_override = Some(parent_id);
                 }
-                parent_override = Some(parent_id);
+                let id = insert_symbol_conn(conn, file_id, sym, parent_override, false)?;
+                ids.push(id);
+                if let Some(symbol_id) = &sym.symbol_id {
+                    parent_map.insert(symbol_id.clone(), id);
+                }
             }
-            let id = insert_symbol_conn(&tx, file_id, sym, parent_override, false)?;
-            ids.push(id);
-            if let Some(symbol_id) = &sym.symbol_id {
-                parent_map.insert(symbol_id.clone(), id);
-            }
-        }
-        tx.execute(
-            "INSERT OR IGNORE INTO nodes (node_type, ref_id) \
-             SELECT 'symbol', id FROM symbols WHERE file_id = ?1",
-            [file_id],
-        )
-        .map_err(TraceError::db)?;
-        tx.commit().map_err(TraceError::db)?;
-        Ok(ids)
+            execute_cached(
+                conn,
+                "INSERT OR IGNORE INTO nodes (node_type, ref_id) \
+                 SELECT 'symbol', id FROM symbols WHERE file_id = ?1",
+                [file_id],
+            )?;
+            Ok(ids)
+        })
     }
 
     pub fn delete_symbols_by_file(&self, file_id: i64) -> Result<()> {
-        let tx = self.conn.unchecked_transaction().map_err(TraceError::db)?;
-        delete_symbols_by_file_conn(&tx, file_id)?;
-        tx.commit().map_err(TraceError::db)?;
-        Ok(())
+        run_write_tx(&self.conn, |conn| {
+            delete_symbols_by_file_conn(conn, file_id)
+        })
     }
 
     pub fn get_symbol_by_symbol_id(&self, symbol_id: &str) -> Result<Option<SymbolRow>> {
@@ -1279,12 +1303,11 @@ impl Store {
                 vec![name.to_string()],
             ),
         };
-        self.conn
-            .query_row(&sql, params_from_iter(values.iter()), |row| {
-                map_symbol_offset(row, 0)
-            })
-            .optional()
-            .map_err(TraceError::db)
+        query_row_cached(&self.conn, &sql, params_from_iter(values.iter()), |row| {
+            map_symbol_offset(row, 0)
+        })
+        .optional()
+        .map_err(TraceError::db)
     }
 
     pub fn find_symbols_by_name(&self, name: &str, limit: i64) -> Result<Vec<SymbolRow>> {
@@ -1309,12 +1332,11 @@ impl Store {
     }
 
     pub fn update_symbol_summary(&self, symbol_id: i64, summary: &str) -> Result<()> {
-        self.conn
-            .execute(
-                "UPDATE symbols SET summary = ?1 WHERE id = ?2",
-                params![summary, symbol_id],
-            )
-            .map_err(TraceError::db)?;
+        execute_cached(
+            &self.conn,
+            "UPDATE symbols SET summary = ?1 WHERE id = ?2",
+            params![summary, symbol_id],
+        )?;
         Ok(())
     }
 
@@ -1322,7 +1344,7 @@ impl Store {
 
     /// Insert a single edge (idempotent: duplicate `(src, dst, type)` ignored).
     pub fn insert_edge(&self, edge: &EdgeSpec) -> Result<bool> {
-        let mut writer = EdgeWriter::new(&self.conn)?;
+        let mut writer = EdgeWriter::new(&self.conn, false)?;
         let mut edge_types = HashMap::new();
         let inserted = writer.insert(edge, &mut edge_types)?;
         if inserted {
@@ -1336,19 +1358,21 @@ impl Store {
         if edges.is_empty() {
             return Ok(0);
         }
-        let tx = self.conn.unchecked_transaction().map_err(TraceError::db)?;
-        let mut inserted = 0usize;
-        // Statements are prepared once for the whole batch and edge types are
-        // resolved once per name (`calls`, `imports`, ...).
-        let mut writer = EdgeWriter::new(&tx)?;
-        let mut edge_types: HashMap<String, i64> = HashMap::new();
-        for edge in edges {
-            if writer.insert(edge, &mut edge_types)? {
-                inserted += 1;
+        let inserted = run_write_tx(&self.conn, |conn| {
+            let mut inserted = 0usize;
+            // Statements are prepared once for the whole batch and edge types /
+            // node ids are resolved once per distinct name / symbol / path.
+            let memoize = edges.len() >= 128;
+            let mut writer = EdgeWriter::new(conn, memoize)?;
+            let mut edge_types: HashMap<String, i64> = HashMap::new();
+            for edge in edges {
+                if writer.insert(edge, &mut edge_types)? {
+                    inserted += 1;
+                }
             }
-        }
-        drop(writer);
-        tx.commit().map_err(TraceError::db)?;
+            drop(writer);
+            Ok(inserted)
+        })?;
         if inserted > 0 {
             self.invalidate_pagerank_cache();
         }
@@ -1442,8 +1466,15 @@ impl Store {
         if self.get_repo_metadata(FTS_REBUILD_PENDING_KEY)?.as_deref() != Some("1") {
             return Ok(false);
         }
-        schema::enable_fts5_triggers(&self.conn)?;
-        self.delete_repo_metadata(FTS_REBUILD_PENDING_KEY)?;
+        run_write_tx(&self.conn, |conn| {
+            schema::enable_fts5_triggers(conn)?;
+            execute_cached(
+                conn,
+                "DELETE FROM repo_metadata WHERE key = ?1",
+                [FTS_REBUILD_PENDING_KEY],
+            )?;
+            Ok(())
+        })?;
         Ok(true)
     }
 
@@ -1743,17 +1774,13 @@ impl Store {
     // ── Stats / maintenance ──────────────────────────────────────────────
 
     pub fn stats(&self) -> Result<StoreStats> {
-        let count = |table: &str| -> Result<i64> {
-            self.conn
-                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
-                    row.get(0)
-                })
-                .map_err(TraceError::db)
+        let count = |sql: &str| -> Result<i64> {
+            query_row_cached(&self.conn, sql, [], |row| row.get(0)).map_err(TraceError::db)
         };
         Ok(StoreStats {
-            files: count("files")?,
-            symbols: count("symbols")?,
-            edges: count("edges")?,
+            files: count("SELECT COUNT(*) FROM files")?,
+            symbols: count("SELECT COUNT(*) FROM symbols")?,
+            edges: count("SELECT COUNT(*) FROM edges")?,
             schema_version: self.schema_version()?,
         })
     }
@@ -1771,22 +1798,17 @@ impl Store {
 
     /// Truncate the WAL after bulk loading.
     pub fn checkpoint_truncate(&self) -> Result<()> {
-        self.conn
-            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
-            .map_err(TraceError::db)
+        query_row_cached(
+            &self.conn,
+            "PRAGMA wal_checkpoint(TRUNCATE)",
+            [],
+            |_| Ok(()),
+        )
+        .map_err(TraceError::db)
     }
 }
 
 // ── Free helpers ──────────────────────────────────────────────────────────
-
-struct ExistingSymbolRow {
-    id: i64,
-    name: String,
-    kind: String,
-    fqn: Option<String>,
-    signature: Option<String>,
-    parent_id: Option<i64>,
-}
 
 fn delete_symbol_outgoing_edges(conn: &Connection, file_id: i64) -> Result<()> {
     let mut stmt = conn
@@ -1798,6 +1820,25 @@ fn delete_symbol_outgoing_edges(conn: &Connection, file_id: i64) -> Result<()> {
         .map_err(TraceError::db)?;
     stmt.execute([file_id]).map_err(TraceError::db)?;
     Ok(())
+}
+
+fn rollback_savepoint(conn: &Connection) {
+    let _ = exec_cached(conn, "ROLLBACK TO trace_store_savepoint");
+    let _ = exec_cached(conn, "RELEASE trace_store_savepoint");
+}
+
+fn metadata_json(metadata: Option<&serde_json::Value>) -> Option<String> {
+    metadata.map(|value| serde_json::to_string(value).unwrap_or_else(|_| value.to_string()))
+}
+
+fn col_str<'r>(row: &'r Row<'_>, idx: usize) -> Result<&'r str> {
+    let val = row.get_ref(idx).map_err(TraceError::db)?;
+    val.as_str().map_err(TraceError::db)
+}
+
+fn col_opt_str<'r>(row: &'r Row<'_>, idx: usize) -> Result<Option<&'r str>> {
+    let val = row.get_ref(idx).map_err(TraceError::db)?;
+    val.as_str_or_null().map_err(TraceError::db)
 }
 
 fn symbol_byte_span(
@@ -1813,6 +1854,12 @@ fn symbol_byte_span(
     }
 }
 
+struct ExistingMatch {
+    id: i64,
+    parent_id: Option<i64>,
+    needs_update: bool,
+}
+
 /// In-place update for a re-persisted file whose symbols are structurally
 /// identical. Returns `None` whenever the full delete+reinsert path must run
 /// (different symbol set, changed heritage, or cascade-dependent rows exist)
@@ -1826,71 +1873,77 @@ fn try_fast_symbol_update(
     if extracted.symbols.is_empty() {
         return Ok(None);
     }
-    let existing_count: i64 = {
-        let mut stmt = conn
-            .prepare_cached("SELECT COUNT(*) FROM symbols WHERE file_id = ?1")
-            .map_err(TraceError::db)?;
-        stmt.query_row([file_id], |row| row.get(0))
-            .map_err(TraceError::db)?
-    };
-    if existing_count as usize != extracted.symbols.len() {
-        return Ok(None);
+
+    // Borrowed symbol_id -> first positional index (matches `parent_index`).
+    let mut sym_index: FnvMap<&str, usize> =
+        FnvMap::with_capacity_and_hasher(extracted.symbols.len(), Default::default());
+    for (idx, sym) in extracted.symbols.iter().enumerate() {
+        sym_index.entry(sym.symbol_id.as_str()).or_insert(idx);
     }
 
-    let mut existing: HashMap<String, ExistingSymbolRow> =
-        HashMap::with_capacity(extracted.symbols.len());
+    let mut existing: FnvMap<&str, ExistingMatch> =
+        FnvMap::with_capacity_and_hasher(extracted.symbols.len(), Default::default());
     {
         let mut stmt = conn
             .prepare_cached(
-                "SELECT id, symbol_id, name, kind, fqn, signature, parent_id \
-                 FROM symbols WHERE file_id = ?1",
+                "SELECT id, symbol_id, name, kind, fqn, signature, parent_id, \
+                 byte_start, byte_end, line_start, line_end, metadata, cyclomatic, \
+                 max_nesting, param_count, summary FROM symbols WHERE file_id = ?1",
             )
             .map_err(TraceError::db)?;
-        let rows = stmt
-            .query_map([file_id], |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, String>(1)?,
-                    ExistingSymbolRow {
-                        id: 0,
-                        name: row.get(2)?,
-                        kind: row.get(3)?,
-                        fqn: row.get(4)?,
-                        signature: row.get(5)?,
-                        parent_id: row.get(6)?,
-                    },
-                ))
-            })
-            .map_err(TraceError::db)?;
-        for row in rows {
-            let (id, symbol_id, mut old) = row.map_err(TraceError::db)?;
-            old.id = id;
-            if existing.insert(symbol_id, old).is_some() {
+        let mut rows = stmt.query([file_id]).map_err(TraceError::db)?;
+        while let Some(row) = rows.next().map_err(TraceError::db)? {
+            let db_symbol_id = col_str(row, 1)?;
+            let Some(&sym_idx) = sym_index.get(db_symbol_id) else {
+                return Ok(None);
+            };
+            let sym = &extracted.symbols[sym_idx];
+            if col_str(row, 2)? != sym.name.as_str()
+                || col_str(row, 3)? != sym.kind.as_str()
+                || col_opt_str(row, 4)? != sym.fqn.as_deref()
+                || col_opt_str(row, 5)? != sym.signature.as_deref()
+            {
+                return Ok(None);
+            }
+            let (start, end) = symbol_byte_span(sym, offset_map);
+            let cyclomatic = metadata_i64(sym.metadata.as_ref(), "cyclomatic");
+            let max_nesting = metadata_i64(sym.metadata.as_ref(), "max_nesting");
+            let param_count = metadata_i64(sym.metadata.as_ref(), "param_count");
+            let scalars_equal = row.get::<_, i64>(7).map_err(TraceError::db)? == start
+                && row.get::<_, i64>(8).map_err(TraceError::db)? == end
+                && row.get::<_, Option<i64>>(9).map_err(TraceError::db)? == Some(sym.line_start)
+                && row.get::<_, Option<i64>>(10).map_err(TraceError::db)? == Some(sym.line_end)
+                && row.get::<_, Option<i64>>(12).map_err(TraceError::db)? == cyclomatic
+                && row.get::<_, Option<i64>>(13).map_err(TraceError::db)? == max_nesting
+                && row.get::<_, Option<i64>>(14).map_err(TraceError::db)? == param_count;
+            let summary_is_null =
+                matches!(row.get_ref(15).map_err(TraceError::db)?, ValueRef::Null);
+            // Skip the UPDATE when every column already has its post-update
+            // value (and `summary` is already NULL): avoids row/index writes and
+            // firing both FTS update triggers on identical text columns.
+            let needs_update = !(scalars_equal
+                && summary_is_null
+                && col_opt_str(row, 11)? == metadata_json(sym.metadata.as_ref()).as_deref());
+            let entry = ExistingMatch {
+                id: row.get(0).map_err(TraceError::db)?,
+                parent_id: row.get(6).map_err(TraceError::db)?,
+                needs_update,
+            };
+            if existing.insert(sym.symbol_id.as_str(), entry).is_some() {
                 return Ok(None);
             }
         }
     }
-
-    let mut new_heritage: Vec<(String, String, String)> = Vec::new();
-    for sym in &extracted.symbols {
-        for entry in extract_heritage_entries(sym.metadata.as_ref()) {
-            new_heritage.push((sym.symbol_id.clone(), entry.parent_name, entry.kind));
-        }
+    if existing.len() != extracted.symbols.len() {
+        return Ok(None);
     }
-    new_heritage.sort();
 
     let mut ids: Vec<i64> = Vec::with_capacity(extracted.symbols.len());
+    let mut updates: Vec<(usize, i64)> = Vec::new();
     for (idx, sym) in extracted.symbols.iter().enumerate() {
-        let Some(old) = existing.remove(&sym.symbol_id) else {
+        let Some(old) = existing.remove(sym.symbol_id.as_str()) else {
             return Ok(None);
         };
-        if old.name != sym.name
-            || old.kind != sym.kind
-            || old.fqn != sym.fqn
-            || old.signature != sym.signature
-        {
-            return Ok(None);
-        }
         let expected_parent = sym
             .parent_index
             .filter(|p| *p < idx)
@@ -1898,82 +1951,112 @@ fn try_fast_symbol_update(
         if old.parent_id != expected_parent {
             return Ok(None);
         }
+        if old.needs_update {
+            updates.push((idx, old.id));
+        }
         ids.push(old.id);
     }
     if !existing.is_empty() {
         return Ok(None);
     }
 
-    let mut old_heritage: Vec<(String, String, String)> = Vec::new();
-    {
-        let mut stmt = conn
-            .prepare_cached(
-                "SELECT s.symbol_id, h.parent_name, h.kind FROM symbol_heritage h \
-                 JOIN symbols s ON s.id = h.symbol_id WHERE s.file_id = ?1",
-            )
-            .map_err(TraceError::db)?;
-        let rows = stmt
-            .query_map([file_id], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                ))
-            })
-            .map_err(TraceError::db)?;
-        for row in rows {
-            old_heritage.push(row.map_err(TraceError::db)?);
+    let mut new_heritage: Vec<(&str, &str, &str)> = Vec::new();
+    for sym in &extracted.symbols {
+        for (parent_name, kind) in borrowed_heritage_names(sym.metadata.as_ref()) {
+            new_heritage.push((sym.symbol_id.as_str(), parent_name, kind));
         }
     }
-    old_heritage.sort();
-    if old_heritage != new_heritage {
-        return Ok(None);
+    if new_heritage.is_empty() {
+        let has_old: i64 = query_row_cached(
+            conn,
+            "SELECT EXISTS(SELECT 1 FROM symbol_heritage h \
+             JOIN symbols s ON s.id = h.symbol_id WHERE s.file_id = ?1)",
+            [file_id],
+            |row| row.get(0),
+        )
+        .map_err(TraceError::db)?;
+        if has_old != 0 {
+            return Ok(None);
+        }
+    } else {
+        new_heritage.sort_unstable();
+        let mut old_heritage: Vec<(String, String, String)> = Vec::new();
+        {
+            let mut stmt = conn
+                .prepare_cached(
+                    "SELECT s.symbol_id, h.parent_name, h.kind FROM symbol_heritage h \
+                     JOIN symbols s ON s.id = h.symbol_id WHERE s.file_id = ?1",
+                )
+                .map_err(TraceError::db)?;
+            let rows = stmt
+                .query_map([file_id], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
+                })
+                .map_err(TraceError::db)?;
+            for row in rows {
+                old_heritage.push(row.map_err(TraceError::db)?);
+            }
+        }
+        old_heritage.sort_unstable();
+        if old_heritage.len() != new_heritage.len()
+            || !old_heritage
+                .iter()
+                .zip(new_heritage.iter())
+                .all(|(o, n)| o.0.as_str() == n.0 && o.1.as_str() == n.1 && o.2.as_str() == n.2)
+        {
+            return Ok(None);
+        }
     }
 
     // The full path deletes symbol rows, cascading these dependent tables.
     // Only take the fast path when that cascade would be a no-op.
-    let dependents: i64 = {
-        let mut stmt = conn
-            .prepare_cached(
-                "SELECT EXISTS(SELECT 1 FROM symbol_embeddings \
-                    WHERE symbol_id IN (SELECT id FROM symbols WHERE file_id = ?1)) \
-                 OR EXISTS(SELECT 1 FROM symbol_domains \
-                    WHERE symbol_id IN (SELECT id FROM symbols WHERE file_id = ?1))",
-            )
-            .map_err(TraceError::db)?;
-        stmt.query_row([file_id], |row| row.get(0))
-            .map_err(TraceError::db)?
-    };
+    let dependents: i64 = query_row_cached(
+        conn,
+        "SELECT EXISTS(SELECT 1 FROM symbol_embeddings \
+            WHERE symbol_id IN (SELECT id FROM symbols WHERE file_id = ?1)) \
+         OR EXISTS(SELECT 1 FROM symbol_domains \
+            WHERE symbol_id IN (SELECT id FROM symbols WHERE file_id = ?1))",
+        [file_id],
+        |row| row.get(0),
+    )
+    .map_err(TraceError::db)?;
     if dependents != 0 {
         return Ok(None);
     }
 
-    let mut update = conn
-        .prepare_cached(
-            "UPDATE symbols SET byte_start = ?1, byte_end = ?2, line_start = ?3, \
-             line_end = ?4, cyclomatic = ?5, max_nesting = ?6, param_count = ?7, \
-             metadata = ?8, summary = NULL WHERE id = ?9",
-        )
-        .map_err(TraceError::db)?;
-    for (sym, id) in extracted.symbols.iter().zip(ids.iter().copied()) {
-        let (start, end) = symbol_byte_span(sym, offset_map);
-        let metadata = sym.metadata.as_ref().map(|value| value.to_string());
-        let cyclomatic = metadata_i64(sym.metadata.as_ref(), "cyclomatic");
-        let max_nesting = metadata_i64(sym.metadata.as_ref(), "max_nesting");
-        let param_count = metadata_i64(sym.metadata.as_ref(), "param_count");
-        update
-            .execute(params![
-                start,
-                end,
-                sym.line_start,
-                sym.line_end,
-                cyclomatic,
-                max_nesting,
-                param_count,
-                metadata,
-                id,
-            ])
+    if !updates.is_empty() {
+        let mut update = conn
+            .prepare_cached(
+                "UPDATE symbols SET byte_start = ?1, byte_end = ?2, line_start = ?3, \
+                 line_end = ?4, cyclomatic = ?5, max_nesting = ?6, param_count = ?7, \
+                 metadata = ?8, summary = NULL WHERE id = ?9",
+            )
             .map_err(TraceError::db)?;
+        for (sym_idx, id) in updates {
+            let sym = &extracted.symbols[sym_idx];
+            let (start, end) = symbol_byte_span(sym, offset_map);
+            let metadata = metadata_json(sym.metadata.as_ref());
+            let cyclomatic = metadata_i64(sym.metadata.as_ref(), "cyclomatic");
+            let max_nesting = metadata_i64(sym.metadata.as_ref(), "max_nesting");
+            let param_count = metadata_i64(sym.metadata.as_ref(), "param_count");
+            update
+                .execute(params![
+                    start,
+                    end,
+                    sym.line_start,
+                    sym.line_end,
+                    cyclomatic,
+                    max_nesting,
+                    param_count,
+                    metadata,
+                    id,
+                ])
+                .map_err(TraceError::db)?;
+        }
     }
 
     Ok(Some(PersistedFile {
@@ -1989,13 +2072,19 @@ fn insert_symbol_conn(
     parent_override: Option<Option<i64>>,
     create_node: bool,
 ) -> Result<i64> {
-    let symbol_id = sym
-        .symbol_id
-        .clone()
-        .unwrap_or_else(|| format!("file:{file_id}::{}#{}", sym.name, sym.kind));
+    let fallback_id;
+    let symbol_id: &str = match sym.symbol_id.as_deref() {
+        Some(id) => id,
+        None => {
+            fallback_id = format!("file:{file_id}::{}#{}", sym.name, sym.kind);
+            &fallback_id
+        }
+    };
 
     let (raw_parent_id, parent_validated) = match parent_override {
-        Some(parent) => (parent, false),
+        // `insert_symbols` resolves overrides from `symbols` or rows it just
+        // inserted, so they are already validated.
+        Some(parent) => (parent, true),
         None => {
             if let Some(parent_id) = sym.parent_id {
                 (parent_exists(conn, parent_id)?.then_some(parent_id), true)
@@ -2019,7 +2108,7 @@ fn insert_symbol_conn(
         _ => None,
     };
 
-    let metadata = sym.metadata.as_ref().map(|value| value.to_string());
+    let metadata = metadata_json(sym.metadata.as_ref());
     let cyclomatic = sym
         .cyclomatic
         .or_else(|| metadata_i64(sym.metadata.as_ref(), "cyclomatic"));
@@ -2089,7 +2178,10 @@ fn parent_exists(conn: &Connection, id: i64) -> Result<bool> {
 }
 
 fn delete_symbols_by_file_conn(conn: &Connection, file_id: i64) -> Result<()> {
-    let doomed: Vec<i64> = {
+    // Only fetch symbol ids for best-effort vec0 cleanup when the optional
+    // vec0 accelerator table actually exists (avoids a per-file id scan).
+    let has_vec = table_exists(conn, "vec_symbol_embeddings")?;
+    let doomed: Vec<i64> = if has_vec {
         let mut stmt = conn
             .prepare_cached("SELECT id FROM symbols WHERE file_id = ?1")
             .map_err(TraceError::db)?;
@@ -2097,24 +2189,18 @@ fn delete_symbols_by_file_conn(conn: &Connection, file_id: i64) -> Result<()> {
             .query_map([file_id], |row| row.get(0))
             .map_err(TraceError::db)?;
         collect_rows(rows)?
+    } else {
+        Vec::new()
     };
-    {
-        let mut stmt = conn
-            .prepare_cached(
-                "DELETE FROM nodes WHERE node_type = 'symbol' \
-                 AND ref_id IN (SELECT id FROM symbols WHERE file_id = ?1)",
-            )
-            .map_err(TraceError::db)?;
-        stmt.execute([file_id]).map_err(TraceError::db)?;
-    }
-    {
-        let mut stmt = conn
-            .prepare_cached("DELETE FROM symbols WHERE file_id = ?1")
-            .map_err(TraceError::db)?;
-        stmt.execute([file_id]).map_err(TraceError::db)?;
-    }
+    execute_cached(
+        conn,
+        "DELETE FROM nodes WHERE node_type = 'symbol' \
+         AND ref_id IN (SELECT id FROM symbols WHERE file_id = ?1)",
+        [file_id],
+    )?;
+    execute_cached(conn, "DELETE FROM symbols WHERE file_id = ?1", [file_id])?;
     // GH#1447: best-effort vec0 accelerator cleanup (extension/table optional).
-    if !doomed.is_empty() && table_exists(conn, "vec_symbol_embeddings")? {
+    if !doomed.is_empty() && has_vec {
         let _ = (|| -> rusqlite::Result<()> {
             for chunk in doomed.chunks(900) {
                 let placeholders = vec!["?"; chunk.len()].join(",");
@@ -2213,7 +2299,10 @@ pub(crate) fn map_file_offset(row: &Row<'_>, o: usize) -> rusqlite::Result<FileR
 }
 
 /// Prepared statements reused for every edge in an `insert_edges` batch.
-struct EdgeWriter<'conn> {
+/// When `memoize` is set (batch insertion), resolved node ids are cached under
+/// borrowed `&str` keys for the lifetime of the slice so repeated source or
+/// target references avoid re-querying `symbols`/`nodes`.
+struct EdgeWriter<'conn, 'e> {
     symbol_node: rusqlite::CachedStatement<'conn>,
     file_node: rusqlite::CachedStatement<'conn>,
     insert_node: rusqlite::CachedStatement<'conn>,
@@ -2221,10 +2310,14 @@ struct EdgeWriter<'conn> {
     edge_type_select: rusqlite::CachedStatement<'conn>,
     edge_type_insert: rusqlite::CachedStatement<'conn>,
     insert_stmt: rusqlite::CachedStatement<'conn>,
+    conn: &'conn Connection,
+    memoize: bool,
+    symbol_node_ids: FnvMap<&'e str, i64>,
+    file_node_ids: FnvMap<&'e str, i64>,
 }
 
-impl<'conn> EdgeWriter<'conn> {
-    fn new(conn: &'conn Connection) -> Result<Self> {
+impl<'conn, 'e> EdgeWriter<'conn, 'e> {
+    fn new(conn: &'conn Connection, memoize: bool) -> Result<Self> {
         let prep = |sql: &str| conn.prepare_cached(sql).map_err(TraceError::db);
         Ok(Self {
             symbol_node: prep(
@@ -2249,12 +2342,34 @@ impl<'conn> EdgeWriter<'conn> {
                  resolved, metadata, is_cross_ws, resolution_tier, confidence) \
                  VALUES (?1, ?2, ?3, 1, ?4, 0, ?5, ?6)",
             )?,
+            conn,
+            memoize,
+            symbol_node_ids: FnvMap::default(),
+            file_node_ids: FnvMap::default(),
         })
     }
 
-    fn node_id(&mut self, node: &NodeRef) -> Result<i64> {
-        let (node_type, ref_id, existing_node) = match node {
+    fn ensure_node(&mut self, node_type: &str, ref_id: i64) -> Result<i64> {
+        let changed = self
+            .insert_node
+            .execute(params![node_type, ref_id])
+            .map_err(TraceError::db)?;
+        if changed > 0 {
+            return Ok(self.conn.last_insert_rowid());
+        }
+        self.select_node
+            .query_row(params![node_type, ref_id], |row| row.get(0))
+            .map_err(TraceError::db)
+    }
+
+    fn node_id(&mut self, node: &'e NodeRef) -> Result<i64> {
+        match node {
             NodeRef::Symbol(symbol_id) => {
+                if self.memoize {
+                    if let Some(id) = self.symbol_node_ids.get(symbol_id.as_str()) {
+                        return Ok(*id);
+                    }
+                }
                 let row: Option<(i64, Option<i64>)> = self
                     .symbol_node
                     .query_row([symbol_id], |row| Ok((row.get(0)?, row.get(1)?)))
@@ -2262,9 +2377,21 @@ impl<'conn> EdgeWriter<'conn> {
                     .map_err(TraceError::db)?;
                 let (ref_id, existing) =
                     row.ok_or_else(|| TraceError::NotFound(format!("symbol {symbol_id}")))?;
-                ("symbol", ref_id, existing)
+                let id = match existing {
+                    Some(id) => id,
+                    None => self.ensure_node("symbol", ref_id)?,
+                };
+                if self.memoize {
+                    self.symbol_node_ids.insert(symbol_id.as_str(), id);
+                }
+                Ok(id)
             }
             NodeRef::File(path) => {
+                if self.memoize {
+                    if let Some(id) = self.file_node_ids.get(path.as_str()) {
+                        return Ok(*id);
+                    }
+                }
                 let row: Option<(i64, Option<i64>)> = self
                     .file_node
                     .query_row([path], |row| Ok((row.get(0)?, row.get(1)?)))
@@ -2272,18 +2399,16 @@ impl<'conn> EdgeWriter<'conn> {
                     .map_err(TraceError::db)?;
                 let (ref_id, existing) =
                     row.ok_or_else(|| TraceError::NotFound(format!("file {path}")))?;
-                ("file", ref_id, existing)
+                let id = match existing {
+                    Some(id) => id,
+                    None => self.ensure_node("file", ref_id)?,
+                };
+                if self.memoize {
+                    self.file_node_ids.insert(path.as_str(), id);
+                }
+                Ok(id)
             }
-        };
-        if let Some(id) = existing_node {
-            return Ok(id);
         }
-        self.insert_node
-            .execute(params![node_type, ref_id])
-            .map_err(TraceError::db)?;
-        self.select_node
-            .query_row(params![node_type, ref_id], |row| row.get(0))
-            .map_err(TraceError::db)
     }
 
     fn edge_type_id(&mut self, name: &str, edge_types: &mut HashMap<String, i64>) -> Result<i64> {
@@ -2310,7 +2435,11 @@ impl<'conn> EdgeWriter<'conn> {
         Ok(id)
     }
 
-    fn insert(&mut self, edge: &EdgeSpec, edge_types: &mut HashMap<String, i64>) -> Result<bool> {
+    fn insert(
+        &mut self,
+        edge: &'e EdgeSpec,
+        edge_types: &mut HashMap<String, i64>,
+    ) -> Result<bool> {
         let source_id = self.node_id(&edge.source)?;
         let target_id = self.node_id(&edge.target)?;
         let type_id = self.edge_type_id(&edge.edge_type, edge_types)?;
@@ -2697,5 +2826,267 @@ mod tests {
             .unwrap_err();
         assert!(err.to_string().contains("top"));
         assert!(store.get_file_by_path("e.ts").unwrap().is_none());
+    }
+
+    #[test]
+    fn metadata_json_matches_display_serialization() {
+        for value in [
+            serde_json::json!({"a": 1, "b": [1.5, true, null], "u": "héllo\n\"x\""}),
+            serde_json::json!([0.1, 1e20, -3]),
+            serde_json::json!("plain"),
+            serde_json::json!(null),
+        ] {
+            assert_eq!(
+                metadata_json(Some(&value)),
+                Some(value.to_string()),
+                "value {value}"
+            );
+        }
+        assert_eq!(metadata_json(None), None);
+    }
+
+    #[test]
+    fn nested_write_helpers_participate_in_outer_transaction() {
+        let store = Store::open_in_memory().unwrap();
+        let mk = |path: &str, name: &str| ExtractedFile {
+            path: path.into(),
+            language: trace_core::Language::TypeScript,
+            content_hash: format!("h-{name}"),
+            byte_length: 40,
+            symbols: vec![ExtractedSymbol::new(
+                path, name, "function", None, None, None, 0, 10, 1, 1,
+            )],
+            calls: Vec::new(),
+            imports: Vec::new(),
+        };
+        let a = store
+            .persist_extracted_file(&mk("a.ts", "fa"), Some(1))
+            .unwrap();
+        let b = store
+            .persist_extracted_file(&mk("b.ts", "fb"), Some(1))
+            .unwrap();
+        let c = store
+            .persist_extracted_file(&mk("c.ts", "fc"), Some(1))
+            .unwrap();
+        store
+            .insert_route(b.file_id, &crate::RawRoute::new("GET", "/b"))
+            .unwrap();
+
+        let sym_a = "a.ts::fa#function".to_string();
+        let sym_b = "b.ts::fb#function".to_string();
+        let edge = EdgeSpec::new(
+            NodeRef::Symbol(sym_a.clone()),
+            NodeRef::Symbol(sym_b.clone()),
+            "calls",
+        );
+
+        // Every nested helper must participate in the outer transaction and
+        // roll back with it instead of failing on nested BEGIN.
+        let err = store
+            .with_transaction(|s| -> Result<()> {
+                assert_eq!(s.insert_edges(std::slice::from_ref(&edge))?, 1);
+                s.insert_symbols(
+                    a.file_id,
+                    vec![RawSymbol {
+                        symbol_id: Some("a.ts::extra#function".into()),
+                        name: "extra".into(),
+                        kind: "function".into(),
+                        parent_symbol_id: Some(sym_a.clone()),
+                        ..Default::default()
+                    }],
+                )?;
+                assert_eq!(
+                    s.clear_edge_resolution_markers(&[
+                        "a.ts".to_string(),
+                        "a.ts".to_string(),
+                        "b.ts".to_string(),
+                    ])?,
+                    2
+                );
+                s.delete_symbols_by_file(c.file_id)?;
+                assert!(s.delete_file_by_id(b.file_id)?);
+                assert!(!s.delete_file_by_id(b.file_id)?);
+                s.delete_entities_by_file(a.file_id)?;
+                Err(TraceError::InvalidInput("rollback outer".into()))
+            })
+            .unwrap_err();
+        assert!(err.to_string().contains("rollback outer"));
+        assert!(store.get_file_by_id(b.file_id).unwrap().is_some());
+        assert_eq!(store.get_symbols_by_file(c.file_id).unwrap().len(), 1);
+        assert_eq!(store.get_all_routes().unwrap().len(), 1);
+        assert!(store
+            .get_file_by_path("a.ts")
+            .unwrap()
+            .unwrap()
+            .metadata
+            .is_some());
+        assert!(store
+            .get_symbol_by_symbol_id("a.ts::extra#function")
+            .unwrap()
+            .is_none());
+        assert!(store.edge_counts_by_type().unwrap().is_empty());
+
+        // Committing path.
+        store
+            .with_transaction(|s| -> Result<()> {
+                assert_eq!(s.insert_edges(std::slice::from_ref(&edge))?, 1);
+                assert_eq!(s.clear_edge_resolution_markers(&["a.ts".to_string()])?, 1);
+                assert!(s.delete_file_by_id(b.file_id)?);
+                Ok(())
+            })
+            .unwrap();
+        assert!(store.get_file_by_id(b.file_id).unwrap().is_none());
+        assert!(store.edge_counts_by_type().unwrap().is_empty());
+        assert_eq!(
+            store.get_symbol_by_symbol_id(&sym_b).unwrap().map(|s| s.id),
+            None
+        );
+        assert_eq!(
+            store.get_file_by_path("a.ts").unwrap().unwrap().metadata,
+            None
+        );
+    }
+
+    #[test]
+    fn fast_path_noop_and_summary_clear_keep_fts_and_triggers_consistent() {
+        let store = Store::open_in_memory().unwrap();
+        let mut base = ExtractedSymbol::new(
+            "src/a.ts",
+            "login",
+            "function",
+            Some("M.login".into()),
+            None,
+            Some("function login()".into()),
+            0,
+            10,
+            1,
+            1,
+        );
+        base.metadata = Some(serde_json::json!({"cyclomatic": 2}));
+        let file = ExtractedFile {
+            path: "src/a.ts".into(),
+            language: trace_core::Language::TypeScript,
+            content_hash: "h1".into(),
+            byte_length: 100,
+            symbols: vec![base],
+            calls: Vec::new(),
+            imports: Vec::new(),
+        };
+        let first = store.persist_extracted_file(&file, Some(1)).unwrap();
+        let id = first.symbol_db_ids[0];
+
+        // Identical structure + offsets + metadata: fast path updates nothing
+        // on `symbols` while triggers are armed; FTS stays consistent.
+        store.persist_extracted_file(&file, Some(2)).unwrap();
+        assert_eq!(
+            store.get_symbol_by_id(id).unwrap().unwrap().cyclomatic,
+            Some(2)
+        );
+        let filter = SearchFilter::default();
+        assert_eq!(
+            store.search_symbols("login", &filter, 10, 0).unwrap().hits[0]
+                .symbol
+                .symbol_id,
+            "src/a.ts::login#function"
+        );
+
+        // A non-NULL summary must be cleared on both `symbols` and FTS by the
+        // fast path (triggers fire for this row).
+        store
+            .connection()
+            .execute(
+                "UPDATE symbols SET summary = 'auth summary token' WHERE id = ?1",
+                [id],
+            )
+            .unwrap();
+        assert_eq!(
+            store.search_symbols("auth", &filter, 10, 0).unwrap().total,
+            1
+        );
+        store.persist_extracted_file(&file, Some(3)).unwrap();
+        assert_eq!(store.get_symbol_by_id(id).unwrap().unwrap().summary, None);
+        assert_eq!(
+            store.search_symbols("auth", &filter, 10, 0).unwrap().total,
+            0
+        );
+        assert_eq!(
+            store.search_symbols("login", &filter, 10, 0).unwrap().total,
+            1
+        );
+        store
+            .connection()
+            .execute_batch(
+                "INSERT INTO symbols_fts(symbols_fts) VALUES('integrity-check');\
+                 INSERT INTO symbols_name_tri(symbols_name_tri) VALUES('integrity-check');",
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn clear_edge_resolution_markers_chunks_duplicates_and_invalid_json() {
+        let store = Store::open_in_memory().unwrap();
+        for i in 0..610 {
+            store
+                .insert_file(
+                    &format!("src/f{i:04}.ts"),
+                    Some("typescript"),
+                    Some("h"),
+                    Some(10),
+                    None,
+                    None,
+                )
+                .unwrap();
+        }
+        store
+            .connection()
+            .execute_batch(
+                "UPDATE files SET metadata = '{\"needsEdgeResolution\":true}';\
+                 UPDATE files SET metadata = 'broken{' WHERE path = 'src/f0000.ts';\
+                 UPDATE files SET metadata = '{\"other\":\"keep\"}' WHERE path = 'src/f0001.ts';\
+                 UPDATE files SET metadata = '{\"needsEdgeResolution\":true,\"other\":\"keep\"}' \
+                   WHERE path = 'src/f0002.ts';",
+            )
+            .unwrap();
+
+        let mut paths: Vec<String> = (0..610).map(|i| format!("src/f{i:04}.ts")).collect();
+        paths.extend((0..100).map(|i| format!("src/f{i:04}.ts")));
+        assert_eq!(store.clear_edge_resolution_markers(&paths).unwrap(), 608);
+        assert_eq!(store.clear_edge_resolution_markers(&paths).unwrap(), 0);
+
+        assert_eq!(
+            store
+                .get_file_by_path("src/f0000.ts")
+                .unwrap()
+                .unwrap()
+                .metadata
+                .as_deref(),
+            Some("broken{")
+        );
+        assert_eq!(
+            store
+                .get_file_by_path("src/f0001.ts")
+                .unwrap()
+                .unwrap()
+                .metadata
+                .as_deref(),
+            Some("{\"other\":\"keep\"}")
+        );
+        assert_eq!(
+            store
+                .get_file_by_path("src/f0002.ts")
+                .unwrap()
+                .unwrap()
+                .metadata
+                .as_deref(),
+            Some("{\"other\":\"keep\"}")
+        );
+        assert_eq!(
+            store
+                .get_file_by_path("src/f0609.ts")
+                .unwrap()
+                .unwrap()
+                .metadata,
+            None
+        );
     }
 }

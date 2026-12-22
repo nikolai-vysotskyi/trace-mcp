@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use trace_core::{Result, TraceError};
 
-use crate::repositories::{create_node, execute_cached};
+use crate::repositories::{create_node, execute_cached, query_row_cached};
 use crate::store::Store;
 
 const ORM_MODEL_COLS: &str =
@@ -179,7 +179,7 @@ pub fn insert_orm_model(conn: &Connection, file_id: i64, model: &RawOrmModel) ->
 
 pub fn get_orm_model_by_name(conn: &Connection, name: &str) -> Result<Option<OrmModelRow>> {
     let sql = format!("SELECT {ORM_MODEL_COLS} FROM orm_models m WHERE m.name = ?1 LIMIT 1");
-    conn.query_row(&sql, [name], map_orm_model)
+    query_row_cached(conn, &sql, [name], map_orm_model)
         .optional()
         .map_err(TraceError::db)
 }
@@ -322,7 +322,7 @@ pub fn insert_rn_screen(conn: &Connection, file_id: i64, screen: &RawRnScreen) -
 
 pub fn get_rn_screen_by_name(conn: &Connection, name: &str) -> Result<Option<RnScreenRow>> {
     let sql = format!("SELECT {RN_SCREEN_COLS} FROM rn_screens s WHERE s.name = ?1 LIMIT 1");
-    conn.query_row(&sql, [name], map_rn_screen)
+    query_row_cached(conn, &sql, [name], map_rn_screen)
         .optional()
         .map_err(TraceError::db)
 }

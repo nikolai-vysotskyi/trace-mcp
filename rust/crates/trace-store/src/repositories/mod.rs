@@ -41,23 +41,42 @@ pub(crate) fn execute_cached<P: rusqlite::Params>(
     stmt.execute(params).map_err(TraceError::db)
 }
 
+/// Single-row query through the prepared-statement cache (`Connection::query_row`
+/// re-prepares on every call).
+pub(crate) fn query_row_cached<T, P, F>(
+    conn: &Connection,
+    sql: &str,
+    params: P,
+    f: F,
+) -> rusqlite::Result<T>
+where
+    P: rusqlite::Params,
+    F: FnOnce(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
+{
+    let mut stmt = conn.prepare_cached(sql)?;
+    stmt.query_row(params, f)
+}
+
 /// Insert-or-fetch a unified `nodes` row, mirroring TS `GraphRepository.createNode`.
+/// Fresh rows resolve in one plain `INSERT OR IGNORE` (avoiding `RETURNING`
+/// row-queuing overhead); an existing `(node_type, ref_id)` conflict falls back
+/// to `SELECT id`.
 pub fn create_node(conn: &Connection, node_type: &str, ref_id: i64) -> Result<i64> {
-    if let Some(id) = get_node_id(conn, node_type, ref_id)? {
-        return Ok(id);
+    let changed = execute_cached(
+        conn,
+        "INSERT OR IGNORE INTO nodes (node_type, ref_id) VALUES (?1, ?2)",
+        params![node_type, ref_id],
+    )?;
+    if changed > 0 {
+        return Ok(conn.last_insert_rowid());
     }
-    {
-        let mut stmt = conn
-            .prepare_cached("INSERT OR IGNORE INTO nodes (node_type, ref_id) VALUES (?1, ?2)")
-            .map_err(TraceError::db)?;
-        stmt.execute(params![node_type, ref_id])
-            .map_err(TraceError::db)?;
-    }
-    let mut stmt = conn
-        .prepare_cached("SELECT id FROM nodes WHERE node_type = ?1 AND ref_id = ?2")
-        .map_err(TraceError::db)?;
-    stmt.query_row(params![node_type, ref_id], |row| row.get(0))
-        .map_err(TraceError::db)
+    query_row_cached(
+        conn,
+        "SELECT id FROM nodes WHERE node_type = ?1 AND ref_id = ?2",
+        params![node_type, ref_id],
+        |row| row.get(0),
+    )
+    .map_err(TraceError::db)
 }
 
 /// Look up a unified `nodes.id`, if present.
@@ -76,38 +95,55 @@ pub fn get_node_id(conn: &Connection, node_type: &str, ref_id: i64) -> Result<Op
 /// - delete matching unified nodes and the rows from `routes`, `components`,
 ///   `migrations`, `orm_models` and `rn_screens`.
 pub fn delete_entities_by_file(conn: &Connection, file_id: i64) -> Result<()> {
-    execute_cached(
-        conn,
-        "UPDATE orm_associations SET target_model_id = NULL \
-         WHERE target_model_id IN (SELECT id FROM orm_models WHERE file_id = ?1)",
-        [file_id],
-    )?;
-
-    for (table, node_type) in [
-        ("routes", "route"),
-        ("components", "component"),
-        ("migrations", "migration"),
-        ("orm_models", "orm_model"),
-        ("rn_screens", "rn_screen"),
-    ] {
-        if !table_exists(conn, table)? {
-            continue;
-        }
+    crate::util::run_write_tx(conn, |conn| {
         execute_cached(
             conn,
-            &format!(
-                "DELETE FROM nodes WHERE node_type = ?1 AND ref_id IN \
-                 (SELECT id FROM {table} WHERE file_id = ?2)"
-            ),
-            params![node_type, file_id],
-        )?;
-        execute_cached(
-            conn,
-            &format!("DELETE FROM {table} WHERE file_id = ?1"),
+            "UPDATE orm_associations SET target_model_id = NULL \
+             WHERE target_model_id IN (SELECT id FROM orm_models WHERE file_id = ?1)",
             [file_id],
         )?;
-    }
-    Ok(())
+
+        const CLEANUP: [(&str, &str, &str); 5] = [
+            (
+                "routes",
+                "DELETE FROM nodes WHERE node_type = 'route' AND ref_id IN \
+                 (SELECT id FROM routes WHERE file_id = ?1)",
+                "DELETE FROM routes WHERE file_id = ?1",
+            ),
+            (
+                "components",
+                "DELETE FROM nodes WHERE node_type = 'component' AND ref_id IN \
+                 (SELECT id FROM components WHERE file_id = ?1)",
+                "DELETE FROM components WHERE file_id = ?1",
+            ),
+            (
+                "migrations",
+                "DELETE FROM nodes WHERE node_type = 'migration' AND ref_id IN \
+                 (SELECT id FROM migrations WHERE file_id = ?1)",
+                "DELETE FROM migrations WHERE file_id = ?1",
+            ),
+            (
+                "orm_models",
+                "DELETE FROM nodes WHERE node_type = 'orm_model' AND ref_id IN \
+                 (SELECT id FROM orm_models WHERE file_id = ?1)",
+                "DELETE FROM orm_models WHERE file_id = ?1",
+            ),
+            (
+                "rn_screens",
+                "DELETE FROM nodes WHERE node_type = 'rn_screen' AND ref_id IN \
+                 (SELECT id FROM rn_screens WHERE file_id = ?1)",
+                "DELETE FROM rn_screens WHERE file_id = ?1",
+            ),
+        ];
+        for (table, delete_nodes, delete_rows) in CLEANUP {
+            if !table_exists(conn, table)? {
+                continue;
+            }
+            execute_cached(conn, delete_nodes, [file_id])?;
+            execute_cached(conn, delete_rows, [file_id])?;
+        }
+        Ok(())
+    })
 }
 
 pub(crate) fn escape_like(input: &str) -> String {
