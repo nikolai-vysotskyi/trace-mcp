@@ -15,10 +15,16 @@
 //! Output: projected items, freshness/_meta/confidence, `_hints`, text
 //! fallback/negative evidence, zero-index fallback, and JSON sanitization.
 
-use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::fs::File;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
 
 use serde::Serialize;
 use serde_json::{json, Map, Value};
@@ -412,25 +418,26 @@ impl Tool for SearchTool {
         };
 
         // ── Response assembly ────────────────────────────────────────
-        let mut payload = Map::new();
+        let result_is_fuzzy = result.search_mode == "fuzzy";
+        let mut payload = Map::with_capacity(8);
         payload.insert("items".into(), Value::Array(item_values));
-        payload.insert("total".into(), json!(total));
-        payload.insert("search_mode".into(), json!(result.search_mode));
-        payload.insert("mode".into(), json!(effective_mode));
+        payload.insert("total".into(), Value::from(total));
+        payload.insert("search_mode".into(), Value::String(result.search_mode));
+        payload.insert("mode".into(), Value::String(effective_mode.clone()));
         if let Some(buckets) = bucket_values {
             payload.insert("buckets".into(), buckets);
         }
         if effective_mode == "drill" {
-            payload.insert("parent".into(), json!(drill_scope));
+            payload.insert("parent".into(), Value::String(drill_scope));
         }
         if minimal {
-            payload.insert("detail_level".into(), json!("minimal"));
+            payload.insert("detail_level".into(), Value::String("minimal".into()));
         }
         if let Some(fusion_meta) = &result.fusion_meta {
             if let Some(Value::Object(meta)) = payload.get_mut("_meta") {
                 meta.insert("fusion".into(), fusion_meta.to_value());
             } else {
-                let mut meta = Map::new();
+                let mut meta = Map::with_capacity(2);
                 meta.insert("fusion".into(), fusion_meta.to_value());
                 payload.insert("_meta".into(), Value::Object(meta));
             }
@@ -439,12 +446,12 @@ impl Tool for SearchTool {
             let misses: Vec<Value> = std::mem::take(&mut result.near_misses)
                 .into_iter()
                 .map(|m| {
-                    let mut map = Map::new();
+                    let mut map = Map::with_capacity(5);
                     map.insert("name".into(), Value::String(m.name));
                     map.insert("file".into(), Value::String(m.file));
                     map.insert("symbol_id".into(), Value::String(m.symbol_id));
-                    map.insert("distance".into(), json!(m.distance));
-                    map.insert("similarity".into(), json!(m.similarity));
+                    map.insert("distance".into(), Value::from(m.distance));
+                    map.insert("similarity".into(), Value::from(m.similarity));
                     Value::Object(map)
                 })
                 .collect();
@@ -465,10 +472,13 @@ impl Tool for SearchTool {
             )?;
             if !matches.is_empty() {
                 payload.insert("fallback_text_matches".into(), Value::Array(matches));
-                payload.insert("fallback_total".into(), json!(total_matches));
-                payload.insert("search_mode".into(), json!("symbol_miss_text_fallback"));
+                payload.insert("fallback_total".into(), Value::from(total_matches));
+                payload.insert(
+                    "search_mode".into(),
+                    Value::String("symbol_miss_text_fallback".into()),
+                );
             } else {
-                let query_expanded = result.search_mode == "fuzzy" || fuzzy.unwrap_or(false);
+                let query_expanded = result_is_fuzzy || fuzzy.unwrap_or(false);
                 payload.insert(
                     "evidence".into(),
                     json!({
@@ -776,7 +786,7 @@ impl ProjectedItem {
     /// Consume a projected item into its JSON object, moving its strings
     /// instead of cloning them through `serde_json::to_value`.
     fn into_value(self) -> Value {
-        let mut map = Map::new();
+        let mut map = Map::with_capacity(10);
         map.insert("symbol_id".into(), Value::String(self.symbol_id));
         map.insert("name".into(), Value::String(self.name));
         map.insert("kind".into(), Value::String(self.kind));
@@ -805,12 +815,12 @@ impl ProjectedItem {
 }
 
 fn compact_item_value(item: &ProjectedItem) -> Value {
-    let mut map = Map::new();
+    let mut map = Map::with_capacity(4);
     map.insert("name".into(), Value::String(item.name.clone()));
     map.insert("kind".into(), Value::String(item.kind.clone()));
     map.insert("file".into(), Value::String(item.file.clone()));
     if let Some(line) = item.line {
-        map.insert("line".into(), json!(line));
+        map.insert("line".into(), Value::from(line));
     }
     Value::Object(map)
 }
@@ -967,22 +977,18 @@ fn execute_search(store: &Store, options: &SearchOptions) -> Result<SearchResult
             spread
         }
     };
-    let candidate_symbol_ids: Vec<String> = fts_results
-        .iter()
-        .map(|r| r.symbol_id_str.clone())
-        .collect();
-    let symbol_map = store_search::get_symbols_by_symbol_ids(conn, &candidate_symbol_ids)?;
+    let candidate_symbol_ids: Vec<i64> = fts_results.iter().map(|r| r.symbol_id).collect();
+    let symbol_map = store_search::get_symbols_by_ids(conn, &candidate_symbol_ids)?;
 
     let mut file_ids: Vec<i64> = Vec::new();
     let mut seen_files = HashSet::new();
-    for symbol in symbol_map.values() {
-        if seen_files.insert(symbol.file_id) {
-            file_ids.push(symbol.file_id);
+    for r in &fts_results {
+        if seen_files.insert(r.file_id) {
+            file_ids.push(r.file_id);
         }
     }
     let file_map = store_search::get_files_by_ids(conn, &file_ids)?;
-    let symbol_numeric_ids: Vec<i64> = symbol_map.values().map(|s| s.id).collect();
-    let node_map = store_search::get_node_ids_batch(conn, "symbol", &symbol_numeric_ids)?;
+    let node_map = store_search::get_node_ids_batch(conn, "symbol", &candidate_symbol_ids)?;
     let pagerank = store.cached_pagerank(PAGERANK_ITERATIONS, PAGERANK_DAMPING)?;
     let max_pr = min_max(pagerank.values().copied())
         .map(|(_, max)| max.max(0.001))
@@ -998,7 +1004,7 @@ fn execute_search(store: &Store, options: &SearchOptions) -> Result<SearchResult
     let query_lower = options.query.to_lowercase();
     let mut ranked: Vec<RankedRef<'_>> = Vec::with_capacity(fts_results.len());
     for r in &fts_results {
-        let Some(symbol) = symbol_map.get(&r.symbol_id_str) else {
+        let Some(symbol) = symbol_map.get(&r.symbol_id) else {
             continue;
         };
         if drop_module_bodies && store_search::is_module_body_name(&symbol.name) {
@@ -2940,23 +2946,199 @@ fn search_text_fallback(
 /// Character index of the first case-insensitive occurrence of `query_lower`
 /// in `line`. ASCII lines/queries take an allocation-free byte scan; other
 /// input falls back to exactly matching `line.to_lowercase().find(query_lower)`.
+/// Returns `Err(())` when a non-ASCII byte appears before a match (the Unicode
+/// lowercase mapping may expand or map non-ASCII letters), signalling the
+/// caller to use the exact Unicode fallback.
+fn scan_ascii_case_insensitive(
+    haystack: &[u8],
+    needle: &[u8],
+) -> std::result::Result<Option<usize>, ()> {
+    if needle.is_empty() || needle.len() > haystack.len() {
+        return Ok(None);
+    }
+    let first = needle[0];
+    let first_upper = first.to_ascii_uppercase();
+    let last_start = haystack.len() - needle.len();
+    let mut i = 0;
+    while i <= last_start {
+        let byte = haystack[i];
+        if byte >= 0x80 {
+            return Err(());
+        }
+        if (byte == first || byte == first_upper)
+            && haystack[i..i + needle.len()].eq_ignore_ascii_case(needle)
+        {
+            return Ok(Some(i));
+        }
+        i += 1;
+    }
+    while i < haystack.len() {
+        if haystack[i] >= 0x80 {
+            return Err(());
+        }
+        i += 1;
+    }
+    Ok(None)
+}
+
 fn find_lowercase_char_index(line: &str, query_lower: &str) -> Option<usize> {
     if query_lower.is_empty() {
         return None;
     }
-    if line.is_ascii() && query_lower.is_ascii() {
-        let bytes = line.as_bytes();
-        let needle = query_lower.as_bytes();
-        if needle.len() > bytes.len() {
-            return None;
+    if query_lower.is_ascii() {
+        if let Ok(index) = scan_ascii_case_insensitive(line.as_bytes(), query_lower.as_bytes()) {
+            return index;
         }
-        return bytes
-            .windows(needle.len())
-            .position(|window| window.eq_ignore_ascii_case(needle));
     }
     let lower = line.to_lowercase();
     let byte_index = lower.find(query_lower)?;
     Some(lower[..byte_index].chars().count())
+}
+
+/// ASCII case-insensitive Boyer-Moore-Horspool substring search.
+fn contains_ascii_case_insensitive(haystack: &[u8], needle: &[u8]) -> bool {
+    let m = needle.len();
+    if m == 0 {
+        return true;
+    }
+    if m > haystack.len() {
+        return false;
+    }
+    let mut skip = [m; 256];
+    for (i, &byte) in needle[..m - 1].iter().enumerate() {
+        let shift = m - 1 - i;
+        skip[byte as usize] = shift;
+        skip[byte.to_ascii_lowercase() as usize] = shift;
+        skip[byte.to_ascii_uppercase() as usize] = shift;
+    }
+    let last = needle[m - 1];
+    let last_lower = last.to_ascii_lowercase();
+    let last_upper = last.to_ascii_uppercase();
+    let mut pos = m - 1;
+    while pos < haystack.len() {
+        let byte = haystack[pos];
+        if byte == last || byte == last_lower || byte == last_upper {
+            let start = pos + 1 - m;
+            if haystack[start..pos + 1].eq_ignore_ascii_case(needle) {
+                return true;
+            }
+        }
+        pos += skip[byte.to_ascii_lowercase() as usize];
+    }
+    false
+}
+
+/// Whole-buffer pre-filter for the text fallback. Returns `Some(true)` when an
+/// ASCII case-insensitive match is found, `Some(false)` when the buffer is
+/// entirely ASCII and contains no match, and `None` when a non-ASCII byte is
+/// present (the Unicode lowercase path may still match, so the caller must
+/// scan line by line).
+fn content_contains_ascii_query_ci(haystack: &[u8], needle: &[u8]) -> Option<bool> {
+    if needle.is_empty() {
+        return Some(true);
+    }
+    if !haystack.is_ascii() || !needle.is_ascii() {
+        return None;
+    }
+    Some(contains_ascii_case_insensitive(haystack, needle))
+}
+
+/// Bounded process-wide cache of fallback text content, validated by size,
+/// mtime, ctime and inode so unchanged files avoid disk re-reads across calls.
+/// Keeps peak fallback rescan cost bounded in memory.
+const TEXT_CACHE_MAX_BYTES: usize = 16 * 1024 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FileStamp {
+    len: u64,
+    modified_ns: u128,
+    #[cfg(unix)]
+    ctime_s: i64,
+    #[cfg(unix)]
+    ctime_ns: i64,
+    #[cfg(unix)]
+    inode: u64,
+}
+
+fn file_stamp(metadata: &std::fs::Metadata) -> FileStamp {
+    let modified_ns = metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    FileStamp {
+        len: metadata.len(),
+        modified_ns,
+        #[cfg(unix)]
+        ctime_s: metadata.ctime(),
+        #[cfg(unix)]
+        ctime_ns: metadata.ctime_nsec(),
+        #[cfg(unix)]
+        inode: metadata.ino(),
+    }
+}
+
+struct CachedTextFile {
+    stamp: FileStamp,
+    content: Arc<str>,
+}
+
+#[derive(Default)]
+struct TextFileCache {
+    entries: HashMap<PathBuf, CachedTextFile>,
+    order: VecDeque<PathBuf>,
+    total_bytes: usize,
+}
+
+impl TextFileCache {
+    fn get(&self, path: &Path, stamp: &FileStamp) -> Option<Arc<str>> {
+        let entry = self.entries.get(path)?;
+        if entry.stamp == *stamp {
+            Some(Arc::clone(&entry.content))
+        } else {
+            None
+        }
+    }
+
+    fn insert(&mut self, path: PathBuf, stamp: FileStamp, content: Arc<str>) {
+        let len = content.len();
+        if len > TEXT_CACHE_MAX_BYTES / 2 {
+            return;
+        }
+        if let Some(existing) = self.entries.get_mut(&path) {
+            self.total_bytes = self.total_bytes.saturating_sub(existing.content.len());
+            existing.stamp = stamp;
+            existing.content = content;
+            self.total_bytes += len;
+        } else {
+            while self.total_bytes + len > TEXT_CACHE_MAX_BYTES {
+                let Some(oldest) = self.order.pop_front() else {
+                    break;
+                };
+                if let Some(removed) = self.entries.remove(&oldest) {
+                    self.total_bytes = self.total_bytes.saturating_sub(removed.content.len());
+                }
+            }
+            self.entries
+                .insert(path.clone(), CachedTextFile { stamp, content });
+            self.order.push_back(path);
+            self.total_bytes += len;
+        }
+        while self.total_bytes > TEXT_CACHE_MAX_BYTES {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            if let Some(removed) = self.entries.remove(&oldest) {
+                self.total_bytes = self.total_bytes.saturating_sub(removed.content.len());
+            }
+        }
+    }
+}
+
+fn text_file_cache() -> &'static Mutex<TextFileCache> {
+    static CACHE: OnceLock<Mutex<TextFileCache>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(TextFileCache::default()))
 }
 
 fn run_search_text_fallback(req: &TextFallbackRequest<'_>) -> Result<(Vec<Value>, usize)> {
@@ -2966,9 +3148,12 @@ fn run_search_text_fallback(req: &TextFallbackRequest<'_>) -> Result<(Vec<Value>
     let files = store_search::files_for_text_search(conn, req.language)?;
     let query_lower = req.query.to_lowercase();
     let query_char_count = req.query.chars().count();
+    let min_file_bytes = query_char_count as u64;
 
     let mut matches: Vec<Value> = Vec::new();
     let mut total_matches = 0usize;
+    let mut read_buf: Vec<u8> = Vec::new();
+    let mut prev_lines: Vec<(usize, usize)> = Vec::with_capacity(req.context_lines.min(8));
     for file in files {
         if matches.len() >= req.max_results || budget_expired() {
             break;
@@ -2985,55 +3170,124 @@ fn run_search_text_fallback(req: &TextFallbackRequest<'_>) -> Result<(Vec<Value>
         let Ok(metadata) = std::fs::metadata(&abs) else {
             continue;
         };
-        if metadata.len() > 1_048_576 {
+        if metadata.len() > 1_048_576 || metadata.len() < min_file_bytes {
             continue;
         }
         if budget_expired() {
             break;
         }
-        let Ok(bytes) = std::fs::read(&abs) else {
-            continue;
+        let stamp = file_stamp(&metadata);
+        let cached = text_file_cache()
+            .lock()
+            .ok()
+            .and_then(|cache| cache.get(&abs, &stamp));
+        let content: Arc<str> = match cached {
+            Some(content) => content,
+            None => {
+                let Ok(mut handle) = File::open(&abs) else {
+                    continue;
+                };
+                read_buf.clear();
+                if handle.read_to_end(&mut read_buf).is_err() {
+                    continue;
+                }
+                let text: Arc<str> = Arc::from(String::from_utf8_lossy(&read_buf).into_owned());
+                if let Ok(mut cache) = text_file_cache().lock() {
+                    cache.insert(abs.clone(), stamp, Arc::clone(&text));
+                }
+                text
+            }
         };
-        let content = String::from_utf8_lossy(&bytes);
-        let lines: Vec<&str> = content.split('\n').collect();
-        for (i, line) in lines.iter().enumerate() {
+        let content = &*content;
+        if query_lower.is_ascii()
+            && !query_lower.contains('\n')
+            && content_contains_ascii_query_ci(content.as_bytes(), query_lower.as_bytes())
+                == Some(false)
+        {
+            continue;
+        }
+        prev_lines.clear();
+        let mut start = 0usize;
+        let mut line_idx = 0usize;
+        loop {
             if matches.len() >= req.max_results {
                 break;
             }
             // Amortized budget check (every 64 lines) so catastrophic-huge
             // files cannot pin the synchronous handler past the deadline.
-            if (i & 63) == 0 && budget_expired() {
+            if (line_idx & 63) == 0 && budget_expired() {
                 return Ok((matches, total_matches));
             }
-            let Some(char_index) = find_lowercase_char_index(line, &query_lower) else {
-                continue;
+            let (line_end, has_newline) = match content[start..].find('\n') {
+                Some(rel) => (start + rel, true),
+                None => (content.len(), false),
             };
-            let matched_text: String = line
-                .chars()
-                .skip(char_index)
-                .take(query_char_count)
-                .collect();
-            total_matches += 1;
-            let ctx_start = i.saturating_sub(req.context_lines);
-            let ctx_end = (i + req.context_lines).min(lines.len().saturating_sub(1));
-            let mut context: Vec<String> = Vec::new();
-            for (ci, ctx_line) in lines.iter().enumerate().take(ctx_end + 1).skip(ctx_start) {
-                let prefix = if ci == i { '>' } else { ' ' };
-                context.push(format!("{prefix} {}: {}", ci + 1, ctx_line));
+            let line = &content[start..line_end];
+            if let Some(char_index) = find_lowercase_char_index(line, &query_lower) {
+                let matched_text: String = line
+                    .chars()
+                    .skip(char_index)
+                    .take(query_char_count)
+                    .collect();
+                total_matches += 1;
+                let mut context: Vec<String> =
+                    Vec::with_capacity(prev_lines.len() + 1 + req.context_lines);
+                for (offset, (prev_start, prev_end)) in prev_lines.iter().enumerate() {
+                    let ci = line_idx - prev_lines.len() + offset;
+                    context.push(format!(
+                        "  {}: {}",
+                        ci + 1,
+                        &content[*prev_start..*prev_end]
+                    ));
+                }
+                context.push(format!("> {}: {}", line_idx + 1, line));
+                if req.context_lines > 0 && has_newline {
+                    let mut next_start = line_end + 1;
+                    let mut next_idx = line_idx + 1;
+                    let mut added = 0;
+                    while added < req.context_lines && next_start <= content.len() {
+                        let (next_end, next_has_newline) = match content[next_start..].find('\n') {
+                            Some(rel) => (next_start + rel, true),
+                            None => (content.len(), false),
+                        };
+                        context.push(format!(
+                            "  {}: {}",
+                            next_idx + 1,
+                            &content[next_start..next_end]
+                        ));
+                        added += 1;
+                        if !next_has_newline {
+                            break;
+                        }
+                        next_start = next_end + 1;
+                        next_idx += 1;
+                    }
+                }
+                let mut map = Map::with_capacity(6);
+                map.insert("file".into(), Value::String(file.path.clone()));
+                if let Some(lang) = &file.language {
+                    map.insert("language".into(), Value::String(lang.clone()));
+                }
+                map.insert("line".into(), Value::from(line_idx + 1));
+                map.insert("column".into(), Value::from(char_index + 1));
+                map.insert("match".into(), Value::String(matched_text));
+                map.insert(
+                    "context".into(),
+                    Value::Array(context.into_iter().map(Value::String).collect()),
+                );
+                matches.push(Value::Object(map));
             }
-            let mut map = Map::new();
-            map.insert("file".into(), json!(file.path));
-            if let Some(lang) = &file.language {
-                map.insert("language".into(), json!(lang));
+            if req.context_lines > 0 {
+                prev_lines.push((start, line_end));
+                if prev_lines.len() > req.context_lines {
+                    prev_lines.remove(0);
+                }
             }
-            map.insert("line".into(), json!(i + 1));
-            map.insert("column".into(), json!(char_index + 1));
-            map.insert("match".into(), json!(matched_text));
-            map.insert(
-                "context".into(),
-                Value::Array(context.into_iter().map(Value::String).collect()),
-            );
-            matches.push(Value::Object(map));
+            if !has_newline {
+                break;
+            }
+            start = line_end + 1;
+            line_idx += 1;
         }
     }
     Ok((matches, total_matches))
@@ -3148,32 +3402,49 @@ fn fallback_search(
 // ── Hints / sanitization / finalization ─────────────────────────────────────
 
 fn search_hints(payload: &Map<String, Value>) -> Vec<Value> {
-    let mut hints: Vec<Value> = Vec::new();
+    let mut hints: Vec<Value> = Vec::with_capacity(3);
     if let Some(Value::Array(items)) = payload.get("items") {
         if let Some(first) = items.first() {
             if let Some(sid) = first.get("symbol_id").and_then(Value::as_str) {
                 if !sid.is_empty() {
-                    hints.push(json!({
-                        "tool": "get_symbol",
-                        "args": { "symbol_id": sid },
-                        "why": "Read the full source of the top result",
-                    }));
-                    hints.push(json!({
-                        "tool": "get_context_bundle",
-                        "args": { "symbol_id": sid },
-                        "why": "Get the symbol + its imports in one call",
-                    }));
+                    let mut args = Map::with_capacity(1);
+                    args.insert("symbol_id".into(), Value::String(sid.into()));
+                    let mut get_symbol = Map::with_capacity(3);
+                    get_symbol.insert("tool".into(), Value::String("get_symbol".into()));
+                    get_symbol.insert("args".into(), Value::Object(args));
+                    get_symbol.insert(
+                        "why".into(),
+                        Value::String("Read the full source of the top result".into()),
+                    );
+                    hints.push(Value::Object(get_symbol));
+                    let mut bundle_args = Map::with_capacity(1);
+                    bundle_args.insert("symbol_id".into(), Value::String(sid.into()));
+                    let mut bundle = Map::with_capacity(3);
+                    bundle.insert("tool".into(), Value::String("get_context_bundle".into()));
+                    bundle.insert("args".into(), Value::Object(bundle_args));
+                    bundle.insert(
+                        "why".into(),
+                        Value::String("Get the symbol + its imports in one call".into()),
+                    );
+                    hints.push(Value::Object(bundle));
                 }
             }
         }
     }
     if let Some(total) = payload.get("total").and_then(Value::as_i64) {
         if total > 20 {
-            hints.push(json!({
-                "tool": "search",
-                "args": { "kind": "<specific_kind>" },
-                "why": format!("{total} results — narrow with kind/language/file_pattern filters"),
-            }));
+            let mut args = Map::with_capacity(1);
+            args.insert("kind".into(), Value::String("<specific_kind>".into()));
+            let mut hint = Map::with_capacity(3);
+            hint.insert("tool".into(), Value::String("search".into()));
+            hint.insert("args".into(), Value::Object(args));
+            hint.insert(
+                "why".into(),
+                Value::String(format!(
+                    "{total} results — narrow with kind/language/file_pattern filters"
+                )),
+            );
+            hints.push(Value::Object(hint));
         }
     }
     hints.truncate(3);
@@ -3252,8 +3523,32 @@ fn string_needs_sanitization(input: &str) -> bool {
     if input.is_empty() {
         return false;
     }
-    input.chars().any(needs_cleanup_char)
-        || TAG_REPLACEMENTS
+    // One pass catches control characters, U+2028/U+2029, and whether any
+    // framing-tag candidate exists at all; most result strings are clean.
+    let bytes = input.as_bytes();
+    let mut has_lt = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        let byte = bytes[i];
+        if byte < 0x20 {
+            if byte != b'\t' && byte != b'\n' && byte != b'\r' {
+                return true;
+            }
+        } else if byte == 0x7f {
+            return true;
+        } else if byte == b'<' {
+            has_lt = true;
+        } else if byte == 0xE2
+            && i + 2 < bytes.len()
+            && bytes[i + 1] == 0x80
+            && (bytes[i + 2] == 0xA8 || bytes[i + 2] == 0xA9)
+        {
+            return true;
+        }
+        i += 1;
+    }
+    has_lt
+        && TAG_REPLACEMENTS
             .iter()
             .any(|(from, _)| input.contains(from))
 }
@@ -3541,5 +3836,134 @@ mod tests {
         let (matches, total) = run_search_text_fallback(&expired).unwrap();
         assert!(matches.is_empty());
         assert_eq!(total, 0);
+    }
+
+    #[test]
+    fn text_fallback_context_unicode_and_cache_invalidation() {
+        let tmp = trace_testkit::TempDir::new("text-context");
+        let store = Store::open_in_memory().unwrap();
+        let ctx_body = "first line\nhello WORLD\nthird line\n";
+        std::fs::write(tmp.path().join("ctx.txt"), ctx_body).unwrap();
+        store
+            .insert_file("ctx.txt", Some("text"), None, None, None, None)
+            .unwrap();
+        fn request<'a>(
+            store: &'a Store,
+            project_root: &'a Path,
+            query: &'a str,
+        ) -> TextFallbackRequest<'a> {
+            TextFallbackRequest {
+                store,
+                project_root,
+                query,
+                file_pattern: None,
+                language: None,
+                max_results: 10,
+                context_lines: 1,
+                budget: Duration::from_secs(5),
+            }
+        }
+        let (matches, total) =
+            run_search_text_fallback(&request(&store, tmp.path(), "world")).unwrap();
+        assert_eq!((matches.len(), total), (1, 1));
+        let first = &matches[0];
+        assert_eq!(first["file"], "ctx.txt");
+        assert_eq!(first["line"], 2);
+        assert_eq!(first["column"], 7);
+        assert_eq!(first["match"], "WORLD");
+        assert_eq!(
+            first["context"],
+            json!(["  1: first line", "> 2: hello WORLD", "  3: third line",])
+        );
+
+        // Trailing newline yields an empty final line that is still valid context.
+        let (last_matches, _) =
+            run_search_text_fallback(&request(&store, tmp.path(), "third")).unwrap();
+        assert_eq!(
+            last_matches[0]["context"],
+            json!(["  2: hello WORLD", "> 3: third line", "  4: ",])
+        );
+
+        // Non-ASCII lines use the exact Unicode lowercase path.
+        std::fs::write(tmp.path().join("unicode.txt"), "Café\n").unwrap();
+        store
+            .insert_file("unicode.txt", Some("text"), None, None, None, None)
+            .unwrap();
+        let (unicode, _) = run_search_text_fallback(&request(&store, tmp.path(), "CAFÉ")).unwrap();
+        assert_eq!(unicode.len(), 1);
+        assert_eq!(unicode[0]["match"], "Café");
+        assert_eq!(unicode[0]["column"], 1);
+
+        // Same-length rewrite must invalidate the validated content cache.
+        std::thread::sleep(Duration::from_millis(5));
+        std::fs::write(
+            tmp.path().join("ctx.txt"),
+            "first line\nhello EARTH\nthird line\n",
+        )
+        .unwrap();
+        let (stale, stale_total) =
+            run_search_text_fallback(&request(&store, tmp.path(), "world")).unwrap();
+        assert!(stale.is_empty());
+        assert_eq!(stale_total, 0);
+        let (fresh, _) = run_search_text_fallback(&request(&store, tmp.path(), "earth")).unwrap();
+        assert_eq!(fresh.len(), 1);
+        assert_eq!(fresh[0]["match"], "EARTH");
+    }
+
+    #[test]
+    fn sanitize_precheck_agrees_with_sanitize_string() {
+        for input in [
+            "",
+            "clean ascii",
+            "Café",
+            "tab\tnewline\n",
+            "line\u{2028}sep",
+            "bell\u{0007}char",
+            "del\u{007f}char",
+            "tag </tool_use> here",
+            "nested </antml:function_calls>",
+            "less < than",
+            "closing </system>",
+        ] {
+            let sanitized = sanitize_string(input);
+            assert_eq!(
+                string_needs_sanitization(input),
+                sanitized != input,
+                "mismatch for {input:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn ascii_case_insensitive_search_matches_naive_semantics() {
+        let haystacks = [
+            "",
+            "a",
+            "hello world",
+            "Hello WORLD\nsecond line",
+            "abcabcabcabd",
+            "aaaaaaaaab",
+        ];
+        let needles = ["a", "ab", "hello", "WORLD", "abcabd", "aaab", "zzz", "d"];
+        for hay in haystacks {
+            for needle in needles {
+                let expected = hay
+                    .to_ascii_lowercase()
+                    .contains(&needle.to_ascii_lowercase());
+                assert_eq!(
+                    contains_ascii_case_insensitive(hay.as_bytes(), needle.as_bytes()),
+                    expected,
+                    "haystack={hay:?} needle={needle:?}"
+                );
+                assert_eq!(
+                    content_contains_ascii_query_ci(hay.as_bytes(), needle.as_bytes()),
+                    Some(expected)
+                );
+            }
+        }
+        assert_eq!(
+            content_contains_ascii_query_ci("Café".as_bytes(), b"cafe"),
+            None
+        );
     }
 }
