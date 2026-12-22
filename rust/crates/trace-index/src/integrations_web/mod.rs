@@ -169,6 +169,14 @@ impl Detection {
     }
 }
 
+fn vue_component_name(path: &str) -> String {
+    path.rsplit('/')
+        .next()
+        .unwrap_or(path)
+        .trim_end_matches(".vue")
+        .to_string()
+}
+
 fn has_content(extraction: &FileExtraction) -> bool {
     extraction.framework_role.is_some()
         || !extraction.routes.is_empty()
@@ -340,9 +348,7 @@ pub fn run_web_integrations(root: &Path, store: &Store) -> Result<usize> {
                             Some(Value::Object(map))
                         };
                         extraction.components.push(model::WebComponent {
-                            name: trace_parse::integrations::web::vue::component_name_from_path(
-                                &file.path,
-                            ),
+                            name: vue_component_name(&file.path),
                             kind: "component".into(),
                             props: props_obj,
                             emits: if emits.is_empty() {

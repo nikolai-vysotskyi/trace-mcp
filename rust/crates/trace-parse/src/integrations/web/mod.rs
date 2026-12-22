@@ -7,4 +7,3 @@
 pub mod graphql;
 pub mod prisma;
 pub mod scan;
-pub mod vue;
