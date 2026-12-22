@@ -50,9 +50,10 @@ fn golden_wire_replay_matches_baseline_and_reports_gaps() {
     assert_eq!(report.fixture.files_unsupported, 1);
     assert_eq!(report.fixture.symbols_indexed, 56);
 
-    // Navigation + memory + framework/advanced + core/projects/git +
-    // analysis/quality/refactoring families are advertised.
-    assert_eq!(report.summary.rust_tools.len(), 193);
+    // The standard preset advertises the registered tools on its surface
+    // (navigation + memory + framework/advanced + core/projects/git +
+    // analysis/quality/refactoring + WP-G meta-tools).
+    assert_eq!(report.summary.rust_tools.len(), 59);
     assert_eq!(
         report
             .summary
@@ -70,7 +71,7 @@ fn golden_wire_replay_matches_baseline_and_reports_gaps() {
         "get_component_tree",
         "search_text",
         "get_index_health",
-        "call_project_tool",
+        "get_dead_code",
         "check_rename",
         "self_audit",
         "check_quality_gates",
@@ -85,8 +86,8 @@ fn golden_wire_replay_matches_baseline_and_reports_gaps() {
 
     // Unported tools in the golden surface remain explicitly unsupported.
     let unsupported = &report.summary.unsupported_tools;
-    assert_eq!(unsupported.len(), 3);
-    for tool in ["batch", "get_feature_context", "suggest_queries"] {
+    assert_eq!(unsupported.len(), 2);
+    for tool in ["get_feature_context", "suggest_queries"] {
         assert!(
             unsupported.iter().any(|name| name == tool),
             "expected {tool} to be listed as unsupported"
@@ -105,22 +106,20 @@ fn golden_wire_replay_matches_baseline_and_reports_gaps() {
         "self_audit",
         "check_quality_gates",
         "apply_codemod",
+        "batch",
     ] {
         assert!(!unsupported.iter().any(|name| name == tool));
     }
 
-    // No hard failures; known gaps are categorized.
+    // No hard failures; known gaps are categorized. WP-G closed the
+    // initialize/capability and preset gaps.
     assert_eq!(report.summary.failures, 0);
     assert_eq!(report.summary.total_exchanges, 66);
     assert!(report.summary.gaps > 40);
     let gaps: &BTreeMap<String, usize> = &report.summary.gap_counts;
     for category in [
-        "initialize_capabilities_diff",
-        "initialize_instructions_diff",
         "tool_schema_diff",
-        "unsupported_tool",
         "unsupported_tools",
-        "preset_not_implemented",
         "search_parity_gap",
         "outline_parity_gap",
         "symbol_parity_gap",

@@ -1,6 +1,9 @@
 {
   "tools": [
     {
+      "_meta": {
+        "anthropic/alwaysLoad": true
+      },
       "annotations": {
         "destructiveHint": false,
         "idempotentHint": true,
@@ -104,6 +107,9 @@
       "name": "repair_index"
     },
     {
+      "_meta": {
+        "anthropic/alwaysLoad": true
+      },
       "annotations": {
         "destructiveHint": false,
         "idempotentHint": true,
@@ -151,6 +157,9 @@
       "name": "get_minimal_context"
     },
     {
+      "_meta": {
+        "anthropic/alwaysLoad": true
+      },
       "annotations": {
         "destructiveHint": false,
         "idempotentHint": true,

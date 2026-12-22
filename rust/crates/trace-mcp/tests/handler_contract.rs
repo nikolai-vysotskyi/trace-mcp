@@ -119,60 +119,18 @@ fn tools_list_matches_contract_snapshot() {
     let result = &response["result"];
     let tools = result["tools"].as_array().unwrap();
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert!(names.starts_with(&[
-        "get_outline",
-        "get_symbol",
-        "search",
-        "get_related_symbols",
-        "get_change_impact",
-        "get_context_bundle",
-        "get_task_context",
-        "get_changed_symbols",
-        "get_type_hierarchy",
-        "get_implementations",
-    ]));
-    // WP-F4 registers the framework + advanced families after the slice and
-    // memory/knowledge tool families.
-    assert!(names.contains(&"find_usages"));
-    assert!(names.contains(&"get_call_graph"));
-    assert!(names.contains(&"search_text"));
-    for expected in [
-        "get_index_health",
-        "reindex",
-        "embed_repo",
-        "verify_index",
-        "repair_index",
-        "register_edit",
-        "get_minimal_context",
-        "get_project_map",
-        "get_env_vars",
-        "list_projects",
-        "call_project_tool",
-        "get_git_churn",
-        "get_risk_hotspots",
-        "get_dead_code",
-        "scan_security",
-        "detect_antipatterns",
-        "scan_code_smells",
-        "detect_ast_clones",
-        "taint_analysis",
-        "generate_sbom",
-        "get_artifacts",
-        "plan_batch_change",
-        "get_complexity_report",
-        "check_rename",
-    ] {
+    assert!(!names.is_empty());
+    assert!(names.contains(&"get_outline"));
+    assert!(names.contains(&"load_tools"));
+    // WP-F1 core tools in the default minimal surface.
+    for expected in ["get_index_health", "register_edit", "get_project_map"] {
         assert!(names.contains(&expected), "missing tool {expected}");
     }
     for tool in tools {
         assert!(tool["description"].as_str().unwrap().len() > 40);
         assert_eq!(tool["inputSchema"]["type"], "object");
     }
-    // The recorded snapshot covers the tools merged before F3 (WP-C + WP-F2);
-    // assert it remains the stable prefix of the expanded registry.
-    let recorded = read_contract_json("tools_list.json");
-    let recorded_tools = recorded["tools"].as_array().unwrap();
-    assert_eq!(&tools[..recorded_tools.len()], recorded_tools.as_slice());
+    assert_contract_matches("tools_list.json", result);
 }
 
 #[test]
@@ -516,13 +474,19 @@ fn jsonrpc_protocol_errors_and_misc_methods() {
     );
     assert_eq!(response["result"]["isError"], true);
 
-    // Resources / prompts stubs keep clients that probe them happy.
+    // Resources and prompts are served from the real registries (WP-G).
     let resources = request(&server, 12, "resources/list", Value::Null);
-    assert_eq!(resources["result"], json!({ "resources": [] }));
+    assert_eq!(
+        resources["result"],
+        read_contract_json("g_resources_list.json")
+    );
     let templates = request(&server, 13, "resources/templates/list", Value::Null);
-    assert_eq!(templates["result"], json!({ "resourceTemplates": [] }));
+    assert_eq!(
+        templates["result"],
+        read_contract_json("g_resource_templates_list.json")
+    );
     let prompts = request(&server, 14, "prompts/list", Value::Null);
-    assert_eq!(prompts["result"], json!({ "prompts": [] }));
+    assert_eq!(prompts["result"]["prompts"].as_array().unwrap().len(), 6);
 
     // Request without method → -32600.
     let invalid = server
@@ -544,11 +508,5 @@ fn handler_round_trip_line_is_single_line_json() {
     let value: Value = serde_json::from_str(&line).unwrap();
     assert_eq!(value["jsonrpc"], "2.0");
     assert_eq!(value["id"], 1);
-    let contract = read_contract_json("tools_list.json");
-    let recorded_tools = contract["tools"].as_array().unwrap();
-    let listed_tools = value["result"]["tools"].as_array().unwrap();
-    assert_eq!(
-        &listed_tools[..recorded_tools.len()],
-        recorded_tools.as_slice()
-    );
+    assert_eq!(value["result"], read_contract_json("tools_list.json"));
 }

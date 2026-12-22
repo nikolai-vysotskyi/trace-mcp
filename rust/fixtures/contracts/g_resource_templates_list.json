@@ -1,0 +1,10 @@
+{
+  "resourceTemplates": [
+    {
+      "name": "agent-state",
+      "uriTemplate": "trace://state/{task_id}",
+      "mimeType": "text/markdown",
+      "description": "Structured execution state for an agent task (arXiv:2608.26263)"
+    }
+  ]
+}

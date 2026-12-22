@@ -1,12 +1,12 @@
 {
   "mcpServers": {
     "trace": {
+      "type": "stdio",
+      "command": "<HOME>/.trace/bin/trace",
       "args": [
         "serve"
       ],
-      "command": "<HOME>/.trace/bin/trace",
-      "cwd": "<PROJECT>",
-      "type": "stdio"
+      "cwd": "<PROJECT>"
     }
   }
 }

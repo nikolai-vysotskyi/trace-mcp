@@ -1,0 +1,24 @@
+{
+  "_source": "trace-mcp-27/golden-mcp-schemas.json#preset_behavior + trace-mcp-17/examples.json#tool_call_examples(load_tools)",
+  "discovery_hint": "Names only — the schemas are what this session is not paying for. Call load_tools again with `tools` or `preset` to pull any of them in.",
+  "load_hint": "Tools loaded. If your client re-reads tools/list on notifications/tools/list_changed they are now callable directly; otherwise call them through `batch` ({ calls: [{ tool, args }] }) using the schemas returned above.",
+  "router_discovery": {
+    "loaded": [],
+    "deferred_tools_count": 168,
+    "hint": "Names only — the schemas are what this session is not paying for. Call load_tools again with `tools` or `preset` to pull any of them in."
+  },
+  "minimal_load_example": {
+    "arguments": {
+      "tools": ["get_changed_symbols"]
+    },
+    "loaded": ["get_changed_symbols"],
+    "already_loaded": [],
+    "unknown": [],
+    "blocked": [],
+    "still_deferred": 148,
+    "tool_names_returned": ["get_changed_symbols"],
+    "tool_descriptor_keys": ["description", "input_schema", "name"],
+    "hint": "Tools loaded. If your client re-reads tools/list on notifications/tools/list_changed they are now callable directly; otherwise call them through `batch` ({ calls: [{ tool, args }] }) using the schemas returned above."
+  },
+  "gated_call_text": "MCP error -32602: Tool search disabled"
+}

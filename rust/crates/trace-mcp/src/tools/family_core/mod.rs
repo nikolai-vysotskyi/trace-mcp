@@ -40,6 +40,34 @@ use quality_tools::{
 };
 use sbom::GenerateSbomTool;
 
+/// Tool names in registration order.
+pub const TOOL_NAMES: [&str; 24] = [
+    "get_index_health",
+    "reindex",
+    "embed_repo",
+    "verify_index",
+    "repair_index",
+    "register_edit",
+    "get_minimal_context",
+    "get_project_map",
+    "get_env_vars",
+    "list_projects",
+    "call_project_tool",
+    "get_git_churn",
+    "get_risk_hotspots",
+    "get_dead_code",
+    "scan_security",
+    "detect_antipatterns",
+    "scan_code_smells",
+    "detect_ast_clones",
+    "taint_analysis",
+    "generate_sbom",
+    "get_artifacts",
+    "plan_batch_change",
+    "get_complexity_report",
+    "check_rename",
+];
+
 /// Append the whole core/projects/git family to the registry.
 pub fn register(registry: &mut ToolRegistry) {
     // core.ts

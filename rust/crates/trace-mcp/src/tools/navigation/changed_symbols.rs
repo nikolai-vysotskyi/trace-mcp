@@ -62,6 +62,10 @@ impl Tool for GetChangedSymbolsTool {
         })
     }
 
+    fn supports_toon(&self) -> bool {
+        true
+    }
+
     fn call(&self, ctx: &ToolContext, args: &Value) -> Result<Value> {
         let args = common::require_object(args)?;
         let since = match args.get("since") {

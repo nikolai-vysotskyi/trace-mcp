@@ -133,6 +133,12 @@ fn handler_for(name: &str) -> Handler {
     }
 }
 
+/// Names of all F3 tools in metadata order (including names owned by earlier
+/// families, which `register` skips).
+pub fn tool_names() -> Vec<&'static str> {
+    TOOL_META.iter().map(|meta| meta.name).collect()
+}
+
 /// Append the F3 family to the shared tool registry (called from
 /// `ToolRegistry::with_builtin()`).
 pub fn register(registry: &mut ToolRegistry) {

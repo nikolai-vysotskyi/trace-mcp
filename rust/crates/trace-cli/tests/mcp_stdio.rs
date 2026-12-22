@@ -263,48 +263,22 @@ fn mcp_stdio_session_against_real_binary() {
     let listed = tools["result"]["tools"].as_array().unwrap();
     let names: Vec<&str> = listed.iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert!(names.starts_with(&["get_outline", "get_symbol", "search"]));
+    assert!(names.contains(&"get_change_impact"));
+    assert!(names.contains(&"get_context_bundle"));
+    assert!(names.contains(&"get_task_context"));
     assert!(names.contains(&"find_usages"));
     assert!(names.contains(&"search_text"));
-    for expected in [
-        "get_related_symbols",
-        "get_change_impact",
-        "get_context_bundle",
-        "get_task_context",
-        "get_changed_symbols",
-        "get_type_hierarchy",
-        "get_implementations",
-        "get_index_health",
-        "reindex",
-        "embed_repo",
-        "verify_index",
-        "repair_index",
-        "register_edit",
-        "get_minimal_context",
-        "get_project_map",
-        "get_env_vars",
-        "list_projects",
-        "call_project_tool",
-        "get_git_churn",
-        "get_risk_hotspots",
-        "get_dead_code",
-        "scan_security",
-        "detect_antipatterns",
-        "scan_code_smells",
-        "detect_ast_clones",
-        "taint_analysis",
-        "generate_sbom",
-        "get_artifacts",
-        "plan_batch_change",
-        "get_complexity_report",
-        "check_rename",
-    ] {
+    assert!(names.contains(&"load_tools"));
+    // Default preset (minimal) advertises only tools in its membership.
+    for expected in ["get_index_health", "register_edit", "get_project_map"] {
         assert!(names.contains(&expected), "missing tool {expected}");
     }
-    // The recorded snapshot covers the families merged before F3; assert it
-    // remains the stable prefix of the expanded registry.
-    let recorded = read_contract_json("tools_list.json");
-    let recorded_tools = recorded["tools"].as_array().unwrap();
-    assert_eq!(&listed[..recorded_tools.len()], recorded_tools.as_slice());
+    // Default preset (minimal) defers tools outside its membership.
+    assert!(!names.contains(&"get_related_symbols"));
+    assert!(!names.contains(&"get_changed_symbols"));
+    assert!(!names.contains(&"get_type_hierarchy"));
+    assert!(!names.contains(&"get_implementations"));
+    assert_eq!(tools["result"], read_contract_json("tools_list.json"));
 
     // 4. tools/call get_outline → matches contract snapshot.
     send(

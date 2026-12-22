@@ -39,14 +39,9 @@ fn differential_recorded_ts_matches_baseline_and_reports_divergences() {
     assert_eq!(report.ts_version.as_deref(), Some("3.48.1"));
     assert_eq!(report.rust_version.as_deref(), Some("3.48.1"));
 
-    // Initialize and tool schema surfaces match on identity, diverge on
-    // documented capability/schema gaps.
-    assert_eq!(report.initialize.status, "gap");
-    assert!(report
-        .initialize
-        .categories
-        .iter()
-        .any(|category| category == "initialize_capabilities_diff"));
+    // WP-G instructions/capabilities now match the recorded TS baseline.
+    assert_eq!(report.initialize.status, "pass");
+    assert!(report.initialize.categories.is_empty());
     assert_eq!(report.tools_list.status, "gap");
     assert_eq!(report.tools_list.shared_tools.len(), 54);
     for shared in [
@@ -71,12 +66,15 @@ fn differential_recorded_ts_matches_baseline_and_reports_divergences() {
         );
     }
     assert_eq!(report.tools_list.ts_only_tools.len(), 2);
-    assert_eq!(report.tools_list.rust_only_tools.len(), 139);
+    // WP-G applies the standard preset, so only registered standard-surface
+    // tools outside the TS fixture remain Rust-only.
+    assert_eq!(report.tools_list.rust_only_tools.len(), 5);
     for rust_only in [
         "get_component_tree",
-        "get_type_hierarchy",
-        "get_session_journal",
-        "export_graph",
+        "get_event_graph",
+        "get_model_context",
+        "get_request_flow",
+        "get_schema",
     ] {
         assert!(
             report
@@ -127,7 +125,7 @@ fn differential_recorded_ts_matches_baseline_and_reports_divergences() {
     assert_eq!(baseline.summary.total_calls, 8);
     assert_eq!(baseline.shared_tools.len(), 54);
     assert_eq!(baseline.ts_only_tools.len(), 2);
-    assert_eq!(baseline.rust_only_tools.len(), 139);
+    assert_eq!(baseline.rust_only_tools.len(), 5);
     let baseline_json = serde_json::to_string(&baseline).unwrap();
     assert!(!baseline_json.contains("/private/var/folders"));
     assert!(!baseline_json.contains("/Users/"));

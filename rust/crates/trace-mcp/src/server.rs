@@ -3,41 +3,186 @@
 //! MCP JSON-RPC server over stdio (newline-delimited JSON messages) plus the
 //! transport-agnostic message handler used by tests and future HTTP daemon.
 
+use std::collections::HashSet;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 use trace_core::{Result, TraceError};
 use trace_store::Store;
 
+use crate::instructions::{self, AgentBehavior, ClientProfile, Verbosity};
+use crate::presets::{self, ResolvedPreset};
 use crate::protocol::{
-    error, error_codes, negotiated_protocol_version, server_instructions, success, JsonRpcMessage,
-    SERVER_DESCRIPTION, SERVER_NAME, SERVER_TITLE, SERVER_VERSION, SERVER_WEBSITE_URL,
+    error, error_codes, negotiated_protocol_version, success, JsonRpcMessage, SERVER_DESCRIPTION,
+    SERVER_NAME, SERVER_TITLE, SERVER_VERSION, SERVER_WEBSITE_URL,
 };
 use crate::tools::{ToolContext, ToolRegistry};
+
+/// Options controlling the server session surface.
+#[derive(Debug, Clone)]
+pub struct ServerOptions {
+    /// Preset name (`None` falls back to `TRACE_MCP_PRESET` / `minimal`).
+    pub preset: Option<String>,
+    pub instructions_verbosity: Verbosity,
+    pub agent_behavior: AgentBehavior,
+    /// `auto` / `off` / a profile name; `None` uses the env override or `auto`.
+    pub client_profile: Option<String>,
+    pub include: Vec<String>,
+    pub exclude: Vec<String>,
+    pub detected_frameworks: String,
+}
+
+impl Default for ServerOptions {
+    fn default() -> Self {
+        Self::from_env()
+    }
+}
+
+impl ServerOptions {
+    /// Read `TRACE_MCP_PRESET` / `TRACE_MCP_CLIENT_PROFILE` like the TS config.
+    pub fn from_env() -> Self {
+        let preset = std::env::var("TRACE_MCP_PRESET")
+            .ok()
+            .filter(|value| !value.is_empty())
+            .or_else(|| Some(presets::DEFAULT_PRESET.to_string()));
+        let client_profile = std::env::var("TRACE_MCP_CLIENT_PROFILE")
+            .ok()
+            .filter(|value| !value.is_empty());
+        Self {
+            preset,
+            instructions_verbosity: Verbosity::Full,
+            agent_behavior: AgentBehavior::Off,
+            client_profile,
+            include: Vec::new(),
+            exclude: Vec::new(),
+            detected_frameworks: "none".to_string(),
+        }
+    }
+
+    pub fn with_preset(mut self, preset: impl Into<String>) -> Self {
+        self.preset = Some(preset.into());
+        self
+    }
+
+    pub fn with_instructions_verbosity(mut self, verbosity: Verbosity) -> Self {
+        self.instructions_verbosity = verbosity;
+        self
+    }
+
+    pub fn with_agent_behavior(mut self, behavior: AgentBehavior) -> Self {
+        self.agent_behavior = behavior;
+        self
+    }
+
+    pub fn with_client_profile(mut self, profile: impl Into<String>) -> Self {
+        self.client_profile = Some(profile.into());
+        self
+    }
+
+    pub fn with_excluded_tools(mut self, exclude: Vec<String>) -> Self {
+        self.exclude = exclude;
+        self
+    }
+
+    pub fn with_included_tools(mut self, include: Vec<String>) -> Self {
+        self.include = include;
+        self
+    }
+}
+
+struct SessionState {
+    options: ServerOptions,
+    preset_name: String,
+    preset: ResolvedPreset,
+    /// Tools deferred by the preset and enabled mid-session via `load_tools`.
+    loaded: HashSet<String>,
+    /// Profile-suppressed tools reinstated via `load_tools`.
+    reinstated: HashSet<String>,
+    profile: Option<ClientProfile>,
+    notifications: Vec<Value>,
+}
 
 /// MCP server bound to one project root + SQLite store.
 pub struct Server {
     registry: ToolRegistry,
     ctx: ToolContext,
+    session: Mutex<SessionState>,
+    db_path: String,
 }
 
 impl Server {
     /// Open the project DB at `db_path` and build the built-in tool surface.
     pub fn new(project_root: impl AsRef<Path>, db_path: impl AsRef<Path>) -> Result<Self> {
+        Self::with_options(project_root, db_path, ServerOptions::from_env())
+    }
+
+    /// Open the project DB with explicit session options (preset, verbosity, profile).
+    pub fn with_options(
+        project_root: impl AsRef<Path>,
+        db_path: impl AsRef<Path>,
+        options: ServerOptions,
+    ) -> Result<Self> {
         let store = Store::open(db_path.as_ref())?;
-        Ok(Self {
-            registry: ToolRegistry::with_builtin(),
-            ctx: ToolContext::new(project_root.as_ref().to_path_buf(), store),
-        })
+        let db_path = db_path.as_ref().to_string_lossy().to_string();
+        Ok(Self::with_store_and_options(
+            project_root.as_ref().to_path_buf(),
+            store,
+            options,
+            db_path,
+        ))
+    }
+
+    /// Convenience constructor selecting a preset by name.
+    pub fn with_preset(
+        project_root: impl AsRef<Path>,
+        db_path: impl AsRef<Path>,
+        preset: &str,
+    ) -> Result<Self> {
+        let options = ServerOptions::from_env().with_preset(preset);
+        Self::with_options(project_root, db_path, options)
     }
 
     /// Build a server around an existing store (tests, embedded use).
     pub fn with_store(project_root: impl Into<PathBuf>, store: Store) -> Self {
+        Self::with_store_and_options(
+            project_root.into(),
+            store,
+            ServerOptions::from_env(),
+            ":memory:".to_string(),
+        )
+    }
+
+    fn with_store_and_options(
+        project_root: PathBuf,
+        store: Store,
+        options: ServerOptions,
+        db_path: String,
+    ) -> Self {
+        let (preset_name, preset, unknown_name) =
+            presets::resolve_session_preset(options.preset.as_deref());
+        if let Some(unknown) = unknown_name {
+            eprintln!(
+                "warning: unknown tool preset \"{unknown}\" — using \"{}\" instead",
+                preset_name
+            );
+        }
+        let state = SessionState {
+            options,
+            preset_name,
+            preset,
+            loaded: HashSet::new(),
+            reinstated: HashSet::new(),
+            profile: None,
+            notifications: Vec::new(),
+        };
         Self {
             registry: ToolRegistry::with_builtin(),
             ctx: ToolContext::new(project_root, store),
+            session: Mutex::new(state),
+            db_path,
         }
     }
 
@@ -53,10 +198,68 @@ impl Server {
         &self.ctx
     }
 
+    /// Active preset name (`minimal` on unknown/missing names).
+    pub fn preset_name(&self) -> String {
+        self.lock_session().preset_name.clone()
+    }
+
     /// Invoke a tool directly (CLI helpers, tests). Maps unknown tool to
     /// `InvalidInput`.
     pub fn call_tool(&self, name: &str, args: Value) -> Result<Value> {
         self.registry.call(&self.ctx, name, &args)
+    }
+
+    /// Drain server-initiated notifications queued since the last call
+    /// (e.g. `notifications/tools/list_changed` after `load_tools`).
+    pub fn take_notifications(&self) -> Vec<Value> {
+        let mut session = self.lock_session();
+        std::mem::take(&mut session.notifications)
+    }
+
+    fn lock_session(&self) -> MutexGuard<'_, SessionState> {
+        self.session
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn preset_allows(session: &SessionState, name: &str) -> bool {
+        presets::tool_allowed(
+            name,
+            &session.preset,
+            &session.options.include,
+            &session.options.exclude,
+        )
+    }
+
+    /// Callable on this session: allowed by the preset/include, or loaded via
+    /// `load_tools` (excluded tools stay blocked). Profile suppression hides
+    /// tools from `tools/list` only — they remain callable by name.
+    fn is_callable(&self, session: &SessionState, name: &str) -> bool {
+        Self::preset_allows(session, name) || session.loaded.contains(name)
+    }
+
+    /// Advertised by `tools/list`: callable and not hidden by the client profile.
+    fn is_advertised(&self, session: &SessionState, name: &str) -> bool {
+        if !self.is_callable(session, name) {
+            return false;
+        }
+        if let Some(profile) = &session.profile {
+            if profile.suppresses(name) && !session.reinstated.contains(name) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Registered tools outside the active preset that have not been loaded.
+    fn deferred_names(&self, session: &SessionState) -> Vec<String> {
+        self.registry
+            .names()
+            .into_iter()
+            .filter(|name| !Self::preset_allows(session, name))
+            .filter(|name| !session.loaded.contains(*name))
+            .map(str::to_string)
+            .collect()
     }
 
     /// Handle one decoded JSON-RPC message. Returns:
@@ -92,34 +295,23 @@ impl Server {
         let params = parsed.params.unwrap_or(Value::Null);
 
         let response = match method {
-            "initialize" => {
-                let requested = params.get("protocolVersion").and_then(Value::as_str);
-                let version = negotiated_protocol_version(requested);
-                Some(success(
-                    id,
-                    json!({
-                        "protocolVersion": version,
-                        "capabilities": {
-                            "tools": { "listChanged": false },
-                            "resources": { "listChanged": false },
-                        },
-                        "serverInfo": {
-                            "name": SERVER_NAME,
-                            "title": SERVER_TITLE,
-                            "description": SERVER_DESCRIPTION,
-                            "websiteUrl": SERVER_WEBSITE_URL,
-                            "version": SERVER_VERSION,
-                        },
-                        "instructions": server_instructions(),
-                    }),
-                ))
-            }
+            "initialize" => Some(self.handle_initialize(id, &params)),
             "ping" => Some(success(id, json!({}))),
-            "tools/list" => Some(success(id, self.registry.tools_list())),
+            "tools/list" => {
+                let session = self.lock_session();
+                let value = self
+                    .registry
+                    .tools_list_filtered(|name| self.is_advertised(&session, name));
+                Some(success(id, value))
+            }
             "tools/call" => Some(self.handle_tools_call(id, &params)),
-            "resources/list" => Some(success(id, json!({ "resources": [] }))),
-            "resources/templates/list" => Some(success(id, json!({ "resourceTemplates": [] }))),
-            "prompts/list" => Some(success(id, json!({ "prompts": [] }))),
+            "resources/list" => Some(success(id, crate::resources::list_resources())),
+            "resources/templates/list" => {
+                Some(success(id, crate::resources::list_resource_templates()))
+            }
+            "resources/read" => Some(self.handle_resources_read(id, &params)),
+            "prompts/list" => Some(success(id, crate::prompts::list_prompts())),
+            "prompts/get" => Some(self.handle_prompts_get(id, &params)),
             other => Some(error(
                 id,
                 error_codes::METHOD_NOT_FOUND,
@@ -128,6 +320,63 @@ impl Server {
             )),
         };
         response
+    }
+
+    fn handle_initialize(&self, id: Value, params: &Value) -> Value {
+        let requested = params.get("protocolVersion").and_then(Value::as_str);
+        let version = negotiated_protocol_version(requested);
+        let client_name = params
+            .get("clientInfo")
+            .and_then(|info| info.get("name"))
+            .and_then(Value::as_str);
+
+        let mut session = self.lock_session();
+        let profile = instructions::resolve_client_profile(
+            client_name,
+            session.options.client_profile.as_deref(),
+        );
+        session.profile = profile;
+        let options = session.options.clone();
+        let preset = session.preset.clone();
+        let preset_filter =
+            |name: &str| presets::tool_allowed(name, &preset, &options.include, &options.exclude);
+        let mut instructions_text = instructions::build_instructions(
+            &options.detected_frameworks,
+            options.instructions_verbosity,
+            options.agent_behavior,
+            &preset_filter,
+        );
+        if let Some(profile) = &session.profile {
+            instructions_text = instructions::retarget_instructions(&instructions_text, profile);
+            let hidden = instructions::hidden_suppressed(profile, &session.reinstated);
+            let notice = instructions::suppression_notice(profile, &hidden);
+            if !notice.is_empty() {
+                instructions_text = if instructions_text.is_empty() {
+                    notice
+                } else {
+                    format!("{instructions_text}\n\n{notice}")
+                };
+            }
+        }
+        success(
+            id,
+            json!({
+                "protocolVersion": version,
+                "capabilities": {
+                    "tools": { "listChanged": true },
+                    "resources": { "listChanged": true },
+                    "prompts": { "listChanged": true },
+                },
+                "serverInfo": {
+                    "name": SERVER_NAME,
+                    "title": SERVER_TITLE,
+                    "description": SERVER_DESCRIPTION,
+                    "websiteUrl": SERVER_WEBSITE_URL,
+                    "version": SERVER_VERSION,
+                },
+                "instructions": instructions_text,
+            }),
+        )
     }
 
     fn handle_tools_call(&self, id: Value, params: &Value) -> Value {
@@ -148,12 +397,77 @@ impl Server {
             );
         }
         let args = params.get("arguments").cloned().unwrap_or(json!({}));
+
+        if name == "load_tools" {
+            return match self.handle_load_tools(&args) {
+                Ok(payload) => {
+                    let text = serde_json::to_string(&payload).unwrap_or_else(|e| {
+                        json!({ "error": { "code": "serialize_error", "message": e.to_string() } })
+                            .to_string()
+                    });
+                    success(
+                        id,
+                        json!({
+                            "content": [{ "type": "text", "text": text }],
+                            "isError": false,
+                        }),
+                    )
+                }
+                Err(err) => tool_error_result(id, &err),
+            };
+        }
+        if name == "batch" {
+            return match self.handle_batch(&args) {
+                Ok(payload) => {
+                    let text = serde_json::to_string(&payload).unwrap_or_else(|e| {
+                        json!({ "error": { "code": "serialize_error", "message": e.to_string() } })
+                            .to_string()
+                    });
+                    success(
+                        id,
+                        json!({
+                            "content": [{ "type": "text", "text": text }],
+                            "isError": false,
+                        }),
+                    )
+                }
+                Err(err) => tool_error_result(id, &err),
+            };
+        }
+
+        let callable = {
+            let session = self.lock_session();
+            self.is_callable(&session, name)
+        };
+        if !callable {
+            return success(
+                id,
+                json!({
+                    "content": [{
+                        "type": "text",
+                        "text": format!("MCP error -32602: Tool {name} disabled"),
+                    }],
+                    "isError": true,
+                }),
+            );
+        }
+
         match self.registry.call(&self.ctx, name, &args) {
             Ok(payload) => {
-                let text = serde_json::to_string(&payload).unwrap_or_else(|e| {
-                    json!({ "error": { "code": "serialize_error", "message": e.to_string() } })
-                        .to_string()
-                });
+                let supports_toon = self
+                    .registry
+                    .get(name)
+                    .map(|tool| tool.supports_toon())
+                    .unwrap_or(false);
+                let wants_toon = args.get("output_format").and_then(Value::as_str) == Some("toon");
+                let text = if wants_toon && supports_toon {
+                    crate::toon::encode(&payload)
+                } else {
+                    serde_json::to_string(&payload).unwrap_or_else(|e| {
+                        json!({ "error": { "code": "serialize_error", "message": e.to_string() } })
+                            .to_string()
+                    })
+                };
                 success(
                     id,
                     json!({
@@ -162,21 +476,291 @@ impl Server {
                     }),
                 )
             }
-            Err(err) => {
-                let payload = json!({
-                    "error": {
-                        "code": err.code(),
-                        "message": err.to_string(),
-                    }
-                });
-                success(
-                    id,
-                    json!({
-                        "content": [{ "type": "text", "text": payload.to_string() }],
-                        "isError": true,
-                    }),
-                )
+            Err(err) => tool_error_result(id, &err),
+        }
+    }
+
+    /// Execute up to 10 registered tools in one request. Preset-deferred tools
+    /// are dispatchable here (TS batch semantics); `tools.exclude` stays a hard
+    /// restriction.
+    fn handle_batch(&self, args: &Value) -> Result<Value> {
+        let args = match args {
+            Value::Null => Map::new(),
+            Value::Object(map) => map.clone(),
+            _ => {
+                return Err(TraceError::InvalidInput(
+                    "tool arguments must be a JSON object".into(),
+                ))
             }
+        };
+        let Some(calls) = args.get("calls").and_then(Value::as_array) else {
+            return Err(TraceError::InvalidInput("calls is required".into()));
+        };
+        if calls.is_empty() || calls.len() > 10 {
+            return Err(TraceError::InvalidInput(
+                "calls must contain between 1 and 10 items".into(),
+            ));
+        }
+        let excluded = {
+            let session = self.lock_session();
+            session.options.exclude.clone()
+        };
+        let mut results: Vec<Value> = Vec::with_capacity(calls.len());
+        for call in calls {
+            let Some(obj) = call.as_object() else {
+                return Err(TraceError::InvalidInput(
+                    "each batch call must be an object".into(),
+                ));
+            };
+            let Some(tool) = obj.get("tool").and_then(Value::as_str) else {
+                return Err(TraceError::InvalidInput(
+                    "each batch call requires a string `tool`".into(),
+                ));
+            };
+            if tool.is_empty() {
+                return Err(TraceError::InvalidInput(
+                    "each batch call requires a non-empty `tool`".into(),
+                ));
+            }
+            let call_args = match obj.get("args") {
+                Some(Value::Object(map)) => Value::Object(map.clone()),
+                Some(Value::Null) | None => Map::new().into(),
+                Some(_) => {
+                    return Err(TraceError::InvalidInput(
+                        "each batch call's `args` must be an object".into(),
+                    ))
+                }
+            };
+            if excluded.iter().any(|name| name == tool) {
+                results.push(json!({
+                    "tool": tool,
+                    "error": format!("Tool \"{tool}\" is excluded by config"),
+                }));
+                continue;
+            }
+            if self.registry.get(tool).is_none() {
+                results.push(json!({
+                    "tool": tool,
+                    "error": format!("Unknown tool: {tool}"),
+                }));
+                continue;
+            }
+            if matches!(tool, "batch" | "load_tools") {
+                results.push(json!({
+                    "tool": tool,
+                    "error": format!("Tool \"{tool}\" cannot be dispatched from batch"),
+                }));
+                continue;
+            }
+            match self.registry.call(&self.ctx, tool, &call_args) {
+                Ok(payload) => results.push(json!({ "tool": tool, "result": payload })),
+                Err(err) => results.push(json!({ "tool": tool, "error": err.to_string() })),
+            }
+        }
+        let total = results.len();
+        Ok(json!({ "batch_results": results, "total": total }))
+    }
+
+    fn handle_load_tools(&self, args: &Value) -> Result<Value> {
+        let args = match args {
+            Value::Null => Map::new(),
+            Value::Object(map) => map.clone(),
+            _ => {
+                return Err(TraceError::InvalidInput(
+                    "tool arguments must be a JSON object".into(),
+                ))
+            }
+        };
+        let preset = match args.get("preset") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(value)) => Some(value.clone()),
+            Some(_) => return Err(TraceError::InvalidInput("preset must be a string".into())),
+        };
+        let tools: Vec<String> = match args.get("tools") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(Value::Array(items)) => {
+                if items.len() > 200 {
+                    return Err(TraceError::InvalidInput(
+                        "tools must contain at most 200 items".into(),
+                    ));
+                }
+                let mut out = Vec::with_capacity(items.len());
+                for item in items {
+                    match item {
+                        Value::String(s) if !s.is_empty() && s.len() <= 128 => out.push(s.clone()),
+                        _ => {
+                            return Err(TraceError::InvalidInput(
+                                "tools must be an array of non-empty strings (max 128 chars)"
+                                    .into(),
+                            ))
+                        }
+                    }
+                }
+                out
+            }
+            Some(_) => return Err(TraceError::InvalidInput("tools must be an array".into())),
+        };
+
+        let mut session = self.lock_session();
+
+        // No arguments is the discovery call, not an error.
+        if preset.is_none() && tools.is_empty() {
+            let deferred = self.deferred_names(&session);
+            return Ok(json!({
+                "loaded": [],
+                "deferred_tools": deferred,
+                "hint": presets::DISCOVERY_HINT,
+            }));
+        }
+
+        // Client-profile reinstatement (mirrors ClientProfileGate.observeFromClient):
+        // explicit tool names, or a preset's member names (full = all suppressed).
+        let suppressed_count = |session: &SessionState| -> usize {
+            session
+                .profile
+                .as_ref()
+                .map(|profile| instructions::hidden_suppressed(profile, &session.reinstated).len())
+                .unwrap_or(0)
+        };
+        let before = suppressed_count(&session);
+        for tool in &tools {
+            session.reinstated.insert(tool.clone());
+        }
+        if let Some(profile) = session.profile.clone() {
+            if let Some(preset_name) = &preset {
+                match presets::resolve_preset(preset_name) {
+                    Some(ResolvedPreset::All) => {
+                        for name in &profile.suppress {
+                            session.reinstated.insert((*name).to_string());
+                        }
+                    }
+                    Some(ResolvedPreset::Tools(_)) => {
+                        if let Some(list) = presets::preset_members(preset_name) {
+                            for name in list {
+                                session.reinstated.insert((*name).to_string());
+                            }
+                        }
+                    }
+                    None => {}
+                }
+            }
+        }
+        let profile_reinstated = suppressed_count(&session) < before;
+
+        let deferred = self.deferred_names(&session);
+        let requested = presets::expand_load_request(preset.as_deref(), &tools, &deferred);
+        let excluded = session.options.exclude.clone();
+        let plan = {
+            let session_ref = &session;
+            presets::plan_tool_load(
+                &requested,
+                |name| self.is_callable(session_ref, name),
+                |name| deferred.iter().any(|candidate| candidate == name),
+                |name| excluded.iter().any(|candidate| candidate == name),
+            )
+        };
+
+        let mut loaded_names: Vec<String> = Vec::new();
+        let mut loaded_tools: Vec<Value> = Vec::new();
+        for name in &plan.load {
+            if let Some(descriptor) = self.registry.load_tools_descriptor(name) {
+                session.loaded.insert(name.clone());
+                loaded_names.push(name.clone());
+                loaded_tools.push(descriptor);
+            }
+        }
+        let still_deferred = self.deferred_names(&session).len();
+
+        let mut response = Map::new();
+        response.insert("loaded".into(), json!(loaded_names));
+        response.insert("already_loaded".into(), json!(plan.already_loaded));
+        response.insert("unknown".into(), json!(plan.unknown));
+        response.insert("blocked".into(), json!(plan.blocked));
+        response.insert("tools".into(), json!(loaded_tools));
+        response.insert("still_deferred".into(), json!(still_deferred));
+        if !loaded_names.is_empty() {
+            response.insert("hint".into(), json!(presets::LOAD_TOOLS_HINT));
+        }
+        if !loaded_names.is_empty() || profile_reinstated {
+            session.notifications.push(json!({
+                "jsonrpc": "2.0",
+                "method": "notifications/tools/list_changed",
+            }));
+        }
+        Ok(Value::Object(response))
+    }
+
+    fn handle_resources_read(&self, id: Value, params: &Value) -> Value {
+        let Some(uri) = params.get("uri").and_then(Value::as_str) else {
+            return error(
+                id,
+                error_codes::INVALID_PARAMS,
+                "Invalid params: `uri` is required",
+                None,
+            );
+        };
+        let now = crate::resources::now_rfc3339();
+        match crate::resources::read_resource(
+            &self.ctx.store,
+            &self.ctx.project_root,
+            &self.db_path,
+            uri,
+            &now,
+        ) {
+            Ok(value) => success(id, value),
+            Err(TraceError::NotFound(message)) => error(
+                id,
+                error_codes::INVALID_PARAMS,
+                &format!("MCP error -32602: {message}"),
+                None,
+            ),
+            Err(other) => error(
+                id,
+                error_codes::INTERNAL_ERROR,
+                &format!("MCP error -32603: {other}"),
+                None,
+            ),
+        }
+    }
+
+    fn handle_prompts_get(&self, id: Value, params: &Value) -> Value {
+        let Some(name) = params.get("name").and_then(Value::as_str) else {
+            return error(
+                id,
+                error_codes::INVALID_PARAMS,
+                "Invalid params: `name` is required",
+                None,
+            );
+        };
+        if crate::prompts::find_prompt(name).is_none() {
+            return error(
+                id,
+                error_codes::INVALID_PARAMS,
+                &format!("MCP error -32602: Prompt {name} not found"),
+                None,
+            );
+        }
+        let args = params.get("arguments").cloned().unwrap_or(Value::Null);
+        match crate::prompts::get_prompt(name, &args, &self.ctx.store, &self.ctx.project_root) {
+            Ok(value) => success(id, value),
+            Err(TraceError::InvalidInput(message)) => error(
+                id,
+                error_codes::INVALID_PARAMS,
+                &format!("MCP error -32602: Invalid arguments for prompt {name}: {message}"),
+                None,
+            ),
+            Err(TraceError::NotFound(message)) => error(
+                id,
+                error_codes::INVALID_PARAMS,
+                &format!("MCP error -32602: {message}"),
+                None,
+            ),
+            Err(other) => error(
+                id,
+                error_codes::INTERNAL_ERROR,
+                &format!("MCP error -32603: {other}"),
+                None,
+            ),
         }
     }
 
@@ -229,11 +813,31 @@ impl Server {
             if let Some(response) = self.handle_line(&line) {
                 writer.write_all(response.as_bytes())?;
                 writer.write_all(b"\n")?;
-                writer.flush()?;
             }
+            for notification in self.take_notifications() {
+                writer.write_all(notification.to_string().as_bytes())?;
+                writer.write_all(b"\n")?;
+            }
+            writer.flush()?;
         }
         Ok(())
     }
+}
+
+fn tool_error_result(id: Value, err: &TraceError) -> Value {
+    let payload = json!({
+        "error": {
+            "code": err.code(),
+            "message": err.to_string(),
+        }
+    });
+    success(
+        id,
+        json!({
+            "content": [{ "type": "text", "text": payload.to_string() }],
+            "isError": true,
+        }),
+    )
 }
 
 /// Convenience: parse a JSON line into a `Value` or a `TraceError`.

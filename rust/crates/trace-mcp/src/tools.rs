@@ -16,7 +16,7 @@ pub mod family_memory;
 
 use std::path::PathBuf;
 
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 use trace_core::{Result, TraceError};
 use trace_store::Store;
@@ -59,6 +59,10 @@ pub trait Tool: Send + Sync {
         None
     }
     fn call(&self, ctx: &ToolContext, args: &Value) -> Result<Value>;
+    /// Whether `output_format: "toon"` is encoded by the server for this tool.
+    fn supports_toon(&self) -> bool {
+        false
+    }
 }
 
 /// Ordered registry of available tools. `tools/list` preserves this order.
@@ -112,24 +116,48 @@ impl ToolRegistry {
         self.tools.iter().map(|t| t.name()).collect()
     }
 
-    /// `tools/list` result payload.
+    /// One `tools/list` entry: metadata, annotations and the always-load stamp.
+    pub fn tool_entry(&self, tool: &dyn Tool) -> Value {
+        let mut entry = Map::new();
+        entry.insert("name".into(), json!(tool.name()));
+        entry.insert("description".into(), json!(tool.description()));
+        entry.insert("inputSchema".into(), tool.input_schema());
+        entry.insert(
+            "annotations".into(),
+            tool.annotations()
+                .unwrap_or_else(|| crate::annotations::annotations_for(tool.name())),
+        );
+        if crate::presets::is_always_load_tool(tool.name()) {
+            entry.insert("_meta".into(), json!({ "anthropic/alwaysLoad": true }));
+        }
+        Value::Object(entry)
+    }
+
+    /// `tools/list` result payload (all registered tools).
     pub fn tools_list(&self) -> Value {
+        self.tools_list_filtered(|_| true)
+    }
+
+    /// `tools/list` result payload filtered to the session's advertised surface.
+    pub fn tools_list_filtered(&self, filter: impl Fn(&str) -> bool) -> Value {
         let tools: Vec<Value> = self
             .tools
             .iter()
-            .map(|tool| {
-                let mut entry = json!({
-                    "name": tool.name(),
-                    "description": tool.description(),
-                    "inputSchema": tool.input_schema(),
-                });
-                if let Some(annotations) = tool.annotations() {
-                    entry["annotations"] = annotations;
-                }
-                entry
-            })
+            .filter(|tool| filter(tool.name()))
+            .map(|tool| self.tool_entry(tool.as_ref()))
             .collect();
         json!({ "tools": tools })
+    }
+
+    /// `load_tools` entry in its response `tools` array (`input_schema` is
+    /// snake_case there, matching TS `runLoadTools`).
+    pub fn load_tools_descriptor(&self, name: &str) -> Option<Value> {
+        let tool = self.get(name)?;
+        Some(json!({
+            "name": tool.name(),
+            "description": tool.description(),
+            "input_schema": tool.input_schema(),
+        }))
     }
 
     /// Dispatch a `tools/call` invocation to the named tool.

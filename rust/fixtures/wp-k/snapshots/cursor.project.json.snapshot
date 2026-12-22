@@ -1,10 +1,10 @@
 {
   "mcpServers": {
     "trace": {
+      "command": "<HOME>/.trace/bin/trace",
       "args": [
         "serve"
       ],
-      "command": "<HOME>/.trace/bin/trace",
       "cwd": "<PROJECT>"
     }
   }

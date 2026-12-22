@@ -9,7 +9,7 @@
 use serde_json::{json, Map, Value};
 
 use trace_index::{index_repository, IndexOptions};
-use trace_mcp::Server;
+use trace_mcp::{Server, ServerOptions};
 use trace_testkit::{assert_contract_matches, TempDir};
 
 fn setup() -> (TempDir, Server) {
@@ -17,7 +17,9 @@ fn setup() -> (TempDir, Server) {
     let options = IndexOptions::new(tmp.path(), tmp.db_path());
     let report = index_repository(&options).unwrap();
     assert_eq!(report.files_indexed, 7);
-    let server = Server::new(tmp.path(), tmp.db_path()).unwrap();
+    let mut server_options = ServerOptions::from_env();
+    server_options.preset = Some("full".to_string());
+    let server = Server::with_options(tmp.path(), tmp.db_path(), server_options).unwrap();
     (tmp, server)
 }
 

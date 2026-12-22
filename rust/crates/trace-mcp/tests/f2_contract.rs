@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 
 use trace_index::{index_repository, IndexOptions};
 use trace_mcp::tools::family_memory::F2_TOOL_NAMES;
-use trace_mcp::Server;
+use trace_mcp::{Server, ServerOptions};
 use trace_testkit::{assert_contract_matches, read_contract_json, write_file, TempDir};
 
 static ENV_LOCK: Mutex<()> = Mutex::new(());
@@ -31,7 +31,9 @@ fn setup() -> TestCtx {
     let options = IndexOptions::new(tmp.path(), tmp.db_path());
     let report = index_repository(&options).unwrap();
     assert_eq!(report.files_indexed, 8);
-    let server = Server::new(tmp.path(), tmp.db_path()).unwrap();
+    let mut server_options = ServerOptions::from_env();
+    server_options.preset = Some("full".to_string());
+    let server = Server::with_options(tmp.path(), tmp.db_path(), server_options).unwrap();
     TestCtx {
         _guard: guard,
         tmp,
@@ -113,7 +115,20 @@ fn tools_list_metadata_matches_ts_contract() {
         .map(|t| t["name"].as_str().unwrap())
         .collect();
     assert_eq!(names, F2_TOOL_NAMES);
-    assert_contract_matches("f2_tools.json", &json!({"tools": filtered}));
+    // WP-G adds ToolAnnotations and always-load `_meta` to every tools/list
+    // entry; keep the F2 snapshot focused on its own metadata contract.
+    let stripped: Vec<Value> = filtered
+        .iter()
+        .map(|tool| {
+            let mut tool = tool.clone();
+            if let Some(obj) = tool.as_object_mut() {
+                obj.remove("annotations");
+                obj.remove("_meta");
+            }
+            tool
+        })
+        .collect();
+    assert_contract_matches("f2_tools.json", &json!({"tools": stripped}));
 
     // Spot-check a couple of schema details from the TS contract.
     let state_patch = filtered
@@ -1364,13 +1379,9 @@ fn deferred_tools_return_explicit_unsupported() {
         ),
         ("rollback_startup_recommendations", json!({})),
         ("get_coverage_report", json!({})),
-        ("load_tools", json!({})),
+        // load_tools is implemented by the WP-G session surface now.
         ("get_preset_info", json!({})),
         ("plan_turn", json!({"task": "add webhook"})),
-        (
-            "batch",
-            json!({"calls": [{"tool": "search", "args": {"query": "x"}}]}),
-        ),
         ("get_session_journal", json!({})),
         ("get_session_snapshot", json!({})),
         ("list_bundles", json!({})),

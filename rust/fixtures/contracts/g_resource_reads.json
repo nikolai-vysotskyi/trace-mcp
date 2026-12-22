@@ -1,0 +1,92 @@
+{
+  "project://map": {
+    "contents": [
+      {
+        "uri": "project://map",
+        "mimeType": "application/json",
+        "text": "{\"frameworks\":[],\"stats\":{\"totalFiles\":8,\"totalSymbols\":42,\"totalEdges\":19,\"totalNodes\":32,\"totalRoutes\":0,\"totalResourceRoutes\":0,\"totalTestFixtureRoutes\":0,\"totalComponents\":0,\"totalMigrations\":0,\"partialFiles\":0,\"errorFiles\":0},\"languages\":[{\"language\":\"typescript\",\"count\":3},{\"language\":\"php\",\"count\":2},{\"language\":\"javascript\",\"count\":1},{\"language\":\"markdown\",\"count\":1},{\"language\":\"tsx\",\"count\":1}]}"
+      }
+    ]
+  },
+  "project://health": {
+    "contents": [
+      {
+        "uri": "project://health",
+        "mimeType": "application/json",
+        "text": "{\"status\":\"ok\",\"stats\":{\"totalFiles\":8,\"totalSymbols\":42,\"totalEdges\":19,\"totalNodes\":32,\"totalRoutes\":0,\"totalResourceRoutes\":0,\"totalTestFixtureRoutes\":0,\"totalComponents\":0,\"totalMigrations\":0,\"partialFiles\":0,\"errorFiles\":0},\"embedding\":{\"enabled\":false,\"totalSymbols\":42,\"embedded\":0,\"coveragePct\":0,\"queued\":42},\"projectRoot\":\"<PROJECT_ROOT>\",\"schemaVersion\":37,\"config\":{\"dbPath\":\"<DB_PATH>\",\"includePatterns\":[\"**/*\"],\"excludePatterns\":[]},\"warnings\":[\"Semantic search is disabled (ai.enabled=false or ai.features.embedding=false): 0/42 symbols have vectors but none are used — search is FTS-only. Enable an AI provider and run embed_repo for hybrid ranking.\"]}"
+      }
+    ]
+  },
+  "project://hotspots": {
+    "contents": [
+      {
+        "uri": "project://hotspots",
+        "mimeType": "application/json",
+        "text": "{\"hotspots\":[]}"
+      }
+    ]
+  },
+  "project://god-nodes": {
+    "contents": [
+      {
+        "uri": "project://god-nodes",
+        "mimeType": "application/json",
+        "text": "{\"files\":[{\"file\":\"src/ui/Button.tsx\",\"file_id\":6,\"score\":0.264605,\"in_degree\":1,\"out_degree\":0},{\"file\":\"src/utils/format.ts\",\"file_id\":7,\"score\":0.264605,\"in_degree\":1,\"out_degree\":0},{\"file\":\"src/token.ts\",\"file_id\":5,\"score\":0.264605,\"in_degree\":1,\"out_degree\":0},{\"file\":\"src/auth.ts\",\"file_id\":4,\"score\":0.206186,\"in_degree\":0,\"out_degree\":3}]}"
+      }
+    ]
+  },
+  "project://communities": {
+    "contents": [
+      {
+        "uri": "project://communities",
+        "mimeType": "application/json",
+        "text": "{\"communities\":[],\"totalFiles\":0,\"resolution\":1,\"seed\":0}"
+      }
+    ]
+  },
+  "project://insights": {
+    "contents": [
+      {
+        "uri": "project://insights",
+        "mimeType": "application/json",
+        "text": "{\"generated_at\":\"2026-12-22T13:53:58.000Z\",\"totals\":{\"files\":8,\"symbols\":42,\"edges\":19},\"resolution_tiers\":{\"scip_resolved\":0,\"lsp_resolved\":0,\"ast_resolved\":15,\"ast_inferred\":4,\"text_matched\":0,\"text_matched_pct\":0},\"god_files\":[{\"file\":\"src/ui/Button.tsx\",\"score\":0.264605,\"in_degree\":1,\"out_degree\":0},{\"file\":\"src/utils/format.ts\",\"score\":0.264605,\"in_degree\":1,\"out_degree\":0},{\"file\":\"src/token.ts\",\"score\":0.264605,\"in_degree\":1,\"out_degree\":0},{\"file\":\"src/auth.ts\",\"score\":0.206186,\"in_degree\":0,\"out_degree\":3}],\"bridges\":[],\"hotspots\":[],\"gaps\":{\"dead_exports\":0,\"untested_exports\":0,\"dependency_cycles\":0,\"unstable_modules\":0,\"dead_exports_examples\":[],\"untested_examples\":[]},\"markdown\":\"# Project insights — 2026-12-22T13:53:58.000Z\\n\\n**Totals:** 8 files · 42 symbols · 19 edges\\n\\n## Edge resolution\\n- scip_resolved: 0 · lsp_resolved: 0 · ast_resolved: 15 · ast_inferred: 4 · text_matched: 0\\n- ✓ text_matched share is low (0%) — graph is mostly resolved.\\n\\n## God files (PageRank)\\n- `src/ui/Button.tsx` — score 0.2646 (in:1 out:0)\\n- `src/utils/format.ts` — score 0.2646 (in:1 out:0)\\n- `src/token.ts` — score 0.2646 (in:1 out:0)\\n- `src/auth.ts` — score 0.2062 (in:0 out:3)\\n\\n## Architectural bridges\\n- (no bottleneck edges found)\\n\\n## Risk hotspots (complexity × churn)\\n- (no hotspots — git unavailable or no high-complexity files)\\n\\n## Gaps\\n- dead exports: 0 · untested exports: 0 · cycles: 0 · unstable modules: 0\\n\"}"
+      }
+    ]
+  },
+  "project://dead-code": {
+    "contents": [
+      {
+        "uri": "project://dead-code",
+        "mimeType": "application/json",
+        "text": "{\"dead_symbols\":[],\"total_exports\":0,\"total_dead\":0,\"threshold\":0.5,\"_methodology\":{\"algorithm\":\"multi_signal_export_analysis\",\"signals\":[\"import_graph: symbol name absent from all import specifiers across the project\",\"call_graph: symbol node has no incoming calls/references edges\",\"barrel_exports: symbol name not re-exported from any barrel file (index.ts, __init__.py, mod.rs)\",\"intra_file_usage: symbol name not referenced elsewhere in its own file (word-boundary match outside the declaration range)\",\"entry_point_multiplier: post-hoc downgrade in [0.3, 1.0] for symbols matching a known framework entry-point file pattern or name (vscode activate, React App, Next.js route loader, package.json bin/main targets, ...)\"],\"confidence_formula\":\"(signals_fired / signals_evaluated) * entry_point_multiplier — signals_evaluated = 4 when the symbol file is readable for intra_file_usage, else 3 (1=low, 2=medium, 3+=multi_signal)\",\"limitations\":[\"dynamic dispatch and reflection are not tracked\",\"framework-aware filter drops symbols carrying stereotype decorators (@Controller, @Service, @Injectable, etc.) — see _warnings for the count and FRAMEWORK_ENTRY_POINT_DECORATORS for the full list\",\"file-system routing (Next.js pages, Nuxt) is not traced, but matching files get a confidence multiplier <1.0 instead of being hard-skipped\",\"string-based references (e.g. dynamic imports with computed paths) are missed\",\"methods are excluded — only top-level exports are evaluated\",\"import_graph signal is blind for Go, Ruby, PHP, Rust, C, C++ and other languages that emit import edges without named specifiers — see _warnings for affected languages\",\"intra_file_usage signal only runs when projectRoot is provided and the file is under 2 MB; otherwise the symbol falls through to edge-only evidence\"]}}"
+      }
+    ]
+  },
+  "project://untested": {
+    "contents": [
+      {
+        "uri": "project://untested",
+        "mimeType": "application/json",
+        "text": "{\"exports\":{\"dead_exports\":[],\"total_exports\":0,\"total_dead\":0},\"untested\":{\"untested\":[],\"total_exports\":0,\"total_untested\":0}}"
+      }
+    ]
+  },
+  "project://surprises": {
+    "contents": [
+      {
+        "uri": "project://surprises",
+        "mimeType": "application/json",
+        "text": "{\"edges\":[],\"totalCommunities\":0,\"inspectedEdgePairs\":0,\"unavailable\":\"detect_communities has not been run. Run it first to populate the community index.\"}"
+      }
+    ]
+  },
+  "trace://state/demo-task": {
+    "contents": [
+      {
+        "uri": "trace://state/demo-task",
+        "mimeType": "text/markdown",
+        "text": "# State: demo-task (not initialized)\nUse `trace_state_init` to start tracking state."
+      }
+    ]
+  }
+}
