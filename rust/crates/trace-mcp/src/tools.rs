@@ -11,12 +11,19 @@
 //! Tools are registered through the `Tool` trait so parallel workers can add
 //! one file per tool family without touching the dispatcher.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use serde_json::{json, Map, Value};
 
-use trace_core::{build_file_outline, FileRow, Result, SymbolRow, TraceError};
+use trace_core::{Result, TraceError};
 use trace_store::{SearchFilter, Store};
+
+pub mod navigation;
+
+pub use navigation::{
+    GetChangeImpactTool, GetChangedSymbolsTool, GetContextBundleTool, GetImplementationsTool,
+    GetOutlineTool, GetRelatedSymbolsTool, GetSymbolTool, GetTaskContextTool, GetTypeHierarchyTool,
+};
 
 /// Shared per-project context passed to tool handlers.
 pub struct ToolContext {
@@ -54,13 +61,21 @@ impl Default for ToolRegistry {
 }
 
 impl ToolRegistry {
-    /// Registry with the tools ported in the vertical slice.
+    /// Registry with the tools ported so far. Order is append-only and
+    /// preserved by `tools/list`.
     pub fn with_builtin() -> Self {
         Self {
             tools: vec![
                 Box::new(GetOutlineTool),
                 Box::new(GetSymbolTool),
                 Box::new(SearchTool),
+                Box::new(GetRelatedSymbolsTool),
+                Box::new(GetChangeImpactTool),
+                Box::new(GetContextBundleTool),
+                Box::new(GetTaskContextTool),
+                Box::new(GetChangedSymbolsTool),
+                Box::new(GetTypeHierarchyTool),
+                Box::new(GetImplementationsTool),
             ],
         }
     }
@@ -107,187 +122,6 @@ impl ToolRegistry {
             ));
         }
         tool.call(ctx, args)
-    }
-}
-
-// ── get_outline ────────────────────────────────────────────────────────────
-
-pub struct GetOutlineTool;
-
-const GET_OUTLINE_DESCRIPTION: &str = "Get all symbols for a file (signatures only, no bodies) — cheaper than Read for understanding a file before editing. Follow up with get_symbol to read one symbol's source. `nested: true` expands large top-level symbols (default ≥100 LOC) into inner declarations, each carrying `parentId` + `depth` (max 3). Accepts project-relative or absolute file paths. For files in other registered projects, use call_project_tool. Read-only. Returns JSON: { path, language, symbols: [{ symbolId, name, kind, signature, lineStart, lineEnd, parentId?, depth? }] }. Supports `output_format: \"toon\"`.";
-
-impl Tool for GetOutlineTool {
-    fn name(&self) -> &'static str {
-        "get_outline"
-    }
-
-    fn description(&self) -> &'static str {
-        GET_OUTLINE_DESCRIPTION
-    }
-
-    fn input_schema(&self) -> Value {
-        json!({
-            "type": "object",
-            "properties": {
-                "path": {
-                    "type": "string",
-                    "maxLength": 512,
-                    "description": "Relative file path from project root (or absolute path)"
-                },
-                "detail_level": {
-                    "type": "string",
-                    "enum": ["minimal", "medium", "full"],
-                    "description": "Response detail level; minimal returns { name, kind, line } per symbol"
-                },
-                "nested": {
-                    "type": "boolean",
-                    "description": "Walk the body of each top-level symbol past min_loc_for_nesting and emit inner declarations as extra rows carrying `parentId` + `depth`. Default false. (Not ported in the Rust slice.)"
-                },
-                "min_loc_for_nesting": {
-                    "type": "integer",
-                    "minimum": 10,
-                    "maximum": 10000,
-                    "description": "Minimum (line_end - line_start) for a top-level symbol to be expanded when nested=true. Default 100."
-                },
-                "output_format": {
-                    "type": "string",
-                    "enum": ["json", "toon", "markdown"],
-                    "description": "\"json\" (default) or \"toon\". \"markdown\" behaves as json here. TOON encoding is not ported yet; the slice answers JSON."
-                }
-            },
-            "required": ["path"]
-        })
-    }
-
-    fn call(&self, ctx: &ToolContext, args: &Value) -> Result<Value> {
-        let args = require_object(args)?;
-        let path = require_str(args, "path")?;
-        if path.trim().is_empty() {
-            return Err(TraceError::InvalidInput("path must not be empty".into()));
-        }
-        if optional_bool(args, "nested")?.unwrap_or(false) {
-            return Err(TraceError::Unsupported(
-                "get_outline nested=true is not ported yet (work package: navigation parity)"
-                    .into(),
-            ));
-        }
-        let file = resolve_file(&ctx.store, &ctx.project_root, path)?;
-        let symbols = ctx.store.get_symbols_by_file(file.id)?;
-        let minimal = matches!(
-            optional_str(args, "detail_level")?.as_deref(),
-            Some("minimal")
-        );
-        if minimal {
-            let compact: Vec<Value> = symbols
-                .iter()
-                .map(|s| {
-                    json!({
-                        "name": s.name,
-                        "kind": s.kind,
-                        "line": s.line_start,
-                    })
-                })
-                .collect();
-            Ok(json!({
-                "path": file.path,
-                "language": file.language,
-                "symbols": compact,
-            }))
-        } else {
-            let outline = build_file_outline(&file, &symbols);
-            to_value(&outline)
-        }
-    }
-}
-
-// ── get_symbol ─────────────────────────────────────────────────────────────
-
-pub struct GetSymbolTool;
-
-const GET_SYMBOL_DESCRIPTION: &str = "Look up a symbol by symbol_id or FQN and return its source code. Use instead of Read when you need one specific function/class/method — returns only the symbol, not the whole file. For multiple symbols at once, prefer get_context_bundle. Read-only. Returns JSON: { symbol_id, name, kind, fqn, signature, file, line_start, line_end, source }.";
-
-impl Tool for GetSymbolTool {
-    fn name(&self) -> &'static str {
-        "get_symbol"
-    }
-
-    fn description(&self) -> &'static str {
-        GET_SYMBOL_DESCRIPTION
-    }
-
-    fn input_schema(&self) -> Value {
-        json!({
-            "type": "object",
-            "properties": {
-                "symbol_id": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 512,
-                    "description": "The symbol_id to look up"
-                },
-                "fqn": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 512,
-                    "description": "The fully qualified name to look up"
-                },
-                "max_lines": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 10000,
-                    "description": "Truncate source to this many lines (omit for full source)"
-                },
-                "verify_against_git": {
-                    "type": "boolean",
-                    "description": "Compare the indexed source against the current git HEAD slice; mismatches set `git_mismatch: true` in the response. (Accepted but skipped in the Rust slice: git verification not ported yet.)"
-                }
-            }
-        })
-    }
-
-    fn call(&self, ctx: &ToolContext, args: &Value) -> Result<Value> {
-        let args = require_object(args)?;
-        let symbol_id = optional_str(args, "symbol_id")?;
-        let fqn = optional_str(args, "fqn")?;
-        let input = symbol_id.as_deref().or(fqn.as_deref()).ok_or_else(|| {
-            TraceError::InvalidInput("one of `symbol_id` or `fqn` is required".into())
-        })?;
-        let max_lines = optional_i64(args, "max_lines")?;
-        if let Some(max) = max_lines {
-            if !(1..=10000).contains(&max) {
-                return Err(TraceError::InvalidInput(
-                    "max_lines must be between 1 and 10000".into(),
-                ));
-            }
-        }
-        let _verify_against_git = optional_bool(args, "verify_against_git")?;
-
-        let (symbol, file) = resolve_symbol(&ctx.store, input)?;
-        let mut source = read_symbol_source(&ctx.project_root, &file, &symbol);
-        let mut truncated = false;
-        if let Some(max) = max_lines {
-            let lines: Vec<&str> = source.split('\n').collect();
-            if lines.len() as i64 > max {
-                source = format!("{}\n// ... truncated", lines[..max as usize].join("\n"));
-                truncated = true;
-            }
-        }
-
-        let mut payload = Map::new();
-        payload.insert("symbol_id".into(), json!(symbol.symbol_id));
-        payload.insert("name".into(), json!(symbol.name));
-        payload.insert("kind".into(), json!(symbol.kind));
-        payload.insert("fqn".into(), json!(symbol.fqn));
-        payload.insert("signature".into(), json!(symbol.signature));
-        payload.insert("summary".into(), json!(symbol.summary));
-        payload.insert("file".into(), json!(file.path));
-        payload.insert("line_start".into(), json!(symbol.line_start));
-        payload.insert("line_end".into(), json!(symbol.line_end));
-        payload.insert("source".into(), json!(source));
-        if truncated {
-            payload.insert("truncated".into(), json!(true));
-        }
-        Ok(Value::Object(payload))
     }
 }
 
@@ -544,11 +378,6 @@ impl Tool for SearchTool {
 
 // ── Argument helpers ───────────────────────────────────────────────────────
 
-fn to_value<T: serde::Serialize>(value: &T) -> Result<Value> {
-    serde_json::to_value(value)
-        .map_err(|e| TraceError::Parse(format!("json serialization failed: {e}")))
-}
-
 fn require_object(args: &Value) -> Result<&Map<String, Value>> {
     match args {
         Value::Object(map) => Ok(map),
@@ -620,128 +449,4 @@ fn glob_to_like(pattern: &str) -> String {
         return format!("%{pattern}%");
     }
     pattern.replace('*', "%").replace('?', "_")
-}
-
-// ── Path / symbol resolution ───────────────────────────────────────────────
-
-/// Fold an absolute path under `root` (or a `./`-prefixed path) to the
-/// repo-relative spelling stored in `files.path`.
-fn fold_to_relative(root: &Path, input: &str) -> String {
-    let normalized = input.replace('\\', "/");
-    let path = Path::new(&normalized);
-    if path.is_absolute() {
-        if let Ok(stripped) = path.strip_prefix(root) {
-            return stripped.to_string_lossy().replace('\\', "/");
-        }
-        let abs = trace_core::normalize_abs(path);
-        if let Ok(stripped) = abs.strip_prefix(root) {
-            return stripped.to_string_lossy().replace('\\', "/");
-        }
-        return normalized.trim_start_matches('/').to_string();
-    }
-    let mut s = normalized.as_str();
-    while let Some(rest) = s.strip_prefix("./") {
-        s = rest;
-    }
-    s.to_string()
-}
-
-/// Resolve a file by exact relative path, absolute path, or unique path suffix
-/// (mirrors `Store.resolveFile` in `src/db/store.ts`).
-fn resolve_file(store: &Store, root: &Path, input: &str) -> Result<FileRow> {
-    let rel = fold_to_relative(root, input);
-    if let Some(file) = store.get_file_by_path(&rel)? {
-        return Ok(file);
-    }
-    let files = store.list_files()?;
-    let suffix = format!("/{rel}");
-    let matches: Vec<&FileRow> = files
-        .iter()
-        .filter(|f| f.path == rel || f.path.ends_with(&suffix))
-        .collect();
-    match matches.len() {
-        0 => Err(TraceError::NotFound(format!(
-            "file not found in index: {input}"
-        ))),
-        1 => Ok(matches[0].clone()),
-        _ => Err(TraceError::InvalidInput(format!(
-            "ambiguous file path: {input} (matches: {})",
-            matches
-                .iter()
-                .take(5)
-                .map(|f| f.path.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        ))),
-    }
-}
-
-/// Resolve a symbol by exact `symbol_id`, exact `fqn`, or unique shorthand
-/// prefix (`file::Name` → `file::Name#kind`).
-fn resolve_symbol(store: &Store, input: &str) -> Result<(SymbolRow, FileRow)> {
-    if let Some(symbol) = store.get_symbol_by_symbol_id(input)? {
-        return with_file(store, symbol);
-    }
-    let by_fqn = store.find_symbols_by_fqn(input)?;
-    match by_fqn.len() {
-        1 => return with_file(store, by_fqn.into_iter().next().unwrap()),
-        n if n > 1 => {
-            let candidates: Vec<&str> = by_fqn
-                .iter()
-                .take(5)
-                .map(|s| s.symbol_id.as_str())
-                .collect();
-            return Err(TraceError::InvalidInput(format!(
-                "ambiguous fqn '{input}' (matches: {})",
-                candidates.join(", ")
-            )));
-        }
-        _ => {}
-    }
-    let by_prefix = store.find_symbols_by_symbol_prefix(input)?;
-    match by_prefix.len() {
-        1 => return with_file(store, by_prefix.into_iter().next().unwrap()),
-        n if n > 1 => {
-            let candidates: Vec<&str> = by_prefix
-                .iter()
-                .take(5)
-                .map(|s| s.symbol_id.as_str())
-                .collect();
-            return Err(TraceError::InvalidInput(format!(
-                "ambiguous symbol '{input}' (matches: {})",
-                candidates.join(", ")
-            )));
-        }
-        _ => {}
-    }
-    Err(TraceError::NotFound(format!("symbol not found: {input}")))
-}
-
-fn with_file(store: &Store, symbol: SymbolRow) -> Result<(SymbolRow, FileRow)> {
-    let file = store.get_file_by_id(symbol.file_id)?.ok_or_else(|| {
-        TraceError::NotFound(format!("file row missing for {}", symbol.symbol_id))
-    })?;
-    Ok((symbol, file))
-}
-
-/// Read the indexed byte range `[byte_start, byte_end)` from the file on disk.
-/// Falls back to the stored signature when the file is unavailable or the
-/// recorded range no longer fits.
-fn read_symbol_source(root: &Path, file: &FileRow, symbol: &SymbolRow) -> String {
-    let fallback = || {
-        symbol
-            .signature
-            .clone()
-            .unwrap_or_else(|| "// source unavailable".to_string())
-    };
-    let abs = root.join(&file.path);
-    let Ok(bytes) = std::fs::read(&abs) else {
-        return fallback();
-    };
-    let start = symbol.byte_start.max(0) as usize;
-    let end = symbol.byte_end.max(0) as usize;
-    if start > end || end > bytes.len() || start > bytes.len() {
-        return fallback();
-    }
-    String::from_utf8_lossy(&bytes[start..end]).into_owned()
 }

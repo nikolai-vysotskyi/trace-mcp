@@ -123,7 +123,21 @@ fn tools_list_matches_contract_snapshot() {
         .iter()
         .map(|t| t["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, vec!["get_outline", "get_symbol", "search"]);
+    assert_eq!(
+        names,
+        vec![
+            "get_outline",
+            "get_symbol",
+            "search",
+            "get_related_symbols",
+            "get_change_impact",
+            "get_context_bundle",
+            "get_task_context",
+            "get_changed_symbols",
+            "get_type_hierarchy",
+            "get_implementations",
+        ]
+    );
     for tool in result["tools"].as_array().unwrap() {
         assert!(tool["description"].as_str().unwrap().len() > 40);
         assert_eq!(tool["inputSchema"]["type"], "object");
@@ -198,13 +212,16 @@ fn get_outline_reports_not_found_and_unsupported_options() {
     assert!(is_error);
     assert_eq!(payload["error"]["code"], "invalid_input");
 
+    // `nested: true` is now supported: with no qualifying large symbol the
+    // outline keeps the same rows (and still carries freshness metadata).
     let (is_error, payload) = call_tool(
         &server,
         "get_outline",
         json!({ "path": "src/auth.ts", "nested": true }),
     );
-    assert!(is_error);
-    assert_eq!(payload["error"]["code"], "unsupported");
+    assert!(!is_error);
+    assert_eq!(payload["path"], "src/auth.ts");
+    assert_eq!(payload["symbols"].as_array().unwrap().len(), 13);
 }
 
 #[test]
@@ -268,9 +285,10 @@ fn get_symbol_matches_contract_snapshot_and_flexible_lookup() {
     assert!(is_error);
     assert_eq!(missing["error"]["code"], "not_found");
 
+    // Missing both inputs maps to NOT_FOUND('unknown') like the TS tool.
     let (is_error, invalid) = call_tool(&server, "get_symbol", json!({}));
     assert!(is_error);
-    assert_eq!(invalid["error"]["code"], "invalid_input");
+    assert_eq!(invalid["error"]["code"], "not_found");
 
     // Source slice matches the fixture on disk byte-for-byte.
     let file = std::fs::read_to_string(tmp.join("src/auth.ts")).unwrap();

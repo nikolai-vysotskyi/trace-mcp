@@ -1,0 +1,114 @@
+{
+  "_hints": [
+    {
+      "args": {
+        "symbol_id": "<affected_symbol>"
+      },
+      "tool": "get_tests_for",
+      "why": "Find tests for affected dependents"
+    },
+    {
+      "args": {
+        "symbol_id": "<symbol>"
+      },
+      "tool": "check_rename",
+      "why": "Verify rename is safe across all usages"
+    }
+  ],
+  "affectedTests": {
+    "files": [
+      "src/utils/format.ts"
+    ],
+    "total": 1,
+    "truncated": false
+  },
+  "byDepth": {
+    "1": 2
+  },
+  "byEdgeType": {
+    "calls": 1,
+    "test_covers": 1
+  },
+  "byModule": [
+    {
+      "count": 1,
+      "files": [
+        "src/api.ts"
+      ],
+      "hasUntested": true,
+      "maxDepth": 1,
+      "module": "src"
+    },
+    {
+      "count": 1,
+      "files": [
+        "src/utils/format.ts"
+      ],
+      "hasUntested": true,
+      "maxDepth": 1,
+      "module": "src/utils"
+    }
+  ],
+  "dependents": [
+    {
+      "depth": 1,
+      "edgeTypes": [
+        "calls"
+      ],
+      "hasTests": false,
+      "path": "src/api.ts",
+      "symbols": [
+        {
+          "isExported": true,
+          "resolutionTier": "ast_inferred",
+          "symbolId": "src/api.ts::handleCheckout#function",
+          "symbolKind": "function",
+          "symbolName": "handleCheckout"
+        }
+      ]
+    },
+    {
+      "depth": 1,
+      "edgeTypes": [
+        "test_covers"
+      ],
+      "hasTests": false,
+      "path": "src/utils/format.ts"
+    }
+  ],
+  "resolution_tiers": {
+    "ast_inferred": 1,
+    "ast_resolved": 1,
+    "lsp_resolved": 0,
+    "scip_resolved": 0,
+    "text_matched": 0
+  },
+  "risk": {
+    "level": "low",
+    "maxComplexity": 0,
+    "mitigations": [
+      "2/2 dependents lack tests — add integration tests",
+      "1 public API symbol(s) affected — check for breaking changes"
+    ],
+    "publicApiBreaking": true,
+    "score": 0.06,
+    "untestedRatio": 1
+  },
+  "summary": {
+    "crossBoundary": true,
+    "highComplexityDependents": 0,
+    "maxDepth": 1,
+    "publicApiAffected": 1,
+    "sentence": "Impact: 2 file(s) across 2 module(s), 1 public API, 2 untested, 1 test(s) to run.",
+    "totalFiles": 2,
+    "totalSymbols": 1,
+    "untestedDependents": 2
+  },
+  "target": {
+    "kind": "method",
+    "path": "src/orders.ts",
+    "symbolId": "src/orders.ts::OrderService::checkout#method",
+    "symbolName": "checkout"
+  },
+  "totalAffected": 2
+}

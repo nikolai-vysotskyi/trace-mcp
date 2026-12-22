@@ -1,0 +1,15 @@
+{
+  "ancestors": [
+    {
+      "children": [],
+      "file": "src/auth.ts",
+      "kind": "interface",
+      "line": 5,
+      "name": "TokenSource",
+      "relation": "implements",
+      "symbol_id": "src/auth.ts::TokenSource#interface"
+    }
+  ],
+  "descendants": [],
+  "root": "AuthService"
+}

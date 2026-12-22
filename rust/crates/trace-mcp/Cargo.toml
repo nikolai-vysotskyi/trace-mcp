@@ -10,6 +10,11 @@ trace-core = { path = "../trace-core" }
 trace-store = { path = "../trace-store" }
 serde.workspace = true
 serde_json.workspace = true
+rusqlite.workspace = true
+sha2.workspace = true
+tree-sitter.workspace = true
+tree-sitter-typescript.workspace = true
+tree-sitter-javascript.workspace = true
 
 [dev-dependencies]
 trace-parse = { path = "../trace-parse" }

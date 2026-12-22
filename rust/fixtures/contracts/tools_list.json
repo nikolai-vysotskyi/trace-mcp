@@ -5,8 +5,12 @@
       "inputSchema": {
         "properties": {
           "detail_level": {
-            "description": "Response detail level; minimal returns { name, kind, line } per symbol",
-            "enum": ["minimal", "medium", "full"],
+            "description": "Output verbosity. \"minimal\" saves ~40-60% tokens (drops scores, fqn, signatures, summaries). Use to pick a candidate before get_symbol. Default: \"default\".",
+            "enum": [
+              "minimal",
+              "default",
+              "full"
+            ],
             "type": "string"
           },
           "min_loc_for_nesting": {
@@ -16,12 +20,16 @@
             "type": "integer"
           },
           "nested": {
-            "description": "Walk the body of each top-level symbol past min_loc_for_nesting and emit inner declarations as extra rows carrying `parentId` + `depth`. Default false. (Not ported in the Rust slice.)",
+            "description": "Walk the body of each top-level symbol past min_loc_for_nesting and emit inner declarations as extra rows carrying `parentId` + `depth`. Default false.",
             "type": "boolean"
           },
           "output_format": {
-            "description": "\"json\" (default) or \"toon\". \"markdown\" behaves as json here. TOON encoding is not ported yet; the slice answers JSON.",
-            "enum": ["json", "toon", "markdown"],
+            "description": "\"json\" (default) or \"toon\" (lossless, 30-60% fewer tokens). \"markdown\" is unsupported here and behaves as json.",
+            "enum": [
+              "json",
+              "markdown",
+              "toon"
+            ],
             "type": "string"
           },
           "path": {
@@ -30,7 +38,9 @@
             "type": "string"
           }
         },
-        "required": ["path"],
+        "required": [
+          "path"
+        ],
         "type": "object"
       },
       "name": "get_outline"
@@ -42,7 +52,6 @@
           "fqn": {
             "description": "The fully qualified name to look up",
             "maxLength": 512,
-            "minLength": 1,
             "type": "string"
           },
           "max_lines": {
@@ -54,11 +63,10 @@
           "symbol_id": {
             "description": "The symbol_id to look up",
             "maxLength": 512,
-            "minLength": 1,
             "type": "string"
           },
           "verify_against_git": {
-            "description": "Compare the indexed source against the current git HEAD slice; mismatches set `git_mismatch: true` in the response. (Accepted but skipped in the Rust slice: git verification not ported yet.)",
+            "description": "Compare the indexed source against the current git HEAD slice; mismatches set `git_mismatch: true` in the response (index may be stale). Read-only. Silently skipped when git is unavailable or the file is untracked.",
             "type": "boolean"
           }
         },
@@ -77,7 +85,11 @@
           },
           "detail_level": {
             "description": "Response detail level; minimal compacts items to { name, kind, file, line }",
-            "enum": ["minimal", "medium", "full"],
+            "enum": [
+              "minimal",
+              "medium",
+              "full"
+            ],
             "type": "string"
           },
           "drill_from": {
@@ -138,7 +150,13 @@
           },
           "mode": {
             "description": "single (default): top-K. tiered: high/medium/low buckets. drill: scoped to drill_from. flat: raw FTS. get: exact lookup. Omit to auto-pick. (Rust slice supports single and flat.)",
-            "enum": ["single", "tiered", "drill", "flat", "get"],
+            "enum": [
+              "single",
+              "tiered",
+              "drill",
+              "flat",
+              "get"
+            ],
             "type": "string"
           },
           "offset": {
@@ -149,7 +167,11 @@
           },
           "output_format": {
             "description": "\"json\" (default) or \"toon\" (30-60% fewer tokens). TOON encoding is not ported yet; the slice answers JSON.",
-            "enum": ["json", "toon", "markdown"],
+            "enum": [
+              "json",
+              "toon",
+              "markdown"
+            ],
             "type": "string"
           },
           "query": {
@@ -164,7 +186,12 @@
           },
           "semantic": {
             "description": "auto (default): hybrid if AI available. on: force hybrid. off: lexical-only. only: pure vector. Non-\"off\" needs an AI provider. (Rust slice: lexical only; auto behaves as off.)",
-            "enum": ["auto", "on", "off", "only"],
+            "enum": [
+              "auto",
+              "on",
+              "off",
+              "only"
+            ],
             "type": "string"
           },
           "semantic_weight": {
@@ -174,10 +201,272 @@
             "type": "number"
           }
         },
-        "required": ["query"],
+        "required": [
+          "query"
+        ],
         "type": "object"
       },
       "name": "search"
+    },
+    {
+      "description": "Find symbols related via co-location (same file), shared importers, and name similarity. Use when exploring a symbol to discover sibling code. For call-graph relationships use get_call_graph instead; for all usages use find_usages. Read-only. Returns JSON: { related: [{ symbol_id, name, kind, file, relation_type, score }] }.",
+      "inputSchema": {
+        "properties": {
+          "max_results": {
+            "description": "Max results (default 20)",
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "symbol_id": {
+            "description": "Symbol ID to find related symbols for",
+            "maxLength": 512,
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol_id"
+        ],
+        "type": "object"
+      },
+      "name": "get_related_symbols"
+    },
+    {
+      "description": "Full change impact report: risk score + mitigations, breaking change detection, enriched dependents (complexity, coverage, exports), module groups, affected tests, co-change hidden couplings. Pass symbol_ids to scope to changed symbols. Use before modifying code. For a quick risk score alone use assess_change_risk; for who-calls-what use get_call_graph. compact pages results; bundle recalls. Read-only. Returns JSON: { risk, dependents, affectedTests, breakingChanges, totalAffected }.",
+      "inputSchema": {
+        "properties": {
+          "bundle": {
+            "description": "Handle; @N = page N.",
+            "type": "string"
+          },
+          "compact": {
+            "description": "Paged recall (opt-in).",
+            "type": "boolean"
+          },
+          "decorator_filter": {
+            "description": "Filter dependents to only those with this decorator/annotation/attribute (e.g. \"Route\", \"Transactional\", \"csrf_protect\")",
+            "maxLength": 256,
+            "type": "string"
+          },
+          "depth": {
+            "description": "Max traversal depth (default 3)",
+            "maximum": 20,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "file_path": {
+            "description": "Relative file path to analyze",
+            "maxLength": 512,
+            "type": "string"
+          },
+          "fqn": {
+            "description": "Fully qualified name to analyze (alternative to symbol_id)",
+            "maxLength": 512,
+            "type": "string"
+          },
+          "max_dependents": {
+            "description": "Cap on returned dependents (default 200)",
+            "maximum": 5000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "symbol_id": {
+            "description": "Symbol ID to analyze",
+            "maxLength": 512,
+            "type": "string"
+          },
+          "symbol_ids": {
+            "description": "Diff-aware: only analyze impact of these specific symbols (e.g. from get_changed_symbols)",
+            "items": {
+              "maxLength": 512,
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_change_impact"
+    },
+    {
+      "description": "Get a symbol's source code + its import dependencies + optional callers, packed within a token budget. Supports batch queries with shared-import deduplication. Use instead of chaining get_symbol calls. For a single symbol without imports, use get_symbol — lighter. Read-only. Returns JSON: { primary: [{ symbol_id, file, source }], imports: [{ file, source }], token_usage }.",
+      "inputSchema": {
+        "properties": {
+          "fqn": {
+            "description": "Alternative: look up by FQN",
+            "maxLength": 512,
+            "type": "string"
+          },
+          "include_callers": {
+            "description": "Include who calls these symbols (default false)",
+            "type": "boolean"
+          },
+          "output_format": {
+            "description": "Output format (default json).",
+            "enum": [
+              "json",
+              "markdown"
+            ],
+            "type": "string"
+          },
+          "symbol_id": {
+            "description": "Single symbol ID",
+            "maxLength": 512,
+            "type": "string"
+          },
+          "symbol_ids": {
+            "description": "Batch: multiple symbol IDs",
+            "items": {
+              "maxLength": 512,
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "token_budget": {
+            "description": "Max tokens (default 8000)",
+            "maximum": 100000,
+            "minimum": 100,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_context_bundle"
+    },
+    {
+      "description": "All-in-one context for starting a dev task: execution paths, tests, entry points, adapted by task type. Use as your FIRST call when beginning any new task — replaces manual chaining of search → get_symbol → Read. For narrower feature-code lookup use get_feature_context instead. Read-only. Returns JSON (default) or Markdown.",
+      "inputSchema": {
+        "properties": {
+          "detail_level": {
+            "description": "Output verbosity. \"minimal\" saves ~40-60% tokens (drops scores, fqn, signatures, summaries). Use to pick a candidate before get_symbol. Default: \"default\".",
+            "enum": [
+              "minimal",
+              "default",
+              "full"
+            ],
+            "type": "string"
+          },
+          "focus": {
+            "description": "Context strategy: minimal (fast, essential only), broad (default, wide net), deep (follow full execution chains)",
+            "enum": [
+              "minimal",
+              "broad",
+              "deep"
+            ],
+            "type": "string"
+          },
+          "include_tests": {
+            "description": "Include relevant test files (default true)",
+            "type": "boolean"
+          },
+          "output_format": {
+            "description": "\"json\" (default, structured fields) or \"markdown\" (single LLM-optimized document with code fences, ~15-20% cheaper).",
+            "enum": [
+              "json",
+              "markdown"
+            ],
+            "type": "string"
+          },
+          "task": {
+            "description": "Natural language description of the task",
+            "maxLength": 2000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "token_budget": {
+            "description": "Max tokens (default 8000)",
+            "maximum": 100000,
+            "minimum": 100,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "task"
+        ],
+        "type": "object"
+      },
+      "name": "get_task_context"
+    },
+    {
+      "description": "Map a git diff to affected symbols (functions, classes, methods), for PR review. If \"since\" is omitted, auto-detects main/master as the base. Requires git. For full branch comparison with risk assessment use compare_branches instead. Read-only. Returns JSON: { changes: [{ symbol_id, name, kind, file, changeType }], total }. Set `output_format: \"toon\"` for lossless, cheaper tabular encoding.",
+      "inputSchema": {
+        "properties": {
+          "include_blast_radius": {
+            "description": "Include blast radius for each changed symbol (default false)",
+            "type": "boolean"
+          },
+          "max_blast_depth": {
+            "description": "Max blast radius traversal depth (default 3)",
+            "maximum": 10,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "output_format": {
+            "description": "Output format: \"json\" (default), \"markdown\" (tool-specific), or \"toon\" (30-60% fewer tokens on tabular data).",
+            "enum": [
+              "json",
+              "markdown",
+              "toon"
+            ],
+            "type": "string"
+          },
+          "since": {
+            "description": "Git ref to compare from (SHA, branch, tag). If omitted, auto-detects main/master merge-base",
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "until": {
+            "description": "Git ref to compare to (default: HEAD)",
+            "maxLength": 256,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_changed_symbols"
+    },
+    {
+      "description": "Walk TypeScript class/interface hierarchy: ancestors (what it extends/implements) and descendants (what extends/implements it). Use to understand inheritance trees. For a flat list of implementations only use get_implementations instead. Read-only. Returns JSON: { name, ancestors: [...], descendants: [...] }.",
+      "inputSchema": {
+        "properties": {
+          "max_depth": {
+            "description": "Max traversal depth (default 10)",
+            "maximum": 20,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "name": {
+            "description": "Class or interface name (e.g. \"LanguagePlugin\", \"Store\")",
+            "maxLength": 256,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "get_type_hierarchy"
+    },
+    {
+      "description": "Find all classes that implement or extend a given interface or base class. Use when you know the interface name. For full hierarchy tree (ancestors + descendants) use get_type_hierarchy instead. Read-only. Returns JSON: { implementations: [{ symbol_id, name, kind, file, line }], total }.",
+      "inputSchema": {
+        "properties": {
+          "name": {
+            "description": "Interface or base class name (e.g. UserRepositoryInterface)",
+            "maxLength": 256,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "get_implementations"
     }
   ]
 }

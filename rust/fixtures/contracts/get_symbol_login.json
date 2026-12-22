@@ -1,4 +1,43 @@
 {
+  "_freshness": "fresh",
+  "_hints": [
+    {
+      "args": {
+        "symbol_id": "src/auth.ts::AuthService::login#method"
+      },
+      "tool": "get_call_graph",
+      "why": "See who calls this and what it calls"
+    },
+    {
+      "args": {
+        "symbol_id": "src/auth.ts::AuthService::login#method"
+      },
+      "tool": "get_change_impact",
+      "why": "Check what breaks if you change this"
+    },
+    {
+      "args": {
+        "symbol_id": "src/auth.ts::AuthService::login#method"
+      },
+      "tool": "get_tests_for",
+      "why": "Find tests covering this symbol"
+    }
+  ],
+  "_meta": {
+    "confidence": 1,
+    "confidence_signals": {
+      "freshness": 1,
+      "identity_match": 1,
+      "top1_strength": 1,
+      "top_gap": 1
+    },
+    "freshness": {
+      "edited_uncommitted": 0,
+      "fresh": 1,
+      "repo_is_stale": false,
+      "stale_index": 0
+    }
+  },
   "file": "src/auth.ts",
   "fqn": "AuthService.login",
   "kind": "method",
@@ -7,6 +46,5 @@
   "name": "login",
   "signature": "async login(email: string, password: string): Promise<User | null>",
   "source": "async login(email: string, password: string): Promise<User | null> {\n    const normalized = formatEmail(email);\n    const user = await this.findUser(normalized);\n    if (!user || !this.checkPassword(user, password)) {\n      return null;\n    }\n    const token = signToken(user.id);\n    return { ...user, token };\n  }",
-  "summary": null,
   "symbol_id": "src/auth.ts::AuthService::login#method"
 }

@@ -1,0 +1,113 @@
+{
+  "related": [
+    {
+      "file": "src/utils/format.ts",
+      "kind": "function",
+      "line": 1,
+      "name": "formatMoney",
+      "score": 0.5,
+      "signals": {
+        "co_location": 0,
+        "name_overlap": 0,
+        "shared_importers": 1
+      },
+      "symbol_id": "src/utils/format.ts::formatMoney#function"
+    },
+    {
+      "file": "src/utils/format.ts",
+      "kind": "function",
+      "line": 5,
+      "name": "clamp",
+      "score": 0.5,
+      "signals": {
+        "co_location": 0,
+        "name_overlap": 0,
+        "shared_importers": 1
+      },
+      "symbol_id": "src/utils/format.ts::clamp#function"
+    },
+    {
+      "file": "src/orders.ts",
+      "kind": "interface",
+      "line": 3,
+      "name": "Order",
+      "score": 0.3,
+      "signals": {
+        "co_location": 1,
+        "name_overlap": 0,
+        "shared_importers": 0
+      },
+      "symbol_id": "src/orders.ts::Order#interface"
+    },
+    {
+      "file": "src/orders.ts",
+      "kind": "class",
+      "line": 12,
+      "name": "OrderService",
+      "score": 0.3,
+      "signals": {
+        "co_location": 1,
+        "name_overlap": 0,
+        "shared_importers": 0
+      },
+      "symbol_id": "src/orders.ts::OrderService#class"
+    },
+    {
+      "file": "src/orders.ts",
+      "kind": "method",
+      "line": 15,
+      "name": "add",
+      "score": 0.3,
+      "signals": {
+        "co_location": 1,
+        "name_overlap": 0,
+        "shared_importers": 0
+      },
+      "symbol_id": "src/orders.ts::OrderService::add#method"
+    },
+    {
+      "file": "src/orders.ts",
+      "kind": "method",
+      "line": 20,
+      "name": "checkout",
+      "score": 0.3,
+      "signals": {
+        "co_location": 1,
+        "name_overlap": 0,
+        "shared_importers": 0
+      },
+      "symbol_id": "src/orders.ts::OrderService::checkout#method"
+    },
+    {
+      "file": "src/orders.ts",
+      "kind": "method",
+      "line": 26,
+      "name": "findOrder",
+      "score": 0.3,
+      "signals": {
+        "co_location": 1,
+        "name_overlap": 0,
+        "shared_importers": 0
+      },
+      "symbol_id": "src/orders.ts::OrderService::findOrder#method"
+    },
+    {
+      "file": "src/orders.ts",
+      "kind": "method",
+      "line": 30,
+      "name": "describe",
+      "score": 0.3,
+      "signals": {
+        "co_location": 1,
+        "name_overlap": 0,
+        "shared_importers": 0
+      },
+      "symbol_id": "src/orders.ts::OrderService::describe#method"
+    }
+  ],
+  "target": {
+    "file": "src/orders.ts",
+    "name": "applyDiscount",
+    "symbol_id": "src/orders.ts::applyDiscount#function"
+  }
+}

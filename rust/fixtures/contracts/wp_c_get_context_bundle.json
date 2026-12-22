@@ -1,0 +1,50 @@
+{
+  "_meta": {
+    "confidence": 0.8,
+    "confidence_signals": {
+      "freshness": 1,
+      "identity_match": 0,
+      "top1_strength": 1,
+      "top_gap": 1
+    },
+    "freshness": {
+      "edited_uncommitted": 0,
+      "fresh": 1,
+      "repo_is_stale": false,
+      "stale_index": 0
+    }
+  },
+  "callers": [
+    {
+      "detail": "full",
+      "file": "src/orders.ts",
+      "kind": "method",
+      "line": 20,
+      "name": "checkout",
+      "symbol_id": "src/orders.ts::OrderService::checkout#method"
+    }
+  ],
+  "dependencies": [
+    {
+      "detail": "full",
+      "file": "src/utils/format.ts",
+      "kind": "function",
+      "line": 1,
+      "name": "formatMoney",
+      "symbol_id": "src/utils/format.ts::formatMoney#function"
+    }
+  ],
+  "primary": [
+    {
+      "_freshness": "fresh",
+      "detail": "full",
+      "file": "src/orders.ts",
+      "kind": "function",
+      "line": 8,
+      "name": "applyDiscount",
+      "symbol_id": "src/orders.ts::applyDiscount#function"
+    }
+  ],
+  "totalTokens": 139,
+  "truncated": false
+}

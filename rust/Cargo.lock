@@ -501,13 +501,18 @@ dependencies = [
 name = "trace-mcp"
 version = "3.48.1"
 dependencies = [
+ "rusqlite",
  "serde",
  "serde_json",
+ "sha2",
  "trace-core",
  "trace-index",
  "trace-parse",
  "trace-store",
  "trace-testkit",
+ "tree-sitter",
+ "tree-sitter-javascript",
+ "tree-sitter-typescript",
 ]
 
 [[package]]

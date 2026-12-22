@@ -1,0 +1,18 @@
+{
+  "implementors": [
+    {
+      "file": "src/auth.ts",
+      "kind": "class",
+      "line": 10,
+      "name": "AuthService",
+      "relation": "implements",
+      "signature": "class AuthService implements TokenSource",
+      "symbol_id": "src/auth.ts::AuthService#class",
+      "via": [
+        "TokenSource"
+      ]
+    }
+  ],
+  "target": "TokenSource",
+  "total": 1
+}

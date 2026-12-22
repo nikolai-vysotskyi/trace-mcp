@@ -1,0 +1,32 @@
+{
+  "changedFiles": 2,
+  "changedSymbols": [
+    {
+      "changeKind": "modified",
+      "file": "src/auth.ts",
+      "fqn": "normalize",
+      "kind": "function",
+      "linesChanged": 1,
+      "name": "normalize",
+      "symbolId": "src/auth.ts::normalize#function"
+    },
+    {
+      "changeKind": "added",
+      "file": "src/extra.ts",
+      "fqn": "brandNew",
+      "kind": "function",
+      "linesChanged": 3,
+      "name": "brandNew",
+      "symbolId": "src/extra.ts::brandNew#function"
+    }
+  ],
+  "since": "main",
+  "staleFiles": [],
+  "summary": {
+    "added": 1,
+    "modified": 1,
+    "removed": 0,
+    "renamed": 0
+  },
+  "until": "HEAD"
+}
