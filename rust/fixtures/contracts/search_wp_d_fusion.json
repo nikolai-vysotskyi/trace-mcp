@@ -43,9 +43,7 @@
   "items": [
     {
       "_freshness": "fresh",
-      "decorators": [
-        "Log"
-      ],
+      "decorators": ["Log"],
       "file": "src/auth.ts",
       "fqn": "AuthService.login",
       "kind": "method",

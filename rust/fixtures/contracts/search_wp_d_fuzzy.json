@@ -33,9 +33,7 @@
   "items": [
     {
       "_freshness": "fresh",
-      "decorators": [
-        "Injectable"
-      ],
+      "decorators": ["Injectable"],
       "file": "src/auth.ts",
       "fqn": "AuthService",
       "kind": "class",
