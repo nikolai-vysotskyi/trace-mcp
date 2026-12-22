@@ -10,6 +10,8 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use crate::paths::wait_child_with_rusage;
+
 use serde_json::Value;
 
 /// A running MCP server reached over stdio.
@@ -21,6 +23,9 @@ pub struct McpServer {
     stderr_thread: Option<JoinHandle<Vec<u8>>>,
     notifications: Vec<Value>,
     label: String,
+    /// Set once `wait_child_with_rusage` (or a fallback wait) has reaped the
+    /// child, so `Drop` never signals a potentially reused pid.
+    reaped: bool,
 }
 
 /// Result of shutting a server down.
@@ -30,6 +35,9 @@ pub struct ShutdownInfo {
     pub timed_out: bool,
     pub stderr: String,
     pub notifications: Vec<Value>,
+    /// Peak resident set size over the server process lifetime, from
+    /// `wait4(2)`/`getrusage` `ru_maxrss` (bytes). `None` if unavailable.
+    pub peak_rss_bytes: Option<u64>,
 }
 
 impl McpServer {
@@ -83,6 +91,7 @@ impl McpServer {
             stderr_thread: Some(stderr_thread),
             notifications: Vec::new(),
             label: label.to_string(),
+            reaped: false,
         })
     }
 
@@ -286,25 +295,19 @@ impl McpServer {
     /// collect stderr + any notifications seen during the session.
     pub fn shutdown(&mut self, timeout: Duration) -> ShutdownInfo {
         self.stdin.take();
-        let deadline = Instant::now() + timeout;
-        let mut timed_out = false;
-        let status = loop {
-            match self.child.try_wait() {
-                Ok(Some(done)) => break Some(done),
-                Ok(None) => {
-                    if Instant::now() >= deadline {
-                        timed_out = true;
-                        let _ = self.child.kill();
-                        break self.child.wait().ok();
-                    }
-                    std::thread::sleep(Duration::from_millis(5));
+        let (status, timed_out, peak_rss_bytes) =
+            match wait_child_with_rusage(&mut self.child, timeout) {
+                Ok(wait) => {
+                    self.reaped = true;
+                    (wait.status, wait.timed_out, wait.peak_rss_bytes)
                 }
                 Err(_) => {
                     let _ = self.child.kill();
-                    break self.child.wait().ok();
+                    let status = self.child.wait().ok();
+                    self.reaped = true;
+                    (status, false, None)
                 }
-            }
-        };
+            };
         if let Some(handle) = self.stdout_thread.take() {
             let _ = handle.join();
         }
@@ -326,6 +329,7 @@ impl McpServer {
             timed_out,
             stderr,
             notifications: std::mem::take(&mut self.notifications),
+            peak_rss_bytes,
         }
     }
 }
@@ -333,8 +337,11 @@ impl McpServer {
 impl Drop for McpServer {
     fn drop(&mut self) {
         self.stdin.take();
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        if !self.reaped {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+            self.reaped = true;
+        }
         if let Some(handle) = self.stdout_thread.take() {
             let _ = handle.join();
         }

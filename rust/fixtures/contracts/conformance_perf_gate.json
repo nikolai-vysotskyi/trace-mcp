@@ -18,9 +18,11 @@
     "incremental_index_speedup_min": 1.5,
     "query_p50_speedup_min": 1.0,
     "server_rss_ratio_max": 0.5,
+    "server_peak_rss_ratio_max": 0.5,
     "cold_index_max_ms": 15000.0,
     "incremental_index_max_ms": 5000.0,
     "query_p95_max_ms": 250.0,
-    "server_rss_max_mb": 128.0
+    "server_rss_max_mb": 128.0,
+    "server_peak_rss_max_mb": 128.0
   }
 }

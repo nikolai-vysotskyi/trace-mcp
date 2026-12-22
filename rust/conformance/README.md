@@ -8,7 +8,7 @@ production code**: only fixtures, a replay/differential driver and perf gates.
 |---|---|---|
 | Golden wire replay | `src/replay.rs`, `src/wire.rs` | Feeds every recorded TS MCP request from `rust/fixtures/wp-l/golden-mcp-wire.jsonl` to the Rust `trace serve --stdio` binary on the extracted golden fixture project, normalizes responses and compares them to the recorded TS responses and `tools/list` schemas. |
 | Differential runner | `src/differential.rs` | Runs the same MCP session (`initialize` → `tools/list` → 8-call matrix) against the TS reference server and the Rust binary on `rust/fixtures/wp-l/shared-repo`, or compares Rust to the recorded TS responses offline. Strips volatile fields/absolute paths and reports outcome/schema/value divergence. |
-| Perf gate | `src/perf.rs` | Generates a corpus from `shared-repo` copies and measures cold index, incremental index (1 changed file), query p50/p95, and server RSS for Rust vs the TS baseline, evaluating thresholds in `rust/fixtures/contracts/conformance_perf_gate.json`. |
+| Perf gate | `src/perf.rs` | Generates a corpus from `shared-repo` copies and measures cold index, incremental index (1 changed file), query p50/p95, peak RSS via `getrusage` `ru_maxrss` for index/server runs, and post-query server RSS for Rust vs the TS baseline, evaluating thresholds in `rust/fixtures/contracts/conformance_perf_gate.json`. |
 | Baselines/contracts | `rust/fixtures/contracts/conformance_*.json` | Reviewable snapshots of the current gap surface (unsupported tools, per-exchange classifications, diff paths, Rust response hashes) and perf thresholds. |
 | CI | `.github/workflows/rust.yml` → `cargo test --workspace` | The Rust CI job runs the conformance tests (replay, recorded differential, perf smoke); the commands below produce JSON reports on demand. |
 
@@ -133,12 +133,16 @@ unsupported surface**:
   outline/symbol fields/signatures, error payload format) documented in the
   baseline.
 - Perf gate thresholds follow the migration research acceptance gate:
-  cold/incremental ≥1.5× (target 2×), query p50 ≥1.0×, server RSS ratio ≤0.5.
-  On the dev MacBook (20 copies / 161 files, 3 runs): Rust cold ~229 ms vs TS
-  ~1241 ms (5.4×), incremental ~33 ms vs ~980 ms (29.8×), query p50 ~0.86 ms
-  vs ~1.45 ms (1.7×), server RSS ~6.5 MB vs ~194 MB (0.033 ratio). CI without
-  the TS CLI still enforces absolute budgets and reports ratio checks as
-  skipped.
+  cold/incremental ≥1.5× (target 2×), query p50 ≥1.0×, server post-query RSS
+  ratio ≤0.5, and server peak RSS ratio ≤0.5 with matching 128 MB absolute
+  caps (peak thresholds added alongside the unchanged existing thresholds).
+  On the dev MacBook (20 copies / 161 files, 3 runs): Rust cold ~100 ms vs TS
+  ~724 ms (7.3×), incremental ~25 ms vs ~353 ms (14.1×), query p50 ~0.43 ms
+  vs ~0.94 ms (2.2×), cold peak RSS ~20 MB vs ~589 MB, incremental peak
+  ~12 MB vs ~193 MB, server post-query RSS ~10.3 MB vs ~194 MB (0.053 ratio),
+  server peak RSS ~10.3 MB vs ~194 MB. CI without the TS CLI still enforces
+  absolute budgets (including `server_peak_rss_max_mb`) and reports ratio
+  checks as skipped. See `docs/perf/rust-memory.md` for the memory audit.
 
 ## Current contract/decision gaps
 

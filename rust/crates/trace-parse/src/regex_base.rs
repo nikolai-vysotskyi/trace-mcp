@@ -41,7 +41,9 @@ pub(crate) fn static_regex(
 
 /// Compile (or reuse) a regex for a dynamically constructed pattern.
 pub(crate) fn cached_regex(pattern: &str) -> std::result::Result<Regex, regex::Error> {
-    const MAX_CACHED_PATTERNS: usize = 1024;
+    // Bound retained regex programs for dynamically built patterns: the cache
+    // is process-global and long-lived daemons keep it after indexing.
+    const MAX_CACHED_PATTERNS: usize = 256;
     let mut cache = DYNAMIC_REGEX_CACHE
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -53,6 +55,7 @@ pub(crate) fn cached_regex(pattern: &str) -> std::result::Result<Regex, regex::E
         // Patterns from input-derived names must not grow the cache forever;
         // clearing only drops cached compiled programs, never behavior.
         cache.clear();
+        cache.shrink_to_fit();
     }
     cache.insert(pattern.to_string(), re.clone());
     Ok(re)

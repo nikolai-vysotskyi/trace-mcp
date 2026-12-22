@@ -314,11 +314,13 @@ fn run_with_frameworks(
 
         // Every relevant code file participates in pass-2 symbol resolution
         // (including files that produced no entities, e.g. dependency modules).
+        // Pass 2 re-reads the source lazily, so drop this file's text with the
+        // loop iteration instead of retaining it all.
         source_files.push(SourceFile {
             file_id,
             path: file.relative_path.clone(),
             language: language.unwrap_or("").to_string(),
-            source,
+            absolute_path: file.absolute_path.clone(),
         });
         report.files_processed += 1;
     }

@@ -23,7 +23,13 @@ fn perf_gate_smoke_runs_without_ts_baseline() {
     assert!(report.rust.cold_index_median_ms.is_some());
     assert!(report.rust.incremental_index_median_ms.is_some());
     assert!(report.rust.query_p50_ms.is_some());
+    assert!(report.rust.cold_index_rss_bytes.is_some());
     assert!(report.rust.server_rss_bytes.is_some());
+    #[cfg(unix)]
+    {
+        assert!(report.rust.incremental_index_rss_bytes.is_some());
+        assert!(report.rust.server_peak_rss_bytes.is_some());
+    }
     assert_eq!(report.rust.query_samples_ms.len(), 12);
     assert!(report.corpus_files >= 14);
     assert_eq!(
@@ -32,7 +38,7 @@ fn perf_gate_smoke_runs_without_ts_baseline() {
             .iter()
             .filter(|check| check.status == "skipped")
             .count(),
-        4
+        5
     );
     assert!(report.checks.iter().all(|check| check.status != "fail"));
 }

@@ -337,6 +337,128 @@ pub struct CommandOutput {
     pub stdout: String,
     pub stderr: String,
     pub duration: Duration,
+    /// True peak resident set size of the child process (see
+    /// [`wait_child_with_rusage`]); `None` when unavailable.
+    pub peak_rss_bytes: Option<u64>,
+}
+
+/// Exit result of waiting on a child with an optional peak-RSS reading.
+#[derive(Debug, Clone, Copy)]
+pub struct ChildWait {
+    pub status: Option<std::process::ExitStatus>,
+    pub timed_out: bool,
+    /// Peak resident set size of this child in bytes (`ru_maxrss` normalized
+    /// to bytes). `None` when unavailable (non-Unix platforms).
+    pub peak_rss_bytes: Option<u64>,
+}
+
+/// Poll `child` until it exits or `timeout` elapses, killing and reaping it on
+/// timeout. On Unix the child is reaped with `wait4(2)` so `rusage.ru_maxrss`
+/// yields the true peak RSS of that child (not the parent's or a wrapper's).
+#[cfg(unix)]
+pub fn wait_child_with_rusage(
+    child: &mut std::process::Child,
+    timeout: Duration,
+) -> Result<ChildWait, String> {
+    use std::os::unix::process::ExitStatusExt;
+
+    let pid = child.id() as libc::pid_t;
+    let started = Instant::now();
+    let mut status: libc::c_int = 0;
+    let mut rusage: libc::rusage = unsafe { std::mem::zeroed() };
+    loop {
+        let rc = unsafe { libc::wait4(pid, &mut status, libc::WNOHANG, &mut rusage) };
+        if rc == pid {
+            return Ok(ChildWait {
+                status: Some(std::process::ExitStatus::from_raw(status)),
+                timed_out: false,
+                peak_rss_bytes: rusage_max_rss_bytes(&rusage),
+            });
+        }
+        if rc < 0 {
+            let err = std::io::Error::last_os_error();
+            if err.kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(format!("wait4 failed while waiting for child: {err}"));
+        }
+        if started.elapsed() >= timeout {
+            let _ = child.kill();
+            let mut kill_status: libc::c_int = 0;
+            let mut kill_rusage: libc::rusage = unsafe { std::mem::zeroed() };
+            let status = loop {
+                let rc = unsafe { libc::wait4(pid, &mut kill_status, 0, &mut kill_rusage) };
+                if rc == pid {
+                    break Some(std::process::ExitStatus::from_raw(kill_status));
+                }
+                if rc < 0 {
+                    let err = std::io::Error::last_os_error();
+                    if err.kind() == std::io::ErrorKind::Interrupted {
+                        continue;
+                    }
+                    break None;
+                }
+            };
+            return Ok(ChildWait {
+                status,
+                timed_out: true,
+                peak_rss_bytes: rusage_max_rss_bytes(&kill_rusage),
+            });
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// Non-Unix fallback: `std::process` has no child rusage, so peak RSS is
+/// unavailable (the command still runs with the same bounded timeout).
+#[cfg(not(unix))]
+pub fn wait_child_with_rusage(
+    child: &mut std::process::Child,
+    timeout: Duration,
+) -> Result<ChildWait, String> {
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                return Ok(ChildWait {
+                    status: Some(status),
+                    timed_out: false,
+                    peak_rss_bytes: None,
+                })
+            }
+            Ok(None) => {
+                if started.elapsed() >= timeout {
+                    let _ = child.kill();
+                    let status = child.wait().ok();
+                    return Ok(ChildWait {
+                        status,
+                        timed_out: true,
+                        peak_rss_bytes: None,
+                    });
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            Err(err) => return Err(format!("failed while waiting for command: {err}")),
+        }
+    }
+}
+
+/// Normalize `getrusage(2)` `ru_maxrss` to bytes: macOS reports bytes, Linux
+/// and the other Unix platforms report kilobytes.
+#[cfg(unix)]
+fn rusage_max_rss_bytes(rusage: &libc::rusage) -> Option<u64> {
+    let raw = rusage.ru_maxrss;
+    if raw <= 0 {
+        return None;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Some(raw as u64)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Some((raw as u64).saturating_mul(1024))
+    }
 }
 
 /// Run `cmd` with piped stdout/stderr and a wall-clock timeout; kill on expiry.
@@ -361,23 +483,16 @@ pub fn run_command(cmd: &mut Command, timeout: Duration) -> Result<CommandOutput
         buf
     });
 
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => {
-                if started.elapsed() >= timeout {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(format!(
-                        "command timed out after {} ms",
-                        timeout.as_millis()
-                    ));
-                }
-                std::thread::sleep(Duration::from_millis(2));
-            }
-            Err(e) => return Err(format!("failed while waiting for command: {e}")),
-        }
-    };
+    let wait = wait_child_with_rusage(&mut child, timeout)?;
+    if wait.timed_out {
+        return Err(format!(
+            "command timed out after {} ms",
+            timeout.as_millis()
+        ));
+    }
+    let status = wait
+        .status
+        .ok_or_else(|| "child exited without an exit status".to_string())?;
     let stdout = stdout_thread
         .join()
         .map_err(|_| "stdout reader thread panicked".to_string())?;
@@ -389,6 +504,7 @@ pub fn run_command(cmd: &mut Command, timeout: Duration) -> Result<CommandOutput
         stdout: String::from_utf8_lossy(&stdout).to_string(),
         stderr: String::from_utf8_lossy(&stderr).to_string(),
         duration: started.elapsed(),
+        peak_rss_bytes: wait.peak_rss_bytes,
     })
 }
 
@@ -467,5 +583,16 @@ mod tests {
         let canonical = fs::canonicalize(&path).unwrap();
         assert_eq!(resolve_rust_bin(Some(&path)).unwrap(), canonical);
         assert_eq!(resolve_release_rust_bin(Some(&path)).unwrap(), canonical);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_command_reports_child_peak_rss() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "exit 0"]);
+        let output = run_command(&mut cmd, Duration::from_secs(10)).unwrap();
+        assert!(output.status.success());
+        let peak = output.peak_rss_bytes.expect("rusage peak RSS on unix");
+        assert!(peak > 0, "peak RSS should be positive, got {peak}");
     }
 }
