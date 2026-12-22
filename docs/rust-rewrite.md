@@ -84,12 +84,19 @@ fleet, starting with this scaffold.
   unified `nodes` row of retained `symbol_id`s (so incoming edges from
   unchanged files survive), drops nodes of removed symbols (edges cascade) and
   refreshes that file's outgoing edges. Deleted/renamed/hidden files are pruned
-  from the index on the next run. Each persist stamps
-  `files.metadata.needsEdgeResolution=true`; the marker is cleared only after
-  edge resolution commits, so an interrupted run re-processes marked files
-  instead of skipping them. Files that are not valid UTF-8 fail cleanly
-  (`files_failed`, error recorded) so tree-sitter offsets and hash always
-  describe the exact bytes on disk.
+  from the index on the next run, but pruning is skipped when the walk was
+  incomplete (unreadable directory/entry, reported in `IndexReport.errors`).
+  Each persist stamps `files.metadata.needsEdgeResolution=true`; the marker is
+  cleared only after edge resolution commits, so an interrupted run
+  re-processes marked files instead of skipping them. `Store::delete_file`
+  removes entity rows and their unified nodes the TS way (null
+  `orm_associations.target_model_id` for the file's models, delete routes
+  whose `controller_symbol_id` belongs to the file, delete
+  `routes/components/migrations/orm_models/rn_screens` + nodes, then symbols,
+  file node and file row) so TS-populated databases prune without FK
+  violations. Files that are not valid UTF-8 fail cleanly (`files_failed`,
+  error recorded) so tree-sitter offsets and hash always describe the exact
+  bytes on disk.
 
 ---
 
