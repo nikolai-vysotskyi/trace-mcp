@@ -48,23 +48,56 @@ export function registerContextTools(server: McpServer, ctx: ServerContext): voi
         .max(100000)
         .optional()
         .describe('Max tokens (default 8000)'),
+      max_tokens: z
+        .number()
+        .int()
+        .min(100)
+        .max(100000)
+        .optional()
+        .describe('Alias for token_budget'),
+      focus: z
+        .enum(['symbols', 'balanced'])
+        .optional()
+        .describe(
+          '"symbols" (default) fits requested bodies first; "balanced" splits budget by group.',
+        ),
+      include_bodies: z
+        .boolean()
+        .optional()
+        .describe('Include full bodies (default true; false = signatures only).'),
       output_format: z
         .enum(['json', 'markdown'])
         .optional()
         .describe('Output format (default json).'),
     },
-    async ({ symbol_id, symbol_ids, fqn, include_callers, token_budget, output_format }) => {
+    async ({
+      symbol_id,
+      symbol_ids,
+      fqn,
+      include_callers,
+      token_budget,
+      max_tokens,
+      focus,
+      include_bodies,
+      output_format,
+    }) => {
       const ids = symbol_ids ?? (symbol_id ? [symbol_id] : []);
       const budgetState = {
         totalCalls: savings.getSessionStats().total_calls,
         totalRawTokens: savings.getSessionStats().total_raw_tokens,
       };
-      const adaptive = computeAdaptiveBudget('get_context_bundle', budgetState, token_budget);
+      const adaptive = computeAdaptiveBudget(
+        'get_context_bundle',
+        budgetState,
+        max_tokens ?? token_budget,
+      );
       const result = getContextBundle(store, projectRoot, {
         symbolIds: ids,
         fqn: fqn ?? undefined,
         includeCallers: include_callers ?? false,
         tokenBudget: adaptive.budget,
+        includeBodies: include_bodies ?? true,
+        focus: focus ?? 'symbols',
         outputFormat: output_format === 'markdown' ? 'markdown' : 'json',
       });
       if (result.isErr()) {

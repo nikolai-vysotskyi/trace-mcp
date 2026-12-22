@@ -1,17 +1,15 @@
 {
-  "generated_at": "2026-09-07T15:38:36.567Z",
+  "generated_at": "2026-12-22T13:44:29.657Z",
   "measured_build": {
-    "version": "3.23.0",
-    "commit": "3da60731"
+    "version": "3.48.1",
+    "commit": "e5ae1038"
   },
-  "total": 338,
+  "total": 244,
   "counts": {
-    "module:no_source": 65,
-    "symbol:full": 190,
-    "module:full": 50,
-    "symbol:no_source": 28,
-    "symbol:signature_only": 1,
-    "symbol:dropped": 4
+    "module:no_source": 61,
+    "symbol:full": 174,
+    "module:full": 7,
+    "symbol:no_source": 2
   },
   "rows": [
     {
@@ -81,18 +79,18 @@
     {
       "repo": "honojs/hono",
       "number": 5239,
-      "symbol_id": "src/middleware/etag/index.test.ts::__module__#namespace",
-      "kind": "namespace",
-      "detail": "full",
-      "module_level": true
-    },
-    {
-      "repo": "honojs/hono",
-      "number": 5239,
       "symbol_id": "src/middleware/etag/index.test.ts::createPatternedBody#function",
       "kind": "function",
       "detail": "full",
       "module_level": false
+    },
+    {
+      "repo": "honojs/hono",
+      "number": 5239,
+      "symbol_id": "src/middleware/etag/index.test.ts::__module__#namespace",
+      "kind": "namespace",
+      "detail": "no_source",
+      "module_level": true
     },
     {
       "repo": "honojs/hono",
@@ -117,14 +115,6 @@
       "kind": "namespace",
       "detail": "no_source",
       "module_level": true
-    },
-    {
-      "repo": "honojs/hono",
-      "number": 5268,
-      "symbol_id": "src/request.ts::HonoRequest#class",
-      "kind": "class",
-      "detail": "full",
-      "module_level": false
     },
     {
       "repo": "honojs/hono",
@@ -179,7 +169,7 @@
       "number": 5236,
       "symbol_id": "src/router/trie-router/node.ts::__module__#namespace",
       "kind": "namespace",
-      "detail": "full",
+      "detail": "no_source",
       "module_level": true
     },
     {
@@ -283,7 +273,7 @@
       "number": 5250,
       "symbol_id": "src/middleware/csrf/index.test.ts::__module__#namespace",
       "kind": "namespace",
-      "detail": "full",
+      "detail": "no_source",
       "module_level": true
     },
     {
@@ -315,21 +305,13 @@
       "number": 11172,
       "symbol_id": "lib/core/Axios.js::__module__#namespace",
       "kind": "namespace",
-      "detail": "full",
+      "detail": "no_source",
       "module_level": true
     },
     {
       "repo": "axios/axios",
       "number": 11172,
       "symbol_id": "lib/core/dispatchRequest.js::__module__#namespace",
-      "kind": "namespace",
-      "detail": "full",
-      "module_level": true
-    },
-    {
-      "repo": "axios/axios",
-      "number": 11172,
-      "symbol_id": "lib/helpers/shouldBypassProxy.js::__module__#namespace",
       "kind": "namespace",
       "detail": "no_source",
       "module_level": true
@@ -417,7 +399,7 @@
     {
       "repo": "axios/axios",
       "number": 11172,
-      "symbol_id": "lib/helpers/toFormData.js::__module__#namespace",
+      "symbol_id": "lib/helpers/shouldBypassProxy.js::__module__#namespace",
       "kind": "namespace",
       "detail": "no_source",
       "module_level": true
@@ -435,7 +417,7 @@
       "number": 11172,
       "symbol_id": "lib/helpers/toFormData.js::toFormData#function",
       "kind": "function",
-      "detail": "no_source",
+      "detail": "full",
       "module_level": false
     },
     {
@@ -465,14 +447,6 @@
     {
       "repo": "axios/axios",
       "number": 11118,
-      "symbol_id": "lib/core/InterceptorManager.js::__module__#namespace",
-      "kind": "namespace",
-      "detail": "full",
-      "module_level": true
-    },
-    {
-      "repo": "axios/axios",
-      "number": 11118,
       "symbol_id": "lib/core/InterceptorManager.js::countHandlers#function",
       "kind": "function",
       "detail": "full",
@@ -497,14 +471,6 @@
     {
       "repo": "axios/axios",
       "number": 11118,
-      "symbol_id": "lib/core/InterceptorManager.js::InterceptorManager#class",
-      "kind": "class",
-      "detail": "full",
-      "module_level": false
-    },
-    {
-      "repo": "axios/axios",
-      "number": 11118,
       "symbol_id": "lib/core/InterceptorManager.js::InterceptorManager::use#method",
       "kind": "method",
       "detail": "full",
@@ -523,14 +489,6 @@
       "number": 11118,
       "symbol_id": "tests/unit/core/InterceptorManager.test.js::__module__#namespace",
       "kind": "namespace",
-      "detail": "full",
-      "module_level": true
-    },
-    {
-      "repo": "axios/axios",
-      "number": 11119,
-      "symbol_id": "README.md::README#namespace",
-      "kind": "namespace",
       "detail": "no_source",
       "module_level": true
     },
@@ -545,26 +503,10 @@
     {
       "repo": "axios/axios",
       "number": 11096,
-      "symbol_id": "PRE_RELEASE_CHANGELOG.md::PRE_RELEASE_CHANGELOG#namespace",
-      "kind": "namespace",
-      "detail": "full",
-      "module_level": true
-    },
-    {
-      "repo": "axios/axios",
-      "number": 11096,
       "symbol_id": "PRE_RELEASE_CHANGELOG.md::PRE_RELEASE_CHANGELOG#Bug Fixes#class",
       "kind": "heading",
       "detail": "full",
       "module_level": false
-    },
-    {
-      "repo": "axios/axios",
-      "number": 11096,
-      "symbol_id": "lib/adapters/http.js::__module__#namespace",
-      "kind": "namespace",
-      "detail": "no_source",
-      "module_level": true
     },
     {
       "repo": "axios/axios",
@@ -585,18 +527,18 @@
     {
       "repo": "axios/axios",
       "number": 11096,
-      "symbol_id": "lib/core/Axios.js::__module__#namespace",
+      "symbol_id": "lib/adapters/http.js::__module__#namespace",
       "kind": "namespace",
-      "detail": "full",
+      "detail": "no_source",
       "module_level": true
     },
     {
       "repo": "axios/axios",
       "number": 11096,
-      "symbol_id": "lib/core/Axios.js::Axios#class",
-      "kind": "class",
-      "detail": "full",
-      "module_level": false
+      "symbol_id": "lib/core/Axios.js::__module__#namespace",
+      "kind": "namespace",
+      "detail": "no_source",
+      "module_level": true
     },
     {
       "repo": "axios/axios",
@@ -611,7 +553,7 @@
       "number": 11096,
       "symbol_id": "lib/core/mergeConfig.js::mergeConfig#function",
       "kind": "function",
-      "detail": "no_source",
+      "detail": "full",
       "module_level": false
     },
     {
@@ -649,14 +591,6 @@
     {
       "repo": "axios/axios",
       "number": 11087,
-      "symbol_id": "PRE_RELEASE_CHANGELOG.md::PRE_RELEASE_CHANGELOG#namespace",
-      "kind": "namespace",
-      "detail": "full",
-      "module_level": true
-    },
-    {
-      "repo": "axios/axios",
-      "number": 11087,
       "symbol_id": "PRE_RELEASE_CHANGELOG.md::PRE_RELEASE_CHANGELOG#Unreleased#class",
       "kind": "heading",
       "detail": "full",
@@ -669,14 +603,6 @@
       "kind": "heading",
       "detail": "full",
       "module_level": false
-    },
-    {
-      "repo": "axios/axios",
-      "number": 11087,
-      "symbol_id": "lib/core/InterceptorManager.js::__module__#namespace",
-      "kind": "namespace",
-      "detail": "full",
-      "module_level": true
     },
     {
       "repo": "axios/axios",
@@ -747,7 +673,7 @@
       "number": 11087,
       "symbol_id": "tests/browser/adapter.browser.test.js::__module__#namespace",
       "kind": "namespace",
-      "detail": "full",
+      "detail": "no_source",
       "module_level": true
     },
     {
@@ -763,15 +689,7 @@
       "number": 11087,
       "symbol_id": "tests/unit/core/InterceptorManager.test.js::__module__#namespace",
       "kind": "namespace",
-      "detail": "full",
-      "module_level": true
-    },
-    {
-      "repo": "axios/axios",
-      "number": 11121,
-      "symbol_id": "PRE_RELEASE_CHANGELOG.md::PRE_RELEASE_CHANGELOG#namespace",
-      "kind": "namespace",
-      "detail": "full",
+      "detail": "no_source",
       "module_level": true
     },
     {
@@ -781,14 +699,6 @@
       "kind": "heading",
       "detail": "full",
       "module_level": false
-    },
-    {
-      "repo": "axios/axios",
-      "number": 11121,
-      "symbol_id": "PRE_RELEASE_DOCS.md::PRE_RELEASE_DOCS#namespace",
-      "kind": "namespace",
-      "detail": "no_source",
-      "module_level": true
     },
     {
       "repo": "axios/axios",
@@ -841,22 +751,6 @@
     {
       "repo": "axios/axios",
       "number": 11121,
-      "symbol_id": "tests/browser/progress.browser.test.js::__module__#namespace",
-      "kind": "namespace",
-      "detail": "no_source",
-      "module_level": true
-    },
-    {
-      "repo": "axios/axios",
-      "number": 11121,
-      "symbol_id": "tests/browser/progress.browser.test.js::ProgressEventTarget#class",
-      "kind": "class",
-      "detail": "full",
-      "module_level": false
-    },
-    {
-      "repo": "axios/axios",
-      "number": 11121,
       "symbol_id": "tests/browser/progress.browser.test.js::ProgressEventTarget::constructor#method",
       "kind": "method",
       "detail": "full",
@@ -873,16 +767,16 @@
     {
       "repo": "axios/axios",
       "number": 11121,
-      "symbol_id": "tests/browser/progress.browser.test.js::MockXMLHttpRequest#class",
-      "kind": "class",
+      "symbol_id": "tests/browser/progress.browser.test.js::MockXMLHttpRequest::constructor#method",
+      "kind": "method",
       "detail": "full",
       "module_level": false
     },
     {
       "repo": "axios/axios",
       "number": 11121,
-      "symbol_id": "tests/browser/progress.browser.test.js::MockXMLHttpRequest::constructor#method",
-      "kind": "method",
+      "symbol_id": "tests/browser/progress.browser.test.js::MockXMLHttpRequest#class",
+      "kind": "class",
       "detail": "full",
       "module_level": false
     },
@@ -921,6 +815,14 @@
     {
       "repo": "axios/axios",
       "number": 11121,
+      "symbol_id": "tests/browser/progress.browser.test.js::__module__#namespace",
+      "kind": "namespace",
+      "detail": "no_source",
+      "module_level": true
+    },
+    {
+      "repo": "axios/axios",
+      "number": 11121,
       "symbol_id": "tests/unit/helpers/progressEventReducer.test.js::__module__#namespace",
       "kind": "namespace",
       "detail": "no_source",
@@ -930,14 +832,6 @@
       "repo": "axios/axios",
       "number": 11121,
       "symbol_id": "tests/unit/helpers/throttle.test.js::__module__#namespace",
-      "kind": "namespace",
-      "detail": "full",
-      "module_level": true
-    },
-    {
-      "repo": "axios/axios",
-      "number": 11094,
-      "symbol_id": "PRE_RELEASE_CHANGELOG.md::PRE_RELEASE_CHANGELOG#namespace",
       "kind": "namespace",
       "detail": "full",
       "module_level": true
@@ -955,7 +849,7 @@
       "number": 11094,
       "symbol_id": "lib/adapters/xhr.js::__module__#namespace",
       "kind": "namespace",
-      "detail": "full",
+      "detail": "no_source",
       "module_level": true
     },
     {
@@ -973,22 +867,6 @@
       "kind": "namespace",
       "detail": "no_source",
       "module_level": true
-    },
-    {
-      "repo": "axios/axios",
-      "number": 11094,
-      "symbol_id": "tests/unit/adapters/xhr.test.js::__module__#namespace",
-      "kind": "namespace",
-      "detail": "full",
-      "module_level": true
-    },
-    {
-      "repo": "axios/axios",
-      "number": 11094,
-      "symbol_id": "tests/unit/adapters/xhr.test.js::StubXMLHttpRequest#class",
-      "kind": "class",
-      "detail": "full",
-      "module_level": false
     },
     {
       "repo": "axios/axios",
@@ -1048,33 +926,17 @@
     },
     {
       "repo": "axios/axios",
-      "number": 11109,
-      "symbol_id": "PRE_RELEASE_CHANGELOG.md::PRE_RELEASE_CHANGELOG#namespace",
-      "kind": "namespace",
-      "detail": "full",
-      "module_level": true
-    },
-    {
-      "repo": "axios/axios",
-      "number": 11109,
-      "symbol_id": "PRE_RELEASE_CHANGELOG.md::PRE_RELEASE_CHANGELOG#Bug Fixes#class",
-      "kind": "heading",
+      "number": 11094,
+      "symbol_id": "tests/unit/adapters/xhr.test.js::StubXMLHttpRequest#class",
+      "kind": "class",
       "detail": "full",
       "module_level": false
     },
     {
       "repo": "axios/axios",
       "number": 11109,
-      "symbol_id": "lib/core/Axios.js::__module__#namespace",
-      "kind": "namespace",
-      "detail": "full",
-      "module_level": true
-    },
-    {
-      "repo": "axios/axios",
-      "number": 11109,
-      "symbol_id": "lib/core/Axios.js::Axios#class",
-      "kind": "class",
+      "symbol_id": "PRE_RELEASE_CHANGELOG.md::PRE_RELEASE_CHANGELOG#Bug Fixes#class",
+      "kind": "heading",
       "detail": "full",
       "module_level": false
     },
@@ -1090,14 +952,6 @@
       "repo": "axios/axios",
       "number": 11109,
       "symbol_id": "tests/unit/core/Axios.test.js::__module__#namespace",
-      "kind": "namespace",
-      "detail": "full",
-      "module_level": true
-    },
-    {
-      "repo": "axios/axios",
-      "number": 11078,
-      "symbol_id": "docs/pages/advanced/config-defaults.md::config-defaults#namespace",
       "kind": "namespace",
       "detail": "full",
       "module_level": true
@@ -1123,15 +977,7 @@
       "number": 11039,
       "symbol_id": "tests/unit/helpers/progressEventReducer.test.js::__module__#namespace",
       "kind": "namespace",
-      "detail": "full",
-      "module_level": true
-    },
-    {
-      "repo": "axios/axios",
-      "number": 11035,
-      "symbol_id": "PRE_RELEASE_CHANGELOG.md::PRE_RELEASE_CHANGELOG#namespace",
-      "kind": "namespace",
-      "detail": "full",
+      "detail": "no_source",
       "module_level": true
     },
     {
@@ -1161,26 +1007,10 @@
     {
       "repo": "axios/axios",
       "number": 11073,
-      "symbol_id": "sandbox/server.js::__module__#namespace",
-      "kind": "namespace",
-      "detail": "full",
-      "module_level": true
-    },
-    {
-      "repo": "axios/axios",
-      "number": 11073,
       "symbol_id": "sandbox/server.js::requestHandler#function",
       "kind": "function",
       "detail": "full",
       "module_level": false
-    },
-    {
-      "repo": "expressjs/express",
-      "number": 7390,
-      "symbol_id": "History.md::History#namespace",
-      "kind": "namespace",
-      "detail": "no_source",
-      "module_level": true
     },
     {
       "repo": "expressjs/express",
@@ -1203,7 +1033,7 @@
       "number": 7265,
       "symbol_id": "lib/request.js::__module__#namespace",
       "kind": "namespace",
-      "detail": "full",
+      "detail": "no_source",
       "module_level": true
     },
     {
@@ -1226,14 +1056,6 @@
       "repo": "expressjs/express",
       "number": 5555,
       "symbol_id": "test/res.location.js::__module__#namespace",
-      "kind": "namespace",
-      "detail": "full",
-      "module_level": true
-    },
-    {
-      "repo": "expressjs/express",
-      "number": 4893,
-      "symbol_id": "History.md::History#namespace",
       "kind": "namespace",
       "detail": "no_source",
       "module_level": true
@@ -1267,7 +1089,7 @@
       "number": 4893,
       "symbol_id": "lib/response.js::__module__#namespace",
       "kind": "namespace",
-      "detail": "full",
+      "detail": "no_source",
       "module_level": true
     },
     {
@@ -1281,26 +1103,10 @@
     {
       "repo": "expressjs/express",
       "number": 7159,
-      "symbol_id": "Readme.md::Readme#namespace",
-      "kind": "namespace",
-      "detail": "full",
-      "module_level": true
-    },
-    {
-      "repo": "expressjs/express",
-      "number": 7159,
       "symbol_id": "Readme.md::Readme#Installation#class",
       "kind": "heading",
       "detail": "full",
       "module_level": false
-    },
-    {
-      "repo": "expressjs/express",
-      "number": 7029,
-      "symbol_id": "Readme.md::Readme#namespace",
-      "kind": "namespace",
-      "detail": "full",
-      "module_level": true
     },
     {
       "repo": "expressjs/express",
@@ -1315,7 +1121,7 @@
       "number": 6088,
       "symbol_id": "lib/request.js::__module__#namespace",
       "kind": "namespace",
-      "detail": "full",
+      "detail": "no_source",
       "module_level": true
     },
     {
@@ -1331,7 +1137,7 @@
       "number": 6274,
       "symbol_id": "examples/search/index.js::__module__#namespace",
       "kind": "namespace",
-      "detail": "full",
+      "detail": "no_source",
       "module_level": true
     },
     {
@@ -1345,34 +1151,10 @@
     {
       "repo": "psf/requests",
       "number": 6806,
-      "symbol_id": "src/requests/adapters.py::<module>#function",
-      "kind": "function",
-      "detail": "no_source",
-      "module_level": true
-    },
-    {
-      "repo": "psf/requests",
-      "number": 6806,
-      "symbol_id": "src/requests/adapters.py::HTTPAdapter#class",
-      "kind": "class",
-      "detail": "no_source",
-      "module_level": false
-    },
-    {
-      "repo": "psf/requests",
-      "number": 6806,
       "symbol_id": "src/requests/adapters.py::HTTPAdapter::build_connection_pool_key_attributes#method",
       "kind": "method",
       "detail": "full",
       "module_level": false
-    },
-    {
-      "repo": "psf/requests",
-      "number": 6951,
-      "symbol_id": "docs/conf.py::<module>#function",
-      "kind": "function",
-      "detail": "full",
-      "module_level": true
     },
     {
       "repo": "psf/requests",
@@ -1395,16 +1177,8 @@
       "number": 7431,
       "symbol_id": "src/requests/_types.py::<module>#function",
       "kind": "function",
-      "detail": "full",
+      "detail": "no_source",
       "module_level": true
-    },
-    {
-      "repo": "psf/requests",
-      "number": 7431,
-      "symbol_id": "src/requests/models.py::Request#class",
-      "kind": "class",
-      "detail": "full",
-      "module_level": false
     },
     {
       "repo": "psf/requests",
@@ -1433,26 +1207,10 @@
     {
       "repo": "psf/requests",
       "number": 7431,
-      "symbol_id": "src/requests/sessions.py::Session#class",
-      "kind": "class",
-      "detail": "no_source",
-      "module_level": false
-    },
-    {
-      "repo": "psf/requests",
-      "number": 7431,
       "symbol_id": "src/requests/sessions.py::Session::request#method",
       "kind": "method",
       "detail": "full",
       "module_level": false
-    },
-    {
-      "repo": "psf/requests",
-      "number": 6963,
-      "symbol_id": "src/requests/utils.py::<module>#function",
-      "kind": "function",
-      "detail": "no_source",
-      "module_level": true
     },
     {
       "repo": "psf/requests",
@@ -1473,24 +1231,8 @@
     {
       "repo": "psf/requests",
       "number": 6963,
-      "symbol_id": "tests/test_utils.py::TestGetNetrcAuth#class",
-      "kind": "class",
-      "detail": "full",
-      "module_level": false
-    },
-    {
-      "repo": "psf/requests",
-      "number": 6963,
       "symbol_id": "tests/test_utils.py::TestGetNetrcAuth::test_works#method",
       "kind": "method",
-      "detail": "full",
-      "module_level": false
-    },
-    {
-      "repo": "psf/requests",
-      "number": 6963,
-      "symbol_id": "tests/test_utils.py::TestGetNetrcAuth.test_works#function",
-      "kind": "function",
       "detail": "full",
       "module_level": false
     },
@@ -1505,23 +1247,7 @@
     {
       "repo": "psf/requests",
       "number": 6963,
-      "symbol_id": "tests/test_utils.py::TestGetNetrcAuth.test_not_vulnerable_to_bad_url_parsing#function",
-      "kind": "function",
-      "detail": "full",
-      "module_level": false
-    },
-    {
-      "repo": "psf/requests",
-      "number": 6963,
       "symbol_id": "tests/test_utils.py::TestToKeyValList#class",
-      "kind": "class",
-      "detail": "full",
-      "module_level": false
-    },
-    {
-      "repo": "psf/requests",
-      "number": 7502,
-      "symbol_id": "src/requests/models.py::RequestEncodingMixin#class",
       "kind": "class",
       "detail": "full",
       "module_level": false
@@ -1537,32 +1263,8 @@
     {
       "repo": "psf/requests",
       "number": 7502,
-      "symbol_id": "tests/test_requests.py::<module>#function",
-      "kind": "function",
-      "detail": "no_source",
-      "module_level": true
-    },
-    {
-      "repo": "psf/requests",
-      "number": 7502,
-      "symbol_id": "tests/test_requests.py::TestRequests#class",
-      "kind": "class",
-      "detail": "no_source",
-      "module_level": false
-    },
-    {
-      "repo": "psf/requests",
-      "number": 7502,
       "symbol_id": "tests/test_requests.py::TestRequests::test_post_named_tempfile#method",
       "kind": "method",
-      "detail": "full",
-      "module_level": false
-    },
-    {
-      "repo": "psf/requests",
-      "number": 7502,
-      "symbol_id": "tests/test_requests.py::TestRequests.test_post_named_tempfile#function",
-      "kind": "function",
       "detail": "full",
       "module_level": false
     },
@@ -1576,27 +1278,11 @@
     },
     {
       "repo": "psf/requests",
-      "number": 7502,
-      "symbol_id": "tests/test_requests.py::TestRequests.test_unicode_multipart_post#function",
-      "kind": "function",
-      "detail": "full",
-      "module_level": false
-    },
-    {
-      "repo": "psf/requests",
       "number": 7425,
       "symbol_id": "src/requests/_types.py::<module>#function",
       "kind": "function",
-      "detail": "full",
-      "module_level": true
-    },
-    {
-      "repo": "psf/requests",
-      "number": 7425,
-      "symbol_id": "src/requests/sessions.py::Session#class",
-      "kind": "class",
       "detail": "no_source",
-      "module_level": false
+      "module_level": true
     },
     {
       "repo": "psf/requests",
@@ -1604,14 +1290,6 @@
       "symbol_id": "src/requests/sessions.py::Session::request#method",
       "kind": "method",
       "detail": "full",
-      "module_level": false
-    },
-    {
-      "repo": "psf/requests",
-      "number": 7395,
-      "symbol_id": "src/requests/adapters.py::HTTPAdapter#class",
-      "kind": "class",
-      "detail": "no_source",
       "module_level": false
     },
     {
@@ -1625,22 +1303,6 @@
     {
       "repo": "psf/requests",
       "number": 7395,
-      "symbol_id": "tests/test_requests.py::<module>#function",
-      "kind": "function",
-      "detail": "no_source",
-      "module_level": true
-    },
-    {
-      "repo": "psf/requests",
-      "number": 7395,
-      "symbol_id": "tests/test_requests.py::TestRequests#class",
-      "kind": "class",
-      "detail": "no_source",
-      "module_level": false
-    },
-    {
-      "repo": "psf/requests",
-      "number": 7395,
       "symbol_id": "tests/test_requests.py::TestRequests::test_errors#method",
       "kind": "method",
       "detail": "full",
@@ -1648,49 +1310,9 @@
     },
     {
       "repo": "psf/requests",
-      "number": 7395,
-      "symbol_id": "tests/test_requests.py::TestRequests.test_errors#function",
-      "kind": "function",
-      "detail": "full",
-      "module_level": false
-    },
-    {
-      "repo": "psf/requests",
-      "number": 7371,
-      "symbol_id": "tests/test_requests.py::<module>#function",
-      "kind": "function",
-      "detail": "no_source",
-      "module_level": true
-    },
-    {
-      "repo": "psf/requests",
-      "number": 7371,
-      "symbol_id": "tests/test_requests.py::TestRequests#class",
-      "kind": "class",
-      "detail": "no_source",
-      "module_level": false
-    },
-    {
-      "repo": "psf/requests",
       "number": 7371,
       "symbol_id": "tests/test_requests.py::TestRequests::test_basicauth_with_netrc_leak#method",
       "kind": "method",
-      "detail": "full",
-      "module_level": false
-    },
-    {
-      "repo": "psf/requests",
-      "number": 7371,
-      "symbol_id": "tests/test_requests.py::TestRequests.test_basicauth_with_netrc_leak#function",
-      "kind": "function",
-      "detail": "full",
-      "module_level": false
-    },
-    {
-      "repo": "psf/requests",
-      "number": 7433,
-      "symbol_id": "src/requests/models.py::PreparedRequest#class",
-      "kind": "class",
       "detail": "full",
       "module_level": false
     },
@@ -1705,32 +1327,8 @@
     {
       "repo": "psf/requests",
       "number": 7433,
-      "symbol_id": "tests/test_requests.py::<module>#function",
-      "kind": "function",
-      "detail": "no_source",
-      "module_level": true
-    },
-    {
-      "repo": "psf/requests",
-      "number": 7433,
-      "symbol_id": "tests/test_requests.py::TestRequests#class",
-      "kind": "class",
-      "detail": "no_source",
-      "module_level": false
-    },
-    {
-      "repo": "psf/requests",
-      "number": 7433,
       "symbol_id": "tests/test_requests.py::TestRequests::test_getattr_proxy_stream_follows_redirect#method",
       "kind": "method",
-      "detail": "full",
-      "module_level": false
-    },
-    {
-      "repo": "psf/requests",
-      "number": 7433,
-      "symbol_id": "tests/test_requests.py::TestRequests.test_getattr_proxy_stream_follows_redirect#function",
-      "kind": "function",
       "detail": "full",
       "module_level": false
     },
@@ -1746,14 +1344,6 @@
       "repo": "psf/requests",
       "number": 7306,
       "symbol_id": "pyproject.toml::project.optional-dependencies#namespace",
-      "kind": "namespace",
-      "detail": "full",
-      "module_level": true
-    },
-    {
-      "repo": "psf/requests",
-      "number": 7306,
-      "symbol_id": "pyproject.toml::dependency-groups#namespace",
       "kind": "namespace",
       "detail": "full",
       "module_level": true
@@ -1777,24 +1367,8 @@
     {
       "repo": "pallets/flask",
       "number": 6096,
-      "symbol_id": "src/flask/app.py::Flask#class",
-      "kind": "class",
-      "detail": "no_source",
-      "module_level": false
-    },
-    {
-      "repo": "pallets/flask",
-      "number": 6096,
       "symbol_id": "src/flask/app.py::Flask::run#method",
       "kind": "method",
-      "detail": "full",
-      "module_level": false
-    },
-    {
-      "repo": "pallets/flask",
-      "number": 6096,
-      "symbol_id": "src/flask/testing.py::FlaskClient#class",
-      "kind": "class",
       "detail": "full",
       "module_level": false
     },
@@ -1809,23 +1383,7 @@
     {
       "repo": "pallets/flask",
       "number": 6096,
-      "symbol_id": "tests/test_basic.py::<module>#function",
-      "kind": "function",
-      "detail": "no_source",
-      "module_level": true
-    },
-    {
-      "repo": "pallets/flask",
-      "number": 6096,
       "symbol_id": "tests/test_basic.py::test_run_from_config#function",
-      "kind": "function",
-      "detail": "full",
-      "module_level": false
-    },
-    {
-      "repo": "pallets/flask",
-      "number": 6096,
-      "symbol_id": "tests/test_testing.py::test_session_transaction_ipv6#function",
       "kind": "function",
       "detail": "full",
       "module_level": false
@@ -1844,22 +1402,6 @@
       "symbol_id": "tests/test_testing.py::test_session_transactions_no_null_sessions#function",
       "kind": "function",
       "detail": "full",
-      "module_level": false
-    },
-    {
-      "repo": "pallets/flask",
-      "number": 5917,
-      "symbol_id": "src/flask/sansio/app.py::<module>#function",
-      "kind": "function",
-      "detail": "no_source",
-      "module_level": true
-    },
-    {
-      "repo": "pallets/flask",
-      "number": 5917,
-      "symbol_id": "src/flask/sansio/app.py::App#class",
-      "kind": "class",
-      "detail": "no_source",
       "module_level": false
     },
     {
@@ -1889,7 +1431,7 @@
     {
       "repo": "pallets/flask",
       "number": 5917,
-      "symbol_id": "tests/test_basic.py::test_provide_automatic_options_attr_enable#function",
+      "symbol_id": "tests/test_basic.py::test_provide_automatic_options_attr_enable::index#function",
       "kind": "function",
       "detail": "full",
       "module_level": false
@@ -1897,7 +1439,7 @@
     {
       "repo": "pallets/flask",
       "number": 5917,
-      "symbol_id": "tests/test_basic.py::test_provide_automatic_options_attr_enable::index#function",
+      "symbol_id": "tests/test_basic.py::test_provide_automatic_options_attr_enable#function",
       "kind": "function",
       "detail": "full",
       "module_level": false
@@ -1937,14 +1479,6 @@
     {
       "repo": "pallets/flask",
       "number": 5917,
-      "symbol_id": "tests/test_blueprints.py::test_default_static_max_age#function",
-      "kind": "function",
-      "detail": "full",
-      "module_level": false
-    },
-    {
-      "repo": "pallets/flask",
-      "number": 5917,
       "symbol_id": "tests/test_blueprints.py::test_default_static_max_age::MyBlueprint#class",
       "kind": "class",
       "detail": "full",
@@ -1953,16 +1487,8 @@
     {
       "repo": "pallets/flask",
       "number": 5917,
-      "symbol_id": "tests/test_cli.py::<module>#function",
+      "symbol_id": "tests/test_blueprints.py::test_default_static_max_age#function",
       "kind": "function",
-      "detail": "no_source",
-      "module_level": true
-    },
-    {
-      "repo": "pallets/flask",
-      "number": 5917,
-      "symbol_id": "tests/test_cli.py::TestRoutes#class",
-      "kind": "class",
       "detail": "full",
       "module_level": false
     },
@@ -1977,24 +1503,8 @@
     {
       "repo": "pallets/flask",
       "number": 5917,
-      "symbol_id": "tests/test_cli.py::TestRoutes.test_sort#function",
-      "kind": "function",
-      "detail": "full",
-      "module_level": false
-    },
-    {
-      "repo": "pallets/flask",
-      "number": 5917,
       "symbol_id": "tests/test_cli.py::TestRoutes::test_all_methods#method",
       "kind": "method",
-      "detail": "full",
-      "module_level": false
-    },
-    {
-      "repo": "pallets/flask",
-      "number": 5917,
-      "symbol_id": "tests/test_cli.py::TestRoutes.test_all_methods#function",
-      "kind": "function",
       "detail": "full",
       "module_level": false
     },
@@ -2017,14 +1527,6 @@
     {
       "repo": "pallets/flask",
       "number": 5917,
-      "symbol_id": "tests/test_views.py::test_view_provide_automatic_options_attr_enable#function",
-      "kind": "function",
-      "detail": "full",
-      "module_level": false
-    },
-    {
-      "repo": "pallets/flask",
-      "number": 5917,
       "symbol_id": "tests/test_views.py::test_view_provide_automatic_options_attr_enable::Index#class",
       "kind": "class",
       "detail": "full",
@@ -2033,7 +1535,7 @@
     {
       "repo": "pallets/flask",
       "number": 5917,
-      "symbol_id": "tests/test_views.py::test_provide_automatic_options_method_disable#function",
+      "symbol_id": "tests/test_views.py::test_view_provide_automatic_options_attr_enable#function",
       "kind": "function",
       "detail": "full",
       "module_level": false
@@ -2049,6 +1551,14 @@
     {
       "repo": "pallets/flask",
       "number": 5917,
+      "symbol_id": "tests/test_views.py::test_provide_automatic_options_method_disable#function",
+      "kind": "function",
+      "detail": "full",
+      "module_level": false
+    },
+    {
+      "repo": "pallets/flask",
+      "number": 5917,
       "symbol_id": "tests/test_views.py::test_endpoint_override#function",
       "kind": "function",
       "detail": "full",
@@ -2057,32 +1567,8 @@
     {
       "repo": "pallets/flask",
       "number": 5808,
-      "symbol_id": "src/flask/sansio/app.py::<module>#function",
-      "kind": "function",
-      "detail": "no_source",
-      "module_level": true
-    },
-    {
-      "repo": "pallets/flask",
-      "number": 5808,
-      "symbol_id": "src/flask/sansio/app.py::App#class",
-      "kind": "class",
-      "detail": "no_source",
-      "module_level": false
-    },
-    {
-      "repo": "pallets/flask",
-      "number": 5808,
       "symbol_id": "src/flask/sansio/app.py::App::select_jinja_autoescape#method",
       "kind": "method",
-      "detail": "full",
-      "module_level": false
-    },
-    {
-      "repo": "pallets/flask",
-      "number": 5647,
-      "symbol_id": "src/flask/testing.py::FlaskCliRunner#class",
-      "kind": "class",
       "detail": "full",
       "module_level": false
     },
@@ -2121,14 +1607,6 @@
     {
       "repo": "pallets/flask",
       "number": 5620,
-      "symbol_id": "src/flask/app.py::Flask#class",
-      "kind": "class",
-      "detail": "no_source",
-      "module_level": false
-    },
-    {
-      "repo": "pallets/flask",
-      "number": 5620,
       "symbol_id": "src/flask/app.py::Flask::open_resource#method",
       "kind": "method",
       "detail": "full",
@@ -2145,32 +1623,8 @@
     {
       "repo": "pallets/flask",
       "number": 5620,
-      "symbol_id": "src/flask/blueprints.py::Blueprint#class",
-      "kind": "class",
-      "detail": "full",
-      "module_level": false
-    },
-    {
-      "repo": "pallets/flask",
-      "number": 5620,
       "symbol_id": "src/flask/blueprints.py::Blueprint::open_resource#method",
       "kind": "method",
-      "detail": "full",
-      "module_level": false
-    },
-    {
-      "repo": "pallets/flask",
-      "number": 5620,
-      "symbol_id": "src/flask/cli.py::<module>#function",
-      "kind": "function",
-      "detail": "no_source",
-      "module_level": true
-    },
-    {
-      "repo": "pallets/flask",
-      "number": 5620,
-      "symbol_id": "src/flask/cli.py::ScriptInfo#class",
-      "kind": "class",
       "detail": "full",
       "module_level": false
     },
@@ -2180,14 +1634,6 @@
       "symbol_id": "src/flask/cli.py::ScriptInfo::load_app#method",
       "kind": "method",
       "detail": "full",
-      "module_level": false
-    },
-    {
-      "repo": "pallets/flask",
-      "number": 5620,
-      "symbol_id": "src/flask/cli.py::FlaskGroup#class",
-      "kind": "class",
-      "detail": "no_source",
       "module_level": false
     },
     {
@@ -2211,7 +1657,7 @@
       "number": 5620,
       "symbol_id": "src/flask/cli.py::run_command#function",
       "kind": "function",
-      "detail": "no_source",
+      "detail": "full",
       "module_level": false
     },
     {
@@ -2219,23 +1665,7 @@
       "number": 5620,
       "symbol_id": "src/flask/helpers.py::get_root_path#function",
       "kind": "function",
-      "detail": "no_source",
-      "module_level": false
-    },
-    {
-      "repo": "pallets/flask",
-      "number": 5620,
-      "symbol_id": "src/flask/sansio/app.py::<module>#function",
-      "kind": "function",
-      "detail": "no_source",
-      "module_level": true
-    },
-    {
-      "repo": "pallets/flask",
-      "number": 5620,
-      "symbol_id": "src/flask/sansio/app.py::App#class",
-      "kind": "class",
-      "detail": "no_source",
+      "detail": "full",
       "module_level": false
     },
     {
@@ -2243,15 +1673,7 @@
       "number": 5620,
       "symbol_id": "src/flask/sansio/app.py::App::add_url_rule#method",
       "kind": "method",
-      "detail": "no_source",
-      "module_level": false
-    },
-    {
-      "repo": "pallets/flask",
-      "number": 5620,
-      "symbol_id": "src/flask/testing.py::EnvironBuilder#class",
-      "kind": "class",
-      "detail": "no_source",
+      "detail": "full",
       "module_level": false
     },
     {
@@ -2265,25 +1687,9 @@
     {
       "repo": "pallets/flask",
       "number": 5620,
-      "symbol_id": "src/flask/views.py::<module>#function",
-      "kind": "function",
-      "detail": "no_source",
-      "module_level": true
-    },
-    {
-      "repo": "pallets/flask",
-      "number": 5620,
-      "symbol_id": "src/flask/views.py::View#class",
-      "kind": "class",
-      "detail": "signature_only",
-      "module_level": false
-    },
-    {
-      "repo": "pallets/flask",
-      "number": 5620,
       "symbol_id": "src/flask/views.py::View::decorators#property",
       "kind": "property",
-      "detail": "dropped",
+      "detail": "full",
       "module_level": false
     },
     {
@@ -2291,15 +1697,7 @@
       "number": 5620,
       "symbol_id": "src/flask/views.py::View::as_view#method",
       "kind": "method",
-      "detail": "dropped",
-      "module_level": false
-    },
-    {
-      "repo": "pallets/flask",
-      "number": 5620,
-      "symbol_id": "src/flask/wrappers.py::Request#class",
-      "kind": "class",
-      "detail": "dropped",
+      "detail": "full",
       "module_level": false
     },
     {
@@ -2307,7 +1705,7 @@
       "number": 5620,
       "symbol_id": "src/flask/wrappers.py::Request::on_json_loading_failed#method",
       "kind": "method",
-      "detail": "dropped",
+      "detail": "full",
       "module_level": false
     },
     {
@@ -2323,7 +1721,7 @@
       "number": 5627,
       "symbol_id": "examples/tutorial/flaskr/db.py::<module>#function",
       "kind": "function",
-      "detail": "full",
+      "detail": "no_source",
       "module_level": true
     },
     {
@@ -2332,22 +1730,6 @@
       "symbol_id": "examples/tutorial/flaskr/db.py::init_app#function",
       "kind": "function",
       "detail": "full",
-      "module_level": false
-    },
-    {
-      "repo": "sindresorhus/got",
-      "number": 2470,
-      "symbol_id": "source/core/index.ts::__module__#namespace",
-      "kind": "namespace",
-      "detail": "no_source",
-      "module_level": true
-    },
-    {
-      "repo": "sindresorhus/got",
-      "number": 2470,
-      "symbol_id": "source/core/index.ts::Request#class",
-      "kind": "class",
-      "detail": "no_source",
       "module_level": false
     },
     {
@@ -2385,22 +1767,6 @@
     {
       "repo": "sindresorhus/got",
       "number": 2471,
-      "symbol_id": "source/core/index.ts::__module__#namespace",
-      "kind": "namespace",
-      "detail": "no_source",
-      "module_level": true
-    },
-    {
-      "repo": "sindresorhus/got",
-      "number": 2471,
-      "symbol_id": "source/core/index.ts::Request#class",
-      "kind": "class",
-      "detail": "no_source",
-      "module_level": false
-    },
-    {
-      "repo": "sindresorhus/got",
-      "number": 2471,
       "symbol_id": "source/core/index.ts::Request::_beforeError#method",
       "kind": "method",
       "detail": "full",
@@ -2417,26 +1783,10 @@
     {
       "repo": "sindresorhus/got",
       "number": 2458,
-      "symbol_id": "documentation/2-options.md::2-options#namespace",
-      "kind": "namespace",
-      "detail": "no_source",
-      "module_level": true
-    },
-    {
-      "repo": "sindresorhus/got",
-      "number": 2458,
       "symbol_id": "documentation/2-options.md::2-options#`resolveBodyOnly`#class",
       "kind": "heading",
       "detail": "full",
       "module_level": false
-    },
-    {
-      "repo": "sindresorhus/got",
-      "number": 2458,
-      "symbol_id": "documentation/4-pagination.md::4-pagination#namespace",
-      "kind": "namespace",
-      "detail": "full",
-      "module_level": true
     },
     {
       "repo": "sindresorhus/got",
@@ -2449,14 +1799,6 @@
     {
       "repo": "sindresorhus/got",
       "number": 2458,
-      "symbol_id": "documentation/migration-guides/axios.md::axios#namespace",
-      "kind": "namespace",
-      "detail": "full",
-      "module_level": true
-    },
-    {
-      "repo": "sindresorhus/got",
-      "number": 2458,
       "symbol_id": "documentation/migration-guides/axios.md::axios#Response#class",
       "kind": "heading",
       "detail": "full",
@@ -2465,33 +1807,9 @@
     {
       "repo": "sindresorhus/got",
       "number": 2458,
-      "symbol_id": "documentation/quick-start.md::quick-start#namespace",
-      "kind": "namespace",
-      "detail": "full",
-      "module_level": true
-    },
-    {
-      "repo": "sindresorhus/got",
-      "number": 2458,
       "symbol_id": "documentation/quick-start.md::quick-start#Getting and posting data with promises#class",
       "kind": "heading",
       "detail": "full",
-      "module_level": false
-    },
-    {
-      "repo": "sindresorhus/got",
-      "number": 2454,
-      "symbol_id": "source/core/options.ts::__module__#namespace",
-      "kind": "namespace",
-      "detail": "no_source",
-      "module_level": true
-    },
-    {
-      "repo": "sindresorhus/got",
-      "number": 2454,
-      "symbol_id": "source/core/options.ts::Options#class",
-      "kind": "class",
-      "detail": "no_source",
       "module_level": false
     },
     {
@@ -2515,15 +1833,7 @@
       "number": 2454,
       "symbol_id": "test/normalize-arguments.ts::__module__#namespace",
       "kind": "namespace",
-      "detail": "full",
-      "module_level": true
-    },
-    {
-      "repo": "sindresorhus/got",
-      "number": 2399,
-      "symbol_id": "source/core/timed-out.ts::__module__#namespace",
-      "kind": "namespace",
-      "detail": "full",
+      "detail": "no_source",
       "module_level": true
     },
     {
@@ -2561,22 +1871,6 @@
     {
       "repo": "sindresorhus/got",
       "number": 2388,
-      "symbol_id": "source/core/index.ts::__module__#namespace",
-      "kind": "namespace",
-      "detail": "no_source",
-      "module_level": true
-    },
-    {
-      "repo": "sindresorhus/got",
-      "number": 2388,
-      "symbol_id": "source/core/index.ts::Request#class",
-      "kind": "class",
-      "detail": "no_source",
-      "module_level": false
-    },
-    {
-      "repo": "sindresorhus/got",
-      "number": 2388,
       "symbol_id": "source/core/index.ts::Request::constructor#method",
       "kind": "method",
       "detail": "full",
@@ -2587,24 +1881,8 @@
       "number": 2388,
       "symbol_id": "test/abort.ts::__module__#namespace",
       "kind": "namespace",
-      "detail": "full",
-      "module_level": true
-    },
-    {
-      "repo": "sindresorhus/got",
-      "number": 2391,
-      "symbol_id": "source/core/index.ts::__module__#namespace",
-      "kind": "namespace",
       "detail": "no_source",
       "module_level": true
-    },
-    {
-      "repo": "sindresorhus/got",
-      "number": 2391,
-      "symbol_id": "source/core/index.ts::Request#class",
-      "kind": "class",
-      "detail": "no_source",
-      "module_level": false
     },
     {
       "repo": "sindresorhus/got",
@@ -2612,22 +1890,6 @@
       "symbol_id": "source/core/index.ts::Request::_final#method",
       "kind": "method",
       "detail": "full",
-      "module_level": false
-    },
-    {
-      "repo": "sindresorhus/got",
-      "number": 2380,
-      "symbol_id": "source/core/index.ts::__module__#namespace",
-      "kind": "namespace",
-      "detail": "no_source",
-      "module_level": true
-    },
-    {
-      "repo": "sindresorhus/got",
-      "number": 2380,
-      "symbol_id": "source/core/index.ts::Request#class",
-      "kind": "class",
-      "detail": "no_source",
       "module_level": false
     },
     {
@@ -2643,15 +1905,7 @@
       "number": 2380,
       "symbol_id": "test/cache.ts::__module__#namespace",
       "kind": "namespace",
-      "detail": "full",
-      "module_level": true
-    },
-    {
-      "repo": "sindresorhus/got",
-      "number": 2379,
-      "symbol_id": "documentation/cache.md::cache#namespace",
-      "kind": "namespace",
-      "detail": "full",
+      "detail": "no_source",
       "module_level": true
     },
     {
@@ -2669,14 +1923,6 @@
       "kind": "type",
       "detail": "full",
       "module_level": false
-    },
-    {
-      "repo": "sindresorhus/got",
-      "number": 2362,
-      "symbol_id": "source/core/options.ts::__module__#namespace",
-      "kind": "namespace",
-      "detail": "no_source",
-      "module_level": true
     },
     {
       "repo": "sindresorhus/got",

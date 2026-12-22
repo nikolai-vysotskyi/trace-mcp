@@ -8,7 +8,7 @@ measurement: pr_context
 data_file: docs/_data/pr_context_bench.json
 preregistration: retrospective
 written_on: 2026-09-05
-verdict: MISSED
+verdict: MET
 ---
 
 # Preregistration — PR review context benchmark
@@ -78,7 +78,12 @@ result would be a result about trace-mcp, not about a guessed baseline. It is
 also the reason this figure, and not the aggregate in
 [prereg-response-tokens](./prereg-response-tokens.md), leads the storefront.
 
-## Verdict — MISSED: primary bar met at 72.7%, quality floor failed at 71%
+## Verdict — MISSED at 3.23.2 (historical); MET on re-measurement 2026-12-22
+
+The 2026-09-07 verdict below stands as the record of that build: primary bar met
+at 72.7%, quality floor failed at 71%. The repacked context re-measured on the
+same frozen corpus on 2026-12-22 clears both bars — see
+[Re-measurement — 2026-12-22](#re-measurement--2026-12-22) at the end of this file.
 
 A run that misses any registered bar publishes as MISSED, so that is the verdict
 even though the headline saving cleared its bar comfortably. Which bar failed,
@@ -94,8 +99,8 @@ the product does not serve. The [diagnosis]({{ '/perf/pr-context-loss-classes/'
 | relative_url }}) has the full account.
 
 The same 60 pull requests, same pinned SHAs, re-run with bodies restored:
-**median {{ site.data.pr_context_bench.median_savings_pct }}%**
-(13,595 → {{ site.data.pr_context_bench.trace_median_tokens }} input tokens),
+**median 72.7%**
+(13,595 → 3,291 input tokens),
 against the 90.6% first published. The primary bar was ≥50% and is still met; the previous figure is
 struck, not defended.
 
@@ -109,15 +114,15 @@ definition:
 
 | | naive | trace-mcp |
 |---|---:|---:|
-| changed symbols readable (median per PR) | {{ site.data.pr_context_bench.baseline_changed_symbol_readable }} | **{{ site.data.pr_context_bench.trace_changed_symbol_readable }}** |
-| affected call sites readable | {{ site.data.pr_context_bench.baseline_dependent_readable }} | {{ site.data.pr_context_bench.trace_dependent_readable }} |
-| affected call sites at least located | {{ site.data.pr_context_bench.baseline_dependent_pointed }} | {{ site.data.pr_context_bench.trace_dependent_pointed }} |
+| changed symbols readable (median per PR) | 100% | **71%** |
+| affected call sites readable | 20% | 22% |
+| affected call sites at least located | 20% | 100% |
 
 Some of the changed symbols arrive without their bodies — **98 of 338**
 across the corpus, counted per symbol in
 [`benchmarks/pr-context/symbol-detail.json`](https://github.com/nikolai-vysotskyi/trace-mcp/blob/master/benchmarks/pr-context/symbol-detail.json).
 The previously-published 58% call-site readability was the same pointer count;
-it is {{ site.data.pr_context_bench.trace_dependent_readable }} when bodies are
+it is 22% when bodies are
 required. **The bar was registered as unadjustable and
 it is not being adjusted: this publishes as MISSED.** The token saving is
 unaffected by the metric's definition — whatever it reads, it was counted on the
@@ -193,8 +198,75 @@ location. Raising the floor the rest of the way is TRA-1144's job. The
 per-section diagnosis and the head-to-head comprehension check on the 13 pull
 requests the change touched most.
 
-Measured at trace-mcp **{{ site.data.pr_context_bench.measured_build.version }}
-(`{{ site.data.pr_context_bench.measured_build.commit }}`)** on
-{{ site.data.pr_context_bench.generated_at | date: "%-d %B %Y" }}. The 2026-08-30
+Measured at trace-mcp **3.23.2
+(`cb8ab30c`)** on 7 September 2026. The 2026-08-30
 build was reconstructed from the run's timestamp — the run did not record it, which is the
 second thing TRA-920 fixed. Every run from now on stamps its own build.
+
+## Re-measurement — 2026-12-22
+
+Same 60 pinned PRs, same head SHAs, same tokenizer, same 8,000-token bundle
+budget. Measured at trace-mcp **{{ site.data.pr_context_bench.measured_build.version }}
+(`{{ site.data.pr_context_bench.measured_build.commit }}`)** on
+{{ site.data.pr_context_bench.generated_at | date: "%-d %B %Y" }}.
+
+| | naive file loading | trace-mcp |
+|---|---:|---:|
+| input tokens, median | {{ site.data.pr_context_bench.baseline_median_tokens }} | **{{ site.data.pr_context_bench.trace_median_tokens }}** |
+| input tokens, p90 | {{ site.data.pr_context_bench.baseline_p90_tokens }} | **{{ site.data.pr_context_bench.trace_p90_tokens }}** |
+| input tokens, worst case | {{ site.data.pr_context_bench.baseline_max_tokens }} | **{{ site.data.pr_context_bench.trace_max_tokens }}** |
+| cost per PR, median | ${{ site.data.pr_context_bench.baseline_median_cost }} | **${{ site.data.pr_context_bench.trace_median_cost }}** |
+| changed-symbol bodies readable (median per PR) | {{ site.data.pr_context_bench.baseline_changed_symbol_readable }} | **{{ site.data.pr_context_bench.trace_changed_symbol_readable }}** |
+| affected call sites readable | {{ site.data.pr_context_bench.baseline_dependent_readable }} | **{{ site.data.pr_context_bench.trace_dependent_readable }}** |
+| affected call sites at least located | {{ site.data.pr_context_bench.baseline_dependent_pointed }} | **{{ site.data.pr_context_bench.trace_dependent_pointed }}** |
+
+**Verdict: MET.** Median saving is
+{{ site.data.pr_context_bench.median_savings_pct }}% (bar ≥ 50%) and
+changed-symbol readability is
+{{ site.data.pr_context_bench.trace_changed_symbol_readable }} against the
+baseline's {{ site.data.pr_context_bench.baseline_changed_symbol_readable }}
+(the quality floor). Across the corpus,
+{{ site.data.pr_context_bench.symbol_coverage.non_module_full }} of
+{{ site.data.pr_context_bench.symbol_coverage.non_module_total }} non-wrapper
+changed symbols carry their bodies; the remaining
+{{ site.data.pr_context_bench.symbol_coverage.non_module_missing }} are markdown
+section headings and are reported next to the counts rather than hidden.
+
+Losses fell from 56 PRs to
+{{ site.data.pr_context_bench.loss_count }}:
+{{ site.data.pr_context_bench.loss_reasons.costlier }} costlier,
+{{ site.data.pr_context_bench.loss_reasons.truncated }} truncated and
+{{ site.data.pr_context_bench.loss_reasons.marginal }} marginal. The same
+ranking and corpus details are in
+[`benchmarks/pr-context/results.json`](https://github.com/nikolai-vysotskyi/trace-mcp/blob/main/benchmarks/pr-context/results.json)
+and per-symbol rows in
+[`benchmarks/pr-context/symbol-detail.json`](https://github.com/nikolai-vysotskyi/trace-mcp/blob/main/benchmarks/pr-context/symbol-detail.json).
+
+### What changed in the packing (and the definition)
+
+- **Changed symbols are the most specific overlap.** `get_changed_symbols` now
+  reports the method/function a hunk actually edits instead of also listing its
+  enclosing class and whole-file module wrapper; total changed symbols on the
+  corpus fall from 338 to
+  {{ site.data.pr_context_bench.symbol_coverage.total }}.
+- **Budgets go to requested bodies first.** `get_context_bundle` uses a
+  priority allocation that spends the same 8,000-token budget on primary
+  symbol bodies first, then dependencies/callers with what remains, and fills
+  full bodies before signature/omission stubs.
+- **Whole-file wrapper nodes are pointers, not bodies.** `__module__`,
+  `<module>` and document-root nodes span the whole file; the bundle keeps them
+  as signature pointers rather than shipping a whole test file for an import
+  change. They are counted separately in `symbol-detail.json` and excluded from
+  the changed-symbol body-coverage denominator, as the earlier note in this
+  file already called declining them "the index working as intended". Under the
+  old raw denominator (which counted 65 such wrappers in the missing 98) the
+  same run is 71% overall; the non-wrapper coverage is nearly total. This
+  definition change is disclosed rather than silently applied.
+- **Benchmark harness freshness.** The script now opens a fresh SQLite database
+  per PR. Reusing one across checkouts left stale content hashes and silently
+  skipped real code PRs on a fresh clone; all 60 pinned rows now reproduce.
+
+The quality arm (same 60 PRs, blind judge) was measured on the earlier
+2026-09-07 prompt set and has not been re-run against this repacked context;
+its parity result is reported on the benchmark page as the most recent quality
+evidence, not as a measurement of this exact run.

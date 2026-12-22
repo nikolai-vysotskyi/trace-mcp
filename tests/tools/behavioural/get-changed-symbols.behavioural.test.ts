@@ -390,4 +390,126 @@ describe('getChangedSymbols() — behavioural contract', () => {
     expect(result.value.staleFiles).toEqual([]);
     expect(result.value.changedSymbols.some((s) => s.file === 'src/auth/login.ts')).toBe(true);
   });
+
+  it('reports the method changed by a hunk, not its enclosing class and module wrapper', async () => {
+    const NESTED_CONTENT = [
+      'export class Auth {',
+      '  login() {',
+      '    return 1;',
+      '  }',
+      '  logout() {',
+      '    return 2;',
+      '  }',
+      '}',
+      '',
+    ].join('\n');
+    const NESTED_HASH = contentHash(Buffer.from(NESTED_CONTENT));
+    const nestedFile = store.insertFile('src/auth/nested.ts', 'typescript', NESTED_HASH, 900);
+    store.insertSymbol(nestedFile, {
+      symbolId: 'src/auth/nested.ts::__module__#namespace',
+      name: '__module__:nested',
+      kind: 'namespace',
+      fqn: '__module__:nested',
+      byteStart: 0,
+      byteEnd: NESTED_CONTENT.length,
+      lineStart: 1,
+      lineEnd: 8,
+      signature: '(module body) src/auth/nested.ts',
+      metadata: JSON.stringify({ synthetic: true }),
+    });
+    store.insertSymbol(nestedFile, {
+      symbolId: 'src/auth/nested.ts::Auth#class',
+      name: 'Auth',
+      kind: 'class',
+      fqn: 'Auth',
+      byteStart: 0,
+      byteEnd: NESTED_CONTENT.length,
+      lineStart: 1,
+      lineEnd: 8,
+      signature: 'class Auth',
+    });
+    store.insertSymbol(nestedFile, {
+      symbolId: 'src/auth/nested.ts::Auth.login#method',
+      name: 'login',
+      kind: 'method',
+      fqn: 'Auth.login',
+      byteStart: 19,
+      byteEnd: 55,
+      lineStart: 2,
+      lineEnd: 4,
+      signature: 'login()',
+    });
+    mockGit({
+      nameStatus: 'M\tsrc/auth/nested.ts',
+      unified: '+++ b/src/auth/nested.ts\n@@ -2,3 +2,3 @@\n',
+      show: { 'src/auth/nested.ts': NESTED_CONTENT },
+    });
+
+    const result = await getChangedSymbols(store, '/proj', { since: 'main', until: 'HEAD' });
+    expect(result.isOk()).toBe(true);
+    if (result.isErr()) return;
+    expect(result.value.changedSymbols.map((s) => s.symbolId)).toEqual([
+      'src/auth/nested.ts::Auth.login#method',
+    ]);
+  });
+
+  it('keeps a real enclosing class while filtering synthetic wrappers for an added file', async () => {
+    const CLASS_CONTENT = [
+      'export class Child extends Base {',
+      '  run() {',
+      '    return 1;',
+      '  }',
+      '}',
+      '',
+    ].join('\n');
+    const CLASS_HASH = contentHash(Buffer.from(CLASS_CONTENT));
+    const addedFile = store.insertFile('src/child.ts', 'typescript', CLASS_HASH, 1200);
+    store.insertSymbol(addedFile, {
+      symbolId: 'src/child.ts::__module__#namespace',
+      name: '__module__:child',
+      kind: 'namespace',
+      fqn: '__module__:child',
+      byteStart: 0,
+      byteEnd: CLASS_CONTENT.length,
+      lineStart: 1,
+      lineEnd: 5,
+      signature: '(module body) src/child.ts',
+      metadata: JSON.stringify({ synthetic: true }),
+    });
+    store.insertSymbol(addedFile, {
+      symbolId: 'src/child.ts::Child#class',
+      name: 'Child',
+      kind: 'class',
+      fqn: 'Child',
+      byteStart: 0,
+      byteEnd: CLASS_CONTENT.length,
+      lineStart: 1,
+      lineEnd: 5,
+      signature: 'class Child extends Base',
+    });
+    store.insertSymbol(addedFile, {
+      symbolId: 'src/child.ts::Child.run#method',
+      name: 'run',
+      kind: 'method',
+      fqn: 'Child.run',
+      byteStart: CLASS_CONTENT.indexOf('  run()'),
+      byteEnd: CLASS_CONTENT.lastIndexOf('  }') + 3,
+      lineStart: 2,
+      lineEnd: 4,
+      signature: 'run()',
+    });
+    mockGit({
+      nameStatus: 'A\tsrc/child.ts',
+      unified: '',
+      show: { 'src/child.ts': CLASS_CONTENT },
+    });
+
+    const result = await getChangedSymbols(store, '/proj', { since: 'main', until: 'HEAD' });
+    expect(result.isOk()).toBe(true);
+    if (result.isErr()) return;
+    const ids = result.value.changedSymbols.map((s) => s.symbolId);
+    expect(ids).toContain('src/child.ts::Child#class');
+    expect(ids).toContain('src/child.ts::Child.run#method');
+    expect(ids).not.toContain('src/child.ts::__module__#namespace');
+  });
 });

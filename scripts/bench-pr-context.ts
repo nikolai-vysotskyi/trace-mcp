@@ -116,11 +116,70 @@ interface PrResult {
   url: string;
   changed_files: number;
   changed_symbols: number;
+  /** Whole-file wrapper nodes (`__module__`/`<module>`/document root), excluded from body coverage. */
+  whole_file_wrappers: number;
   dependents: number;
   baseline: ArmResult;
   trace: ArmResult;
   savings_pct: number;
   index_ms: number;
+}
+
+export interface BenchCliOptions {
+  mine: boolean;
+  only?: Set<string>;
+  limit?: number;
+  bundleBudget?: number;
+  symbolDetail?: string;
+  dumpPrompts?: string;
+}
+
+/**
+ * Parse the benchmark CLI into structured options. Exported so the parsing
+ * rules (optional value flags, defaults, comma-separated `--only`) are tested
+ * without launching a run.
+ */
+export function parseCliArgs(argv: string[], root = ROOT): BenchCliOptions {
+  const flagValue = (flag: string): string | undefined => {
+    const at = argv.indexOf(flag);
+    if (at < 0) return undefined;
+    const next = argv[at + 1];
+    return next && !next.startsWith('-') ? next : undefined;
+  };
+
+  const onlyValue = flagValue('--only');
+  const only = onlyValue
+    ? new Set(
+        onlyValue
+          .split(',')
+          .map((x) => x.trim())
+          .filter(Boolean),
+      )
+    : undefined;
+  const limitValue =
+    argv.indexOf('--limit') >= 0 ? Number(argv[argv.indexOf('--limit') + 1]) : undefined;
+  const bundleBudgetValue = flagValue('--bundle-budget');
+  const symbolDetailValue = flagValue('--symbol-detail');
+  const dumpPromptsValue = flagValue('--dump-prompts');
+
+  return {
+    mine: argv.includes('--mine'),
+    only,
+    limit: limitValue,
+    bundleBudget: bundleBudgetValue !== undefined ? Number(bundleBudgetValue) : undefined,
+    symbolDetail:
+      symbolDetailValue !== undefined
+        ? path.resolve(symbolDetailValue)
+        : argv.includes('--symbol-detail')
+          ? path.join(root, 'benchmarks/pr-context/symbol-detail.json')
+          : undefined,
+    dumpPrompts:
+      dumpPromptsValue !== undefined
+        ? path.resolve(dumpPromptsValue)
+        : argv.includes('--dump-prompts')
+          ? path.join(root, 'benchmarks/pr-context/prompts')
+          : undefined,
+  };
 }
 
 /** Set by --dump-prompts; where runOne writes each arm's assembled prompt. */
@@ -465,10 +524,18 @@ async function runOne(entry: PrEntry): Promise<PrResult | null> {
   if (files.length === 0) return null;
 
   // Index the PR head — the state a review agent would have in front of it.
+  // A fresh database per PR: reusing one across checkouts let incremental
+  // indexing leave some files with the previous PR's content hash, and the
+  // freshness gate then silently excluded real code PRs as "no indexed symbol
+  // changed" (4 of 60 on a fresh clone before this was fixed).
   const t0 = Date.now();
   const configResult = await loadConfig(dir);
   if (configResult.isErr()) return null;
-  const dbPath = path.join(dir, '.trace-mcp', 'bench.db');
+  const dbPath = path.join(
+    dir,
+    '.trace-mcp',
+    `bench-${entry.number}-${process.pid}-${Date.now()}.db`,
+  );
   fs.mkdirSync(path.dirname(dbPath), { recursive: true });
   const db = initializeDatabase(dbPath);
   const store = new Store(db);
@@ -494,7 +561,21 @@ async function runOne(entry: PrEntry): Promise<PrResult | null> {
 
     // Ground truth, computed from the graph and independent of either arm:
     // where each changed symbol lives, and every call site into it.
-    const changedSites = symbolIds
+    // Whole-file wrapper nodes (`__module__`, `<module>`, document root) are
+    // file-level pointers, not symbol bodies — the preregistration already
+    // called declining them the index working as intended. They stay in
+    // `symbolIds` for the bundle (as a real caller would pass them) but do not
+    // count against body coverage: scoring them made every import-line edit in
+    // a test file read as a missing symbol body, and `truncated` losses were
+    // mostly that artifact.
+    const coverageIds = [
+      ...new Set(
+        changed.value.changedSymbols
+          .filter((s) => !isWholeFileNode(s.symbolId, s.kind))
+          .map((s) => s.symbolId),
+      ),
+    ].filter(Boolean);
+    const changedSites = coverageIds
       .map((id) => siteOf(store, id))
       .filter((s): s is SymbolSite => Boolean(s));
 
@@ -548,6 +629,7 @@ async function runOne(entry: PrEntry): Promise<PrResult | null> {
       url: entry.url,
       changed_files: files.length,
       changed_symbols: symbolIds.length,
+      whole_file_wrappers: symbolIds.length - coverageIds.length,
       dependents: dependentSites.length,
       baseline: {
         tokens: baseTokens,
@@ -567,6 +649,9 @@ async function runOne(entry: PrEntry): Promise<PrResult | null> {
   } finally {
     await pipeline.dispose();
     db.close();
+    for (const suffix of ['', '-wal', '-shm']) {
+      fs.rmSync(`${dbPath}${suffix}`, { force: true });
+    }
   }
 }
 
@@ -623,14 +708,6 @@ async function run(limit?: number, only?: Set<string>): Promise<void> {
   //   truncated  — the budget dropped a changed symbol the baseline would show
   //   costlier   — the minimal context cost more than loading the files outright
   //   marginal   — under 50% saved, so the index barely earned its keep
-  const lossReason = (r: PrResult): string | null => {
-    if ((r.trace.changed_symbol_readable ?? 1) < (r.baseline.changed_symbol_readable ?? 1)) {
-      return 'truncated';
-    }
-    if (r.trace.tokens >= r.baseline.tokens) return 'costlier';
-    if (r.savings_pct < 50) return 'marginal';
-    return null;
-  };
   const losses = rows
     .map((r) => ({ r, reason: lossReason(r) }))
     .filter((x): x is { r: PrResult; reason: string } => x.reason !== null)
@@ -646,6 +723,12 @@ async function run(limit?: number, only?: Set<string>): Promise<void> {
       trace_changed_symbol_readable: r.trace.changed_symbol_readable,
     }))
     .sort((a, b) => a.savings_pct - b.savings_pct);
+
+  const lossReasons = {
+    truncated: losses.filter((l) => l.reason === 'truncated').length,
+    costlier: losses.filter((l) => l.reason === 'costlier').length,
+    marginal: losses.filter((l) => l.reason === 'marginal').length,
+  };
 
   const results = {
     generated_at: new Date().toISOString(),
@@ -675,6 +758,7 @@ async function run(limit?: number, only?: Set<string>): Promise<void> {
       baseline_dependent_pointed: medianOf((r) => r.baseline.dependent_pointed),
       trace_dependent_pointed: medianOf((r) => r.trace.dependent_pointed),
       median_index_ms: median(rows.map((r) => r.index_ms)),
+      loss_reasons: lossReasons,
     },
     losses,
     rows,
@@ -713,6 +797,23 @@ async function run(limit?: number, only?: Set<string>): Promise<void> {
 
   // Same discipline as docs/_data/counts.yml: the docs page renders these and
   // never hand-types a number. Preformatted so Liquid does no arithmetic.
+  const symbolSummary = SYMBOL_DETAIL_ROWS.length
+    ? (() => {
+        const total = SYMBOL_DETAIL_ROWS.length;
+        const full = SYMBOL_DETAIL_ROWS.filter((r) => r.detail === 'full').length;
+        const nonModule = SYMBOL_DETAIL_ROWS.filter((r) => !r.module_level);
+        const nonModuleFull = nonModule.filter((r) => r.detail === 'full').length;
+        return {
+          total,
+          full,
+          missing: total - full,
+          non_module_total: nonModule.length,
+          non_module_full: nonModuleFull,
+          non_module_missing: nonModule.length - nonModuleFull,
+        };
+      })()
+    : undefined;
+
   const pct = (x: number | null) => (x === null ? 'n/a' : `${(x * 100).toFixed(0)}%`);
   fs.writeFileSync(
     DOCS_DATA_PATH,
@@ -744,6 +845,8 @@ async function run(limit?: number, only?: Set<string>): Promise<void> {
         trace_changed_symbol_readable: pct(results.aggregates.trace_changed_symbol_readable),
         median_index_ms: Math.round(results.aggregates.median_index_ms),
         loss_count: losses.length,
+        loss_reasons: lossReasons,
+        ...(symbolSummary ? { symbol_coverage: symbolSummary } : {}),
         losses: losses.map((l) => ({
           ...l,
           savings_pct: l.savings_pct.toFixed(1),
@@ -761,43 +864,32 @@ async function run(limit?: number, only?: Set<string>): Promise<void> {
 }
 
 // Exported for tests — the scoring helpers are the only non-trivial logic here.
+export function lossReason(r: {
+  trace: ArmResult;
+  baseline: ArmResult;
+  savings_pct: number;
+}): 'truncated' | 'costlier' | 'marginal' | null {
+  if ((r.trace.changed_symbol_readable ?? 1) < (r.baseline.changed_symbol_readable ?? 1)) {
+    return 'truncated';
+  }
+  if (r.trace.tokens >= r.baseline.tokens) return 'costlier';
+  if (r.savings_pct < 50) return 'marginal';
+  return null;
+}
+
 export { addSpan, covers, median, percentile, type Spans };
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const argv = process.argv.slice(2);
-  if (argv.includes('--mine')) {
+  const cli = parseCliArgs(process.argv.slice(2));
+  if (cli.mine) {
     mine();
   } else {
-    const oi = argv.indexOf('--only');
-    const only =
-      oi >= 0 && argv[oi + 1] && !argv[oi + 1].startsWith('-')
-        ? new Set(
-            argv[oi + 1]
-              .split(',')
-              .map((x) => x.trim())
-              .filter(Boolean),
-          )
-        : undefined;
-    const li = argv.indexOf('--limit');
-    const limit = li >= 0 ? Number(argv[li + 1]) : undefined;
-    const bb = argv.indexOf('--bundle-budget');
-    if (bb >= 0 && argv[bb + 1] && !argv[bb + 1].startsWith('-')) {
-      BUNDLE_TOKEN_BUDGET = Number(argv[bb + 1]);
-    }
-    const sd = argv.indexOf('--symbol-detail');
-    if (sd >= 0) {
-      const next = argv[sd + 1];
-      SYMBOL_DETAIL_PATH = path.resolve(
-        next && !next.startsWith('-') ? next : path.join(BENCH_DIR, 'symbol-detail.json'),
-      );
-    }
-    const di = argv.indexOf('--dump-prompts');
-    if (di >= 0) {
-      // `--dump-prompts --limit 10` must not create a directory called "--limit".
-      const next = argv[di + 1];
-      DUMP_DIR = path.resolve(
-        next && !next.startsWith('-') ? next : path.join(BENCH_DIR, 'prompts'),
-      );
+    const only = cli.only;
+    const limit = cli.limit;
+    if (cli.bundleBudget !== undefined) BUNDLE_TOKEN_BUDGET = cli.bundleBudget;
+    if (cli.symbolDetail !== undefined) SYMBOL_DETAIL_PATH = cli.symbolDetail;
+    if (cli.dumpPrompts !== undefined) {
+      DUMP_DIR = cli.dumpPrompts;
       fs.mkdirSync(DUMP_DIR, { recursive: true });
     }
     await run(limit, only);

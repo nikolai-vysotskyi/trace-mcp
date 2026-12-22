@@ -1,13 +1,13 @@
 {
-  "generated_at": "2026-09-07T16:25:27.453Z",
+  "generated_at": "2026-12-22T13:44:29.603Z",
   "measured_build": {
-    "version": "3.23.2",
-    "commit": "cb8ab30c"
+    "version": "3.48.1",
+    "commit": "e5ae1038"
   },
   "model_for_pricing": "claude-sonnet-4-5",
   "input_usd_per_mtok": 3,
   "context_window": 200000,
-  "node": "v22.22.3",
+  "node": "v22.22.2",
   "platform": "darwin-arm64",
   "pr_count": 60,
   "skipped": [
@@ -79,60 +79,43 @@
       "max": 70417
     },
     "trace_tokens": {
-      "median": 3290.5,
-      "p90": 7694,
-      "max": 16060
+      "median": 1732,
+      "p90": 6150,
+      "max": 13390
     },
-    "median_savings_pct": 72.68062863226453,
+    "median_savings_pct": 86.90781263694453,
     "baseline_cost_usd": {
       "median": 0.040785,
       "p90": 0.132738
     },
     "trace_cost_usd": {
-      "median": 0.0098715,
-      "p90": 0.023082000000000002
+      "median": 0.005196,
+      "p90": 0.01845
     },
     "baseline_overflow_rate": 0,
     "trace_overflow_rate": 0,
     "baseline_changed_symbol_readable": 1,
-    "trace_changed_symbol_readable": 0.7071428571428571,
-    "baseline_dependent_readable": 0.2,
-    "trace_dependent_readable": 0.2222222222222222,
-    "baseline_dependent_pointed": 0.2,
+    "trace_changed_symbol_readable": 1,
+    "baseline_dependent_readable": 0.6458333333333333,
+    "trace_dependent_readable": 1,
+    "baseline_dependent_pointed": 0.6458333333333333,
     "trace_dependent_pointed": 1,
-    "median_index_ms": 224
+    "median_index_ms": 424.5,
+    "loss_reasons": {
+      "truncated": 2,
+      "costlier": 2,
+      "marginal": 6
+    }
   },
   "losses": [
     {
       "reason": "costlier",
-      "url": "https://github.com/sindresorhus/got/pull/2379",
+      "url": "https://github.com/axios/axios/pull/11039",
       "changed_files": 2,
-      "changed_symbols": 3,
-      "baseline_tokens": 2808,
-      "trace_tokens": 4589,
-      "savings_pct": -63.42592592592593,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 1
-    },
-    {
-      "reason": "costlier",
-      "url": "https://github.com/axios/axios/pull/11078",
-      "changed_files": 1,
       "changed_symbols": 2,
-      "baseline_tokens": 803,
-      "trace_tokens": 958,
-      "savings_pct": -19.302615193026153,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 1
-    },
-    {
-      "reason": "costlier",
-      "url": "https://github.com/axios/axios/pull/11109",
-      "changed_files": 3,
-      "changed_symbols": 6,
-      "baseline_tokens": 3497,
-      "trace_tokens": 3887,
-      "savings_pct": -11.152416356877323,
+      "baseline_tokens": 1708,
+      "trace_tokens": 4827,
+      "savings_pct": -182.61124121779858,
       "baseline_changed_symbol_readable": 1,
       "trace_changed_symbol_readable": 1
     },
@@ -140,373 +123,87 @@
       "reason": "costlier",
       "url": "https://github.com/axios/axios/pull/11035",
       "changed_files": 3,
-      "changed_symbols": 4,
+      "changed_symbols": 3,
       "baseline_tokens": 2764,
-      "trace_tokens": 3016,
-      "savings_pct": -9.117221418234443,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 1
-    },
-    {
-      "reason": "costlier",
-      "url": "https://github.com/axios/axios/pull/11039",
-      "changed_files": 2,
-      "changed_symbols": 2,
-      "baseline_tokens": 1708,
-      "trace_tokens": 1861,
-      "savings_pct": -8.957845433255269,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 1
-    },
-    {
-      "reason": "costlier",
-      "url": "https://github.com/axios/axios/pull/11118",
-      "changed_files": 2,
-      "changed_symbols": 8,
-      "baseline_tokens": 3551,
-      "trace_tokens": 3803,
-      "savings_pct": -7.096592509152351,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 1
-    },
-    {
-      "reason": "costlier",
-      "url": "https://github.com/honojs/hono/pull/5239",
-      "changed_files": 3,
-      "changed_symbols": 4,
-      "baseline_tokens": 6209,
-      "trace_tokens": 6571,
-      "savings_pct": -5.830246416492189,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 1
-    },
-    {
-      "reason": "costlier",
-      "url": "https://github.com/expressjs/express/pull/6274",
-      "changed_files": 1,
-      "changed_symbols": 2,
-      "baseline_tokens": 1071,
-      "trace_tokens": 1103,
-      "savings_pct": -2.987861811391223,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 1
-    },
-    {
-      "reason": "costlier",
-      "url": "https://github.com/expressjs/express/pull/7029",
-      "changed_files": 1,
-      "changed_symbols": 2,
-      "baseline_tokens": 3204,
-      "trace_tokens": 3277,
-      "savings_pct": -2.278401997503121,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 1
-    },
-    {
-      "reason": "costlier",
-      "url": "https://github.com/expressjs/express/pull/7159",
-      "changed_files": 1,
-      "changed_symbols": 2,
-      "baseline_tokens": 3221,
-      "trace_tokens": 3294,
-      "savings_pct": -2.2663769015833592,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 1
-    },
-    {
-      "reason": "costlier",
-      "url": "https://github.com/axios/axios/pull/11073",
-      "changed_files": 1,
-      "changed_symbols": 2,
-      "baseline_tokens": 960,
-      "trace_tokens": 974,
-      "savings_pct": -1.4583333333333333,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 1
-    },
-    {
-      "reason": "costlier",
-      "url": "https://github.com/expressjs/express/pull/6088",
-      "changed_files": 2,
-      "changed_symbols": 2,
-      "baseline_tokens": 4478,
-      "trace_tokens": 4497,
-      "savings_pct": -0.4242965609647164,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 1
-    },
-    {
-      "reason": "costlier",
-      "url": "https://github.com/expressjs/express/pull/7265",
-      "changed_files": 1,
-      "changed_symbols": 1,
-      "baseline_tokens": 3514,
-      "trace_tokens": 3527,
-      "savings_pct": -0.36994877632327827,
+      "trace_tokens": 6484,
+      "savings_pct": -134.58755426917511,
       "baseline_changed_symbol_readable": 1,
       "trace_changed_symbol_readable": 1
     },
     {
       "reason": "marginal",
-      "url": "https://github.com/honojs/hono/pull/5250",
+      "url": "https://github.com/sindresorhus/got/pull/2379",
       "changed_files": 2,
+      "changed_symbols": 2,
+      "baseline_tokens": 2808,
+      "trace_tokens": 2508,
+      "savings_pct": 10.683760683760683,
+      "baseline_changed_symbol_readable": 1,
+      "trace_changed_symbol_readable": 1
+    },
+    {
+      "reason": "marginal",
+      "url": "https://github.com/expressjs/express/pull/6274",
+      "changed_files": 1,
+      "changed_symbols": 2,
+      "baseline_tokens": 1071,
+      "trace_tokens": 836,
+      "savings_pct": 21.942110177404295,
+      "baseline_changed_symbol_readable": 1,
+      "trace_changed_symbol_readable": 1
+    },
+    {
+      "reason": "marginal",
+      "url": "https://github.com/axios/axios/pull/11078",
+      "changed_files": 1,
       "changed_symbols": 1,
-      "baseline_tokens": 5846,
-      "trace_tokens": 4446,
-      "savings_pct": 23.947998631542937,
+      "baseline_tokens": 803,
+      "trace_tokens": 459,
+      "savings_pct": 42.839352428393525,
+      "baseline_changed_symbol_readable": 1,
+      "trace_changed_symbol_readable": 1
+    },
+    {
+      "reason": "marginal",
+      "url": "https://github.com/axios/axios/pull/11118",
+      "changed_files": 2,
+      "changed_symbols": 6,
+      "baseline_tokens": 3551,
+      "trace_tokens": 1959,
+      "savings_pct": 44.83244156575613,
+      "baseline_changed_symbol_readable": 1,
+      "trace_changed_symbol_readable": 1
+    },
+    {
+      "reason": "marginal",
+      "url": "https://github.com/axios/axios/pull/11109",
+      "changed_files": 3,
+      "changed_symbols": 3,
+      "baseline_tokens": 3497,
+      "trace_tokens": 1914,
+      "savings_pct": 45.26737203317129,
+      "baseline_changed_symbol_readable": 1,
+      "trace_changed_symbol_readable": 1
+    },
+    {
+      "reason": "marginal",
+      "url": "https://github.com/axios/axios/pull/11121",
+      "changed_files": 8,
+      "changed_symbols": 18,
+      "baseline_tokens": 17965,
+      "trace_tokens": 9630,
+      "savings_pct": 46.39576955190648,
       "baseline_changed_symbol_readable": 1,
       "trace_changed_symbol_readable": 1
     },
     {
       "reason": "truncated",
-      "url": "https://github.com/axios/axios/pull/11094",
-      "changed_files": 6,
-      "changed_symbols": 14,
-      "baseline_tokens": 10960,
-      "trace_tokens": 6772,
-      "savings_pct": 38.21167883211679,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 0.9285714285714286
-    },
-    {
-      "reason": "truncated",
-      "url": "https://github.com/sindresorhus/got/pull/2380",
-      "changed_files": 2,
-      "changed_symbols": 4,
-      "baseline_tokens": 13964,
-      "trace_tokens": 8042,
-      "savings_pct": 42.40905184760814,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 0.5
-    },
-    {
-      "reason": "truncated",
-      "url": "https://github.com/axios/axios/pull/11087",
-      "changed_files": 5,
-      "changed_symbols": 15,
-      "baseline_tokens": 10748,
-      "trace_tokens": 6102,
-      "savings_pct": 43.226646818012654,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 0.9333333333333333
-    },
-    {
-      "reason": "truncated",
-      "url": "https://github.com/axios/axios/pull/11121",
-      "changed_files": 8,
-      "changed_symbols": 21,
-      "baseline_tokens": 17965,
-      "trace_tokens": 10164,
-      "savings_pct": 43.423323128305036,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 0.8095238095238095
-    },
-    {
-      "reason": "truncated",
-      "url": "https://github.com/sindresorhus/got/pull/2458",
-      "changed_files": 4,
-      "changed_symbols": 8,
-      "baseline_tokens": 13226,
-      "trace_tokens": 7308,
-      "savings_pct": 44.74519885074852,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 0.875
-    },
-    {
-      "reason": "truncated",
-      "url": "https://github.com/sindresorhus/got/pull/2388",
-      "changed_files": 2,
-      "changed_symbols": 4,
-      "baseline_tokens": 12598,
-      "trace_tokens": 6917,
-      "savings_pct": 45.094459438006034,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 0.5
-    },
-    {
-      "reason": "truncated",
-      "url": "https://github.com/honojs/hono/pull/5268",
-      "changed_files": 2,
-      "changed_symbols": 4,
-      "baseline_tokens": 9572,
-      "trace_tokens": 5176,
-      "savings_pct": 45.92561638111158,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 0.75
-    },
-    {
-      "reason": "truncated",
-      "url": "https://github.com/axios/axios/pull/11172",
-      "changed_files": 8,
-      "changed_symbols": 20,
-      "baseline_tokens": 31348,
-      "trace_tokens": 16060,
-      "savings_pct": 48.76866147760623,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 0.65
-    },
-    {
-      "reason": "truncated",
-      "url": "https://github.com/psf/requests/pull/6806",
-      "changed_files": 1,
-      "changed_symbols": 3,
-      "baseline_tokens": 6017,
-      "trace_tokens": 3066,
-      "savings_pct": 49.04437427289347,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 0.3333333333333333
-    },
-    {
-      "reason": "truncated",
-      "url": "https://github.com/psf/requests/pull/7425",
-      "changed_files": 2,
-      "changed_symbols": 3,
-      "baseline_tokens": 9160,
-      "trace_tokens": 3621,
-      "savings_pct": 60.469432314410476,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 0.6666666666666666
-    },
-    {
-      "reason": "truncated",
-      "url": "https://github.com/sindresorhus/got/pull/2391",
-      "changed_files": 1,
-      "changed_symbols": 3,
-      "baseline_tokens": 9670,
-      "trace_tokens": 3523,
-      "savings_pct": 63.567735263702176,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 0.3333333333333333
-    },
-    {
-      "reason": "truncated",
-      "url": "https://github.com/sindresorhus/got/pull/2367",
+      "url": "https://github.com/expressjs/express/pull/7390",
       "changed_files": 2,
       "changed_symbols": 2,
-      "baseline_tokens": 6604,
-      "trace_tokens": 1984,
-      "savings_pct": 69.95760145366444,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 0.5
-    },
-    {
-      "reason": "truncated",
-      "url": "https://github.com/psf/requests/pull/7431",
-      "changed_files": 3,
-      "changed_symbols": 7,
-      "baseline_tokens": 18827,
-      "trace_tokens": 5442,
-      "savings_pct": 71.09470441387369,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 0.8571428571428571
-    },
-    {
-      "reason": "truncated",
-      "url": "https://github.com/sindresorhus/got/pull/2399",
-      "changed_files": 3,
-      "changed_symbols": 5,
-      "baseline_tokens": 11384,
-      "trace_tokens": 3287,
-      "savings_pct": 71.12614195361911,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 0.6
-    },
-    {
-      "reason": "truncated",
-      "url": "https://github.com/pallets/flask/pull/5620",
-      "changed_files": 10,
-      "changed_symbols": 27,
-      "baseline_tokens": 44519,
-      "trace_tokens": 10960,
-      "savings_pct": 75.38129787281834,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 0.4074074074074074
-    },
-    {
-      "reason": "truncated",
-      "url": "https://github.com/pallets/flask/pull/5808",
-      "changed_files": 1,
-      "changed_symbols": 3,
-      "baseline_tokens": 8617,
-      "trace_tokens": 2070,
-      "savings_pct": 75.97771846350237,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 0.3333333333333333
-    },
-    {
-      "reason": "truncated",
-      "url": "https://github.com/pallets/flask/pull/6096",
-      "changed_files": 4,
-      "changed_symbols": 10,
-      "baseline_tokens": 32753,
-      "trace_tokens": 5627,
-      "savings_pct": 82.8198943608219,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 0.7
-    },
-    {
-      "reason": "truncated",
-      "url": "https://github.com/sindresorhus/got/pull/2471",
-      "changed_files": 2,
-      "changed_symbols": 4,
-      "baseline_tokens": 31642,
-      "trace_tokens": 5433,
-      "savings_pct": 82.8297831995449,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 0.25
-    },
-    {
-      "reason": "truncated",
-      "url": "https://github.com/psf/requests/pull/7433",
-      "changed_files": 2,
-      "changed_symbols": 7,
-      "baseline_tokens": 34845,
-      "trace_tokens": 5929,
-      "savings_pct": 82.98464629071603,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 0.7142857142857143
-    },
-    {
-      "reason": "truncated",
-      "url": "https://github.com/honojs/hono/pull/5283",
-      "changed_files": 2,
-      "changed_symbols": 4,
-      "baseline_tokens": 19517,
-      "trace_tokens": 3245,
-      "savings_pct": 83.37346928318901,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 0.75
-    },
-    {
-      "reason": "truncated",
-      "url": "https://github.com/sindresorhus/got/pull/2470",
-      "changed_files": 2,
-      "changed_symbols": 6,
-      "baseline_tokens": 32118,
-      "trace_tokens": 5176,
-      "savings_pct": 83.88442617846691,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 0.5
-    },
-    {
-      "reason": "truncated",
-      "url": "https://github.com/honojs/hono/pull/5244",
-      "changed_files": 2,
-      "changed_symbols": 2,
-      "baseline_tokens": 18133,
-      "trace_tokens": 2808,
-      "savings_pct": 84.51442122097833,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 0.5
-    },
-    {
-      "reason": "truncated",
-      "url": "https://github.com/honojs/hono/pull/5282",
-      "changed_files": 2,
-      "changed_symbols": 2,
-      "baseline_tokens": 9829,
-      "trace_tokens": 1503,
-      "savings_pct": 84.70851561705159,
+      "baseline_tokens": 43097,
+      "trace_tokens": 1402,
+      "savings_pct": 96.7468733322505,
       "baseline_changed_symbol_readable": 1,
       "trace_changed_symbol_readable": 0.5
     },
@@ -514,210 +211,12 @@
       "reason": "truncated",
       "url": "https://github.com/expressjs/express/pull/4893",
       "changed_files": 3,
-      "changed_symbols": 6,
-      "baseline_tokens": 51767,
-      "trace_tokens": 7694,
-      "savings_pct": 85.13724959916549,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 0.5
-    },
-    {
-      "reason": "truncated",
-      "url": "https://github.com/honojs/hono/pull/5288",
-      "changed_files": 2,
-      "changed_symbols": 2,
-      "baseline_tokens": 9886,
-      "trace_tokens": 1437,
-      "savings_pct": 85.46429293951043,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 0.5
-    },
-    {
-      "reason": "truncated",
-      "url": "https://github.com/honojs/hono/pull/5236",
-      "changed_files": 4,
-      "changed_symbols": 9,
-      "baseline_tokens": 44246,
-      "trace_tokens": 6264,
-      "savings_pct": 85.84278804863716,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 0.7777777777777778
-    },
-    {
-      "reason": "truncated",
-      "url": "https://github.com/honojs/hono/pull/5291",
-      "changed_files": 2,
-      "changed_symbols": 2,
-      "baseline_tokens": 19866,
-      "trace_tokens": 2707,
-      "savings_pct": 86.37370381556428,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 0.5
-    },
-    {
-      "reason": "truncated",
-      "url": "https://github.com/honojs/hono/pull/5202",
-      "changed_files": 2,
-      "changed_symbols": 2,
-      "baseline_tokens": 17078,
-      "trace_tokens": 2287,
-      "savings_pct": 86.60850216653004,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 0.5
-    },
-    {
-      "reason": "truncated",
-      "url": "https://github.com/psf/requests/pull/6963",
-      "changed_files": 2,
-      "changed_symbols": 9,
-      "baseline_tokens": 16057,
-      "trace_tokens": 2119,
-      "savings_pct": 86.80326337422932,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 0.7777777777777778
-    },
-    {
-      "reason": "truncated",
-      "url": "https://github.com/honojs/hono/pull/5280",
-      "changed_files": 2,
-      "changed_symbols": 2,
-      "baseline_tokens": 18190,
-      "trace_tokens": 2389,
-      "savings_pct": 86.86641011544805,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 0.5
-    },
-    {
-      "reason": "truncated",
-      "url": "https://github.com/honojs/hono/pull/5215",
-      "changed_files": 2,
-      "changed_symbols": 2,
-      "baseline_tokens": 17101,
-      "trace_tokens": 2184,
-      "savings_pct": 87.22881702824397,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 0.5
-    },
-    {
-      "reason": "truncated",
-      "url": "https://github.com/pallets/flask/pull/5917",
-      "changed_files": 7,
-      "changed_symbols": 26,
-      "baseline_tokens": 64258,
-      "trace_tokens": 8158,
-      "savings_pct": 87.30430452239409,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 0.8461538461538461
-    },
-    {
-      "reason": "truncated",
-      "url": "https://github.com/axios/axios/pull/11096",
-      "changed_files": 8,
-      "changed_symbols": 13,
-      "baseline_tokens": 70417,
-      "trace_tokens": 8451,
-      "savings_pct": 87.99863669284406,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 0.6153846153846154
-    },
-    {
-      "reason": "truncated",
-      "url": "https://github.com/sindresorhus/got/pull/2454",
-      "changed_files": 3,
       "changed_symbols": 5,
-      "baseline_tokens": 55721,
-      "trace_tokens": 6130,
-      "savings_pct": 88.99876168769406,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 0.4
-    },
-    {
-      "reason": "truncated",
-      "url": "https://github.com/psf/requests/pull/7502",
-      "changed_files": 2,
-      "changed_symbols": 8,
-      "baseline_tokens": 34807,
-      "trace_tokens": 3151,
-      "savings_pct": 90.94722325968915,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 0.75
-    },
-    {
-      "reason": "truncated",
-      "url": "https://github.com/psf/requests/pull/7395",
-      "changed_files": 2,
-      "changed_symbols": 6,
-      "baseline_tokens": 30835,
-      "trace_tokens": 2487,
-      "savings_pct": 91.93449002756607,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 0.5
-    },
-    {
-      "reason": "truncated",
-      "url": "https://github.com/sindresorhus/got/pull/2362",
-      "changed_files": 2,
-      "changed_symbols": 3,
-      "baseline_tokens": 18777,
-      "trace_tokens": 889,
-      "savings_pct": 95.26548436917506,
+      "baseline_tokens": 51767,
+      "trace_tokens": 1025,
+      "savings_pct": 98.01997411478355,
       "baseline_changed_symbol_readable": 1,
       "trace_changed_symbol_readable": 0.6666666666666666
-    },
-    {
-      "reason": "truncated",
-      "url": "https://github.com/sindresorhus/got/pull/2266",
-      "changed_files": 1,
-      "changed_symbols": 1,
-      "baseline_tokens": 9655,
-      "trace_tokens": 344,
-      "savings_pct": 96.43707923355774,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 0
-    },
-    {
-      "reason": "truncated",
-      "url": "https://github.com/expressjs/express/pull/7390",
-      "changed_files": 2,
-      "changed_symbols": 3,
-      "baseline_tokens": 43097,
-      "trace_tokens": 1493,
-      "savings_pct": 96.5357217439729,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 0.3333333333333333
-    },
-    {
-      "reason": "truncated",
-      "url": "https://github.com/expressjs/express/pull/5555",
-      "changed_files": 3,
-      "changed_symbols": 3,
-      "baseline_tokens": 46454,
-      "trace_tokens": 1579,
-      "savings_pct": 96.6009385628794,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 0.3333333333333333
-    },
-    {
-      "reason": "truncated",
-      "url": "https://github.com/psf/requests/pull/7371",
-      "changed_files": 1,
-      "changed_symbols": 4,
-      "baseline_tokens": 25197,
-      "trace_tokens": 596,
-      "savings_pct": 97.63463904433067,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 0.5
-    },
-    {
-      "reason": "truncated",
-      "url": "https://github.com/axios/axios/pull/11119",
-      "changed_files": 1,
-      "changed_symbols": 2,
-      "baseline_tokens": 24348,
-      "trace_tokens": 491,
-      "savings_pct": 97.98340726137671,
-      "baseline_changed_symbol_readable": 1,
-      "trace_changed_symbol_readable": 0.5
     }
   ],
   "rows": [
@@ -727,7 +226,8 @@
       "url": "https://github.com/honojs/hono/pull/5291",
       "changed_files": 2,
       "changed_symbols": 2,
-      "dependents": 8,
+      "whole_file_wrappers": 1,
+      "dependents": 7,
       "baseline": {
         "tokens": 19866,
         "changed_symbol_readable": 1,
@@ -735,13 +235,13 @@
         "dependent_pointed": 0
       },
       "trace": {
-        "tokens": 2707,
-        "changed_symbol_readable": 0.5,
-        "dependent_readable": 0.125,
+        "tokens": 2677,
+        "changed_symbol_readable": 1,
+        "dependent_readable": 0.14285714285714285,
         "dependent_pointed": 1
       },
-      "savings_pct": 86.37370381556428,
-      "index_ms": 367
+      "savings_pct": 86.52471559448304,
+      "index_ms": 5819
     },
     {
       "repo": "honojs/hono",
@@ -749,21 +249,22 @@
       "url": "https://github.com/honojs/hono/pull/5283",
       "changed_files": 2,
       "changed_symbols": 4,
-      "dependents": 9,
+      "whole_file_wrappers": 1,
+      "dependents": 8,
       "baseline": {
         "tokens": 19517,
         "changed_symbol_readable": 1,
-        "dependent_readable": 0.1111111111111111,
-        "dependent_pointed": 0.1111111111111111
+        "dependent_readable": 0.125,
+        "dependent_pointed": 0.125
       },
       "trace": {
-        "tokens": 3245,
-        "changed_symbol_readable": 0.75,
-        "dependent_readable": 0.2222222222222222,
+        "tokens": 3215,
+        "changed_symbol_readable": 1,
+        "dependent_readable": 0.25,
         "dependent_pointed": 1
       },
-      "savings_pct": 83.37346928318901,
-      "index_ms": 232
+      "savings_pct": 83.52718143157247,
+      "index_ms": 4901
     },
     {
       "repo": "honojs/hono",
@@ -771,6 +272,7 @@
       "url": "https://github.com/honojs/hono/pull/5239",
       "changed_files": 3,
       "changed_symbols": 4,
+      "whole_file_wrappers": 2,
       "dependents": 1,
       "baseline": {
         "tokens": 6209,
@@ -779,13 +281,13 @@
         "dependent_pointed": 0
       },
       "trace": {
-        "tokens": 6571,
+        "tokens": 2530,
         "changed_symbol_readable": 1,
         "dependent_readable": 1,
         "dependent_pointed": 1
       },
-      "savings_pct": -5.830246416492189,
-      "index_ms": 550
+      "savings_pct": 59.25269769689161,
+      "index_ms": 4774
     },
     {
       "repo": "honojs/hono",
@@ -793,7 +295,8 @@
       "url": "https://github.com/honojs/hono/pull/5288",
       "changed_files": 2,
       "changed_symbols": 2,
-      "dependents": 4,
+      "whole_file_wrappers": 1,
+      "dependents": 2,
       "baseline": {
         "tokens": 9886,
         "changed_symbol_readable": 1,
@@ -801,35 +304,36 @@
         "dependent_pointed": 0
       },
       "trace": {
-        "tokens": 1437,
-        "changed_symbol_readable": 0.5,
-        "dependent_readable": 0.25,
+        "tokens": 1400,
+        "changed_symbol_readable": 1,
+        "dependent_readable": 0.5,
         "dependent_pointed": 1
       },
-      "savings_pct": 85.46429293951043,
-      "index_ms": 523
+      "savings_pct": 85.83855957920291,
+      "index_ms": 3546
     },
     {
       "repo": "honojs/hono",
       "number": 5268,
       "url": "https://github.com/honojs/hono/pull/5268",
       "changed_files": 2,
-      "changed_symbols": 4,
-      "dependents": 38,
+      "changed_symbols": 3,
+      "whole_file_wrappers": 1,
+      "dependents": 1,
       "baseline": {
         "tokens": 9572,
         "changed_symbol_readable": 1,
-        "dependent_readable": 0.07894736842105263,
-        "dependent_pointed": 0.07894736842105263
-      },
-      "trace": {
-        "tokens": 5176,
-        "changed_symbol_readable": 0.75,
-        "dependent_readable": 0.18421052631578946,
+        "dependent_readable": 1,
         "dependent_pointed": 1
       },
-      "savings_pct": 45.92561638111158,
-      "index_ms": 383
+      "trace": {
+        "tokens": 800,
+        "changed_symbol_readable": 1,
+        "dependent_readable": 1,
+        "dependent_pointed": 1
+      },
+      "savings_pct": 91.64229001253656,
+      "index_ms": 2852
     },
     {
       "repo": "honojs/hono",
@@ -837,21 +341,22 @@
       "url": "https://github.com/honojs/hono/pull/5215",
       "changed_files": 2,
       "changed_symbols": 2,
-      "dependents": 10,
+      "whole_file_wrappers": 1,
+      "dependents": 2,
       "baseline": {
         "tokens": 17101,
         "changed_symbol_readable": 1,
-        "dependent_readable": 0.2,
-        "dependent_pointed": 0.2
-      },
-      "trace": {
-        "tokens": 2184,
-        "changed_symbol_readable": 0.5,
-        "dependent_readable": 0.2,
+        "dependent_readable": 1,
         "dependent_pointed": 1
       },
-      "savings_pct": 87.22881702824397,
-      "index_ms": 407
+      "trace": {
+        "tokens": 2148,
+        "changed_symbol_readable": 1,
+        "dependent_readable": 1,
+        "dependent_pointed": 1
+      },
+      "savings_pct": 87.43933103327291,
+      "index_ms": 2660
     },
     {
       "repo": "honojs/hono",
@@ -859,21 +364,22 @@
       "url": "https://github.com/honojs/hono/pull/5236",
       "changed_files": 4,
       "changed_symbols": 9,
-      "dependents": 10,
+      "whole_file_wrappers": 3,
+      "dependents": 8,
       "baseline": {
         "tokens": 44246,
         "changed_symbol_readable": 1,
-        "dependent_readable": 0.1,
-        "dependent_pointed": 0.1
+        "dependent_readable": 0.125,
+        "dependent_pointed": 0.125
       },
       "trace": {
-        "tokens": 6264,
-        "changed_symbol_readable": 0.7777777777777778,
-        "dependent_readable": 0.5,
+        "tokens": 6150,
+        "changed_symbol_readable": 1,
+        "dependent_readable": 0.625,
         "dependent_pointed": 1
       },
-      "savings_pct": 85.84278804863716,
-      "index_ms": 287
+      "savings_pct": 86.1004384577137,
+      "index_ms": 1867
     },
     {
       "repo": "honojs/hono",
@@ -881,7 +387,8 @@
       "url": "https://github.com/honojs/hono/pull/5282",
       "changed_files": 2,
       "changed_symbols": 2,
-      "dependents": 4,
+      "whole_file_wrappers": 1,
+      "dependents": 2,
       "baseline": {
         "tokens": 9829,
         "changed_symbol_readable": 1,
@@ -889,13 +396,13 @@
         "dependent_pointed": 0
       },
       "trace": {
-        "tokens": 1503,
-        "changed_symbol_readable": 0.5,
-        "dependent_readable": 0.25,
+        "tokens": 1466,
+        "changed_symbol_readable": 1,
+        "dependent_readable": 0.5,
         "dependent_pointed": 1
       },
-      "savings_pct": 84.70851561705159,
-      "index_ms": 407
+      "savings_pct": 85.08495269101638,
+      "index_ms": 2168
     },
     {
       "repo": "honojs/hono",
@@ -903,21 +410,22 @@
       "url": "https://github.com/honojs/hono/pull/5244",
       "changed_files": 2,
       "changed_symbols": 2,
-      "dependents": 10,
+      "whole_file_wrappers": 1,
+      "dependents": 2,
       "baseline": {
         "tokens": 18133,
         "changed_symbol_readable": 1,
-        "dependent_readable": 0.2,
-        "dependent_pointed": 0.2
-      },
-      "trace": {
-        "tokens": 2808,
-        "changed_symbol_readable": 0.5,
-        "dependent_readable": 0.2,
+        "dependent_readable": 1,
         "dependent_pointed": 1
       },
-      "savings_pct": 84.51442122097833,
-      "index_ms": 499
+      "trace": {
+        "tokens": 2772,
+        "changed_symbol_readable": 1,
+        "dependent_readable": 1,
+        "dependent_pointed": 1
+      },
+      "savings_pct": 84.71295428224784,
+      "index_ms": 2035
     },
     {
       "repo": "honojs/hono",
@@ -925,21 +433,22 @@
       "url": "https://github.com/honojs/hono/pull/5202",
       "changed_files": 2,
       "changed_symbols": 2,
-      "dependents": 10,
+      "whole_file_wrappers": 1,
+      "dependents": 2,
       "baseline": {
         "tokens": 17078,
         "changed_symbol_readable": 1,
-        "dependent_readable": 0.2,
-        "dependent_pointed": 0.2
-      },
-      "trace": {
-        "tokens": 2287,
-        "changed_symbol_readable": 0.5,
-        "dependent_readable": 0.2,
+        "dependent_readable": 1,
         "dependent_pointed": 1
       },
-      "savings_pct": 86.60850216653004,
-      "index_ms": 244
+      "trace": {
+        "tokens": 2251,
+        "changed_symbol_readable": 1,
+        "dependent_readable": 1,
+        "dependent_pointed": 1
+      },
+      "savings_pct": 86.81929968380372,
+      "index_ms": 3321
     },
     {
       "repo": "honojs/hono",
@@ -947,21 +456,22 @@
       "url": "https://github.com/honojs/hono/pull/5250",
       "changed_files": 2,
       "changed_symbols": 1,
+      "whole_file_wrappers": 1,
       "dependents": 0,
       "baseline": {
         "tokens": 5846,
-        "changed_symbol_readable": 1,
+        "changed_symbol_readable": null,
         "dependent_readable": null,
         "dependent_pointed": null
       },
       "trace": {
-        "tokens": 4446,
-        "changed_symbol_readable": 1,
+        "tokens": 561,
+        "changed_symbol_readable": null,
         "dependent_readable": null,
         "dependent_pointed": null
       },
-      "savings_pct": 23.947998631542937,
-      "index_ms": 277
+      "savings_pct": 90.40369483407457,
+      "index_ms": 3945
     },
     {
       "repo": "honojs/hono",
@@ -969,219 +479,229 @@
       "url": "https://github.com/honojs/hono/pull/5280",
       "changed_files": 2,
       "changed_symbols": 2,
-      "dependents": 10,
+      "whole_file_wrappers": 1,
+      "dependents": 2,
       "baseline": {
         "tokens": 18190,
         "changed_symbol_readable": 1,
-        "dependent_readable": 0.2,
-        "dependent_pointed": 0.2
-      },
-      "trace": {
-        "tokens": 2389,
-        "changed_symbol_readable": 0.5,
-        "dependent_readable": 0.2,
+        "dependent_readable": 1,
         "dependent_pointed": 1
       },
-      "savings_pct": 86.86641011544805,
-      "index_ms": 476
+      "trace": {
+        "tokens": 2353,
+        "changed_symbol_readable": 1,
+        "dependent_readable": 1,
+        "dependent_pointed": 1
+      },
+      "savings_pct": 87.06432105552501,
+      "index_ms": 3990
     },
     {
       "repo": "axios/axios",
       "number": 11172,
       "url": "https://github.com/axios/axios/pull/11172",
       "changed_files": 8,
-      "changed_symbols": 20,
-      "dependents": 8,
+      "changed_symbols": 19,
+      "whole_file_wrappers": 7,
+      "dependents": 6,
       "baseline": {
         "tokens": 31348,
         "changed_symbol_readable": 1,
-        "dependent_readable": 0.25,
-        "dependent_pointed": 0.25
+        "dependent_readable": 0.3333333333333333,
+        "dependent_pointed": 0.3333333333333333
       },
       "trace": {
-        "tokens": 16060,
-        "changed_symbol_readable": 0.65,
-        "dependent_readable": 0.25,
+        "tokens": 13390,
+        "changed_symbol_readable": 1,
+        "dependent_readable": 0.16666666666666666,
         "dependent_pointed": 1
       },
-      "savings_pct": 48.76866147760623,
-      "index_ms": 423
+      "savings_pct": 57.28595125685849,
+      "index_ms": 451
     },
     {
       "repo": "axios/axios",
       "number": 11118,
       "url": "https://github.com/axios/axios/pull/11118",
       "changed_files": 2,
-      "changed_symbols": 8,
-      "dependents": 4,
+      "changed_symbols": 6,
+      "whole_file_wrappers": 1,
+      "dependents": 2,
       "baseline": {
         "tokens": 3551,
-        "changed_symbol_readable": 1,
-        "dependent_readable": 0.75,
-        "dependent_pointed": 0.75
-      },
-      "trace": {
-        "tokens": 3803,
         "changed_symbol_readable": 1,
         "dependent_readable": 1,
         "dependent_pointed": 1
       },
-      "savings_pct": -7.096592509152351,
-      "index_ms": 723
+      "trace": {
+        "tokens": 1959,
+        "changed_symbol_readable": 1,
+        "dependent_readable": 1,
+        "dependent_pointed": 1
+      },
+      "savings_pct": 44.83244156575613,
+      "index_ms": 1070
     },
     {
       "repo": "axios/axios",
       "number": 11119,
       "url": "https://github.com/axios/axios/pull/11119",
       "changed_files": 1,
-      "changed_symbols": 2,
-      "dependents": 4,
+      "changed_symbols": 1,
+      "whole_file_wrappers": 0,
+      "dependents": 0,
       "baseline": {
         "tokens": 24348,
         "changed_symbol_readable": 1,
-        "dependent_readable": 1,
-        "dependent_pointed": 1
+        "dependent_readable": null,
+        "dependent_pointed": null
       },
       "trace": {
-        "tokens": 491,
-        "changed_symbol_readable": 0.5,
-        "dependent_readable": 0,
-        "dependent_pointed": 1
+        "tokens": 356,
+        "changed_symbol_readable": 1,
+        "dependent_readable": null,
+        "dependent_pointed": null
       },
-      "savings_pct": 97.98340726137671,
-      "index_ms": 283
+      "savings_pct": 98.5378675866601,
+      "index_ms": 1074
     },
     {
       "repo": "axios/axios",
       "number": 11096,
       "url": "https://github.com/axios/axios/pull/11096",
       "changed_files": 8,
-      "changed_symbols": 13,
-      "dependents": 19,
+      "changed_symbols": 11,
+      "whole_file_wrappers": 6,
+      "dependents": 7,
       "baseline": {
         "tokens": 70417,
         "changed_symbol_readable": 1,
-        "dependent_readable": 0.3684210526315789,
-        "dependent_pointed": 0.3684210526315789
+        "dependent_readable": 0.42857142857142855,
+        "dependent_pointed": 0.42857142857142855
       },
       "trace": {
-        "tokens": 8451,
-        "changed_symbol_readable": 0.6153846153846154,
-        "dependent_readable": 0.42105263157894735,
+        "tokens": 8357,
+        "changed_symbol_readable": 1,
+        "dependent_readable": 0.2857142857142857,
         "dependent_pointed": 1
       },
-      "savings_pct": 87.99863669284406,
-      "index_ms": 279
+      "savings_pct": 88.13212718519675,
+      "index_ms": 889
     },
     {
       "repo": "axios/axios",
       "number": 11087,
       "url": "https://github.com/axios/axios/pull/11087",
       "changed_files": 5,
-      "changed_symbols": 15,
-      "dependents": 2,
+      "changed_symbols": 13,
+      "whole_file_wrappers": 3,
+      "dependents": 1,
       "baseline": {
         "tokens": 10748,
         "changed_symbol_readable": 1,
-        "dependent_readable": 0.5,
-        "dependent_pointed": 0.5
+        "dependent_readable": 0,
+        "dependent_pointed": 0
       },
       "trace": {
-        "tokens": 6102,
-        "changed_symbol_readable": 0.9333333333333333,
+        "tokens": 4019,
+        "changed_symbol_readable": 1,
         "dependent_readable": 1,
         "dependent_pointed": 1
       },
-      "savings_pct": 43.226646818012654,
-      "index_ms": 277
+      "savings_pct": 62.606996650539635,
+      "index_ms": 1369
     },
     {
       "repo": "axios/axios",
       "number": 11121,
       "url": "https://github.com/axios/axios/pull/11121",
       "changed_files": 8,
-      "changed_symbols": 21,
-      "dependents": 15,
+      "changed_symbols": 18,
+      "whole_file_wrappers": 4,
+      "dependents": 5,
       "baseline": {
         "tokens": 17965,
         "changed_symbol_readable": 1,
-        "dependent_readable": 0.6666666666666666,
-        "dependent_pointed": 0.6666666666666666
+        "dependent_readable": 0.6,
+        "dependent_pointed": 0.6
       },
       "trace": {
-        "tokens": 10164,
-        "changed_symbol_readable": 0.8095238095238095,
-        "dependent_readable": 0.4,
+        "tokens": 9630,
+        "changed_symbol_readable": 1,
+        "dependent_readable": 0.6,
         "dependent_pointed": 1
       },
-      "savings_pct": 43.423323128305036,
-      "index_ms": 286
+      "savings_pct": 46.39576955190648,
+      "index_ms": 1070
     },
     {
       "repo": "axios/axios",
       "number": 11094,
       "url": "https://github.com/axios/axios/pull/11094",
       "changed_files": 6,
-      "changed_symbols": 14,
-      "dependents": 8,
+      "changed_symbols": 12,
+      "whole_file_wrappers": 2,
+      "dependents": 2,
       "baseline": {
         "tokens": 10960,
         "changed_symbol_readable": 1,
-        "dependent_readable": 0.5,
-        "dependent_pointed": 0.5
-      },
-      "trace": {
-        "tokens": 6772,
-        "changed_symbol_readable": 0.9285714285714286,
-        "dependent_readable": 0.375,
+        "dependent_readable": 1,
         "dependent_pointed": 1
       },
-      "savings_pct": 38.21167883211679,
-      "index_ms": 267
+      "trace": {
+        "tokens": 4072,
+        "changed_symbol_readable": 1,
+        "dependent_readable": 0.5,
+        "dependent_pointed": 1
+      },
+      "savings_pct": 62.84671532846715,
+      "index_ms": 1040
     },
     {
       "repo": "axios/axios",
       "number": 11109,
       "url": "https://github.com/axios/axios/pull/11109",
       "changed_files": 3,
-      "changed_symbols": 6,
-      "dependents": 10,
+      "changed_symbols": 3,
+      "whole_file_wrappers": 1,
+      "dependents": 0,
       "baseline": {
         "tokens": 3497,
         "changed_symbol_readable": 1,
-        "dependent_readable": 0.5,
-        "dependent_pointed": 0.5
+        "dependent_readable": null,
+        "dependent_pointed": null
       },
       "trace": {
-        "tokens": 3887,
+        "tokens": 1914,
         "changed_symbol_readable": 1,
-        "dependent_readable": 0.6,
-        "dependent_pointed": 1
+        "dependent_readable": null,
+        "dependent_pointed": null
       },
-      "savings_pct": -11.152416356877323,
-      "index_ms": 119
+      "savings_pct": 45.26737203317129,
+      "index_ms": 964
     },
     {
       "repo": "axios/axios",
       "number": 11078,
       "url": "https://github.com/axios/axios/pull/11078",
       "changed_files": 1,
-      "changed_symbols": 2,
-      "dependents": 7,
+      "changed_symbols": 1,
+      "whole_file_wrappers": 0,
+      "dependents": 0,
       "baseline": {
         "tokens": 803,
         "changed_symbol_readable": 1,
-        "dependent_readable": 0.42857142857142855,
-        "dependent_pointed": 0.42857142857142855
+        "dependent_readable": null,
+        "dependent_pointed": null
       },
       "trace": {
-        "tokens": 958,
+        "tokens": 459,
         "changed_symbol_readable": 1,
-        "dependent_readable": 0.42857142857142855,
-        "dependent_pointed": 1
+        "dependent_readable": null,
+        "dependent_pointed": null
       },
-      "savings_pct": -19.302615193026153,
-      "index_ms": 332
+      "savings_pct": 42.839352428393525,
+      "index_ms": 800
     },
     {
       "repo": "axios/axios",
@@ -1189,7 +709,8 @@
       "url": "https://github.com/axios/axios/pull/11039",
       "changed_files": 2,
       "changed_symbols": 2,
-      "dependents": 6,
+      "whole_file_wrappers": 1,
+      "dependents": 3,
       "baseline": {
         "tokens": 1708,
         "changed_symbol_readable": 1,
@@ -1197,42 +718,44 @@
         "dependent_pointed": 0
       },
       "trace": {
-        "tokens": 1861,
+        "tokens": 4827,
         "changed_symbol_readable": 1,
-        "dependent_readable": 0,
+        "dependent_readable": 0.3333333333333333,
         "dependent_pointed": 1
       },
-      "savings_pct": -8.957845433255269,
-      "index_ms": 249
+      "savings_pct": -182.61124121779858,
+      "index_ms": 870
     },
     {
       "repo": "axios/axios",
       "number": 11035,
       "url": "https://github.com/axios/axios/pull/11035",
       "changed_files": 3,
-      "changed_symbols": 4,
-      "dependents": 8,
+      "changed_symbols": 3,
+      "whole_file_wrappers": 1,
+      "dependents": 2,
       "baseline": {
         "tokens": 2764,
         "changed_symbol_readable": 1,
-        "dependent_readable": 0.375,
-        "dependent_pointed": 0.375
+        "dependent_readable": 0,
+        "dependent_pointed": 0
       },
       "trace": {
-        "tokens": 3016,
+        "tokens": 6484,
         "changed_symbol_readable": 1,
-        "dependent_readable": 0.375,
+        "dependent_readable": 0.5,
         "dependent_pointed": 1
       },
-      "savings_pct": -9.117221418234443,
-      "index_ms": 123
+      "savings_pct": -134.58755426917511,
+      "index_ms": 720
     },
     {
       "repo": "axios/axios",
       "number": 11073,
       "url": "https://github.com/axios/axios/pull/11073",
       "changed_files": 1,
-      "changed_symbols": 2,
+      "changed_symbols": 1,
+      "whole_file_wrappers": 0,
       "dependents": 0,
       "baseline": {
         "tokens": 960,
@@ -1241,35 +764,36 @@
         "dependent_pointed": null
       },
       "trace": {
-        "tokens": 974,
+        "tokens": 401,
         "changed_symbol_readable": 1,
         "dependent_readable": null,
         "dependent_pointed": null
       },
-      "savings_pct": -1.4583333333333333,
-      "index_ms": 285
+      "savings_pct": 58.229166666666664,
+      "index_ms": 638
     },
     {
       "repo": "expressjs/express",
       "number": 7390,
       "url": "https://github.com/expressjs/express/pull/7390",
       "changed_files": 2,
-      "changed_symbols": 3,
-      "dependents": 2,
+      "changed_symbols": 2,
+      "whole_file_wrappers": 0,
+      "dependents": 0,
       "baseline": {
         "tokens": 43097,
         "changed_symbol_readable": 1,
-        "dependent_readable": 1,
-        "dependent_pointed": 1
+        "dependent_readable": null,
+        "dependent_pointed": null
       },
       "trace": {
-        "tokens": 1493,
-        "changed_symbol_readable": 0.3333333333333333,
-        "dependent_readable": 0,
-        "dependent_pointed": 1
+        "tokens": 1402,
+        "changed_symbol_readable": 0.5,
+        "dependent_readable": null,
+        "dependent_pointed": null
       },
-      "savings_pct": 96.5357217439729,
-      "index_ms": 112
+      "savings_pct": 96.7468733322505,
+      "index_ms": 368
     },
     {
       "repo": "expressjs/express",
@@ -1277,21 +801,22 @@
       "url": "https://github.com/expressjs/express/pull/7265",
       "changed_files": 1,
       "changed_symbols": 1,
+      "whole_file_wrappers": 1,
       "dependents": 0,
       "baseline": {
         "tokens": 3514,
-        "changed_symbol_readable": 1,
+        "changed_symbol_readable": null,
         "dependent_readable": null,
         "dependent_pointed": null
       },
       "trace": {
-        "tokens": 3527,
-        "changed_symbol_readable": 1,
+        "tokens": 237,
+        "changed_symbol_readable": null,
         "dependent_readable": null,
         "dependent_pointed": null
       },
-      "savings_pct": -0.36994877632327827,
-      "index_ms": 53
+      "savings_pct": 93.25554923164485,
+      "index_ms": 217
     },
     {
       "repo": "expressjs/express",
@@ -1299,28 +824,30 @@
       "url": "https://github.com/expressjs/express/pull/5555",
       "changed_files": 3,
       "changed_symbols": 3,
+      "whole_file_wrappers": 3,
       "dependents": 0,
       "baseline": {
         "tokens": 46454,
-        "changed_symbol_readable": 1,
+        "changed_symbol_readable": null,
         "dependent_readable": null,
         "dependent_pointed": null
       },
       "trace": {
-        "tokens": 1579,
-        "changed_symbol_readable": 0.3333333333333333,
+        "tokens": 524,
+        "changed_symbol_readable": null,
         "dependent_readable": null,
         "dependent_pointed": null
       },
-      "savings_pct": 96.6009385628794,
-      "index_ms": 218
+      "savings_pct": 98.87200241098722,
+      "index_ms": 272
     },
     {
       "repo": "expressjs/express",
       "number": 4893,
       "url": "https://github.com/expressjs/express/pull/4893",
       "changed_files": 3,
-      "changed_symbols": 6,
+      "changed_symbols": 5,
+      "whole_file_wrappers": 2,
       "dependents": 0,
       "baseline": {
         "tokens": 51767,
@@ -1329,57 +856,59 @@
         "dependent_pointed": null
       },
       "trace": {
-        "tokens": 7694,
-        "changed_symbol_readable": 0.5,
+        "tokens": 1025,
+        "changed_symbol_readable": 0.6666666666666666,
         "dependent_readable": null,
         "dependent_pointed": null
       },
-      "savings_pct": 85.13724959916549,
-      "index_ms": 189
+      "savings_pct": 98.01997411478355,
+      "index_ms": 307
     },
     {
       "repo": "expressjs/express",
       "number": 7159,
       "url": "https://github.com/expressjs/express/pull/7159",
       "changed_files": 1,
-      "changed_symbols": 2,
-      "dependents": 3,
+      "changed_symbols": 1,
+      "whole_file_wrappers": 0,
+      "dependents": 0,
       "baseline": {
         "tokens": 3221,
         "changed_symbol_readable": 1,
-        "dependent_readable": 1,
-        "dependent_pointed": 1
+        "dependent_readable": null,
+        "dependent_pointed": null
       },
       "trace": {
-        "tokens": 3294,
+        "tokens": 415,
         "changed_symbol_readable": 1,
-        "dependent_readable": 1,
-        "dependent_pointed": 1
+        "dependent_readable": null,
+        "dependent_pointed": null
       },
-      "savings_pct": -2.2663769015833592,
-      "index_ms": 82
+      "savings_pct": 87.11580254579323,
+      "index_ms": 237
     },
     {
       "repo": "expressjs/express",
       "number": 7029,
       "url": "https://github.com/expressjs/express/pull/7029",
       "changed_files": 1,
-      "changed_symbols": 2,
-      "dependents": 4,
+      "changed_symbols": 1,
+      "whole_file_wrappers": 0,
+      "dependents": 0,
       "baseline": {
         "tokens": 3204,
         "changed_symbol_readable": 1,
-        "dependent_readable": 1,
-        "dependent_pointed": 1
+        "dependent_readable": null,
+        "dependent_pointed": null
       },
       "trace": {
-        "tokens": 3277,
+        "tokens": 263,
         "changed_symbol_readable": 1,
-        "dependent_readable": 1,
-        "dependent_pointed": 1
+        "dependent_readable": null,
+        "dependent_pointed": null
       },
-      "savings_pct": -2.278401997503121,
-      "index_ms": 55
+      "savings_pct": 91.79151061173533,
+      "index_ms": 214
     },
     {
       "repo": "expressjs/express",
@@ -1387,21 +916,22 @@
       "url": "https://github.com/expressjs/express/pull/6088",
       "changed_files": 2,
       "changed_symbols": 2,
+      "whole_file_wrappers": 2,
       "dependents": 0,
       "baseline": {
         "tokens": 4478,
-        "changed_symbol_readable": 1,
+        "changed_symbol_readable": null,
         "dependent_readable": null,
         "dependent_pointed": null
       },
       "trace": {
-        "tokens": 4497,
-        "changed_symbol_readable": 1,
+        "tokens": 1174,
+        "changed_symbol_readable": null,
         "dependent_readable": null,
         "dependent_pointed": null
       },
-      "savings_pct": -0.4242965609647164,
-      "index_ms": 56
+      "savings_pct": 73.78293881196963,
+      "index_ms": 384
     },
     {
       "repo": "expressjs/express",
@@ -1409,6 +939,7 @@
       "url": "https://github.com/expressjs/express/pull/6274",
       "changed_files": 1,
       "changed_symbols": 2,
+      "whole_file_wrappers": 1,
       "dependents": 0,
       "baseline": {
         "tokens": 1071,
@@ -1417,42 +948,44 @@
         "dependent_pointed": null
       },
       "trace": {
-        "tokens": 1103,
+        "tokens": 836,
         "changed_symbol_readable": 1,
         "dependent_readable": null,
         "dependent_pointed": null
       },
-      "savings_pct": -2.987861811391223,
-      "index_ms": 73
+      "savings_pct": 21.942110177404295,
+      "index_ms": 373
     },
     {
       "repo": "psf/requests",
       "number": 6806,
       "url": "https://github.com/psf/requests/pull/6806",
       "changed_files": 1,
-      "changed_symbols": 3,
-      "dependents": 15,
+      "changed_symbols": 1,
+      "whole_file_wrappers": 0,
+      "dependents": 1,
       "baseline": {
         "tokens": 6017,
         "changed_symbol_readable": 1,
-        "dependent_readable": 0.4,
-        "dependent_pointed": 0.4
-      },
-      "trace": {
-        "tokens": 3066,
-        "changed_symbol_readable": 0.3333333333333333,
-        "dependent_readable": 0.3333333333333333,
+        "dependent_readable": 1,
         "dependent_pointed": 1
       },
-      "savings_pct": 49.04437427289347,
-      "index_ms": 214
+      "trace": {
+        "tokens": 1356,
+        "changed_symbol_readable": 1,
+        "dependent_readable": 1,
+        "dependent_pointed": 1
+      },
+      "savings_pct": 77.46385241814858,
+      "index_ms": 265
     },
     {
       "repo": "psf/requests",
       "number": 6951,
       "url": "https://github.com/psf/requests/pull/6951",
       "changed_files": 3,
-      "changed_symbols": 3,
+      "changed_symbols": 2,
+      "whole_file_wrappers": 0,
       "dependents": 0,
       "baseline": {
         "tokens": 15133,
@@ -1461,174 +994,182 @@
         "dependent_pointed": null
       },
       "trace": {
-        "tokens": 3899,
+        "tokens": 967,
         "changed_symbol_readable": 1,
         "dependent_readable": null,
         "dependent_pointed": null
       },
-      "savings_pct": 74.23511531090993,
-      "index_ms": 146
+      "savings_pct": 93.60999140950241,
+      "index_ms": 213
     },
     {
       "repo": "psf/requests",
       "number": 7431,
       "url": "https://github.com/psf/requests/pull/7431",
       "changed_files": 3,
-      "changed_symbols": 7,
-      "dependents": 33,
+      "changed_symbols": 5,
+      "whole_file_wrappers": 1,
+      "dependents": 6,
       "baseline": {
         "tokens": 18827,
         "changed_symbol_readable": 1,
-        "dependent_readable": 0.3333333333333333,
-        "dependent_pointed": 0.3333333333333333
+        "dependent_readable": 0.6666666666666666,
+        "dependent_pointed": 0.6666666666666666
       },
       "trace": {
-        "tokens": 5442,
-        "changed_symbol_readable": 0.8571428571428571,
-        "dependent_readable": 0.24242424242424243,
+        "tokens": 3482,
+        "changed_symbol_readable": 1,
+        "dependent_readable": 1,
         "dependent_pointed": 1
       },
-      "savings_pct": 71.09470441387369,
-      "index_ms": 230
+      "savings_pct": 81.50528496308493,
+      "index_ms": 273
     },
     {
       "repo": "psf/requests",
       "number": 6963,
       "url": "https://github.com/psf/requests/pull/6963",
       "changed_files": 2,
-      "changed_symbols": 9,
-      "dependents": 10,
+      "changed_symbols": 5,
+      "whole_file_wrappers": 1,
+      "dependents": 4,
       "baseline": {
         "tokens": 16057,
         "changed_symbol_readable": 1,
-        "dependent_readable": 0.2,
-        "dependent_pointed": 0.2
+        "dependent_readable": 0.5,
+        "dependent_pointed": 0.5
       },
       "trace": {
-        "tokens": 2119,
-        "changed_symbol_readable": 0.7777777777777778,
-        "dependent_readable": 0.4,
+        "tokens": 2088,
+        "changed_symbol_readable": 1,
+        "dependent_readable": 1,
         "dependent_pointed": 1
       },
-      "savings_pct": 86.80326337422932,
-      "index_ms": 214
+      "savings_pct": 86.99632559008532,
+      "index_ms": 230
     },
     {
       "repo": "psf/requests",
       "number": 7502,
       "url": "https://github.com/psf/requests/pull/7502",
       "changed_files": 2,
-      "changed_symbols": 8,
-      "dependents": 38,
+      "changed_symbols": 3,
+      "whole_file_wrappers": 0,
+      "dependents": 1,
       "baseline": {
         "tokens": 34807,
         "changed_symbol_readable": 1,
-        "dependent_readable": 0.3684210526315789,
-        "dependent_pointed": 0.3684210526315789
-      },
-      "trace": {
-        "tokens": 3151,
-        "changed_symbol_readable": 0.75,
-        "dependent_readable": 0.13157894736842105,
+        "dependent_readable": 1,
         "dependent_pointed": 1
       },
-      "savings_pct": 90.94722325968915,
-      "index_ms": 235
+      "trace": {
+        "tokens": 1940,
+        "changed_symbol_readable": 1,
+        "dependent_readable": 1,
+        "dependent_pointed": 1
+      },
+      "savings_pct": 94.42640848105266,
+      "index_ms": 251
     },
     {
       "repo": "psf/requests",
       "number": 7425,
       "url": "https://github.com/psf/requests/pull/7425",
       "changed_files": 2,
-      "changed_symbols": 3,
-      "dependents": 16,
+      "changed_symbols": 2,
+      "whole_file_wrappers": 1,
+      "dependents": 6,
       "baseline": {
         "tokens": 9160,
         "changed_symbol_readable": 1,
-        "dependent_readable": 0.5,
-        "dependent_pointed": 0.5
+        "dependent_readable": 0.6666666666666666,
+        "dependent_pointed": 0.6666666666666666
       },
       "trace": {
-        "tokens": 3621,
-        "changed_symbol_readable": 0.6666666666666666,
-        "dependent_readable": 0.125,
+        "tokens": 2680,
+        "changed_symbol_readable": 1,
+        "dependent_readable": 1,
         "dependent_pointed": 1
       },
-      "savings_pct": 60.469432314410476,
-      "index_ms": 206
+      "savings_pct": 70.74235807860262,
+      "index_ms": 249
     },
     {
       "repo": "psf/requests",
       "number": 7395,
       "url": "https://github.com/psf/requests/pull/7395",
       "changed_files": 2,
-      "changed_symbols": 6,
-      "dependents": 19,
+      "changed_symbols": 2,
+      "whole_file_wrappers": 0,
+      "dependents": 1,
       "baseline": {
         "tokens": 30835,
         "changed_symbol_readable": 1,
-        "dependent_readable": 0.7368421052631579,
-        "dependent_pointed": 0.7368421052631579
-      },
-      "trace": {
-        "tokens": 2487,
-        "changed_symbol_readable": 0.5,
-        "dependent_readable": 0.05263157894736842,
+        "dependent_readable": 1,
         "dependent_pointed": 1
       },
-      "savings_pct": 91.93449002756607,
-      "index_ms": 187
+      "trace": {
+        "tokens": 1565,
+        "changed_symbol_readable": 1,
+        "dependent_readable": 1,
+        "dependent_pointed": 1
+      },
+      "savings_pct": 94.92459867034214,
+      "index_ms": 214
     },
     {
       "repo": "psf/requests",
       "number": 7371,
       "url": "https://github.com/psf/requests/pull/7371",
       "changed_files": 1,
-      "changed_symbols": 4,
-      "dependents": 4,
+      "changed_symbols": 1,
+      "whole_file_wrappers": 0,
+      "dependents": 0,
       "baseline": {
         "tokens": 25197,
         "changed_symbol_readable": 1,
-        "dependent_readable": 1,
-        "dependent_pointed": 1
+        "dependent_readable": null,
+        "dependent_pointed": null
       },
       "trace": {
-        "tokens": 596,
-        "changed_symbol_readable": 0.5,
-        "dependent_readable": 0,
-        "dependent_pointed": 1
+        "tokens": 457,
+        "changed_symbol_readable": 1,
+        "dependent_readable": null,
+        "dependent_pointed": null
       },
-      "savings_pct": 97.63463904433067,
-      "index_ms": 175
+      "savings_pct": 98.18629201889114,
+      "index_ms": 279
     },
     {
       "repo": "psf/requests",
       "number": 7433,
       "url": "https://github.com/psf/requests/pull/7433",
       "changed_files": 2,
-      "changed_symbols": 7,
-      "dependents": 40,
+      "changed_symbols": 3,
+      "whole_file_wrappers": 0,
+      "dependents": 2,
       "baseline": {
         "tokens": 34845,
         "changed_symbol_readable": 1,
-        "dependent_readable": 0.325,
-        "dependent_pointed": 0.325
-      },
-      "trace": {
-        "tokens": 5929,
-        "changed_symbol_readable": 0.7142857142857143,
-        "dependent_readable": 0.35,
+        "dependent_readable": 1,
         "dependent_pointed": 1
       },
-      "savings_pct": 82.98464629071603,
-      "index_ms": 209
+      "trace": {
+        "tokens": 1815,
+        "changed_symbol_readable": 1,
+        "dependent_readable": 1,
+        "dependent_pointed": 1
+      },
+      "savings_pct": 94.79121825226001,
+      "index_ms": 227
     },
     {
       "repo": "psf/requests",
       "number": 7306,
       "url": "https://github.com/psf/requests/pull/7306",
       "changed_files": 1,
-      "changed_symbols": 3,
+      "changed_symbols": 2,
+      "whole_file_wrappers": 1,
       "dependents": 3,
       "baseline": {
         "tokens": 1119,
@@ -1637,123 +1178,128 @@
         "dependent_pointed": 1
       },
       "trace": {
-        "tokens": 481,
+        "tokens": 462,
         "changed_symbol_readable": 1,
         "dependent_readable": 1,
         "dependent_pointed": 1
       },
-      "savings_pct": 57.01519213583557,
-      "index_ms": 208
+      "savings_pct": 58.71313672922251,
+      "index_ms": 351
     },
     {
       "repo": "pallets/flask",
       "number": 6096,
       "url": "https://github.com/pallets/flask/pull/6096",
       "changed_files": 4,
-      "changed_symbols": 10,
-      "dependents": 47,
+      "changed_symbols": 6,
+      "whole_file_wrappers": 1,
+      "dependents": 1,
       "baseline": {
         "tokens": 32753,
         "changed_symbol_readable": 1,
-        "dependent_readable": 0.1702127659574468,
-        "dependent_pointed": 0.1702127659574468
-      },
-      "trace": {
-        "tokens": 5627,
-        "changed_symbol_readable": 0.7,
-        "dependent_readable": 0.1276595744680851,
+        "dependent_readable": 1,
         "dependent_pointed": 1
       },
-      "savings_pct": 82.8198943608219,
-      "index_ms": 382
+      "trace": {
+        "tokens": 2825,
+        "changed_symbol_readable": 1,
+        "dependent_readable": 1,
+        "dependent_pointed": 1
+      },
+      "savings_pct": 91.3748358928953,
+      "index_ms": 558
     },
     {
       "repo": "pallets/flask",
       "number": 5917,
       "url": "https://github.com/pallets/flask/pull/5917",
       "changed_files": 7,
-      "changed_symbols": 26,
-      "dependents": 53,
+      "changed_symbols": 20,
+      "whole_file_wrappers": 1,
+      "dependents": 8,
       "baseline": {
         "tokens": 64258,
         "changed_symbol_readable": 1,
-        "dependent_readable": 0.24528301886792453,
-        "dependent_pointed": 0.24528301886792453
+        "dependent_readable": 0.625,
+        "dependent_pointed": 0.625
       },
       "trace": {
-        "tokens": 8158,
-        "changed_symbol_readable": 0.8461538461538461,
-        "dependent_readable": 0.2641509433962264,
+        "tokens": 6256,
+        "changed_symbol_readable": 1,
+        "dependent_readable": 0.875,
         "dependent_pointed": 1
       },
-      "savings_pct": 87.30430452239409,
-      "index_ms": 280
+      "savings_pct": 90.2642472532603,
+      "index_ms": 497
     },
     {
       "repo": "pallets/flask",
       "number": 5808,
       "url": "https://github.com/pallets/flask/pull/5808",
       "changed_files": 1,
-      "changed_symbols": 3,
-      "dependents": 47,
+      "changed_symbols": 1,
+      "whole_file_wrappers": 0,
+      "dependents": 0,
       "baseline": {
         "tokens": 8617,
         "changed_symbol_readable": 1,
-        "dependent_readable": 0.0851063829787234,
-        "dependent_pointed": 0.0851063829787234
+        "dependent_readable": null,
+        "dependent_pointed": null
       },
       "trace": {
-        "tokens": 2070,
-        "changed_symbol_readable": 0.3333333333333333,
-        "dependent_readable": 0.0425531914893617,
-        "dependent_pointed": 1
+        "tokens": 370,
+        "changed_symbol_readable": 1,
+        "dependent_readable": null,
+        "dependent_pointed": null
       },
-      "savings_pct": 75.97771846350237,
-      "index_ms": 310
+      "savings_pct": 95.70616223743762,
+      "index_ms": 464
     },
     {
       "repo": "pallets/flask",
       "number": 5647,
       "url": "https://github.com/pallets/flask/pull/5647",
       "changed_files": 2,
-      "changed_symbols": 2,
-      "dependents": 42,
+      "changed_symbols": 1,
+      "whole_file_wrappers": 0,
+      "dependents": 3,
       "baseline": {
         "tokens": 20341,
         "changed_symbol_readable": 1,
-        "dependent_readable": 0.07142857142857142,
-        "dependent_pointed": 0.07142857142857142
+        "dependent_readable": 0,
+        "dependent_pointed": 0
       },
       "trace": {
-        "tokens": 1628,
+        "tokens": 1282,
         "changed_symbol_readable": 1,
-        "dependent_readable": 0.047619047619047616,
+        "dependent_readable": 1,
         "dependent_pointed": 1
       },
-      "savings_pct": 91.99646035101519,
-      "index_ms": 83
+      "savings_pct": 93.69745833538174,
+      "index_ms": 360
     },
     {
       "repo": "pallets/flask",
       "number": 5620,
       "url": "https://github.com/pallets/flask/pull/5620",
       "changed_files": 10,
-      "changed_symbols": 27,
-      "dependents": 115,
+      "changed_symbols": 16,
+      "whole_file_wrappers": 1,
+      "dependents": 17,
       "baseline": {
         "tokens": 44519,
         "changed_symbol_readable": 1,
-        "dependent_readable": 0.3391304347826087,
-        "dependent_pointed": 0.3391304347826087
+        "dependent_readable": 0.23529411764705882,
+        "dependent_pointed": 0.23529411764705882
       },
       "trace": {
-        "tokens": 10960,
-        "changed_symbol_readable": 0.4074074074074074,
-        "dependent_readable": 0.10434782608695652,
+        "tokens": 8767,
+        "changed_symbol_readable": 1,
+        "dependent_readable": 0.17647058823529413,
         "dependent_pointed": 1
       },
-      "savings_pct": 75.38129787281834,
-      "index_ms": 218
+      "savings_pct": 80.30728453020059,
+      "index_ms": 637
     },
     {
       "repo": "pallets/flask",
@@ -1761,6 +1307,7 @@
       "url": "https://github.com/pallets/flask/pull/5627",
       "changed_files": 8,
       "changed_symbols": 3,
+      "whole_file_wrappers": 1,
       "dependents": 1,
       "baseline": {
         "tokens": 4537,
@@ -1769,109 +1316,114 @@
         "dependent_pointed": 1
       },
       "trace": {
-        "tokens": 1718,
+        "tokens": 1493,
         "changed_symbol_readable": 1,
         "dependent_readable": 1,
         "dependent_pointed": 1
       },
-      "savings_pct": 62.13356843729336,
-      "index_ms": 70
+      "savings_pct": 67.09279259422526,
+      "index_ms": 398
     },
     {
       "repo": "sindresorhus/got",
       "number": 2470,
       "url": "https://github.com/sindresorhus/got/pull/2470",
       "changed_files": 2,
-      "changed_symbols": 6,
-      "dependents": 38,
+      "changed_symbols": 4,
+      "whole_file_wrappers": 1,
+      "dependents": 0,
       "baseline": {
         "tokens": 32118,
         "changed_symbol_readable": 1,
-        "dependent_readable": 0.10526315789473684,
-        "dependent_pointed": 0.10526315789473684
+        "dependent_readable": null,
+        "dependent_pointed": null
       },
       "trace": {
-        "tokens": 5176,
-        "changed_symbol_readable": 0.5,
-        "dependent_readable": 0.13157894736842105,
-        "dependent_pointed": 1
+        "tokens": 2075,
+        "changed_symbol_readable": 1,
+        "dependent_readable": null,
+        "dependent_pointed": null
       },
-      "savings_pct": 83.88442617846691,
-      "index_ms": 446
+      "savings_pct": 93.53944828445108,
+      "index_ms": 542
     },
     {
       "repo": "sindresorhus/got",
       "number": 2471,
       "url": "https://github.com/sindresorhus/got/pull/2471",
       "changed_files": 2,
-      "changed_symbols": 4,
-      "dependents": 41,
+      "changed_symbols": 2,
+      "whole_file_wrappers": 1,
+      "dependents": 4,
       "baseline": {
         "tokens": 31642,
         "changed_symbol_readable": 1,
-        "dependent_readable": 0.17073170731707318,
-        "dependent_pointed": 0.17073170731707318
-      },
-      "trace": {
-        "tokens": 5433,
-        "changed_symbol_readable": 0.25,
-        "dependent_readable": 0.12195121951219512,
+        "dependent_readable": 1,
         "dependent_pointed": 1
       },
-      "savings_pct": 82.8297831995449,
-      "index_ms": 185
+      "trace": {
+        "tokens": 5528,
+        "changed_symbol_readable": 1,
+        "dependent_readable": 1,
+        "dependent_pointed": 1
+      },
+      "savings_pct": 82.52954933316478,
+      "index_ms": 541
     },
     {
       "repo": "sindresorhus/got",
       "number": 2458,
       "url": "https://github.com/sindresorhus/got/pull/2458",
       "changed_files": 4,
-      "changed_symbols": 8,
-      "dependents": 76,
+      "changed_symbols": 4,
+      "whole_file_wrappers": 0,
+      "dependents": 0,
       "baseline": {
         "tokens": 13226,
         "changed_symbol_readable": 1,
-        "dependent_readable": 0.19736842105263158,
-        "dependent_pointed": 0.19736842105263158
+        "dependent_readable": null,
+        "dependent_pointed": null
       },
       "trace": {
-        "tokens": 7308,
-        "changed_symbol_readable": 0.875,
-        "dependent_readable": 0.14473684210526316,
-        "dependent_pointed": 1
+        "tokens": 1591,
+        "changed_symbol_readable": 1,
+        "dependent_readable": null,
+        "dependent_pointed": null
       },
-      "savings_pct": 44.74519885074852,
-      "index_ms": 271
+      "savings_pct": 87.97066384394375,
+      "index_ms": 398
     },
     {
       "repo": "sindresorhus/got",
       "number": 2454,
       "url": "https://github.com/sindresorhus/got/pull/2454",
       "changed_files": 3,
-      "changed_symbols": 5,
-      "dependents": 37,
+      "changed_symbols": 3,
+      "whole_file_wrappers": 2,
+      "dependents": 0,
       "baseline": {
         "tokens": 55721,
         "changed_symbol_readable": 1,
-        "dependent_readable": 0.10810810810810811,
-        "dependent_pointed": 0.10810810810810811
+        "dependent_readable": null,
+        "dependent_pointed": null
       },
       "trace": {
-        "tokens": 6130,
-        "changed_symbol_readable": 0.4,
-        "dependent_readable": 0.10810810810810811,
-        "dependent_pointed": 1
+        "tokens": 1336,
+        "changed_symbol_readable": 1,
+        "dependent_readable": null,
+        "dependent_pointed": null
       },
-      "savings_pct": 88.99876168769406,
-      "index_ms": 65
+      "savings_pct": 97.60234023079269,
+      "index_ms": 277
     },
     {
       "repo": "sindresorhus/got",
       "number": 2399,
       "url": "https://github.com/sindresorhus/got/pull/2399",
       "changed_files": 3,
-      "changed_symbols": 5,
-      "dependents": 4,
+      "changed_symbols": 4,
+      "whole_file_wrappers": 2,
+      "dependents": 1,
       "baseline": {
         "tokens": 11384,
         "changed_symbol_readable": 1,
@@ -1879,108 +1431,113 @@
         "dependent_pointed": 0
       },
       "trace": {
-        "tokens": 3287,
-        "changed_symbol_readable": 0.6,
-        "dependent_readable": 0.25,
+        "tokens": 2924,
+        "changed_symbol_readable": 1,
+        "dependent_readable": 1,
         "dependent_pointed": 1
       },
-      "savings_pct": 71.12614195361911,
-      "index_ms": 230
+      "savings_pct": 74.31482782853126,
+      "index_ms": 355
     },
     {
       "repo": "sindresorhus/got",
       "number": 2388,
       "url": "https://github.com/sindresorhus/got/pull/2388",
       "changed_files": 2,
-      "changed_symbols": 4,
-      "dependents": 34,
+      "changed_symbols": 2,
+      "whole_file_wrappers": 1,
+      "dependents": 0,
       "baseline": {
         "tokens": 12598,
         "changed_symbol_readable": 1,
-        "dependent_readable": 0.08823529411764706,
-        "dependent_pointed": 0.08823529411764706
+        "dependent_readable": null,
+        "dependent_pointed": null
       },
       "trace": {
-        "tokens": 6917,
-        "changed_symbol_readable": 0.5,
-        "dependent_readable": 0.23529411764705882,
-        "dependent_pointed": 1
+        "tokens": 1462,
+        "changed_symbol_readable": 1,
+        "dependent_readable": null,
+        "dependent_pointed": null
       },
-      "savings_pct": 45.094459438006034,
-      "index_ms": 77
+      "savings_pct": 88.39498333068741,
+      "index_ms": 195
     },
     {
       "repo": "sindresorhus/got",
       "number": 2391,
       "url": "https://github.com/sindresorhus/got/pull/2391",
       "changed_files": 1,
-      "changed_symbols": 3,
-      "dependents": 35,
+      "changed_symbols": 1,
+      "whole_file_wrappers": 0,
+      "dependents": 0,
       "baseline": {
         "tokens": 9670,
         "changed_symbol_readable": 1,
-        "dependent_readable": 0.11428571428571428,
-        "dependent_pointed": 0.11428571428571428
+        "dependent_readable": null,
+        "dependent_pointed": null
       },
       "trace": {
-        "tokens": 3523,
-        "changed_symbol_readable": 0.3333333333333333,
-        "dependent_readable": 0.22857142857142856,
-        "dependent_pointed": 1
+        "tokens": 499,
+        "changed_symbol_readable": 1,
+        "dependent_readable": null,
+        "dependent_pointed": null
       },
-      "savings_pct": 63.567735263702176,
-      "index_ms": 61
+      "savings_pct": 94.83971044467425,
+      "index_ms": 198
     },
     {
       "repo": "sindresorhus/got",
       "number": 2380,
       "url": "https://github.com/sindresorhus/got/pull/2380",
       "changed_files": 2,
-      "changed_symbols": 4,
-      "dependents": 37,
+      "changed_symbols": 2,
+      "whole_file_wrappers": 1,
+      "dependents": 1,
       "baseline": {
         "tokens": 13964,
         "changed_symbol_readable": 1,
-        "dependent_readable": 0.16216216216216217,
-        "dependent_pointed": 0.16216216216216217
-      },
-      "trace": {
-        "tokens": 8042,
-        "changed_symbol_readable": 0.5,
-        "dependent_readable": 0.21621621621621623,
+        "dependent_readable": 1,
         "dependent_pointed": 1
       },
-      "savings_pct": 42.40905184760814,
-      "index_ms": 68
+      "trace": {
+        "tokens": 1649,
+        "changed_symbol_readable": 1,
+        "dependent_readable": 1,
+        "dependent_pointed": 1
+      },
+      "savings_pct": 88.19106273274133,
+      "index_ms": 187
     },
     {
       "repo": "sindresorhus/got",
       "number": 2379,
       "url": "https://github.com/sindresorhus/got/pull/2379",
       "changed_files": 2,
-      "changed_symbols": 3,
-      "dependents": 94,
+      "changed_symbols": 2,
+      "whole_file_wrappers": 0,
+      "dependents": 9,
       "baseline": {
         "tokens": 2808,
         "changed_symbol_readable": 1,
-        "dependent_readable": 0.05319148936170213,
-        "dependent_pointed": 0.05319148936170213
+        "dependent_readable": 0.2222222222222222,
+        "dependent_pointed": 0.2222222222222222
       },
       "trace": {
-        "tokens": 4589,
+        "tokens": 2508,
         "changed_symbol_readable": 1,
-        "dependent_readable": 0.0425531914893617,
+        "dependent_readable": 0.5555555555555556,
         "dependent_pointed": 1
       },
-      "savings_pct": -63.42592592592593,
-      "index_ms": 67
+      "savings_pct": 10.683760683760683,
+      "index_ms": 211
     },
     {
       "repo": "sindresorhus/got",
       "number": 2362,
       "url": "https://github.com/sindresorhus/got/pull/2362",
       "changed_files": 2,
-      "changed_symbols": 3,
+      "changed_symbols": 2,
+      "whole_file_wrappers": 0,
       "dependents": 1,
       "baseline": {
         "tokens": 18777,
@@ -1989,13 +1546,13 @@
         "dependent_pointed": 1
       },
       "trace": {
-        "tokens": 889,
-        "changed_symbol_readable": 0.6666666666666666,
-        "dependent_readable": 0,
+        "tokens": 1345,
+        "changed_symbol_readable": 1,
+        "dependent_readable": 1,
         "dependent_pointed": 1
       },
-      "savings_pct": 95.26548436917506,
-      "index_ms": 107
+      "savings_pct": 92.83698141343133,
+      "index_ms": 233
     },
     {
       "repo": "sindresorhus/got",
@@ -2003,6 +1560,7 @@
       "url": "https://github.com/sindresorhus/got/pull/2367",
       "changed_files": 2,
       "changed_symbols": 2,
+      "whole_file_wrappers": 1,
       "dependents": 1,
       "baseline": {
         "tokens": 6604,
@@ -2011,13 +1569,13 @@
         "dependent_pointed": 0
       },
       "trace": {
-        "tokens": 1984,
-        "changed_symbol_readable": 0.5,
+        "tokens": 1969,
+        "changed_symbol_readable": 1,
         "dependent_readable": 0,
         "dependent_pointed": 1
       },
-      "savings_pct": 69.95760145366444,
-      "index_ms": 97
+      "savings_pct": 70.1847365233192,
+      "index_ms": 246
     },
     {
       "repo": "sindresorhus/got",
@@ -2025,21 +1583,22 @@
       "url": "https://github.com/sindresorhus/got/pull/2266",
       "changed_files": 1,
       "changed_symbols": 1,
+      "whole_file_wrappers": 1,
       "dependents": 0,
       "baseline": {
         "tokens": 9655,
-        "changed_symbol_readable": 1,
+        "changed_symbol_readable": null,
         "dependent_readable": null,
         "dependent_pointed": null
       },
       "trace": {
-        "tokens": 344,
-        "changed_symbol_readable": 0,
+        "tokens": 329,
+        "changed_symbol_readable": null,
         "dependent_readable": null,
         "dependent_pointed": null
       },
-      "savings_pct": 96.43707923355774,
-      "index_ms": 184
+      "savings_pct": 96.59243915069912,
+      "index_ms": 265
     }
   ]
 }
