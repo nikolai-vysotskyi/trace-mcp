@@ -1,0 +1,10 @@
+[package]
+name = "trace-testkit"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+description = "Shared test fixtures and temp-project helpers for the Rust workspace"
+publish = false
+
+[dependencies]
+serde_json.workspace = true

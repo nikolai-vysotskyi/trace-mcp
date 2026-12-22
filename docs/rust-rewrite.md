@@ -1,0 +1,352 @@
+# Rust rewrite — architecture, contracts and porting plan
+
+Status: **foundation scaffold + vertical slice** (Cargo workspace under
+`rust/`, PR `feat(rust): scaffold Rust rewrite workspace and vertical slice`).
+The TypeScript implementation in `src/` is untouched and remains the reference
+and fallback.
+
+Context: the migration research
+(`/Users/nikolai/.ao/data/artifacts/trace-mcp-15/rust-migration-research.html`)
+identified where time/memory actually go (JS extraction plugins ≈45 % of cold
+indexing, JS edge resolvers ≈21 %, SQLite/FTS5 persist ≈17 %, `parse()` only
+≈4.7 %, Node/worker RSS, daemon start). The user decided to skip incremental
+TypeScript optimizations and execute a **full Rust rewrite** with a parallel
+fleet, starting with this scaffold.
+
+---
+
+## 1. Goals and non-goals
+
+**Goals**
+
+- Native single-binary core whose measurable targets are the hot path
+  (indexing/extraction/edge resolution, query latency without cache, memory,
+  start time), validated against the TS implementation on fixed fixtures.
+- **Contract compatibility** as a hard gate: MCP JSON-RPC surface (`tools/list`
+  descriptions + input schemas, `tools/call` payloads, `resources`, prompts),
+  SQLite schema v37 (same tables/FTS/triggers, WAL), CLI flags/env vars and
+  DB-path rules, client config compatibility.
+- Parallel-friendly crate boundaries so many workers can port languages, tools
+  and integrations without touching the same files.
+
+**Non-goals for the scaffold**
+
+- Full 182-tool / 10-resource parity, 81 languages, 91 integration plugins
+  (land incrementally via work packages).
+- Electron desktop app, auto-update, release signing.
+- ONNX/embeddings on the hot path (deferred behind a feature flag; TS
+  `project-manager` also runs embeddings in the background after `ready`).
+
+---
+
+## 2. Architecture
+
+```
+                        ┌────────────────────────────────────────────┐
+  trace index  ───────▶ │ trace-index::index_repository               │
+                        │   walk.rs  → deterministic file discovery   │
+                        │   pipeline.rs:                              │
+                        │     Pass 1: read → SHA-256 → skip unchanged │
+                        │             → trace-parse → persist file    │
+                        │     Pass 2: resolve calls/imports → edges   │
+                        └───────────────┬────────────────────────────┘
+                                        │ uses
+              ┌─────────────────────────┼──────────────────────────┐
+              ▼                         ▼                          ▼
+      ┌───────────────┐        ┌────────────────┐         ┌─────────────────┐
+      │ trace-parse   │        │ trace-store    │         │ trace-core       │
+      │ tree-sitter   │        │ rusqlite       │◀────────│ types, ids,      │
+      │ TS/TSX/JS/JSX │        │ (bundled), WAL │         │ config, errors   │
+      │ PHP           │        │ FTS5, v37 DDL  │         │                  │
+      └───────────────┘        └────────────────┘         └─────────────────┘
+                                        ▲
+                                        │ reads (WAL, shared DB)
+  MCP client ◀── stdio JSON-RPC ──▶ trace-mcp::Server
+                                    initialize / tools/list / tools/call
+                                    tools: get_outline, get_symbol, search
+                                        ▲
+                                        │
+                                   trace-cli (`trace`)
+                                   index | serve --stdio | outline | search | symbol
+```
+
+- `trace-mcp::Server` is transport-agnostic (`handle_message` / `handle_line`);
+  `serve_stdio` is a thin newline-delimited loop. The HTTP daemon WP reuses the
+  same server.
+- `trace-store::Store` owns all SQL. `Store::open` creates the v37 schema on a
+  fresh DB, applies `journal_mode=WAL`, `synchronous=NORMAL`,
+  `foreign_keys=ON`, `busy_timeout=5000ms`, and refuses DBs stamped with a
+  different schema version (migrate them with the TS CLI first).
+- `trace-parse::LanguagePlugin` is the language plugin contract
+  (`Send + Sync`, stateless, parse one file → symbols/calls/imports);
+  `ParserRegistry` routes by extension and attaches language, size, SHA-256.
+- Indexing is incremental by content hash. Re-persisting a file preserves the
+  unified `nodes` row of retained `symbol_id`s (so incoming edges from
+  unchanged files survive), drops nodes of removed symbols (edges cascade) and
+  refreshes that file's outgoing edges.
+
+---
+
+## 3. Crate ownership map
+
+| Crate | Owns | Key files | Extension point | Tests |
+|---|---|---|---|---|
+| `trace-core` | Shared types (`ExtractedSymbol`, `FileRow`, `SymbolRow`, `EdgeSpec`, `NodeRef`, outline DTOs), symbol-id conventions, `Language`, path/DB-path rules, `TraceError` | `src/types.rs`, `src/ids.rs`, `src/language.rs`, `src/config.rs`, `src/error.rs` | New value types; **do not** add DB/parser deps here | unit tests in-crate |
+| `trace-store` | SQLite store: v37 schema bootstrap, WAL pragmas, file/symbol persistence, unified nodes/edges, FTS5 search + LIKE fallback, stats/rebuild | `src/store.rs`, `src/schema.rs`, generated `src/schema_ddl.rs` | New repository methods (one module per entity family recommended) | `tests/store_contract.rs` |
+| `trace-parse` | Language plugin trait + registry, tree-sitter grammars, symbol/call/import extraction, shared AST helpers | `src/lib.rs`, `src/util.rs`, `src/typescript.rs`, `src/php.rs` | Add `src/<lang>.rs` implementing `LanguagePlugin`; register in `ParserRegistry::new()` | unit tests per plugin |
+| `trace-index` | Walker (ignore rules), pipeline (hash skip, persist), edge resolution (`calls`, `imports`), `IndexReport` | `src/walk.rs`, `src/pipeline.rs` | Add resolvers/integration passes as new modules; extend `IndexOptions` | `tests/index_fixture.rs` |
+| `trace-mcp` | MCP protocol helpers, `Server` dispatcher, `Tool` trait + registry, `ToolContext`, tool implementations | `src/protocol.rs`, `src/server.rs`, `src/tools.rs` | Implement `Tool` and register in `ToolRegistry::with_builtin()`; split tool families into new modules | `tests/handler_contract.rs` |
+| `trace-cli` | `trace` binary: arg parsing, config/env resolution, subcommands, stdio harness | `src/main.rs` | Add subcommands as new `commands/*.rs` modules | `tests/mcp_stdio.rs` (real binary) |
+| `trace-testkit` | Dev-only helpers: fixture/contract paths, `TempDir`, fixture copy, `assert_contract_matches` | `src/lib.rs` | Add fixture builders for new WPs | in-crate tests |
+
+**Parallel merge hygiene**
+
+- One worker owns one file/module; the shared edit points are small and
+  append-only: `ParserRegistry::new()` (one `Box::new` line),
+  `ToolRegistry::with_builtin()` (one `Box::new` line), `trace-core::Language`
+  enum (one variant + match arms), `Server::handle_message` for new methods.
+- Do not edit `rust/fixtures/sample-repo/` or existing contract snapshots from
+  a work package: add `rust/fixtures/<wp>/` (or `fixtures/languages/<lang>/`)
+  and your own contract files (`rust/fixtures/contracts/<topic>.json`).
+- Snapshot refresh: `UPDATE_CONTRACTS=1 cargo test -p trace-mcp --test handler_contract`
+  (only for snapshots you own).
+
+---
+
+## 4. Public-contract compatibility
+
+### 4.1 MCP wire protocol (implemented)
+
+- Transport: **newline-delimited JSON-RPC 2.0** over stdin/stdout, one compact
+  JSON message per line (no embedded newlines); notifications (no `id`,
+  e.g. `notifications/initialized`) never receive a response.
+- `initialize`: echoes requested `protocolVersion` when in
+  `["2025-06-18", "2025-03-26", "2024-11-05"]`, otherwise answers
+  `2025-06-18`. Result carries `capabilities.tools`
+  (`{listChanged:false}`), `capabilities.resources`, `instructions`, and
+  `serverInfo = { name: "trace", title: "Trace — Code Intelligence",
+  description, websiteUrl: "https://trace-mcp.com", version: "3.48.1" }`
+  (identity constants mirror `SERVER_IDENTITY` in `src/server/server.ts`).
+- `tools/list`: `{ tools: [{ name, description, inputSchema }] }`, stable
+  order (currently `get_outline`, `get_symbol`, `search`). Descriptions and
+  schemas are copied from `src/tools/register/navigation/{lookup,search}-tools.ts`.
+- `tools/call`: `{ content: [{ type: "text", text: <compact JSON> }], isError }`.
+  Tool failures are `isError: true` with `text = {"error":{"code","message"}}`
+  (codes: `not_found`, `invalid_input`, `unsupported`, `io_error`, `db_error`,
+  `parse_error`). Unknown tool name / missing `name` are JSON-RPC errors
+  `-32602`; unknown method `-32601`; invalid JSON `-32700`; missing method
+  `-32600`. Requests that explicitly ask for an unported feature get an
+  explicit `unsupported` error rather than being silently ignored.
+- `ping` → `{}`; `resources/list` → `{resources:[]}`;
+  `resources/templates/list` → `{resourceTemplates:[]}`; `prompts/list` →
+  `{prompts:[]}` (stubs so probing clients work; real resource/prompt
+  registries are WP-G).
+
+### 4.2 Tools matrix (slice vs TS)
+
+| Tool | Rust slice | TS contract notes / gaps |
+|---|---|---|
+| `get_outline` | Full payload `{path, language, symbols:[{symbolId,name,kind,fqn,signature,lineStart,lineEnd}]}` ordered by `lineStart`; absolute path + unique-suffix resolution; `detail_level: "minimal"` → `{name,kind,line}` | `nested: true` returns `unsupported` (needs AST re-walk + `parentId`/`depth`); `decorators` not projected (stored in `metadata`); `output_format: "toon"` answers JSON |
+| `get_symbol` | Payload `{symbol_id,name,kind,fqn,signature,summary,file,line_start,line_end,source[,truncated]}`; exact `symbol_id`, exact `fqn`, unique prefix (`file::Class::method`); `max_lines` truncation with `\n// ... truncated` | `verify_against_git` accepted but `git_mismatch` not computed; `_freshness`/`_meta` fields from TS omitted |
+| `search` | `{items:[{symbol_id,name,kind,fqn,signature,summary,file,line,score}], total, search_mode:"single"}`; FTS5 bm25 (`symbols_fts`) with LIKE fallback; filters `kind`, `language`, `file_pattern` (glob `*`/`?`); `limit` (1–500, default 20), `offset` (0–50000); `mode` `single`/`flat`; `semantic: "off"|"auto"` (lexical); `detail_level: "minimal"` → `{name,kind,file,line}` | `mode` tiered/drill/get, `retriever`, `fuzzy*`, `fusion`, `semantic: on/only`, `implements`/`extends`/`decorator` → explicit `unsupported`; ranking is bm25 only (no signal fusion/rerank) |
+| Other 179 tools | Not registered yet | WP-F ports them family-by-family from `src/tools/register/{core,advanced,analysis,framework,git,knowledge,memory,navigation,projects,quality,refactoring,retrieval,session,state}.ts` |
+
+TS-only surface still to port: tool presets (`minimal` 28 tools, deferred tool
+loading `load_tools`), `batch`, `call_project_tool`, annotations, output
+formats (`toon`), resources (10), prompts, client profiles / host-tool
+retargeting, instruction verbosity.
+
+### 4.3 SQLite schema (compatible — full v37 DDL)
+
+- `rust/crates/trace-store/src/schema_ddl.rs` is **generated** from
+  `src/db/schema.ts`: `SCHEMA_DDL` is a verbatim copy of the TS `DDL` template
+  (669 lines, 41 tables, `symbols_fts` + `symbols_name_tri` FTS5 virtual
+  tables and their insert/delete/update triggers, partial/expression indexes),
+  plus the same 8 `node_types`, 201 `edge_types` and post-migration indexes.
+  Regenerate with `python3 rust/scripts/gen-schema-ddl.py`; `trace-store`
+  asserts the generated `SCHEMA_VERSION` equals `trace-core::SCHEMA_VERSION`
+  (37).
+- Fresh DB bootstrap sets `schema_meta['schema_version'] = '37'` and seeds
+  `indexing_progress` rows like TS `seedDatabase()`. Opening a DB with a
+  different stamped version fails with `Unsupported` (run TS to migrate).
+- Store reads/writes in the slice: `files`, `symbols`, `node_types`,
+  `edge_types`, `nodes`, `edges`, `schema_meta`, FTS tables/triggers. All other
+  v37 tables exist (empty) so TS can open the DB; populating
+  `routes/components/migrations/orm_models/env_vars/symbol_heritage/...` and
+  write-time `symbol_heritage` materialization is WP-A.
+- **Offset convention divergence (decision needed in WP-A):** TS
+  `symbols.byte_start/byte_end` are documented as UTF-16 code-unit offsets
+  (`getSymbol` slices UTF-16); the Rust slice stores tree-sitter's native
+  UTF-8 **byte** offsets. Identical for ASCII fixtures; non-ASCII files must
+  not be mixed between runtimes in the same DB until a single convention is
+  chosen (recommend: keep UTF-8 bytes and adapt readers, or expose a
+  conversion layer).
+- Per-project DB path matches `getDbPath`: `<data_dir>/index/<projectName>-<projectHash>.db`
+  where `projectHash = sha256(absPath)[..12]` and `projectName` is the
+  sanitized basename. `<data_dir>` = `$TRACE_MCP_DATA_DIR` → `$TRACE_MCP_HOME`
+  → `~/.trace`. Override with `$TRACE_MCP_DB_PATH` or `--db`.
+
+### 4.4 CLI
+
+Implemented: `trace --version` / `-v` (bare `3.48.1`, matching Commander),
+`trace index [path] [--db PATH] [--force] [--json]`,
+`trace serve --stdio [--root PATH] [--db PATH]` (also default when no
+transport flag), debug helpers `trace outline <path>`, `trace search <query>`
+(`--limit`, `--kind`, `--language`, `--file-pattern`), `trace symbol <id>`.
+Env: `TRACE_PROJECT_ROOT`, `TRACE_MCP_DB_PATH`, `TRACE_MCP_DATA_DIR`,
+`TRACE_MCP_HOME`.
+
+Not yet ported: the rest of the TS CLI (`init`, `reindex`, `status`,
+`doctor`/`repair`, `projects`, `stats`, daemon lifecycle, update, analytics,
+savings, hooks, `serve-http`, client config install) → WP-H. `--http` returns
+an explicit `Unsupported` error.
+
+### 4.5 Client configs, daemon, desktop
+
+Not started (unchanged TS). Contracts to preserve when porting (WP-H/I/K):
+
+- Loopback HTTP daemon on `127.0.0.1:3741` (`trace serve-http`), project
+  selection via `X-Trace-Project` hint, `/mcp` endpoint, health endpoint,
+  graceful shutdown/supervision, shared index across MCP clients.
+- Launcher shim `~/.trace/bin/trace` + `~/.trace/launcher.env`
+  (`scripts/postinstall-control-plane.mjs`), `proxy-entry.ts` thin proxy
+  (~73 MB RSS session vs full local session).
+- 21 MCP client config formats and 10 resources; Electron app IPC/HTTP —
+  out of scope until the core parity gates pass.
+
+---
+
+## 5. Porting order and work packages
+
+Sequencing principle: **contracts first, breadth second** — a worker should be
+able to run `cargo test -p <crate>` for its own WP with zero cross-WP edits.
+Recommended porting order: WP-A/B/C/D (core parity) → WP-E/F (breadth) →
+WP-G/H/I (surface + daemon) → WP-J/K/L (AI/packaging/conformance).
+
+| WP | Scope | Owned files / crates | Depends on | Exit criteria |
+|---|---|---|---|---|
+| **WP-0 (done)** | Workspace scaffold, v37 schema copy, TS/JS/PHP parsers, walk/index pipeline, MCP stdio `initialize`/`tools/list`/`tools/call` (3 tools), CLI `--version`/`index`/`serve --stdio`, fixtures + contract snapshots, CI | `rust/**`, `.github/workflows/rust.yml`, this doc | — | `cargo test --workspace` green; stdio e2e + contract snapshots pass |
+| **WP-A** | Store completeness: repositories for routes/components/migrations/orm_models/env_vars/symbol_heritage (incl. write-time heritage rows), migrations/`schema_migrations` parity, bulk FTS trigger toggle + rebuild (TRA-1541), stats/repair helpers, offset-convention decision | `trace-store/src/repositories/*`, `trace-store/src/schema.rs` | WP-0 | Records match TS store tests on shared fixture DBs; `get_outline`/search unchanged; schema bytes identical v37 |
+| **WP-B1..B4** | Language plugins in parallel batches (B1 Python/Go/Ruby; B2 Java/Kotlin/C#; B3 C/C++/Rust/TS extras; B4 PHP extras + template languages), each plugin file self-contained | `trace-parse/src/<lang>.rs`, `trace-core/src/language.rs`, `trace-parse/src/lib.rs` registry line, `fixtures/languages/<lang>/`, `contracts/languages/<lang>.json` | WP-0 (parser trait) | Per-language golden symbol/edge snapshots match TS language plugin output; one registry line per batch |
+| **WP-C** | Navigation tool parity: `get_outline` nested expansion + decorators, `get_symbol` git verification + richer flexible lookup, `get_related_symbols`, `get_change_impact`, `get_context_bundle`, etc. | `trace-mcp/src/tools/navigation*.rs` | WP-0 (+ WP-A for heritage) | Contract snapshots per tool; `cargo test -p trace-mcp` |
+| **WP-D** | Retrieval parity: search modes (`tiered`/`drill`/`flat`/`get`), fuzzy trigram search, filters (`implements`/`extends`/`decorator`), fusion/ranking weights, symbol-type triples | `trace-mcp/src/tools/search*.rs`, `trace-store/src/search*.rs` | WP-0, WP-A | Side-by-side search snapshots vs TS on mixed fixture; all search params supported or explicitly deferred |
+| **WP-E** | Edge resolution + framework integrations: module/import resolvers per language, call-graph accuracy, first integration plugins (routes/ORM/views), `resolve_edges` passes, heritage metadata | `trace-index/src/resolvers/*`, `trace-parse/src/integrations/*`, `trace-index/src/pipeline.rs` | WP-B (languages) | Fixture graph parity vs TS `edges` counts for covered integrations |
+| **WP-F1..F4** | Remaining MCP tool families (4 parallel workers, one file per family, split by `src/tools/register/*`): F1 core+projects+git, F2 memory+knowledge+state+session, F3 analysis+quality+refactoring, F4 framework+advanced | `trace-mcp/src/tools/<family>.rs`, registry lines, per-family contract snapshots | WP-C/D for shared helpers | Tools listed in `tools/list` with TS-identical names/descriptions/schemas; payload snapshots |
+| **WP-G** | Surface details: resources (10), prompts, instructions verbosity + client profile retargeting, presets/`load_tools` deferral, TOON output format, tool annotations | `trace-mcp/src/resources.rs`, `prompts.rs`, `instructions.rs`, `presets.rs`, `toon.rs` | WP-F | Golden fixtures for presets/resources/toon |
+| **WP-H** | CLI parity: remaining `trace` subcommands, config discovery (`.trace-mcp.json` etc.), hooks, status/repair, daemon client commands | `trace-cli/src/commands/*.rs` | WP-0 | CLI golden help/behavior tests |
+| **WP-I** | HTTP daemon: `trace serve-http` on `127.0.0.1:3741`, shared project registry, `X-Trace-Project`, proxy/session modes, lockfiles, supervision, health | new `trace-daemon` crate + `trace-mcp/src/http.rs` | WP-0, WP-A | Multi-client integration test; stdio + HTTP answer identically |
+| **WP-J** | AI/embeddings behind feature flags (`ort`/ONNX or external TS sidecar), lazy background pipeline, sqlite-vec, summaries | new `trace-ai` crate (feature-gated) | WP-A | Off by default; no ONNX in default build; feature test optional |
+| **WP-K** | Client configs (21 formats), launcher shim/`launcher.env`, release packaging/signing, Electron/server-payload hooks | `trace-cli/src/clients/*`, `ops/`, packaging scripts | WP-H/I | Config snapshot per client; install smoke |
+| **WP-L** | Conformance harness: replay TS-recorded wire fixtures (`scripts/record-wire-fixtures.ts`), differential TS-vs-Rust runs on shared fixture repos, recall/benchmark gates | `rust/conformance/**`, contract files | WP-0 onward | CI job comparing normalized outputs; perf gate (`≥2–3×` hot path per research) |
+
+Suggested swarm start order: **WP-A, WP-B1..B4, WP-C, WP-D** in parallel
+(store, parsers, navigation, retrieval) → then **WP-E, WP-F1..F4** → **WP-G,
+WP-H, WP-I** → **WP-J, WP-K, WP-L**.
+
+---
+
+## 6. Contract-test harness
+
+| Path | Purpose |
+|---|---|
+| `rust/fixtures/sample-repo/` | Canonical small mixed repo (TS, JS, TSX, PHP, ignored `node_modules`, unsupported `README.md`). Indexed counts today: 7 files, 39 symbols, 16 `calls` + 3 `imports` edges. |
+| `rust/fixtures/contracts/tools_list.json` | Exact `tools/list` result snapshot. |
+| `rust/fixtures/contracts/initialize.json` | Exact `initialize` result snapshot (protocol `2025-06-18`, server identity/version). |
+| `rust/fixtures/contracts/get_outline_auth.json` | `get_outline` payload for `src/auth.ts`. |
+| `rust/fixtures/contracts/search_login.json` | `search` payload for query `login`. |
+| `rust/fixtures/contracts/get_symbol_login.json` | `get_symbol` payload for `src/auth.ts::AuthService::login#method`. |
+
+- `trace_testkit::assert_contract_matches(name, &value)` compares JSON values
+  (key-order agnostic) and rewrites the snapshot when `UPDATE_CONTRACTS=1`.
+- `trace_testkit::TempDir::from_fixture` copies a fixture into
+  `<tmp>/repo` and puts the SQLite DB at `<tmp>/trace-index.db` (outside the
+  walked tree so DB sidecar files never affect `files_unsupported`).
+- Test tiers:
+  1. unit tests inside crates (`trace-core`, `trace-parse`, `trace-store`, `trace-index`);
+  2. crate-level contract tests (`trace-store/tests/store_contract.rs`,
+     `trace-index/tests/index_fixture.rs`, `trace-mcp/tests/handler_contract.rs`);
+  3. real-binary e2e (`trace-cli/tests/mcp_stdio.rs`: spawns
+     `trace serve --stdio`, exchanges JSON-RPC, compares contract snapshots,
+     verifies clean EOF exit).
+- For parallel WPs: put your fixtures in `rust/fixtures/<wp-or-language>/`
+  and snapshots in `rust/fixtures/contracts/<topic>.json`. For cross-runtime
+  parity, WP-L should normalize volatile fields (absolute roots, timings,
+  `_freshness`) and replay captured TS wire traffic.
+
+---
+
+## 7. Known gaps in the slice
+
+Behavioral gaps (also documented as explicit `unsupported` errors where a
+caller requests them):
+
+- `get_outline`: `nested=true` unsupported; decorators stored in `metadata`
+  but not projected into the response row; `output_format=toon` answers JSON.
+- `get_symbol`: `verify_against_git` accepted but `git_mismatch` not computed;
+  `_freshness`/`_meta` omitted; flexible resolution handles exact id, exact
+  fqn, unique `#kind`-prefix (no cross-project relay / descendant project
+  lookup).
+- `search`: only `single`/`flat` modes, bm25 + LIKE fallback; no fuzzy,
+  semantic, fusion, `implements`/`extends`/`decorator`, retriever registry;
+  LIKE fallback scans up to 5000 rows then ranks in memory (fine for fixtures,
+  revisit before large repos).
+- Store: only core tables written (`symbol_heritage`, routes, components, ORM,
+  migrations, env vars, embeddings tables empty); FTS triggers stay enabled
+  during bulk writes (WP-A to add bulk toggle/rebuild); no `ANALYZE`/wal
+  checkpoint tuning yet.
+- Parser coverage: TypeScript/TSX/JavaScript/JSX/PHP only; class fields /
+  PHP properties / interface method signatures / JSX components not emitted;
+  call sites are name-based (no scope/type resolution), so ambiguous
+  cross-file callees are left unresolved; `imports` edges only resolve
+  relative TS/JS specifiers (PHP namespaces and path aliases are future WP-E).
+- Byte offset convention differs from TS for non-ASCII files (see §4.3).
+- No HTTP daemon, no project registry, no shared index across stdio sessions
+  beyond SQLite WAL locking (each `trace serve` opens its own connection; a
+  concurrent `trace index` write may fail after the 5 s busy timeout).
+- No client profiles, presets, resources, prompts, annotations, or TOON.
+- No AI/embeddings/onnx, no Electron/desktop integration, no updater.
+
+---
+
+## 8. Build, test, CI
+
+```bash
+export PATH="$HOME/.cargo/bin:$PATH"   # this machine: cargo 1.100.1
+cd rust
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo build --workspace
+```
+
+- Toolchain: stable Rust (edition 2021, `rust-version = 1.80` in workspace;
+  tested on 1.100.1). Dependencies are deliberately small: `serde`/`serde_json`,
+  `rusqlite` (bundled SQLite with FTS5), `tree-sitter` + TS/JS/PHP grammars,
+  `sha2`, `clap`, `thiserror`.
+- CI: `.github/workflows/rust.yml` (new workflow; existing TS CI untouched),
+  triggers on `rust/**` and the workflow file, runs fmt check, clippy
+  `-D warnings`, build, test on `ubuntu-latest`.
+- Schema sync: `python3 rust/scripts/gen-schema-ddl.py` from repo root after
+  `src/db/schema.ts` changes.
+- Contract refresh: `UPDATE_CONTRACTS=1 cargo test -p trace-mcp --test handler_contract`
+  (only for snapshots you own).
+
+---
+
+## 9. Risks and open decisions
+
+1. **Offset convention** (UTF-8 bytes vs TS UTF-16 units) must be settled in
+   WP-A before Rust and TS share a database file.
+2. **Semantic parity for JS plugins**: 73k lines of plugin behavior cannot be
+   guessed from the core; each plugin WP needs differential tests against TS
+   on real fixture repos (recall harness / recorded fixtures).
+3. **ONNX/embeddings**: keep out of the default binary; either feature-gate
+   `ort` or keep the TS AI sidecar until a dedicated benchmark justifies it.
+4. **Daemon concurrency model**: multiple stdio sessions currently share the
+   SQLite file via WAL; the daemon WP should decide on a single writer process
+   vs per-session connections, keeping the lock/claim semantics
+   (`announceDbHolder`, `db-holders.ts`).
+5. **Performance gate**: measure Rust vs TS on the same fixture (cold index,
+   incremental 1/100 files, query latency, RSS, start) before/while porting
+   breadth — the research doc's suggested acceptance gate was ≥2–3× on the hot
+   path with 100 % behavioral parity.

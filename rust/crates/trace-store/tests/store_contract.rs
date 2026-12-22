@@ -1,0 +1,276 @@
+// Copyright (c) 2026 Nikolai Vysotskyi. MIT licensed; see LICENSE.
+
+//! Contract tests for the SQLite store: schema v37 compatibility, WAL, FTS5
+//! search, persistence and edge bookkeeping.
+
+use trace_core::{EdgeSpec, ExtractedFile, ExtractedSymbol, Language, NodeRef, SCHEMA_VERSION};
+use trace_store::{SearchFilter, Store};
+
+fn symbol(path: &str, name: &str, kind: &str, parent: Option<usize>, line: i64) -> ExtractedSymbol {
+    let fqn = match parent {
+        Some(_) => format!("AuthService.{name}"),
+        None => name.to_string(),
+    };
+    ExtractedSymbol::new(
+        path,
+        name,
+        kind,
+        Some(fqn),
+        parent,
+        Some(format!("{kind} {name}()")),
+        (line * 100) as usize,
+        (line * 100 + 50) as usize,
+        line,
+        line,
+    )
+}
+
+fn file_with(path: &str, symbols: Vec<ExtractedSymbol>, hash: &str) -> ExtractedFile {
+    ExtractedFile {
+        path: path.to_string(),
+        language: Language::TypeScript,
+        content_hash: hash.to_string(),
+        byte_length: 1024,
+        symbols,
+        calls: Vec::new(),
+        imports: Vec::new(),
+    }
+}
+
+#[test]
+fn open_creates_wal_database_with_v37_schema() {
+    let tmp = trace_testkit::TempDir::new("store-wal");
+    let store = Store::open(tmp.db_path()).unwrap();
+
+    assert_eq!(store.schema_version().unwrap(), SCHEMA_VERSION);
+    let journal_mode: String = store
+        .connection()
+        .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(journal_mode.to_lowercase(), "wal");
+    let foreign_keys: i64 = store
+        .connection()
+        .query_row("PRAGMA foreign_keys", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(foreign_keys, 1);
+
+    let stats = store.stats().unwrap();
+    assert_eq!(stats.files, 0);
+    assert_eq!(stats.symbols, 0);
+    assert_eq!(stats.edges, 0);
+    assert_eq!(stats.schema_version, 37);
+}
+
+#[test]
+fn persists_symbols_and_searches_via_fts_and_fallback() {
+    let store = Store::open_in_memory().unwrap();
+    let extracted = file_with(
+        "src/auth.ts",
+        vec![
+            symbol("src/auth.ts", "AuthService", "class", None, 1),
+            symbol("src/auth.ts", "login", "method", Some(0), 5),
+            symbol("src/auth.ts", "formatEmail", "function", None, 20),
+        ],
+        "hash-1",
+    );
+    let persisted = store
+        .persist_extracted_file(&extracted, Some(1000))
+        .unwrap();
+    assert_eq!(persisted.symbol_db_ids.len(), 3);
+
+    let file = store.get_file_by_path("src/auth.ts").unwrap().unwrap();
+    assert_eq!(file.language.as_deref(), Some("typescript"));
+    assert_eq!(file.content_hash.as_deref(), Some("hash-1"));
+
+    // get_outline ordering: line_start ascending, parent_id linked.
+    let symbols = store.get_symbols_by_file(file.id).unwrap();
+    let names: Vec<&str> = symbols.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, vec!["AuthService", "login", "formatEmail"]);
+    let login = symbols.iter().find(|s| s.name == "login").unwrap();
+    let class = symbols.iter().find(|s| s.name == "AuthService").unwrap();
+    assert_eq!(login.parent_id, Some(class.id));
+
+    // FTS5 token match.
+    let outcome = store
+        .search_symbols("login", &SearchFilter::default(), 20, 0)
+        .unwrap();
+    assert_eq!(outcome.total, 1);
+    assert_eq!(
+        outcome.hits[0].symbol.symbol_id,
+        "src/auth.ts::login#method"
+    );
+    assert_eq!(outcome.hits[0].file.path, "src/auth.ts");
+    assert!(outcome.hits[0].score > 0.0);
+
+    // Substring that FTS tokenization does not match falls back to LIKE.
+    let outcome = store
+        .search_symbols("formatE", &SearchFilter::default(), 20, 0)
+        .unwrap();
+    assert_eq!(outcome.total, 1);
+    assert_eq!(outcome.hits[0].symbol.name, "formatEmail");
+
+    // Filters: kind, language, file pattern (LIKE wildcards).
+    let filter = SearchFilter {
+        kind: Some("method".into()),
+        language: Some("typescript".into()),
+        file_pattern: Some("src/%.ts".into()),
+    };
+    let outcome = store.search_symbols("login", &filter, 20, 0).unwrap();
+    assert_eq!(outcome.total, 1);
+    let filter = SearchFilter {
+        kind: Some("class".into()),
+        ..Default::default()
+    };
+    assert_eq!(
+        store.search_symbols("login", &filter, 20, 0).unwrap().total,
+        0
+    );
+
+    // Lookup helpers.
+    assert!(store
+        .get_symbol_by_symbol_id("src/auth.ts::AuthService#class")
+        .unwrap()
+        .is_some());
+    assert_eq!(
+        store
+            .find_symbols_by_fqn("AuthService.login")
+            .unwrap()
+            .len(),
+        1
+    );
+    let by_prefix = store
+        .find_symbols_by_symbol_prefix("src/auth.ts::AuthService")
+        .unwrap();
+    assert_eq!(by_prefix.len(), 1);
+    assert_eq!(by_prefix[0].name, "AuthService");
+
+    // Pagination: "AuthService" matches the class (name) and login (fqn).
+    let page = store
+        .search_symbols("AuthService", &SearchFilter::default(), 1, 1)
+        .unwrap();
+    assert_eq!(page.hits.len(), 1);
+    assert_eq!(page.total, 2);
+}
+
+#[test]
+fn replaces_symbols_and_preserves_edges_on_retained_nodes() {
+    let store = Store::open_in_memory().unwrap();
+
+    let file_a = file_with(
+        "src/a.ts",
+        vec![
+            symbol("src/a.ts", "alpha", "function", None, 1),
+            symbol("src/a.ts", "beta", "function", None, 5),
+        ],
+        "hash-a1",
+    );
+    store.persist_extracted_file(&file_a, None).unwrap();
+
+    let file_b = file_with(
+        "src/b.ts",
+        vec![symbol("src/b.ts", "caller", "function", None, 1)],
+        "hash-b1",
+    );
+    store.persist_extracted_file(&file_b, None).unwrap();
+
+    // caller → alpha and caller → beta.
+    let alpha = EdgeSpec::new(
+        NodeRef::Symbol("src/b.ts::caller#function".into()),
+        NodeRef::Symbol("src/a.ts::alpha#function".into()),
+        "calls",
+    );
+    let beta = EdgeSpec::new(
+        NodeRef::Symbol("src/b.ts::caller#function".into()),
+        NodeRef::Symbol("src/a.ts::beta#function".into()),
+        "calls",
+    );
+    assert!(store.insert_edge(&alpha).unwrap());
+    assert!(!store.insert_edge(&alpha).unwrap(), "duplicate ignored");
+    assert!(store.insert_edge(&beta).unwrap());
+    assert_eq!(store.stats().unwrap().edges, 2);
+
+    // Re-persist a.ts: alpha retained, beta removed, gamma added.
+    let file_a2 = file_with(
+        "src/a.ts",
+        vec![
+            symbol("src/a.ts", "alpha", "function", None, 1),
+            symbol("src/a.ts", "gamma", "function", None, 9),
+        ],
+        "hash-a2",
+    );
+    store.persist_extracted_file(&file_a2, None).unwrap();
+
+    // Edge to retained alpha survives (node id preserved); edge to removed
+    // beta cascades away with its node.
+    assert_eq!(store.stats().unwrap().edges, 1);
+    assert_eq!(
+        store.edge_counts_by_type().unwrap(),
+        vec![("calls".to_string(), 1)]
+    );
+    assert!(store
+        .get_symbol_by_symbol_id("src/a.ts::beta#function")
+        .unwrap()
+        .is_none());
+    assert!(store
+        .get_symbol_by_symbol_id("src/a.ts::gamma#function")
+        .unwrap()
+        .is_some());
+
+    // Retained symbol re-linked to its new DB id.
+    let alpha_row = store
+        .get_symbol_by_symbol_id("src/a.ts::alpha#function")
+        .unwrap()
+        .unwrap();
+    let node_ref_symbol: String = store
+        .connection()
+        .query_row(
+            "SELECT s.symbol_id FROM nodes n JOIN symbols s ON s.id = n.ref_id \
+             WHERE n.node_type = 'symbol' AND n.ref_id = ?1",
+            [alpha_row.id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(node_ref_symbol, "src/a.ts::alpha#function");
+}
+
+#[test]
+fn rebuild_fts_recovers_index_after_manual_wipe() {
+    let store = Store::open_in_memory().unwrap();
+    let extracted = file_with(
+        "src/a.ts",
+        vec![symbol("src/a.ts", "needle", "function", None, 1)],
+        "hash",
+    );
+    store.persist_extracted_file(&extracted, None).unwrap();
+    assert_eq!(
+        store
+            .search_symbols("needle", &SearchFilter::default(), 10, 0)
+            .unwrap()
+            .total,
+        1
+    );
+    store
+        .connection()
+        .execute_batch("INSERT INTO symbols_fts(symbols_fts) VALUES('delete-all');")
+        .unwrap();
+    let fts_count = |store: &Store| -> i64 {
+        store
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM symbols_fts WHERE symbols_fts MATCH 'needle'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(fts_count(&store), 0);
+    store.rebuild_fts().unwrap();
+    assert_eq!(fts_count(&store), 1);
+    assert_eq!(
+        store
+            .search_symbols("needle", &SearchFilter::default(), 10, 0)
+            .unwrap()
+            .total,
+        1
+    );
+}

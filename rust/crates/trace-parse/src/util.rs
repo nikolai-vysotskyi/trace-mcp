@@ -1,0 +1,213 @@
+// Copyright (c) 2026 Nikolai Vysotskyi. MIT licensed; see LICENSE.
+
+//! Shared helpers for tree-sitter extractors.
+
+use sha2::{Digest, Sha256};
+use tree_sitter::Node;
+
+use trace_core::{CallSite, ExtractedSymbol, ParsedFile};
+
+/// SHA-256 hex digest of file bytes.
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    let digest = hasher.finalize();
+    let mut out = String::with_capacity(64);
+    for byte in digest.iter() {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
+}
+
+/// UTF-8 text of `node` (empty string when the slice is invalid).
+pub fn node_text<'a>(node: Node<'_>, source: &'a str) -> &'a str {
+    node.utf8_text(source.as_bytes()).unwrap_or("")
+}
+
+/// Text of a named child field, trimmed.
+pub fn field_text<'a>(node: Node<'_>, field: &str, source: &'a str) -> Option<&'a str> {
+    node.child_by_field_name(field)
+        .map(|n| node_text(n, source).trim())
+        .filter(|s| !s.is_empty())
+}
+
+/// Declaration name: `name` field, or `default` for anonymous default exports.
+pub fn declaration_name<'a>(node: Node<'_>, source: &'a str) -> Option<&'a str> {
+    if let Some(name) = node.child_by_field_name("name") {
+        let text = node_text(name, source).trim();
+        if !text.is_empty() {
+            return Some(text);
+        }
+    }
+    // `export default function () {}` → function_declaration without a name.
+    let parent_export = node
+        .parent()
+        .map(|p| p.kind() == "export_statement")
+        .unwrap_or(false);
+    if parent_export {
+        return Some("default");
+    }
+    None
+}
+
+/// First-line declaration signature with the body opener stripped, trimmed to
+/// `max_chars` characters (mirrors `extractSignature()` in the TS plugins).
+pub fn header_signature(node: Node<'_>, source: &str, max_chars: usize) -> Option<String> {
+    let text = node_text(node, source);
+    let first_line = text.lines().next().unwrap_or("").trim();
+    let without_body = match first_line.find('{') {
+        Some(idx) if idx > 0 => &first_line[..idx],
+        _ => first_line,
+    };
+    let cleaned = without_body
+        .trim_end_matches(';')
+        .trim_end_matches('{')
+        .trim();
+    if cleaned.is_empty() {
+        return None;
+    }
+    if cleaned.chars().count() > max_chars {
+        let truncated: String = cleaned.chars().take(max_chars).collect();
+        Some(format!("{truncated}…"))
+    } else {
+        Some(cleaned.to_string())
+    }
+}
+
+/// Strip surrounding single/double quotes from a string literal node.
+pub fn strip_quotes(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let bytes = trimmed.as_bytes();
+    if bytes.len() >= 2 {
+        let first = bytes[0] as char;
+        let last = bytes[bytes.len() - 1] as char;
+        if (first == '\'' && last == '\'')
+            || (first == '"' && last == '"')
+            || (first == '`' && last == '`')
+        {
+            return trimmed[1..trimmed.len() - 1].to_string();
+        }
+    }
+    trimmed.to_string()
+}
+
+/// True when `name` looks like a plain identifier (calls to expressions like
+/// `(factory())()` or `obj[expr]()` are filtered out).
+pub fn is_identifier_like(name: &str) -> bool {
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(c) if c.is_alphabetic() || c == '_' || c == '$' || (c as u32) >= 0x80 => {}
+        _ => return false,
+    }
+    chars.all(|c| c.is_alphanumeric() || c == '_' || c == '$' || (c as u32) >= 0x80)
+}
+
+/// Index of the innermost function-like symbol whose byte range covers `byte`.
+pub fn enclosing_symbol(
+    symbols: &[ExtractedSymbol],
+    byte: usize,
+    function_kinds: &[&str],
+) -> Option<usize> {
+    let mut best: Option<(usize, usize)> = None; // (index, span)
+    for (idx, sym) in symbols.iter().enumerate() {
+        if !function_kinds.contains(&sym.kind.as_str()) {
+            continue;
+        }
+        if sym.byte_start <= byte && byte < sym.byte_end {
+            let span = sym.byte_end - sym.byte_start;
+            if best.map(|(_, s)| span < s).unwrap_or(true) {
+                best = Some((idx, span));
+            }
+        }
+    }
+    best.map(|(idx, _)| idx)
+}
+
+/// Push a call site unless the callee is empty / unusable.
+pub fn push_call(
+    calls: &mut Vec<CallSite>,
+    symbols: &[ExtractedSymbol],
+    function_kinds: &[&str],
+    caller_byte: usize,
+    line: i64,
+    callee: Option<&str>,
+) {
+    let Some(callee) = callee else { return };
+    let callee = callee.trim();
+    if callee.is_empty() || !is_identifier_like(callee) {
+        return;
+    }
+    calls.push(CallSite {
+        caller_index: enclosing_symbol(symbols, caller_byte, function_kinds),
+        callee: callee.to_string(),
+        line,
+    });
+}
+
+/// Convenience: sort/keep presence metadata object only if non-empty.
+pub fn metadata_object(
+    exported: Option<bool>,
+    decorators: &[String],
+    extra: Option<(&str, serde_json::Value)>,
+) -> Option<serde_json::Value> {
+    let mut map = serde_json::Map::new();
+    if let Some(true) = exported {
+        map.insert("exported".into(), serde_json::Value::Bool(true));
+    } else if let Some(false) = exported {
+        map.insert("exported".into(), serde_json::Value::Bool(false));
+    }
+    if !decorators.is_empty() {
+        map.insert(
+            "decorators".into(),
+            serde_json::Value::Array(
+                decorators
+                    .iter()
+                    .map(|d| serde_json::Value::String(d.clone()))
+                    .collect(),
+            ),
+        );
+    }
+    if let Some((key, value)) = extra {
+        map.insert(key.to_string(), value);
+    }
+    if map.is_empty() {
+        None
+    } else {
+        Some(serde_json::Value::Object(map))
+    }
+}
+
+/// Empty `ParsedFile` helper.
+pub fn empty_parsed() -> ParsedFile {
+    ParsedFile::default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hash_is_stable_sha256() {
+        assert_eq!(
+            sha256_hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
+    #[test]
+    fn strip_quotes_handles_variants() {
+        assert_eq!(strip_quotes("'./auth'"), "./auth");
+        assert_eq!(strip_quotes("\"react\""), "react");
+        assert_eq!(strip_quotes("plain"), "plain");
+    }
+
+    #[test]
+    fn identifier_filter() {
+        assert!(is_identifier_like("fooBar"));
+        assert!(is_identifier_like("$axios"));
+        assert!(is_identifier_like("_private"));
+        assert!(!is_identifier_like("a.b"));
+        assert!(!is_identifier_like(""));
+        assert!(!is_identifier_like("123"));
+    }
+}
