@@ -1,0 +1,3 @@
+# Shared v37 fixture databases are intentionally committed for store parity tests
+# (root .gitignore excludes *.db).
+!*.db

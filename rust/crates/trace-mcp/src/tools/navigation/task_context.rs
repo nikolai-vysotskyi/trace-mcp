@@ -905,19 +905,9 @@ fn read_byte_range(root: &std::path::Path, symbol: &SymbolRow, file: &FileRow) -
     }
     let bytes = std::fs::read(root.join(&file.path)).ok()?;
     let content = String::from_utf8_lossy(&bytes);
-    let len = content.len() as i64;
-    let start = symbol.byte_start.clamp(0, len) as usize;
-    let end = symbol.byte_end.clamp(0, len) as usize;
-    if end <= start {
-        return Some(String::new());
-    }
-    let mut s = start;
-    let mut e = end;
-    while s < content.len() && !content.is_char_boundary(s) {
-        s += 1;
-    }
-    while e > s && !content.is_char_boundary(e) {
-        e -= 1;
-    }
-    Some(content[s..e].to_string())
+    Some(trace_store::offset::slice_utf16_source(
+        &content,
+        symbol.byte_start,
+        symbol.byte_end,
+    ))
 }

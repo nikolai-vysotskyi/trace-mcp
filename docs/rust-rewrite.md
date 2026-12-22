@@ -186,21 +186,42 @@ retargeting, instruction verbosity.
   Regenerate with `python3 rust/scripts/gen-schema-ddl.py`; `trace-store`
   asserts the generated `SCHEMA_VERSION` equals `trace-core::SCHEMA_VERSION`
   (37).
-- Fresh DB bootstrap sets `schema_meta['schema_version'] = '37'` and seeds
-  `indexing_progress` rows like TS `seedDatabase()`. Opening a DB with a
-  different stamped version fails with `Unsupported` (run TS to migrate).
-- Store reads/writes in the slice: `files`, `symbols`, `node_types`,
-  `edge_types`, `nodes`, `edges`, `schema_meta`, FTS tables/triggers. All other
-  v37 tables exist (empty) so TS can open the DB; populating
-  `routes/components/migrations/orm_models/env_vars/symbol_heritage/...` and
-  write-time `symbol_heritage` materialization is WP-A.
-- **Offset convention divergence (decision needed in WP-A):** TS
-  `symbols.byte_start/byte_end` are documented as UTF-16 code-unit offsets
-  (`getSymbol` slices UTF-16); the Rust slice stores tree-sitter's native
-  UTF-8 **byte** offsets. Identical for ASCII fixtures; non-ASCII files must
-  not be mixed between runtimes in the same DB until a single convention is
-  chosen (recommend: keep UTF-8 bytes and adapt readers, or expose a
-  conversion layer).
+- Fresh DB bootstrap applies the TS pragma profile (`page_size=4096`,
+  `auto_vacuum=INCREMENTAL` before the first table; WAL, `journal_size_limit`,
+  `foreign_keys=ON`, `busy_timeout=5000`, `synchronous=NORMAL`, `cache_size`,
+  `mmap_size`, `temp_store=MEMORY`, `wal_autocheckpoint=10000`), seeds
+  `node_types`/`edge_types`/`indexing_progress` and stamps
+  `schema_meta['schema_version'] = '37'` plus `schema_migrations` rows 2–37
+  with one ISO timestamp, matching TS `seedDatabase()`.
+- Older DBs are upgraded by reproducing `MIGRATIONS[2..=37]` in version order
+  (each in its own transaction, recording `schema_migrations` and advancing
+  `schema_meta`); a DB stamped newer than 37 fails with `Unsupported` so Rust
+  never downgrades it.
+- **WP-A store completeness:** repository modules
+  (`trace-store/src/repositories/{routes,components,migrations,orm_models,env_vars,symbol_heritage}.rs`)
+  cover routes/components/migrations/ORM models+associations/env vars and
+  write-time `symbol_heritage` materialization (plus migration-34 backfill).
+  `stats.rs` mirrors `IndexStats`; `verify.rs`/`repair.rs` mirror
+  `verifyIndex`/`repairIndex` (`drop-orphans`, `drop-vec`, `rebuild-fts`,
+  embedding-dim inference/orphans, FTS integrity, provider/disk/truncation
+  checks). Bulk FTS helpers toggle both trigger families (bm25 + trigram,
+  TRA-1541), set/repair the `repo_metadata.fts_rebuild_pending` marker and
+  rebuild in a finally-style path. Shared TS fixture DBs live in
+  `rust/fixtures/store/` with `expected_contract.json`; tests are in
+  `trace-store/tests/wp_a_store.rs`.
+- **Offset convention (settled in WP-A): schema v37 stores UTF-16 code
+  units.** TS tree-sitter bindings and readers (`source-reader.ts`,
+  `navigation.ts`) already treat `symbols.byte_start/byte_end` as UTF-16
+  code-unit indices. Rust therefore writes UTF-16 code-unit offsets into the
+  same v37 columns — no schema change — converting tree-sitter Rust's UTF-8
+  byte offsets at the persistence boundary via
+  `trace_store::offset` (`utf8_byte_to_utf16_offset`,
+  `persist_extracted_file_with_source`), and converts back when slicing source
+  (`utf16_slice`, `slice_symbol_source`, used by `get_symbol`). ASCII is
+  identity. For early Rust-written DBs carrying raw UTF-8 byte offsets,
+  `Store::migrate_utf8_offsets_to_utf16(root)` is a documented one-shot
+  re-interpretation migration (reads indexed files from disk; reports missing
+  files; must not be run twice). TS-written DBs need no migration.
 - Per-project DB path matches `getDbPath`: `<data_dir>/index/<projectName>-<projectHash>.db`
   where `projectHash = sha256(absPath)[..12]` and `projectName` is the
   sanitized basename. `<data_dir>` = `$TRACE_MCP_DATA_DIR` → `$TRACE_MCP_HOME`
@@ -310,16 +331,18 @@ caller requests them):
   semantic, fusion, `implements`/`extends`/`decorator`, retriever registry;
   LIKE fallback scans up to 5000 rows then ranks in memory (fine for fixtures,
   revisit before large repos).
-- Store: only core tables written (`symbol_heritage`, routes, components, ORM,
-  migrations, env vars, embeddings tables empty); FTS triggers stay enabled
-  during bulk writes (WP-A to add bulk toggle/rebuild); no `ANALYZE`/wal
-  checkpoint tuning yet.
+- Store: WP-A added repository writes for routes/components/migrations/ORM
+  models/env vars/heritage, migrations 2–37 upgrade parity, bulk FTS trigger
+  toggle + rebuild (TRA-1541), and stats/verify/repair helpers. Embeddings/AI
+  tables remain empty until WP-J; `ANALYZE`/WAL checkpoint helpers exist but
+  are not yet scheduled on the hot path.
 - Parser coverage: TypeScript/TSX/JavaScript/JSX/PHP only; class fields /
   PHP properties / interface method signatures / JSX components not emitted;
   call sites are name-based (no scope/type resolution), so ambiguous
   cross-file callees are left unresolved; `imports` edges only resolve
   relative TS/JS specifiers (PHP namespaces and path aliases are future WP-E).
-- Byte offset convention differs from TS for non-ASCII files (see §4.3).
+- Byte offset convention is UTF-16 code units for both runtimes (see §4.3);
+  early Rust DBs can run `Store::migrate_utf8_offsets_to_utf16(root)` once.
 - No HTTP daemon, no project registry, no shared index across stdio sessions
   beyond SQLite WAL locking (each `trace serve` opens its own connection; a
   concurrent `trace index` write may fail after the 5 s busy timeout).
@@ -365,8 +388,10 @@ cargo build --workspace
 
 ## 9. Risks and open decisions
 
-1. **Offset convention** (UTF-8 bytes vs TS UTF-16 units) must be settled in
-   WP-A before Rust and TS share a database file.
+1. **Offset convention — resolved in WP-A:** schema v37 stores UTF-16 code
+   units (matching TS); Rust converts tree-sitter UTF-8 bytes at the store
+   boundary and slices UTF-16 for reads. See §4.3 for the conversion helpers
+   and one-shot legacy migration.
 2. **Semantic parity for JS plugins**: 73k lines of plugin behavior cannot be
    guessed from the core; each plugin WP needs differential tests against TS
    on real fixture repos (recall harness / recorded fixtures).

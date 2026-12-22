@@ -2,10 +2,13 @@
 
 //! SQLite store backed by `rusqlite` (bundled SQLite, WAL, FTS5).
 //!
-//! This is the Rust counterpart of `src/db/store.ts` + repositories. The slice
-//! covers the tables the vertical slice needs (files, symbols, nodes, edges,
-//! FTS5 search) while the schema itself is the full v37 DDL.
+//! This is the Rust counterpart of `src/db/store.ts` + repositories. Schema
+//! bootstrap matches TS schema v37 (including pragmas, seed rows and
+//! `schema_migrations` 2–37). Entity repositories live in
+//! [`crate::repositories`]; this module holds core file/symbol/graph/search
+//! operations and cross-repository helpers.
 
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::Duration;
 
@@ -14,19 +17,33 @@ use rusqlite::{params, params_from_iter, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
 use trace_core::{
-    EdgeSpec, ExtractedFile, FileRow, NodeRef, Result, SearchHit, SymbolRow, TraceError,
+    EdgeSpec, ExtractedFile, ExtractedSymbol, FileRow, NodeRef, Result, SearchHit, SymbolRow,
+    TraceError,
 };
 
+use crate::offset::utf8_byte_to_utf16_offset;
+use crate::repositories::delete_entities_by_file as delete_entities_for_file;
+use crate::repositories::symbol_heritage::sync_symbol_heritage;
 use crate::schema;
+use crate::util::table_exists;
 
 const SYMBOL_COL_COUNT: usize = 17;
 const FILE_COL_COUNT: usize = 12;
 
-const SYMBOL_COLS: &str = "s.id, s.file_id, s.symbol_id, s.name, s.kind, s.fqn, s.parent_id, \
+pub(crate) const SYMBOL_COLS: &str =
+    "s.id, s.file_id, s.symbol_id, s.name, s.kind, s.fqn, s.parent_id, \
     s.signature, s.summary, s.byte_start, s.byte_end, s.line_start, s.line_end, s.metadata, \
     s.cyclomatic, s.max_nesting, s.param_count";
-const FILE_COLS: &str = "f.id, f.path, f.language, f.framework_role, f.status, f.content_hash, \
+pub(crate) const FILE_COLS: &str =
+    "f.id, f.path, f.language, f.framework_role, f.status, f.content_hash, \
     f.byte_length, f.indexed_at, f.metadata, f.workspace, f.gitignored, f.mtime_ms";
+
+/// Number of extracted candidates above which TS bulk-indexing drops FTS
+/// triggers and rebuilds both index families at the end (TRA-2433 / TRA-1541).
+pub const FTS_REBUILD_THRESHOLD: usize = 500;
+
+/// `repo_metadata` key persisted while a bulk FTS rebuild is in flight.
+pub const FTS_REBUILD_PENDING_KEY: &str = "fts_rebuild_pending";
 
 /// Filter accepted by `Store::search_symbols`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -61,14 +78,135 @@ pub struct PersistedFile {
     pub symbol_db_ids: Vec<i64>,
 }
 
+/// Input mirroring TS `RawSymbol` (`src/plugin-api/types.ts`).
+///
+/// `symbol_id`, `byte_start` and `byte_end` are optional so framework plugins
+/// can omit them; callers that set offsets pass schema-v37 UTF-16 code-unit
+/// offsets (use [`crate::offset::utf8_byte_to_utf16_offset`] when converting
+/// from tree-sitter's UTF-8 bytes).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RawSymbol {
+    #[serde(alias = "symbolId")]
+    pub symbol_id: Option<String>,
+    pub name: String,
+    pub kind: String,
+    pub fqn: Option<String>,
+    #[serde(alias = "parentSymbolId")]
+    pub parent_symbol_id: Option<String>,
+    #[serde(alias = "parentId")]
+    pub parent_id: Option<i64>,
+    pub signature: Option<String>,
+    pub summary: Option<String>,
+    #[serde(alias = "byteStart")]
+    pub byte_start: Option<i64>,
+    #[serde(alias = "byteEnd")]
+    pub byte_end: Option<i64>,
+    #[serde(alias = "lineStart")]
+    pub line_start: Option<i64>,
+    #[serde(alias = "lineEnd")]
+    pub line_end: Option<i64>,
+    pub metadata: Option<serde_json::Value>,
+    pub cyclomatic: Option<i64>,
+    #[serde(alias = "maxNesting")]
+    pub max_nesting: Option<i64>,
+    #[serde(alias = "paramCount")]
+    pub param_count: Option<i64>,
+}
+
+impl RawSymbol {
+    pub fn new(name: impl Into<String>, kind: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            kind: kind.into(),
+            ..Default::default()
+        }
+    }
+}
+
+impl From<&ExtractedSymbol> for RawSymbol {
+    fn from(sym: &ExtractedSymbol) -> Self {
+        let meta = sym.metadata.as_ref();
+        Self {
+            symbol_id: Some(sym.symbol_id.clone()),
+            name: sym.name.clone(),
+            kind: sym.kind.clone(),
+            fqn: sym.fqn.clone(),
+            parent_symbol_id: None,
+            parent_id: None,
+            signature: sym.signature.clone(),
+            summary: None,
+            byte_start: Some(sym.byte_start as i64),
+            byte_end: Some(sym.byte_end as i64),
+            line_start: Some(sym.line_start),
+            line_end: Some(sym.line_end),
+            metadata: sym.metadata.clone(),
+            cyclomatic: metadata_i64(meta, "cyclomatic"),
+            max_nesting: metadata_i64(meta, "max_nesting"),
+            param_count: metadata_i64(meta, "param_count"),
+        }
+    }
+}
+
+impl From<ExtractedSymbol> for RawSymbol {
+    fn from(sym: ExtractedSymbol) -> Self {
+        RawSymbol::from(&sym)
+    }
+}
+
+impl From<&RawSymbol> for RawSymbol {
+    fn from(sym: &RawSymbol) -> Self {
+        sym.clone()
+    }
+}
+
+impl From<&SymbolRow> for RawSymbol {
+    fn from(row: &SymbolRow) -> Self {
+        let meta = row
+            .metadata
+            .as_deref()
+            .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok());
+        Self {
+            symbol_id: Some(row.symbol_id.clone()),
+            name: row.name.clone(),
+            kind: row.kind.clone(),
+            fqn: row.fqn.clone(),
+            parent_symbol_id: None,
+            parent_id: row.parent_id,
+            signature: row.signature.clone(),
+            summary: row.summary.clone(),
+            byte_start: Some(row.byte_start),
+            byte_end: Some(row.byte_end),
+            line_start: row.line_start,
+            line_end: row.line_end,
+            metadata: meta,
+            cyclomatic: row.cyclomatic.or_else(|| {
+                row.metadata
+                    .as_deref()
+                    .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+                    .as_ref()
+                    .and_then(|v| metadata_i64(Some(v), "cyclomatic"))
+            }),
+            max_nesting: row.max_nesting,
+            param_count: row.param_count,
+        }
+    }
+}
+
+fn metadata_i64(metadata: Option<&serde_json::Value>, key: &str) -> Option<i64> {
+    let value = metadata?.get(key)?;
+    value.as_i64().or_else(|| value.as_f64().map(|f| f as i64))
+}
+
 /// Handle to a trace-mcp project database.
 pub struct Store {
-    conn: Connection,
+    pub(crate) conn: Connection,
 }
 
 impl Store {
-    /// Open (or create) the SQLite database at `path`, applying WAL + FK
-    /// pragmas and ensuring the v37 schema exists.
+    /// Open (or create) the SQLite database at `path`, applying the TS v37
+    /// pragma profile and ensuring the v37 schema exists (upgrading older
+    /// databases, repairing dropped FTS triggers and pending bulk rebuilds).
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
         if let Some(parent) = path.parent() {
@@ -76,17 +214,31 @@ impl Store {
                 std::fs::create_dir_all(parent)?;
             }
         }
+        // page_size / auto_vacuum only take effect before the first table.
+        let fresh = std::fs::metadata(path)
+            .map(|meta| meta.len() == 0)
+            .unwrap_or(true);
         let conn = Connection::open(path).map_err(TraceError::db)?;
+        if fresh {
+            conn.execute_batch("PRAGMA page_size = 4096; PRAGMA auto_vacuum = INCREMENTAL;")
+                .map_err(TraceError::db)?;
+        }
         Self::configure(&conn, true)?;
         schema::ensure_schema(&conn)?;
-        Ok(Self { conn })
+        schema::ensure_fts5_triggers(&conn)?;
+        let store = Self { conn };
+        store.repair_pending_fts_rebuild()?;
+        Ok(store)
     }
 
     /// In-memory store with the full v37 schema (for tests and ephemeral work).
     pub fn open_in_memory() -> Result<Self> {
         let conn = Connection::open_in_memory().map_err(TraceError::db)?;
+        conn.execute_batch("PRAGMA page_size = 4096; PRAGMA auto_vacuum = INCREMENTAL;")
+            .map_err(TraceError::db)?;
         Self::configure(&conn, false)?;
         schema::init_schema(&conn)?;
+        schema::ensure_fts5_triggers(&conn)?;
         Ok(Self { conn })
     }
 
@@ -98,8 +250,16 @@ impl Store {
                 .query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))
                 .map_err(TraceError::db)?;
         }
-        conn.execute_batch("PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;")
-            .map_err(TraceError::db)?;
+        conn.execute_batch(
+            "PRAGMA journal_size_limit = 104857600;\
+             PRAGMA synchronous = NORMAL;\
+             PRAGMA foreign_keys = ON;\
+             PRAGMA cache_size = -16384;\
+             PRAGMA mmap_size = 67108864;\
+             PRAGMA temp_store = MEMORY;\
+             PRAGMA wal_autocheckpoint = 10000;",
+        )
+        .map_err(TraceError::db)?;
         Ok(())
     }
 
@@ -115,12 +275,108 @@ impl Store {
 
     // ── Files ────────────────────────────────────────────────────────────
 
+    /// Insert or update a file row and ensure its `nodes` row. Mirrors TS
+    /// `FileRepository.insertFile` (latest non-null values win on conflict).
+    pub fn insert_file(
+        &self,
+        path: &str,
+        language: Option<&str>,
+        content_hash: Option<&str>,
+        byte_length: Option<i64>,
+        workspace: Option<&str>,
+        mtime_ms: Option<i64>,
+    ) -> Result<i64> {
+        let file_id: i64 = self
+            .conn
+            .query_row(
+                "INSERT INTO files (path, language, content_hash, byte_length, indexed_at, workspace, mtime_ms) \
+                 VALUES (?1, ?2, ?3, ?4, datetime('now'), ?5, ?6) \
+                 ON CONFLICT(path) DO UPDATE SET \
+                   language     = COALESCE(excluded.language, files.language), \
+                   content_hash = COALESCE(excluded.content_hash, files.content_hash), \
+                   byte_length  = COALESCE(excluded.byte_length, files.byte_length), \
+                   indexed_at   = datetime('now'), \
+                   workspace    = COALESCE(excluded.workspace, files.workspace), \
+                   mtime_ms     = COALESCE(excluded.mtime_ms, files.mtime_ms) \
+                 RETURNING id",
+                params![
+                    path,
+                    language,
+                    content_hash,
+                    byte_length,
+                    workspace,
+                    mtime_ms
+                ],
+                |row| row.get(0),
+            )
+            .map_err(TraceError::db)?;
+        let _ = crate::repositories::create_node(&self.conn, "file", file_id)?;
+        Ok(file_id)
+    }
+
     pub fn get_file_by_path(&self, path: &str) -> Result<Option<FileRow>> {
         let sql = format!("SELECT {FILE_COLS} FROM files f WHERE f.path = ?1");
         self.conn
             .query_row(&sql, [path], |row| map_file_offset(row, 0))
             .optional()
             .map_err(TraceError::db)
+    }
+
+    /// Alias matching TS `Store.getFile`.
+    pub fn get_file(&self, path: &str) -> Result<Option<FileRow>> {
+        self.get_file_by_path(path)
+    }
+
+    /// Exact path lookup, then unique suffix match, then longest-tail match
+    /// for absolute paths. Mirrors TS `FileRepository.resolveFile`.
+    pub fn resolve_file(&self, path: &str) -> Result<Option<FileRow>> {
+        if let Some(exact) = self.get_file_by_path(path)? {
+            return Ok(Some(exact));
+        }
+        let normalized = path.strip_prefix("./").unwrap_or(path);
+        if normalized.is_empty() {
+            return Ok(None);
+        }
+        if normalized != path {
+            if let Some(exact) = self.get_file_by_path(normalized)? {
+                return Ok(Some(exact));
+            }
+        }
+        if let Some(hit) = self.resolve_suffix_unique(normalized)? {
+            return Ok(Some(hit));
+        }
+        if path.starts_with('/') || path.starts_with('\\') {
+            let segments: Vec<&str> = normalized
+                .split(['/', '\\'])
+                .filter(|s| !s.is_empty())
+                .collect();
+            for i in 1..segments.len() {
+                let tail = segments[i..].join("/");
+                if let Some(exact) = self.get_file_by_path(&tail)? {
+                    return Ok(Some(exact));
+                }
+                if let Some(hit) = self.resolve_suffix_unique(&tail)? {
+                    return Ok(Some(hit));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    fn resolve_suffix_unique(&self, suffix: &str) -> Result<Option<FileRow>> {
+        let pattern = format!("%/{}", crate::repositories::escape_like(suffix));
+        let sql =
+            format!("SELECT {FILE_COLS} FROM files f WHERE f.path LIKE ?1 ESCAPE '\\' LIMIT 2");
+        let mut stmt = self.conn.prepare(&sql).map_err(TraceError::db)?;
+        let rows = stmt
+            .query_map([pattern], |row| map_file_offset(row, 0))
+            .map_err(TraceError::db)?;
+        let rows = collect_rows(rows)?;
+        if rows.len() == 1 {
+            Ok(Some(rows.into_iter().next().unwrap()))
+        } else {
+            Ok(None)
+        }
     }
 
     pub fn get_file_by_id(&self, id: i64) -> Result<Option<FileRow>> {
@@ -163,199 +419,173 @@ impl Store {
         collect_rows(rows)
     }
 
-    // ── Persistence ──────────────────────────────────────────────────────
-
-    /// Persist one parsed file (file row + all symbols) inside a transaction.
-    /// Existing symbols for the file are replaced and their unified `nodes`
-    /// rows removed (which cascades their edges).
-    pub fn persist_extracted_file(
-        &self,
-        extracted: &ExtractedFile,
-        mtime_ms: Option<i64>,
-    ) -> Result<PersistedFile> {
-        let tx = self.conn.unchecked_transaction().map_err(TraceError::db)?;
-        let result = Self::persist_in_tx(&tx, extracted, mtime_ms)?;
-        tx.commit().map_err(TraceError::db)?;
-        Ok(result)
+    /// Alias matching TS `Store.getAllFiles()`.
+    pub fn get_all_files(&self) -> Result<Vec<FileRow>> {
+        self.list_files()
     }
 
-    fn persist_in_tx(
-        conn: &Connection,
-        extracted: &ExtractedFile,
+    pub fn get_files_under_path(&self, dir: &str) -> Result<Vec<FileRow>> {
+        let trimmed = dir.trim_end_matches('/');
+        let prefix = format!("{trimmed}/");
+        let upper = format!("{}0", &prefix[..prefix.len().saturating_sub(1)]);
+        let sql = format!("SELECT {FILE_COLS} FROM files f WHERE f.path >= ?1 AND f.path < ?2");
+        let mut stmt = self.conn.prepare(&sql).map_err(TraceError::db)?;
+        let rows = stmt
+            .query_map(params![prefix, upper], |row| map_file_offset(row, 0))
+            .map_err(TraceError::db)?;
+        collect_rows(rows)
+    }
+
+    pub fn update_file_workspace(&self, file_id: i64, workspace: &str) -> Result<()> {
+        self.conn
+            .execute(
+                "UPDATE files SET workspace = ?1 WHERE id = ?2",
+                params![workspace, file_id],
+            )
+            .map_err(TraceError::db)?;
+        Ok(())
+    }
+
+    pub fn get_files_by_workspace(&self, workspace: &str) -> Result<Vec<FileRow>> {
+        let sql = format!("SELECT {FILE_COLS} FROM files f WHERE f.workspace = ?1");
+        let mut stmt = self.conn.prepare(&sql).map_err(TraceError::db)?;
+        let rows = stmt
+            .query_map([workspace], |row| map_file_offset(row, 0))
+            .map_err(TraceError::db)?;
+        collect_rows(rows)
+    }
+
+    pub fn update_file_hash(
+        &self,
+        file_id: i64,
+        hash: &str,
+        byte_length: i64,
         mtime_ms: Option<i64>,
-    ) -> Result<PersistedFile> {
-        let existing: Option<i64> = conn
-            .query_row(
-                "SELECT id FROM files WHERE path = ?1",
-                [&extracted.path],
-                |row| row.get(0),
+    ) -> Result<()> {
+        self.conn
+            .execute(
+                "UPDATE files SET content_hash = ?1, byte_length = ?2, mtime_ms = ?3, \
+                 indexed_at = datetime('now') WHERE id = ?4",
+                params![hash, byte_length, mtime_ms, file_id],
             )
-            .optional()
             .map_err(TraceError::db)?;
+        Ok(())
+    }
 
-        let file_id = if let Some(id) = existing {
-            conn.execute(
-                "UPDATE files SET language = ?1, content_hash = ?2, byte_length = ?3, \
-                 indexed_at = datetime('now'), mtime_ms = ?4, status = 'ok', \
-                 metadata = '{\"needsEdgeResolution\":true}' WHERE id = ?5",
-                params![
-                    extracted.language.as_str(),
-                    extracted.content_hash,
-                    extracted.byte_length as i64,
-                    mtime_ms,
-                    id
-                ],
+    pub fn update_file_mtime(&self, file_id: i64, mtime_ms: Option<i64>) -> Result<()> {
+        self.conn
+            .execute(
+                "UPDATE files SET mtime_ms = ?1 WHERE id = ?2",
+                params![mtime_ms, file_id],
             )
             .map_err(TraceError::db)?;
-            id
-        } else {
-            conn.execute(
-                "INSERT INTO files (path, language, content_hash, byte_length, indexed_at, \
-                 mtime_ms, status, metadata) \
-                 VALUES (?1, ?2, ?3, ?4, datetime('now'), ?5, 'ok', \
-                 '{\"needsEdgeResolution\":true}')",
-                params![
-                    extracted.path,
-                    extracted.language.as_str(),
-                    extracted.content_hash,
-                    extracted.byte_length as i64,
-                    mtime_ms
-                ],
-            )
-            .map_err(TraceError::db)?;
-            conn.last_insert_rowid()
-        };
+        Ok(())
+    }
 
-        // Capture unified node rows of the old symbols so retained symbols keep
-        // their node ids (and therefore incoming edges from other files).
-        let mut old_nodes: Vec<(i64, String)> = Vec::new();
-        {
-            let mut stmt = conn
-                .prepare(
-                    "SELECT n.id, s.symbol_id FROM nodes n \
-                     JOIN symbols s ON s.id = n.ref_id \
-                     WHERE n.node_type = 'symbol' AND s.file_id = ?1",
-                )
-                .map_err(TraceError::db)?;
+    pub fn update_file_status(
+        &self,
+        file_id: i64,
+        status: &str,
+        framework_role: Option<&str>,
+    ) -> Result<()> {
+        self.conn
+            .execute(
+                "UPDATE files SET status = ?1, framework_role = COALESCE(?2, framework_role) \
+                 WHERE id = ?3",
+                params![status, framework_role, file_id],
+            )
+            .map_err(TraceError::db)?;
+        Ok(())
+    }
+
+    pub fn update_file_gitignored(&self, file_id: i64, gitignored: bool) -> Result<()> {
+        self.conn
+            .execute(
+                "UPDATE files SET gitignored = ?1 WHERE id = ?2",
+                params![if gitignored { 1 } else { 0 }, file_id],
+            )
+            .map_err(TraceError::db)?;
+        Ok(())
+    }
+
+    pub fn update_file_path(&self, file_id: i64, new_path: &str) -> Result<()> {
+        self.conn
+            .execute(
+                "UPDATE files SET path = ?1, indexed_at = datetime('now') WHERE id = ?2",
+                params![new_path, file_id],
+            )
+            .map_err(TraceError::db)?;
+        Ok(())
+    }
+
+    pub fn find_files_by_content_hash(&self, hash: &str) -> Result<Vec<FileRow>> {
+        let sql = format!("SELECT {FILE_COLS} FROM files f WHERE f.content_hash = ?1");
+        let mut stmt = self.conn.prepare(&sql).map_err(TraceError::db)?;
+        let rows = stmt
+            .query_map([hash], |row| map_file_offset(row, 0))
+            .map_err(TraceError::db)?;
+        collect_rows(rows)
+    }
+
+    pub fn get_files_by_ids(&self, ids: &[i64]) -> Result<HashMap<i64, FileRow>> {
+        let mut map = HashMap::new();
+        if ids.is_empty() {
+            return Ok(map);
+        }
+        for chunk in ids.chunks(900) {
+            let placeholders = vec!["?"; chunk.len()].join(",");
+            let sql = format!("SELECT {FILE_COLS} FROM files f WHERE f.id IN ({placeholders})");
+            let mut stmt = self.conn.prepare(&sql).map_err(TraceError::db)?;
             let rows = stmt
-                .query_map([file_id], |row| {
-                    Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+                .query_map(params_from_iter(chunk.iter()), |row| {
+                    map_file_offset(row, 0)
                 })
                 .map_err(TraceError::db)?;
             for row in rows {
-                old_nodes.push(row.map_err(TraceError::db)?);
+                let file = row.map_err(TraceError::db)?;
+                map.insert(file.id, file);
             }
         }
-
-        conn.execute("DELETE FROM symbols WHERE file_id = ?1", [file_id])
-            .map_err(TraceError::db)?;
-
-        let mut inserted: Vec<Option<i64>> = Vec::with_capacity(extracted.symbols.len());
-        let mut fresh_ids: std::collections::HashMap<String, i64> =
-            std::collections::HashMap::with_capacity(extracted.symbols.len());
-        {
-            let mut stmt = conn
-                .prepare_cached(
-                    "INSERT OR IGNORE INTO symbols (file_id, symbol_id, name, kind, fqn, parent_id, \
-                     signature, byte_start, byte_end, line_start, line_end, metadata) \
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
-                )
-                .map_err(TraceError::db)?;
-            for (idx, sym) in extracted.symbols.iter().enumerate() {
-                let parent_id = sym
-                    .parent_index
-                    .filter(|p| *p < idx)
-                    .and_then(|p| inserted.get(p).copied().flatten());
-                let metadata = sym.metadata.as_ref().map(|value| value.to_string());
-                let changed = stmt
-                    .execute(params![
-                        file_id,
-                        sym.symbol_id,
-                        sym.name,
-                        sym.kind,
-                        sym.fqn,
-                        parent_id,
-                        sym.signature,
-                        sym.byte_start as i64,
-                        sym.byte_end as i64,
-                        sym.line_start,
-                        sym.line_end,
-                        metadata,
-                    ])
-                    .map_err(TraceError::db)?;
-                if changed > 0 {
-                    let db_id = conn.last_insert_rowid();
-                    fresh_ids.insert(sym.symbol_id.clone(), db_id);
-                    inserted.push(Some(db_id));
-                } else {
-                    inserted.push(None);
-                }
-            }
-        }
-
-        // Re-link retained symbol nodes, drop nodes of removed symbols (their
-        // edges cascade). Also refresh outgoing symbol edges for this file:
-        // they are re-resolved by the indexer after persistence.
-        for (node_id, symbol_id) in old_nodes {
-            match fresh_ids.get(&symbol_id) {
-                Some(new_id) => {
-                    conn.execute(
-                        "UPDATE nodes SET ref_id = ?1 WHERE id = ?2",
-                        params![new_id, node_id],
-                    )
-                    .map_err(TraceError::db)?;
-                }
-                None => {
-                    conn.execute("DELETE FROM nodes WHERE id = ?1", [node_id])
-                        .map_err(TraceError::db)?;
-                }
-            }
-        }
-        conn.execute(
-            "DELETE FROM edges WHERE source_node_id IN ( \
-               SELECT n.id FROM nodes n JOIN symbols s ON s.id = n.ref_id \
-               WHERE n.node_type = 'symbol' AND s.file_id = ?1)",
-            [file_id],
-        )
-        .map_err(TraceError::db)?;
-
-        Ok(PersistedFile {
-            file_id,
-            symbol_db_ids: inserted.into_iter().flatten().collect(),
-        })
+        Ok(map)
     }
 
-    /// Remove outgoing edges of the file's unified node (used before
-    /// re-resolving `imports` edges for a re-indexed file).
-    pub fn clear_file_outgoing_edges(&self, file_path: &str) -> Result<usize> {
-        let changed = self
+    pub fn get_files_by_paths(&self, paths: &[String]) -> Result<HashMap<String, FileRow>> {
+        let mut map = HashMap::new();
+        if paths.is_empty() {
+            return Ok(map);
+        }
+        for chunk in paths.chunks(900) {
+            let placeholders = vec!["?"; chunk.len()].join(",");
+            let sql = format!("SELECT {FILE_COLS} FROM files f WHERE f.path IN ({placeholders})");
+            let mut stmt = self.conn.prepare(&sql).map_err(TraceError::db)?;
+            let rows = stmt
+                .query_map(params_from_iter(chunk.iter()), |row| {
+                    map_file_offset(row, 0)
+                })
+                .map_err(TraceError::db)?;
+            for row in rows {
+                let file = row.map_err(TraceError::db)?;
+                map.insert(file.path.clone(), file);
+            }
+        }
+        Ok(map)
+    }
+
+    /// Delete a file by row id (entities, symbols, nodes, file row). Returns
+    /// `false` when the id does not exist.
+    pub fn delete_file_by_id(&self, file_id: i64) -> Result<bool> {
+        let exists: i64 = self
             .conn
-            .execute(
-                "DELETE FROM edges WHERE source_node_id IN ( \
-                   SELECT n.id FROM nodes n JOIN files f ON f.id = n.ref_id \
-                   WHERE n.node_type = 'file' AND f.path = ?1)",
-                [file_path],
+            .query_row(
+                "SELECT COUNT(*) FROM files WHERE id = ?1",
+                [file_id],
+                |row| row.get(0),
             )
             .map_err(TraceError::db)?;
-        Ok(changed)
-    }
-
-    /// Delete a file and everything it owns from the index: its symbols, the
-    /// unified node rows for those symbols and for the file itself (incident
-    /// edges cascade via `ON DELETE CASCADE` with `foreign_keys=ON`), then the
-    /// file row. Returns `false` when the path is not indexed.
-    pub fn delete_file(&self, path: &str) -> Result<bool> {
-        let tx = self.conn.unchecked_transaction().map_err(TraceError::db)?;
-        let file_id: Option<i64> = tx
-            .query_row("SELECT id FROM files WHERE path = ?1", [path], |row| {
-                row.get(0)
-            })
-            .optional()
-            .map_err(TraceError::db)?;
-        let Some(file_id) = file_id else {
+        if exists == 0 {
             return Ok(false);
-        };
-
+        }
+        let tx = self.conn.unchecked_transaction().map_err(TraceError::db)?;
         // Mirror TS FileRepository.deleteEntitiesByFile + FK-safe cleanup so
         // this works on databases populated by the TS indexer:
         // 1. Associations in other files may point at this file's models via
@@ -433,6 +663,245 @@ impl Store {
         Ok(true)
     }
 
+    pub fn delete_entities_by_file(&self, file_id: i64) -> Result<()> {
+        delete_entities_for_file(&self.conn, file_id)
+    }
+
+    // ── Persistence ──────────────────────────────────────────────────────
+
+    /// Persist one parsed file (file row + all symbols) inside a transaction.
+    /// Existing symbols for the file are replaced and their unified `nodes`
+    /// rows removed (which cascades their edges). Symbol offsets are assumed
+    /// to already follow the schema-v37 UTF-16 convention; use
+    /// [`Store::persist_extracted_file_with_source`] to convert tree-sitter
+    /// UTF-8 byte offsets from source text.
+    pub fn persist_extracted_file(
+        &self,
+        extracted: &ExtractedFile,
+        mtime_ms: Option<i64>,
+    ) -> Result<PersistedFile> {
+        self.persist_internal(extracted, None, mtime_ms)
+    }
+
+    /// Persist one parsed file after converting tree-sitter's UTF-8 byte
+    /// offsets to the schema-v37 UTF-16 code-unit offsets using `source`.
+    pub fn persist_extracted_file_with_source(
+        &self,
+        extracted: &ExtractedFile,
+        source: &str,
+        mtime_ms: Option<i64>,
+    ) -> Result<PersistedFile> {
+        self.persist_internal(extracted, Some(source), mtime_ms)
+    }
+
+    fn persist_internal(
+        &self,
+        extracted: &ExtractedFile,
+        source: Option<&str>,
+        mtime_ms: Option<i64>,
+    ) -> Result<PersistedFile> {
+        let tx = self.conn.unchecked_transaction().map_err(TraceError::db)?;
+        let result = Self::persist_in_tx(&tx, extracted, source, mtime_ms)?;
+        tx.commit().map_err(TraceError::db)?;
+        Ok(result)
+    }
+
+    fn persist_in_tx(
+        conn: &Connection,
+        extracted: &ExtractedFile,
+        source: Option<&str>,
+        mtime_ms: Option<i64>,
+    ) -> Result<PersistedFile> {
+        let existing: Option<i64> = conn
+            .query_row(
+                "SELECT id FROM files WHERE path = ?1",
+                [&extracted.path],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(TraceError::db)?;
+
+        let file_id = if let Some(id) = existing {
+            conn.execute(
+                "UPDATE files SET language = ?1, content_hash = ?2, byte_length = ?3, \
+                 indexed_at = datetime('now'), mtime_ms = ?4, status = 'ok', \
+                 metadata = '{\"needsEdgeResolution\":true}' WHERE id = ?5",
+                params![
+                    extracted.language.as_str(),
+                    extracted.content_hash,
+                    extracted.byte_length as i64,
+                    mtime_ms,
+                    id
+                ],
+            )
+            .map_err(TraceError::db)?;
+            id
+        } else {
+            conn.execute(
+                "INSERT INTO files (path, language, content_hash, byte_length, indexed_at, \
+                 mtime_ms, status, metadata) \
+                 VALUES (?1, ?2, ?3, ?4, datetime('now'), ?5, 'ok', \
+                 '{\"needsEdgeResolution\":true}')",
+                params![
+                    extracted.path,
+                    extracted.language.as_str(),
+                    extracted.content_hash,
+                    extracted.byte_length as i64,
+                    mtime_ms
+                ],
+            )
+            .map_err(TraceError::db)?;
+            let id = conn.last_insert_rowid();
+            let _ = crate::repositories::create_node(conn, "file", id)?;
+            id
+        };
+
+        // Capture unified node rows of the old symbols so retained symbols keep
+        // their node ids (and therefore incoming edges from other files).
+        let mut old_nodes: Vec<(i64, String)> = Vec::new();
+        {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT n.id, s.symbol_id FROM nodes n \
+                     JOIN symbols s ON s.id = n.ref_id \
+                     WHERE n.node_type = 'symbol' AND s.file_id = ?1",
+                )
+                .map_err(TraceError::db)?;
+            let rows = stmt
+                .query_map([file_id], |row| {
+                    Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+                })
+                .map_err(TraceError::db)?;
+            for row in rows {
+                old_nodes.push(row.map_err(TraceError::db)?);
+            }
+        }
+
+        conn.execute("DELETE FROM symbols WHERE file_id = ?1", [file_id])
+            .map_err(TraceError::db)?;
+
+        let mut inserted: Vec<Option<i64>> = Vec::with_capacity(extracted.symbols.len());
+        let mut fresh_ids: HashMap<String, i64> = HashMap::with_capacity(extracted.symbols.len());
+        {
+            let mut stmt = conn
+                .prepare_cached(
+                    "INSERT OR IGNORE INTO symbols (file_id, symbol_id, name, kind, fqn, parent_id, \
+                     signature, byte_start, byte_end, line_start, line_end, metadata, cyclomatic, \
+                     max_nesting, param_count) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+                )
+                .map_err(TraceError::db)?;
+            for (idx, sym) in extracted.symbols.iter().enumerate() {
+                let parent_id = sym
+                    .parent_index
+                    .filter(|p| *p < idx)
+                    .and_then(|p| inserted.get(p).copied().flatten());
+                let metadata = sym.metadata.as_ref().map(|value| value.to_string());
+                let (start, end) = match source {
+                    Some(text) => (
+                        utf8_byte_to_utf16_offset(text, sym.byte_start) as i64,
+                        utf8_byte_to_utf16_offset(text, sym.byte_end) as i64,
+                    ),
+                    None => (sym.byte_start as i64, sym.byte_end as i64),
+                };
+                let cyclomatic = metadata_i64(sym.metadata.as_ref(), "cyclomatic");
+                let max_nesting = metadata_i64(sym.metadata.as_ref(), "max_nesting");
+                let param_count = metadata_i64(sym.metadata.as_ref(), "param_count");
+                let changed = stmt
+                    .execute(params![
+                        file_id,
+                        sym.symbol_id,
+                        sym.name,
+                        sym.kind,
+                        sym.fqn,
+                        parent_id,
+                        sym.signature,
+                        start,
+                        end,
+                        sym.line_start,
+                        sym.line_end,
+                        metadata,
+                        cyclomatic,
+                        max_nesting,
+                        param_count,
+                    ])
+                    .map_err(TraceError::db)?;
+                if changed > 0 {
+                    let db_id = conn.last_insert_rowid();
+                    fresh_ids.insert(sym.symbol_id.clone(), db_id);
+                    inserted.push(Some(db_id));
+                    sync_symbol_heritage(conn, db_id, sym.metadata.as_ref())?;
+                } else {
+                    inserted.push(None);
+                }
+            }
+        }
+
+        // Re-link retained symbol nodes, drop nodes of removed symbols (their
+        // edges cascade). Also refresh outgoing symbol edges for this file:
+        // they are re-resolved by the indexer after persistence.
+        for (node_id, symbol_id) in old_nodes {
+            match fresh_ids.get(&symbol_id) {
+                Some(new_id) => {
+                    conn.execute(
+                        "UPDATE nodes SET ref_id = ?1 WHERE id = ?2",
+                        params![new_id, node_id],
+                    )
+                    .map_err(TraceError::db)?;
+                }
+                None => {
+                    conn.execute("DELETE FROM nodes WHERE id = ?1", [node_id])
+                        .map_err(TraceError::db)?;
+                }
+            }
+        }
+        conn.execute(
+            "DELETE FROM edges WHERE source_node_id IN ( \
+               SELECT n.id FROM nodes n JOIN symbols s ON s.id = n.ref_id \
+               WHERE n.node_type = 'symbol' AND s.file_id = ?1)",
+            [file_id],
+        )
+        .map_err(TraceError::db)?;
+
+        Ok(PersistedFile {
+            file_id,
+            symbol_db_ids: inserted.into_iter().flatten().collect(),
+        })
+    }
+
+    /// Remove outgoing edges of the file's unified node (used before
+    /// re-resolving `imports` edges for a re-indexed file).
+    pub fn clear_file_outgoing_edges(&self, file_path: &str) -> Result<usize> {
+        let changed = self
+            .conn
+            .execute(
+                "DELETE FROM edges WHERE source_node_id IN ( \
+                   SELECT n.id FROM nodes n JOIN files f ON f.id = n.ref_id \
+                   WHERE n.node_type = 'file' AND f.path = ?1)",
+                [file_path],
+            )
+            .map_err(TraceError::db)?;
+        Ok(changed)
+    }
+
+    /// Delete a file and everything it owns from the index: its symbols, the
+    /// unified node rows for those symbols and for the file itself (incident
+    /// edges cascade via `ON DELETE CASCADE` with `foreign_keys=ON`), then the
+    /// file row. Returns `false` when the path is not indexed.
+    pub fn delete_file(&self, path: &str) -> Result<bool> {
+        let file_id: Option<i64> = self
+            .conn
+            .query_row("SELECT id FROM files WHERE path = ?1", [path], |row| {
+                row.get(0)
+            })
+            .optional()
+            .map_err(TraceError::db)?;
+        match file_id {
+            Some(file_id) => self.delete_file_by_id(file_id),
+            None => Ok(false),
+        }
+    }
+
     /// Clear the `needsEdgeResolution` marker from `files.metadata` after the
     /// indexer successfully resolved edges for these files. Other metadata
     /// keys (if any) are preserved; an empty object becomes `NULL`.
@@ -475,12 +944,100 @@ impl Store {
 
     // ── Symbols ──────────────────────────────────────────────────────────
 
+    /// Upsert one symbol preserving its row id on `symbol_id` conflict, create
+    /// its unified node and refresh materialized `symbol_heritage` rows.
+    pub fn insert_symbol<S: Into<RawSymbol>>(&self, file_id: i64, sym: S) -> Result<i64> {
+        let sym = sym.into();
+        insert_symbol_conn(&self.conn, file_id, &sym, None, true)
+    }
+
+    /// Batch-insert symbols in one transaction, bulk-creating symbol nodes and
+    /// materializing heritage rows like TS `insertSymbols`.
+    pub fn insert_symbols<S>(
+        &self,
+        file_id: i64,
+        symbols: impl IntoIterator<Item = S>,
+    ) -> Result<Vec<i64>>
+    where
+        S: Into<RawSymbol>,
+    {
+        let converted: Vec<RawSymbol> = symbols.into_iter().map(Into::into).collect();
+        let tx = self.conn.unchecked_transaction().map_err(TraceError::db)?;
+        let mut parent_map: HashMap<String, i64> = HashMap::new();
+
+        let parent_ids: Vec<String> = converted
+            .iter()
+            .filter_map(|s| s.parent_symbol_id.clone())
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        for chunk in parent_ids.chunks(900) {
+            let placeholders = vec!["?"; chunk.len()].join(",");
+            let sql =
+                format!("SELECT symbol_id, id FROM symbols WHERE symbol_id IN ({placeholders})");
+            let mut stmt = tx.prepare(&sql).map_err(TraceError::db)?;
+            let rows = stmt
+                .query_map(params_from_iter(chunk.iter()), |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+                })
+                .map_err(TraceError::db)?;
+            for row in rows {
+                let (symbol_id, id) = row.map_err(TraceError::db)?;
+                parent_map.insert(symbol_id, id);
+            }
+        }
+
+        let mut ids: Vec<i64> = Vec::with_capacity(converted.len());
+        for sym in &converted {
+            let mut parent_override: Option<Option<i64>> = None;
+            if let Some(parent_symbol_id) = &sym.parent_symbol_id {
+                let mut parent_id = parent_map.get(parent_symbol_id).copied();
+                if parent_id.is_none() {
+                    if let Some(idx) = converted
+                        .iter()
+                        .position(|s| s.symbol_id.as_deref() == Some(parent_symbol_id.as_str()))
+                    {
+                        if idx < ids.len() {
+                            parent_id = Some(ids[idx]);
+                        }
+                    }
+                }
+                parent_override = Some(parent_id);
+            }
+            let id = insert_symbol_conn(&tx, file_id, sym, parent_override, false)?;
+            ids.push(id);
+            if let Some(symbol_id) = &sym.symbol_id {
+                parent_map.insert(symbol_id.clone(), id);
+            }
+        }
+        tx.execute(
+            "INSERT OR IGNORE INTO nodes (node_type, ref_id) \
+             SELECT 'symbol', id FROM symbols WHERE file_id = ?1",
+            [file_id],
+        )
+        .map_err(TraceError::db)?;
+        tx.commit().map_err(TraceError::db)?;
+        Ok(ids)
+    }
+
+    pub fn delete_symbols_by_file(&self, file_id: i64) -> Result<()> {
+        let tx = self.conn.unchecked_transaction().map_err(TraceError::db)?;
+        delete_symbols_by_file_conn(&tx, file_id)?;
+        tx.commit().map_err(TraceError::db)?;
+        Ok(())
+    }
+
     pub fn get_symbol_by_symbol_id(&self, symbol_id: &str) -> Result<Option<SymbolRow>> {
         let sql = format!("SELECT {SYMBOL_COLS} FROM symbols s WHERE s.symbol_id = ?1");
         self.conn
             .query_row(&sql, [symbol_id], |row| map_symbol_offset(row, 0))
             .optional()
             .map_err(TraceError::db)
+    }
+
+    /// Alias matching TS `Store.getSymbolBySymbolId`.
+    pub fn get_symbol_by_symbol_id_alias(&self, symbol_id: &str) -> Result<Option<SymbolRow>> {
+        self.get_symbol_by_symbol_id(symbol_id)
     }
 
     pub fn find_symbols_by_fqn(&self, fqn: &str) -> Result<Vec<SymbolRow>> {
@@ -495,9 +1052,31 @@ impl Store {
         collect_rows(rows)
     }
 
-    /// Symbols of a file ordered by `line_start` ascending (the `get_outline`
-    /// contract, backed by `idx_symbols_file_line`).
+    pub fn get_symbol_by_fqn(&self, fqn: &str) -> Result<Option<SymbolRow>> {
+        let sql = format!("SELECT {SYMBOL_COLS} FROM symbols s WHERE s.fqn = ?1 LIMIT 1");
+        self.conn
+            .query_row(&sql, [fqn], |row| map_symbol_offset(row, 0))
+            .optional()
+            .map_err(TraceError::db)
+    }
+
+    /// Symbols of a file ordered by `byte_start` ascending, mirroring TS
+    /// `SymbolRepository.getSymbolsByFileId` / `get_outline` ordering.
     pub fn get_symbols_by_file(&self, file_id: i64) -> Result<Vec<SymbolRow>> {
+        let sql = format!(
+            "SELECT {SYMBOL_COLS} FROM symbols s WHERE s.file_id = ?1 \
+             ORDER BY s.byte_start, s.id"
+        );
+        let mut stmt = self.conn.prepare(&sql).map_err(TraceError::db)?;
+        let rows = stmt
+            .query_map([file_id], |row| map_symbol_offset(row, 0))
+            .map_err(TraceError::db)?;
+        collect_rows(rows)
+    }
+
+    /// Legacy outline ordering by line_start (used where line ordering is the
+    /// explicit contract).
+    pub fn get_symbols_by_file_ordered_by_line(&self, file_id: i64) -> Result<Vec<SymbolRow>> {
         let sql = format!(
             "SELECT {SYMBOL_COLS} FROM symbols s WHERE s.file_id = ?1 \
              ORDER BY (s.line_start IS NULL), s.line_start, s.id"
@@ -507,6 +1086,80 @@ impl Store {
             .query_map([file_id], |row| map_symbol_offset(row, 0))
             .map_err(TraceError::db)?;
         collect_rows(rows)
+    }
+
+    pub fn get_symbols_by_file_ids(&self, file_ids: &[i64]) -> Result<Vec<SymbolRow>> {
+        if file_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut out = Vec::new();
+        for chunk in file_ids.chunks(900) {
+            let placeholders = vec!["?"; chunk.len()].join(",");
+            let sql = format!(
+                "SELECT {SYMBOL_COLS} FROM symbols s WHERE s.file_id IN ({placeholders}) \
+                 ORDER BY s.file_id, s.byte_start"
+            );
+            let mut stmt = self.conn.prepare(&sql).map_err(TraceError::db)?;
+            let rows = stmt
+                .query_map(params_from_iter(chunk.iter()), |row| {
+                    map_symbol_offset(row, 0)
+                })
+                .map_err(TraceError::db)?;
+            out.extend(collect_rows(rows)?);
+        }
+        Ok(out)
+    }
+
+    pub fn get_symbol_by_name(&self, name: &str, kind: Option<&str>) -> Result<Option<SymbolRow>> {
+        let (sql, values): (String, Vec<String>) = match kind {
+            Some(kind) => (
+                format!(
+                    "SELECT {SYMBOL_COLS} FROM symbols s WHERE s.name = ?1 AND s.kind = ?2 LIMIT 1"
+                ),
+                vec![name.to_string(), kind.to_string()],
+            ),
+            None => (
+                format!("SELECT {SYMBOL_COLS} FROM symbols s WHERE s.name = ?1 LIMIT 1"),
+                vec![name.to_string()],
+            ),
+        };
+        self.conn
+            .query_row(&sql, params_from_iter(values.iter()), |row| {
+                map_symbol_offset(row, 0)
+            })
+            .optional()
+            .map_err(TraceError::db)
+    }
+
+    pub fn find_symbols_by_name(&self, name: &str, limit: i64) -> Result<Vec<SymbolRow>> {
+        let sql = format!(
+            "SELECT {SYMBOL_COLS} FROM symbols s WHERE s.name = ?1 \
+             ORDER BY s.symbol_id LIMIT ?2"
+        );
+        let mut stmt = self.conn.prepare(&sql).map_err(TraceError::db)?;
+        let rows = stmt
+            .query_map(params![name, limit], |row| map_symbol_offset(row, 0))
+            .map_err(TraceError::db)?;
+        collect_rows(rows)
+    }
+
+    pub fn get_symbol_children(&self, parent_id: i64) -> Result<Vec<SymbolRow>> {
+        let sql = format!("SELECT {SYMBOL_COLS} FROM symbols s WHERE s.parent_id = ?1");
+        let mut stmt = self.conn.prepare(&sql).map_err(TraceError::db)?;
+        let rows = stmt
+            .query_map([parent_id], |row| map_symbol_offset(row, 0))
+            .map_err(TraceError::db)?;
+        collect_rows(rows)
+    }
+
+    pub fn update_symbol_summary(&self, symbol_id: i64, summary: &str) -> Result<()> {
+        self.conn
+            .execute(
+                "UPDATE symbols SET summary = ?1 WHERE id = ?2",
+                params![summary, symbol_id],
+            )
+            .map_err(TraceError::db)?;
+        Ok(())
     }
 
     // ── Edges ────────────────────────────────────────────────────────────
@@ -547,6 +1200,105 @@ impl Store {
             })
             .map_err(TraceError::db)?;
         collect_rows(rows)
+    }
+
+    // ── Graph helpers used by entity repositories ──────────────────────
+
+    pub fn create_node(&self, node_type: &str, ref_id: i64) -> Result<i64> {
+        crate::repositories::create_node(&self.conn, node_type, ref_id)
+    }
+
+    pub fn get_node_id(&self, node_type: &str, ref_id: i64) -> Result<Option<i64>> {
+        crate::repositories::get_node_id(&self.conn, node_type, ref_id)
+    }
+
+    // ── Repo metadata ───────────────────────────────────────────────────
+
+    pub fn get_repo_metadata(&self, key: &str) -> Result<Option<String>> {
+        self.conn
+            .query_row(
+                "SELECT value FROM repo_metadata WHERE key = ?1",
+                [key],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(TraceError::db)
+    }
+
+    pub fn set_repo_metadata(&self, key: &str, value: &str) -> Result<()> {
+        self.conn
+            .execute(
+                "INSERT OR REPLACE INTO repo_metadata (key, value) VALUES (?1, ?2)",
+                params![key, value],
+            )
+            .map_err(TraceError::db)?;
+        Ok(())
+    }
+
+    pub fn delete_repo_metadata(&self, key: &str) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM repo_metadata WHERE key = ?1", [key])
+            .map_err(TraceError::db)?;
+        Ok(())
+    }
+
+    // ── FTS maintenance (TRA-1541 bulk toggle / rebuild) ────────────────
+
+    /// Drop both FTS trigger families for bulk inserts.
+    pub fn disable_fts5_triggers(&self) -> Result<()> {
+        schema::disable_fts5_triggers(&self.conn)
+    }
+
+    /// Rebuild both FTS index families from `symbols` and re-arm triggers.
+    pub fn enable_fts5_triggers(&self) -> Result<()> {
+        schema::enable_fts5_triggers(&self.conn)
+    }
+
+    /// Idempotently repair triggers without an expensive rebuild.
+    pub fn ensure_fts5_triggers(&self) -> Result<()> {
+        schema::ensure_fts5_triggers(&self.conn)
+    }
+
+    /// Whether a batch of candidates should use the bulk FTS path
+    /// (`candidates > FTS_REBUILD_THRESHOLD = 500`).
+    pub fn should_use_bulk_fts(candidate_count: usize) -> bool {
+        candidate_count > FTS_REBUILD_THRESHOLD
+    }
+
+    /// Repair a prior crashed bulk run: if `repo_metadata.fts_rebuild_pending`
+    /// is `'1'`, rebuild both FTS indexes, re-arm triggers and clear the marker.
+    pub fn repair_pending_fts_rebuild(&self) -> Result<bool> {
+        if self.get_repo_metadata(FTS_REBUILD_PENDING_KEY)?.as_deref() != Some("1") {
+            return Ok(false);
+        }
+        schema::enable_fts5_triggers(&self.conn)?;
+        self.delete_repo_metadata(FTS_REBUILD_PENDING_KEY)?;
+        Ok(true)
+    }
+
+    /// Run `f` with FTS triggers disabled and the pending marker set, then in a
+    /// finally-style path rebuild both indexes, re-arm triggers and clear the
+    /// marker even when `f` returns an error.
+    pub fn with_bulk_fts<T>(&self, f: impl FnOnce(&Store) -> Result<T>) -> Result<T> {
+        self.set_repo_metadata(FTS_REBUILD_PENDING_KEY, "1")?;
+        schema::disable_fts5_triggers(&self.conn)?;
+        let outcome = f(self);
+        let finalize = schema::enable_fts5_triggers(&self.conn)
+            .and_then(|_| self.delete_repo_metadata(FTS_REBUILD_PENDING_KEY));
+        match outcome {
+            Ok(value) => {
+                finalize?;
+                Ok(value)
+            }
+            Err(err) => {
+                if let Err(finalize_err) = finalize {
+                    return Err(TraceError::Db(format!(
+                        "{err}; additionally failed to restore FTS triggers: {finalize_err}"
+                    )));
+                }
+                Err(err)
+            }
+        }
     }
 
     // ── Search ───────────────────────────────────────────────────────────
@@ -739,15 +1491,161 @@ impl Store {
         })
     }
 
-    /// Rebuild both FTS5 index families from the `symbols` content table.
+    /// Rebuild both FTS5 index families from the `symbols` content table and
+    /// re-arm sync triggers.
     pub fn rebuild_fts(&self) -> Result<()> {
+        schema::enable_fts5_triggers(&self.conn)
+    }
+
+    /// `ANALYZE` the database (post-bulk maintenance).
+    pub fn analyze(&self) -> Result<()> {
+        self.conn.execute_batch("ANALYZE;").map_err(TraceError::db)
+    }
+
+    /// Truncate the WAL after bulk loading.
+    pub fn checkpoint_truncate(&self) -> Result<()> {
         self.conn
-            .execute_batch(
-                "INSERT INTO symbols_fts(symbols_fts) VALUES('rebuild');\
-                 INSERT INTO symbols_name_tri(symbols_name_tri) VALUES('rebuild');",
-            )
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
             .map_err(TraceError::db)
     }
+}
+
+// ── Free helpers ──────────────────────────────────────────────────────────
+
+fn insert_symbol_conn(
+    conn: &Connection,
+    file_id: i64,
+    sym: &RawSymbol,
+    parent_override: Option<Option<i64>>,
+    create_node: bool,
+) -> Result<i64> {
+    let symbol_id = sym
+        .symbol_id
+        .clone()
+        .unwrap_or_else(|| format!("file:{file_id}::{}#{}", sym.name, sym.kind));
+
+    let raw_parent_id = match parent_override {
+        Some(parent) => parent,
+        None => {
+            if let Some(parent_id) = sym.parent_id {
+                parent_exists(conn, parent_id)?.then_some(parent_id)
+            } else if let Some(parent_symbol_id) = &sym.parent_symbol_id {
+                conn.query_row(
+                    "SELECT id FROM symbols WHERE symbol_id = ?1",
+                    [parent_symbol_id],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(TraceError::db)?
+            } else {
+                None
+            }
+        }
+    };
+    // TRA-2551: never keep a dangling parent FK.
+    let parent_id = match raw_parent_id {
+        Some(id) if parent_exists(conn, id)? => Some(id),
+        _ => None,
+    };
+
+    let metadata = sym.metadata.as_ref().map(|value| value.to_string());
+    let cyclomatic = sym
+        .cyclomatic
+        .or_else(|| metadata_i64(sym.metadata.as_ref(), "cyclomatic"));
+    let max_nesting = sym
+        .max_nesting
+        .or_else(|| metadata_i64(sym.metadata.as_ref(), "max_nesting"));
+    let param_count = sym
+        .param_count
+        .or_else(|| metadata_i64(sym.metadata.as_ref(), "param_count"));
+
+    let row_id: i64 = conn
+        .query_row(
+            "INSERT INTO symbols (file_id, symbol_id, name, kind, fqn, parent_id, signature, \
+             byte_start, byte_end, line_start, line_end, metadata, cyclomatic, max_nesting, \
+             param_count) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15) \
+             ON CONFLICT(symbol_id) DO UPDATE SET \
+               file_id = excluded.file_id, name = excluded.name, kind = excluded.kind, \
+               fqn = excluded.fqn, parent_id = excluded.parent_id, \
+               signature = excluded.signature, byte_start = excluded.byte_start, \
+               byte_end = excluded.byte_end, line_start = excluded.line_start, \
+               line_end = excluded.line_end, metadata = excluded.metadata, \
+               cyclomatic = excluded.cyclomatic, max_nesting = excluded.max_nesting, \
+               param_count = excluded.param_count \
+             RETURNING id",
+            params![
+                file_id,
+                symbol_id,
+                sym.name,
+                sym.kind,
+                sym.fqn,
+                parent_id,
+                sym.signature,
+                sym.byte_start.unwrap_or(0),
+                sym.byte_end.unwrap_or(0),
+                sym.line_start,
+                sym.line_end,
+                metadata,
+                cyclomatic,
+                max_nesting,
+                param_count,
+            ],
+            |row| row.get(0),
+        )
+        .map_err(|e| TraceError::Db(format!("insertSymbol {symbol_id}: {e}")))?;
+
+    if create_node {
+        let _ = crate::repositories::create_node(conn, "symbol", row_id)?;
+    }
+    sync_symbol_heritage(conn, row_id, sym.metadata.as_ref())?;
+    Ok(row_id)
+}
+
+fn parent_exists(conn: &Connection, id: i64) -> Result<bool> {
+    let count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM symbols WHERE id = ?1", [id], |row| {
+            row.get(0)
+        })
+        .map_err(TraceError::db)?;
+    Ok(count > 0)
+}
+
+fn delete_symbols_by_file_conn(conn: &Connection, file_id: i64) -> Result<()> {
+    let doomed: Vec<i64> = {
+        let mut stmt = conn
+            .prepare("SELECT id FROM symbols WHERE file_id = ?1")
+            .map_err(TraceError::db)?;
+        let rows = stmt
+            .query_map([file_id], |row| row.get(0))
+            .map_err(TraceError::db)?;
+        collect_rows(rows)?
+    };
+    conn.execute(
+        "DELETE FROM nodes WHERE node_type = 'symbol' \
+         AND ref_id IN (SELECT id FROM symbols WHERE file_id = ?1)",
+        [file_id],
+    )
+    .map_err(TraceError::db)?;
+    conn.execute("DELETE FROM symbols WHERE file_id = ?1", [file_id])
+        .map_err(TraceError::db)?;
+    // GH#1447: best-effort vec0 accelerator cleanup (extension/table optional).
+    if !doomed.is_empty() && table_exists(conn, "vec_symbol_embeddings")? {
+        let _ = (|| -> rusqlite::Result<()> {
+            for chunk in doomed.chunks(900) {
+                let placeholders = vec!["?"; chunk.len()].join(",");
+                let sql = format!(
+                    "DELETE FROM vec_symbol_embeddings WHERE symbol_id IN ({placeholders})"
+                );
+                let mut stmt = conn.prepare(&sql)?;
+                for id in chunk {
+                    stmt.execute([id])?;
+                }
+            }
+            Ok(())
+        })();
+    }
+    Ok(())
 }
 
 fn collect_rows<T>(rows: impl Iterator<Item = rusqlite::Result<T>>) -> Result<Vec<T>> {
@@ -758,7 +1656,7 @@ fn collect_rows<T>(rows: impl Iterator<Item = rusqlite::Result<T>>) -> Result<Ve
     Ok(out)
 }
 
-fn map_symbol_offset(row: &Row<'_>, o: usize) -> rusqlite::Result<SymbolRow> {
+pub(crate) fn map_symbol_offset(row: &Row<'_>, o: usize) -> rusqlite::Result<SymbolRow> {
     Ok(SymbolRow {
         id: row.get(o)?,
         file_id: row.get(o + 1)?,
@@ -780,7 +1678,7 @@ fn map_symbol_offset(row: &Row<'_>, o: usize) -> rusqlite::Result<SymbolRow> {
     })
 }
 
-fn map_file_offset(row: &Row<'_>, o: usize) -> rusqlite::Result<FileRow> {
+pub(crate) fn map_file_offset(row: &Row<'_>, o: usize) -> rusqlite::Result<FileRow> {
     Ok(FileRow {
         id: row.get(o)?,
         path: row.get(o + 1)?,
@@ -881,7 +1779,7 @@ fn insert_edge_conn(conn: &Connection, edge: &EdgeSpec) -> Result<bool> {
 }
 
 fn tokenize_query(query: &str) -> Vec<String> {
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
     let mut tokens = Vec::new();
     for raw in query.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$')) {
         let token = raw.trim();
@@ -899,7 +1797,7 @@ fn tokenize_query(query: &str) -> Vec<String> {
     tokens
 }
 
-fn escape_like(input: &str) -> String {
+pub(crate) fn escape_like(input: &str) -> String {
     input
         .replace('\\', "\\\\")
         .replace('%', "\\%")
@@ -930,4 +1828,17 @@ fn like_score(symbol: &SymbolRow, query_lower: &str) -> f64 {
         return 1.5;
     }
     0.5
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn metadata_i64_reads_numbers() {
+        let value = serde_json::json!({"cyclomatic": 4, "max_nesting": 2.0});
+        assert_eq!(metadata_i64(Some(&value), "cyclomatic"), Some(4));
+        assert_eq!(metadata_i64(Some(&value), "max_nesting"), Some(2));
+        assert_eq!(metadata_i64(Some(&value), "missing"), None);
+    }
 }

@@ -337,72 +337,12 @@ pub fn is_env_file(file_path: &str) -> bool {
     base == ".env" || base.starts_with(".env.") || base.ends_with(".env")
 }
 
-const MODIFIERS: &[&str] = &[
-    "export",
-    "default",
-    "async",
-    "public",
-    "private",
-    "protected",
-    "static",
-    "abstract",
-    "readonly",
-    "declare",
-];
-
-/// Slice raw source bytes at `[byte_start, byte_end)` (whole-file fallback is
-/// handled by callers).
+/// Slice a symbol's recorded UTF-16 code-unit range `[byte_start, byte_end)`
+/// (schema v37 convention; see `trace_store::offset`). Extends backward on
+/// the same line over leading modifiers like `export` / `async`, matching TS
+/// `source-reader.ts`.
 pub fn slice_symbol_source(content: &str, byte_start: i64, byte_end: i64) -> String {
-    if byte_end <= byte_start || byte_start < 0 {
-        return String::new();
-    }
-    let bytes = content.as_bytes();
-    let len = bytes.len() as i64;
-    let start_i = byte_start.min(len);
-    let end_i = byte_end.min(len);
-    if end_i <= start_i {
-        return String::new();
-    }
-    let mut start = start_i as usize;
-    let end = end_i as usize;
-    // Keep slice on UTF-8 char boundaries (best effort).
-    while start > 0 && !content.is_char_boundary(start) {
-        start -= 1;
-    }
-    let mut end = end;
-    while end < bytes.len() && !content.is_char_boundary(end) {
-        end += 1;
-    }
-    let mut extended_start = start;
-    let peek_start = start.saturating_sub(64);
-    if start > peek_start {
-        let mut ps = peek_start;
-        while ps < start && !content.is_char_boundary(ps) {
-            ps += 1;
-        }
-        let peek = &content[ps..start];
-        let line_head_in_peek = match peek.rfind('\n') {
-            Some(idx) => idx + 1,
-            None => 0,
-        };
-        let line_head = &peek[line_head_in_peek..];
-        let stripped = line_head.trim_start_matches([' ', '\t']);
-        let ends_ws = stripped
-            .chars()
-            .last()
-            .map(|c| c.is_whitespace())
-            .unwrap_or(false);
-        let tokens: Vec<&str> = stripped.split_whitespace().collect();
-        if !stripped.is_empty()
-            && ends_ws
-            && !tokens.is_empty()
-            && tokens.iter().all(|t| MODIFIERS.contains(t))
-        {
-            extended_start = ps + line_head_in_peek;
-        }
-    }
-    let slice = &content[extended_start..end.min(content.len())];
-    slice.to_string()
+    trace_store::offset::slice_symbol_source(content, byte_start, byte_end)
 }
 
 /// Read a symbol's source range from disk (handles gitignored redaction).

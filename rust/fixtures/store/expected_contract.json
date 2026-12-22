@@ -1,0 +1,172 @@
+{
+  "schema": {
+    "version": 37,
+    "object_counts": {
+      "table": 51,
+      "index": 83,
+      "trigger": 7
+    },
+    "migration_rows": 36,
+    "migration_versions": [
+      2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
+      21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37
+    ],
+    "node_types": 8,
+    "edge_types": 201,
+    "indexing_progress": 3,
+    "triggers": [
+      "edges_confidence_from_tier",
+      "symbols_ad",
+      "symbols_ai",
+      "symbols_au",
+      "symbols_tri_ad",
+      "symbols_tri_ai",
+      "symbols_tri_au"
+    ],
+    "virtual_tables": [
+      "symbols_fts",
+      "symbols_name_tri"
+    ],
+    "pragmas": {
+      "page_size": 4096,
+      "auto_vacuum": 2,
+      "journal_mode": "wal",
+      "cache_size": -16384,
+      "mmap_size": 67108864
+    }
+  },
+  "sample": {
+    "stats": {
+      "files": 2,
+      "symbols": 6,
+      "edges": 2,
+      "schema_version": 37
+    },
+    "index_stats": {
+      "totalFiles": 2,
+      "totalSymbols": 6,
+      "totalEdges": 2,
+      "totalNodes": 13,
+      "totalRoutes": 1,
+      "totalResourceRoutes": 0,
+      "totalTestFixtureRoutes": 0,
+      "totalComponents": 1,
+      "totalMigrations": 1,
+      "partialFiles": 0,
+      "errorFiles": 0
+    },
+    "routes": [
+      {
+        "id": 1,
+        "method": "GET",
+        "uri": "/hello/:name",
+        "name": "getHello",
+        "handler": "greet",
+        "controller_symbol_id": 5,
+        "middleware": null,
+        "metadata": "{\"framework\":\"express\"}",
+        "file_id": 1,
+        "line": 21
+      }
+    ],
+    "components": [
+      {
+        "id": 1,
+        "file_id": 1,
+        "name": "HelloView",
+        "kind": "sfc",
+        "props": "[\"name\"]",
+        "emits": "[\"greet\"]",
+        "slots": "[\"default\"]",
+        "composables": "[]",
+        "framework": "vue"
+      }
+    ],
+    "migrations": [
+      {
+        "id": 1,
+        "file_id": 1,
+        "table_name": "users",
+        "operation": "create",
+        "columns": "[{\"name\":\"id\",\"type\":\"uuid\"},{\"name\":\"email\",\"type\":\"text\"}]",
+        "indices": "[\"users_pkey\"]",
+        "timestamp": "2026-12-22T00:00:00.000Z"
+      }
+    ],
+    "orm_models": [
+      {
+        "id": 1,
+        "file_id": 1,
+        "name": "User",
+        "orm": "sequelize",
+        "collection_or_table": "users",
+        "fields": "[{\"name\":\"id\",\"type\":\"UUID\"}]",
+        "options": "{\"timestamps\":true}",
+        "metadata": "{\"exported\":true}"
+      },
+      {
+        "id": 2,
+        "file_id": 1,
+        "name": "Profile",
+        "orm": "sequelize",
+        "collection_or_table": "profiles",
+        "fields": "[{\"name\":\"bio\",\"type\":\"STRING\"}]",
+        "options": "{\"timestamps\":true}",
+        "metadata": "{\"exported\":true}"
+      }
+    ],
+    "orm_associations": [
+      {
+        "id": 1,
+        "source_model_id": 1,
+        "target_model_id": 2,
+        "target_model_name": "Profile",
+        "kind": "hasMany",
+        "options": "{\"foreignKey\":\"userId\"}",
+        "file_id": 1,
+        "line": 20
+      }
+    ],
+    "env_vars": [
+      {
+        "id": 1,
+        "file_id": 2,
+        "key": "API_URL",
+        "value_type": "string",
+        "value_format": "url",
+        "comment": "public endpoint",
+        "quoted": 0,
+        "line": 1,
+        "file_path": ".env"
+      }
+    ],
+    "symbol_heritage": [
+      {
+        "symbol_id": 1,
+        "parent_name": "BaseGreeter",
+        "kind": "extends"
+      },
+      {
+        "symbol_id": 1,
+        "parent_name": "Named",
+        "kind": "implements"
+      }
+    ],
+    "implementors": {
+      "BaseGreeter": [
+        {
+          "symbol_id": "src/sample.ts::Greeter#class",
+          "name": "Greeter",
+          "file_path": "src/sample.ts"
+        }
+      ],
+      "Named": [
+        {
+          "symbol_id": "src/sample.ts::Greeter#class",
+          "name": "Greeter",
+          "file_path": "src/sample.ts"
+        }
+      ]
+    }
+  }
+}
