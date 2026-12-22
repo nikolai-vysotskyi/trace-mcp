@@ -7,6 +7,7 @@
 //! the slice's store/search/git-diff data and omit analysis sections whose
 //! backing tools are not ported yet (see `docs/rust-wp-g.md`).
 
+use std::borrow::Cow;
 use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -160,23 +161,24 @@ pub fn list_prompts() -> Value {
 pub fn get_prompt(name: &str, args: &Value, store: &Store, project_root: &Path) -> Result<Value> {
     let prompt = find_prompt(name)
         .ok_or_else(|| TraceError::NotFound(format!("Prompt {name} not found")))?;
+    let empty_args = Map::new();
     let args = match args {
-        Value::Null => Map::new(),
-        Value::Object(map) => map.clone(),
+        Value::Null => &empty_args,
+        Value::Object(map) => map,
         _ => {
             return Err(TraceError::InvalidInput(
                 "prompt arguments must be an object".into(),
             ))
         }
     };
-    validate_args(prompt, &args)?;
+    validate_args(prompt, args)?;
     let text = match prompt.name {
-        "review" => render_review(&args, store, project_root)?,
+        "review" => render_review(args, store, project_root)?,
         "onboard" => render_onboard(store, project_root)?,
-        "debug" => render_debug(&args, store)?,
+        "debug" => render_debug(args, store)?,
         "architecture" => render_architecture(store)?,
-        "pre-merge" => render_pre_merge(&args, project_root)?,
-        "state" => render_state(&args)?,
+        "pre-merge" => render_pre_merge(args, project_root)?,
+        "state" => render_state(args)?,
         other => return Err(TraceError::NotFound(format!("Prompt {other} not found"))),
     };
     Ok(json!({
@@ -232,16 +234,16 @@ fn validate_args(prompt: &PromptDef, args: &Map<String, Value>) -> Result<()> {
     Ok(())
 }
 
-fn required_str(args: &Map<String, Value>, key: &str) -> Result<String> {
+fn required_str<'a>(args: &'a Map<String, Value>, key: &str) -> Result<&'a str> {
     match args.get(key) {
-        Some(Value::String(s)) => Ok(s.clone()),
+        Some(Value::String(s)) => Ok(s.as_str()),
         Some(Value::Null) | None => Err(TraceError::InvalidInput(format!("{key} is required"))),
         Some(_) => Err(TraceError::InvalidInput(format!("{key} must be a string"))),
     }
 }
 
-fn optional_str(args: &Map<String, Value>, key: &str) -> Option<String> {
-    args.get(key).and_then(Value::as_str).map(str::to_string)
+fn optional_str<'a>(args: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
+    args.get(key).and_then(Value::as_str)
 }
 
 // ── Git diff helper ──────────────────────────────────────────────────────
@@ -309,6 +311,7 @@ fn git_diff_names_with_timeout(
         buf
     });
     let deadline = Instant::now() + timeout;
+    let mut sleep_ms: u64 = 1;
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break Some(status),
@@ -318,7 +321,10 @@ fn git_diff_names_with_timeout(
                     let _ = child.wait();
                     break None;
                 }
-                std::thread::sleep(Duration::from_millis(10));
+                // Adaptive backoff (1ms doubling up to 10ms) returns fast git
+                // diffs promptly while keeping the 10s timeout cap unchanged.
+                std::thread::sleep(Duration::from_millis(sleep_ms));
+                sleep_ms = (sleep_ms * 2).min(10);
             }
             Err(_) => {
                 let _ = child.kill();
@@ -353,12 +359,12 @@ fn git_diff_names_with_timeout(
 
 fn render_review(args: &Map<String, Value>, store: &Store, project_root: &Path) -> Result<String> {
     let branch = required_str(args, "branch")?;
-    let base_ref = optional_str(args, "base").unwrap_or_else(|| "HEAD~1".to_string());
+    let base_ref = optional_str(args, "base").unwrap_or("HEAD~1");
     let mut sections: Vec<String> = Vec::new();
     sections.push(format!("# PR Review: {branch} vs {base_ref}\n"));
 
     let mut changed_files: Vec<String> = Vec::new();
-    match git_diff_names(project_root, &base_ref, &branch) {
+    match git_diff_names(project_root, base_ref, branch) {
         GitDiff::UnsafeRef => {
             sections.push("> Refusing to run git diff with an unsafe ref name.\n".to_string())
         }
@@ -407,6 +413,7 @@ fn render_review(args: &Map<String, Value>, store: &Store, project_root: &Path) 
 fn render_onboard(store: &Store, project_root: &Path) -> Result<String> {
     let mut sections: Vec<String> = Vec::new();
     let map = resources::project_map(store, project_root)?;
+    let files_in_graph = map["stats"]["totalFiles"].as_i64().unwrap_or(0);
     let map_pretty = serde_json::to_string_pretty(&map)
         .map_err(|e| TraceError::Parse(format!("serialize project map: {e}")))?;
     sections.push("# Project Onboarding\n".to_string());
@@ -415,8 +422,6 @@ fn render_onboard(store: &Store, project_root: &Path) -> Result<String> {
     sections.push(map_pretty);
     sections.push("```\n".to_string());
 
-    let stats = resources::index_stats(store)?;
-    let files_in_graph = stats["totalFiles"].as_i64().unwrap_or(0);
     sections.push("## Architecture Health\n".to_string());
     sections.push(format!("- Files in graph: {files_in_graph}"));
     sections.push("- Dependency cycles: 0".to_string());
@@ -454,7 +459,7 @@ fn render_debug(args: &Map<String, Value>, store: &Store) -> Result<String> {
     let mut sections: Vec<String> = Vec::new();
     sections.push(format!("# Debug: {description}\n"));
 
-    if let Ok(outcome) = store.search_symbols(&description, &SearchFilter::default(), 10, 0) {
+    if let Ok(outcome) = store.search_symbols(description, &SearchFilter::default(), 10, 0) {
         if !outcome.hits.is_empty() {
             sections.push("## Relevant Code\n".to_string());
             for hit in outcome.hits.iter().take(10) {
@@ -513,12 +518,12 @@ fn render_architecture(store: &Store) -> Result<String> {
 
 fn render_pre_merge(args: &Map<String, Value>, project_root: &Path) -> Result<String> {
     let branch = required_str(args, "branch")?;
-    let base_ref = optional_str(args, "base").unwrap_or_else(|| "main".to_string());
+    let base_ref = optional_str(args, "base").unwrap_or("main");
     let mut sections: Vec<String> = Vec::new();
     sections.push(format!("# Pre-Merge Checklist: {branch} → {base_ref}\n"));
 
     let mut changed_files: Vec<String> = Vec::new();
-    match git_diff_names(project_root, &base_ref, &branch) {
+    match git_diff_names(project_root, base_ref, branch) {
         GitDiff::UnsafeRef => {
             sections.push("> Refusing to run git diff with an unsafe ref name.\n".to_string())
         }
@@ -582,7 +587,7 @@ On every execution cycle:
   `batch({ calls: [{ tool: "trace_state_get", args: { task_id: "..." } }] })`.
 "#;
 
-fn generate_initial_state_prompt(task_id: &str, goal: &str, steps: &[String]) -> String {
+fn generate_initial_state_prompt(task_id: &str, goal: &str, steps: &[&str]) -> String {
     let escaped = |value: &str| serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_string());
     let steps_json = serde_json::to_string(steps).unwrap_or_else(|_| "[]".to_string());
     format!(
@@ -595,20 +600,20 @@ fn generate_initial_state_prompt(task_id: &str, goal: &str, steps: &[String]) ->
 
 fn render_state(args: &Map<String, Value>) -> Result<String> {
     let goal = required_str(args, "goal")?;
-    let task_id_arg = optional_str(args, "task_id").map(|t| t.trim().to_string());
-    let steps: Vec<String> = optional_str(args, "steps")
-        .unwrap_or_default()
+    let task_id_arg = optional_str(args, "task_id").map(str::trim);
+    let steps: Vec<&str> = optional_str(args, "steps")
+        .unwrap_or("")
         .split(',')
-        .map(|s| s.trim().to_string())
+        .map(str::trim)
         .filter(|s| !s.is_empty())
         .collect();
-    let task_id = match task_id_arg {
-        Some(id) if !id.is_empty() => id,
-        _ => task_id_from_goal(&goal),
+    let task_id: Cow<'_, str> = match task_id_arg {
+        Some(id) if !id.is_empty() => Cow::Borrowed(id),
+        _ => Cow::Owned(task_id_from_goal(goal)),
     };
     Ok(format!(
         "{STATE_AGENT_SYSTEM_PROMPT}{}",
-        generate_initial_state_prompt(&task_id, &goal, &steps)
+        generate_initial_state_prompt(task_id.as_ref(), goal, &steps)
     ))
 }
 
@@ -628,7 +633,12 @@ fn task_id_from_goal(goal: &str) -> String {
     }
     let slug = slug.trim_matches('-').chars().take(40).collect::<String>();
     let hash = Sha256::digest(goal.as_bytes());
-    let hash_hex: String = hash.iter().take(4).map(|b| format!("{b:02x}")).collect();
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut hash_hex = String::with_capacity(8);
+    for &b in hash.iter().take(4) {
+        hash_hex.push(HEX[(b >> 4) as usize] as char);
+        hash_hex.push(HEX[(b & 0x0F) as usize] as char);
+    }
     if slug.is_empty() {
         format!("task-{hash_hex}")
     } else {
