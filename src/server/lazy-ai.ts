@@ -54,18 +54,29 @@ export function createLazyAI(config: TraceMcpConfig): LazyAI {
   const configuredModel = config.ai?.embedding_model ?? '';
   const configuredProvider = config.ai?.provider ?? 'unknown';
 
+  // Memoize exactly ONE inner embedding service. Providers like Ollama return
+  // a fresh stateful service per `embedding()` call (dimensions detected by
+  // `probeDimensions` live on that instance), so probing a throwaway instance
+  // made `dimensions()`/`modelName()` read a different one and could stamp the
+  // wrong size / clear existing vectors. Every async method and sync metadata
+  // getter must share this single instance.
+  const embeddingReady: Promise<EmbeddingService> = providerReady.then((p) => {
+    const service = p.embedding();
+    resolvedEmbedding = service;
+    return service;
+  });
+  embeddingReady.catch(() => {});
+
   const lazyEmbedding: EmbeddingService = {
     async embed(text: string, task?: EmbeddingTask, signal?: AbortSignal): Promise<number[]> {
-      const provider = await providerReady;
-      return provider.embedding().embed(text, task, signal);
+      return (await embeddingReady).embed(text, task, signal);
     },
     async embedBatch(
       texts: string[],
       task?: EmbeddingTask,
       signal?: AbortSignal,
     ): Promise<number[][]> {
-      const provider = await providerReady;
-      return provider.embedding().embedBatch(texts, task, signal);
+      return (await embeddingReady).embedBatch(texts, task, signal);
     },
     dimensions(): number {
       return resolvedEmbedding?.dimensions() ?? configuredDimensions;
@@ -77,8 +88,7 @@ export function createLazyAI(config: TraceMcpConfig): LazyAI {
       return resolvedEmbedding?.providerName?.() ?? configuredProvider;
     },
     async probeDimensions(signal?: AbortSignal): Promise<number> {
-      const provider = await providerReady;
-      const embedding = provider.embedding();
+      const embedding = await embeddingReady;
       const probe = embedding.probeDimensions?.bind(embedding);
       if (probe) return probe(signal);
       return embedding.dimensions();
@@ -127,11 +137,8 @@ export function createLazyAI(config: TraceMcpConfig): LazyAI {
       return (await providerReady).isAvailable();
     },
     embedding(): EmbeddingService {
-      // Capture the resolved inner services for sync metadata lookups once
-      // available (the provider resolves shortly after server construction).
-      void providerReady.then((p) => {
-        if (!resolvedEmbedding) resolvedEmbedding = p.embedding();
-      });
+      // The single inner service is created by embeddingReady; metadata
+      // getters above read that same instance once resolved.
       return lazyEmbedding;
     },
     inference(): InferenceService {
