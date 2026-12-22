@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use rusqlite::params;
 use serde_json::{json, Map, Value};
 
-use trace_core::{Result, SymbolRow, TraceError};
+use trace_core::{Result, TraceError};
 
 use crate::tools::{Tool, ToolContext};
 
@@ -124,31 +124,36 @@ fn get_related_symbols(
     symbol_id: &str,
     max_results: usize,
 ) -> Result<Value> {
-    let target = store::get_symbol_by_symbol_id(conn, symbol_id)?
-        .ok_or_else(|| TraceError::NotFound(format!("'{symbol_id}' is not in the index")))?;
-    let target_file = store::get_files_by_ids(conn, &[target.file_id])?
-        .into_iter()
-        .next()
-        .ok_or_else(|| {
-            TraceError::NotFound(format!("'file for {symbol_id}' is not in the index"))
-        })?;
+    let (target, target_file) = match store::get_symbol_with_file_by_symbol_id(conn, symbol_id)? {
+        Some(pair) => pair,
+        None => {
+            if store::get_symbol_by_symbol_id(conn, symbol_id)?.is_some() {
+                return Err(TraceError::NotFound(format!(
+                    "'file for {symbol_id}' is not in the index"
+                )));
+            }
+            return Err(TraceError::NotFound(format!(
+                "'{symbol_id}' is not in the index"
+            )));
+        }
+    };
 
     let mut scores: Vec<ScoreEntry> = Vec::new();
     let mut index: HashMap<i64, usize> = HashMap::new();
 
     // 1. Co-located symbols.
-    let colocated = store::get_symbols_by_file_byte(conn, target.file_id)?;
-    for sym in &colocated {
-        if sym.id == target.id {
+    let colocated_ids = store::get_symbol_ids_by_file(conn, target.file_id)?;
+    for sym_id in colocated_ids {
+        if sym_id == target.id {
             continue;
         }
-        let idx = ensure_entry(&mut scores, &mut index, sym.id);
+        let idx = ensure_entry(&mut scores, &mut index, sym_id);
         scores[idx].co_location = 1.0;
     }
 
     // 2. Shared importers.
     if let Some(target_file_node) = store::get_node_id(conn, "file", target.file_id)? {
-        let sql = "
+        const SQL_SHARED_IMPORTERS: &str = "
             WITH importers AS (
               SELECT DISTINCT e.source_node_id
               FROM edges e
@@ -175,7 +180,9 @@ fn get_related_symbols(
             LIMIT 50
         ";
         let rows: Vec<(i64, i64, i64)> = {
-            let mut stmt = conn.prepare(sql).map_err(TraceError::db)?;
+            let mut stmt = conn
+                .prepare_cached(SQL_SHARED_IMPORTERS)
+                .map_err(TraceError::db)?;
             let mapped = stmt
                 .query_map(params![target_file_node, target_file_node], |r| {
                     Ok((
@@ -208,12 +215,12 @@ fn get_related_symbols(
                 }
             }
             if !co_file_ids.is_empty() {
-                let all_co_symbols = store::get_symbols_by_file_ids(conn, &co_file_ids, false)?;
-                for sym in all_co_symbols {
-                    if sym.id == target.id {
+                let all_co_symbols = store::get_symbol_ids_by_file_ids(conn, &co_file_ids)?;
+                for (sym_id, sym_file_id) in all_co_symbols {
+                    if sym_id == target.id {
                         continue;
                     }
-                    let Some((shared, total)) = file_node_map.get(&sym.file_id) else {
+                    let Some((shared, total)) = file_node_map.get(&sym_file_id) else {
                         continue;
                     };
                     let shared_score = if *total > 0 {
@@ -221,7 +228,7 @@ fn get_related_symbols(
                     } else {
                         0.0
                     };
-                    let idx = ensure_entry(&mut scores, &mut index, sym.id);
+                    let idx = ensure_entry(&mut scores, &mut index, sym_id);
                     if shared_score > scores[idx].shared_importers {
                         scores[idx].shared_importers = shared_score;
                     }
@@ -232,8 +239,8 @@ fn get_related_symbols(
 
     // 3. Name-token overlap.
     let candidate_ids: Vec<i64> = scores.iter().map(|s| s.symbol_db_id).collect();
-    let candidate_symbols: HashMap<i64, SymbolRow> =
-        store::get_symbols_by_ids(conn, &candidate_ids)?
+    let candidate_symbols: HashMap<i64, store::RelatedSymbolRow> =
+        store::get_related_symbols_by_ids(conn, &candidate_ids)?
             .into_iter()
             .map(|s| (s.id, s))
             .collect();
@@ -243,9 +250,8 @@ fn get_related_symbols(
         .collect::<HashSet<_>>()
         .into_iter()
         .collect();
-    let file_map: HashMap<i64, String> = store::get_files_by_ids(conn, &candidate_file_ids)?
+    let file_map: HashMap<i64, String> = store::get_file_paths_by_ids(conn, &candidate_file_ids)?
         .into_iter()
-        .map(|f| (f.id, f.path))
         .collect();
     let target_tokens = tokenize_name(&target.name);
     for entry in &mut scores {

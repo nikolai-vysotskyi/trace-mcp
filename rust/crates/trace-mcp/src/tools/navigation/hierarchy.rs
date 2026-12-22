@@ -9,7 +9,7 @@ use std::time::Instant;
 use rusqlite::Connection;
 use serde_json::{json, Map, Value};
 
-use trace_core::{FileRow, Result, SymbolRow, TraceError};
+use trace_core::{Result, SymbolRow, TraceError};
 use trace_store::Store;
 
 use crate::tools::{Tool, ToolContext};
@@ -196,6 +196,25 @@ fn symbol_named(conn: &Connection, name: &str) -> Result<Option<SymbolRow>> {
     store::get_symbol_by_name_kind(conn, name, "interface")
 }
 
+fn lookup_named_kind(conn: &Connection, name: &str, kind: &str) -> Option<(SymbolRow, String)> {
+    match store::get_symbol_with_file_by_name_kind(conn, name, kind) {
+        Ok(Some((sym, file))) => Some((sym, file.path)),
+        Ok(None) => match store::get_symbol_by_name_kind(conn, name, kind) {
+            Ok(Some(sym)) => Some((sym, String::new())),
+            _ => None,
+        },
+        Err(_) => None,
+    }
+}
+
+fn lookup_named_symbol(conn: &Connection, name: &str) -> Option<(SymbolRow, String)> {
+    lookup_named_kind(conn, name, "class").or_else(|| lookup_named_kind(conn, name, "interface"))
+}
+
+fn lookup_interface_symbol(conn: &Connection, name: &str) -> Option<(SymbolRow, String)> {
+    lookup_named_kind(conn, name, "interface")
+}
+
 fn parse_meta(raw: Option<&str>) -> Map<String, Value> {
     raw.and_then(|r| serde_json::from_str::<Value>(r).ok())
         .and_then(|v| match v {
@@ -216,17 +235,20 @@ fn string_list(meta: &Map<String, Value>, key: &str, allow_string: bool) -> Vec<
     }
 }
 
-fn file_path_for(conn: &Connection, file_id: i64) -> Result<String> {
-    Ok(store::get_files_by_ids(conn, &[file_id])?
-        .into_iter()
-        .next()
-        .map(|f: FileRow| f.path)
-        .unwrap_or_default())
-}
-
 fn walk_ancestors(
     conn: &Connection,
     name: &str,
+    result: &mut Vec<Value>,
+    visited: &mut HashSet<String>,
+    depth: i64,
+) {
+    walk_ancestors_prefetched(conn, name, None, result, visited, depth);
+}
+
+fn walk_ancestors_prefetched(
+    conn: &Connection,
+    name: &str,
+    prefetched: Option<&(SymbolRow, String)>,
     result: &mut Vec<Value>,
     visited: &mut HashSet<String>,
     depth: i64,
@@ -235,7 +257,14 @@ fn walk_ancestors(
         return;
     }
     visited.insert(name.to_string());
-    let Ok(Some(sym)) = symbol_named(conn, name) else {
+    let owned;
+    let Some((sym, _)) = (match prefetched {
+        Some(hit) => Some(hit),
+        None => {
+            owned = lookup_named_symbol(conn, name);
+            owned.as_ref()
+        }
+    }) else {
         return;
     };
     let meta = parse_meta(sym.metadata.as_deref());
@@ -243,6 +272,7 @@ fn walk_ancestors(
     let impl_names = string_list(&meta, "implements", false);
 
     for parent_name in ext_names {
+        let parent = lookup_named_symbol(conn, &parent_name);
         let mut node = Map::new();
         node.insert("name".into(), json!(parent_name));
         node.insert("kind".into(), json!("unknown"));
@@ -251,19 +281,26 @@ fn walk_ancestors(
         node.insert("line".into(), json!(null));
         node.insert("relation".into(), json!("extends"));
         let mut children: Vec<Value> = Vec::new();
-        walk_ancestors_rec_mut(conn, &parent_name, &mut children, visited, depth - 1);
+        walk_ancestors_prefetched(
+            conn,
+            &parent_name,
+            parent.as_ref(),
+            &mut children,
+            visited,
+            depth - 1,
+        );
         node.insert("children".into(), Value::Array(children));
-        if let Ok(Some(parent)) = symbol_named(conn, &parent_name) {
-            let file = file_path_for(conn, parent.file_id).unwrap_or_default();
-            node.insert("kind".into(), json!(parent.kind));
-            node.insert("symbol_id".into(), json!(parent.symbol_id));
-            node.insert("file".into(), json!(file));
-            node.insert("line".into(), json!(parent.line_start));
+        if let Some((parent_sym, parent_file)) = parent {
+            node.insert("kind".into(), json!(parent_sym.kind));
+            node.insert("symbol_id".into(), json!(parent_sym.symbol_id));
+            node.insert("file".into(), json!(parent_file));
+            node.insert("line".into(), json!(parent_sym.line_start));
         }
         result.push(Value::Object(node));
     }
 
     for iface_name in impl_names {
+        let prefetched_iface = lookup_named_symbol(conn, &iface_name);
         let mut node = Map::new();
         node.insert("name".into(), json!(iface_name));
         node.insert("kind".into(), json!("interface"));
@@ -272,26 +309,30 @@ fn walk_ancestors(
         node.insert("line".into(), json!(null));
         node.insert("relation".into(), json!("implements"));
         let mut children: Vec<Value> = Vec::new();
-        walk_ancestors_rec_mut(conn, &iface_name, &mut children, visited, depth - 1);
+        walk_ancestors_prefetched(
+            conn,
+            &iface_name,
+            prefetched_iface.as_ref(),
+            &mut children,
+            visited,
+            depth - 1,
+        );
         node.insert("children".into(), Value::Array(children));
-        if let Ok(Some(iface)) = store::get_symbol_by_name_kind(conn, &iface_name, "interface") {
-            let file = file_path_for(conn, iface.file_id).unwrap_or_default();
+        let fill_iface = if prefetched_iface
+            .as_ref()
+            .is_some_and(|(sym, _)| sym.kind == "interface")
+        {
+            prefetched_iface
+        } else {
+            lookup_interface_symbol(conn, &iface_name)
+        };
+        if let Some((iface, iface_file)) = fill_iface {
             node.insert("symbol_id".into(), json!(iface.symbol_id));
-            node.insert("file".into(), json!(file));
+            node.insert("file".into(), json!(iface_file));
             node.insert("line".into(), json!(iface.line_start));
         }
         result.push(Value::Object(node));
     }
-}
-
-fn walk_ancestors_rec_mut(
-    conn: &Connection,
-    name: &str,
-    children: &mut Vec<Value>,
-    visited: &mut HashSet<String>,
-    depth: i64,
-) {
-    walk_ancestors(conn, name, children, visited, depth);
 }
 
 fn walk_descendants(

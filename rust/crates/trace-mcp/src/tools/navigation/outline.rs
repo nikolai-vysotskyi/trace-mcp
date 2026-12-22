@@ -6,7 +6,7 @@
 use serde_json::{json, Map, Value};
 use tree_sitter::{Node, Parser, Tree};
 
-use trace_core::{FileRow, Result, SymbolRow, TraceError};
+use trace_core::{FileRow, Result, TraceError};
 
 use crate::tools::{Tool, ToolContext};
 
@@ -90,7 +90,7 @@ impl Tool for GetOutlineTool {
     fn call(&self, ctx: &ToolContext, args: &Value) -> Result<Value> {
         let args = common::require_object(args)?;
         let path = common::require_str(args, "path")?;
-        if path.chars().count() > 512 {
+        if common::exceeds_char_limit(path, 512) {
             return Err(TraceError::InvalidInput(
                 "path must be at most 512 characters".into(),
             ));
@@ -125,32 +125,32 @@ impl Tool for GetOutlineTool {
         let conn = ctx.store.connection();
         let file = resolve::resolve_file(conn, &normalized_path)?
             .ok_or_else(|| TraceError::NotFound(format!("'{path}' is not in the index")))?;
-        let symbols = super::store::get_symbols_by_file_byte(conn, file.id)?;
+        let symbols = super::store::get_outline_symbols_by_file(conn, file.id)?;
 
-        let nesting_enabled = nested && file.language.is_some();
+        let nesting_language = if nested && file.language.is_some() {
+            file.language
+                .as_deref()
+                .filter(|language| function_node_types_for(language).is_some())
+        } else {
+            None
+        };
         let mut parsed: Option<(String, Tree)> = None;
 
-        let mut rows: Vec<OutlineRow> = Vec::new();
+        let mut rows: Vec<OutlineRow> = Vec::with_capacity(symbols.len());
         for sym in &symbols {
             rows.push(OutlineRow::from_symbol(sym));
-            if nesting_enabled {
+            if let Some(language) = nesting_language {
                 let (Some(line_start), Some(line_end)) = (sym.line_start, sym.line_end) else {
                     continue;
                 };
                 if line_end - line_start < min_loc {
                     continue;
                 }
-                let Some(language) = file.language.as_deref() else {
-                    continue;
-                };
-                if function_node_types_for(language).is_none() {
-                    continue;
-                }
                 let nested_rows = extract_nested_rows(
                     &ctx.project_root,
                     &file,
                     language,
-                    sym,
+                    &sym.symbol_id,
                     line_start,
                     line_end,
                     &mut parsed,
@@ -211,7 +211,7 @@ struct OutlineRow {
 }
 
 impl OutlineRow {
-    fn from_symbol(sym: &SymbolRow) -> Self {
+    fn from_symbol(sym: &super::store::OutlineSymbolRow) -> Self {
         Self {
             symbol_id: sym.symbol_id.clone(),
             name: sym.name.clone(),
@@ -252,6 +252,9 @@ impl OutlineRow {
 
 fn decorators_from_metadata(metadata: Option<&str>) -> Option<Vec<String>> {
     let raw = metadata?;
+    if !raw.contains("decorators") && !raw.contains("annotations") && !raw.contains("attributes") {
+        return None;
+    }
     let Ok(value) = serde_json::from_str::<Value>(raw) else {
         return None;
     };
@@ -293,18 +296,18 @@ fn extract_nested_rows(
     root: &std::path::Path,
     file: &FileRow,
     language: &str,
-    parent: &SymbolRow,
+    parent_symbol_id: &str,
     parent_line_start: i64,
     parent_line_end: i64,
     parsed: &mut Option<(String, Tree)>,
 ) -> Vec<OutlineRow> {
-    let Some(ts_language) = ts_language_for(language, &file.path) else {
-        return Vec::new();
-    };
     let Some(func_types) = function_node_types_for(language) else {
         return Vec::new();
     };
     if parsed.is_none() {
+        let Some(ts_language) = ts_language_for(language, &file.path) else {
+            return Vec::new();
+        };
         let abs = root.join(&file.path);
         let Ok(bytes) = std::fs::read(&abs) else {
             return Vec::new();
@@ -347,7 +350,7 @@ fn extract_nested_rows(
     candidates
         .into_iter()
         .map(|n| OutlineRow {
-            symbol_id: trace_core::nested_symbol_id(&parent.symbol_id, n.line_start),
+            symbol_id: trace_core::nested_symbol_id(parent_symbol_id, n.line_start),
             name: n.name,
             kind: n.kind,
             fqn: None,
@@ -355,7 +358,7 @@ fn extract_nested_rows(
             line_start: Some(n.line_start),
             line_end: Some(n.line_end),
             decorators: None,
-            parent_id: Some(parent.symbol_id.clone()),
+            parent_id: Some(parent_symbol_id.to_string()),
             depth: Some(n.depth),
         })
         .collect()

@@ -41,10 +41,29 @@ pub fn clamp01(v: f64, ceiling: f64) -> f64 {
     (v / ceiling).min(1.0)
 }
 
+/// JS `string.length` (UTF-16 code-unit count). ASCII short-circuits in O(1).
+pub fn utf16_len(text: &str) -> usize {
+    if text.is_ascii() {
+        text.len()
+    } else {
+        text.encode_utf16().count()
+    }
+}
+
+/// `Math.ceil((units / 4) * 1.15)` for a known UTF-16 unit count.
+pub fn tokens_for_units(units: usize) -> i64 {
+    ((units as f64 / 4.0) * 1.15).ceil() as i64
+}
+
 /// `Math.ceil((text.length / 4) * 1.15)` using JS UTF-16 length semantics.
 pub fn estimate_tokens(text: &str) -> i64 {
-    let len = text.encode_utf16().count() as f64;
-    ((len / 4.0) * 1.15).ceil() as i64
+    tokens_for_units(utf16_len(text))
+}
+
+/// True when `text` has more than `max_len` characters. Since UTF-8 bytes are
+/// always >= characters, short byte strings skip the scalar scan entirely.
+pub fn exceeds_char_limit(text: &str, max_len: usize) -> bool {
+    text.len() > max_len && text.chars().count() > max_len
 }
 
 // ── Argument helpers ────────────────────────────────────────────────────────
@@ -87,7 +106,7 @@ pub fn optional_nonempty_str(
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(s)) if s.is_empty() => Ok(None),
         Some(Value::String(s)) => {
-            if s.chars().count() > max_len {
+            if exceeds_char_limit(s, max_len) {
                 return Err(TraceError::InvalidInput(format!(
                     "{key} must be at most {max_len} characters"
                 )));
@@ -107,7 +126,7 @@ pub fn optional_str_raw(
     match args.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(s)) => {
-            if s.chars().count() > max_len {
+            if exceeds_char_limit(s, max_len) {
                 return Err(TraceError::InvalidInput(format!(
                     "{key} must be at most {max_len} characters"
                 )));
@@ -171,7 +190,7 @@ pub fn optional_string_array(
             for item in items {
                 match item {
                     Value::String(s) => {
-                        if s.chars().count() > max_item_len {
+                        if exceeds_char_limit(s, max_item_len) {
                             return Err(TraceError::InvalidInput(format!(
                                 "{key} elements must be at most {max_item_len} characters"
                             )));
@@ -485,10 +504,35 @@ pub fn run_git(
     timeout_ms: u64,
     max_stdout_bytes: usize,
 ) -> std::result::Result<Vec<u8>, String> {
+    run_git_stdin(cwd, args, None, timeout_ms, max_stdout_bytes)
+}
+
+/// Like [`run_git`] but feeds `input` to the child's stdin.
+pub fn run_git_with_input(
+    cwd: &Path,
+    args: &[String],
+    input: &[u8],
+    timeout_ms: u64,
+    max_stdout_bytes: usize,
+) -> std::result::Result<Vec<u8>, String> {
+    run_git_stdin(cwd, args, Some(input), timeout_ms, max_stdout_bytes)
+}
+
+fn run_git_stdin(
+    cwd: &Path,
+    args: &[String],
+    input: Option<&[u8]>,
+    timeout_ms: u64,
+    max_stdout_bytes: usize,
+) -> std::result::Result<Vec<u8>, String> {
     let mut cmd = Command::new("git");
     cmd.args(args)
         .current_dir(cwd)
-        .stdin(Stdio::null())
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -497,6 +541,16 @@ pub fn run_git(
         .env("GIT_EDITOR", "true")
         .env("GIT_ADVICE", "0");
     let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+    let stdin_handle = match (input, child.stdin.take()) {
+        (Some(bytes), Some(mut stdin)) => {
+            let bytes = bytes.to_vec();
+            Some(std::thread::spawn(move || {
+                use std::io::Write;
+                let _ = stdin.write_all(&bytes);
+            }))
+        }
+        _ => None,
+    };
     let mut stdout = child.stdout.take().ok_or_else(|| "no stdout".to_string())?;
     let mut stderr = child.stderr.take().ok_or_else(|| "no stderr".to_string())?;
     let out_handle = std::thread::spawn(move || {
@@ -534,13 +588,16 @@ pub fn run_git(
                     let _ = child.wait();
                     break None;
                 }
-                std::thread::sleep(Duration::from_millis(5));
+                std::thread::sleep(Duration::from_millis(1));
             }
             Err(_) => break None,
         }
     };
     let (out, over) = out_handle.join().unwrap_or((Vec::new(), false));
     let err = err_handle.join().unwrap_or_default();
+    if let Some(handle) = stdin_handle {
+        let _ = handle.join();
+    }
     if over {
         return Err("stdout exceeded max buffer".into());
     }
@@ -556,10 +613,6 @@ pub fn run_git(
         }
         None => Err("git timed out".into()),
     }
-}
-
-pub fn git_is_repo(cwd: &Path) -> bool {
-    run_git(cwd, &["rev-parse".into(), "--git-dir".into()], 2000, 4096).is_ok()
 }
 
 pub fn is_safe_git_ref(value: &str) -> bool {
@@ -578,12 +631,12 @@ pub fn is_safe_git_ref(value: &str) -> bool {
 // ── Hashing ─────────────────────────────────────────────────────────────────
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(bytes);
-    let digest = hasher.finalize();
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let digest = Sha256::digest(bytes);
     let mut out = String::with_capacity(64);
     for byte in digest.iter() {
-        out.push_str(&format!("{byte:02x}"));
+        out.push(HEX[(byte >> 4) as usize] as char);
+        out.push(HEX[(byte & 0x0f) as usize] as char);
     }
     out
 }
@@ -690,6 +743,27 @@ mod tests {
         assert_eq!(estimate_tokens(""), 0);
         assert_eq!(estimate_tokens("abcd"), 2); // ceil(1 * 1.15) = 2
         assert_eq!(estimate_tokens("12345678"), 3); // ceil(2 * 1.15) = 3
+    }
+
+    #[test]
+    fn token_and_utf16_fast_paths_match_reference_for_unicode() {
+        for text in [
+            "",
+            "plain ascii source",
+            "café 😀 中文",
+            "a😀b😀c",
+            "export async function greet() { return 'héllo 🌍'; }",
+        ] {
+            let units = text.encode_utf16().count();
+            assert_eq!(utf16_len(text), units);
+            let expected = ((units as f64 / 4.0) * 1.15).ceil() as i64;
+            assert_eq!(estimate_tokens(text), expected);
+            assert_eq!(tokens_for_units(units), expected);
+        }
+        assert!(!exceeds_char_limit("abc", 3));
+        assert!(exceeds_char_limit("abcd", 3));
+        assert!(!exceeds_char_limit("café", 4));
+        assert!(exceeds_char_limit("café", 3));
     }
 
     #[test]

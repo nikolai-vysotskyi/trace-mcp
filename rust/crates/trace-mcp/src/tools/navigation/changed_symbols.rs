@@ -119,66 +119,35 @@ impl Tool for GetChangedSymbolsTool {
         };
         let range = format!("{since_val}..{until_val}");
 
-        let diff_name_status = run_git(
+        let diff_output = run_git(
             &root,
             &[
                 "diff".into(),
-                "--name-status".into(),
+                "--raw".into(),
+                "--unified=0".into(),
                 "--diff-filter=AMRD".into(),
                 range.clone(),
             ],
-            15_000,
-            10 * 1024 * 1024,
+            30_000,
+            60 * 1024 * 1024,
         )
         .map_err(|e| TraceError::InvalidInput(format!("git diff failed: {e}")))?;
-        let name_status_text = String::from_utf8_lossy(&diff_name_status)
-            .trim()
-            .to_string();
-        if name_status_text.is_empty() {
-            return Ok(zero_result(&since_val, &until_val));
-        }
 
         // Preserve insertion order while allowing lookup by path.
         let mut file_statuses: Vec<(String, String)> = Vec::new();
         let mut file_status_index: HashMap<String, usize> = HashMap::new();
-        for line in name_status_text.split('\n') {
-            if line.trim().is_empty() {
-                continue;
-            }
-            let parts: Vec<&str> = line.split('\t').collect();
-            let Some(first) = parts.first() else { continue };
-            let status = first
-                .chars()
-                .next()
-                .map(|c| c.to_string())
-                .unwrap_or_default();
-            let file_path = if status == "R" {
-                parts.get(2).copied()
-            } else {
-                parts.get(1).copied()
-            };
-            let Some(file_path) = file_path else { continue };
-            if let Some(idx) = file_status_index.get(file_path) {
-                file_statuses[*idx].1 = status;
-            } else {
-                file_status_index.insert(file_path.to_string(), file_statuses.len());
-                file_statuses.push((file_path.to_string(), status));
-            }
-        }
-
-        let diff_unified = run_git(
-            &root,
-            &["diff".into(), "--unified=0".into(), range.clone()],
-            30_000,
-            50 * 1024 * 1024,
-        )
-        .map(|b| String::from_utf8_lossy(&b).into_owned())
-        .unwrap_or_default();
-
-        let mut hunks: Vec<DiffHunk> = Vec::new();
+        let mut hunks_by_file: Vec<(String, Vec<DiffHunk>)> = Vec::new();
+        let mut hunks_index: HashMap<String, usize> = HashMap::new();
         let mut current_file = String::new();
-        for line in diff_unified.split('\n') {
-            if let Some(rest) = line.strip_prefix("+++ b/") {
+        for line in String::from_utf8_lossy(&diff_output).split('\n') {
+            if let Some((file_path, status)) = parse_raw_status_line(line) {
+                if let Some(idx) = file_status_index.get(&file_path) {
+                    file_statuses[*idx].1 = status;
+                } else {
+                    file_status_index.insert(file_path.clone(), file_statuses.len());
+                    file_statuses.push((file_path, status));
+                }
+            } else if let Some(rest) = line.strip_prefix("+++ b/") {
                 current_file = rest.to_string();
             } else if line.starts_with("@@ ") && !current_file.is_empty() {
                 if let Some((new_start, new_count)) = parse_hunk_header(line) {
@@ -186,42 +155,92 @@ impl Tool for GetChangedSymbolsTool {
                         .get(&current_file)
                         .map(|idx| file_statuses[*idx].1.clone())
                         .unwrap_or_else(|| "M".to_string());
-                    hunks.push(DiffHunk {
-                        file: current_file.clone(),
+                    let hunk = DiffHunk {
                         new_start,
                         new_count,
                         filter,
-                    });
+                    };
+                    if let Some(idx) = hunks_index.get(&current_file) {
+                        hunks_by_file[*idx].1.push(hunk);
+                    } else {
+                        hunks_index.insert(current_file.clone(), hunks_by_file.len());
+                        hunks_by_file.push((current_file.clone(), vec![hunk]));
+                    }
                 }
             }
         }
-
-        let mut hunks_by_file: Vec<(String, Vec<DiffHunk>)> = Vec::new();
-        let mut hunks_index: HashMap<String, usize> = HashMap::new();
-        for hunk in hunks {
-            if let Some(idx) = hunks_index.get(&hunk.file) {
-                hunks_by_file[*idx].1.push(hunk);
-            } else {
-                hunks_index.insert(hunk.file.clone(), hunks_by_file.len());
-                let file = hunk.file.clone();
-                hunks_by_file.push((file, vec![hunk]));
-            }
+        if file_statuses.is_empty() && hunks_by_file.is_empty() {
+            return Ok(zero_result(&since_val, &until_val));
         }
 
         let conn = ctx.store.connection();
+        let mut needed_paths: Vec<String> = Vec::new();
+        let mut needed_seen: HashSet<String> = HashSet::new();
+        for (file_path, _) in &hunks_by_file {
+            if needed_seen.insert(file_path.clone()) {
+                needed_paths.push(file_path.clone());
+            }
+        }
+        for (file_path, status) in &file_statuses {
+            if (status == "A" || status == "D") && needed_seen.insert(file_path.clone()) {
+                needed_paths.push(file_path.clone());
+            }
+        }
+        let mut file_rows: HashMap<String, trace_core::FileRow> = HashMap::new();
+        for row in store::get_files_by_paths(conn, &needed_paths)? {
+            let path = row.path.clone();
+            file_rows.entry(path).or_insert(row);
+        }
+
+        // Batch all freshness blob probes for this diff into one `git
+        // cat-file --batch` process (falls back to per-file `git show` when
+        // the batch process itself fails).
+        let mut specs: Vec<String> = Vec::new();
+        let mut spec_seen: HashSet<String> = HashSet::new();
+        for (file_path, _) in &hunks_by_file {
+            if let Some(file) = file_rows.get(file_path) {
+                if file.content_hash.as_deref().is_some_and(|h| !h.is_empty()) {
+                    push_blob_spec(&until_val, file_path, &mut specs, &mut spec_seen);
+                }
+            }
+        }
+        for (file_path, status) in &file_statuses {
+            if status != "A" && status != "D" {
+                continue;
+            }
+            if let Some(file) = file_rows.get(file_path) {
+                if file.content_hash.as_deref().is_some_and(|h| !h.is_empty()) {
+                    let ref_name = if status == "A" {
+                        until_val.as_str()
+                    } else {
+                        since_val.as_str()
+                    };
+                    push_blob_spec(ref_name, file_path, &mut specs, &mut spec_seen);
+                }
+            }
+        }
+        let blobs = if specs.is_empty() {
+            Some(HashMap::new())
+        } else {
+            resolve::git_show_bytes_batch(&root, &specs)
+        };
+
         let mut entries: Vec<ChangedEntry> = Vec::new();
         let mut seen_symbols: HashSet<String> = HashSet::new();
         let mut stale_files: Vec<String> = Vec::new();
         let mut stale_seen: HashSet<String> = HashSet::new();
 
         for (file_path, file_hunks) in &hunks_by_file {
-            let Some(file) = store::get_files_by_paths(conn, std::slice::from_ref(file_path))?
-                .into_iter()
-                .next()
-            else {
+            let Some(file) = file_rows.get(file_path) else {
                 continue;
             };
-            if !is_file_fresh(&root, &until_val, file_path, file.content_hash.as_deref()) {
+            if !is_file_fresh(
+                &root,
+                &until_val,
+                file_path,
+                file.content_hash.as_deref(),
+                &blobs,
+            ) {
                 if stale_seen.insert(file_path.clone()) {
                     stale_files.push(file_path.clone());
                 }
@@ -248,6 +267,7 @@ impl Tool for GetChangedSymbolsTool {
                     }
                     seen_symbols.insert(sym.symbol_id.clone());
                     entries.push(ChangedEntry {
+                        symbol_db_id: sym.id,
                         symbol_id: sym.symbol_id.clone(),
                         name: sym.name.clone(),
                         kind: sym.kind.clone(),
@@ -266,10 +286,7 @@ impl Tool for GetChangedSymbolsTool {
             if status != "A" && status != "D" {
                 continue;
             }
-            let Some(file) = store::get_files_by_paths(conn, std::slice::from_ref(file_path))?
-                .into_iter()
-                .next()
-            else {
+            let Some(file) = file_rows.get(file_path) else {
                 continue;
             };
             let ref_name = if status == "A" {
@@ -277,7 +294,13 @@ impl Tool for GetChangedSymbolsTool {
             } else {
                 &since_val
             };
-            if !is_file_fresh(&root, ref_name, file_path, file.content_hash.as_deref()) {
+            if !is_file_fresh(
+                &root,
+                ref_name,
+                file_path,
+                file.content_hash.as_deref(),
+                &blobs,
+            ) {
                 if stale_seen.insert(file_path.clone()) {
                     stale_files.push(file_path.clone());
                 }
@@ -291,6 +314,7 @@ impl Tool for GetChangedSymbolsTool {
                 }
                 seen_symbols.insert(sym.symbol_id.clone());
                 entries.push(ChangedEntry {
+                    symbol_db_id: sym.id,
                     symbol_id: sym.symbol_id.clone(),
                     name: sym.name.clone(),
                     kind: sym.kind.clone(),
@@ -304,18 +328,16 @@ impl Tool for GetChangedSymbolsTool {
         }
 
         if include_blast_radius {
+            let symbol_ids: Vec<i64> = entries.iter().map(|e| e.symbol_db_id).collect();
+            let node_map = store::get_node_ids_for_symbols(conn, &symbol_ids)?;
             for entry in &mut entries {
-                let Some(sym) = store::get_symbol_by_symbol_id(conn, &entry.symbol_id)? else {
-                    continue;
-                };
-                let Some(node_id) = store::get_node_id(conn, "symbol", sym.id)? else {
-                    continue;
-                };
-                entry.blast_radius = Some(store::traverse_incoming_count(
-                    conn,
-                    node_id,
-                    max_blast_depth,
-                )?);
+                if let Some(node_id) = node_map.get(&entry.symbol_db_id) {
+                    entry.blast_radius = Some(store::traverse_incoming_count(
+                        conn,
+                        *node_id,
+                        max_blast_depth,
+                    )?);
+                }
             }
         }
 
@@ -376,6 +398,7 @@ struct SummaryCounts {
 }
 
 struct ChangedEntry {
+    symbol_db_id: i64,
     symbol_id: String,
     name: String,
     kind: String,
@@ -387,7 +410,6 @@ struct ChangedEntry {
 }
 
 struct DiffHunk {
-    file: String,
     new_start: i64,
     new_count: i64,
     filter: String,
@@ -488,15 +510,60 @@ fn detect_base_branch(root: &Path, until: &str) -> Result<String> {
     )))
 }
 
-fn is_file_fresh(root: &Path, ref_name: &str, file_path: &str, stored: Option<&str>) -> bool {
+fn is_file_fresh(
+    root: &Path,
+    ref_name: &str,
+    file_path: &str,
+    stored: Option<&str>,
+    blobs: &Option<HashMap<String, Option<Vec<u8>>>>,
+) -> bool {
     let Some(stored) = stored else { return true };
     if stored.is_empty() {
         return true;
+    }
+    let spec = format!("{ref_name}:{file_path}");
+    if let Some(map) = blobs {
+        if let Some(entry) = map.get(&spec) {
+            return match entry {
+                Some(bytes) => content_hash_matches(stored, bytes),
+                None => false,
+            };
+        }
     }
     let Some(blob) = resolve::git_show_bytes(root, ref_name, file_path) else {
         return false;
     };
     content_hash_matches(stored, &blob)
+}
+
+fn push_blob_spec(
+    ref_name: &str,
+    file_path: &str,
+    specs: &mut Vec<String>,
+    seen: &mut HashSet<String>,
+) {
+    let spec = format!("{ref_name}:{file_path}");
+    if seen.insert(spec.clone()) {
+        specs.push(spec);
+    }
+}
+
+/// Parse one `git diff --raw` status header:
+/// `:<old-mode> <new-mode> <old-sha> <new-sha> <status>\t<path>[\t<new-path>]`.
+fn parse_raw_status_line(line: &str) -> Option<(String, String)> {
+    if !line.starts_with(':') {
+        return None;
+    }
+    let mut parts = line.split('\t');
+    let meta = parts.next()?;
+    let status_token = meta.rsplit(' ').next()?;
+    let status = status_token.chars().next()?.to_string();
+    let path = if status == "R" || status == "C" {
+        parts.nth(1)?
+    } else {
+        parts.next()?
+    };
+    Some((path.to_string(), status))
 }
 
 fn is_synthetic_wrapper(sym: &trace_core::SymbolRow) -> bool {
@@ -517,27 +584,33 @@ fn is_synthetic_wrapper(sym: &trace_core::SymbolRow) -> bool {
 fn most_specific_symbols<'a>(
     symbols: &[&'a trace_core::SymbolRow],
 ) -> Vec<&'a trace_core::SymbolRow> {
+    // Precompute spans + synthetic-wrapper flags once instead of re-parsing
+    // metadata inside the O(n^2) containment scan.
+    let spans: Vec<(i64, i64, bool)> = symbols
+        .iter()
+        .map(|sym| {
+            let start = sym.line_start.unwrap_or(0);
+            let end = sym.line_end.unwrap_or(start);
+            (start, end, is_synthetic_wrapper(sym))
+        })
+        .collect();
     symbols
         .iter()
         .enumerate()
-        .filter(|(idx, sym)| {
-            let start = sym.line_start.unwrap_or(0);
-            let end = sym.line_end.unwrap_or(start);
-            !symbols.iter().enumerate().any(|(oi, other)| {
+        .filter(|(idx, _)| {
+            let (start, end, wrapper) = spans[*idx];
+            !symbols.iter().enumerate().any(|(oi, _)| {
                 if oi == *idx {
                     return false;
                 }
-                let o_start = other.line_start.unwrap_or(0);
-                let o_end = other.line_end.unwrap_or(o_start);
+                let (o_start, o_end, other_wrapper) = spans[oi];
                 if !(start <= o_start && end >= o_end) {
                     return false;
                 }
                 if start < o_start || end > o_end {
                     return true;
                 }
-                let sym_wrapper = is_synthetic_wrapper(sym);
-                let other_wrapper = is_synthetic_wrapper(other);
-                if other_wrapper != sym_wrapper {
+                if other_wrapper != wrapper {
                     return !other_wrapper;
                 }
                 oi < *idx
@@ -664,6 +737,28 @@ mod tests {
         let specific = most_specific_symbols(&rows);
         assert_eq!(specific.len(), 1);
         assert_eq!(specific[0].symbol_id, "src/b.ts::only#function");
+    }
+
+    #[test]
+    fn raw_status_lines_parse_added_deleted_modified_and_renamed() {
+        assert_eq!(
+            parse_raw_status_line(":000000 100644 0000000 d5f7fc3 A\tadd.txt"),
+            Some(("add.txt".to_string(), "A".to_string()))
+        );
+        assert_eq!(
+            parse_raw_status_line(":100644 000000 286c5f5 0000000 D\tdel.txt"),
+            Some(("del.txt".to_string(), "D".to_string()))
+        );
+        assert_eq!(
+            parse_raw_status_line(":100644 100644 422c2b7 422c2b7 R100\told.txt\tnew.txt"),
+            Some(("new.txt".to_string(), "R".to_string()))
+        );
+        assert_eq!(
+            parse_raw_status_line(":100644 100644 abcdef1 abcdef2 M\tpath with space.ts"),
+            Some(("path with space.ts".to_string(), "M".to_string()))
+        );
+        assert_eq!(parse_raw_status_line("+++ b/src/auth.ts"), None);
+        assert_eq!(parse_raw_status_line("@@ -1 +1 @@"), None);
     }
 
     #[test]
