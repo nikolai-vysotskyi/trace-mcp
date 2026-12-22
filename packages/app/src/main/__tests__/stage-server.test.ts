@@ -180,6 +180,32 @@ describe('stageRustBinary', () => {
       fs.rmSync(root, { recursive: true, force: true });
     }
   });
+
+  it('ignores the ambient host runtime TRACE_MCP_RUST_BIN override', async () => {
+    const { stageRustBinary } = await stageServer();
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tm-rust-'));
+    const previous = process.env.TRACE_MCP_RUST_BIN;
+    try {
+      const hostBinary = path.join(root, 'host-trace');
+      fs.writeFileSync(hostBinary, 'host-arm-binary');
+      if (process.platform !== 'win32') fs.chmodSync(hostBinary, 0o755);
+      process.env.TRACE_MCP_RUST_BIN = hostBinary;
+      const payload = path.join(root, 'payload');
+      fs.mkdirSync(payload, { recursive: true });
+      const result = stageRustBinary(payload, {
+        targetOs: 'darwin',
+        targetArch: 'x64',
+        version: '9.9.9-test',
+        rustBinariesDir: path.join(root, 'missing'),
+        repoRoot: root,
+      });
+      expect(result.staged).toBe(false);
+    } finally {
+      if (previous === undefined) delete process.env.TRACE_MCP_RUST_BIN;
+      else process.env.TRACE_MCP_RUST_BIN = previous;
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('collectClosure', () => {

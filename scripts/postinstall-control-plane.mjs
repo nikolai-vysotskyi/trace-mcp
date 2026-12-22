@@ -438,12 +438,13 @@ function resolveEngineSelection(raw = readLauncherEnvRaw(), version = readPackag
       fallback: false,
     };
   }
-  // The unconfigured default is the only path that may silently choose Rust;
-  // keep it conservative (executable bit on POSIX). Explicit env/persisted
-  // selections retain the WP-K "present and non-empty" detection contract.
-  const rust = resolveOptionalRustBinary(version, {
-    requireExecutable: configured.source === 'default',
-  });
+  // Any automatic selection (`auto`, default or persisted) is conservative:
+  // on POSIX it requires the executable bit so a corrupt/unextracted package
+  // cannot arm an engine that then fails to exec. Persisted `rust` is held to
+  // the same rule; only an explicit env TRACE_MCP_ENGINE=rust keeps the legacy
+  // WP-K "present and non-empty" contract (the launcher still validates health).
+  const requireExecutable = configured.engine === 'auto' || configured.source !== 'env';
+  const rust = resolveOptionalRustBinary(version, { requireExecutable });
   if (!rust) {
     return {
       configured: configured.engine,
@@ -474,13 +475,13 @@ function isNativeOwnedLauncher(destPath) {
   }
 }
 
-function writeLauncherEnv(nodePath, cliPath, version) {
+function writeLauncherEnv(nodePath, cliPath, version, selection) {
   // Forward slashes in launcher.env: node accepts them everywhere, and it keeps
   // the file portable instead of baking in Windows backslashes the shim then
   // has to re-escape. cliPath is passed to node as a script arg, so '/' is safe.
   const cliPathPortable = cliPath.replaceAll('\\', '/');
   const existingRaw = readLauncherEnvRaw();
-  const selection = resolveEngineSelection(existingRaw, version);
+  const resolved = selection ?? resolveEngineSelection(existingRaw, version);
   const lines = [
     '# Managed by trace-mcp postinstall — do not edit by hand.',
     '# Regenerated each time npm install -g trace-mcp runs.',
@@ -488,22 +489,29 @@ function writeLauncherEnv(nodePath, cliPath, version) {
     `TRACE_MCP_CLI=${quoteEnvValue(cliPathPortable)}`,
     `TRACE_MCP_VERSION=${quoteEnvValue(version)}`,
   ];
-  if (selection.engine !== 'ts' && selection.rust) {
-    const rustPath = selection.rust.cliPath.replaceAll('\\', '/');
-    lines.push(`TRACE_MCP_ENGINE=${quoteEnvValue(selection.engine)}`);
+  if (resolved.engine !== 'ts' && resolved.rust) {
+    const rustPath = resolved.rust.cliPath.replaceAll('\\', '/');
+    lines.push(`TRACE_MCP_ENGINE=${quoteEnvValue(resolved.engine)}`);
     lines.push(`TRACE_MCP_RUST_CLI=${quoteEnvValue(rustPath)}`);
-    lines.push(`TRACE_MCP_RUST_VERSION=${quoteEnvValue(selection.rust.version)}`);
+    lines.push(`TRACE_MCP_RUST_VERSION=${quoteEnvValue(resolved.rust.version)}`);
     log(
       'engine',
-      `${selection.engine} selected (source=${selection.source}) rust_cli=${rustPath} version=${selection.rust.version}`,
+      `${resolved.engine} selected (source=${resolved.source}) rust_cli=${rustPath} version=${resolved.rust.version}`,
     );
-  } else if (selection.fallback) {
+  } else if (resolved.configured === 'ts' && resolved.source === 'launcher.env') {
+    // A persisted ts opt-out must survive the rewrite. Dropping the key made
+    // installLauncherShim re-resolve default auto against the file we just
+    // wrote (preserving a native launcher) and let the next install flip to
+    // auto. Explicit env ts / NO_RUST still writes the legacy key-free shape.
+    lines.push(`TRACE_MCP_ENGINE=${quoteEnvValue('ts')}`);
+    log('engine', 'ts selected (source=launcher.env)');
+  } else if (resolved.fallback) {
     log(
       'engine',
-      `${selection.configured} requested (source=${selection.source}) but no usable Rust binary — falling back to ts`,
+      `${resolved.configured} requested (source=${resolved.source}) but no usable Rust binary — falling back to ts`,
     );
   } else {
-    log('engine', `ts selected (source=${selection.source})`);
+    log('engine', `ts selected (source=${resolved.source})`);
   }
   lines.push('');
   atomicWrite(LAUNCHER_ENV_PATH, lines.join('\n'), 0o600);
@@ -534,7 +542,7 @@ function recordPkgRoot(cliPath) {
 // `~/.trace-mcp/bin/`-legacy compat symlink, mirrors src/init/launcher.ts.
 const LEGACY_PRIMARY_DEST = IS_WINDOWS ? 'trace-mcp.cmd' : 'trace-mcp';
 
-function installLauncherShim() {
+function installLauncherShim(selection = resolveEngineSelection(readLauncherEnvRaw())) {
   // Windows ships .cmd + .ps1; POSIX a single bash script.
   const artifacts = IS_WINDOWS
     ? [
@@ -544,7 +552,6 @@ function installLauncherShim() {
     : [{ src: 'trace-mcp-launcher.sh', dest: 'trace' }];
 
   ensureDir(LAUNCHER_DIR);
-  const selection = resolveEngineSelection(readLauncherEnvRaw());
   for (const a of artifacts) {
     const srcPath = path.join(PKG_ROOT, 'hooks', a.src);
     if (!fs.existsSync(srcPath)) {
@@ -1019,8 +1026,12 @@ function main() {
     pkgRoot: PKG_ROOT,
   };
 
+  // Resolve once so writing launcher.env cannot change the shim decision when
+  // installLauncherShim runs next (persisted ts vs default auto).
+  let engineSelection;
   try {
-    writeLauncherEnv(nodePath, cliPath, version);
+    engineSelection = resolveEngineSelection(readLauncherEnvRaw(), version);
+    writeLauncherEnv(nodePath, cliPath, version, engineSelection);
     log('launcher.env', `wrote ${LAUNCHER_ENV_PATH}`);
   } catch (err) {
     log('launcher.env', `failed: ${err.message || err}`);
@@ -1028,7 +1039,7 @@ function main() {
 
   let shimPath = '';
   try {
-    installLauncherShim();
+    installLauncherShim(engineSelection);
     shimPath = path.join(LAUNCHER_DIR, IS_WINDOWS ? 'trace.cmd' : 'trace');
     log('shim', `installed ${shimPath}`);
     installLegacyBinCompat(shimPath);

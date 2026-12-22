@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -162,6 +163,45 @@ describe.skipIf(!LABEL)('postinstall Rust engine selection', () => {
       const { raw } = run();
       expect(raw).not.toContain('TRACE_MCP_ENGINE');
       expect(raw).not.toContain('TRACE_MCP_RUST_CLI');
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'requires the executable bit when auto is persisted across reinstalls',
+    () => {
+      installRustBinary(optionalDir, 0o644);
+      fs.writeFileSync(path.join(home, 'launcher.env'), 'TRACE_MCP_ENGINE="auto"\n');
+      const { raw, log } = run();
+      expect(raw).not.toContain('TRACE_MCP_ENGINE');
+      expect(raw).not.toContain('TRACE_MCP_RUST_CLI');
+      expect(log).toMatch(/no usable Rust binary — falling back to ts/);
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'preserves persisted ts and restores the shell shim over a native launcher',
+    () => {
+      installRustBinary(optionalDir);
+      const binDir = path.join(home, 'bin');
+      fs.mkdirSync(binDir, { recursive: true });
+      const nativeBytes = Buffer.from('native-launcher-payload');
+      const shimPath = path.join(binDir, 'trace');
+      fs.writeFileSync(shimPath, nativeBytes);
+      fs.writeFileSync(
+        path.join(binDir, '.trace-mcp-launcher.json'),
+        JSON.stringify({
+          schema: 1,
+          kind: 'trace-mcp-launcher',
+          version: '0.7.0',
+          target: LABEL,
+          sha256: createHash('sha256').update(nativeBytes).digest('hex'),
+          installedAt: '2026-12-22T00:00:00Z',
+        }),
+      );
+      fs.writeFileSync(path.join(home, 'launcher.env'), 'TRACE_MCP_ENGINE="ts"\n');
+      const { raw } = run();
+      expect(raw).toMatch(/^TRACE_MCP_ENGINE="ts"$/m);
+      expect(fs.readFileSync(shimPath, 'utf-8')).toContain('trace-mcp-launcher v');
     },
   );
 

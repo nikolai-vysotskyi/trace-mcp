@@ -190,7 +190,10 @@ function rustBinaryCandidates(target, opts = {}) {
   const exe = target.exe ? '.exe' : '';
   // Release/staged name first; `trace` is the cargo [[bin]] name in trace-cli.
   const names = [`${RUST_BIN}${exe}`, `trace${exe}`];
-  const explicit = opts.rustBin ?? process.env.TRACE_MCP_RUST_BIN;
+  // TRACE_MCP_RUST_BIN is a host runtime/diagnostic override (launcher.rs), not
+  // a per-target packaging input; honour only an explicit packaging override so
+  // one host binary cannot be staged into the other architecture's slice.
+  const explicit = opts.rustBin;
   if (explicit) {
     const resolved = path.resolve(explicit);
     if (usableRustFile(resolved)) return [resolved];
