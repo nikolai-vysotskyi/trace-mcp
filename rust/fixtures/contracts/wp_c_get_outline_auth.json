@@ -37,9 +37,7 @@
       "symbolId": "src/auth.ts::TokenSource#interface"
     },
     {
-      "decorators": [
-        "Injectable"
-      ],
+      "decorators": ["Injectable"],
       "fqn": "AuthService",
       "kind": "class",
       "lineEnd": 23,
@@ -49,9 +47,7 @@
       "symbolId": "src/auth.ts::AuthService#class"
     },
     {
-      "decorators": [
-        "Log"
-      ],
+      "decorators": ["Log"],
       "fqn": "AuthService.login",
       "kind": "method",
       "lineEnd": 14,

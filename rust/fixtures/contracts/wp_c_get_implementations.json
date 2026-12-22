@@ -8,9 +8,7 @@
       "relation": "implements",
       "signature": "class AuthService implements TokenSource",
       "symbol_id": "src/auth.ts::AuthService#class",
-      "via": [
-        "TokenSource"
-      ]
+      "via": ["TokenSource"]
     }
   ],
   "target": "TokenSource",
