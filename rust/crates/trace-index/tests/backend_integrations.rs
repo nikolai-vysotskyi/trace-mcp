@@ -1008,12 +1008,14 @@ fn fastapi_rejects_nonliteral_prefixes_and_resolves_src_layout_mounts() {
     let mounts = trace_index::integrations_backend::fastapi::extract_fastapi_mounts(
         "main.py",
         "app.include_router(router, prefix=settings.api_prefix)\n\
+         app.include_router(frouter, prefix=f\"/api/{version}\")\n\
          app.include_router(other, prefix='/api')\n",
     );
     assert_eq!(mounts.len(), 1, "{mounts:?}");
     assert_eq!(mounts[0].prefix, "/api");
 
-    // Non-literal within-file APIRouter prefix is not joined as raw text.
+    // Non-literal within-file APIRouter prefix is not joined as raw text,
+    // including interpolated f-strings.
     let router_src = "from fastapi import APIRouter\n\
         router = APIRouter(prefix=settings.api_prefix)\n\
         @router.get('/items')\n\
@@ -1021,6 +1023,14 @@ fn fastapi_rejects_nonliteral_prefixes_and_resolves_src_layout_mounts() {
     let result = extract_file(FrameworkId::FastApi, "r.py", router_src);
     assert_eq!(result.routes.len(), 1);
     assert_eq!(result.routes[0].uri, "/items");
+
+    let fstring_router_src = "from fastapi import APIRouter\n\
+        router = APIRouter(prefix=f\"/api/{version}\")\n\
+        @router.get('/items')\n\
+        def items():\n    pass\n";
+    let fresult = extract_file(FrameworkId::FastApi, "r.py", fstring_router_src);
+    assert_eq!(fresult.routes.len(), 1);
+    assert_eq!(fresult.routes[0].uri, "/items");
 
     // src-layout mount (`src/main.py` importing `routers.users`), plus a
     // unique nested suffix match for `routers.orders` under backend/src.

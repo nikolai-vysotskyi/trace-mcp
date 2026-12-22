@@ -72,16 +72,44 @@ fn parse_python_string_literal(text: &str) -> Option<(String, usize)> {
     None
 }
 
+/// True when an f-string body contains an unescaped `{`/`}` interpolation
+/// field (doubled `{{`/`}}` are literal braces and stay allowed).
+fn has_fstring_interpolation(content: &str) -> bool {
+    let bytes = content.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'{' || bytes[i] == b'}' {
+            if i + 1 < bytes.len() && bytes[i + 1] == bytes[i] {
+                i += 2;
+                continue;
+            }
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
 /// Value of a Python string literal when `raw` is exactly one quoted string
-/// (optionally prefixed); `None` for identifiers/expressions.
+/// (optionally prefixed); `None` for identifiers/expressions and for
+/// f-strings whose value depends on runtime interpolation.
 pub fn python_string_literal_value(raw: &str) -> Option<String> {
     let text = raw.trim();
     let (content, consumed) = parse_python_string_literal(text)?;
-    if text[consumed..].trim().is_empty() {
-        Some(content)
-    } else {
-        None
+    if !text[consumed..].trim().is_empty() {
+        return None;
     }
+    let prefix_len = text
+        .bytes()
+        .take_while(|byte| matches!(*byte, b'f' | b'F' | b'b' | b'B' | b'r' | b'R' | b'u' | b'U'))
+        .count();
+    let is_fstring = text[..prefix_len]
+        .bytes()
+        .any(|byte| byte == b'f' || byte == b'F');
+    if is_fstring && has_fstring_interpolation(&content) {
+        return None;
+    }
+    Some(content)
 }
 
 /// Strip a leading Python string prefix (`f`, `b`, `r`, `u`) and quotes when
@@ -653,8 +681,14 @@ mod tests {
         );
         assert_eq!(python_string_literal_value("settings.api_prefix"), None);
         assert_eq!(
-            python_string_literal_value("'/api/v1'").as_deref(),
+            python_string_literal_value("f\'/api/v1\'").as_deref(),
             Some("/api/v1")
+        );
+        assert_eq!(python_string_literal_value("f\'/api/{version}\'"), None);
+        assert_eq!(python_string_literal_value("F\"/api/{version}\""), None);
+        assert_eq!(
+            python_string_literal_value("f\'/api/{{literal}}\'").as_deref(),
+            Some("/api/{{literal}}")
         );
     }
 
