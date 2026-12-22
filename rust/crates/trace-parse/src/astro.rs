@@ -17,6 +17,7 @@ use serde_json::{json, Map, Value};
 use trace_core::{CallSite, ExtractedSymbol, ImportRef, Language, ParsedFile, Result, TraceError};
 
 use crate::markup::{is_astro_builtin, is_html_element, is_svg_element};
+use crate::regex_base::static_regex;
 use crate::ts_block;
 use crate::LanguagePlugin;
 
@@ -63,7 +64,7 @@ impl LanguagePlugin for AstroPlugin {
         let mut imports: Vec<ImportRef> = Vec::new();
 
         // ── Frontmatter ──────────────────────────────────────────────────────
-        if let Some(fm_content) = &sections.frontmatter {
+        if let Some(fm_content) = sections.frontmatter {
             let line_offset = sections.frontmatter_line_start - 1;
             let block = ts_block::parse_block(
                 path,
@@ -95,7 +96,7 @@ impl LanguagePlugin for AstroPlugin {
         }
 
         // ── Template ─────────────────────────────────────────────────────────
-        let template = &sections.template;
+        let template = sections.template;
         let template_line_offset = sections.template_line_start - 1;
         let template_byte_offset = sections.template_offset;
 
@@ -214,8 +215,8 @@ impl LanguagePlugin for AstroPlugin {
     }
 }
 
-fn compile(pattern: &str) -> Result<Regex> {
-    Regex::new(pattern).map_err(|e| TraceError::Parse(format!("astro regex {pattern:?}: {e}")))
+fn compile(pattern: &'static str) -> Result<&'static Regex> {
+    static_regex(pattern).map_err(|e| TraceError::Parse(format!("astro regex {pattern:?}: {e}")))
 }
 
 fn component_name_from_path(path: &str) -> String {
@@ -227,21 +228,21 @@ fn count_newlines(text: &str) -> i64 {
     text.bytes().filter(|b| *b == b'\n').count() as i64
 }
 
-struct AstroSections {
-    frontmatter: Option<String>,
+struct AstroSections<'a> {
+    frontmatter: Option<&'a str>,
     frontmatter_offset: usize,
     frontmatter_line_start: i64,
-    template: String,
+    template: &'a str,
     template_offset: usize,
     template_line_start: i64,
 }
 
-fn split_astro_sections(raw_source: &str) -> AstroSections {
+fn split_astro_sections(raw_source: &str) -> AstroSections<'_> {
     let no_frontmatter = || AstroSections {
         frontmatter: None,
         frontmatter_offset: 0,
         frontmatter_line_start: 1,
-        template: raw_source.to_string(),
+        template: raw_source,
         template_offset: 0,
         template_line_start: 1,
     };
@@ -266,20 +267,20 @@ fn split_astro_sections(raw_source: &str) -> AstroSections {
         return no_frontmatter();
     };
     let fm_content_start = bom_len + first_line_end + 1;
-    let Ok(closing_re) = Regex::new(r"(?m)^---[ \t\r]*$") else {
+    let Ok(closing_re) = static_regex(r"(?m)^---[ \t\r]*$") else {
         return no_frontmatter();
     };
     let rest = &raw_source[fm_content_start..];
     let Some(closing) = closing_re.find(rest) else {
         return no_frontmatter();
     };
-    let frontmatter = raw_source[fm_content_start..fm_content_start + closing.start()].to_string();
+    let frontmatter = &raw_source[fm_content_start..fm_content_start + closing.start()];
     let mut template_start = fm_content_start + closing.end();
     if template_start < raw_source.len() && raw_source.as_bytes()[template_start] == b'\n' {
         template_start += 1;
     }
     let template_line_start = count_newlines(&raw_source[..template_start]) + 1;
-    let template = raw_source[template_start..].to_string();
+    let template = &raw_source[template_start..];
     AstroSections {
         frontmatter: Some(frontmatter),
         frontmatter_offset: fm_content_start,
@@ -318,7 +319,7 @@ fn module_symbol(
 
 fn extract_template_components(template: &str) -> Vec<String> {
     let mut tags = Vec::new();
-    let Ok(re) = Regex::new(r"<([A-Za-z][A-Za-z0-9]*(?:[-.][A-Za-z0-9]+)*)") else {
+    let Ok(re) = static_regex(r"<([A-Za-z][A-Za-z0-9]*(?:[-.][A-Za-z0-9]+)*)") else {
         return tags;
     };
     for caps in re.captures_iter(template) {
@@ -346,7 +347,7 @@ fn is_custom_astro_component(tag: &str) -> bool {
 
 fn extract_id_constants(template: &str) -> Vec<(String, usize)> {
     let mut ids = Vec::new();
-    let Ok(re) = Regex::new(r#"\bid\s*=\s*["']([^"']+)["']"#) else {
+    let Ok(re) = static_regex(r#"\bid\s*=\s*["']([^"']+)["']"#) else {
         return ids;
     };
     for caps in re.captures_iter(template) {

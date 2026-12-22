@@ -19,6 +19,7 @@ use serde_json::{json, Map, Value};
 use trace_core::{CallSite, ExtractedSymbol, ImportRef, Language, ParsedFile, Result};
 
 use crate::markup::{is_html_element, is_svg_element, is_vue_builtin};
+use crate::regex_base::static_regex;
 use crate::ts_block;
 use crate::LanguagePlugin;
 
@@ -461,10 +462,10 @@ fn find_raw_close(source: &str, from: usize, name: &str) -> (usize, usize) {
 
 fn extract_props(script: &str) -> Vec<String> {
     let mut props = Vec::new();
-    if let Ok(re) = regex::Regex::new(r"defineProps\s*<\s*\{([^}]+)\}\s*>") {
+    if let Ok(re) = static_regex(r"defineProps\s*<\s*\{([^}]+)\}\s*>") {
         if let Some(caps) = re.captures(script) {
             let body = caps.get(1).map(|m| m.as_str()).unwrap_or("");
-            if let Ok(name_re) = regex::Regex::new(r"([A-Za-z_][A-Za-z0-9_]*)\s*\??\s*:") {
+            if let Ok(name_re) = static_regex(r"([A-Za-z_][A-Za-z0-9_]*)\s*\??\s*:") {
                 for m in name_re.captures_iter(body) {
                     if let Some(name) = m.get(1) {
                         props.push(name.as_str().to_string());
@@ -474,10 +475,10 @@ fn extract_props(script: &str) -> Vec<String> {
             return props;
         }
     }
-    if let Ok(re) = regex::Regex::new(r"defineProps\s*\(\s*\[([^\]]+)\]") {
+    if let Ok(re) = static_regex(r"defineProps\s*\(\s*\[([^\]]+)\]") {
         if let Some(caps) = re.captures(script) {
             let body = caps.get(1).map(|m| m.as_str()).unwrap_or("");
-            if let Ok(item_re) = regex::Regex::new(r#"['"]([A-Za-z0-9_]+)['"]"#) {
+            if let Ok(item_re) = static_regex(r#"['"]([A-Za-z0-9_]+)['"]"#) {
                 for m in item_re.captures_iter(body) {
                     if let Some(name) = m.get(1) {
                         props.push(name.as_str().to_string());
@@ -487,10 +488,10 @@ fn extract_props(script: &str) -> Vec<String> {
             return props;
         }
     }
-    if let Ok(re) = regex::Regex::new(r"defineProps\s*\(\s*\{([^)]+)\}") {
+    if let Ok(re) = static_regex(r"defineProps\s*\(\s*\{([^)]+)\}") {
         if let Some(caps) = re.captures(script) {
             let body = caps.get(1).map(|m| m.as_str()).unwrap_or("");
-            if let Ok(name_re) = regex::Regex::new(r"([A-Za-z_][A-Za-z0-9_]*)\s*:") {
+            if let Ok(name_re) = static_regex(r"([A-Za-z_][A-Za-z0-9_]*)\s*:") {
                 for m in name_re.captures_iter(body) {
                     if let Some(name) = m.get(1) {
                         let name = name.as_str();
@@ -507,10 +508,10 @@ fn extract_props(script: &str) -> Vec<String> {
 
 fn extract_emits(script: &str) -> Vec<String> {
     let mut emits = Vec::new();
-    if let Ok(re) = regex::Regex::new(r"defineEmits\s*<\s*\{([^}]+)\}\s*>") {
+    if let Ok(re) = static_regex(r"defineEmits\s*<\s*\{([^}]+)\}\s*>") {
         if let Some(caps) = re.captures(script) {
             let body = caps.get(1).map(|m| m.as_str()).unwrap_or("");
-            if let Ok(name_re) = regex::Regex::new(r#"['"]([A-Za-z0-9_]+)['"]"#) {
+            if let Ok(name_re) = static_regex(r#"['"]([A-Za-z0-9_]+)['"]"#) {
                 for m in name_re.captures_iter(body) {
                     if let Some(name) = m.get(1) {
                         emits.push(name.as_str().to_string());
@@ -520,10 +521,10 @@ fn extract_emits(script: &str) -> Vec<String> {
             return emits;
         }
     }
-    if let Ok(re) = regex::Regex::new(r"defineEmits\s*\(\s*\[([^\]]+)\]") {
+    if let Ok(re) = static_regex(r"defineEmits\s*\(\s*\[([^\]]+)\]") {
         if let Some(caps) = re.captures(script) {
             let body = caps.get(1).map(|m| m.as_str()).unwrap_or("");
-            if let Ok(name_re) = regex::Regex::new(r#"['"]([A-Za-z0-9_]+)['"]"#) {
+            if let Ok(name_re) = static_regex(r#"['"]([A-Za-z0-9_]+)['"]"#) {
                 for m in name_re.captures_iter(body) {
                     if let Some(name) = m.get(1) {
                         emits.push(name.as_str().to_string());
@@ -537,10 +538,10 @@ fn extract_emits(script: &str) -> Vec<String> {
 
 fn extract_exposed(script: &str) -> Vec<String> {
     let mut keys = Vec::new();
-    if let Ok(re) = regex::Regex::new(r"defineExpose\s*\(\s*\{([^}]+)\}") {
+    if let Ok(re) = static_regex(r"defineExpose\s*\(\s*\{([^}]+)\}") {
         if let Some(caps) = re.captures(script) {
             let body = caps.get(1).map(|m| m.as_str()).unwrap_or("");
-            if let Ok(key_re) = regex::Regex::new(r"([A-Za-z_][A-Za-z0-9_]*)\s*(?:,|$|\s*:)") {
+            if let Ok(key_re) = static_regex(r"([A-Za-z_][A-Za-z0-9_]*)\s*(?:,|$|\s*:)") {
                 for m in key_re.captures_iter(body) {
                     if let Some(name) = m.get(1) {
                         keys.push(name.as_str().to_string());
@@ -554,7 +555,7 @@ fn extract_exposed(script: &str) -> Vec<String> {
 
 fn extract_composables(script: &str) -> Vec<String> {
     let mut out = Vec::new();
-    if let Ok(re) = regex::Regex::new(r"\buse[A-Z][A-Za-z0-9_]*") {
+    if let Ok(re) = static_regex(r"\buse[A-Z][A-Za-z0-9_]*") {
         for m in re.find_iter(script) {
             let name = m.as_str().to_string();
             if !out.contains(&name) {
@@ -567,7 +568,7 @@ fn extract_composables(script: &str) -> Vec<String> {
 
 fn extract_template_components(template: &str) -> Vec<String> {
     let mut tags = Vec::new();
-    let Ok(re) = regex::Regex::new(r"<([A-Z][A-Za-z0-9]*|[a-z][a-z0-9]*(?:-[a-z0-9]+)+)") else {
+    let Ok(re) = static_regex(r"<([A-Z][A-Za-z0-9]*|[a-z][a-z0-9]*(?:-[a-z0-9]+)+)") else {
         return tags;
     };
     for caps in re.captures_iter(template) {

@@ -27,16 +27,8 @@ use tree_sitter::{Language as TsLanguage, Node};
 use trace_core::{CallSite, ExtractedSymbol, ImportRef, Language, ParsedFile, Result, TraceError};
 
 use crate::util;
+use crate::util::named_children;
 use crate::LanguagePlugin;
-
-fn named_children<'tree>(node: Node<'tree>) -> Vec<Node<'tree>> {
-    let mut cursor = node.walk();
-    let mut out = Vec::new();
-    for child in node.named_children(&mut cursor) {
-        out.push(child);
-    }
-    out
-}
 
 const LANGS: &[Language] = &[Language::Python];
 
@@ -146,12 +138,14 @@ fn make_member_symbol_id(path: &str, parent: &str, name: &str, kind: &str) -> St
 }
 
 fn make_fqn(parts: &[&str]) -> String {
-    parts
-        .iter()
-        .filter(|p| !p.is_empty())
-        .copied()
-        .collect::<Vec<_>>()
-        .join(".")
+    let mut out = String::new();
+    for part in parts.iter().copied().filter(|p| !p.is_empty()) {
+        if !out.is_empty() {
+            out.push('.');
+        }
+        out.push_str(part);
+    }
+    out
 }
 
 fn finalize_meta(meta: Map<String, Value>) -> Option<Value> {
@@ -192,13 +186,17 @@ fn first_line_trimmed(node: Node, source: &str) -> String {
 }
 
 fn extract_signature(node: Node, source: &str) -> String {
-    let first_line = first_line_trimmed(node, source);
+    let first_line = util::node_text(node, source)
+        .split('\n')
+        .next()
+        .unwrap_or("")
+        .trim();
     if let Some(idx) = first_line.rfind(':') {
         if idx > 0 {
             return first_line[..idx].trim().to_string();
         }
     }
-    first_line
+    first_line.to_string()
 }
 
 fn truncate_chars(input: &str, max: usize) -> String {
@@ -233,17 +231,22 @@ fn is_all_caps(name: &str) -> bool {
     if !first.is_ascii_uppercase() {
         return false;
     }
-    let rest: Vec<char> = chars.collect();
-    rest.len() >= 2
-        && rest
-            .iter()
-            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == '_')
+    let mut rest_len = 0usize;
+    for c in chars {
+        if !(c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') {
+            return false;
+        }
+        rest_len += 1;
+    }
+    rest_len >= 2
 }
 
 fn has_special_decorator(decorators: &[String], name: &str) -> bool {
-    decorators
-        .iter()
-        .any(|d| d == name || d.ends_with(&format!(".{name}")))
+    decorators.iter().any(|d| {
+        d == name
+            || d.strip_suffix(name)
+                .is_some_and(|prefix| prefix.ends_with('.'))
+    })
 }
 
 fn is_wrapper_type(name: &str) -> bool {
@@ -2115,12 +2118,13 @@ fn parse_getattr_call(
     local_strings: &HashMap<String, Vec<String>>,
     source: &str,
 ) -> Vec<PyCallSite> {
-    let arg_nodes: Vec<Node> = named_children(args);
-    if arg_nodes.len() < 2 {
+    let mut arg_nodes = named_children(args);
+    let Some(obj) = arg_nodes.next() else {
         return Vec::new();
-    }
-    let obj = arg_nodes[0];
-    let name_node = arg_nodes[1];
+    };
+    let Some(name_node) = arg_nodes.next() else {
+        return Vec::new();
+    };
     let receiver = util::node_text(obj, source).to_string();
     let is_self_call = receiver == "self" || receiver == "cls";
 

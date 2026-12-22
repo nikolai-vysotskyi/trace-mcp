@@ -10,6 +10,7 @@
 //! edges are never emitted (they live in the `routes` table).
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use super::{Endpoint, IntegrationEdge, IntegrationOutput, RawRoute};
 use crate::regex_base::{cached_regex, static_regex};
@@ -351,7 +352,7 @@ fn merge_group_context(
     ctx
 }
 
-fn field_regex(field: &str) -> Result<Regex, regex::Error> {
+fn field_regex(field: &str) -> Result<Arc<Regex>, regex::Error> {
     cached_regex(&format!(r#"['"]{field}['"]\s*=>\s*['"]([^'"]+)['"]"#))
 }
 

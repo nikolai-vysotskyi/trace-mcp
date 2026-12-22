@@ -40,6 +40,7 @@ impl LanguagePlugin for PhpPlugin {
         let mut extractor = Extractor {
             path,
             source,
+            fields,
             symbols: Vec::new(),
             imports: Vec::new(),
         };
@@ -112,6 +113,7 @@ struct ClassCtx {
 struct Extractor<'a> {
     path: &'a str,
     source: &'a str,
+    fields: PhpFields,
     symbols: Vec<ExtractedSymbol>,
     imports: Vec<ImportRef>,
 }
@@ -153,7 +155,7 @@ impl<'a> Extractor<'a> {
     }
 
     fn add_function(&mut self, node: Node, namespace: Option<&str>) {
-        let Some(name) = util::declaration_name(node, self.source) else {
+        let Some(name) = util::declaration_name_by_id(node, self.fields.name, self.source) else {
             return;
         };
         let fqn = join_ns(namespace, name, "\\");
@@ -176,7 +178,7 @@ impl<'a> Extractor<'a> {
     }
 
     fn add_type(&mut self, node: Node, kind: &str, namespace: Option<&str>) {
-        let Some(name) = util::declaration_name(node, self.source) else {
+        let Some(name) = util::declaration_name_by_id(node, self.fields.name, self.source) else {
             return;
         };
         let fqn = join_ns(namespace, name, "\\");
@@ -221,7 +223,7 @@ impl<'a> Extractor<'a> {
     }
 
     fn add_member(&mut self, node: Node, kind: &str, ctx: &ClassCtx) {
-        let Some(name) = util::declaration_name(node, self.source) else {
+        let Some(name) = util::declaration_name_by_id(node, self.fields.name, self.source) else {
             return;
         };
         let symbol_id = trace_core::make_member_symbol_id(self.path, &ctx.name, name, kind);

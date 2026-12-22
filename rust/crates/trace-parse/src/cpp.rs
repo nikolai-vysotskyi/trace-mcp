@@ -58,15 +58,20 @@ impl LanguagePlugin for CppPlugin {
             imports: Vec::new(),
         };
         extractor.walk_children(root, &[]);
-        extractor.collect_imports(root);
+        let Extractor {
+            symbols,
+            mut imports,
+            ..
+        } = extractor;
 
+        let symbol_index = util::EnclosingSymbolIndex::new(&symbols, FUNCTION_KINDS);
         let mut calls = Vec::new();
-        walk_calls(root, source, &extractor.symbols, &mut calls);
+        walk_calls(root, source, &symbol_index, &mut imports, &mut calls);
 
         Ok(ParsedFile {
-            symbols: extractor.symbols,
+            symbols,
             calls,
-            imports: extractor.imports,
+            imports,
         })
     }
 }
@@ -161,10 +166,6 @@ impl<'a> Extractor<'a> {
         idx
     }
 
-    fn top_id(&self, fqn_parts: &[String], kind: &str) -> String {
-        format!("{}::{}#{kind}", self.path, make_fqn(fqn_parts))
-    }
-
     fn extract_namespace(&mut self, node: Node, ns_parts: &[String]) {
         let name = get_node_name(node, self.source);
         let Some(body) = node.child_by_field_name("body") else {
@@ -178,13 +179,14 @@ impl<'a> Extractor<'a> {
         };
         let mut fqn_parts: Vec<String> = ns_parts.to_vec();
         fqn_parts.push(name.to_string());
-        let symbol_id = self.top_id(&fqn_parts, "namespace");
+        let full_fqn = make_fqn(&fqn_parts);
+        let symbol_id = format!("{}::{}#namespace", self.path, full_fqn);
         self.push(
             node,
             symbol_id,
             name,
             "namespace",
-            make_fqn(&fqn_parts),
+            full_fqn,
             None,
             Some(format!("namespace {name}")),
             None,
@@ -231,13 +233,14 @@ impl<'a> Extractor<'a> {
             Some(params) => format!("template {params} {base_kind} {name}"),
             None => format!("{base_kind} {name}"),
         };
-        let symbol_id = self.top_id(&fqn_parts, "class");
+        let full_fqn = make_fqn(&fqn_parts);
+        let symbol_id = format!("{}::{}#class", self.path, full_fqn);
         let idx = self.push(
             node,
             symbol_id,
             &name,
             "class",
-            make_fqn(&fqn_parts),
+            full_fqn,
             None,
             Some(signature),
             meta_object(meta),
@@ -343,14 +346,17 @@ impl<'a> Extractor<'a> {
             meta.push(("template", Value::String(params.to_string())));
         }
         let symbol_id = trace_core::make_member_symbol_id(self.path, &full_fqn, &name, "property");
-        let mut parts: Vec<String> = fqn_parts.to_vec();
-        parts.push(name.clone());
+        let child_fqn = if full_fqn.is_empty() {
+            name.clone()
+        } else {
+            format!("{full_fqn}::{name}")
+        };
         self.push(
             node,
             symbol_id,
             &name,
             "property",
-            make_fqn(&parts),
+            child_fqn,
             Some(class_index),
             Some(first_line_strip_semi(node, self.source)),
             meta_object(meta),
@@ -532,14 +538,18 @@ impl<'a> Extractor<'a> {
     ) {
         let class_only = fqn_parts.last().cloned().unwrap_or_default();
         let symbol_id = trace_core::make_member_symbol_id(self.path, &class_only, name, "method");
-        let mut parts: Vec<String> = fqn_parts.to_vec();
-        parts.push(name.to_string());
+        let full_fqn = make_fqn(fqn_parts);
+        let child_fqn = if full_fqn.is_empty() {
+            name.to_string()
+        } else {
+            format!("{full_fqn}::{name}")
+        };
         self.push(
             node,
             symbol_id,
             name,
             "method",
-            make_fqn(&parts),
+            child_fqn,
             Some(class_index),
             Some(extract_signature(node, self.source)),
             meta_object(meta),
@@ -573,23 +583,22 @@ impl<'a> Extractor<'a> {
         if word_before_paren(text, "constexpr") {
             meta.push(("constexpr", Value::Bool(true)));
         }
-        let mut fqn_parts: Vec<String> = ns_parts.to_vec();
-        if let Some(qualifier) = &qualifier {
-            fqn_parts.push(qualifier.clone());
-        }
-        fqn_parts.push(name.clone());
         let kind = if qualifier.is_some() {
             "method"
         } else {
             "function"
         };
-        let symbol_id = self.top_id(&fqn_parts, kind);
+        let full_fqn = make_fqn_joined(
+            ns_parts,
+            &[qualifier.as_deref().unwrap_or(""), name.as_str()],
+        );
+        let symbol_id = format!("{}::{}#{kind}", self.path, full_fqn);
         self.push(
             node,
             symbol_id,
             &name,
             kind,
-            make_fqn(&fqn_parts),
+            full_fqn,
             None,
             Some(extract_signature(node, self.source)),
             meta_object(meta),
@@ -630,9 +639,7 @@ impl<'a> Extractor<'a> {
             return;
         };
         let name = name.to_string();
-        let mut fqn_parts: Vec<String> = prefix_parts.to_vec();
-        fqn_parts.push(name.clone());
-        let full_fqn = make_fqn(&fqn_parts);
+        let full_fqn = make_fqn_joined(prefix_parts, &[name.as_str()]);
 
         let mut meta: Vec<(&str, Value)> = Vec::new();
         if let Some(params) = &template_params {
@@ -654,7 +661,7 @@ impl<'a> Extractor<'a> {
         } else {
             format!("enum {name}")
         };
-        let symbol_id = self.top_id(&fqn_parts, "enum");
+        let symbol_id = format!("{}::{}#enum", self.path, full_fqn);
         let idx = self.push(
             node,
             symbol_id,
@@ -690,19 +697,22 @@ impl<'a> Extractor<'a> {
                         &case_name,
                         "enum_case",
                     );
-                    let mut parts: Vec<String> = fqn_parts.clone();
-                    parts.push(case_name.clone());
                     let sig = util::node_text(child, self.source)
                         .trim()
                         .trim_end_matches(',')
                         .trim()
                         .to_string();
+                    let case_fqn = if full_fqn.is_empty() {
+                        case_name.clone()
+                    } else {
+                        format!("{full_fqn}::{case_name}")
+                    };
                     self.push(
                         child,
                         symbol_id,
                         &case_name,
                         "enum_case",
-                        make_fqn(&parts),
+                        case_fqn,
                         Some(idx),
                         Some(sig),
                         meta_object(case_meta),
@@ -722,18 +732,17 @@ impl<'a> Extractor<'a> {
             return;
         };
         let name = name.to_string();
-        let mut fqn_parts: Vec<String> = prefix_parts.to_vec();
-        fqn_parts.push(name.clone());
+        let full_fqn = make_fqn_joined(prefix_parts, &[name.as_str()]);
         let meta = template_params
             .as_ref()
             .and_then(|params| meta_object(vec![("template", Value::String(params.clone()))]));
-        let symbol_id = self.top_id(&fqn_parts, "type");
+        let symbol_id = format!("{}::{}#type", self.path, full_fqn);
         self.push(
             node,
             symbol_id,
             &name,
             "type",
-            make_fqn(&fqn_parts),
+            full_fqn,
             None,
             Some(extract_signature(node, self.source)),
             meta,
@@ -762,15 +771,14 @@ impl<'a> Extractor<'a> {
         let Some((name, _qualifier)) = extract_declarator_name(node, self.source) else {
             return;
         };
-        let mut fqn_parts: Vec<String> = prefix_parts.to_vec();
-        fqn_parts.push(name.clone());
-        let symbol_id = self.top_id(&fqn_parts, "type");
+        let full_fqn = make_fqn_joined(prefix_parts, &[name.as_str()]);
+        let symbol_id = format!("{}::{}#type", self.path, full_fqn);
         self.push(
             node,
             symbol_id,
             &name,
             "type",
-            make_fqn(&fqn_parts),
+            full_fqn,
             None,
             Some(extract_signature(node, self.source)),
             None,
@@ -782,8 +790,7 @@ impl<'a> Extractor<'a> {
             return;
         };
         let name = name.to_string();
-        let mut fqn_parts: Vec<String> = ns_parts.to_vec();
-        fqn_parts.push(name.clone());
+        let full_fqn = make_fqn_joined(ns_parts, &[name.as_str()]);
         let mut meta: Vec<(&str, Value)> = vec![("macro", Value::Bool(true))];
         if node.kind() == "preproc_function_def" {
             meta.push(("functionLike", Value::Bool(true)));
@@ -795,7 +802,7 @@ impl<'a> Extractor<'a> {
             symbol_id,
             &name,
             "constant",
-            make_fqn(&fqn_parts),
+            full_fqn,
             None,
             Some(first_line_trimmed(node, self.source)),
             meta_object(meta),
@@ -844,58 +851,22 @@ impl<'a> Extractor<'a> {
         let Some((name, _qualifier)) = extract_declarator_name(node, self.source) else {
             return;
         };
-        let mut fqn_parts: Vec<String> = prefix_parts.to_vec();
-        fqn_parts.push(name.clone());
+        let full_fqn = make_fqn_joined(prefix_parts, &[name.as_str()]);
         let mut meta: Vec<(&str, Value)> = vec![("constexpr", Value::Bool(true))];
         if let Some(params) = &template_params {
             meta.push(("template", Value::String(params.clone())));
         }
-        let symbol_id = self.top_id(&fqn_parts, "constant");
+        let symbol_id = format!("{}::{}#constant", self.path, full_fqn);
         self.push(
             node,
             symbol_id,
             &name,
             "constant",
-            make_fqn(&fqn_parts),
+            full_fqn,
             None,
             Some(first_line_strip_semi(node, self.source)),
             meta_object(meta),
         );
-    }
-
-    fn collect_imports(&mut self, node: Node) {
-        // Full preorder walk: `#include` behind header guards at any depth,
-        // plus `using namespace X;` (the TS helpers restrict both to root
-        // children / conditional wrappers; superset here).
-        {
-            let mut cursor = node.walk();
-            for child in node.named_children(&mut cursor) {
-                match child.kind() {
-                    "preproc_include" => {
-                        if let Some(path_node) = child.child_by_field_name("path") {
-                            let raw = util::node_text(path_node, self.source).trim();
-                            let stripped = strip_include_delims(raw);
-                            if !stripped.is_empty() {
-                                self.imports.push(ImportRef {
-                                    specifier: stripped.to_string(),
-                                    line: child.start_position().row as i64 + 1,
-                                });
-                            }
-                        }
-                    }
-                    "using_declaration" => {
-                        let text = util::node_text(child, self.source).trim();
-                        if let Some(module) = parse_using_namespace(text) {
-                            self.imports.push(ImportRef {
-                                specifier: module,
-                                line: child.start_position().row as i64 + 1,
-                            });
-                        }
-                    }
-                    _ => self.collect_imports(child),
-                }
-            }
-        }
     }
 }
 
@@ -910,13 +881,35 @@ fn meta_object(pairs: Vec<(&str, Value)>) -> Option<Value> {
     Some(Value::Object(map))
 }
 
+fn push_fqn_part(out: &mut String, part: &str) {
+    if part.is_empty() {
+        return;
+    }
+    if !out.is_empty() {
+        out.push_str("::");
+    }
+    out.push_str(part);
+}
+
 fn make_fqn(parts: &[String]) -> String {
-    parts
-        .iter()
-        .filter(|p| !p.is_empty())
-        .cloned()
-        .collect::<Vec<String>>()
-        .join("::")
+    let mut out = String::with_capacity(parts.iter().map(|p| p.len() + 2).sum());
+    for part in parts {
+        push_fqn_part(&mut out, part);
+    }
+    out
+}
+
+fn make_fqn_joined(prefix: &[String], extra: &[&str]) -> String {
+    let capacity = prefix.iter().map(|p| p.len() + 2).sum::<usize>()
+        + extra.iter().map(|p| p.len() + 2).sum::<usize>();
+    let mut out = String::with_capacity(capacity);
+    for part in prefix {
+        push_fqn_part(&mut out, part);
+    }
+    for part in extra {
+        push_fqn_part(&mut out, part);
+    }
+    out
 }
 
 fn get_node_name<'a>(node: Node, source: &'a str) -> Option<&'a str> {
@@ -1191,47 +1184,68 @@ fn parse_using_namespace(text: &str) -> Option<String> {
     Some(module.to_string())
 }
 
-fn walk_calls(node: Node, source: &str, symbols: &[ExtractedSymbol], calls: &mut Vec<CallSite>) {
-    match node.kind() {
-        "call_expression" => {
-            if let Some(function) = node.child_by_field_name("function") {
-                let callee = callee_name(function, source, 0);
-                util::push_call(
-                    calls,
-                    symbols,
-                    FUNCTION_KINDS,
-                    node.start_byte(),
-                    node.start_position().row as i64 + 1,
-                    callee.as_deref(),
-                );
+fn walk_calls(
+    root: Node,
+    source: &str,
+    symbol_index: &util::EnclosingSymbolIndex,
+    imports: &mut Vec<ImportRef>,
+    calls: &mut Vec<CallSite>,
+) {
+    let mut cursor = root.walk();
+    util::walk_named(root, &mut cursor, |node, _ancestors| {
+        match node.kind() {
+            "call_expression" => {
+                if let Some(function) = node.child_by_field_name("function") {
+                    let callee = callee_name(function, source, 0);
+                    util::push_call_indexed(
+                        calls,
+                        symbol_index,
+                        node.start_byte(),
+                        node.start_position().row as i64 + 1,
+                        callee,
+                    );
+                }
             }
-        }
-        "new_expression" => {
-            if let Some(constructor) = node.child_by_field_name("constructor") {
-                let callee = callee_name(constructor, source, 0);
-                util::push_call(
-                    calls,
-                    symbols,
-                    FUNCTION_KINDS,
-                    node.start_byte(),
-                    node.start_position().row as i64 + 1,
-                    callee.as_deref(),
-                );
+            "new_expression" => {
+                if let Some(constructor) = node.child_by_field_name("constructor") {
+                    let callee = callee_name(constructor, source, 0);
+                    util::push_call_indexed(
+                        calls,
+                        symbol_index,
+                        node.start_byte(),
+                        node.start_position().row as i64 + 1,
+                        callee,
+                    );
+                }
             }
-        }
-        _ => {}
-    }
-    {
-        let mut cursor = node.walk();
-        for child in node.named_children(&mut cursor) {
-            {
-                walk_calls(child, source, symbols, calls);
+            "preproc_include" => {
+                if let Some(path_node) = node.child_by_field_name("path") {
+                    let raw = util::node_text(path_node, source).trim();
+                    let stripped = strip_include_delims(raw);
+                    if !stripped.is_empty() {
+                        imports.push(ImportRef {
+                            specifier: stripped.to_string(),
+                            line: node.start_position().row as i64 + 1,
+                        });
+                    }
+                }
             }
+            "using_declaration" => {
+                let text = util::node_text(node, source).trim();
+                if let Some(module) = parse_using_namespace(text) {
+                    imports.push(ImportRef {
+                        specifier: module,
+                        line: node.start_position().row as i64 + 1,
+                    });
+                }
+            }
+            _ => {}
         }
-    }
+        true
+    });
 }
 
-fn callee_name(node: Node, source: &str, depth: usize) -> Option<String> {
+fn callee_name<'a>(node: Node<'_>, source: &'a str, depth: usize) -> Option<&'a str> {
     if depth > 4 {
         return None;
     }
@@ -1241,7 +1255,7 @@ fn callee_name(node: Node, source: &str, depth: usize) -> Option<String> {
             if text.is_empty() {
                 None
             } else {
-                Some(text.to_string())
+                Some(text)
             }
         }
         "field_expression" => node

@@ -22,16 +22,8 @@ use tree_sitter::{Language as TsLanguage, Node};
 use trace_core::{ExtractedSymbol, ImportRef, Language, ParsedFile, Result, TraceError};
 
 use crate::util;
+use crate::util::named_children;
 use crate::LanguagePlugin;
-
-fn named_children<'tree>(node: Node<'tree>) -> Vec<Node<'tree>> {
-    let mut cursor = node.walk();
-    let mut out = Vec::new();
-    for child in node.named_children(&mut cursor) {
-        out.push(child);
-    }
-    out
-}
 
 const LANGS: &[Language] = &[Language::Ruby];
 
