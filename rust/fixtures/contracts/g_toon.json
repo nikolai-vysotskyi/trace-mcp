@@ -367,13 +367,13 @@
             "summary": null,
             "file": "src/auth.ts",
             "line": 26,
-            "score": 4.5756
+            "score": 4.6878
           }
         ],
         "total": 1,
         "search_mode": "single"
       },
-      "toon": "items[1]{symbol_id,name,kind,fqn,signature,summary,file,line,score}:\n  \"src/auth.ts::AuthService::login#method\",login,method,AuthService.login,\"async login(email: string, password: string): Promise<User | null>\",null,src/auth.ts,26,4.5756\ntotal: 1\nsearch_mode: single"
+      "toon": "items[1]{symbol_id,name,kind,fqn,signature,summary,file,line,score}:\n  \"src/auth.ts::AuthService::login#method\",login,method,AuthService.login,\"async login(email: string, password: string): Promise<User | null>\",null,src/auth.ts,26,4.6878\ntotal: 1\nsearch_mode: single"
     }
   ]
 }

@@ -4,7 +4,7 @@
       {
         "uri": "project://map",
         "mimeType": "application/json",
-        "text": "{\"frameworks\":[],\"stats\":{\"totalFiles\":7,\"totalSymbols\":39,\"totalEdges\":19,\"totalNodes\":28,\"totalRoutes\":0,\"totalResourceRoutes\":0,\"totalTestFixtureRoutes\":0,\"totalComponents\":0,\"totalMigrations\":0,\"partialFiles\":0,\"errorFiles\":0},\"languages\":[{\"language\":\"typescript\",\"count\":3},{\"language\":\"php\",\"count\":2},{\"language\":\"javascript\",\"count\":1},{\"language\":\"tsx\",\"count\":1}]}"
+        "text": "{\"frameworks\":[],\"stats\":{\"totalFiles\":8,\"totalSymbols\":42,\"totalEdges\":19,\"totalNodes\":28,\"totalRoutes\":0,\"totalResourceRoutes\":0,\"totalTestFixtureRoutes\":0,\"totalComponents\":0,\"totalMigrations\":0,\"partialFiles\":0,\"errorFiles\":0},\"languages\":[{\"language\":\"typescript\",\"count\":3},{\"language\":\"php\",\"count\":2},{\"language\":\"javascript\",\"count\":1},{\"language\":\"markdown\",\"count\":1},{\"language\":\"tsx\",\"count\":1}]}"
       }
     ]
   },
@@ -13,7 +13,7 @@
       {
         "uri": "project://health",
         "mimeType": "application/json",
-        "text": "{\"status\":\"ok\",\"stats\":{\"totalFiles\":7,\"totalSymbols\":39,\"totalEdges\":19,\"totalNodes\":28,\"totalRoutes\":0,\"totalResourceRoutes\":0,\"totalTestFixtureRoutes\":0,\"totalComponents\":0,\"totalMigrations\":0,\"partialFiles\":0,\"errorFiles\":0},\"embedding\":{\"enabled\":false,\"totalSymbols\":39,\"embedded\":0,\"coveragePct\":0,\"queued\":39},\"projectRoot\":\"<PROJECT_ROOT>\",\"schemaVersion\":37,\"config\":{\"dbPath\":\"<DB_PATH>\",\"includePatterns\":[\"**/*\"],\"excludePatterns\":[]},\"warnings\":[\"Semantic search is disabled (ai.enabled=false or ai.features.embedding=false): 0/39 symbols have vectors but none are used — search is FTS-only. Enable an AI provider and run embed_repo for hybrid ranking.\"]}"
+        "text": "{\"status\":\"ok\",\"stats\":{\"totalFiles\":8,\"totalSymbols\":42,\"totalEdges\":19,\"totalNodes\":28,\"totalRoutes\":0,\"totalResourceRoutes\":0,\"totalTestFixtureRoutes\":0,\"totalComponents\":0,\"totalMigrations\":0,\"partialFiles\":0,\"errorFiles\":0},\"embedding\":{\"enabled\":false,\"totalSymbols\":42,\"embedded\":0,\"coveragePct\":0,\"queued\":42},\"projectRoot\":\"<PROJECT_ROOT>\",\"schemaVersion\":37,\"config\":{\"dbPath\":\"<DB_PATH>\",\"includePatterns\":[\"**/*\"],\"excludePatterns\":[]},\"warnings\":[\"Semantic search is disabled (ai.enabled=false or ai.features.embedding=false): 0/42 symbols have vectors but none are used — search is FTS-only. Enable an AI provider and run embed_repo for hybrid ranking.\"]}"
       }
     ]
   },
@@ -31,7 +31,7 @@
       {
         "uri": "project://god-nodes",
         "mimeType": "application/json",
-        "text": "{\"files\":[{\"file\":\"src/ui/Button.tsx\",\"file_id\":5,\"score\":0.264605,\"in_degree\":1,\"out_degree\":0},{\"file\":\"src/utils/format.ts\",\"file_id\":6,\"score\":0.264605,\"in_degree\":1,\"out_degree\":0},{\"file\":\"src/token.ts\",\"file_id\":4,\"score\":0.264605,\"in_degree\":1,\"out_degree\":0},{\"file\":\"src/auth.ts\",\"file_id\":3,\"score\":0.206186,\"in_degree\":0,\"out_degree\":3}]}"
+        "text": "{\"files\":[{\"file\":\"src/ui/Button.tsx\",\"file_id\":6,\"score\":0.264605,\"in_degree\":1,\"out_degree\":0},{\"file\":\"src/utils/format.ts\",\"file_id\":7,\"score\":0.264605,\"in_degree\":1,\"out_degree\":0},{\"file\":\"src/token.ts\",\"file_id\":5,\"score\":0.264605,\"in_degree\":1,\"out_degree\":0},{\"file\":\"src/auth.ts\",\"file_id\":4,\"score\":0.206186,\"in_degree\":0,\"out_degree\":3}]}"
       }
     ]
   },
@@ -49,7 +49,7 @@
       {
         "uri": "project://insights",
         "mimeType": "application/json",
-        "text": "{\"generated_at\":\"2026-12-22T13:53:58.000Z\",\"totals\":{\"files\":7,\"symbols\":39,\"edges\":19},\"resolution_tiers\":{\"scip_resolved\":0,\"lsp_resolved\":0,\"ast_resolved\":15,\"ast_inferred\":4,\"text_matched\":0,\"text_matched_pct\":0},\"god_files\":[{\"file\":\"src/ui/Button.tsx\",\"score\":0.264605,\"in_degree\":1,\"out_degree\":0},{\"file\":\"src/utils/format.ts\",\"score\":0.264605,\"in_degree\":1,\"out_degree\":0},{\"file\":\"src/token.ts\",\"score\":0.264605,\"in_degree\":1,\"out_degree\":0},{\"file\":\"src/auth.ts\",\"score\":0.206186,\"in_degree\":0,\"out_degree\":3}],\"bridges\":[],\"hotspots\":[],\"gaps\":{\"dead_exports\":0,\"untested_exports\":0,\"dependency_cycles\":0,\"unstable_modules\":0,\"dead_exports_examples\":[],\"untested_examples\":[]},\"markdown\":\"# Project insights — 2026-12-22T13:53:58.000Z\\n\\n**Totals:** 7 files · 39 symbols · 19 edges\\n\\n## Edge resolution\\n- scip_resolved: 0 · lsp_resolved: 0 · ast_resolved: 15 · ast_inferred: 4 · text_matched: 0\\n- ✓ text_matched share is low (0%) — graph is mostly resolved.\\n\\n## God files (PageRank)\\n- `src/ui/Button.tsx` — score 0.2646 (in:1 out:0)\\n- `src/utils/format.ts` — score 0.2646 (in:1 out:0)\\n- `src/token.ts` — score 0.2646 (in:1 out:0)\\n- `src/auth.ts` — score 0.2062 (in:0 out:3)\\n\\n## Architectural bridges\\n- (no bottleneck edges found)\\n\\n## Risk hotspots (complexity × churn)\\n- (no hotspots — git unavailable or no high-complexity files)\\n\\n## Gaps\\n- dead exports: 0 · untested exports: 0 · cycles: 0 · unstable modules: 0\\n\"}"
+        "text": "{\"generated_at\":\"2026-12-22T13:53:58.000Z\",\"totals\":{\"files\":8,\"symbols\":42,\"edges\":19},\"resolution_tiers\":{\"scip_resolved\":0,\"lsp_resolved\":0,\"ast_resolved\":15,\"ast_inferred\":4,\"text_matched\":0,\"text_matched_pct\":0},\"god_files\":[{\"file\":\"src/ui/Button.tsx\",\"score\":0.264605,\"in_degree\":1,\"out_degree\":0},{\"file\":\"src/utils/format.ts\",\"score\":0.264605,\"in_degree\":1,\"out_degree\":0},{\"file\":\"src/token.ts\",\"score\":0.264605,\"in_degree\":1,\"out_degree\":0},{\"file\":\"src/auth.ts\",\"score\":0.206186,\"in_degree\":0,\"out_degree\":3}],\"bridges\":[],\"hotspots\":[],\"gaps\":{\"dead_exports\":0,\"untested_exports\":0,\"dependency_cycles\":0,\"unstable_modules\":0,\"dead_exports_examples\":[],\"untested_examples\":[]},\"markdown\":\"# Project insights — 2026-12-22T13:53:58.000Z\\n\\n**Totals:** 8 files · 42 symbols · 19 edges\\n\\n## Edge resolution\\n- scip_resolved: 0 · lsp_resolved: 0 · ast_resolved: 15 · ast_inferred: 4 · text_matched: 0\\n- ✓ text_matched share is low (0%) — graph is mostly resolved.\\n\\n## God files (PageRank)\\n- `src/ui/Button.tsx` — score 0.2646 (in:1 out:0)\\n- `src/utils/format.ts` — score 0.2646 (in:1 out:0)\\n- `src/token.ts` — score 0.2646 (in:1 out:0)\\n- `src/auth.ts` — score 0.2062 (in:0 out:3)\\n\\n## Architectural bridges\\n- (no bottleneck edges found)\\n\\n## Risk hotspots (complexity × churn)\\n- (no hotspots — git unavailable or no high-complexity files)\\n\\n## Gaps\\n- dead exports: 0 · untested exports: 0 · cycles: 0 · unstable modules: 0\\n\"}"
       }
     ]
   },

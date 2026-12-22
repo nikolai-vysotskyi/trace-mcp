@@ -35,7 +35,7 @@ fn base_options() -> ServerOptions {
 fn indexed_fixture(tag: &str) -> TempDir {
     let tmp = TempDir::from_fixture(tag, "sample-repo");
     let report = index_repository(&IndexOptions::new(tmp.path(), tmp.db_path())).unwrap();
-    assert_eq!(report.files_indexed, 7);
+    assert_eq!(report.files_indexed, 8);
     tmp
 }
 
@@ -391,16 +391,16 @@ fn project_health_counts_symbol_embeddings() {
     .unwrap();
     let health: Value =
         serde_json::from_str(result["contents"][0]["text"].as_str().unwrap()).unwrap();
-    assert_eq!(health["embedding"]["totalSymbols"], 39);
+    assert_eq!(health["embedding"]["totalSymbols"], 42);
     assert_eq!(health["embedding"]["embedded"], 10);
-    assert_eq!(health["embedding"]["queued"], 29);
-    assert_eq!(health["embedding"]["coveragePct"], 26);
+    assert_eq!(health["embedding"]["queued"], 32);
+    assert_eq!(health["embedding"]["coveragePct"], 24);
     assert_eq!(health["embedding"]["enabled"], false);
     assert!(health["warnings"]
         .as_array()
         .unwrap()
         .iter()
-        .any(|w| w.as_str().unwrap().contains("10/39 symbols have vectors")));
+        .any(|w| w.as_str().unwrap().contains("10/42 symbols have vectors")));
 }
 
 #[test]
@@ -498,8 +498,8 @@ fn resources_read_contract_on_fixture() {
             .unwrap(),
     )
     .unwrap();
-    assert_eq!(map["stats"]["totalFiles"], 7);
-    assert_eq!(map["stats"]["totalSymbols"], 39);
+    assert_eq!(map["stats"]["totalFiles"], 8);
+    assert_eq!(map["stats"]["totalSymbols"], 42);
     assert_eq!(map["stats"]["totalEdges"], 19);
     assert_eq!(map["frameworks"], json!([]));
     assert!(!map["languages"].as_array().unwrap().is_empty());
@@ -528,7 +528,7 @@ fn resources_read_contract_on_fixture() {
     assert_eq!(insights["generated_at"], now);
     assert_eq!(
         insights["totals"],
-        json!({"files": 7, "symbols": 39, "edges": 19})
+        json!({"files": 8, "symbols": 42, "edges": 19})
     );
     assert!(insights["markdown"]
         .as_str()
@@ -650,7 +650,7 @@ fn prompts_get_contract_on_fixture() {
     let onboard_text = onboard["messages"][0]["content"]["text"].as_str().unwrap();
     assert!(onboard_text.starts_with("# Project Onboarding\n"));
     assert!(onboard_text.contains("## Project Map"));
-    assert!(onboard_text.contains("Files in graph: 7"));
+    assert!(onboard_text.contains("Files in graph: 8"));
 }
 
 // ── TOON ─────────────────────────────────────────────────────────────────
@@ -1223,7 +1223,7 @@ fn server_resources_and_prompts_roundtrip() {
     );
     let map_payload: Value =
         serde_json::from_str(map_read["result"]["contents"][0]["text"].as_str().unwrap()).unwrap();
-    assert_eq!(map_payload["stats"]["totalFiles"], 7);
+    assert_eq!(map_payload["stats"]["totalFiles"], 8);
     let health_read = request(
         &server,
         4,
