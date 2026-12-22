@@ -134,29 +134,40 @@ impl McpServer {
     }
 
     fn read_line(&mut self, timeout: Duration) -> Result<Option<Value>, String> {
-        let line = match self.rx.recv_timeout(timeout) {
-            Ok(line) => line,
-            Err(RecvTimeoutError::Timeout) => {
+        let deadline = Instant::now() + timeout;
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
                 return Err(format!(
                     "{}: timed out after {} ms waiting for a message",
                     self.label,
                     timeout.as_millis()
-                ))
+                ));
             }
-            Err(RecvTimeoutError::Disconnected) => return Ok(None),
-        };
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            return self.read_line(timeout);
+            let line = match self.rx.recv_timeout(remaining) {
+                Ok(line) => line,
+                Err(RecvTimeoutError::Timeout) => {
+                    return Err(format!(
+                        "{}: timed out after {} ms waiting for a message",
+                        self.label,
+                        timeout.as_millis()
+                    ))
+                }
+                Err(RecvTimeoutError::Disconnected) => return Ok(None),
+            };
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let value: Value = serde_json::from_str(trimmed).map_err(|e| {
+                format!(
+                    "{}: invalid JSON from server ({e}): {}",
+                    self.label,
+                    preview(trimmed)
+                )
+            })?;
+            return Ok(Some(value));
         }
-        let value: Value = serde_json::from_str(trimmed).map_err(|e| {
-            format!(
-                "{}: invalid JSON from server ({e}): {}",
-                self.label,
-                preview(trimmed)
-            )
-        })?;
-        Ok(Some(value))
     }
 
     /// Send a JSON-RPC request and wait for the response with the same `id`.

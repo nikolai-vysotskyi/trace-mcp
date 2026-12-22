@@ -1297,43 +1297,70 @@ fn validate_golden_against_schemas(
             .golden_response()?
             .ok_or_else(|| format!("session {} tools/list has no golden response", session.name))?;
         let names = tool_names(&golden).unwrap_or_default();
-        let preset_entry = schemas
+        let Some(preset_entry) = schemas
             .get("presets")
-            .and_then(|presets| presets.get(&session.preset));
-        let preset = preset_entry
-            .and_then(|v| v.get("tool_count"))
-            .and_then(Value::as_u64);
-        let preset_names: Option<Vec<String>> = preset_entry
-            .and_then(|v| v.get("tool_names"))
-            .and_then(Value::as_array)
-            .map(|items| {
-                items
-                    .iter()
-                    .filter_map(|v| v.as_str().map(String::from))
-                    .collect()
-            });
+            .and_then(|presets| presets.get(&session.preset))
+        else {
+            failures.push(format!(
+                "golden fixture mismatch: preset {:?} is missing from golden-mcp-schemas.presets",
+                session.preset
+            ));
+            continue;
+        };
         let mut ok = true;
-        if let Some(count) = preset {
-            if names.len() as u64 != count {
+        match preset_entry.get("tool_count").and_then(Value::as_u64) {
+            Some(count) => {
+                if names.len() as u64 != count {
+                    ok = false;
+                    failures.push(format!(
+                        "golden fixture mismatch: session {} tools/list has {} tools, golden-mcp-schemas says {}",
+                        session.name,
+                        names.len(),
+                        count
+                    ));
+                }
+            }
+            None => {
                 ok = false;
                 failures.push(format!(
-                    "golden fixture mismatch: session {} tools/list has {} tools, golden-mcp-schemas says {}",
-                    session.name,
-                    names.len(),
-                    count
+                    "golden fixture mismatch: golden-mcp-schemas.presets.{} is missing tool_count",
+                    session.preset
                 ));
             }
         }
-        if let Some(expected) = &preset_names {
-            let mut expected_sorted = expected.clone();
-            expected_sorted.sort();
-            let mut actual_sorted = names.clone();
-            actual_sorted.sort();
-            if expected_sorted != actual_sorted {
+        match preset_entry.get("tool_names").and_then(Value::as_array) {
+            Some(items) => {
+                let expected: Option<Vec<String>> = items
+                    .iter()
+                    .map(|item| item.as_str().map(String::from))
+                    .collect();
+                match expected {
+                    Some(mut expected) => {
+                        expected.sort();
+                        let mut actual_sorted = names.clone();
+                        actual_sorted.sort();
+                        if expected != actual_sorted {
+                            ok = false;
+                            failures.push(format!(
+                                "golden fixture mismatch: session {} tools/list tool names differ from golden-mcp-schemas",
+                                session.name
+                            ));
+                        }
+                    }
+                    None => {
+                        ok = false;
+                        failures.push(format!(
+                            "golden fixture mismatch: golden-mcp-schemas.presets.{} tool_names contains a non-string entry",
+                            session.preset
+                        ));
+                    }
+                }
+            }
+            None => {
                 ok = false;
                 failures.push(format!(
-                    "golden fixture mismatch: session {} tools/list tool names differ from golden-mcp-schemas",
-                    session.name
+                    "golden fixture mismatch: golden-mcp-schemas.presets.{} is missing tool_names",
+                    session.preset
                 ));
             }
         }
@@ -1361,6 +1388,7 @@ fn validate_golden_against_server_contract(
         .get("server_identity")
         .ok_or("server-contract.json is missing server_identity")?;
     let mut ok = true;
+    let mut checked = 0usize;
     for session in sessions {
         let Some(record) = session
             .records
@@ -1369,6 +1397,7 @@ fn validate_golden_against_server_contract(
         else {
             continue;
         };
+        checked += 1;
         let golden = record
             .golden_response()?
             .ok_or_else(|| format!("session {} initialize has no golden response", session.name))?;
@@ -1386,6 +1415,13 @@ fn validate_golden_against_server_contract(
                 ));
             }
         }
+    }
+    if checked == 0 {
+        ok = false;
+        failures.push(
+            "golden fixture mismatch: no initialize records found for server-contract validation"
+                .into(),
+        );
     }
     if ok {
         checks.push(
@@ -1511,4 +1547,94 @@ pub fn format_replay_summary(report: &ReplayReport) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::paths::TempDir;
+
+    fn tools_list_session(preset: &str, tool_names: &[&str]) -> crate::wire::WireSession {
+        let tools: Vec<Value> = tool_names
+            .iter()
+            .map(|name| json!({ "name": name }))
+            .collect();
+        let golden = json!({"jsonrpc": "2.0", "id": 1, "result": {"tools": tools}}).to_string();
+        let record = WireRecord {
+            schema: Some(crate::wire::WIRE_SCHEMA.into()),
+            session: "s".into(),
+            transport: "stdio".into(),
+            preset: preset.into(),
+            seq: 1,
+            kind: "request_response".into(),
+            timing_ms: None,
+            request: Some(crate::wire::WireRequest {
+                method: Some("tools/list".into()),
+                id: Some(json!(1)),
+                params: Some(json!({})),
+                raw: None,
+            }),
+            response: Some(crate::wire::WireResponse {
+                id: Some(json!(1)),
+                raw: Some(golden),
+                transport: None,
+            }),
+            response_http: None,
+            parsed: None,
+            after_seq: None,
+        };
+        crate::wire::WireSession {
+            name: "s".into(),
+            transport: "stdio".into(),
+            preset: preset.into(),
+            records: vec![record],
+        }
+    }
+
+    #[test]
+    fn schema_validation_rejects_missing_preset_and_accepts_match() {
+        let temp = TempDir::new("schema-test").unwrap();
+        let sessions = vec![tools_list_session("standard", &["search", "get_symbol"])];
+
+        let missing = temp.path().join("missing.json");
+        std::fs::write(&missing, r#"{"presets":{}}"#).unwrap();
+        let mut checks = Vec::new();
+        let mut failures = Vec::new();
+        validate_golden_against_schemas(&sessions, Some(&missing), &mut checks, &mut failures)
+            .unwrap();
+        assert!(checks.is_empty(), "{checks:?}");
+        assert!(
+            failures
+                .iter()
+                .any(|failure| failure.contains("missing from golden-mcp-schemas.presets")),
+            "{failures:?}"
+        );
+
+        let partial = temp.path().join("partial.json");
+        std::fs::write(&partial, r#"{"presets":{"standard":{"tool_count":2}}}"#).unwrap();
+        let mut checks = Vec::new();
+        let mut failures = Vec::new();
+        validate_golden_against_schemas(&sessions, Some(&partial), &mut checks, &mut failures)
+            .unwrap();
+        assert!(checks.is_empty());
+        assert!(
+            failures
+                .iter()
+                .any(|failure| failure.contains("missing tool_names")),
+            "{failures:?}"
+        );
+
+        let good = temp.path().join("good.json");
+        std::fs::write(
+            &good,
+            r#"{"presets":{"standard":{"tool_count":2,"tool_names":["get_symbol","search"]}}}"#,
+        )
+        .unwrap();
+        let mut checks = Vec::new();
+        let mut failures = Vec::new();
+        validate_golden_against_schemas(&sessions, Some(&good), &mut checks, &mut failures)
+            .unwrap();
+        assert!(failures.is_empty(), "{failures:?}");
+        assert_eq!(checks.len(), 1);
+    }
 }

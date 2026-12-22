@@ -218,7 +218,22 @@ fn run_differential_command(args: DifferentialArgs) -> ExitCode {
             }
         }
     };
+    if args.record.is_some() {
+        if args.recorded.is_some() {
+            eprintln!(
+                "error: --record captures a live TS run and cannot be combined with --recorded"
+            );
+            return ExitCode::from(2);
+        }
+        if ts_cli.is_none() {
+            eprintln!(
+                "error: --record requires a live TypeScript CLI (pass --ts-cli or set TRACE_TS_CLI)"
+            );
+            return ExitCode::from(2);
+        }
+    }
     let use_default_recorded = !args.require_ts
+        && args.record.is_none()
         && args.recorded.is_none()
         && ts_cli.is_none()
         && default_recorded_ts().is_file();

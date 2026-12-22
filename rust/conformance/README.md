@@ -10,7 +10,7 @@ production code**: only fixtures, a replay/differential driver and perf gates.
 | Differential runner | `src/differential.rs` | Runs the same MCP session (`initialize` → `tools/list` → 8-call matrix) against the TS reference server and the Rust binary on `rust/fixtures/wp-l/shared-repo`, or compares Rust to the recorded TS responses offline. Strips volatile fields/absolute paths and reports outcome/schema/value divergence. |
 | Perf gate | `src/perf.rs` | Generates a corpus from `shared-repo` copies and measures cold index, incremental index (1 changed file), query p50/p95, and server RSS for Rust vs the TS baseline, evaluating thresholds in `rust/fixtures/contracts/conformance_perf_gate.json`. |
 | Baselines/contracts | `rust/fixtures/contracts/conformance_*.json` | Reviewable snapshots of the current gap surface (unsupported tools, per-exchange classifications, diff paths, Rust response hashes) and perf thresholds. |
-| CI hook | `.github/workflows/rust.yml` → "Conformance replay" step | Runs replay + recorded differential after `cargo build --workspace`; `cargo test --workspace` also runs the conformance tests. |
+| CI | `.github/workflows/rust.yml` → `cargo test --workspace` | The Rust CI job runs the conformance tests (replay, recorded differential, perf smoke); the commands below produce JSON reports on demand. |
 
 Fixture provenance is documented in
 [`rust/fixtures/wp-l/README.md`](../fixtures/wp-l/README.md). Inputs come from

@@ -679,14 +679,19 @@ pub fn evaluate_checks(
                 detail: format!("{actual:.2}{unit} <= {max:.2}{unit}"),
             });
         }
-        None => checks.push(PerfCheck {
-            name: name.to_string(),
-            status: "fail".into(),
-            actual: None,
-            threshold: Some(max),
-            unit: unit.to_string(),
-            detail: "metric unavailable".into(),
-        }),
+        None => {
+            failures.push(format!(
+                "{name}: metric unavailable (threshold {max:.2}{unit})"
+            ));
+            checks.push(PerfCheck {
+                name: name.to_string(),
+                status: "fail".into(),
+                actual: None,
+                threshold: Some(max),
+                unit: unit.to_string(),
+                detail: "metric unavailable".into(),
+            });
+        }
     };
     absolute(
         "cold_index_max_ms",
@@ -721,7 +726,7 @@ pub fn evaluate_checks(
                            min_speedup: Option<f64>,
                            max_ratio: Option<f64>,
                            unit: &str| {
-        if ts.is_none() || ts_value.is_none() || rust_value.is_none() {
+        if ts.is_none() {
             checks.push(PerfCheck {
                 name: name.to_string(),
                 status: "skipped".into(),
@@ -734,8 +739,30 @@ pub fn evaluate_checks(
             });
             return;
         }
-        let rust_v = rust_value.unwrap();
-        let ts_v = ts_value.unwrap();
+        let (Some(rust_v), Some(ts_v)) = (rust_value, ts_value) else {
+            failures.push(format!(
+                "{name}: metric unavailable (TS {} / Rust {} measurement missing)",
+                if ts_value.is_some() {
+                    "present"
+                } else {
+                    "missing"
+                },
+                if rust_value.is_some() {
+                    "present"
+                } else {
+                    "missing"
+                },
+            ));
+            checks.push(PerfCheck {
+                name: name.to_string(),
+                status: "fail".into(),
+                actual: None,
+                threshold: min_speedup.or(max_ratio),
+                unit: unit.to_string(),
+                detail: "metric unavailable".into(),
+            });
+            return;
+        };
         if let Some(min) = min_speedup {
             let speedup = if rust_v > 0.0 { ts_v / rust_v } else { 0.0 };
             let passed = speedup >= min;
@@ -921,6 +948,55 @@ mod tests {
             .find(|c| c.name == "cold_index_speedup")
             .unwrap();
         assert_eq!(cold.actual, Some(4.0));
+    }
+
+    #[test]
+    fn missing_metrics_fail_gate_instead_of_silently_passing() {
+        let thresholds = default_thresholds();
+        let empty = RuntimeMetrics::default();
+        let (checks, failures) = evaluate_checks(&thresholds, &empty, None);
+        for name in [
+            "cold_index_max_ms",
+            "incremental_index_max_ms",
+            "query_p95_max_ms",
+            "server_rss_max_mb",
+        ] {
+            assert!(
+                failures.iter().any(|failure| failure.contains(name)),
+                "missing failure for {name}: {failures:?}"
+            );
+            assert!(checks
+                .iter()
+                .any(|check| check.name == name && check.status == "fail"));
+        }
+
+        // With a TS baseline present, missing Rust metrics must fail ratio
+        // checks rather than being reported as skipped.
+        let ts = sample_metrics(800.0, 500.0, 4.0, 180.0);
+        let (checks, failures) = evaluate_checks(&thresholds, &empty, Some(&ts));
+        assert_eq!(
+            checks
+                .iter()
+                .filter(|check| check.status == "skipped")
+                .count(),
+            0
+        );
+        for name in [
+            "cold_index_speedup",
+            "incremental_index_speedup",
+            "query_p50_speedup",
+            "server_rss_ratio",
+        ] {
+            assert!(
+                failures
+                    .iter()
+                    .any(|failure| failure.contains(name) && failure.contains("metric unavailable")),
+                "missing ratio failure for {name}: {failures:?}"
+            );
+            assert!(checks
+                .iter()
+                .any(|check| check.name == name && check.status == "fail"));
+        }
     }
 
     #[test]

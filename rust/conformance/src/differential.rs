@@ -391,6 +391,19 @@ pub enum DifferentialOutcome {
 
 /// Run the differential comparison (recorded TS fixture or live TS CLI).
 pub fn execute_differential(options: &DifferentialOptions) -> Result<DifferentialOutcome, String> {
+    if options.record.is_some() {
+        if options.recorded.is_some() {
+            return Err(
+                "`record` captures a live TS run and cannot be combined with `recorded`".into(),
+            );
+        }
+        if options.ts_cli.is_none() {
+            return Err(
+                "`record` requires a live TypeScript CLI (set ts_cli/TRACE_TS_CLI); refusing to fall back to recorded fixtures"
+                    .into(),
+            );
+        }
+    }
     let use_recorded = options.recorded.is_some();
     if !use_recorded && options.ts_cli.is_none() {
         let reason = "TypeScript CLI not found (pass --ts-cli or set TRACE_TS_CLI; or use --recorded <fixture>)".to_string();
@@ -1349,4 +1362,35 @@ pub fn format_differential_summary(report: &DifferentialReport) -> String {
         out.push_str(&format!("  FAILURE: {failure}\n"));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn record_requires_live_ts_and_rejects_recorded() {
+        let mut options = DifferentialOptions::defaults(PathBuf::from("unused-trace"));
+        options.record = Some(PathBuf::from("recorded-output.json"));
+        let error = match execute_differential(&options) {
+            Ok(_) => panic!("recording without a live TS CLI must fail"),
+            Err(error) => error,
+        };
+        assert!(
+            error.contains("requires a live TypeScript CLI"),
+            "unexpected error: {error}"
+        );
+
+        options.ts_cli = Some(PathBuf::from("unused-ts-cli.js"));
+        options.recorded = Some(PathBuf::from("existing-recorded.json"));
+        let error = match execute_differential(&options) {
+            Ok(_) => panic!("--record combined with --recorded must fail"),
+            Err(error) => error,
+        };
+        assert!(
+            error.contains("cannot be combined"),
+            "unexpected error: {error}"
+        );
+    }
 }
