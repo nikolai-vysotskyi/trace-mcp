@@ -6,7 +6,6 @@
 //! exports, component props (`export let` and Svelte 5 `$props()`
 //! destructuring), reactive declarations, stores, runes, snippets, imports.
 
-use regex::Regex;
 use serde_json::json;
 use trace_core::{ExtractedSymbol, Language, ParsedFile, Result, TraceError};
 
@@ -90,7 +89,7 @@ impl LanguagePlugin for SveltePlugin {
     }
 }
 
-fn split_top_level(source: &str) -> Vec<(String, usize)> {
+fn split_top_level(source: &str) -> Vec<(&str, usize)> {
     let mut parts = Vec::new();
     let mut depth = 0usize;
     let mut quote: Option<char> = None;
@@ -109,18 +108,18 @@ fn split_top_level(source: &str) -> Vec<(String, usize)> {
             '(' | '[' | '{' => depth += 1,
             ')' | ']' | '}' => depth = depth.saturating_sub(1),
             ',' if depth == 0 => {
-                parts.push((source[start..idx].to_string(), start));
+                parts.push((&source[start..idx], start));
                 start = idx + ch.len_utf8();
             }
             _ => {}
         }
         prev_escape = false;
     }
-    parts.push((source[start..].to_string(), start));
+    parts.push((&source[start..], start));
     parts
 }
 
-fn binding_name(part: &str) -> Option<String> {
+fn binding_name(part: &str) -> Option<std::borrow::Cow<'_, str>> {
     // Drop the default value; `=>` inside a default must not be mistaken for it.
     let mut head = part;
     let bytes = part.as_bytes();
@@ -131,10 +130,17 @@ fn binding_name(part: &str) -> Option<String> {
         }
     }
     let name = head.rsplit(':').next().unwrap_or(head);
-    let name = name.replacen("...", "", 1);
-    let name = name.trim();
+    if let Some(idx) = name.find("...") {
+        let without = format!("{}{}", &name[..idx], &name[idx + 3..]);
+        return valid_binding_name(without.trim())
+            .map(|name| std::borrow::Cow::Owned(name.to_string()));
+    }
+    valid_binding_name(name.trim()).map(std::borrow::Cow::Borrowed)
+}
+
+fn valid_binding_name(name: &str) -> Option<&str> {
     if !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_') {
-        Some(name.to_string())
+        Some(name)
     } else {
         None
     }
@@ -146,8 +152,9 @@ fn extract_rune_props(
     line_starts: &[usize],
     symbols: &mut Vec<ExtractedSymbol>,
 ) -> Result<()> {
-    let re = Regex::new(r"(?m)(?:let|const)\s*\{([^}]*)\}\s*(?::[^=]*?)?=\s*\$props\s*\(")
-        .map_err(|e| TraceError::Parse(format!("svelte props regex: {e}")))?;
+    let re =
+        regex_base::static_regex(r"(?m)(?:let|const)\s*\{([^}]*)\}\s*(?::[^=]*?)?=\s*\$props\s*\(")
+            .map_err(|e| TraceError::Parse(format!("svelte props regex: {e}")))?;
     let mut seen: std::collections::HashSet<String> =
         symbols.iter().map(|s| s.symbol_id.clone()).collect();
     let mut out = Vec::new();
@@ -156,10 +163,10 @@ fn extract_rune_props(
         let body = caps.get(1).expect("capture 1").as_str();
         let block_offset = whole.start() + whole.as_str().find('{').map(|i| i + 1).unwrap_or(0);
         for (text, offset) in split_top_level(body) {
-            let name = binding_name(&text);
-            let Some(name) = name.as_deref() else {
+            let Some(name) = binding_name(text) else {
                 continue;
             };
+            let name = name.as_ref();
             let symbol_id = trace_core::make_symbol_id(path, name, "property");
             if !seen.insert(symbol_id.clone()) {
                 continue;

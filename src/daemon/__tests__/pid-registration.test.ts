@@ -8,7 +8,9 @@ import { writeServerPidOffThread } from '../pid-registration.js';
 
 const dirs: string[] = [];
 afterEach(() => {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  for (const dir of dirs.splice(0)) {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  }
 });
 
 it('keeps the event loop responsive while several projects register against held writers', async () => {
@@ -47,3 +49,19 @@ it('keeps the event loop responsive while several projects register against held
     }
   }
 }, 10_000);
+
+it('terminates a PID registration worker that exceeds its timeout on a wedged DB', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'trace-pid-registration-timeout-'));
+  dirs.push(dir);
+  const dbPath = join(dir, 'project.db');
+  const db = new Database(dbPath);
+  db.pragma('journal_mode = WAL');
+  db.exec('CREATE TABLE server_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    await expect(writeServerPidOffThread(dbPath, 200)).rejects.toThrow(/timed out/);
+  } finally {
+    if (db.inTransaction) db.exec('ROLLBACK');
+    db.close();
+  }
+});

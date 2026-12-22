@@ -166,10 +166,18 @@ impl Tool for GetContextBundleTool {
         // Dependencies.
         let mut seen_dep_ids: HashSet<i64> = primary_internal_ids.iter().copied().collect();
         let mut dep_node_ids: Vec<i64> = Vec::new();
-        for node_id in &primary_node_ids {
-            for edge in store::get_outgoing_edges(conn, *node_id)? {
-                if IMPORT_EDGES.contains(&edge.edge_type_name.as_str()) {
-                    dep_node_ids.push(edge.target_node_id);
+        if !primary_node_ids.is_empty() {
+            let edges = store::get_outgoing_edges_for_types(conn, &primary_node_ids, IMPORT_EDGES)?;
+            let mut targets_by_source: HashMap<i64, Vec<i64>> = HashMap::new();
+            for edge in edges {
+                targets_by_source
+                    .entry(edge.source_node_id)
+                    .or_default()
+                    .push(edge.target_node_id);
+            }
+            for node_id in &primary_node_ids {
+                if let Some(targets) = targets_by_source.get(node_id) {
+                    dep_node_ids.extend(targets.iter().copied());
                 }
             }
         }
@@ -235,10 +243,19 @@ impl Tool for GetContextBundleTool {
         let mut caller_symbols: Vec<(SymbolRow, FileRow)> = Vec::new();
         if include_callers {
             let mut caller_node_ids: Vec<i64> = Vec::new();
-            for node_id in &primary_node_ids {
-                for edge in store::get_incoming_edges(conn, *node_id)? {
-                    if CALL_EDGES.contains(&edge.edge_type_name.as_str()) {
-                        caller_node_ids.push(edge.source_node_id);
+            if !primary_node_ids.is_empty() {
+                let edges =
+                    store::get_incoming_edges_for_types(conn, &primary_node_ids, CALL_EDGES)?;
+                let mut sources_by_target: HashMap<i64, Vec<i64>> = HashMap::new();
+                for edge in edges {
+                    sources_by_target
+                        .entry(edge.target_node_id)
+                        .or_default()
+                        .push(edge.source_node_id);
+                }
+                for node_id in &primary_node_ids {
+                    if let Some(sources) = sources_by_target.get(node_id) {
+                        caller_node_ids.extend(sources.iter().copied());
                     }
                 }
             }
@@ -318,27 +335,33 @@ impl Tool for GetContextBundleTool {
             }
         }
 
+        let primary_spans: Vec<Span<'_>> = primary_symbols
+            .iter()
+            .map(|(s, _)| Span {
+                file_id: s.file_id,
+                start: s.byte_start,
+                end: s.byte_end,
+                symbol_id: s.symbol_id.as_str(),
+            })
+            .collect();
         let primary_container: Vec<i64> = (0..primary_symbols.len())
-            .map(|i| container_index(&primary_symbols, i, Some(&elided_containers)))
+            .map(|i| container_index_by_span(&primary_spans, i, Some(&elided_containers)))
             .collect();
 
-        let mut emitted: Vec<(i64, i64, i64, String)> = Vec::new(); // (file_id, start, end, symbol_id)
+        let mut emitted: Vec<Span<'_>> =
+            Vec::with_capacity(primary_symbols.len() + dep_symbols.len() + caller_symbols.len());
         for (sym, _) in primary_symbols
             .iter()
             .chain(dep_symbols.iter())
             .chain(caller_symbols.iter())
         {
-            emitted.push((
-                sym.file_id,
-                sym.byte_start,
-                sym.byte_end,
-                sym.symbol_id.clone(),
-            ));
+            emitted.push(Span {
+                file_id: sym.file_id,
+                start: sym.byte_start,
+                end: sym.byte_end,
+                symbol_id: sym.symbol_id.as_str(),
+            });
         }
-        let primary_spans: Vec<(i64, i64, i64, String)> = primary_symbols
-            .iter()
-            .map(|(s, _)| (s.file_id, s.byte_start, s.byte_end, s.symbol_id.clone()))
-            .collect();
 
         let is_signature_only =
             |sym: &SymbolRow, file: &FileRow, i: usize, union_offset: usize| -> bool {
@@ -438,15 +461,18 @@ impl Tool for GetContextBundleTool {
         let mut dropped: HashSet<usize> = (0..primary_symbols.len())
             .filter(|i| primary_container[*i] >= 0)
             .collect();
-        let mut assembled = assemble_structured(
-            build_primary_items(&dropped, &mut cache),
-            dep_items.clone(),
-            caller_items.clone(),
-            Vec::new(),
+        let include_content = output_format.as_deref() == Some("markdown");
+        let primary_items = build_primary_items(&dropped, &mut cache);
+        let mut assembled = assemble_structured_borrowed(
+            &primary_items,
+            &dep_items,
+            &caller_items,
+            &[],
             budget as f64,
             None,
             allocation_priority,
             full_first,
+            include_content,
         );
 
         let ancestors_of = |i: usize| -> Vec<usize> {
@@ -491,15 +517,17 @@ impl Tool for GetContextBundleTool {
             for i in &outermost {
                 dropped.remove(i);
             }
-            assembled = assemble_structured(
-                build_primary_items(&dropped, &mut cache),
-                dep_items.clone(),
-                caller_items.clone(),
-                Vec::new(),
+            let primary_items = build_primary_items(&dropped, &mut cache);
+            assembled = assemble_structured_borrowed(
+                &primary_items,
+                &dep_items,
+                &caller_items,
+                &[],
                 budget as f64,
                 None,
                 allocation_priority,
                 full_first,
+                include_content,
             );
         }
 
@@ -638,43 +666,27 @@ impl Tool for GetContextBundleTool {
             .any(|o| o.get("reason").and_then(Value::as_str) == Some("budget"));
         let result_truncated = assembled.truncated || budget_dropped;
 
-        // Markdown content from the assembled result.
-        let content = if output_format.as_deref() == Some("markdown") {
+        // Markdown content from the assembled result (JSON output skips
+        // materializing `content` strings during assembly).
+        let content = if include_content {
             Some(render_structured_context(&assembled))
         } else {
             None
         };
 
-        // Handler enrichment: per-primary `_freshness` + `_meta`.
-        let mut primary_file_paths: Vec<String> = Vec::new();
-        for item in &primary_values {
-            if let Some(file) = item.get("file").and_then(Value::as_str) {
-                primary_file_paths.push(file.to_string());
-            }
+        // Handler enrichment: per-primary `_freshness` + `_meta`. Every
+        // primary value comes from `primary_symbols`, so map paths from those
+        // rows directly instead of re-querying files.
+        let mut file_by_path: HashMap<&str, &FileRow> = HashMap::new();
+        for (_, file) in &primary_symbols {
+            file_by_path.insert(file.path.as_str(), file);
         }
-        let unique_paths: Vec<String> = {
-            let mut seen = HashSet::new();
-            let mut out = Vec::new();
-            for p in &primary_file_paths {
-                if !p.is_empty() && seen.insert(p.clone()) {
-                    out.push(p.clone());
-                }
-            }
-            out
-        };
-        let file_rows = store::get_files_by_paths(conn, &unique_paths)?;
-        let file_map: HashMap<String, FileRow> =
-            file_rows.into_iter().map(|f| (f.path.clone(), f)).collect();
-        let mut freshness_by_path: HashMap<String, &'static str> = HashMap::new();
-        for p in &unique_paths {
-            let level = if let Some(row) = file_map.get(p) {
-                common::compute_file_freshness(&ctx.project_root, row)
-            } else if ctx.project_root.join(p).exists() {
-                "fresh"
-            } else {
-                "stale_index"
-            };
-            freshness_by_path.insert(p.clone(), level);
+        let mut freshness_by_path: HashMap<&str, &'static str> = HashMap::new();
+        for (path, file) in &file_by_path {
+            freshness_by_path.insert(
+                *path,
+                common::compute_file_freshness(&ctx.project_root, file),
+            );
         }
         let mut meta_value: Option<Value> = None;
         if !primary_values.is_empty() {
@@ -686,7 +698,10 @@ impl Tool for GetContextBundleTool {
                         .and_then(Value::as_str)
                         .unwrap_or("")
                         .to_string();
-                    let level = freshness_by_path.get(&path).copied().unwrap_or("fresh");
+                    let level = freshness_by_path
+                        .get(path.as_str())
+                        .copied()
+                        .unwrap_or("fresh");
                     levels.push(level);
                     map.insert("_freshness".into(), json!(level));
                 }
@@ -754,21 +769,29 @@ pub(crate) struct StructuredOutcome {
     pub(crate) truncated: bool,
 }
 
-fn assemble_context(items: Vec<CtxItem>, token_budget: i64, full_first: bool) -> AssembledOutcome {
-    let mut sorted = items;
-    sorted.sort_by(|a, b| {
+fn assemble_context(
+    mut items: Vec<&CtxItem>,
+    token_budget: i64,
+    full_first: bool,
+    include_content: bool,
+) -> AssembledOutcome {
+    items.sort_by(|a, b| {
         b.score
             .partial_cmp(&a.score)
             .unwrap_or(std::cmp::Ordering::Equal)
     });
     if full_first {
-        assemble_full_first(&sorted, token_budget)
+        assemble_full_first(&items, token_budget, include_content)
     } else {
-        assemble_greedy(&sorted, token_budget)
+        assemble_greedy(&items, token_budget, include_content)
     }
 }
 
-fn assemble_greedy(sorted: &[CtxItem], token_budget: i64) -> AssembledOutcome {
+fn assemble_greedy(
+    sorted: &[&CtxItem],
+    token_budget: i64,
+    include_content: bool,
+) -> AssembledOutcome {
     let mut result = Vec::new();
     let mut total_tokens = 0i64;
     let mut truncated = false;
@@ -778,7 +801,7 @@ fn assemble_greedy(sorted: &[CtxItem], token_budget: i64) -> AssembledOutcome {
             truncated = true;
             break;
         }
-        if let Some(assembled) = try_assemble(item, remaining) {
+        if let Some(assembled) = try_assemble(item, remaining, include_content) {
             total_tokens += assembled.tokens;
             result.push(assembled);
         } else {
@@ -794,17 +817,20 @@ fn assemble_greedy(sorted: &[CtxItem], token_budget: i64) -> AssembledOutcome {
 
 /// Two-pass packing: complete bodies first, then degraded stubs for what is
 /// left, preserving score order in the result.
-fn assemble_full_first(sorted: &[CtxItem], token_budget: i64) -> AssembledOutcome {
+fn assemble_full_first(
+    sorted: &[&CtxItem],
+    token_budget: i64,
+    include_content: bool,
+) -> AssembledOutcome {
     let mut chosen: Vec<Option<AssembledItem>> = (0..sorted.len()).map(|_| None).collect();
     let mut total_tokens = 0i64;
     let mut truncated = false;
 
     for (i, item) in sorted.iter().enumerate() {
-        if let Some(full) = try_full(item) {
-            if total_tokens + full.tokens <= token_budget {
-                total_tokens += full.tokens;
-                chosen[i] = Some(full);
-            }
+        let remaining = token_budget - total_tokens;
+        if let Some(full) = try_full_within(item, remaining, include_content) {
+            total_tokens += full.tokens;
+            chosen[i] = Some(full);
         }
     }
     for (i, item) in sorted.iter().enumerate() {
@@ -813,7 +839,7 @@ fn assemble_full_first(sorted: &[CtxItem], token_budget: i64) -> AssembledOutcom
         }
         let remaining = token_budget - total_tokens;
         let degraded = if remaining > 0 {
-            try_degraded(item, remaining)
+            try_degraded(item, remaining, include_content)
         } else {
             None
         };
@@ -831,10 +857,21 @@ fn assemble_full_first(sorted: &[CtxItem], token_budget: i64) -> AssembledOutcom
     }
 }
 
-fn try_full(item: &CtxItem) -> Option<AssembledItem> {
+const OMITTED_PREFIX: &str = "\n[body omitted — ";
+const OMITTED_SUFFIX: &str = " tokens, over this section's budget]";
+
+fn try_full_within(item: &CtxItem, remaining: i64, include_content: bool) -> Option<AssembledItem> {
     let source = item.source.as_deref().filter(|s| !s.is_empty())?;
-    let content = format!("{}\n{}", item.metadata, source);
-    let tokens = estimate_tokens(&content);
+    let units = common::utf16_len(&item.metadata) + 1 + common::utf16_len(source);
+    let tokens = common::tokens_for_units(units);
+    if tokens > remaining {
+        return None;
+    }
+    let content = if include_content {
+        format!("{}\n{}", item.metadata, source)
+    } else {
+        String::new()
+    };
     Some(AssembledItem {
         id: item.id.clone(),
         score: item.score,
@@ -844,18 +881,36 @@ fn try_full(item: &CtxItem) -> Option<AssembledItem> {
     })
 }
 
-fn try_degraded(item: &CtxItem, remaining: i64) -> Option<AssembledItem> {
+fn try_degraded(item: &CtxItem, remaining: i64, include_content: bool) -> Option<AssembledItem> {
     if let Some(signature) = item.signature.as_deref().filter(|s| !s.is_empty()) {
-        let omitted = match item.source.as_deref().filter(|s| !s.is_empty()) {
-            Some(source) => format!(
-                "\n[body omitted — {} tokens, over this section's budget]",
-                estimate_tokens(source)
-            ),
-            None => String::new(),
+        let body_tokens = item
+            .source
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .map(common::estimate_tokens);
+        let signature_units = common::utf16_len(signature);
+        let omitted_units = match body_tokens {
+            Some(t) => {
+                let digits = if t > 0 { t.ilog10() as usize + 1 } else { 1 };
+                common::utf16_len(OMITTED_PREFIX) + digits + common::utf16_len(OMITTED_SUFFIX)
+            }
+            None => 0,
         };
-        let content = format!("{}\n{}{}", item.metadata, signature, omitted);
-        let tokens = estimate_tokens(&content);
+        let tokens = common::tokens_for_units(
+            common::utf16_len(&item.metadata) + 1 + signature_units + omitted_units,
+        );
         if tokens <= remaining {
+            let content = if include_content {
+                match body_tokens {
+                    Some(t) => format!(
+                        "{}\n{}{}{}{}",
+                        item.metadata, signature, OMITTED_PREFIX, t, OMITTED_SUFFIX
+                    ),
+                    None => format!("{}\n{}", item.metadata, signature),
+                }
+            } else {
+                String::new()
+            };
             return Some(AssembledItem {
                 id: item.id.clone(),
                 score: item.score,
@@ -866,13 +921,17 @@ fn try_degraded(item: &CtxItem, remaining: i64) -> Option<AssembledItem> {
         }
     }
     if let Some(signature) = item.signature.as_deref().filter(|s| !s.is_empty()) {
-        let tokens = estimate_tokens(signature);
+        let tokens = common::tokens_for_units(common::utf16_len(signature));
         if tokens <= remaining {
             return Some(AssembledItem {
                 id: item.id.clone(),
                 score: item.score,
                 detail: "signature_only".into(),
-                content: signature.to_string(),
+                content: if include_content {
+                    signature.to_string()
+                } else {
+                    String::new()
+                },
                 tokens,
             });
         }
@@ -880,32 +939,34 @@ fn try_degraded(item: &CtxItem, remaining: i64) -> Option<AssembledItem> {
     None
 }
 
-fn try_assemble(item: &CtxItem, remaining: i64) -> Option<AssembledItem> {
-    if let Some(full) = try_full(item) {
-        if full.tokens <= remaining {
-            return Some(full);
-        }
-    }
-    try_degraded(item, remaining)
+fn try_assemble(item: &CtxItem, remaining: i64, include_content: bool) -> Option<AssembledItem> {
+    try_full_within(item, remaining, include_content)
+        .or_else(|| try_degraded(item, remaining, include_content))
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn assemble_structured(
-    primary: Vec<CtxItem>,
-    dependencies: Vec<CtxItem>,
-    callers: Vec<CtxItem>,
-    type_context: Vec<CtxItem>,
+fn assemble_structured_refs(
+    primary: &[CtxItem],
+    dependencies: &[CtxItem],
+    callers: &[CtxItem],
+    type_context: &[CtxItem],
     total_budget: f64,
     weights: Option<(f64, f64, f64, f64)>,
     priority: bool,
     full_first: bool,
+    include_content: bool,
 ) -> StructuredOutcome {
     if priority {
         let mut remaining = total_budget.max(0.0) as i64;
         let mut total_tokens = 0i64;
         let mut truncated = false;
-        let mut take = |items: Vec<CtxItem>| -> Vec<AssembledItem> {
-            let outcome = assemble_context(items, remaining, full_first);
+        let mut take = |items: &[CtxItem]| -> Vec<AssembledItem> {
+            let outcome = assemble_context(
+                items.iter().collect(),
+                remaining,
+                full_first,
+                include_content,
+            );
             remaining -= outcome.total_tokens;
             total_tokens += outcome.total_tokens;
             truncated = truncated || outcome.truncated;
@@ -951,10 +1012,30 @@ pub(crate) fn assemble_structured(
         }
     }
     let budget_for = |idx: usize| -> i64 { (total_budget * effective[idx]).floor() as i64 };
-    let primary_result = assemble_context(primary, budget_for(0), full_first);
-    let deps_result = assemble_context(dependencies, budget_for(1), full_first);
-    let callers_result = assemble_context(callers, budget_for(2), full_first);
-    let type_result = assemble_context(type_context, budget_for(3), full_first);
+    let primary_result = assemble_context(
+        primary.iter().collect(),
+        budget_for(0),
+        full_first,
+        include_content,
+    );
+    let deps_result = assemble_context(
+        dependencies.iter().collect(),
+        budget_for(1),
+        full_first,
+        include_content,
+    );
+    let callers_result = assemble_context(
+        callers.iter().collect(),
+        budget_for(2),
+        full_first,
+        include_content,
+    );
+    let type_result = assemble_context(
+        type_context.iter().collect(),
+        budget_for(3),
+        full_first,
+        include_content,
+    );
     StructuredOutcome {
         total_tokens: primary_result.total_tokens
             + deps_result.total_tokens
@@ -969,6 +1050,56 @@ pub(crate) fn assemble_structured(
         callers: callers_result.items,
         type_context: type_result.items,
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+#[cfg(test)]
+pub(crate) fn assemble_structured(
+    primary: Vec<CtxItem>,
+    dependencies: Vec<CtxItem>,
+    callers: Vec<CtxItem>,
+    type_context: Vec<CtxItem>,
+    total_budget: f64,
+    weights: Option<(f64, f64, f64, f64)>,
+    priority: bool,
+    full_first: bool,
+) -> StructuredOutcome {
+    assemble_structured_refs(
+        &primary,
+        &dependencies,
+        &callers,
+        &type_context,
+        total_budget,
+        weights,
+        priority,
+        full_first,
+        true,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn assemble_structured_borrowed(
+    primary: &[CtxItem],
+    dependencies: &[CtxItem],
+    callers: &[CtxItem],
+    type_context: &[CtxItem],
+    total_budget: f64,
+    weights: Option<(f64, f64, f64, f64)>,
+    priority: bool,
+    full_first: bool,
+    include_content: bool,
+) -> StructuredOutcome {
+    assemble_structured_refs(
+        primary,
+        dependencies,
+        callers,
+        type_context,
+        total_budget,
+        weights,
+        priority,
+        full_first,
+        include_content,
+    )
 }
 
 fn render_structured_context(result: &StructuredOutcome) -> String {
@@ -1035,7 +1166,7 @@ fn read_symbol_cached(
     if file.gitignored != 0 {
         return Some("[gitignored]".to_string());
     }
-    Some(trace_store::offset::slice_utf16_source(
+    Some(resolve::slice_utf16_source_fast(
         buf,
         sym.byte_start,
         sym.byte_end,
@@ -1049,18 +1180,21 @@ fn is_whole_file_container(sym: &SymbolRow) -> bool {
     let Some(raw) = sym.metadata.as_deref() else {
         return false;
     };
+    if !raw.contains("synthetic") {
+        return false;
+    }
     serde_json::from_str::<Value>(raw)
         .ok()
         .and_then(|v| v.get("synthetic").and_then(Value::as_bool))
         == Some(true)
 }
 
-fn contains_any(sym: &SymbolRow, others: &[(i64, i64, i64, String)]) -> bool {
-    others.iter().any(|(file_id, start, end, other_id)| {
-        *file_id == sym.file_id
-            && *other_id != sym.symbol_id
-            && sym.byte_start <= *start
-            && sym.byte_end >= *end
+fn contains_any(sym: &SymbolRow, others: &[Span<'_>]) -> bool {
+    others.iter().any(|other| {
+        other.file_id == sym.file_id
+            && other.symbol_id != sym.symbol_id.as_str()
+            && sym.byte_start <= other.start
+            && sym.byte_end >= other.end
     })
 }
 
@@ -1081,28 +1215,19 @@ fn is_whole_file_wrapper(sym: &SymbolRow, file: &FileRow) -> bool {
         || file.language.as_deref() == Some("markdown")
 }
 
-fn container_index(
-    entries: &[(SymbolRow, FileRow)],
-    i: usize,
-    skip: Option<&HashSet<usize>>,
-) -> i64 {
-    let spans: Vec<(i64, i64, i64, String)> = entries
-        .iter()
-        .map(|(s, _)| (s.file_id, s.byte_start, s.byte_end, s.symbol_id.clone()))
-        .collect();
-    container_index_by_span(&spans, i, skip)
+struct Span<'a> {
+    file_id: i64,
+    start: i64,
+    end: i64,
+    symbol_id: &'a str,
 }
 
-fn container_index_by_span(
-    entries: &[(i64, i64, i64, String)],
-    i: usize,
-    skip: Option<&HashSet<usize>>,
-) -> i64 {
-    let (e_file, e_start, e_end, _e_id) = &entries[i];
+fn container_index_by_span(entries: &[Span<'_>], i: usize, skip: Option<&HashSet<usize>>) -> i64 {
+    let e = &entries[i];
     let mut best: i64 = -1;
     let mut best_span = i64::MAX;
-    for (j, (o_file, o_start, o_end, _)) in entries.iter().enumerate() {
-        if j == i || o_file != e_file {
+    for (j, o) in entries.iter().enumerate() {
+        if j == i || o.file_id != e.file_id {
             continue;
         }
         if let Some(skip) = skip {
@@ -1110,14 +1235,14 @@ fn container_index_by_span(
                 continue;
             }
         }
-        if o_start > e_start || o_end < e_end {
+        if o.start > e.start || o.end < e.end {
             continue;
         }
-        let same_span = o_start == e_start && o_end == e_end;
+        let same_span = o.start == e.start && o.end == e.end;
         if same_span && j > i {
             continue;
         }
-        let span = o_end - o_start;
+        let span = o.end - o.start;
         if span < best_span {
             best = j as i64;
             best_span = span;
@@ -1135,4 +1260,434 @@ fn bundle_item_value(sym: &SymbolRow, file: &FileRow, detail: &str) -> Value {
     m.insert("line".into(), json!(sym.line_start));
     m.insert("detail".into(), json!(detail));
     Value::Object(m)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tools::navigation::common;
+
+    fn item(
+        id: &str,
+        score: f64,
+        metadata: &str,
+        source: Option<&str>,
+        signature: Option<&str>,
+    ) -> CtxItem {
+        CtxItem {
+            id: id.to_string(),
+            score,
+            source: source.map(str::to_string),
+            signature: signature.map(str::to_string),
+            metadata: metadata.to_string(),
+        }
+    }
+
+    fn ref_try_full(item: &CtxItem) -> Option<AssembledItem> {
+        let source = item.source.as_deref().filter(|s| !s.is_empty())?;
+        let content = format!("{}\n{}", item.metadata, source);
+        let tokens = common::estimate_tokens(&content);
+        Some(AssembledItem {
+            id: item.id.clone(),
+            score: item.score,
+            detail: "full".into(),
+            content,
+            tokens,
+        })
+    }
+
+    fn ref_try_degraded(item: &CtxItem, remaining: i64) -> Option<AssembledItem> {
+        if let Some(signature) = item.signature.as_deref().filter(|s| !s.is_empty()) {
+            let omitted = match item.source.as_deref().filter(|s| !s.is_empty()) {
+                Some(source) => format!(
+                    "\n[body omitted — {} tokens, over this section's budget]",
+                    common::estimate_tokens(source)
+                ),
+                None => String::new(),
+            };
+            let content = format!("{}\n{}{}", item.metadata, signature, omitted);
+            let tokens = common::estimate_tokens(&content);
+            if tokens <= remaining {
+                return Some(AssembledItem {
+                    id: item.id.clone(),
+                    score: item.score,
+                    detail: "no_source".into(),
+                    content,
+                    tokens,
+                });
+            }
+        }
+        if let Some(signature) = item.signature.as_deref().filter(|s| !s.is_empty()) {
+            let tokens = common::estimate_tokens(signature);
+            if tokens <= remaining {
+                return Some(AssembledItem {
+                    id: item.id.clone(),
+                    score: item.score,
+                    detail: "signature_only".into(),
+                    content: signature.to_string(),
+                    tokens,
+                });
+            }
+        }
+        None
+    }
+
+    fn ref_try_assemble(item: &CtxItem, remaining: i64) -> Option<AssembledItem> {
+        if let Some(full) = ref_try_full(item) {
+            if full.tokens <= remaining {
+                return Some(full);
+            }
+        }
+        ref_try_degraded(item, remaining)
+    }
+
+    fn ref_assemble_context(
+        items: Vec<CtxItem>,
+        token_budget: i64,
+        full_first: bool,
+    ) -> AssembledOutcome {
+        let mut sorted = items;
+        sorted.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        let mut result = Vec::new();
+        let mut total_tokens = 0i64;
+        let mut truncated = false;
+        if full_first {
+            let mut chosen: Vec<Option<AssembledItem>> = (0..sorted.len()).map(|_| None).collect();
+            for (i, item) in sorted.iter().enumerate() {
+                if let Some(full) = ref_try_full(item) {
+                    if total_tokens + full.tokens <= token_budget {
+                        total_tokens += full.tokens;
+                        chosen[i] = Some(full);
+                    }
+                }
+            }
+            for (i, item) in sorted.iter().enumerate() {
+                if chosen[i].is_some() {
+                    continue;
+                }
+                let remaining = token_budget - total_tokens;
+                let degraded = if remaining > 0 {
+                    ref_try_degraded(item, remaining)
+                } else {
+                    None
+                };
+                if let Some(degraded) = degraded {
+                    total_tokens += degraded.tokens;
+                    chosen[i] = Some(degraded);
+                } else {
+                    truncated = true;
+                }
+            }
+            result = chosen.into_iter().flatten().collect();
+        } else {
+            for item in sorted {
+                let remaining = token_budget - total_tokens;
+                if remaining <= 0 {
+                    truncated = true;
+                    break;
+                }
+                if let Some(assembled) = ref_try_assemble(&item, remaining) {
+                    total_tokens += assembled.tokens;
+                    result.push(assembled);
+                } else {
+                    truncated = true;
+                }
+            }
+        }
+        AssembledOutcome {
+            items: result,
+            total_tokens,
+            truncated,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn ref_assemble_structured(
+        primary: Vec<CtxItem>,
+        dependencies: Vec<CtxItem>,
+        callers: Vec<CtxItem>,
+        type_context: Vec<CtxItem>,
+        total_budget: f64,
+        weights: Option<(f64, f64, f64, f64)>,
+        priority: bool,
+        full_first: bool,
+    ) -> StructuredOutcome {
+        if priority {
+            let mut remaining = total_budget.max(0.0) as i64;
+            let mut total_tokens = 0i64;
+            let mut truncated = false;
+            let mut take = |items: Vec<CtxItem>| -> Vec<AssembledItem> {
+                let outcome = ref_assemble_context(items, remaining, full_first);
+                remaining -= outcome.total_tokens;
+                total_tokens += outcome.total_tokens;
+                truncated = truncated || outcome.truncated;
+                outcome.items
+            };
+            let primary_items = take(primary);
+            let dep_items = take(dependencies);
+            let caller_items = take(callers);
+            let type_items = take(type_context);
+            return StructuredOutcome {
+                primary: primary_items,
+                dependencies: dep_items,
+                callers: caller_items,
+                type_context: type_items,
+                total_tokens,
+                truncated,
+            };
+        }
+        let (wp, wd, wc, wt) = weights.unwrap_or((0.4, 0.3, 0.2, 0.1));
+        let weights = [wp, wd, wc, wt];
+        let counts = [
+            primary.len(),
+            dependencies.len(),
+            callers.len(),
+            type_context.len(),
+        ];
+        let mut surplus_weight = 0.0;
+        let mut active_weight = 0.0;
+        for i in 0..4 {
+            if counts[i] == 0 {
+                surplus_weight += weights[i];
+            } else {
+                active_weight += weights[i];
+            }
+        }
+        let mut effective = [0.0f64; 4];
+        for i in 0..4 {
+            if counts[i] == 0 {
+                effective[i] = 0.0;
+            } else if active_weight > 0.0 {
+                effective[i] = weights[i] + surplus_weight * (weights[i] / active_weight);
+            }
+        }
+        let budget_for = |idx: usize| -> i64 { (total_budget * effective[idx]).floor() as i64 };
+        let primary_result = ref_assemble_context(primary, budget_for(0), full_first);
+        let deps_result = ref_assemble_context(dependencies, budget_for(1), full_first);
+        let callers_result = ref_assemble_context(callers, budget_for(2), full_first);
+        let type_result = ref_assemble_context(type_context, budget_for(3), full_first);
+        StructuredOutcome {
+            total_tokens: primary_result.total_tokens
+                + deps_result.total_tokens
+                + callers_result.total_tokens
+                + type_result.total_tokens,
+            truncated: primary_result.truncated
+                || deps_result.truncated
+                || callers_result.truncated
+                || type_result.truncated,
+            primary: primary_result.items,
+            dependencies: deps_result.items,
+            callers: callers_result.items,
+            type_context: type_result.items,
+        }
+    }
+
+    fn assert_items_match(label: &str, expected: &[AssembledItem], actual: &[AssembledItem]) {
+        assert_eq!(expected.len(), actual.len(), "{label}: item count");
+        for (e, a) in expected.iter().zip(actual.iter()) {
+            assert_eq!(e.id, a.id, "{label}: id order");
+            assert_eq!(e.score, a.score, "{label}: score");
+            assert_eq!(e.detail, a.detail, "{label}: detail for {}", e.id);
+            assert_eq!(e.tokens, a.tokens, "{label}: tokens for {}", e.id);
+            assert_eq!(e.content, a.content, "{label}: content for {}", e.id);
+        }
+    }
+
+    fn assert_outcomes_match(
+        label: &str,
+        expected: &StructuredOutcome,
+        actual: &StructuredOutcome,
+    ) {
+        assert_eq!(expected.total_tokens, actual.total_tokens, "{label}: total");
+        assert_eq!(expected.truncated, actual.truncated, "{label}: truncated");
+        assert_items_match(
+            &format!("{label}:primary"),
+            &expected.primary,
+            &actual.primary,
+        );
+        assert_items_match(
+            &format!("{label}:deps"),
+            &expected.dependencies,
+            &actual.dependencies,
+        );
+        assert_items_match(
+            &format!("{label}:callers"),
+            &expected.callers,
+            &actual.callers,
+        );
+        assert_items_match(
+            &format!("{label}:types"),
+            &expected.type_context,
+            &actual.type_context,
+        );
+    }
+
+    #[test]
+    fn budgeted_assembly_matches_eager_reference_across_budgets_and_orderings() {
+        let primary = vec![
+            item(
+                "a::Alpha#class",
+                1.0,
+                "[class] mod::Alpha — src/a.ts",
+                Some("export class Alpha {\n  run() { return 1; }\n}\n"),
+                Some("export class Alpha"),
+            ),
+            item(
+                "src/uni.ts::greet#function",
+                0.99,
+                "[function] mod::greet — src/uni.ts",
+                Some("export async function greet() { return 'héllo 😀 中文'; }\n"),
+                Some("export async function greet()"),
+            ),
+            item(
+                "b::Beta#method",
+                0.98,
+                "[method] mod::Beta::go — src/b.ts",
+                None,
+                Some("go(): void"),
+            ),
+            item(
+                "c::Gamma#class",
+                0.97,
+                "[class] mod::Gamma — src/c.ts",
+                Some(""),
+                Some("export class Gamma"),
+            ),
+        ];
+        let dependencies = vec![
+            item(
+                "dep::One#function",
+                0.8,
+                "[function] dep::One — src/dep1.ts",
+                Some("export function one() {\n  return 1;\n}\n"),
+                Some("export function one()"),
+            ),
+            item(
+                "dep::Two#function",
+                0.795,
+                "[function] dep::Two — src/dep2.ts",
+                None,
+                None,
+            ),
+        ];
+        let callers = vec![item(
+            "caller::Three#function",
+            0.6,
+            "[function] caller::Three — src/caller.ts",
+            Some("export function three() { one(); }\n"),
+            Some("export function three()"),
+        )];
+        let type_context = vec![item(
+            "type::T#interface",
+            0.5,
+            "[interface] type::T — src/t.ts",
+            Some("export interface T { id: string }\n"),
+            None,
+        )];
+
+        for priority in [true, false] {
+            for full_first in [true, false] {
+                for budget in [0.0, 1.0, 5.0, 10.0, 25.0, 50.0, 100.0, 250.0, 500.0, 1000.0] {
+                    let label =
+                        format!("priority={priority} full_first={full_first} budget={budget}");
+                    let expected = ref_assemble_structured(
+                        primary.clone(),
+                        dependencies.clone(),
+                        callers.clone(),
+                        type_context.clone(),
+                        budget,
+                        None,
+                        priority,
+                        full_first,
+                    );
+                    let actual = assemble_structured(
+                        primary.clone(),
+                        dependencies.clone(),
+                        callers.clone(),
+                        type_context.clone(),
+                        budget,
+                        None,
+                        priority,
+                        full_first,
+                    );
+                    assert_outcomes_match(&label, &expected, &actual);
+
+                    let borrowed = assemble_structured_borrowed(
+                        &primary,
+                        &dependencies,
+                        &callers,
+                        &type_context,
+                        budget,
+                        None,
+                        priority,
+                        full_first,
+                        false,
+                    );
+                    for items in [
+                        &borrowed.primary,
+                        &borrowed.dependencies,
+                        &borrowed.callers,
+                        &borrowed.type_context,
+                    ] {
+                        assert!(
+                            items.iter().all(|i| i.content.is_empty()),
+                            "{label}: JSON-only assembly must not materialize content"
+                        );
+                    }
+                    assert_eq!(expected.total_tokens, borrowed.total_tokens, "{label}");
+                    assert_eq!(expected.truncated, borrowed.truncated, "{label}");
+                    let sections = [
+                        (&expected.primary, &borrowed.primary),
+                        (&expected.dependencies, &borrowed.dependencies),
+                        (&expected.callers, &borrowed.callers),
+                        (&expected.type_context, &borrowed.type_context),
+                    ];
+                    for (exp, act) in sections {
+                        assert_eq!(exp.len(), act.len(), "{label}: section len");
+                        for (e, a) in exp.iter().zip(act.iter()) {
+                            assert_eq!(e.id, a.id, "{label}: order");
+                            assert_eq!(e.detail, a.detail, "{label}: detail");
+                            assert_eq!(e.tokens, a.tokens, "{label}: tokens");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn score_order_is_preserved_for_equal_scores() {
+        let items = vec![
+            item("first", 0.5, "m1", Some("body one"), None),
+            item("second", 0.5, "m2", Some("body two"), None),
+            item("third", 0.9, "m3", Some("body three"), None),
+        ];
+        let outcome = assemble_structured(
+            items.clone(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            10_000.0,
+            None,
+            true,
+            true,
+        );
+        let ids: Vec<&str> = outcome.primary.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, vec!["third", "first", "second"]);
+        let reference = ref_assemble_structured(
+            items,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            10_000.0,
+            None,
+            true,
+            true,
+        );
+        assert_outcomes_match("equal-score", &reference, &outcome);
+    }
 }

@@ -9,90 +9,58 @@
 //! indentation are exposed: the TS tools call `encode(payload)` without custom
 //! options (see `src/tools/_common/output-format.ts`).
 
+use std::fmt::Write as _;
+
 use serde_json::{Map, Value};
 
 /// Encode a JSON value into a TOON string.
 pub fn encode(input: &Value) -> String {
-    let mut lines: Vec<String> = Vec::new();
+    let mut out = String::with_capacity(256);
+    encode_into(input, &mut out);
+    out
+}
+
+/// Append TOON encoding of `input` into `out` (clearing any prior contents).
+/// Streaming into one caller-owned buffer avoids per-line `String` allocations
+/// and intermediate primitive vectors.
+pub(crate) fn encode_into(input: &Value, out: &mut String) {
+    out.clear();
     match input {
         // TS encodeJsonValue special-cases a BOM-prefixed root string by
         // quoting it, because the BOM is otherwise a legal unquoted token.
         Value::String(s) if s.starts_with('\u{FEFF}') => {
-            lines.push(format!("\"{}\"", escape_string(s)));
+            out.push('"');
+            escape_string_into(s, out);
+            out.push('"');
         }
-        _ if is_encodable_primitive(input) => {
-            let token = encode_primitive(input);
-            if !token.is_empty() {
-                lines.push(token);
-            }
+        v if is_encodable_primitive(v) => {
+            push_primitive(out, input);
         }
-        Value::Array(items) => encode_array_lines(None, items, 0, &mut lines),
+        Value::Array(items) => encode_array_lines(None, items, 0, out),
         Value::Object(obj) => {
             if let Some(fields) = extract_keyed_tabular_fields(obj) {
-                encode_keyed_object_lines(None, obj, &fields, 0, &mut lines);
+                encode_keyed_object_lines(None, obj, &fields, 0, out);
             } else {
-                encode_object_lines(obj, 0, &mut lines);
+                encode_object_lines(obj, 0, out);
             }
         }
         // Unreachable: null/bool/number/string are primitives handled above.
         _ => {}
     }
-    lines.join("\n")
 }
 
 /// JS `String(number)` for a JSON number (what `encodePrimitive` emits).
 pub fn format_json_number(number: &serde_json::Number) -> String {
-    if number.is_i64() {
-        return number.as_i64().unwrap_or(0).to_string();
-    }
-    if number.is_u64() {
-        return number.as_u64().unwrap_or(0).to_string();
-    }
-    format_js_number(number.as_f64().unwrap_or(0.0))
+    let mut out = String::with_capacity(32);
+    push_json_number(&mut out, number);
+    out
 }
 
 /// Format an `f64` exactly like ECMAScript `Number.prototype.toString()`
 /// (finite values only; non-finite JSON numbers cannot exist).
 pub fn format_js_number(value: f64) -> String {
-    if !value.is_finite() {
-        return "null".to_string();
-    }
-    if value == 0.0 {
-        return "0".to_string();
-    }
-    let negative = value.is_sign_negative();
-    let abs = value.abs();
-    // Rust's LowerExp uses the shortest round-tripping digit string, the same
-    // digit sequence ECMAScript requires before its decimal/exponent layout
-    // rules. Example: 1.5 -> "1.5e0", 123.0 -> "1.23e2".
-    let exp_repr = format!("{abs:e}");
-    let (mantissa, exp_part) = exp_repr.split_once('e').unwrap_or((exp_repr.as_str(), "0"));
-    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
-    let exp: i32 = exp_part.parse().unwrap_or(0);
-    let k = digits.len() as i32;
-    let n = exp + 1;
-
-    let mut out = if k <= n && n <= 21 {
-        let mut s = digits;
-        s.push_str(&"0".repeat((n - k) as usize));
-        s
-    } else if 0 < n && n <= 21 {
-        let split = n as usize;
-        format!("{}.{}", &digits[..split], &digits[split..])
-    } else if -6 < n && n <= 0 {
-        format!("0.{}{}", "0".repeat((-n) as usize), digits)
-    } else {
-        let e = n - 1;
-        let sign = if e >= 0 { "+" } else { "-" };
-        if k == 1 {
-            format!("{}e{}{}", digits, sign, e.abs())
-        } else {
-            format!("{}.{}e{}{}", &digits[..1], &digits[1..], sign, e.abs())
-        }
-    };
-    if negative {
-        out.insert(0, '-');
-    }
+    let mut out = String::with_capacity(32);
+    push_js_number(&mut out, value);
     out
 }
 
@@ -105,48 +73,172 @@ fn is_encodable_primitive(value: &Value) -> bool {
     )
 }
 
-fn encode_primitive(value: &Value) -> String {
+fn push_primitive(out: &mut String, value: &Value) {
     match value {
-        Value::Null => "null".to_string(),
-        Value::Bool(b) => b.to_string(),
-        Value::Number(n) => format_json_number(n),
-        Value::String(s) => encode_string_literal(s),
-        _ => String::new(),
+        Value::Null => out.push_str("null"),
+        Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        Value::Number(n) => push_json_number(out, n),
+        Value::String(s) => push_string_literal(out, s),
+        _ => {}
     }
 }
 
-fn encode_string_literal(value: &str) -> String {
+fn push_json_number(out: &mut String, number: &serde_json::Number) {
+    if number.is_i64() {
+        let _ = write!(out, "{}", number.as_i64().unwrap_or(0));
+        return;
+    }
+    if number.is_u64() {
+        let _ = write!(out, "{}", number.as_u64().unwrap_or(0));
+        return;
+    }
+    push_js_number(out, number.as_f64().unwrap_or(0.0));
+}
+
+/// Small stack-allocated formatting sink so number layout never allocates on
+/// the heap per value.
+struct StackBuf {
+    buf: [u8; 64],
+    len: usize,
+}
+
+impl std::fmt::Write for StackBuf {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        let bytes = s.as_bytes();
+        if self.len + bytes.len() > self.buf.len() {
+            return Err(std::fmt::Error);
+        }
+        self.buf[self.len..self.len + bytes.len()].copy_from_slice(bytes);
+        self.len += bytes.len();
+        Ok(())
+    }
+}
+
+fn push_js_number(out: &mut String, value: f64) {
+    if !value.is_finite() {
+        out.push_str("null");
+        return;
+    }
+    if value == 0.0 {
+        out.push('0');
+        return;
+    }
+    let negative = value.is_sign_negative();
+    let abs = value.abs();
+    // Rust's LowerExp uses the shortest round-tripping digit string, the same
+    // digit sequence ECMAScript requires before its decimal/exponent layout
+    // rules. Example: 1.5 -> "1.5e0", 123.0 -> "1.23e2".
+    let mut exp_buf = StackBuf {
+        buf: [0; 64],
+        len: 0,
+    };
+    if write!(&mut exp_buf, "{abs:e}").is_err() {
+        out.push_str("null");
+        return;
+    }
+    let exp_repr = match std::str::from_utf8(&exp_buf.buf[..exp_buf.len]) {
+        Ok(s) => s,
+        Err(_) => return,
+    };
+    let (mantissa, exp_part) = exp_repr.split_once('e').unwrap_or((exp_repr, "0"));
+    let mut digits_buf = [0u8; 32];
+    let mut k = 0usize;
+    for b in mantissa.bytes() {
+        if b != b'.' && k < digits_buf.len() {
+            digits_buf[k] = b;
+            k += 1;
+        }
+    }
+    let exp: i32 = exp_part.parse().unwrap_or(0);
+    let k_i32 = k as i32;
+    let n = exp + 1;
+
+    if negative {
+        out.push('-');
+    }
+    const ZEROS: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+    let digits = &digits_buf[..k];
+    // Digits are ASCII '0'..'9' produced by LowerExp.
+    let push_digits = |out: &mut String, slice: &[u8]| {
+        if let Ok(s) = std::str::from_utf8(slice) {
+            out.push_str(s);
+        }
+    };
+
+    if k_i32 <= n && n <= 21 {
+        push_digits(out, digits);
+        out.push_str(&ZEROS[..(n - k_i32) as usize]);
+    } else if 0 < n && n <= 21 {
+        let split = n as usize;
+        push_digits(out, &digits[..split]);
+        out.push('.');
+        push_digits(out, &digits[split..]);
+    } else if -6 < n && n <= 0 {
+        out.push_str("0.");
+        out.push_str(&ZEROS[..(-n) as usize]);
+        push_digits(out, digits);
+    } else {
+        let e = n - 1;
+        if k == 1 {
+            push_digits(out, digits);
+        } else {
+            push_digits(out, &digits[..1]);
+            out.push('.');
+            push_digits(out, &digits[1..]);
+        }
+        out.push('e');
+        if e >= 0 {
+            out.push('+');
+        } else {
+            out.push('-');
+        }
+        let _ = write!(out, "{}", e.abs());
+    }
+}
+
+fn push_string_literal(out: &mut String, value: &str) {
     if is_safe_unquoted(value) {
-        value.to_string()
+        out.push_str(value);
     } else {
-        format!("\"{}\"", escape_string(value))
+        out.push('"');
+        escape_string_into(value, out);
+        out.push('"');
     }
 }
 
-fn encode_key(key: &str) -> String {
+fn push_key(out: &mut String, key: &str) {
     if is_valid_unquoted_key(key) {
-        key.to_string()
+        out.push_str(key);
     } else {
-        format!("\"{}\"", escape_string(key))
+        out.push('"');
+        escape_string_into(key, out);
+        out.push('"');
     }
 }
 
 fn is_valid_unquoted_key(key: &str) -> bool {
-    let mut chars = key.chars();
-    let Some(first) = chars.next() else {
+    let bytes = key.as_bytes();
+    let Some(&first) = bytes.first() else {
         return false;
     };
-    if !(first.is_ascii_alphabetic() || first == '_') {
+    if !(first.is_ascii_alphabetic() || first == b'_') {
         return false;
     }
-    chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
+    bytes[1..]
+        .iter()
+        .all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'.')
 }
 
 fn is_safe_unquoted(value: &str) -> bool {
-    if value.is_empty() {
+    let bytes = value.as_bytes();
+    let Some(&first) = bytes.first() else {
+        return false;
+    };
+    if first == b' ' || first == b'\t' || first == b'-' || first == b'#' {
         return false;
     }
-    if value.starts_with([' ', '\t']) || value.ends_with([' ', '\t']) {
+    let last = bytes[bytes.len() - 1];
+    if last == b' ' || last == b'\t' {
         return false;
     }
     if matches!(value, "true" | "false" | "null") {
@@ -155,21 +247,12 @@ fn is_safe_unquoted(value: &str) -> bool {
     if is_numeric_like(value) {
         return false;
     }
-    if value.contains(':')
-        || value.contains('"')
-        || value.contains('\\')
-        || value.chars().any(|c| matches!(c, '[' | ']' | '{' | '}'))
-    {
-        return false;
-    }
-    if value.chars().any(|c| (c as u32) <= 0x1F) {
-        return false;
-    }
-    if value.contains(',') {
-        return false;
-    }
-    if value.starts_with('-') || value.starts_with('#') {
-        return false;
+    // ASCII punctuation and C0 control bytes never appear inside UTF-8
+    // multi-byte sequences, so a single byte pass is exact and branch-light.
+    for &b in bytes {
+        if matches!(b, b':' | b'"' | b'\\' | b'[' | b']' | b'{' | b'}' | b',') || b <= 0x1F {
+            return false;
+        }
     }
     true
 }
@@ -214,50 +297,65 @@ fn is_numeric_like(value: &str) -> bool {
     i == bytes.len()
 }
 
-fn escape_string(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for c in value.chars() {
-        match c {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) <= 0x1F => {
-                out.push_str(&format!("\\u{:04x}", c as u32));
+fn escape_string_into(value: &str, out: &mut String) {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let bytes = value.as_bytes();
+    let mut start = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'\\' || b == b'"' || b < 0x20 {
+            if start < i {
+                out.push_str(&value[start..i]);
             }
-            c => out.push(c),
+            match b {
+                b'\\' => out.push_str("\\\\"),
+                b'"' => out.push_str("\\\""),
+                b'\n' => out.push_str("\\n"),
+                b'\r' => out.push_str("\\r"),
+                b'\t' => out.push_str("\\t"),
+                _ => {
+                    out.push_str("\\u00");
+                    out.push(HEX[(b >> 4) as usize] as char);
+                    out.push(HEX[(b & 0x0F) as usize] as char);
+                }
+            }
+            i += 1;
+            start = i;
+        } else {
+            i += 1;
         }
     }
-    out
+    if start < bytes.len() {
+        out.push_str(&value[start..]);
+    }
 }
 
 // ── Tabular classification ───────────────────────────────────────────────
 
 #[derive(Debug, Clone)]
-struct FieldNode {
-    name: String,
-    children: Option<Vec<FieldNode>>,
+struct FieldNode<'a> {
+    name: &'a str,
+    children: Option<Vec<FieldNode<'a>>>,
 }
 
-fn classify_column(name: &str, values: &[&Value]) -> Option<FieldNode> {
-    if values.iter().all(|v| is_encodable_primitive(v)) {
+fn classify_column<'a>(name: &'a str, rows: &[&'a Map<String, Value>]) -> Option<FieldNode<'a>> {
+    if rows.iter().all(|row| is_encodable_primitive(&row[name])) {
         return Some(FieldNode {
-            name: name.to_string(),
+            name,
             children: None,
         });
     }
-    let objects: Option<Vec<&Map<String, Value>>> = values
-        .iter()
-        .map(|v| match v {
-            Value::Object(obj) if !obj.is_empty() => Some(obj),
-            _ => None,
-        })
-        .collect();
-    let objects = objects?;
+    let mut objects: Vec<&'a Map<String, Value>> = Vec::with_capacity(rows.len());
+    for row in rows {
+        match &row[name] {
+            Value::Object(obj) if !obj.is_empty() => objects.push(obj),
+            _ => return None,
+        }
+    }
     let children = extract_tabular_fields(&objects)?;
     Some(FieldNode {
-        name: name.to_string(),
+        name,
         children: Some(children),
     })
 }
@@ -265,142 +363,149 @@ fn classify_column(name: &str, values: &[&Value]) -> Option<FieldNode> {
 /// `extractTabularFields`: returns field nodes when every row has the same
 /// field names and each column is primitive or recursively uniform nested
 /// objects. The first row's field order defines the column order.
-fn extract_tabular_fields(rows: &[&Map<String, Value>]) -> Option<Vec<FieldNode>> {
-    let first = rows.first()?;
+fn extract_tabular_fields<'a>(rows: &[&'a Map<String, Value>]) -> Option<Vec<FieldNode<'a>>> {
+    let first: &'a Map<String, Value> = *rows.first()?;
     if first.is_empty() {
         return None;
     }
-    let first_keys: Vec<&String> = first.keys().collect();
     for row in rows {
-        if row.len() != first_keys.len() {
+        if row.len() != first.len() {
             return None;
         }
-        for key in &first_keys {
+        for key in first.keys() {
             if !row.contains_key(key.as_str()) {
                 return None;
             }
         }
     }
-    let mut fields = Vec::with_capacity(first_keys.len());
-    for key in &first_keys {
-        let values: Vec<&Value> = rows.iter().map(|row| &row[key.as_str()]).collect();
-        fields.push(classify_column(key.as_str(), &values)?);
+    let mut fields = Vec::with_capacity(first.len());
+    for key in first.keys() {
+        fields.push(classify_column(key.as_str(), rows)?);
     }
     Some(fields)
 }
 
-fn extract_keyed_tabular_fields(value: &Map<String, Value>) -> Option<Vec<FieldNode>> {
-    let entry_values: Vec<&Value> = value.values().collect();
-    if entry_values.len() < 2 {
+fn extract_keyed_tabular_fields(value: &Map<String, Value>) -> Option<Vec<FieldNode<'_>>> {
+    if value.len() < 2 {
         return None;
     }
-    let objects: Option<Vec<&Map<String, Value>>> = entry_values
-        .iter()
-        .map(|v| match v {
-            Value::Object(obj) if !obj.is_empty() => Some(obj),
-            _ => None,
-        })
-        .collect();
-    let objects = objects?;
-    extract_tabular_fields(&objects)
-}
-
-fn collect_row_leaves(row: &Map<String, Value>, fields: &[FieldNode], leaves: &mut Vec<Value>) {
-    for field in fields {
-        let Some(value) = row.get(&field.name) else {
-            continue;
-        };
-        if let Some(children) = &field.children {
-            if let Value::Object(obj) = value {
-                collect_row_leaves(obj, children, leaves);
-            }
-        } else {
-            leaves.push(value.clone());
+    let mut objects: Vec<&Map<String, Value>> = Vec::with_capacity(value.len());
+    for v in value.values() {
+        match v {
+            Value::Object(obj) if !obj.is_empty() => objects.push(obj),
+            _ => return None,
         }
     }
-}
-
-fn encode_and_join_primitives(values: &[Value]) -> String {
-    values
-        .iter()
-        .map(encode_primitive)
-        .collect::<Vec<_>>()
-        .join(",")
-}
-
-fn collect_row_values(row: &Map<String, Value>, fields: &[FieldNode]) -> Vec<Value> {
-    let mut leaves = Vec::new();
-    collect_row_leaves(row, fields, &mut leaves);
-    leaves
+    extract_tabular_fields(&objects)
 }
 
 // ── Headers / lines ──────────────────────────────────────────────────────
 
-fn format_field_segment(fields: &[FieldNode]) -> String {
-    fields
-        .iter()
-        .map(|field| {
-            let mut part = encode_key(&field.name);
-            if let Some(children) = &field.children {
-                part.push('{');
-                part.push_str(&format_field_segment(children));
-                part.push('}');
-            }
-            part
-        })
-        .collect::<Vec<_>>()
-        .join(",")
+fn line_start(out: &mut String, depth: usize) {
+    if !out.is_empty() {
+        out.push('\n');
+    }
+    for _ in 0..depth {
+        out.push_str("  ");
+    }
 }
 
-fn format_header(
+fn write_field_segment(out: &mut String, fields: &[FieldNode<'_>]) {
+    for (i, field) in fields.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        push_key(out, field.name);
+        if let Some(children) = &field.children {
+            out.push('{');
+            write_field_segment(out, children);
+            out.push('}');
+        }
+    }
+}
+
+fn write_header(
+    out: &mut String,
     length: usize,
     key: Option<&str>,
-    fields: Option<&[FieldNode]>,
+    fields: Option<&[FieldNode<'_>]>,
     keyed: bool,
-) -> String {
-    let mut header = String::new();
+) {
     if let Some(key) = key {
-        header.push_str(&encode_key(key));
+        push_key(out, key);
     }
-    header.push('[');
-    header.push_str(&length.to_string());
+    out.push('[');
+    let _ = write!(out, "{length}");
     if keyed {
-        header.push(':');
+        out.push(':');
     }
-    header.push(']');
+    out.push(']');
     if let Some(fields) = fields {
-        header.push('{');
-        header.push_str(&format_field_segment(fields));
-        header.push('}');
+        out.push('{');
+        write_field_segment(out, fields);
+        out.push('}');
     }
-    header.push(':');
-    header
+    out.push(':');
 }
 
-fn indented_line(depth: usize, content: &str) -> String {
-    format!("{}{}", "  ".repeat(depth), content)
+fn write_joined_primitives(out: &mut String, values: &[Value]) {
+    for (i, value) in values.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        push_primitive(out, value);
+    }
 }
 
-fn indented_list_item(depth: usize, content: &str) -> String {
-    indented_line(depth, &format!("- {content}"))
+fn write_inline_array_line(out: &mut String, values: &[Value], prefix: Option<&str>) {
+    write_header(out, values.len(), prefix, None, false);
+    if !values.is_empty() {
+        out.push(' ');
+        write_joined_primitives(out, values);
+    }
+}
+
+/// Writes primitive leaves directly, emitting commas strictly between emitted
+/// values (matching `collect_row_leaves` + `join(",")`).
+fn write_row_leaves(
+    out: &mut String,
+    row: &Map<String, Value>,
+    fields: &[FieldNode<'_>],
+    wrote_any: &mut bool,
+) {
+    for field in fields {
+        let Some(value) = row.get(field.name) else {
+            continue;
+        };
+        if let Some(children) = &field.children {
+            if let Value::Object(obj) = value {
+                write_row_leaves(out, obj, children, wrote_any);
+            }
+        } else {
+            if *wrote_any {
+                out.push(',');
+            }
+            *wrote_any = true;
+            push_primitive(out, value);
+        }
+    }
 }
 
 // ── Encoders (mirror src/encode/encoders.ts) ─────────────────────────────
 
-fn encode_object_lines(value: &Map<String, Value>, depth: usize, out: &mut Vec<String>) {
+fn encode_object_lines(value: &Map<String, Value>, depth: usize, out: &mut String) {
     for (key, val) in value {
         encode_key_value_pair_lines(key, val, depth, out);
     }
 }
 
-fn encode_key_value_pair_lines(key: &str, value: &Value, depth: usize, out: &mut Vec<String>) {
-    let encoded_key = encode_key(key);
+fn encode_key_value_pair_lines(key: &str, value: &Value, depth: usize, out: &mut String) {
     match value {
         v if is_encodable_primitive(v) => {
-            out.push(indented_line(
-                depth,
-                &format!("{encoded_key}: {}", encode_primitive(v)),
-            ));
+            line_start(out, depth);
+            push_key(out, key);
+            out.push_str(": ");
+            push_primitive(out, v);
         }
         Value::Array(items) => encode_array_lines(Some(key), items, depth, out),
         Value::Object(obj) => {
@@ -408,7 +513,9 @@ fn encode_key_value_pair_lines(key: &str, value: &Value, depth: usize, out: &mut
                 encode_keyed_object_lines(Some(key), obj, &fields, depth, out);
                 return;
             }
-            out.push(indented_line(depth, &format!("{encoded_key}:")));
+            line_start(out, depth);
+            push_key(out, key);
+            out.push(':');
             if !obj.is_empty() {
                 encode_object_lines(obj, depth + 1, out);
             }
@@ -420,52 +527,47 @@ fn encode_key_value_pair_lines(key: &str, value: &Value, depth: usize, out: &mut
 fn encode_keyed_object_lines(
     key: Option<&str>,
     value: &Map<String, Value>,
-    fields: &[FieldNode],
+    fields: &[FieldNode<'_>],
     depth: usize,
-    out: &mut Vec<String>,
+    out: &mut String,
 ) {
-    out.push(indented_line(
-        depth,
-        &format_header(value.len(), key, Some(fields), true),
-    ));
+    line_start(out, depth);
+    write_header(out, value.len(), key, Some(fields), true);
     encode_keyed_entry_rows_lines(value, fields, depth + 1, out);
 }
 
 fn encode_keyed_entry_rows_lines(
     entries: &Map<String, Value>,
-    fields: &[FieldNode],
+    fields: &[FieldNode<'_>],
     depth: usize,
-    out: &mut Vec<String>,
+    out: &mut String,
 ) {
     for (entry_key, entry_value) in entries {
-        let leaves = match entry_value {
-            Value::Object(obj) => collect_row_values(obj, fields),
-            _ => Vec::new(),
-        };
-        out.push(indented_line(
-            depth,
-            &format!(
-                "{}: {}",
-                encode_key(entry_key),
-                encode_and_join_primitives(&leaves)
-            ),
-        ));
+        line_start(out, depth);
+        push_key(out, entry_key);
+        out.push_str(": ");
+        if let Value::Object(obj) = entry_value {
+            let mut wrote_any = false;
+            write_row_leaves(out, obj, fields, &mut wrote_any);
+        }
     }
 }
 
-fn encode_array_lines(key: Option<&str>, value: &[Value], depth: usize, out: &mut Vec<String>) {
+fn encode_array_lines(key: Option<&str>, value: &[Value], depth: usize, out: &mut String) {
     if value.is_empty() {
-        out.push(indented_line(
-            depth,
-            &match key {
-                Some(key) => format!("{}: []", encode_key(key)),
-                None => "[]".to_string(),
-            },
-        ));
+        line_start(out, depth);
+        match key {
+            Some(key) => {
+                push_key(out, key);
+                out.push_str(": []");
+            }
+            None => out.push_str("[]"),
+        }
         return;
     }
     if value.iter().all(is_encodable_primitive) {
-        out.push(indented_line(depth, &encode_inline_array_line(value, key)));
+        line_start(out, depth);
+        write_inline_array_line(out, value, key);
         return;
     }
     if value.iter().all(Value::is_array)
@@ -494,57 +596,43 @@ fn encode_array_of_arrays_as_list_items_lines(
     prefix: Option<&str>,
     values: &[Value],
     depth: usize,
-    out: &mut Vec<String>,
+    out: &mut String,
 ) {
-    out.push(indented_line(
-        depth,
-        &format_header(values.len(), prefix, None, false),
-    ));
+    line_start(out, depth);
+    write_header(out, values.len(), prefix, None, false);
     for item in values {
         if let Some(arr) = item.as_array() {
             if arr.iter().all(is_encodable_primitive) {
-                out.push(indented_list_item(
-                    depth + 1,
-                    &encode_inline_array_line(arr, None),
-                ));
+                line_start(out, depth + 1);
+                out.push_str("- ");
+                write_inline_array_line(out, arr, None);
             }
         }
-    }
-}
-
-fn encode_inline_array_line(values: &[Value], prefix: Option<&str>) -> String {
-    let header = format_header(values.len(), prefix, None, false);
-    let joined = encode_and_join_primitives(values);
-    if values.is_empty() {
-        header
-    } else {
-        format!("{header} {joined}")
     }
 }
 
 fn encode_array_of_objects_as_tabular_lines(
     prefix: Option<&str>,
     rows: &[&Map<String, Value>],
-    fields: &[FieldNode],
+    fields: &[FieldNode<'_>],
     depth: usize,
-    out: &mut Vec<String>,
+    out: &mut String,
 ) {
-    out.push(indented_line(
-        depth,
-        &format_header(rows.len(), prefix, Some(fields), false),
-    ));
+    line_start(out, depth);
+    write_header(out, rows.len(), prefix, Some(fields), false);
     write_tabular_rows_lines(rows, fields, depth + 1, out);
 }
 
 fn write_tabular_rows_lines(
     rows: &[&Map<String, Value>],
-    fields: &[FieldNode],
+    fields: &[FieldNode<'_>],
     depth: usize,
-    out: &mut Vec<String>,
+    out: &mut String,
 ) {
     for row in rows {
-        let leaves = collect_row_values(row, fields);
-        out.push(indented_line(depth, &encode_and_join_primitives(&leaves)));
+        line_start(out, depth);
+        let mut wrote_any = false;
+        write_row_leaves(out, row, fields, &mut wrote_any);
     }
 }
 
@@ -552,33 +640,31 @@ fn encode_mixed_array_as_list_items_lines(
     prefix: Option<&str>,
     items: &[Value],
     depth: usize,
-    out: &mut Vec<String>,
+    out: &mut String,
 ) {
-    out.push(indented_line(
-        depth,
-        &format_header(items.len(), prefix, None, false),
-    ));
+    line_start(out, depth);
+    write_header(out, items.len(), prefix, None, false);
     for item in items {
         encode_list_item_value_lines(item, depth + 1, out);
     }
 }
 
-fn encode_list_item_value_lines(value: &Value, depth: usize, out: &mut Vec<String>) {
+fn encode_list_item_value_lines(value: &Value, depth: usize, out: &mut String) {
     match value {
         v if is_encodable_primitive(v) => {
-            out.push(indented_list_item(depth, &encode_primitive(v)));
+            line_start(out, depth);
+            out.push_str("- ");
+            push_primitive(out, v);
         }
         Value::Array(items) => {
             if items.iter().all(is_encodable_primitive) {
-                out.push(indented_list_item(
-                    depth,
-                    &encode_inline_array_line(items, None),
-                ));
+                line_start(out, depth);
+                out.push_str("- ");
+                write_inline_array_line(out, items, None);
             } else {
-                out.push(indented_list_item(
-                    depth,
-                    &format_header(items.len(), None, None, false),
-                ));
+                line_start(out, depth);
+                out.push_str("- ");
+                write_header(out, items.len(), None, None, false);
                 for item in items {
                     encode_list_item_value_lines(item, depth + 1, out);
                 }
@@ -589,31 +675,39 @@ fn encode_list_item_value_lines(value: &Value, depth: usize, out: &mut Vec<Strin
     }
 }
 
-fn encode_object_as_list_item_lines(obj: &Map<String, Value>, depth: usize, out: &mut Vec<String>) {
+fn encode_rest_entries<'a, I: Iterator<Item = (&'a String, &'a Value)>>(
+    rest: I,
+    depth: usize,
+    out: &mut String,
+) {
+    for (key, val) in rest {
+        encode_key_value_pair_lines(key, val, depth, out);
+    }
+}
+
+fn encode_object_as_list_item_lines(obj: &Map<String, Value>, depth: usize, out: &mut String) {
     if obj.is_empty() {
-        out.push(indented_line(depth, "-"));
+        line_start(out, depth);
+        out.push('-');
         return;
     }
-    let entries: Vec<(&String, &Value)> = obj.iter().collect();
-    let (first_key, first_value) = entries[0];
-    let rest_entries = &entries[1..];
+    let mut entries = obj.iter();
+    let Some((first_key, first_value)) = entries.next() else {
+        return;
+    };
+    let has_rest = entries.len() > 0;
 
     if let Value::Array(items) = first_value {
         if items.iter().all(Value::is_object) {
             let rows: Vec<&Map<String, Value>> =
                 items.iter().filter_map(Value::as_object).collect();
             if let Some(fields) = extract_tabular_fields(&rows) {
-                out.push(indented_list_item(
-                    depth,
-                    &format_header(items.len(), Some(first_key), Some(&fields), false),
-                ));
+                line_start(out, depth);
+                out.push_str("- ");
+                write_header(out, items.len(), Some(first_key), Some(&fields), false);
                 write_tabular_rows_lines(&rows, &fields, depth + 2, out);
-                if !rest_entries.is_empty() {
-                    let rest: Map<String, Value> = rest_entries
-                        .iter()
-                        .map(|(k, v)| ((*k).clone(), (*v).clone()))
-                        .collect();
-                    encode_object_lines(&rest, depth + 1, out);
+                if has_rest {
+                    encode_rest_entries(obj.iter().skip(1), depth + 1, out);
                 }
                 return;
             }
@@ -622,53 +716,46 @@ fn encode_object_as_list_item_lines(obj: &Map<String, Value>, depth: usize, out:
 
     if let Value::Object(first_obj) = first_value {
         if let Some(fields) = extract_keyed_tabular_fields(first_obj) {
-            out.push(indented_list_item(
-                depth,
-                &format_header(first_obj.len(), Some(first_key), Some(&fields), true),
-            ));
+            line_start(out, depth);
+            out.push_str("- ");
+            write_header(out, first_obj.len(), Some(first_key), Some(&fields), true);
             encode_keyed_entry_rows_lines(first_obj, &fields, depth + 2, out);
-            if !rest_entries.is_empty() {
-                let rest: Map<String, Value> = rest_entries
-                    .iter()
-                    .map(|(k, v)| ((*k).clone(), (*v).clone()))
-                    .collect();
-                encode_object_lines(&rest, depth + 1, out);
+            if has_rest {
+                encode_rest_entries(obj.iter().skip(1), depth + 1, out);
             }
             return;
         }
     }
 
-    let encoded_key = encode_key(first_key);
     match first_value {
         v if is_encodable_primitive(v) => {
-            out.push(indented_list_item(
-                depth,
-                &format!("{encoded_key}: {}", encode_primitive(v)),
-            ));
+            line_start(out, depth);
+            out.push_str("- ");
+            push_key(out, first_key);
+            out.push_str(": ");
+            push_primitive(out, v);
         }
         Value::Array(items) => {
+            line_start(out, depth);
+            out.push_str("- ");
+            push_key(out, first_key);
             if items.is_empty() {
-                out.push(indented_list_item(depth, &format!("{encoded_key}: []")));
+                out.push_str(": []");
             } else if items.iter().all(is_encodable_primitive) {
-                out.push(indented_list_item(
-                    depth,
-                    &format!("{encoded_key}{}", encode_inline_array_line(items, None)),
-                ));
+                // No colon before the inline array header, matching TS.
+                write_inline_array_line(out, items, None);
             } else {
-                out.push(indented_list_item(
-                    depth,
-                    &format!(
-                        "{encoded_key}{}",
-                        format_header(items.len(), None, None, false)
-                    ),
-                ));
+                write_header(out, items.len(), None, None, false);
                 for item in items {
                     encode_list_item_value_lines(item, depth + 2, out);
                 }
             }
         }
         Value::Object(first_obj) => {
-            out.push(indented_list_item(depth, &format!("{encoded_key}:")));
+            line_start(out, depth);
+            out.push_str("- ");
+            push_key(out, first_key);
+            out.push(':');
             if !first_obj.is_empty() {
                 encode_object_lines(first_obj, depth + 2, out);
             }
@@ -676,15 +763,10 @@ fn encode_object_as_list_item_lines(obj: &Map<String, Value>, depth: usize, out:
         _ => {}
     }
 
-    if !rest_entries.is_empty() {
-        let rest: Map<String, Value> = rest_entries
-            .iter()
-            .map(|(k, v)| ((*k).clone(), (*v).clone()))
-            .collect();
-        encode_object_lines(&rest, depth + 1, out);
+    if has_rest {
+        encode_rest_entries(obj.iter().skip(1), depth + 1, out);
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -773,5 +855,52 @@ mod tests {
         assert_eq!(format_js_number(0.0), "0");
         assert_eq!(format_js_number(-0.0), "0");
         assert_eq!(format_js_number(123456789.12345679), "123456789.12345679");
+    }
+}
+
+#[cfg(test)]
+mod extra_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn list_item_no_colon_inline_array_matches_ts_quirk() {
+        let payload = json!([{ "tags": ["a", "b"], "k": 1 }]);
+        assert_eq!(encode(&payload), "[1]:\n  - tags[2]: a,b\n    k: 1");
+    }
+
+    #[test]
+    fn empty_nested_array_in_list_item_uses_inline_empty_header_quirk() {
+        // `encode_list_item_value_lines` on an empty array checks
+        // `all(is_encodable_primitive)` (true on empty) before empty-header
+        // special-casing, matching the reference encoder.
+        let payload = json!({ "arr": [[1, [2]], []] });
+        let out = encode(&payload);
+        assert!(out.starts_with("arr[2]:"), "{out}");
+        assert!(out.contains("- [0]:"), "{out}");
+    }
+
+    #[test]
+    fn nested_tabular_fields_borrowed_and_written() {
+        let payload = json!([
+            { "meta": { "a": 1, "b": "x" }, "id": 10 },
+            { "meta": { "a": 2, "b": "y" }, "id": 20 }
+        ]);
+        assert_eq!(encode(&payload), "[2]{meta{a,b},id}:\n  1,x,10\n  2,y,20");
+    }
+
+    #[test]
+    fn control_chars_and_unicode_escape_exact() {
+        let mut s = String::new();
+        for c in 0u32..0x20 {
+            s.push(char::from_u32(c).unwrap());
+        }
+        s.push_str("ü✓\"\\");
+        let payload = json!({ "v": s });
+        let out = encode(&payload);
+        assert!(out.contains("\\u0000\\u0001"), "{out}");
+        assert!(out.contains("\\n"), "{out}");
+        assert!(out.contains("\\u001f"), "{out}");
+        assert!(out.ends_with(r#"ü✓\"\\""#), "{out}");
     }
 }

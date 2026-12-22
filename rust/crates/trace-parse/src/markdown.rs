@@ -33,7 +33,7 @@ impl LanguagePlugin for MarkdownPlugin {
         let line_starts = line_index(source);
         let basename = markdown_basename(path);
 
-        let frontmatter_re = Regex::new(r"(?s)\A---\r?\n(.*?)\r?\n---\r?\n")
+        let frontmatter_re = regex_base::static_regex(r"(?s)\A---\r?\n(.*?)\r?\n---\r?\n")
             .map_err(|e| TraceError::Parse(format!("frontmatter regex: {e}")))?;
         let (frontmatter, body_offset, body) = match frontmatter_re.captures(source) {
             Some(caps) => {
@@ -259,8 +259,9 @@ impl LanguagePlugin for MarkdownPlugin {
     }
 }
 
-fn compile(pattern: &str) -> Result<Regex> {
-    Regex::new(pattern).map_err(|e| TraceError::Parse(format!("markdown regex {pattern:?}: {e}")))
+fn compile(pattern: &'static str) -> Result<&'static Regex> {
+    regex_base::static_regex(pattern)
+        .map_err(|e| TraceError::Parse(format!("markdown regex {pattern:?}: {e}")))
 }
 
 fn markdown_basename(path: &str) -> String {
@@ -271,19 +272,25 @@ fn markdown_basename(path: &str) -> String {
     }
 }
 
-fn mask_code_blocks(source: &str) -> String {
-    let Ok(re) = Regex::new(r"(?ms)^```.*?^```") else {
-        return source.to_string();
+fn mask_code_blocks(source: &str) -> std::borrow::Cow<'_, str> {
+    let Ok(re) = regex_base::static_regex(r"(?ms)^```.*?^```") else {
+        return std::borrow::Cow::Borrowed(source);
     };
-    let mut bytes = source.as_bytes().to_vec();
+    let mut bytes: Option<Vec<u8>> = None;
     for m in re.find_iter(source) {
-        for b in &mut bytes[m.start()..m.end()] {
+        let buf = bytes.get_or_insert_with(|| source.as_bytes().to_vec());
+        for b in &mut buf[m.start()..m.end()] {
             if *b != b'\n' {
                 *b = b' ';
             }
         }
     }
-    String::from_utf8(bytes).unwrap_or_else(|_| source.to_string())
+    match bytes {
+        None => std::borrow::Cow::Borrowed(source),
+        Some(bytes) => {
+            std::borrow::Cow::Owned(String::from_utf8(bytes).unwrap_or_else(|_| source.to_string()))
+        }
+    }
 }
 
 enum YamlScalar {
@@ -637,18 +644,18 @@ fn derive_signature(fm: Option<&Value>, body: &str) -> String {
             return title.chars().take(200).collect();
         }
     }
-    if let Ok(re) = Regex::new(r"(?m)^#[ \t]+(.+)") {
+    if let Ok(re) = regex_base::static_regex(r"(?m)^#[ \t]+(.+)") {
         if let Some(caps) = re.captures(body) {
             if let Some(heading) = caps.get(1) {
                 return heading.as_str().trim().chars().take(200).collect();
             }
         }
     }
-    let first_para = Regex::new(r"\n{2,}")
+    let first_para = regex_base::static_regex(r"\n{2,}")
         .ok()
         .and_then(|re| re.split(body.trim()).next().map(|s| s.trim().to_string()))
         .unwrap_or_default();
-    let collapsed = Regex::new(r"\s+")
+    let collapsed = regex_base::static_regex(r"\s+")
         .map(|re| re.replace_all(&first_para, " ").to_string())
         .unwrap_or(first_para);
     collapsed.chars().take(160).collect()

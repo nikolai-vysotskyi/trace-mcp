@@ -60,8 +60,9 @@ impl LanguagePlugin for RustPlugin {
         extractor.walk_top_level(root);
         extractor.collect_imports(root, false);
 
+        let symbol_index = util::EnclosingSymbolIndex::new(&extractor.symbols, FUNCTION_KINDS);
         let mut calls = Vec::new();
-        walk_calls(root, source, &extractor.symbols, &mut calls);
+        walk_calls(root, source, &symbol_index, &mut calls);
 
         Ok(ParsedFile {
             symbols: extractor.symbols,
@@ -720,31 +721,31 @@ fn first_line_trimmed(node: Node, source: &str) -> Option<String> {
     }
 }
 
-fn walk_calls(node: Node, source: &str, symbols: &[ExtractedSymbol], calls: &mut Vec<CallSite>) {
-    if node.kind() == "call_expression" {
-        if let Some(function) = node.child_by_field_name("function") {
-            let callee = callee_name(function, source, 0);
-            util::push_call(
-                calls,
-                symbols,
-                FUNCTION_KINDS,
-                node.start_byte(),
-                node.start_position().row as i64 + 1,
-                callee.as_deref(),
-            );
-        }
-    }
-    {
-        let mut cursor = node.walk();
-        for child in node.named_children(&mut cursor) {
-            {
-                walk_calls(child, source, symbols, calls);
+fn walk_calls(
+    root: Node,
+    source: &str,
+    symbol_index: &util::EnclosingSymbolIndex,
+    calls: &mut Vec<CallSite>,
+) {
+    let mut cursor = root.walk();
+    util::walk_named(root, &mut cursor, |node, _ancestors| {
+        if node.kind() == "call_expression" {
+            if let Some(function) = node.child_by_field_name("function") {
+                let callee = callee_name(function, source, 0);
+                util::push_call_indexed(
+                    calls,
+                    symbol_index,
+                    node.start_byte(),
+                    node.start_position().row as i64 + 1,
+                    callee,
+                );
             }
         }
-    }
+        true
+    });
 }
 
-fn callee_name(node: Node, source: &str, depth: usize) -> Option<String> {
+fn callee_name<'a>(node: Node<'_>, source: &'a str, depth: usize) -> Option<&'a str> {
     if depth > 4 {
         return None;
     }
@@ -754,7 +755,7 @@ fn callee_name(node: Node, source: &str, depth: usize) -> Option<String> {
             if text.is_empty() {
                 None
             } else {
-                Some(text.to_string())
+                Some(text)
             }
         }
         "field_expression" => node

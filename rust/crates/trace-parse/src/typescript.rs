@@ -294,7 +294,7 @@ impl<'a> Extractor<'a> {
         parent: Option<&ParentCtx>,
         parent_node: Option<Node<'a>>,
     ) -> Option<ParentCtx> {
-        let name = util::declaration_name(node, self.source)?;
+        let name = util::declaration_name_by_id(node, self.fields.name, self.source)?;
         let symbol_id = match parent {
             Some(p) if p.is_class => {
                 trace_core::make_member_symbol_id(self.path, &p.name, name, kind)
@@ -369,7 +369,7 @@ impl<'a> Extractor<'a> {
         parent_node: Node<'a>,
     ) -> Option<ParentCtx> {
         let p = parent?;
-        let name = util::declaration_name(node, self.source)?;
+        let name = util::declaration_name_by_id(node, self.fields.name, self.source)?;
         let symbol_id = trace_core::make_member_symbol_id(self.path, &p.name, name, kind);
         let fqn = if p.fqn.is_empty() {
             name.to_string()

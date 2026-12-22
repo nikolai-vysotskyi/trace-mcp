@@ -447,6 +447,39 @@ jobs:
           fi
           echo "SIGNING_KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
 
+      # The app's staged server payload embeds the Rust engine for each target
+      # architecture (packages/app/scripts/stage-server.mjs). Build it here so
+      # the beforePack hook can stage it, and sign it with the same Developer ID
+      # keychain the app bundle uses; a hardened-runtime binary without a
+      # secure timestamp fails Gatekeeper. TRACE_MCP_REQUIRE_RUST=1 on the
+      # packaging step turns a missing binary into a failed build rather than
+      # silently shipping a TS-only payload.
+      - name: Build and sign Rust engine binaries
+        run: |
+          set -euo pipefail
+          if ! command -v cargo >/dev/null 2>&1; then
+            echo "::error::cargo is not preinstalled on this runner image; pin a toolchain action by full commit SHA" >&2
+            exit 1
+          fi
+          KEYCHAIN="$SIGNING_KEYCHAIN"
+          IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN" | awk '/Developer ID Application/ { print $2; exit }')
+          if [ -z "$IDENTITY" ]; then
+            echo "::error::no Developer ID Application identity in the imported certificate"
+            exit 1
+          fi
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          for spec in "aarch64-apple-darwin darwin-arm64" "x86_64-apple-darwin darwin-x64"; do
+            set -- $spec
+            TRIPLE="$1"
+            LABEL="$2"
+            cargo build --manifest-path rust/Cargo.toml --release --locked -p trace-cli --bin trace --target "$TRIPLE"
+            OUT="build/rust-binaries/$LABEL/trace-mcp"
+            mkdir -p "$(dirname "$OUT")"
+            cp "rust/target/$TRIPLE/release/trace" "$OUT"
+            chmod 755 "$OUT"
+            node scripts/sign-rust.mjs --file "$OUT" --identity "$IDENTITY" --keychain "$KEYCHAIN"
+          done
+
       # Sign + notarize (TRA-436). The certificate never leaves this job; it
       # reaches the job only because the job declares `environment: apple-signing`
       # above, and only on a protected branch. electron-builder reads
@@ -460,6 +493,8 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          TRACE_MCP_RUST_BINARIES_DIR: ${{ github.workspace }}/build/rust-binaries
+          TRACE_MCP_REQUIRE_RUST: '1'
         run: pnpm exec electron-builder --mac --arm64 --x64 --publish never
 
       # electron-builder notarizes the .app in `afterSign` and only then
@@ -640,6 +675,20 @@ jobs:
         working-directory: packages/app
         run: pnpm install --frozen-lockfile
 
+      - name: Build Rust engine binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v cargo >/dev/null 2>&1; then
+            echo "::error::cargo is not preinstalled on this runner image; pin a toolchain action by full commit SHA" >&2
+            exit 1
+          fi
+          rustup target add x86_64-pc-windows-msvc
+          cargo build --manifest-path rust/Cargo.toml --release --locked -p trace-cli --bin trace --target x86_64-pc-windows-msvc
+          OUT="build/rust-binaries/win32-x64/trace-mcp.exe"
+          mkdir -p "$(dirname "$OUT")"
+          cp "rust/target/x86_64-pc-windows-msvc/release/trace.exe" "$OUT"
+
       - name: Generate icons (including .ico for Windows)
         working-directory: packages/app
         run: node scripts/gen-app-icon.mjs
@@ -661,6 +710,9 @@ jobs:
 
       - name: Package with electron-builder
         working-directory: packages/app
+        env:
+          TRACE_MCP_RUST_BINARIES_DIR: ${{ github.workspace }}/build/rust-binaries
+          TRACE_MCP_REQUIRE_RUST: '1'
         run: pnpm exec electron-builder --win --x64 --publish never
 
       # electron-updater is the Windows update mechanism (TRA-360) and it is

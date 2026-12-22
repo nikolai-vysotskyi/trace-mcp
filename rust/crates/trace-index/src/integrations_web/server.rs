@@ -7,12 +7,12 @@
 //! module / DI / gateway / microservice edge resolution and its declared-vs-
 //! emitted gaps (guards/pipes/interceptors are declared but never emitted).
 
+use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 use regex::Regex;
 use serde_json::{json, Map, Value};
 use trace_core::Language;
-use trace_store::Store;
 
 use super::model::{Endpoint, FileExtraction, WebEdge, WebRoute};
 use super::ResolveCtx;
@@ -567,84 +567,116 @@ fn symbol_endpoint(sym: &trace_core::SymbolRow) -> Endpoint {
 }
 
 pub fn resolve_nestjs(ctx: &ResolveCtx) -> Vec<WebEdge> {
-    let store: &Store = ctx.store;
+    resolve_nestjs_scoped(ctx, None, None)
+}
+
+/// Scoped NestJS resolution: `cross_scope` gates module/DI edges (whose targets
+/// come from global FQN/class maps) and `self_scope` gates gateway/microservice
+/// self-loops (`None` = all TypeScript files).
+pub(crate) fn resolve_nestjs_scoped(
+    ctx: &ResolveCtx,
+    cross_scope: Option<&HashSet<i64>>,
+    self_scope: Option<&HashSet<i64>>,
+) -> Vec<WebEdge> {
+    let store = ctx.store;
     let mut edges = Vec::new();
 
+    let ts_ids: Vec<i64> = ctx
+        .files
+        .iter()
+        .filter(|f| f.language.as_deref() == Some("typescript"))
+        .map(|f| f.id)
+        .collect();
+    ctx.preload_symbols(&ts_ids);
+
     // class name → symbol (last wins over all TS files, matching TS map).
-    let mut class_by_name: std::collections::HashMap<String, trace_core::SymbolRow> =
-        std::collections::HashMap::new();
+    let mut class_by_name: HashMap<String, trace_core::SymbolRow> = HashMap::new();
     for file in ctx.files {
         if file.language.as_deref() != Some("typescript") {
             continue;
         }
-        if let Ok(symbols) = store.get_symbols_by_file(file.id) {
-            for sym in symbols {
-                if sym.kind == "class" {
-                    class_by_name.insert(sym.name.clone(), sym);
-                }
+        for sym in ctx.symbols_for(file.id).iter() {
+            if sym.kind == "class" {
+                class_by_name.insert(sym.name.clone(), sym.clone());
             }
         }
     }
 
-    let resolve = |name: &str| -> Option<trace_core::SymbolRow> {
-        if let Ok(found) = store.find_symbols_by_fqn(name) {
-            if let Some(first) = found.into_iter().next() {
-                return Some(first);
-            }
+    let mut fqn_cache: HashMap<String, Option<trace_core::SymbolRow>> = HashMap::new();
+    let mut resolve = |name: &str| -> Option<trace_core::SymbolRow> {
+        if let Some(cached) = fqn_cache.get(name) {
+            return cached.clone();
         }
-        class_by_name.get(name).cloned()
+        let found = store
+            .find_symbols_by_fqn(name)
+            .ok()
+            .and_then(|mut found| found.drain(..).next())
+            .or_else(|| class_by_name.get(name).cloned());
+        fqn_cache.insert(name.to_string(), found.clone());
+        found
     };
 
     for file in ctx.files {
         if file.language.as_deref() != Some("typescript") {
             continue;
         }
+        let in_cross = cross_scope.map(|s| s.contains(&file.id)).unwrap_or(true);
+        let in_self = self_scope.map(|s| s.contains(&file.id)).unwrap_or(true);
+        if !in_cross && !in_self {
+            continue;
+        }
         let Some(source) = ctx.read_source(&file.path) else {
             continue;
         };
         let source = source.as_str();
-        let symbols = store.get_symbols_by_file(file.id).unwrap_or_default();
+        let symbols = ctx.symbols_for(file.id);
         let first_class = symbols.iter().find(|s| s.kind == "class");
 
-        if let Some(info) = extract_module_info(source) {
-            if let Some(module_class) = first_class {
-                for imp in &info.imports {
-                    if let Some(target) = resolve(imp) {
-                        edges.push(WebEdge::new(
-                            symbol_endpoint(module_class),
-                            Some(symbol_endpoint(&target)),
-                            "nest_module_imports",
-                        ));
+        if in_cross {
+            if let Some(info) = extract_module_info(source) {
+                if let Some(module_class) = first_class {
+                    for imp in &info.imports {
+                        if let Some(target) = resolve(imp) {
+                            edges.push(WebEdge::new(
+                                symbol_endpoint(module_class),
+                                Some(symbol_endpoint(&target)),
+                                "nest_module_imports",
+                            ));
+                        }
+                    }
+                    for prov in &info.providers {
+                        if let Some(target) = resolve(prov) {
+                            edges.push(WebEdge::new(
+                                symbol_endpoint(module_class),
+                                Some(symbol_endpoint(&target)),
+                                "nest_provides",
+                            ));
+                        }
                     }
                 }
-                for prov in &info.providers {
-                    if let Some(target) = resolve(prov) {
-                        edges.push(WebEdge::new(
-                            symbol_endpoint(module_class),
-                            Some(symbol_endpoint(&target)),
-                            "nest_provides",
-                        ));
+            }
+
+            let deps = extract_constructor_deps(source);
+            if !deps.is_empty() {
+                if let Some(cls) = first_class {
+                    for dep in deps {
+                        if let Some(target) = resolve(&dep) {
+                            edges.push(
+                                WebEdge::new(
+                                    symbol_endpoint(cls),
+                                    Some(symbol_endpoint(&target)),
+                                    "nest_injects",
+                                )
+                                .with_metadata(json!({ "dependency": dep })),
+                            );
+                        }
                     }
                 }
             }
         }
 
-        let deps = extract_constructor_deps(source);
-        if !deps.is_empty() {
-            if let Some(cls) = first_class {
-                for dep in deps {
-                    if let Some(target) = resolve(&dep) {
-                        edges.push(
-                            WebEdge::new(
-                                symbol_endpoint(cls),
-                                Some(symbol_endpoint(&target)),
-                                "nest_injects",
-                            )
-                            .with_metadata(json!({ "dependency": dep })),
-                        );
-                    }
-                }
-            }
+        if !in_self {
+            continue;
         }
 
         if nest_gateway_re().is_match(source) {

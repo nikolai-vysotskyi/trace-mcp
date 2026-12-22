@@ -15,8 +15,44 @@ pub mod family_framework;
 pub mod family_memory;
 
 use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
 use std::path::PathBuf;
 use std::sync::OnceLock;
+
+/// Fast non-cryptographic string hasher (multiply-xor over 8-byte chunks with
+/// an avalanche finalizer) for in-process tool-name lookup tables. Hash tables
+/// using it never iterate in hash order for protocol output.
+#[derive(Default)]
+pub(crate) struct FastHasher(u64);
+
+pub(crate) type FastBuildHasher = BuildHasherDefault<FastHasher>;
+
+impl Hasher for FastHasher {
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        const K: u64 = 0x517cc1b727220a95;
+        let mut hash = self.0 ^ K;
+        let (chunks, rem) = bytes.as_chunks::<8>();
+        for chunk in chunks {
+            hash = (hash ^ u64::from_le_bytes(*chunk)).wrapping_mul(K);
+        }
+        if !rem.is_empty() {
+            let mut tail = [0u8; 8];
+            tail[..rem.len()].copy_from_slice(rem);
+            hash = (hash ^ u64::from_le_bytes(tail)).wrapping_mul(K);
+        }
+        self.0 = hash ^ (bytes.len() as u64).wrapping_mul(K);
+    }
+
+    #[inline]
+    fn finish(&self) -> u64 {
+        let mut h = self.0;
+        h ^= h >> 33;
+        h = h.wrapping_mul(0xff51afd7ed558ccd);
+        h ^= h >> 29;
+        h
+    }
+}
 
 use serde_json::{Map, Value};
 
@@ -72,7 +108,7 @@ pub trait Tool: Send + Sync {
 /// Registration stays cheap (no schemas are parsed until the session first
 /// asks for `tools/list` or `load_tools`), while repeated list requests reuse
 /// the same metadata instead of re-running `input_schema()`/`annotations()`.
-struct RegisteredTool {
+pub(crate) struct RegisteredTool {
     tool: Box<dyn Tool>,
     name: &'static str,
     description: &'static str,
@@ -130,6 +166,17 @@ impl RegisteredTool {
         })
     }
 
+    /// Whether `output_format: "toon"` is encoded by the server for this tool.
+    pub(crate) fn supports_toon_flag(&self) -> bool {
+        self.supports_toon
+    }
+
+    /// Invoke the underlying tool handler directly (server already validated
+    /// `args` shape and looked this entry up).
+    pub(crate) fn call_tool(&self, ctx: &ToolContext, args: &Value) -> Result<Value> {
+        self.tool.call(ctx, args)
+    }
+
     /// `load_tools` entry in its response `tools` array (`input_schema` is
     /// snake_case there, matching TS `runLoadTools`).
     fn descriptor(&self) -> Value {
@@ -147,7 +194,7 @@ impl RegisteredTool {
 /// Ordered registry of available tools. `tools/list` preserves this order.
 pub struct ToolRegistry {
     tools: Vec<RegisteredTool>,
-    index: HashMap<&'static str, usize>,
+    index: HashMap<&'static str, usize, FastBuildHasher>,
     names: Vec<&'static str>,
     tools_list_cache: OnceLock<Value>,
 }
@@ -162,7 +209,7 @@ impl ToolRegistry {
     fn empty() -> Self {
         Self {
             tools: Vec::new(),
-            index: HashMap::new(),
+            index: HashMap::default(),
             names: Vec::new(),
             tools_list_cache: OnceLock::new(),
         }
@@ -210,6 +257,11 @@ impl ToolRegistry {
         self.index
             .get(name)
             .map(|&index| self.tools[index].tool.as_ref())
+    }
+
+    /// Full registered entry for one lookup (tool handler + metadata flags).
+    pub(crate) fn get_registered(&self, name: &str) -> Option<&RegisteredTool> {
+        self.index.get(name).map(|&index| &self.tools[index])
     }
 
     pub fn names(&self) -> Vec<&'static str> {

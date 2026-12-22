@@ -4,13 +4,14 @@
 //! the navigation tools (ports of `resolve.ts`, `security.ts`, the file
 //! repository lookup and `source-reader.ts`).
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
 
 use trace_core::{FileRow, Result, SymbolRow, TraceError};
 
-use super::common::run_git;
+use super::common::{self, run_git};
 use super::store;
 
 const GITIGNORED_NOTICE: &str = "[content hidden — file is gitignored]";
@@ -100,8 +101,7 @@ pub fn path_is_confined(file_path: &str, root: &Path) -> bool {
 
 /// `Store.resolveFile`: exact, normalized exact, unique suffix, absolute tail.
 pub fn resolve_file(conn: &Connection, path: &str) -> Result<Option<FileRow>> {
-    let exact = store::get_files_by_paths(conn, &[path.to_string()])?;
-    if let Some(row) = exact.into_iter().next() {
+    if let Some(row) = store::get_file_exact(conn, path)? {
         return Ok(Some(row));
     }
     let normalized = if let Some(rest) = path.strip_prefix("./") {
@@ -115,8 +115,7 @@ pub fn resolve_file(conn: &Connection, path: &str) -> Result<Option<FileRow>> {
         return Ok(None);
     }
     if normalized != path {
-        let rows = store::get_files_by_paths(conn, std::slice::from_ref(&normalized))?;
-        if let Some(row) = rows.into_iter().next() {
+        if let Some(row) = store::get_file_exact(conn, &normalized)? {
             return Ok(Some(row));
         }
     }
@@ -130,8 +129,7 @@ pub fn resolve_file(conn: &Connection, path: &str) -> Result<Option<FileRow>> {
             .collect();
         for i in 1..segs.len() {
             let tail = segs[i..].join("/");
-            let rows = store::get_files_by_paths(conn, std::slice::from_ref(&tail))?;
-            if let Some(row) = rows.into_iter().next() {
+            if let Some(row) = store::get_file_exact(conn, &tail)? {
                 return Ok(Some(row));
             }
             if let Some(hit) = resolve_suffix_unique(conn, &tail)? {
@@ -142,12 +140,15 @@ pub fn resolve_file(conn: &Connection, path: &str) -> Result<Option<FileRow>> {
     Ok(None)
 }
 
+const SQL_SUFFIX_UNIQUE: &str = "SELECT f.id, f.path, f.language, f.framework_role, f.status, \
+    f.content_hash, f.byte_length, f.indexed_at, f.metadata, f.workspace, f.gitignored, f.mtime_ms \
+    FROM files f WHERE f.path LIKE ?1 ESCAPE '\\' LIMIT 2";
+
 fn resolve_suffix_unique(conn: &Connection, suffix: &str) -> Result<Option<FileRow>> {
     let pattern = format!("%/{}", store::escape_like(suffix));
-    let sql = "SELECT f.id, f.path, f.language, f.framework_role, f.status, f.content_hash, \
-        f.byte_length, f.indexed_at, f.metadata, f.workspace, f.gitignored, f.mtime_ms \
-        FROM files f WHERE f.path LIKE ?1 ESCAPE '\\' LIMIT 2";
-    let mut stmt = conn.prepare(sql).map_err(TraceError::db)?;
+    let mut stmt = conn
+        .prepare_cached(SQL_SUFFIX_UNIQUE)
+        .map_err(TraceError::db)?;
     let rows = stmt
         .query_map([pattern], |r| store::map_file(r, 0))
         .map_err(TraceError::db)?;
@@ -164,11 +165,17 @@ fn resolve_suffix_unique(conn: &Connection, suffix: &str) -> Result<Option<FileR
 
 fn with_file(conn: &Connection, sym: Option<SymbolRow>) -> Result<Option<FoundSymbol>> {
     let Some(symbol) = sym else { return Ok(None) };
-    let files = store::get_files_by_ids(conn, &[symbol.file_id])?;
-    let Some(file) = files.into_iter().next() else {
+    let Some(file) = store::get_file_by_id(conn, symbol.file_id)? else {
         return Ok(None);
     };
     Ok(Some(FoundSymbol { symbol, file }))
+}
+
+fn found(pair: (SymbolRow, FileRow)) -> FlexResolution {
+    FlexResolution::Found(Box::new(FoundSymbol {
+        symbol: pair.0,
+        file: pair.1,
+    }))
 }
 
 /// Cascading flexible symbol resolution (exact id → exact fqn → bare unique
@@ -178,11 +185,11 @@ pub fn resolve_symbol_flexible(
     root: Option<&Path>,
     input: &str,
 ) -> Result<FlexResolution> {
-    if let Some(hit) = with_file(conn, store::get_symbol_by_symbol_id(conn, input)?)? {
-        return Ok(FlexResolution::Found(Box::new(hit)));
+    if let Some(pair) = store::get_symbol_with_file_by_symbol_id(conn, input)? {
+        return Ok(found(pair));
     }
-    if let Some(hit) = with_file(conn, store::get_symbol_by_fqn_one(conn, input)?)? {
-        return Ok(FlexResolution::Found(Box::new(hit)));
+    if let Some(pair) = store::get_symbol_with_file_by_fqn(conn, input)? {
+        return Ok(found(pair));
     }
 
     let Some(sep) = input.find("::") else {
@@ -271,10 +278,8 @@ pub fn resolve_symbol_flexible(
         for f in &test_files {
             for n in &name_variants {
                 let candidate_id = format!("{f}::{n}#{kind_part}");
-                if let Some(hit) =
-                    with_file(conn, store::get_symbol_by_symbol_id(conn, &candidate_id)?)?
-                {
-                    return Ok(FlexResolution::Found(Box::new(hit)));
+                if let Some(pair) = store::get_symbol_with_file_by_symbol_id(conn, &candidate_id)? {
+                    return Ok(found(pair));
                 }
             }
         }
@@ -337,12 +342,132 @@ pub fn is_env_file(file_path: &str) -> bool {
     base == ".env" || base.starts_with(".env.") || base.ends_with(".env")
 }
 
-/// Slice a symbol's recorded UTF-16 code-unit range `[byte_start, byte_end)`
-/// (schema v37 convention; see `trace_store::offset`). Extends backward on
-/// the same line over leading modifiers like `export` / `async`, matching TS
-/// `source-reader.ts`.
-pub fn slice_symbol_source(content: &str, byte_start: i64, byte_end: i64) -> String {
-    trace_store::offset::slice_symbol_source(content, byte_start, byte_end)
+/// Slice a UTF-16 code-unit range without materializing the whole document's
+/// UTF-16 encoding (ASCII slices are a direct byte copy). Matches JS
+/// `string.slice(start, end)` lossy semantics for lone surrogates.
+pub fn slice_utf16_source_fast(text: &str, start: i64, end: i64) -> String {
+    if start < 0 || end <= start {
+        return String::new();
+    }
+    utf16_slice_fast(text, start as usize, end as usize)
+}
+
+fn utf16_slice_fast(text: &str, start: usize, end: usize) -> String {
+    if end <= start {
+        return String::new();
+    }
+    if text.is_ascii() {
+        let len = text.len();
+        if start >= len {
+            return String::new();
+        }
+        let stop = end.min(len);
+        if stop <= start {
+            return String::new();
+        }
+        return text[start..stop].to_string();
+    }
+    let mut out = String::new();
+    let mut unit = 0usize;
+    for ch in text.chars() {
+        let len = ch.len_utf16();
+        let next = unit + len;
+        if next <= start {
+            unit = next;
+            continue;
+        }
+        if unit >= end {
+            break;
+        }
+        if unit >= start && next <= end {
+            out.push(ch);
+        } else if len == 2 {
+            out.push('\u{FFFD}');
+        }
+        unit = next;
+    }
+    out
+}
+
+const PREFIX_PEEK: usize = 64;
+const MODIFIER_WORDS: &[&str] = &[
+    "export",
+    "default",
+    "async",
+    "public",
+    "private",
+    "protected",
+    "static",
+    "abstract",
+    "readonly",
+    "declare",
+];
+
+fn is_modifiers_only(stripped: &str) -> bool {
+    if !stripped.ends_with(char::is_whitespace) {
+        return false;
+    }
+    let mut saw = false;
+    for token in stripped.split_whitespace() {
+        saw = true;
+        if !MODIFIER_WORDS.contains(&token) {
+            return false;
+        }
+    }
+    saw
+}
+
+/// Fast variant of `trace_store::offset::slice_symbol_source` (same backward
+/// modifier extension, same clamping and lossy decoding).
+pub fn slice_symbol_source_fast(text: &str, byte_start: i64, byte_end: i64) -> String {
+    if byte_end <= byte_start || byte_start < 0 {
+        return String::new();
+    }
+    if text.is_ascii() {
+        let total = text.len();
+        let start = byte_start as usize;
+        let end = (byte_end as usize).min(total);
+        if start >= total || end <= start {
+            return String::new();
+        }
+        let peek_start = start.saturating_sub(PREFIX_PEEK);
+        let mut extended_start = start;
+        if peek_start < start {
+            let peek = &text[peek_start..start];
+            let line_head_in_peek = match peek.rfind('\n') {
+                Some(index) => index + 1,
+                None => 0,
+            };
+            let line_head = &peek[line_head_in_peek..];
+            let stripped = line_head.trim_start_matches([' ', '\t']);
+            if !stripped.is_empty() && is_modifiers_only(stripped) {
+                extended_start = peek_start + line_head_in_peek;
+            }
+        }
+        return text[extended_start..end].to_string();
+    }
+    let total_units = common::utf16_len(text);
+    let start = byte_start as usize;
+    let end = (byte_end as usize).min(total_units);
+    if start >= total_units || end <= start {
+        return String::new();
+    }
+    let peek_start = start.saturating_sub(PREFIX_PEEK);
+    let mut extended_start = start;
+    if peek_start < start {
+        let peek = utf16_slice_fast(text, peek_start, start);
+        let line_head_in_peek = match peek.rfind('\n') {
+            Some(index) => index + 1,
+            None => 0,
+        };
+        let line_head = &peek[line_head_in_peek..];
+        let stripped = line_head.trim_start_matches([' ', '\t']);
+        if !stripped.is_empty() && is_modifiers_only(stripped) {
+            let head_utf16 = common::utf16_len(&peek[..line_head_in_peek]);
+            extended_start = peek_start + head_utf16;
+        }
+    }
+    utf16_slice_fast(text, extended_start, end)
 }
 
 /// Read a symbol's source range from disk (handles gitignored redaction).
@@ -356,7 +481,11 @@ pub fn read_symbol_source_bytes(root: &Path, file: &FileRow, sym: &SymbolRow) ->
         return Ok(String::new());
     }
     let content = String::from_utf8_lossy(&bytes);
-    Ok(slice_symbol_source(&content, sym.byte_start, sym.byte_end))
+    Ok(slice_symbol_source_fast(
+        &content,
+        sym.byte_start,
+        sym.byte_end,
+    ))
 }
 
 /// `git show HEAD:<relPath>` sliced with the same offsets (None on any error).
@@ -374,7 +503,7 @@ pub fn read_git_head_slice(
     )
     .ok()?;
     let text = String::from_utf8_lossy(&out);
-    Some(slice_symbol_source(&text, byte_start, byte_end))
+    Some(slice_symbol_source_fast(&text, byte_start, byte_end))
 }
 
 /// `git show <ref>:<path>` raw bytes.
@@ -388,6 +517,56 @@ pub fn git_show_bytes(root: &Path, git_ref: &str, rel_path: &str) -> Option<Vec<
     .ok()
 }
 
+/// Fetch several `git show <ref>:<path>` blobs in one `git cat-file --batch`
+/// subprocess. Returns None only when the batch invocation itself fails
+/// (callers fall back to per-file `git_show_bytes`).
+pub fn git_show_bytes_batch(
+    root: &Path,
+    specs: &[String],
+) -> Option<HashMap<String, Option<Vec<u8>>>> {
+    if specs.is_empty() {
+        return Some(HashMap::new());
+    }
+    let mut input = String::new();
+    for spec in specs {
+        input.push_str(spec);
+        input.push('\n');
+    }
+    let out = common::run_git_with_input(
+        root,
+        &["cat-file".into(), "--batch".into()],
+        input.as_bytes(),
+        30_000,
+        64 * 1024 * 1024,
+    )
+    .ok()?;
+    let mut map: HashMap<String, Option<Vec<u8>>> = HashMap::with_capacity(specs.len());
+    let mut pos = 0usize;
+    for spec in specs {
+        if pos >= out.len() {
+            return None;
+        }
+        let nl = out[pos..].iter().position(|b| *b == b'\n')?;
+        let header = std::str::from_utf8(&out[pos..pos + nl]).ok()?;
+        pos += nl + 1;
+        if header.ends_with(" missing") || header.ends_with(" ambiguous") {
+            map.insert(spec.clone(), None);
+            continue;
+        }
+        let size: usize = header.rsplit(' ').next()?.parse().ok()?;
+        if pos + size > out.len() {
+            return None;
+        }
+        let content = out[pos..pos + size].to_vec();
+        pos += size;
+        if pos < out.len() && out[pos] == b'\n' {
+            pos += 1;
+        }
+        map.insert(spec.clone(), Some(content));
+    }
+    Some(map)
+}
+
 pub fn not_found_symbol(input: &str, ambiguous: Option<&[String]>) -> TraceError {
     match ambiguous {
         Some(cands) if !cands.is_empty() => TraceError::NotFound(format!(
@@ -395,5 +574,65 @@ pub fn not_found_symbol(input: &str, ambiguous: Option<&[String]>) -> TraceError
             cands.join(", ")
         )),
         _ => TraceError::NotFound(format!("'{input}' is not in the index")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SAMPLES: &[&str] = &[
+        "",
+        "plain ascii source\nfunction f() {}\n",
+        "export async function greet() {\n  // café 😀 中文\n  return 'héllo 🌍';\n}\n",
+        "    export   async\nfunction x() {}",
+        "const a = 1;\n  \tpublic static readonly x = 2;\n",
+        "😀😀a😀",
+    ];
+
+    #[test]
+    fn slice_utf16_fast_matches_reference_for_every_boundary() {
+        for text in SAMPLES {
+            let units = common::utf16_len(text) as i64;
+            for start in -1..=units + 2 {
+                for end in -1..=units + 2 {
+                    assert_eq!(
+                        slice_utf16_source_fast(text, start, end),
+                        trace_store::offset::slice_utf16_source(text, start, end),
+                        "slice({start}, {end}) of {text:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn slice_symbol_source_fast_matches_reference_with_modifiers() {
+        for text in SAMPLES {
+            let units = common::utf16_len(text) as i64;
+            for start in -1..=units + 2 {
+                for end in -1..=units + 2 {
+                    assert_eq!(
+                        slice_symbol_source_fast(text, start, end),
+                        trace_store::offset::slice_symbol_source(text, start, end),
+                        "slice({start}, {end}) of {text:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn slice_symbol_source_extension_keeps_export_prefix() {
+        let text = "export async function greet() {\n  return 1;\n}\n";
+        let name_at = text.find("function").unwrap();
+        let (start, end) = (
+            common::utf16_len(&text[..name_at]) as i64,
+            common::utf16_len(text) as i64,
+        );
+        assert_eq!(
+            slice_symbol_source_fast(text, start, end - 1),
+            "export async function greet() {\n  return 1;\n}"
+        );
     }
 }

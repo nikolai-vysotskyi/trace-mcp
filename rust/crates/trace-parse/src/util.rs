@@ -160,9 +160,64 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 /// UTF-8 text of `node` (empty string when the slice is invalid).
+///
+/// `source` is already a valid `&str`, so when the node range lands on char
+/// boundaries (`str::get` checks both in O(1)) the slice can be borrowed
+/// directly instead of re-validating the whole node span with `utf8_text`.
 #[inline]
 pub fn node_text<'a>(node: Node<'_>, source: &'a str) -> &'a str {
+    if let Some(text) = source.get(node.start_byte()..node.end_byte()) {
+        return text;
+    }
     node.utf8_text(source.as_bytes()).unwrap_or("")
+}
+
+/// Stack-allocated iterator over a node's named children in source order.
+///
+/// Drop-in replacement for the `Vec<Node>` helpers that collected
+/// `node.named_children(&mut node.walk())` on every recursive step: this owns
+/// one `TSTreeCursor` (no heap allocation) and yields only named children.
+pub struct NamedChildren<'tree> {
+    cursor: TreeCursor<'tree>,
+    started: bool,
+    finished: bool,
+}
+
+impl<'tree> Iterator for NamedChildren<'tree> {
+    type Item = Node<'tree>;
+
+    fn next(&mut self) -> Option<Node<'tree>> {
+        if self.finished {
+            return None;
+        }
+        loop {
+            let advanced = if self.started {
+                self.cursor.goto_next_sibling()
+            } else {
+                self.started = true;
+                self.cursor.goto_first_child()
+            };
+            if !advanced {
+                self.finished = true;
+                return None;
+            }
+            let node = self.cursor.node();
+            if node.is_named() {
+                return Some(node);
+            }
+        }
+    }
+}
+
+/// Iterate the named children of `node` with a stack-allocated cursor.
+pub fn named_children<'tree>(node: Node<'tree>) -> NamedChildren<'tree> {
+    let mut cursor = node.walk();
+    cursor.reset(node);
+    NamedChildren {
+        cursor,
+        started: false,
+        finished: false,
+    }
 }
 
 /// Text of a child field identified by precomputed `field_id`, trimmed.
@@ -207,15 +262,46 @@ pub fn declaration_name<'a>(node: Node<'_>, source: &'a str) -> Option<&'a str> 
     None
 }
 
+/// Like [`declaration_name`], but with the `name` field id resolved once for
+/// the grammar (avoids per-symbol field-name scans).
+pub fn declaration_name_by_id<'a>(
+    node: Node<'_>,
+    name_field_id: u16,
+    source: &'a str,
+) -> Option<&'a str> {
+    if let Some(name) = node.child_by_field_id(name_field_id) {
+        let text = node_text(name, source).trim();
+        if !text.is_empty() {
+            return Some(text);
+        }
+    }
+    let parent_export = node
+        .parent()
+        .map(|p| p.kind() == "export_statement")
+        .unwrap_or(false);
+    if parent_export {
+        return Some("default");
+    }
+    None
+}
+
 /// First-line declaration signature with the body opener stripped, trimmed to
 /// `max_chars` characters (mirrors `extractSignature()` in the TS plugins).
 pub fn header_signature(node: Node<'_>, source: &str, max_chars: usize) -> Option<String> {
-    // Only decode UTF-8 on the first line: `node` often spans a whole function
-    // or class body (thousands of bytes), while the signature uses line one.
-    let raw = source
-        .as_bytes()
-        .get(node.start_byte()..node.end_byte())
-        .unwrap_or(&[]);
+    // Only inspect the first line: `node` often spans a whole function or
+    // class body (thousands of bytes), while the signature uses line one.
+    // When the node range lands on char boundaries, `source.get` borrows the
+    // line without re-validating UTF-8; otherwise keep the byte-slice fallback.
+    let start = node.start_byte();
+    let end = node.end_byte();
+    if let Some(raw) = source.get(start..end) {
+        let line = match raw.find('\n') {
+            Some(idx) => &raw[..idx],
+            None => raw,
+        };
+        return header_signature_from_line(line, max_chars);
+    }
+    let raw = source.as_bytes().get(start..end).unwrap_or(&[]);
     let line_bytes = match raw.iter().position(|&b| b == b'\n') {
         Some(idx) => &raw[..idx],
         None => raw,
@@ -552,6 +638,25 @@ mod tests {
                 .map(|(language, _)| language.clone())
         });
         assert_eq!(cached, Some(js()));
+    }
+
+    #[test]
+    fn node_text_borrows_source_and_handles_unicode_boundaries() {
+        let src = "const café = \"→\";\n/* ok */";
+        let ts: TsLanguage = tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into();
+        let tree = parse_tree(ts, src).unwrap().unwrap();
+        fn check(node: Node<'_>, source: &str) {
+            let expected = node.utf8_text(source.as_bytes()).unwrap_or("");
+            assert_eq!(node_text(node, source), expected);
+            if !expected.is_empty() {
+                let start = expected.as_ptr() as usize - source.as_ptr() as usize;
+                assert_eq!(&source[start..start + expected.len()], expected);
+            }
+            for child in named_children(node) {
+                check(child, source);
+            }
+        }
+        check(tree.root_node(), src);
     }
 
     #[test]

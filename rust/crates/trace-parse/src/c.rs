@@ -48,15 +48,20 @@ impl LanguagePlugin for CPlugin {
             imports: Vec::new(),
         };
         extractor.walk_top_level(root);
-        extractor.collect_imports(root);
+        let Extractor {
+            symbols,
+            mut imports,
+            ..
+        } = extractor;
 
+        let symbol_index = util::EnclosingSymbolIndex::new(&symbols, FUNCTION_KINDS);
         let mut calls = Vec::new();
-        walk_calls(root, source, &extractor.symbols, &mut calls);
+        walk_calls(root, source, &symbol_index, &mut imports, &mut calls);
 
         Ok(ParsedFile {
-            symbols: extractor.symbols,
+            symbols,
             calls,
-            imports: extractor.imports,
+            imports,
         })
     }
 }
@@ -462,35 +467,6 @@ impl<'a> Extractor<'a> {
             meta_object(meta),
         );
     }
-
-    fn collect_imports(&mut self, node: Node) {
-        // Preorder over named children: `#include` directives behind
-        // header guards / `#if` chains (flattened by tree-sitter-c onto the
-        // conditional wrapper) are found at any depth, in document order.
-        {
-            let mut cursor = node.walk();
-            for child in node.named_children(&mut cursor) {
-                if child.kind() == "preproc_include" {
-                    if let Some(path_node) = child.child_by_field_name("path") {
-                        let raw = util::node_text(path_node, self.source).trim();
-                        let module = raw
-                            .strip_prefix(['"', '<'])
-                            .unwrap_or(raw)
-                            .strip_suffix(['"', '>'])
-                            .unwrap_or(raw.strip_prefix(['"', '<']).unwrap_or(raw));
-                        if !module.is_empty() {
-                            self.imports.push(ImportRef {
-                                specifier: module.to_string(),
-                                line: child.start_position().row as i64 + 1,
-                            });
-                        }
-                    }
-                } else {
-                    self.collect_imports(child);
-                }
-            }
-        }
-    }
 }
 
 fn meta_object(pairs: Vec<(&str, Value)>) -> Option<Value> {
@@ -618,31 +594,51 @@ fn contains_function_declarator(node: Node) -> bool {
     false
 }
 
-fn walk_calls(node: Node, source: &str, symbols: &[ExtractedSymbol], calls: &mut Vec<CallSite>) {
-    if node.kind() == "call_expression" {
-        if let Some(function) = node.child_by_field_name("function") {
-            let callee = callee_name(function, source, 0);
-            util::push_call(
-                calls,
-                symbols,
-                FUNCTION_KINDS,
-                node.start_byte(),
-                node.start_position().row as i64 + 1,
-                callee.as_deref(),
-            );
-        }
-    }
-    {
-        let mut cursor = node.walk();
-        for child in node.named_children(&mut cursor) {
-            {
-                walk_calls(child, source, symbols, calls);
+fn walk_calls(
+    root: Node,
+    source: &str,
+    symbol_index: &util::EnclosingSymbolIndex,
+    imports: &mut Vec<ImportRef>,
+    calls: &mut Vec<CallSite>,
+) {
+    let mut cursor = root.walk();
+    util::walk_named(root, &mut cursor, |node, _ancestors| {
+        match node.kind() {
+            "call_expression" => {
+                if let Some(function) = node.child_by_field_name("function") {
+                    let callee = callee_name(function, source, 0);
+                    util::push_call_indexed(
+                        calls,
+                        symbol_index,
+                        node.start_byte(),
+                        node.start_position().row as i64 + 1,
+                        callee,
+                    );
+                }
             }
+            "preproc_include" => {
+                if let Some(path_node) = node.child_by_field_name("path") {
+                    let raw = util::node_text(path_node, source).trim();
+                    let module = raw
+                        .strip_prefix(['"', '<'])
+                        .unwrap_or(raw)
+                        .strip_suffix(['"', '>'])
+                        .unwrap_or(raw.strip_prefix(['"', '<']).unwrap_or(raw));
+                    if !module.is_empty() {
+                        imports.push(ImportRef {
+                            specifier: module.to_string(),
+                            line: node.start_position().row as i64 + 1,
+                        });
+                    }
+                }
+            }
+            _ => {}
         }
-    }
+        true
+    });
 }
 
-fn callee_name(node: Node, source: &str, depth: usize) -> Option<String> {
+fn callee_name<'a>(node: Node<'_>, source: &'a str, depth: usize) -> Option<&'a str> {
     if depth > 4 {
         return None;
     }
@@ -652,7 +648,7 @@ fn callee_name(node: Node, source: &str, depth: usize) -> Option<String> {
             if text.is_empty() {
                 None
             } else {
-                Some(text.to_string())
+                Some(text)
             }
         }
         "field_expression" => node
