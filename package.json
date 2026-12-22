@@ -5,7 +5,6 @@
   "description": "Framework-aware code intelligence MCP server — 91 framework integrations, 81 languages, 86.9% fewer input tokens to review a pull request, comprehension at parity",
   "type": "module",
   "main": "dist/index.js",
-  "types": "dist/index.d.ts",
   "bin": {
     "trace": "dist/cli.js",
     "trace-mcp": "dist/cli.js"
@@ -41,7 +40,7 @@
     "bench:state-recall": "tsx scripts/bench-state-recall.ts",
     "bench:index-throughput": "tsx scripts/bench-index-throughput.ts --json docs/perf/index-throughput.json",
     "bench:session-scaling": "tsx scripts/bench-session-scaling.ts",
-    "postinstall": "node scripts/preflight-native.mjs && node scripts/postinstall-app.mjs && node scripts/postinstall-control-plane.mjs",
+    "postinstall": "node scripts/preflight-native.mjs && node scripts/postinstall-app.mjs && node scripts/prune-tree-sitter-wasm.mjs && node scripts/postinstall-control-plane.mjs",
     "prepublishOnly": "pnpm run build",
     "prepare": "simple-git-hooks",
     "docs:sitemap": "node scripts/gen-sitemap.mjs && tsx scripts/articles-index.ts && node scripts/gen-llms-full.mjs",
@@ -89,6 +88,8 @@
   ],
   "files": [
     "dist",
+    "!dist/**/*.map",
+    "!dist/**/*.d.ts",
     "hooks",
     "scripts",
     ".claude-plugin",
@@ -101,12 +102,10 @@
     "provenance": true
   },
   "dependencies": {
-    "@ast-grep/napi": "^0.51.3",
     "@clack/prompts": "^1.2.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@parcel/watcher": "^2.5.6",
     "@toon-format/toon": "4.4.0",
-    "@vue/compiler-sfc": "^3.5.32",
     "better-sqlite3": "^13.2.0",
     "commander": "^14.0.3",
     "cosmiconfig": "^10.0.0",
@@ -144,7 +143,9 @@
     "vitest": "^5.0.0"
   },
   "optionalDependencies": {
+    "@ast-grep/napi": "^0.51.3",
     "@huggingface/transformers": "^4.0.1",
+    "@vue/compiler-sfc": "^3.5.32",
     "sqlite-vec": "^0.1.9"
   },
   "overrides": {

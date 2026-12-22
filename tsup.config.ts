@@ -64,6 +64,101 @@ const NATIVE_EXTERNALS = [
 
 const buildRequire = createRequire(import.meta.url);
 
+/**
+ * Externals whose native/JS package sits in `optionalDependencies` and may be
+ * absent at runtime (e.g. `npm install --omit=optional`). Their shim must not
+ * call `_require(...)` at module-evaluation time: a top-level require of a
+ * missing package throws while `dist/index.js` is loading and takes down every
+ * CLI/MCP command, not just the feature that needs the package. Generate lazy
+ * wrapper exports instead — the package is required on first property call.
+ *
+ * `@vue/compiler-sfc` is consumed statically by the Vue language plugin
+ * (`parse`), so unlike the already-dynamic `@huggingface/transformers` and
+ * lazily `nativeRequire`d `@ast-grep/napi`, it needs this wrapper to be safely
+ * optional.
+ */
+const LAZY_EXTERNALS = new Set(['@vue/compiler-sfc']);
+
+// Used only if the optional package is not installed at build time (e.g. a
+// contributor running `pnpm install --omit=optional`). Covers the exports the
+// codebase imports plus common named members, so the bundle still builds.
+const LAZY_EXPORT_FALLBACKS: Record<string, string[]> = {
+  '@vue/compiler-sfc': [
+    'MagicString',
+    'babelParse',
+    'compileScript',
+    'compileStyle',
+    'compileStyleAsync',
+    'compileTemplate',
+    'errorMessages',
+    'extractIdentifiers',
+    'generateCodeFrame',
+    'isInDestructureAssignment',
+    'isStaticProperty',
+    'parse',
+    'parseCache',
+    'walk',
+    'walkIdentifiers',
+  ],
+};
+
+function lazyCjsShimSource(specifier: string): string {
+  let mod: Record<string, unknown> | null = null;
+  try {
+    mod = buildRequire(specifier) as Record<string, unknown>;
+  } catch {
+    // Optional package absent at build time — emit wrappers for known names.
+  }
+  const keys = mod
+    ? Object.keys(mod).filter((k) => k !== 'default' && /^[_a-zA-Z][_a-zA-Z0-9]*$/.test(k))
+    : (LAZY_EXPORT_FALLBACKS[specifier] ?? []);
+  const exportsSrc = keys
+    .map((key) => {
+      const value = mod ? mod[key] : undefined;
+      if (
+        mod &&
+        (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean')
+      ) {
+        return `export const ${key} = ${JSON.stringify(value)};`;
+      }
+      if (!mod || typeof value === 'function') {
+        return `export function ${key}(...args) {
+  const fn = _load()[${JSON.stringify(key)}];
+  if (typeof fn !== 'function') {
+    throw new TypeError(${JSON.stringify(`${specifier}.${key} is not a function`)});
+  }
+  return new.target ? Reflect.construct(fn, args, fn) : Reflect.apply(fn, this, args);
+}`;
+      }
+      return `export const ${key} = new Proxy({}, {
+  get(_t, prop) { const v = _load()[${JSON.stringify(key)}]; return Reflect.get(v, prop, v); },
+  set(_t, prop, value) { return Reflect.set(_load()[${JSON.stringify(key)}], prop, value); },
+  has(_t, prop) { return prop in _load()[${JSON.stringify(key)}]; },
+  ownKeys() { return Reflect.ownKeys(_load()[${JSON.stringify(key)}]); },
+  getOwnPropertyDescriptor(_t, prop) {
+    const desc = Reflect.getOwnPropertyDescriptor(_load()[${JSON.stringify(key)}], prop);
+    return desc ? { ...desc, configurable: true } : undefined;
+  },
+});`;
+    })
+    .join('\n');
+  return `import { createRequire } from 'node:module';
+const _require = createRequire(import.meta.url);
+let _m;
+function _load() {
+  if (_m === undefined) {
+    try {
+      _m = _require(${JSON.stringify(specifier)});
+    } catch (err) {
+      const cause = err instanceof Error ? err.message : String(err);
+      throw new Error(${JSON.stringify(`${specifier} is not installed (optional dependency): `)} + cause);
+    }
+  }
+  return _m;
+}
+${exportsSrc}`;
+}
+
 function cjsViaCreateRequire(): Plugin {
   return {
     name: 'cjs-via-createRequire',
@@ -78,6 +173,9 @@ function cjsViaCreateRequire(): Plugin {
         return { path: args.path, namespace: 'cjs-shim' };
       });
       build.onLoad({ filter: /.*/, namespace: 'cjs-shim' }, (args) => {
+        if (LAZY_EXTERNALS.has(args.path)) {
+          return { contents: lazyCjsShimSource(args.path), loader: 'js' };
+        }
         let namedExportsSrc = '';
         try {
           const mod = buildRequire(args.path) as Record<string, unknown>;
