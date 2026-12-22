@@ -23,7 +23,7 @@ use trace_core::{
 use trace_parse::integrations::IntegrationOutput;
 use trace_parse::util::sha256_hex;
 use trace_parse::ParserRegistry;
-use trace_store::Store;
+use trace_store::{utf8_to_utf16_offset_map, Store};
 
 use crate::integrations::persist;
 use crate::integrations::resolve::{node_key, EdgeIndexes};
@@ -445,10 +445,11 @@ enum FileOutcome {
         byte_length: usize,
         integrations: Vec<IntegrationOutput>,
     },
-    /// Parsed file ready for `persist_extracted_file_with_source`.
+    /// Parsed file ready for `persist_extracted_file`. Symbol offsets are
+    /// already converted to the schema-v37 UTF-16 convention so the full
+    /// source text can be dropped immediately after extraction.
     Parsed {
         extracted: Box<ExtractedFile>,
-        source: String,
         integrations: Vec<IntegrationOutput>,
     },
 }
@@ -544,11 +545,26 @@ fn extract_file_outcome(
     }
 
     match registry.parse_file_with_meta(rel, &text, content_hash.clone(), byte_length) {
-        Ok(Some(extracted)) => FileOutcome::Parsed {
-            extracted: Box::new(extracted),
-            source: text,
-            integrations: integration_outputs,
-        },
+        Ok(Some(mut extracted)) => {
+            // Convert tree-sitter UTF-8 byte offsets to UTF-16 here (on the
+            // extraction worker, single sorted scan) so `text` can be dropped
+            // immediately and bulk persistence never needs the source.
+            let offset_map = utf8_to_utf16_offset_map(
+                &text,
+                extracted
+                    .symbols
+                    .iter()
+                    .flat_map(|sym| [sym.byte_start, sym.byte_end]),
+            );
+            for sym in &mut extracted.symbols {
+                sym.byte_start = *offset_map.get(&sym.byte_start).unwrap_or(&sym.byte_start);
+                sym.byte_end = *offset_map.get(&sym.byte_end).unwrap_or(&sym.byte_end);
+            }
+            FileOutcome::Parsed {
+                extracted: Box::new(extracted),
+                integrations: integration_outputs,
+            }
+        }
         Ok(None) => FileOutcome::UnsupportedParser,
         Err(err) => {
             // A parser failure on a file handled by an integration (e.g. Blade
@@ -672,12 +688,10 @@ fn apply_outcome(
         }
         FileOutcome::Parsed {
             extracted,
-            source,
             integrations,
         } => {
-            let persisted = store.with_savepoint(|s| {
-                s.persist_extracted_file_with_source(&extracted, &source, file.mtime_ms)
-            });
+            let persisted =
+                store.with_savepoint(|s| s.persist_extracted_file(&extracted, file.mtime_ms));
             match persisted {
                 Ok(_) => {
                     report.files_indexed += 1;
@@ -794,6 +808,71 @@ fn persist_planned(
     flush_outcomes(store, files, &mut buffered, report, pending)
 }
 
+/// Extract all planned files upfront (parallel reads/hashing/parsing) without
+/// holding any write transaction. Used by the bulk-FTS path so the write lock
+/// is acquired only for persistence + FTS rebuild, never across extraction.
+/// Parsed outcomes keep UTF-16 offsets and drop full source text, bounding the
+/// memory retained between extraction and persistence.
+fn extract_all_planned(
+    registry: &ParserRegistry,
+    integrations: &ProjectIntegrations,
+    files: &[WalkedFile],
+    existing: &HashMap<String, FileRow>,
+    options: &IndexOptions,
+    planned: &[PlannedTask],
+) -> Result<Vec<(usize, FileOutcome)>> {
+    let threads = resolve_thread_count(options);
+    let mut outcomes: Vec<(usize, FileOutcome)> = Vec::with_capacity(planned.len());
+    if threads <= 1 || planned.len() <= 1 {
+        for task in planned {
+            let file = &files[task.index];
+            let outcome = extract_file_outcome(
+                file,
+                task.parse_supported,
+                task.integration_only_lang,
+                existing.get(&file.relative_path),
+                options.force,
+                registry,
+                integrations,
+            );
+            outcomes.push((task.index, outcome));
+        }
+    } else {
+        let batch_size = threads.saturating_mul(4).max(1);
+        let force = options.force;
+        let pool = shared_thread_pool(threads)?;
+        for batch in planned.chunks(batch_size) {
+            let batch_outcomes: Vec<_> = pool.install(|| {
+                batch
+                    .par_iter()
+                    .map(|task| {
+                        let file = &files[task.index];
+                        let existing_row = existing.get(&file.relative_path);
+                        catch_unwind(AssertUnwindSafe(|| {
+                            extract_file_outcome(
+                                file,
+                                task.parse_supported,
+                                task.integration_only_lang,
+                                existing_row,
+                                force,
+                                registry,
+                                integrations,
+                            )
+                        }))
+                    })
+                    .collect()
+            });
+            for (task, outcome) in batch.iter().zip(batch_outcomes) {
+                match outcome {
+                    Ok(outcome) => outcomes.push((task.index, outcome)),
+                    Err(payload) => std::panic::resume_unwind(payload),
+                }
+            }
+        }
+    }
+    Ok(outcomes)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn index_candidates(
     store: &Store,
@@ -823,22 +902,25 @@ fn index_candidates(
     let mut pending: Vec<PendingFile> = Vec::new();
     let use_bulk_fts = Store::should_use_bulk_fts(candidate_count(files, existing, options.force));
     if use_bulk_fts {
-        // Bulk path: drop FTS triggers for the whole persist pass, then rebuild
-        // both index families once and re-arm triggers (error/crash-safe via
-        // the pending marker handled inside `with_bulk_fts` / `Store::open`).
-        store.with_bulk_fts(|s| {
-            persist_planned(
-                s,
-                registry,
-                integrations,
-                files,
-                existing,
-                options,
-                &planned,
-                report,
-                &mut pending,
+        // Extraction (file I/O, hashing, parsing, integration extraction) runs
+        // BEFORE any write transaction so concurrent writers are not blocked
+        // behind a long bulk-index lock. Only persistence + FTS rebuild run
+        // inside `with_bulk_fts`; parsed offsets are already UTF-16 and source
+        // text is dropped, keeping buffered outcomes memory-bounded.
+        let mut outcomes =
+            extract_all_planned(registry, integrations, files, existing, options, &planned)?;
+        let has_persistable = outcomes.iter().any(|(_, outcome)| {
+            matches!(
+                outcome,
+                FileOutcome::Parsed { .. } | FileOutcome::IntegrationOnly { .. }
             )
-        })?;
+        });
+        if has_persistable {
+            store
+                .with_bulk_fts(|s| flush_outcomes(s, files, &mut outcomes, report, &mut pending))?;
+        } else {
+            flush_outcomes(store, files, &mut outcomes, report, &mut pending)?;
+        }
     } else {
         persist_planned(
             store,
