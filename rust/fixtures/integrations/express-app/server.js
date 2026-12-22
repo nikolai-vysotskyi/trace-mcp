@@ -7,5 +7,7 @@ app.use('/api', router);
 
 app.get('/health', (req, res) => res.json({ ok: true }));
 app.post('/users', createUser);
-app.use(function (err, req, res, next) { res.status(500).send('error'); });
+app.use(function (err, req, res, next) {
+  res.status(500).send('error');
+});
 app.param('id', loadUser);

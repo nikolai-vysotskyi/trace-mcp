@@ -323,9 +323,7 @@
         "line": null,
         "metadata": null,
         "method": "GET",
-        "middleware": [
-          "auth:api"
-        ],
+        "middleware": ["auth:api"],
         "name": null,
         "uri": "/api/health"
       },
@@ -395,9 +393,7 @@
         "line": null,
         "metadata": null,
         "method": "POST",
-        "middleware": [
-          "auth"
-        ],
+        "middleware": ["auth"],
         "name": null,
         "uri": "/users"
       },
@@ -470,12 +466,8 @@
       {
         "kind": "belongsTo",
         "options": {
-          "fields": [
-            "authorId"
-          ],
-          "references": [
-            "id"
-          ]
+          "fields": ["authorId"],
+          "references": ["id"]
         },
         "source": "Post",
         "target": "User",
@@ -484,12 +476,8 @@
       {
         "kind": "belongsTo",
         "options": {
-          "fields": [
-            "userId"
-          ],
-          "references": [
-            "id"
-          ]
+          "fields": ["userId"],
+          "references": ["id"]
         },
         "source": "Profile",
         "target": "User",
@@ -545,9 +533,7 @@
         ],
         "file": "prisma/schema.prisma",
         "metadata": {
-          "indices": [
-            "@@index([authorId])"
-          ],
+          "indices": ["@@index([authorId])"],
           "kind": "model"
         },
         "name": "Post",
@@ -595,10 +581,7 @@
         "file": "prisma/schema.prisma",
         "metadata": {
           "kind": "enum",
-          "values": [
-            "USER",
-            "ADMIN"
-          ]
+          "values": ["USER", "ADMIN"]
         },
         "name": "Role",
         "options": null,
@@ -670,9 +653,7 @@
         ],
         "file": "src/entities/Post.ts",
         "metadata": {
-          "indices": [
-            "\"authorId\", \"title\""
-          ]
+          "indices": ["'authorId', 'title'"]
         },
         "name": "Post",
         "options": null,
@@ -970,9 +951,7 @@
   "vue-app": {
     "components": [
       {
-        "composables": [
-          "useUser"
-        ],
+        "composables": ["useUser"],
         "emits": null,
         "file": "src/App.vue",
         "framework": "vue",
@@ -996,12 +975,8 @@
         "slots": null
       },
       {
-        "composables": [
-          "useI18n"
-        ],
-        "emits": [
-          "select"
-        ],
+        "composables": ["useI18n"],
+        "emits": ["select"],
         "file": "src/components/UserCard.vue",
         "framework": "vue",
         "kind": "component",

@@ -1,1 +1,3 @@
-export function format(value: string): string { return value.toUpperCase(); }
+export function format(value: string): string {
+  return value.toUpperCase();
+}

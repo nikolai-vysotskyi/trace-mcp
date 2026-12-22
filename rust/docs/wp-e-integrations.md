@@ -63,7 +63,9 @@ Python/Go imports resolve automatically once WP-B1 lands.
   report counters, files (language/role), routes, components, ORM
   models/associations and edges for all six fixtures, compared with
   `assert_contract_matches` (refresh with `UPDATE_CONTRACTS=1 cargo test -p
-  trace-index --test integrations_fixture`).
+  trace-index --test integrations_fixture`; run `npx @biomejs/biome format
+  --write rust/fixtures/integrations rust/fixtures/contracts/integrations_matrix.json`
+  afterwards because repo Biome checks include the fixtures).
 - `crates/trace-index/tests/integrations_fixture.rs` — per-fixture assertions
   (route counts/controllers/middleware, Eloquent FQN edges, PSR-4 imports,
   Blade roles/edges/assets, Python route tables, Prisma/TypeORM models and

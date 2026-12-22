@@ -1,1 +1,3 @@
-export function helper(value: string): string { return value; }
+export function helper(value: string): string {
+  return value;
+}

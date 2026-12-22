@@ -9,6 +9,9 @@ export class User {
   @Column({ unique: true })
   email: string;
 
-  @OneToMany(() => Post, (post) => post.author)
+  @OneToMany(
+    () => Post,
+    (post) => post.author,
+  )
   posts: Post[];
 }

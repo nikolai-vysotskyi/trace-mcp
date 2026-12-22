@@ -2,7 +2,7 @@ import { Entity, PrimaryGeneratedColumn, Column, ManyToOne, Index } from 'typeor
 import { User } from './User';
 
 @Entity({ tableName: 'posts' })
-@Index(["authorId", "title"])
+@Index(['authorId', 'title'])
 export class Post {
   @PrimaryGeneratedColumn()
   id: number;
@@ -13,6 +13,9 @@ export class Post {
   @Column()
   authorId: number;
 
-  @ManyToOne(() => User, (user) => user.posts)
+  @ManyToOne(
+    () => User,
+    (user) => user.posts,
+  )
   author: User;
 }
