@@ -6,15 +6,14 @@
 //! the TS plugin, this pass emits `routes` rows plus a `framework_role` and
 //! deliberately emits no graph edges (`resolveEdges` returns `[]` in TS).
 
-use regex::Regex;
-
 use super::{IntegrationOutput, RawRoute};
+use crate::regex_base::static_regex;
 
 /// Extract Express routes/middleware/error-handler/param-handler facts.
 pub fn extract(source: &str) -> IntegrationOutput {
     let mut out = IntegrationOutput::new("express");
 
-    let route_re = Regex::new(
+    let route_re = static_regex(
         r#"(?:app|router)\s*\.\s*(get|post|put|delete|patch|head|options)\s*\(\s*['"`]([^'"`]+)['"`]"#,
     )
     .expect("valid express route regex");
@@ -26,11 +25,12 @@ pub fn extract(source: &str) -> IntegrationOutput {
         });
     }
 
-    let path_middleware_re = Regex::new(r#"(?:app|router)\s*\.\s*use\s*\(\s*['"`]([^'"`]+)['"`]"#)
-        .expect("valid express middleware regex");
+    let path_middleware_re =
+        static_regex(r#"(?:app|router)\s*\.\s*use\s*\(\s*['"`]([^'"`]+)['"`]"#)
+            .expect("valid express middleware regex");
     let mut has_middleware = path_middleware_re.is_match(source);
 
-    let global_middleware_re = Regex::new(
+    let global_middleware_re = static_regex(
         r#"(?:app|router)\s*\.\s*use\s*\(\s*([A-Za-z][\w.]*(?:\s*\(\s*[^)]*\))?)\s*[,)]"#,
     )
     .expect("valid express global middleware regex");
@@ -45,17 +45,17 @@ pub fn extract(source: &str) -> IntegrationOutput {
         }
     }
 
-    let error_func_re = Regex::new(
+    let error_func_re = static_regex(
         r#"(?:app|router)\s*\.\s*use\s*\([^;]*?function\s*\(\s*\w+\s*,\s*\w+\s*,\s*\w+\s*,\s*\w+\s*\)"#,
     )
     .expect("valid express error handler regex");
-    let error_arrow_re = Regex::new(
+    let error_arrow_re = static_regex(
         r#"(?:app|router)\s*\.\s*use\s*\([^;]*?\(\s*(?:err|error)\s*,\s*\w+\s*,\s*\w+\s*,\s*\w+\s*\)\s*=>"#,
     )
     .expect("valid express arrow error handler regex");
     let has_error_handler = error_func_re.is_match(source) || error_arrow_re.is_match(source);
 
-    let param_re = Regex::new(r#"(?:app|router)\s*\.\s*param\s*\(\s*['"`]([^'"`]+)['"`]"#)
+    let param_re = static_regex(r#"(?:app|router)\s*\.\s*param\s*\(\s*['"`]([^'"`]+)['"`]"#)
         .expect("valid express param regex");
     let has_param_handler = param_re.is_match(source);
 

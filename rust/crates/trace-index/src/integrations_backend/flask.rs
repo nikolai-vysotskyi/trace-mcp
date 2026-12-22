@@ -8,9 +8,9 @@
 //! All edges are metadata-only and therefore dropped by parity persistence;
 //! routes persist.
 
-use regex::Regex;
 use serde_json::json;
 
+use super::common::{cached_regex, static_regex};
 use super::common::{
     first_positional_arg, first_string_positional_arg, keyword_value, line_of_index,
     parse_python_attr_decorator, parse_python_call_decorator, parse_python_functions,
@@ -49,7 +49,7 @@ fn extract_methods_arg(args: &str) -> Option<Vec<String>> {
     if !trimmed.starts_with('[') {
         return None;
     }
-    let items: Vec<String> = Regex::new(r#"['"]([^'"]+)['"]"#)
+    let items: Vec<String> = static_regex(r#"['"]([^'"]+)['"]"#)
         .map(|re| {
             re.captures_iter(trimmed)
                 .filter_map(|c| c.get(1).map(|m| m.as_str().to_string()))
@@ -105,7 +105,7 @@ fn extract_routes(functions: &[PythonFunction], rel_path: &str, result: &mut Int
 fn scan_attr_calls(source: &str, attr: &str) -> Vec<(String, String, i64)> {
     // (object, args, line) for `<obj>.<attr>(...)` calls.
     let pattern = format!(r"\b([\w.]+)\.{attr}\s*\(");
-    let Ok(re) = Regex::new(&pattern) else {
+    let Ok(re) = cached_regex(&pattern) else {
         return Vec::new();
     };
     let mut out = Vec::new();

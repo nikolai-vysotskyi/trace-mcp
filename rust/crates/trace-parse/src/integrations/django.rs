@@ -7,13 +7,12 @@
 //! `include()` edges are metadata-only in TS and dropped at persistence; this
 //! pass records routes only, matching persisted TS output.
 
-use regex::Regex;
-
 use super::{collapse_slashes, IntegrationOutput, RawRoute};
+use crate::regex_base::static_regex;
 
 /// True for Django URL configuration files.
 pub fn is_urls_file(path: &str) -> bool {
-    Regex::new(r"urls\.py$")
+    static_regex(r"urls\.py$")
         .expect("valid urls regex")
         .is_match(path)
 }
@@ -32,11 +31,11 @@ pub fn extract_urls(source: &str) -> IntegrationOutput {
 }
 
 fn extract_path_calls(source: &str, routes: &mut Vec<RawRoute>) {
-    let re = Regex::new(
+    let re = static_regex(
         r#"path\s*\(\s*['"]([^'"]*)['"]\s*,\s*([^,]+(?:\([^)]*\))?[^,]*)(?:\s*,\s*([^)]*))?\s*\)"#,
     )
     .expect("valid path regex");
-    let include_re = Regex::new(r#"include\s*\(\s*['"]([^'"]+)"#).expect("include regex");
+    let include_re = static_regex(r#"include\s*\(\s*['"]([^'"]+)"#).expect("include regex");
     for m in re.captures_iter(source) {
         let uri = &m[1];
         let handler = m[2].trim();
@@ -62,7 +61,7 @@ fn extract_path_calls(source: &str, routes: &mut Vec<RawRoute>) {
 
 fn extract_re_path_calls(source: &str, routes: &mut Vec<RawRoute>) {
     let re =
-        Regex::new(r#"re_path\s*\(\s*r?['"]([^'"]+)['"]\s*,\s*([^,)]+)(?:\s*,\s*([^)]*))?\s*\)"#)
+        static_regex(r#"re_path\s*\(\s*r?['"]([^'"]+)['"]\s*,\s*([^,)]+)(?:\s*,\s*([^)]*))?\s*\)"#)
             .expect("valid re_path regex");
     for m in re.captures_iter(source) {
         let pattern = &m[1];
@@ -87,9 +86,9 @@ fn extract_re_path_calls(source: &str, routes: &mut Vec<RawRoute>) {
 
 fn extract_legacy_url_calls(source: &str, routes: &mut Vec<RawRoute>) {
     let re =
-        Regex::new(r#"\burl\s*\(\s*r?['"]([^'"]+)['"]\s*,\s*([^,)]+)(?:\s*,\s*([^)]*))?\s*\)"#)
+        static_regex(r#"\burl\s*\(\s*r?['"]([^'"]+)['"]\s*,\s*([^,)]+)(?:\s*,\s*([^)]*))?\s*\)"#)
             .expect("valid legacy url regex");
-    let include_re = Regex::new(r#"include\s*\(\s*['"]([^'"]+)"#).expect("include regex");
+    let include_re = static_regex(r#"include\s*\(\s*['"]([^'"]+)"#).expect("include regex");
     for m in re.captures_iter(source) {
         let pattern = &m[1];
         let handler = m[2].trim();
@@ -112,11 +111,11 @@ fn extract_legacy_url_calls(source: &str, routes: &mut Vec<RawRoute>) {
 }
 
 fn extract_drf_router_patterns(source: &str, routes: &mut Vec<RawRoute>) {
-    let re = Regex::new(
+    let re = static_regex(
         r#"(\w+)\.register\s*\(\s*r?['"]([^'"]+)['"]\s*,\s*(\w+)(?:\s*,\s*([^)]*))?\s*\)"#,
     )
     .expect("valid router regex");
-    let basename_re = Regex::new(r#"basename\s*=\s*['"]([^'"]+)['"]"#).expect("basename regex");
+    let basename_re = static_regex(r#"basename\s*=\s*['"]([^'"]+)['"]"#).expect("basename regex");
     let view_set_routes: &[(&str, &str, &str)] = &[
         ("GET", "/", "list"),
         ("POST", "/", "create"),
@@ -148,14 +147,14 @@ fn extract_drf_router_patterns(source: &str, routes: &mut Vec<RawRoute>) {
 }
 
 fn extract_route_name(extra_args: &str) -> Option<String> {
-    Regex::new(r#"name\s*=\s*['"]([^'"]+)['"]"#)
+    static_regex(r#"name\s*=\s*['"]([^'"]+)['"]"#)
         .expect("name regex")
         .captures(extra_args)
         .map(|c| c[1].to_string())
 }
 
 fn normalize_view_ref(handler: &str) -> String {
-    let as_view = Regex::new(r"\.as_view\s*\(\s*\)").expect("as_view regex");
+    let as_view = static_regex(r"\.as_view\s*\(\s*\)").expect("as_view regex");
     as_view.replace(handler.trim(), "").trim().to_string()
 }
 
@@ -167,9 +166,9 @@ fn regex_pattern_to_uri(pattern: &str) -> String {
     if let Some(stripped) = uri.strip_suffix('$') {
         uri = stripped.to_string();
     }
-    let named = Regex::new(r"\(\?P<(\w+)>[^)]+\)").expect("named group regex");
+    let named = static_regex(r"\(\?P<(\w+)>[^)]+\)").expect("named group regex");
     uri = named.replace_all(&uri, "{${1}}").to_string();
-    let unnamed = Regex::new(r"\([^)]+\)").expect("unnamed group regex");
+    let unnamed = static_regex(r"\([^)]+\)").expect("unnamed group regex");
     uri = unnamed.replace_all(&uri, "{param}").to_string();
     if !uri.starts_with('/') {
         uri = format!("/{uri}");

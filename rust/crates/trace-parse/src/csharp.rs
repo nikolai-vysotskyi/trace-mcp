@@ -10,7 +10,7 @@
 
 use serde_json::{Map, Value};
 use trace_core::{ExtractedSymbol, ImportRef, Language, ParsedFile, Result, TraceError};
-use tree_sitter::{Language as TsLanguage, Node, Parser};
+use tree_sitter::{Language as TsLanguage, Node};
 
 use crate::util;
 use crate::LanguagePlugin;
@@ -29,12 +29,8 @@ impl LanguagePlugin for CSharpPlugin {
 
     fn parse(&self, path: &str, source: &str) -> Result<ParsedFile> {
         let language: TsLanguage = tree_sitter_c_sharp::LANGUAGE.into();
-        let mut parser = Parser::new();
-        parser
-            .set_language(&language)
-            .map_err(|e| TraceError::Parse(format!("set_language: {e}")))?;
-        let tree = parser
-            .parse(source, None)
+        let tree = util::parse_tree(language, source)
+            .map_err(TraceError::Parse)?
             .ok_or_else(|| TraceError::Parse(format!("failed to parse {path}")))?;
         let root = tree.root_node();
 

@@ -132,16 +132,23 @@ pub fn utf16_offset_to_utf8_byte(text: &str, utf16_offset: usize) -> usize {
     utf8_bytes
 }
 
+/// Collect the UTF-16 code units in `[start, end)` without materializing the
+/// whole document's UTF-16 encoding.
+fn utf16_range(text: &str, start: usize, end: usize) -> Vec<u16> {
+    if end <= start {
+        return Vec::new();
+    }
+    text.encode_utf16().skip(start).take(end - start).collect()
+}
+
 /// Slice `text` by UTF-16 code-unit range `[start, end)`, matching JS
 /// `string.slice(start, end)` semantics for the valid UTF-16 boundaries the
 /// indexer stores.
 pub fn utf16_slice(text: &str, start: usize, end: usize) -> String {
-    let units: Vec<u16> = text.encode_utf16().collect();
-    if end <= start || start >= units.len() {
+    if end <= start {
         return String::new();
     }
-    let end = end.min(units.len());
-    String::from_utf16_lossy(&units[start..end])
+    String::from_utf16_lossy(&utf16_range(text, start, end))
 }
 
 /// Slice a symbol's recorded UTF-16 source range from `text`.
@@ -174,16 +181,16 @@ pub fn slice_symbol_source(text: &str, byte_start: i64, byte_end: i64) -> String
     if byte_end <= byte_start || byte_start < 0 {
         return String::new();
     }
-    let units: Vec<u16> = text.encode_utf16().collect();
+    let total_units = text.encode_utf16().count();
     let start = byte_start as usize;
-    let end = (byte_end as usize).min(units.len());
-    if start >= units.len() || end <= start {
+    let end = (byte_end as usize).min(total_units);
+    if start >= total_units || end <= start {
         return String::new();
     }
     let peek_start = start.saturating_sub(PREFIX_PEEK);
     let mut extended_start = start;
     if peek_start < start {
-        let peek = String::from_utf16_lossy(&units[peek_start..start]);
+        let peek = String::from_utf16_lossy(&utf16_range(text, peek_start, start));
         let line_head_in_peek = match peek.rfind('\n') {
             Some(index) => index + 1,
             None => 0,
@@ -196,7 +203,7 @@ pub fn slice_symbol_source(text: &str, byte_start: i64, byte_end: i64) -> String
             extended_start = peek_start + head_utf16;
         }
     }
-    String::from_utf16_lossy(&units[extended_start..end])
+    String::from_utf16_lossy(&utf16_range(text, extended_start, end))
 }
 
 fn is_modifiers_only(stripped: &str) -> bool {
@@ -423,5 +430,67 @@ mod tests {
         let s = utf8_byte_to_utf16_offset(text, start);
         let e = utf8_byte_to_utf16_offset(text, end);
         assert_eq!(utf16_slice(text, s, e), "function f() {}");
+    }
+
+    fn reference_utf16_slice(text: &str, start: usize, end: usize) -> String {
+        let units: Vec<u16> = text.encode_utf16().collect();
+        if end <= start || start >= units.len() {
+            return String::new();
+        }
+        let end = end.min(units.len());
+        String::from_utf16_lossy(&units[start..end])
+    }
+
+    fn reference_slice_symbol_source(text: &str, byte_start: i64, byte_end: i64) -> String {
+        if byte_end <= byte_start || byte_start < 0 {
+            return String::new();
+        }
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let start = byte_start as usize;
+        let end = (byte_end as usize).min(units.len());
+        if start >= units.len() || end <= start {
+            return String::new();
+        }
+        let peek_start = start.saturating_sub(PREFIX_PEEK);
+        let mut extended_start = start;
+        if peek_start < start {
+            let peek = String::from_utf16_lossy(&units[peek_start..start]);
+            let line_head_in_peek = match peek.rfind('\n') {
+                Some(index) => index + 1,
+                None => 0,
+            };
+            let line_head = &peek[line_head_in_peek..];
+            let stripped = line_head.trim_start_matches([' ', '\t']);
+            if !stripped.is_empty() && is_modifiers_only(stripped) {
+                let head_utf16 = peek[..line_head_in_peek].encode_utf16().count();
+                extended_start = peek_start + head_utf16;
+            }
+        }
+        String::from_utf16_lossy(&units[extended_start..end])
+    }
+
+    #[test]
+    fn utf16_slicing_matches_reference_for_every_boundary() {
+        let text = "export async function greet() {\n  // café 😀 中文\n  return 'héllo 🌍';\n}\n";
+        let len = text.encode_utf16().count();
+        for start in 0..=len + 2 {
+            for end in 0..=len + 2 {
+                assert_eq!(
+                    utf16_slice(text, start, end),
+                    reference_utf16_slice(text, start, end),
+                    "utf16_slice({start}, {end})"
+                );
+            }
+        }
+        let end = len as i64;
+        for start in -1..=end + 2 {
+            for stop in -1..=end + 2 {
+                assert_eq!(
+                    slice_symbol_source(text, start, stop),
+                    reference_slice_symbol_source(text, start, stop),
+                    "slice_symbol_source({start}, {stop})"
+                );
+            }
+        }
     }
 }

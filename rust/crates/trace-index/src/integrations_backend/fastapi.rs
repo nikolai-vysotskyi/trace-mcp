@@ -8,9 +8,9 @@
 
 use std::collections::HashMap;
 
-use regex::Regex;
 use serde_json::json;
 
+use super::common::{cached_regex, static_regex};
 use super::common::{
     collapse_slashes_keep_leading, find_matching_delimiter, first_positional_arg,
     first_string_positional_arg, keyword_value, line_of_index, parse_python_call_decorator,
@@ -146,7 +146,7 @@ pub fn extract_fastapi_file(rel_path: &str, source: &str) -> IntegrationResult {
 
 fn build_router_prefix_map(source: &str) -> HashMap<String, String> {
     let mut map = HashMap::new();
-    let Ok(re) = Regex::new(r"(?m)^\s*(\w+)\s*=\s*(?:[\w.]+\.)?APIRouter\s*\(") else {
+    let Ok(re) = static_regex(r"(?m)^\s*(\w+)\s*=\s*(?:[\w.]+\.)?APIRouter\s*\(") else {
         return map;
     };
     for cap in re.captures_iter(source) {
@@ -170,7 +170,7 @@ fn build_router_prefix_map(source: &str) -> HashMap<String, String> {
 
 fn scan_attr_calls(source: &str, attr: &str) -> Vec<(String, String, i64)> {
     let pattern = format!(r"\b([\w.]+)\.{attr}\s*\(");
-    let Ok(re) = Regex::new(&pattern) else {
+    let Ok(re) = cached_regex(&pattern) else {
         return Vec::new();
     };
     let mut out = Vec::new();
@@ -380,9 +380,9 @@ type ImportBindings = HashMap<String, (String, Option<String>)>;
 
 fn parse_import_bindings(source: &str) -> ImportBindings {
     let mut bindings: ImportBindings = HashMap::new();
-    let from_re = Regex::new(r"(?s)\bfrom\s+([.\w]+)\s+import\s+(\(.*?\)|[^\n]+)")
+    let from_re = static_regex(r"(?s)\bfrom\s+([.\w]+)\s+import\s+(\(.*?\)|[^\n]+)")
         .expect("from import regex");
-    let as_re = Regex::new(r"^(\w+)\s+as\s+(\w+)$").unwrap();
+    let as_re = static_regex(r"^(\w+)\s+as\s+(\w+)$").unwrap();
     for cap in from_re.captures_iter(source) {
         let module = cap.get(1).map(|m| m.as_str()).unwrap_or("").to_string();
         let mut names = cap
@@ -416,7 +416,7 @@ fn parse_import_bindings(source: &str) -> ImportBindings {
         }
     }
     let import_re =
-        Regex::new(r"(?m)^[ \t]*import\s+([.\w]+)(?:\s+as\s+(\w+))?").expect("import regex");
+        static_regex(r"(?m)^[ \t]*import\s+([.\w]+)(?:\s+as\s+(\w+))?").expect("import regex");
     for cap in import_re.captures_iter(source) {
         let module = cap.get(1).map(|m| m.as_str()).unwrap_or("").to_string();
         let alias = cap.get(2).map(|m| m.as_str().to_string());
@@ -592,7 +592,7 @@ pub fn resolve_fastapi_depends(files: &[SourceFile], symbols: &SymbolIndex) -> V
         return Vec::new();
     }
     let by_name = symbols.top_level_functions_and_classes();
-    let depends_re = Regex::new(r"\bDepends\(\s*([A-Za-z_]\w*)\s*\)").expect("Depends regex");
+    let depends_re = static_regex(r"\bDepends\(\s*([A-Za-z_]\w*)\s*\)").expect("Depends regex");
     let mut edges = Vec::new();
 
     for file in python_files {

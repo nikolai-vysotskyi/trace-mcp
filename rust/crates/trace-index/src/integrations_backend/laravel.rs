@@ -19,6 +19,7 @@ use regex::Regex;
 use serde_json::{json, Map, Value};
 
 use super::common::{build_php_use_map, find_brace_body};
+use super::common::{cached_regex, static_regex};
 use super::model::{metadata, IntegrationResult, RawMigration, RawRoute};
 use super::resolve::{ResolvedEdge, SourceFile, SymbolIndex};
 
@@ -157,7 +158,7 @@ pub fn detect_laravel(root: &Path) -> Option<LaravelContext> {
 // ── File-type gates ──────────────────────────────────────────────────────
 
 fn is_route_file(path: &str) -> bool {
-    Regex::new(r"routes/[\w-]+\.php$")
+    static_regex(r"routes/[\w-]+\.php$")
         .map(|re| re.is_match(path))
         .unwrap_or(false)
 }
@@ -167,19 +168,19 @@ fn is_migration_file(path: &str) -> bool {
 }
 
 fn is_kernel_file(path: &str) -> bool {
-    Regex::new(r"app/Http/Kernel\.php$")
+    static_regex(r"app/Http/Kernel\.php$")
         .map(|re| re.is_match(path))
         .unwrap_or(false)
 }
 
 fn is_bootstrap_app_file(path: &str) -> bool {
-    Regex::new(r"bootstrap/app\.php$")
+    static_regex(r"bootstrap/app\.php$")
         .map(|re| re.is_match(path))
         .unwrap_or(false)
 }
 
 fn is_route_service_provider(path: &str) -> bool {
-    Regex::new(r"Providers/RouteServiceProvider\.php$")
+    static_regex(r"Providers/RouteServiceProvider\.php$")
         .map(|re| re.is_match(path))
         .unwrap_or(false)
 }
@@ -236,11 +237,11 @@ fn mask_and_recurse_groups(
     routes: &mut Vec<RawRoute>,
     ctx: &GroupContext,
 ) -> String {
-    let chain_re = Regex::new(
+    let chain_re = static_regex(
         r"Route::((?:(?:namespace|prefix|middleware|controller|name|domain|scopeBindings|withoutMiddleware|as|where|whereNumber|whereUuid)\s*\([^)]*\)\s*->\s*)+)group\s*\(\s*(?:function\s*\([^)]*\)\s*(?:use\s*\([^)]*\)\s*)?|\([^)]*\)\s*=>\s*)\{",
     )
     .expect("group chain regex");
-    let array_re = Regex::new(
+    let array_re = static_regex(
         r"Route::group\s*\(\s*(\[(?:[^\[\]]|\[[^\[\]]*\])*\])\s*,\s*(?:function\s*\([^)]*\)\s*(?:use\s*\([^)]*\)\s*)?|\([^)]*\)\s*=>\s*)\{",
     )
     .expect("group array regex");
@@ -381,7 +382,7 @@ fn merge_group_context(
 }
 
 fn regex_first(pattern: &str, text: &str) -> Option<String> {
-    let re = Regex::new(pattern).ok()?;
+    let re = cached_regex(pattern).ok()?;
     let cap = re.captures(text)?;
     cap.get(1).map(|m| m.as_str().to_string())
 }
@@ -395,7 +396,7 @@ fn extract_controller_group_routes(
     let pattern = format!(
         r#"Route::({HTTP_METHODS})\s*\(\s*['"]([^'"]+)['"]\s*,\s*['"]([^'"]+)['"]\s*\)([^;]*);"#
     );
-    let Ok(re) = Regex::new(&pattern) else {
+    let Ok(re) = cached_regex(&pattern) else {
         return;
     };
     for cap in re.captures_iter(body) {
@@ -432,7 +433,7 @@ fn extract_simple_routes(
     let array_pattern = format!(
         r#"Route::({HTTP_METHODS})\s*\(\s*['"]([^'"]+)['"]\s*,\s*\[\s*([\w\\]+::class)\s*,\s*['"]([^'"]+)['"]\s*\]\s*\)([^;]*);"#
     );
-    if let Ok(re) = Regex::new(&array_pattern) {
+    if let Ok(re) = cached_regex(&array_pattern) {
         for cap in re.captures_iter(source) {
             let method = cap
                 .get(1)
@@ -465,7 +466,7 @@ fn extract_simple_routes(
         let pattern = format!(
             r#"Route::({HTTP_METHODS})\s*\(\s*['"]([^'"]+)['"]\s*,\s*{quote}([^{quote}]+@[^{quote}]+){quote}\s*\)([^;]*);"#
         );
-        if let Ok(re) = Regex::new(&pattern) {
+        if let Ok(re) = cached_regex(&pattern) {
             for cap in re.captures_iter(source) {
                 let method = cap
                     .get(1)
@@ -500,7 +501,7 @@ fn extract_simple_routes(
     let invokable_pattern = format!(
         r#"Route::({HTTP_METHODS})\s*\(\s*['"]([^'"]+)['"]\s*,\s*([\w\\]+::class)\s*\)([^;]*);"#
     );
-    if let Ok(re) = Regex::new(&invokable_pattern) {
+    if let Ok(re) = cached_regex(&invokable_pattern) {
         for cap in re.captures_iter(source) {
             let method = cap
                 .get(1)
@@ -535,7 +536,7 @@ fn extract_resource_routes(
     ctx: &GroupContext,
 ) {
     // Class-based: Route::resource('posts', PostController::class)
-    let class_re = Regex::new(
+    let class_re = static_regex(
         r#"Route::(resource|apiResource)\s*\(\s*['"]([^'"]+)['"]\s*,\s*([\w\\]+::class)\s*\)([^;]*);"#,
     )
     .expect("resource class regex");
@@ -567,7 +568,7 @@ fn extract_resource_routes(
     }
 
     // String-based: Route::resource('posts', 'PostController')
-    let string_re = Regex::new(
+    let string_re = static_regex(
         r#"Route::(resource|apiResource)\s*\(\s*['"]([^'"]+)['"]\s*,\s*['"]([^'"]+)['"]\s*\)([^;]*);"#,
     )
     .expect("resource string regex");
@@ -608,7 +609,7 @@ fn extract_inline_routes(
     let pattern = format!(
         r#"Route::((?:(?:middleware|prefix|name|domain|scopeBindings|withoutMiddleware|as|where|whereNumber|whereUuid)\s*\([^)]*\)\s*->\s*)*)({HTTP_METHODS})\s*\(\s*['"]([^'"]+)['"]([^;]*);"#
     );
-    let Ok(re) = Regex::new(&pattern) else {
+    let Ok(re) = cached_regex(&pattern) else {
         return;
     };
     for cap in re.captures_iter(source) {
@@ -652,7 +653,7 @@ fn resolve_target_controller(
     use_map: &HashMap<String, String>,
     ctx: &GroupContext,
 ) -> Option<String> {
-    if let Some(cap) = Regex::new(r#"^\s*,\s*\[\s*([\w\\]+::class)\s*,\s*['"]([^'"]+)['"]\s*\]"#)
+    if let Some(cap) = static_regex(r#"^\s*,\s*\[\s*([\w\\]+::class)\s*,\s*['"]([^'"]+)['"]\s*\]"#)
         .ok()?
         .captures(rest)
     {
@@ -660,7 +661,7 @@ fn resolve_target_controller(
         let method = cap.get(2)?.as_str();
         return Some(format!("{class}::{method}"));
     }
-    if let Some(cap) = Regex::new(r#"^\s*,\s*['"]([^'"]+@[^'"]+)['"]"#)
+    if let Some(cap) = static_regex(r#"^\s*,\s*['"]([^'"]+@[^'"]+)['"]"#)
         .ok()?
         .captures(rest)
     {
@@ -669,7 +670,7 @@ fn resolve_target_controller(
         let class = resolve_class(controller, use_map, ctx.namespace.as_deref());
         return Some(format!("{class}::{action}"));
     }
-    if let Some(cap) = Regex::new(r"^\s*,\s*([\w\\]+::class)\s*\)")
+    if let Some(cap) = static_regex(r"^\s*,\s*([\w\\]+::class)\s*\)")
         .ok()?
         .captures(rest)
     {
@@ -677,7 +678,7 @@ fn resolve_target_controller(
         return Some(format!("{class}::__invoke"));
     }
     if ctx.controller.is_some() {
-        if let Some(cap) = Regex::new(r#"^\s*,\s*['"]([^'"@/]+)['"]"#)
+        if let Some(cap) = static_regex(r#"^\s*,\s*['"]([^'"@/]+)['"]"#)
             .ok()?
             .captures(rest)
         {
@@ -692,7 +693,7 @@ fn resolve_target_controller(
 }
 
 fn parse_lead_middleware(lead: &str) -> Vec<String> {
-    let Ok(re) = Regex::new(r#"middleware\s*\(\s*(['"\[][^)]*)\)"#) else {
+    let Ok(re) = static_regex(r#"middleware\s*\(\s*(['"\[][^)]*)\)"#) else {
         return Vec::new();
     };
     match re.captures(lead) {
@@ -710,7 +711,7 @@ fn extract_chained_name(chain: &str) -> Option<String> {
 }
 
 fn extract_chained_middleware(chain: &str) -> Vec<String> {
-    let Ok(re) = Regex::new(r#"->middleware\s*\(\s*(['"\[].*?)\s*\)"#) else {
+    let Ok(re) = static_regex(r#"->middleware\s*\(\s*(['"\[].*?)\s*\)"#) else {
         return Vec::new();
     };
     match re.captures(chain) {
@@ -722,7 +723,7 @@ fn extract_chained_middleware(chain: &str) -> Vec<String> {
 fn parse_middleware_arg(arg: &str) -> Vec<String> {
     let trimmed = arg.trim();
     if trimmed.starts_with('[') {
-        let re = Regex::new(r#"['"]([^'"]+)['"]"#).expect("quoted regex");
+        let re = static_regex(r#"['"]([^'"]+)['"]"#).expect("quoted regex");
         return re
             .captures_iter(trimmed)
             .filter_map(|c| c.get(1).map(|m| m.as_str().to_string()))
@@ -848,7 +849,7 @@ pub fn extract_laravel_migrations(source: &str, file_path: &str) -> Vec<RawMigra
         &mut migrations,
     );
     // Schema::drop / dropIfExists
-    let drop_re = Regex::new(r#"Schema::(?:drop|dropIfExists)\s*\(\s*['"]([^'"]+)['"]\s*\)"#)
+    let drop_re = static_regex(r#"Schema::(?:drop|dropIfExists)\s*\(\s*['"]([^'"]+)['"]\s*\)"#)
         .expect("drop regex");
     for cap in drop_re.captures_iter(&up_body) {
         migrations.push(RawMigration {
@@ -869,7 +870,7 @@ fn regex_schema_fn(kind: &str) -> Regex {
     let pattern = format!(
         r#"(?s)Schema::{kind}\s*\(\s*['"]([^'"]+)['"]\s*,\s*(?:static\s+)?function\s*\([^)]*\)\s*(?::\s*[^{{]+?)?\{{(.*?)\}}\s*\)"#
     );
-    Regex::new(&pattern).expect("schema regex")
+    cached_regex(&pattern).expect("schema regex")
 }
 
 fn extract_schema_calls(
@@ -895,7 +896,7 @@ fn extract_schema_calls(
 
 fn extract_up_method_body(source: &str) -> Option<String> {
     let re =
-        Regex::new(r"public\s+function\s+up\s*\([^)]*\)(?:\s*:\s*\w+)?\s*\{").expect("up regex");
+        static_regex(r"public\s+function\s+up\s*\([^)]*\)(?:\s*:\s*\w+)?\s*\{").expect("up regex");
     let m = re.find(source)?;
     let body_start = m.end();
     let (body, _) = find_brace_body(source, body_start)?;
@@ -906,10 +907,10 @@ fn extract_blueprint_columns(body: &str) -> Vec<Value> {
     let method_names: Vec<&str> = COLUMN_TYPES.iter().map(|(m, _)| *m).collect();
     let template = r#"\$table->(__METHODS__)\s*\(\s*(?:['"]([^'"]*)['"'])?[^)]*\)([^;]*);"#;
     let pattern = template.replace("__METHODS__", &method_names.join("|"));
-    let Ok(re) = Regex::new(&pattern) else {
+    let Ok(re) = cached_regex(&pattern) else {
         return Vec::new();
     };
-    let default_re = Regex::new(r#"->default\s*\(\s*['"]?([^'")\s]+)['"]?\s*\)"#).unwrap();
+    let default_re = static_regex(r#"->default\s*\(\s*['"]?([^'")\s]+)['"]?\s*\)"#).unwrap();
     let mut columns = Vec::new();
     for cap in re.captures_iter(body) {
         let method = cap.get(1).map(|m| m.as_str()).unwrap_or("");
@@ -992,7 +993,7 @@ pub struct EloquentModelInfo {
 
 /// Extract Eloquent model metadata (`extractEloquentModel()`).
 pub fn extract_eloquent_model(source: &str) -> Option<EloquentModelInfo> {
-    let class_re = Regex::new(
+    let class_re = static_regex(
         r"class\s+(\w+)\s+extends\s+(?:\\?(?:Illuminate\\Database\\Eloquent\\)?)?Model\b",
     )
     .expect("eloquent class regex");
@@ -1021,14 +1022,14 @@ pub fn extract_eloquent_model(source: &str) -> Option<EloquentModelInfo> {
 }
 
 fn extract_php_string_list(source: &str, pattern: &str) -> Vec<String> {
-    let Ok(re) = Regex::new(pattern) else {
+    let Ok(re) = cached_regex(pattern) else {
         return Vec::new();
     };
     let Some(cap) = re.captures(source) else {
         return Vec::new();
     };
     let body = cap.get(1).map(|m| m.as_str()).unwrap_or("");
-    Regex::new(r#"['"]([^'"]+)['"]"#)
+    static_regex(r#"['"]([^'"]+)['"]"#)
         .map(|qre| {
             qre.captures_iter(body)
                 .filter_map(|c| c.get(1).map(|m| m.as_str().to_string()))
@@ -1038,14 +1039,14 @@ fn extract_php_string_list(source: &str, pattern: &str) -> Vec<String> {
 }
 
 fn extract_php_casts(source: &str) -> Vec<(String, String)> {
-    let Ok(re) = Regex::new(r"(?s)\$casts\s*=\s*\[(.*?)\]") else {
+    let Ok(re) = static_regex(r"(?s)\$casts\s*=\s*\[(.*?)\]") else {
         return Vec::new();
     };
     let Some(cap) = re.captures(source) else {
         return Vec::new();
     };
     let body = cap.get(1).map(|m| m.as_str()).unwrap_or("");
-    let Ok(pair_re) = Regex::new(r#"['"]([^'"]+)['"]\s*=>\s*['"]([^'"]+)['"]"#) else {
+    let Ok(pair_re) = static_regex(r#"['"]([^'"]+)['"]\s*=>\s*['"]([^'"]+)['"]"#) else {
         return Vec::new();
     };
     pair_re
@@ -1060,7 +1061,7 @@ fn extract_php_casts(source: &str) -> Vec<(String, String)> {
 }
 
 fn extract_php_scopes(source: &str) -> Vec<String> {
-    let Ok(re) = Regex::new(r"public\s+function\s+scope(\w+)\s*\(") else {
+    let Ok(re) = static_regex(r"public\s+function\s+scope(\w+)\s*\(") else {
         return Vec::new();
     };
     re.captures_iter(source)
@@ -1087,7 +1088,7 @@ fn extract_eloquent_relationships(
         .join("|");
     let template = r"public\s+function\s+(\w+)\s*\([^)]*\)(?:\s*:\s*\w+)?\s*\{[^}]*\$this->(__REL__)\s*\(\s*([\w\\]+::class)";
     let pattern = template.replace("__REL__", &rel_alt);
-    let Ok(re) = Regex::new(&pattern) else {
+    let Ok(re) = cached_regex(&pattern) else {
         return Vec::new();
     };
     let mut out = Vec::new();
@@ -1143,7 +1144,7 @@ pub struct FormRequestInfo {
 }
 
 pub fn extract_form_request(source: &str) -> Option<FormRequestInfo> {
-    let re = Regex::new(
+    let re = static_regex(
         r"class\s+(\w+)\s+extends\s+(?:\\?(?:Illuminate\\Foundation\\Http\\)?)?FormRequest\b",
     )
     .expect("form request regex");
@@ -1163,7 +1164,7 @@ pub fn extract_form_request(source: &str) -> Option<FormRequestInfo> {
 }
 
 fn extract_form_rules(source: &str) -> Vec<(String, String)> {
-    let re = Regex::new(
+    let re = static_regex(
         r"(?s)function\s+rules\s*\(\s*\)(?:\s*:\s*array)?\s*\{.*?\breturn\s*\[(.*?)\]\s*;",
     )
     .expect("rules regex");
@@ -1172,7 +1173,7 @@ fn extract_form_rules(source: &str) -> Vec<(String, String)> {
     };
     let body = cap.get(1).map(|m| m.as_str()).unwrap_or("");
     let pair_re =
-        Regex::new(r#"['"]([^'"]+)['"]\s*=>\s*['"]([^'"]+)['"]"#).expect("rule pair regex");
+        static_regex(r#"['"]([^'"]+)['"]\s*=>\s*['"]([^'"]+)['"]"#).expect("rule pair regex");
     pair_re
         .captures_iter(body)
         .filter_map(|c| {
@@ -1192,7 +1193,7 @@ pub struct FormRequestUsage {
 
 pub fn detect_form_request_usage(source: &str) -> Vec<FormRequestUsage> {
     let use_map = build_php_use_map(source);
-    let re = Regex::new(r"public\s+function\s+(\w+)\s*\(\s*(\w+)\s+\$\w+").expect("usage regex");
+    let re = static_regex(r"public\s+function\s+(\w+)\s*\(\s*(\w+)\s+\$\w+").expect("usage regex");
     let mut out = Vec::new();
     for cap in re.captures_iter(source) {
         let method_name = cap.get(1).map(|m| m.as_str()).unwrap_or("").to_string();
@@ -1215,15 +1216,15 @@ pub fn detect_form_request_usage(source: &str) -> Vec<FormRequestUsage> {
 
 pub fn extract_event_listeners(source: &str) -> Vec<(String, Vec<String>)> {
     let use_map = build_php_use_map(source);
-    let Ok(listen_re) = Regex::new(r"(?s)\$listen\s*=\s*\[(.*?)\]\s*;") else {
+    let Ok(listen_re) = static_regex(r"(?s)\$listen\s*=\s*\[(.*?)\]\s*;") else {
         return Vec::new();
     };
     let Some(cap) = listen_re.captures(source) else {
         return Vec::new();
     };
     let body = cap.get(1).map(|m| m.as_str()).unwrap_or("");
-    let pair_re = Regex::new(r"(?s)([\w\\]+)::class\s*=>\s*\[(.*?)\]").expect("pair regex");
-    let listener_re = Regex::new(r"([\w\\]+)::class").expect("listener regex");
+    let pair_re = static_regex(r"(?s)([\w\\]+)::class\s*=>\s*\[(.*?)\]").expect("pair regex");
+    let listener_re = static_regex(r"([\w\\]+)::class").expect("listener regex");
     let mut out = Vec::new();
     for pair in pair_re.captures_iter(body) {
         let event_ref = pair.get(1).map(|m| m.as_str()).unwrap_or("");
@@ -1242,13 +1243,13 @@ pub fn extract_event_listeners(source: &str) -> Vec<(String, Vec<String>)> {
 pub fn detect_event_dispatches(source: &str) -> Vec<String> {
     let use_map = build_php_use_map(source);
     let mut out = Vec::new();
-    let event_re = Regex::new(r"\bevent\s*\(\s*new\s+(\w+)\s*\(").expect("event regex");
+    let event_re = static_regex(r"\bevent\s*\(\s*new\s+(\w+)\s*\(").expect("event regex");
     for cap in event_re.captures_iter(source) {
         if let Some(name) = cap.get(1) {
             out.push(resolve_event_class(name.as_str(), &use_map));
         }
     }
-    let dispatch_re = Regex::new(r"(\w+)::dispatch\s*\(").expect("dispatch regex");
+    let dispatch_re = static_regex(r"(\w+)::dispatch\s*\(").expect("dispatch regex");
     for cap in dispatch_re.captures_iter(source) {
         let cls = cap.get(1).map(|m| m.as_str()).unwrap_or("");
         if matches!(cls, "Route" | "Bus" | "Queue") {

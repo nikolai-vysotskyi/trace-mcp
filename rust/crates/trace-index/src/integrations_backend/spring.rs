@@ -11,16 +11,16 @@
 
 use std::collections::HashSet;
 
-use regex::Regex;
 use serde_json::{json, Value};
 
+use super::common::{cached_regex, static_regex};
 use super::common::{line_of_index, normalize_path};
 use super::model::{IntegrationResult, RawEdge, RawRoute};
 
 /// True when a config file path is one of the file types that trigger Spring
 /// detection (`pom.xml`, `build.gradle(.kts)`, `application.(properties|yaml)`).
 pub fn is_spring_config_file(path: &str) -> bool {
-    Regex::new(r"pom\.xml|build\.gradle(?:\.kts)?|application\.(?:properties|ya?ml)")
+    static_regex(r"pom\.xml|build\.gradle(?:\.kts)?|application\.(?:properties|ya?ml)")
         .map(|re| re.is_match(path))
         .unwrap_or(false)
 }
@@ -29,32 +29,32 @@ pub fn extract_spring_file(rel_path: &str, source: &str) -> IntegrationResult {
     let _ = rel_path;
     let mut result = IntegrationResult::default();
 
-    let role = if Regex::new(r"@(?:RestController|Controller)\b")
+    let role = if static_regex(r"@(?:RestController|Controller)\b")
         .map(|re| re.is_match(source))
         .unwrap_or(false)
     {
         Some("controller")
-    } else if Regex::new(r"@Entity\b")
+    } else if static_regex(r"@Entity\b")
         .map(|re| re.is_match(source))
         .unwrap_or(false)
     {
         Some("entity")
-    } else if Regex::new(r"@Service\b")
+    } else if static_regex(r"@Service\b")
         .map(|re| re.is_match(source))
         .unwrap_or(false)
     {
         Some("service")
-    } else if Regex::new(r"@Repository\b")
+    } else if static_regex(r"@Repository\b")
         .map(|re| re.is_match(source))
         .unwrap_or(false)
     {
         Some("repository")
-    } else if Regex::new(r"@Component\b")
+    } else if static_regex(r"@Component\b")
         .map(|re| re.is_match(source))
         .unwrap_or(false)
     {
         Some("component")
-    } else if Regex::new(r"@Configuration\b")
+    } else if static_regex(r"@Configuration\b")
         .map(|re| re.is_match(source))
         .unwrap_or(false)
     {
@@ -79,7 +79,7 @@ pub fn extract_spring_file(rel_path: &str, source: &str) -> IntegrationResult {
 }
 
 fn extract_routes(source: &str, result: &mut IntegrationResult) {
-    let class_prefix = Regex::new(r#"@RequestMapping\s*\(\s*(?:value\s*=\s*)?["']([^"']+)["']"#)
+    let class_prefix = static_regex(r#"@RequestMapping\s*\(\s*(?:value\s*=\s*)?["']([^"']+)["']"#)
         .ok()
         .and_then(|re| re.captures(source))
         .and_then(|cap| cap.get(1).map(|m| m.as_str().to_string()))
@@ -95,7 +95,7 @@ fn extract_routes(source: &str, result: &mut IntegrationResult) {
     for (annotation, method) in mappings {
         let pattern =
             format!(r#"@{annotation}\s*(?:\(\s*(?:value\s*=\s*)?["']([^"']*)["']\s*\))?"#);
-        let Ok(re) = Regex::new(&pattern) else {
+        let Ok(re) = cached_regex(&pattern) else {
             continue;
         };
         for cap in re.captures_iter(source) {
@@ -111,7 +111,7 @@ fn extract_routes(source: &str, result: &mut IntegrationResult) {
         }
     }
 
-    let rm_re = Regex::new(
+    let rm_re = static_regex(
         r#"@RequestMapping\s*\([^)]*(?:value\s*=\s*)?["']([^"']+)["'][^)]*method\s*=\s*RequestMethod\.(\w+)"#,
     )
     .expect("request mapping regex");
@@ -131,14 +131,14 @@ fn extract_routes(source: &str, result: &mut IntegrationResult) {
 
 fn extract_injections(source: &str, result: &mut IntegrationResult) {
     let owner_class =
-        Regex::new(r"(?m)^\s*(?:public\s+|abstract\s+|final\s+|sealed\s+|open\s+)*class\s+(\w+)")
+        static_regex(r"(?m)^\s*(?:public\s+|abstract\s+|final\s+|sealed\s+|open\s+)*class\s+(\w+)")
             .ok()
             .and_then(|re| re.captures(source))
             .and_then(|cap| cap.get(1).map(|m| m.as_str().to_string()));
 
     // @Autowired fields
     let autowired_re =
-        Regex::new(r"@Autowired\s+(?:private\s+|protected\s+|public\s+)?(\w+)\s+(\w+)")
+        static_regex(r"@Autowired\s+(?:private\s+|protected\s+|public\s+)?(\w+)\s+(\w+)")
             .expect("autowired regex");
     for cap in autowired_re.captures_iter(source) {
         let target_type = cap.get(1).map(|m| m.as_str()).unwrap_or("");
@@ -158,7 +158,7 @@ fn extract_injections(source: &str, result: &mut IntegrationResult) {
 
     // Constructor injection (Kotlin / Java record style)
     let constructor_re =
-        Regex::new(r"(?:constructor|public\s+\w+)\s*\(([^)]+)\)").expect("constructor regex");
+        static_regex(r"(?:constructor|public\s+\w+)\s*\(([^)]+)\)").expect("constructor regex");
     for cap in constructor_re.captures_iter(source) {
         let params = cap.get(1).map(|m| m.as_str()).unwrap_or("");
         for param in params.split(',') {
@@ -187,7 +187,7 @@ fn extract_injections(source: &str, result: &mut IntegrationResult) {
     }
 
     // @Value
-    let value_re = Regex::new(r#"@Value\s*\(\s*["']([^"']+)["']\s*\)"#).expect("value regex");
+    let value_re = static_regex(r#"@Value\s*\(\s*["']([^"']+)["']\s*\)"#).expect("value regex");
     for cap in value_re.captures_iter(source) {
         let expression = cap.get(1).map(|m| m.as_str()).unwrap_or("");
         result.edges.push(RawEdge::metadata_only(
@@ -205,12 +205,12 @@ fn extract_entity_relations(source: &str, result: &mut IntegrationResult) {
     // `@OneToMany(mappedBy = "...")` does). The TS regex requires a `)` after
     // every relation annotation, which makes `@ManyToOne` swallow the next
     // annotation and report the wrong fieldName.
-    let target_entity_re = Regex::new(r"targetEntity\s*=\s*(\w+)").unwrap();
+    let target_entity_re = static_regex(r"targetEntity\s*=\s*(\w+)").unwrap();
     for rel in ["OneToMany", "ManyToOne", "OneToOne", "ManyToMany"] {
         let pattern = format!(
             r"@{rel}\b(?:\s*\(([^)]*)\))?\s*(?:private\s+|protected\s+)?(?:[\w<>]+\s+)?(\w+)"
         );
-        let Ok(re) = Regex::new(&pattern) else {
+        let Ok(re) = cached_regex(&pattern) else {
             continue;
         };
         for cap in re.captures_iter(source) {
@@ -237,7 +237,7 @@ fn collect_invoked_members(source: &str, field_name: &str) -> Vec<String> {
         r"(?:this\.)?\b{}\s*\.\s*(\w+)\s*\(",
         regex::escape(field_name)
     );
-    let Ok(re) = Regex::new(&pattern) else {
+    let Ok(re) = cached_regex(&pattern) else {
         return Vec::new();
     };
     let mut seen = HashSet::new();

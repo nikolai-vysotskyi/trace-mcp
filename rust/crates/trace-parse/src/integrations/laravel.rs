@@ -12,11 +12,12 @@
 use std::collections::HashMap;
 
 use super::{Endpoint, IntegrationEdge, IntegrationOutput, RawRoute};
+use crate::regex_base::{cached_regex, static_regex};
 use regex::Regex;
 
 /// True for Laravel route files (`routes/*.php`), matching TS `isRouteFile`.
 pub fn is_route_file(path: &str) -> bool {
-    Regex::new(r"routes/[\w-]+\.php$")
+    static_regex(r"routes/[\w-]+\.php$")
         .expect("valid route file regex")
         .is_match(path)
 }
@@ -26,8 +27,8 @@ pub fn is_eloquent_model(source: &str) -> bool {
     eloquent_class_re().is_match(source)
 }
 
-fn eloquent_class_re() -> Regex {
-    Regex::new(r"class\s+(\w+)\s+extends\s+(?:\\?(?:Illuminate\\Database\\Eloquent\\)?)?Model\b")
+fn eloquent_class_re() -> &'static Regex {
+    static_regex(r"class\s+(\w+)\s+extends\s+(?:\\?(?:Illuminate\\Database\\Eloquent\\)?)?Model\b")
         .expect("valid eloquent class regex")
 }
 
@@ -84,7 +85,7 @@ pub fn extract_routes(source: &str) -> Vec<RawRoute> {
 }
 
 fn build_use_map(source: &str) -> HashMap<String, String> {
-    let re = Regex::new(r"use\s+([\w\\]+?)(?:\s+as\s+(\w+))?;").expect("valid use regex");
+    let re = static_regex(r"use\s+([\w\\]+?)(?:\s+as\s+(\w+))?;").expect("valid use regex");
     let mut map = HashMap::new();
     for caps in re.captures_iter(source) {
         let fqn = caps[1].to_string();
@@ -201,11 +202,11 @@ fn walk_scope(
 }
 
 fn find_next_group_header(scope: &str) -> Option<GroupHeader> {
-    let chain_re = Regex::new(
+    let chain_re = static_regex(
         r"Route::((?:(?:namespace|prefix|middleware|controller|name|domain|scopeBindings|withoutMiddleware|as|where|whereNumber|whereUuid)\s*\([^)]*\)\s*->\s*)+)group\s*\(\s*(?:function\s*\([^)]*\)\s*(?:use\s*\([^)]*\)\s*)?|\([^)]*\)\s*=>\s*)\{",
     )
     .expect("valid group chain regex");
-    let array_re = Regex::new(
+    let array_re = static_regex(
         r"Route::group\s*\(\s*(\[(?:[^\[\]]|\[[^\]]*\])*\])\s*,\s*(?:function\s*\([^)]*\)\s*(?:use\s*\([^)]*\)\s*)?|\([^)]*\)\s*=>\s*)\{",
     )
     .expect("valid group array regex");
@@ -293,11 +294,11 @@ fn merge_group_context(
             let a = &header.spec;
             let prefix = capture_first(&field_regex("prefix").expect("prefix regex"), a);
             let namespace = capture_first(&field_regex("namespace").expect("ns regex"), a);
-            let controller = Regex::new(r#"['"]controller['"]\s*=>\s*([\w\\]+::class)"#)
+            let controller = static_regex(r#"['"]controller['"]\s*=>\s*([\w\\]+::class)"#)
                 .expect("controller regex")
                 .captures(a)
                 .map(|c| c[1].to_string());
-            let mw_re = Regex::new(r#"['"]middleware['"]\s*=>\s*(\[[^\]]*\]|['"][^'"]+['"])"#)
+            let mw_re = static_regex(r#"['"]middleware['"]\s*=>\s*(\[[^\]]*\]|['"][^'"]+['"])"#)
                 .expect("middleware regex");
             let middleware = mw_re
                 .captures(a)
@@ -308,14 +309,14 @@ fn merge_group_context(
         GroupKind::Chain => {
             let chain = &header.spec;
             let prefix = capture_first(
-                &Regex::new(r#"prefix\s*\(\s*['"]([^'"]+)['"]\s*\)"#).expect("prefix regex"),
+                static_regex(r#"prefix\s*\(\s*['"]([^'"]+)['"]\s*\)"#).expect("prefix regex"),
                 chain,
             );
             let namespace = capture_first(
-                &Regex::new(r#"namespace\s*\(\s*['"]([^'"]+)['"]\s*\)"#).expect("ns regex"),
+                static_regex(r#"namespace\s*\(\s*['"]([^'"]+)['"]\s*\)"#).expect("ns regex"),
                 chain,
             );
-            let controller = Regex::new(r"controller\s*\(\s*([\w\\]+::class)\s*\)")
+            let controller = static_regex(r"controller\s*\(\s*([\w\\]+::class)\s*\)")
                 .expect("controller regex")
                 .captures(chain)
                 .map(|c| c[1].to_string());
@@ -351,7 +352,7 @@ fn merge_group_context(
 }
 
 fn field_regex(field: &str) -> Result<Regex, regex::Error> {
-    Regex::new(&format!(r#"['"]{field}['"]\s*=>\s*['"]([^'"]+)['"]"#))
+    cached_regex(&format!(r#"['"]{field}['"]\s*=>\s*['"]([^'"]+)['"]"#))
 }
 
 fn capture_first(re: &Regex, input: &str) -> Option<String> {
@@ -361,13 +362,13 @@ fn capture_first(re: &Regex, input: &str) -> Option<String> {
 fn parse_middleware_arg(arg: &str) -> Vec<String> {
     let trimmed = arg.trim();
     if trimmed.starts_with('[') {
-        let string_re = Regex::new(r#"['"]([^'"]+)['"]"#).expect("string regex");
+        let string_re = static_regex(r#"['"]([^'"]+)['"]"#).expect("string regex");
         return string_re
             .captures_iter(trimmed)
             .map(|c| c[1].to_string())
             .collect();
     }
-    Regex::new(r#"['"]([^'"]+)['"]"#)
+    static_regex(r#"['"]([^'"]+)['"]"#)
         .expect("string regex")
         .captures(trimmed)
         .map(|c| vec![c[1].to_string()])
@@ -375,7 +376,7 @@ fn parse_middleware_arg(arg: &str) -> Vec<String> {
 }
 
 fn parse_lead_middleware(lead: &str) -> Vec<String> {
-    let re = Regex::new(r#"middleware\s*\(\s*(['"\[][^)]*)\)"#).expect("lead middleware regex");
+    let re = static_regex(r#"middleware\s*\(\s*(['"\[][^)]*)\)"#).expect("lead middleware regex");
     match re.captures(lead) {
         Some(m) => parse_middleware_arg(&m[1]),
         None => Vec::new(),
@@ -384,20 +385,20 @@ fn parse_lead_middleware(lead: &str) -> Vec<String> {
 
 fn parse_lead_name(lead: &str) -> Option<String> {
     capture_first(
-        &Regex::new(r#"(?:name|as)\s*\(\s*['"]([^'"]+)['"]\s*\)"#).expect("lead name regex"),
+        static_regex(r#"(?:name|as)\s*\(\s*['"]([^'"]+)['"]\s*\)"#).expect("lead name regex"),
         lead,
     )
 }
 
 fn extract_chained_name(chain: &str) -> Option<String> {
     capture_first(
-        &Regex::new(r#"->name\s*\(\s*['"]([^'"]+)['"]\s*\)"#).expect("chained name regex"),
+        static_regex(r#"->name\s*\(\s*['"]([^'"]+)['"]\s*\)"#).expect("chained name regex"),
         chain,
     )
 }
 
 fn extract_chained_middleware(chain: &str) -> Vec<String> {
-    let re = Regex::new(r#"->middleware\s*\(\s*(['"\[].*?)\s*\)"#).expect("chained mw regex");
+    let re = static_regex(r#"->middleware\s*\(\s*(['"\[].*?)\s*\)"#).expect("chained mw regex");
     match re.captures(chain) {
         Some(m) => parse_middleware_arg(&m[1]),
         None => Vec::new(),
@@ -410,7 +411,7 @@ fn extract_target_controller(
     ctx: &GroupContext,
 ) -> Option<String> {
     // [Controller::class, 'method']
-    if let Some(m) = Regex::new(r#"^\s*,\s*\[\s*([\w\\]+::class)\s*,\s*['"]([^'"]+)['"]\s*\]"#)
+    if let Some(m) = static_regex(r#"^\s*,\s*\[\s*([\w\\]+::class)\s*,\s*['"]([^'"]+)['"]\s*\]"#)
         .expect("array target regex")
         .captures(rest)
     {
@@ -421,7 +422,7 @@ fn extract_target_controller(
         ));
     }
     // 'Controller@method'
-    if let Some(m) = Regex::new(r#"^\s*,\s*['"]([^'"]+@[^'"]+)['"]"#)
+    if let Some(m) = static_regex(r#"^\s*,\s*['"]([^'"]+@[^'"]+)['"]"#)
         .expect("string target regex")
         .captures(rest)
     {
@@ -433,7 +434,7 @@ fn extract_target_controller(
         ));
     }
     // Invokable: Controller::class
-    if let Some(m) = Regex::new(r"^\s*,\s*([\w\\]+::class)\s*\)")
+    if let Some(m) = static_regex(r"^\s*,\s*([\w\\]+::class)\s*\)")
         .expect("invokable target regex")
         .captures(rest)
     {
@@ -443,7 +444,7 @@ fn extract_target_controller(
         ));
     }
     // Short action string inside a Route::controller() group
-    if let Some(m) = Regex::new(r#"^\s*,\s*['"]([^'"@/]+)['"]"#)
+    if let Some(m) = static_regex(r#"^\s*,\s*['"]([^'"@/]+)['"]"#)
         .expect("short action regex")
         .captures(rest)
     {
@@ -464,7 +465,7 @@ fn extract_controller_group_routes(
         r#"Route::({})\s*\(\s*['"]([^'"]+)['"]\s*,\s*['"]([^'"]+)['"]\s*\)([^;]*);"#,
         method_pattern()
     );
-    let re = Regex::new(&pattern).expect("valid controller group regex");
+    let re = cached_regex(&pattern).expect("valid controller group regex");
     for m in re.captures_iter(body) {
         let method = m[1].to_ascii_uppercase();
         let uri = apply_prefix(&m[2], ctx.prefix.as_deref());
@@ -497,7 +498,7 @@ fn extract_simple_routes(
     let array_pattern = format!(
         r#"Route::({mp})\s*\(\s*['"]([^'"]+)['"]\s*,\s*\[\s*([\w\\]+::class)\s*,\s*['"]([^'"]+)['"]\s*\]\s*\)([^;]*);"#
     );
-    let array_re = Regex::new(&array_pattern).expect("array route regex");
+    let array_re = cached_regex(&array_pattern).expect("array route regex");
     for m in array_re.captures_iter(source) {
         let method = m[1].to_ascii_uppercase();
         let uri = apply_prefix(&m[2], ctx.prefix.as_deref());
@@ -531,7 +532,7 @@ fn extract_simple_routes(
     // 4. Invokable controller: Route::get('/path', Controller::class)
     let invokable_pattern =
         format!(r#"Route::({mp})\s*\(\s*['\"]([^'\"]+)['\"]\s*,\s*([\w\\]+::class)\s*\)([^;]*);"#);
-    let invokable_re = Regex::new(&invokable_pattern).expect("invokable route regex");
+    let invokable_re = cached_regex(&invokable_pattern).expect("invokable route regex");
     for m in invokable_re.captures_iter(source) {
         let method = m[1].to_ascii_uppercase();
         let uri = apply_prefix(&m[2], ctx.prefix.as_deref());
@@ -559,7 +560,7 @@ fn push_string_routes(
     routes: &mut Vec<RawRoute>,
     ctx: &GroupContext,
 ) {
-    let re = Regex::new(pattern).expect("string route regex");
+    let re = cached_regex(pattern).expect("string route regex");
     for m in re.captures_iter(source) {
         let method = m[1].to_ascii_uppercase();
         let uri = apply_prefix(&m[2], ctx.prefix.as_deref());
@@ -589,7 +590,7 @@ fn extract_resource_routes(
     routes: &mut Vec<RawRoute>,
     ctx: &GroupContext,
 ) {
-    let class_re = Regex::new(
+    let class_re = static_regex(
         r#"Route::(resource|apiResource)\s*\(\s*['\"]([^'\"]+)['\"]\s*,\s*([\w\\]+::class)\s*\)([^;]*);"#,
     )
     .expect("resource class regex");
@@ -619,7 +620,7 @@ fn extract_resource_routes(
         }
     }
 
-    let string_re = Regex::new(
+    let string_re = static_regex(
         r#"Route::(resource|apiResource)\s*\(\s*['\"]([^'\"]+)['\"]\s*,\s*['\"]([^'\"]+)['\"]\s*\)([^;]*);"#,
     )
     .expect("resource string regex");
@@ -664,15 +665,15 @@ fn extract_inline_routes(
     let pattern = format!(
         r#"Route::((?:(?:middleware|prefix|name|domain|scopeBindings|withoutMiddleware|as|where|whereNumber|whereUuid)\s*\([^)]*\)\s*->\s*)*)({mp})\s*\(\s*['\"]([^'\"]+)['\"]([^;]*);"#
     );
-    let re = Regex::new(&pattern).expect("inline route regex");
-    let prefix_re = Regex::new(r#"prefix\s*\(\s*['"]([^'"]+)['"]"#).expect("inline prefix regex");
+    let re = cached_regex(&pattern).expect("inline route regex");
+    let prefix_re = static_regex(r#"prefix\s*\(\s*['"]([^'"]+)['"]"#).expect("inline prefix regex");
     for m in re.captures_iter(source) {
         let lead = m.get(1).map(|x| x.as_str()).unwrap_or("");
         let method = m[2].to_ascii_uppercase();
         let mut uri = m[3].to_string();
         let rest = m.get(4).map(|x| x.as_str()).unwrap_or("");
 
-        let inline_prefix = capture_first(&prefix_re, lead);
+        let inline_prefix = capture_first(prefix_re, lead);
         let mut prefix = ctx.prefix.clone();
         if let Some(inline_prefix) = inline_prefix {
             prefix = Some(match &prefix {
@@ -728,7 +729,7 @@ pub fn extract_eloquent(source: &str) -> Option<EloquentModel> {
     let class_match = class_re.captures(source)?;
     let class_name = class_match[1].to_string();
 
-    let namespace = Regex::new(r"namespace\s+([\w\\]+)\s*;")
+    let namespace = static_regex(r"namespace\s+([\w\\]+)\s*;")
         .expect("namespace regex")
         .captures(source)
         .map(|m| m[1].to_string());
@@ -766,7 +767,7 @@ fn extract_relationships(
     use_map: &HashMap<String, String>,
     namespace: Option<&str>,
 ) -> Vec<EloquentRelationship> {
-    let re = Regex::new(
+    let re = static_regex(
         r"public\s+function\s+(\w+)\s*\([^)]*\)(?:\s*:\s*\w+)?\s*\{[^}]*\$this->(hasMany|belongsTo|belongsToMany|hasOne|morphTo|morphMany|morphOne|hasOneThrough|hasManyThrough)\s*\(\s*([\w\\]+::class)",
     )
     .expect("valid relationship regex");

@@ -4,10 +4,9 @@
 
 use std::path::Path;
 
-use regex::Regex;
-
 use crate::walk::WalkedFile;
 
+use super::common::{cached_regex, static_regex};
 use super::edge_types::FrameworkId;
 use super::go_frameworks::{detect_echo, detect_gin};
 use super::laravel::detect_laravel;
@@ -67,10 +66,10 @@ pub fn detect_django(root: &Path, walked: &[WalkedFile]) -> bool {
         return true;
     }
     if let Ok(content) = std::fs::read_to_string(root.join("pyproject.toml")) {
-        let has_django = Regex::new(r"(?i)django")
+        let has_django = static_regex(r"(?i)django")
             .map(|re| re.is_match(&content))
             .unwrap_or(false);
-        let has_deps = Regex::new(r"(?i)dependencies|requires")
+        let has_deps = static_regex(r"(?i)dependencies|requires")
             .map(|re| re.is_match(&content))
             .unwrap_or(false);
         if has_django && has_deps {
@@ -78,7 +77,7 @@ pub fn detect_django(root: &Path, walked: &[WalkedFile]) -> bool {
         }
     }
     if let Ok(content) = std::fs::read_to_string(root.join("requirements.txt")) {
-        if Regex::new(r"(?im)^django(?:==|>=|<=|~=|!=|\[|\s|$)")
+        if static_regex(r"(?im)^django(?:==|>=|<=|~=|!=|\[|\s|$)")
             .map(|re| re.is_match(&content))
             .unwrap_or(false)
         {
@@ -86,7 +85,7 @@ pub fn detect_django(root: &Path, walked: &[WalkedFile]) -> bool {
         }
     }
     if let Ok(content) = std::fs::read_to_string(root.join("setup.py")) {
-        if Regex::new(r#"(?i)['"]django['"]"#)
+        if static_regex(r#"(?i)['"]django['"]"#)
             .map(|re| re.is_match(&content))
             .unwrap_or(false)
         {
@@ -101,7 +100,7 @@ pub fn has_python_dep(root: &Path, pkg: &str) -> bool {
     let pkg = pkg.to_ascii_lowercase();
     if let Ok(content) = std::fs::read_to_string(root.join("pyproject.toml")) {
         let pattern = format!(r#"(?i)["']{}[>=<\[!~\s"']"#, regex::escape(&pkg));
-        if Regex::new(&pattern)
+        if cached_regex(&pattern)
             .map(|re| re.is_match(&content))
             .unwrap_or(false)
         {
@@ -110,7 +109,7 @@ pub fn has_python_dep(root: &Path, pkg: &str) -> bool {
     }
     if let Ok(content) = std::fs::read_to_string(root.join("requirements.txt")) {
         let pattern = format!("(?im)^{}\\b", regex::escape(&pkg));
-        if Regex::new(&pattern)
+        if cached_regex(&pattern)
             .map(|re| re.is_match(&content))
             .unwrap_or(false)
         {

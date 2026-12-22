@@ -9,10 +9,10 @@
 //! anchored to the component file; the edge types (`renders_component`,
 //! `uses_composable`) and metadata match TS.
 
-use regex::Regex;
 use serde_json::{json, Map, Value};
 
 use super::{Endpoint, IntegrationEdge, IntegrationOutput, RawComponent};
+use crate::regex_base::static_regex;
 
 /// True for Vue single-file components.
 pub fn is_vue_file(path: &str) -> bool {
@@ -244,8 +244,8 @@ pub fn extract(path: &str, source: &str) -> IntegrationOutput {
     let component_name = component_name_from_path(path);
 
     // Split `<script setup>` vs `<script>` blocks.
-    let script_re = Regex::new(r"<script\b([^>]*)>([\s\S]*?)</script>").expect("script regex");
-    let setup_attr_re = Regex::new(r"\bsetup\b").expect("setup regex");
+    let script_re = static_regex(r"<script\b([^>]*)>([\s\S]*?)</script>").expect("script regex");
+    let setup_attr_re = static_regex(r"\bsetup\b").expect("setup regex");
     let mut setup_content: Option<String> = None;
     for m in script_re.captures_iter(source) {
         let attrs = &m[1];
@@ -328,10 +328,10 @@ pub fn extract(path: &str, source: &str) -> IntegrationOutput {
 
 /// Extract the top-level `<template>` block with simple nesting support.
 fn extract_template(source: &str) -> Option<String> {
-    let open_re = Regex::new(r"<template\b[^>]*>").expect("template open regex");
+    let open_re = static_regex(r"<template\b[^>]*>").expect("template open regex");
     let start_match = open_re.find(source)?;
     let body_start = start_match.end();
-    let tag_re = Regex::new(r"</?template\b").expect("template tag regex");
+    let tag_re = static_regex(r"</?template\b").expect("template tag regex");
     let mut depth = 1i32;
     for m in tag_re.find_iter(source) {
         if m.start() < body_start {
@@ -368,7 +368,7 @@ fn is_custom_component(tag: &str) -> bool {
 
 fn extract_template_components(template: &str) -> Vec<String> {
     let tag_re =
-        Regex::new(r"<([A-Z][A-Za-z0-9]*|[a-z][a-z0-9]*(?:-[a-z0-9]+)+)").expect("tag regex");
+        static_regex(r"<([A-Z][A-Za-z0-9]*|[a-z][a-z0-9]*(?:-[a-z0-9]+)+)").expect("tag regex");
     let mut seen: Vec<String> = Vec::new();
     for m in tag_re.captures_iter(template) {
         let tag = &m[1];
@@ -381,31 +381,31 @@ fn extract_template_components(template: &str) -> Vec<String> {
 
 fn extract_props(script: &str) -> Vec<String> {
     let mut props = Vec::new();
-    if let Some(m) = Regex::new(r"defineProps\s*<\s*\{([^}]+)\}\s*>")
+    if let Some(m) = static_regex(r"defineProps\s*<\s*\{([^}]+)\}\s*>")
         .expect("props type regex")
         .captures(script)
     {
-        let name_re = Regex::new(r"(\w+)\s*\??\s*:").expect("prop name regex");
+        let name_re = static_regex(r"(\w+)\s*\??\s*:").expect("prop name regex");
         for pm in name_re.captures_iter(&m[1]) {
             props.push(pm[1].to_string());
         }
         return props;
     }
-    if let Some(m) = Regex::new(r"defineProps\s*\(\s*\[([^\]]+)\]")
+    if let Some(m) = static_regex(r"defineProps\s*\(\s*\[([^\]]+)\]")
         .expect("props array regex")
         .captures(script)
     {
-        let str_re = Regex::new(r#"['"](\w+)['"]"#).expect("prop string regex");
+        let str_re = static_regex(r#"['"](\w+)['"]"#).expect("prop string regex");
         for sm in str_re.captures_iter(&m[1]) {
             props.push(sm[1].to_string());
         }
         return props;
     }
-    if let Some(m) = Regex::new(r"defineProps\s*\(\s*\{([^)]+)\}")
+    if let Some(m) = static_regex(r"defineProps\s*\(\s*\{([^)]+)\}")
         .expect("props object regex")
         .captures(script)
     {
-        let key_re = Regex::new(r"(\w+)\s*:").expect("prop key regex");
+        let key_re = static_regex(r"(\w+)\s*:").expect("prop key regex");
         for km in key_re.captures_iter(&m[1]) {
             let name = &km[1];
             if !["type", "default", "required", "validator"].contains(&name) {
@@ -418,8 +418,8 @@ fn extract_props(script: &str) -> Vec<String> {
 
 fn extract_emits(script: &str) -> Vec<String> {
     let mut emits = Vec::new();
-    let str_re = Regex::new(r#"['"](\w+)['"]"#).expect("emit string regex");
-    if let Some(m) = Regex::new(r"defineEmits\s*<\s*\{([^}]+)\}\s*>")
+    let str_re = static_regex(r#"['"](\w+)['"]"#).expect("emit string regex");
+    if let Some(m) = static_regex(r"defineEmits\s*<\s*\{([^}]+)\}\s*>")
         .expect("emits type regex")
         .captures(script)
     {
@@ -428,7 +428,7 @@ fn extract_emits(script: &str) -> Vec<String> {
         }
         return emits;
     }
-    if let Some(m) = Regex::new(r"defineEmits\s*\(\s*\[([^\]]+)\]")
+    if let Some(m) = static_regex(r"defineEmits\s*\(\s*\[([^\]]+)\]")
         .expect("emits array regex")
         .captures(script)
     {
@@ -440,7 +440,7 @@ fn extract_emits(script: &str) -> Vec<String> {
 }
 
 fn extract_composables(script: &str) -> Vec<String> {
-    let re = Regex::new(r"\buse[A-Z]\w*").expect("composable regex");
+    let re = static_regex(r"\buse[A-Z]\w*").expect("composable regex");
     let mut seen: Vec<String> = Vec::new();
     for m in re.find_iter(script) {
         let name = m.as_str().to_string();

@@ -7,11 +7,56 @@
 //! plugin uses only simple capture patterns (or filters matches in code where
 //! the TS pattern used lookbehind).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::sync::{LazyLock, Mutex};
 
 use regex::Regex;
 use serde_json::Value;
 use trace_core::{ExtractedSymbol, ImportRef, Result, TraceError};
+
+/// Cache of compiled regexes for dynamically constructed patterns.
+static DYNAMIC_REGEX_CACHE: LazyLock<Mutex<HashMap<String, Regex>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Cache of compiled regexes for literal patterns, keyed by pattern text.
+static STATIC_REGEX_CACHE: LazyLock<Mutex<HashMap<&'static str, &'static Regex>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Compile a literal pattern once per process and return a leaked static
+/// handle. The returned `Result` keeps the same `.expect/.unwrap/.ok()?`
+/// call-site contract as `Regex::new`.
+pub(crate) fn static_regex(
+    pattern: &'static str,
+) -> std::result::Result<&'static Regex, regex::Error> {
+    let mut cache = STATIC_REGEX_CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(re) = cache.get(pattern) {
+        return Ok(*re);
+    }
+    let re: &'static Regex = Box::leak(Box::new(Regex::new(pattern)?));
+    cache.insert(pattern, re);
+    Ok(re)
+}
+
+/// Compile (or reuse) a regex for a dynamically constructed pattern.
+pub(crate) fn cached_regex(pattern: &str) -> std::result::Result<Regex, regex::Error> {
+    const MAX_CACHED_PATTERNS: usize = 1024;
+    let mut cache = DYNAMIC_REGEX_CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(re) = cache.get(pattern) {
+        return Ok(re.clone());
+    }
+    let re = Regex::new(pattern)?;
+    if cache.len() >= MAX_CACHED_PATTERNS {
+        // Patterns from input-derived names must not grow the cache forever;
+        // clearing only drops cached compiled programs, never behavior.
+        cache.clear();
+    }
+    cache.insert(pattern.to_string(), re.clone());
+    Ok(re)
+}
 
 /// One declarative symbol pattern (`kind` + regex + optional metadata).
 ///
@@ -61,7 +106,7 @@ pub fn extract_signature(text: &str, max_len: usize) -> String {
 }
 
 fn compile(pattern: &str) -> Result<Regex> {
-    Regex::new(pattern).map_err(|e| TraceError::Parse(format!("invalid regex {pattern:?}: {e}")))
+    cached_regex(pattern).map_err(|e| TraceError::Parse(format!("invalid regex {pattern:?}: {e}")))
 }
 
 /// Append symbols for every `SymbolPattern`, deduplicated by `symbol_id`
@@ -163,5 +208,21 @@ mod tests {
             extract_signature(&long, 120),
             format!("{}…", "x".repeat(120))
         );
+    }
+
+    #[test]
+    fn regex_caches_reuse_compiled_programs() {
+        let first = static_regex(r"foo\d+").expect("valid literal regex");
+        let second = static_regex(r"foo\d+").expect("valid literal regex");
+        assert!(std::ptr::eq(first, second));
+        assert!(first.is_match("foo42"));
+        assert!(static_regex(r"(").is_err());
+
+        let dynamic = format!("{}{}", "bar", r"\d+");
+        let a = cached_regex(&dynamic).expect("valid dynamic regex");
+        let b = cached_regex(&dynamic).expect("valid dynamic regex");
+        assert!(a.is_match("bar7"));
+        assert!(b.is_match("bar7"));
+        assert!(cached_regex(r"(").is_err());
     }
 }

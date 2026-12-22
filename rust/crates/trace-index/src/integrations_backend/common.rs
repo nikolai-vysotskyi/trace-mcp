@@ -8,8 +8,52 @@
 //! `rust/fixtures/integrations/backend/README.md`.
 
 use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
 
 use regex::Regex;
+
+/// Cache of compiled regexes for dynamic patterns in backend integrations.
+static DYNAMIC_REGEX_CACHE: LazyLock<Mutex<HashMap<String, Regex>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Cache of compiled regexes for literal backend patterns.
+static STATIC_REGEX_CACHE: LazyLock<Mutex<HashMap<&'static str, &'static Regex>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Compile a literal pattern once per process and return a leaked static
+/// handle. The returned `Result` preserves the `Regex::new` call-site shape.
+pub(super) fn static_regex(
+    pattern: &'static str,
+) -> std::result::Result<&'static Regex, regex::Error> {
+    let mut cache = STATIC_REGEX_CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(re) = cache.get(pattern) {
+        return Ok(*re);
+    }
+    let re: &'static Regex = Box::leak(Box::new(Regex::new(pattern)?));
+    cache.insert(pattern, re);
+    Ok(re)
+}
+
+/// Compile (or reuse) a regex for a dynamically constructed pattern.
+pub(super) fn cached_regex(pattern: &str) -> std::result::Result<Regex, regex::Error> {
+    const MAX_CACHED_PATTERNS: usize = 1024;
+    let mut cache = DYNAMIC_REGEX_CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(re) = cache.get(pattern) {
+        return Ok(re.clone());
+    }
+    let re = Regex::new(pattern)?;
+    if cache.len() >= MAX_CACHED_PATTERNS {
+        // Patterns from input-derived names must not grow the cache forever;
+        // clearing only drops cached compiled programs, never behavior.
+        cache.clear();
+    }
+    cache.insert(pattern.to_string(), re.clone());
+    Ok(re)
+}
 
 /// 1-based line number for a byte offset in `source`.
 pub fn line_of_index(source: &str, idx: usize) -> i64 {
@@ -135,7 +179,7 @@ pub fn unquote_simple(raw: &str) -> String {
 
 /// Build `short class name -> FQN` from PHP `use` statements.
 pub fn build_php_use_map(source: &str) -> HashMap<String, String> {
-    let re = regex::Regex::new(r"use\s+([\w\\]+?)(?:\s+as\s+(\w+))?;").expect("use regex");
+    let re = static_regex(r"use\s+([\w\\]+?)(?:\s+as\s+(\w+))?;").expect("use regex");
     let mut map = HashMap::new();
     for cap in re.captures_iter(source) {
         let fqn = cap
@@ -174,7 +218,7 @@ pub fn scan_python_calls(source: &str, names: &[&str]) -> Vec<PythonCall> {
     let mut sorted: Vec<&str> = names.to_vec();
     sorted.sort_by_key(|n| std::cmp::Reverse(n.len()));
     let pattern = format!(r"\b({})\s*\(", sorted.join("|"));
-    let Ok(re) = Regex::new(&pattern) else {
+    let Ok(re) = cached_regex(&pattern) else {
         return Vec::new();
     };
     let mut out = Vec::new();
@@ -498,8 +542,7 @@ pub fn parse_python_functions(source: &str) -> Vec<PythonFunction> {
             line_starts.push(idx + 1);
         }
     }
-    let def_re =
-        regex::Regex::new(r"^[ \t]*(?:async[ \t]+)?def[ \t]+(\w+)[ \t]*\(").expect("def regex");
+    let def_re = static_regex(r"^[ \t]*(?:async[ \t]+)?def[ \t]+(\w+)[ \t]*\(").expect("def regex");
     let mut functions = Vec::new();
     let mut pending: Vec<(String, i64)> = Vec::new();
     let mut i = 0usize;
@@ -571,7 +614,7 @@ pub fn parse_python_functions(source: &str) -> Vec<PythonFunction> {
 /// attribute decorators (`@app.before_request`).
 pub fn parse_python_call_decorator(dec: &str) -> Option<(String, String, String)> {
     // Call form only (TS `call` node child of decorator).
-    let re = regex::Regex::new(r"^@\s*([\w.]+)\s*\((.*)\)\s*$").expect("decorator regex");
+    let re = static_regex(r"^@\s*([\w.]+)\s*\((.*)\)\s*$").expect("decorator regex");
     if let Some(cap) = re.captures(dec) {
         let func = cap.get(1)?.as_str();
         let args = cap.get(2)?.as_str().to_string();
@@ -584,7 +627,7 @@ pub fn parse_python_call_decorator(dec: &str) -> Option<(String, String, String)
 /// Parse a bare attribute decorator like `@app.before_request` into
 /// `(object, attribute)`.
 pub fn parse_python_attr_decorator(dec: &str) -> Option<(String, String)> {
-    let re = regex::Regex::new(r"^@\s*([\w.]+)\s*$").expect("attr decorator regex");
+    let re = static_regex(r"^@\s*([\w.]+)\s*$").expect("attr decorator regex");
     let cap = re.captures(dec)?;
     let func = cap.get(1)?.as_str();
     if func.contains('(') {
@@ -606,7 +649,7 @@ fn split_attribute(func: &str) -> Option<(String, String)> {
 /// Normalize a URL/path by collapsing duplicate slashes and trimming a single
 /// leading/trailing slash as requested by Spring's `normalizePath`.
 pub fn normalize_path(path: &str) -> String {
-    let collapsed = regex::Regex::new(r"/+")
+    let collapsed = static_regex(r"/+")
         .expect("slash regex")
         .replace_all(path, "/");
     let trimmed = collapsed.trim_matches('/');
@@ -615,7 +658,7 @@ pub fn normalize_path(path: &str) -> String {
 
 /// Collapse duplicate `/` and strip a lone trailing slash (Laravel/Django/FastAPI).
 pub fn collapse_slashes_keep_leading(path: &str) -> String {
-    let collapsed = regex::Regex::new(r"/+")
+    let collapsed = static_regex(r"/+")
         .expect("slash regex")
         .replace_all(path, "/");
     let mut out = collapsed.to_string();
@@ -719,5 +762,21 @@ mod tests {
             extract_indented_body(src, start).unwrap(),
             "x = 1\n    y = 2".trim()
         );
+    }
+
+    #[test]
+    fn regex_caches_reuse_compiled_programs() {
+        let first = static_regex(r"foo\d+").expect("valid literal regex");
+        let second = static_regex(r"foo\d+").expect("valid literal regex");
+        assert!(std::ptr::eq(first, second));
+        assert!(first.is_match("foo42"));
+        assert!(static_regex(r"(").is_err());
+
+        let dynamic = format!("{}{}", "bar", r"\d+");
+        let a = cached_regex(&dynamic).expect("valid dynamic regex");
+        let b = cached_regex(&dynamic).expect("valid dynamic regex");
+        assert!(a.is_match("bar7"));
+        assert!(b.is_match("bar7"));
+        assert!(cached_regex(r"(").is_err());
     }
 }

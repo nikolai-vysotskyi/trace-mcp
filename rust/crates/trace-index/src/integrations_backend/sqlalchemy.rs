@@ -12,9 +12,9 @@
 //! edges remain metadata-only in extraction and are dropped by parity
 //! persistence; models/associations/migrations persist.
 
-use regex::Regex;
 use serde_json::{json, Value};
 
+use super::common::static_regex;
 use super::common::{
     find_matching_delimiter, first_positional_arg, first_string_positional_arg, keyword_value,
     line_of_index, unquote_python,
@@ -62,12 +62,12 @@ pub fn extract_sqlalchemy_file(rel_path: &str, source: &str) -> IntegrationResul
 
 fn extract_alembic_migrations(source: &str, rel_path: &str, result: &mut IntegrationResult) {
     let base_name = rel_path.rsplit('/').next().unwrap_or(rel_path);
-    let timestamp = Regex::new(r"^(\d+)_")
+    let timestamp = static_regex(r"^(\d+)_")
         .ok()
         .and_then(|re| re.captures(base_name))
         .and_then(|c| c.get(1).map(|m| m.as_str().to_string()));
     let re =
-        Regex::new(r"\bop\.(create_table|add_column|alter_column|drop_column|drop_table)\s*\(")
+        static_regex(r"\bop\.(create_table|add_column|alter_column|drop_column|drop_table)\s*\(")
             .expect("alembic regex");
     for cap in re.captures_iter(source) {
         let method = cap.get(1).map(|m| m.as_str()).unwrap_or("");
@@ -244,10 +244,10 @@ fn find_assignment_eq(stmt: &str) -> Option<usize> {
 }
 
 fn extract_models(source: &str, rel_path: &str, result: &mut IntegrationResult) {
-    let class_re = Regex::new(r"(?m)^class\s+(\w+)\s*(?:\(([^)]*)\))?\s*:").expect("class regex");
-    let tablename_re = Regex::new(r#"^__tablename__\s*=\s*['"]([^'"]+)['"]"#).unwrap();
-    let func_re = Regex::new(r"^([\w.]+)\s*\(").unwrap();
-    let fk_re = Regex::new(r"\bForeignKey\s*\(").expect("ForeignKey regex");
+    let class_re = static_regex(r"(?m)^class\s+(\w+)\s*(?:\(([^)]*)\))?\s*:").expect("class regex");
+    let tablename_re = static_regex(r#"^__tablename__\s*=\s*['"]([^'"]+)['"]"#).unwrap();
+    let func_re = static_regex(r"^([\w.]+)\s*\(").unwrap();
+    let fk_re = static_regex(r"\bForeignKey\s*\(").expect("ForeignKey regex");
     for cap in class_re.captures_iter(source) {
         let class_name = cap
             .get(1)

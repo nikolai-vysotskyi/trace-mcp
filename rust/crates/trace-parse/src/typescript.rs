@@ -12,7 +12,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use trace_core::{CallSite, ExtractedSymbol, ImportRef, Language, ParsedFile, Result, TraceError};
-use tree_sitter::{Language as TsLanguage, Node, Parser};
+use tree_sitter::{Language as TsLanguage, Node};
 
 use crate::util;
 use crate::LanguagePlugin;
@@ -51,12 +51,8 @@ impl LanguagePlugin for TypeScriptPlugin {
             }
         };
 
-        let mut parser = Parser::new();
-        parser
-            .set_language(&ts_language)
-            .map_err(|e| TraceError::Parse(format!("set_language: {e}")))?;
-        let tree = parser
-            .parse(source, None)
+        let tree = util::parse_tree(ts_language, source)
+            .map_err(TraceError::Parse)?
             .ok_or_else(|| TraceError::Parse(format!("failed to parse {path}")))?;
         let root = tree.root_node();
 
