@@ -13,6 +13,7 @@ pub mod elixir;
 pub mod go;
 pub mod haskell;
 pub mod html;
+pub mod integrations;
 pub mod java;
 pub mod kotlin;
 pub mod lua;

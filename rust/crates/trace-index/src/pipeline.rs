@@ -17,10 +17,15 @@ use trace_core::{
     CallSite, EdgeSpec, ExtractedSymbol, ImportRef, Language, NodeRef, Result, TraceConfig,
     TraceError,
 };
+use trace_parse::integrations::IntegrationOutput;
 use trace_parse::util::sha256_hex;
 use trace_parse::ParserRegistry;
 use trace_store::Store;
 
+use crate::integrations::persist;
+use crate::integrations::resolve::{node_key, EdgeIndexes};
+use crate::integrations::ProjectIntegrations;
+use crate::resolvers;
 use crate::walk::{walk_repo_report, WalkOptions, WalkReport};
 
 /// Options for `index_repository`.
@@ -73,6 +78,8 @@ pub struct IndexReport {
     pub edges_inserted: usize,
     pub edges_calls: usize,
     pub edges_imports: usize,
+    /// Integration edges attempted (routes/views/ORM resolutions).
+    pub edges_integrations: usize,
     pub duration_ms: u64,
     /// Non-fatal per-file failures (path + message).
     pub errors: Vec<String>,
@@ -82,10 +89,12 @@ pub struct IndexReport {
 struct PendingFile {
     path: String,
     #[allow(dead_code)]
-    language: Language,
+    language: Option<Language>,
     symbols: Vec<ExtractedSymbol>,
     calls: Vec<CallSite>,
     imports: Vec<ImportRef>,
+    /// Framework integration facts extracted for this file (WP-E).
+    integrations: Vec<IntegrationOutput>,
 }
 
 /// Index `options.root` into `options.db_path`. Creates the DB and v37 schema
@@ -135,10 +144,18 @@ pub fn index_repository(options: &IndexOptions) -> Result<IndexReport> {
             .push("walk incomplete: skipped pruning of files absent from the walk".to_string());
     }
 
+    let integrations = ProjectIntegrations::detect(&root, &walked);
+
     let mut pending: Vec<PendingFile> = Vec::new();
     for file in walked {
         let rel = file.relative_path.clone();
-        if !registry.supports(&rel) {
+        let parse_supported = registry.supports(&rel);
+        let integration_only_lang = if parse_supported {
+            None
+        } else {
+            integrations.integration_only_language(&rel)
+        };
+        if !parse_supported && integration_only_lang.is_none() {
             report.files_unsupported += 1;
             continue;
         }
@@ -179,6 +196,41 @@ pub fn index_repository(options: &IndexOptions) -> Result<IndexReport> {
                 continue;
             }
         };
+        let parsed_language = Language::from_path(Path::new(&rel));
+        let language_name = parsed_language
+            .map(|l| l.as_str())
+            .or(integration_only_lang);
+        let integration_outputs = integrations.extract_file(&rel, language_name, text);
+
+        if !parse_supported {
+            let language = integration_only_lang.unwrap_or("unknown");
+            match persist::ensure_integration_file(
+                &store,
+                &rel,
+                language,
+                &content_hash,
+                bytes.len(),
+                file.mtime_ms,
+            ) {
+                Ok(_) => {
+                    report.files_indexed += 1;
+                    pending.push(PendingFile {
+                        path: rel,
+                        language: None,
+                        symbols: Vec::new(),
+                        calls: Vec::new(),
+                        imports: Vec::new(),
+                        integrations: integration_outputs,
+                    });
+                }
+                Err(err) => {
+                    report.files_failed += 1;
+                    report.errors.push(format!("{rel}: persist failed: {err}"));
+                }
+            }
+            continue;
+        }
+
         let extracted =
             match registry.parse_file_with_meta(&rel, text, content_hash.clone(), bytes.len()) {
                 Ok(Some(extracted)) => extracted,
@@ -187,8 +239,47 @@ pub fn index_repository(options: &IndexOptions) -> Result<IndexReport> {
                     continue;
                 }
                 Err(err) => {
-                    report.files_failed += 1;
-                    report.errors.push(format!("{rel}: parse failed: {err}"));
+                    // A parser failure on a file handled by an integration
+                    // (e.g. Blade templates parsed as PHP) still persists
+                    // integration facts via integration-only ingestion; other
+                    // parse failures stay failures.
+                    let fallback_language =
+                        integration_only_lang.or(if integration_outputs.is_empty() {
+                            None
+                        } else {
+                            language_name
+                        });
+                    if let Some(language) = fallback_language {
+                        match persist::ensure_integration_file(
+                            &store,
+                            &rel,
+                            language,
+                            &content_hash,
+                            bytes.len(),
+                            file.mtime_ms,
+                        ) {
+                            Ok(_) => {
+                                report.files_indexed += 1;
+                                pending.push(PendingFile {
+                                    path: rel,
+                                    language: None,
+                                    symbols: Vec::new(),
+                                    calls: Vec::new(),
+                                    imports: Vec::new(),
+                                    integrations: integration_outputs,
+                                });
+                            }
+                            Err(persist_err) => {
+                                report.files_failed += 1;
+                                report
+                                    .errors
+                                    .push(format!("{rel}: persist failed: {persist_err}"));
+                            }
+                        }
+                    } else {
+                        report.files_failed += 1;
+                        report.errors.push(format!("{rel}: parse failed: {err}"));
+                    }
                     continue;
                 }
             };
@@ -199,10 +290,11 @@ pub fn index_repository(options: &IndexOptions) -> Result<IndexReport> {
                 report.symbols_indexed += extracted.symbols.len();
                 pending.push(PendingFile {
                     path: extracted.path.clone(),
-                    language: extracted.language,
+                    language: Some(extracted.language),
                     symbols: extracted.symbols,
                     calls: extracted.calls,
                     imports: extracted.imports,
+                    integrations: integration_outputs,
                 });
             }
             Err(err) => {
@@ -213,13 +305,14 @@ pub fn index_repository(options: &IndexOptions) -> Result<IndexReport> {
     }
 
     if !pending.is_empty() {
-        let resolve = resolve_edges(&store, &pending)?;
+        let resolve = resolve_edges(&store, &pending, &root)?;
         // Only clear the per-file pending-resolution marker after the edge
         // transaction succeeded, so an interrupted run is retried next time.
         let resolved_paths: Vec<String> = pending.iter().map(|p| p.path.clone()).collect();
         store.clear_edge_resolution_markers(&resolved_paths)?;
         report.edges_calls = resolve.calls_attempted;
         report.edges_imports = resolve.imports_attempted;
+        report.edges_integrations = resolve.integrations_attempted;
         report.edges_inserted = resolve.inserted;
     }
 
@@ -240,10 +333,11 @@ fn needs_edge_resolution(file: &trace_core::FileRow) -> bool {
 struct ResolveOutcome {
     calls_attempted: usize,
     imports_attempted: usize,
+    integrations_attempted: usize,
     inserted: usize,
 }
 
-fn resolve_edges(store: &Store, pending: &[PendingFile]) -> Result<ResolveOutcome> {
+fn resolve_edges(store: &Store, pending: &[PendingFile], root: &Path) -> Result<ResolveOutcome> {
     // Symbol name → symbol ids (all indexed files, including skipped ones).
     let mut name_index: HashMap<String, Vec<String>> = HashMap::new();
     for (symbol_id, name) in store.all_symbol_refs()? {
@@ -253,11 +347,18 @@ fn resolve_edges(store: &Store, pending: &[PendingFile]) -> Result<ResolveOutcom
         ids.sort();
     }
     let file_paths: HashSet<String> = store.list_files()?.into_iter().map(|f| f.path).collect();
+    let (ts_config, php_resolver, go_resolver) = resolvers::load_project_resolvers(root);
+
+    let has_integrations = pending.iter().any(|f| !f.integrations.is_empty());
+    let has_integration_edges = pending
+        .iter()
+        .any(|f| f.integrations.iter().any(|o| !o.edges.is_empty()));
 
     let mut edges: Vec<EdgeSpec> = Vec::new();
     let mut seen: HashSet<(String, String, String)> = HashSet::new();
     let mut calls_attempted = 0usize;
     let mut imports_attempted = 0usize;
+    let mut integrations_attempted = 0usize;
 
     for file in pending {
         // Refresh file-level outgoing edges (imports) for re-indexed files.
@@ -315,11 +416,15 @@ fn resolve_edges(store: &Store, pending: &[PendingFile]) -> Result<ResolveOutcom
         }
 
         for import in &file.imports {
-            if !import.specifier.starts_with('.') {
-                continue;
-            }
-            let Some(target) = resolve_relative_import(&file.path, &import.specifier, &file_paths)
-            else {
+            let Some(target) = resolvers::resolve_import(
+                &file.path,
+                file.language.map(|l| l.as_str()),
+                &import.specifier,
+                &file_paths,
+                &ts_config,
+                &php_resolver,
+                &go_resolver,
+            ) else {
                 continue;
             };
             if target == file.path {
@@ -336,89 +441,54 @@ fn resolve_edges(store: &Store, pending: &[PendingFile]) -> Result<ResolveOutcom
                 "imports",
             ));
         }
+
+        // Framework integration entities (routes/components/ORM) and role.
+        if let Some(file_id) = persist::file_id(store, &file.path)? {
+            persist::clear_integration_entities(store, file_id)?;
+            persist::persist_entities(store, file_id, &file.integrations)?;
+            let role = file
+                .integrations
+                .iter()
+                .find_map(|output| output.framework_role.as_deref());
+            persist::set_framework_role(store, file_id, role)?;
+        }
+    }
+
+    if has_integrations {
+        persist::link_orm_associations(store)?;
+    }
+
+    // Integration edges resolve after entities are persisted (component
+    // targets come from the `components` table, which is populated above).
+    if has_integration_edges {
+        let edge_indexes = EdgeIndexes::load(store, file_paths.clone())?;
+        for file in pending {
+            for spec in crate::integrations::resolve::resolve_output_edges(
+                &file.path,
+                &file.integrations,
+                &edge_indexes,
+            ) {
+                let key = (
+                    node_key(&spec.source),
+                    node_key(&spec.target),
+                    spec.edge_type.clone(),
+                );
+                if !seen.insert(key) {
+                    continue;
+                }
+                integrations_attempted += 1;
+                edges.push(spec);
+            }
+        }
     }
 
     let inserted = store.insert_edges(&edges)?;
     Ok(ResolveOutcome {
         calls_attempted,
         imports_attempted,
+        integrations_attempted,
         inserted,
     })
-}
-
-/// Resolve a relative import specifier (`.`, `..`) from `from_path` to an
-/// indexed repo-relative file path. Tries the exact path, common language
-/// extensions, TypeScript ESM `.js → .ts` remaps, and `/index.*` files.
-fn resolve_relative_import(
-    from_path: &str,
-    specifier: &str,
-    files: &HashSet<String>,
-) -> Option<String> {
-    let dir = from_path.rfind('/').map(|i| &from_path[..i]).unwrap_or("");
-    let joined = if dir.is_empty() {
-        specifier.to_string()
-    } else {
-        format!("{dir}/{specifier}")
-    };
-    let base = normalize_relative_path(&joined)?;
-    if base.is_empty() {
-        return None;
-    }
-
-    let exts = ["", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".php"];
-    for ext in exts {
-        let candidate = if ext.is_empty() {
-            base.clone()
-        } else {
-            format!("{base}{ext}")
-        };
-        if files.contains(&candidate) {
-            return Some(candidate);
-        }
-    }
-
-    // TypeScript ESM style: `import './foo.js'` resolves to `foo.ts`.
-    for suffix in [".js", ".jsx", ".mjs", ".cjs"] {
-        if let Some(stripped) = base.strip_suffix(suffix) {
-            for ext in [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"] {
-                let candidate = format!("{stripped}{ext}");
-                if files.contains(&candidate) {
-                    return Some(candidate);
-                }
-            }
-        }
-    }
-
-    for suffix in [
-        "/index.ts",
-        "/index.tsx",
-        "/index.js",
-        "/index.jsx",
-        "/index.mjs",
-        "/index.cjs",
-    ] {
-        let candidate = format!("{base}{suffix}");
-        if files.contains(&candidate) {
-            return Some(candidate);
-        }
-    }
-    None
-}
-
-/// Normalise a repo-relative path, resolving `.` and `..`. Returns `None`
-/// when the path escapes above the repository root.
-fn normalize_relative_path(path: &str) -> Option<String> {
-    let mut parts: Vec<&str> = Vec::new();
-    for segment in path.split('/') {
-        match segment {
-            "" | "." => {}
-            ".." => {
-                parts.pop()?;
-            }
-            other => parts.push(other),
-        }
-    }
-    Some(parts.join("/"))
 }
 
 /// Convenience wrapper: index with default options.
@@ -438,6 +508,7 @@ pub fn index_project(root: impl AsRef<Path>) -> Result<(IndexReport, PathBuf)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::resolvers::ts_js::{normalize_relative_path, resolve_relative_import};
 
     #[test]
     fn normalizes_relative_paths() {

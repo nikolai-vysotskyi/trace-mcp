@@ -1,0 +1,29 @@
+// Prisma schema fixture
+model User {
+  id        Int      @id @default(autoincrement())
+  email     String   @unique
+  name      String?  @map("full_name")
+  posts     Post[]
+  profile   Profile?
+}
+
+model Post {
+  id        Int     @id @default(autoincrement())
+  title     String
+  author    User    @relation(fields: [authorId], references: [id])
+  authorId  Int
+  tags      Tag[]
+  @@map("posts")
+  @@index([authorId])
+}
+
+model Profile {
+  id     Int  @id
+  userId Int  @unique
+  user   User @relation(fields: [userId], references: [id])
+}
+
+enum Role {
+  USER
+  ADMIN
+}

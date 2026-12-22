@@ -1,0 +1,7 @@
+{
+  "name": "orm-app",
+  "dependencies": {
+    "@prisma/client": "^5.0.0",
+    "typeorm": "^0.3.20"
+  }
+}
