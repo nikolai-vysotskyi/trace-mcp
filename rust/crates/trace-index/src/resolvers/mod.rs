@@ -16,9 +16,14 @@
 //! `None`; the pipeline leaves them out of the `imports` graph (phantom
 //! package nodes are not part of the scaffold store contract yet).
 
+use std::collections::HashSet;
+use std::path::Path;
+use std::sync::OnceLock;
+
 pub mod go;
 pub mod php;
 pub mod python;
+mod scratch;
 pub mod ts_js;
 
 pub use go::{parse_go_mod, GoResolver};
@@ -27,9 +32,11 @@ pub use ts_js::{
     normalize_relative_path, parse_tsconfig, resolve_relative_import, resolve_ts_import, TsConfig,
 };
 
+use scratch::with_scratch;
+
 /// Load resolver configuration from the project root: `tsconfig.json` /
 /// `jsconfig.json`, `composer.json` (PSR-4) and `go.mod`.
-pub fn load_project_resolvers(root: &std::path::Path) -> (TsConfig, PhpResolver, GoResolver) {
+pub fn load_project_resolvers(root: &Path) -> (TsConfig, PhpResolver, GoResolver) {
     let mut ts_config = TsConfig::default();
     for name in ["tsconfig.json", "jsconfig.json"] {
         if let Ok(text) = std::fs::read_to_string(root.join(name)) {
@@ -50,6 +57,60 @@ pub fn load_project_resolvers(root: &std::path::Path) -> (TsConfig, PhpResolver,
     (ts_config, php, go)
 }
 
+const TS_LANGUAGES: &[&str] = &[
+    "typescript",
+    "javascript",
+    "tsx",
+    "jsx",
+    "ts",
+    "js",
+    "mts",
+    "cts",
+    "mjs",
+    "cjs",
+    "vue",
+    "svelte",
+    "astro",
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ResolverKind {
+    TsJs,
+    Php,
+    Python,
+    Go,
+    Fallback,
+}
+
+/// Classify a language name or file extension case-insensitively without
+/// allocating a lowercased copy per import.
+fn classify_language(raw: &str) -> ResolverKind {
+    if TS_LANGUAGES
+        .iter()
+        .any(|name| raw.eq_ignore_ascii_case(name))
+    {
+        ResolverKind::TsJs
+    } else if raw.eq_ignore_ascii_case("php") || raw.eq_ignore_ascii_case("phtml") {
+        ResolverKind::Php
+    } else if raw.eq_ignore_ascii_case("python") || raw.eq_ignore_ascii_case("py") {
+        ResolverKind::Python
+    } else if raw.eq_ignore_ascii_case("go") {
+        ResolverKind::Go
+    } else {
+        ResolverKind::Fallback
+    }
+}
+
+fn resolver_kind(language: Option<&str>, from_path: &str) -> ResolverKind {
+    match language {
+        Some(raw) => classify_language(raw),
+        None => {
+            let extension = from_path.rsplit('.').next().unwrap_or("");
+            classify_language(extension)
+        }
+    }
+}
+
 /// Resolve an import specifier for a file based on its extension.
 ///
 /// Dispatch used by the pipeline so resolvers compose independently of the
@@ -59,37 +120,98 @@ pub fn resolve_import(
     from_path: &str,
     language: Option<&str>,
     specifier: &str,
-    files: &std::collections::HashSet<String>,
+    files: &HashSet<String>,
     ts_config: &TsConfig,
     php: &PhpResolver,
     go: &GoResolver,
 ) -> Option<String> {
-    let lang = language
-        .map(|l| l.to_ascii_lowercase())
-        .or_else(|| {
-            from_path
-                .rsplit('.')
-                .next()
-                .map(|ext| ext.to_ascii_lowercase())
-        })
-        .unwrap_or_default();
-    match lang.as_str() {
-        "typescript" | "javascript" | "tsx" | "jsx" | "ts" | "js" | "mts" | "cts" | "mjs"
-        | "cjs" | "vue" | "svelte" | "astro" => {
-            resolve_ts_import(from_path, specifier, files, ts_config)
+    let kind = resolver_kind(language, from_path);
+    with_scratch(|scratch| match kind {
+        ResolverKind::TsJs => {
+            ts_js::resolve_ts_import_with(from_path, specifier, files, ts_config, scratch)
         }
-        "php" | "phtml" => php.resolve_import(specifier, files),
-        "python" | "py" => python::resolve_python_import(from_path, specifier, files),
-        "go" => go.resolve_import(specifier, files),
+        ResolverKind::Php => php.resolve_import_with(specifier, files, scratch),
+        ResolverKind::Python => {
+            python::resolve_python_import_with(from_path, specifier, files, scratch)
+        }
+        ResolverKind::Go => go.resolve_import_with(specifier, files, scratch),
         // Languages without a dedicated resolver (e.g. Ruby `require_relative`)
         // keep the base pipeline behavior for dot-relative specifiers.
-        _ => {
+        ResolverKind::Fallback => {
             if specifier.starts_with('.') {
-                resolve_relative_import(from_path, specifier, files)
+                ts_js::resolve_relative_import_with(from_path, specifier, files, scratch)
             } else {
                 None
             }
         }
+    })
+}
+
+/// Per-run reusable resolver context: borrows one indexed file set and the
+/// loaded resolver configuration for the duration of an indexing pass.
+///
+/// The context is immutable after construction, `Send + Sync`, and builds
+/// lazy indexes (currently the Go package directory map) at most once per
+/// context. Dropping the context releases those indexes, so no cache state is
+/// shared across projects or survives beyond the run that created it.
+pub struct ResolverContext<'a> {
+    files: &'a HashSet<String>,
+    ts_config: &'a TsConfig,
+    php: &'a PhpResolver,
+    go: &'a GoResolver,
+    go_packages: OnceLock<go::GoFileIndex>,
+}
+
+impl<'a> ResolverContext<'a> {
+    pub fn new(
+        files: &'a HashSet<String>,
+        ts_config: &'a TsConfig,
+        php: &'a PhpResolver,
+        go: &'a GoResolver,
+    ) -> Self {
+        Self {
+            files,
+            ts_config,
+            php,
+            go,
+            go_packages: OnceLock::new(),
+        }
+    }
+
+    /// Resolve an import specifier using the indexed file set.
+    pub fn resolve_import(
+        &self,
+        from_path: &str,
+        language: Option<&str>,
+        specifier: &str,
+    ) -> Option<String> {
+        let kind = resolver_kind(language, from_path);
+        with_scratch(|scratch| match kind {
+            ResolverKind::TsJs => ts_js::resolve_ts_import_with(
+                from_path,
+                specifier,
+                self.files,
+                self.ts_config,
+                scratch,
+            ),
+            ResolverKind::Php => self.php.resolve_import_with(specifier, self.files, scratch),
+            ResolverKind::Python => {
+                python::resolve_python_import_with(from_path, specifier, self.files, scratch)
+            }
+            ResolverKind::Go => {
+                let index = self
+                    .go_packages
+                    .get_or_init(|| go::GoFileIndex::build(self.files));
+                self.go.resolve_import_indexed(specifier, index, scratch)
+            }
+            ResolverKind::Fallback => {
+                if specifier.starts_with('.') {
+                    ts_js::resolve_relative_import_with(from_path, specifier, self.files, scratch)
+                } else {
+                    None
+                }
+            }
+        })
     }
 }
 
@@ -211,5 +333,274 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn language_dispatch_is_case_insensitive_without_lowercase_buffers() {
+        let set = files(&[
+            "web/src/util.ts",
+            "app/Models/User.php",
+            "app/views.py",
+            "internal/handler/users.go",
+        ]);
+        let ts = TsConfig {
+            base_url: Some("web/src".into()),
+            paths: vec![("@/*".into(), vec!["web/src/*".into()])],
+        };
+        let php = PhpResolver {
+            psr4: vec![Psr4Prefix {
+                prefix: "App\\".into(),
+                dirs: vec!["app".into()],
+            }],
+            classmap: Default::default(),
+        };
+        let go = GoResolver {
+            module_path: Some("example.com/app".into()),
+        };
+        for language in ["TypeScript", "TYPeScript", "TYPESCRIPT"] {
+            assert_eq!(
+                resolve_import(
+                    "web/src/main.ts",
+                    Some(language),
+                    "@/util",
+                    &set,
+                    &ts,
+                    &php,
+                    &go
+                )
+                .as_deref(),
+                Some("web/src/util.ts")
+            );
+        }
+        assert_eq!(
+            resolve_import(
+                "app/Models/User.php",
+                Some("PHP"),
+                "App\\Models\\User",
+                &set,
+                &ts,
+                &php,
+                &go
+            )
+            .as_deref(),
+            Some("app/Models/User.php")
+        );
+        assert_eq!(
+            resolve_import(
+                "app/views.py",
+                Some("PY"),
+                "app.views",
+                &set,
+                &ts,
+                &php,
+                &go
+            )
+            .as_deref(),
+            Some("app/views.py")
+        );
+        assert_eq!(
+            resolve_import(
+                "cmd/main.go",
+                Some("GO"),
+                "example.com/app/internal/handler",
+                &set,
+                &ts,
+                &php,
+                &go
+            )
+            .as_deref(),
+            Some("internal/handler/users.go")
+        );
+        // Extension fallback (language == None) uses the same case-insensitive
+        // classification.
+        assert_eq!(
+            resolve_import("web/src/main.TS", None, "@/util", &set, &ts, &php, &go).as_deref(),
+            Some("web/src/util.ts")
+        );
+    }
+
+    #[test]
+    fn resolver_context_matches_free_function_across_languages() {
+        let set = files(&[
+            "web/src/util.ts",
+            "web/src/util.spec.ts",
+            "app/Models/User.php",
+            "app/views.py",
+            "internal/handler/users.go",
+        ]);
+        let ts = TsConfig {
+            base_url: Some("web/src".into()),
+            paths: vec![("@/*".into(), vec!["web/src/*".into()])],
+        };
+        let php = PhpResolver {
+            psr4: vec![Psr4Prefix {
+                prefix: "App\\".into(),
+                dirs: vec!["app".into()],
+            }],
+            classmap: Default::default(),
+        };
+        let go = GoResolver {
+            module_path: Some("example.com/app".into()),
+        };
+        let context = ResolverContext::new(&set, &ts, &php, &go);
+        let cases = [
+            (
+                "web/src/main.ts",
+                Some("typescript"),
+                "@/util",
+                Some("web/src/util.ts"),
+            ),
+            (
+                "app/Models/User.php",
+                Some("php"),
+                "App\\Models\\User",
+                Some("app/Models/User.php"),
+            ),
+            (
+                "app/views.py",
+                Some("python"),
+                "app.views",
+                Some("app/views.py"),
+            ),
+            (
+                "cmd/main.go",
+                Some("go"),
+                "example.com/app/internal/handler",
+                Some("internal/handler/users.go"),
+            ),
+            (
+                "app/main.rb",
+                Some("ruby"),
+                "../app/views.py",
+                Some("app/views.py"),
+            ),
+            ("web/src/main.ts", Some("typescript"), "react", None),
+        ];
+        for (from_path, language, specifier, expected) in cases {
+            assert_eq!(
+                context
+                    .resolve_import(from_path, language, specifier)
+                    .as_deref(),
+                expected,
+                "context result for {from_path} -> {specifier}"
+            );
+            assert_eq!(
+                resolve_import(from_path, language, specifier, &set, &ts, &php, &go).as_deref(),
+                expected,
+                "free result for {from_path} -> {specifier}"
+            );
+        }
+    }
+
+    #[test]
+    fn context_caches_are_isolated_per_run_and_rebuilt_for_new_file_sets() {
+        let ts = TsConfig::default();
+        let php = PhpResolver::default();
+        let go = GoResolver {
+            module_path: Some("example.com/cache".into()),
+        };
+        // Alternate two file sets that answer the same Go import differently.
+        // Repeated create/drop cycles also exercise allocation reuse: a stale
+        // pointer- or thread-keyed cache would leak the wrong answer.
+        for iteration in 0..64 {
+            let (set, expected_go, expected_ts) = if iteration % 2 == 0 {
+                (
+                    files(&["pkg/x/a.go", "pkg/x/a_test.go", "src/a.ts"]),
+                    Some("pkg/x/a.go"),
+                    Some("src/a.ts"),
+                )
+            } else {
+                (
+                    files(&["pkg/x/b.go", "pkg/x/z_test.go", "src/b.ts"]),
+                    Some("pkg/x/b.go"),
+                    None,
+                )
+            };
+            let context = ResolverContext::new(&set, &ts, &php, &go);
+            assert_eq!(
+                context
+                    .resolve_import("cmd/main.go", Some("go"), "example.com/cache/pkg/x")
+                    .as_deref(),
+                expected_go,
+                "go cache isolation at iteration {iteration}"
+            );
+            assert_eq!(
+                context
+                    .resolve_import("src/main.ts", Some("typescript"), "./a")
+                    .as_deref(),
+                expected_ts,
+                "file-set isolation at iteration {iteration}"
+            );
+        }
+        // Updating a file set only affects a new context (contexts borrow an
+        // immutable set); the old context keeps the snapshot it was built on.
+        let set_old = files(&["pkg/x/b.go"]);
+        let context_old = ResolverContext::new(&set_old, &ts, &php, &go);
+        let set_new = files(&["pkg/x/a.go"]);
+        let context_new = ResolverContext::new(&set_new, &ts, &php, &go);
+        assert_eq!(
+            context_old
+                .resolve_import("cmd/main.go", Some("go"), "example.com/cache/pkg/x")
+                .as_deref(),
+            Some("pkg/x/b.go")
+        );
+        assert_eq!(
+            context_new
+                .resolve_import("cmd/main.go", Some("go"), "example.com/cache/pkg/x")
+                .as_deref(),
+            Some("pkg/x/a.go")
+        );
+    }
+
+    #[test]
+    fn resolver_context_is_send_sync_and_shared_across_threads() {
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<ResolverContext<'static>>();
+
+        let set = files(&[
+            "web/src/util.ts",
+            "app/views.py",
+            "internal/handler/users.go",
+            "pkg/x/a_test.go",
+        ]);
+        let ts = TsConfig {
+            base_url: Some("web/src".into()),
+            paths: vec![("@/*".into(), vec!["web/src/*".into()])],
+        };
+        let php = PhpResolver::default();
+        let go = GoResolver {
+            module_path: Some("example.com/app".into()),
+        };
+        let context = ResolverContext::new(&set, &ts, &php, &go);
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    for _ in 0..64 {
+                        assert_eq!(
+                            context
+                                .resolve_import("web/src/main.ts", Some("typescript"), "@/util")
+                                .as_deref(),
+                            Some("web/src/util.ts")
+                        );
+                        assert_eq!(
+                            context
+                                .resolve_import("app/urls.py", Some("python"), "app.views")
+                                .as_deref(),
+                            Some("app/views.py")
+                        );
+                        assert_eq!(
+                            context
+                                .resolve_import(
+                                    "cmd/main.go",
+                                    Some("go"),
+                                    "example.com/app/internal/handler"
+                                )
+                                .as_deref(),
+                            Some("internal/handler/users.go")
+                        );
+                    }
+                });
+            }
+        });
     }
 }

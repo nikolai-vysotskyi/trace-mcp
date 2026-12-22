@@ -7,7 +7,7 @@
 
 use std::collections::HashSet;
 
-use super::ts_js::normalize_relative_path;
+use super::scratch::{normalize_into, with_scratch, Scratch};
 
 /// Resolve a Python import specifier (`app.views`, `.views`, `..pkg.util`)
 /// relative to `from_path` to an indexed repo-relative `.py` file.
@@ -16,11 +16,20 @@ pub fn resolve_python_import(
     specifier: &str,
     files: &HashSet<String>,
 ) -> Option<String> {
+    with_scratch(|scratch| resolve_python_import_with(from_path, specifier, files, scratch))
+}
+
+pub(crate) fn resolve_python_import_with(
+    from_path: &str,
+    specifier: &str,
+    files: &HashSet<String>,
+    scratch: &mut Scratch,
+) -> Option<String> {
     let specifier = specifier.trim();
     if specifier.is_empty() {
         return None;
     }
-    let leading_dots = specifier.chars().take_while(|c| *c == '.').count();
+    let leading_dots = specifier.bytes().take_while(|byte| *byte == b'.').count();
     let rest = &specifier[leading_dots..];
 
     let base_dir = if leading_dots > 0 {
@@ -29,46 +38,78 @@ pub fn resolve_python_import(
             let i = dir.rfind('/')?;
             dir = &dir[..i];
         }
-        dir.to_string()
+        dir
     } else {
-        String::new()
+        ""
     };
 
-    let mut segments: Vec<String> = Vec::new();
+    // Join base directory segments and specifier segments in-place using the
+    // exact `split('/')` / `split('.')` sequence from the original resolver,
+    // then pop one segment per loop iteration instead of rebuilding a Vec of
+    // owned Strings and re-joining it every time.
+    let Scratch {
+        raw,
+        path,
+        candidate,
+        boundaries,
+        ..
+    } = scratch;
+    raw.clear();
+    boundaries.clear();
+    let mut base_nonempty = 0usize;
     if !base_dir.is_empty() {
-        segments.extend(base_dir.split('/').map(|s| s.to_string()));
+        for segment in base_dir.split('/') {
+            push_raw_segment(raw, boundaries, segment);
+            if !segment.is_empty() {
+                base_nonempty += 1;
+            }
+        }
     }
     if !rest.is_empty() {
-        segments.extend(rest.split('.').map(|s| s.to_string()));
+        for segment in rest.split('.') {
+            push_raw_segment(raw, boundaries, segment);
+        }
     }
 
-    // `from app.views import index` may produce `app.views.index` as the
-    // specifier: try progressively shorter module paths.
     loop {
-        if segments.is_empty() {
+        if boundaries.is_empty() {
             return None;
         }
-        let base = segments.join("/");
-        if let Some(hit) = resolve_module_file(&base, files) {
-            return Some(hit);
+        // `resolve_module_file`: normalize the joined base, then try
+        // `<base>.py` and `<base>/__init__.py` in that order.
+        if normalize_into(path, raw) && !path.is_empty() {
+            candidate.clear();
+            candidate.push_str(path);
+            candidate.push_str(".py");
+            if files.contains(candidate.as_str()) {
+                return Some(candidate.clone());
+            }
+            candidate.clear();
+            candidate.push_str(path);
+            candidate.push_str("/__init__.py");
+            if files.contains(candidate.as_str()) {
+                return Some(candidate.clone());
+            }
         }
-        if leading_dots > 0
-            && segments.len() <= base_dir.split('/').filter(|s| !s.is_empty()).count()
-        {
+        if leading_dots > 0 && boundaries.len() <= base_nonempty {
             return None;
         }
-        segments.pop();
+        // Pop the last segment (including any `/` inside that segment text).
+        let start = boundaries.pop().expect("checked non-empty above");
+        if start == 0 {
+            raw.clear();
+        } else {
+            raw.truncate(start - 1);
+        }
     }
 }
 
-fn resolve_module_file(base: &str, files: &HashSet<String>) -> Option<String> {
-    let base = normalize_relative_path(base)?;
-    if base.is_empty() {
-        return None;
+fn push_raw_segment(raw: &mut String, boundaries: &mut Vec<usize>, segment: &str) {
+    if !boundaries.is_empty() {
+        raw.push('/');
     }
-    [format!("{base}.py"), format!("{base}/__init__.py")]
-        .into_iter()
-        .find(|candidate| files.contains(candidate))
+    boundaries.push(raw.len());
+    raw.push_str(segment);
 }
 
 #[cfg(test)]
@@ -111,6 +152,38 @@ mod tests {
         assert_eq!(
             resolve_python_import("app/urls.py", "django.urls", &set),
             None
+        );
+    }
+
+    #[test]
+    fn relative_imports_that_escape_or_repeat_dots_resolve_safely() {
+        let set = files(&["app/views.py", "views.py", "app/utils.py"]);
+        assert_eq!(
+            resolve_python_import("app/urls.py", "....views", &set),
+            None
+        );
+        assert_eq!(
+            resolve_python_import("urls.py", ".views", &set).as_deref(),
+            Some("views.py")
+        );
+        assert_eq!(resolve_python_import("app/urls.py", "....", &set), None);
+        assert_eq!(
+            resolve_python_import("app/urls.py", "  .views  ", &set).as_deref(),
+            Some("app/views.py")
+        );
+        assert_eq!(
+            resolve_python_import("app/sub/deep/x.py", "..utils", &set).as_deref(),
+            None
+        );
+        assert_eq!(
+            resolve_python_import("app/urls.py", "app..utils", &set).as_deref(),
+            Some("app/utils.py")
+        );
+        // A dot-separated segment containing `/` must be popped as one unit.
+        let slash_set = files(&["x.py", "x/foo.py"]);
+        assert_eq!(
+            resolve_python_import("app/urls.py", "x.foo/bar", &slash_set).as_deref(),
+            Some("x.py")
         );
     }
 }
