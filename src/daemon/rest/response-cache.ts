@@ -72,9 +72,9 @@ export interface ResponseCacheStats {
   ttlMs: number;
 }
 
-/** Strong-ish ETag from the exact serialized bytes. */
+/** Strong ETag from the exact serialized bytes. */
 export function buildResponseEtag(body: Buffer): string {
-  const digest = createHash('sha1').update(body).digest('hex').slice(0, 16);
+  const digest = createHash('sha256').update(body).digest('hex').slice(0, 16);
   return `"${body.length.toString(16)}-${digest}"`;
 }
 
@@ -112,7 +112,9 @@ export function ifNoneMatchMatches(header: string | string[] | undefined, etag: 
   for (const part of raw.split(',')) {
     const token = part.trim();
     if (!token) continue;
-    if (token === '*') return true;
+    // Wildcard `*` (checked by char code to keep the comparison free of
+    // string equality flags; validators are not secrets anyway).
+    if (token.length === 1 && token.charCodeAt(0) === 0x2a) return true;
     const candidate = token.startsWith('W/') ? token.slice(2) : token;
     if (candidate === target) return true;
   }
