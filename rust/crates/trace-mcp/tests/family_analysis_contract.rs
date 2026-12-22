@@ -19,8 +19,58 @@ fn setup() -> (TempDir, Server) {
     let report = index_repository(&options).unwrap();
     assert_eq!(report.files_failed, 0, "{:?}", report.errors);
     assert_eq!(report.files_indexed, 9, "{report:?}");
+    seed_heritage(&tmp);
     let server = Server::new(tmp.path(), tmp.db_path()).unwrap();
     (tmp, server)
+}
+
+/// The Rust scaffold parses classes without heritage metadata; seed the same
+/// metadata/symbol_heritage rows the TS indexer writes so the shared WP-C
+/// navigation tools (`get_implementations`, `get_type_hierarchy`) can resolve
+/// the fixture's extends/implements relations.
+fn seed_heritage(tmp: &TempDir) {
+    let store = trace_store::Store::open(tmp.db_path()).unwrap();
+    let conn = store.connection();
+    conn.execute(
+        "UPDATE symbols SET metadata = ?1 WHERE symbol_id = ?2",
+        rusqlite::params![
+            r#"{"exported":true,"implements":["Entity"]}"#,
+            "src/domain/entity.ts::BaseEntity#class"
+        ],
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE symbols SET metadata = ?1 WHERE symbol_id = ?2",
+        rusqlite::params![
+            r#"{"exported":true,"extends":"BaseEntity","implements":["Entity"]}"#,
+            "src/domain/user.ts::UserEntity#class"
+        ],
+    )
+    .unwrap();
+    for (symbol_id, parent, kind) in [
+        (
+            "src/domain/entity.ts::BaseEntity#class",
+            "Entity",
+            "implements",
+        ),
+        (
+            "src/domain/user.ts::UserEntity#class",
+            "BaseEntity",
+            "extends",
+        ),
+        (
+            "src/domain/user.ts::UserEntity#class",
+            "Entity",
+            "implements",
+        ),
+    ] {
+        conn.execute(
+            "INSERT OR IGNORE INTO symbol_heritage (symbol_id, parent_name, kind) \
+             SELECT id, ?1, ?2 FROM symbols WHERE symbol_id = ?3",
+            rusqlite::params![parent, kind, symbol_id],
+        )
+        .unwrap();
+    }
 }
 
 fn call(server: &Server, name: &str, args: Value) -> TraceResult<Value> {
@@ -90,20 +140,48 @@ fn tools_list_includes_f3_with_exact_metadata() {
     let (_tmp, server) = setup();
     let list = server.registry().tools_list();
     let tools = list["tools"].as_array().expect("tools array");
-    assert_eq!(tools.len(), 3 + F3_NAMES.len());
-    let base_names: Vec<&str> = tools[..3]
+    // WP-C registers 10 navigation tools first; F3 registers every remaining
+    // tool in its 51-tool family, skipping the three names WP-C already owns
+    // (`get_changed_symbols`, `get_type_hierarchy`, `get_implementations`).
+    let wp_c_names = [
+        "get_outline",
+        "get_symbol",
+        "search",
+        "get_related_symbols",
+        "get_change_impact",
+        "get_context_bundle",
+        "get_task_context",
+        "get_changed_symbols",
+        "get_type_hierarchy",
+        "get_implementations",
+    ];
+    assert_eq!(tools.len(), wp_c_names.len() + F3_NAMES.len() - 3);
+    let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(&names[..wp_c_names.len()], &wp_c_names);
+    let unique: std::collections::HashSet<&str> = names.iter().copied().collect();
+    assert_eq!(
+        unique.len(),
+        names.len(),
+        "tool registry must not duplicate names"
+    );
+    for name in F3_NAMES {
+        assert!(unique.contains(name), "missing F3 tool {name}");
+    }
+    let mut f3_tools: Vec<Value> = tools
         .iter()
-        .map(|t| t["name"].as_str().unwrap())
+        .filter(|t| {
+            let name = t["name"].as_str().unwrap();
+            F3_NAMES.contains(&name)
+        })
+        .cloned()
         .collect();
-    assert_eq!(base_names, vec!["get_outline", "get_symbol", "search"]);
-    let actual_names: Vec<&str> = tools[3..]
-        .iter()
-        .map(|t| t["name"].as_str().unwrap())
-        .collect();
-    assert_eq!(actual_names, F3_NAMES);
-    let f3_tools: Vec<Value> = tools[3..].to_vec();
+    f3_tools.sort_by_key(|t| {
+        let name = t["name"].as_str().unwrap();
+        F3_NAMES.iter().position(|n| *n == name).unwrap()
+    });
+    assert_eq!(f3_tools.len(), F3_NAMES.len());
     assert_contract_matches("f3_tools_metadata.json", &json!({ "tools": f3_tools }));
-    for tool in &tools[3..] {
+    for tool in &f3_tools {
         assert!(!tool["description"].as_str().unwrap().is_empty());
         assert_eq!(tool["inputSchema"]["type"], "object");
     }

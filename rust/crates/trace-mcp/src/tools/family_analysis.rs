@@ -136,8 +136,7 @@ fn handler_for(name: &str) -> Handler {
 /// Append the F3 family to the shared tool registry (called from
 /// `ToolRegistry::with_builtin()`).
 pub fn register(registry: &mut ToolRegistry) {
-    let existing: std::collections::HashSet<&'static str> =
-        registry.names().into_iter().collect();
+    let existing: std::collections::HashSet<&'static str> = registry.names().into_iter().collect();
     for meta in TOOL_META {
         if existing.contains(meta.name) {
             continue;
