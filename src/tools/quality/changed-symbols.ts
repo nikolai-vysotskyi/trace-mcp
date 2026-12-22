@@ -394,7 +394,7 @@ export async function getChangedSymbols(
       }
       const symbols = store.getSymbolsByFile(file.id);
       const changeKind = status === 'A' ? 'added' : 'removed';
-      for (const sym of mostSpecificSymbols(symbols)) {
+      for (const sym of withoutSyntheticWrappers(symbols)) {
         if (seenSymbols.has(sym.symbol_id)) continue;
         seenSymbols.add(sym.symbol_id);
         changedSymbols.push({
@@ -487,6 +487,17 @@ function mostSpecificSymbols(symbols: SymbolRow[]): SymbolRow[] {
       return oi < idx;
     });
   });
+}
+
+/**
+ * Added/deleted files changed in full, so an enclosing class or outer function
+ * with changed logic outside its nested members must stay reported. Only the
+ * synthetic whole-file wrapper duplicates the whole file; drop that and let
+ * bundle container handling decide how much of the real container to ship.
+ */
+function withoutSyntheticWrappers(symbols: SymbolRow[]): SymbolRow[] {
+  const real = symbols.filter((sym) => !isSyntheticWrapper(sym));
+  return real.length > 0 ? real : symbols;
 }
 
 // --- Branch Comparison (sugar over getChangedSymbols) ---

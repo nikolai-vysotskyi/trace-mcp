@@ -452,4 +452,64 @@ describe('getChangedSymbols() — behavioural contract', () => {
       'src/auth/nested.ts::Auth.login#method',
     ]);
   });
+
+  it('keeps a real enclosing class while filtering synthetic wrappers for an added file', async () => {
+    const CLASS_CONTENT = [
+      'export class Child extends Base {',
+      '  run() {',
+      '    return 1;',
+      '  }',
+      '}',
+      '',
+    ].join('\n');
+    const CLASS_HASH = contentHash(Buffer.from(CLASS_CONTENT));
+    const addedFile = store.insertFile('src/child.ts', 'typescript', CLASS_HASH, 1200);
+    store.insertSymbol(addedFile, {
+      symbolId: 'src/child.ts::__module__#namespace',
+      name: '__module__:child',
+      kind: 'namespace',
+      fqn: '__module__:child',
+      byteStart: 0,
+      byteEnd: CLASS_CONTENT.length,
+      lineStart: 1,
+      lineEnd: 5,
+      signature: '(module body) src/child.ts',
+      metadata: JSON.stringify({ synthetic: true }),
+    });
+    store.insertSymbol(addedFile, {
+      symbolId: 'src/child.ts::Child#class',
+      name: 'Child',
+      kind: 'class',
+      fqn: 'Child',
+      byteStart: 0,
+      byteEnd: CLASS_CONTENT.length,
+      lineStart: 1,
+      lineEnd: 5,
+      signature: 'class Child extends Base',
+    });
+    store.insertSymbol(addedFile, {
+      symbolId: 'src/child.ts::Child.run#method',
+      name: 'run',
+      kind: 'method',
+      fqn: 'Child.run',
+      byteStart: CLASS_CONTENT.indexOf('  run()'),
+      byteEnd: CLASS_CONTENT.lastIndexOf('  }') + 3,
+      lineStart: 2,
+      lineEnd: 4,
+      signature: 'run()',
+    });
+    mockGit({
+      nameStatus: 'A\tsrc/child.ts',
+      unified: '',
+      show: { 'src/child.ts': CLASS_CONTENT },
+    });
+
+    const result = await getChangedSymbols(store, '/proj', { since: 'main', until: 'HEAD' });
+    expect(result.isOk()).toBe(true);
+    if (result.isErr()) return;
+    const ids = result.value.changedSymbols.map((s) => s.symbolId);
+    expect(ids).toContain('src/child.ts::Child#class');
+    expect(ids).toContain('src/child.ts::Child.run#method');
+    expect(ids).not.toContain('src/child.ts::__module__#namespace');
+  });
 });
