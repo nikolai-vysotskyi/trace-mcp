@@ -1,0 +1,35 @@
+{
+  "blockers_and_dead_ends": {
+    "dead_ends": []
+  },
+  "facts": {
+    "architecture_notes": [],
+    "key_symbols": [],
+    "learned_constraints": []
+  },
+  "goal": "Keep context small",
+  "metadata": {},
+  "next_action": "First step",
+  "plan": {
+    "active_step_id": "step_1",
+    "steps": [
+      {
+        "id": "step_1",
+        "status": "in_progress",
+        "title": "First step"
+      },
+      {
+        "id": "step_2",
+        "status": "pending",
+        "title": "Second step"
+      }
+    ]
+  },
+  "status": "in_progress",
+  "task_id": "TRA-MD",
+  "working_context": {
+    "modified_files": [],
+    "open_questions": [],
+    "test_targets": []
+  }
+}

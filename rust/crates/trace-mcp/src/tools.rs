@@ -11,6 +11,8 @@
 //! Tools are registered through the `Tool` trait so parallel workers can add
 //! one file per tool family without touching the dispatcher.
 
+pub mod family_memory;
+
 use std::path::PathBuf;
 
 use serde_json::{json, Map, Value};
@@ -64,20 +66,20 @@ impl ToolRegistry {
     /// Registry with the tools ported so far. Order is append-only and
     /// preserved by `tools/list`.
     pub fn with_builtin() -> Self {
-        Self {
-            tools: vec![
-                Box::new(GetOutlineTool),
-                Box::new(GetSymbolTool),
-                Box::new(SearchTool),
-                Box::new(GetRelatedSymbolsTool),
-                Box::new(GetChangeImpactTool),
-                Box::new(GetContextBundleTool),
-                Box::new(GetTaskContextTool),
-                Box::new(GetChangedSymbolsTool),
-                Box::new(GetTypeHierarchyTool),
-                Box::new(GetImplementationsTool),
-            ],
-        }
+        let mut tools: Vec<Box<dyn Tool>> = vec![
+            Box::new(GetOutlineTool),
+            Box::new(GetSymbolTool),
+            Box::new(SearchTool),
+            Box::new(GetRelatedSymbolsTool),
+            Box::new(GetChangeImpactTool),
+            Box::new(GetContextBundleTool),
+            Box::new(GetTaskContextTool),
+            Box::new(GetChangedSymbolsTool),
+            Box::new(GetTypeHierarchyTool),
+            Box::new(GetImplementationsTool),
+        ];
+        tools.extend(family_memory::builtin_tools());
+        Self { tools }
     }
 
     pub fn register(&mut self, tool: Box<dyn Tool>) {

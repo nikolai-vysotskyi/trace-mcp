@@ -1,0 +1,4 @@
+{
+  "hint": "Call index_sessions to index past conversation content.",
+  "message": "No sessions indexed yet. Run index_sessions first to enable cross-session search."
+}

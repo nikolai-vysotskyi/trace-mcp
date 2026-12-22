@@ -1,0 +1,370 @@
+{
+  "accuracy": {
+    "caveats": [
+      "Baseline is computed from file byte_length stored in the index, not a fresh disk read.",
+      "trace-mcp side uses fixed per-scenario multipliers, not real tool invocations.",
+      "Token counts are estimates; calibrated against cl100k_base when gpt-tokenizer is available.",
+      "reduction_pct is a single-run figure; see reduction_stats for cross-sample dispersion."
+    ],
+    "chars_per_token": 4.0,
+    "kind": "synthetic-estimator",
+    "samples": 5,
+    "tokenizer_calibrated": false
+  },
+  "index_stats": {
+    "files": 8,
+    "frameworks": [],
+    "symbols": 34
+  },
+  "methodology": "SYNTHETIC ESTIMATOR. Baseline = file byte_length from index. trace-mcp side = fixed per-scenario multipliers (NOT real tool calls). Token estimate: chars/4.00 (default heuristic; install gpt-tokenizer for calibration). Samples: 5. Seed: 42.",
+  "project": "<ROOT>",
+  "scenarios": [
+    {
+      "baseline_tokens": 577,
+      "description": "Find symbol by name + read source (baseline: read entire file)",
+      "details": [
+        {
+          "baseline_tokens": 214,
+          "file": "app/Models/User.php",
+          "query": "make_user",
+          "reduction_pct": 91.6,
+          "trace_mcp_tokens": 18
+        },
+        {
+          "baseline_tokens": 363,
+          "file": "src/auth.ts",
+          "query": "logout",
+          "reduction_pct": 95.3,
+          "trace_mcp_tokens": 17
+        }
+      ],
+      "name": "symbol_lookup",
+      "queries": 2,
+      "reduction_pct": 93.9,
+      "reduction_stats": {
+        "mean": 82.88,
+        "p95": 93.9,
+        "samples": 5,
+        "stddev": 13.79
+      },
+      "trace_mcp_tokens": 35
+    },
+    {
+      "baseline_tokens": 112,
+      "description": "Understand file structure (baseline: read entire file)",
+      "details": [
+        {
+          "baseline_tokens": 56,
+          "file": "app/Support/helpers.php",
+          "query": "app/Support/helpers.php",
+          "reduction_pct": 57.1,
+          "trace_mcp_tokens": 24
+        },
+        {
+          "baseline_tokens": 56,
+          "file": "src/utils/format.ts",
+          "query": "src/utils/format.ts",
+          "reduction_pct": 57.1,
+          "trace_mcp_tokens": 24
+        }
+      ],
+      "name": "file_exploration",
+      "queries": 2,
+      "reduction_pct": 57.1,
+      "reduction_stats": {
+        "mean": 66.4,
+        "p95": 73.4,
+        "samples": 5,
+        "stddev": 6.77
+      },
+      "trace_mcp_tokens": 48
+    },
+    {
+      "baseline_tokens": 4000,
+      "description": "Find code by text query (baseline: grep output with context)",
+      "details": [
+        {
+          "baseline_tokens": 2000,
+          "file": "src/auth.ts",
+          "query": "logout",
+          "reduction_pct": 65.0,
+          "trace_mcp_tokens": 700
+        },
+        {
+          "baseline_tokens": 2000,
+          "file": "src/auth.ts",
+          "query": "clearSession",
+          "reduction_pct": 65.0,
+          "trace_mcp_tokens": 700
+        }
+      ],
+      "name": "search",
+      "queries": 2,
+      "reduction_pct": 65.0,
+      "reduction_stats": {
+        "mean": 65.0,
+        "p95": 65.0,
+        "samples": 5,
+        "stddev": 0.0
+      },
+      "trace_mcp_tokens": 1400
+    },
+    {
+      "baseline_tokens": 302,
+      "description": "Find usages of a symbol (baseline: read all referencing files)",
+      "details": [
+        {
+          "baseline_tokens": 92,
+          "file": "src/utils/math.js",
+          "query": "double",
+          "reduction_pct": 94.6,
+          "trace_mcp_tokens": 5
+        },
+        {
+          "baseline_tokens": 210,
+          "file": "src/token.ts",
+          "query": "createDigest",
+          "reduction_pct": 94.8,
+          "trace_mcp_tokens": 11
+        }
+      ],
+      "name": "find_usages",
+      "queries": 2,
+      "reduction_pct": 94.7,
+      "reduction_stats": {
+        "mean": 94.8,
+        "p95": 94.9,
+        "samples": 5,
+        "stddev": 0.1
+      },
+      "trace_mcp_tokens": 16
+    },
+    {
+      "baseline_tokens": 302,
+      "description": "Pull a bundle of symbols (baseline: read every file touched)",
+      "details": [
+        {
+          "baseline_tokens": 92,
+          "file": "src/utils/math.js",
+          "query": "double",
+          "reduction_pct": 94.6,
+          "trace_mcp_tokens": 5
+        },
+        {
+          "baseline_tokens": 210,
+          "file": "src/token.ts",
+          "query": "createDigest",
+          "reduction_pct": 94.8,
+          "trace_mcp_tokens": 11
+        }
+      ],
+      "name": "context_bundle",
+      "queries": 2,
+      "reduction_pct": 94.7,
+      "reduction_stats": {
+        "mean": 94.8,
+        "p95": 94.9,
+        "samples": 5,
+        "stddev": 0.1
+      },
+      "trace_mcp_tokens": 16
+    },
+    {
+      "baseline_tokens": 302,
+      "description": "Batch several lookups (baseline: separate full reads)",
+      "details": [
+        {
+          "baseline_tokens": 92,
+          "file": "src/utils/math.js",
+          "query": "double",
+          "reduction_pct": 94.6,
+          "trace_mcp_tokens": 5
+        },
+        {
+          "baseline_tokens": 210,
+          "file": "src/token.ts",
+          "query": "createDigest",
+          "reduction_pct": 94.8,
+          "trace_mcp_tokens": 11
+        }
+      ],
+      "name": "batch_overhead",
+      "queries": 2,
+      "reduction_pct": 94.7,
+      "reduction_stats": {
+        "mean": 94.8,
+        "p95": 94.9,
+        "samples": 5,
+        "stddev": 0.1
+      },
+      "trace_mcp_tokens": 16
+    },
+    {
+      "baseline_tokens": 453,
+      "description": "What breaks if I change X (baseline: read all dependent files)",
+      "details": [
+        {
+          "baseline_tokens": 138,
+          "file": "src/utils/math.js",
+          "query": "double",
+          "reduction_pct": 94.9,
+          "trace_mcp_tokens": 7
+        },
+        {
+          "baseline_tokens": 315,
+          "file": "src/token.ts",
+          "query": "createDigest",
+          "reduction_pct": 94.9,
+          "trace_mcp_tokens": 16
+        }
+      ],
+      "name": "impact_analysis",
+      "queries": 2,
+      "reduction_pct": 94.9,
+      "reduction_stats": {
+        "mean": 94.96,
+        "p95": 95.0,
+        "samples": 5,
+        "stddev": 0.05
+      },
+      "trace_mcp_tokens": 23
+    },
+    {
+      "baseline_tokens": 302,
+      "description": "Trace callers/callees (baseline: read related files)",
+      "details": [
+        {
+          "baseline_tokens": 92,
+          "file": "src/utils/math.js",
+          "query": "double",
+          "reduction_pct": 94.6,
+          "trace_mcp_tokens": 5
+        },
+        {
+          "baseline_tokens": 210,
+          "file": "src/token.ts",
+          "query": "createDigest",
+          "reduction_pct": 94.8,
+          "trace_mcp_tokens": 11
+        }
+      ],
+      "name": "call_graph",
+      "queries": 2,
+      "reduction_pct": 94.7,
+      "reduction_stats": {
+        "mean": 94.8,
+        "p95": 94.9,
+        "samples": 5,
+        "stddev": 0.1
+      },
+      "trace_mcp_tokens": 16
+    },
+    {
+      "baseline_tokens": 302,
+      "description": "Understand an interface hierarchy (baseline: read implementors)",
+      "details": [
+        {
+          "baseline_tokens": 92,
+          "file": "src/utils/math.js",
+          "query": "double",
+          "reduction_pct": 94.6,
+          "trace_mcp_tokens": 5
+        },
+        {
+          "baseline_tokens": 210,
+          "file": "src/token.ts",
+          "query": "createDigest",
+          "reduction_pct": 94.8,
+          "trace_mcp_tokens": 11
+        }
+      ],
+      "name": "type_hierarchy",
+      "queries": 2,
+      "reduction_pct": 94.7,
+      "reduction_stats": {
+        "mean": 94.8,
+        "p95": 94.9,
+        "samples": 5,
+        "stddev": 0.1
+      },
+      "trace_mcp_tokens": 16
+    },
+    {
+      "baseline_tokens": 302,
+      "description": "Find tests for a symbol (baseline: read test files)",
+      "details": [
+        {
+          "baseline_tokens": 92,
+          "file": "src/utils/math.js",
+          "query": "double",
+          "reduction_pct": 94.6,
+          "trace_mcp_tokens": 5
+        },
+        {
+          "baseline_tokens": 210,
+          "file": "src/token.ts",
+          "query": "createDigest",
+          "reduction_pct": 94.8,
+          "trace_mcp_tokens": 11
+        }
+      ],
+      "name": "tests_for",
+      "queries": 2,
+      "reduction_pct": 94.7,
+      "reduction_stats": {
+        "mean": 94.8,
+        "p95": 94.9,
+        "samples": 5,
+        "stddev": 0.1
+      },
+      "trace_mcp_tokens": 16
+    },
+    {
+      "baseline_tokens": 603,
+      "description": "Gather task context (baseline: read whole feature surface)",
+      "details": [
+        {
+          "baseline_tokens": 183,
+          "file": "src/utils/math.js",
+          "query": "double",
+          "reduction_pct": 94.5,
+          "trace_mcp_tokens": 10
+        },
+        {
+          "baseline_tokens": 420,
+          "file": "src/token.ts",
+          "query": "createDigest",
+          "reduction_pct": 95.0,
+          "trace_mcp_tokens": 21
+        }
+      ],
+      "name": "task_context",
+      "queries": 2,
+      "reduction_pct": 94.9,
+      "reduction_stats": {
+        "mean": 94.96,
+        "p95": 95.0,
+        "samples": 5,
+        "stddev": 0.05
+      },
+      "trace_mcp_tokens": 31
+    }
+  ],
+  "totals": {
+    "baseline_tokens": 7557,
+    "estimated_cost_saved_per_query": {
+      "claude-haiku-5-5": "$0.0001",
+      "claude-opus-5-5": "$0.0011",
+      "claude-sonnet-5-5": "$0.0005"
+    },
+    "reduction_pct": 78.4,
+    "reduction_stats": {
+      "mean": 88.55,
+      "p95": 94.9,
+      "samples": 11,
+      "stddev": 13.71
+    },
+    "total_queries": 22,
+    "trace_mcp_tokens": 1633
+  }
+}
