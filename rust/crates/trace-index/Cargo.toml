@@ -16,3 +16,8 @@ serde_json.workspace = true
 
 [dev-dependencies]
 trace-testkit = { path = "../trace-testkit" }
+criterion.workspace = true
+
+[[bench]]
+name = "index"
+harness = false

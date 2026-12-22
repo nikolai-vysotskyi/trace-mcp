@@ -92,11 +92,19 @@ pub fn target_dir() -> PathBuf {
         .unwrap_or_else(|| workspace_root().join("target"))
 }
 
-/// Find the Rust `trace` binary, building `trace-cli` when it is not built yet.
-pub fn resolve_rust_bin(explicit: Option<&Path>) -> Result<PathBuf, String> {
+fn existing_binary(path: &Path) -> Option<PathBuf> {
+    if !path.is_file() {
+        return None;
+    }
+    // Absolute path so child processes spawned with a different cwd work.
+    Some(std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()))
+}
+
+/// Resolve an explicit `--rust-bin` or `$TRACE_BIN`; `Ok(None)` when neither is set.
+fn resolve_explicit_or_env_rust_bin(explicit: Option<&Path>) -> Result<Option<PathBuf>, String> {
     if let Some(path) = explicit {
-        if path.is_file() {
-            return Ok(path.to_path_buf());
+        if let Some(path) = existing_binary(path) {
+            return Ok(Some(path));
         }
         return Err(format!(
             "Rust binary not found at {} (pass --rust-bin or build trace-cli)",
@@ -104,33 +112,40 @@ pub fn resolve_rust_bin(explicit: Option<&Path>) -> Result<PathBuf, String> {
         ));
     }
     if let Some(path) = std::env::var_os("TRACE_BIN").map(PathBuf::from) {
-        if path.is_file() {
-            return Ok(path);
+        if let Some(path) = existing_binary(&path) {
+            return Ok(Some(path));
         }
         return Err(format!(
             "TRACE_BIN points to missing file: {}",
             path.display()
         ));
     }
-    let name = exe_name("trace");
-    for profile in ["debug", "release"] {
-        let candidate = target_dir().join(profile).join(&name);
-        if candidate.is_file() {
-            return Ok(candidate);
-        }
-    }
+    Ok(None)
+}
+
+fn build_trace_cli(release: bool) -> Result<PathBuf, String> {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-    let status = Command::new(cargo)
-        .args(["build", "-p", "trace-cli", "--quiet"])
+    let label = if release {
+        "cargo build --release -p trace-cli"
+    } else {
+        "cargo build -p trace-cli"
+    };
+    let mut command = Command::new(cargo);
+    command.args(["build", "-p", "trace-cli", "--quiet"]);
+    if release {
+        command.arg("--release");
+    }
+    let status = command
         .current_dir(workspace_root())
         .status()
-        .map_err(|e| format!("failed to run cargo build -p trace-cli: {e}"))?;
+        .map_err(|e| format!("failed to run {label}: {e}"))?;
     if !status.success() {
         return Err(format!(
-            "`cargo build -p trace-cli` failed with {status}; build the binary first or pass --rust-bin"
+            "`{label}` failed with {status}; build the binary first or pass --rust-bin"
         ));
     }
-    let candidate = target_dir().join("debug").join(&name);
+    let profile = if release { "release" } else { "debug" };
+    let candidate = target_dir().join(profile).join(exe_name("trace"));
     if candidate.is_file() {
         Ok(candidate)
     } else {
@@ -139,6 +154,43 @@ pub fn resolve_rust_bin(explicit: Option<&Path>) -> Result<PathBuf, String> {
             candidate.display()
         ))
     }
+}
+
+/// Find the Rust `trace` binary, building `trace-cli` when it is not built yet.
+///
+/// Keeps the workspace-build binary first (`target/debug/trace`, then
+/// `target/release/trace`) so conformance runs track `cargo build`/`cargo
+/// test`. Performance gates use [`resolve_release_rust_bin`] instead.
+pub fn resolve_rust_bin(explicit: Option<&Path>) -> Result<PathBuf, String> {
+    if let Some(path) = resolve_explicit_or_env_rust_bin(explicit)? {
+        return Ok(path);
+    }
+    let name = exe_name("trace");
+    for profile in ["debug", "release"] {
+        let candidate = target_dir().join(profile).join(&name);
+        if candidate.is_file() {
+            return Ok(candidate);
+        }
+    }
+    build_trace_cli(false)
+}
+
+/// Find the Rust `trace` binary for performance gates, preferring the
+/// optimized release build.
+///
+/// Resolution order: explicit `--rust-bin`, `$TRACE_BIN`,
+/// `target/release/trace`, then `cargo build --release -p trace-cli`. Debug
+/// builds are never selected automatically here: perf numbers from an
+/// unoptimized binary are misleading. Pass `--rust-bin` to override.
+pub fn resolve_release_rust_bin(explicit: Option<&Path>) -> Result<PathBuf, String> {
+    if let Some(path) = resolve_explicit_or_env_rust_bin(explicit)? {
+        return Ok(path);
+    }
+    let candidate = target_dir().join("release").join(exe_name("trace"));
+    if candidate.is_file() {
+        return Ok(candidate);
+    }
+    build_trace_cli(true)
 }
 
 /// Locate the TypeScript CLI (3.48.1 reference implementation), if installed.
@@ -392,4 +444,28 @@ pub fn process_rss_bytes(pid: u32) -> Option<u64> {
     let text = String::from_utf8_lossy(&output.stdout);
     let kb: u64 = text.trim().parse().ok()?;
     Some(kb.saturating_mul(1024))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn explicit_missing_binary_is_rejected() {
+        let missing = std::env::temp_dir().join("trace-conformance-missing-trace-bin");
+        let err = resolve_rust_bin(Some(&missing)).unwrap_err();
+        assert!(err.contains("Rust binary not found"), "{err}");
+        let err = resolve_release_rust_bin(Some(&missing)).unwrap_err();
+        assert!(err.contains("Rust binary not found"), "{err}");
+    }
+
+    #[test]
+    fn explicit_existing_binary_is_honored() {
+        let tmp = TempDir::new("resolve-bin").unwrap();
+        let path = tmp.path().join(exe_name("trace"));
+        fs::write(&path, b"stub").unwrap();
+        let canonical = fs::canonicalize(&path).unwrap();
+        assert_eq!(resolve_rust_bin(Some(&path)).unwrap(), canonical);
+        assert_eq!(resolve_release_rust_bin(Some(&path)).unwrap(), canonical);
+    }
 }

@@ -15,7 +15,8 @@ use trace_conformance::differential::{
 use trace_conformance::paths::{
     default_differential_baseline, default_fixture_tarball, default_golden_schemas,
     default_golden_wire, default_perf_thresholds, default_recorded_ts, default_replay_baseline,
-    default_server_contract, default_shared_repo, resolve_rust_bin, resolve_ts_cli,
+    default_server_contract, default_shared_repo, resolve_release_rust_bin, resolve_rust_bin,
+    resolve_ts_cli,
 };
 use trace_conformance::perf::{execute_perf, format_perf_summary, PerfOptions};
 use trace_conformance::replay::{execute_replay, format_replay_summary, ReplayOptions};
@@ -43,7 +44,7 @@ enum Command {
 
 #[derive(Args, Debug)]
 struct ReplayArgs {
-    /// Rust `trace` binary (default: target/debug/trace, built if missing)
+    /// Rust `trace` binary (default: target/debug/trace, release fallback, built if missing)
     #[arg(long)]
     rust_bin: Option<PathBuf>,
     /// Golden wire JSONL fixture
@@ -80,7 +81,7 @@ struct ReplayArgs {
 
 #[derive(Args, Debug)]
 struct DifferentialArgs {
-    /// Rust `trace` binary (default: target/debug/trace, built if missing)
+    /// Rust `trace` binary (default: target/debug/trace, release fallback, built if missing)
     #[arg(long)]
     rust_bin: Option<PathBuf>,
     /// TypeScript CLI (default: $TRACE_TS_CLI, repo dist/cli.js, app bundle)
@@ -120,7 +121,7 @@ struct DifferentialArgs {
 
 #[derive(Args, Debug)]
 struct PerfArgs {
-    /// Rust `trace` binary (default: target/debug/trace, built if missing)
+    /// Rust `trace` binary (default: target/release/trace, built with --release if missing)
     #[arg(long)]
     rust_bin: Option<PathBuf>,
     /// TypeScript CLI baseline (default: $TRACE_TS_CLI, repo dist/cli.js, app bundle)
@@ -286,7 +287,7 @@ fn run_differential_command(args: DifferentialArgs) -> ExitCode {
 }
 
 fn run_perf_command(args: PerfArgs) -> ExitCode {
-    let rust_bin = match resolve_rust_bin(args.rust_bin.as_deref()) {
+    let rust_bin = match resolve_release_rust_bin(args.rust_bin.as_deref()) {
         Ok(path) => path,
         Err(error) => {
             eprintln!("error: {error}");

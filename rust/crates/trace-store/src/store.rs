@@ -1368,7 +1368,9 @@ impl Store {
         }
     }
 
-    fn search_fts(
+    /// FTS5 branch used by [`Store::search_symbols`]: BM25 over
+    /// `symbols_fts` for pre-tokenized `tokens` with optional filters.
+    pub fn search_fts(
         &self,
         tokens: &[String],
         filter: &SearchFilter,
@@ -1441,7 +1443,9 @@ impl Store {
         })
     }
 
-    fn search_like(
+    /// `LIKE` fallback branch used by [`Store::search_symbols`] when FTS5 has
+    /// no hits (and for substring queries FTS tokenization cannot match).
+    pub fn search_like(
         &self,
         tokens: &[String],
         query: &str,

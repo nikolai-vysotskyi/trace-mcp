@@ -34,3 +34,8 @@ tree-sitter-rust.workspace = true
 [dev-dependencies]
 trace-store = { path = "../trace-store" }
 trace-testkit = { path = "../trace-testkit" }
+criterion.workspace = true
+
+[[bench]]
+name = "parse"
+harness = false

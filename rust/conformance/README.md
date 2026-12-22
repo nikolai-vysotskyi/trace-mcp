@@ -33,8 +33,11 @@ cargo run -p trace-conformance -- perf
 
 The binary is resolved in this order: `--rust-bin`, `$TRACE_BIN`,
 `target/debug/trace`, `target/release/trace`, otherwise `cargo build -p
-trace-cli` is invoked. The TS CLI is resolved from `--ts-cli`, `$TRACE_TS_CLI`,
-`dist/cli.js`, or the macOS app bundle
+trace-cli` is invoked. Perf gates use a release-first resolver instead:
+`--rust-bin`, `$TRACE_BIN`, `target/release/trace`, otherwise `cargo build
+--release -p trace-cli`; perf never automatically selects a debug binary
+because unoptimized timings are misleading. The TS CLI is resolved from
+`--ts-cli`, `$TRACE_TS_CLI`, `dist/cli.js`, or the macOS app bundle
 (`~/Applications/trace-mcp.app/Contents/Resources/server/dist/cli.js`).
 
 Useful flags:
@@ -53,9 +56,24 @@ cargo run -p trace-conformance -- differential \
 cargo run -p trace-conformance -- differential --require-ts --fail-on-divergence
 
 # Perf: TS live baseline ratios; override corpus size/runs for quick local loops
-cargo run -p trace-conformance -- perf --report target/conformance/perf-report.json
+# Release gate: build the optimized binary once and measure it (recommended)
+cargo build --release -p trace-cli
+cargo run -p trace-conformance -- perf \
+  --rust-bin target/release/trace --require-ts \
+  --report target/conformance/perf-report.json
+# `perf` defaults to the release resolver (auto-builds release if missing)
 cargo run -p trace-conformance -- perf --require-ts
+cargo run -p trace-conformance -- perf --report target/conformance/perf-report.json
 cargo run -p trace-conformance -- perf --runs 1 --corpus-copies 4
+```
+
+From the repository root the equivalent commands are:
+
+```bash
+cargo build --manifest-path rust/Cargo.toml --release -p trace-cli
+cargo run --manifest-path rust/Cargo.toml -p trace-conformance -- perf \
+  --rust-bin rust/target/release/trace --require-ts \
+  --report target/conformance/perf-report.json
 ```
 
 `UPDATE_CONTRACTS=1 cargo test -p trace-conformance` rewrites the replay and
