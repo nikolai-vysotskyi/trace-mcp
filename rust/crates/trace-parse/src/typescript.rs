@@ -143,22 +143,13 @@ impl<'a> Extractor<'a> {
                     self.add_member(node, "method", &parent);
                 }
             }
-            // WP-B3 TS extra: interface method signatures and abstract
-            // method signatures become `method` members of their
-            // interface/class. (`property_signature` members stay
-            // unemitted for now — emitting them would change the
-            // scaffold sample-repo outline snapshot, see WP-B3 report.)
-            "method_signature" | "abstract_method_signature" => {
-                if parent.is_some() {
-                    self.add_member(node, "method", &parent);
-                }
-            }
+            // Interface and abstract-class member signatures (method_signature,
+            // abstract_method_signature, property_signature) are intentionally
+            // not emitted: the TS plugin keeps interfaces as a single symbol
+            // and the WP-C outline contract (`wp_c_get_outline_auth.json`)
+            // pins that behavior. Revisit with a coordinated snapshot change.
             "interface_declaration" => {
-                if let Some(ctx) = self.add_symbol(node, "interface", &parent) {
-                    if let Some(body) = node.child_by_field_name("body") {
-                        self.visit_children(body, Some(ctx));
-                    }
-                }
+                self.add_symbol(node, "interface", &parent);
             }
             "type_alias_declaration" => {
                 self.add_symbol(node, "type", &parent);
@@ -834,7 +825,7 @@ export default function () {}
     }
 
     #[test]
-    fn extracts_interface_abstract_methods_jsx_calls_and_dynamic_imports() {
+    fn emits_jsx_component_calls_and_dynamic_imports_without_interface_members() {
         // WP-B3 TS extras.
         let src = r#"
 export interface Service {
@@ -860,20 +851,13 @@ type T = import('./types').Foo;
         let parsed = TypeScriptPlugin.parse("src/App.tsx", src).unwrap();
         let by_id = |id: &str| parsed.symbols.iter().find(|s| s.symbol_id == id);
 
-        let start = by_id("src/App.tsx::Service::start#method").expect("interface start");
-        assert_eq!(start.fqn.as_deref(), Some("Service.start"));
-        let iface_idx = parsed
-            .symbols
-            .iter()
-            .position(|s| s.symbol_id == "src/App.tsx::Service#interface")
-            .unwrap();
-        assert_eq!(start.parent_index, Some(iface_idx));
-        assert!(by_id("src/App.tsx::Service::stop#method").is_some());
-        // property_signature members are not emitted yet (WP-B3 report).
+        // Interface/abstract member signatures stay unemitted, matching the
+        // TS plugin and the pinned WP-C outline contract.
+        assert!(by_id("src/App.tsx::Service#interface").is_some());
+        assert!(by_id("src/App.tsx::Service::start#method").is_none());
         assert!(by_id("src/App.tsx::Service::name#property").is_none());
-
-        let run = by_id("src/App.tsx::Base::run#method").expect("abstract run");
-        assert_eq!(run.kind, "method");
+        assert!(by_id("src/App.tsx::Base#class").is_some());
+        assert!(by_id("src/App.tsx::Base::run#method").is_none());
         assert!(by_id("src/App.tsx::Base::concrete#method").is_some());
 
         // JSX component calls attributed to App; `<div>` ignored.
