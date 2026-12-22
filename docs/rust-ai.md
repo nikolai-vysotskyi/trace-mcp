@@ -1,3 +1,10 @@
+---
+layout: default
+title: "Rust AI / embeddings foundation (WP-J)"
+description: "Enablement, v37-compatible embedding storage, lazy pipeline semantics and known gaps for the feature-gated trace-ai crate."
+noindex: true
+---
+
 # Rust AI / embeddings foundation (WP-J)
 
 Status: foundation crate `rust/crates/trace-ai` (work package **WP-J**).
