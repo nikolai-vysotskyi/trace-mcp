@@ -72,7 +72,7 @@ impl LanguagePlugin for HtmlPlugin {
             let name = tag.name.to_ascii_lowercase();
 
             if name == "script" {
-                let (content_end, block_end) = find_closing_tag(source, tag.end, "script");
+                let (content_end, block_end) = find_first_closing_tag(source, tag.end, "script");
                 let raw_content = &source[tag.end..content_end];
                 let src = tag.attr("src");
                 if let Some(src) = src {
@@ -100,7 +100,7 @@ impl LanguagePlugin for HtmlPlugin {
                 continue;
             }
             if name == "style" {
-                let (_, block_end) = find_closing_tag(source, tag.end, "style");
+                let (_, block_end) = find_first_closing_tag(source, tag.end, "style");
                 i = block_end;
                 continue;
             }
@@ -237,7 +237,7 @@ impl<'a> Tag<'a> {
     fn attr(&self, name: &str) -> Option<&'a str> {
         self.attrs
             .iter()
-            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .find(|(k, v)| k.eq_ignore_ascii_case(name) && !v.is_empty())
             .map(|(_, v)| *v)
     }
 }
@@ -348,6 +348,29 @@ fn parse_tag<'a>(source: &'a str, start: usize) -> Option<Tag<'a>> {
     })
 }
 
+/// Find the first `</name>` for raw-text elements (`script`, `style`).
+/// HTML raw-text content is not parsed for nested tags, so this must not
+/// balance same-name openers inside the raw text (e.g. `document.write('<script…')`).
+fn find_first_closing_tag(source: &str, from: usize, name: &str) -> (usize, usize) {
+    let bytes = source.as_bytes();
+    let mut i = from;
+    while i < bytes.len() {
+        if bytes[i] != b'<' {
+            i += 1;
+            continue;
+        }
+        let Some(tag) = parse_tag(source, i) else {
+            i += 1;
+            continue;
+        };
+        if tag.closing && tag.name.eq_ignore_ascii_case(name) {
+            return (tag.start, tag.end);
+        }
+        i = tag.end;
+    }
+    (source.len(), source.len())
+}
+
 /// Find the matching `</name>` (balanced for nested same-name tags) and return
 /// `(inner_content_end, block_end)`; falls back to EOF when unclosed.
 fn find_closing_tag(source: &str, from: usize, name: &str) -> (usize, usize) {
@@ -455,5 +478,38 @@ mod tests {
         assert!(!parsed.symbols.iter().any(|s| s.name == "#hidden"));
         assert!(!parsed.symbols.iter().any(|s| s.name == "#fake"));
         assert!(parsed.symbols.iter().any(|s| s.name == "inline-script"));
+    }
+
+    #[test]
+    fn raw_text_script_ends_at_first_closing_tag() {
+        let src = "<script>window.jQuery || document.write('<script src=\"x\"><\\/script>')</script><div id=\"after\"></div><img src=\"after.png\">";
+        let parsed = parse(src);
+        let inline = parsed
+            .symbols
+            .iter()
+            .find(|s| s.name == "inline-script")
+            .expect("inline script");
+        assert_eq!(
+            &src[inline.byte_start..inline.byte_end],
+            "<script>window.jQuery || document.write('<script src=\"x\"><\\/script>')</script>"
+        );
+        assert!(parsed.symbols.iter().any(|s| s.name == "#after"));
+        assert_eq!(parsed.imports[0].specifier, "after.png");
+    }
+
+    #[test]
+    fn ignores_empty_attribute_values() {
+        let parsed = parse(
+            "<input name=\"\"><div id=\"\"></div><meta name=\"\" content=\"x\"><script src=\"\"></script><link href=\"\"><img src=\"\"><span id=\"ok\"></span>",
+        );
+        let names: Vec<&str> = parsed.symbols.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, vec!["#ok"]);
+        assert!(parsed.imports.is_empty(), "imports: {:?}", parsed.imports);
+        // Empty src must not suppress inline script extraction.
+        let with_inline = parse("<script src=\"\">console.log(1)</script>");
+        assert!(with_inline
+            .symbols
+            .iter()
+            .any(|s| s.name == "inline-script"));
     }
 }

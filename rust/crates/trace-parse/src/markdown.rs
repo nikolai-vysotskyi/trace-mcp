@@ -286,21 +286,69 @@ fn mask_code_blocks(source: &str) -> String {
     String::from_utf8(bytes).unwrap_or_else(|_| source.to_string())
 }
 
-fn parse_yaml_frontmatter(raw: &str) -> Option<Value> {
-    let mut map = Map::new();
-    let lines: Vec<&str> = raw.lines().collect();
-    let mut idx = 0usize;
-    while idx < lines.len() {
-        let line = lines[idx];
-        if line.trim().is_empty() || line.trim_start().starts_with('#') {
-            idx += 1;
+enum YamlScalar {
+    Value(Value),
+    Unsupported,
+    Invalid,
+}
+
+fn strip_yaml_comment(line: &str) -> &str {
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    let mut prev_ws = true;
+    for (idx, ch) in line.char_indices() {
+        if let Some(q) = quote {
+            if ch == q && !escaped {
+                quote = None;
+            }
+            escaped = ch == '\\' && !escaped;
+            prev_ws = ch.is_whitespace();
             continue;
         }
-        if line.starts_with(' ') || line.starts_with('\t') {
+        if ch == '"' || ch == '\'' {
+            quote = Some(ch);
+        } else if ch == '#' && (idx == 0 || prev_ws) {
+            return line[..idx].trim_end();
+        }
+        escaped = false;
+        prev_ws = ch.is_whitespace();
+    }
+    line
+}
+
+fn line_indent(line: &str) -> usize {
+    line.bytes().take_while(|b| *b == b' ').count()
+}
+
+fn parse_yaml_frontmatter(raw: &str) -> Option<Value> {
+    let lines: Vec<&str> = raw.lines().collect();
+    let mut idx = 0usize;
+    let map = parse_yaml_mapping(&lines, &mut idx, 0)?;
+    Some(Value::Object(map))
+}
+
+fn parse_yaml_mapping(
+    lines: &[&str],
+    idx: &mut usize,
+    indent: usize,
+) -> Option<Map<String, Value>> {
+    let mut map = Map::new();
+    while *idx < lines.len() {
+        let cleaned = strip_yaml_comment(lines[*idx]);
+        let trimmed = cleaned.trim();
+        if trimmed.is_empty() {
+            *idx += 1;
+            continue;
+        }
+        let this_indent = line_indent(cleaned);
+        if this_indent < indent {
+            break;
+        }
+        if this_indent > indent {
             return None;
         }
-        let colon = line.find(':')?;
-        let key = line[..colon].trim();
+        let colon = find_yaml_mapping_colon(trimmed)?;
+        let key = trimmed[..colon].trim();
         if key.is_empty()
             || !key
                 .chars()
@@ -308,86 +356,202 @@ fn parse_yaml_frontmatter(raw: &str) -> Option<Value> {
         {
             return None;
         }
-        let rest = line[colon + 1..].trim();
+        let rest = trimmed[colon + 1..].trim();
+        *idx += 1;
         if rest.is_empty() {
-            idx += 1;
-            let mut items = Vec::new();
-            while idx < lines.len() {
-                let l = lines[idx];
-                if l.trim().is_empty() {
-                    idx += 1;
-                    continue;
-                }
-                if !(l.starts_with(' ') || l.starts_with('\t')) {
-                    break;
-                }
-                let trimmed = l.trim_start();
-                let item = trimmed.strip_prefix('-')?;
-                items.push(parse_yaml_scalar(item.trim())?);
-                idx += 1;
+            let mut peek = *idx;
+            while peek < lines.len() && strip_yaml_comment(lines[peek]).trim().is_empty() {
+                peek += 1;
             }
-            map.insert(key.to_string(), Value::Array(items));
+            if peek >= lines.len() {
+                map.insert(key.to_string(), Value::Null);
+                continue;
+            }
+            let next_clean = strip_yaml_comment(lines[peek]);
+            let next_trim = next_clean.trim();
+            let next_indent = line_indent(next_clean);
+            let is_seq_item = next_trim == "-"
+                || next_trim
+                    .strip_prefix('-')
+                    .map(|r| r.starts_with(char::is_whitespace))
+                    .unwrap_or(false);
+            if is_seq_item && next_indent >= indent {
+                let seq_indent = next_indent;
+                *idx = peek;
+                let mut items = Vec::new();
+                while *idx < lines.len() {
+                    let item_clean = strip_yaml_comment(lines[*idx]);
+                    if item_clean.trim().is_empty() {
+                        *idx += 1;
+                        continue;
+                    }
+                    let item_indent = line_indent(item_clean);
+                    if item_indent < seq_indent {
+                        break;
+                    }
+                    if item_indent > seq_indent {
+                        *idx += 1;
+                        continue;
+                    }
+                    let item_trim = item_clean.trim_start();
+                    let Some(rest_item) = item_trim.strip_prefix('-') else {
+                        break;
+                    };
+                    if !rest_item.is_empty() && !rest_item.starts_with(char::is_whitespace) {
+                        break;
+                    }
+                    let item_value = rest_item.trim();
+                    if item_value.is_empty() {
+                        items.push(Value::Null);
+                    } else {
+                        match parse_yaml_scalar(item_value) {
+                            YamlScalar::Value(value) => items.push(value),
+                            YamlScalar::Unsupported | YamlScalar::Invalid => {
+                                items.push(Value::Null);
+                            }
+                        }
+                    }
+                    *idx += 1;
+                }
+                map.insert(key.to_string(), Value::Array(items));
+            } else if next_indent > indent {
+                let nested_start = peek;
+                *idx = nested_start;
+                match parse_yaml_mapping(lines, idx, next_indent) {
+                    Some(nested) => {
+                        map.insert(key.to_string(), Value::Object(nested));
+                    }
+                    None => {
+                        *idx = nested_start;
+                        skip_deeper_lines(lines, idx, indent);
+                        map.insert(key.to_string(), Value::Null);
+                    }
+                }
+            } else {
+                map.insert(key.to_string(), Value::Null);
+            }
         } else {
-            map.insert(key.to_string(), parse_yaml_scalar(rest)?);
-            idx += 1;
+            match parse_yaml_scalar(rest) {
+                YamlScalar::Value(value) => {
+                    map.insert(key.to_string(), value);
+                }
+                YamlScalar::Unsupported => {
+                    skip_deeper_lines(lines, idx, indent);
+                }
+                YamlScalar::Invalid => return None,
+            }
         }
     }
-    Some(Value::Object(map))
+    Some(map)
 }
 
-fn parse_yaml_scalar(raw: &str) -> Option<Value> {
+fn skip_deeper_lines(lines: &[&str], idx: &mut usize, indent: usize) {
+    while *idx < lines.len() {
+        let cleaned = strip_yaml_comment(lines[*idx]);
+        if cleaned.trim().is_empty() {
+            *idx += 1;
+            continue;
+        }
+        if line_indent(cleaned) <= indent {
+            break;
+        }
+        *idx += 1;
+    }
+}
+
+/// First unquoted `:` followed by whitespace or end of line.
+fn find_yaml_mapping_colon(line: &str) -> Option<usize> {
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    let bytes = line.as_bytes();
+    for (idx, ch) in line.char_indices() {
+        if let Some(q) = quote {
+            if ch == q && !escaped {
+                quote = None;
+            }
+            escaped = ch == '\\' && !escaped;
+            continue;
+        }
+        if ch == '"' || ch == '\'' {
+            quote = Some(ch);
+        } else if ch == ':' && (bytes.get(idx + 1).is_none_or(|b| b.is_ascii_whitespace())) {
+            return Some(idx);
+        }
+        escaped = false;
+    }
+    None
+}
+
+fn parse_yaml_scalar(raw: &str) -> YamlScalar {
     let raw = raw.trim();
     if raw.is_empty() {
-        return None;
+        return YamlScalar::Value(Value::Null);
     }
     if let Some(inner) = raw.strip_prefix('[') {
-        let inner = inner.strip_suffix(']')?;
+        let Some(inner) = inner.strip_suffix(']') else {
+            return YamlScalar::Invalid;
+        };
         let mut items = Vec::new();
-        if inner.trim().is_empty() {
-            return Some(Value::Array(items));
+        if !inner.trim().is_empty() {
+            let Some(parts) = split_inline_list(inner) else {
+                return YamlScalar::Unsupported;
+            };
+            for part in parts {
+                match parse_yaml_atom(part.trim()) {
+                    YamlScalar::Value(value) => items.push(value),
+                    YamlScalar::Unsupported => items.push(Value::Null),
+                    YamlScalar::Invalid => return YamlScalar::Invalid,
+                }
+            }
         }
-        for part in split_inline_list(inner)? {
-            items.push(parse_yaml_atom(part.trim())?);
-        }
-        return Some(Value::Array(items));
+        return YamlScalar::Value(Value::Array(items));
+    }
+    if raw.starts_with('{')
+        || raw.starts_with('|')
+        || raw.starts_with('>')
+        || raw.starts_with('&')
+        || raw.starts_with('*')
+        || raw.starts_with('!')
+    {
+        return YamlScalar::Unsupported;
     }
     parse_yaml_atom(raw)
 }
 
-fn parse_yaml_atom(raw: &str) -> Option<Value> {
+fn parse_yaml_atom(raw: &str) -> YamlScalar {
     if raw.starts_with('"') {
         if raw.len() < 2 || !raw.ends_with('"') {
-            return None;
+            return YamlScalar::Invalid;
         }
-        return Some(Value::String(raw[1..raw.len() - 1].to_string()));
+        return YamlScalar::Value(Value::String(raw[1..raw.len() - 1].to_string()));
     }
     if raw.starts_with('\'') {
         if raw.len() < 2 || !raw.ends_with('\'') {
-            return None;
+            return YamlScalar::Invalid;
         }
-        return Some(Value::String(raw[1..raw.len() - 1].to_string()));
+        return YamlScalar::Value(Value::String(raw[1..raw.len() - 1].to_string()));
     }
     if raw.contains(": ") || raw.ends_with(':') {
-        return None;
+        return YamlScalar::Invalid;
     }
     if raw == "true" {
-        return Some(Value::Bool(true));
+        return YamlScalar::Value(Value::Bool(true));
     }
     if raw == "false" {
-        return Some(Value::Bool(false));
+        return YamlScalar::Value(Value::Bool(false));
     }
     if raw == "null" || raw == "~" {
-        return Some(Value::Null);
+        return YamlScalar::Value(Value::Null);
     }
     if let Ok(n) = raw.parse::<i64>() {
-        return Some(json!(n));
+        return YamlScalar::Value(json!(n));
     }
     if let Ok(n) = raw.parse::<f64>() {
         if raw.contains('.') {
-            return Some(json!(n));
+            return YamlScalar::Value(json!(n));
         }
     }
-    Some(Value::String(raw.to_string()))
+    YamlScalar::Value(Value::String(raw.to_string()))
 }
 
 fn split_inline_list(inner: &str) -> Option<Vec<&str>> {
@@ -545,6 +709,39 @@ mod tests {
         let bad = parse("---\nthis: is: bad\n  : yaml\n---\nbody");
         let bad_meta = bad.symbols[0].metadata.as_ref().unwrap();
         assert!(bad_meta.get("frontmatter").is_none());
+    }
+
+    #[test]
+    fn tolerates_valid_yaml_constructs_outside_the_old_subset() {
+        let src = "---\ntitle: T\ntags:\n- alpha\n- beta\nauthor:\n  name: Ada\n  role: writer\naliases: [A, B] # trailing comment\ndescription: |\n  multi-line\n  block scalar\nnested: {a: 1}\n---\nbody";
+        let parsed = parse(src);
+        let meta = parsed.symbols[0].metadata.as_ref().unwrap();
+        let fm = &meta["frontmatter"];
+        assert_eq!(fm["title"], "T");
+        assert_eq!(fm["tags"], json!(["alpha", "beta"]));
+        assert_eq!(fm["author"]["name"], "Ada");
+        assert_eq!(fm["aliases"], json!(["A", "B"]));
+        assert!(fm.get("description").is_none());
+        assert!(fm.get("nested").is_none());
+        assert_eq!(meta["tags"], json!(["alpha", "beta"]));
+        assert_eq!(meta["aliases"], json!(["A", "B"]));
+        let tag_symbols: Vec<&str> = parsed
+            .symbols
+            .iter()
+            .filter(|s| s.kind == "tag")
+            .map(|s| s.name.as_str())
+            .collect();
+        assert_eq!(tag_symbols, vec!["alpha", "beta"]);
+    }
+
+    #[test]
+    fn flow_list_with_trailing_comment_keeps_frontmatter() {
+        let parsed =
+            parse("---\ntags: [foo, bar] # tags comment\ntitle: T # title comment\n---\nbody");
+        let meta = parsed.symbols[0].metadata.as_ref().unwrap();
+        assert_eq!(meta["frontmatter"]["tags"], json!(["foo", "bar"]));
+        assert_eq!(meta["frontmatter"]["title"], "T");
+        assert_eq!(meta["tags"], json!(["foo", "bar"]));
     }
 
     #[test]

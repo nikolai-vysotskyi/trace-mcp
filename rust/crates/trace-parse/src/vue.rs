@@ -19,7 +19,6 @@ use serde_json::{json, Map, Value};
 use trace_core::{CallSite, ExtractedSymbol, ImportRef, Language, ParsedFile, Result};
 
 use crate::markup::{is_html_element, is_svg_element, is_vue_builtin};
-use crate::regex_base::line_index;
 use crate::ts_block;
 use crate::LanguagePlugin;
 
@@ -37,7 +36,6 @@ impl LanguagePlugin for VuePlugin {
 
     fn parse(&self, path: &str, source: &str) -> Result<ParsedFile> {
         let component_name = component_name_from_path(path);
-        let line_starts = line_index(source);
         let total_lines = source.split('\n').count() as i64;
 
         let mut component_meta = Map::new();
@@ -91,6 +89,8 @@ impl LanguagePlugin for VuePlugin {
                     &component_name,
                     "_setup",
                     setup.content,
+                    setup.content_start,
+                    line_offset,
                 ));
                 for mut call in block.module_calls {
                     call.caller_index = Some(module_index);
@@ -124,6 +124,8 @@ impl LanguagePlugin for VuePlugin {
                     &component_name,
                     "_script",
                     script.content,
+                    script.content_start,
+                    line_offset,
                 ));
                 for mut call in block.module_calls {
                     call.caller_index = Some(module_index);
@@ -153,7 +155,6 @@ impl LanguagePlugin for VuePlugin {
         }
         symbols[0].metadata = Some(Value::Object(component_meta));
 
-        let _ = line_starts; // line index reserved for future call-site spans
         Ok(ParsedFile {
             symbols,
             calls,
@@ -179,6 +180,8 @@ fn module_symbol(
     component_name: &str,
     suffix: &str,
     script_content: &str,
+    byte_offset: usize,
+    line_offset: i64,
 ) -> ExtractedSymbol {
     let tag = format!("__module__{suffix}");
     ExtractedSymbol {
@@ -188,10 +191,10 @@ fn module_symbol(
         fqn: Some(tag),
         parent_index: None,
         signature: Some(format!("(sfc {suffix} body) {path}")),
-        byte_start: 0,
-        byte_end: script_content.len(),
-        line_start: 1,
-        line_end: script_content.split('\n').count() as i64,
+        byte_start: byte_offset,
+        byte_end: byte_offset + script_content.len(),
+        line_start: line_offset + 1,
+        line_end: line_offset + script_content.split('\n').count() as i64,
         metadata: Some(json!({ "synthetic": true, "moduleBody": true })),
     }
 }
@@ -676,5 +679,27 @@ const { user } = useAuth()
         let meta = parsed.symbols[0].metadata.as_ref().unwrap();
         assert_eq!(meta["props"], json!(["name", "age", "active"]));
         assert_eq!(meta["emits"], json!(["click", "submit"]));
+    }
+
+    #[test]
+    fn module_symbol_uses_absolute_span_in_template_first_sfc() {
+        let src = "<template>\n  <div><Child /></div>\n</template>\n\n<script setup lang=\"ts\">\nimport { ref } from 'vue'\nconst count = ref(0)\n</script>\n";
+        let parsed = parse(src, "src/components/TemplateFirst.vue");
+        let module = parsed
+            .symbols
+            .iter()
+            .find(|s| s.symbol_id.ends_with("__module___setup#namespace"))
+            .expect("setup module symbol");
+        let tag_end =
+            src.find("<script setup lang=\"ts\">").unwrap() + "<script setup lang=\"ts\">".len();
+        let content_end = src.find("</script>").unwrap();
+        assert_eq!(module.byte_start, tag_end);
+        assert_eq!(module.byte_end, content_end);
+        assert_eq!(
+            &src[module.byte_start..module.byte_end],
+            &src[tag_end..content_end]
+        );
+        assert!(src[module.byte_start..module.byte_end].contains("const count"));
+        assert_eq!(module.line_start, 5);
     }
 }

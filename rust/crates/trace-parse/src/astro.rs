@@ -237,65 +237,49 @@ struct AstroSections {
 }
 
 fn split_astro_sections(raw_source: &str) -> AstroSections {
-    let source = raw_source.strip_prefix('\u{feff}').unwrap_or(raw_source);
-    let normalised = source.replace("\r\n", "\n");
-    let first_line_end = normalised.find('\n');
+    let no_frontmatter = || AstroSections {
+        frontmatter: None,
+        frontmatter_offset: 0,
+        frontmatter_line_start: 1,
+        template: raw_source.to_string(),
+        template_offset: 0,
+        template_line_start: 1,
+    };
+    // Strip the BOM only for fence detection; every returned slice and offset
+    // stays in original file byte coordinates (BOM bytes included), so symbol
+    // byte ranges line up with the on-disk file.
+    let bom_len = if raw_source.starts_with('\u{feff}') {
+        '\u{feff}'.len_utf8()
+    } else {
+        0
+    };
+    let body = &raw_source[bom_len..];
+    let first_line_end = body.find('\n');
     let first_line = match first_line_end {
-        Some(end) => &normalised[..end],
-        None => &normalised[..],
+        Some(end) => &body[..end],
+        None => body,
     };
     if first_line.trim() != "---" {
-        return AstroSections {
-            frontmatter: None,
-            frontmatter_offset: 0,
-            frontmatter_line_start: 1,
-            template: normalised,
-            template_offset: 0,
-            template_line_start: 1,
-        };
+        return no_frontmatter();
     }
     let Some(first_line_end) = first_line_end else {
-        return AstroSections {
-            frontmatter: None,
-            frontmatter_offset: 0,
-            frontmatter_line_start: 1,
-            template: normalised,
-            template_offset: 0,
-            template_line_start: 1,
-        };
+        return no_frontmatter();
     };
-    let fm_content_start = first_line_end + 1;
-    let closing_re = match Regex::new(r"(?m)^---[ \t]*$") {
-        Ok(re) => re,
-        Err(_) => {
-            return AstroSections {
-                frontmatter: None,
-                frontmatter_offset: 0,
-                frontmatter_line_start: 1,
-                template: normalised,
-                template_offset: 0,
-                template_line_start: 1,
-            }
-        }
+    let fm_content_start = bom_len + first_line_end + 1;
+    let Ok(closing_re) = Regex::new(r"(?m)^---[ \t\r]*$") else {
+        return no_frontmatter();
     };
-    let rest = &normalised[fm_content_start..];
+    let rest = &raw_source[fm_content_start..];
     let Some(closing) = closing_re.find(rest) else {
-        return AstroSections {
-            frontmatter: None,
-            frontmatter_offset: 0,
-            frontmatter_line_start: 1,
-            template: normalised,
-            template_offset: 0,
-            template_line_start: 1,
-        };
+        return no_frontmatter();
     };
-    let frontmatter = normalised[fm_content_start..fm_content_start + closing.start()].to_string();
+    let frontmatter = raw_source[fm_content_start..fm_content_start + closing.start()].to_string();
     let mut template_start = fm_content_start + closing.end();
-    if template_start < normalised.len() && normalised.as_bytes()[template_start] == b'\n' {
+    if template_start < raw_source.len() && raw_source.as_bytes()[template_start] == b'\n' {
         template_start += 1;
     }
-    let template_line_start = count_newlines(&normalised[..template_start]) + 1;
-    let template = normalised[template_start..].to_string();
+    let template_line_start = count_newlines(&raw_source[..template_start]) + 1;
+    let template = raw_source[template_start..].to_string();
     AstroSections {
         frontmatter: Some(frontmatter),
         frontmatter_offset: fm_content_start,
@@ -463,6 +447,45 @@ mod tests {
             .symbols
             .iter()
             .any(|s| s.name.starts_with("__module___frontmatter")));
+    }
+
+    #[test]
+    fn offsets_stay_in_original_coordinates_with_bom_and_crlf() {
+        let src = "\u{feff}---\r\nconst before = 1;\r\nfunction greet(name: string) {\r\n  return name;\r\n}\r\n---\r\n<main id=\"hero\">\r\n  <Widget />\r\n</main>\r\n<script>\r\nimport x from './x.js';\r\nconst y = make(x);\r\n</script>\r\n";
+        let parsed = parse(src);
+        let greet = parsed
+            .symbols
+            .iter()
+            .find(|s| s.name == "greet")
+            .expect("greet symbol");
+        assert_eq!(greet.line_start, 3);
+        let greet_slice = &src[greet.byte_start..greet.byte_end];
+        assert!(
+            greet_slice.starts_with("function greet"),
+            "greet slice: {greet_slice:?}"
+        );
+        assert!(greet_slice.contains("return name;"));
+
+        let id_symbol = parsed
+            .symbols
+            .iter()
+            .find(|s| s.name == "hero")
+            .expect("id constant");
+        assert!(
+            src[id_symbol.byte_start..].starts_with("id=\"hero\""),
+            "id offset points at {:?}",
+            &src[id_symbol.byte_start..id_symbol.byte_start.saturating_add(12)]
+        );
+
+        let module = parsed
+            .symbols
+            .iter()
+            .find(|s| s.symbol_id.ends_with("__module___script#namespace"))
+            .expect("script module symbol");
+        let module_slice = &src[module.byte_start..module.byte_end];
+        assert!(module_slice.starts_with("\r\nimport x"), "{module_slice:?}");
+        assert!(module_slice.contains("const y = make(x);"));
+        assert!(module_slice.ends_with("\r\n"));
     }
 
     #[test]

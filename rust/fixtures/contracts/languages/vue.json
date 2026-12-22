@@ -67,8 +67,8 @@
           "symbolId": "languages/vue/src/components/UserList.vue::UserList#class"
         },
         {
-          "byteEnd": 257,
-          "byteStart": 0,
+          "byteEnd": 281,
+          "byteStart": 24,
           "fqn": "__module___setup",
           "kind": "namespace",
           "lineEnd": 13,
