@@ -13,7 +13,9 @@ export default defineConfig({
     maxWorkers: process.env.CI && process.platform === 'win32' ? 2 : undefined,
     // The desktop app and integrations have their own test dependencies and
     // Vitest configs. The core runner must not collect their tests.
-    exclude: [...configDefaults.exclude, 'packages/app/**', 'integrations/**'],
+    // The Rust workspace and its fixture repositories are tested by cargo,
+    // not Vitest; fixture files named *.test.ts under rust/ are not TS tests.
+    exclude: [...configDefaults.exclude, 'packages/app/**', 'integrations/**', 'rust/**'],
     // Redirect the trace-mcp global home (~/.trace-mcp) to a per-worker temp dir
     // BEFORE any project module resolves it at import time, so the suite never
     // reads or writes the developer's real topology.db / decisions.db / registry.

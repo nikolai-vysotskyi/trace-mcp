@@ -3,11 +3,16 @@
 //! `trace clients status|update|disconnect|prompts` — MCP client config
 //! inspection and repair mirroring `src/cli/clients.ts` / `src/init/mcp-client.ts`.
 
+// WP-K now owns the client-config engine; the CLI entry points below delegate to
+// `crate::clients` while the helpers in this file remain for `configure_for_init`
+// (and as a local reference implementation).
+#![allow(dead_code)]
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Map, Value};
-use trace_core::{normalize_abs, Result, TraceError};
+use trace_core::{normalize_abs, Result};
 
 use super::jsonc;
 use super::paths::{atomic_write_json, atomic_write_string, raw_home_dir, Paths};
@@ -1423,102 +1428,64 @@ fn parse_client_list(raw: &[String]) -> Option<Vec<String>> {
 /// Internal helper used by `init`: configure the selected clients and return
 /// `InitStepResult`-shaped JSON objects without printing.
 pub fn configure_for_init(
-    paths: &Paths,
+    _paths: &Paths,
     clients: &[String],
     project_root: &Path,
     scope: &str,
     dry_run: bool,
 ) -> Vec<Value> {
-    let scope = parse_scope(scope);
-    let mut steps = Vec::new();
-    for client in clients {
-        let Some(path) = client_config_path(paths, client, project_root, scope) else {
-            steps.push(json!({
-                "target": client,
-                "action": "skipped",
-                "detail": "Unknown client",
-            }));
-            continue;
-        };
-        let target = path.to_string_lossy().into_owned();
-        let status = detect_client_status(paths, client, project_root, scope);
-        if status.status == "up_to_date" {
-            steps.push(json!({
-                "target": target,
-                "action": "already_configured",
-                "detail": client,
-            }));
-            continue;
-        }
-        if dry_run {
-            steps.push(json!({
-                "target": target,
-                "action": "skipped",
-                "detail": format!("Would configure {client} ({scope})"),
-            }));
-            continue;
-        }
-        match write_client_entry(paths, client, &path, project_root, scope) {
-            Ok(action) => steps.push(json!({
-                "target": target,
-                "action": action,
-                "detail": format!("{client} ({scope})"),
-            })),
-            Err(err) => steps.push(json!({
-                "target": target,
-                "action": "skipped",
-                "detail": format!("Error: {err}"),
-            })),
+    let env = crate::clients::ClientEnv::from_process();
+    let scope_enum = if parse_scope(scope) == "project" {
+        crate::clients::McpScope::Project
+    } else {
+        crate::clients::McpScope::Global
+    };
+    let mut known = Vec::new();
+    let mut unknown_steps = Vec::new();
+    for raw in clients {
+        for part in raw.split(',') {
+            let name = part.trim();
+            if name.is_empty() {
+                continue;
+            }
+            match name.parse::<crate::clients::ClientId>() {
+                Ok(id) => known.push(id),
+                Err(_) => unknown_steps.push(json!({
+                    "target": name,
+                    "action": "skipped",
+                    "detail": "Unknown client",
+                })),
+            }
         }
     }
+    let results =
+        crate::clients::configure_clients(&env, &known, project_root, scope_enum, dry_run);
+    let mut steps: Vec<Value> = results
+        .into_iter()
+        .map(|step| {
+            let mut object = Map::new();
+            object.insert("target".into(), Value::String(step.target));
+            object.insert("action".into(), Value::String(step.action));
+            if let Some(detail) = step.detail {
+                object.insert("detail".into(), Value::String(detail));
+            }
+            Value::Object(object)
+        })
+        .collect();
+    steps.extend(unknown_steps);
     steps
 }
 
 pub fn run_status(
-    paths: &Paths,
+    _paths: &Paths,
     scope: &str,
     project: Option<&str>,
     client_filter: &[String],
     json_output: bool,
 ) -> Result<i32> {
-    let scope = parse_scope(scope);
-    let project_root = resolve_project_root(project);
-    let names: Vec<String> = parse_client_list(client_filter)
-        .unwrap_or_else(|| ALL_CLIENTS.iter().map(|s| s.to_string()).collect());
-    let statuses: Vec<Value> = names
-        .iter()
-        .map(|name| {
-            let status = detect_client_status(paths, name, &project_root, scope);
-            status_json(paths, &status)
-        })
-        .collect();
-    if json_output {
-        let payload = json!({
-            "scope": scope,
-            "projectRoot": project_root.to_string_lossy(),
-            "statuses": statuses,
-        });
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&payload).map_err(|e| TraceError::Parse(e.to_string()))?
-        );
-        return Ok(0);
-    }
-    println!("MCP client configs (scope: {scope})");
-    for status in &statuses {
-        let reason = status["staleReason"]
-            .as_str()
-            .map(|r| format!(" ({r})"))
-            .unwrap_or_default();
-        println!(
-            "  {:<15} {}{}  {}",
-            status["client"].as_str().unwrap_or(""),
-            status["status"].as_str().unwrap_or(""),
-            reason,
-            status["configPath"].as_str().unwrap_or("(unmanageable)")
-        );
-    }
-    Ok(0)
+    let env = crate::clients::ClientEnv::from_process();
+    let root = resolve_project_root(project);
+    crate::clients::cli::run_status(&env, scope, root, client_filter, json_output)
 }
 
 fn write_client_entry(
@@ -1712,7 +1679,7 @@ fn remove_client_entry(
 }
 
 pub fn run_update_or_disconnect(
-    paths: &Paths,
+    _paths: &Paths,
     disconnect: bool,
     clients: &[String],
     scope: &str,
@@ -1720,212 +1687,24 @@ pub fn run_update_or_disconnect(
     dry_run: bool,
     json_output: bool,
 ) -> Result<i32> {
-    let scope = parse_scope(scope);
-    let project_root = resolve_project_root(project);
-    let requested = parse_client_list(clients);
-    let targets: Vec<String> = match requested {
-        Some(list) => list,
-        None => {
-            let names: Vec<String> = ALL_CLIENTS.iter().map(|s| s.to_string()).collect();
-            names
-                .into_iter()
-                .filter(|name| {
-                    let status = detect_client_status(paths, name, &project_root, scope);
-                    if disconnect {
-                        matches!(status.status, "up_to_date" | "stale")
-                    } else {
-                        status.status == "stale"
-                    }
-                })
-                .collect()
-        }
-    };
-
-    let mut steps = Vec::new();
-    let mut has_error = false;
-    for client in &targets {
-        let path = client_config_path(paths, client, &project_root, scope);
-        let Some(path) = path else {
-            steps.push(json!({
-                "target": client,
-                "action": "skipped",
-                "detail": "Unknown client",
-            }));
-            continue;
-        };
-        let target_str = path.to_string_lossy().into_owned();
-        if !disconnect {
-            // Already configured check.
-            let status = detect_client_status(paths, client, &project_root, scope);
-            if status.status == "up_to_date" {
-                steps.push(json!({
-                    "target": target_str,
-                    "action": "already_configured",
-                    "detail": client,
-                }));
-                continue;
-            }
-            if dry_run {
-                steps.push(json!({
-                    "target": target_str,
-                    "action": "skipped",
-                    "detail": format!("Would configure {client} ({scope})"),
-                }));
-                continue;
-            }
-            match write_client_entry(paths, client, &path, &project_root, scope) {
-                Ok(action) => steps.push(json!({
-                    "target": target_str,
-                    "action": action,
-                    "detail": format!("{client} ({scope})"),
-                })),
-                Err(err) => {
-                    has_error = true;
-                    steps.push(json!({
-                        "target": target_str,
-                        "action": "skipped",
-                        "detail": format!("Error: {err}"),
-                    }));
-                }
-            }
-        } else {
-            match remove_client_entry(client, &path, dry_run) {
-                Ok(action) => {
-                    steps.push(json!({
-                        "target": target_str,
-                        "action": action,
-                        "detail": format!("{client} ({scope})"),
-                    }));
-                }
-                Err(err) => {
-                    has_error = true;
-                    steps.push(json!({
-                        "target": target_str,
-                        "action": "skipped",
-                        "detail": format!("Error: {err}"),
-                    }));
-                }
-            }
-        }
-    }
-
-    if json_output {
-        let payload = json!({
-            "scope": scope,
-            "projectRoot": project_root.to_string_lossy(),
-            "clients": targets,
-            "steps": steps,
-        });
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&payload).map_err(|e| TraceError::Parse(e.to_string()))?
-        );
+    let env = crate::clients::ClientEnv::from_process();
+    let root = resolve_project_root(project);
+    if disconnect {
+        crate::clients::cli::run_disconnect(
+            &env,
+            scope,
+            root,
+            clients.to_vec(),
+            dry_run,
+            json_output,
+        )
     } else {
-        println!(
-            "{} (scope: {scope})",
-            if disconnect {
-                "Disconnected clients"
-            } else {
-                "Updated clients"
-            }
-        );
-        for step in &steps {
-            println!(
-                "  {} [{}] {}",
-                step["target"].as_str().unwrap_or(""),
-                step["action"].as_str().unwrap_or(""),
-                step["detail"].as_str().unwrap_or("")
-            );
-        }
+        crate::clients::cli::run_update(&env, scope, root, clients.to_vec(), dry_run, json_output)
     }
-    Ok(if has_error { 1 } else { 0 })
 }
 
-pub fn run_prompts(paths: &Paths, project: Option<&str>, json_output: bool) -> Result<i32> {
+pub fn run_prompts(_paths: &Paths, project: Option<&str>, json_output: bool) -> Result<i32> {
+    let env = crate::clients::ClientEnv::from_process();
     let root = resolve_project_root(project);
-    let claude_md = fs::read_to_string(root.join("CLAUDE.md")).ok();
-    let agents_md = fs::read_to_string(root.join("AGENTS.md")).ok();
-    let markers = ["<!-- trace:start -->", "<!-- trace-mcp:start -->"];
-    let has_block = |text: &Option<String>| {
-        text.as_ref()
-            .is_some_and(|t| markers.iter().any(|m| t.contains(m)))
-    };
-    let candidates = [
-        root.join(".claude").join("settings.local.json"),
-        root.join(".claw").join("settings.local.json"),
-    ];
-    let existing: Vec<PathBuf> = candidates.iter().filter(|p| p.exists()).cloned().collect();
-    let hook_active = |path: &Path| -> bool {
-        let Ok(raw) = fs::read_to_string(path) else {
-            return false;
-        };
-        let Ok(Value::Object(obj)) = jsonc::parse_value(&raw) else {
-            return false;
-        };
-        let Some(hooks) = obj.get("hooks").and_then(Value::as_object) else {
-            return false;
-        };
-        let Some(entries) = hooks.get("PreToolUse").and_then(Value::as_array) else {
-            return false;
-        };
-        entries.iter().any(|entry| {
-            let nested = entry.get("hooks").and_then(Value::as_array);
-            nested
-                .map(|hooks| {
-                    hooks.iter().any(|h| {
-                        h.get("command")
-                            .and_then(Value::as_str)
-                            .is_some_and(|c| c.contains("trace-mcp-guard"))
-                    })
-                })
-                .unwrap_or(false)
-        })
-    };
-    let active_path = existing.iter().find(|p| hook_active(p)).cloned();
-    let project_hook = if active_path.is_some() {
-        "active"
-    } else {
-        "missing"
-    };
-    let hook_path = active_path.clone().or_else(|| existing.first().cloned());
-    let _ = paths;
-    let tweakcc = tweakcc_prompts_present();
-    let payload = json!({
-        "projectRoot": root.to_string_lossy(),
-        "claudeMdExists": claude_md.is_some(),
-        "claudeMdHasTraceBlock": has_block(&claude_md),
-        "agentsMdExists": agents_md.is_some(),
-        "agentsMdHasTraceBlock": has_block(&agents_md),
-        "projectHook": project_hook,
-        "projectHookPath": hook_path.map(|p| p.to_string_lossy().into_owned()),
-        "tweakccPrompts": tweakcc,
-    });
-    if json_output {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&payload).map_err(|e| TraceError::Parse(e.to_string()))?
-        );
-        return Ok(0);
-    }
-    println!("Project prompts — {}", root.display());
-    println!(
-        "  CLAUDE.md: {} (trace block: {})",
-        if claude_md.is_some() {
-            "present"
-        } else {
-            "missing"
-        },
-        if has_block(&claude_md) { "yes" } else { "no" }
-    );
-    println!(
-        "  AGENTS.md: {} (trace block: {})",
-        if agents_md.is_some() {
-            "present"
-        } else {
-            "missing"
-        },
-        if has_block(&agents_md) { "yes" } else { "no" }
-    );
-    println!("  Project guard hook: {project_hook}");
-    Ok(0)
+    crate::clients::cli::run_prompts(&env, root, json_output)
 }

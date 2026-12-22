@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "other": {
+      "args": [],
+      "command": "other"
+    },
+    "trace": {
+      "args": [
+        "serve"
+      ],
+      "command": "<HOME>/.trace/bin/trace"
+    }
+  },
+  "theme": "dark"
+}

@@ -1,0 +1,12 @@
+{
+  // Zed settings
+  "context_servers": {
+    "other": { "command": "other", "args": [] },
+    "trace": {
+      "source": "custom",
+      "command": "<HOME>/.trace/bin/trace",
+      "args": ["serve"]
+    }
+  },
+  "theme": "One Dark"
+}

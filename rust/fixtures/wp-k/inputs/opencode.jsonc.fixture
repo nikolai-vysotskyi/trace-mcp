@@ -1,0 +1,8 @@
+{
+  // OpenCode settings
+  "mcp": {
+    "trace-mcp": { "type": "local", "command": ["/old/trace", "serve"], "enabled": true },
+    "other": { "type": "local", "command": ["other"], "enabled": true }
+  },
+  "$schema": "https://opencode.ai/config.json"
+}
