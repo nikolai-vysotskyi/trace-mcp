@@ -317,9 +317,16 @@ pub fn index_repository(options: &IndexOptions) -> Result<IndexReport> {
     }
 
     // Web/framework integrations (WP-E2): Pass 1 entities + Pass 2 edges over
-    // all indexed files. Runs only when something changed (cold index,
-    // re-indexed files, pruned files) so zero-change runs stay a no-op.
-    if !pending.is_empty() || report.files_removed > 0 {
+    // all indexed files. Runs on source changes (cold index, re-indexed or
+    // pruned files) and on detection-input changes (manifest-only edits such
+    // as package.json/composer.json, or a failed prior pass whose completion
+    // marker was invalidated), while staying a no-op when both are unchanged.
+    let web_detection_changed = if pending.is_empty() && report.files_removed == 0 {
+        crate::integrations_web::detection_inputs_changed(&root, &store)?
+    } else {
+        false
+    };
+    if !pending.is_empty() || report.files_removed > 0 || web_detection_changed {
         let integration_edges = crate::integrations_web::run_web_integrations(&root, &store)?;
         report.edges_inserted += integration_edges;
     }

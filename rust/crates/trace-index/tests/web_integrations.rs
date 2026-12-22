@@ -1293,3 +1293,122 @@ fn incremental_reindex_recomputes_web_graph_without_duplicates() {
         );
     }
 }
+
+#[test]
+fn manifest_only_dependency_change_triggers_web_recompute() {
+    let tmp = fixture("express-app");
+    let options = IndexOptions::new(tmp.path(), tmp.db_path());
+    index_repository(&options).unwrap();
+
+    let route_count = |store: &Store| -> i64 {
+        store
+            .connection()
+            .query_row("SELECT COUNT(*) FROM routes", [], |r| r.get(0))
+            .unwrap()
+    };
+    let role = |store: &Store| -> Option<String> {
+        store
+            .get_file_by_path("src/express/app.ts")
+            .unwrap()
+            .unwrap()
+            .framework_role
+    };
+
+    let store = Store::open(&options.db_path).unwrap();
+    assert_eq!(role(&store).as_deref(), Some("express_router"));
+    assert_eq!(route_count(&store), 2);
+
+    // Remove the framework dependency only: no supported source file changes.
+    let pkg_path = tmp.join("package.json");
+    let mut pkg: Value = serde_json::from_str(&fs::read_to_string(&pkg_path).unwrap()).unwrap();
+    pkg["dependencies"]
+        .as_object_mut()
+        .unwrap()
+        .remove("express");
+    fs::write(
+        &pkg_path,
+        format!("{}\n", serde_json::to_string_pretty(&pkg).unwrap()),
+    )
+    .unwrap();
+
+    let report = index_repository(&options).unwrap();
+    assert_eq!(report.files_indexed, 0);
+    assert_eq!(report.files_removed, 0);
+    assert_eq!(report.files_skipped, report.files_scanned);
+    let store = Store::open(&options.db_path).unwrap();
+    assert_eq!(role(&store), None, "detection-driven role must be cleared");
+    assert_eq!(route_count(&store), 0, "stale routes must be removed");
+
+    // Fingerprint recorded: another unchanged run is a true no-op.
+    let report = index_repository(&options).unwrap();
+    assert_eq!(report.files_indexed, 0);
+    assert_eq!(report.files_skipped, report.files_scanned);
+    let store = Store::open(&options.db_path).unwrap();
+    assert_eq!(role(&store), None);
+    assert_eq!(route_count(&store), 0);
+
+    // Restoring the dependency brings the routes/role back without source edits.
+    pkg["dependencies"]
+        .as_object_mut()
+        .unwrap()
+        .insert("express".into(), json!("^4.19.0"));
+    fs::write(
+        &pkg_path,
+        format!("{}\n", serde_json::to_string_pretty(&pkg).unwrap()),
+    )
+    .unwrap();
+    let report = index_repository(&options).unwrap();
+    assert_eq!(report.files_indexed, 0);
+    let store = Store::open(&options.db_path).unwrap();
+    assert_eq!(role(&store).as_deref(), Some("express_router"));
+    assert_eq!(route_count(&store), 2);
+}
+
+#[test]
+fn failed_or_interrupted_web_pass_is_retried_via_completion_marker() {
+    let tmp = fixture("express-app");
+    let options = IndexOptions::new(tmp.path(), tmp.db_path());
+    index_repository(&options).unwrap();
+
+    // Simulate a pass that wiped entities and then failed before completing:
+    // routes are gone and the completion fingerprint marker was never written.
+    {
+        let store = Store::open(&options.db_path).unwrap();
+        let conn = store.connection();
+        conn.execute("DELETE FROM nodes WHERE node_type = 'route'", [])
+            .unwrap();
+        conn.execute("DELETE FROM routes", []).unwrap();
+        conn.execute(
+            "DELETE FROM repo_metadata WHERE key = 'web_integrations_fingerprint'",
+            [],
+        )
+        .unwrap();
+        let routes: i64 = conn
+            .query_row("SELECT COUNT(*) FROM routes", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(routes, 0);
+    }
+
+    // No indexed source changed, but the missing completion marker forces the
+    // pass to rebuild the wiped routes/roles.
+    let report = index_repository(&options).unwrap();
+    assert_eq!(report.files_indexed, 0);
+    assert_eq!(report.files_skipped, report.files_scanned);
+    let store = Store::open(&options.db_path).unwrap();
+    let routes: i64 = store
+        .connection()
+        .query_row("SELECT COUNT(*) FROM routes", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(routes, 2);
+    let role = store
+        .get_file_by_path("src/express/app.ts")
+        .unwrap()
+        .unwrap()
+        .framework_role;
+    assert_eq!(role.as_deref(), Some("express_router"));
+
+    // Marker restored: the following no-change run skips again.
+    let report = index_repository(&options).unwrap();
+    assert_eq!(report.files_indexed, 0);
+    assert_eq!(report.files_skipped, report.files_scanned);
+}

@@ -619,9 +619,10 @@ pub fn resolve_nextjs(ctx: &ResolveCtx) -> Vec<WebEdge> {
         {
             continue;
         }
-        let Some(source) = ctx.sources.get(&file.path) else {
+        let Some(source) = ctx.read_source(&file.path) else {
             continue;
         };
+        let source = source.as_str();
         let data_fns = extract_data_fetching_functions(source);
         if data_fns.is_empty() {
             continue;

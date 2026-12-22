@@ -592,9 +592,10 @@ pub fn resolve_class_validator(ctx: &ResolveCtx) -> Vec<WebEdge> {
         ) {
             continue;
         }
-        let Some(source) = ctx.sources.get(&file.path) else {
+        let Some(source) = ctx.read_source(&file.path) else {
             continue;
         };
+        let source = source.as_str();
         if !class_validator_precheck(source) {
             continue;
         }

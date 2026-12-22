@@ -38,18 +38,39 @@ pub fn sdl_symbols(source: &str, file_path: &str) -> Vec<ExtractedSymbol> {
     let lines: Vec<&str> = source.split('\n').collect();
     let byte_offsets = scan::line_byte_offsets(source);
 
-    // Strip block comments while keeping byte positions stable is not possible
-    // with the TS replacement; replicate the TS replace and use its indices
-    // against `source` with bounds checks.
-    let mut stripped = String::with_capacity(source.len());
-    let mut rest = source;
-    let triple_re = Regex::new(r#"(?s)""".*?""""#).unwrap();
-    while let Some(found) = triple_re.find(rest) {
-        stripped.push_str(&rest[..found.start()]);
-        stripped.push_str("\"\"\" \"\"\"");
-        rest = &rest[found.end()..];
+    // Blank triple-quoted descriptions in a byte-length-preserving copy
+    // (keeping newlines) so regex match offsets remain valid in `source`,
+    // including when descriptions contain multibyte UTF-8 characters.
+    let mut masked = source.as_bytes().to_vec();
+    let triple = b"\"\"\"";
+    let mut search = 0usize;
+    while search + 3 <= masked.len() {
+        let Some(start_rel) = masked[search..]
+            .windows(3)
+            .position(|window| window == triple)
+        else {
+            break;
+        };
+        let start = search + start_rel;
+        let content_start = start + 3;
+        let Some(end_rel) = masked[content_start..]
+            .windows(3)
+            .position(|window| window == triple)
+        else {
+            break;
+        };
+        let end = content_start + end_rel + 3;
+        for byte in masked.iter_mut().take(end).skip(start) {
+            if *byte != b'\n' && *byte != b'\r' {
+                *byte = b' ';
+            }
+        }
+        search = end;
     }
-    stripped.push_str(rest);
+    let stripped = match String::from_utf8(masked) {
+        Ok(text) => text,
+        Err(_) => source.to_string(),
+    };
 
     for cap in block_re().captures_iter(&stripped) {
         let whole = cap.get(0).unwrap();
@@ -168,5 +189,31 @@ impl LanguagePlugin for GraphQLLanguagePlugin {
             calls: Vec::new(),
             imports: Vec::new(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn multibyte_descriptions_keep_offsets_aligned() {
+        let source = "\"\"\" éééé \"\"\"\ntype User {\n  id: ID!\n  email: String!\n}\n";
+        let symbols = sdl_symbols(source, "schema.graphql");
+        let container = symbols
+            .iter()
+            .find(|s| s.symbol_id == "schema.graphql::User#type")
+            .expect("User container");
+        assert_eq!(container.signature.as_deref(), Some("type User"));
+        assert_eq!(container.line_start, 2);
+        assert_eq!(container.line_end, 5);
+        let field = symbols
+            .iter()
+            .find(|s| s.symbol_id == "schema.graphql::User::email#method")
+            .expect("email field");
+        assert_eq!(field.signature.as_deref(), Some("email: String!"));
+        assert_eq!(field.line_start, 4);
+        assert!(source.is_char_boundary(container.byte_start));
+        assert!(source.is_char_boundary(field.byte_start));
     }
 }

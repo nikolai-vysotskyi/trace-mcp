@@ -313,9 +313,10 @@ pub fn resolve_inertia(ctx: &ResolveCtx) -> Vec<WebEdge> {
         if file.language.as_deref() != Some("php") {
             continue;
         }
-        let Some(source) = ctx.sources.get(&file.path) else {
+        let Some(source) = ctx.read_source(&file.path) else {
             continue;
         };
+        let source = source.as_str();
         if !source.contains("nertia") {
             continue;
         }
@@ -656,8 +657,8 @@ pub fn resolve_vue_framework(ctx: &ResolveCtx) -> Vec<WebEdge> {
             base,
             "nuxt.config.ts" | "nuxt.config.js" | "nuxt.config.mjs"
         ) {
-            if let Some(src) = ctx.sources.get(&f.path) {
-                let parsed = parse_nuxt_components_config(src);
+            if let Some(src) = ctx.read_source(&f.path) {
+                let parsed = parse_nuxt_components_config(&src);
                 if !parsed.is_empty() {
                     nuxt_configs = parsed;
                     break;
@@ -846,9 +847,10 @@ pub fn resolve_vue_framework(ctx: &ResolveCtx) -> Vec<WebEdge> {
                 ) {
                     continue;
                 }
-                let Some(source) = ctx.sources.get(&file.path) else {
+                let Some(source) = ctx.read_source(&file.path) else {
                     continue;
                 };
+                let source = source.as_str();
                 if source.len() > 300_000 || !source.chars().any(|c| c.is_ascii_uppercase()) {
                     continue;
                 }

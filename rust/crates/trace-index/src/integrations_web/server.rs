@@ -599,9 +599,10 @@ pub fn resolve_nestjs(ctx: &ResolveCtx) -> Vec<WebEdge> {
         if file.language.as_deref() != Some("typescript") {
             continue;
         }
-        let Some(source) = ctx.sources.get(&file.path) else {
+        let Some(source) = ctx.read_source(&file.path) else {
             continue;
         };
+        let source = source.as_str();
         let symbols = store.get_symbols_by_file(file.id).unwrap_or_default();
         let first_class = symbols.iter().find(|s| s.kind == "class");
 

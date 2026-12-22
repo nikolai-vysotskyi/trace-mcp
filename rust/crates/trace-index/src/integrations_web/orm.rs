@@ -658,10 +658,9 @@ fn extract_hooks(source: &str, class_name: &str) -> Vec<Value> {
         }
     }
     let hook_pattern = format!(
-        r#"{} \.addHook\s*\(\s*['"]([^'"]+)['"]"#,
+        r#"{}\.addHook\s*\(\s*['"]([^'"]+)['"]"#,
         regex::escape(class_name)
     );
-    let hook_pattern = hook_pattern.replace(" \\", "\\");
     if let Ok(re) = Regex::new(&hook_pattern) {
         for cap in re.captures_iter(source) {
             hooks.push(Value::String(cap[1].to_string()));
@@ -684,10 +683,9 @@ fn extract_scopes(source: &str, class_name: &str) -> Vec<Value> {
         }
     }
     let pattern = format!(
-        r#"{} \.addScope\s*\(\s*['"]([^'"]+)['"]"#,
+        r#"{}\.addScope\s*\(\s*['"]([^'"]+)['"]"#,
         regex::escape(class_name)
     );
-    let pattern = pattern.replace(" \\", "\\");
     if let Ok(re) = Regex::new(&pattern) {
         for cap in re.captures_iter(source) {
             scopes.push(Value::String(cap[1].to_string()));
@@ -1130,7 +1128,7 @@ fn extract_mongoose_plain(source: &str) -> Option<(WebOrmModel, Vec<WebOrmAssoci
     .map(|c| Value::String(c[1].trim().to_string()))
     .collect();
     let discriminators = extract_with(&format!(
-        r#"{} \.discriminator\s*\(\s*['"]([^'"]+)['"]"#,
+        r#"{}\.discriminator\s*\(\s*['"]([^'"]+)['"]"#,
         regex::escape(&model_name)
     ));
 
@@ -1261,4 +1259,34 @@ pub fn extract_mongoose(source: &str, language: Language) -> FileExtraction {
 #[allow(dead_code)]
 fn _opt_obj() -> Option<Value> {
     opt_obj(vec![])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mongoose_discriminator_matches_dotted_call() {
+        let source = "import mongoose from 'mongoose';\n\
+const userSchema = new mongoose.Schema({ name: String }, { collection: 'users' });\n\
+export const User = mongoose.model('User', userSchema);\n\
+export const Admin = User.discriminator('Admin', adminSchema);\n";
+        let extraction = extract_mongoose(source, Language::TypeScript);
+        assert_eq!(extraction.orm_models.len(), 1);
+        let metadata = extraction.orm_models[0].metadata.as_ref().unwrap();
+        assert_eq!(metadata["discriminators"], json!(["Admin"]));
+    }
+
+    #[test]
+    fn sequelize_hook_and_scope_patterns_match_dotted_calls() {
+        let source = "class User extends Model {}\n\
+User.init({ id: { type: DataTypes.INTEGER } }, { tableName: 'users' });\n\
+User.addHook('beforeSave', () => {});\n\
+User.addScope('active', { where: { active: true } });\n";
+        let extraction = extract_sequelize(source, "models/user.ts", Language::TypeScript);
+        assert_eq!(extraction.orm_models.len(), 1);
+        let metadata = extraction.orm_models[0].metadata.as_ref().unwrap();
+        assert_eq!(metadata["hooks"], json!(["beforeSave"]));
+        assert_eq!(metadata["scopes"], json!(["active"]));
+    }
 }

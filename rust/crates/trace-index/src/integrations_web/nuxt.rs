@@ -345,7 +345,8 @@ pub fn resolve_nuxt(ctx: &ResolveCtx, src_dir: &str) -> Vec<WebEdge> {
             }
         }
         if !composable_map.is_empty() || !shared_map.is_empty() {
-            if let Some(source) = ctx.sources.get(&file.path) {
+            if let Some(source) = ctx.read_source(&file.path) {
+                let source = source.as_str();
                 for (name, target) in &composable_map {
                     if source.contains(name.as_str()) {
                         edges.push(
@@ -451,9 +452,10 @@ pub fn resolve_nuxt(ctx: &ResolveCtx, src_dir: &str) -> Vec<WebEdge> {
             .unwrap();
 
     for (page_id, page_path) in &page_files {
-        let Some(source) = ctx.sources.get(page_path) else {
+        let Some(source) = ctx.read_source(page_path) else {
             continue;
         };
+        let source = source.as_str();
         if let Some(cap) = middleware_block_re.captures(source) {
             let raw = &cap[1];
             let mut names = Vec::new();
@@ -503,8 +505,8 @@ pub fn resolve_nuxt(ctx: &ResolveCtx, src_dir: &str) -> Vec<WebEdge> {
 
     if let Some(default_layout_id) = layout_by_name.get("default") {
         for (page_id, page_path) in &page_files {
-            if let Some(source) = ctx.sources.get(page_path) {
-                if layout_block_re.is_match(source) {
+            if let Some(source) = ctx.read_source(page_path) {
+                if layout_block_re.is_match(&source) {
                     continue;
                 }
             } else {
@@ -581,10 +583,10 @@ pub fn resolve_nuxt(ctx: &ResolveCtx, src_dir: &str) -> Vec<WebEdge> {
             if !ext_match.is_match(&file.path) || file.path.contains("/server/") {
                 continue;
             }
-            let Some(source) = ctx.sources.get(&file.path) else {
+            let Some(source) = ctx.read_source(&file.path) else {
                 continue;
             };
-            for cap in fetch_call_re.captures_iter(source) {
+            for cap in fetch_call_re.captures_iter(&source) {
                 let uri = cap[1].to_string();
                 let clean_uri = uri
                     .split('?')

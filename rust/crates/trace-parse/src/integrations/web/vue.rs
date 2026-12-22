@@ -519,6 +519,9 @@ impl LanguagePlugin for VuePlugin {
             emits = extract_emits(setup_content);
             exposed = extract_exposed(setup_content);
             composables = extract_composables(setup_content);
+            let setup_line_shift =
+                scan::line_count(&source[..(*setup_offset).min(source.len())]) - 1;
+            let mut setup_calls: Vec<trace_core::CallSite> = Vec::new();
 
             // Imports from setup content via the TypeScript plugin (parse via
             // a synthetic .ts path, then remap symbol ids back to the .vue
@@ -531,9 +534,12 @@ impl LanguagePlugin for VuePlugin {
                     *setup_offset,
                     source,
                 );
+                setup_calls = script_parsed.calls;
             }
 
-            // Synthetic module pseudo-symbol.
+            // Synthetic module pseudo-symbol. The whole `<script setup>` body
+            // is module-level, so every call site found in that block is
+            // attributed to this module symbol rather than discarded.
             let tag = "__module___setup";
             let mut module_sym = trace_core::ExtractedSymbol::new(
                 path,
@@ -549,12 +555,19 @@ impl LanguagePlugin for VuePlugin {
             );
             module_sym.symbol_id = format!("{path}::{tag}#namespace");
             module_sym.metadata = Some(json!({ "synthetic": true, "moduleBody": true }));
+            let setup_module_idx = parsed.symbols.len();
             parsed.symbols.push(module_sym);
+            for mut call in setup_calls {
+                call.caller_index = Some(setup_module_idx);
+                call.line += setup_line_shift;
+                parsed.calls.push(call);
+            }
         }
 
         if let Some((script_content, script_offset)) = &blocks.script {
             if let Ok(script_parsed) = parse_ts_block(path, script_content) {
-                let line_shift = scan::line_count(&source[..*script_offset]) - 1;
+                let line_shift =
+                    scan::line_count(&source[..(*script_offset).min(source.len())]) - 1;
                 let symbol_offset = parsed.symbols.len();
                 for mut sym in script_parsed.symbols {
                     sym.byte_start += *script_offset;
@@ -566,7 +579,13 @@ impl LanguagePlugin for VuePlugin {
                     }
                     parsed.symbols.push(sym);
                 }
-                parsed.calls = script_parsed.calls;
+                for mut call in script_parsed.calls {
+                    if let Some(idx) = call.caller_index {
+                        call.caller_index = Some(idx + symbol_offset);
+                    }
+                    call.line += line_shift;
+                    parsed.calls.push(call);
+                }
                 append_imports(
                     &mut parsed.imports,
                     script_parsed.imports,
@@ -651,4 +670,52 @@ fn parse_ts_block(path: &str, content: &str) -> Result<ParsedFile> {
         }
     }
     Ok(parsed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_script_calls_remap_caller_index() {
+        let source = "<template><div/></template>\n<script lang=\"ts\">\nfunction alpha() { beta(); }\nfunction beta() { return 1; }\n</script>\n";
+        let parsed = VuePlugin.parse("src/App.vue", source).unwrap();
+        let alpha_idx = parsed
+            .symbols
+            .iter()
+            .position(|s| s.name == "alpha")
+            .expect("alpha symbol");
+        let beta_idx = parsed
+            .symbols
+            .iter()
+            .position(|s| s.name == "beta")
+            .expect("beta symbol");
+        assert!(alpha_idx > 0, "component symbol occupies index 0");
+        let call = parsed
+            .calls
+            .iter()
+            .find(|c| c.callee == "beta")
+            .expect("beta call site");
+        assert_eq!(call.caller_index, Some(alpha_idx));
+        assert_ne!(call.caller_index, Some(beta_idx));
+        assert_eq!(call.line, 3);
+    }
+
+    #[test]
+    fn setup_calls_attribute_to_setup_module_symbol() {
+        let source = "<template><div/></template>\n<script setup lang=\"ts\">\nconst value = useThing();\n</script>\n";
+        let parsed = VuePlugin.parse("src/App.vue", source).unwrap();
+        let module_idx = parsed
+            .symbols
+            .iter()
+            .position(|s| s.symbol_id == "src/App.vue::__module___setup#namespace")
+            .expect("setup module symbol");
+        let call = parsed
+            .calls
+            .iter()
+            .find(|c| c.callee == "useThing")
+            .expect("useThing call site");
+        assert_eq!(call.caller_index, Some(module_idx));
+        assert_eq!(call.line, 3);
+    }
 }
