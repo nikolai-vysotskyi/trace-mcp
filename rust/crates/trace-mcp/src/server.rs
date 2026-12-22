@@ -876,6 +876,16 @@ impl Server {
         let stdout = std::io::stdout();
         let mut reader = stdin.lock();
         let mut writer = stdout.lock();
+        self.serve_io(&mut reader, &mut writer)
+    }
+
+    /// Serve newline-delimited JSON-RPC over arbitrary reader/writer streams
+    /// until EOF (used by `serve_stdio`, embedders, and benchmarks).
+    pub fn serve_io(
+        &self,
+        reader: &mut (impl BufRead + ?Sized),
+        writer: &mut (impl Write + ?Sized),
+    ) -> Result<()> {
         let mut line = String::new();
         let mut out = Vec::with_capacity(512);
         loop {
@@ -885,10 +895,10 @@ impl Server {
                 break;
             }
             if let Some(response) = self.handle_line_value(&line) {
-                write_json_line(&mut writer, &mut out, &response)?;
+                write_json_line(writer, &mut out, &response)?;
             }
             for notification in self.take_notifications() {
-                write_json_line(&mut writer, &mut out, &notification)?;
+                write_json_line(writer, &mut out, &notification)?;
             }
             writer.flush()?;
         }
@@ -896,7 +906,11 @@ impl Server {
     }
 }
 
-fn write_json_line(writer: &mut impl Write, buffer: &mut Vec<u8>, value: &Value) -> Result<()> {
+fn write_json_line(
+    writer: &mut (impl Write + ?Sized),
+    buffer: &mut Vec<u8>,
+    value: &Value,
+) -> Result<()> {
     buffer.clear();
     serde_json::to_writer(&mut *buffer, value)
         .map_err(|err| TraceError::Parse(format!("serialize response: {err}")))?;
