@@ -863,6 +863,27 @@ pub struct ResolveOutcome {
     pub inserted: usize,
 }
 
+/// Per-thread reusable buffers for [`resolve_edges`].
+///
+/// Every collection is cleared before use, and string-bearing buffers are
+/// cleared again before returning so no project data survives across calls.
+/// Heap/table capacities are retained to avoid repeated allocations in
+/// incremental indexing and repeated `resolve_edges` calls on one thread.
+#[derive(Default)]
+struct ResolveScratch {
+    /// Pooled candidate buckets holding indices into `all_symbol_refs` rows.
+    buckets: Vec<Vec<usize>>,
+    file_paths: HashSet<String>,
+    entity_files: HashSet<i64>,
+    edges: Vec<EdgeSpec>,
+    file_prefix: String,
+}
+
+thread_local! {
+    static RESOLVE_SCRATCH: std::cell::RefCell<ResolveScratch> =
+        std::cell::RefCell::new(ResolveScratch::default());
+}
+
 /// Resolve cross-file `calls`/`imports`/integration edges for `pending` files
 /// already persisted in `store`, loading resolver config (`tsconfig.json` /
 /// `jsconfig.json`, `composer.json`, `go.mod`) from `root`.
@@ -871,15 +892,89 @@ pub fn resolve_edges(
     pending: &[PendingFile],
     root: &Path,
 ) -> Result<ResolveOutcome> {
-    // Symbol name → symbol ids (all indexed files, including skipped ones).
-    let mut name_index: HashMap<String, Vec<String>> = HashMap::new();
-    for (symbol_id, name) in store.all_symbol_refs()? {
-        name_index.entry(name).or_default().push(symbol_id);
+    RESOLVE_SCRATCH.with(|cell| match cell.try_borrow_mut() {
+        Ok(mut scratch) => resolve_edges_with_scratch(store, pending, root, &mut scratch),
+        // Fallback to fresh local buffers if ever re-entered on this thread.
+        Err(_) => resolve_edges_with_scratch(store, pending, root, &mut ResolveScratch::default()),
+    })
+}
+
+fn resolve_edges_with_scratch(
+    store: &Store,
+    pending: &[PendingFile],
+    root: &Path,
+    scratch: &mut ResolveScratch,
+) -> Result<ResolveOutcome> {
+    let symbol_refs = store.all_symbol_refs()?;
+    let file_rows = store.list_files()?;
+
+    for bucket in scratch.buckets.iter_mut() {
+        bucket.clear();
     }
-    for ids in name_index.values_mut() {
-        ids.sort();
+    scratch.file_paths.clear();
+    scratch.entity_files.clear();
+    scratch.edges.clear();
+    scratch.file_prefix.clear();
+
+    // Symbol name → bucket slot of sorted `symbol_refs` indices (all indexed
+    // files, including skipped ones). Indices avoid cloning symbol-id strings
+    // and per-name `Vec<String>` allocations; sorting `usize` indices by
+    // `symbol_id` yields the exact same candidate order as sorting the strings.
+    let mut name_index: HashMap<&str, usize> = HashMap::with_capacity(symbol_refs.len());
+    let mut used_buckets = 0usize;
+    for (index, (_, name)) in symbol_refs.iter().enumerate() {
+        match name_index.entry(name.as_str()) {
+            std::collections::hash_map::Entry::Occupied(entry) => {
+                scratch.buckets[*entry.get()].push(index);
+            }
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                let slot = used_buckets;
+                used_buckets += 1;
+                if slot == scratch.buckets.len() {
+                    scratch.buckets.push(Vec::new());
+                }
+                scratch.buckets[slot].push(index);
+                entry.insert(slot);
+            }
+        }
     }
-    let file_paths: HashSet<String> = store.list_files()?.into_iter().map(|f| f.path).collect();
+    for bucket in &mut scratch.buckets[..used_buckets] {
+        bucket.sort_unstable_by(|a, b| symbol_refs[*a].0.cmp(&symbol_refs[*b].0));
+    }
+
+    scratch.file_paths.reserve(file_rows.len());
+    let mut file_lookup: HashMap<&str, (i64, Option<&str>)> =
+        HashMap::with_capacity(file_rows.len());
+    for row in &file_rows {
+        scratch.file_paths.insert(row.path.clone());
+        file_lookup.insert(row.path.as_str(), (row.id, row.framework_role.as_deref()));
+    }
+
+    // Only files that currently own rows in at least one integration entity
+    // table can have rows (or their nodes/ORM links) removed by
+    // `clear_integration_entities`; for every other file that call is a
+    // 12-statement no-op. Files persisted below with new entities are added to
+    // `entity_files` so later duplicate entries in `pending` still clear them.
+    {
+        let mut stmt = store
+            .connection()
+            .prepare_cached(
+                "SELECT file_id FROM routes \
+                 UNION SELECT file_id FROM components \
+                 UNION SELECT file_id FROM migrations \
+                 UNION SELECT file_id FROM orm_models \
+                 UNION SELECT file_id FROM rn_screens \
+                 UNION SELECT file_id FROM orm_associations",
+            )
+            .map_err(TraceError::db)?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, i64>(0))
+            .map_err(TraceError::db)?;
+        for row in rows {
+            scratch.entity_files.insert(row.map_err(TraceError::db)?);
+        }
+    }
+
     let (ts_config, php_resolver, go_resolver) = resolvers::load_project_resolvers(root);
 
     let has_integrations = pending.iter().any(|f| !f.integrations.is_empty());
@@ -887,17 +982,20 @@ pub fn resolve_edges(
         .iter()
         .any(|f| f.integrations.iter().any(|o| !o.edges.is_empty()));
 
-    let mut edges: Vec<EdgeSpec> = Vec::new();
-    let mut seen: HashSet<(String, String, String)> = HashSet::new();
     let mut calls_attempted = 0usize;
     let mut imports_attempted = 0usize;
     let mut integrations_attempted = 0usize;
+
+    let mut seen_calls: HashSet<(&str, &str)> = HashSet::new();
+    let mut import_targets: HashMap<&str, HashSet<String>> = HashMap::new();
 
     for file in pending {
         // Refresh file-level outgoing edges (imports) for re-indexed files.
         store.clear_file_outgoing_edges(&file.path)?;
 
-        let file_prefix = format!("{}::", file.path);
+        scratch.file_prefix.clear();
+        scratch.file_prefix.push_str(&file.path);
+        scratch.file_prefix.push_str("::");
 
         for call in &file.calls {
             let Some(caller_idx) = call.caller_index else {
@@ -906,42 +1004,37 @@ pub fn resolve_edges(
             let Some(caller) = file.symbols.get(caller_idx) else {
                 continue;
             };
-            let Some(candidates) = name_index.get(&call.callee) else {
+            let Some(&slot) = name_index.get(call.callee.as_str()) else {
                 continue;
             };
             // Prefer same-file definitions, then a unique global definition.
-            let same_file: Vec<&String> = candidates
-                .iter()
-                .filter(|id| id.starts_with(&file_prefix))
-                .collect();
-            let target = if let Some(id) = same_file.first() {
-                (*id).clone()
-            } else if candidates.len() == 1 {
-                candidates[0].clone()
-            } else {
-                continue; // ambiguous across files — left unresolved for later tiers
+            // Short-circuit on the first sorted same-file match instead of
+            // collecting every match into an intermediate Vec.
+            let (target, tier) = {
+                let candidates = &scratch.buckets[slot];
+                let same_file = candidates
+                    .iter()
+                    .map(|&index| symbol_refs[index].0.as_str())
+                    .find(|id| id.starts_with(scratch.file_prefix.as_str()));
+                if let Some(id) = same_file {
+                    (id, "ast_resolved")
+                } else if candidates.len() == 1 {
+                    (symbol_refs[candidates[0]].0.as_str(), "ast_inferred")
+                } else {
+                    continue; // ambiguous across files — left unresolved for later tiers
+                }
             };
-            if target == caller.symbol_id {
+            if target == caller.symbol_id.as_str() {
                 continue;
             }
-            let tier = if same_file.is_empty() {
-                "ast_inferred"
-            } else {
-                "ast_resolved"
-            };
-            let key = (
-                caller.symbol_id.clone(),
-                target.clone(),
-                "calls".to_string(),
-            );
-            if !seen.insert(key) {
+            if !seen_calls.insert((caller.symbol_id.as_str(), target)) {
                 continue;
             }
             calls_attempted += 1;
-            edges.push(
+            scratch.edges.push(
                 EdgeSpec::new(
                     NodeRef::Symbol(caller.symbol_id.clone()),
-                    NodeRef::Symbol(target),
+                    NodeRef::Symbol(target.to_owned()),
                     "calls",
                 )
                 .with_tier(tier),
@@ -953,7 +1046,7 @@ pub fn resolve_edges(
                 &file.path,
                 file.language.map(|l| l.as_str()),
                 &import.specifier,
-                &file_paths,
+                &scratch.file_paths,
                 &ts_config,
                 &php_resolver,
                 &go_resolver,
@@ -963,12 +1056,12 @@ pub fn resolve_edges(
             if target == file.path {
                 continue;
             }
-            let key = (file.path.clone(), target.clone(), "imports".to_string());
-            if !seen.insert(key) {
+            let targets = import_targets.entry(file.path.as_str()).or_default();
+            if !targets.insert(target.clone()) {
                 continue;
             }
             imports_attempted += 1;
-            edges.push(EdgeSpec::new(
+            scratch.edges.push(EdgeSpec::new(
                 NodeRef::File(file.path.clone()),
                 NodeRef::File(target),
                 "imports",
@@ -976,14 +1069,30 @@ pub fn resolve_edges(
         }
 
         // Framework integration entities (routes/components/ORM) and role.
-        if let Some(file_id) = persist::file_id(store, &file.path)? {
-            persist::clear_integration_entities(store, file_id)?;
-            persist::persist_entities(store, file_id, &file.integrations)?;
+        if let Some(&(file_id, current_role)) = file_lookup.get(file.path.as_str()) {
+            if scratch.entity_files.contains(&file_id) {
+                persist::clear_integration_entities(store, file_id)?;
+            }
+            if !file.integrations.is_empty() {
+                let has_new_entities = file.integrations.iter().any(|output| {
+                    !output.routes.is_empty()
+                        || !output.components.is_empty()
+                        || !output.orm_models.is_empty()
+                        || !output.orm_associations.is_empty()
+                });
+                persist::persist_entities(store, file_id, &file.integrations)?;
+                if has_new_entities {
+                    scratch.entity_files.insert(file_id);
+                }
+            }
             let role = file
                 .integrations
                 .iter()
                 .find_map(|output| output.framework_role.as_deref());
-            persist::set_framework_role(store, file_id, role)?;
+            if role != current_role {
+                persist::set_framework_role(store, file_id, role)?;
+                file_lookup.insert(file.path.as_str(), (file_id, role));
+            }
         }
     }
 
@@ -994,28 +1103,39 @@ pub fn resolve_edges(
     // Integration edges resolve after entities are persisted (component
     // targets come from the `components` table, which is populated above).
     if has_integration_edges {
-        let edge_indexes = EdgeIndexes::load(store, file_paths.clone())?;
+        let edge_indexes = EdgeIndexes::load(store, scratch.file_paths.clone())?;
+        let mut seen_integrations: HashSet<(String, String, String)> = HashSet::new();
         for file in pending {
             for spec in crate::integrations::resolve::resolve_output_edges(
                 &file.path,
                 &file.integrations,
                 &edge_indexes,
             ) {
+                // `node_key` is injective over `NodeRef`, so equality on
+                // `(node_key(source), node_key(target), edge_type)` matches
+                // equality on the original 3-string dedupe tuple.
                 let key = (
                     node_key(&spec.source),
                     node_key(&spec.target),
                     spec.edge_type.clone(),
                 );
-                if !seen.insert(key) {
+                if !seen_integrations.insert(key) {
                     continue;
                 }
                 integrations_attempted += 1;
-                edges.push(spec);
+                scratch.edges.push(spec);
             }
         }
     }
 
-    let inserted = store.insert_edges(&edges)?;
+    let inserted = store.insert_edges(&scratch.edges)?;
+
+    // Release per-project strings while keeping buffer capacities for reuse.
+    scratch.edges.clear();
+    scratch.file_paths.clear();
+    scratch.entity_files.clear();
+    scratch.file_prefix.clear();
+
     Ok(ResolveOutcome {
         calls_attempted,
         imports_attempted,
@@ -1042,6 +1162,755 @@ pub fn index_project(root: impl AsRef<Path>) -> Result<(IndexReport, PathBuf)> {
 mod tests {
     use super::*;
     use crate::resolvers::ts_js::{normalize_relative_path, resolve_relative_import};
+
+    use trace_parse::integrations::{
+        Endpoint, IntegrationEdge, RawComponent, RawOrmAssociation, RawOrmModel, RawRoute,
+    };
+
+    /// Pre-optimization `resolve_edges` kept verbatim for differential tests.
+    fn reference_resolve_edges(
+        store: &Store,
+        pending: &[PendingFile],
+        root: &Path,
+    ) -> Result<ResolveOutcome> {
+        let mut name_index: HashMap<String, Vec<String>> = HashMap::new();
+        for (symbol_id, name) in store.all_symbol_refs()? {
+            name_index.entry(name).or_default().push(symbol_id);
+        }
+        for ids in name_index.values_mut() {
+            ids.sort();
+        }
+        let file_paths: HashSet<String> = store.list_files()?.into_iter().map(|f| f.path).collect();
+        let (ts_config, php_resolver, go_resolver) = resolvers::load_project_resolvers(root);
+
+        let has_integrations = pending.iter().any(|f| !f.integrations.is_empty());
+        let has_integration_edges = pending
+            .iter()
+            .any(|f| f.integrations.iter().any(|o| !o.edges.is_empty()));
+
+        let mut edges: Vec<EdgeSpec> = Vec::new();
+        let mut seen: HashSet<(String, String, String)> = HashSet::new();
+        let mut calls_attempted = 0usize;
+        let mut imports_attempted = 0usize;
+        let mut integrations_attempted = 0usize;
+
+        for file in pending {
+            store.clear_file_outgoing_edges(&file.path)?;
+
+            let file_prefix = format!("{}::", file.path);
+
+            for call in &file.calls {
+                let Some(caller_idx) = call.caller_index else {
+                    continue;
+                };
+                let Some(caller) = file.symbols.get(caller_idx) else {
+                    continue;
+                };
+                let Some(candidates) = name_index.get(&call.callee) else {
+                    continue;
+                };
+                let same_file: Vec<&String> = candidates
+                    .iter()
+                    .filter(|id| id.starts_with(&file_prefix))
+                    .collect();
+                let target = if let Some(id) = same_file.first() {
+                    (*id).clone()
+                } else if candidates.len() == 1 {
+                    candidates[0].clone()
+                } else {
+                    continue;
+                };
+                if target == caller.symbol_id {
+                    continue;
+                }
+                let tier = if same_file.is_empty() {
+                    "ast_inferred"
+                } else {
+                    "ast_resolved"
+                };
+                let key = (
+                    caller.symbol_id.clone(),
+                    target.clone(),
+                    "calls".to_string(),
+                );
+                if !seen.insert(key) {
+                    continue;
+                }
+                calls_attempted += 1;
+                edges.push(
+                    EdgeSpec::new(
+                        NodeRef::Symbol(caller.symbol_id.clone()),
+                        NodeRef::Symbol(target),
+                        "calls",
+                    )
+                    .with_tier(tier),
+                );
+            }
+
+            for import in &file.imports {
+                let Some(target) = resolvers::resolve_import(
+                    &file.path,
+                    file.language.map(|l| l.as_str()),
+                    &import.specifier,
+                    &file_paths,
+                    &ts_config,
+                    &php_resolver,
+                    &go_resolver,
+                ) else {
+                    continue;
+                };
+                if target == file.path {
+                    continue;
+                }
+                let key = (file.path.clone(), target.clone(), "imports".to_string());
+                if !seen.insert(key) {
+                    continue;
+                }
+                imports_attempted += 1;
+                edges.push(EdgeSpec::new(
+                    NodeRef::File(file.path.clone()),
+                    NodeRef::File(target),
+                    "imports",
+                ));
+            }
+
+            if let Some(file_id) = persist::file_id(store, &file.path)? {
+                persist::clear_integration_entities(store, file_id)?;
+                persist::persist_entities(store, file_id, &file.integrations)?;
+                let role = file
+                    .integrations
+                    .iter()
+                    .find_map(|output| output.framework_role.as_deref());
+                persist::set_framework_role(store, file_id, role)?;
+            }
+        }
+
+        if has_integrations {
+            persist::link_orm_associations(store)?;
+        }
+
+        if has_integration_edges {
+            let edge_indexes = EdgeIndexes::load(store, file_paths.clone())?;
+            for file in pending {
+                for spec in crate::integrations::resolve::resolve_output_edges(
+                    &file.path,
+                    &file.integrations,
+                    &edge_indexes,
+                ) {
+                    let key = (
+                        node_key(&spec.source),
+                        node_key(&spec.target),
+                        spec.edge_type.clone(),
+                    );
+                    if !seen.insert(key) {
+                        continue;
+                    }
+                    integrations_attempted += 1;
+                    edges.push(spec);
+                }
+            }
+        }
+
+        let inserted = store.insert_edges(&edges)?;
+        Ok(ResolveOutcome {
+            calls_attempted,
+            imports_attempted,
+            integrations_attempted,
+            inserted,
+        })
+    }
+
+    fn sym(path: &str, name: &str, kind: &str) -> ExtractedSymbol {
+        ExtractedSymbol::new(path, name, kind, None, None, None, 0, 16, 1, 2)
+    }
+
+    fn call(caller_index: Option<usize>, callee: &str) -> CallSite {
+        CallSite {
+            caller_index,
+            callee: callee.to_string(),
+            line: 1,
+        }
+    }
+
+    fn imp(specifier: &str) -> ImportRef {
+        ImportRef {
+            specifier: specifier.to_string(),
+            line: 1,
+        }
+    }
+
+    fn add_file(
+        store: &Store,
+        path: &str,
+        language: Language,
+        symbols: Vec<ExtractedSymbol>,
+        calls: Vec<CallSite>,
+        imports: Vec<ImportRef>,
+    ) -> PendingFile {
+        let extracted = ExtractedFile {
+            path: path.to_string(),
+            language,
+            content_hash: sha256_hex(path.as_bytes()),
+            byte_length: 64,
+            symbols: symbols.clone(),
+            calls: calls.clone(),
+            imports: imports.clone(),
+        };
+        store.persist_extracted_file(&extracted, Some(1)).unwrap();
+        PendingFile {
+            path: path.to_string(),
+            language: Some(language),
+            symbols,
+            calls,
+            imports,
+            integrations: Vec::new(),
+        }
+    }
+
+    fn route(uri: &str) -> RawRoute {
+        RawRoute {
+            method: "GET".to_string(),
+            uri: uri.to_string(),
+            name: None,
+            controller_ref: None,
+            middleware: Vec::new(),
+            line: Some(1),
+            metadata: None,
+        }
+    }
+
+    fn component(name: &str) -> RawComponent {
+        RawComponent {
+            name: name.to_string(),
+            kind: "component".to_string(),
+            props: None,
+            emits: None,
+            slots: None,
+            composables: None,
+            framework: "vue".to_string(),
+        }
+    }
+
+    fn model(name: &str) -> RawOrmModel {
+        RawOrmModel {
+            name: name.to_string(),
+            orm: "typeorm".to_string(),
+            collection_or_table: None,
+            fields: None,
+            options: None,
+            metadata: None,
+        }
+    }
+
+    fn assoc(source: &str, target: &str) -> RawOrmAssociation {
+        RawOrmAssociation {
+            source_model_name: source.to_string(),
+            target_model_name: target.to_string(),
+            kind: "many-to-one".to_string(),
+            options: None,
+            line: Some(3),
+        }
+    }
+
+    fn integration_output(role: Option<&str>) -> IntegrationOutput {
+        let mut out = IntegrationOutput::new("test");
+        out.framework_role = role.map(str::to_string);
+        out
+    }
+
+    fn dump_sql(conn: &rusqlite::Connection, sql: &str) -> Vec<Vec<rusqlite::types::Value>> {
+        let mut stmt = conn.prepare(sql).unwrap();
+        let ncols = stmt.column_count();
+        let rows = stmt
+            .query_map([], |row| {
+                let mut values = Vec::with_capacity(ncols);
+                for i in 0..ncols {
+                    values.push(row.get::<_, rusqlite::types::Value>(i)?);
+                }
+                Ok(values)
+            })
+            .unwrap();
+        rows.map(|r| r.unwrap()).collect()
+    }
+
+    /// Full graph/entity/role snapshot ordered by insertion ids, so any change
+    /// in edge counts, insertion order, node creation or cleanup fails equality.
+    fn dump_state(store: &Store) -> Vec<Vec<Vec<rusqlite::types::Value>>> {
+        let conn = store.connection();
+        [
+            "SELECT id, name, category, directed, COALESCE(description, '') FROM edge_types ORDER BY id",
+            "SELECT id, node_type, ref_id FROM nodes ORDER BY id",
+            "SELECT id, source_node_id, target_node_id, edge_type_id, resolved, COALESCE(metadata, ''), is_cross_ws, resolution_tier, confidence FROM edges ORDER BY id",
+            "SELECT id, file_id, method, uri, COALESCE(name,''), COALESCE(controller_symbol_id,-1), COALESCE(middleware,''), COALESCE(metadata,''), COALESCE(line,-1) FROM routes ORDER BY id",
+            "SELECT id, file_id, name, kind, COALESCE(props,''), COALESCE(emits,''), COALESCE(slots,''), COALESCE(composables,''), framework FROM components ORDER BY id",
+            "SELECT id, file_id, name, orm, COALESCE(collection_or_table,''), COALESCE(fields,''), COALESCE(options,''), COALESCE(metadata,'') FROM orm_models ORDER BY id",
+            "SELECT id, source_model_id, COALESCE(target_model_id,-1), COALESCE(target_model_name,''), kind, COALESCE(options,''), COALESCE(file_id,-1), COALESCE(line,-1) FROM orm_associations ORDER BY id",
+            "SELECT id, path, COALESCE(framework_role, '<NULL>') FROM files ORDER BY id",
+        ]
+        .into_iter()
+        .map(|sql| dump_sql(conn, sql))
+        .collect()
+    }
+
+    /// Rich multi-language pending fixture with symbol/import collisions and
+    /// ORM/component/route integration facts. Returns `(pending, untouched)`
+    /// where `untouched` is persisted by `seed_store` but excluded from later
+    /// `pending` batches.
+    fn build_rich_pending(store: &Store) -> (Vec<PendingFile>, PendingFile) {
+        let mut a = add_file(
+            store,
+            "src/a.ts",
+            Language::TypeScript,
+            vec![
+                sym("src/a.ts", "a_entry", "function"),
+                sym("src/a.ts", "alpha", "function"),
+                sym("src/a.ts", "dup", "function"),
+                sym("src/a.ts", "multi", "function"),
+                sym("src/a.ts", "multi", "method"),
+            ],
+            vec![
+                call(Some(0), "alpha"),
+                call(Some(0), "zeta"),
+                call(Some(1), "dup"),
+                call(Some(2), "dup"),
+                call(Some(0), "dup"),
+                call(None, "alpha"),
+                call(Some(99), "alpha"),
+                call(Some(0), "ambiguous"),
+                call(Some(0), "multi"),
+                call(Some(0), "missing_fn"),
+            ],
+            vec![imp("./b"), imp("./b"), imp("./a"), imp("@/c"), imp("react")],
+        );
+        a.integrations = Vec::new();
+
+        let mut b = add_file(
+            store,
+            "src/b.ts",
+            Language::TypeScript,
+            vec![
+                sym("src/b.ts", "b_entry", "function"),
+                sym("src/b.ts", "alpha", "function"),
+                sym("src/b.ts", "zeta", "function"),
+                sym("src/b.ts", "dup", "function"),
+            ],
+            vec![call(Some(0), "alpha"), call(Some(0), "zeta")],
+            vec![imp("./a"), imp("./c"), imp("./b"), imp("./a")],
+        );
+        b.integrations = Vec::new();
+
+        let mut c = add_file(
+            store,
+            "src/c.ts",
+            Language::TypeScript,
+            vec![
+                sym("src/c.ts", "ambiguous", "function"),
+                sym("src/c.ts", "c_entry", "function"),
+                sym("src/c.ts", "helper_c", "function"),
+            ],
+            vec![call(Some(1), "helper_c"), call(Some(1), "zeta")],
+            vec![imp("./a"), imp("./b"), imp("./c")],
+        );
+        c.integrations = Vec::new();
+
+        let d = add_file(
+            store,
+            "src/d_ambig.ts",
+            Language::TypeScript,
+            vec![sym("src/d_ambig.ts", "ambiguous", "function")],
+            Vec::new(),
+            Vec::new(),
+        );
+
+        let mut untouched = add_file(
+            store,
+            "src/untouched.ts",
+            Language::TypeScript,
+            vec![sym("src/untouched.ts", "keep_me", "function")],
+            Vec::new(),
+            Vec::new(),
+        );
+        let mut untouched_out = integration_output(Some("keep_role"));
+        untouched_out.routes.push(route("/untouched"));
+        untouched.integrations = vec![untouched_out];
+
+        let mut user = add_file(
+            store,
+            "app/Models/User.php",
+            Language::Php,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        );
+        let mut user_out = integration_output(Some("eloquent_model"));
+        user_out.orm_models.push(model("User"));
+        user_out.orm_associations.push(assoc("User", "Post"));
+        user_out
+            .orm_associations
+            .push(assoc("User", "MissingModel"));
+        user_out.routes.push(route("/users"));
+        user_out.edges.push(IntegrationEdge {
+            source: Endpoint::SymbolName {
+                name: "a_entry".to_string(),
+                kind: Some("function".to_string()),
+            },
+            target: Endpoint::SymbolName {
+                name: "b_entry".to_string(),
+                kind: Some("function".to_string()),
+            },
+            edge_type: "links_symbol".to_string(),
+            metadata: Some(serde_json::json!({"via": "test"})),
+        });
+        user_out.edges.push(IntegrationEdge {
+            source: Endpoint::CurrentFile,
+            target: Endpoint::FilePath("app/Models/Post.php".to_string()),
+            edge_type: "uses_file".to_string(),
+            metadata: None,
+        });
+        user.integrations = vec![user_out];
+
+        let mut post = add_file(
+            store,
+            "app/Models/Post.php",
+            Language::Php,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        );
+        let mut post_out = integration_output(Some("eloquent_model"));
+        post_out.orm_models.push(model("Post"));
+        post_out.orm_associations.push(assoc("Post", "User"));
+        post.integrations = vec![post_out];
+
+        let mut card = add_file(
+            store,
+            "src/Card.vue",
+            Language::Vue,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        );
+        let mut card_out = integration_output(Some("vue_component"));
+        card_out.components.push(component("UserCard"));
+        card_out.edges.push(IntegrationEdge {
+            source: Endpoint::CurrentFile,
+            target: Endpoint::ComponentName("UserCard".to_string()),
+            edge_type: "renders_component".to_string(),
+            metadata: Some(serde_json::json!({"tag": "UserCard"})),
+        });
+        card.integrations = vec![card_out];
+
+        (vec![a, b, c, d, user, post, card], untouched)
+    }
+
+    fn seed_store(path: &Path, prepopulate: bool) -> (Store, Vec<PendingFile>) {
+        let root = path.parent().unwrap();
+        let store = Store::open(path).unwrap();
+        let (mut all, untouched) = build_rich_pending(&store);
+        reference_resolve_edges(&store, std::slice::from_ref(&untouched), root).unwrap();
+
+        if prepopulate {
+            // Prior pass populated stale entities/roles for `src/a.ts` and
+            // `src/Card.vue`; the next pass must clear stale rows on `a.ts`
+            // (whose outputs are now empty) and replace rows on `Card.vue`.
+            let mut prior = all.clone();
+            for file in &mut prior {
+                match file.path.as_str() {
+                    "src/a.ts" => {
+                        let mut out = integration_output(Some("stale_role"));
+                        out.routes.push(route("/stale-a"));
+                        out.components.push(component("StaleComp"));
+                        file.integrations = vec![out];
+                    }
+                    "src/Card.vue" => {
+                        let mut out = integration_output(Some("old_vue_role"));
+                        out.components.push(component("OldCard"));
+                        out.routes.push(route("/old-card"));
+                        file.integrations = vec![out];
+                    }
+                    _ => {}
+                }
+            }
+            reference_resolve_edges(&store, &prior, root).unwrap();
+
+            for file in &mut all {
+                if file.path == "src/Card.vue" {
+                    let mut out = integration_output(Some("vue_component_new"));
+                    out.components.push(component("FreshCard"));
+                    out.edges.push(IntegrationEdge {
+                        source: Endpoint::CurrentFile,
+                        target: Endpoint::ComponentName("UserCard".to_string()),
+                        edge_type: "renders_component".to_string(),
+                        metadata: None,
+                    });
+                    file.integrations = vec![out];
+                }
+            }
+        }
+
+        store
+            .connection()
+            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+            .unwrap();
+        (store, all)
+    }
+
+    fn open_clones(seed_path: &Path, dir: &Path) -> (Store, Store) {
+        std::fs::create_dir_all(dir).unwrap();
+        let ref_path = dir.join("ref.db");
+        let opt_path = dir.join("opt.db");
+        std::fs::copy(seed_path, &ref_path).unwrap();
+        std::fs::copy(seed_path, &opt_path).unwrap();
+        (
+            Store::open(ref_path).unwrap(),
+            Store::open(opt_path).unwrap(),
+        )
+    }
+
+    #[test]
+    fn resolve_edges_matches_reference_cold_and_repersisted() {
+        for prepopulate in [false, true] {
+            let tmp = trace_testkit::TempDir::new("resolve-diff");
+            let root = tmp.path().to_path_buf();
+            std::fs::write(
+                root.join("tsconfig.json"),
+                r#"{"compilerOptions":{"baseUrl":".","paths":{"@/*":["src/*"]}}}"#,
+            )
+            .unwrap();
+            let seed_dir = tmp.path().join("seed");
+            std::fs::create_dir_all(&seed_dir).unwrap();
+            let seed_path = seed_dir.join("seed.db");
+            let (seed_store, pending) = seed_store(&seed_path, prepopulate);
+            drop(seed_store);
+
+            let (ref_store, opt_store) = open_clones(&seed_path, &tmp.path().join("clone"));
+
+            let out_ref = reference_resolve_edges(&ref_store, &pending, &root).unwrap();
+            let out_opt = resolve_edges(&opt_store, &pending, &root).unwrap();
+            assert_eq!(
+                out_opt, out_ref,
+                "outcome mismatch prepopulate={prepopulate}"
+            );
+            assert_eq!(
+                dump_state(&opt_store),
+                dump_state(&ref_store),
+                "state mismatch prepopulate={prepopulate}"
+            );
+
+            // Untouched non-pending file's entities/role survive on both.
+            let routes = dump_sql(
+                opt_store.connection(),
+                "SELECT uri FROM routes WHERE file_id IN (SELECT id FROM files WHERE path = 'src/untouched.ts')",
+            );
+            assert_eq!(routes.len(), 1);
+
+            // Repeat on the same stores (re-clear + idempotent entity/role handling).
+            let out_ref2 = reference_resolve_edges(&ref_store, &pending, &root).unwrap();
+            let out_opt2 = resolve_edges(&opt_store, &pending, &root).unwrap();
+            assert_eq!(out_opt2, out_ref2);
+            assert_eq!(dump_state(&opt_store), dump_state(&ref_store));
+        }
+    }
+
+    #[test]
+    fn resolve_edges_exact_counts_tiers_and_dedup() {
+        let tmp = trace_testkit::TempDir::new("resolve-exact");
+        let root = tmp.path().to_path_buf();
+        std::fs::write(
+            root.join("tsconfig.json"),
+            r#"{"compilerOptions":{"baseUrl":".","paths":{"@/*":["src/*"]}}}"#,
+        )
+        .unwrap();
+        let store = Store::open(root.join("test.db")).unwrap();
+        let (pending, _) = build_rich_pending(&store);
+        let outcome = resolve_edges(&store, &pending, &root).unwrap();
+
+        let calls: Vec<(String, String, String)> = {
+            let conn = store.connection();
+            let mut stmt = conn
+                .prepare(
+                    "SELECT s1.symbol_id, s2.symbol_id, e.resolution_tier \
+                     FROM edges e \
+                     JOIN symbols s1 ON s1.id = (SELECT ref_id FROM nodes WHERE id = e.source_node_id) \
+                     JOIN symbols s2 ON s2.id = (SELECT ref_id FROM nodes WHERE id = e.target_node_id) \
+                     JOIN edge_types et ON et.id = e.edge_type_id \
+                     WHERE et.name = 'calls' ORDER BY e.id",
+                )
+                .unwrap();
+            let rows = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .unwrap();
+            rows.map(|r| r.unwrap()).collect()
+        };
+        assert_eq!(calls.len(), outcome.calls_attempted);
+        assert_eq!(
+            calls,
+            vec![
+                (
+                    "src/a.ts::a_entry#function",
+                    "src/a.ts::alpha#function",
+                    "ast_resolved"
+                ),
+                (
+                    "src/a.ts::a_entry#function",
+                    "src/b.ts::zeta#function",
+                    "ast_inferred"
+                ),
+                (
+                    "src/a.ts::alpha#function",
+                    "src/a.ts::dup#function",
+                    "ast_resolved"
+                ),
+                (
+                    "src/a.ts::a_entry#function",
+                    "src/a.ts::dup#function",
+                    "ast_resolved"
+                ),
+                (
+                    "src/a.ts::a_entry#function",
+                    "src/a.ts::multi#function",
+                    "ast_resolved"
+                ),
+                (
+                    "src/b.ts::b_entry#function",
+                    "src/b.ts::alpha#function",
+                    "ast_resolved"
+                ),
+                (
+                    "src/b.ts::b_entry#function",
+                    "src/b.ts::zeta#function",
+                    "ast_resolved"
+                ),
+                (
+                    "src/c.ts::c_entry#function",
+                    "src/c.ts::helper_c#function",
+                    "ast_resolved"
+                ),
+                (
+                    "src/c.ts::c_entry#function",
+                    "src/b.ts::zeta#function",
+                    "ast_inferred"
+                ),
+            ]
+            .into_iter()
+            .map(|(s, t, tier)| (s.to_string(), t.to_string(), tier.to_string()))
+            .collect::<Vec<_>>()
+        );
+        assert_eq!(outcome.calls_attempted, 9);
+        assert_eq!(outcome.imports_attempted, 6);
+        assert_eq!(outcome.integrations_attempted, 3);
+        assert_eq!(outcome.inserted, 18);
+    }
+
+    #[test]
+    fn resolve_edges_matches_reference_duplicate_and_missing_paths() {
+        let tmp = trace_testkit::TempDir::new("resolve-dups");
+        let root = tmp.path().to_path_buf();
+        let seed_dir = tmp.path().join("seed");
+        std::fs::create_dir_all(&seed_dir).unwrap();
+        let seed_path = seed_dir.join("seed.db");
+        let (_seed_store, mut pending) = seed_store(&seed_path, true);
+
+        // Duplicate `pending` entries for `src/Card.vue` with different entity
+        // sets and roles: the later entry must still clear rows inserted for
+        // the same file earlier in THIS pass.
+        let card_base = pending
+            .iter()
+            .find(|p| p.path == "src/Card.vue")
+            .unwrap()
+            .clone();
+        let mut card_second = card_base.clone();
+        let mut out2 = integration_output(Some("second_pass_role"));
+        out2.components.push(component("SecondOnlyCard"));
+        card_second.integrations = vec![out2];
+        pending.push(card_base);
+        pending.push(card_second);
+
+        // Entry for a path that has no `files` row: skipped in entity block.
+        pending.push(PendingFile {
+            path: "src/ghost_not_indexed.ts".to_string(),
+            language: Some(Language::TypeScript),
+            symbols: Vec::new(),
+            calls: Vec::new(),
+            imports: Vec::new(),
+            integrations: vec![integration_output(Some("ghost"))],
+        });
+
+        let (ref_store, opt_store) = open_clones(&seed_path, &tmp.path().join("clone"));
+
+        let out_ref = reference_resolve_edges(&ref_store, &pending, &root).unwrap();
+        let out_opt = resolve_edges(&opt_store, &pending, &root).unwrap();
+        assert_eq!(out_opt, out_ref);
+        assert_eq!(dump_state(&opt_store), dump_state(&ref_store));
+    }
+
+    #[test]
+    fn resolve_edges_scratch_recovers_after_error_and_interleaved_stores() {
+        let tmp = trace_testkit::TempDir::new("resolve-err");
+        let root = tmp.path().to_path_buf();
+        let seed_dir = tmp.path().join("seed");
+        std::fs::create_dir_all(&seed_dir).unwrap();
+        let seed_path = seed_dir.join("seed.db");
+        let (_seed_store, pending) = seed_store(&seed_path, false);
+
+        let (ref_store, opt_store) = open_clones(&seed_path, &tmp.path().join("clone"));
+
+        // Poisoned caller symbol: present in `PendingFile.symbols` with an edge
+        // to a real symbol so an EdgeSpec is built, but absent from `symbols`
+        // table -> `insert_edges` fails with NotFound after entity/edge prep ran.
+        let mut poisoned = pending.clone();
+        poisoned[0].symbols.push(ExtractedSymbol {
+            symbol_id: "src/a.ts::ghost_unpersisted#function".to_string(),
+            name: "ghost_unpersisted".to_string(),
+            kind: "function".to_string(),
+            fqn: None,
+            parent_index: None,
+            signature: None,
+            byte_start: 0,
+            byte_end: 5,
+            line_start: 1,
+            line_end: 1,
+            metadata: None,
+        });
+        let ghost_idx = poisoned[0].symbols.len() - 1;
+        poisoned[0].calls.push(CallSite {
+            caller_index: Some(ghost_idx),
+            callee: "zeta".to_string(),
+            line: 9,
+        });
+
+        let err_ref = reference_resolve_edges(&ref_store, &poisoned, &root);
+        let err_opt = resolve_edges(&opt_store, &poisoned, &root);
+        assert!(
+            err_ref.is_err(),
+            "reference should fail on missing caller symbol"
+        );
+        assert!(
+            err_opt.is_err(),
+            "optimized should fail on missing caller symbol"
+        );
+        assert_eq!(
+            dump_state(&opt_store),
+            dump_state(&ref_store),
+            "post-error DB state must match reference"
+        );
+
+        // Immediately reuse the same thread-local scratch after the early Err
+        // return, interleaved between two independent stores on this thread.
+        let (ref_store_b, opt_store_b) = open_clones(&seed_path, &tmp.path().join("clone-b"));
+        let mut pending_b = pending.clone();
+        pending_b.reverse();
+        for round in 0..3 {
+            let out_opt_a = resolve_edges(&opt_store, &pending, &root).unwrap();
+            let out_opt_b = resolve_edges(&opt_store_b, &pending_b, &root).unwrap();
+            let out_ref_a = reference_resolve_edges(&ref_store, &pending, &root).unwrap();
+            let out_ref_b = reference_resolve_edges(&ref_store_b, &pending_b, &root).unwrap();
+            assert_eq!(out_opt_a, out_ref_a, "round {round} store a");
+            assert_eq!(out_opt_b, out_ref_b, "round {round} store b");
+            assert_eq!(dump_state(&opt_store), dump_state(&ref_store));
+            assert_eq!(dump_state(&opt_store_b), dump_state(&ref_store_b));
+        }
+    }
 
     #[test]
     fn normalizes_relative_paths() {
