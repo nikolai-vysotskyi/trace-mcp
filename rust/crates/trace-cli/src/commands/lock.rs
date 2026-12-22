@@ -18,6 +18,18 @@ pub struct LockGuard {
 
 impl Drop for LockGuard {
     fn drop(&mut self) {
+        // Defensive guard mirroring TS `releaseLock`: only unlink when the
+        // lock still names this process (a crashed/reclaimed lock might now
+        // belong to someone else).
+        if let Ok(raw) = fs::read_to_string(&self.path) {
+            if let Ok(value) = serde_json::from_str::<Value>(&raw) {
+                if let Some(pid) = value.get("pid").and_then(Value::as_i64) {
+                    if pid != std::process::id() as i64 {
+                        return;
+                    }
+                }
+            }
+        }
         let _ = fs::remove_file(&self.path);
     }
 }
@@ -87,8 +99,8 @@ pub fn lock_name_for(paths: &Paths, project_root: &Path) -> PathBuf {
     paths.locks_dir.join(format!("{hash}-reindex.pid"))
 }
 
-fn try_claim(path: &Path, op: &str) -> Option<LockGuard> {
-    let payload = json!({
+fn lock_payload(op: &str) -> String {
+    json!({
         "pid": std::process::id(),
         "started_at": std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -96,33 +108,61 @@ fn try_claim(path: &Path, op: &str) -> Option<LockGuard> {
             .unwrap_or(0),
         "hostname": hostname(),
         "op": op,
-    });
-    let body = payload.to_string();
-    match OpenOptions::new().write(true).create_new(true).open(path) {
-        Ok(mut file) => {
-            let _ = file.write_all(body.as_bytes());
-            let _ = file.sync_all();
-            #[cfg(unix)]
-            super::paths::set_mode(path, 0o600);
-            Some(LockGuard {
-                path: path.to_path_buf(),
-            })
-        }
+    })
+    .to_string()
+}
+
+/// Atomically publish `body` at `path` under O_EXCL semantics: write a unique
+/// tmp file, then hard-link it into place (link fails with EEXIST if another
+/// writer claimed the lock first). Mirrors TS pid-lock's tmp + linkSync.
+fn publish_lock_file(path: &Path, body: &str) -> std::io::Result<()> {
+    let base = path
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "lock.pid".to_string());
+    let tmp = path.with_file_name(format!(
+        ".{base}.tmp.{}.{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let result = (|| -> std::io::Result<()> {
+        let mut file = opts.open(&tmp)?;
+        file.write_all(body.as_bytes())?;
+        let _ = file.sync_all();
+        drop(file);
+        #[cfg(unix)]
+        super::paths::set_mode(&tmp, 0o600);
+        fs::hard_link(&tmp, path)
+    })();
+    let _ = fs::remove_file(&tmp);
+    result
+}
+
+fn try_claim(path: &Path, op: &str) -> Option<LockGuard> {
+    let body = lock_payload(op);
+    match publish_lock_file(path, &body) {
+        Ok(()) => Some(LockGuard {
+            path: path.to_path_buf(),
+        }),
         Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
             if holder_alive(path) {
                 return None;
             }
             let _ = fs::remove_file(path);
-            match OpenOptions::new().write(true).create_new(true).open(path) {
-                Ok(mut file) => {
-                    let _ = file.write_all(body.as_bytes());
-                    let _ = file.sync_all();
-                    #[cfg(unix)]
-                    super::paths::set_mode(path, 0o600);
-                    Some(LockGuard {
-                        path: path.to_path_buf(),
-                    })
-                }
+            match publish_lock_file(path, &body) {
+                Ok(()) => Some(LockGuard {
+                    path: path.to_path_buf(),
+                }),
                 Err(_) => None,
             }
         }
