@@ -13,6 +13,7 @@ trace-parse = { path = "../trace-parse" }
 serde.workspace = true
 serde_json.workspace = true
 rusqlite.workspace = true
+regex = "1"
 sha2.workspace = true
 tree-sitter.workspace = true
 tree-sitter-typescript.workspace = true

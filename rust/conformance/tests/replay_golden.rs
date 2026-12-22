@@ -50,9 +50,9 @@ fn golden_wire_replay_matches_baseline_and_reports_gaps() {
     assert_eq!(report.fixture.files_unsupported, 1);
     assert_eq!(report.fixture.symbols_indexed, 56);
 
-    // Navigation + memory + framework/advanced + core/projects/git families
-    // are advertised.
-    assert_eq!(report.summary.rust_tools.len(), 145);
+    // Navigation + memory + framework/advanced + core/projects/git +
+    // analysis/quality/refactoring families are advertised.
+    assert_eq!(report.summary.rust_tools.len(), 193);
     assert_eq!(
         report
             .summary
@@ -72,6 +72,9 @@ fn golden_wire_replay_matches_baseline_and_reports_gaps() {
         "get_index_health",
         "call_project_tool",
         "check_rename",
+        "self_audit",
+        "check_quality_gates",
+        "apply_codemod",
     ] {
         assert!(
             report.summary.rust_tools.iter().any(|name| name == tool),
@@ -82,14 +85,8 @@ fn golden_wire_replay_matches_baseline_and_reports_gaps() {
 
     // Unported tools in the golden surface remain explicitly unsupported.
     let unsupported = &report.summary.unsupported_tools;
-    assert_eq!(unsupported.len(), 15);
-    for tool in [
-        "batch",
-        "apply_codemod",
-        "get_feature_context",
-        "check_duplication",
-        "self_audit",
-    ] {
+    assert_eq!(unsupported.len(), 3);
+    for tool in ["batch", "get_feature_context", "suggest_queries"] {
         assert!(
             unsupported.iter().any(|name| name == tool),
             "expected {tool} to be listed as unsupported"
@@ -105,6 +102,9 @@ fn golden_wire_replay_matches_baseline_and_reports_gaps() {
         "get_env_vars",
         "get_dead_code",
         "check_rename",
+        "self_audit",
+        "check_quality_gates",
+        "apply_codemod",
     ] {
         assert!(!unsupported.iter().any(|name| name == tool));
     }
