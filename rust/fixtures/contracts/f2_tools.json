@@ -37,11 +37,7 @@
           },
           "strategy": {
             "description": "Extraction strategy: regex (default, free/fast/low recall), llm (AI provider, costs tokens, higher recall), hybrid (regex + LLM safety net). Falls back to regex with a warning if no AI provider is configured.",
-            "enum": [
-              "regex",
-              "llm",
-              "hybrid"
-            ],
+            "enum": ["regex", "llm", "hybrid"],
             "type": "string"
           }
         },
@@ -115,11 +111,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "title",
-          "content",
-          "type"
-        ],
+        "required": ["title", "content", "type"],
         "type": "object"
       },
       "name": "add_decision"
@@ -195,11 +187,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "title",
-          "content",
-          "type"
-        ],
+        "required": ["title", "content", "type"],
         "type": "object"
       },
       "name": "remember_decision"
@@ -243,29 +231,17 @@
           },
           "order_by": {
             "description": "Result ordering: \"recency\" (default), \"created_at\", or \"heat\" (popular + fresh; falls back to recency when disabled)",
-            "enum": [
-              "recency",
-              "heat",
-              "created_at"
-            ],
+            "enum": ["recency", "heat", "created_at"],
             "type": "string"
           },
           "output_format": {
             "description": "Output format: \"json\" (default), \"markdown\" (tool-specific), or \"toon\" (30-60% fewer tokens on tabular data).",
-            "enum": [
-              "json",
-              "markdown",
-              "toon"
-            ],
+            "enum": ["json", "markdown", "toon"],
             "type": "string"
           },
           "review_status": {
             "description": "Restrict to one review tier (\"pending\" = review queue; overrides default)",
-            "enum": [
-              "pending",
-              "approved",
-              "rejected"
-            ],
+            "enum": ["pending", "approved", "rejected"],
             "type": "string"
           },
           "search": {
@@ -303,12 +279,7 @@
           },
           "verification": {
             "description": "Filter by verification verdict (implies verify=true): \"stale\" or \"ok\"",
-            "enum": [
-              "ok",
-              "symbol_missing",
-              "code_changed",
-              "stale"
-            ],
+            "enum": ["ok", "symbol_missing", "code_changed", "stale"],
             "type": "string"
           },
           "verify": {
@@ -335,9 +306,7 @@
             "type": "boolean"
           }
         },
-        "required": [
-          "id"
-        ],
+        "required": ["id"],
         "type": "object"
       },
       "name": "get_decision"
@@ -349,10 +318,7 @@
           "format": {
             "default": "jsonl",
             "description": "Output format (default: jsonl).",
-            "enum": [
-              "jsonl",
-              "markdown"
-            ],
+            "enum": ["jsonl", "markdown"],
             "type": "string"
           },
           "git_branch": {
@@ -414,9 +380,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "id"
-        ],
+        "required": ["id"],
         "type": "object"
       },
       "name": "invalidate_decision"
@@ -432,9 +396,7 @@
             "type": "integer"
           }
         },
-        "required": [
-          "id"
-        ],
+        "required": ["id"],
         "type": "object"
       },
       "name": "approve_decision"
@@ -450,9 +412,7 @@
             "type": "integer"
           }
         },
-        "required": [
-          "id"
-        ],
+        "required": ["id"],
         "type": "object"
       },
       "name": "reject_decision"
@@ -602,11 +562,7 @@
           },
           "order_by": {
             "description": "Sort order. decision_count (default) = largest first; updated_at = most-recently-rebuilt first; title = alphabetical.",
-            "enum": [
-              "decision_count",
-              "updated_at",
-              "title"
-            ],
+            "enum": ["decision_count", "updated_at", "title"],
             "type": "string"
           },
           "project_root": {
@@ -650,9 +606,7 @@
             "type": "integer"
           }
         },
-        "required": [
-          "id"
-        ],
+        "required": ["id"],
         "type": "object"
       },
       "name": "get_cluster_decisions"
@@ -715,9 +669,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "query"
-        ],
+        "required": ["query"],
         "type": "object"
       },
       "name": "search_sessions"
@@ -758,11 +710,7 @@
           },
           "scope": {
             "description": "session (default): this wake-up context. resume: cross-session activity. project: the synthesised project memo. Ignores max_decisions/auto_mine/cache_split when set.",
-            "enum": [
-              "session",
-              "resume",
-              "project"
-            ],
+            "enum": ["session", "resume", "project"],
             "type": "string"
           },
           "service_name": {
@@ -806,20 +754,12 @@
           },
           "pack_strategy": {
             "description": "Pack strategy: most_relevant (default, feature/PageRank ranked), core_first (PageRank wins, surfaces architecturally central code), compact (signatures only, no source bodies).",
-            "enum": [
-              "most_relevant",
-              "core_first",
-              "compact"
-            ],
+            "enum": ["most_relevant", "core_first", "compact"],
             "type": "string"
           },
           "scope": {
             "description": "Pack scope: project (whole repo), module (subdirectory), feature (NL query rank)",
-            "enum": [
-              "project",
-              "module",
-              "feature"
-            ],
+            "enum": ["project", "module", "feature"],
             "type": "string"
           },
           "token_budget": {
@@ -829,10 +769,7 @@
             "type": "integer"
           }
         },
-        "required": [
-          "name",
-          "scope"
-        ],
+        "required": ["name", "scope"],
         "type": "object"
       },
       "name": "build_corpus"
@@ -857,10 +794,7 @@
           },
           "mode": {
             "description": "answer (default) calls the AI provider and returns its reply; prompt-only returns the assembled prompt without calling the AI.",
-            "enum": [
-              "answer",
-              "prompt-only"
-            ],
+            "enum": ["answer", "prompt-only"],
             "type": "string"
           },
           "name": {
@@ -882,10 +816,7 @@
             "type": "number"
           }
         },
-        "required": [
-          "name",
-          "question"
-        ],
+        "required": ["name", "question"],
         "type": "object"
       },
       "name": "query_corpus"
@@ -901,9 +832,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "name"
-        ],
+        "required": ["name"],
         "type": "object"
       },
       "name": "delete_corpus"
@@ -914,10 +843,7 @@
         "properties": {
           "format": {
             "description": "Output format: \"compact\" (default markdown) or \"json\"",
-            "enum": [
-              "compact",
-              "json"
-            ],
+            "enum": ["compact", "json"],
             "type": "string"
           },
           "goal": {
@@ -936,10 +862,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "task_id",
-          "goal"
-        ],
+        "required": ["task_id", "goal"],
         "type": "object"
       },
       "name": "trace_state_init"
@@ -950,10 +873,7 @@
         "properties": {
           "format": {
             "description": "Response format (default: compact)",
-            "enum": [
-              "compact",
-              "json"
-            ],
+            "enum": ["compact", "json"],
             "type": "string"
           },
           "patch": {
@@ -969,10 +889,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "task_id",
-          "patch"
-        ],
+        "required": ["task_id", "patch"],
         "type": "object"
       },
       "name": "trace_state_patch"
@@ -983,11 +900,7 @@
         "properties": {
           "format": {
             "description": "Format: \"compact\" (default markdown), \"markdown\", or \"json\"",
-            "enum": [
-              "compact",
-              "json",
-              "markdown"
-            ],
+            "enum": ["compact", "json", "markdown"],
             "type": "string"
           },
           "task_id": {
@@ -995,9 +908,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "task_id"
-        ],
+        "required": ["task_id"],
         "type": "object"
       },
       "name": "trace_state_get"
@@ -1015,10 +926,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "task_id",
-          "label"
-        ],
+        "required": ["task_id", "label"],
         "type": "object"
       },
       "name": "trace_state_checkpoint"
@@ -1033,10 +941,7 @@
           },
           "format": {
             "description": "Output format (default: compact)",
-            "enum": [
-              "compact",
-              "json"
-            ],
+            "enum": ["compact", "json"],
             "type": "string"
           },
           "task_id": {
@@ -1044,10 +949,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "task_id",
-          "checkpoint"
-        ],
+        "required": ["task_id", "checkpoint"],
         "type": "object"
       },
       "name": "trace_state_rollback"
@@ -1069,10 +971,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "task_id",
-          "reason"
-        ],
+        "required": ["task_id", "reason"],
         "type": "object"
       },
       "name": "trace_state_add_dead_end"
@@ -1112,9 +1011,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "query"
-        ],
+        "required": ["query"],
         "type": "object"
       },
       "name": "search_bundles"
@@ -1165,12 +1062,7 @@
         "properties": {
           "period": {
             "description": "Time period (default: week)",
-            "enum": [
-              "today",
-              "week",
-              "month",
-              "all"
-            ],
+            "enum": ["today", "week", "month", "all"],
             "type": "string"
           },
           "session_id": {
@@ -1189,12 +1081,7 @@
         "properties": {
           "period": {
             "description": "Time period (default: week)",
-            "enum": [
-              "today",
-              "week",
-              "month",
-              "all"
-            ],
+            "enum": ["today", "week", "month", "all"],
             "type": "string"
           }
         },
@@ -1208,10 +1095,7 @@
         "properties": {
           "format": {
             "description": "Output format (default: json)",
-            "enum": [
-              "json",
-              "markdown"
-            ],
+            "enum": ["json", "markdown"],
             "type": "string"
           },
           "queries": {
@@ -1252,11 +1136,7 @@
             "items": {
               "properties": {
                 "kind": {
-                  "enum": [
-                    "unusedMcpServer",
-                    "unusedSkill",
-                    "duplicateInstructions"
-                  ],
+                  "enum": ["unusedMcpServer", "unusedSkill", "duplicateInstructions"],
                   "type": "string"
                 },
                 "target": {
@@ -1266,10 +1146,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind",
-                "target"
-              ],
+              "required": ["kind", "target"],
               "type": "object"
             },
             "maxItems": 20,
@@ -1277,9 +1154,7 @@
             "type": "array"
           }
         },
-        "required": [
-          "requests"
-        ],
+        "required": ["requests"],
         "type": "object"
       },
       "name": "apply_startup_recommendations"
@@ -1312,12 +1187,7 @@
         "properties": {
           "period": {
             "description": "Time period (default: week)",
-            "enum": [
-              "today",
-              "week",
-              "month",
-              "all"
-            ],
+            "enum": ["today", "week", "month", "all"],
             "type": "string"
           }
         },
@@ -1392,11 +1262,7 @@
         "properties": {
           "output_format": {
             "description": "Output format: \"json\" (default), \"markdown\" (tool-specific), or \"toon\" (30-60% fewer tokens on tabular data).",
-            "enum": [
-              "json",
-              "markdown",
-              "toon"
-            ],
+            "enum": ["json", "markdown", "toon"],
             "type": "string"
           },
           "tool": {
@@ -1412,13 +1278,7 @@
           },
           "window": {
             "description": "Time window. \"session\" (default) uses the in-memory ring. \"1h\"/\"24h\"/\"7d\"/\"all\" read from the persistent telemetry DB.",
-            "enum": [
-              "session",
-              "1h",
-              "24h",
-              "7d",
-              "all"
-            ],
+            "enum": ["session", "1h", "24h", "7d", "all"],
             "type": "string"
           }
         },
@@ -1471,12 +1331,7 @@
         "properties": {
           "intent": {
             "description": "Optional intent hint; auto-classified from task if omitted",
-            "enum": [
-              "bugfix",
-              "new_feature",
-              "refactor",
-              "understand"
-            ],
+            "enum": ["bugfix", "new_feature", "refactor", "understand"],
             "type": "string"
           },
           "max_targets": {
@@ -1496,9 +1351,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "task"
-        ],
+        "required": ["task"],
         "type": "object"
       },
       "name": "plan_turn"
@@ -1524,10 +1377,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "tool",
-                "args"
-              ],
+              "required": ["tool", "args"],
               "type": "object"
             },
             "maxItems": 10,
@@ -1535,9 +1385,7 @@
             "type": "array"
           }
         },
-        "required": [
-          "calls"
-        ],
+        "required": ["calls"],
         "type": "object"
       },
       "name": "batch"
