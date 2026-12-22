@@ -39,7 +39,9 @@ function parseArgs(argv) {
     else if (a === '--skip-full-src') out.skipFullSrc = true;
     else if (a === '--keep-tmp') out.keepTmp = true;
     else if (a === '--help' || a === '-h') {
-      console.log('node scripts/bench.mjs [--binary PATH] [--out FILE] [--cold-runs N] [--inc-runs N] [--sync-runs N] [--skip-full-src] [--keep-tmp]');
+      console.log(
+        'node scripts/bench.mjs [--binary PATH] [--out FILE] [--cold-runs N] [--inc-runs N] [--sync-runs N] [--skip-full-src] [--keep-tmp]',
+      );
       process.exit(0);
     } else throw new Error(`unknown arg: ${a}`);
   }
@@ -133,16 +135,25 @@ function summarizeCold(runs) {
     checkpoint_ms: summarize(runs.map((r) => r.timings_ms.checkpoint_ms)),
     peak_rss_bytes: summarize(runs.map((r) => r.peak_rss_bytes)),
     db_main_bytes: summarize(runs.map((r) => r.db_size_after_checkpoint.main_bytes)),
-    db_wal_before_checkpoint_bytes: summarize(runs.map((r) => r.db_size_before_checkpoint.wal_bytes)),
+    db_wal_before_checkpoint_bytes: summarize(
+      runs.map((r) => r.db_size_before_checkpoint.wal_bytes),
+    ),
   };
 }
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rust-parse-poc-bench-'));
 const corpus = path.join(tmp, 'corpus');
-const corpusLog = sh('bash', [path.join(SCRIPT_DIR, 'make-corpus.sh'), REPO_ROOT, corpus]).stdout.trim();
+const corpusLog = sh('bash', [
+  path.join(SCRIPT_DIR, 'make-corpus.sh'),
+  REPO_ROOT,
+  corpus,
+]).stdout.trim();
 const manifestPath = `${corpus}.sha256`;
 const manifest = parseManifest(manifestPath);
-const manifestDigest = crypto.createHash('sha256').update(fs.readFileSync(manifestPath)).digest('hex');
+const manifestDigest = crypto
+  .createHash('sha256')
+  .update(fs.readFileSync(manifestPath))
+  .digest('hex');
 
 const metadata = {
   generated_at: new Date().toISOString(),
@@ -173,7 +184,9 @@ for (let i = 0; i < OPTS.coldRuns; i++) {
   const db = path.join(tmp, `cold-${i}.db`);
   const { json, externalWallMs } = runBinary(['index', '--corpus', corpus, '--db', db]);
   coldRuns.push({ run: i, external_wall_ms: externalWallMs, ...json });
-  console.error(`cold run ${i + 1}/${OPTS.coldRuns}: total=${json.timings_ms.total_ms.toFixed(2)}ms process=${json.timings_ms.process_ms.toFixed(2)}ms wall=${externalWallMs.toFixed(2)}ms rss=${(json.peak_rss_bytes / 1048576).toFixed(2)}MB`);
+  console.error(
+    `cold run ${i + 1}/${OPTS.coldRuns}: total=${json.timings_ms.total_ms.toFixed(2)}ms process=${json.timings_ms.process_ms.toFixed(2)}ms wall=${externalWallMs.toFixed(2)}ms rss=${(json.peak_rss_bytes / 1048576).toFixed(2)}MB`,
+  );
 }
 const coldSummary = summarizeCold(coldRuns);
 const latestCold = coldRuns[coldRuns.length - 1];
@@ -184,10 +197,14 @@ let rssCrosscheck = null;
 try {
   const rssDb = path.join(tmp, 'rss-check.db');
   const t0 = process.hrtime.bigint();
-  const timed = spawnSync('/usr/bin/time', ['-l', OPTS.binary, 'index', '--corpus', corpus, '--db', rssDb], {
-    encoding: 'utf8',
-    maxBuffer: 128 * 1024 * 1024,
-  });
+  const timed = spawnSync(
+    '/usr/bin/time',
+    ['-l', OPTS.binary, 'index', '--corpus', corpus, '--db', rssDb],
+    {
+      encoding: 'utf8',
+      maxBuffer: 128 * 1024 * 1024,
+    },
+  );
   const wall = Number(process.hrtime.bigint() - t0) / 1e6;
   if (timed.status === 0) {
     const json = JSON.parse(timed.stdout);
@@ -239,7 +256,9 @@ for (let i = 0; i < OPTS.incRuns; i++) {
     external_wall_ms: externalWallMs,
     ...json,
   });
-  console.error(`incremental run ${i + 1}/${OPTS.incRuns}: total=${json.timings_ms.total_ms.toFixed(3)}ms process=${json.timings_ms.process_ms.toFixed(3)}ms wall=${externalWallMs.toFixed(3)}ms parse=${json.timings_ms.parse_ms.toFixed(3)}ms persist=${json.timings_ms.persist_ms.toFixed(3)}ms`);
+  console.error(
+    `incremental run ${i + 1}/${OPTS.incRuns}: total=${json.timings_ms.total_ms.toFixed(3)}ms process=${json.timings_ms.process_ms.toFixed(3)}ms wall=${externalWallMs.toFixed(3)}ms parse=${json.timings_ms.parse_ms.toFixed(3)}ms persist=${json.timings_ms.persist_ms.toFixed(3)}ms`,
+  );
 }
 const incrementalSummary = {
   internal_total_ms: summarize(incrementalRuns.map((r) => r.timings_ms.total_ms)),
@@ -270,7 +289,14 @@ if (noopRun.json.changed !== false) throw new Error('noop incremental unexpected
 // Extra one-shot language probes (PHP + JS) to exercise all grammars on write path.
 const extraLanguageProbes = [];
 for (const [label, ext, predicate, probeText] of [
-  ['php', '.php', (f) => f.rel.endsWith('.php') && !fs.readFileSync(path.join(corpus, f.rel), 'utf8').trimEnd().endsWith('?>'), 'function __poc_php_probe(): void {}'],
+  [
+    'php',
+    '.php',
+    (f) =>
+      f.rel.endsWith('.php') &&
+      !fs.readFileSync(path.join(corpus, f.rel), 'utf8').trimEnd().endsWith('?>'),
+    'function __poc_php_probe(): void {}',
+  ],
   ['javascript', '.mjs', (f) => f.rel.endsWith('.mjs'), 'function __poc_js_probe() { return 1; }'],
 ]) {
   try {
@@ -286,9 +312,16 @@ for (const [label, ext, predicate, probeText] of [
       '--file',
       picked.rel,
     ]);
-    extraLanguageProbes.push({ label, target: picked.rel, external_wall_ms: externalWallMs, ...json });
+    extraLanguageProbes.push({
+      label,
+      target: picked.rel,
+      external_wall_ms: externalWallMs,
+      ...json,
+    });
     expectedSymbols = json.verification.db_symbols;
-    console.error(`incremental ${label} probe: changed=${json.changed} total=${json.timings_ms.total_ms.toFixed(3)}ms wall=${externalWallMs.toFixed(3)}ms symbols=${json.symbol_count}`);
+    console.error(
+      `incremental ${label} probe: changed=${json.changed} total=${json.timings_ms.total_ms.toFixed(3)}ms wall=${externalWallMs.toFixed(3)}ms symbols=${json.symbol_count}`,
+    );
   } catch (err) {
     extraLanguageProbes.push({ label, error: String(err) });
   }
@@ -300,7 +333,8 @@ for (const [label, ext, predicate, probeText] of [
 const syncNoChangeRuns = [];
 for (let i = 0; i < OPTS.syncRuns; i++) {
   const { json, externalWallMs } = runBinary(['sync', '--corpus', corpus, '--db', baseDb]);
-  if (json.changed_files !== 0) throw new Error(`sync no-change run ${i} saw ${json.changed_files} changed files`);
+  if (json.changed_files !== 0)
+    throw new Error(`sync no-change run ${i} saw ${json.changed_files} changed files`);
   syncNoChangeRuns.push({ run: i, external_wall_ms: externalWallMs, ...json });
 }
 const syncNoChangeSummary = {
@@ -316,7 +350,8 @@ const syncOneChangeRuns = [];
 for (let i = 0; i < OPTS.syncRuns; i++) {
   appendProbe(incTargetAbs, `export function __poc_sync_probe_${i}(): number { return ${i}; }`);
   const { json, externalWallMs } = runBinary(['sync', '--corpus', corpus, '--db', baseDb]);
-  if (json.changed_files !== 1) throw new Error(`sync 1-change run ${i} saw ${json.changed_files} changed files`);
+  if (json.changed_files !== 1)
+    throw new Error(`sync 1-change run ${i} saw ${json.changed_files} changed files`);
   syncOneChangeRuns.push({ run: i, external_wall_ms: externalWallMs, ...json });
 }
 const syncOneChangeSummary = {
@@ -339,7 +374,13 @@ let fullSrc = null;
 if (!OPTS.skipFullSrc) {
   const fullDir = path.join(tmp, 'full-src');
   fs.mkdirSync(fullDir, { recursive: true });
-  const listOut = sh('bash', ['-lc', `cd ${JSON.stringify(REPO_ROOT)} && find src -type f -name '*.ts' | LC_ALL=C sort`]).stdout.trim().split('\n').filter(Boolean);
+  const listOut = sh('bash', [
+    '-lc',
+    `cd ${JSON.stringify(REPO_ROOT)} && find src -type f -name '*.ts' | LC_ALL=C sort`,
+  ])
+    .stdout.trim()
+    .split('\n')
+    .filter(Boolean);
   for (const rel of listOut) {
     const dest = path.join(fullDir, rel);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
@@ -350,7 +391,9 @@ if (!OPTS.skipFullSrc) {
     const db = path.join(tmp, `full-src-${i}.db`);
     const { json, externalWallMs } = runBinary(['index', '--corpus', fullDir, '--db', db]);
     fullRuns.push({ run: i, external_wall_ms: externalWallMs, ...json });
-    console.error(`full-src cold run ${i + 1}/${OPTS.fullSrcRuns}: files=${json.file_count} total=${json.timings_ms.total_ms.toFixed(1)}ms process=${json.timings_ms.process_ms.toFixed(1)}ms wall=${externalWallMs.toFixed(1)}ms rss=${(json.peak_rss_bytes / 1048576).toFixed(2)}MB`);
+    console.error(
+      `full-src cold run ${i + 1}/${OPTS.fullSrcRuns}: files=${json.file_count} total=${json.timings_ms.total_ms.toFixed(1)}ms process=${json.timings_ms.process_ms.toFixed(1)}ms wall=${externalWallMs.toFixed(1)}ms rss=${(json.peak_rss_bytes / 1048576).toFixed(2)}MB`,
+    );
   }
   fullSrc = {
     file_count: listOut.length,

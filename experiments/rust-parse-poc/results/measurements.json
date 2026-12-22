@@ -1323,9 +1323,7 @@
         "function": 13
       },
       "changed_files": 1,
-      "changed_paths": [
-        "src/indexer/plugins/integration/framework/laravel/migrations.ts"
-      ],
+      "changed_paths": ["src/indexer/plugins/integration/framework/laravel/migrations.ts"],
       "corpus": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/corpus",
       "db": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/cold-4.db",
       "db_size_after_checkpoint": {
@@ -1376,9 +1374,7 @@
         "function": 14
       },
       "changed_files": 1,
-      "changed_paths": [
-        "src/indexer/plugins/integration/framework/laravel/migrations.ts"
-      ],
+      "changed_paths": ["src/indexer/plugins/integration/framework/laravel/migrations.ts"],
       "corpus": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/corpus",
       "db": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/cold-4.db",
       "db_size_after_checkpoint": {
@@ -1429,9 +1425,7 @@
         "function": 15
       },
       "changed_files": 1,
-      "changed_paths": [
-        "src/indexer/plugins/integration/framework/laravel/migrations.ts"
-      ],
+      "changed_paths": ["src/indexer/plugins/integration/framework/laravel/migrations.ts"],
       "corpus": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/corpus",
       "db": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/cold-4.db",
       "db_size_after_checkpoint": {
