@@ -9,7 +9,8 @@ description = "MCP stdio JSON-RPC server and tool implementations for trace-mcp 
 trace-core = { path = "../trace-core" }
 trace-store = { path = "../trace-store" }
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["preserve_order", "float_roundtrip"] }
+sha2.workspace = true
 
 [dev-dependencies]
 trace-parse = { path = "../trace-parse" }

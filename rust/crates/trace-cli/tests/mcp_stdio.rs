@@ -266,7 +266,10 @@ fn mcp_stdio_session_against_real_binary() {
         .iter()
         .map(|t| t["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, vec!["get_outline", "get_symbol", "search"]);
+    assert_eq!(
+        names,
+        vec!["get_outline", "get_symbol", "search", "load_tools"]
+    );
     assert_eq!(tools["result"], read_contract_json("tools_list.json"));
 
     // 4. tools/call get_outline → matches contract snapshot.

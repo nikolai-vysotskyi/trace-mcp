@@ -40,6 +40,10 @@ pub trait Tool: Send + Sync {
     /// JSON Schema for `tools/call` arguments (`inputSchema` on the wire).
     fn input_schema(&self) -> Value;
     fn call(&self, ctx: &ToolContext, args: &Value) -> Result<Value>;
+    /// Whether `output_format: "toon"` is encoded by the server for this tool.
+    fn supports_toon(&self) -> bool {
+        false
+    }
 }
 
 /// Ordered registry of available tools. `tools/list` preserves this order.
@@ -61,6 +65,7 @@ impl ToolRegistry {
                 Box::new(GetOutlineTool),
                 Box::new(GetSymbolTool),
                 Box::new(SearchTool),
+                Box::new(crate::presets::LoadToolsTool),
             ],
         }
     }
@@ -80,20 +85,47 @@ impl ToolRegistry {
         self.tools.iter().map(|t| t.name()).collect()
     }
 
-    /// `tools/list` result payload.
+    /// One `tools/list` entry: metadata, annotations and the always-load stamp.
+    pub fn tool_entry(&self, tool: &dyn Tool) -> Value {
+        let mut entry = Map::new();
+        entry.insert("name".into(), json!(tool.name()));
+        entry.insert("description".into(), json!(tool.description()));
+        entry.insert("inputSchema".into(), tool.input_schema());
+        entry.insert(
+            "annotations".into(),
+            crate::annotations::annotations_for(tool.name()),
+        );
+        if crate::presets::is_always_load_tool(tool.name()) {
+            entry.insert("_meta".into(), json!({ "anthropic/alwaysLoad": true }));
+        }
+        Value::Object(entry)
+    }
+
+    /// `tools/list` result payload (all registered tools).
     pub fn tools_list(&self) -> Value {
+        self.tools_list_filtered(|_| true)
+    }
+
+    /// `tools/list` result payload filtered to the session's advertised surface.
+    pub fn tools_list_filtered(&self, filter: impl Fn(&str) -> bool) -> Value {
         let tools: Vec<Value> = self
             .tools
             .iter()
-            .map(|tool| {
-                json!({
-                    "name": tool.name(),
-                    "description": tool.description(),
-                    "inputSchema": tool.input_schema(),
-                })
-            })
+            .filter(|tool| filter(tool.name()))
+            .map(|tool| self.tool_entry(tool.as_ref()))
             .collect();
         json!({ "tools": tools })
+    }
+
+    /// `load_tools` entry in its response `tools` array (`input_schema` is
+    /// snake_case there, matching TS `runLoadTools`).
+    pub fn load_tools_descriptor(&self, name: &str) -> Option<Value> {
+        let tool = self.get(name)?;
+        Some(json!({
+            "name": tool.name(),
+            "description": tool.description(),
+            "input_schema": tool.input_schema(),
+        }))
     }
 
     /// Dispatch a `tools/call` invocation to the named tool.
@@ -152,11 +184,15 @@ impl Tool for GetOutlineTool {
                 "output_format": {
                     "type": "string",
                     "enum": ["json", "toon", "markdown"],
-                    "description": "\"json\" (default) or \"toon\". \"markdown\" behaves as json here. TOON encoding is not ported yet; the slice answers JSON."
+                    "description": "\"json\" (default) or \"toon\" (lossless, 30-60% fewer tokens). \"markdown\" behaves as json here."
                 }
             },
             "required": ["path"]
         })
+    }
+
+    fn supports_toon(&self) -> bool {
+        true
     }
 
     fn call(&self, ctx: &ToolContext, args: &Value) -> Result<Value> {
@@ -411,11 +447,15 @@ impl Tool for SearchTool {
                 "output_format": {
                     "type": "string",
                     "enum": ["json", "toon", "markdown"],
-                    "description": "\"json\" (default) or \"toon\" (30-60% fewer tokens). TOON encoding is not ported yet; the slice answers JSON."
+                    "description": "\"json\" (default), \"markdown\" (behaves as json here), or \"toon\" (lossless, 30-60% fewer tokens)."
                 }
             },
             "required": ["query"]
         })
+    }
+
+    fn supports_toon(&self) -> bool {
+        true
     }
 
     fn call(&self, ctx: &ToolContext, args: &Value) -> Result<Value> {

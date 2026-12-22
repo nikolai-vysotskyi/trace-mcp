@@ -1,0 +1,58 @@
+{
+  "resources": [
+    {
+      "uri": "project://map",
+      "name": "project-map",
+      "mimeType": "application/json",
+      "description": "Project map (frameworks, stats, structure)"
+    },
+    {
+      "uri": "project://health",
+      "name": "project-health",
+      "mimeType": "application/json",
+      "description": "Index health status"
+    },
+    {
+      "uri": "project://hotspots",
+      "name": "project-hotspots",
+      "mimeType": "application/json",
+      "description": "Top complexity-and-churn risk hotspots (top 20)"
+    },
+    {
+      "uri": "project://god-nodes",
+      "name": "project-god-nodes",
+      "mimeType": "application/json",
+      "description": "Top files by PageRank — most architecturally central code"
+    },
+    {
+      "uri": "project://communities",
+      "name": "project-communities",
+      "mimeType": "application/json",
+      "description": "File-cluster communities (Leiden). Empty until detect_communities has been run."
+    },
+    {
+      "uri": "project://insights",
+      "name": "project-insights",
+      "mimeType": "application/json",
+      "description": "Aggregated narrative report: god files, bridges, hotspots, gaps. Markdown included."
+    },
+    {
+      "uri": "project://dead-code",
+      "name": "project-dead-code",
+      "mimeType": "application/json",
+      "description": "Symbols flagged dead by multi-signal detection (top 50, threshold 0.5)"
+    },
+    {
+      "uri": "project://untested",
+      "name": "project-untested",
+      "mimeType": "application/json",
+      "description": "Public exports with no matching test file"
+    },
+    {
+      "uri": "project://surprises",
+      "name": "project-surprises",
+      "mimeType": "application/json",
+      "description": "Cross-module file edges ranked by how unexpected they look (top 20). Empty until detect_communities has been run."
+    }
+  ]
+}

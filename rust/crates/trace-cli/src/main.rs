@@ -76,6 +76,9 @@ struct ServeArgs {
     /// SQLite database path
     #[arg(long)]
     db: Option<PathBuf>,
+    /// Tool preset (e.g. router, minimal, standard, review, full)
+    #[arg(long)]
+    preset: Option<String>,
 }
 
 #[derive(Args, Debug)]
@@ -173,7 +176,11 @@ fn run(cli: Cli) -> Result<()> {
             }
             // `--stdio` or no transport flag → stdio (matches `trace serve` default for clients).
             let (root, db) = resolve_root_db(args.root, args.db);
-            let server = Server::new(&root, &db)?;
+            let mut options = trace_mcp::ServerOptions::from_env();
+            if let Some(preset) = args.preset {
+                options = options.with_preset(preset);
+            }
+            let server = Server::with_options(&root, &db, options)?;
             eprintln!(
                 "trace-mcp (rust) {} serving MCP over stdio (root: {}, db: {})",
                 env!("CARGO_PKG_VERSION"),

@@ -1,0 +1,421 @@
+{
+  "_source": "@toon-format/toon@4.4.0 encode() on synthetic cases + fixture tool payloads (get_outline_auth.json, search_login.json)",
+  "cases": [
+    {
+      "name": "tabular",
+      "input": [
+        {
+          "a": 1,
+          "b": "x"
+        },
+        {
+          "a": 2,
+          "b": "y"
+        }
+      ],
+      "toon": "[2]{a,b}:\n  1,x\n  2,y"
+    },
+    {
+      "name": "nested",
+      "input": {
+        "items": [
+          {
+            "id": 1,
+            "name": "foo"
+          },
+          {
+            "id": 2,
+            "name": "bar"
+          }
+        ],
+        "total": 2
+      },
+      "toon": "items[2]{id,name}:\n  1,foo\n  2,bar\ntotal: 2"
+    },
+    {
+      "name": "keyed",
+      "input": {
+        "environments": {
+          "production": {
+            "region": "eu-central-1",
+            "replicas": 6,
+            "debug": false
+          },
+          "staging": {
+            "region": "eu-central-1",
+            "replicas": 2,
+            "debug": true
+          }
+        }
+      },
+      "toon": "environments[2:]{region,replicas,debug}:\n  production: eu-central-1,6,false\n  staging: eu-central-1,2,true"
+    },
+    {
+      "name": "primitives",
+      "input": {
+        "alerts": [
+          "frost",
+          "wind"
+        ],
+        "empty": [],
+        "nestedEmpty": {},
+        "nums": [
+          1,
+          2.5,
+          0,
+          1e+21,
+          1e-7
+        ]
+      },
+      "toon": "alerts[2]: frost,wind\nempty: []\nnestedEmpty:\nnums[5]: 1,2.5,0,1e+21,1e-7"
+    },
+    {
+      "name": "list_mode",
+      "input": [
+        {
+          "a": 1,
+          "b": {
+            "x": 1,
+            "y": 2
+          }
+        },
+        {
+          "c": [
+            1,
+            2,
+            3
+          ]
+        },
+        {},
+        [
+          1,
+          2
+        ],
+        "plain",
+        null,
+        true
+      ],
+      "toon": "[7]:\n  - a: 1\n    b:\n      x: 1\n      y: 2\n  - c[3]: 1,2,3\n  -\n  - [2]: 1,2\n  - plain\n  - null\n  - true"
+    },
+    {
+      "name": "arrays_of_arrays",
+      "input": {
+        "grid": [
+          [
+            1,
+            2
+          ],
+          [
+            3,
+            4
+          ]
+        ]
+      },
+      "toon": "grid[2]:\n  - [2]: 1,2\n  - [2]: 3,4"
+    },
+    {
+      "name": "nested_groups",
+      "input": {
+        "rows": [
+          {
+            "id": 1,
+            "meta": {
+              "a": "x",
+              "b": 2
+            }
+          },
+          {
+            "id": 2,
+            "meta": {
+              "a": "y",
+              "b": 3
+            }
+          }
+        ]
+      },
+      "toon": "rows[2]{id,meta{a,b}}:\n  1,x,2\n  2,y,3"
+    },
+    {
+      "name": "escaping",
+      "input": {
+        "true": "false",
+        "bad key": "x",
+        "safe": "ok",
+        "quoted": "has,comma",
+        "colon": "a:b",
+        "nl": "a\nb",
+        "ctrl": "a\u0001b",
+        "numlike": "007",
+        "space": " x",
+        "dash": "-x",
+        "hash": "#x",
+        "bracket": "[x]",
+        "quote": "x\"y",
+        "backslash": "x\\y"
+      },
+      "toon": "true: \"false\"\n\"bad key\": x\nsafe: ok\nquoted: \"has,comma\"\ncolon: \"a:b\"\nnl: \"a\\nb\"\nctrl: \"a\\u0001b\"\nnumlike: \"007\"\nspace: \" x\"\ndash: \"-x\"\nhash: \"#x\"\nbracket: \"[x]\"\nquote: \"x\\\"y\"\nbackslash: \"x\\\\y\""
+    },
+    {
+      "name": "deep",
+      "input": {
+        "a": {
+          "b": {
+            "c": {
+              "d": [
+                {
+                  "e": 1,
+                  "f": "g"
+                },
+                {
+                  "e": 2,
+                  "f": "h"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "toon": "a:\n  b:\n    c:\n      d[2]{e,f}:\n        1,g\n        2,h"
+    },
+    {
+      "name": "list_first_nested",
+      "input": [
+        {
+          "items": [
+            {
+              "id": 1,
+              "n": "a"
+            },
+            {
+              "id": 2,
+              "n": "b"
+            }
+          ],
+          "name": "x"
+        },
+        {
+          "items": [
+            {
+              "id": 3,
+              "n": "c"
+            },
+            {
+              "id": 4,
+              "n": "d"
+            }
+          ],
+          "name": "y"
+        }
+      ],
+      "toon": "[2]:\n  - items[2]{id,n}:\n      1,a\n      2,b\n    name: x\n  - items[2]{id,n}:\n      3,c\n      4,d\n    name: y"
+    },
+    {
+      "name": "mixed_numbers",
+      "input": {
+        "ints": [
+          -1,
+          0,
+          1,
+          42
+        ],
+        "floats": [
+          0.1,
+          0.25,
+          1,
+          2.5,
+          123456789.12345679
+        ],
+        "exps": [
+          100000000000000000000,
+          1e+21,
+          0.000001,
+          1e-7,
+          1.5e-7
+        ]
+      },
+      "toon": "ints[4]: -1,0,1,42\nfloats[5]: 0.1,0.25,1,2.5,123456789.12345679\nexps[5]: 100000000000000000000,1e+21,0.000001,1e-7,1.5e-7"
+    },
+    {
+      "name": "root_string",
+      "input": "hello",
+      "toon": "hello"
+    },
+    {
+      "name": "root_primitive_null",
+      "input": null,
+      "toon": "null"
+    },
+    {
+      "name": "root_empty_array",
+      "input": [],
+      "toon": "[]"
+    },
+    {
+      "name": "root_empty_object",
+      "input": {},
+      "toon": ""
+    },
+    {
+      "name": "booleans",
+      "input": {
+        "t": true,
+        "f": false,
+        "n": null
+      },
+      "toon": "t: true\nf: false\nn: null"
+    },
+    {
+      "name": "bom",
+      "input": "﻿hello",
+      "toon": "\"﻿hello\""
+    },
+    {
+      "name": "get_outline_auth",
+      "input": {
+        "path": "src/auth.ts",
+        "language": "typescript",
+        "symbols": [
+          {
+            "symbolId": "src/auth.ts::User#interface",
+            "name": "User",
+            "kind": "interface",
+            "fqn": "User",
+            "signature": "interface User",
+            "lineStart": 5,
+            "lineEnd": 9
+          },
+          {
+            "symbolId": "src/auth.ts::UserId#type",
+            "name": "UserId",
+            "kind": "type",
+            "fqn": "UserId",
+            "signature": "type UserId = string",
+            "lineStart": 11,
+            "lineEnd": 11
+          },
+          {
+            "symbolId": "src/auth.ts::Role#enum",
+            "name": "Role",
+            "kind": "enum",
+            "fqn": "Role",
+            "signature": "enum Role",
+            "lineStart": 13,
+            "lineEnd": 16
+          },
+          {
+            "symbolId": "src/auth.ts::MAX_ATTEMPTS#variable",
+            "name": "MAX_ATTEMPTS",
+            "kind": "variable",
+            "fqn": "MAX_ATTEMPTS",
+            "signature": "const MAX_ATTEMPTS = 5",
+            "lineStart": 18,
+            "lineEnd": 18
+          },
+          {
+            "symbolId": "src/auth.ts::AuthService#class",
+            "name": "AuthService",
+            "kind": "class",
+            "fqn": "AuthService",
+            "signature": "class AuthService implements TokenSource",
+            "lineStart": 23,
+            "lineEnd": 51
+          },
+          {
+            "symbolId": "src/auth.ts::AuthService::login#method",
+            "name": "login",
+            "kind": "method",
+            "fqn": "AuthService.login",
+            "signature": "async login(email: string, password: string): Promise<User | null>",
+            "lineStart": 26,
+            "lineEnd": 34
+          },
+          {
+            "symbolId": "src/auth.ts::AuthService::logout#method",
+            "name": "logout",
+            "kind": "method",
+            "fqn": "AuthService.logout",
+            "signature": "logout(userId: UserId): void",
+            "lineStart": 36,
+            "lineEnd": 38
+          },
+          {
+            "symbolId": "src/auth.ts::AuthService::findUser#method",
+            "name": "findUser",
+            "kind": "method",
+            "fqn": "AuthService.findUser",
+            "signature": "private async findUser(email: string): Promise<User | null>",
+            "lineStart": 40,
+            "lineEnd": 42
+          },
+          {
+            "symbolId": "src/auth.ts::AuthService::checkPassword#method",
+            "name": "checkPassword",
+            "kind": "method",
+            "fqn": "AuthService.checkPassword",
+            "signature": "private checkPassword(user: User, password: string): boolean",
+            "lineStart": 44,
+            "lineEnd": 46
+          },
+          {
+            "symbolId": "src/auth.ts::AuthService::clearSession#method",
+            "name": "clearSession",
+            "kind": "method",
+            "fqn": "AuthService.clearSession",
+            "signature": "private clearSession(userId: UserId): void",
+            "lineStart": 48,
+            "lineEnd": 50
+          },
+          {
+            "symbolId": "src/auth.ts::normalizeEmail#function",
+            "name": "normalizeEmail",
+            "kind": "function",
+            "fqn": "normalizeEmail",
+            "signature": "function normalizeEmail(email: string): string",
+            "lineStart": 53,
+            "lineEnd": 55
+          },
+          {
+            "symbolId": "src/auth.ts::verify#function",
+            "name": "verify",
+            "kind": "function",
+            "fqn": "verify",
+            "signature": "const verify = (token: string): boolean => verifyToken(token)",
+            "lineStart": 57,
+            "lineEnd": 57
+          },
+          {
+            "symbolId": "src/auth.ts::createAuthService#function",
+            "name": "createAuthService",
+            "kind": "function",
+            "fqn": "createAuthService",
+            "signature": "function createAuthService(): AuthService",
+            "lineStart": 59,
+            "lineEnd": 61
+          }
+        ]
+      },
+      "toon": "path: src/auth.ts\nlanguage: typescript\nsymbols[13]{symbolId,name,kind,fqn,signature,lineStart,lineEnd}:\n  \"src/auth.ts::User#interface\",User,interface,User,interface User,5,9\n  \"src/auth.ts::UserId#type\",UserId,type,UserId,type UserId = string,11,11\n  \"src/auth.ts::Role#enum\",Role,enum,Role,enum Role,13,16\n  \"src/auth.ts::MAX_ATTEMPTS#variable\",MAX_ATTEMPTS,variable,MAX_ATTEMPTS,const MAX_ATTEMPTS = 5,18,18\n  \"src/auth.ts::AuthService#class\",AuthService,class,AuthService,class AuthService implements TokenSource,23,51\n  \"src/auth.ts::AuthService::login#method\",login,method,AuthService.login,\"async login(email: string, password: string): Promise<User | null>\",26,34\n  \"src/auth.ts::AuthService::logout#method\",logout,method,AuthService.logout,\"logout(userId: UserId): void\",36,38\n  \"src/auth.ts::AuthService::findUser#method\",findUser,method,AuthService.findUser,\"private async findUser(email: string): Promise<User | null>\",40,42\n  \"src/auth.ts::AuthService::checkPassword#method\",checkPassword,method,AuthService.checkPassword,\"private checkPassword(user: User, password: string): boolean\",44,46\n  \"src/auth.ts::AuthService::clearSession#method\",clearSession,method,AuthService.clearSession,\"private clearSession(userId: UserId): void\",48,50\n  \"src/auth.ts::normalizeEmail#function\",normalizeEmail,function,normalizeEmail,\"function normalizeEmail(email: string): string\",53,55\n  \"src/auth.ts::verify#function\",verify,function,verify,\"const verify = (token: string): boolean => verifyToken(token)\",57,57\n  \"src/auth.ts::createAuthService#function\",createAuthService,function,createAuthService,\"function createAuthService(): AuthService\",59,61"
+    },
+    {
+      "name": "search_login",
+      "input": {
+        "items": [
+          {
+            "symbol_id": "src/auth.ts::AuthService::login#method",
+            "name": "login",
+            "kind": "method",
+            "fqn": "AuthService.login",
+            "signature": "async login(email: string, password: string): Promise<User | null>",
+            "summary": null,
+            "file": "src/auth.ts",
+            "line": 26,
+            "score": 4.5756
+          }
+        ],
+        "total": 1,
+        "search_mode": "single"
+      },
+      "toon": "items[1]{symbol_id,name,kind,fqn,signature,summary,file,line,score}:\n  \"src/auth.ts::AuthService::login#method\",login,method,AuthService.login,\"async login(email: string, password: string): Promise<User | null>\",null,src/auth.ts,26,4.5756\ntotal: 1\nsearch_mode: single"
+    }
+  ]
+}

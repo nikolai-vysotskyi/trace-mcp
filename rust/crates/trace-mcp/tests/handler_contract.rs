@@ -123,7 +123,10 @@ fn tools_list_matches_contract_snapshot() {
         .iter()
         .map(|t| t["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, vec!["get_outline", "get_symbol", "search"]);
+    assert_eq!(
+        names,
+        vec!["get_outline", "get_symbol", "search", "load_tools"]
+    );
     for tool in result["tools"].as_array().unwrap() {
         assert!(tool["description"].as_str().unwrap().len() > 40);
         assert_eq!(tool["inputSchema"]["type"], "object");
@@ -452,13 +455,19 @@ fn jsonrpc_protocol_errors_and_misc_methods() {
     );
     assert_eq!(response["result"]["isError"], true);
 
-    // Resources / prompts stubs keep clients that probe them happy.
+    // Resources and prompts are served from the real registries (WP-G).
     let resources = request(&server, 12, "resources/list", Value::Null);
-    assert_eq!(resources["result"], json!({ "resources": [] }));
+    assert_eq!(
+        resources["result"],
+        read_contract_json("g_resources_list.json")
+    );
     let templates = request(&server, 13, "resources/templates/list", Value::Null);
-    assert_eq!(templates["result"], json!({ "resourceTemplates": [] }));
+    assert_eq!(
+        templates["result"],
+        read_contract_json("g_resource_templates_list.json")
+    );
     let prompts = request(&server, 14, "prompts/list", Value::Null);
-    assert_eq!(prompts["result"], json!({ "prompts": [] }));
+    assert_eq!(prompts["result"]["prompts"].as_array().unwrap().len(), 6);
 
     // Request without method → -32600.
     let invalid = server

@@ -1,183 +1,271 @@
 {
   "tools": [
     {
+      "name": "get_outline",
       "description": "Get all symbols for a file (signatures only, no bodies) — cheaper than Read for understanding a file before editing. Follow up with get_symbol to read one symbol's source. `nested: true` expands large top-level symbols (default ≥100 LOC) into inner declarations, each carrying `parentId` + `depth` (max 3). Accepts project-relative or absolute file paths. For files in other registered projects, use call_project_tool. Read-only. Returns JSON: { path, language, symbols: [{ symbolId, name, kind, signature, lineStart, lineEnd, parentId?, depth? }] }. Supports `output_format: \"toon\"`.",
       "inputSchema": {
+        "type": "object",
         "properties": {
-          "detail_level": {
-            "description": "Response detail level; minimal returns { name, kind, line } per symbol",
-            "enum": ["minimal", "medium", "full"],
-            "type": "string"
+          "path": {
+            "type": "string",
+            "maxLength": 512,
+            "description": "Relative file path from project root (or absolute path)"
           },
-          "min_loc_for_nesting": {
-            "description": "Minimum (line_end - line_start) for a top-level symbol to be expanded when nested=true. Default 100.",
-            "maximum": 10000,
-            "minimum": 10,
-            "type": "integer"
+          "detail_level": {
+            "type": "string",
+            "enum": [
+              "minimal",
+              "medium",
+              "full"
+            ],
+            "description": "Response detail level; minimal returns { name, kind, line } per symbol"
           },
           "nested": {
-            "description": "Walk the body of each top-level symbol past min_loc_for_nesting and emit inner declarations as extra rows carrying `parentId` + `depth`. Default false. (Not ported in the Rust slice.)",
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Walk the body of each top-level symbol past min_loc_for_nesting and emit inner declarations as extra rows carrying `parentId` + `depth`. Default false. (Not ported in the Rust slice.)"
+          },
+          "min_loc_for_nesting": {
+            "type": "integer",
+            "minimum": 10,
+            "maximum": 10000,
+            "description": "Minimum (line_end - line_start) for a top-level symbol to be expanded when nested=true. Default 100."
           },
           "output_format": {
-            "description": "\"json\" (default) or \"toon\". \"markdown\" behaves as json here. TOON encoding is not ported yet; the slice answers JSON.",
-            "enum": ["json", "toon", "markdown"],
-            "type": "string"
-          },
-          "path": {
-            "description": "Relative file path from project root (or absolute path)",
-            "maxLength": 512,
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "json",
+              "toon",
+              "markdown"
+            ],
+            "description": "\"json\" (default) or \"toon\" (lossless, 30-60% fewer tokens). \"markdown\" behaves as json here."
           }
         },
-        "required": ["path"],
-        "type": "object"
+        "required": [
+          "path"
+        ]
       },
-      "name": "get_outline"
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "_meta": {
+        "anthropic/alwaysLoad": true
+      }
     },
     {
+      "name": "get_symbol",
       "description": "Look up a symbol by symbol_id or FQN and return its source code. Use instead of Read when you need one specific function/class/method — returns only the symbol, not the whole file. For multiple symbols at once, prefer get_context_bundle. Read-only. Returns JSON: { symbol_id, name, kind, fqn, signature, file, line_start, line_end, source }.",
       "inputSchema": {
+        "type": "object",
         "properties": {
-          "fqn": {
-            "description": "The fully qualified name to look up",
-            "maxLength": 512,
+          "symbol_id": {
+            "type": "string",
             "minLength": 1,
-            "type": "string"
+            "maxLength": 512,
+            "description": "The symbol_id to look up"
+          },
+          "fqn": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512,
+            "description": "The fully qualified name to look up"
           },
           "max_lines": {
-            "description": "Truncate source to this many lines (omit for full source)",
-            "maximum": 10000,
+            "type": "integer",
             "minimum": 1,
-            "type": "integer"
-          },
-          "symbol_id": {
-            "description": "The symbol_id to look up",
-            "maxLength": 512,
-            "minLength": 1,
-            "type": "string"
+            "maximum": 10000,
+            "description": "Truncate source to this many lines (omit for full source)"
           },
           "verify_against_git": {
-            "description": "Compare the indexed source against the current git HEAD slice; mismatches set `git_mismatch: true` in the response. (Accepted but skipped in the Rust slice: git verification not ported yet.)",
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Compare the indexed source against the current git HEAD slice; mismatches set `git_mismatch: true` in the response. (Accepted but skipped in the Rust slice: git verification not ported yet.)"
           }
-        },
-        "type": "object"
+        }
       },
-      "name": "get_symbol"
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "_meta": {
+        "anthropic/alwaysLoad": true
+      }
     },
     {
+      "name": "search",
       "description": "Search symbols by name, kind, or text. Use instead of Grep for functions, classes, methods, variables. For raw text/comment search use search_text; for references to a known symbol use find_usages. Read-only. Returns JSON: { items: [{ symbol_id, name, kind, fqn, signature, file, line, score }], total, search_mode } — mode-specific shape when mode!=single. Supports `output_format: \"toon\"`.",
       "inputSchema": {
+        "type": "object",
         "properties": {
-          "decorator": {
-            "description": "Filter to symbols carrying this decorator/annotation/attribute (not ported in the Rust slice)",
-            "maxLength": 256,
-            "type": "string"
-          },
-          "detail_level": {
-            "description": "Response detail level; minimal compacts items to { name, kind, file, line }",
-            "enum": ["minimal", "medium", "full"],
-            "type": "string"
-          },
-          "drill_from": {
-            "description": "[mode=\"drill\"] File path or symbol_id to restrict results to.",
-            "maxLength": 512,
-            "type": "string"
-          },
-          "extends": {
-            "description": "Filter to classes/interfaces extending this name (not ported in the Rust slice)",
-            "maxLength": 256,
-            "type": "string"
-          },
-          "file_pattern": {
-            "description": "Filter by file path pattern",
-            "maxLength": 512,
-            "type": "string"
-          },
-          "fusion": {
-            "description": "Enable Signal Fusion — WRR ranking across lexical, structural, similarity, and identity channels.",
-            "type": "boolean"
-          },
-          "fuzzy": {
-            "description": "Typo-tolerant search. Auto-enabled when exact search returns 0 results. (Fuzzy matching not ported in the Rust slice.)",
-            "type": "boolean"
-          },
-          "fuzzy_threshold": {
-            "description": "[fuzzy] Min trigram similarity (default 0.3)",
-            "maximum": 1,
-            "minimum": 0,
-            "type": "number"
-          },
-          "implements": {
-            "description": "Filter to classes implementing this interface (not ported in the Rust slice)",
-            "maxLength": 256,
-            "type": "string"
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "description": "Search query"
           },
           "kind": {
-            "description": "Filter by symbol kind (class, method, function, etc.)",
+            "type": "string",
             "maxLength": 64,
-            "type": "string"
+            "description": "Filter by symbol kind (class, method, function, etc.)"
           },
           "language": {
-            "description": "Filter by language",
+            "type": "string",
             "maxLength": 64,
-            "type": "string"
+            "description": "Filter by language"
           },
-          "limit": {
-            "description": "Max results (default 20)",
-            "maximum": 500,
-            "minimum": 1,
-            "type": "integer"
+          "file_pattern": {
+            "type": "string",
+            "maxLength": 512,
+            "description": "Filter by file path pattern"
+          },
+          "implements": {
+            "type": "string",
+            "maxLength": 256,
+            "description": "Filter to classes implementing this interface (not ported in the Rust slice)"
+          },
+          "extends": {
+            "type": "string",
+            "maxLength": 256,
+            "description": "Filter to classes/interfaces extending this name (not ported in the Rust slice)"
+          },
+          "decorator": {
+            "type": "string",
+            "maxLength": 256,
+            "description": "Filter to symbols carrying this decorator/annotation/attribute (not ported in the Rust slice)"
+          },
+          "fuzzy": {
+            "type": "boolean",
+            "description": "Typo-tolerant search. Auto-enabled when exact search returns 0 results. (Fuzzy matching not ported in the Rust slice.)"
+          },
+          "fuzzy_threshold": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "[fuzzy] Min trigram similarity (default 0.3)"
           },
           "max_edit_distance": {
-            "description": "[fuzzy] Max edit distance (default 3)",
-            "maximum": 10,
+            "type": "integer",
             "minimum": 1,
-            "type": "integer"
-          },
-          "mode": {
-            "description": "single (default): top-K. tiered: high/medium/low buckets. drill: scoped to drill_from. flat: raw FTS. get: exact lookup. Omit to auto-pick. (Rust slice supports single and flat.)",
-            "enum": ["single", "tiered", "drill", "flat", "get"],
-            "type": "string"
-          },
-          "offset": {
-            "description": "Offset for pagination",
-            "maximum": 50000,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "output_format": {
-            "description": "\"json\" (default) or \"toon\" (30-60% fewer tokens). TOON encoding is not ported yet; the slice answers JSON.",
-            "enum": ["json", "toon", "markdown"],
-            "type": "string"
-          },
-          "query": {
-            "description": "Search query",
-            "maxLength": 500,
-            "minLength": 1,
-            "type": "string"
-          },
-          "retriever": {
-            "description": "Run one named retrieval algorithm instead of the mode dispatcher. (Not ported in the Rust slice.)",
-            "type": "string"
+            "maximum": 10,
+            "description": "[fuzzy] Max edit distance (default 3)"
           },
           "semantic": {
-            "description": "auto (default): hybrid if AI available. on: force hybrid. off: lexical-only. only: pure vector. Non-\"off\" needs an AI provider. (Rust slice: lexical only; auto behaves as off.)",
-            "enum": ["auto", "on", "off", "only"],
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "auto",
+              "on",
+              "off",
+              "only"
+            ],
+            "description": "auto (default): hybrid if AI available. on: force hybrid. off: lexical-only. only: pure vector. Non-\"off\" needs an AI provider. (Rust slice: lexical only; auto behaves as off.)"
           },
           "semantic_weight": {
-            "description": "[semantic] 0 = lexical only, 0.5 = balanced (default), 1 = vector only.",
-            "maximum": 1,
+            "type": "number",
             "minimum": 0,
-            "type": "number"
+            "maximum": 1,
+            "description": "[semantic] 0 = lexical only, 0.5 = balanced (default), 1 = vector only."
+          },
+          "fusion": {
+            "type": "boolean",
+            "description": "Enable Signal Fusion — WRR ranking across lexical, structural, similarity, and identity channels."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500,
+            "description": "Max results (default 20)"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 50000,
+            "description": "Offset for pagination"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "single",
+              "tiered",
+              "drill",
+              "flat",
+              "get"
+            ],
+            "description": "single (default): top-K. tiered: high/medium/low buckets. drill: scoped to drill_from. flat: raw FTS. get: exact lookup. Omit to auto-pick. (Rust slice supports single and flat.)"
+          },
+          "drill_from": {
+            "type": "string",
+            "maxLength": 512,
+            "description": "[mode=\"drill\"] File path or symbol_id to restrict results to."
+          },
+          "retriever": {
+            "type": "string",
+            "description": "Run one named retrieval algorithm instead of the mode dispatcher. (Not ported in the Rust slice.)"
+          },
+          "detail_level": {
+            "type": "string",
+            "enum": [
+              "minimal",
+              "medium",
+              "full"
+            ],
+            "description": "Response detail level; minimal compacts items to { name, kind, file, line }"
+          },
+          "output_format": {
+            "type": "string",
+            "enum": [
+              "json",
+              "toon",
+              "markdown"
+            ],
+            "description": "\"json\" (default), \"markdown\" (behaves as json here), or \"toon\" (lossless, 30-60% fewer tokens)."
           }
         },
-        "required": ["query"],
-        "type": "object"
+        "required": [
+          "query"
+        ]
       },
-      "name": "search"
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "_meta": {
+        "anthropic/alwaysLoad": true
+      }
+    },
+    {
+      "name": "load_tools",
+      "description": "Load tools this session's preset deferred, by preset name and/or explicit tool names. Call with no arguments to list what is deferred. Emits notifications/tools/list_changed and returns the loaded tools' schemas, so they are usable even if your client ignores that notification (call them through `batch`). Returns JSON: { loaded, already_loaded, unknown, blocked, tools, hint }.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "preset": {
+            "description": "Preset whose members to load (minimal, standard, review, architecture, full). \"full\" loads everything deferred.",
+            "type": "string",
+            "maxLength": 64
+          },
+          "tools": {
+            "description": "Explicit tool names to load. Unions with `preset` when both are given.",
+            "maxItems": 200,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
     }
   ]
 }

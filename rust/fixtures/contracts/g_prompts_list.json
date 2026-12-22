@@ -1,0 +1,83 @@
+{
+  "prompts": [
+    {
+      "name": "review",
+      "description": "Comprehensive PR review: changed files impact, blast radius, test gaps, architecture check",
+      "arguments": [
+        {
+          "name": "branch",
+          "description": "Feature branch name (compared against HEAD~N or base)",
+          "required": true
+        },
+        {
+          "name": "base",
+          "description": "Base branch or ref (default: HEAD~1)",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "onboard",
+      "description": "New developer orientation: project map, architecture, key modules, entry points",
+      "arguments": []
+    },
+    {
+      "name": "debug",
+      "description": "Debug workflow: trace execution path, find related code, identify failure points",
+      "arguments": [
+        {
+          "name": "description",
+          "description": "Description of the bug or failing behavior",
+          "required": true
+        },
+        {
+          "name": "endpoint",
+          "description": "API endpoint or route (if applicable)",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "architecture",
+      "description": "Architecture health check: coupling, cycles, tech debt, hotspots, prediction",
+      "arguments": []
+    },
+    {
+      "name": "pre-merge",
+      "description": "Pre-merge safety checklist: blast radius, dead code, rename safety, test gaps",
+      "arguments": [
+        {
+          "name": "branch",
+          "description": "Branch to check before merging",
+          "required": true
+        },
+        {
+          "name": "base",
+          "description": "Base branch (default: main)",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "state",
+      "description": "SKILL.state protocol: seed a linear-context task state and run the action/patch loop",
+      "arguments": [
+        {
+          "name": "goal",
+          "description": "What the task has to achieve",
+          "required": true
+        },
+        {
+          "name": "task_id",
+          "description": "State id to write under (default: derived from goal)",
+          "required": false
+        },
+        {
+          "name": "steps",
+          "description": "Comma-separated initial plan steps",
+          "required": false
+        }
+      ]
+    }
+  ]
+}
