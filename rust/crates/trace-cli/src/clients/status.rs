@@ -259,9 +259,16 @@ fn js_truthy(value: Option<&Value>) -> bool {
 }
 
 fn top_key_has_trace(content: &Value, top_key: &str) -> bool {
+    // Mirrors `servers?.["trace"] ?? servers?.["trace-mcp"]` (nullish, not
+    // truthy): a present-but-null `trace` falls back to the legacy key, while
+    // `false`/`""` remain selected and grade falsy.
     let servers = content.get(top_key);
-    let trace = servers.and_then(|s| s.get(MCP_KEY));
-    let legacy = servers.and_then(|s| s.get(LEGACY_MCP_KEY));
+    let trace = servers
+        .and_then(|s| s.get(MCP_KEY))
+        .filter(|v| !v.is_null());
+    let legacy = servers
+        .and_then(|s| s.get(LEGACY_MCP_KEY))
+        .filter(|v| !v.is_null());
     js_truthy(trace.or(legacy))
 }
 

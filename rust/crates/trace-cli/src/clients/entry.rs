@@ -434,11 +434,17 @@ pub fn opencode_entry_matches(content: &Value, expected: &Value) -> bool {
     if obj.get("type").and_then(Value::as_str) != exp.get("type").and_then(Value::as_str) {
         return false;
     }
-    let cur_command = obj.get("command").cloned().unwrap_or(Value::Array(vec![]));
+    let cur_command = match obj.get("command") {
+        None | Some(Value::Null) => Value::Array(vec![]),
+        Some(value) => value.clone(),
+    };
     if !js_value_equal(&cur_command, exp.get("command").unwrap_or(&Value::Null)) {
         return false;
     }
-    let cur_enabled = obj.get("enabled").cloned().unwrap_or(json!(true));
+    let cur_enabled = match obj.get("enabled") {
+        None | Some(Value::Null) => json!(true),
+        Some(value) => value.clone(),
+    };
     if cur_enabled != exp.get("enabled").cloned().unwrap_or(json!(true)) {
         return false;
     }
@@ -469,11 +475,17 @@ pub fn pinpoint_opencode_entry_drift(content: &Value, expected: &Value) -> &'sta
     if obj.get("type").and_then(Value::as_str) != exp.get("type").and_then(Value::as_str) {
         return "type";
     }
-    let cur_command = obj.get("command").cloned().unwrap_or(Value::Array(vec![]));
+    let cur_command = match obj.get("command") {
+        None | Some(Value::Null) => Value::Array(vec![]),
+        Some(value) => value.clone(),
+    };
     if !js_value_equal(&cur_command, exp.get("command").unwrap_or(&Value::Null)) {
         return "command";
     }
-    let cur_enabled = obj.get("enabled").cloned().unwrap_or(json!(true));
+    let cur_enabled = match obj.get("enabled") {
+        None | Some(Value::Null) => json!(true),
+        Some(value) => value.clone(),
+    };
     if cur_enabled != exp.get("enabled").cloned().unwrap_or(json!(true)) {
         return "enabled";
     }
@@ -529,17 +541,69 @@ fn strip_toml_quoted(raw: &str) -> Option<&str> {
     }
 }
 
+/// Parse one TOML string token (`"..."` basic string with escapes, or `'...'`
+/// literal string with no escape processing). Returns the decoded value and the
+/// remaining text after the closing quote.
+fn parse_toml_string(input: &str) -> Option<(String, &str)> {
+    let s = input.trim_start();
+    let quote = s.chars().next()?;
+    if quote != '"' && quote != '\'' {
+        return None;
+    }
+    let mut idx = 1usize;
+    let mut out = String::new();
+    while idx < s.len() {
+        let ch = s[idx..].chars().next()?;
+        if ch == quote {
+            return Some((out, &s[idx + ch.len_utf8()..]));
+        }
+        if quote == '\'' {
+            // Literal strings: no escapes, raw content until the next quote.
+            out.push(ch);
+            idx += ch.len_utf8();
+            continue;
+        }
+        if ch == '\\' {
+            let after = &s[idx + 1..];
+            let esc = after.chars().next()?;
+            idx += 1 + esc.len_utf8();
+            match esc {
+                '"' => out.push('"'),
+                '\\' => out.push('\\'),
+                'b' => out.push('\u{8}'),
+                't' => out.push('\t'),
+                'n' => out.push('\n'),
+                'f' => out.push('\u{c}'),
+                'r' => out.push('\r'),
+                'e' => out.push('\u{1b}'),
+                'u' | 'U' => {
+                    let n = if esc == 'u' { 4 } else { 8 };
+                    let hex = s.get(idx..idx + n)?;
+                    if !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+                        return None;
+                    }
+                    let code = u32::from_str_radix(hex, 16).ok()?;
+                    out.push(char::from_u32(code)?);
+                    idx += n;
+                }
+                // Unknown escape: treat the value as unparseable so callers do
+                // not mistake a truncated/garbled string for a match.
+                _ => return None,
+            }
+            continue;
+        }
+        out.push(ch);
+        idx += ch.len_utf8();
+    }
+    None
+}
+
 fn parse_toml_key_string(line: &str, key: &str) -> Option<String> {
     let rest = line.trim_start().strip_prefix(key)?;
     let rest = rest.trim_start();
     let rest = rest.strip_prefix('=')?.trim_start();
-    let quote = rest.chars().next()?;
-    if quote != '"' && quote != '\'' {
-        return None;
-    }
-    let after = &rest[1..];
-    let end = after.find(quote)?;
-    Some(after[..end].to_string())
+    let (value, _after) = parse_toml_string(rest)?;
+    Some(value)
 }
 
 fn parse_toml_args(line: &str) -> Option<Vec<String>> {
@@ -547,22 +611,62 @@ fn parse_toml_args(line: &str) -> Option<Vec<String>> {
     let rest = rest.trim_start();
     let rest = rest.strip_prefix('=')?.trim_start();
     let rest = rest.strip_prefix('[')?;
-    let close = rest.rfind(']')?;
-    let inner = &rest[..close];
     let mut items = Vec::new();
-    for raw in inner.split(',') {
-        let s = raw.trim();
-        if s.is_empty() {
+    let mut i = 0usize;
+    let mut closed = false;
+    while i < rest.len() {
+        let slice = &rest[i..];
+        let trimmed = slice.trim_start();
+        i += slice.len() - trimmed.len();
+        if i >= rest.len() {
+            break;
+        }
+        let ch = rest[i..].chars().next()?;
+        if ch == ']' {
+            closed = true;
+            break;
+        }
+        if ch == ',' {
+            i += 1;
             continue;
         }
-        let unquoted = if (s.starts_with('"') && s.ends_with('"') && s.len() >= 2)
-            || (s.starts_with('\'') && s.ends_with('\'') && s.len() >= 2)
-        {
-            &s[1..s.len() - 1]
+        if ch == '"' || ch == '\'' {
+            let (value, after) = parse_toml_string(&rest[i..])?;
+            items.push(value);
+            i = rest.len() - after.len();
         } else {
-            s
-        };
-        items.push(unquoted.to_string());
+            // Bare value (non-string): take up to the next comma/bracket/comment.
+            let end = rest[i..]
+                .find([',', ']', '#'])
+                .map(|rel| i + rel)
+                .unwrap_or(rest.len());
+            let raw = rest[i..end].trim();
+            if !raw.is_empty() {
+                items.push(raw.to_string());
+            }
+            i = end;
+            continue;
+        }
+        // Skip whitespace after a quoted token; next separator must be , or ].
+        let slice = &rest[i..];
+        let trimmed = slice.trim_start();
+        i += slice.len() - trimmed.len();
+        if i < rest.len() {
+            let next = rest[i..].chars().next()?;
+            if next == ',' {
+                i += 1;
+            } else if next == ']' {
+                closed = true;
+                break;
+            } else if next == '#' {
+                break;
+            } else {
+                return None;
+            }
+        }
+    }
+    if !closed {
+        return None;
     }
     Some(items)
 }
@@ -791,5 +895,74 @@ mod tests {
         assert!(codex_entry_matches(no_env, &expected));
         let legacy = format!("{no_env}\n[mcp_servers.trace-mcp]\ncommand = \"x\"\n");
         assert_eq!(pinpoint_codex_entry_drift(&legacy, &expected), "legacy-key");
+    }
+    #[test]
+    fn codex_toml_round_trips_escaped_windows_paths_and_quotes() {
+        let command = r"C:\Users\Test\trace.exe".to_string();
+        let cwd = r"C:\work\project".to_string();
+        let entry = McpServerEntry {
+            kind: None,
+            command: command.clone(),
+            args: vec!["serve".into(), "a,b".into(), "say \"hi\"".into()],
+            cwd: Some(cwd.clone()),
+            env: None,
+            always_load: None,
+        };
+        // New-file fallback writer escapes backslashes/quotes.
+        let rendered = crate::clients::toml::render_codex_toml(None, &entry);
+        assert!(rendered.contains("\\\\"), "{rendered}");
+        // The parser must decode basic-string escapes so matching succeeds and
+        // status/update do not loop forever reporting stale/created.
+        let parsed = parse_codex_toml_section(&rendered, MCP_KEY).unwrap();
+        assert_eq!(parsed.command.as_deref(), Some(command.as_str()));
+        assert_eq!(parsed.cwd.as_deref(), Some(cwd.as_str()));
+        assert_eq!(
+            parsed.args,
+            Some(vec![
+                "serve".to_string(),
+                "a,b".to_string(),
+                "say \"hi\"".to_string()
+            ])
+        );
+        assert!(codex_entry_matches(&rendered, &entry));
+        assert_eq!(pinpoint_codex_entry_drift(&rendered, &entry), "fields");
+
+        // Literal (single-quoted) strings keep raw backslashes.
+        let literal = r#"[mcp_servers.trace]
+command = 'C:\raw\trace.exe'
+args = ["serve"]
+"#;
+        let parsed_literal = parse_codex_toml_section(literal, "trace").unwrap();
+        assert_eq!(parsed_literal.command.as_deref(), Some(r"C:\raw\trace.exe"));
+
+        // Escaped quotes inside basic strings do not truncate the value.
+        let quoted = r#"[mcp_servers.trace]
+command = "C:\\path\\\"quoted\\\"\\trace.exe"
+args = ["serve"]
+"#;
+        let parsed_quoted = parse_codex_toml_section(quoted, "trace").unwrap();
+        assert_eq!(
+            parsed_quoted.command.as_deref(),
+            Some(r#"C:\path\"quoted\"\trace.exe"#)
+        );
+    }
+
+    #[test]
+    fn opencode_enabled_null_defaults_to_true() {
+        let env = ClientEnv::new("/h", "/p", Platform::Linux);
+        let expected = build_expected_opencode_entry(&env);
+        let content = json!({
+            "mcp": {"trace": {"type": "local", "command": [env.launcher_path().to_string_lossy(), "serve"], "enabled": null}}
+        });
+        assert!(opencode_entry_matches(&content, &expected));
+        assert_eq!(pinpoint_opencode_entry_drift(&content, &expected), "fields");
+        let false_content = json!({
+            "mcp": {"trace": {"type": "local", "command": [env.launcher_path().to_string_lossy(), "serve"], "enabled": false}}
+        });
+        assert!(!opencode_entry_matches(&false_content, &expected));
+        assert_eq!(
+            pinpoint_opencode_entry_drift(&false_content, &expected),
+            "enabled"
+        );
     }
 }

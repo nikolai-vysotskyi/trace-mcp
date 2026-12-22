@@ -13,14 +13,15 @@
 //! additive so older shims ignore them.
 
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::clients::{ClientEnv, InitStepResult, Platform};
 use crate::fsutil::{
-    atomic_write_string, ensure_dir, is_symlink, normalize_for_compare, path_string,
-    read_if_exists, sha256_hex,
+    atomic_write_string, ensure_dir, is_symlink, normalize_for_compare, path_string, read_if_exists,
 };
 
 /// Header version of the embedded POSIX/Windows shim assets.
@@ -141,6 +142,62 @@ pub fn legacy_launcher_path(env: &ClientEnv) -> PathBuf {
         "trace-mcp"
     };
     legacy_bin_dir(env).join(name)
+}
+
+/// Read at most `max_bytes` from the start of a regular file.
+///
+/// Guards on `metadata` before opening so a FIFO or device node (e.g. a
+/// symlink to `/dev/zero`) is rejected without blocking or allocating the
+/// whole file — launcher health checks only need the header bytes.
+fn read_head(file: &Path, max_bytes: usize) -> std::io::Result<Vec<u8>> {
+    let meta = fs::metadata(file)?;
+    if !meta.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "not a regular file",
+        ));
+    }
+    let mut handle = fs::File::open(file)?;
+    let mut buf = vec![0u8; max_bytes];
+    let mut filled = 0usize;
+    while filled < max_bytes {
+        match handle.read(&mut buf[filled..]) {
+            Ok(0) => break,
+            Ok(n) => filled += n,
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err),
+        }
+    }
+    buf.truncate(filled);
+    Ok(buf)
+}
+
+/// Stream SHA-256 over a regular file (never loads the binary into memory).
+fn sha256_file_hex(file: &Path) -> std::io::Result<String> {
+    let meta = fs::metadata(file)?;
+    if !meta.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "not a regular file",
+        ));
+    }
+    let mut handle = fs::File::open(file)?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        match handle.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => hasher.update(&buf[..n]),
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err),
+        }
+    }
+    let digest = hasher.finalize();
+    let mut out = String::with_capacity(64);
+    for byte in digest {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    Ok(out)
 }
 
 // ---------------------------------------------------------------------------
@@ -526,12 +583,8 @@ pub fn read_installed_launcher_version(env: &ClientEnv) -> Option<String> {
     let specs = artifacts(env.platform);
     for spec in &specs {
         let path = bin_dir.join(spec.dest_name);
-        let bytes = match fs::read(&path) {
-            Ok(bytes) => bytes,
-            Err(_) => return None,
-        };
-        let head = &bytes[..bytes.len().min(256)];
-        versions.push(parse_launcher_header_version(head)?);
+        let head = read_head(&path, 256).ok()?;
+        versions.push(parse_launcher_header_version(&head)?);
     }
     if versions.len() < specs.len() {
         return None;
@@ -587,13 +640,13 @@ pub fn write_launcher_ownership(
     target: &str,
     installed_at_iso8601: &str,
 ) -> Result<LauncherOwnership, String> {
-    let bytes = fs::read(binary).map_err(|e| e.to_string())?;
+    let digest = sha256_file_hex(binary).map_err(|e| e.to_string())?;
     let ownership = LauncherOwnership {
         schema: 1,
         kind: "trace-mcp-launcher".to_string(),
         version: version.to_string(),
         target: target.to_string(),
-        sha256: sha256_hex(&bytes),
+        sha256: digest,
         installed_at: installed_at_iso8601.to_string(),
     };
     let rendered = serde_json::to_string_pretty(&ownership).map_err(|e| e.to_string())?;
@@ -613,14 +666,15 @@ pub fn write_launcher_ownership(
 /// True for a shim we wrote (header marker in first 256 bytes) OR a native
 /// launcher binary whose SHA-256 matches our ownership sidecar.
 pub fn is_owned_shim(env: &ClientEnv, file: &Path) -> bool {
-    if let Ok(bytes) = fs::read(file) {
-        let head = &bytes[..bytes.len().min(256)];
-        if parse_launcher_header_version(head).is_some() {
+    if let Ok(head) = read_head(file, 256) {
+        if parse_launcher_header_version(&head).is_some() {
             return true;
         }
-        if let Some(sidecar) = read_launcher_ownership(env) {
-            if sidecar.kind == "trace-mcp-launcher" && sidecar.sha256 == sha256_hex(&bytes) {
-                return true;
+    }
+    if let Some(sidecar) = read_launcher_ownership(env) {
+        if sidecar.kind == "trace-mcp-launcher" {
+            if let Ok(digest) = sha256_file_hex(file) {
+                return digest == sidecar.sha256;
             }
         }
     }
@@ -691,7 +745,10 @@ fn on_path(env: &ClientEnv, name: &str) -> bool {
 }
 
 fn first_lines(file: &Path, count: usize) -> Vec<String> {
-    let Ok(bytes) = fs::read(file) else {
+    // Shebang / compat-delegate inspection only needs the head of the file;
+    // bound the read (and reject non-regular files) so huge files or devices
+    // cannot hang or exhaust memory during launcher health checks.
+    let Ok(bytes) = read_head(file, 8192) else {
         return Vec::new();
     };
     let text = String::from_utf8_lossy(&bytes);
@@ -1913,5 +1970,68 @@ mod tests {
         assert_eq!(health.engine, Engine::Auto);
         assert!(!health.legacy_exists);
         assert!(!health.version_drift);
+    }
+    #[cfg(unix)]
+    #[test]
+    fn launcher_health_bounds_reads_and_rejects_non_regular_files() {
+        let tmp = trace_testkit::TempDir::new("launcher-bounded");
+        let env = ClientEnv::new(tmp.path(), tmp.path(), Platform::Darwin);
+        let zero = Path::new("/dev/zero");
+        if !zero.exists() {
+            return;
+        }
+        // A symlink to /dev/zero must not be read/hung during ownership or
+        // health classification.
+        let link = tmp.path().join("zero-link");
+        std::os::unix::fs::symlink(zero, &link).unwrap();
+        assert_eq!(
+            check_launcher_file(&env, &link).status,
+            LauncherPathStatus::NotAFile
+        );
+        assert!(!is_owned_shim(&env, &link));
+        assert!(first_lines(&link, 8).is_empty());
+        assert!(read_head(&link, 256).is_err());
+        // Same via the canonical launcher path for version detection.
+        let bin_dir = launcher_dir(&env).join("bin");
+        fs::create_dir_all(&bin_dir).unwrap();
+        std::os::unix::fs::symlink(zero, bin_dir.join("trace")).unwrap();
+        assert_eq!(read_installed_launcher_version(&env), None);
+        // Huge regular file: header read only touches the first 256 bytes.
+        let big = tmp.path().join("big");
+        let mut content = Vec::with_capacity(1024 * 1024);
+        content.extend_from_slice(format!("# trace-mcp-launcher v{LAUNCHER_VERSION}\n").as_bytes());
+        content.resize(1024 * 1024, b'x');
+        fs::write(&big, content).unwrap();
+        assert!(is_owned_shim(&env, &big));
+        assert_eq!(first_lines(&big, 1).len(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sidecar_ownership_hashes_large_file_without_buffering_whole_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = trace_testkit::TempDir::new("launcher-big-sidecar");
+        let env = ClientEnv::new(tmp.path(), tmp.path(), Platform::Darwin);
+        let bin_dir = launcher_dir(&env).join("bin");
+        fs::create_dir_all(&bin_dir).unwrap();
+        let native = bin_dir.join("trace-mcp-launcher");
+        let mut content = vec![0u8; 2 * 1024 * 1024];
+        content[..4].copy_from_slice(b"\x7fELF");
+        fs::write(&native, &content).unwrap();
+        fs::set_permissions(&native, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(!is_owned_shim(&env, &native));
+        write_launcher_ownership(
+            &env,
+            &native,
+            NATIVE_LAUNCHER_VERSION,
+            "darwin-arm64",
+            "2026-12-22T00:00:00Z",
+        )
+        .unwrap();
+        assert!(is_owned_shim(&env, &native));
+        assert_eq!(
+            check_launcher_file(&env, &native).status,
+            LauncherPathStatus::Ok
+        );
     }
 }

@@ -80,6 +80,22 @@ fn system_home_dir() -> Option<std::path::PathBuf> {
         .map(std::path::PathBuf::from)
 }
 
+/// Snapshot an environment of `OsString` pairs lossily so a non-UTF-8 entry
+/// anywhere (or a non-UTF-8 HOME) cannot panic every clients/launcher command.
+fn snapshot_env_vars<I>(vars: I) -> BTreeMap<String, String>
+where
+    I: IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+{
+    vars.into_iter()
+        .map(|(k, v)| {
+            (
+                k.to_string_lossy().into_owned(),
+                v.to_string_lossy().into_owned(),
+            )
+        })
+        .collect()
+}
+
 impl ClientEnv {
     pub fn new(home: impl Into<PathBuf>, cwd: impl Into<PathBuf>, platform: Platform) -> Self {
         Self {
@@ -92,7 +108,7 @@ impl ClientEnv {
     }
 
     pub fn from_process() -> Self {
-        let vars: BTreeMap<String, String> = std::env::vars().collect();
+        let vars = snapshot_env_vars(std::env::vars_os());
         let home = vars
             .get("HOME")
             .filter(|v| !v.is_empty())
@@ -513,17 +529,25 @@ fn js_truthy(value: Option<&Value>) -> bool {
     }
 }
 
+fn nullish_trace_or_legacy(servers: Option<&Value>) -> (Option<&Value>, Option<&Value>) {
+    // Mirrors `servers?.["trace"] ?? servers?.["trace-mcp"]`: only `null`
+    // (present-but-null) falls back; `false`/empty stay selected.
+    let trace = servers
+        .and_then(|s| s.get(MCP_KEY))
+        .filter(|v| !v.is_null());
+    let legacy = servers
+        .and_then(|s| s.get(LEGACY_MCP_KEY))
+        .filter(|v| !v.is_null());
+    (trace, legacy)
+}
+
 fn mcp_servers_has_trace(content: &Value) -> bool {
-    let servers = content.get("mcpServers");
-    let trace = servers.and_then(|s| s.get(MCP_KEY));
-    let legacy = servers.and_then(|s| s.get(LEGACY_MCP_KEY));
+    let (trace, legacy) = nullish_trace_or_legacy(content.get("mcpServers"));
     js_truthy(trace.or(legacy))
 }
 
 fn jsonc_servers_has_trace(content: &Value, top_key: &str) -> bool {
-    let servers = content.get(top_key);
-    let trace = servers.and_then(|s| s.get(MCP_KEY));
-    let legacy = servers.and_then(|s| s.get(LEGACY_MCP_KEY));
+    let (trace, legacy) = nullish_trace_or_legacy(content.get(top_key));
     js_truthy(trace.or(legacy))
 }
 
@@ -1330,5 +1354,67 @@ mod tests {
         assert!(detected
             .iter()
             .any(|c| c.name == ClientId::Codex && c.has_trace_mcp));
+    }
+    #[cfg(unix)]
+    #[test]
+    fn env_snapshot_is_lossy_for_non_unicode_entries() {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+        let vars = vec![
+            (OsString::from("HOME"), OsString::from("/tmp/h")),
+            (
+                OsString::from_vec(vec![0xff, b'B', b'A', b'D']),
+                OsString::from_vec(vec![0xff, 0xfe]),
+            ),
+        ];
+        let snapshot = snapshot_env_vars(vars);
+        assert_eq!(snapshot.get("HOME").map(String::as_str), Some("/tmp/h"));
+        assert!(snapshot.keys().any(|k| k.contains('\u{fffd}')));
+    }
+
+    #[test]
+    fn detection_treats_null_trace_as_absent_and_falls_back_to_legacy() {
+        let tmp = trace_testkit::TempDir::new("clients-detect-null");
+        let home = tmp.path();
+        let root = home.join("project");
+        std::fs::create_dir_all(&root).unwrap();
+        // trace is present-but-null; legacy trace-mcp is truthy -> hasTraceMcp true.
+        std::fs::write(
+            home.join(".claude.json"),
+            r#"{"mcpServers":{"trace":null,"trace-mcp":{"command":"/old/trace","args":["serve"]}}}"#,
+        )
+        .unwrap();
+        // trace false is non-nullish: stays selected and grades falsy even with
+        // a truthy legacy key beside it.
+        std::fs::write(
+            home.join(".cursor").join("mcp.json"),
+            r#"{"mcpServers":{"trace":false,"trace-mcp":{"command":"x","args":["serve"]}}}"#,
+        )
+        .unwrap_or_else(|_| {
+            std::fs::create_dir_all(home.join(".cursor")).unwrap();
+            std::fs::write(
+                home.join(".cursor").join("mcp.json"),
+                r#"{"mcpServers":{"trace":false,"trace-mcp":{"command":"x","args":["serve"]}}}"#,
+            )
+            .unwrap()
+        });
+        // AMP JSONC uses the same nullish fallback.
+        std::fs::create_dir_all(home.join(".config/amp")).unwrap();
+        std::fs::write(
+            home.join(".config/amp/settings.jsonc"),
+            r#"{"amp.mcpServers":{"trace":null,"trace-mcp":{"command":"old","args":["serve"]}}}"#,
+        )
+        .unwrap();
+        let env = ClientEnv::new(home, &root, Platform::Linux);
+        let detected = detect_mcp_clients(&env, Some(&root));
+        assert!(detected.iter().any(|c| c.name == ClientId::ClaudeCode
+            && c.config_path.ends_with(".claude.json")
+            && c.has_trace_mcp));
+        assert!(detected
+            .iter()
+            .any(|c| c.name == ClientId::Cursor && !c.has_trace_mcp));
+        assert!(detected
+            .iter()
+            .any(|c| c.name == ClientId::Amp && c.has_trace_mcp));
     }
 }

@@ -170,19 +170,6 @@ pub fn atomic_write_json<T: serde::Serialize>(
     atomic_write_string(target, &format!("{rendered}\n"), mode, reject_symlinks)
 }
 
-/// Canonical hex SHA-256 of a byte slice.
-pub fn sha256_hex(bytes: &[u8]) -> String {
-    use sha2::{Digest, Sha256};
-    let mut hasher = Sha256::new();
-    hasher.update(bytes);
-    let digest = hasher.finalize();
-    let mut out = String::with_capacity(64);
-    for byte in digest {
-        out.push_str(&format!("{byte:02x}"));
-    }
-    out
-}
-
 /// Path -> platform-native string (matches Node `path.join` output).
 pub fn path_string(path: &Path) -> String {
     path.to_string_lossy().into_owned()

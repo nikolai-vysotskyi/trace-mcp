@@ -361,6 +361,17 @@ fn status_reports_stale_reasons_across_formats() {
         serde_json::to_string(&json!({"mcp": {"trace": {"type": "local", "command": [launcher, "serve"], "enabled": false}}})).unwrap(),
     )
     .unwrap();
+    // antigravity: trace: null falls back to a truthy legacy entry -> stale
+    // legacy-key (not missing); report shows the migration chance.
+    fs::write(
+        sb.home_file(".gemini/config/mcp_config.json"),
+        serde_json::to_string(&json!({"mcpServers": {
+            "trace": null,
+            "trace-mcp": {"command": "/old/trace", "args": ["serve"]}
+        }}))
+        .unwrap(),
+    )
+    .unwrap();
 
     let out = sb.json(&["clients", "status", "--json"]);
     let reason = |client: &str| {
@@ -394,6 +405,8 @@ fn status_reports_stale_reasons_across_formats() {
     assert_eq!(reason("codex"), "args");
     assert_eq!(status("opencode"), "stale");
     assert_eq!(reason("opencode"), "enabled");
+    assert_eq!(status("antigravity"), "stale");
+    assert_eq!(reason("antigravity"), "legacy-key");
 
     // Now update codex/opencode/zed programmatically via CLI and confirm healed.
     sb.run_ok(&["clients", "update", "codex", "opencode", "--json"]);
@@ -448,6 +461,15 @@ fn opencode_and_zed_more_drift_reasons() {
     .unwrap();
     let out = sb.json(&["clients", "status", "--json", "--client", "opencode"]);
     assert_eq!(status_row(&out, "opencode")["staleReason"], "legacy-key");
+
+    // opencode enabled:null uses the default (true) and matches.
+    fs::write(
+        sb.home_file(".config/opencode/opencode.jsonc"),
+        serde_json::to_string(&json!({"mcp": {"trace": {"type": "local", "command": [launcher, "serve"], "enabled": null}}})).unwrap(),
+    )
+    .unwrap();
+    let out = sb.json(&["clients", "status", "--json", "--client", "opencode"]);
+    assert_eq!(status_row(&out, "opencode")["status"], "up_to_date");
 
     // zed wrong args -> args; wrong command -> command; env drift -> env
     for (entry, expected) in [
@@ -1135,4 +1157,24 @@ fn launcher_cli_reports_paths_engine_and_stamp_state() {
     );
     let json: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(json["engine"], "ts");
+}
+
+#[cfg(unix)]
+#[test]
+fn clients_status_survives_non_unicode_environment_entries() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+    let sb = Sandbox::new("cli-non-utf8-env");
+    let mut cmd = sb.base_command(&["clients", "status", "--json"]);
+    // A single non-UTF-8 variable anywhere in the environment used to panic
+    // std::env::vars() before any work happened.
+    cmd.env("WPK_NON_UTF8", OsString::from_vec(vec![0xff, 0xfe, b'X']));
+    let out = cmd.output().expect("spawn trace");
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let json: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(json["statuses"].as_array().unwrap().len(), 21);
 }
