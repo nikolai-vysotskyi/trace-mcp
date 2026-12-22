@@ -10,6 +10,7 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -297,8 +298,8 @@ impl Store {
     }
 
     /// Run `f` inside one `BEGIN IMMEDIATE` … `COMMIT` write transaction when
-    /// no transaction is active, rolling back on error. When a transaction is
-    /// already active this simply runs `f` in it (nest with
+    /// no transaction is active, rolling back on error or unwind. When a
+    /// transaction is already active this simply runs `f` in it (nest with
     /// [`Store::with_savepoint`] to isolate per-file failures).
     ///
     /// `IMMEDIATE` acquires the write lock up front so `busy_timeout` applies
@@ -310,30 +311,34 @@ impl Store {
         self.conn
             .execute_batch("BEGIN IMMEDIATE")
             .map_err(TraceError::db)?;
-        match f(self) {
-            Ok(value) => {
+        match catch_unwind(AssertUnwindSafe(|| f(self))) {
+            Ok(Ok(value)) => {
                 if let Err(err) = self.conn.execute_batch("COMMIT") {
                     let _ = self.conn.execute_batch("ROLLBACK");
                     return Err(TraceError::db(err));
                 }
                 Ok(value)
             }
-            Err(err) => {
+            Ok(Err(err)) => {
                 let _ = self.conn.execute_batch("ROLLBACK");
                 Err(err)
+            }
+            Err(payload) => {
+                let _ = self.conn.execute_batch("ROLLBACK");
+                resume_unwind(payload);
             }
         }
     }
 
-    /// Run `f` inside a SQLite savepoint. On error only `f`'s writes are
-    /// rolled back and the original error is returned; when called outside a
-    /// transaction the savepoint itself is the transaction.
+    /// Run `f` inside a SQLite savepoint. On error or unwind only `f`'s writes
+    /// are rolled back and the original error/panic is propagated; when called
+    /// outside a transaction the savepoint itself is the transaction.
     pub fn with_savepoint<T>(&self, f: impl FnOnce(&Store) -> Result<T>) -> Result<T> {
         self.conn
             .execute_batch("SAVEPOINT trace_store_savepoint")
             .map_err(TraceError::db)?;
-        match f(self) {
-            Ok(value) => {
+        match catch_unwind(AssertUnwindSafe(|| f(self))) {
+            Ok(Ok(value)) => {
                 if let Err(err) = self.conn.execute_batch("RELEASE trace_store_savepoint") {
                     let _ = self.conn.execute_batch(
                         "ROLLBACK TO trace_store_savepoint; RELEASE trace_store_savepoint",
@@ -342,11 +347,17 @@ impl Store {
                 }
                 Ok(value)
             }
-            Err(err) => {
+            Ok(Err(err)) => {
                 let _ = self.conn.execute_batch(
                     "ROLLBACK TO trace_store_savepoint; RELEASE trace_store_savepoint",
                 );
                 Err(err)
+            }
+            Err(payload) => {
+                let _ = self.conn.execute_batch(
+                    "ROLLBACK TO trace_store_savepoint; RELEASE trace_store_savepoint",
+                );
+                resume_unwind(payload);
             }
         }
     }
@@ -1435,27 +1446,70 @@ impl Store {
         Ok(true)
     }
 
-    /// Run `f` with FTS triggers disabled and the pending marker set, then in a
-    /// finally-style path rebuild both indexes, re-arm triggers and clear the
-    /// marker even when `f` returns an error.
+    /// Run `f` with FTS triggers disabled and the pending marker set inside one
+    /// encompassing write transaction, then rebuild both indexes, re-arm
+    /// triggers and clear the marker before committing.
+    ///
+    /// Readers on other connections keep seeing the previous consistent
+    /// snapshot (symbols + FTS postings + triggers together) until the final
+    /// commit, and the transaction is unwind-safe: a panic still finalizes the
+    /// FTS indexes/triggers and clears the marker before the panic resumes
+    /// (rolling back instead if finalization failed).
     pub fn with_bulk_fts<T>(&self, f: impl FnOnce(&Store) -> Result<T>) -> Result<T> {
-        self.set_repo_metadata(FTS_REBUILD_PENDING_KEY, "1")?;
-        schema::disable_fts5_triggers(&self.conn)?;
-        let outcome = f(self);
+        let owns_transaction = self.conn.is_autocommit();
+        let tx = if owns_transaction {
+            Some(
+                rusqlite::Transaction::new_unchecked(
+                    &self.conn,
+                    rusqlite::TransactionBehavior::Immediate,
+                )
+                .map_err(TraceError::db)?,
+            )
+        } else {
+            None
+        };
+
+        let setup = self
+            .set_repo_metadata(FTS_REBUILD_PENDING_KEY, "1")
+            .and_then(|_| schema::disable_fts5_triggers(&self.conn));
+        setup?;
+
+        let outcome = catch_unwind(AssertUnwindSafe(|| f(self)));
+        // Always rebuild both FTS families from the in-transaction symbol
+        // state, re-arm triggers and clear the marker.
         let finalize = schema::enable_fts5_triggers(&self.conn)
             .and_then(|_| self.delete_repo_metadata(FTS_REBUILD_PENDING_KEY));
+
         match outcome {
-            Ok(value) => {
+            Ok(Ok(value)) => {
                 finalize?;
+                if let Some(tx) = tx {
+                    tx.commit().map_err(TraceError::db)?;
+                }
                 Ok(value)
             }
-            Err(err) => {
-                if let Err(finalize_err) = finalize {
-                    return Err(TraceError::Db(format!(
+            Ok(Err(err)) => {
+                let committed = match tx {
+                    Some(tx) => tx.commit().map_err(TraceError::db),
+                    None => Ok(()),
+                };
+                match (committed, finalize) {
+                    (Err(commit_err), _) => Err(commit_err),
+                    (Ok(()), Ok(())) => Err(err),
+                    (Ok(()), Err(finalize_err)) => Err(TraceError::Db(format!(
                         "{err}; additionally failed to restore FTS triggers: {finalize_err}"
-                    )));
+                    ))),
                 }
-                Err(err)
+            }
+            Err(payload) => {
+                if let Some(tx) = tx {
+                    if finalize.is_ok() {
+                        let _ = tx.commit();
+                    } else {
+                        drop(tx);
+                    }
+                }
+                resume_unwind(payload);
             }
         }
     }
@@ -2449,6 +2503,148 @@ mod tests {
             .unwrap();
         assert_eq!(store.find_implementors("Root").unwrap().len(), 0);
         assert_eq!(store.find_implementors("NewRoot").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn bulk_fts_hides_intermediate_state_from_concurrent_readers() {
+        let tmp = trace_testkit::TempDir::new("bulk-reader");
+        let writer = Store::open(tmp.db_path()).unwrap();
+        let file_id = writer
+            .insert_file("src/r.ts", Some("typescript"), None, None, None, None)
+            .unwrap();
+        writer
+            .insert_symbol(
+                file_id,
+                RawSymbol {
+                    symbol_id: Some("src/r.ts::existing#function".into()),
+                    name: "existing".into(),
+                    kind: "function".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let reader = Store::open(tmp.db_path()).unwrap();
+        assert_eq!(
+            reader
+                .search_symbols("existing", &SearchFilter::default(), 10, 0)
+                .unwrap()
+                .total,
+            1
+        );
+
+        let mut during = (0usize, 0usize);
+        writer
+            .with_bulk_fts(|s| {
+                s.insert_symbol(
+                    file_id,
+                    RawSymbol {
+                        symbol_id: Some("src/r.ts::pending#function".into()),
+                        name: "pending".into(),
+                        kind: "function".into(),
+                        ..Default::default()
+                    },
+                )?;
+                // Uncommitted bulk work: the reader must still see the old
+                // consistent snapshot (symbols + FTS postings + triggers).
+                during = (
+                    reader
+                        .search_symbols("existing", &SearchFilter::default(), 10, 0)?
+                        .total,
+                    reader
+                        .search_symbols("pending", &SearchFilter::default(), 10, 0)?
+                        .total,
+                );
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(during, (1, 0));
+
+        // After commit the new symbol and its FTS posting are visible.
+        assert_eq!(
+            reader
+                .search_symbols("existing", &SearchFilter::default(), 10, 0)
+                .unwrap()
+                .total,
+            1
+        );
+        assert_eq!(
+            reader
+                .search_symbols("pending", &SearchFilter::default(), 10, 0)
+                .unwrap()
+                .total,
+            1
+        );
+        let triggers: i64 = reader
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(triggers, 7);
+    }
+
+    #[test]
+    fn with_bulk_fts_panic_restores_triggers_and_clears_marker() {
+        let store = Store::open_in_memory().unwrap();
+        let file_id = store
+            .insert_file("src/p.ts", Some("typescript"), None, None, None, None)
+            .unwrap();
+        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            store.with_bulk_fts(|s| {
+                s.insert_symbol(
+                    file_id,
+                    RawSymbol {
+                        symbol_id: Some("src/p.ts::kept#function".into()),
+                        name: "kept".into(),
+                        kind: "function".into(),
+                        ..Default::default()
+                    },
+                )?;
+                s.with_savepoint(|inner| -> Result<()> {
+                    inner.insert_symbol(
+                        file_id,
+                        RawSymbol {
+                            symbol_id: Some("src/p.ts::rolled_back#function".into()),
+                            name: "rolled_back".into(),
+                            kind: "function".into(),
+                            ..Default::default()
+                        },
+                    )?;
+                    panic!("boom");
+                })?;
+                Ok(())
+            })
+        }));
+        assert!(panic.is_err());
+        assert_eq!(
+            store.get_repo_metadata(FTS_REBUILD_PENDING_KEY).unwrap(),
+            None
+        );
+        let triggers: i64 = store
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(triggers, 7);
+        assert_eq!(
+            store
+                .search_symbols("kept", &SearchFilter::default(), 10, 0)
+                .unwrap()
+                .total,
+            1
+        );
+        assert_eq!(
+            store
+                .search_symbols("rolled_back", &SearchFilter::default(), 10, 0)
+                .unwrap()
+                .total,
+            0
+        );
     }
 
     #[test]
