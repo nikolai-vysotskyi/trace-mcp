@@ -45,14 +45,8 @@
             "framework": "astro",
             "hasClientScripts": true,
             "sfc": true,
-            "styleLangs": [
-              "scss"
-            ],
-            "templateComponents": [
-              "Layout",
-              "Button",
-              "el-card"
-            ]
+            "styleLangs": ["scss"],
+            "templateComponents": ["Layout", "Button", "el-card"]
           },
           "name": "index",
           "parentIndex": null,

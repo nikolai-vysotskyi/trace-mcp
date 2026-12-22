@@ -14,22 +14,11 @@
           "lineEnd": 20,
           "lineStart": 1,
           "metadata": {
-            "aliases": [
-              "Home",
-              "Start Here"
-            ],
-            "blockRefs": [
-              "sec-details"
-            ],
+            "aliases": ["Home", "Start Here"],
+            "blockRefs": ["sec-details"],
             "frontmatter": {
-              "aliases": [
-                "Home",
-                "Start Here"
-              ],
-              "tags": [
-                "docs",
-                "intro"
-              ],
+              "aliases": ["Home", "Start Here"],
+              "tags": ["docs", "intro"],
               "title": "Guide Home"
             },
             "mdLinks": [
@@ -40,11 +29,7 @@
               }
             ],
             "note": true,
-            "tags": [
-              "docs",
-              "intro",
-              "guide"
-            ],
+            "tags": ["docs", "intro", "guide"],
             "wikilinks": [
               {
                 "line": 8,

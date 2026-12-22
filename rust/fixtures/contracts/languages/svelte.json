@@ -16,8 +16,8 @@
       "path": "languages/svelte/src/components/Counter.svelte",
       "symbols": [
         {
-          "byteEnd": 104,
-          "byteStart": 85,
+          "byteEnd": 98,
+          "byteStart": 81,
           "fqn": "label",
           "kind": "property",
           "lineEnd": 5,
@@ -31,8 +31,8 @@
           "symbolId": "languages/svelte/src/components/Counter.svelte::label#property"
         },
         {
-          "byteEnd": 133,
-          "byteStart": 114,
+          "byteEnd": 125,
+          "byteStart": 108,
           "fqn": "STEP",
           "kind": "constant",
           "lineEnd": 6,
@@ -44,8 +44,8 @@
           "symbolId": "languages/svelte/src/components/Counter.svelte::STEP#constant"
         },
         {
-          "byteEnd": 166,
-          "byteStart": 139,
+          "byteEnd": 156,
+          "byteStart": 131,
           "fqn": "increment",
           "kind": "function",
           "lineEnd": 7,
@@ -57,8 +57,8 @@
           "symbolId": "languages/svelte/src/components/Counter.svelte::increment#function"
         },
         {
-          "byteEnd": 286,
-          "byteStart": 272,
+          "byteEnd": 266,
+          "byteStart": 254,
           "fqn": "summary",
           "kind": "variable",
           "lineEnd": 13,
@@ -72,8 +72,8 @@
           "symbolId": "languages/svelte/src/components/Counter.svelte::summary#variable"
         },
         {
-          "byteEnd": 259,
-          "byteStart": 235,
+          "byteEnd": 241,
+          "byteStart": 219,
           "fqn": "doubled",
           "kind": "variable",
           "lineEnd": 12,
@@ -87,8 +87,8 @@
           "symbolId": "languages/svelte/src/components/Counter.svelte::doubled#variable"
         },
         {
-          "byteEnd": 325,
-          "byteStart": 309,
+          "byteEnd": 303,
+          "byteStart": 289,
           "fqn": "reset",
           "kind": "function",
           "lineEnd": 14,
@@ -100,8 +100,8 @@
           "symbolId": "languages/svelte/src/components/Counter.svelte::reset#function"
         },
         {
-          "byteEnd": 447,
-          "byteStart": 434,
+          "byteEnd": 421,
+          "byteStart": 408,
           "fqn": "row",
           "kind": "variable",
           "lineEnd": 20,
@@ -115,8 +115,8 @@
           "symbolId": "languages/svelte/src/components/Counter.svelte::row#variable"
         },
         {
-          "byteEnd": 206,
-          "byteStart": 201,
+          "byteEnd": 190,
+          "byteStart": 185,
           "fqn": "count",
           "kind": "property",
           "lineEnd": 11,
@@ -131,8 +131,8 @@
           "symbolId": "languages/svelte/src/components/Counter.svelte::count#property"
         },
         {
-          "byteEnd": 220,
-          "byteStart": 212,
+          "byteEnd": 204,
+          "byteStart": 196,
           "fqn": "onchange",
           "kind": "property",
           "lineEnd": 11,

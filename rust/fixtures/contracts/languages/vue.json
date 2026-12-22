@@ -37,29 +37,19 @@
       "path": "languages/vue/src/components/UserList.vue",
       "symbols": [
         {
-          "byteEnd": 568,
+          "byteEnd": 575,
           "byteStart": 0,
           "fqn": "UserList",
           "kind": "class",
           "lineEnd": 26,
           "lineStart": 1,
           "metadata": {
-            "emits": [
-              "select"
-            ],
-            "exposed": [
-              "refresh"
-            ],
+            "emits": ["select"],
+            "exposed": ["refresh"],
             "framework": "vue",
-            "props": [
-              "users",
-              "title"
-            ],
+            "props": ["users", "title"],
             "sfc": true,
-            "templateComponents": [
-              "UserCard",
-              "el-button"
-            ]
+            "templateComponents": ["UserCard", "el-button"]
           },
           "name": "UserList",
           "parentIndex": null,
@@ -67,7 +57,7 @@
           "symbolId": "languages/vue/src/components/UserList.vue::UserList#class"
         },
         {
-          "byteEnd": 281,
+          "byteEnd": 288,
           "byteStart": 24,
           "fqn": "__module___setup",
           "kind": "namespace",

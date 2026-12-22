@@ -1,14 +1,14 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import UserCard from './UserCard.vue'
+import { ref } from 'vue';
+import UserCard from './UserCard.vue';
 
-defineProps<{ users: User[], title: string }>()
-defineEmits<{ (e: 'select', id: number): void }>()
-defineExpose({ refresh })
+defineProps<{ users: User[]; title: string }>();
+defineEmits<{ (e: 'select', id: number): void }>();
+defineExpose({ refresh });
 
-const count = ref(0)
+const count = ref(0);
 function refresh() {
-  return count.value
+  return count.value;
 }
 </script>
 
