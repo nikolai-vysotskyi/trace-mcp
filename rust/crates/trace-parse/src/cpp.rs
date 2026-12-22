@@ -80,9 +80,12 @@ struct Extractor<'a> {
 
 impl<'a> Extractor<'a> {
     fn walk_children(&mut self, container: Node, ns_parts: &[String]) {
-        for i in 0..container.named_child_count() {
-            if let Some(child) = container.named_child(i as u32) {
-                self.walk_node(child, ns_parts);
+        {
+            let mut cursor = container.walk();
+            for child in container.named_children(&mut cursor) {
+                {
+                    self.walk_node(child, ns_parts);
+                }
             }
         }
     }
@@ -113,8 +116,9 @@ impl<'a> Extractor<'a> {
                 }
                 Some(body) => self.walk_node(body, ns_parts),
                 None => {
-                    for i in 0..node.named_child_count() {
-                        if let Some(child) = node.named_child(i as u32) {
+                    let mut cursor = node.walk();
+                    for child in node.named_children(&mut cursor) {
+                        {
                             self.walk_node(child, ns_parts);
                         }
                     }
@@ -247,61 +251,61 @@ impl<'a> Extractor<'a> {
 
     fn extract_class_fields(&mut self, body: Node, fqn_parts: &[String], class_index: usize) {
         let mut current_access: Option<String> = None;
-        for i in 0..body.named_child_count() {
-            let Some(child) = body.named_child(i as u32) else {
-                continue;
-            };
-            match child.kind() {
-                "access_specifier" => {
-                    current_access = Some(access_text(child, self.source));
-                }
-                "field_declaration" => {
-                    let Some(declarator) = child.child_by_field_name("declarator") else {
-                        continue;
-                    };
-                    // Method declarations parse as field_declaration with a
-                    // function_declarator — handled by extract_class_methods.
-                    // Function-pointer data members (`void (*cb)(int)`) also
-                    // parse as a function_declarator wrapping a
-                    // parenthesized_declarator; they stay properties.
-                    if is_method_declarator(declarator) {
-                        continue;
+        {
+            let mut cursor = body.walk();
+            for child in body.named_children(&mut cursor) {
+                match child.kind() {
+                    "access_specifier" => {
+                        current_access = Some(access_text(child, self.source));
                     }
-                    self.push_class_property(
-                        child,
-                        declarator,
-                        fqn_parts,
-                        class_index,
-                        &current_access,
-                        None,
-                    );
-                }
-                "template_declaration" => {
-                    // Template static data members (`template<class T> static
-                    // T value;`) are data, not methods.
-                    let Some(inner) = get_template_inner(child) else {
-                        continue;
-                    };
-                    if !matches!(inner.kind(), "declaration" | "field_declaration") {
-                        continue;
+                    "field_declaration" => {
+                        let Some(declarator) = child.child_by_field_name("declarator") else {
+                            continue;
+                        };
+                        // Method declarations parse as field_declaration with a
+                        // function_declarator — handled by extract_class_methods.
+                        // Function-pointer data members (`void (*cb)(int)`) also
+                        // parse as a function_declarator wrapping a
+                        // parenthesized_declarator; they stay properties.
+                        if is_method_declarator(declarator) {
+                            continue;
+                        }
+                        self.push_class_property(
+                            child,
+                            declarator,
+                            fqn_parts,
+                            class_index,
+                            &current_access,
+                            None,
+                        );
                     }
-                    let Some(declarator) = inner.child_by_field_name("declarator") else {
-                        continue;
-                    };
-                    if is_method_declarator(declarator) {
-                        continue;
+                    "template_declaration" => {
+                        // Template static data members (`template<class T> static
+                        // T value;`) are data, not methods.
+                        let Some(inner) = get_template_inner(child) else {
+                            continue;
+                        };
+                        if !matches!(inner.kind(), "declaration" | "field_declaration") {
+                            continue;
+                        }
+                        let Some(declarator) = inner.child_by_field_name("declarator") else {
+                            continue;
+                        };
+                        if is_method_declarator(declarator) {
+                            continue;
+                        }
+                        let tparams = extract_template_params(child, self.source);
+                        self.push_class_property(
+                            inner,
+                            declarator,
+                            fqn_parts,
+                            class_index,
+                            &current_access,
+                            tparams.as_deref(),
+                        );
                     }
-                    let tparams = extract_template_params(child, self.source);
-                    self.push_class_property(
-                        inner,
-                        declarator,
-                        fqn_parts,
-                        class_index,
-                        &current_access,
-                        tparams.as_deref(),
-                    );
+                    _ => {}
                 }
-                _ => {}
             }
         }
     }
@@ -355,92 +359,94 @@ impl<'a> Extractor<'a> {
 
     fn extract_class_methods(&mut self, body: Node, fqn_parts: &[String], class_index: usize) {
         let mut current_access: Option<String> = None;
-        for i in 0..body.named_child_count() {
-            let Some(child) = body.named_child(i as u32) else {
-                continue;
-            };
-            match child.kind() {
-                "access_specifier" => {
-                    current_access = Some(access_text(child, self.source));
-                }
-                "function_definition" => self.extract_method_from_body(
-                    child,
-                    fqn_parts,
-                    class_index,
-                    &current_access,
-                    None,
-                ),
-                "declaration" => {
-                    if child
-                        .child_by_field_name("declarator")
-                        .map(is_method_declarator)
-                        .unwrap_or(false)
-                    {
-                        self.extract_method_declaration(
-                            child,
-                            fqn_parts,
-                            class_index,
-                            &current_access,
-                            None,
-                        );
+        {
+            let mut cursor = body.walk();
+            for child in body.named_children(&mut cursor) {
+                match child.kind() {
+                    "access_specifier" => {
+                        current_access = Some(access_text(child, self.source));
                     }
-                }
-                "field_declaration" => {
-                    // In-class method declaration (see module docs).
-                    let is_method = child
-                        .child_by_field_name("declarator")
-                        .map(is_method_declarator)
-                        .unwrap_or(false);
-                    if is_method {
-                        self.extract_method_declaration(
-                            child,
-                            fqn_parts,
-                            class_index,
-                            &current_access,
-                            None,
-                        );
-                    }
-                }
-                "template_declaration" => {
-                    let tparams = extract_template_params(child, self.source);
-                    if let Some(inner) = get_template_inner(child) {
-                        match inner.kind() {
-                            "function_definition" => self.extract_method_from_body(
-                                inner,
+                    "function_definition" => self.extract_method_from_body(
+                        child,
+                        fqn_parts,
+                        class_index,
+                        &current_access,
+                        None,
+                    ),
+                    "declaration" => {
+                        if child
+                            .child_by_field_name("declarator")
+                            .map(is_method_declarator)
+                            .unwrap_or(false)
+                        {
+                            self.extract_method_declaration(
+                                child,
                                 fqn_parts,
                                 class_index,
                                 &current_access,
-                                tparams,
-                            ),
-                            "declaration" | "field_declaration" => {
-                                let is_method = inner
-                                    .child_by_field_name("declarator")
-                                    .map(is_method_declarator)
-                                    .unwrap_or(false);
-                                if is_method {
-                                    self.extract_method_declaration(
-                                        inner,
-                                        fqn_parts,
-                                        class_index,
-                                        &current_access,
-                                        tparams,
-                                    );
-                                }
-                            }
-                            _ => {}
+                                None,
+                            );
                         }
                     }
+                    "field_declaration" => {
+                        // In-class method declaration (see module docs).
+                        let is_method = child
+                            .child_by_field_name("declarator")
+                            .map(is_method_declarator)
+                            .unwrap_or(false);
+                        if is_method {
+                            self.extract_method_declaration(
+                                child,
+                                fqn_parts,
+                                class_index,
+                                &current_access,
+                                None,
+                            );
+                        }
+                    }
+                    "template_declaration" => {
+                        let tparams = extract_template_params(child, self.source);
+                        if let Some(inner) = get_template_inner(child) {
+                            match inner.kind() {
+                                "function_definition" => self.extract_method_from_body(
+                                    inner,
+                                    fqn_parts,
+                                    class_index,
+                                    &current_access,
+                                    tparams,
+                                ),
+                                "declaration" | "field_declaration" => {
+                                    let is_method = inner
+                                        .child_by_field_name("declarator")
+                                        .map(is_method_declarator)
+                                        .unwrap_or(false);
+                                    if is_method {
+                                        self.extract_method_declaration(
+                                            inner,
+                                            fqn_parts,
+                                            class_index,
+                                            &current_access,
+                                            tparams,
+                                        );
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    "class_specifier" => self.extract_class_like(child, fqn_parts, None, None),
+                    "struct_specifier" => {
+                        self.extract_class_like(child, fqn_parts, Some("struct"), None)
+                    }
+                    "union_specifier" => {
+                        self.extract_class_like(child, fqn_parts, Some("union"), None)
+                    }
+                    "enum_specifier" => self.extract_enum(child, fqn_parts, None),
+                    "alias_declaration" => self.extract_type_alias(child, fqn_parts, None),
+                    "type_definition" => self.extract_typedef(child, fqn_parts),
+                    // friend_declaration and everything else: skipped (TS parity).
+                    _ => {}
                 }
-                "class_specifier" => self.extract_class_like(child, fqn_parts, None, None),
-                "struct_specifier" => {
-                    self.extract_class_like(child, fqn_parts, Some("struct"), None)
-                }
-                "union_specifier" => self.extract_class_like(child, fqn_parts, Some("union"), None),
-                "enum_specifier" => self.extract_enum(child, fqn_parts, None),
-                "alias_declaration" => self.extract_type_alias(child, fqn_parts, None),
-                "type_definition" => self.extract_typedef(child, fqn_parts),
-                // friend_declaration and everything else: skipped (TS parity).
-                _ => {}
             }
         }
     }
@@ -661,47 +667,47 @@ impl<'a> Extractor<'a> {
         );
 
         if let Some(body) = node.child_by_field_name("body") {
-            for i in 0..body.named_child_count() {
-                let Some(child) = body.named_child(i as u32) else {
-                    continue;
-                };
-                if child.kind() != "enumerator" {
-                    continue;
+            {
+                let mut cursor = body.walk();
+                for child in body.named_children(&mut cursor) {
+                    if child.kind() != "enumerator" {
+                        continue;
+                    }
+                    let Some(case_name) = get_node_name(child, self.source) else {
+                        continue;
+                    };
+                    let case_name = case_name.to_string();
+                    let mut case_meta: Vec<(&str, Value)> = Vec::new();
+                    if let Some(value) = child.child_by_field_name("value") {
+                        case_meta.push((
+                            "value",
+                            Value::String(util::node_text(value, self.source).to_string()),
+                        ));
+                    }
+                    let symbol_id = trace_core::make_member_symbol_id(
+                        self.path,
+                        &full_fqn,
+                        &case_name,
+                        "enum_case",
+                    );
+                    let mut parts: Vec<String> = fqn_parts.clone();
+                    parts.push(case_name.clone());
+                    let sig = util::node_text(child, self.source)
+                        .trim()
+                        .trim_end_matches(',')
+                        .trim()
+                        .to_string();
+                    self.push(
+                        child,
+                        symbol_id,
+                        &case_name,
+                        "enum_case",
+                        make_fqn(&parts),
+                        Some(idx),
+                        Some(sig),
+                        meta_object(case_meta),
+                    );
                 }
-                let Some(case_name) = get_node_name(child, self.source) else {
-                    continue;
-                };
-                let case_name = case_name.to_string();
-                let mut case_meta: Vec<(&str, Value)> = Vec::new();
-                if let Some(value) = child.child_by_field_name("value") {
-                    case_meta.push((
-                        "value",
-                        Value::String(util::node_text(value, self.source).to_string()),
-                    ));
-                }
-                let symbol_id = trace_core::make_member_symbol_id(
-                    self.path,
-                    &full_fqn,
-                    &case_name,
-                    "enum_case",
-                );
-                let mut parts: Vec<String> = fqn_parts.clone();
-                parts.push(case_name.clone());
-                let sig = util::node_text(child, self.source)
-                    .trim()
-                    .trim_end_matches(',')
-                    .trim()
-                    .to_string();
-                self.push(
-                    child,
-                    symbol_id,
-                    &case_name,
-                    "enum_case",
-                    make_fqn(&parts),
-                    Some(idx),
-                    Some(sig),
-                    meta_object(case_meta),
-                );
             }
         }
     }
@@ -737,20 +743,20 @@ impl<'a> Extractor<'a> {
     fn extract_typedef(&mut self, node: Node, prefix_parts: &[String]) {
         // Inner specifiers first (`typedef struct {...} Foo;`), like the
         // C plugin and the TS C typedef handler.
-        for i in 0..node.named_child_count() {
-            let Some(child) = node.named_child(i as u32) else {
-                continue;
-            };
-            match child.kind() {
-                "struct_specifier" => {
-                    self.extract_class_like(child, prefix_parts, Some("struct"), None)
+        {
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                match child.kind() {
+                    "struct_specifier" => {
+                        self.extract_class_like(child, prefix_parts, Some("struct"), None)
+                    }
+                    "class_specifier" => self.extract_class_like(child, prefix_parts, None, None),
+                    "union_specifier" => {
+                        self.extract_class_like(child, prefix_parts, Some("union"), None)
+                    }
+                    "enum_specifier" => self.extract_enum(child, prefix_parts, None),
+                    _ => {}
                 }
-                "class_specifier" => self.extract_class_like(child, prefix_parts, None, None),
-                "union_specifier" => {
-                    self.extract_class_like(child, prefix_parts, Some("union"), None)
-                }
-                "enum_specifier" => self.extract_enum(child, prefix_parts, None),
-                _ => {}
             }
         }
         let Some((name, _qualifier)) = extract_declarator_name(node, self.source) else {
@@ -861,33 +867,33 @@ impl<'a> Extractor<'a> {
         // Full preorder walk: `#include` behind header guards at any depth,
         // plus `using namespace X;` (the TS helpers restrict both to root
         // children / conditional wrappers; superset here).
-        for i in 0..node.named_child_count() {
-            let Some(child) = node.named_child(i as u32) else {
-                continue;
-            };
-            match child.kind() {
-                "preproc_include" => {
-                    if let Some(path_node) = child.child_by_field_name("path") {
-                        let raw = util::node_text(path_node, self.source).trim();
-                        let stripped = strip_include_delims(raw);
-                        if !stripped.is_empty() {
+        {
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                match child.kind() {
+                    "preproc_include" => {
+                        if let Some(path_node) = child.child_by_field_name("path") {
+                            let raw = util::node_text(path_node, self.source).trim();
+                            let stripped = strip_include_delims(raw);
+                            if !stripped.is_empty() {
+                                self.imports.push(ImportRef {
+                                    specifier: stripped.to_string(),
+                                    line: child.start_position().row as i64 + 1,
+                                });
+                            }
+                        }
+                    }
+                    "using_declaration" => {
+                        let text = util::node_text(child, self.source).trim();
+                        if let Some(module) = parse_using_namespace(text) {
                             self.imports.push(ImportRef {
-                                specifier: stripped.to_string(),
+                                specifier: module,
                                 line: child.start_position().row as i64 + 1,
                             });
                         }
                     }
+                    _ => self.collect_imports(child),
                 }
-                "using_declaration" => {
-                    let text = util::node_text(child, self.source).trim();
-                    if let Some(module) = parse_using_namespace(text) {
-                        self.imports.push(ImportRef {
-                            specifier: module,
-                            line: child.start_position().row as i64 + 1,
-                        });
-                    }
-                }
-                _ => self.collect_imports(child),
             }
         }
     }
@@ -955,22 +961,22 @@ fn first_line_trimmed(node: Node, source: &str) -> String {
 
 fn base_classes(node: Node, source: &str) -> Vec<String> {
     let mut bases = Vec::new();
-    for i in 0..node.named_child_count() {
-        let Some(child) = node.named_child(i as u32) else {
-            continue;
-        };
-        if child.kind() != "base_class_clause" {
-            continue;
-        }
-        for j in 0..child.named_child_count() {
-            let Some(base) = child.named_child(j as u32) else {
+    {
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            if child.kind() != "base_class_clause" {
                 continue;
-            };
-            if matches!(
-                base.kind(),
-                "type_identifier" | "qualified_identifier" | "template_type"
-            ) {
-                bases.push(util::node_text(base, source).trim().to_string());
+            }
+            {
+                let mut cursor = child.walk();
+                for base in child.named_children(&mut cursor) {
+                    if matches!(
+                        base.kind(),
+                        "type_identifier" | "qualified_identifier" | "template_type"
+                    ) {
+                        bases.push(util::node_text(base, source).trim().to_string());
+                    }
+                }
             }
         }
     }
@@ -1051,10 +1057,13 @@ fn extract_template_params(node: Node, source: &str) -> Option<String> {
     if let Some(params) = node.child_by_field_name("parameters") {
         return Some(util::node_text(params, source).to_string());
     }
-    for i in 0..node.named_child_count() {
-        if let Some(child) = node.named_child(i as u32) {
-            if child.kind() == "template_parameter_list" {
-                return Some(util::node_text(child, source).to_string());
+    {
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            {
+                if child.kind() == "template_parameter_list" {
+                    return Some(util::node_text(child, source).to_string());
+                }
             }
         }
     }
@@ -1062,21 +1071,24 @@ fn extract_template_params(node: Node, source: &str) -> Option<String> {
 }
 
 fn get_template_inner<'tree>(node: Node<'tree>) -> Option<Node<'tree>> {
-    for i in (0..node.named_child_count()).rev() {
-        if let Some(child) = node.named_child(i as u32) {
-            if child.kind() != "template_parameter_list" {
-                return Some(child);
-            }
+    let mut cursor = node.walk();
+    let mut last = None;
+    for child in node.named_children(&mut cursor) {
+        if child.kind() != "template_parameter_list" {
+            last = Some(child);
         }
     }
-    None
+    last
 }
 
 fn is_virtual(node: Node) -> bool {
-    for i in 0..node.child_count() {
-        if let Some(child) = node.child(i) {
-            if matches!(child.kind(), "virtual_function_specifier" | "virtual") {
-                return true;
+    {
+        let mut cursor = node.walk();
+        for child in node.children(&mut cursor) {
+            {
+                if matches!(child.kind(), "virtual_function_specifier" | "virtual") {
+                    return true;
+                }
             }
         }
     }
@@ -1084,10 +1096,13 @@ fn is_virtual(node: Node) -> bool {
 }
 
 fn is_pure_virtual(node: Node, source: &str) -> bool {
-    for i in 0..node.child_count() {
-        if let Some(child) = node.child(i) {
-            if child.kind() == "pure_virtual_clause" {
-                return true;
+    {
+        let mut cursor = node.walk();
+        for child in node.children(&mut cursor) {
+            {
+                if child.kind() == "pure_virtual_clause" {
+                    return true;
+                }
             }
         }
     }
@@ -1206,9 +1221,12 @@ fn walk_calls(node: Node, source: &str, symbols: &[ExtractedSymbol], calls: &mut
         }
         _ => {}
     }
-    for i in 0..node.named_child_count() {
-        if let Some(child) = node.named_child(i as u32) {
-            walk_calls(child, source, symbols, calls);
+    {
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            {
+                walk_calls(child, source, symbols, calls);
+            }
         }
     }
 }

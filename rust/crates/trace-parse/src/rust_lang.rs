@@ -80,22 +80,22 @@ struct Extractor<'a> {
 
 impl<'a> Extractor<'a> {
     fn walk_top_level(&mut self, container: Node) {
-        for i in 0..container.named_child_count() {
-            let Some(child) = container.named_child(i as u32) else {
-                continue;
-            };
-            match child.kind() {
-                "function_item" => self.extract_function(child),
-                "struct_item" => self.extract_struct(child),
-                "enum_item" => self.extract_enum(child),
-                "trait_item" => self.extract_trait(child),
-                "impl_item" => self.extract_impl(child),
-                "type_item" => self.extract_type_alias(child),
-                "const_item" => self.extract_const(child),
-                "static_item" => self.extract_static(child),
-                "mod_item" => self.extract_mod(child),
-                "macro_definition" => self.extract_macro(child),
-                _ => {}
+        {
+            let mut cursor = container.walk();
+            for child in container.named_children(&mut cursor) {
+                match child.kind() {
+                    "function_item" => self.extract_function(child),
+                    "struct_item" => self.extract_struct(child),
+                    "enum_item" => self.extract_enum(child),
+                    "trait_item" => self.extract_trait(child),
+                    "impl_item" => self.extract_impl(child),
+                    "type_item" => self.extract_type_alias(child),
+                    "const_item" => self.extract_const(child),
+                    "static_item" => self.extract_static(child),
+                    "mod_item" => self.extract_mod(child),
+                    "macro_definition" => self.extract_macro(child),
+                    _ => {}
+                }
             }
         }
     }
@@ -187,38 +187,38 @@ impl<'a> Extractor<'a> {
         );
         if let Some(body) = node.child_by_field_name("body") {
             if body.kind() == "field_declaration_list" {
-                for i in 0..body.named_child_count() {
-                    let Some(field) = body.named_child(i as u32) else {
-                        continue;
-                    };
-                    if field.kind() != "field_declaration" {
-                        continue;
+                {
+                    let mut cursor = body.walk();
+                    for field in body.named_children(&mut cursor) {
+                        if field.kind() != "field_declaration" {
+                            continue;
+                        }
+                        let Some(field_name) = get_node_name(field, self.source) else {
+                            continue;
+                        };
+                        let field_name = field_name.to_string();
+                        let mut field_meta: Vec<(&str, Value)> = Vec::new();
+                        if let Some(type_node) = field.child_by_field_name("type") {
+                            field_meta.push((
+                                "type",
+                                Value::String(util::node_text(type_node, self.source).to_string()),
+                            ));
+                        }
+                        if is_public(field) {
+                            field_meta.push(("exported", Value::from(1)));
+                        }
+                        let fqn = format!("{name}::{field_name}");
+                        self.push(
+                            field,
+                            &field_name,
+                            "property",
+                            fqn,
+                            Some(idx),
+                            Some(&name),
+                            Some(util::node_text(field, self.source).trim().to_string()),
+                            meta_object(field_meta),
+                        );
                     }
-                    let Some(field_name) = get_node_name(field, self.source) else {
-                        continue;
-                    };
-                    let field_name = field_name.to_string();
-                    let mut field_meta: Vec<(&str, Value)> = Vec::new();
-                    if let Some(type_node) = field.child_by_field_name("type") {
-                        field_meta.push((
-                            "type",
-                            Value::String(util::node_text(type_node, self.source).to_string()),
-                        ));
-                    }
-                    if is_public(field) {
-                        field_meta.push(("exported", Value::from(1)));
-                    }
-                    let fqn = format!("{name}::{field_name}");
-                    self.push(
-                        field,
-                        &field_name,
-                        "property",
-                        fqn,
-                        Some(idx),
-                        Some(&name),
-                        Some(util::node_text(field, self.source).trim().to_string()),
-                        meta_object(field_meta),
-                    );
                 }
             }
         }
@@ -245,28 +245,28 @@ impl<'a> Extractor<'a> {
         );
         if let Some(body) = node.child_by_field_name("body") {
             if body.kind() == "enum_variant_list" {
-                for i in 0..body.named_child_count() {
-                    let Some(variant) = body.named_child(i as u32) else {
-                        continue;
-                    };
-                    if variant.kind() != "enum_variant" {
-                        continue;
+                {
+                    let mut cursor = body.walk();
+                    for variant in body.named_children(&mut cursor) {
+                        if variant.kind() != "enum_variant" {
+                            continue;
+                        }
+                        let Some(variant_name) = get_node_name(variant, self.source) else {
+                            continue;
+                        };
+                        let variant_name = variant_name.to_string();
+                        let fqn = format!("{name}::{variant_name}");
+                        self.push(
+                            variant,
+                            &variant_name,
+                            "enum_case",
+                            fqn,
+                            Some(idx),
+                            Some(&name),
+                            first_line_trimmed(variant, self.source),
+                            None,
+                        );
                     }
-                    let Some(variant_name) = get_node_name(variant, self.source) else {
-                        continue;
-                    };
-                    let variant_name = variant_name.to_string();
-                    let fqn = format!("{name}::{variant_name}");
-                    self.push(
-                        variant,
-                        &variant_name,
-                        "enum_case",
-                        fqn,
-                        Some(idx),
-                        Some(&name),
-                        first_line_trimmed(variant, self.source),
-                        None,
-                    );
                 }
             }
         }
@@ -302,51 +302,51 @@ impl<'a> Extractor<'a> {
     }
 
     fn extract_trait_items(&mut self, body: Node, trait_name: &str, trait_index: usize) {
-        for i in 0..body.named_child_count() {
-            let Some(child) = body.named_child(i as u32) else {
-                continue;
-            };
-            match child.kind() {
-                "function_signature_item" | "function_item" => {
-                    let Some(name) = get_node_name(child, self.source) else {
-                        continue;
-                    };
-                    let name = name.to_string();
-                    let meta = if child.kind() == "function_signature_item" {
-                        meta_object(vec![("abstract", Value::Bool(true))])
-                    } else {
-                        None
-                    };
-                    let fqn = format!("{trait_name}::{name}");
-                    self.push(
-                        child,
-                        &name,
-                        "method",
-                        fqn,
-                        Some(trait_index),
-                        Some(trait_name),
-                        Some(extract_signature(child, self.source)),
-                        meta,
-                    );
+        {
+            let mut cursor = body.walk();
+            for child in body.named_children(&mut cursor) {
+                match child.kind() {
+                    "function_signature_item" | "function_item" => {
+                        let Some(name) = get_node_name(child, self.source) else {
+                            continue;
+                        };
+                        let name = name.to_string();
+                        let meta = if child.kind() == "function_signature_item" {
+                            meta_object(vec![("abstract", Value::Bool(true))])
+                        } else {
+                            None
+                        };
+                        let fqn = format!("{trait_name}::{name}");
+                        self.push(
+                            child,
+                            &name,
+                            "method",
+                            fqn,
+                            Some(trait_index),
+                            Some(trait_name),
+                            Some(extract_signature(child, self.source)),
+                            meta,
+                        );
+                    }
+                    "associated_type" => {
+                        let Some(name) = get_node_name(child, self.source) else {
+                            continue;
+                        };
+                        let name = name.to_string();
+                        let fqn = format!("{trait_name}::{name}");
+                        self.push(
+                            child,
+                            &name,
+                            "type",
+                            fqn,
+                            Some(trait_index),
+                            Some(trait_name),
+                            first_line_trimmed(child, self.source),
+                            None,
+                        );
+                    }
+                    _ => {}
                 }
-                "associated_type" => {
-                    let Some(name) = get_node_name(child, self.source) else {
-                        continue;
-                    };
-                    let name = name.to_string();
-                    let fqn = format!("{trait_name}::{name}");
-                    self.push(
-                        child,
-                        &name,
-                        "type",
-                        fqn,
-                        Some(trait_index),
-                        Some(trait_name),
-                        first_line_trimmed(child, self.source),
-                        None,
-                    );
-                }
-                _ => {}
             }
         }
     }
@@ -377,85 +377,88 @@ impl<'a> Extractor<'a> {
         if body.kind() != "declaration_list" {
             return;
         }
-        for i in 0..body.named_child_count() {
-            let Some(child) = body.named_child(i as u32) else {
-                continue;
-            };
-            match child.kind() {
-                "function_item" => {
-                    let Some(name) = get_node_name(child, self.source) else {
-                        continue;
-                    };
-                    let name = name.to_string();
-                    let mut meta: Vec<(&str, Value)> = Vec::new();
-                    if is_public(child) {
-                        meta.push(("exported", Value::from(1)));
-                    }
-                    if let Some(params) = child.child_by_field_name("parameters") {
-                        for j in 0..params.named_child_count() {
-                            if let Some(param) = params.named_child(j as u32) {
-                                if param.kind() == "self_parameter" {
-                                    meta.push((
-                                        "receiver",
-                                        Value::String(
-                                            util::node_text(param, self.source).to_string(),
-                                        ),
-                                    ));
-                                    break;
+        {
+            let mut cursor = body.walk();
+            for child in body.named_children(&mut cursor) {
+                match child.kind() {
+                    "function_item" => {
+                        let Some(name) = get_node_name(child, self.source) else {
+                            continue;
+                        };
+                        let name = name.to_string();
+                        let mut meta: Vec<(&str, Value)> = Vec::new();
+                        if is_public(child) {
+                            meta.push(("exported", Value::from(1)));
+                        }
+                        if let Some(params) = child.child_by_field_name("parameters") {
+                            {
+                                let mut cursor = params.walk();
+                                for param in params.named_children(&mut cursor) {
+                                    {
+                                        if param.kind() == "self_parameter" {
+                                            meta.push((
+                                                "receiver",
+                                                Value::String(
+                                                    util::node_text(param, self.source).to_string(),
+                                                ),
+                                            ));
+                                            break;
+                                        }
+                                    }
                                 }
                             }
                         }
+                        if let Some(trait_name) = &trait_name {
+                            meta.push(("implTrait", Value::String(trait_name.clone())));
+                        }
+                        let fqn = format!("{type_name}::{name}");
+                        self.push(
+                            child,
+                            &name,
+                            "method",
+                            fqn,
+                            parent_index,
+                            Some(&type_name),
+                            Some(extract_signature(child, self.source)),
+                            meta_object(meta),
+                        );
                     }
-                    if let Some(trait_name) = &trait_name {
-                        meta.push(("implTrait", Value::String(trait_name.clone())));
+                    "type_item" => {
+                        let Some(name) = get_node_name(child, self.source) else {
+                            continue;
+                        };
+                        let name = name.to_string();
+                        let fqn = format!("{type_name}::{name}");
+                        self.push(
+                            child,
+                            &name,
+                            "type",
+                            fqn,
+                            parent_index,
+                            Some(&type_name),
+                            first_line_trimmed(child, self.source),
+                            None,
+                        );
                     }
-                    let fqn = format!("{type_name}::{name}");
-                    self.push(
-                        child,
-                        &name,
-                        "method",
-                        fqn,
-                        parent_index,
-                        Some(&type_name),
-                        Some(extract_signature(child, self.source)),
-                        meta_object(meta),
-                    );
+                    "const_item" => {
+                        let Some(name) = get_node_name(child, self.source) else {
+                            continue;
+                        };
+                        let name = name.to_string();
+                        let fqn = format!("{type_name}::{name}");
+                        self.push(
+                            child,
+                            &name,
+                            "constant",
+                            fqn,
+                            parent_index,
+                            Some(&type_name),
+                            first_line_trimmed(child, self.source),
+                            None,
+                        );
+                    }
+                    _ => {}
                 }
-                "type_item" => {
-                    let Some(name) = get_node_name(child, self.source) else {
-                        continue;
-                    };
-                    let name = name.to_string();
-                    let fqn = format!("{type_name}::{name}");
-                    self.push(
-                        child,
-                        &name,
-                        "type",
-                        fqn,
-                        parent_index,
-                        Some(&type_name),
-                        first_line_trimmed(child, self.source),
-                        None,
-                    );
-                }
-                "const_item" => {
-                    let Some(name) = get_node_name(child, self.source) else {
-                        continue;
-                    };
-                    let name = name.to_string();
-                    let fqn = format!("{type_name}::{name}");
-                    self.push(
-                        child,
-                        &name,
-                        "constant",
-                        fqn,
-                        parent_index,
-                        Some(&type_name),
-                        first_line_trimmed(child, self.source),
-                        None,
-                    );
-                }
-                _ => {}
             }
         }
     }
@@ -513,10 +516,13 @@ impl<'a> Extractor<'a> {
         if is_public(node) {
             meta.push(("exported", Value::from(1)));
         }
-        for i in 0..node.child_count() {
-            if let Some(child) = node.child(i) {
-                if child.kind() == "mutable_specifier" {
-                    meta.push(("mutable", Value::Bool(true)));
+        {
+            let mut cursor = node.walk();
+            for child in node.children(&mut cursor) {
+                {
+                    if child.kind() == "mutable_specifier" {
+                        meta.push(("mutable", Value::Bool(true)));
+                    }
                 }
             }
         }
@@ -577,47 +583,47 @@ impl<'a> Extractor<'a> {
     }
 
     fn collect_imports(&mut self, container: Node, nested: bool) {
-        for i in 0..container.named_child_count() {
-            let Some(child) = container.named_child(i as u32) else {
-                continue;
-            };
-            match child.kind() {
-                "use_declaration" => {
-                    let Some(argument) = child.child_by_field_name("argument") else {
-                        continue;
-                    };
-                    let module = util::node_text(argument, self.source);
-                    if nested && is_self_or_super(module) {
-                        continue;
-                    }
-                    if !module.trim().is_empty() {
-                        self.imports.push(ImportRef {
-                            specifier: module.to_string(),
-                            line: child.start_position().row as i64 + 1,
-                        });
-                    }
-                }
-                "extern_crate_declaration" => {
-                    if let Some(name) = get_node_name(child, self.source) {
-                        self.imports.push(ImportRef {
-                            specifier: name.to_string(),
-                            line: child.start_position().row as i64 + 1,
-                        });
-                    }
-                }
-                "mod_item" => {
-                    if let Some(body) = child.child_by_field_name("body") {
-                        self.collect_imports(body, true);
-                    } else if !nested {
-                        if let Some(name) = get_node_name(child, self.source) {
+        {
+            let mut cursor = container.walk();
+            for child in container.named_children(&mut cursor) {
+                match child.kind() {
+                    "use_declaration" => {
+                        let Some(argument) = child.child_by_field_name("argument") else {
+                            continue;
+                        };
+                        let module = util::node_text(argument, self.source);
+                        if nested && is_self_or_super(module) {
+                            continue;
+                        }
+                        if !module.trim().is_empty() {
                             self.imports.push(ImportRef {
-                                specifier: format!("self::{name}"),
+                                specifier: module.to_string(),
                                 line: child.start_position().row as i64 + 1,
                             });
                         }
                     }
+                    "extern_crate_declaration" => {
+                        if let Some(name) = get_node_name(child, self.source) {
+                            self.imports.push(ImportRef {
+                                specifier: name.to_string(),
+                                line: child.start_position().row as i64 + 1,
+                            });
+                        }
+                    }
+                    "mod_item" => {
+                        if let Some(body) = child.child_by_field_name("body") {
+                            self.collect_imports(body, true);
+                        } else if !nested {
+                            if let Some(name) = get_node_name(child, self.source) {
+                                self.imports.push(ImportRef {
+                                    specifier: format!("self::{name}"),
+                                    line: child.start_position().row as i64 + 1,
+                                });
+                            }
+                        }
+                    }
+                    _ => {}
                 }
-                _ => {}
             }
         }
     }
@@ -645,10 +651,13 @@ fn get_node_name<'a>(node: Node, source: &'a str) -> Option<&'a str> {
 }
 
 fn is_public(node: Node) -> bool {
-    for i in 0..node.child_count() {
-        if let Some(child) = node.child(i) {
-            if child.kind() == "visibility_modifier" {
-                return true;
+    {
+        let mut cursor = node.walk();
+        for child in node.children(&mut cursor) {
+            {
+                if child.kind() == "visibility_modifier" {
+                    return true;
+                }
             }
         }
     }
@@ -663,19 +672,19 @@ fn has_keyword(node: Node, source: &str, keyword: &str) -> bool {
         if depth > 2 {
             return false;
         }
-        for i in 0..node.child_count() {
-            let Some(child) = node.child(i) else {
-                continue;
-            };
-            if child.kind() == keyword || util::node_text(child, source).trim() == keyword {
-                // Only single-token children match by text; larger wrappers
-                // (parameters, bodies) must not false-positive.
-                if child.named_child_count() == 0 {
+        {
+            let mut cursor = node.walk();
+            for child in node.children(&mut cursor) {
+                if child.kind() == keyword || util::node_text(child, source).trim() == keyword {
+                    // Only single-token children match by text; larger wrappers
+                    // (parameters, bodies) must not false-positive.
+                    if child.named_child_count() == 0 {
+                        return true;
+                    }
+                }
+                if child.kind() == "function_modifiers" && scan(child, source, keyword, depth + 1) {
                     return true;
                 }
-            }
-            if child.kind() == "function_modifiers" && scan(child, source, keyword, depth + 1) {
-                return true;
             }
         }
         false
@@ -725,9 +734,12 @@ fn walk_calls(node: Node, source: &str, symbols: &[ExtractedSymbol], calls: &mut
             );
         }
     }
-    for i in 0..node.named_child_count() {
-        if let Some(child) = node.named_child(i as u32) {
-            walk_calls(child, source, symbols, calls);
+    {
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            {
+                walk_calls(child, source, symbols, calls);
+            }
         }
     }
 }

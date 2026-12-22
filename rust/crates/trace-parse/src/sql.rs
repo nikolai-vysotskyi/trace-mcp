@@ -524,9 +524,11 @@ fn extract_ctes_from_tree(root: Node, source: &str) -> Vec<ExtractedCte> {
         name_counts: &mut HashMap<String, usize>,
     ) {
         if node.kind() == "cte" {
-            let id = (0..node.child_count())
-                .filter_map(|i| node.child(i))
-                .find(|c| c.kind() == "identifier");
+            let id = {
+                let mut cur = node.walk();
+                let found = node.children(&mut cur).find(|c| c.kind() == "identifier");
+                found
+            };
             if let Some(id) = id {
                 let name = util::node_text(id, source).to_string();
                 let prev = *name_counts.get(&name).unwrap_or(&0);
@@ -542,9 +544,12 @@ fn extract_ctes_from_tree(root: Node, source: &str) -> Vec<ExtractedCte> {
                 });
             }
         }
-        for i in 0..node.named_child_count() {
-            if let Some(child) = node.named_child(i as u32) {
-                walk(child, source, out, name_counts);
+        {
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                {
+                    walk(child, source, out, name_counts);
+                }
             }
         }
     }
@@ -560,16 +565,21 @@ fn attach_cte_references(root: Node, ctes: &mut [ExtractedCte], source: &str) {
     let mut cte_nodes: Vec<Node> = Vec::new();
     fn walk<'tree>(node: Node<'tree>, cte_nodes: &mut Vec<Node<'tree>>) {
         if node.kind() == "cte" {
-            let id = (0..node.child_count())
-                .filter_map(|i| node.child(i))
-                .find(|c| c.kind() == "identifier");
+            let id = {
+                let mut cur = node.walk();
+                let found = node.children(&mut cur).find(|c| c.kind() == "identifier");
+                found
+            };
             if id.is_some() {
                 cte_nodes.push(node);
             }
         }
-        for i in 0..node.named_child_count() {
-            if let Some(child) = node.named_child(i as u32) {
-                walk(child, cte_nodes);
+        {
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                {
+                    walk(child, cte_nodes);
+                }
             }
         }
     }
@@ -593,9 +603,12 @@ fn attach_cte_references(root: Node, ctes: &mut [ExtractedCte], source: &str) {
                 refs.insert(trimmed.to_string());
             }
         }
-        for i in 0..node.named_child_count() {
-            if let Some(child) = node.named_child(i as u32) {
-                walk_refs(child, source, names, cte_name, refs);
+        {
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                {
+                    walk_refs(child, source, names, cte_name, refs);
+                }
             }
         }
     }
@@ -606,14 +619,14 @@ fn attach_cte_references(root: Node, ctes: &mut [ExtractedCte], source: &str) {
         };
         let mut refs: BTreeSet<String> = BTreeSet::new();
         let cte_name = cte.name.clone();
-        for j in 0..node.named_child_count() {
-            let Some(child) = node.named_child(j as u32) else {
-                continue;
-            };
-            if child.kind() == "identifier" {
-                continue;
+        {
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                if child.kind() == "identifier" {
+                    continue;
+                }
+                walk_refs(child, source, &names, &cte_name, &mut refs);
             }
-            walk_refs(child, source, &names, &cte_name, &mut refs);
         }
         cte.references_ctes = refs.into_iter().collect();
     }
@@ -632,9 +645,12 @@ fn extract_relation_refs_from_tree(root: Node, source: &str) -> Vec<RelationRef>
                 });
             }
         }
-        for i in 0..node.named_child_count() {
-            if let Some(child) = node.named_child(i as u32) {
-                walk(child, source, out);
+        {
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                {
+                    walk(child, source, out);
+                }
             }
         }
     }
