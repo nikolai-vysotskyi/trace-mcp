@@ -100,6 +100,30 @@
     },
     {
       "cyclomatic": 1,
+      "file": "CLAUDE.md",
+      "name": "Project guide",
+      "symbol_id": "CLAUDE.md::CLAUDE#Project guide#class"
+    },
+    {
+      "cyclomatic": 1,
+      "file": "CLAUDE.md",
+      "name": "CLAUDE",
+      "symbol_id": "CLAUDE.md::CLAUDE#namespace"
+    },
+    {
+      "cyclomatic": 1,
+      "file": "docs/guide.md",
+      "name": "Guide",
+      "symbol_id": "docs/guide.md::guide#Guide#class"
+    },
+    {
+      "cyclomatic": 1,
+      "file": "docs/guide.md",
+      "name": "guide",
+      "symbol_id": "docs/guide.md::guide#namespace"
+    },
+    {
+      "cyclomatic": 1,
       "file": "src/__tests__/user.test.ts",
       "name": "runUserTest",
       "symbol_id": "src/__tests__/user.test.ts::runUserTest#function"
@@ -127,30 +151,6 @@
       "file": "src/domain/entity.ts",
       "name": "BaseEntity",
       "symbol_id": "src/domain/entity.ts::BaseEntity#class"
-    },
-    {
-      "cyclomatic": 1,
-      "file": "src/domain/entity.ts",
-      "name": "Entity",
-      "symbol_id": "src/domain/entity.ts::Entity#interface"
-    },
-    {
-      "cyclomatic": 1,
-      "file": "src/domain/entity.ts",
-      "name": "normalizeId",
-      "symbol_id": "src/domain/entity.ts::normalizeId#function"
-    },
-    {
-      "cyclomatic": 1,
-      "file": "src/domain/entity.ts",
-      "name": "unusedHelper",
-      "symbol_id": "src/domain/entity.ts::unusedHelper#function"
-    },
-    {
-      "cyclomatic": 1,
-      "file": "src/domain/user.ts",
-      "name": "UserEntity",
-      "symbol_id": "src/domain/user.ts::UserEntity#class"
     }
   ],
   "most_dependent_files": [
@@ -210,7 +210,7 @@
     }
   ],
   "summary": {
-    "avg_cyclomatic": 1.08,
+    "avg_cyclomatic": 1.06,
     "dead_exports": 10,
     "dependency_cycles": 1,
     "heritage_edges": 0,
@@ -219,8 +219,8 @@
     "test_files": 1,
     "total_edges": 13,
     "total_exports": 10,
-    "total_files": 7,
-    "total_symbols": 13,
+    "total_files": 9,
+    "total_symbols": 17,
     "unstable_modules": 1,
     "untested_exports": 11
   },

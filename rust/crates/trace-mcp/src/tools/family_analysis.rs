@@ -1670,26 +1670,68 @@ fn simple_like_match(value: &str, pattern: &str) -> bool {
         .unwrap_or(false)
 }
 
+fn language_plugin_entries() -> Vec<Value> {
+    let registry = trace_parse::ParserRegistry::new();
+    registry
+        .plugins()
+        .iter()
+        .map(|plugin| {
+            let name = plugin.name();
+            let known: Option<(i64, Vec<&'static str>)> = match name {
+                "typescript" => Some((
+                    5,
+                    vec![".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"],
+                )),
+                "php" => Some((0, vec![".php"])),
+                "java" => Some((5, vec![".java"])),
+                "kotlin" => Some((5, vec![".kt", ".kts"])),
+                "csharp" => Some((5, vec![".cs"])),
+                "python" => Some((5, vec![".py", ".pyi"])),
+                "go" => Some((5, vec![".go"])),
+                "ruby" => Some((5, vec![".rb", ".rake"])),
+                "blade" => Some((6, vec![".blade.php"])),
+                "vue" => Some((10, vec![".vue"])),
+                "svelte" => Some((6, vec![".svelte"])),
+                "html" => Some((6, vec![".html", ".htm"])),
+                "markdown" => Some((3, vec![".md", ".mdx", ".markdown", ".qmd"])),
+                "ejs" => Some((6, vec![".ejs"])),
+                "astro" => Some((12, vec![".astro"])),
+                _ => None,
+            };
+            let (priority, extensions): (i64, Vec<String>) = match known {
+                Some((priority, exts)) => {
+                    (priority, exts.into_iter().map(|e| e.to_string()).collect())
+                }
+                None => {
+                    let mut exts = Vec::new();
+                    for language in plugin.languages() {
+                        for ext in language.extensions() {
+                            let dotted = format!(".{ext}");
+                            if !exts.contains(&dotted) {
+                                exts.push(dotted);
+                            }
+                        }
+                    }
+                    (6, exts)
+                }
+            };
+            json!({
+                "name": format!("{name}-language"),
+                "version": "1.0.0",
+                "priority": priority,
+                "extensions": extensions
+            })
+        })
+        .collect()
+}
+
 fn h_get_plugin_registry(
     ctx: &ToolContext,
     args: &Map<String, Value>,
     _name: &str,
 ) -> Result<Value> {
     let include_edge_types = opt_bool(args, "include_edge_types")?.unwrap_or(false);
-    let language_plugins = json!([
-        {
-            "name": "typescript-language",
-            "version": "1.0.0",
-            "priority": 5,
-            "extensions": [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"]
-        },
-        {
-            "name": "php-language",
-            "version": "1.0.0",
-            "priority": 0,
-            "extensions": [".php"]
-        }
-    ]);
+    let language_plugins = Value::Array(language_plugin_entries());
 
     let mut stmt = ctx
         .store

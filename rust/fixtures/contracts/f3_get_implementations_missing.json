@@ -1,7 +1,7 @@
 {
   "evidence": {
-    "indexed_files": 7,
-    "indexed_symbols": 13,
+    "indexed_files": 9,
+    "indexed_symbols": 17,
     "query_expanded": false,
     "scope": "full_index",
     "suggestion": "Symbol not in indexed codebase. Verify spelling or check if the file is in include patterns.",

@@ -2,11 +2,11 @@
   "articulationPoints": [
     {
       "file": "src/domain/user.ts",
-      "fileId": 6
+      "fileId": 8
     },
     {
       "file": "src/infrastructure/repo.ts",
-      "fileId": 7
+      "fileId": 9
     }
   ],
   "edges": [

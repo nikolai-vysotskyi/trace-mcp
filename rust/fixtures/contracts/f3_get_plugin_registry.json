@@ -63,6 +63,84 @@
       "name": "php-language",
       "priority": 0,
       "version": "1.0.0"
+    },
+    {
+      "extensions": [".java"],
+      "name": "java-language",
+      "priority": 5,
+      "version": "1.0.0"
+    },
+    {
+      "extensions": [".kt", ".kts"],
+      "name": "kotlin-language",
+      "priority": 5,
+      "version": "1.0.0"
+    },
+    {
+      "extensions": [".cs"],
+      "name": "csharp-language",
+      "priority": 5,
+      "version": "1.0.0"
+    },
+    {
+      "extensions": [".py", ".pyi"],
+      "name": "python-language",
+      "priority": 5,
+      "version": "1.0.0"
+    },
+    {
+      "extensions": [".go"],
+      "name": "go-language",
+      "priority": 5,
+      "version": "1.0.0"
+    },
+    {
+      "extensions": [".rb", ".rake"],
+      "name": "ruby-language",
+      "priority": 5,
+      "version": "1.0.0"
+    },
+    {
+      "extensions": [".blade.php"],
+      "name": "blade-language",
+      "priority": 6,
+      "version": "1.0.0"
+    },
+    {
+      "extensions": [".vue"],
+      "name": "vue-language",
+      "priority": 10,
+      "version": "1.0.0"
+    },
+    {
+      "extensions": [".svelte"],
+      "name": "svelte-language",
+      "priority": 6,
+      "version": "1.0.0"
+    },
+    {
+      "extensions": [".html", ".htm"],
+      "name": "html-language",
+      "priority": 6,
+      "version": "1.0.0"
+    },
+    {
+      "extensions": [".md", ".mdx", ".markdown", ".qmd"],
+      "name": "markdown-language",
+      "priority": 3,
+      "version": "1.0.0"
+    },
+    {
+      "extensions": [".ejs"],
+      "name": "ejs-language",
+      "priority": 6,
+      "version": "1.0.0"
+    },
+    {
+      "extensions": [".astro"],
+      "name": "astro-language",
+      "priority": 12,
+      "version": "1.0.0"
     }
   ]
 }

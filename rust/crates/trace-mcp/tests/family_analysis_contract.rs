@@ -18,7 +18,7 @@ fn setup() -> (TempDir, Server) {
     let options = IndexOptions::new(tmp.path(), tmp.db_path());
     let report = index_repository(&options).unwrap();
     assert_eq!(report.files_failed, 0, "{:?}", report.errors);
-    assert_eq!(report.files_indexed, 7, "{report:?}");
+    assert_eq!(report.files_indexed, 9, "{report:?}");
     let server = Server::new(tmp.path(), tmp.db_path()).unwrap();
     (tmp, server)
 }
