@@ -84,10 +84,16 @@ fn call_get_index_health(ctx: &ToolContext, args: &Value) -> Result<Value> {
     out.insert("stats".into(), stats);
 
     if total_symbols > 0 {
-        let queued = count_query(
-            conn,
-            "SELECT COUNT(*) FROM symbols s LEFT JOIN symbol_embeddings se ON se.symbol_id = s.id WHERE se.symbol_id IS NULL",
-        )?;
+        // `repair_index drop-vec` removes symbol_embeddings; treat a missing
+        // table as zero embeddings instead of failing the whole health report.
+        let queued = if table_exists(conn, "symbol_embeddings") {
+            count_query(
+                conn,
+                "SELECT COUNT(*) FROM symbols s LEFT JOIN symbol_embeddings se ON se.symbol_id = s.id WHERE se.symbol_id IS NULL",
+            )?
+        } else {
+            total_symbols
+        };
         let embedded = (total_symbols - queued).max(0);
         let coverage_pct = ((embedded as f64 / total_symbols as f64) * 100.0).round() as i64;
         let enabled = false;

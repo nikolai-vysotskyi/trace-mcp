@@ -874,7 +874,11 @@ fn detect_empty_functions(
         if start >= content.len() || end > content.len() || end <= start {
             continue;
         }
-        let raw_body = &content[start..end];
+        let Some(raw_body) = content.get(start..end) else {
+            // Stored byte offsets no longer align with a UTF-8 char boundary
+            // (file edited after indexing) — skip instead of panicking.
+            continue;
+        };
         let body: String = if language == "python" {
             let body_lines: Vec<&str> = raw_body.split('\n').collect();
             let mut start_idx = 0;

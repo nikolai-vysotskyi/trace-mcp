@@ -5,8 +5,12 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use rusqlite::OptionalExtension;
 use serde_json::{json, Map, Value};
@@ -39,16 +43,84 @@ pub(super) struct GitRoot {
     pub is_ancestor: bool,
 }
 
-fn run_git(args: &[&str], cwd: &Path) -> Option<String> {
-    let output = Command::new("git")
-        .args(args)
-        .current_dir(cwd)
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
+/// Mirrors TS `execFileSync` `maxBuffer: 10 MB, timeout: 30 s` for git calls.
+const GIT_OUTPUT_LIMIT: usize = 10 * 1024 * 1024;
+const GIT_TIMEOUT: Duration = Duration::from_secs(30);
+
+fn read_capped<R: Read>(mut reader: R, limit: usize, overflow: &AtomicBool) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut buf = [0u8; 8192];
+    loop {
+        match reader.read(&mut buf) {
+            Ok(0) => return Some(out),
+            Ok(n) => {
+                if out.len().saturating_add(n) > limit {
+                    overflow.store(true, Ordering::Relaxed);
+                    return None;
+                }
+                out.extend_from_slice(&buf[..n]);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => {
+                overflow.store(true, Ordering::Relaxed);
+                return None;
+            }
+        }
     }
-    Some(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// Run a command with a hard output cap and wall-clock deadline. Returns
+/// `None` on spawn failure, non-zero exit, overflow or timeout (the child is
+/// killed on overflow/timeout so a huge git history cannot wedge the server).
+fn run_command_bounded(mut cmd: Command, timeout: Duration, limit: usize) -> Option<String> {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = cmd.spawn().ok()?;
+    let stdout = child.stdout.take()?;
+    let overflow = Arc::new(AtomicBool::new(false));
+    let overflow_reader = Arc::clone(&overflow);
+    let reader = std::thread::spawn(move || read_capped(stdout, limit, &overflow_reader));
+    let deadline = Instant::now() + timeout;
+    loop {
+        if overflow.load(Ordering::Relaxed) {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = reader.join();
+            return None;
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let output = reader.join().ok()?;
+                if !status.success() || overflow.load(Ordering::Relaxed) {
+                    return None;
+                }
+                let bytes = output?;
+                return Some(String::from_utf8_lossy(&bytes).into_owned());
+            }
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = reader.join();
+                    return None;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = reader.join();
+                return None;
+            }
+        }
+    }
+}
+
+fn run_git(args: &[&str], cwd: &Path) -> Option<String> {
+    let mut cmd = Command::new("git");
+    cmd.args(args).current_dir(cwd);
+    run_command_bounded(cmd, GIT_TIMEOUT, GIT_OUTPUT_LIMIT)
 }
 
 fn git_toplevel(dir: &Path) -> Option<String> {
@@ -1463,5 +1535,63 @@ impl Tool for CheckRenameTool {
     }
     fn call(&self, ctx: &ToolContext, args: &Value) -> Result<Value> {
         call_check_rename(ctx, args)
+    }
+}
+
+#[cfg(test)]
+mod bounded_command_tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn read_capped_accepts_within_limit_and_rejects_overflow() {
+        let ok = AtomicBool::new(false);
+        let data = vec![b'a'; 16];
+        let read = read_capped(Cursor::new(data.clone()), 16, &ok).expect("within limit");
+        assert_eq!(read, data);
+        assert!(!ok.load(Ordering::Relaxed));
+
+        let over = AtomicBool::new(false);
+        assert!(read_capped(Cursor::new(data), 15, &over).is_none());
+        assert!(over.load(Ordering::Relaxed));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_command_bounded_captures_small_output() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "printf hello"]);
+        assert_eq!(
+            run_command_bounded(cmd, Duration::from_secs(5), 1024).as_deref(),
+            Some("hello")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_command_bounded_kills_on_output_overflow() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "head -c 100000 /dev/zero"]);
+        let started = Instant::now();
+        let out = run_command_bounded(cmd, Duration::from_secs(5), 1024);
+        assert!(out.is_none());
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "overflow should kill the child quickly"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_command_bounded_kills_on_timeout() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "sleep 5"]);
+        let started = Instant::now();
+        let out = run_command_bounded(cmd, Duration::from_millis(100), 1024);
+        assert!(out.is_none());
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "timeout should return promptly"
+        );
     }
 }

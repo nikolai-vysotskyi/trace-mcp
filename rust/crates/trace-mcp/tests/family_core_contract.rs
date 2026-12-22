@@ -218,11 +218,19 @@ fn f1_verify_and_repair_index() {
     assert!(is_error);
     assert_eq!(invalid["error"]["code"], "invalid_input");
 
-    // After drop-vec the embedding tables are gone; verify_index should still
-    // pass its required checks (embedding tables are optional).
+    // After drop-vec the embedding tables are gone; verify_index and
+    // get_index_health should still succeed (embedding coverage reads 0%).
     let (is_error, report_after) = call_tool(&server, "verify_index", json!({}));
     assert!(!is_error);
     assert_eq!(report_after["status"], "ok");
+    let (is_error, health_after) = call_tool(&server, "get_index_health", json!({}));
+    assert!(!is_error, "health failed after drop-vec: {health_after}");
+    assert_eq!(health_after["status"], "ok");
+    assert_eq!(health_after["embedding"]["enabled"], false);
+    assert_eq!(health_after["embedding"]["totalSymbols"], 39);
+    assert_eq!(health_after["embedding"]["embedded"], 0);
+    assert_eq!(health_after["embedding"]["queued"], 39);
+    assert_eq!(health_after["embedding"]["coveragePct"], 0);
     let _ = tmp;
 }
 
@@ -661,6 +669,33 @@ fn f1_generate_sbom() {
     let (is_error, none) = call_tool(&empty_server, "generate_sbom", json!({}));
     assert!(is_error);
     assert_eq!(none["error"]["code"], "invalid_input");
+}
+
+#[test]
+fn f1_scan_code_smells_tolerates_stale_multibyte_offsets() {
+    let tmp = TempDir::new("f1-utf8");
+    // Byte 7 falls inside the 2-byte `é` of "café" — a direct `&content[start..end]`
+    // slice would panic if stored offsets went stale after an edit.
+    write_file(
+        tmp.path(),
+        "src/multi.ts",
+        "// café comment éé\n\nexport function emptyFn(): void {}\n",
+    );
+    let report = index_repository(&IndexOptions::new(tmp.path(), tmp.db_path())).unwrap();
+    assert_eq!(report.files_indexed, 1);
+    exec_sql(
+        &tmp.db_path(),
+        "UPDATE symbols SET byte_start = 7, byte_end = 10 WHERE name = 'emptyFn';",
+    );
+    let server = Server::new(tmp.path(), tmp.db_path()).unwrap();
+    let (is_error, payload) = call_tool(
+        &server,
+        "scan_code_smells",
+        json!({ "category": ["empty_function"] }),
+    );
+    assert!(!is_error, "stale offsets must not panic/error: {payload}");
+    assert_eq!(payload["files_scanned"], 1);
+    assert_eq!(payload["total"], 0);
 }
 
 #[test]
