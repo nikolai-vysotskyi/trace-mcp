@@ -1,0 +1,410 @@
+{
+  "src/lib.rs": {
+    "calls": ["build", "check", "validate"],
+    "imports": ["std::collections::HashMap", "self::service"],
+    "language": "rust",
+    "symbols": [
+      {
+        "fqn": "service",
+        "kind": "namespace",
+        "name": "service",
+        "symbolId": "src/lib.rs::service#namespace"
+      },
+      {
+        "fqn": "Config",
+        "kind": "class",
+        "name": "Config",
+        "symbolId": "src/lib.rs::Config#class"
+      },
+      {
+        "fqn": "Config::name",
+        "kind": "property",
+        "name": "name",
+        "symbolId": "src/lib.rs::Config::name#property"
+      },
+      {
+        "fqn": "Config::secret",
+        "kind": "property",
+        "name": "secret",
+        "symbolId": "src/lib.rs::Config::secret#property"
+      },
+      {
+        "fqn": "Config::new",
+        "kind": "method",
+        "name": "new",
+        "symbolId": "src/lib.rs::Config::new#method"
+      },
+      {
+        "fqn": "Config::validate",
+        "kind": "method",
+        "name": "validate",
+        "symbolId": "src/lib.rs::Config::validate#method"
+      },
+      {
+        "fqn": "MAX_RETRIES",
+        "kind": "constant",
+        "name": "MAX_RETRIES",
+        "symbolId": "src/lib.rs::MAX_RETRIES#constant"
+      },
+      {
+        "fqn": "run",
+        "kind": "function",
+        "name": "run",
+        "symbolId": "src/lib.rs::run#function"
+      }
+    ]
+  },
+  "src/main.c": {
+    "calls": ["compute", "helper"],
+    "imports": ["stdio.h", "point.h"],
+    "language": "c",
+    "symbols": [
+      {
+        "fqn": "MAX_SIZE",
+        "kind": "constant",
+        "name": "MAX_SIZE",
+        "symbolId": "src/main.c::MAX_SIZE#constant"
+      },
+      {
+        "fqn": "MIN",
+        "kind": "constant",
+        "name": "MIN",
+        "symbolId": "src/main.c::MIN#constant"
+      },
+      {
+        "fqn": "Point",
+        "kind": "class",
+        "name": "Point",
+        "symbolId": "src/main.c::Point#class"
+      },
+      {
+        "fqn": "Point::x",
+        "kind": "property",
+        "name": "x",
+        "symbolId": "src/main.c::Point::x#property"
+      },
+      {
+        "fqn": "Point::y",
+        "kind": "property",
+        "name": "y",
+        "symbolId": "src/main.c::Point::y#property"
+      },
+      {
+        "fqn": "Color",
+        "kind": "enum",
+        "name": "Color",
+        "symbolId": "src/main.c::Color#enum"
+      },
+      {
+        "fqn": "Color::RED",
+        "kind": "enum_case",
+        "name": "RED",
+        "symbolId": "src/main.c::Color::RED#enum_case"
+      },
+      {
+        "fqn": "Color::GREEN",
+        "kind": "enum_case",
+        "name": "GREEN",
+        "symbolId": "src/main.c::Color::GREEN#enum_case"
+      },
+      {
+        "fqn": "Color::BLUE",
+        "kind": "enum_case",
+        "name": "BLUE",
+        "symbolId": "src/main.c::Color::BLUE#enum_case"
+      },
+      {
+        "fqn": "Node",
+        "kind": "class",
+        "name": "Node",
+        "symbolId": "src/main.c::Node#class"
+      },
+      {
+        "fqn": "Node::value",
+        "kind": "property",
+        "name": "value",
+        "symbolId": "src/main.c::Node::value#property"
+      },
+      {
+        "fqn": "Node::next",
+        "kind": "property",
+        "name": "next",
+        "symbolId": "src/main.c::Node::next#property"
+      },
+      {
+        "fqn": "Node",
+        "kind": "type",
+        "name": "Node",
+        "symbolId": "src/main.c::Node#type"
+      },
+      {
+        "fqn": "size_t",
+        "kind": "type",
+        "name": "size_t",
+        "symbolId": "src/main.c::size_t#type"
+      },
+      {
+        "fqn": "counter",
+        "kind": "variable",
+        "name": "counter",
+        "symbolId": "src/main.c::counter#variable"
+      },
+      {
+        "fqn": "compute",
+        "kind": "function",
+        "name": "compute",
+        "symbolId": "src/main.c::compute#function"
+      },
+      {
+        "fqn": "helper",
+        "kind": "function",
+        "name": "helper",
+        "symbolId": "src/main.c::helper#function"
+      },
+      {
+        "fqn": "main",
+        "kind": "function",
+        "name": "main",
+        "symbolId": "src/main.c::main#function"
+      }
+    ]
+  },
+  "src/main.cpp": {
+    "calls": ["draw", "add"],
+    "imports": ["widget.hpp"],
+    "language": "cpp",
+    "symbols": [
+      {
+        "fqn": "ui",
+        "kind": "namespace",
+        "name": "ui",
+        "symbolId": "src/main.cpp::ui#namespace"
+      },
+      {
+        "fqn": "ui::Widget::show",
+        "kind": "method",
+        "name": "show",
+        "symbolId": "src/main.cpp::ui::Widget::show#method"
+      },
+      {
+        "fqn": "add",
+        "kind": "function",
+        "name": "add",
+        "symbolId": "src/main.cpp::add#function"
+      },
+      {
+        "fqn": "main",
+        "kind": "function",
+        "name": "main",
+        "symbolId": "src/main.cpp::main#function"
+      }
+    ]
+  },
+  "src/point.h": {
+    "calls": [],
+    "imports": ["config.h"],
+    "language": "c",
+    "symbols": [
+      {
+        "fqn": "POINT_H",
+        "kind": "constant",
+        "name": "POINT_H",
+        "symbolId": "src/point.h::POINT_H#constant"
+      },
+      {
+        "fqn": "Point",
+        "kind": "class",
+        "name": "Point",
+        "symbolId": "src/point.h::Point#class"
+      },
+      {
+        "fqn": "Point::x",
+        "kind": "property",
+        "name": "x",
+        "symbolId": "src/point.h::Point::x#property"
+      },
+      {
+        "fqn": "Point::y",
+        "kind": "property",
+        "name": "y",
+        "symbolId": "src/point.h::Point::y#property"
+      },
+      {
+        "fqn": "point_area",
+        "kind": "function",
+        "name": "point_area",
+        "symbolId": "src/point.h::point_area#function"
+      }
+    ]
+  },
+  "src/service.rs": {
+    "calls": ["download"],
+    "imports": [],
+    "language": "rust",
+    "symbols": [
+      {
+        "fqn": "Service",
+        "kind": "trait",
+        "name": "Service",
+        "symbolId": "src/service.rs::Service#trait"
+      },
+      {
+        "fqn": "Service::start",
+        "kind": "method",
+        "name": "start",
+        "symbolId": "src/service.rs::Service::start#method"
+      },
+      {
+        "fqn": "Service::Output",
+        "kind": "type",
+        "name": "Output",
+        "symbolId": "src/service.rs::Service::Output#type"
+      },
+      {
+        "fqn": "Status",
+        "kind": "enum",
+        "name": "Status",
+        "symbolId": "src/service.rs::Status#enum"
+      },
+      {
+        "fqn": "Status::Active",
+        "kind": "enum_case",
+        "name": "Active",
+        "symbolId": "src/service.rs::Status::Active#enum_case"
+      },
+      {
+        "fqn": "Status::Error",
+        "kind": "enum_case",
+        "name": "Error",
+        "symbolId": "src/service.rs::Status::Error#enum_case"
+      },
+      {
+        "fqn": "COUNTER",
+        "kind": "variable",
+        "name": "COUNTER",
+        "symbolId": "src/service.rs::COUNTER#variable"
+      },
+      {
+        "fqn": "Id",
+        "kind": "type",
+        "name": "Id",
+        "symbolId": "src/service.rs::Id#type"
+      },
+      {
+        "fqn": "log",
+        "kind": "function",
+        "name": "log",
+        "symbolId": "src/service.rs::log#function"
+      },
+      {
+        "fqn": "fetch",
+        "kind": "function",
+        "name": "fetch",
+        "symbolId": "src/service.rs::fetch#function"
+      }
+    ]
+  },
+  "src/widget.hpp": {
+    "calls": ["render", "fetch"],
+    "imports": ["string", "ui"],
+    "language": "cpp",
+    "symbols": [
+      {
+        "fqn": "WIDGET_HPP",
+        "kind": "constant",
+        "name": "WIDGET_HPP",
+        "symbolId": "src/widget.hpp::WIDGET_HPP#constant"
+      },
+      {
+        "fqn": "ui",
+        "kind": "namespace",
+        "name": "ui",
+        "symbolId": "src/widget.hpp::ui#namespace"
+      },
+      {
+        "fqn": "ui::Widget",
+        "kind": "class",
+        "name": "Widget",
+        "symbolId": "src/widget.hpp::ui::Widget#class"
+      },
+      {
+        "fqn": "ui::Widget::width",
+        "kind": "property",
+        "name": "width",
+        "symbolId": "src/widget.hpp::ui::Widget::width#property"
+      },
+      {
+        "fqn": "ui::Widget::draw",
+        "kind": "method",
+        "name": "draw",
+        "symbolId": "src/widget.hpp::Widget::draw#method"
+      },
+      {
+        "fqn": "ui::Widget::show",
+        "kind": "method",
+        "name": "show",
+        "symbolId": "src/widget.hpp::Widget::show#method"
+      },
+      {
+        "fqn": "ui::Widget::layout",
+        "kind": "method",
+        "name": "layout",
+        "symbolId": "src/widget.hpp::Widget::layout#method"
+      },
+      {
+        "fqn": "ui::Tooltip",
+        "kind": "class",
+        "name": "Tooltip",
+        "symbolId": "src/widget.hpp::ui::Tooltip#class"
+      },
+      {
+        "fqn": "ui::Tooltip::text",
+        "kind": "property",
+        "name": "text",
+        "symbolId": "src/widget.hpp::ui::Tooltip::text#property"
+      },
+      {
+        "fqn": "ui::Align",
+        "kind": "enum",
+        "name": "Align",
+        "symbolId": "src/widget.hpp::ui::Align#enum"
+      },
+      {
+        "fqn": "ui::Align::Left",
+        "kind": "enum_case",
+        "name": "Left",
+        "symbolId": "src/widget.hpp::ui::Align::Left#enum_case"
+      },
+      {
+        "fqn": "ui::Align::Right",
+        "kind": "enum_case",
+        "name": "Right",
+        "symbolId": "src/widget.hpp::ui::Align::Right#enum_case"
+      },
+      {
+        "fqn": "ui::Box",
+        "kind": "class",
+        "name": "Box",
+        "symbolId": "src/widget.hpp::ui::Box#class"
+      },
+      {
+        "fqn": "ui::Box::value",
+        "kind": "property",
+        "name": "value",
+        "symbolId": "src/widget.hpp::ui::Box::value#property"
+      },
+      {
+        "fqn": "ui::Box::get",
+        "kind": "method",
+        "name": "get",
+        "symbolId": "src/widget.hpp::Box::get#method"
+      },
+      {
+        "fqn": "ui::Name",
+        "kind": "type",
+        "name": "Name",
+        "symbolId": "src/widget.hpp::ui::Name#type"
+      }
+    ]
+  }
+}

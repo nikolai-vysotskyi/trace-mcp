@@ -4,6 +4,8 @@
 
 pub mod astro;
 pub mod blade;
+pub mod c;
+pub mod cpp;
 pub mod csharp;
 pub mod dart;
 pub mod ejs;
@@ -21,6 +23,7 @@ pub mod php;
 pub mod python;
 pub mod regex_base;
 pub mod ruby;
+pub mod rust_lang;
 pub mod scala;
 pub mod sql;
 pub mod svelte;
@@ -59,7 +62,8 @@ impl Default for ParserRegistry {
 
 impl ParserRegistry {
     /// Registry with all built-in language plugins (TypeScript/JS/TSX/JSX,
-    /// PHP, Java, Kotlin, C#, Python, Go, Ruby, and the template batch).
+    /// PHP, Java, Kotlin, C#, Python, Go, Ruby, C, C++, Rust, and the
+    /// template/SQL/extra-language batches).
     pub fn new() -> Self {
         Self {
             plugins: vec![
@@ -86,6 +90,9 @@ impl ParserRegistry {
                 Box::new(elixir::ElixirPlugin),
                 Box::new(perl::PerlPlugin),
                 Box::new(haskell::HaskellPlugin),
+                Box::new(c::CPlugin),
+                Box::new(cpp::CppPlugin),
+                Box::new(rust_lang::RustPlugin),
             ],
         }
     }
@@ -191,14 +198,19 @@ mod tests {
         assert!(registry.supports("docs/guide.md"));
         assert!(registry.supports("views/page.ejs"));
         assert!(registry.supports("src/pages/index.astro"));
-        assert!(!registry.supports("main.rs"));
+        assert!(registry.supports("src/main.c"));
+        assert!(registry.supports("src/main.h"));
+        assert!(registry.supports("src/main.cpp"));
+        assert!(registry.supports("src/main.hpp"));
+        assert!(registry.supports("src/main.rs"));
+        assert!(!registry.supports("notes.xyz"));
     }
 
     #[test]
     fn parse_file_returns_none_for_unknown_extension() {
         let registry = ParserRegistry::new();
         assert!(registry
-            .parse_file("main.rs", "fn main() {}")
+            .parse_file("notes.xyz", "plain text")
             .unwrap()
             .is_none());
     }
