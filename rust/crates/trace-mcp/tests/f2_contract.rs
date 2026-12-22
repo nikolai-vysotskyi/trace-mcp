@@ -779,6 +779,12 @@ fn state_init_patch_checkpoint_rollback_and_contract() {
         json!({"plan": {"steps": [{"id": "s", "title": "t", "status": 5}]}}),
         json!({"status": 123}),
         json!({"blockers_and_dead_ends": {"dead_ends": "oops"}}),
+        json!({"working_context": {"modified_files": [42]}}),
+        json!({"facts": {"key_symbols": [42]}}),
+        json!({"facts": {"architecture_notes": ["ok", 5]}}),
+        json!({"facts": {"learned_constraints": [true]}}),
+        json!({"working_context": {"test_targets": [null]}}),
+        json!({"working_context": {"open_questions": [false]}}),
     ] {
         let e = err(
             &ctx,
@@ -1056,10 +1062,13 @@ fn index_sessions_search_sessions_and_session_contracts() {
     assert_eq!(stats["sessions_indexed"], json!(1));
     assert_eq!(stats["content_chunks"], json!(2));
 
-    // get_session_stats shape.
+    // get_session_stats marks the unported session counters unavailable instead
+    // of fabricating zeros; cumulative/report read real persisted savings.
     let stats_payload = ok(&ctx, "get_session_stats", json!({}));
-    assert_eq!(stats_payload["session"]["total_calls"], json!(0));
-    assert_eq!(stats_payload["dedup_saved_tokens"], json!(0));
+    assert_eq!(stats_payload["session"]["unavailable"], json!(true));
+    assert!(stats_payload["session"].get("total_calls").is_none());
+    assert!(stats_payload.get("dedup_saved_tokens").is_none());
+    assert!(stats_payload.get("cumulative").is_none());
     assert_eq!(stats_payload["report"]["enough_data"], json!(false));
     assert!(stats_payload["report"]["reason"]
         .as_str()

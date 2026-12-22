@@ -206,9 +206,12 @@ fn normalise_state(value: &Value) -> Result<Value> {
     }
     for key in ["architecture_notes", "key_symbols", "learned_constraints"] {
         if let Some(v) = facts_out.get(key) {
-            if v.as_array().is_none() {
+            let items = v
+                .as_array()
+                .ok_or_else(|| TraceError::InvalidInput(format!("facts.{key}: Expected array")))?;
+            if items.iter().any(|item| !item.is_string()) {
                 return Err(TraceError::InvalidInput(format!(
-                    "facts.{key}: Expected array"
+                    "facts.{key}: Expected array of strings"
                 )));
             }
         }
@@ -227,9 +230,12 @@ fn normalise_state(value: &Value) -> Result<Value> {
         if !wc_out.contains_key(key) {
             wc_out.insert(key.into(), json!([]));
         }
-        if wc_out.get(key).and_then(Value::as_array).is_none() {
+        let items = wc_out.get(key).and_then(Value::as_array).ok_or_else(|| {
+            TraceError::InvalidInput(format!("working_context.{key}: Expected array"))
+        })?;
+        if items.iter().any(|item| !item.is_string()) {
             return Err(TraceError::InvalidInput(format!(
-                "working_context.{key}: Expected array"
+                "working_context.{key}: Expected array of strings"
             )));
         }
     }

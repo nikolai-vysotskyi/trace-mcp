@@ -2474,8 +2474,6 @@ fn tool_get_usage_trends(ctx: &ToolContext, args: &Args) -> Result<Value> {
 }
 
 fn tool_get_session_stats() -> Result<Value> {
-    static STARTED_AT: OnceLock<String> = OnceLock::new();
-    let started_at = STARTED_AT.get_or_init(now_iso).clone();
     let saved = read_savings_json();
     let cumulative = saved.as_ref().map(|v| {
         let mut map = v.as_object().cloned().unwrap_or_default();
@@ -2484,24 +2482,18 @@ fn tool_get_session_stats() -> Result<Value> {
     });
     let report = build_savings_report(saved.as_ref());
     let mut out = Map::new();
+    // Per-session counters are not recorded by the Rust dispatcher yet; mark
+    // them explicitly unavailable instead of reporting fabricated zeros.
     out.insert(
         "session".into(),
         json!({
-            "started_at": started_at,
-            "total_calls": 0,
-            "total_tokens_saved": 0,
-            "total_raw_tokens": 0,
-            "total_actual_tokens": 0,
-            "measured": {"calls": 0, "tokens_saved": 0, "raw_tokens": 0, "actual_tokens": 0},
-            "per_tool": {},
-            "reduction_pct": 0,
-            "latency_per_tool": {},
+            "unavailable": true,
+            "reason": "Session savings/latency recording is not ported into the Rust dispatcher yet",
         }),
     );
     if let Some(c) = cumulative {
         out.insert("cumulative".into(), c);
     }
-    out.insert("dedup_saved_tokens".into(), json!(0));
     out.insert("report".into(), report);
     Ok(Value::Object(out))
 }
