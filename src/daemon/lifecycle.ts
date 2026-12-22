@@ -1224,6 +1224,69 @@ export function isDaemonProcessAlive(): boolean {
   return readDaemonPid() !== null;
 }
 
+/**
+ * Remove daemon.pid only when it still names `pid`. Used by the detached-spawn
+ * parent when its child fails or exits before (or after) taking ownership, so
+ * a dead child cannot leave a stale registration behind while another daemon
+ * (or a newer spawn) owns the file. Returns true when the file was removed.
+ */
+export function clearDaemonPidFileIfOwner(
+  pid: number,
+  pidFilePath: string = getPidFilePath(),
+): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    const raw = readIfExists(pidFilePath);
+    if (raw === null) return false;
+    const parsed = parsePidFile(raw);
+    if (parsed === null || parsed.pid !== pid) return false;
+    fs.unlinkSync(pidFilePath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+interface DetachedChildLike {
+  pid?: number;
+  once(event: string, listener: (...args: unknown[]) => void): unknown;
+}
+
+export interface DetachedChildCleanupOptions {
+  /** Override daemon.pid path (tests). */
+  pidFilePath?: string;
+  /** Called when the child emits an asynchronous spawn error. */
+  onSpawnError?: (err: unknown) => void;
+}
+
+/**
+ * Attach error/exit handlers to a detached daemon child:
+ *   - an async spawn 'error' (ENOENT, EAGAIN, shell failure) otherwise has no
+ *     listener and becomes an uncaughtException in the spawning CLI/session;
+ *   - a child that exits (bind-race loser, missing runtime, crash) must not
+ *     leave daemon.pid naming its dead PID.
+ * Cleanup is owner-checked, so a racing live daemon's registration is never
+ * removed. Listeners do not keep the event loop alive once `child.unref()` has
+ * been called.
+ */
+export function attachDetachedChildCleanup(
+  child: DetachedChildLike,
+  opts: DetachedChildCleanupOptions = {},
+): void {
+  const cleanup = () => {
+    if (typeof child.pid === 'number') {
+      clearDaemonPidFileIfOwner(child.pid, opts.pidFilePath);
+    }
+  };
+  child.once('error', (...args: unknown[]) => {
+    opts.onSpawnError?.(args[0]);
+    cleanup();
+  });
+  child.once('exit', () => {
+    cleanup();
+  });
+}
+
 function ensureDaemonGeneric(port: number): EnsureResult {
   if (readDaemonPid() !== null) {
     return { ok: true, alreadyRunning: true, strategy: 'already-running' };
@@ -1255,6 +1318,11 @@ function ensureDaemonGeneric(port: number): EnsureResult {
       env: { ...process.env, TRACE_MCP_MANAGED_BY: 'spawn' },
       shell,
       windowsHide: true,
+    });
+    attachDetachedChildCleanup(child, {
+      onSpawnError: (err) => {
+        logger.warn({ err: String(err) }, 'Detached daemon spawn failed');
+      },
     });
     child.unref();
     if (child.pid) {

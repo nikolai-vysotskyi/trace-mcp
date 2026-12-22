@@ -11,7 +11,7 @@ import { ClientProfileGate } from '../../server/client-profile.js';
 import { createToolFilter, resolveSessionPreset } from '../../server/tool-filter.js';
 import { disarmStdoutGuard } from '../../server/transport-hardening.js';
 import { armBoundedExit } from '../../server/bounded-shutdown.js';
-import { startParentDeathWatch } from '../../server/parent-death-watch.js';
+import { installStdioShutdownTriggers } from '../session-guards.js';
 import { tryAutoSpawnDaemon } from '../lifecycle.js';
 import { AutoRegisterNotice } from './auto-register-notice.js';
 import { PollingDaemonWatcher } from './daemon-watcher.js';
@@ -1306,9 +1306,13 @@ export class StdioSession {
  */
 export async function runStdioSession(session: StdioSession): Promise<void> {
   let shuttingDown = false;
+  let stopTriggers: (() => void) | null = null;
   const shutdown = async (reason: string) => {
     if (shuttingDown) return;
     shuttingDown = true;
+    // Stop listening for further triggers/polls as soon as shutdown starts so
+    // a slow backend drain cannot accumulate duplicate shutdown attempts.
+    stopTriggers?.();
     logger.info({ reason }, 'Shutting down trace-mcp server');
     // #236 defect 2: orphaned sessions survived SIGTERM because graceful
     // shutdown could hang — only SIGKILL worked. Arm a bounded hard-exit so a
@@ -1330,29 +1334,26 @@ export async function runStdioSession(session: StdioSession): Promise<void> {
     process.exit(0);
   };
 
-  process.on('SIGINT', () => {
-    void shutdown('SIGINT');
-  });
-  process.on('SIGTERM', () => {
-    void shutdown('SIGTERM');
-  });
-  // Orphan prevention: when the MCP client exits, stdin closes.
-  process.stdin.on('end', () => {
-    void shutdown('stdin-end');
-  });
-  process.stdin.on('close', () => {
-    void shutdown('stdin-close');
-  });
-  // #236 defect 1b: stdin close is the primary parent-death signal, but in the
-  // field some orphans kept running with their stdin fd held open via an
-  // inherited pipe. Poll ppid as a cheap fallback so a reparented-to-init
-  // session shuts itself down.
-  startParentDeathWatch((reason) => {
-    logger.warn({ reason }, 'Detected orphaned session (parent died) — shutting down');
-    void shutdown(reason);
+  // Signal, stdin EOF/close, stdin/stdout pipe error, IPC disconnect and the
+  // ppid poll all funnel through one at-most-once shutdown path. Previously
+  // stdin 'error' and IPC 'disconnect' had no listener: the safety net logged
+  // the uncaught exception and kept an orphaned session (watchers, idle
+  // timers, local backend) alive with no client.
+  stopTriggers = installStdioShutdownTriggers({
+    onShutdown: (reason) => {
+      if (reason.startsWith('parent-death')) {
+        logger.warn({ reason }, 'Detected orphaned session (parent died) — shutting down');
+      }
+      void shutdown(reason);
+    },
   });
 
-  await session.bootstrap();
+  try {
+    await session.bootstrap();
+  } catch (err) {
+    stopTriggers?.();
+    throw err;
+  }
   // bootstrap() called stdio.start() which resolves when stdin closes. The
   // process stays alive on the stdin event loop; shutdown handlers above take
   // care of exit.
