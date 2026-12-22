@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   addSpan,
@@ -83,8 +84,8 @@ describe('bench-pr-context CLI parsing', () => {
     );
     expect(cli.limit).toBe(10);
     expect(cli.bundleBudget).toBe(64000);
-    expect(cli.symbolDetail).toBe('/tmp/detail.json');
-    expect(cli.dumpPrompts).toBe('/tmp/prompts');
+    expect(cli.symbolDetail).toBe(path.resolve('/tmp/detail.json'));
+    expect(cli.dumpPrompts).toBe(path.resolve('/tmp/prompts'));
   });
 
   it('does not consume the next flag as a value and defaults valueless flags', () => {
@@ -92,12 +93,14 @@ describe('bench-pr-context CLI parsing', () => {
       ['--dump-prompts', '--limit', '10', '--only', '--limit', '5'],
       '/repo',
     );
-    expect(cli.dumpPrompts).toBe('/repo/benchmarks/pr-context/prompts');
+    expect(cli.dumpPrompts).toBe(path.join('/repo', 'benchmarks/pr-context/prompts'));
     expect(cli.limit).toBe(10);
     expect(cli.only).toBeUndefined();
 
     const symbolDetail = parseCliArgs(['--symbol-detail'], '/repo');
-    expect(symbolDetail.symbolDetail).toBe('/repo/benchmarks/pr-context/symbol-detail.json');
+    expect(symbolDetail.symbolDetail).toBe(
+      path.join('/repo', 'benchmarks/pr-context/symbol-detail.json'),
+    );
   });
 });
 
