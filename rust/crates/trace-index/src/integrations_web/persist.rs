@@ -253,6 +253,7 @@ pub fn persist_file(
     file: &FileRow,
     extraction: &FileExtraction,
     base_symbol_ids: &HashSet<String>,
+    source: &str,
 ) -> trace_core::Result<()> {
     let conn = store.connection();
     let mut meta = parse_meta(file.metadata.as_deref());
@@ -298,6 +299,10 @@ pub fn persist_file(
             .and_then(|p| extraction.symbols.get(p))
             .and_then(|parent| symbol_id_to_db.get(&parent.symbol_id).copied());
         let metadata = sym.metadata.as_ref().map(|v| v.to_string());
+        // Schema v37 stores UTF-16 code-unit offsets (TS convention); extra
+        // symbols carry parser UTF-8 byte offsets, so convert at persistence.
+        let byte_start = trace_store::utf8_byte_to_utf16_offset(source, sym.byte_start) as i64;
+        let byte_end = trace_store::utf8_byte_to_utf16_offset(source, sym.byte_end) as i64;
         conn.execute(
             "INSERT OR IGNORE INTO symbols (file_id, symbol_id, name, kind, fqn, parent_id, \
              signature, byte_start, byte_end, line_start, line_end, metadata) \
@@ -310,8 +315,8 @@ pub fn persist_file(
                 sym.fqn,
                 parent_id,
                 sym.signature,
-                sym.byte_start as i64,
-                sym.byte_end as i64,
+                byte_start,
+                byte_end,
                 sym.line_start,
                 sym.line_end,
                 metadata,

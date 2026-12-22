@@ -481,7 +481,7 @@ pub fn run_web_integrations(root: &Path, store: &Store) -> Result<usize> {
                     .unwrap_or_default()
             };
 
-            persist::persist_file(store, file, &extraction, &base_ids)?;
+            persist::persist_file(store, file, &extraction, &base_ids, source)?;
             edges.extend(extraction.edges);
         }
 

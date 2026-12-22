@@ -1412,3 +1412,51 @@ fn failed_or_interrupted_web_pass_is_retried_via_completion_marker() {
     assert_eq!(report.files_indexed, 0);
     assert_eq!(report.files_skipped, report.files_scanned);
 }
+
+#[test]
+fn graphql_extra_symbols_store_utf16_offsets() {
+    use trace_core::Language;
+    use trace_testkit::write_file;
+
+    let tmp = TempDir::new("web-graphql-utf16");
+    write_file(
+        tmp.path(),
+        "package.json",
+        "{\n  \"dependencies\": { \"graphql\": \"^16.0.0\" }\n}\n",
+    );
+    let source = "// 😀 привет é résumé\nconst resolvers = {\n  Query: {\n    user: (parent, args, ctx) => ctx.user(args.id),\n  },\n};\n";
+    write_file(tmp.path(), "src/resolvers.ts", source);
+
+    // Compute expected offsets from the integration extractor's raw UTF-8
+    // offsets, via the schema-v37 UTF-16 conversion helper.
+    let extraction = trace_index::integrations_web::graphql::extract_graphql(
+        "src/resolvers.ts",
+        source,
+        Language::TypeScript,
+    );
+    let raw = extraction
+        .symbols
+        .iter()
+        .find(|s| s.symbol_id == "src/resolvers.ts::Query::user#function")
+        .expect("raw resolver symbol");
+    let expected_start = trace_store::utf8_byte_to_utf16_offset(source, raw.byte_start) as i64;
+    let expected_end = trace_store::utf8_byte_to_utf16_offset(source, raw.byte_end) as i64;
+    assert_ne!(
+        raw.byte_start, expected_start as usize,
+        "fixture must contain multibyte text before the resolver symbol"
+    );
+
+    let options = IndexOptions::new(tmp.path(), tmp.db_path());
+    let report = index_repository(&options).unwrap();
+    assert_eq!(report.files_failed, 0, "{:?}", report.errors);
+    let store = Store::open(&options.db_path).unwrap();
+    let stored = store
+        .get_symbol_by_symbol_id("src/resolvers.ts::Query::user#function")
+        .unwrap()
+        .expect("persisted resolver symbol");
+    assert_eq!(stored.byte_start, expected_start);
+    assert_eq!(stored.byte_end, expected_end);
+    assert!(stored.byte_start < raw.byte_start as i64);
+    let sliced = trace_store::slice_utf16_source(source, stored.byte_start, stored.byte_end);
+    assert!(sliced.contains("user"), "sliced={sliced:?}");
+}

@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Nikolai Vysotskyi. MIT licensed; see LICENSE.
 
-<<<<<<< HEAD
 //! Framework integration extractors for the Rust rewrite.
 //!
 //! Each submodule is a faithful port of the corresponding TypeScript
