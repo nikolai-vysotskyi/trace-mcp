@@ -24,6 +24,27 @@
       "symbol_id": "src/orders.ts::OrderService::checkout#method"
     }
   ],
+  "coverage": {
+    "callers": {
+      "degraded": 0,
+      "dropped": 0,
+      "full": 1,
+      "requested": 1
+    },
+    "dependencies": {
+      "degraded": 0,
+      "dropped": 0,
+      "full": 1,
+      "requested": 1
+    },
+    "primary": {
+      "degraded": 0,
+      "dropped": 0,
+      "full": 1,
+      "omitted": [],
+      "requested": 1
+    }
+  },
   "dependencies": [
     {
       "detail": "full",

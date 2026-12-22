@@ -230,25 +230,29 @@ impl Tool for GetChangedSymbolsTool {
             for hunk in file_hunks {
                 let hunk_end = hunk.new_start + hunk.new_count;
                 let change_kind = status_to_change_kind(&hunk.filter);
-                for sym in &symbols {
+                let overlapping: Vec<&trace_core::SymbolRow> = symbols
+                    .iter()
+                    .filter(|sym| {
+                        let sym_start = sym.line_start.unwrap_or(0);
+                        let sym_end = sym.line_end.unwrap_or(sym_start);
+                        sym_start <= hunk_end && sym_end >= hunk.new_start
+                    })
+                    .collect();
+                for sym in most_specific_symbols(&overlapping) {
                     if seen_symbols.contains(&sym.symbol_id) {
                         continue;
                     }
-                    let sym_start = sym.line_start.unwrap_or(0);
-                    let sym_end = sym.line_end.unwrap_or(sym_start);
-                    if sym_start <= hunk_end && sym_end >= hunk.new_start {
-                        seen_symbols.insert(sym.symbol_id.clone());
-                        entries.push(ChangedEntry {
-                            symbol_id: sym.symbol_id.clone(),
-                            name: sym.name.clone(),
-                            kind: sym.kind.clone(),
-                            fqn: sym.fqn.clone(),
-                            file: file_path.clone(),
-                            change_kind: change_kind.to_string(),
-                            lines_changed: hunk.new_count,
-                            blast_radius: None,
-                        });
-                    }
+                    seen_symbols.insert(sym.symbol_id.clone());
+                    entries.push(ChangedEntry {
+                        symbol_id: sym.symbol_id.clone(),
+                        name: sym.name.clone(),
+                        kind: sym.kind.clone(),
+                        fqn: sym.fqn.clone(),
+                        file: file_path.clone(),
+                        change_kind: change_kind.to_string(),
+                        lines_changed: hunk.new_count,
+                        blast_radius: None,
+                    });
                 }
             }
         }
@@ -277,7 +281,7 @@ impl Tool for GetChangedSymbolsTool {
             }
             let symbols = store::get_symbols_by_file_byte(conn, file.id)?;
             let change_kind = if status == "A" { "added" } else { "removed" };
-            for sym in symbols {
+            for sym in without_synthetic_wrappers(&symbols) {
                 if seen_symbols.contains(&sym.symbol_id) {
                     continue;
                 }
@@ -491,6 +495,68 @@ fn is_file_fresh(root: &Path, ref_name: &str, file_path: &str, stored: Option<&s
     content_hash_matches(stored, &blob)
 }
 
+fn is_synthetic_wrapper(sym: &trace_core::SymbolRow) -> bool {
+    if sym.symbol_id.contains("::__module__#") || sym.symbol_id.contains("::<module>#") {
+        return true;
+    }
+    sym.metadata
+        .as_deref()
+        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+        .and_then(|v| v.get("synthetic").and_then(Value::as_bool))
+        == Some(true)
+}
+
+/// Drop symbols that enclose another overlapping symbol: a hunk inside a
+/// method overlaps the method, its class and any module wrapper, but only the
+/// method actually changed. Equal spans prefer the non-wrapper, then input
+/// order (mirrors `mostSpecificSymbols` in changed-symbols.ts).
+fn most_specific_symbols<'a>(
+    symbols: &[&'a trace_core::SymbolRow],
+) -> Vec<&'a trace_core::SymbolRow> {
+    symbols
+        .iter()
+        .enumerate()
+        .filter(|(idx, sym)| {
+            let start = sym.line_start.unwrap_or(0);
+            let end = sym.line_end.unwrap_or(start);
+            !symbols.iter().enumerate().any(|(oi, other)| {
+                if oi == *idx {
+                    return false;
+                }
+                let o_start = other.line_start.unwrap_or(0);
+                let o_end = other.line_end.unwrap_or(o_start);
+                if !(start <= o_start && end >= o_end) {
+                    return false;
+                }
+                if start < o_start || end > o_end {
+                    return true;
+                }
+                let sym_wrapper = is_synthetic_wrapper(sym);
+                let other_wrapper = is_synthetic_wrapper(other);
+                if other_wrapper != sym_wrapper {
+                    return !other_wrapper;
+                }
+                oi < *idx
+            })
+        })
+        .map(|(_, sym)| *sym)
+        .collect()
+}
+
+/// Added/deleted files changed in full; drop only the synthetic whole-file
+/// wrapper (falling back to all symbols when only wrappers exist).
+fn without_synthetic_wrappers(symbols: &[trace_core::SymbolRow]) -> Vec<&trace_core::SymbolRow> {
+    let real: Vec<&trace_core::SymbolRow> = symbols
+        .iter()
+        .filter(|sym| !is_synthetic_wrapper(sym))
+        .collect();
+    if real.is_empty() {
+        symbols.iter().collect()
+    } else {
+        real
+    }
+}
+
 /// Parse `@@ -a[,b] +c[,d] @@ ...` → (c, d or 1).
 fn parse_hunk_header(line: &str) -> Option<(i64, i64)> {
     let rest = line.strip_prefix("@@ -")?;
@@ -520,4 +586,108 @@ fn parse_hunk_header(line: &str) -> Option<(i64, i64)> {
         }
     }
     Some((new_start, new_count))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[allow(clippy::too_many_arguments)]
+    fn sym(
+        symbol_id: &str,
+        name: &str,
+        kind: &str,
+        line_start: i64,
+        line_end: i64,
+        metadata: Option<&str>,
+    ) -> trace_core::SymbolRow {
+        trace_core::SymbolRow {
+            id: 1,
+            file_id: 1,
+            symbol_id: symbol_id.to_string(),
+            name: name.to_string(),
+            kind: kind.to_string(),
+            fqn: None,
+            parent_id: None,
+            signature: None,
+            summary: None,
+            byte_start: 0,
+            byte_end: 0,
+            line_start: Some(line_start),
+            line_end: Some(line_end),
+            metadata: metadata.map(str::to_string),
+            cyclomatic: None,
+            max_nesting: None,
+            param_count: None,
+        }
+    }
+
+    #[test]
+    fn most_specific_drops_enclosing_symbols_and_prefers_non_wrapper_on_equal_span() {
+        let wrapper = sym(
+            "src/a.ts::__module__#namespace",
+            "__module__:a",
+            "namespace",
+            1,
+            50,
+            Some(r#"{"synthetic":true}"#),
+        );
+        let class = sym("src/a.ts::Auth#class", "Auth", "class", 5, 30, None);
+        let method = sym(
+            "src/a.ts::Auth::login#method",
+            "login",
+            "method",
+            10,
+            14,
+            None,
+        );
+        let rows = [&wrapper, &class, &method];
+        let specific = most_specific_symbols(&rows);
+        assert_eq!(specific.len(), 1);
+        assert_eq!(specific[0].symbol_id, "src/a.ts::Auth::login#method");
+
+        // Equal span: the non-wrapper wins even when listed later.
+        let wrapper_same = sym(
+            "src/b.ts::__module__#namespace",
+            "__module__:b",
+            "namespace",
+            1,
+            3,
+            None,
+        );
+        let real = sym("src/b.ts::only#function", "only", "function", 1, 3, None);
+        let rows = [&wrapper_same, &real];
+        let specific = most_specific_symbols(&rows);
+        assert_eq!(specific.len(), 1);
+        assert_eq!(specific[0].symbol_id, "src/b.ts::only#function");
+    }
+
+    #[test]
+    fn without_synthetic_wrappers_filters_wrappers_but_falls_back_when_only_wrappers() {
+        let wrapper = sym(
+            "src/a.ts::__module__#namespace",
+            "__module__:a",
+            "namespace",
+            1,
+            50,
+            None,
+        );
+        let synthetic = sym(
+            "src/a.ts::Note#namespace",
+            "Note",
+            "namespace",
+            1,
+            50,
+            Some(r#"{"synthetic":true}"#),
+        );
+        let real = sym("src/a.ts::real#function", "real", "function", 2, 5, None);
+        let rows = [wrapper.clone(), synthetic.clone(), real.clone()];
+        let kept = without_synthetic_wrappers(&rows);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].symbol_id, "src/a.ts::real#function");
+
+        let only_wrappers = [wrapper, synthetic];
+        let kept = without_synthetic_wrappers(&only_wrappers);
+        assert_eq!(kept.len(), 2);
+    }
 }

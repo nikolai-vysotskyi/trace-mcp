@@ -8,7 +8,6 @@ use std::collections::{HashMap, HashSet};
 
 use rusqlite::types::Value as SqlValue;
 use rusqlite::{params, params_from_iter, Connection, OptionalExtension, Row};
-use serde_json::Value;
 
 use trace_core::{FileRow, Result, SymbolRow, TraceError};
 
@@ -440,15 +439,6 @@ pub fn get_symbol_by_name_kind(
         .map_err(TraceError::db)
 }
 
-pub fn all_symbols(conn: &Connection) -> Result<Vec<SymbolRow>> {
-    let sql = format!("SELECT {SYMBOL_COLS} FROM symbols s ORDER BY s.id");
-    let mut stmt = conn.prepare(&sql).map_err(TraceError::db)?;
-    let rows = stmt
-        .query_map([], |r| map_symbol(r, 0))
-        .map_err(TraceError::db)?;
-    collect(rows)
-}
-
 /// Implementors of `parent_name`: rows in `symbol_heritage` unioned with rows
 /// whose `metadata.extends`/`metadata.implements` names `parent_name`. The
 /// union keeps the tool useful before WP-A materializes heritage and remains
@@ -478,42 +468,34 @@ pub fn find_implementors(conn: &Connection, parent_name: &str) -> Result<Vec<Imp
         }
     }
 
-    // Metadata fallback/union.
-    let symbols = all_symbols(conn)?;
-    let files: HashMap<i64, String> =
-        get_files_by_ids(conn, &symbols.iter().map(|s| s.file_id).collect::<Vec<_>>())?
-            .into_iter()
-            .map(|f| (f.id, f.path))
-            .collect();
-    for sym in symbols {
-        if seen.contains(&sym.id) {
-            continue;
-        }
-        let Some(raw) = sym.metadata.as_deref() else {
-            continue;
-        };
-        let Ok(meta) = serde_json::from_str::<Value>(raw) else {
-            continue;
-        };
-        let mut names: Vec<String> = Vec::new();
-        match meta.get("extends") {
-            Some(Value::String(s)) => names.push(s.clone()),
-            Some(Value::Array(arr)) => {
-                names.extend(arr.iter().filter_map(|v| v.as_str().map(str::to_string)))
-            }
-            _ => {}
-        }
-        if let Some(Value::Array(arr)) = meta.get("implements") {
-            names.extend(arr.iter().filter_map(|v| v.as_str().map(str::to_string)));
-        }
-        if names.iter().any(|n| n == parent_name) {
-            if let Some(path) = files.get(&sym.file_id) {
-                seen.insert(sym.id);
-                out.push(ImplementorRow {
-                    symbol: sym,
-                    file_path: path.clone(),
-                });
-            }
+    // Metadata fallback/union. Restricted to the rows covered by the
+    // `idx_symbols_has_heritage` partial index (metadata with extends/implements)
+    // and matched in SQL instead of loading + JSON-parsing every symbol row.
+    let meta_sql = format!(
+        "SELECT {SYMBOL_COLS}, f.path AS file_path \
+         FROM symbols s JOIN files f ON f.id = s.file_id \
+         WHERE s.metadata IS NOT NULL AND json_valid(s.metadata) \
+           AND (json_extract(s.metadata, '$.extends') IS NOT NULL \
+                OR json_extract(s.metadata, '$.implements') IS NOT NULL) \
+           AND (json_extract(s.metadata, '$.extends') = ?1 \
+                OR (json_type(s.metadata, '$.extends') = 'array' AND EXISTS ( \
+                    SELECT 1 FROM json_each(s.metadata, '$.extends') je WHERE je.value = ?1)) \
+                OR (json_type(s.metadata, '$.implements') = 'array' AND EXISTS ( \
+                    SELECT 1 FROM json_each(s.metadata, '$.implements') je WHERE je.value = ?1))) \
+         ORDER BY s.id"
+    );
+    let mut meta_stmt = conn.prepare(&meta_sql).map_err(TraceError::db)?;
+    let meta_rows = meta_stmt
+        .query_map([parent_name], |r| {
+            let symbol = map_symbol(r, 0)?;
+            let file_path: String = r.get(17)?;
+            Ok(ImplementorRow { symbol, file_path })
+        })
+        .map_err(TraceError::db)?;
+    for row in meta_rows {
+        let row = row.map_err(TraceError::db)?;
+        if seen.insert(row.symbol.id) {
+            out.push(row);
         }
     }
     Ok(out)

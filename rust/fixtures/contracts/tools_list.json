@@ -260,14 +260,29 @@
       "description": "Get a symbol's source code + its import dependencies + optional callers, packed within a token budget. Supports batch queries with shared-import deduplication. Use instead of chaining get_symbol calls. For a single symbol without imports, use get_symbol — lighter. Read-only. Returns JSON: { primary: [{ symbol_id, file, source }], imports: [{ file, source }], token_usage }.",
       "inputSchema": {
         "properties": {
+          "focus": {
+            "description": "\"symbols\" (default) fits requested bodies first; \"balanced\" splits budget by group.",
+            "enum": ["symbols", "balanced"],
+            "type": "string"
+          },
           "fqn": {
             "description": "Alternative: look up by FQN",
             "maxLength": 512,
             "type": "string"
           },
+          "include_bodies": {
+            "description": "Include full bodies (default true; false = signatures only).",
+            "type": "boolean"
+          },
           "include_callers": {
             "description": "Include who calls these symbols (default false)",
             "type": "boolean"
+          },
+          "max_tokens": {
+            "description": "Alias for token_budget",
+            "maximum": 100000,
+            "minimum": 100,
+            "type": "integer"
           },
           "output_format": {
             "description": "Output format (default json).",

@@ -30,6 +30,8 @@ const CALL_EDGES: &[&str] = &[
     "graphql_resolves",
 ];
 const MAX_FULL_SOURCE_DEPS: usize = 10;
+/// Whole-file wrappers above this token size yield to a signature pointer.
+const WRAPPER_FULL_SOURCE_MAX_TOKENS: i64 = 500;
 
 pub struct GetContextBundleTool;
 
@@ -72,6 +74,21 @@ impl Tool for GetContextBundleTool {
                     "minimum": 100,
                     "maximum": 100000
                 },
+                "max_tokens": {
+                    "description": "Alias for token_budget",
+                    "type": "integer",
+                    "minimum": 100,
+                    "maximum": 100000
+                },
+                "focus": {
+                    "description": "\"symbols\" (default) fits requested bodies first; \"balanced\" splits budget by group.",
+                    "type": "string",
+                    "enum": ["symbols", "balanced"]
+                },
+                "include_bodies": {
+                    "description": "Include full bodies (default true; false = signatures only).",
+                    "type": "boolean"
+                },
                 "output_format": {
                     "description": "Output format (default json).",
                     "type": "string",
@@ -87,7 +104,17 @@ impl Tool for GetContextBundleTool {
         let symbol_ids = common::optional_string_array(args, "symbol_ids", 20, 512)?;
         let fqn = common::optional_nonempty_str(args, "fqn", 512)?;
         let include_callers = common::optional_bool(args, "include_callers")?.unwrap_or(false);
-        let token_budget = common::optional_int(args, "token_budget", 100, 100000)?.unwrap_or(8000);
+        let token_budget = common::optional_int(args, "token_budget", 100, 100000)?;
+        let max_tokens = common::optional_int(args, "max_tokens", 100, 100000)?;
+        let budget = max_tokens.or(token_budget).unwrap_or(8000);
+        let focus =
+            common::optional_str_raw(args, "focus", 16)?.unwrap_or_else(|| "symbols".to_string());
+        if !matches!(focus.as_str(), "symbols" | "balanced") {
+            return Err(TraceError::InvalidInput(format!("invalid focus: {focus}")));
+        }
+        let allocation_priority = focus != "balanced";
+        let full_first = focus != "balanced";
+        let include_bodies = common::optional_bool(args, "include_bodies")?.unwrap_or(true);
         let output_format = common::optional_str_raw(args, "output_format", 16)?;
         if let Some(fmt) = &output_format {
             if !matches!(fmt.as_str(), "json" | "markdown") {
@@ -255,8 +282,44 @@ impl Tool for GetContextBundleTool {
 
         // Source cache.
         let mut cache: HashMap<i64, Option<String>> = HashMap::new();
+
+        // Whole-file wrappers requested together with a contained symbol are
+        // demoted to signature pointers when they are much larger than the
+        // contained bytes or over WRAPPER_FULL_SOURCE_MAX_TOKENS.
+        let primary_whole_file: Vec<bool> = primary_symbols
+            .iter()
+            .map(|(sym, file)| is_whole_file_wrapper(sym, file))
+            .collect();
+        let span_bytes = |sym: &SymbolRow| -> i64 { (sym.byte_end - sym.byte_start).max(0) };
+        let mut elided_containers: HashSet<usize> = HashSet::new();
+        for (i, (p_sym, p_file)) in primary_symbols.iter().enumerate() {
+            if !primary_whole_file[i] || span_bytes(p_sym) == 0 {
+                continue;
+            }
+            let contained: Vec<&(SymbolRow, FileRow)> = primary_symbols
+                .iter()
+                .enumerate()
+                .filter(|(j, (o_sym, _))| {
+                    *j != i
+                        && o_sym.file_id == p_sym.file_id
+                        && o_sym.byte_start >= p_sym.byte_start
+                        && o_sym.byte_end <= p_sym.byte_end
+                        && (o_sym.byte_start > p_sym.byte_start || o_sym.byte_end < p_sym.byte_end)
+                })
+                .map(|(_, entry)| entry)
+                .collect();
+            let contained_bytes: i64 = contained.iter().map(|(o, _)| span_bytes(o)).sum();
+            let wrapper_source = read_symbol_cached(&ctx.project_root, &mut cache, p_sym, p_file);
+            let wrapper_tokens = wrapper_source.as_deref().map(estimate_tokens).unwrap_or(0);
+            let larger_than_members =
+                !contained.is_empty() && span_bytes(p_sym) > contained_bytes * 2;
+            if larger_than_members || wrapper_tokens > WRAPPER_FULL_SOURCE_MAX_TOKENS {
+                elided_containers.insert(i);
+            }
+        }
+
         let primary_container: Vec<i64> = (0..primary_symbols.len())
-            .map(|i| container_index(&primary_symbols, i))
+            .map(|i| container_index(&primary_symbols, i, Some(&elided_containers)))
             .collect();
 
         let mut emitted: Vec<(i64, i64, i64, String)> = Vec::new(); // (file_id, start, end, symbol_id)
@@ -279,10 +342,11 @@ impl Tool for GetContextBundleTool {
 
         let is_signature_only =
             |sym: &SymbolRow, file: &FileRow, i: usize, union_offset: usize| -> bool {
-                i >= MAX_FULL_SOURCE_DEPS
+                !include_bodies
+                    || i >= MAX_FULL_SOURCE_DEPS
                     || file.language.as_deref() == Some("markdown")
                     || is_whole_file_container(sym)
-                    || container_index_by_span(&emitted, union_offset + i) >= 0
+                    || container_index_by_span(&emitted, union_offset + i, None) >= 0
                     || contains_any(sym, &primary_spans)
             };
 
@@ -338,7 +402,7 @@ impl Tool for GetContextBundleTool {
                         file,
                         i,
                         1.0 - i as f64 * 0.01,
-                        false,
+                        !include_bodies || elided_containers.contains(&i),
                         cache,
                         &ctx.project_root,
                     ));
@@ -379,8 +443,10 @@ impl Tool for GetContextBundleTool {
             dep_items.clone(),
             caller_items.clone(),
             Vec::new(),
-            token_budget as f64,
+            budget as f64,
             None,
+            allocation_priority,
+            full_first,
         );
 
         let ancestors_of = |i: usize| -> Vec<usize> {
@@ -430,8 +496,10 @@ impl Tool for GetContextBundleTool {
                 dep_items.clone(),
                 caller_items.clone(),
                 Vec::new(),
-                token_budget as f64,
+                budget as f64,
                 None,
+                allocation_priority,
+                full_first,
             );
         }
 
@@ -498,6 +566,77 @@ impl Tool for GetContextBundleTool {
             }
         }
         primary_values.extend(contained_primaries);
+
+        // Coverage / delivery-honesty reporting.
+        let group_coverage = |requested: usize, delivered: &[Value]| -> Value {
+            let full = delivered
+                .iter()
+                .filter(|v| v.get("detail").and_then(Value::as_str) == Some("full"))
+                .count();
+            json!({
+                "requested": requested,
+                "full": full,
+                "degraded": delivered.len().saturating_sub(full),
+                "dropped": requested.saturating_sub(delivered.len()),
+            })
+        };
+        let mut primary_omitted: Vec<Value> = Vec::new();
+        for (i, (sym, file)) in primary_symbols.iter().enumerate() {
+            let detail_opt = if dropped.contains(&i) {
+                ancestors_of(i)
+                    .into_iter()
+                    .find(|a| !dropped.contains(a))
+                    .and_then(|carrier| {
+                        primary_detail_by_id.get(&primary_symbols[carrier].0.symbol_id)
+                    })
+                    .cloned()
+            } else {
+                primary_detail_by_id.get(&sym.symbol_id).cloned()
+            };
+            let detail = detail_opt.unwrap_or_else(|| "dropped".to_string());
+            if detail == "full" {
+                continue;
+            }
+            let source = if include_bodies {
+                read_symbol_cached(&ctx.project_root, &mut cache, sym, file)
+            } else {
+                None
+            };
+            let reason = if elided_containers.contains(&i) {
+                "container_elided"
+            } else if !include_bodies {
+                "include_bodies_disabled"
+            } else if source.is_some() {
+                "budget"
+            } else {
+                "missing_source"
+            };
+            let mut omitted = Map::new();
+            omitted.insert("symbol_id".into(), json!(sym.symbol_id));
+            omitted.insert("name".into(), json!(sym.name));
+            omitted.insert("kind".into(), json!(sym.kind));
+            omitted.insert("file".into(), json!(file.path));
+            omitted.insert("line".into(), json!(sym.line_start));
+            omitted.insert("detail".into(), json!(detail));
+            omitted.insert("reason".into(), json!(reason));
+            if let Some(source) = &source {
+                omitted.insert("body_tokens".into(), json!(estimate_tokens(source)));
+            }
+            primary_omitted.push(Value::Object(omitted));
+        }
+        let mut primary_coverage = group_coverage(primary_symbols.len(), &primary_values);
+        if let Value::Object(map) = &mut primary_coverage {
+            map.insert("omitted".into(), Value::Array(primary_omitted.clone()));
+        }
+        let coverage = json!({
+            "primary": primary_coverage,
+            "dependencies": group_coverage(dep_symbols.len(), &dependency_values),
+            "callers": group_coverage(caller_symbols.len(), &caller_values),
+        });
+        let budget_dropped = primary_omitted
+            .iter()
+            .any(|o| o.get("reason").and_then(Value::as_str) == Some("budget"));
+        let result_truncated = assembled.truncated || budget_dropped;
 
         // Markdown content from the assembled result.
         let content = if output_format.as_deref() == Some("markdown") {
@@ -571,7 +710,8 @@ impl Tool for GetContextBundleTool {
         payload.insert("dependencies".into(), Value::Array(dependency_values));
         payload.insert("callers".into(), Value::Array(caller_values));
         payload.insert("totalTokens".into(), json!(assembled.total_tokens));
-        payload.insert("truncated".into(), json!(assembled.truncated));
+        payload.insert("truncated".into(), json!(result_truncated));
+        payload.insert("coverage".into(), coverage);
         if let Some(content) = content {
             payload.insert("content".into(), json!(content));
         }
@@ -614,13 +754,21 @@ pub(crate) struct StructuredOutcome {
     pub(crate) truncated: bool,
 }
 
-fn assemble_context(items: Vec<CtxItem>, token_budget: i64) -> AssembledOutcome {
+fn assemble_context(items: Vec<CtxItem>, token_budget: i64, full_first: bool) -> AssembledOutcome {
     let mut sorted = items;
     sorted.sort_by(|a, b| {
         b.score
             .partial_cmp(&a.score)
             .unwrap_or(std::cmp::Ordering::Equal)
     });
+    if full_first {
+        assemble_full_first(&sorted, token_budget)
+    } else {
+        assemble_greedy(&sorted, token_budget)
+    }
+}
+
+fn assemble_greedy(sorted: &[CtxItem], token_budget: i64) -> AssembledOutcome {
     let mut result = Vec::new();
     let mut total_tokens = 0i64;
     let mut truncated = false;
@@ -630,7 +778,7 @@ fn assemble_context(items: Vec<CtxItem>, token_budget: i64) -> AssembledOutcome 
             truncated = true;
             break;
         }
-        if let Some(assembled) = try_assemble(&item, remaining) {
+        if let Some(assembled) = try_assemble(item, remaining) {
             total_tokens += assembled.tokens;
             result.push(assembled);
         } else {
@@ -644,20 +792,59 @@ fn assemble_context(items: Vec<CtxItem>, token_budget: i64) -> AssembledOutcome 
     }
 }
 
-fn try_assemble(item: &CtxItem, remaining: i64) -> Option<AssembledItem> {
-    if let Some(source) = item.source.as_deref().filter(|s| !s.is_empty()) {
-        let content = format!("{}\n{}", item.metadata, source);
-        let tokens = estimate_tokens(&content);
-        if tokens <= remaining {
-            return Some(AssembledItem {
-                id: item.id.clone(),
-                score: item.score,
-                detail: "full".into(),
-                content,
-                tokens,
-            });
+/// Two-pass packing: complete bodies first, then degraded stubs for what is
+/// left, preserving score order in the result.
+fn assemble_full_first(sorted: &[CtxItem], token_budget: i64) -> AssembledOutcome {
+    let mut chosen: Vec<Option<AssembledItem>> = (0..sorted.len()).map(|_| None).collect();
+    let mut total_tokens = 0i64;
+    let mut truncated = false;
+
+    for (i, item) in sorted.iter().enumerate() {
+        if let Some(full) = try_full(item) {
+            if total_tokens + full.tokens <= token_budget {
+                total_tokens += full.tokens;
+                chosen[i] = Some(full);
+            }
         }
     }
+    for (i, item) in sorted.iter().enumerate() {
+        if chosen[i].is_some() {
+            continue;
+        }
+        let remaining = token_budget - total_tokens;
+        let degraded = if remaining > 0 {
+            try_degraded(item, remaining)
+        } else {
+            None
+        };
+        if let Some(degraded) = degraded {
+            total_tokens += degraded.tokens;
+            chosen[i] = Some(degraded);
+        } else {
+            truncated = true;
+        }
+    }
+    AssembledOutcome {
+        items: chosen.into_iter().flatten().collect(),
+        total_tokens,
+        truncated,
+    }
+}
+
+fn try_full(item: &CtxItem) -> Option<AssembledItem> {
+    let source = item.source.as_deref().filter(|s| !s.is_empty())?;
+    let content = format!("{}\n{}", item.metadata, source);
+    let tokens = estimate_tokens(&content);
+    Some(AssembledItem {
+        id: item.id.clone(),
+        score: item.score,
+        detail: "full".into(),
+        content,
+        tokens,
+    })
+}
+
+fn try_degraded(item: &CtxItem, remaining: i64) -> Option<AssembledItem> {
     if let Some(signature) = item.signature.as_deref().filter(|s| !s.is_empty()) {
         let omitted = match item.source.as_deref().filter(|s| !s.is_empty()) {
             Some(source) => format!(
@@ -693,6 +880,16 @@ fn try_assemble(item: &CtxItem, remaining: i64) -> Option<AssembledItem> {
     None
 }
 
+fn try_assemble(item: &CtxItem, remaining: i64) -> Option<AssembledItem> {
+    if let Some(full) = try_full(item) {
+        if full.tokens <= remaining {
+            return Some(full);
+        }
+    }
+    try_degraded(item, remaining)
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn assemble_structured(
     primary: Vec<CtxItem>,
     dependencies: Vec<CtxItem>,
@@ -700,7 +897,34 @@ pub(crate) fn assemble_structured(
     type_context: Vec<CtxItem>,
     total_budget: f64,
     weights: Option<(f64, f64, f64, f64)>,
+    priority: bool,
+    full_first: bool,
 ) -> StructuredOutcome {
+    if priority {
+        let mut remaining = total_budget.max(0.0) as i64;
+        let mut total_tokens = 0i64;
+        let mut truncated = false;
+        let mut take = |items: Vec<CtxItem>| -> Vec<AssembledItem> {
+            let outcome = assemble_context(items, remaining, full_first);
+            remaining -= outcome.total_tokens;
+            total_tokens += outcome.total_tokens;
+            truncated = truncated || outcome.truncated;
+            outcome.items
+        };
+        let primary_items = take(primary);
+        let dep_items = take(dependencies);
+        let caller_items = take(callers);
+        let type_items = take(type_context);
+        return StructuredOutcome {
+            primary: primary_items,
+            dependencies: dep_items,
+            callers: caller_items,
+            type_context: type_items,
+            total_tokens,
+            truncated,
+        };
+    }
+
     let (wp, wd, wc, wt) = weights.unwrap_or((0.4, 0.3, 0.2, 0.1));
     let weights = [wp, wd, wc, wt];
     let counts = [
@@ -727,10 +951,10 @@ pub(crate) fn assemble_structured(
         }
     }
     let budget_for = |idx: usize| -> i64 { (total_budget * effective[idx]).floor() as i64 };
-    let primary_result = assemble_context(primary, budget_for(0));
-    let deps_result = assemble_context(dependencies, budget_for(1));
-    let callers_result = assemble_context(callers, budget_for(2));
-    let type_result = assemble_context(type_context, budget_for(3));
+    let primary_result = assemble_context(primary, budget_for(0), full_first);
+    let deps_result = assemble_context(dependencies, budget_for(1), full_first);
+    let callers_result = assemble_context(callers, budget_for(2), full_first);
+    let type_result = assemble_context(type_context, budget_for(3), full_first);
     StructuredOutcome {
         total_tokens: primary_result.total_tokens
             + deps_result.total_tokens
@@ -851,21 +1075,51 @@ fn contains_any(sym: &SymbolRow, others: &[(i64, i64, i64, String)]) -> bool {
     })
 }
 
-fn container_index(entries: &[(SymbolRow, FileRow)], i: usize) -> i64 {
+fn is_whole_file_wrapper(sym: &SymbolRow, file: &FileRow) -> bool {
+    if is_whole_file_container(sym) {
+        return true;
+    }
+    if sym.byte_start != 0 {
+        return false;
+    }
+    if let Some(len) = file.byte_length {
+        if sym.byte_end < len {
+            return false;
+        }
+    }
+    sym.symbol_id.contains("::__module__#")
+        || sym.symbol_id.contains("::<module>#")
+        || file.language.as_deref() == Some("markdown")
+}
+
+fn container_index(
+    entries: &[(SymbolRow, FileRow)],
+    i: usize,
+    skip: Option<&HashSet<usize>>,
+) -> i64 {
     let spans: Vec<(i64, i64, i64, String)> = entries
         .iter()
         .map(|(s, _)| (s.file_id, s.byte_start, s.byte_end, s.symbol_id.clone()))
         .collect();
-    container_index_by_span(&spans, i)
+    container_index_by_span(&spans, i, skip)
 }
 
-fn container_index_by_span(entries: &[(i64, i64, i64, String)], i: usize) -> i64 {
+fn container_index_by_span(
+    entries: &[(i64, i64, i64, String)],
+    i: usize,
+    skip: Option<&HashSet<usize>>,
+) -> i64 {
     let (e_file, e_start, e_end, _e_id) = &entries[i];
     let mut best: i64 = -1;
     let mut best_span = i64::MAX;
     for (j, (o_file, o_start, o_end, _)) in entries.iter().enumerate() {
         if j == i || o_file != e_file {
             continue;
+        }
+        if let Some(skip) = skip {
+            if skip.contains(&j) {
+                continue;
+            }
         }
         if o_start > e_start || o_end < e_end {
             continue;

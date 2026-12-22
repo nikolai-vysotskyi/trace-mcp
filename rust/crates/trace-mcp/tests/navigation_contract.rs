@@ -561,6 +561,15 @@ fn get_context_bundle_metadata_only_json_and_markdown_content() {
         .any(|c| c["symbol_id"] == "src/orders.ts::OrderService::checkout#method"));
     assert_eq!(payload["_meta"]["confidence"], json!(0.8));
     assert!(payload["totalTokens"].as_i64().unwrap() <= 4000);
+    assert_eq!(payload["coverage"]["primary"]["requested"], 1);
+    assert_eq!(payload["coverage"]["primary"]["full"], 1);
+    assert_eq!(payload["coverage"]["primary"]["degraded"], 0);
+    assert_eq!(payload["coverage"]["primary"]["dropped"], 0);
+    assert_eq!(payload["coverage"]["primary"]["omitted"], json!([]));
+    assert_eq!(payload["coverage"]["dependencies"]["requested"], 1);
+    assert_eq!(payload["coverage"]["dependencies"]["full"], 1);
+    assert_eq!(payload["coverage"]["callers"]["requested"], 1);
+    assert_eq!(payload["coverage"]["callers"]["full"], 1);
 
     // Markdown output adds `content` with actual source bodies.
     let (is_error, md) = call_tool(
@@ -870,6 +879,46 @@ fn get_changed_symbols_maps_diff_to_symbols_and_blast_radius() {
 }
 
 #[test]
+fn get_changed_symbols_reports_most_specific_symbol_for_method_hunk() {
+    let tmp = TempDir::from_fixture("nav-changed-method", "wp-c");
+    git(tmp.path(), &["init", "-q", "-b", "main"]);
+    git(tmp.path(), &["add", "-A"]);
+    git(tmp.path(), &["commit", "-q", "-m", "initial"]);
+    git(tmp.path(), &["checkout", "-q", "-b", "feature"]);
+    let auth = tmp.join("src/auth.ts");
+    let content = std::fs::read_to_string(&auth).unwrap();
+    let edited = content.replace(
+        "return this.check(email, password);",
+        "return this.check(email, password) && true;",
+    );
+    assert_ne!(edited, content, "fixture line must exist");
+    std::fs::write(&auth, edited).unwrap();
+    git(tmp.path(), &["add", "-A"]);
+    git(tmp.path(), &["commit", "-q", "-m", "tweak login"]);
+    let options = IndexOptions::new(tmp.path(), tmp.db_path());
+    index_repository(&options).unwrap();
+    let server = Server::new(tmp.path(), tmp.db_path()).unwrap();
+
+    let (is_error, payload) = call_tool(&server, "get_changed_symbols", json!({ "since": "main" }));
+    assert!(!is_error, "{payload}");
+    let symbols = payload["changedSymbols"].as_array().unwrap();
+    let ids: Vec<&str> = symbols
+        .iter()
+        .map(|s| s["symbolId"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        ids,
+        vec!["src/auth.ts::AuthService::login#method"],
+        "{payload}"
+    );
+    assert!(symbols
+        .iter()
+        .all(|s| s["symbolId"] != "src/auth.ts::AuthService#class"));
+    assert_eq!(payload["summary"]["modified"], 1);
+    assert_eq!(payload["changedFiles"], 1);
+}
+
+#[test]
 fn get_changed_symbols_reports_stale_files_and_validates_refs() {
     // Index the base commit, then advance the branch: the indexed content hash
     // no longer matches HEAD, so the changed file is reported stale.
@@ -1046,6 +1095,30 @@ fn get_implementations_and_type_hierarchy_contracts() {
     );
     assert_eq!(shallow["ancestors"].as_array().unwrap().len(), 1);
 
+    // Metadata fallback: even with symbol_heritage emptied, implementors and
+    // descendants are recovered from metadata (restricted index-friendly scan).
+    {
+        let store = Store::open(tmp.db_path()).unwrap();
+        store
+            .connection()
+            .execute("DELETE FROM symbol_heritage", [])
+            .unwrap();
+    }
+    let (_, meta_impls) = call_tool(
+        &server,
+        "get_implementations",
+        json!({ "name": "TokenSource" }),
+    );
+    assert_eq!(meta_impls["total"], 1, "{meta_impls}");
+    assert_eq!(meta_impls["implementors"][0]["name"], "AuthService");
+    assert_eq!(meta_impls["implementors"][0]["relation"], "implements");
+    let (_, meta_token) = call_tool(
+        &server,
+        "get_type_hierarchy",
+        json!({ "name": "TokenSource" }),
+    );
+    assert_eq!(meta_token["descendants"][0]["name"], "AuthService");
+
     // Unknown name: empty arrays + negative evidence.
     let (is_error, unknown) = call_tool(
         &server,
@@ -1061,6 +1134,185 @@ fn get_implementations_and_type_hierarchy_contracts() {
         .as_str()
         .unwrap()
         .contains("parents"));
+}
+
+#[test]
+fn get_context_bundle_focus_include_bodies_and_coverage_reasons() {
+    let tmp = TempDir::from_fixture("nav-bundle-options", "wp-c");
+    let options = IndexOptions::new(tmp.path(), tmp.db_path());
+    index_repository(&options).unwrap();
+    {
+        let store = Store::open(tmp.db_path()).unwrap();
+        store
+            .insert_edges(&[
+                // dependency of OrderService
+                EdgeSpec::new(
+                    NodeRef::Symbol("src/orders.ts::OrderService#class".into()),
+                    NodeRef::Symbol("src/utils/format.ts::formatMoney#function".into()),
+                    "imports",
+                ),
+                // caller of OrderService
+                EdgeSpec::new(
+                    NodeRef::Symbol("src/api.ts::handleCheckout#function".into()),
+                    NodeRef::Symbol("src/orders.ts::OrderService#class".into()),
+                    "calls",
+                ),
+            ])
+            .unwrap();
+    }
+    let server = Server::new(tmp.path(), tmp.db_path()).unwrap();
+
+    // Default focus=symbols uses priority + full-first: the primary body gets
+    // first claim on the total budget, even when a weighted split would cap it.
+    let (is_error, priority) = call_tool(
+        &server,
+        "get_context_bundle",
+        json!({
+            "symbol_id": "src/orders.ts::OrderService#class",
+            "include_callers": true,
+            "max_tokens": 250
+        }),
+    );
+    assert!(!is_error, "{priority}");
+    assert_eq!(priority["primary"][0]["detail"], "full");
+    assert!(priority["totalTokens"].as_i64().unwrap() <= 250);
+    assert_eq!(priority["coverage"]["dependencies"]["requested"], 1);
+    assert_eq!(priority["coverage"]["callers"]["requested"], 1);
+
+    // max_tokens wins over token_budget.
+    let (_, alias) = call_tool(
+        &server,
+        "get_context_bundle",
+        json!({
+            "symbol_id": "src/orders.ts::OrderService#class",
+            "include_callers": true,
+            "token_budget": 4000,
+            "max_tokens": 250
+        }),
+    );
+    assert!(alias["totalTokens"].as_i64().unwrap() <= 250);
+
+    // focus=balanced keeps the weighted split, so the same budget degrades
+    // the primary body that priority mode shipped in full.
+    let (is_error, balanced) = call_tool(
+        &server,
+        "get_context_bundle",
+        json!({
+            "symbol_id": "src/orders.ts::OrderService#class",
+            "include_callers": true,
+            "focus": "balanced",
+            "max_tokens": 250
+        }),
+    );
+    assert!(!is_error, "{balanced}");
+    assert_ne!(balanced["primary"][0]["detail"], "full");
+    let omitted = balanced["coverage"]["primary"]["omitted"]
+        .as_array()
+        .unwrap();
+    assert_eq!(omitted[0]["reason"], "budget");
+    assert!(omitted[0]["body_tokens"].as_i64().unwrap() > 0);
+
+    // include_bodies=false returns metadata/signature pointers only and reports
+    // the reason without body_tokens.
+    let (is_error, no_bodies) = call_tool(
+        &server,
+        "get_context_bundle",
+        json!({
+            "symbol_id": "src/orders.ts::applyDiscount#function",
+            "include_bodies": false
+        }),
+    );
+    assert!(!is_error, "{no_bodies}");
+    assert_ne!(no_bodies["primary"][0]["detail"], "full");
+    let omitted = no_bodies["coverage"]["primary"]["omitted"]
+        .as_array()
+        .unwrap();
+    assert_eq!(
+        omitted[0]["symbol_id"],
+        "src/orders.ts::applyDiscount#function"
+    );
+    assert_eq!(omitted[0]["reason"], "include_bodies_disabled");
+    assert!(omitted[0].get("body_tokens").is_none());
+
+    // Tight budget: OrderService body does not fit; omitted entry carries the
+    // degraded detail, reason=budget and the would-be body token count.
+    let (_, tight) = call_tool(
+        &server,
+        "get_context_bundle",
+        json!({
+            "symbol_id": "src/orders.ts::OrderService#class",
+            "token_budget": 100
+        }),
+    );
+    assert!(tight["totalTokens"].as_i64().unwrap() <= 100);
+    assert_ne!(tight["primary"][0]["detail"], "full");
+    let omitted = tight["coverage"]["primary"]["omitted"].as_array().unwrap();
+    assert_eq!(omitted[0]["reason"], "budget");
+    assert!(omitted[0]["body_tokens"].as_i64().unwrap() > 0);
+    assert_eq!(tight["truncated"], true);
+}
+
+#[test]
+fn get_context_bundle_elides_large_whole_file_wrapper() {
+    let tmp = TempDir::from_fixture("nav-bundle-wrapper", "wp-c");
+    let options = IndexOptions::new(tmp.path(), tmp.db_path());
+    index_repository(&options).unwrap();
+    {
+        let store = Store::open(tmp.db_path()).unwrap();
+        let conn = store.connection();
+        let file_len: i64 = conn
+            .query_row(
+                "SELECT byte_length FROM files WHERE path = 'src/orders.ts'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        conn.execute(
+            "INSERT INTO symbols (file_id, symbol_id, name, kind, fqn, signature, \
+             byte_start, byte_end, line_start, line_end, metadata) \
+             SELECT id, 'src/orders.ts::__module__#namespace', '__module__:orders', \
+             'namespace', NULL, '(module body) src/orders.ts', 0, ?1, 1, 33, \
+             '{\"synthetic\":true}' FROM files WHERE path = 'src/orders.ts'",
+            [file_len],
+        )
+        .unwrap();
+    }
+    let server = Server::new(tmp.path(), tmp.db_path()).unwrap();
+    let wrapper_id = "src/orders.ts::__module__#namespace";
+    let checkout_id = "src/orders.ts::OrderService::checkout#method";
+    let (is_error, payload) = call_tool(
+        &server,
+        "get_context_bundle",
+        json!({ "symbol_ids": [wrapper_id, checkout_id] }),
+    );
+    assert!(!is_error, "{payload}");
+    let primary = payload["primary"].as_array().unwrap();
+    assert_eq!(primary.len(), 2);
+    let wrapper = primary
+        .iter()
+        .find(|p| p["symbol_id"] == wrapper_id)
+        .expect("wrapper row");
+    assert_ne!(
+        wrapper["detail"], "full",
+        "wrapper must be demoted: {payload}"
+    );
+    let checkout = primary
+        .iter()
+        .find(|p| p["symbol_id"] == checkout_id)
+        .expect("checkout row");
+    assert_eq!(checkout["detail"], "full");
+    let omitted = payload["coverage"]["primary"]["omitted"]
+        .as_array()
+        .unwrap();
+    let wrapper_omitted = omitted
+        .iter()
+        .find(|o| o["symbol_id"] == wrapper_id)
+        .expect("wrapper omitted entry");
+    assert_eq!(wrapper_omitted["reason"], "container_elided");
+    assert!(wrapper_omitted["body_tokens"].as_i64().unwrap() > 0);
+    assert_eq!(payload["coverage"]["primary"]["requested"], 2);
+    assert_eq!(payload["coverage"]["primary"]["full"], 1);
+    assert_eq!(payload["coverage"]["primary"]["degraded"], 1);
 }
 
 #[test]
@@ -1094,6 +1346,13 @@ fn navigation_tool_schemas_match_golden_shape() {
         by_name("get_task_context")["inputSchema"]["required"],
         json!(["task"])
     );
+    let bundle = by_name("get_context_bundle");
+    assert!(bundle["inputSchema"]["properties"]["max_tokens"].is_object());
+    assert_eq!(
+        bundle["inputSchema"]["properties"]["focus"]["enum"],
+        json!(["symbols", "balanced"])
+    );
+    assert!(bundle["inputSchema"]["properties"]["include_bodies"].is_object());
     assert_eq!(
         by_name("get_implementations")["inputSchema"]["required"],
         json!(["name"])

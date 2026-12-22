@@ -761,6 +761,8 @@ fn compute_task_context(
         section_types,
         main_budget,
         Some(cfg.weights),
+        false,
+        false,
     );
     let test_assembled = assemble_structured(
         section_tests,
@@ -769,6 +771,8 @@ fn compute_task_context(
         Vec::new(),
         test_budget,
         Some((1.0, 0.0, 0.0, 0.0)),
+        false,
+        false,
     );
 
     // Step 10: build result.
