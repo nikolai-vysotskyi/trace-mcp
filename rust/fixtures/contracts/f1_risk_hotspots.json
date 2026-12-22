@@ -1,0 +1,23 @@
+{
+  "hotspots": [
+    {
+      "assessment": "high",
+      "commits": 2,
+      "confidence_level": "low",
+      "file": "src/auth.ts",
+      "max_cyclomatic": 12,
+      "score": 13.18,
+      "signals_fired": 1
+    },
+    {
+      "assessment": "medium",
+      "commits": 1,
+      "confidence_level": "low",
+      "file": "src/utils/math.js",
+      "max_cyclomatic": 7,
+      "score": 4.85,
+      "signals_fired": 0
+    }
+  ],
+  "total": 2
+}

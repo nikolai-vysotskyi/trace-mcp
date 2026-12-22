@@ -1,0 +1,31 @@
+{
+  "affected_count": 1,
+  "affected_files": [
+    {
+      "file": "src/auth.ts",
+      "imports": [],
+      "line_references": [5, 11, 13, 18, 23, 26, 36, 40, 44, 48, 53, 57, 59],
+      "symbols_using": [
+        "User",
+        "UserId",
+        "Role",
+        "MAX_ATTEMPTS",
+        "AuthService",
+        "login",
+        "logout",
+        "findUser",
+        "checkPassword",
+        "clearSession",
+        "normalizeEmail",
+        "verify",
+        "createAuthService"
+      ]
+    }
+  ],
+  "breaking_changes": ["auth API changed"],
+  "from_version": "1.0.0",
+  "package": "auth",
+  "pr_template": "## Update `auth`\n`1.0.0` → `2.0.0`\n\n### Impact\n- **Risk level**: low\n- **Affected files**: 1\n\n### Breaking Changes\n- auth API changed\n\n### Affected Files\n- `src/auth.ts` (lines: 5, 11, 13, 18, 23, 26, 36, 40, 44, 48, 53, 57, 59)\n\n### Checklist\n- [ ] Update package version in manifest\n- [ ] Run full test suite\n- [ ] Address all breaking changes listed above\n- [ ] Verify affected files compile correctly\n- [ ] Manual smoke test for critical paths",
+  "risk_level": "low",
+  "to_version": "2.0.0"
+}

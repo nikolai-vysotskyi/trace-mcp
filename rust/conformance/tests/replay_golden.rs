@@ -50,8 +50,9 @@ fn golden_wire_replay_matches_baseline_and_reports_gaps() {
     assert_eq!(report.fixture.files_unsupported, 1);
     assert_eq!(report.fixture.symbols_indexed, 56);
 
-    // Navigation + memory + framework/advanced families are advertised.
-    assert_eq!(report.summary.rust_tools.len(), 121);
+    // Navigation + memory + framework/advanced + core/projects/git families
+    // are advertised.
+    assert_eq!(report.summary.rust_tools.len(), 145);
     assert_eq!(
         report
             .summary
@@ -68,6 +69,9 @@ fn golden_wire_replay_matches_baseline_and_reports_gaps() {
         "find_usages",
         "get_component_tree",
         "search_text",
+        "get_index_health",
+        "call_project_tool",
+        "check_rename",
     ] {
         assert!(
             report.summary.rust_tools.iter().any(|name| name == tool),
@@ -78,14 +82,13 @@ fn golden_wire_replay_matches_baseline_and_reports_gaps() {
 
     // Current unsupported tools are reported explicitly.
     let unsupported = &report.summary.unsupported_tools;
-    assert_eq!(unsupported.len(), 25);
+    assert_eq!(unsupported.len(), 15);
     for tool in [
         "batch",
-        "get_dead_code",
         "apply_codemod",
         "get_feature_context",
-        "get_env_vars",
-        "check_rename",
+        "check_duplication",
+        "self_audit",
     ] {
         assert!(
             unsupported.iter().any(|name| name == tool),
@@ -99,6 +102,9 @@ fn golden_wire_replay_matches_baseline_and_reports_gaps() {
         "get_wake_up",
         "find_usages",
         "get_component_tree",
+        "get_env_vars",
+        "get_dead_code",
+        "check_rename",
     ] {
         assert!(!unsupported.iter().any(|name| name == tool));
     }

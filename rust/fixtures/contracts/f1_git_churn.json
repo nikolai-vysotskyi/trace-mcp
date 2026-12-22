@@ -1,0 +1,14 @@
+{
+  "results": [
+    {
+      "assessment": "active",
+      "churn_per_week": 2.0,
+      "commits": 2,
+      "file": "src/auth.ts",
+      "first_seen": "2026-01-01",
+      "last_modified": "2026-01-08",
+      "unique_authors": 1
+    }
+  ],
+  "total": 1
+}

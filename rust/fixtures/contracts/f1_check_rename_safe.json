@@ -1,0 +1,7 @@
+{
+  "conflicts": [],
+  "current_name": "login",
+  "safe": true,
+  "symbol_id": "src/auth.ts::AuthService::login#method",
+  "target_name": "signIn"
+}

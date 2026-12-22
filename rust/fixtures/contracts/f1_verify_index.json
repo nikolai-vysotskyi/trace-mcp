@@ -1,0 +1,51 @@
+{
+  "checks": [
+    {
+      "detail": "PRAGMA integrity_check: ok",
+      "name": "sqlite_integrity",
+      "status": "ok"
+    },
+    {
+      "detail": "No foreign-key violations",
+      "name": "foreign_keys",
+      "status": "ok"
+    },
+    {
+      "detail": "All 7 required tables present",
+      "name": "required_tables",
+      "status": "ok"
+    },
+    {
+      "detail": "symbols_fts integrity-check passed",
+      "name": "fts_integrity",
+      "status": "ok"
+    },
+    {
+      "detail": "symbols_name_tri integrity-check passed",
+      "name": "trigram_fts_integrity",
+      "status": "ok"
+    },
+    {
+      "detail": "No embeddings yet",
+      "name": "embedding_dim",
+      "status": "ok"
+    },
+    {
+      "detail": "No orphan embeddings",
+      "name": "orphan_embeddings",
+      "status": "ok"
+    },
+    {
+      "detail": "All 8 indexed files exist on disk",
+      "name": "missing_on_disk",
+      "status": "ok"
+    },
+    {
+      "detail": "Index is complete (not truncated by security.max_files)",
+      "name": "index_truncation",
+      "status": "ok"
+    }
+  ],
+  "ok": true,
+  "status": "ok"
+}

@@ -1,0 +1,33 @@
+{
+  "config": {
+    "dbPath": "<DB>",
+    "excludePatterns": [],
+    "includePatterns": []
+  },
+  "embedding": {
+    "coveragePct": 0,
+    "embedded": 0,
+    "enabled": false,
+    "queued": 42,
+    "totalSymbols": 42
+  },
+  "projectRoot": "<ROOT>",
+  "schemaVersion": 37,
+  "stats": {
+    "errorFiles": 0,
+    "partialFiles": 0,
+    "totalComponents": 0,
+    "totalEdges": 19,
+    "totalFiles": 8,
+    "totalMigrations": 0,
+    "totalNodes": 32,
+    "totalResourceRoutes": 0,
+    "totalRoutes": 0,
+    "totalSymbols": 42,
+    "totalTestFixtureRoutes": 0
+  },
+  "status": "ok",
+  "warnings": [
+    "Semantic search is disabled (ai.enabled=false or ai.features.embedding=false): 0/42 symbols have vectors but none are used — search is FTS-only. Enable an AI provider and run embed_repo for hybrid ranking."
+  ]
+}

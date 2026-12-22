@@ -22,7 +22,10 @@ use crate::paths::{
     copy_dir_recursive, default_differential_baseline, default_shared_repo, run_command, TempDir,
 };
 use crate::replay::{read_json, write_pretty_json, FixtureSummary, GateResult};
-use crate::response::{analyze_response, check_envelope, outcome_hash_value, payload_error_code};
+use crate::response::{
+    analyze_response, check_envelope, outcome_hash_value, payload_error_code,
+    strip_baseline_volatile,
+};
 
 pub const REPORT_SCHEMA: &str = "trace-mcp.differential-report.v1";
 pub const BASELINE_SCHEMA: &str = "trace-mcp.differential-baseline.v1";
@@ -1291,14 +1294,16 @@ fn outcome_label(response: &Value) -> String {
 }
 
 fn baseline_drift(expected: &DifferentialBaseline, actual: &DifferentialBaseline) -> Vec<String> {
-    let expected_value = match serde_json::to_value(expected) {
+    let mut expected_value = match serde_json::to_value(expected) {
         Ok(value) => value,
         Err(_) => return vec!["failed to serialize expected baseline".into()],
     };
-    let actual_value = match serde_json::to_value(actual) {
+    let mut actual_value = match serde_json::to_value(actual) {
         Ok(value) => value,
         Err(_) => return vec!["failed to serialize current baseline".into()],
     };
+    strip_baseline_volatile(&mut expected_value);
+    strip_baseline_volatile(&mut actual_value);
     let (diffs, total) = diff_values(&expected_value, &actual_value, 200);
     let mut out = Vec::new();
     for diff in diffs {

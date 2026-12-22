@@ -1,0 +1,810 @@
+{
+  "tools": [
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Get index status, statistics, health, and pipeline progress (indexing, summarization, embedding). Includes the session projectRoot; when the index is empty, next_steps names the empty root and points at list_projects + call_project_tool for other registered projects. Read-only, no side effects. Use to verify the index is ready before running queries. Returns JSON: { status, stats, projectRoot, next_steps?, config, warnings, pipelineProgress, embedding }.",
+      "inputSchema": {
+        "properties": {},
+        "type": "object"
+      },
+      "name": "get_index_health"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Trigger (re)indexing of the project or a subdirectory. Mutates the local index (SQLite). Use after major file changes; for single-file updates prefer register_edit instead. The optional `postprocess` flag controls how much work runs after raw symbol extraction: \"full\" (default) does everything; \"minimal\" skips LSP enrichment + env-var scan + git history snapshots (~30-50% faster on warm CI runs); \"none\" also skips edge resolution and gives you raw symbols only. Idempotent — safe to re-run. Returns JSON: { status, totalFiles, indexed, skipped, errors, durationMs, postprocess }.",
+      "inputSchema": {
+        "properties": {
+          "force": {
+            "description": "Skip hash check and reindex all files",
+            "type": "boolean"
+          },
+          "path": {
+            "description": "Subdirectory to index (default: project root)",
+            "maxLength": 512,
+            "type": "string"
+          },
+          "postprocess": {
+            "description": "Postprocess level. full = everything (default). minimal = skips LSP/env/snapshots. none = also skips edge resolution.",
+            "enum": ["full", "minimal", "none"],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "reindex"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Precompute and cache symbol embeddings for semantic / hybrid search. Also computed lazily on first semantic query — call this once after a fresh index to avoid that latency spike. Requires an AI provider (ollama/openai) enabled in config. force=true recomputes all embeddings. Mutates the vector store; idempotent. Returns JSON: { status, indexed_this_run, total_embedded, coverage_pct, duration_ms }. Failed batches return status \"error\" with a diagnostic and failed_batches count, never a silent 0-coverage \"completed\".",
+      "inputSchema": {
+        "properties": {
+          "batch_size": {
+            "description": "Symbols per embedding API batch (default 50)",
+            "maximum": 500,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "force": {
+            "description": "Drop existing embeddings and re-embed everything (default false — incremental)",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "name": "embed_repo"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Read-only structural check of the local SQLite index: SQLite integrity_check, foreign-key violations, required-table presence, FTS5 integrity-check, embedding dimension consistency, orphan embedding detection, and missing-on-disk file check. Returns a check-by-check report with status (ok/warn/error) and a suggested repair mode for any non-ok finding. Never writes. Use as a preflight before reindex/embed_repo or when search is misbehaving. Returns JSON: { ok, status, checks: [{ name, status, detail, count?, suggested_repair? }] }.",
+      "inputSchema": {
+        "properties": {},
+        "type": "object"
+      },
+      "name": "verify_index"
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Apply a targeted repair to the local SQLite index. Modes: drop-orphans (delete embedding rows whose symbol_id no longer exists), drop-vec (drop the entire vector store — search falls back to BM25; embed_repo rebuilds), rebuild-fts (drop and reload symbols_fts from the symbols table). Each mode runs in a transaction so a partial failure leaves the DB unchanged. DESTRUCTIVE — verify_index first to find out which mode is needed. Returns JSON: { mode, ok, detail, affected }.",
+      "inputSchema": {
+        "properties": {
+          "mode": {
+            "description": "Repair mode — see tool description for what each mode does.",
+            "enum": ["drop-orphans", "drop-vec", "rebuild-fts"],
+            "type": "string"
+          }
+        },
+        "required": ["mode"],
+        "type": "object"
+      },
+      "name": "repair_index"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Notify trace-mcp that a file was edited. Reindexes the single file and invalidates search caches. Call after Edit/Write to keep index fresh — much lighter than full reindex. Also flags duplicate symbols — if `_duplication_warnings` appears, you may be recreating existing logic; review them. Each one is reported once per file, not on every edit; `check_duplication` re-asks. Mutates the index; idempotent. Returns JSON: { status, file, totalFiles, indexed, _duplication_warnings? }.",
+      "inputSchema": {
+        "properties": {
+          "file_path": {
+            "description": "Relative path to the edited file",
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": ["file_path"],
+        "type": "object"
+      },
+      "name": "register_edit"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Single-call orientation context (~150 tokens). Returns project shape, top 3 risk hotspots, top 3 PageRank-central files, top 3 communities, and 3-5 task-routed next-tool suggestions. Use at session start instead of chaining get_project_map + get_pagerank + get_risk_hotspots + get_communities. The optional `task` argument biases the suggestions toward review / refactor / debug / add_feature / understand. Read-only. Returns JSON: { project, health, communities, next_steps }.",
+      "inputSchema": {
+        "properties": {
+          "intent": {
+            "description": "Explicit intent override. Wins over keyword inference from `task`.",
+            "enum": ["understand", "review", "refactor", "debug", "add_feature"],
+            "type": "string"
+          },
+          "task": {
+            "description": "What you are about to do — drives next_steps ranking. Omit for the \"understand\" suggestion set.",
+            "maxLength": 500,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_minimal_context"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Get project overview: detected frameworks, languages, file counts, structure. Read-only, no side effects. Call with summary_only=true at session start to orient yourself before diving into code. Use instead of manual ls/find. Returns JSON: { frameworks, languages, fileCount, symbolCount, structure }.",
+      "inputSchema": {
+        "properties": {
+          "summary_only": {
+            "description": "Return only framework list + counts (default false)",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_project_map"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "List environment variable keys from .env files with inferred value types/formats. Never exposes actual values — only keys, types, and formats (url/email/ip/path/uuid/json/base64/csv/dsn/etc). Safe for secrets. Pass `redacted: true` with `file` for a line-by-line redacted view of one file (keys + type hints, no values, preserves order/comments). Returns JSON grouped by file: { [file]: [{ key, type, format, comment }] }.",
+      "inputSchema": {
+        "properties": {
+          "file": {
+            "description": "Filter by specific .env file path",
+            "maxLength": 512,
+            "type": "string"
+          },
+          "pattern": {
+            "description": "Filter keys by pattern (e.g. \"DB_\" or \"REDIS\")",
+            "maxLength": 256,
+            "type": "string"
+          },
+          "redacted": {
+            "description": "Return a line-by-line redacted text view of the file (keys + type hints, no values). Requires `file`.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_env_vars"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "List projects registered with trace-mcp (~/.trace/registry.json) — the roots call_project_tool accepts. Use to query a project other than the one this session is attached to. Subprojects nested inside those roots are not valid targets, so they are opt-in via include_subprojects. Read-only. Returns JSON: { projects: [{ root, name, type, lastIndexed }], subprojects?: [{ name, repo_root, project_root }], total }.",
+      "inputSchema": {
+        "properties": {
+          "include_subprojects": {
+            "description": "Also list subprojects nested in registered roots (default false).",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "name": "list_projects"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Relay a trace-mcp tool call to a DIFFERENT registered project than this session's own (cross-project dispatch). Use list_projects first to find valid `project` roots. The named `tool` runs with its normal schema/contract against the target project's already-indexed data — no new indexing or file watching is started for it. Read-only relay (mutating tools still run their own normal effects on the TARGET project). Returns JSON: the target tool's own response verbatim, or `{ error: { code, message, data } }` when `project` isn't registered or `tool` isn't a known tool name.",
+      "inputSchema": {
+        "properties": {
+          "args": {
+            "additionalProperties": {},
+            "description": "Arguments to pass to the target tool (default: {})",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "project": {
+            "description": "Absolute root path of a registered project (see list_projects)",
+            "maxLength": 1024,
+            "minLength": 1,
+            "type": "string"
+          },
+          "tool": {
+            "description": "Name of a trace-mcp tool to run against that project (e.g. \"search\", \"get_symbol\")",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": ["project", "tool"],
+        "type": "object"
+      },
+      "name": "call_project_tool"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Per-file git churn: commits, unique authors, frequency, volatility assessment. Requires git. Use to identify frequently-changed files. For combined churn+complexity hotspots use get_risk_hotspots instead. Read-only. Returns JSON: { results: [{ file, commits, authors, frequency, volatility }], total }. Set `output_format: \"toon\"` for lossless, cheaper tabular encoding.",
+      "inputSchema": {
+        "properties": {
+          "file_pattern": {
+            "description": "Filter files containing this substring",
+            "maxLength": 256,
+            "type": "string"
+          },
+          "limit": {
+            "description": "Max results (default: 50)",
+            "maximum": 500,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "output_format": {
+            "description": "Output format: \"json\" (default), \"markdown\" (tool-specific), or \"toon\" (30-60% fewer tokens on tabular data).",
+            "enum": ["json", "markdown", "toon"],
+            "type": "string"
+          },
+          "since_days": {
+            "description": "Analyze commits from last N days (default: all history)",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_git_churn"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Code hotspots: files with both high complexity AND high git churn (Adam Tornhill methodology). Score = complexity × log(1 + commits). Heuristic triage, not validated (calibration notes in _methodology). Requires git. For per-file bug-risk triage use predict_bugs instead. Read-only. Returns JSON: { hotspots: [{ file, score, max_cyclomatic, commits, assessment, confidence_level }], total }. Supports `output_format: \"toon\"`.",
+      "inputSchema": {
+        "properties": {
+          "limit": {
+            "description": "Max results (default: 20)",
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "min_cyclomatic": {
+            "description": "Min cyclomatic complexity to consider (default: 3)",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "output_format": {
+            "description": "Output format: \"json\" (default), \"markdown\" (tool-specific), or \"toon\" (30-60% fewer tokens on tabular data).",
+            "enum": ["json", "markdown", "toon"],
+            "type": "string"
+          },
+          "since_days": {
+            "description": "Git churn window in days (default: 90)",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_risk_hotspots"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Dead code detection. Modes: \"multi-signal\" (default) combines import graph, call graph, and barrel-export analysis with confidence scores; \"reachability\" runs forward BFS from auto-detected entry points — stricter when entry points are enumerable; \"exports_only\" is the fast export-keyword-only scan. Pass entry_points for custom roots. To remove detected code use remove_dead_code. Read-only. Returns JSON: { dead_symbols: [{ symbol_id, name, file, confidence, signals }], total }.",
+      "inputSchema": {
+        "properties": {
+          "entry_points": {
+            "description": "[reachability mode] Extra entry-point file paths (repo-relative)",
+            "items": {
+              "maxLength": 512,
+              "type": "string"
+            },
+            "maxItems": 200,
+            "type": "array"
+          },
+          "file_pattern": {
+            "description": "Filter by file glob pattern (e.g. \"src/tools/%\")",
+            "maxLength": 512,
+            "type": "string"
+          },
+          "limit": {
+            "description": "Max results (default: 25, or 100 for exports_only)",
+            "maximum": 500,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "mode": {
+            "description": "Detection algorithm (default: multi-signal)",
+            "enum": ["multi-signal", "reachability", "exports_only"],
+            "type": "string"
+          },
+          "threshold": {
+            "description": "[multi-signal mode] Min confidence to report (default: 0.5 = at least 2 of 3 signals)",
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_dead_code"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Scan project files for OWASP Top-10 vulnerabilities (SQLi, XSS, command injection, path traversal, hardcoded secrets, insecure crypto, open redirects, SSRF — reported with CWE IDs). Skips test files. Low-confidence findings are held back by default and counted in suppressed_low_confidence — pass include_low_confidence to see them. For data-flow analysis use taint_analysis. Read-only. Returns JSON: { findings: [{ rule, severity, cwe, file, line, message }], total, summary, suppressed_low_confidence }.",
+      "inputSchema": {
+        "properties": {
+          "include_low_confidence": {
+            "description": "Also report weakly-grounded \"low\" confidence findings (default: false — the main scanner-noise source).",
+            "type": "boolean"
+          },
+          "output_format": {
+            "description": "\"json\" (default, native finding shape) or \"sarif\" (2.1.0 log) for GitHub/GitLab/Azure code-scanning ingestion.",
+            "enum": ["json", "sarif"],
+            "type": "string"
+          },
+          "rules": {
+            "description": "Rules to apply (use [\"all\"] for full scan)",
+            "items": {
+              "enum": [
+                "sql_injection",
+                "xss",
+                "command_injection",
+                "path_traversal",
+                "hardcoded_secrets",
+                "insecure_crypto",
+                "open_redirect",
+                "ssrf",
+                "all"
+              ],
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "scope": {
+            "description": "Directory to scan (default: whole project)",
+            "maxLength": 512,
+            "type": "string"
+          },
+          "severity_threshold": {
+            "description": "Minimum severity to report (default: low)",
+            "enum": ["critical", "high", "medium", "low"],
+            "type": "string"
+          }
+        },
+        "required": ["rules"],
+        "type": "object"
+      },
+      "name": "scan_security"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Detect performance & design antipatterns: N+1 queries, missing eager loading, unbounded queries, event listener leaks, circular ORM association cycles, missing FK indexes, memory leaks, god classes (>=25 methods or >=500 LOC), long methods (>=60 LOC), long parameter lists (>=6), deep nesting (>=5). ORM-scoped signals need an active ORM plugin; size/complexity detectors run on every symbol. For import cycles use get_circular_imports; for TODOs/debug artifacts use scan_code_smells; for security use scan_security. Read-only. Returns JSON: { findings: [{ category, severity, file, line, message, suggestion }], total }.",
+      "inputSchema": {
+        "properties": {
+          "category": {
+            "description": "Antipattern categories to check (default: all)",
+            "items": {
+              "enum": [
+                "n_plus_one_risk",
+                "missing_eager_load",
+                "unbounded_query",
+                "event_listener_leak",
+                "circular_dependency",
+                "missing_index",
+                "memory_leak",
+                "god_class",
+                "long_method",
+                "long_parameter_list",
+                "deep_nesting"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "file_pattern": {
+            "description": "Filter to files matching this pattern",
+            "maxLength": 512,
+            "type": "string"
+          },
+          "limit": {
+            "description": "Max findings to return (default: 100)",
+            "maximum": 500,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "output_format": {
+            "description": "\"json\" (default, native finding shape) or \"sarif\" (2.1.0 log) for code-scanning ingestion.",
+            "enum": ["json", "sarif"],
+            "type": "string"
+          },
+          "severity_threshold": {
+            "description": "Minimum severity to report (default: low)",
+            "enum": ["critical", "high", "medium", "low"],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "detect_antipatterns"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Find deferred work and shortcuts: TODO/FIXME/HACK/XXX comments, empty functions & stubs, hardcoded values (IPs, URLs, credentials, magic numbers), and per-language debug artifacts (console.log, debugger, var_dump, pdb.set_trace, etc). Combines comment scanning, symbol body analysis, and false-positive filtering — surfaces more than grep alone. Use for code quality audits / pre-release checks. For performance antipatterns use detect_antipatterns; for security use scan_security. Read-only. Returns JSON: { findings: [{ category, priority, file, line, message }], total, summary }.",
+      "inputSchema": {
+        "properties": {
+          "category": {
+            "description": "Categories to scan (default: all)",
+            "items": {
+              "enum": ["todo_comment", "empty_function", "hardcoded_value", "debug_artifact"],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "include_tests": {
+            "description": "Include test files in scan (default: false)",
+            "type": "boolean"
+          },
+          "limit": {
+            "description": "Max findings to return (default: 200)",
+            "maximum": 1000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "priority_threshold": {
+            "description": "Minimum priority to report (default: low)",
+            "enum": ["high", "medium", "low"],
+            "type": "string"
+          },
+          "scope": {
+            "description": "Directory to scan (default: whole project)",
+            "maxLength": 512,
+            "type": "string"
+          },
+          "tags": {
+            "description": "Filter TODO comments by tag (e.g. [\"FIXME\",\"HACK\"]). Only applies to todo_comment category",
+            "items": {
+              "maxLength": 64,
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "name": "scan_code_smells"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Find Type-2 AST clones: functions/methods with identical structure after normalizing identifiers and literals (tree-sitter parse + AST subtree hash). Unlike check_duplication (name/signature similarity), this finds structurally identical bodies — prime DRY-refactor candidates. Supports TypeScript, JavaScript, Python, Ruby, Go, Java, Rust, PHP, C, C++, C#, Swift, Kotlin, Scala, Elixir. Read-only. Returns JSON: { groups: [{ hash, size, loc, symbols: [{ symbol_id, name, file, line_start, line_end }] }], total_groups, total_duplicated_symbols, files_scanned, symbols_scanned }.",
+      "inputSchema": {
+        "properties": {
+          "file_pattern": {
+            "description": "Filter to files whose path contains this substring",
+            "maxLength": 512,
+            "type": "string"
+          },
+          "limit": {
+            "description": "Max clone groups to return (default: 100)",
+            "maximum": 500,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "min_loc": {
+            "description": "Minimum function body line span to consider (default: 10)",
+            "maximum": 500,
+            "minimum": 3,
+            "type": "integer"
+          },
+          "min_nodes": {
+            "description": "Minimum AST node count to consider (filters trivial clones like one-line getters) (default: 30)",
+            "maximum": 2000,
+            "minimum": 5,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "name": "detect_ast_clones"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Track flow of untrusted data from sources (HTTP params, env vars, file reads) to dangerous sinks (SQL queries, exec, innerHTML, redirects). Framework-aware (Express, Laravel, Django, FastAPI, etc). Reports unsanitized flows with CWE IDs and fixes; prunes flows that provably terminate at a non-string value. Heuristic, regex-based — not a sound dataflow engine, treat as triage. For pattern-based OWASP scanning use scan_security instead. Read-only. Returns JSON: { flows: [{ source, sink, path, sanitized, cwe, suggestion }], total }.",
+      "inputSchema": {
+        "properties": {
+          "include_sanitized": {
+            "description": "Include flows with sanitizers (default: false)",
+            "type": "boolean"
+          },
+          "limit": {
+            "description": "Max flows to return (default: 100)",
+            "maximum": 200,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "scope": {
+            "description": "Directory to scan (default: whole project)",
+            "maxLength": 512,
+            "type": "string"
+          },
+          "sinks": {
+            "description": "Filter by sink kinds (default: all)",
+            "items": {
+              "enum": [
+                "sql_query",
+                "exec",
+                "eval",
+                "innerHTML",
+                "redirect",
+                "file_write",
+                "response_body",
+                "template_raw"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "sources": {
+            "description": "Filter by source kinds (default: all)",
+            "items": {
+              "enum": [
+                "http_param",
+                "http_body",
+                "http_header",
+                "cookie",
+                "env",
+                "file_read",
+                "db_result",
+                "user_input"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "name": "taint_analysis"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Generate a Software Bill of Materials (SBOM) from package manifests and lockfiles. Supports npm, Composer, pip, Go, Cargo, Bundler, Maven. Outputs CycloneDX, SPDX, or plain JSON. Includes license compliance warnings for copyleft licenses. Use for supply chain audits or compliance reports. Returns JSON/CycloneDX/SPDX: { components: [{ name, version, license, type }], warnings }.",
+      "inputSchema": {
+        "properties": {
+          "format": {
+            "description": "Output format (default: json)",
+            "enum": ["cyclonedx", "spdx", "json"],
+            "type": "string"
+          },
+          "include_dev": {
+            "description": "Include devDependencies (default: false)",
+            "type": "boolean"
+          },
+          "include_transitive": {
+            "description": "Include transitive dependencies (default: true)",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "name": "generate_sbom"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Surface non-code knowledge from the index: DB schemas (migrations, ORM models), API specs (routes, OpenAPI endpoints), infrastructure (docker-compose services, K8s resources), CI pipelines (jobs, stages), and config (env vars). All data from the existing index — no extra I/O. Use to discover infrastructure and config artifacts without reading files. Read-only. Returns JSON: { artifacts: [{ category, kind, name, file }], total }.",
+      "inputSchema": {
+        "properties": {
+          "category": {
+            "description": "Filter by artifact category (default: all)",
+            "enum": ["database", "api", "infra", "ci", "config", "all"],
+            "type": "string"
+          },
+          "limit": {
+            "description": "Max results (default: 200)",
+            "maximum": 1000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "query": {
+            "description": "Text filter on name/kind/file",
+            "maxLength": 256,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_artifacts"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Analyze the impact of updating a package/dependency. Shows all affected files, import references, and generates a PR template with checklist. Use before upgrading a dependency to understand blast radius. Read-only (analysis only, does not modify files). Returns JSON: { package, affectedFiles, importReferences, prTemplate, checklist }.",
+      "inputSchema": {
+        "properties": {
+          "breaking_changes": {
+            "description": "Known breaking changes to include in the report",
+            "items": {
+              "maxLength": 500,
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "from_version": {
+            "description": "Current version",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "package": {
+            "description": "Package name (e.g. \"express\", \"laravel/framework\", \"react\")",
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "to_version": {
+            "description": "Target version",
+            "maxLength": 64,
+            "type": "string"
+          }
+        },
+        "required": ["package"],
+        "type": "object"
+      },
+      "name": "plan_batch_change"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Get complexity metrics (cyclomatic, max nesting, param count) for symbols in a file or across the project. Use to identify complex code before refactoring. For historical trends use get_complexity_trend instead. Read-only. Returns JSON: { symbols: [{ symbol_id, name, kind, file, line, cyclomatic, max_nesting, param_count }], total }. Set `output_format: \"toon\"` for lossless, cheaper tabular encoding.",
+      "inputSchema": {
+        "properties": {
+          "file_path": {
+            "description": "File path to report on (omit for project-wide top complex symbols)",
+            "maxLength": 512,
+            "type": "string"
+          },
+          "limit": {
+            "description": "Max results (default: 30)",
+            "maximum": 200,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "min_cyclomatic": {
+            "description": "Min cyclomatic complexity to include (default: 1 for file, 5 for project)",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "output_format": {
+            "description": "Output format: \"json\" (default), \"markdown\" (tool-specific), or \"toon\" (30-60% fewer tokens on tabular data).",
+            "enum": ["json", "markdown", "toon"],
+            "type": "string"
+          },
+          "sort_by": {
+            "description": "Sort by metric (default: cyclomatic)",
+            "enum": ["cyclomatic", "nesting", "params"],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_complexity_report"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Pre-rename collision detection: checks the symbol's own file and all importing files for existing symbols with the target name. Use before apply_rename to verify safety. Read-only (does not modify files). Returns JSON: { safe, conflicts: [{ symbol_id, name, file }] }.",
+      "inputSchema": {
+        "properties": {
+          "symbol_id": {
+            "description": "Symbol ID to rename",
+            "maxLength": 512,
+            "type": "string"
+          },
+          "target_name": {
+            "description": "Proposed new name",
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": ["symbol_id", "target_name"],
+        "type": "object"
+      },
+      "name": "check_rename"
+    }
+  ]
+}
