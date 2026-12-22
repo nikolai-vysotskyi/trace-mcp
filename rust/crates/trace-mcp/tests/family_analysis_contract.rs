@@ -815,3 +815,33 @@ fn review_fixes_file_move_failure_leaves_importers_untouched() {
     assert!(tmp.join("src/domain/entity.ts").exists());
     assert!(!tmp.join("src/blocker/entity.ts").exists());
 }
+
+#[test]
+fn review_fixes_env_lone_quote_does_not_panic() {
+    let (tmp, server) = setup();
+    trace_testkit::write_file(tmp.path(), ".env", "API_KEY=abc\nLONE=\"\nAFTER=value\n");
+    server
+        .context()
+        .store
+        .connection()
+        .execute(
+            "INSERT INTO files (path, language, indexed_at, gitignored) VALUES (?1, 'env', datetime('now'), 0)",
+            [".env"],
+        )
+        .unwrap();
+    let packed = call_ok(
+        &server,
+        "pack_context",
+        json!({
+            "scope": "project",
+            "format": "markdown",
+            "include": ["source"],
+            "compress": false,
+            "max_tokens": 50000
+        }),
+    );
+    let content = packed["content"].as_str().unwrap();
+    assert!(content.contains("API_KEY=<string>"), "{content}");
+    assert!(content.contains("LONE=<empty>"), "{content}");
+    assert!(!content.contains("AFTER=value"), "{content}");
+}

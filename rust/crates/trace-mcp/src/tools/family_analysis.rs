@@ -6938,10 +6938,13 @@ fn redact_env_file(content: &str) -> String {
                 effective_raw = raw_value[..comment_idx].trim().to_string();
             }
         }
-        let unquoted = if (effective_raw.starts_with('"') && effective_raw.ends_with('"'))
-            || (effective_raw.starts_with('\'') && effective_raw.ends_with('\''))
+        let unquoted = if effective_raw.len() >= 2
+            && ((effective_raw.starts_with('"') && effective_raw.ends_with('"'))
+                || (effective_raw.starts_with('\'') && effective_raw.ends_with('\'')))
         {
-            &effective_raw[1..effective_raw.len().saturating_sub(1)]
+            &effective_raw[1..effective_raw.len() - 1]
+        } else if effective_raw == "\"" || effective_raw == "'" {
+            ""
         } else {
             effective_raw.as_str()
         };
