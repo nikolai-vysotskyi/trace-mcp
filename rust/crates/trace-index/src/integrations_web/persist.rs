@@ -148,7 +148,11 @@ fn is_candidate(file: &FileRow) -> bool {
 
 /// Remove all web integration entities, tracked extra symbols, roles and owned
 /// edges before a project-wide recompute.
-pub fn cleanup_web(store: &Store, preserve_vue_components: bool) -> trace_core::Result<()> {
+pub fn cleanup_web(
+    store: &Store,
+    preserve_vue_components: bool,
+    files: &[FileRow],
+) -> trace_core::Result<()> {
     let conn = store.connection();
     for edge_type in WEB_EDGE_TYPES {
         if matches!(*edge_type, "renders_component" | "uses_composable") {
@@ -174,11 +178,10 @@ pub fn cleanup_web(store: &Store, preserve_vue_components: bool) -> trace_core::
         .map_err(trace_core::TraceError::db)?;
     }
 
-    let files = store.list_files()?;
     for file in files {
         let mut meta = parse_meta(file.metadata.as_deref());
         let had_marker = meta.contains_key(META_MARKER) || meta.contains_key(META_SYMBOLS);
-        if !is_candidate(&file) && !had_marker {
+        if !is_candidate(file) && !had_marker {
             continue;
         }
 

@@ -5,6 +5,7 @@
 //! composer package discovery, ...).
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 use rusqlite::Connection;
 
@@ -26,12 +27,22 @@ pub struct SymbolRecord {
 }
 
 /// One source file available to Pass-2 resolvers, with its DB file id.
+///
+/// Pass 2 reads `absolute_path` lazily per resolver instead of keeping every
+/// relevant file's full source text in memory for the whole resolution pass.
 #[derive(Debug, Clone)]
 pub struct SourceFile {
     pub file_id: i64,
     pub path: String,
     pub language: String,
-    pub source: String,
+    pub absolute_path: PathBuf,
+}
+
+impl SourceFile {
+    /// Read this file's UTF-8 source on demand for Pass-2 resolution.
+    pub fn read_source(&self) -> Option<String> {
+        std::fs::read_to_string(&self.absolute_path).ok()
+    }
 }
 
 /// In-memory snapshot of the `symbols` table.
@@ -75,20 +86,25 @@ impl SymbolIndex {
 
     pub fn from_records(records: Vec<SymbolRecord>) -> Self {
         let mut index = Self {
-            records: records.clone(),
+            records,
             ..Default::default()
         };
+        let Self {
+            records,
+            by_id,
+            by_symbol_id,
+            by_name,
+            by_fqn,
+            by_file,
+        } = &mut index;
         for (idx, rec) in records.iter().enumerate() {
-            index.by_id.insert(rec.id, idx);
-            index
-                .by_symbol_id
-                .entry(rec.symbol_id.clone())
-                .or_insert(idx);
-            index.by_name.entry(rec.name.clone()).or_default().push(idx);
+            by_id.insert(rec.id, idx);
+            by_symbol_id.entry(rec.symbol_id.clone()).or_insert(idx);
+            by_name.entry(rec.name.clone()).or_default().push(idx);
             if let Some(fqn) = &rec.fqn {
-                index.by_fqn.entry(fqn.clone()).or_default().push(idx);
+                by_fqn.entry(fqn.clone()).or_default().push(idx);
             }
-            index.by_file.entry(rec.file_id).or_default().push(idx);
+            by_file.entry(rec.file_id).or_default().push(idx);
         }
         index
     }

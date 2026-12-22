@@ -1084,7 +1084,10 @@ pub fn resolve_django_edges(files: &[SourceFile], symbols: &SymbolIndex) -> Vec<
     let mut edges = Vec::new();
 
     for file in python_files {
-        let source = &file.source;
+        let Some(source) = file.read_source() else {
+            continue;
+        };
+        let source = source.as_str();
         let file_symbols = symbols.symbols_by_file(file.file_id);
 
         // Model relations

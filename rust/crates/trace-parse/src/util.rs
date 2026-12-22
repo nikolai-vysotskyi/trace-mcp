@@ -3,7 +3,6 @@
 //! Shared helpers for tree-sitter extractors.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
 
 use sha2::{Digest, Sha256};
 use tree_sitter::{Language as TsLanguage, Node, Parser, Tree};
@@ -11,9 +10,11 @@ use tree_sitter::{Language as TsLanguage, Node, Parser, Tree};
 use trace_core::{CallSite, ExtractedSymbol, ParsedFile};
 
 thread_local! {
-    /// Per-thread tree-sitter parsers keyed by language; `Parser` is not
-    /// thread-safe, so each worker thread owns its own instances.
-    static PARSER_CACHE: RefCell<HashMap<TsLanguage, Parser>> = RefCell::new(HashMap::new());
+    /// Per-thread tree-sitter parser; `Parser` is not thread-safe, so each
+    /// worker thread owns one instance and swaps languages on demand. Keeping
+    /// a single slot bounds retained parser memory per thread (instead of one
+    /// parser per language touched by a multi-language repository).
+    static PARSER_CACHE: RefCell<Option<(TsLanguage, Parser)>> = const { RefCell::new(None) };
 }
 
 /// Parse `source` with a cached per-thread tree-sitter parser for `language`.
@@ -23,19 +24,24 @@ thread_local! {
 /// error message on failure and `Ok(None)` when tree-sitter produces no tree.
 pub fn parse_tree(language: TsLanguage, source: &str) -> std::result::Result<Option<Tree>, String> {
     PARSER_CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        if let Some(parser) = cache.get_mut(&language) {
-            parser.reset();
-            return Ok(parser.parse(source, None));
+        let mut slot = cache.borrow_mut();
+        let needs_switch = match slot.as_ref() {
+            Some((cached_language, _)) => *cached_language != language,
+            None => true,
+        };
+        if needs_switch {
+            let mut parser = match slot.take() {
+                Some((_, parser)) => parser,
+                None => Parser::new(),
+            };
+            parser
+                .set_language(&language)
+                .map_err(|e| format!("set_language: {e}"))?;
+            *slot = Some((language, parser));
         }
-        let mut parser = Parser::new();
-        parser
-            .set_language(&language)
-            .map_err(|e| format!("set_language: {e}"))?;
+        let parser = &mut slot.as_mut().expect("parser inserted above").1;
         parser.reset();
-        let tree = parser.parse(source, None);
-        cache.insert(language, parser);
-        Ok(tree)
+        Ok(parser.parse(source, None))
     })
 }
 
@@ -296,8 +302,8 @@ mod tests {
     }
 
     #[test]
-    fn cached_parser_is_reused_per_language_and_reset_between_files() {
-        PARSER_CACHE.with(|cache| cache.borrow_mut().clear());
+    fn cached_parser_is_reused_and_swaps_language_between_files() {
+        PARSER_CACHE.with(|cache| *cache.borrow_mut() = None);
 
         let js = || -> TsLanguage { tree_sitter_javascript::LANGUAGE.into() };
         let tsx = || -> TsLanguage { tree_sitter_typescript::LANGUAGE_TSX.into() };
@@ -317,9 +323,15 @@ mod tests {
         let js_again = parse_tree(js(), "let c = 2;").unwrap().unwrap();
         assert!(!js_again.root_node().has_error());
 
-        // Repeated parses in the same language reuse one parser; the new TSX
-        // language adds exactly one more entry.
-        assert_eq!(PARSER_CACHE.with(|cache| cache.borrow().len()), 2);
+        // One reusable parser per thread: switching to TSX and back keeps a
+        // single slot rather than retaining a parser per language.
+        let cached = PARSER_CACHE.with(|cache| {
+            cache
+                .borrow()
+                .as_ref()
+                .map(|(language, _)| language.clone())
+        });
+        assert_eq!(cached, Some(js()));
     }
 
     #[test]

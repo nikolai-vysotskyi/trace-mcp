@@ -508,7 +508,10 @@ pub fn resolve_mount_targets(files: &[SourceFile]) -> Vec<MountTarget> {
     // Router metadata per file, parsed from extraction results on demand.
     let mut routers_by_file: HashMap<String, Vec<(String, String)>> = HashMap::new(); // path -> [(router var, baseUri)]
     for file in &python_files {
-        let result = extract_fastapi_file(&file.path, &file.source);
+        let Some(source) = file.read_source() else {
+            continue;
+        };
+        let result = extract_fastapi_file(&file.path, &source);
         for route in result.routes {
             if let Some(meta) = &route.metadata {
                 let router = meta.get("router").and_then(|v| v.as_str()).unwrap_or("");
@@ -529,11 +532,14 @@ pub fn resolve_mount_targets(files: &[SourceFile]) -> Vec<MountTarget> {
 
     let mut out = Vec::new();
     for file in &python_files {
-        let mounts = extract_fastapi_mounts(&file.path, &file.source);
+        let Some(source) = file.read_source() else {
+            continue;
+        };
+        let mounts = extract_fastapi_mounts(&file.path, &source);
         if mounts.is_empty() {
             continue;
         }
-        let bindings = parse_import_bindings(&file.source);
+        let bindings = parse_import_bindings(&source);
         for mount in mounts {
             let parts: Vec<&str> = mount.router_expr.split('.').collect();
             let local = parts.first().copied().unwrap_or("");
@@ -596,13 +602,16 @@ pub fn resolve_fastapi_depends(files: &[SourceFile], symbols: &SymbolIndex) -> V
     let mut edges = Vec::new();
 
     for file in python_files {
-        if !file.source.contains("Depends") && !file.source.contains("depends") {
+        let Some(source) = file.read_source() else {
+            continue;
+        };
+        if !source.contains("Depends") && !source.contains("depends") {
             continue;
         }
         let file_symbols = symbols.symbols_by_file(file.file_id);
-        for cap in depends_re.captures_iter(&file.source) {
+        for cap in depends_re.captures_iter(&source) {
             let dep_name = cap.get(1).map(|m| m.as_str()).unwrap_or("");
-            let line = line_of_index(&file.source, cap.get(0).map(|m| m.start()).unwrap_or(0));
+            let line = line_of_index(&source, cap.get(0).map(|m| m.start()).unwrap_or(0));
             let Some(handler) = find_enclosing_symbol(&file_symbols, line) else {
                 continue;
             };

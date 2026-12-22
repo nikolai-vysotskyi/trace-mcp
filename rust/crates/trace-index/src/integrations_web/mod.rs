@@ -308,7 +308,7 @@ pub fn run_web_integrations(root: &Path, store: &Store) -> Result<usize> {
 
     // Remove stale web-owned entities/edges/extra symbols before recompute.
     // Cleanup and schema registration are database-only and need no sources.
-    persist::cleanup_web(store, wp_e.vue)?;
+    persist::cleanup_web(store, wp_e.vue, &files)?;
     persist::ensure_web_schema(store)?;
 
     let mut edges: Vec<WebEdge> = Vec::new();

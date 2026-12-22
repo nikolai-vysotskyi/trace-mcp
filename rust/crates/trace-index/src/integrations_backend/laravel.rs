@@ -1372,7 +1372,10 @@ pub fn resolve_laravel_edges(files: &[SourceFile], symbols: &SymbolIndex) -> Vec
     let mut edges = Vec::new();
 
     for file in files.iter().filter(|f| f.language == "php") {
-        let source = &file.source;
+        let Some(source) = file.read_source() else {
+            continue;
+        };
+        let source = source.as_str();
         let file_symbols = symbols.symbols_by_file(file.file_id);
 
         if source.contains("Model") {
@@ -1463,7 +1466,10 @@ pub fn resolve_laravel_edges(files: &[SourceFile], symbols: &SymbolIndex) -> Vec
 
     // Composer auto-registered providers / aliases (file -> symbol references).
     for file in files.iter().filter(|f| f.path.ends_with("composer.json")) {
-        let refs = extract_composer_laravel_refs(&file.source);
+        let Some(source) = file.read_source() else {
+            continue;
+        };
+        let refs = extract_composer_laravel_refs(&source);
         if refs.is_empty() {
             continue;
         }
