@@ -10,6 +10,8 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
+use super::scratch::{normalize_into, normalize_push, with_scratch, Scratch};
+
 /// TS/JS source extensions tried in order.
 const TS_EXTENSIONS: &[&str] = &[
     ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".vue",
@@ -180,17 +182,27 @@ pub fn resolve_relative_import(
     specifier: &str,
     files: &HashSet<String>,
 ) -> Option<String> {
+    with_scratch(|scratch| resolve_relative_import_with(from_path, specifier, files, scratch))
+}
+
+pub(crate) fn resolve_relative_import_with(
+    from_path: &str,
+    specifier: &str,
+    files: &HashSet<String>,
+    scratch: &mut Scratch,
+) -> Option<String> {
+    let Scratch {
+        path, candidate, ..
+    } = scratch;
     let dir = from_path.rfind('/').map(|i| &from_path[..i]).unwrap_or("");
-    let joined = if dir.is_empty() {
-        specifier.to_string()
-    } else {
-        format!("{dir}/{specifier}")
-    };
-    let base = normalize_relative_path(&joined)?;
-    if base.is_empty() {
+    path.clear();
+    if !normalize_push(path, dir) || !normalize_push(path, specifier) {
         return None;
     }
-    resolve_path_with_extensions(&base, files)
+    if path.is_empty() {
+        return None;
+    }
+    resolve_path_with_extensions(path, files, candidate)
 }
 
 /// Resolve a non-relative TS/JS specifier via `tsconfig` `paths` / `baseUrl`.
@@ -200,24 +212,46 @@ pub fn resolve_ts_import(
     files: &HashSet<String>,
     ts_config: &TsConfig,
 ) -> Option<String> {
+    with_scratch(|scratch| resolve_ts_import_with(from_path, specifier, files, ts_config, scratch))
+}
+
+pub(crate) fn resolve_ts_import_with(
+    from_path: &str,
+    specifier: &str,
+    files: &HashSet<String>,
+    ts_config: &TsConfig,
+    scratch: &mut Scratch,
+) -> Option<String> {
     if specifier.starts_with('.') {
-        return resolve_relative_import(from_path, specifier, files);
+        return resolve_relative_import_with(from_path, specifier, files, scratch);
     }
     if specifier.starts_with('/') {
         // Root-relative import (bundler-style) — try from repo root.
-        let base = normalize_relative_path(specifier)?;
-        return resolve_path_with_extensions(&base, files);
+        let Scratch {
+            path, candidate, ..
+        } = scratch;
+        if !normalize_into(path, specifier) {
+            return None;
+        }
+        return resolve_path_with_extensions(path, files, candidate);
     }
 
     // tsconfig `paths` aliases.
+    let Scratch {
+        path,
+        candidate,
+        text,
+        ..
+    } = scratch;
     for (pattern, targets) in &ts_config.paths {
         if let Some(wildcard) = match_path_pattern(pattern, specifier) {
             for target in targets {
-                let substituted = target.replace('*', &wildcard);
-                if let Some(base) = normalize_relative_path(&substituted) {
-                    if let Some(hit) = resolve_path_with_extensions(&base, files) {
-                        return Some(hit);
-                    }
+                replace_star_into(text, target, wildcard);
+                if !normalize_into(path, text) {
+                    continue;
+                }
+                if let Some(hit) = resolve_path_with_extensions(path, files, candidate) {
+                    return Some(hit);
                 }
             }
         }
@@ -225,15 +259,12 @@ pub fn resolve_ts_import(
 
     // `baseUrl` resolves bare specifiers relative to that directory.
     if let Some(base_url) = &ts_config.base_url {
-        let joined = if base_url.is_empty() {
-            specifier.to_string()
-        } else {
-            format!("{base_url}/{specifier}")
-        };
-        if let Some(base) = normalize_relative_path(&joined) {
-            if let Some(hit) = resolve_path_with_extensions(&base, files) {
-                return Some(hit);
-            }
+        path.clear();
+        if !normalize_push(path, base_url) || !normalize_push(path, specifier) {
+            return None;
+        }
+        if let Some(hit) = resolve_path_with_extensions(path, files, candidate) {
+            return Some(hit);
         }
     }
 
@@ -241,9 +272,9 @@ pub fn resolve_ts_import(
 }
 
 /// Match `specifier` against a `paths` pattern (`@/*` or exact `@app`).
-fn match_path_pattern(pattern: &str, specifier: &str) -> Option<String> {
+fn match_path_pattern<'a>(pattern: &str, specifier: &'a str) -> Option<&'a str> {
     match pattern.find('*') {
-        None => (pattern == specifier).then(String::new),
+        None => (pattern == specifier).then_some(""),
         Some(star) => {
             let prefix = &pattern[..star];
             let suffix = &pattern[star + 1..];
@@ -252,7 +283,7 @@ fn match_path_pattern(pattern: &str, specifier: &str) -> Option<String> {
             }
             if specifier.starts_with(prefix) && specifier.ends_with(suffix) {
                 let end = specifier.len() - suffix.len();
-                Some(specifier[prefix.len()..end].to_string())
+                Some(&specifier[prefix.len()..end])
             } else {
                 None
             }
@@ -260,15 +291,36 @@ fn match_path_pattern(pattern: &str, specifier: &str) -> Option<String> {
     }
 }
 
-fn resolve_path_with_extensions(base: &str, files: &HashSet<String>) -> Option<String> {
+/// Write `target.replace('*', wildcard)` into `out` without allocating.
+fn replace_star_into(out: &mut String, target: &str, wildcard: &str) {
+    out.clear();
+    let mut parts = target.split('*');
+    if let Some(first) = parts.next() {
+        out.push_str(first);
+    }
+    for part in parts {
+        out.push_str(wildcard);
+        out.push_str(part);
+    }
+}
+
+fn resolve_path_with_extensions(
+    base: &str,
+    files: &HashSet<String>,
+    candidate: &mut String,
+) -> Option<String> {
     // Exact path plus plain extensions.
     if files.contains(base) {
         return Some(base.to_string());
     }
+    candidate.clear();
+    candidate.push_str(base);
+    let base_len = candidate.len();
     for ext in TS_EXTENSIONS {
-        let candidate = format!("{base}{ext}");
-        if files.contains(&candidate) {
-            return Some(candidate);
+        candidate.truncate(base_len);
+        candidate.push_str(ext);
+        if files.contains(candidate.as_str()) {
+            return Some(candidate.clone());
         }
     }
 
@@ -276,30 +328,50 @@ fn resolve_path_with_extensions(base: &str, files: &HashSet<String>) -> Option<S
     // prefers `.cts` before the generic TS extension list.
     for (suffix, preferred) in [(".mjs", ".mts"), (".cjs", ".cts")] {
         if let Some(stripped) = base.strip_suffix(suffix) {
-            let candidate = format!("{stripped}{preferred}");
-            if files.contains(&candidate) {
-                return Some(candidate);
+            candidate.clear();
+            candidate.push_str(stripped);
+            candidate.push_str(preferred);
+            if files.contains(candidate.as_str()) {
+                return Some(candidate.clone());
             }
         }
     }
 
     // TypeScript ESM style: `import './foo.js'` resolves to `foo.ts`.
     for suffix in [".js", ".jsx", ".mjs", ".cjs"] {
-        if let Some(stripped) = base.strip_suffix(suffix) {
-            for ext in TS_EXTENSIONS {
-                let candidate = format!("{stripped}{ext}");
-                if files.contains(&candidate) {
-                    return Some(candidate);
-                }
+        let Some(stripped) = base.strip_suffix(suffix) else {
+            continue;
+        };
+        candidate.clear();
+        candidate.push_str(stripped);
+        let stripped_len = candidate.len();
+        for ext in TS_EXTENSIONS {
+            // The exact path and the NodeNext alias above were already probed;
+            // skip those duplicate candidates without touching the set.
+            if *ext == suffix
+                || (suffix == ".mjs" && *ext == ".mts")
+                || (suffix == ".cjs" && *ext == ".cts")
+            {
+                continue;
+            }
+            candidate.truncate(stripped_len);
+            candidate.push_str(ext);
+            if files.contains(candidate.as_str()) {
+                return Some(candidate.clone());
             }
         }
     }
 
     // Directory index files.
+    candidate.clear();
+    candidate.push_str(base);
+    candidate.push_str("/index");
+    let index_len = candidate.len();
     for ext in TS_EXTENSIONS {
-        let candidate = format!("{base}/index{ext}");
-        if files.contains(&candidate) {
-            return Some(candidate);
+        candidate.truncate(index_len);
+        candidate.push_str(ext);
+        if files.contains(candidate.as_str()) {
+            return Some(candidate.clone());
         }
     }
     None
@@ -308,17 +380,8 @@ fn resolve_path_with_extensions(base: &str, files: &HashSet<String>) -> Option<S
 /// Normalise a repo-relative path, resolving `.` and `..`. Returns `None`
 /// when the path escapes above the repository root.
 pub fn normalize_relative_path(path: &str) -> Option<String> {
-    let mut parts: Vec<&str> = Vec::new();
-    for segment in path.split('/') {
-        match segment {
-            "" | "." => {}
-            ".." => {
-                parts.pop()?;
-            }
-            other => parts.push(other),
-        }
-    }
-    Some(parts.join("/"))
+    let mut out = String::new();
+    normalize_into(&mut out, path).then_some(out)
 }
 
 #[cfg(test)]
@@ -472,6 +535,32 @@ mod tests {
         assert_eq!(
             resolve_relative_import("src/main.ts", "./plain.js", &set).as_deref(),
             Some("src/plain.js")
+        );
+    }
+
+    #[test]
+    fn extension_probe_order_is_preserved_with_deduplicated_candidates() {
+        let set = files(&[
+            "src/foo.js",
+            "src/foo.ts",
+            "src/bar.js.ts",
+            "src/bar.ts",
+            "src/only.ts",
+        ]);
+        // Exact path wins over the `.js -> .ts` remap.
+        assert_eq!(
+            resolve_relative_import("src/main.ts", "./foo.js", &set).as_deref(),
+            Some("src/foo.js")
+        );
+        // Plain `base + ext` probing runs before the suffix remap.
+        assert_eq!(
+            resolve_relative_import("src/main.ts", "./bar.js", &set).as_deref(),
+            Some("src/bar.js.ts")
+        );
+        // Remap still resolves when only the mapped source file exists.
+        assert_eq!(
+            resolve_relative_import("src/main.ts", "./only.js", &set).as_deref(),
+            Some("src/only.ts")
         );
     }
 }

@@ -10,6 +10,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
+use super::scratch::{normalize_into, with_scratch, Scratch};
 use super::ts_js::normalize_relative_path;
 
 /// One PSR-4 namespace prefix and the directories it maps to.
@@ -122,15 +123,27 @@ impl PhpResolver {
 
     /// Resolve a `use` specifier (FQN) to an indexed PHP file.
     pub fn resolve_import(&self, specifier: &str, files: &HashSet<String>) -> Option<String> {
+        with_scratch(|scratch| self.resolve_import_with(specifier, files, scratch))
+    }
+
+    pub(crate) fn resolve_import_with(
+        &self,
+        specifier: &str,
+        files: &HashSet<String>,
+        scratch: &mut Scratch,
+    ) -> Option<String> {
         let fqn = specifier.trim().trim_start_matches('\\');
         if fqn.is_empty() {
             return None;
         }
-        if let Some(path) = self.classmap.get(fqn) {
-            if files.contains(path) {
-                return Some(path.clone());
+        if let Some(class_path) = self.classmap.get(fqn) {
+            if files.contains(class_path) {
+                return Some(class_path.clone());
             }
         }
+        let Scratch {
+            raw, path, text, ..
+        } = scratch;
         for entry in &self.psr4 {
             let Some(rest) = fqn.strip_prefix(&entry.prefix) else {
                 continue;
@@ -138,17 +151,26 @@ impl PhpResolver {
             if rest.is_empty() {
                 continue;
             }
-            let relative = format!("{}.php", rest.replace('\\', "/"));
-            for dir in &entry.dirs {
-                let candidate = if dir.is_empty() {
-                    relative.clone()
+            // `rest.replace('\\', "/") + ".php"`, built once per PSR-4 prefix.
+            text.clear();
+            for ch in rest.chars() {
+                if ch == '\\' {
+                    text.push('/');
                 } else {
-                    format!("{dir}/{relative}")
-                };
-                if let Some(normalized) = normalize_relative_path(&candidate) {
-                    if files.contains(&normalized) {
-                        return Some(normalized);
-                    }
+                    text.push(ch);
+                }
+            }
+            text.push_str(".php");
+            let relative = text.as_str();
+            for dir in &entry.dirs {
+                raw.clear();
+                raw.push_str(dir);
+                if !dir.is_empty() {
+                    raw.push('/');
+                }
+                raw.push_str(relative);
+                if normalize_into(path, raw) && files.contains(path.as_str()) {
+                    return Some(path.clone());
                 }
             }
         }
@@ -156,9 +178,9 @@ impl PhpResolver {
         // so namespaced FQNs fall back to their last segment after exact and
         // PSR-4 lookups miss.
         if let Some(short) = fqn.rsplit('\\').next() {
-            if let Some(path) = self.classmap.get(short) {
-                if files.contains(path) {
-                    return Some(path.clone());
+            if let Some(class_path) = self.classmap.get(short) {
+                if files.contains(class_path) {
+                    return Some(class_path.clone());
                 }
             }
         }
@@ -267,5 +289,25 @@ mod tests {
             Some("src/legacy/OldUser.php")
         );
         assert_eq!(resolver.resolve_import("Legacy\\Missing", &set), None);
+    }
+
+    #[test]
+    fn normalizes_dot_segments_and_escapes_during_psr4_lookup() {
+        let resolver = parse_composer_json(r#"{"autoload":{"psr-4":{"App\\":"app/"}}}"#, "");
+        let set = files(&["Thing.php", "app/Models/User.php"]);
+        assert_eq!(
+            resolver.resolve_import("App\\..\\Thing", &set).as_deref(),
+            Some("Thing.php")
+        );
+        assert_eq!(
+            resolver.resolve_import("App\\Models\\..\\..\\..\\Thing", &set),
+            None
+        );
+        assert_eq!(
+            resolver
+                .resolve_import("App\\Models\\User", &set)
+                .as_deref(),
+            Some("app/Models/User.php")
+        );
     }
 }
