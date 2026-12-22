@@ -364,4 +364,28 @@ describe('graph/smells REST routes', () => {
     expect(unknown.status).toBe(404);
     expect(unknown.headers['content-type']).toBe('text/plain');
   });
+
+  it('normalizes malformed numeric graph params so they cannot poison the default cache entry', () => {
+    const a = addSymbol(store, 'src/a.ts');
+    const b = addSymbol(store, 'src/b.ts');
+    store.insertEdge(a, b, 'calls');
+
+    const base = `${GRAPH_ROUTE_PATH}?project=${encodeURIComponent(projectRoot)}`;
+    const malformed = get(
+      `${base}&depth=abc&maxFiles=abc&maxNodes=abc&highlightDepth=abc`,
+      deps,
+    ).res;
+    expect(malformed.status).toBe(200);
+    const normal = get(base, deps).res;
+    expect(normal.headers['x-cache']).toBe('HIT');
+    expect(normal.body?.equals(malformed.body!)).toBe(true);
+
+    const htmlBase = `${GRAPH_HTML_ROUTE_PATH}?project=${encodeURIComponent(projectRoot)}`;
+    const htmlMalformed = get(`${htmlBase}&highlightDepth=abc`, deps).res;
+    expect(htmlMalformed.status).toBe(200);
+    expect(htmlMalformed.body?.toString('utf8')).not.toContain('highlightDepth = NaN');
+    const htmlNormal = get(htmlBase, deps).res;
+    expect(htmlNormal.headers['x-cache']).toBe('HIT');
+    expect(htmlNormal.body?.equals(htmlMalformed.body!)).toBe(true);
+  });
 });

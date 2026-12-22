@@ -115,6 +115,25 @@ function parseIntParam(
   return { ok: true, value };
 }
 
+/** Strict optional integer param; malformed values fall back to "omitted". */
+function parseOptionalInt(url: URL, name: string): number | undefined {
+  const raw = url.searchParams.get(name);
+  if (raw === null || raw === '') return undefined;
+  if (!/^[+-]?\d+$/.test(raw)) return undefined;
+  const value = Number.parseInt(raw, 10);
+  return Number.isSafeInteger(value) ? value : undefined;
+}
+
+/**
+ * Distinct cache-key encoding for numeric params. `JSON.stringify` turns NaN
+ * and ±Infinity into `null`, which would collide with an omitted param; keep
+ * non-finite values as a distinct string sentinel instead.
+ */
+function cacheNumberKey(value: number | undefined): number | string | null {
+  if (value === undefined) return null;
+  return Number.isFinite(value) ? value : `nonfinite:${String(value)}`;
+}
+
 function parseGraphParams(
   url: URL,
 ): { ok: true; value: GraphRouteParams } | { ok: false; error: string } {
@@ -125,24 +144,19 @@ function parseGraphParams(
 
   const layoutRaw = url.searchParams.get('layout') ?? 'force';
   const granularityRaw = url.searchParams.get('granularity') ?? 'file';
-  const depthRaw = url.searchParams.get('depth');
-  const maxFilesRaw = url.searchParams.get('maxFiles');
-  const maxNodesRaw = url.searchParams.get('maxNodes');
-  const highlightDepthRaw = url.searchParams.get('highlightDepth');
   return {
     ok: true,
     value: {
       scope: url.searchParams.get('scope') ?? 'project',
-      depth: depthRaw === null ? 2 : Number.parseInt(depthRaw, 10),
+      depth: parseOptionalInt(url, 'depth') ?? 2,
       granularity: granularityRaw as 'file' | 'symbol',
       layout: layoutRaw as 'force' | 'hierarchical' | 'radial',
       hideIsolated: url.searchParams.get('hideIsolated') !== 'false',
       symbolKinds: url.searchParams.get('symbolKinds')?.split(',').filter(Boolean),
-      maxFiles: maxFilesRaw === null ? undefined : Number.parseInt(maxFilesRaw, 10),
-      maxNodes: maxNodesRaw === null ? undefined : Number.parseInt(maxNodesRaw, 10),
+      maxFiles: parseOptionalInt(url, 'maxFiles'),
+      maxNodes: parseOptionalInt(url, 'maxNodes'),
       includeBottlenecks: url.searchParams.get('includeBottlenecks') === 'true',
-      highlightDepth:
-        highlightDepthRaw === null ? undefined : Number.parseInt(highlightDepthRaw, 10),
+      highlightDepth: parseOptionalInt(url, 'highlightDepth'),
       offset: offset.value,
       limit: limit.value,
     },
@@ -184,17 +198,17 @@ function graphCacheKey(
   if (version === null) return null;
   return `${route}|${projectRoot}|${version}|${JSON.stringify([
     params.scope,
-    params.depth,
+    cacheNumberKey(params.depth),
     params.granularity,
     params.layout,
     params.hideIsolated,
     params.symbolKinds ?? null,
-    params.maxFiles ?? null,
-    params.maxNodes ?? null,
+    cacheNumberKey(params.maxFiles),
+    cacheNumberKey(params.maxNodes),
     params.includeBottlenecks,
-    params.highlightDepth ?? null,
-    params.offset ?? null,
-    params.limit ?? null,
+    cacheNumberKey(params.highlightDepth),
+    cacheNumberKey(params.offset),
+    cacheNumberKey(params.limit),
     ...extra,
   ])}`;
 }
