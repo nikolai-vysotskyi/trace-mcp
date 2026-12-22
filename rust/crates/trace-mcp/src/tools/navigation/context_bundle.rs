@@ -1035,22 +1035,11 @@ fn read_symbol_cached(
     if file.gitignored != 0 {
         return Some("[gitignored]".to_string());
     }
-    let bytes = buf.as_bytes();
-    let len = bytes.len() as i64;
-    let start = sym.byte_start.clamp(0, len) as usize;
-    let end = sym.byte_end.clamp(0, len) as usize;
-    if end <= start {
-        return Some(String::new());
-    }
-    let mut s = start;
-    let mut e = end;
-    while s < bytes.len() && !buf.is_char_boundary(s) {
-        s += 1;
-    }
-    while e > s && !buf.is_char_boundary(e) {
-        e -= 1;
-    }
-    Some(buf[s..e].to_string())
+    Some(trace_store::offset::slice_utf16_source(
+        buf,
+        sym.byte_start,
+        sym.byte_end,
+    ))
 }
 
 fn is_whole_file_container(sym: &SymbolRow) -> bool {

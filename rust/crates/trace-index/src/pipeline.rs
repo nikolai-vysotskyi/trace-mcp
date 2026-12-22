@@ -193,7 +193,7 @@ pub fn index_repository(options: &IndexOptions) -> Result<IndexReport> {
                 }
             };
 
-        match store.persist_extracted_file(&extracted, file.mtime_ms) {
+        match store.persist_extracted_file_with_source(&extracted, text, file.mtime_ms) {
             Ok(_) => {
                 report.files_indexed += 1;
                 report.symbols_indexed += extracted.symbols.len();
