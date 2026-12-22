@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use trace_core::{Result, TraceError};
 
-use crate::repositories::create_node;
+use crate::repositories::{create_node, execute_cached};
 use crate::store::Store;
 
 const MIGRATION_COLS: &str =
@@ -82,7 +82,8 @@ pub fn insert_migration(conn: &Connection, file_id: i64, migration: &RawMigratio
         ),
         None => None,
     };
-    conn.execute(
+    execute_cached(
+        conn,
         "INSERT INTO migrations (file_id, table_name, operation, columns, indices, timestamp) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         params![
@@ -93,8 +94,7 @@ pub fn insert_migration(conn: &Connection, file_id: i64, migration: &RawMigratio
             indices,
             migration.timestamp,
         ],
-    )
-    .map_err(TraceError::db)?;
+    )?;
     let migration_id = conn.last_insert_rowid();
     let _ = create_node(conn, "migration", migration_id)?;
     Ok(migration_id)
@@ -104,7 +104,7 @@ pub fn get_migrations_by_table(conn: &Connection, table_name: &str) -> Result<Ve
     let sql = format!(
         "SELECT {MIGRATION_COLS} FROM migrations m WHERE m.table_name = ?1 ORDER BY m.timestamp ASC"
     );
-    let mut stmt = conn.prepare(&sql).map_err(TraceError::db)?;
+    let mut stmt = conn.prepare_cached(&sql).map_err(TraceError::db)?;
     let rows = stmt
         .query_map([table_name], map_migration)
         .map_err(TraceError::db)?;
@@ -113,7 +113,7 @@ pub fn get_migrations_by_table(conn: &Connection, table_name: &str) -> Result<Ve
 
 pub fn get_all_migrations(conn: &Connection) -> Result<Vec<MigrationRow>> {
     let sql = format!("SELECT {MIGRATION_COLS} FROM migrations m ORDER BY m.timestamp ASC");
-    let mut stmt = conn.prepare(&sql).map_err(TraceError::db)?;
+    let mut stmt = conn.prepare_cached(&sql).map_err(TraceError::db)?;
     let rows = stmt.query_map([], map_migration).map_err(TraceError::db)?;
     collect(rows)
 }
@@ -121,7 +121,7 @@ pub fn get_all_migrations(conn: &Connection) -> Result<Vec<MigrationRow>> {
 /// All applied/marked schema migrations ordered by version.
 pub fn get_schema_migrations(conn: &Connection) -> Result<Vec<SchemaMigrationRow>> {
     let mut stmt = conn
-        .prepare("SELECT version, applied_at FROM schema_migrations ORDER BY version")
+        .prepare_cached("SELECT version, applied_at FROM schema_migrations ORDER BY version")
         .map_err(TraceError::db)?;
     let rows = stmt
         .query_map([], |row| {

@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use trace_core::{Result, TraceError};
 
+use crate::repositories::execute_cached;
 use crate::store::Store;
 
 const ENV_VAR_COLS: &str =
@@ -91,7 +92,8 @@ fn map_env_var_with_file(row: &Row<'_>) -> rusqlite::Result<EnvVarWithFilePath> 
 }
 
 pub fn insert_env_var(conn: &Connection, file_id: i64, entry: &EnvVarInput) -> Result<i64> {
-    conn.execute(
+    execute_cached(
+        conn,
         "INSERT INTO env_vars (file_id, key, value_type, value_format, comment, quoted, line) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![
@@ -103,21 +105,19 @@ pub fn insert_env_var(conn: &Connection, file_id: i64, entry: &EnvVarInput) -> R
             if entry.quoted { 1 } else { 0 },
             entry.line,
         ],
-    )
-    .map_err(TraceError::db)?;
+    )?;
     Ok(conn.last_insert_rowid())
 }
 
 pub fn delete_env_vars_by_file(conn: &Connection, file_id: i64) -> Result<()> {
-    conn.execute("DELETE FROM env_vars WHERE file_id = ?1", [file_id])
-        .map_err(TraceError::db)?;
+    execute_cached(conn, "DELETE FROM env_vars WHERE file_id = ?1", [file_id])?;
     Ok(())
 }
 
 pub fn get_env_vars_by_file(conn: &Connection, file_id: i64) -> Result<Vec<EnvVarRow>> {
     let sql =
         format!("SELECT {ENV_VAR_COLS} FROM env_vars ev WHERE ev.file_id = ?1 ORDER BY ev.line");
-    let mut stmt = conn.prepare(&sql).map_err(TraceError::db)?;
+    let mut stmt = conn.prepare_cached(&sql).map_err(TraceError::db)?;
     let rows = stmt
         .query_map([file_id], map_env_var)
         .map_err(TraceError::db)?;
@@ -129,7 +129,7 @@ pub fn get_all_env_vars(conn: &Connection) -> Result<Vec<EnvVarWithFilePath>> {
         "SELECT {ENV_VAR_COLS}, f.path AS file_path FROM env_vars ev \
          JOIN files f ON ev.file_id = f.id ORDER BY f.path, ev.line"
     );
-    let mut stmt = conn.prepare(&sql).map_err(TraceError::db)?;
+    let mut stmt = conn.prepare_cached(&sql).map_err(TraceError::db)?;
     let rows = stmt
         .query_map([], map_env_var_with_file)
         .map_err(TraceError::db)?;
@@ -142,7 +142,7 @@ pub fn search_env_vars(conn: &Connection, pattern: &str) -> Result<Vec<EnvVarWit
          JOIN files f ON ev.file_id = f.id \
          WHERE ev.key LIKE ?1 ORDER BY f.path, ev.line"
     );
-    let mut stmt = conn.prepare(&sql).map_err(TraceError::db)?;
+    let mut stmt = conn.prepare_cached(&sql).map_err(TraceError::db)?;
     let rows = stmt
         .query_map([format!("%{pattern}%")], map_env_var_with_file)
         .map_err(TraceError::db)?;

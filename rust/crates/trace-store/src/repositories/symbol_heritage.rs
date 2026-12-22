@@ -161,8 +161,11 @@ fn insert_heritage_entries(
     symbol_id: i64,
     entries: &[HeritageEntry],
 ) -> Result<usize> {
+    if entries.is_empty() {
+        return Ok(0);
+    }
     let mut stmt = conn
-        .prepare(
+        .prepare_cached(
             "INSERT OR IGNORE INTO symbol_heritage (symbol_id, parent_name, kind) \
              VALUES (?1, ?2, ?3)",
         )
@@ -176,6 +179,17 @@ fn insert_heritage_entries(
     Ok(count)
 }
 
+/// Insert heritage edges for a freshly inserted symbol row (no prior rows can
+/// exist, so the stale-row delete in [`sync_symbol_heritage`] is skipped).
+pub(crate) fn insert_symbol_heritage(
+    conn: &Connection,
+    symbol_id: i64,
+    metadata: Option<&serde_json::Value>,
+) -> Result<usize> {
+    let entries = extract_heritage_entries(metadata);
+    insert_heritage_entries(conn, symbol_id, &entries)
+}
+
 /// Refresh materialized heritage rows for one symbol: delete stale rows then
 /// insert current metadata entries (so an upsert that removes heritage clears
 /// it). Mirrors TS `SymbolRepository.syncHeritage`.
@@ -184,11 +198,12 @@ pub fn sync_symbol_heritage(
     symbol_id: i64,
     metadata: Option<&serde_json::Value>,
 ) -> Result<usize> {
-    conn.execute(
-        "DELETE FROM symbol_heritage WHERE symbol_id = ?1",
-        [symbol_id],
-    )
-    .map_err(TraceError::db)?;
+    {
+        let mut stmt = conn
+            .prepare_cached("DELETE FROM symbol_heritage WHERE symbol_id = ?1")
+            .map_err(TraceError::db)?;
+        stmt.execute([symbol_id]).map_err(TraceError::db)?;
+    }
     let entries = extract_heritage_entries(metadata);
     insert_heritage_entries(conn, symbol_id, &entries)
 }
@@ -212,7 +227,7 @@ pub fn backfill_symbol_heritage(conn: &Connection) -> Result<usize> {
 fn backfill_in_conn(conn: &Connection) -> Result<usize> {
     let rows: Vec<(i64, Option<String>)> = {
         let mut stmt = conn
-            .prepare(
+            .prepare_cached(
                 "SELECT id, metadata FROM symbols \
                  WHERE json_valid(metadata) \
                    AND (json_extract(metadata, '$.extends') IS NOT NULL \
@@ -245,7 +260,7 @@ fn backfill_in_conn(conn: &Connection) -> Result<usize> {
 /// Subclasses / implementors of `name`, served from `symbol_heritage`.
 pub fn find_implementors(conn: &Connection, name: &str) -> Result<Vec<SymbolWithFilePath>> {
     let mut stmt = conn
-        .prepare(FIND_IMPLEMENTORS_SQL)
+        .prepare_cached(FIND_IMPLEMENTORS_SQL)
         .map_err(TraceError::db)?;
     let rows = stmt
         .query_map([name], map_symbol_with_file)
@@ -271,7 +286,7 @@ pub fn get_symbols_with_heritage(
             for chunk in ids.chunks(CHUNK) {
                 let placeholders = vec!["?"; chunk.len()].join(",");
                 let sql = format!("{base} AND s.file_id IN ({placeholders})");
-                let mut stmt = conn.prepare(&sql).map_err(TraceError::db)?;
+                let mut stmt = conn.prepare_cached(&sql).map_err(TraceError::db)?;
                 let rows = stmt
                     .query_map(
                         rusqlite::params_from_iter(chunk.iter()),
@@ -285,7 +300,7 @@ pub fn get_symbols_with_heritage(
             Ok(out)
         }
         _ => {
-            let mut stmt = conn.prepare(&base).map_err(TraceError::db)?;
+            let mut stmt = conn.prepare_cached(&base).map_err(TraceError::db)?;
             let rows = stmt
                 .query_map([], map_symbol_with_file)
                 .map_err(TraceError::db)?;
@@ -296,7 +311,7 @@ pub fn get_symbols_with_heritage(
 
 pub fn get_symbol_heritage_rows(conn: &Connection) -> Result<Vec<SymbolHeritageRow>> {
     let mut stmt = conn
-        .prepare(
+        .prepare_cached(
             "SELECT symbol_id, parent_name, kind FROM symbol_heritage \
              ORDER BY symbol_id, parent_name, kind",
         )

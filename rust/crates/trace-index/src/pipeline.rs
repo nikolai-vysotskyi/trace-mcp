@@ -23,7 +23,7 @@ use trace_core::{
 use trace_parse::integrations::IntegrationOutput;
 use trace_parse::util::sha256_hex;
 use trace_parse::ParserRegistry;
-use trace_store::Store;
+use trace_store::{utf8_to_utf16_offset_map, Store};
 
 use crate::integrations::persist;
 use crate::integrations::resolve::{node_key, EdgeIndexes};
@@ -123,7 +123,7 @@ pub fn index_repository(options: &IndexOptions) -> Result<IndexReport> {
     let root = trace_core::normalize_abs(&options.root);
     let db_path = trace_core::normalize_abs(&options.db_path);
 
-    let mut store = Store::open(&db_path)?;
+    let store = Store::open(&db_path)?;
     let registry = ParserRegistry::new();
     let walk_options = WalkOptions {
         ignored_dirs: options.ignored_dirs.clone(),
@@ -165,7 +165,7 @@ pub fn index_repository(options: &IndexOptions) -> Result<IndexReport> {
     let mut had_pending = false;
     if !walked.is_empty() {
         had_pending = index_candidates(
-            &mut store,
+            &store,
             &registry,
             &integrations,
             &root,
@@ -202,7 +202,7 @@ pub fn index_paths<P: AsRef<str>>(options: &IndexOptions, paths: &[P]) -> Result
         )));
     }
 
-    let mut store = Store::open(&db_path)?;
+    let store = Store::open(&db_path)?;
     let registry = ParserRegistry::new();
     let walk_options = WalkOptions {
         ignored_dirs: options.ignored_dirs.clone(),
@@ -253,7 +253,7 @@ pub fn index_paths<P: AsRef<str>>(options: &IndexOptions, paths: &[P]) -> Result
     let mut had_pending = false;
     if !candidates.is_empty() {
         had_pending = index_candidates(
-            &mut store,
+            &store,
             &registry,
             &integrations,
             &root,
@@ -445,10 +445,11 @@ enum FileOutcome {
         byte_length: usize,
         integrations: Vec<IntegrationOutput>,
     },
-    /// Parsed file ready for `persist_extracted_file_with_source`.
+    /// Parsed file ready for `persist_extracted_file`. Symbol offsets are
+    /// already converted to the schema-v37 UTF-16 convention so the full
+    /// source text can be dropped immediately after extraction.
     Parsed {
         extracted: Box<ExtractedFile>,
-        source: String,
         integrations: Vec<IntegrationOutput>,
     },
 }
@@ -544,11 +545,26 @@ fn extract_file_outcome(
     }
 
     match registry.parse_file_with_meta(rel, &text, content_hash.clone(), byte_length) {
-        Ok(Some(extracted)) => FileOutcome::Parsed {
-            extracted: Box::new(extracted),
-            source: text,
-            integrations: integration_outputs,
-        },
+        Ok(Some(mut extracted)) => {
+            // Convert tree-sitter UTF-8 byte offsets to UTF-16 here (on the
+            // extraction worker, single sorted scan) so `text` can be dropped
+            // immediately and bulk persistence never needs the source.
+            let offset_map = utf8_to_utf16_offset_map(
+                &text,
+                extracted
+                    .symbols
+                    .iter()
+                    .flat_map(|sym| [sym.byte_start, sym.byte_end]),
+            );
+            for sym in &mut extracted.symbols {
+                sym.byte_start = *offset_map.get(&sym.byte_start).unwrap_or(&sym.byte_start);
+                sym.byte_end = *offset_map.get(&sym.byte_end).unwrap_or(&sym.byte_end);
+            }
+            FileOutcome::Parsed {
+                extracted: Box::new(extracted),
+                integrations: integration_outputs,
+            }
+        }
         Ok(None) => FileOutcome::UnsupportedParser,
         Err(err) => {
             // A parser failure on a file handled by an integration (e.g. Blade
@@ -573,8 +589,50 @@ fn extract_file_outcome(
     }
 }
 
+/// Files committed per chunk transaction by [`persist_planned`] (mirrors TS
+/// `PERSIST_WRITE_CHUNK`). Individual files remain isolated by savepoints so a
+/// failing file rolls back alone and its error lands in `IndexReport.errors`
+/// in input order, exactly as with per-file transactions.
+const PERSIST_WRITE_CHUNK: usize = 50;
+
+/// True when the on-disk stat fields stored in `files` prove the file is
+/// unchanged (mirrors TS `isUnchangedByStat`; conservative — anything
+/// unexpected counts as a candidate).
+fn unchanged_by_stat(file: &WalkedFile, existing: &FileRow) -> bool {
+    let Some(stored_mtime) = existing.mtime_ms else {
+        return false;
+    };
+    if file.mtime_ms != Some(stored_mtime) {
+        return false;
+    }
+    match existing.byte_length {
+        Some(len) => len == file.size as i64,
+        None => true,
+    }
+}
+
+/// Count files the incremental gate will actually send through extraction,
+/// mirroring TS TRA-1536/TRA-1541 (`useFtsRebuild` sized by candidates, not
+/// the whole walk). `force` keeps every walked file a candidate.
+fn candidate_count(
+    files: &[WalkedFile],
+    existing: &HashMap<String, FileRow>,
+    force: bool,
+) -> usize {
+    if force {
+        return files.len();
+    }
+    files
+        .iter()
+        .filter(|file| match existing.get(&file.relative_path) {
+            None => true,
+            Some(row) => needs_edge_resolution(row) || !unchanged_by_stat(file, row),
+        })
+        .count()
+}
+
 fn apply_outcome(
-    store: &mut Store,
+    store: &Store,
     file: &WalkedFile,
     outcome: FileOutcome,
     report: &mut IndexReport,
@@ -600,14 +658,17 @@ fn apply_outcome(
             byte_length,
             integrations,
         } => {
-            match persist::ensure_integration_file(
-                store,
-                rel,
-                language,
-                &content_hash,
-                byte_length,
-                file.mtime_ms,
-            ) {
+            let persisted = store.with_savepoint(|s| {
+                persist::ensure_integration_file(
+                    s,
+                    rel,
+                    language,
+                    &content_hash,
+                    byte_length,
+                    file.mtime_ms,
+                )
+            });
+            match persisted {
                 Ok(_) => {
                     report.files_indexed += 1;
                     pending.push(PendingFile {
@@ -627,40 +688,212 @@ fn apply_outcome(
         }
         FileOutcome::Parsed {
             extracted,
-            source,
             integrations,
-        } => match store.persist_extracted_file_with_source(&extracted, &source, file.mtime_ms) {
-            Ok(_) => {
-                report.files_indexed += 1;
-                let ExtractedFile {
-                    path,
-                    language,
-                    symbols,
-                    calls,
-                    imports,
-                    ..
-                } = *extracted;
-                report.symbols_indexed += symbols.len();
-                pending.push(PendingFile {
-                    path,
-                    language: Some(language),
-                    symbols,
-                    calls,
-                    imports,
-                    integrations,
-                });
+        } => {
+            let persisted =
+                store.with_savepoint(|s| s.persist_extracted_file(&extracted, file.mtime_ms));
+            match persisted {
+                Ok(_) => {
+                    report.files_indexed += 1;
+                    let ExtractedFile {
+                        path,
+                        language,
+                        symbols,
+                        calls,
+                        imports,
+                        ..
+                    } = *extracted;
+                    report.symbols_indexed += symbols.len();
+                    pending.push(PendingFile {
+                        path,
+                        language: Some(language),
+                        symbols,
+                        calls,
+                        imports,
+                        integrations,
+                    });
+                }
+                Err(err) => {
+                    report.files_failed += 1;
+                    report.errors.push(format!("{rel}: persist failed: {err}"));
+                }
             }
-            Err(err) => {
-                report.files_failed += 1;
-                report.errors.push(format!("{rel}: persist failed: {err}"));
+        }
+    }
+}
+
+/// Apply buffered outcomes in input order. Consecutive persistable files share
+/// one `BEGIN IMMEDIATE` transaction (each isolated by a savepoint in
+/// `apply_outcome`); parse/skip outcomes update the report in place and never
+/// open a transaction on their own.
+fn flush_outcomes(
+    store: &Store,
+    files: &[WalkedFile],
+    buffered: &mut Vec<(usize, FileOutcome)>,
+    report: &mut IndexReport,
+    pending: &mut Vec<PendingFile>,
+) -> Result<()> {
+    if buffered.is_empty() {
+        return Ok(());
+    }
+    let items = std::mem::take(buffered);
+    let needs_transaction = items.iter().any(|(_, outcome)| {
+        matches!(
+            outcome,
+            FileOutcome::Parsed { .. } | FileOutcome::IntegrationOnly { .. }
+        )
+    });
+    if needs_transaction {
+        store.with_transaction(|s| {
+            for (index, outcome) in items {
+                apply_outcome(s, &files[index], outcome, report, pending);
             }
-        },
+            Ok(())
+        })
+    } else {
+        for (index, outcome) in items {
+            apply_outcome(store, &files[index], outcome, report, pending);
+        }
+        Ok(())
     }
 }
 
 #[allow(clippy::too_many_arguments)]
+fn persist_planned(
+    store: &Store,
+    registry: &ParserRegistry,
+    integrations: &ProjectIntegrations,
+    files: &[WalkedFile],
+    existing: &HashMap<String, FileRow>,
+    options: &IndexOptions,
+    planned: &[PlannedTask],
+    report: &mut IndexReport,
+    pending: &mut Vec<PendingFile>,
+) -> Result<()> {
+    let threads = resolve_thread_count(options);
+    let mut buffered: Vec<(usize, FileOutcome)> =
+        Vec::with_capacity(PERSIST_WRITE_CHUNK.min(planned.len()));
+    if threads <= 1 || planned.len() <= 1 {
+        for task in planned {
+            let file = &files[task.index];
+            let outcome = extract_file_outcome(
+                file,
+                task.parse_supported,
+                task.integration_only_lang,
+                existing.get(&file.relative_path),
+                options.force,
+                registry,
+                integrations,
+            );
+            buffered.push((task.index, outcome));
+            if buffered.len() >= PERSIST_WRITE_CHUNK {
+                flush_outcomes(store, files, &mut buffered, report, pending)?;
+            }
+        }
+    } else {
+        run_parallel_extraction(
+            store,
+            registry,
+            integrations,
+            files,
+            existing,
+            options,
+            planned,
+            report,
+            pending,
+            &mut buffered,
+            threads,
+        )?;
+    }
+    flush_outcomes(store, files, &mut buffered, report, pending)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test hook fired after bulk-path extraction and before the write
+    /// transaction opens (used to prove the write lock is not held while
+    /// files are read/parsed).
+    static AFTER_BULK_EXTRACTION_HOOK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn run_after_bulk_extraction_hook() {
+    AFTER_BULK_EXTRACTION_HOOK.with(|slot| {
+        if let Some(hook) = slot.borrow_mut().take() {
+            hook();
+        }
+    });
+}
+
+/// Extract all planned files upfront (parallel reads/hashing/parsing) without
+/// holding any write transaction. Used by the bulk-FTS path so the write lock
+/// is acquired only for persistence + FTS rebuild, never across extraction.
+/// Parsed outcomes keep UTF-16 offsets and drop full source text, bounding the
+/// memory retained between extraction and persistence.
+fn extract_all_planned(
+    registry: &ParserRegistry,
+    integrations: &ProjectIntegrations,
+    files: &[WalkedFile],
+    existing: &HashMap<String, FileRow>,
+    options: &IndexOptions,
+    planned: &[PlannedTask],
+) -> Result<Vec<(usize, FileOutcome)>> {
+    let threads = resolve_thread_count(options);
+    let mut outcomes: Vec<(usize, FileOutcome)> = Vec::with_capacity(planned.len());
+    if threads <= 1 || planned.len() <= 1 {
+        for task in planned {
+            let file = &files[task.index];
+            let outcome = extract_file_outcome(
+                file,
+                task.parse_supported,
+                task.integration_only_lang,
+                existing.get(&file.relative_path),
+                options.force,
+                registry,
+                integrations,
+            );
+            outcomes.push((task.index, outcome));
+        }
+    } else {
+        let batch_size = threads.saturating_mul(4).max(1);
+        let force = options.force;
+        let pool = shared_thread_pool(threads)?;
+        for batch in planned.chunks(batch_size) {
+            let batch_outcomes: Vec<_> = pool.install(|| {
+                batch
+                    .par_iter()
+                    .map(|task| {
+                        let file = &files[task.index];
+                        let existing_row = existing.get(&file.relative_path);
+                        catch_unwind(AssertUnwindSafe(|| {
+                            extract_file_outcome(
+                                file,
+                                task.parse_supported,
+                                task.integration_only_lang,
+                                existing_row,
+                                force,
+                                registry,
+                                integrations,
+                            )
+                        }))
+                    })
+                    .collect()
+            });
+            for (task, outcome) in batch.iter().zip(batch_outcomes) {
+                match outcome {
+                    Ok(outcome) => outcomes.push((task.index, outcome)),
+                    Err(payload) => std::panic::resume_unwind(payload),
+                }
+            }
+        }
+    }
+    Ok(outcomes)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn index_candidates(
-    store: &mut Store,
+    store: &Store,
     registry: &ParserRegistry,
     integrations: &ProjectIntegrations,
     root: &Path,
@@ -685,23 +918,31 @@ fn index_candidates(
     }
 
     let mut pending: Vec<PendingFile> = Vec::new();
-    let threads = resolve_thread_count(options);
-    if threads <= 1 || planned.len() <= 1 {
-        for task in &planned {
-            let file = &files[task.index];
-            let outcome = extract_file_outcome(
-                file,
-                task.parse_supported,
-                task.integration_only_lang,
-                existing.get(&file.relative_path),
-                options.force,
-                registry,
-                integrations,
-            );
-            apply_outcome(store, file, outcome, report, &mut pending);
+    let use_bulk_fts = Store::should_use_bulk_fts(candidate_count(files, existing, options.force));
+    if use_bulk_fts {
+        // Extraction (file I/O, hashing, parsing, integration extraction) runs
+        // BEFORE any write transaction so concurrent writers are not blocked
+        // behind a long bulk-index lock. Only persistence + FTS rebuild run
+        // inside `with_bulk_fts`; parsed offsets are already UTF-16 and source
+        // text is dropped, keeping buffered outcomes memory-bounded.
+        let mut outcomes =
+            extract_all_planned(registry, integrations, files, existing, options, &planned)?;
+        #[cfg(test)]
+        run_after_bulk_extraction_hook();
+        let has_persistable = outcomes.iter().any(|(_, outcome)| {
+            matches!(
+                outcome,
+                FileOutcome::Parsed { .. } | FileOutcome::IntegrationOnly { .. }
+            )
+        });
+        if has_persistable {
+            store
+                .with_bulk_fts(|s| flush_outcomes(s, files, &mut outcomes, report, &mut pending))?;
+        } else {
+            flush_outcomes(store, files, &mut outcomes, report, &mut pending)?;
         }
     } else {
-        run_parallel_extraction(
+        persist_planned(
             store,
             registry,
             integrations,
@@ -711,7 +952,6 @@ fn index_candidates(
             &planned,
             report,
             &mut pending,
-            threads,
         )?;
     }
 
@@ -752,7 +992,7 @@ fn shared_thread_pool(threads: usize) -> Result<Arc<rayon::ThreadPool>> {
 /// parallel iterators use rayon's join/steal machinery instead.
 #[allow(clippy::too_many_arguments)]
 fn run_parallel_extraction(
-    store: &mut Store,
+    store: &Store,
     registry: &ParserRegistry,
     integrations: &ProjectIntegrations,
     files: &[WalkedFile],
@@ -761,6 +1001,7 @@ fn run_parallel_extraction(
     planned: &[PlannedTask],
     report: &mut IndexReport,
     pending: &mut Vec<PendingFile>,
+    buffered: &mut Vec<(usize, FileOutcome)>,
     threads: usize,
 ) -> Result<()> {
     let batch_size = threads.saturating_mul(4).max(1);
@@ -791,9 +1032,18 @@ fn run_parallel_extraction(
         for (task, outcome) in batch.iter().zip(outcomes) {
             match outcome {
                 Ok(outcome) => {
-                    apply_outcome(store, &files[task.index], outcome, report, pending);
+                    buffered.push((task.index, outcome));
+                    if buffered.len() >= PERSIST_WRITE_CHUNK {
+                        flush_outcomes(store, files, buffered, report, pending)?;
+                    }
                 }
-                Err(payload) => std::panic::resume_unwind(payload),
+                Err(payload) => {
+                    // Persist outcomes that completed before the panic (same
+                    // progress as the prior per-outcome apply loop), then
+                    // resume unwinding.
+                    flush_outcomes(store, files, buffered, report, pending)?;
+                    std::panic::resume_unwind(payload);
+                }
             }
         }
     }
@@ -1084,5 +1334,95 @@ mod tests {
             Some("src/component.tsx")
         );
         assert_eq!(resolve_relative_import("src/app.ts", "react", &files), None);
+    }
+
+    #[test]
+    fn bulk_fts_chunked_index_rearms_triggers_and_stays_searchable() {
+        let files = 505usize;
+        let tmp = trace_testkit::TempDir::new("pipeline-bulk-fts");
+        let root = tmp.path();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        for i in 0..files {
+            std::fs::write(
+                root.join(format!("src/f_{i:03}.ts")),
+                format!("export function fn_{i}() {{ return {i}; }}\n"),
+            )
+            .unwrap();
+        }
+        let options = IndexOptions::new(root, tmp.db_path()).threads(4);
+        let hook_ran = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let lock_free = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        {
+            let hook_ran = std::sync::Arc::clone(&hook_ran);
+            let lock_free = std::sync::Arc::clone(&lock_free);
+            let db_path = options.db_path.clone();
+            AFTER_BULK_EXTRACTION_HOOK.with(|slot| {
+                *slot.borrow_mut() = Some(Box::new(move || {
+                    hook_ran.store(true, std::sync::atomic::Ordering::SeqCst);
+                    let conn = rusqlite::Connection::open(&db_path).unwrap();
+                    conn.busy_timeout(std::time::Duration::from_millis(100))
+                        .unwrap();
+                    let wrote = conn.execute_batch(
+                        "BEGIN IMMEDIATE;\
+                         INSERT OR REPLACE INTO repo_metadata (key, value) \
+                         VALUES ('lock_probe', 'ok');\
+                         COMMIT;",
+                    );
+                    assert!(
+                        wrote.is_ok(),
+                        "bulk extraction must not hold a write lock: {wrote:?}"
+                    );
+                    lock_free.store(true, std::sync::atomic::Ordering::SeqCst);
+                }));
+            });
+        }
+        let report = index_repository(&options).unwrap();
+        assert!(hook_ran.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(lock_free.load(std::sync::atomic::Ordering::SeqCst));
+        assert_eq!(report.files_indexed, files);
+        assert_eq!(report.files_failed, 0, "errors: {:?}", report.errors);
+        assert_eq!(report.symbols_indexed, files);
+
+        let store = Store::open(&options.db_path).unwrap();
+        assert_eq!(
+            store.get_repo_metadata("lock_probe").unwrap().as_deref(),
+            Some("ok")
+        );
+        assert_eq!(
+            store
+                .get_repo_metadata(trace_store::FTS_REBUILD_PENDING_KEY)
+                .unwrap(),
+            None
+        );
+        let triggers: i64 = store
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(triggers, 7);
+        let hits = store
+            .search_symbols("fn_504", &trace_store::SearchFilter::default(), 5, 0)
+            .unwrap();
+        assert_eq!(hits.total, 1);
+        assert_eq!(hits.hits[0].symbol.name, "fn_504");
+
+        // Triggers remain armed for the next incremental edit.
+        std::fs::write(
+            root.join("src/f_504.ts"),
+            "export function renamed_504() { return 1; }\n",
+        )
+        .unwrap();
+        let report = index_repository(&options).unwrap();
+        assert_eq!(report.files_indexed, 1);
+        assert_eq!(report.files_skipped, files - 1);
+        let store = Store::open(&options.db_path).unwrap();
+        let hits = store
+            .search_symbols("renamed_504", &trace_store::SearchFilter::default(), 5, 0)
+            .unwrap();
+        assert_eq!(hits.total, 1);
+        assert_eq!(hits.hits[0].symbol.name, "renamed_504");
     }
 }

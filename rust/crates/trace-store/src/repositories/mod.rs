@@ -29,30 +29,45 @@ pub use symbol_heritage::{
     HeritageEntry, SymbolHeritageRepository, SymbolHeritageRow, SymbolWithFilePath,
 };
 
+/// Execute a parameterized statement through the connection's prepared
+/// statement cache (avoids re-parsing the same INSERT/UPDATE/DELETE on every
+/// row write).
+pub(crate) fn execute_cached<P: rusqlite::Params>(
+    conn: &Connection,
+    sql: &str,
+    params: P,
+) -> Result<usize> {
+    let mut stmt = conn.prepare_cached(sql).map_err(TraceError::db)?;
+    stmt.execute(params).map_err(TraceError::db)
+}
+
 /// Insert-or-fetch a unified `nodes` row, mirroring TS `GraphRepository.createNode`.
 pub fn create_node(conn: &Connection, node_type: &str, ref_id: i64) -> Result<i64> {
-    conn.execute(
-        "INSERT OR IGNORE INTO nodes (node_type, ref_id) VALUES (?1, ?2)",
-        params![node_type, ref_id],
-    )
-    .map_err(TraceError::db)?;
-    conn.query_row(
-        "SELECT id FROM nodes WHERE node_type = ?1 AND ref_id = ?2",
-        params![node_type, ref_id],
-        |row| row.get(0),
-    )
-    .map_err(TraceError::db)
+    if let Some(id) = get_node_id(conn, node_type, ref_id)? {
+        return Ok(id);
+    }
+    {
+        let mut stmt = conn
+            .prepare_cached("INSERT OR IGNORE INTO nodes (node_type, ref_id) VALUES (?1, ?2)")
+            .map_err(TraceError::db)?;
+        stmt.execute(params![node_type, ref_id])
+            .map_err(TraceError::db)?;
+    }
+    let mut stmt = conn
+        .prepare_cached("SELECT id FROM nodes WHERE node_type = ?1 AND ref_id = ?2")
+        .map_err(TraceError::db)?;
+    stmt.query_row(params![node_type, ref_id], |row| row.get(0))
+        .map_err(TraceError::db)
 }
 
 /// Look up a unified `nodes.id`, if present.
 pub fn get_node_id(conn: &Connection, node_type: &str, ref_id: i64) -> Result<Option<i64>> {
-    conn.query_row(
-        "SELECT id FROM nodes WHERE node_type = ?1 AND ref_id = ?2",
-        params![node_type, ref_id],
-        |row| row.get(0),
-    )
-    .optional()
-    .map_err(TraceError::db)
+    let mut stmt = conn
+        .prepare_cached("SELECT id FROM nodes WHERE node_type = ?1 AND ref_id = ?2")
+        .map_err(TraceError::db)?;
+    stmt.query_row(params![node_type, ref_id], |row| row.get(0))
+        .optional()
+        .map_err(TraceError::db)
 }
 
 /// Delete every framework/domain entity owned by `file_id`, mirroring
@@ -61,12 +76,12 @@ pub fn get_node_id(conn: &Connection, node_type: &str, ref_id: i64) -> Result<Op
 /// - delete matching unified nodes and the rows from `routes`, `components`,
 ///   `migrations`, `orm_models` and `rn_screens`.
 pub fn delete_entities_by_file(conn: &Connection, file_id: i64) -> Result<()> {
-    conn.execute(
+    execute_cached(
+        conn,
         "UPDATE orm_associations SET target_model_id = NULL \
          WHERE target_model_id IN (SELECT id FROM orm_models WHERE file_id = ?1)",
         [file_id],
-    )
-    .map_err(TraceError::db)?;
+    )?;
 
     for (table, node_type) in [
         ("routes", "route"),
@@ -78,19 +93,19 @@ pub fn delete_entities_by_file(conn: &Connection, file_id: i64) -> Result<()> {
         if !table_exists(conn, table)? {
             continue;
         }
-        conn.execute(
+        execute_cached(
+            conn,
             &format!(
                 "DELETE FROM nodes WHERE node_type = ?1 AND ref_id IN \
                  (SELECT id FROM {table} WHERE file_id = ?2)"
             ),
             params![node_type, file_id],
-        )
-        .map_err(TraceError::db)?;
-        conn.execute(
+        )?;
+        execute_cached(
+            conn,
             &format!("DELETE FROM {table} WHERE file_id = ?1"),
             [file_id],
-        )
-        .map_err(TraceError::db)?;
+        )?;
     }
     Ok(())
 }

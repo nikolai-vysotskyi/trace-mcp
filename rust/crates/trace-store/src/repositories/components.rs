@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use trace_core::{Result, TraceError};
 
-use crate::repositories::create_node;
+use crate::repositories::{create_node, execute_cached};
 use crate::store::Store;
 
 const COMPONENT_COLS: &str =
@@ -75,7 +75,8 @@ pub fn insert_component(conn: &Connection, file_id: i64, component: &RawComponen
     let slots = serialize_string_list(&component.slots)?;
     let composables = serialize_string_list(&component.composables)?;
 
-    conn.execute(
+    execute_cached(
+        conn,
         "INSERT INTO components (file_id, name, kind, props, emits, slots, composables, framework) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![
@@ -88,8 +89,7 @@ pub fn insert_component(conn: &Connection, file_id: i64, component: &RawComponen
             composables,
             component.framework,
         ],
-    )
-    .map_err(TraceError::db)?;
+    )?;
     let component_id = conn.last_insert_rowid();
     let _ = create_node(conn, "component", component_id)?;
     Ok(component_id)
@@ -120,7 +120,7 @@ pub fn get_component_by_name(conn: &Connection, name: &str) -> Result<Option<Com
 
 pub fn get_all_components(conn: &Connection) -> Result<Vec<ComponentRow>> {
     let sql = format!("SELECT {COMPONENT_COLS} FROM components c");
-    let mut stmt = conn.prepare(&sql).map_err(TraceError::db)?;
+    let mut stmt = conn.prepare_cached(&sql).map_err(TraceError::db)?;
     let rows = stmt.query_map([], map_component).map_err(TraceError::db)?;
     let mut out = Vec::new();
     for row in rows {
