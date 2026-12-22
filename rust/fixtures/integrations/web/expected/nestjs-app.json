@@ -1,0 +1,200 @@
+{
+  "components": [],
+  "edges": [
+    {
+      "confidence": 0.7,
+      "metadata": {
+        "count": 1,
+        "patterns": ["order.paid"]
+      },
+      "resolution_tier": "ast_inferred",
+      "resolved": 1,
+      "source": "symbol:src/nest/orders.controller.ts::OrdersController#class",
+      "target": "symbol:src/nest/orders.controller.ts::OrdersController#class",
+      "type": "nest_event_pattern"
+    },
+    {
+      "confidence": 0.7,
+      "metadata": {
+        "count": 2,
+        "events": ["ping", "join"],
+        "namespace": "events"
+      },
+      "resolution_tier": "ast_inferred",
+      "resolved": 1,
+      "source": "symbol:src/nest/events.gateway.ts::EventsGateway#class",
+      "target": "symbol:src/nest/events.gateway.ts::EventsGateway#class",
+      "type": "nest_gateway_event"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "dependency": "UsersService"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "symbol:src/nest/users.controller.ts::UsersController#class",
+      "target": "symbol:src/nest/users.service.ts::UsersService#class",
+      "type": "nest_injects"
+    },
+    {
+      "confidence": 0.7,
+      "metadata": {
+        "count": 2,
+        "patterns": ["order.create", "order.cancel"]
+      },
+      "resolution_tier": "ast_inferred",
+      "resolved": 1,
+      "source": "symbol:src/nest/orders.controller.ts::OrdersController#class",
+      "target": "symbol:src/nest/orders.controller.ts::OrdersController#class",
+      "type": "nest_message_pattern"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": null,
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "symbol:src/nest/users.module.ts::UsersModule#class",
+      "target": "symbol:src/nest/users.module.ts::UsersModule#class",
+      "type": "nest_module_imports"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": null,
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "symbol:src/nest/users.module.ts::UsersModule#class",
+      "target": "symbol:src/nest/users.service.ts::UsersService#class",
+      "type": "nest_provides"
+    }
+  ],
+  "files": [
+    {
+      "framework_role": "nest_gateway",
+      "language": "typescript",
+      "path": "src/nest/events.gateway.ts"
+    },
+    {
+      "framework_role": "nest_controller",
+      "language": "typescript",
+      "path": "src/nest/orders.controller.ts"
+    },
+    {
+      "framework_role": "nest_controller",
+      "language": "typescript",
+      "path": "src/nest/users.controller.ts"
+    },
+    {
+      "framework_role": "nest_module",
+      "language": "typescript",
+      "path": "src/nest/users.module.ts"
+    },
+    {
+      "framework_role": "nest_injectable",
+      "language": "typescript",
+      "path": "src/nest/users.service.ts"
+    }
+  ],
+  "graphql_symbols": [],
+  "orm_associations": [],
+  "orm_models": [],
+  "routes": [
+    {
+      "file": "src/nest/events.gateway.ts",
+      "handler": null,
+      "line": null,
+      "metadata": {
+        "cors": true,
+        "hasServerInjection": true
+      },
+      "method": "NAMESPACE",
+      "middleware": null,
+      "name": null,
+      "uri": "events"
+    },
+    {
+      "file": "src/nest/events.gateway.ts",
+      "handler": null,
+      "line": null,
+      "metadata": {
+        "namespace": "events"
+      },
+      "method": "WS",
+      "middleware": null,
+      "name": null,
+      "uri": "join"
+    },
+    {
+      "file": "src/nest/events.gateway.ts",
+      "handler": null,
+      "line": null,
+      "metadata": {
+        "namespace": "events"
+      },
+      "method": "WS",
+      "middleware": null,
+      "name": null,
+      "uri": "ping"
+    },
+    {
+      "file": "src/nest/orders.controller.ts",
+      "handler": null,
+      "line": null,
+      "metadata": null,
+      "method": "EVT",
+      "middleware": null,
+      "name": null,
+      "uri": "order.paid"
+    },
+    {
+      "file": "src/nest/orders.controller.ts",
+      "handler": null,
+      "line": null,
+      "metadata": null,
+      "method": "MSG",
+      "middleware": null,
+      "name": null,
+      "uri": "order.cancel"
+    },
+    {
+      "file": "src/nest/orders.controller.ts",
+      "handler": null,
+      "line": null,
+      "metadata": null,
+      "method": "MSG",
+      "middleware": null,
+      "name": null,
+      "uri": "order.create"
+    },
+    {
+      "file": "src/nest/users.controller.ts",
+      "handler": null,
+      "line": null,
+      "metadata": null,
+      "method": "GET",
+      "middleware": null,
+      "name": null,
+      "uri": "/users"
+    },
+    {
+      "file": "src/nest/users.controller.ts",
+      "handler": null,
+      "line": null,
+      "metadata": null,
+      "method": "GET",
+      "middleware": null,
+      "name": null,
+      "uri": "/users/:id"
+    },
+    {
+      "file": "src/nest/users.controller.ts",
+      "handler": null,
+      "line": null,
+      "metadata": null,
+      "method": "POST",
+      "middleware": null,
+      "name": null,
+      "uri": "/users"
+    }
+  ]
+}

@@ -19,6 +19,7 @@ pub mod laravel;
 pub mod prisma;
 pub mod typeorm;
 pub mod vue;
+pub mod web;
 
 /// One extracted HTTP route (mirrors TS `RawRoute`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]

@@ -1,0 +1,31 @@
+{
+  "components": [
+    {
+      "composables": null,
+      "emits": null,
+      "file": "src/ThemeContext.tsx",
+      "framework": "react",
+      "kind": "context",
+      "name": "ThemeContext",
+      "props": null,
+      "slots": null
+    }
+  ],
+  "edges": [],
+  "files": [
+    {
+      "framework_role": "client-component",
+      "language": "tsx",
+      "path": "src/ClientWidget.tsx"
+    },
+    {
+      "framework_role": null,
+      "language": "tsx",
+      "path": "src/ThemeContext.tsx"
+    }
+  ],
+  "graphql_symbols": [],
+  "orm_associations": [],
+  "orm_models": [],
+  "routes": []
+}

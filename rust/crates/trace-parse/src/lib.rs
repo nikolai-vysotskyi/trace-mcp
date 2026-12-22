@@ -94,6 +94,8 @@ impl ParserRegistry {
                 Box::new(c::CPlugin),
                 Box::new(cpp::CppPlugin),
                 Box::new(rust_lang::RustPlugin),
+                Box::new(integrations::web::graphql::GraphQLLanguagePlugin),
+                Box::new(integrations::web::prisma::PrismaLanguagePlugin),
             ],
         }
     }

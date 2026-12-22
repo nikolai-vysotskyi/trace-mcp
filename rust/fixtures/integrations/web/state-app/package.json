@@ -1,0 +1,8 @@
+{
+  "name": "web-integrations-state-app-fixture",
+  "private": true,
+  "dependencies": {
+    "zustand": "^4.0.0",
+    "@reduxjs/toolkit": "^2.0.0"
+  }
+}

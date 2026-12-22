@@ -437,6 +437,26 @@
         "edge_type": "imports",
         "metadata": null,
         "nodes": "file:src/index.ts->file:src/entities/User.ts"
+      },
+      {
+        "edge_type": "prisma_relation",
+        "metadata": null,
+        "nodes": "orm_model:->orm_model:"
+      },
+      {
+        "edge_type": "prisma_relation",
+        "metadata": null,
+        "nodes": "orm_model:->orm_model:"
+      },
+      {
+        "edge_type": "typeorm_many_to_one",
+        "metadata": null,
+        "nodes": "orm_model:->orm_model:"
+      },
+      {
+        "edge_type": "typeorm_one_to_many",
+        "metadata": null,
+        "nodes": "orm_model:->orm_model:"
       }
     ],
     "files": [
@@ -689,7 +709,7 @@
     "report": {
       "edges_calls": 0,
       "edges_imports": 4,
-      "edges_inserted": 4,
+      "edges_inserted": 8,
       "edges_integrations": 0,
       "files_failed": 0,
       "files_indexed": 4,

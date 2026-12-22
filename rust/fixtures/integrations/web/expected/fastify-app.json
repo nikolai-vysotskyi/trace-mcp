@@ -1,0 +1,46 @@
+{
+  "components": [],
+  "edges": [],
+  "files": [
+    {
+      "framework_role": "fastify_route",
+      "language": "typescript",
+      "path": "src/fastify/app.ts"
+    },
+    {
+      "framework_role": "fastify_hook",
+      "language": "typescript",
+      "path": "src/fastify/hooks.ts"
+    },
+    {
+      "framework_role": "fastify_plugin",
+      "language": "typescript",
+      "path": "src/fastify/plugins.ts"
+    }
+  ],
+  "graphql_symbols": [],
+  "orm_associations": [],
+  "orm_models": [],
+  "routes": [
+    {
+      "file": "src/fastify/app.ts",
+      "handler": null,
+      "line": null,
+      "metadata": null,
+      "method": "GET",
+      "middleware": null,
+      "name": null,
+      "uri": "/ping"
+    },
+    {
+      "file": "src/fastify/app.ts",
+      "handler": null,
+      "line": null,
+      "metadata": null,
+      "method": "PUT",
+      "middleware": null,
+      "name": null,
+      "uri": "/items/:id"
+    }
+  ]
+}

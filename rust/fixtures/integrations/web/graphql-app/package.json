@@ -1,0 +1,8 @@
+{
+  "name": "web-integrations-graphql-app-fixture",
+  "private": true,
+  "dependencies": {
+    "graphql": "^16.0.0",
+    "@apollo/client": "^3.0.0"
+  }
+}

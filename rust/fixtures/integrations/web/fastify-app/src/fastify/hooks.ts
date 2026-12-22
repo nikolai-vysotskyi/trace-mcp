@@ -1,0 +1,1 @@
+fastify.addHook('onReady', () => {});

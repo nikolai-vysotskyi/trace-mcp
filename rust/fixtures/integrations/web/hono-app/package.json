@@ -1,0 +1,7 @@
+{
+  "name": "web-integrations-hono-app-fixture",
+  "private": true,
+  "dependencies": {
+    "hono": "^4.0.0"
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "name": "web-integrations-inertia-fixture",
+  "private": true,
+  "dependencies": {
+    "@inertiajs/vue3": "^1.0.0",
+    "vue": "^3.5.0"
+  }
+}

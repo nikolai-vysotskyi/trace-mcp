@@ -1,0 +1,547 @@
+{
+  "components": [],
+  "edges": [
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "function": "getServerSideProps"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "symbol:pages/users/[id].tsx::UserDetail#function",
+      "target": "symbol:pages/users/[id].tsx::getServerSideProps#function",
+      "type": "next_data_fetching"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "entryType": "route"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "file:app/api/health/route.ts",
+      "target": "symbol:app/api/health/route.ts::GET#function",
+      "type": "next_entry_point"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "entryType": "route"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "file:app/api/health/route.ts",
+      "target": "symbol:app/api/health/route.ts::POST#function",
+      "type": "next_entry_point"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "entryType": "page"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "file:app/dashboard/@analytics/page.tsx",
+      "target": "symbol:app/dashboard/@analytics/page.tsx::AnalyticsPage#function",
+      "type": "next_entry_point"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "entryType": "layout"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "file:app/dashboard/layout.tsx",
+      "target": "symbol:app/dashboard/layout.tsx::DashboardLayout#function",
+      "type": "next_entry_point"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "entryType": "page"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "file:app/feed/(..)photos/[id]/page.tsx",
+      "target": "symbol:app/feed/(..)photos/[id]/page.tsx::FeedPhotoPage#function",
+      "type": "next_entry_point"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "entryType": "layout"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "file:app/layout.tsx",
+      "target": "symbol:app/layout.tsx::RootLayout#function",
+      "type": "next_entry_point"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "entryType": "page"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "file:app/page.tsx",
+      "target": "symbol:app/page.tsx::HomePage#function",
+      "type": "next_entry_point"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "entryType": "page"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "file:app/photos/[id]/page.tsx",
+      "target": "symbol:app/photos/[id]/page.tsx::PhotoPage#function",
+      "type": "next_entry_point"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "entryType": "template"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "file:app/template.tsx",
+      "target": "symbol:app/template.tsx::TemplateWrapper#function",
+      "type": "next_entry_point"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "entryType": "page"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "file:app/users/[id]/page.tsx",
+      "target": "symbol:app/users/[id]/page.tsx::UserPage#function",
+      "type": "next_entry_point"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "entryType": "error"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "file:app/users/error.tsx",
+      "target": "symbol:app/users/error.tsx::UsersError#function",
+      "type": "next_entry_point"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "entryType": "loading"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "file:app/users/loading.tsx",
+      "target": "symbol:app/users/loading.tsx::UsersLoading#function",
+      "type": "next_entry_point"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "entryType": "not-found"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "file:app/users/not-found.tsx",
+      "target": "symbol:app/users/not-found.tsx::UsersNotFound#function",
+      "type": "next_entry_point"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "entryType": "middleware"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "file:middleware.ts",
+      "target": "symbol:middleware.ts::middleware#function",
+      "type": "next_entry_point"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "entryType": "page"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "file:pages/index.tsx",
+      "target": "symbol:pages/index.tsx::PageHome#function",
+      "type": "next_entry_point"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "entryType": "page"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "file:pages/users/[id].tsx",
+      "target": "symbol:pages/users/[id].tsx::UserDetail#function",
+      "type": "next_entry_point"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "entryType": "page"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "file:pages/users/[id].tsx",
+      "target": "symbol:pages/users/[id].tsx::getServerSideProps#function",
+      "type": "next_entry_point"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "interceptedRoute": "/photos/:id",
+        "pattern": ".."
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "symbol:app/feed/(..)photos/[id]/page.tsx::FeedPhotoPage#function",
+      "target": "symbol:app/photos/[id]/page.tsx::PhotoPage#function",
+      "type": "next_intercepting"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": {
+        "slot": "analytics"
+      },
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "symbol:app/dashboard/layout.tsx::DashboardLayout#function",
+      "target": "symbol:app/dashboard/@analytics/page.tsx::AnalyticsPage#function",
+      "type": "next_parallel_slot"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": null,
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "symbol:app/layout.tsx::RootLayout#function",
+      "target": "symbol:app/users/error.tsx::UsersError#function",
+      "type": "next_renders_error"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": null,
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "symbol:app/layout.tsx::RootLayout#function",
+      "target": "symbol:app/users/loading.tsx::UsersLoading#function",
+      "type": "next_renders_loading"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": null,
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "symbol:app/layout.tsx::RootLayout#function",
+      "target": "symbol:app/users/not-found.tsx::UsersNotFound#function",
+      "type": "next_renders_not_found"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": null,
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "symbol:app/dashboard/layout.tsx::DashboardLayout#function",
+      "target": "symbol:app/dashboard/@analytics/page.tsx::AnalyticsPage#function",
+      "type": "next_renders_page"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": null,
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "symbol:app/layout.tsx::RootLayout#function",
+      "target": "symbol:app/dashboard/@analytics/page.tsx::AnalyticsPage#function",
+      "type": "next_renders_page"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": null,
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "symbol:app/layout.tsx::RootLayout#function",
+      "target": "symbol:app/feed/(..)photos/[id]/page.tsx::FeedPhotoPage#function",
+      "type": "next_renders_page"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": null,
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "symbol:app/layout.tsx::RootLayout#function",
+      "target": "symbol:app/page.tsx::HomePage#function",
+      "type": "next_renders_page"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": null,
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "symbol:app/layout.tsx::RootLayout#function",
+      "target": "symbol:app/photos/[id]/page.tsx::PhotoPage#function",
+      "type": "next_renders_page"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": null,
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "symbol:app/layout.tsx::RootLayout#function",
+      "target": "symbol:app/users/[id]/page.tsx::UserPage#function",
+      "type": "next_renders_page"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": null,
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "symbol:app/template.tsx::TemplateWrapper#function",
+      "target": "symbol:app/dashboard/@analytics/page.tsx::AnalyticsPage#function",
+      "type": "next_template"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": null,
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "symbol:app/template.tsx::TemplateWrapper#function",
+      "target": "symbol:app/feed/(..)photos/[id]/page.tsx::FeedPhotoPage#function",
+      "type": "next_template"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": null,
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "symbol:app/template.tsx::TemplateWrapper#function",
+      "target": "symbol:app/page.tsx::HomePage#function",
+      "type": "next_template"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": null,
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "symbol:app/template.tsx::TemplateWrapper#function",
+      "target": "symbol:app/photos/[id]/page.tsx::PhotoPage#function",
+      "type": "next_template"
+    },
+    {
+      "confidence": 0.95,
+      "metadata": null,
+      "resolution_tier": "ast_resolved",
+      "resolved": 1,
+      "source": "symbol:app/template.tsx::TemplateWrapper#function",
+      "target": "symbol:app/users/[id]/page.tsx::UserPage#function",
+      "type": "next_template"
+    }
+  ],
+  "files": [
+    {
+      "framework_role": "next_api_route",
+      "language": "typescript",
+      "path": "app/api/health/route.ts"
+    },
+    {
+      "framework_role": "next_page",
+      "language": "tsx",
+      "path": "app/dashboard/@analytics/page.tsx"
+    },
+    {
+      "framework_role": "next_layout",
+      "language": "tsx",
+      "path": "app/dashboard/layout.tsx"
+    },
+    {
+      "framework_role": "next_page",
+      "language": "tsx",
+      "path": "app/feed/(..)photos/[id]/page.tsx"
+    },
+    {
+      "framework_role": "next_layout",
+      "language": "tsx",
+      "path": "app/layout.tsx"
+    },
+    {
+      "framework_role": "next_page",
+      "language": "tsx",
+      "path": "app/page.tsx"
+    },
+    {
+      "framework_role": "next_page",
+      "language": "tsx",
+      "path": "app/photos/[id]/page.tsx"
+    },
+    {
+      "framework_role": "next_template",
+      "language": "tsx",
+      "path": "app/template.tsx"
+    },
+    {
+      "framework_role": "next_page",
+      "language": "tsx",
+      "path": "app/users/[id]/page.tsx"
+    },
+    {
+      "framework_role": "next_error",
+      "language": "tsx",
+      "path": "app/users/error.tsx"
+    },
+    {
+      "framework_role": "next_loading",
+      "language": "tsx",
+      "path": "app/users/loading.tsx"
+    },
+    {
+      "framework_role": null,
+      "language": "tsx",
+      "path": "app/users/not-found.tsx"
+    },
+    {
+      "framework_role": "next_middleware",
+      "language": "typescript",
+      "path": "middleware.ts"
+    },
+    {
+      "framework_role": "next_config",
+      "language": "typescript",
+      "path": "next.config.ts"
+    },
+    {
+      "framework_role": "next_page",
+      "language": "tsx",
+      "path": "pages/index.tsx"
+    },
+    {
+      "framework_role": "next_page",
+      "language": "tsx",
+      "path": "pages/users/[id].tsx"
+    },
+    {
+      "framework_role": "router_config",
+      "language": "tsx",
+      "path": "src/router.tsx"
+    }
+  ],
+  "graphql_symbols": [],
+  "orm_associations": [],
+  "orm_models": [],
+  "routes": [
+    {
+      "file": "app/api/health/route.ts",
+      "handler": null,
+      "line": null,
+      "metadata": null,
+      "method": "GET",
+      "middleware": null,
+      "name": null,
+      "uri": "/api/health"
+    },
+    {
+      "file": "app/api/health/route.ts",
+      "handler": null,
+      "line": null,
+      "metadata": null,
+      "method": "POST",
+      "middleware": null,
+      "name": null,
+      "uri": "/api/health"
+    },
+    {
+      "file": "app/dashboard/@analytics/page.tsx",
+      "handler": null,
+      "line": null,
+      "metadata": null,
+      "method": "GET",
+      "middleware": null,
+      "name": null,
+      "uri": "/dashboard"
+    },
+    {
+      "file": "app/feed/(..)photos/[id]/page.tsx",
+      "handler": null,
+      "line": null,
+      "metadata": null,
+      "method": "GET",
+      "middleware": null,
+      "name": null,
+      "uri": "/feed/:id"
+    },
+    {
+      "file": "app/page.tsx",
+      "handler": null,
+      "line": null,
+      "metadata": null,
+      "method": "GET",
+      "middleware": null,
+      "name": null,
+      "uri": "/"
+    },
+    {
+      "file": "app/photos/[id]/page.tsx",
+      "handler": null,
+      "line": null,
+      "metadata": null,
+      "method": "GET",
+      "middleware": null,
+      "name": null,
+      "uri": "/photos/:id"
+    },
+    {
+      "file": "app/users/[id]/page.tsx",
+      "handler": null,
+      "line": null,
+      "metadata": null,
+      "method": "GET",
+      "middleware": null,
+      "name": null,
+      "uri": "/users/:id"
+    },
+    {
+      "file": "pages/index.tsx",
+      "handler": null,
+      "line": null,
+      "metadata": null,
+      "method": "GET",
+      "middleware": null,
+      "name": null,
+      "uri": "/"
+    },
+    {
+      "file": "pages/users/[id].tsx",
+      "handler": null,
+      "line": null,
+      "metadata": null,
+      "method": "GET",
+      "middleware": null,
+      "name": null,
+      "uri": "/users/:id"
+    },
+    {
+      "file": "src/router.tsx",
+      "handler": "Dashboard",
+      "line": 5,
+      "metadata": {
+        "framework": "react-router",
+        "source": "object"
+      },
+      "method": "GET",
+      "middleware": null,
+      "name": null,
+      "uri": "/dashboard"
+    }
+  ]
+}

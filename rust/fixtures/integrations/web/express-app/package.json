@@ -1,0 +1,7 @@
+{
+  "name": "web-integrations-express-app-fixture",
+  "private": true,
+  "dependencies": {
+    "express": "^4.19.0"
+  }
+}

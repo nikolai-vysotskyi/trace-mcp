@@ -1,0 +1,7 @@
+{
+  "name": "web-integrations-fastify-app-fixture",
+  "private": true,
+  "dependencies": {
+    "fastify": "^4.0.0"
+  }
+}

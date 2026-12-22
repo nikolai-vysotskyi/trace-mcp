@@ -1,0 +1,12 @@
+{
+  "name": "web-integrations-orm-fixture",
+  "private": true,
+  "dependencies": {
+    "@prisma/client": "^5.0.0",
+    "drizzle-orm": "^0.30.0",
+    "typeorm": "^0.3.0",
+    "sequelize": "^6.0.0",
+    "sequelize-typescript": "^2.0.0",
+    "mongoose": "^8.0.0"
+  }
+}

@@ -5,10 +5,12 @@
     "blade": 4,
     "broadcasting": 3,
     "celery": 3,
+    "class-validator": 2,
     "core": 9,
     "data-fetching": 1,
     "django": 8,
     "drf": 4,
+    "drizzle": 1,
     "expo-router": 2,
     "express": 5,
     "fastapi": 5,
@@ -25,17 +27,19 @@
     "markdown": 2,
     "mongoose": 8,
     "nestjs": 9,
-    "nextjs": 11,
+    "nextjs": 25,
     "nova": 6,
-    "nuxt": 3,
+    "nuxt": 9,
     "pennant": 3,
     "php": 4,
     "polars": 5,
+    "prisma": 2,
     "pydantic": 2,
     "pytest": 2,
     "python": 7,
     "react": 7,
     "react-native": 5,
+    "routing": 4,
     "runtime": 6,
     "sequelize": 7,
     "socketio": 2,
@@ -44,12 +48,13 @@
     "state-management": 4,
     "testing": 3,
     "trpc": 1,
+    "typeorm": 4,
     "typescript": 2,
-    "vue": 3,
+    "vue": 5,
     "workspace": 3,
     "zod": 1
   },
-  "edge_types_total": 201,
+  "edge_types_total": 236,
   "framework_plugins": [],
   "language_plugins": [
     {
@@ -205,6 +210,18 @@
     {
       "extensions": [".rs"],
       "name": "rust-language",
+      "priority": 6,
+      "version": "1.0.0"
+    },
+    {
+      "extensions": [".graphql", ".gql"],
+      "name": "graphql-language-language",
+      "priority": 6,
+      "version": "1.0.0"
+    },
+    {
+      "extensions": [".prisma"],
+      "name": "prisma-language-language",
       "priority": 6,
       "version": "1.0.0"
     }
