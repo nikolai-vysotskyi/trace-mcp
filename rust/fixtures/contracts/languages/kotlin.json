@@ -1,0 +1,428 @@
+{
+  "calls": [],
+  "imports": [
+    {
+      "from": "java.util.List",
+      "line": 5
+    },
+    {
+      "from": "kotlinx.coroutines.launch",
+      "line": 6
+    },
+    {
+      "from": "java.util.*",
+      "line": 7
+    }
+  ],
+  "language": "kotlin",
+  "path": "com/example/App.kt",
+  "symbols": [
+    {
+      "byteEnd": 811,
+      "byteStart": 139,
+      "fqn": "com.example.UserService",
+      "kind": "class",
+      "lineEnd": 43,
+      "lineStart": 9,
+      "metadata": {
+        "annotations": ["RestController", "RequestMapping"],
+        "data": true,
+        "extends": "BaseService",
+        "implements": ["Serializable", "Closeable"],
+        "modifiers": "@RestController @RequestMapping(\"/api\") data"
+      },
+      "name": "UserService",
+      "signature": "@RestController",
+      "symbolId": "com/example/App.kt::UserService#class"
+    },
+    {
+      "byteEnd": 420,
+      "byteStart": 328,
+      "fqn": "com.example.UserService.fetch",
+      "kind": "method",
+      "lineEnd": 18,
+      "lineStart": 15,
+      "metadata": {
+        "annotations": ["GetMapping"],
+        "suspend": true
+      },
+      "name": "fetch",
+      "parentSymbolId": "com/example/App.kt::UserService#class",
+      "signature": "@GetMapping(\"/users\")",
+      "symbolId": "com/example/App.kt::UserService::fetch#method"
+    },
+    {
+      "byteEnd": 476,
+      "byteStart": 426,
+      "kind": "method",
+      "lineEnd": 20,
+      "lineStart": 20,
+      "metadata": {
+        "isConstructor": true
+      },
+      "name": "constructor",
+      "parentSymbolId": "com/example/App.kt::UserService#class",
+      "signature": "constructor(name: String, count: Int) : this(name)",
+      "symbolId": "com/example/App.kt::UserService::constructor#method"
+    },
+    {
+      "byteEnd": 505,
+      "byteStart": 482,
+      "fqn": "com.example.UserService.close",
+      "kind": "method",
+      "lineEnd": 22,
+      "lineStart": 22,
+      "metadata": {
+        "override": true
+      },
+      "name": "close",
+      "parentSymbolId": "com/example/App.kt::UserService#class",
+      "signature": "override fun close()",
+      "symbolId": "com/example/App.kt::UserService::close#method"
+    },
+    {
+      "byteEnd": 293,
+      "byteStart": 267,
+      "fqn": "com.example.UserService.count",
+      "kind": "property",
+      "lineEnd": 12,
+      "lineStart": 12,
+      "metadata": {
+        "type": "Int",
+        "val": true,
+        "visibility": "private"
+      },
+      "name": "count",
+      "parentSymbolId": "com/example/App.kt::UserService#class",
+      "signature": "private val count: Int = 0",
+      "symbolId": "com/example/App.kt::UserService::count#property"
+    },
+    {
+      "byteEnd": 322,
+      "byteStart": 298,
+      "fqn": "com.example.UserService.MAX_VALUE",
+      "kind": "constant",
+      "lineEnd": 13,
+      "lineStart": 13,
+      "metadata": {
+        "val": true
+      },
+      "name": "MAX_VALUE",
+      "parentSymbolId": "com/example/App.kt::UserService#class",
+      "signature": "const val MAX_VALUE = 10",
+      "symbolId": "com/example/App.kt::UserService::MAX_VALUE#constant"
+    },
+    {
+      "byteEnd": 627,
+      "byteStart": 511,
+      "fqn": "com.example.UserService.Companion",
+      "kind": "class",
+      "lineEnd": 28,
+      "lineStart": 24,
+      "metadata": {
+        "companion": true
+      },
+      "name": "Companion",
+      "parentSymbolId": "com/example/App.kt::UserService#class",
+      "signature": "companion object",
+      "symbolId": "com/example/App.kt::UserService::Companion#class"
+    },
+    {
+      "byteEnd": 621,
+      "byteStart": 577,
+      "fqn": "com.example.UserService.Companion.create",
+      "kind": "method",
+      "lineEnd": 27,
+      "lineStart": 27,
+      "name": "create",
+      "parentSymbolId": "com/example/App.kt::UserService::Companion#class",
+      "signature": "fun create(): UserService = UserService(\"x\")",
+      "symbolId": "com/example/App.kt::Companion::create#method"
+    },
+    {
+      "byteEnd": 567,
+      "byteStart": 538,
+      "fqn": "com.example.UserService.Companion.TAG",
+      "kind": "constant",
+      "lineEnd": 25,
+      "lineStart": 25,
+      "metadata": {
+        "val": true
+      },
+      "name": "TAG",
+      "parentSymbolId": "com/example/App.kt::UserService::Companion#class",
+      "signature": "const val TAG = \"UserService\"",
+      "symbolId": "com/example/App.kt::Companion::TAG#constant"
+    },
+    {
+      "byteEnd": 674,
+      "byteStart": 633,
+      "fqn": "com.example.Inner",
+      "kind": "class",
+      "lineEnd": 32,
+      "lineStart": 30,
+      "name": "Inner",
+      "signature": "class Inner",
+      "symbolId": "com/example/App.kt::UserService::Inner#class"
+    },
+    {
+      "byteEnd": 668,
+      "byteStart": 655,
+      "fqn": "com.example.Inner.deep",
+      "kind": "method",
+      "lineEnd": 31,
+      "lineStart": 31,
+      "name": "deep",
+      "parentSymbolId": "com/example/App.kt::UserService::Inner#class",
+      "signature": "fun deep()",
+      "symbolId": "com/example/App.kt::Inner::deep#method"
+    },
+    {
+      "byteEnd": 728,
+      "byteStart": 680,
+      "fqn": "com.example.NestedObj",
+      "kind": "class",
+      "lineEnd": 36,
+      "lineStart": 34,
+      "metadata": {
+        "object": true
+      },
+      "name": "NestedObj",
+      "signature": "object NestedObj",
+      "symbolId": "com/example/App.kt::UserService::NestedObj#class"
+    },
+    {
+      "byteEnd": 722,
+      "byteStart": 707,
+      "fqn": "com.example.NestedObj.objFun",
+      "kind": "method",
+      "lineEnd": 35,
+      "lineStart": 35,
+      "name": "objFun",
+      "parentSymbolId": "com/example/App.kt::UserService::NestedObj#class",
+      "signature": "fun objFun()",
+      "symbolId": "com/example/App.kt::NestedObj::objFun#method"
+    },
+    {
+      "byteEnd": 809,
+      "byteStart": 734,
+      "fqn": "com.example.Status",
+      "kind": "enum",
+      "lineEnd": 42,
+      "lineStart": 38,
+      "name": "Status",
+      "signature": "enum class Status",
+      "symbolId": "com/example/App.kt::UserService::Status#enum"
+    },
+    {
+      "byteEnd": 768,
+      "byteStart": 762,
+      "kind": "enum_case",
+      "lineEnd": 39,
+      "lineStart": 39,
+      "name": "ACTIVE",
+      "parentSymbolId": "com/example/App.kt::UserService::Status#enum",
+      "symbolId": "com/example/App.kt::Status::ACTIVE#enum_case"
+    },
+    {
+      "byteEnd": 786,
+      "byteStart": 778,
+      "kind": "enum_case",
+      "lineEnd": 40,
+      "lineStart": 40,
+      "name": "INACTIVE",
+      "parentSymbolId": "com/example/App.kt::UserService::Status#enum",
+      "symbolId": "com/example/App.kt::Status::INACTIVE#enum_case"
+    },
+    {
+      "byteEnd": 803,
+      "byteStart": 796,
+      "kind": "enum_case",
+      "lineEnd": 41,
+      "lineStart": 41,
+      "name": "PENDING",
+      "parentSymbolId": "com/example/App.kt::UserService::Status#enum",
+      "symbolId": "com/example/App.kt::Status::PENDING#enum_case"
+    },
+    {
+      "byteEnd": 869,
+      "byteStart": 813,
+      "fqn": "com.example.Repository",
+      "kind": "interface",
+      "lineEnd": 47,
+      "lineStart": 45,
+      "name": "Repository",
+      "signature": "interface Repository",
+      "symbolId": "com/example/App.kt::Repository#interface"
+    },
+    {
+      "byteEnd": 867,
+      "byteStart": 840,
+      "fqn": "com.example.Repository.findAll",
+      "kind": "method",
+      "lineEnd": 46,
+      "lineStart": 46,
+      "name": "findAll",
+      "parentSymbolId": "com/example/App.kt::Repository#interface",
+      "signature": "fun findAll(): List<Entity>",
+      "symbolId": "com/example/App.kt::Repository::findAll#method"
+    },
+    {
+      "byteEnd": 921,
+      "byteStart": 871,
+      "fqn": "com.example.DatabasePool",
+      "kind": "class",
+      "lineEnd": 51,
+      "lineStart": 49,
+      "metadata": {
+        "object": true
+      },
+      "name": "DatabasePool",
+      "signature": "object DatabasePool",
+      "symbolId": "com/example/App.kt::DatabasePool#class"
+    },
+    {
+      "byteEnd": 919,
+      "byteStart": 897,
+      "fqn": "com.example.DatabasePool.getConnection",
+      "kind": "method",
+      "lineEnd": 50,
+      "lineStart": 50,
+      "name": "getConnection",
+      "parentSymbolId": "com/example/App.kt::DatabasePool#class",
+      "signature": "fun getConnection()",
+      "symbolId": "com/example/App.kt::DatabasePool::getConnection#method"
+    },
+    {
+      "byteEnd": 1055,
+      "byteStart": 923,
+      "fqn": "com.example.Result",
+      "kind": "class",
+      "lineEnd": 56,
+      "lineStart": 53,
+      "metadata": {
+        "modifiers": "sealed",
+        "sealed": true
+      },
+      "name": "Result",
+      "signature": "sealed class Result",
+      "symbolId": "com/example/App.kt::Result#class"
+    },
+    {
+      "byteEnd": 997,
+      "byteStart": 949,
+      "fqn": "com.example.Success",
+      "kind": "class",
+      "lineEnd": 54,
+      "lineStart": 54,
+      "metadata": {
+        "data": true,
+        "extends": "Result",
+        "modifiers": "data"
+      },
+      "name": "Success",
+      "signature": "data class Success(val value: String) : Result()",
+      "symbolId": "com/example/App.kt::Result::Success#class"
+    },
+    {
+      "byteEnd": 1053,
+      "byteStart": 1002,
+      "fqn": "com.example.Failure",
+      "kind": "class",
+      "lineEnd": 55,
+      "lineStart": 55,
+      "metadata": {
+        "data": true,
+        "extends": "Result",
+        "modifiers": "data"
+      },
+      "name": "Failure",
+      "signature": "data class Failure(val error: Throwable) : Result()",
+      "symbolId": "com/example/App.kt::Result::Failure#class"
+    },
+    {
+      "byteEnd": 1116,
+      "byteStart": 1057,
+      "fqn": "com.example.fetchUser",
+      "kind": "function",
+      "lineEnd": 60,
+      "lineStart": 58,
+      "metadata": {
+        "suspend": true
+      },
+      "name": "fetchUser",
+      "signature": "suspend fun fetchUser(id: Long): User",
+      "symbolId": "com/example/App.kt::fetchUser#function"
+    },
+    {
+      "byteEnd": 1150,
+      "byteStart": 1118,
+      "fqn": "com.example.API_URL",
+      "kind": "constant",
+      "lineEnd": 62,
+      "lineStart": 62,
+      "metadata": {
+        "val": true
+      },
+      "name": "API_URL",
+      "signature": "const val API_URL = \"http://api\"",
+      "symbolId": "com/example/App.kt::API_URL#constant"
+    },
+    {
+      "byteEnd": 1170,
+      "byteStart": 1151,
+      "fqn": "com.example.SOME_NAME",
+      "kind": "constant",
+      "lineEnd": 63,
+      "lineStart": 63,
+      "metadata": {
+        "val": true
+      },
+      "name": "SOME_NAME",
+      "signature": "val SOME_NAME = \"x\"",
+      "symbolId": "com/example/App.kt::SOME_NAME#constant"
+    },
+    {
+      "byteEnd": 1217,
+      "byteStart": 1171,
+      "fqn": "com.example.EventHandler",
+      "kind": "type",
+      "lineEnd": 64,
+      "lineStart": 64,
+      "name": "EventHandler",
+      "signature": "typealias EventHandler = (String, Int) -> Unit",
+      "symbolId": "com/example/App.kt::EventHandler#type"
+    },
+    {
+      "byteEnd": 1258,
+      "byteStart": 1219,
+      "fqn": "com.example.Color",
+      "kind": "enum",
+      "lineEnd": 69,
+      "lineStart": 66,
+      "name": "Color",
+      "signature": "enum class Color",
+      "symbolId": "com/example/App.kt::Color#enum"
+    },
+    {
+      "byteEnd": 1245,
+      "byteStart": 1242,
+      "kind": "enum_case",
+      "lineEnd": 67,
+      "lineStart": 67,
+      "name": "RED",
+      "parentSymbolId": "com/example/App.kt::Color#enum",
+      "symbolId": "com/example/App.kt::Color::RED#enum_case"
+    },
+    {
+      "byteEnd": 1256,
+      "byteStart": 1251,
+      "kind": "enum_case",
+      "lineEnd": 68,
+      "lineStart": 68,
+      "name": "GREEN",
+      "parentSymbolId": "com/example/App.kt::Color#enum",
+      "symbolId": "com/example/App.kt::Color::GREEN#enum_case"
+    }
+  ]
+}

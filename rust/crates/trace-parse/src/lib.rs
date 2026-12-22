@@ -2,6 +2,9 @@
 
 //! Parser plugin registry and shared tree-sitter helpers.
 
+pub mod csharp;
+pub mod java;
+pub mod kotlin;
 pub mod php;
 pub mod typescript;
 pub mod util;
@@ -34,12 +37,16 @@ impl Default for ParserRegistry {
 }
 
 impl ParserRegistry {
-    /// Registry with all built-in language plugins (TypeScript/JS/TSX/JSX, PHP).
+    /// Registry with all built-in language plugins (TypeScript/JS/TSX/JSX,
+    /// PHP, Java, Kotlin, C#).
     pub fn new() -> Self {
         Self {
             plugins: vec![
                 Box::new(typescript::TypeScriptPlugin),
                 Box::new(php::PhpPlugin),
+                Box::new(java::JavaPlugin),
+                Box::new(kotlin::KotlinPlugin),
+                Box::new(csharp::CSharpPlugin),
             ],
         }
     }
@@ -134,6 +141,10 @@ mod tests {
         assert!(registry.supports("src/a.tsx"));
         assert!(registry.supports("src/a.js"));
         assert!(registry.supports("app/Models/User.php"));
+        assert!(registry.supports("src/main/java/App.java"));
+        assert!(registry.supports("src/Main.kt"));
+        assert!(registry.supports("scripts/build.kts"));
+        assert!(registry.supports("src/Program.cs"));
         assert!(!registry.supports("README.md"));
         assert!(!registry.supports("main.rs"));
     }
