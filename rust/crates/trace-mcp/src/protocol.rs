@@ -3,7 +3,7 @@
 //! Minimal MCP JSON-RPC 2.0 protocol constants and envelope helpers.
 
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Map, Value};
 
 pub const JSONRPC_VERSION: &str = "2.0";
 /// Newest MCP protocol revision this scaffold speaks.
@@ -48,26 +48,26 @@ impl JsonRpcMessage {
 
 /// Build a successful JSON-RPC response.
 pub fn success(id: Value, result: Value) -> Value {
-    json!({
-        "jsonrpc": JSONRPC_VERSION,
-        "id": id,
-        "result": result,
-    })
+    let mut response = Map::with_capacity(3);
+    response.insert("jsonrpc".into(), Value::String(JSONRPC_VERSION.to_string()));
+    response.insert("id".into(), id);
+    response.insert("result".into(), result);
+    Value::Object(response)
 }
 
 /// Build a JSON-RPC error response.
 pub fn error(id: Value, code: i64, message: &str, data: Option<Value>) -> Value {
-    let mut err = serde_json::Map::new();
-    err.insert("code".into(), json!(code));
-    err.insert("message".into(), json!(message));
+    let mut err = Map::with_capacity(if data.is_some() { 3 } else { 2 });
+    err.insert("code".into(), Value::Number(code.into()));
+    err.insert("message".into(), Value::String(message.to_string()));
     if let Some(data) = data {
         err.insert("data".into(), data);
     }
-    json!({
-        "jsonrpc": JSONRPC_VERSION,
-        "id": id,
-        "error": Value::Object(err),
-    })
+    let mut response = Map::with_capacity(3);
+    response.insert("jsonrpc".into(), Value::String(JSONRPC_VERSION.to_string()));
+    response.insert("id".into(), id);
+    response.insert("error".into(), Value::Object(err));
+    Value::Object(response)
 }
 
 /// Choose the protocol version to answer `initialize` with.
