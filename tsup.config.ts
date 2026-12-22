@@ -1,7 +1,12 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import path from 'node:path';
 import type { Plugin } from 'esbuild';
 import { defineConfig } from 'tsup';
+import {
+  bundledTreeSitterShimSource,
+  copyTreeSitterGrammars,
+} from './scripts/tree-sitter-grammars.mjs';
 
 const { version } = JSON.parse(readFileSync('package.json', 'utf8'));
 
@@ -52,6 +57,9 @@ const NATIVE_EXTERNALS = [
   'oxc-resolver',
   'web-tree-sitter',
   '@huggingface/transformers',
+  // Grammar wasm is copied into trace-mcp's own dist/grammars at build time
+  // and resolved by a virtual shim — no runtime dependency on a (potentially
+  // hoisted/shared) tree-sitter-wasm install.
   'tree-sitter-wasm',
   // NAPI binding with platform-specific .node binaries — not bundle-able.
   // Used by the AST codemod engine (src/tools/refactoring/codemod-ast.ts).
@@ -63,6 +71,19 @@ const NATIVE_EXTERNALS = [
 ];
 
 const buildRequire = createRequire(import.meta.url);
+
+// Copy only the grammars trace-mcp can load into our own dist/, never pruning
+// or mutating the installed tree-sitter-wasm package (which npm/pnpm may hoist
+// or share with other packages). `tree-sitter-wasm` stays a devDependency so
+// repository builds and the desktop app's staging script can resolve it.
+{
+  const treeSitterEntry = buildRequire.resolve('tree-sitter-wasm');
+  const sourceOutDir = path.join(path.dirname(treeSitterEntry), 'out');
+  copyTreeSitterGrammars({
+    sourceOutDir,
+    destGrammarsDir: path.join('dist', 'grammars'),
+  });
+}
 
 /**
  * Externals whose native/JS package sits in `optionalDependencies` and may be
@@ -173,6 +194,9 @@ function cjsViaCreateRequire(): Plugin {
         return { path: args.path, namespace: 'cjs-shim' };
       });
       build.onLoad({ filter: /.*/, namespace: 'cjs-shim' }, (args) => {
+        if (args.path === 'tree-sitter-wasm') {
+          return { contents: bundledTreeSitterShimSource(), loader: 'js' };
+        }
         if (LAZY_EXTERNALS.has(args.path)) {
           return { contents: lazyCjsShimSource(args.path), loader: 'js' };
         }

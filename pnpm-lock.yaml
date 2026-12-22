@@ -79,9 +79,6 @@ importers:
       pino:
         specifier: ^10.3.1
         version: 10.4.0
-      tree-sitter-wasm:
-        specifier: 2.0.4
-        version: 2.0.4
       web-tree-sitter:
         specifier: ^0.27.2
         version: 0.27.2
@@ -131,6 +128,9 @@ importers:
       simple-git-hooks:
         specifier: 2.14.0
         version: 2.14.0
+      tree-sitter-wasm:
+        specifier: 2.0.4
+        version: 2.0.4
       tsup:
         specifier: ^8.4.0
         version: 8.5.1(postcss@8.5.33)(tsx@4.23.15)(typescript@6.0.3)(yaml@2.9.1)
