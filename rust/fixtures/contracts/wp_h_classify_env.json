@@ -1,0 +1,18 @@
+{
+  "managed": {
+    "tier": "managed",
+    "reasons": ["header declares trusted emitter \"trace-mcp\""]
+  },
+  "template": {
+    "tier": "template",
+    "reasons": ["filename matches template allowlist (.env.example)"]
+  },
+  "user_secret": {
+    "tier": "user-secret",
+    "reasons": ["no template name, no trusted-emitter header — treat as user secret"]
+  },
+  "not_env": {
+    "tier": "not-env",
+    "reasons": ["filename does not match .env pattern"]
+  }
+}

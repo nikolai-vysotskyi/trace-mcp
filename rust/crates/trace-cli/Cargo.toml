@@ -3,7 +3,7 @@ name = "trace-cli"
 version.workspace = true
 edition.workspace = true
 repository.workspace = true
-description = "trace CLI (Rust rewrite): index, serve --stdio, outline/search/symbol helpers"
+description = "trace CLI (Rust rewrite): index, serve --stdio, config discovery, status/registry management"
 
 [[bin]]
 name = "trace"
@@ -15,7 +15,10 @@ trace-store = { path = "../trace-store" }
 trace-index = { path = "../trace-index" }
 trace-mcp = { path = "../trace-mcp" }
 clap.workspace = true
+serde.workspace = true
 serde_json.workspace = true
+rusqlite.workspace = true
+libc = "0.2"
 
 [dev-dependencies]
 trace-testkit = { path = "../trace-testkit" }
