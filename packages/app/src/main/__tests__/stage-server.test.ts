@@ -47,7 +47,11 @@ describe('PAYLOAD_ROOTS', () => {
     const { PAYLOAD_ROOTS } = await stageServer();
     // vitest runs with packages/app as its root.
     const tsup = readFileSync(path.resolve(process.cwd(), '../../tsup.config.ts'), 'utf-8');
-    const block = tsup.match(/const NATIVE_EXTERNALS = \[([\s\S]*?)\];/)?.[1] ?? '';
+    const block = (tsup.match(/const NATIVE_EXTERNALS = \[([\s\S]*?)\];/)?.[1] ?? '')
+      // Comments inside the array explain why each entry is external and may
+      // contain apostrophes; strip them so only real entries are matched.
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/\/\/.*$/gm, '');
     const externals = [...block.matchAll(/'([^']+)'/g)].map((m) => m[1]);
     expect(externals.length).toBeGreaterThan(0);
     for (const name of externals) {
