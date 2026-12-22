@@ -80,29 +80,37 @@ fn run_command_bounded(mut cmd: Command, timeout: Duration, limit: usize) -> Opt
     let stdout = child.stdout.take()?;
     let overflow = Arc::new(AtomicBool::new(false));
     let overflow_reader = Arc::clone(&overflow);
-    let reader = std::thread::spawn(move || read_capped(stdout, limit, &overflow_reader));
+    let (tx, rx) = std::sync::mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        let result = read_capped(stdout, limit, &overflow_reader);
+        let _ = tx.send(result);
+    });
     let deadline = Instant::now() + timeout;
     loop {
         if overflow.load(Ordering::Relaxed) {
             let _ = child.kill();
             let _ = child.wait();
-            let _ = reader.join();
+            // Do not join: a surviving grandchild may still hold stdout open.
+            drop(reader);
             return None;
         }
         match child.try_wait() {
             Ok(Some(status)) => {
-                let output = reader.join().ok()?;
+                let output = rx
+                    .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                    .ok();
+                drop(reader);
                 if !status.success() || overflow.load(Ordering::Relaxed) {
                     return None;
                 }
-                let bytes = output?;
+                let bytes = output??;
                 return Some(String::from_utf8_lossy(&bytes).into_owned());
             }
             Ok(None) => {
                 if Instant::now() >= deadline {
                     let _ = child.kill();
                     let _ = child.wait();
-                    let _ = reader.join();
+                    drop(reader);
                     return None;
                 }
                 std::thread::sleep(Duration::from_millis(10));
@@ -110,7 +118,7 @@ fn run_command_bounded(mut cmd: Command, timeout: Duration, limit: usize) -> Opt
             Err(_) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                let _ = reader.join();
+                drop(reader);
                 return None;
             }
         }
