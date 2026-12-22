@@ -6,11 +6,7 @@
         "properties": {
           "detail_level": {
             "description": "Response detail level; minimal returns { name, kind, line } per symbol",
-            "enum": [
-              "minimal",
-              "medium",
-              "full"
-            ],
+            "enum": ["minimal", "medium", "full"],
             "type": "string"
           },
           "min_loc_for_nesting": {
@@ -25,11 +21,7 @@
           },
           "output_format": {
             "description": "\"json\" (default) or \"toon\". \"markdown\" behaves as json here. TOON encoding is not ported yet; the slice answers JSON.",
-            "enum": [
-              "json",
-              "toon",
-              "markdown"
-            ],
+            "enum": ["json", "toon", "markdown"],
             "type": "string"
           },
           "path": {
@@ -38,9 +30,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "path"
-        ],
+        "required": ["path"],
         "type": "object"
       },
       "name": "get_outline"
@@ -87,11 +77,7 @@
           },
           "detail_level": {
             "description": "Response detail level; minimal compacts items to { name, kind, file, line }",
-            "enum": [
-              "minimal",
-              "medium",
-              "full"
-            ],
+            "enum": ["minimal", "medium", "full"],
             "type": "string"
           },
           "drill_from": {
@@ -152,13 +138,7 @@
           },
           "mode": {
             "description": "single (default): top-K. tiered: high/medium/low buckets. drill: scoped to drill_from. flat: raw FTS. get: exact lookup. Omit to auto-pick. (Rust slice supports single and flat.)",
-            "enum": [
-              "single",
-              "tiered",
-              "drill",
-              "flat",
-              "get"
-            ],
+            "enum": ["single", "tiered", "drill", "flat", "get"],
             "type": "string"
           },
           "offset": {
@@ -169,11 +149,7 @@
           },
           "output_format": {
             "description": "\"json\" (default) or \"toon\" (30-60% fewer tokens). TOON encoding is not ported yet; the slice answers JSON.",
-            "enum": [
-              "json",
-              "toon",
-              "markdown"
-            ],
+            "enum": ["json", "toon", "markdown"],
             "type": "string"
           },
           "query": {
@@ -188,12 +164,7 @@
           },
           "semantic": {
             "description": "auto (default): hybrid if AI available. on: force hybrid. off: lexical-only. only: pure vector. Non-\"off\" needs an AI provider. (Rust slice: lexical only; auto behaves as off.)",
-            "enum": [
-              "auto",
-              "on",
-              "off",
-              "only"
-            ],
+            "enum": ["auto", "on", "off", "only"],
             "type": "string"
           },
           "semantic_weight": {
@@ -203,9 +174,7 @@
             "type": "number"
           }
         },
-        "required": [
-          "query"
-        ],
+        "required": ["query"],
         "type": "object"
       },
       "name": "search"

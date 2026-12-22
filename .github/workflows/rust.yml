@@ -43,9 +43,8 @@ jobs:
       - name: Ensure Rust toolchain
         run: |
           if ! command -v cargo >/dev/null 2>&1; then
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
-              | sh -s -- -y --profile minimal --default-toolchain stable
-            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            echo "::error::cargo is not preinstalled on this runner image; pin a toolchain action by full commit SHA" >&2
+            exit 1
           fi
           rustup component add rustfmt clippy
           rustc --version
