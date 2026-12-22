@@ -119,6 +119,39 @@ function appendProbe(filePath, text) {
   fs.appendFileSync(filePath, `${prefix}${text}\n`);
 }
 
+function assertVerification(json, { expectedFiles, expectedSymbols } = {}) {
+  const label = `${json.mode ?? 'run'}${json.file ? ` (${json.file})` : ''}`;
+  const v = json.verification;
+  if (!v) throw new Error(`${label}: missing verification object`);
+  if (v.quick_check !== 'ok') throw new Error(`${label}: PRAGMA quick_check=${v.quick_check}`);
+  if (v.db_fts_rows !== v.db_symbols) {
+    throw new Error(`${label}: db_fts_rows ${v.db_fts_rows} != db_symbols ${v.db_symbols}`);
+  }
+  if (v.db_symbols > 0 && !(v.fts_probe_hits > 0)) {
+    throw new Error(
+      `${label}: FTS MATCH probe for ${v.fts_probe_name} had ${v.fts_probe_hits} hits`,
+    );
+  }
+  if (v.db_files < 0 || v.db_symbols < 0 || v.db_fts_rows < 0 || v.fts_probe_hits < 0) {
+    throw new Error(`${label}: negative verification sentinel: ${JSON.stringify(v)}`);
+  }
+  if (json.mode === 'index') {
+    if (json.file_count !== v.db_files) {
+      throw new Error(`${label}: file_count ${json.file_count} != db_files ${v.db_files}`);
+    }
+    if (json.symbol_count !== v.db_symbols) {
+      throw new Error(`${label}: symbol_count ${json.symbol_count} != db_symbols ${v.db_symbols}`);
+    }
+  }
+  if (expectedFiles !== undefined && v.db_files !== expectedFiles) {
+    throw new Error(`${label}: db_files ${v.db_files}, expected ${expectedFiles}`);
+  }
+  if (expectedSymbols !== undefined && v.db_symbols !== expectedSymbols) {
+    throw new Error(`${label}: db_symbols ${v.db_symbols}, expected ${expectedSymbols}`);
+  }
+  return v;
+}
+
 function summarizeCold(runs) {
   return {
     internal_total_ms: summarize(runs.map((r) => r.timings_ms.total_ms)),
@@ -183,42 +216,51 @@ const coldRuns = [];
 for (let i = 0; i < OPTS.coldRuns; i++) {
   const db = path.join(tmp, `cold-${i}.db`);
   const { json, externalWallMs } = runBinary(['index', '--corpus', corpus, '--db', db]);
+  assertVerification(json, { expectedFiles: manifest.length });
   coldRuns.push({ run: i, external_wall_ms: externalWallMs, ...json });
   console.error(
     `cold run ${i + 1}/${OPTS.coldRuns}: total=${json.timings_ms.total_ms.toFixed(2)}ms process=${json.timings_ms.process_ms.toFixed(2)}ms wall=${externalWallMs.toFixed(2)}ms rss=${(json.peak_rss_bytes / 1048576).toFixed(2)}MB`,
   );
+}
+const coldExpectedSymbols = coldRuns[0].verification.db_symbols;
+for (const run of coldRuns) {
+  assertVerification(run, { expectedFiles: manifest.length, expectedSymbols: coldExpectedSymbols });
 }
 const coldSummary = summarizeCold(coldRuns);
 const latestCold = coldRuns[coldRuns.length - 1];
 const baseDb = path.join(tmp, `cold-${OPTS.coldRuns - 1}.db`);
 
 // Cross-check getrusage RSS with /usr/bin/time -l (one extra cold run).
-let rssCrosscheck = null;
-try {
-  const rssDb = path.join(tmp, 'rss-check.db');
-  const t0 = process.hrtime.bigint();
-  const timed = spawnSync(
-    '/usr/bin/time',
-    ['-l', OPTS.binary, 'index', '--corpus', corpus, '--db', rssDb],
-    {
-      encoding: 'utf8',
-      maxBuffer: 128 * 1024 * 1024,
-    },
+const rssDb = path.join(tmp, 'rss-check.db');
+const rssStarted = process.hrtime.bigint();
+const timed = spawnSync(
+  '/usr/bin/time',
+  ['-l', OPTS.binary, 'index', '--corpus', corpus, '--db', rssDb],
+  {
+    encoding: 'utf8',
+    maxBuffer: 128 * 1024 * 1024,
+  },
+);
+const rssWall = Number(process.hrtime.bigint() - rssStarted) / 1e6;
+if (timed.status !== 0) throw new Error(`/usr/bin/time -l failed: ${timed.stderr}`);
+const rssJson = JSON.parse(timed.stdout);
+assertVerification(rssJson, {
+  expectedFiles: manifest.length,
+  expectedSymbols: coldExpectedSymbols,
+});
+const rssMatch = /(\d+)\s+maximum resident set size/i.exec(timed.stderr);
+if (!rssMatch) {
+  throw new Error(`could not parse maximum resident set size from /usr/bin/time -l`);
+}
+const rssCrosscheck = {
+  external_wall_ms: round(rssWall, 3),
+  getrusage_peak_rss_bytes: rssJson.peak_rss_bytes,
+  time_l_maxrss_bytes: Number(rssMatch[1]),
+};
+if (rssCrosscheck.time_l_maxrss_bytes !== rssCrosscheck.getrusage_peak_rss_bytes) {
+  throw new Error(
+    `RSS cross-check mismatch: getrusage=${rssCrosscheck.getrusage_peak_rss_bytes}, time_l=${rssCrosscheck.time_l_maxrss_bytes}`,
   );
-  const wall = Number(process.hrtime.bigint() - t0) / 1e6;
-  if (timed.status === 0) {
-    const json = JSON.parse(timed.stdout);
-    const m = /(\d+)\s+maximum resident set size/i.exec(timed.stderr);
-    rssCrosscheck = {
-      external_wall_ms: round(wall, 3),
-      getrusage_peak_rss_bytes: json.peak_rss_bytes,
-      time_l_maxrss_bytes: m ? Number(m[1]) : null,
-    };
-  } else {
-    rssCrosscheck = { error: `time -l failed: ${timed.stderr}` };
-  }
-} catch (err) {
-  rssCrosscheck = { error: String(err) };
 }
 
 // ---------------------------------------------------------------------------
@@ -243,11 +285,7 @@ for (let i = 0; i < OPTS.incRuns; i++) {
   ]);
   if (json.changed !== true) throw new Error(`incremental run ${i} did not detect change`);
   const expected = expectedSymbols + 1;
-  if (json.verification.db_symbols !== expected) {
-    throw new Error(
-      `incremental run ${i}: db_symbols ${json.verification.db_symbols}, expected ${expected}`,
-    );
-  }
+  assertVerification(json, { expectedFiles: manifest.length, expectedSymbols: expected });
   expectedSymbols = expected;
   incrementalRuns.push({
     run: i,
@@ -285,46 +323,45 @@ const noopRun = runBinary([
   incTarget.rel,
 ]);
 if (noopRun.json.changed !== false) throw new Error('noop incremental unexpectedly changed');
+assertVerification(noopRun.json, { expectedFiles: manifest.length, expectedSymbols });
 
 // Extra one-shot language probes (PHP + JS) to exercise all grammars on write path.
 const extraLanguageProbes = [];
-for (const [label, ext, predicate, probeText] of [
+for (const [label, predicate, probeText] of [
   [
     'php',
-    '.php',
     (f) =>
       f.rel.endsWith('.php') &&
       !fs.readFileSync(path.join(corpus, f.rel), 'utf8').trimEnd().endsWith('?>'),
     'function __poc_php_probe(): void {}',
   ],
-  ['javascript', '.mjs', (f) => f.rel.endsWith('.mjs'), 'function __poc_js_probe() { return 1; }'],
+  ['javascript', (f) => f.rel.endsWith('.mjs'), 'function __poc_js_probe() { return 1; }'],
 ]) {
-  try {
-    const picked = pickBySize(manifest, corpus, predicate);
-    const abs = path.join(corpus, picked.rel);
-    appendProbe(abs, probeText);
-    const { json, externalWallMs } = runBinary([
-      'incremental',
-      '--corpus',
-      corpus,
-      '--db',
-      baseDb,
-      '--file',
-      picked.rel,
-    ]);
-    extraLanguageProbes.push({
-      label,
-      target: picked.rel,
-      external_wall_ms: externalWallMs,
-      ...json,
-    });
-    expectedSymbols = json.verification.db_symbols;
-    console.error(
-      `incremental ${label} probe: changed=${json.changed} total=${json.timings_ms.total_ms.toFixed(3)}ms wall=${externalWallMs.toFixed(3)}ms symbols=${json.symbol_count}`,
-    );
-  } catch (err) {
-    extraLanguageProbes.push({ label, error: String(err) });
-  }
+  const picked = pickBySize(manifest, corpus, predicate);
+  const abs = path.join(corpus, picked.rel);
+  appendProbe(abs, probeText);
+  const { json, externalWallMs } = runBinary([
+    'incremental',
+    '--corpus',
+    corpus,
+    '--db',
+    baseDb,
+    '--file',
+    picked.rel,
+  ]);
+  if (json.changed !== true) throw new Error(`incremental ${label} probe did not detect change`);
+  const expected = expectedSymbols + 1;
+  assertVerification(json, { expectedFiles: manifest.length, expectedSymbols: expected });
+  expectedSymbols = expected;
+  extraLanguageProbes.push({
+    label,
+    target: picked.rel,
+    external_wall_ms: externalWallMs,
+    ...json,
+  });
+  console.error(
+    `incremental ${label} probe: changed=${json.changed} total=${json.timings_ms.total_ms.toFixed(3)}ms wall=${externalWallMs.toFixed(3)}ms symbols=${json.symbol_count}`,
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -335,6 +372,9 @@ for (let i = 0; i < OPTS.syncRuns; i++) {
   const { json, externalWallMs } = runBinary(['sync', '--corpus', corpus, '--db', baseDb]);
   if (json.changed_files !== 0)
     throw new Error(`sync no-change run ${i} saw ${json.changed_files} changed files`);
+  if (json.deleted_files !== 0)
+    throw new Error(`sync no-change run ${i} saw ${json.deleted_files} deleted files`);
+  assertVerification(json, { expectedFiles: manifest.length, expectedSymbols });
   syncNoChangeRuns.push({ run: i, external_wall_ms: externalWallMs, ...json });
 }
 const syncNoChangeSummary = {
@@ -343,6 +383,8 @@ const syncNoChangeSummary = {
   discovery_ms: summarize(syncNoChangeRuns.map((r) => r.timings_ms.discovery_ms)),
   scan_read_ms: summarize(syncNoChangeRuns.map((r) => r.timings_ms.scan_read_ms)),
   scan_hash_ms: summarize(syncNoChangeRuns.map((r) => r.timings_ms.scan_hash_ms)),
+  reread_ms: summarize(syncNoChangeRuns.map((r) => r.timings_ms.reread_ms)),
+  prune_ms: summarize(syncNoChangeRuns.map((r) => r.timings_ms.prune_ms)),
   peak_rss_bytes: summarize(syncNoChangeRuns.map((r) => r.peak_rss_bytes)),
 };
 
@@ -352,6 +394,11 @@ for (let i = 0; i < OPTS.syncRuns; i++) {
   const { json, externalWallMs } = runBinary(['sync', '--corpus', corpus, '--db', baseDb]);
   if (json.changed_files !== 1)
     throw new Error(`sync 1-change run ${i} saw ${json.changed_files} changed files`);
+  if (json.deleted_files !== 0)
+    throw new Error(`sync 1-change run ${i} saw ${json.deleted_files} deleted files`);
+  const expected = expectedSymbols + 1;
+  assertVerification(json, { expectedFiles: manifest.length, expectedSymbols: expected });
+  expectedSymbols = expected;
   syncOneChangeRuns.push({ run: i, external_wall_ms: externalWallMs, ...json });
 }
 const syncOneChangeSummary = {
@@ -360,11 +407,65 @@ const syncOneChangeSummary = {
   discovery_ms: summarize(syncOneChangeRuns.map((r) => r.timings_ms.discovery_ms)),
   scan_read_ms: summarize(syncOneChangeRuns.map((r) => r.timings_ms.scan_read_ms)),
   scan_hash_ms: summarize(syncOneChangeRuns.map((r) => r.timings_ms.scan_hash_ms)),
+  reread_ms: summarize(syncOneChangeRuns.map((r) => r.timings_ms.reread_ms)),
+  prune_ms: summarize(syncOneChangeRuns.map((r) => r.timings_ms.prune_ms)),
   parse_ms: summarize(syncOneChangeRuns.map((r) => r.timings_ms.parse_ms)),
   extract_ms: summarize(syncOneChangeRuns.map((r) => r.timings_ms.extract_ms)),
   persist_ms: summarize(syncOneChangeRuns.map((r) => r.timings_ms.persist_ms)),
   commit_ms: summarize(syncOneChangeRuns.map((r) => r.timings_ms.commit_ms)),
   peak_rss_bytes: summarize(syncOneChangeRuns.map((r) => r.peak_rss_bytes)),
+};
+
+// Deletion test: remove a corpus file with symbols, sync must prune it and its
+// symbols (FTS triggers included), and a following sync must be a no-op.
+const deleteTarget = pickBySize(
+  manifest.filter((f) => f.rel !== incTarget.rel),
+  corpus,
+  (f) => f.rel.endsWith('.ts') && f.rel.startsWith('src/'),
+);
+fs.rmSync(path.join(corpus, deleteTarget.rel));
+const deleteResult = runBinary(['sync', '--corpus', corpus, '--db', baseDb]);
+const deleteJson = deleteResult.json;
+if (deleteJson.changed_files !== 0) {
+  throw new Error(`sync delete run saw ${deleteJson.changed_files} changed files`);
+}
+if (deleteJson.deleted_files !== 1) {
+  throw new Error(`sync delete run saw ${deleteJson.deleted_files} deleted files`);
+}
+if (!deleteJson.deleted_paths.includes(deleteTarget.rel)) {
+  throw new Error(`sync delete run did not report ${deleteTarget.rel}`);
+}
+if (!(deleteJson.deleted_symbols > 0)) {
+  throw new Error(`sync delete run pruned no symbols for ${deleteTarget.rel}`);
+}
+const afterDeleteFiles = manifest.length - 1;
+const afterDeleteSymbols = expectedSymbols - deleteJson.deleted_symbols;
+assertVerification(deleteJson, {
+  expectedFiles: afterDeleteFiles,
+  expectedSymbols: afterDeleteSymbols,
+});
+expectedSymbols = afterDeleteSymbols;
+const syncDeleteRun = {
+  run: 0,
+  target: deleteTarget.rel,
+  target_bytes: deleteTarget.size,
+  external_wall_ms: deleteResult.externalWallMs,
+  ...deleteJson,
+};
+const followupDeleteResult = runBinary(['sync', '--corpus', corpus, '--db', baseDb]);
+if (
+  followupDeleteResult.json.changed_files !== 0 ||
+  followupDeleteResult.json.deleted_files !== 0
+) {
+  throw new Error('sync after delete was not a no-op');
+}
+assertVerification(followupDeleteResult.json, {
+  expectedFiles: afterDeleteFiles,
+  expectedSymbols: afterDeleteSymbols,
+});
+const syncDeleteFollowupRun = {
+  external_wall_ms: followupDeleteResult.externalWallMs,
+  ...followupDeleteResult.json,
 };
 
 // ---------------------------------------------------------------------------
@@ -390,10 +491,18 @@ if (!OPTS.skipFullSrc) {
   for (let i = 0; i < OPTS.fullSrcRuns; i++) {
     const db = path.join(tmp, `full-src-${i}.db`);
     const { json, externalWallMs } = runBinary(['index', '--corpus', fullDir, '--db', db]);
+    assertVerification(json, { expectedFiles: listOut.length });
     fullRuns.push({ run: i, external_wall_ms: externalWallMs, ...json });
     console.error(
       `full-src cold run ${i + 1}/${OPTS.fullSrcRuns}: files=${json.file_count} total=${json.timings_ms.total_ms.toFixed(1)}ms process=${json.timings_ms.process_ms.toFixed(1)}ms wall=${externalWallMs.toFixed(1)}ms rss=${(json.peak_rss_bytes / 1048576).toFixed(2)}MB`,
     );
+  }
+  const fullExpectedSymbols = fullRuns[0].verification.db_symbols;
+  for (const run of fullRuns) {
+    assertVerification(run, {
+      expectedFiles: listOut.length,
+      expectedSymbols: fullExpectedSymbols,
+    });
   }
   fullSrc = {
     file_count: listOut.length,
@@ -427,6 +536,8 @@ const result = {
   sync_no_change_summary: syncNoChangeSummary,
   sync_one_change_runs: syncOneChangeRuns,
   sync_one_change_summary: syncOneChangeSummary,
+  sync_delete_run: syncDeleteRun,
+  sync_delete_followup_run: syncDeleteFollowupRun,
   full_src: fullSrc,
   final_verification: syncOneChangeRuns[syncOneChangeRuns.length - 1].verification,
   db_size_final: {
@@ -472,7 +583,9 @@ const summaryLines = [
   `No-op incremental: total ${noopRun.json.timings_ms.total_ms.toFixed(3)} ms, changed=${noopRun.json.changed}`,
   '',
   `Sync 0 changes: total ${fmtMs(syncNoChangeSummary.internal_total_ms)} ms; scan read ${fmtMs(syncNoChangeSummary.scan_read_ms)} ms; scan hash ${fmtMs(syncNoChangeSummary.scan_hash_ms)} ms`,
-  `Sync 1 change: total ${fmtMs(syncOneChangeSummary.internal_total_ms)} ms; external wall ${fmtMs(syncOneChangeSummary.external_wall_ms)} ms; parse ${fmtMs(syncOneChangeSummary.parse_ms)} ms; persist ${fmtMs(syncOneChangeSummary.persist_ms)} ms`,
+  `Sync 1 change: total ${fmtMs(syncOneChangeSummary.internal_total_ms)} ms; external wall ${fmtMs(syncOneChangeSummary.external_wall_ms)} ms; reread ${fmtMs(syncOneChangeSummary.reread_ms)} ms; parse ${fmtMs(syncOneChangeSummary.parse_ms)} ms; persist ${fmtMs(syncOneChangeSummary.persist_ms)} ms`,
+  `Sync delete (${syncDeleteRun.target}): deleted ${syncDeleteRun.deleted_files} file, ${syncDeleteRun.deleted_symbols} symbols, total ${syncDeleteRun.timings_ms.total_ms.toFixed(2)} ms; follow-up sync changed=${syncDeleteFollowupRun.changed_files} deleted=${syncDeleteFollowupRun.deleted_files}`,
+  `Verification: every run asserted quick_check=ok, db_fts_rows==db_symbols, FTS MATCH probe >0, expected db_files/db_symbols`,
 ];
 if (fullSrc) {
   summaryLines.push(

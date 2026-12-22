@@ -296,8 +296,12 @@ impl<'a> Extractor<'a> {
     }
 
     fn signature_of(&self, node: Node) -> String {
-        let raw = self.text(node);
-        let first = raw.lines().next().unwrap_or("").trim();
+        // Read only the first line directly from the source slice; copying the
+        // full node text for every function/class body is wasteful.
+        let raw = &self.src[node.start_byte()..node.end_byte()];
+        let line_end = raw.iter().position(|&b| b == b'\n').unwrap_or(raw.len());
+        let first = String::from_utf8_lossy(&raw[..line_end]);
+        let first = first.trim();
         let mut out = String::new();
         for (i, ch) in first.chars().enumerate() {
             if i >= 200 {
@@ -491,6 +495,8 @@ struct Timings {
     commit_ms: f64,
     scan_read_ms: f64,
     scan_hash_ms: f64,
+    reread_ms: f64,
+    prune_ms: f64,
     checkpoint_ms: f64,
     total_ms: f64,
     process_ms: f64,
@@ -679,31 +685,45 @@ impl Stats {
 fn verify_db(conn: &Connection) -> Res<Value> {
     let files: i64 = conn.query_row("SELECT COUNT(*) FROM files", [], |r| r.get(0))?;
     let symbols: i64 = conn.query_row("SELECT COUNT(*) FROM symbols", [], |r| r.get(0))?;
-    let fts_rows: i64 = conn
-        .query_row("SELECT COUNT(*) FROM symbols_fts", [], |r| r.get(0))
-        .unwrap_or(-1);
+    let fts_rows: i64 = conn.query_row("SELECT COUNT(*) FROM symbols_fts", [], |r| r.get(0))?;
+    if fts_rows != symbols {
+        return Err(
+            format!("FTS row count mismatch: symbols={symbols}, symbols_fts={fts_rows}").into(),
+        );
+    }
     let sqlite_version: String = conn.query_row("SELECT sqlite_version()", [], |r| r.get(0))?;
-    let quick_check: String = conn
-        .query_row("PRAGMA quick_check", [], |r| r.get(0))
-        .unwrap_or_else(|_| "error".to_string());
+    let quick_check: String = conn.query_row("PRAGMA quick_check", [], |r| r.get(0))?;
+    if quick_check != "ok" {
+        return Err(format!("PRAGMA quick_check failed: {quick_check}").into());
+    }
 
-    let probe_name: Option<String> = conn
+    let mut probe_name: Option<String> = conn
         .query_row(
             "SELECT name FROM symbols WHERE name GLOB '[A-Za-z]*' ORDER BY id LIMIT 1",
             [],
             |r| r.get(0),
         )
         .optional()?;
+    if probe_name.is_none() && symbols > 0 {
+        probe_name = conn
+            .query_row(
+                "SELECT name FROM symbols WHERE length(name) > 0 ORDER BY id LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+    }
     let (probe, hits) = if let Some(name) = probe_name {
         let escaped = name.replace('"', "\"\"");
         let query = format!("\"{}\"", escaped);
-        let hits: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM symbols_fts WHERE symbols_fts MATCH ?1",
-                params![query],
-                |r| r.get(0),
-            )
-            .unwrap_or(-1);
+        let hits: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM symbols_fts WHERE symbols_fts MATCH ?1",
+            params![query],
+            |r| r.get(0),
+        )?;
+        if hits <= 0 {
+            return Err(format!("FTS MATCH probe for {name:?} returned no hits").into());
+        }
         (Some(name), hits)
     } else {
         (None, 0)
@@ -985,12 +1005,18 @@ fn cmd_sync(opts: &Opts) -> Res<Value> {
         }
     }
 
+    let scanned: HashSet<&str> = files.iter().map(String::as_str).collect();
+    let mut deleted_paths: Vec<String> = existing
+        .keys()
+        .filter(|path| !scanned.contains(path.as_str()))
+        .cloned()
+        .collect();
+    deleted_paths.sort();
+
     struct Changed {
         rel: String,
         lang: Lang,
-        bytes: Vec<u8>,
-        hash: String,
-        mtime_ms: i64,
+        scan_hash: String,
     }
 
     let mut changed: Vec<Changed> = Vec::new();
@@ -998,7 +1024,7 @@ fn cmd_sync(opts: &Opts) -> Res<Value> {
         let abs = opts.corpus.join(rel);
         let lang = Lang::from_path(&abs).ok_or_else(|| format!("unsupported file: {rel}"))?;
         let t = Instant::now();
-        let (bytes, mtime_ms) = read_file(&abs)?;
+        let (bytes, _mtime_ms) = read_file(&abs)?;
         timings.scan_read_ms += elapsed_ms(t);
         let t = Instant::now();
         let hash = sha256_hex(&bytes);
@@ -1007,9 +1033,7 @@ fn cmd_sync(opts: &Opts) -> Res<Value> {
             changed.push(Changed {
                 rel: rel.clone(),
                 lang,
-                bytes,
-                hash,
-                mtime_ms,
+                scan_hash: hash,
             });
         }
     }
@@ -1019,43 +1043,70 @@ fn cmd_sync(opts: &Opts) -> Res<Value> {
     let mut parse_errors = 0usize;
     let mut parse_error_paths: Vec<String> = Vec::new();
     let mut kind_counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut deleted_symbols = 0usize;
+    let mut reread_hash_mismatches = 0usize;
 
-    if !changed.is_empty() {
-        let mut parsers = Parsers::new()?;
+    if !changed.is_empty() || !deleted_paths.is_empty() {
         let indexed_at = unix_ms(SystemTime::now()).to_string();
         let tx = conn.transaction()?;
-        let mut writer = Writer::new(&tx)?;
-        for file in &changed {
-            let (symbols, pe, _col, parse_ms, extract_ms) = extract_tree(
-                parsers.get_mut(file.lang),
-                file.lang,
-                &file.rel,
-                &file.bytes,
-            );
-            timings.parse_ms += parse_ms;
-            timings.extract_ms += extract_ms;
-            if pe {
-                parse_errors += 1;
-                parse_error_paths.push(file.rel.clone());
+        if !changed.is_empty() {
+            let mut parsers = Parsers::new()?;
+            let mut writer = Writer::new(&tx)?;
+            for file in &changed {
+                // Re-read one changed file at a time instead of retaining the
+                // bytes of the whole changed set in memory; re-check the hash
+                // so the stored row matches the bytes we actually parsed.
+                let abs = opts.corpus.join(&file.rel);
+                let t = Instant::now();
+                let (bytes, mtime_ms) = read_file(&abs)?;
+                let hash = sha256_hex(&bytes);
+                timings.reread_ms += elapsed_ms(t);
+                if hash != file.scan_hash {
+                    reread_hash_mismatches += 1;
+                }
+                let (symbols, pe, _col, parse_ms, extract_ms) =
+                    extract_tree(parsers.get_mut(file.lang), file.lang, &file.rel, &bytes);
+                timings.parse_ms += parse_ms;
+                timings.extract_ms += extract_ms;
+                if pe {
+                    parse_errors += 1;
+                    parse_error_paths.push(file.rel.clone());
+                }
+                symbol_count += symbols.len();
+                for sym in &symbols {
+                    *kind_counts.entry(sym.kind.clone()).or_insert(0) += 1;
+                }
+                let t = Instant::now();
+                writer.write_file(
+                    &tx,
+                    &file.rel,
+                    file.lang.label(),
+                    &hash,
+                    bytes.len(),
+                    mtime_ms,
+                    &indexed_at,
+                    &symbols,
+                )?;
+                timings.persist_ms += elapsed_ms(t);
             }
-            symbol_count += symbols.len();
-            for sym in &symbols {
-                *kind_counts.entry(sym.kind.clone()).or_insert(0) += 1;
-            }
-            let t = Instant::now();
-            writer.write_file(
-                &tx,
-                &file.rel,
-                file.lang.label(),
-                &file.hash,
-                file.bytes.len(),
-                file.mtime_ms,
-                &indexed_at,
-                &symbols,
-            )?;
-            timings.persist_ms += elapsed_ms(t);
+            drop(writer);
         }
-        drop(writer);
+        for rel in &deleted_paths {
+            let count: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM symbols WHERE file_id IN (SELECT id FROM files WHERE path = ?1)",
+                params![rel],
+                |r| r.get(0),
+            )?;
+            deleted_symbols += count as usize;
+            let t = Instant::now();
+            // Delete symbols first so the symbols_ad FTS5 trigger fires.
+            tx.execute(
+                "DELETE FROM symbols WHERE file_id IN (SELECT id FROM files WHERE path = ?1)",
+                params![rel],
+            )?;
+            tx.execute("DELETE FROM files WHERE path = ?1", params![rel])?;
+            timings.prune_ms += elapsed_ms(t);
+        }
         let t = Instant::now();
         tx.commit()?;
         timings.commit_ms = elapsed_ms(t);
@@ -1074,6 +1125,10 @@ fn cmd_sync(opts: &Opts) -> Res<Value> {
         "scanned_files": files.len(),
         "changed_files": changed.len(),
         "changed_paths": changed_paths,
+        "deleted_files": deleted_paths.len(),
+        "deleted_paths": deleted_paths,
+        "deleted_symbols": deleted_symbols,
+        "reread_hash_mismatches": reread_hash_mismatches,
         "symbol_count": symbol_count,
         "parse_error_files": parse_errors,
         "parse_error_paths": parse_error_paths,

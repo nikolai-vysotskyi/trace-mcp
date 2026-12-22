@@ -36,7 +36,7 @@ Modes:
 # targeted 1-file update (hash compare, parse/extract/replace symbols if changed)
 ./target/release/rust-parse-poc incremental --corpus DIR --db FILE --file REL_OR_ABS [--json OUT]
 
-# full-corpus hash-gate scan (what a watcher pays if it re-hashes everything)
+# full-corpus hash-gate scan (prunes deleted files; re-reads changed files one at a time)
 ./target/release/rust-parse-poc sync --corpus DIR --db FILE [--json OUT]
 ```
 
@@ -54,10 +54,14 @@ node scripts/bench.mjs              # writes results/measurements.json + results
 repo (mostly `scripts/`). Corpus manifest digest
 (`sha256(corpus.sha256)`): `652024c08dd65aac173d5d59a94551645552ecca6f266b8d2daf37bd21b9075f`.
 It then runs 5 cold indexes on fresh DBs, 5 targeted 1-file increments (appending
-one unique TS function each time), 1 no-op incremental, 3 sync-0/3 sync-1 runs,
-and (secondary) 3 cold indexes over all 1115 `src/**/*.ts` files. Peak RSS is
-`getrusage(RUSAGE_SELF).ru_maxrss` (bytes on macOS), cross-checked against
-`/usr/bin/time -l` (identical value in the recorded run).
+one unique TS function each time), 1 no-op incremental, PHP/JS probes, 3 sync-0 /
+3 sync-1 runs, a delete-and-sync pruning test (+ follow-up no-op), and (secondary)
+3 cold indexes over all 1115 `src/**/*.ts` files. Every binary run's `verify_db`
+fails on SQL errors or invariant mismatches; the harness additionally asserts
+(`assertVerification`) on every run that `quick_check=ok`, `db_fts_rows ==
+db_symbols`, the FTS `MATCH` probe has hits, and `db_files`/`db_symbols` match
+expected values. Peak RSS is `getrusage(RUSAGE_SELF).ru_maxrss` (bytes on macOS),
+cross-checked against `/usr/bin/time -l` (identical value asserted).
 
 ## Results (median; full data in `results/measurements.json`)
 
@@ -67,43 +71,46 @@ and (secondary) 3 cold indexes over all 1115 `src/**/*.ts` files. Peak RSS is
 
 | Cold index stage | Median ms | Share of internal total |
 |---|---:|---:|
-| Discovery (walk + ext filter) | 3.98 | 3.3% |
-| Schema create | 0.67 | 0.6% |
-| Read files | 6.16 | 5.1% |
-| SHA-256 | 0.71 | 0.6% |
-| tree-sitter parse | 77.18 | 63.7% |
-| Symbol extraction (AST walk) | 10.98 | 9.1% |
-| SQLite persist incl. FTS triggers | 14.81 | 12.2% |
-| Commit | 0.81 | 0.7% |
-| **Internal total (through commit)** | **121.24** | 100% |
-| Checkpoint (after timing) | 1.02 | — |
+| Discovery (walk + ext filter) | 5.21 | 3.8% |
+| Schema create | 0.70 | 0.5% |
+| Read files | 8.15 | 5.9% |
+| SHA-256 | 0.75 | 0.5% |
+| tree-sitter parse | 84.23 | 61.2% |
+| Symbol extraction (AST walk) | 11.47 | 8.3% |
+| SQLite persist incl. FTS triggers | 17.52 | 12.7% |
+| Commit | 0.92 | 0.67% |
+| **Internal total (through commit)** | **137.58** | 100% |
+| Checkpoint (after timing) | 0.95 | — |
 
-- Cold local throughput: **~2,474 files/s**, **0.404 ms/file** (single-thread).
-- External process wall (node spawn): median **126.21 ms** (min 123.88 ms);
-  the first run after a rebuild showed a 493 ms cold-start outlier (Gatekeeper /
-  first launch), while its internal total was 137.48 ms.
-- Peak RSS cold: **12.4 MB** (`12,992,512` bytes median).
+- Cold local throughput: **~2,181 files/s**, **0.459 ms/file** (single-thread).
+- External process wall (node spawn): median **143.30 ms** (min 136.19 ms);
+  earlier first-launch-after-rebuild runs saw a ~500–640 ms Gatekeeper outlier
+  while internal timing stayed ~130 ms (the recorded final run had none).
+- Peak RSS cold: **12.2 MB** (`12,763,136` bytes median).
 - DB size after `wal_checkpoint(TRUNCATE)`: **692,224 bytes (676 KiB)** = 0.34×
   source bytes; 1,548 FTS rows; `PRAGMA quick_check` = `ok`; FTS `MATCH` probe
   hits a real symbol.
 - Transaction WAL before checkpoint: 766,352 bytes.
 
 Secondary all-`src/**/*.ts` (1115 files, 11,670,524 bytes, 7,532 symbols,
-13 grammar-error files) cold: **638.27 ms** median (~1,747 files/s,
-0.572 ms/file), parse 434.39 ms, extract 60.66 ms, persist 74.94 ms, peak RSS
-**15.6 MB**, DB **3,121,152 bytes (3.0 MiB)**.
+13 grammar-error files) cold: **671.19 ms** median (~1,661 files/s,
+0.602 ms/file), parse 454.39 ms, extract 61.74 ms, persist 82.03 ms, peak RSS
+**15.3 MB**, DB **3,121,152 bytes (3.0 MiB)**.
 
 Incremental (warm DB, target
 `src/indexer/plugins/integration/framework/laravel/migrations.ts`, 6,836 bytes):
 
 | Mode | Internal total | Process wall | Peak RSS | Notes |
 |---|---:|---:|---:|---|
-| Targeted 1-file update | **1.76 ms** | 5.58 ms | 6.4 MB | parse 0.41, persist 0.50, commit 0.20 |
-| No-op targeted update | 0.44 ms | — | — | hash unchanged, no parse/write |
-| Full-corpus sync, 0 changed | 9.29 ms | 12.83 ms | 5.8 MB | scan read 4.32, scan hash 0.70 |
-| Full-corpus sync, 1 changed | 11.88 ms | 16.15 ms | 7.3 MB | discovery 4.10, parse 0.47, persist 0.78 |
+| Targeted 1-file update | **2.03 ms** | 6.45 ms | 6.52 MB | parse 0.45, persist 0.54, commit 0.23 |
+| No-op targeted update | 0.65 ms | — | — | hash unchanged, no parse/write |
+| Full-corpus sync, 0 changed | 10.57 ms | 14.60 ms | 5.72 MB | scan read 4.87, scan hash 0.71 |
+| Full-corpus sync, 1 changed | 11.78 ms | 16.27 ms | 7.50 MB | discovery 4.10, scan read 4.58, reread 0.03, parse 0.47, persist 0.81 |
+| Full-corpus sync, 1 deleted | 11.34 ms | 16.03 ms | — | pruned 1 file + 1 symbol; DB 299 files / 1,557 symbols, FTS still consistent; follow-up sync is a no-op |
 
-PHP and JS one-shot incremental probes also succeeded (total 0.95 ms / 1.58 ms).
+PHP and JS one-shot incremental probes also succeeded with verified +1 symbol
+deltas: `tests/fixtures/laravel-10/app/Providers/EventServiceProvider.php`
+(1.03 ms) and `scripts/gen-lockup.mjs` (1.70 ms).
 
 ## Compared with the Node baseline (`docs/perf/index-throughput.md`)
 
@@ -113,14 +120,14 @@ Node v22.22.3 (2026-09-05/17). Node benchmark was not re-run here because
 
 | Metric | Node baseline | Rust PoC | Note |
 |---|---:|---:|---|
-| Cold, production 8-worker pool | 3051 ms / 1903 files (**624 files/s, 1.60 ms/file**) | 121.24 ms / 300 files (**2,474 files/s, 0.404 ms/file**) | ~3.97× per-file; Rust single-thread vs Node 8-worker full pipeline |
-| Cold, single-threaded | 7783 ms / 1903 files (244 files/s, 4.09 ms/file) | same | ~10.1× per-file |
-| Parse only, single-thread | 2293 ms / 3506 calls (~0.65 ms/call, ~1.20 ms/file) | 77.18 ms / 300 files (~0.257 ms/file) | ~4.7× per-file; different corpus size (avg 6.8 KB here) |
-| Peak RSS, cold | 1168 MB pooled / 694 MB single-thread | 12.4 MB (300-file) / 15.6 MB (1115-file) | ~94× / ~56× lower; Node includes WASM grammars, workers, plugins |
-| Incremental 1 file | 160–377 ms depending on revision (JSON run: 326.7 ms; edge stage 185.3 ms) | 1.76 ms internal / 5.58 ms process wall | Rust has no edge resolution or plugin work; Node's extract+persist alone was 2.3+1.1 ms |
+| Cold, production 8-worker pool | 3051 ms / 1903 files (**624 files/s, 1.60 ms/file**) | 137.58 ms / 300 files (**2,181 files/s, 0.459 ms/file**) | ~3.5× per-file; Rust single-thread vs Node 8-worker full pipeline |
+| Cold, single-threaded | 7783 ms / 1903 files (244 files/s, 4.09 ms/file) | same | ~8.9× per-file |
+| Parse only, single-thread | 2293 ms / 3506 calls (~0.65 ms/call, ~1.20 ms/file) | 84.23 ms / 300 files (~0.281 ms/file) | ~4.3× per-file; different corpus size (avg 6.8 KB here) |
+| Peak RSS, cold | 1168 MB pooled / 694 MB single-thread | 12.2 MB (300-file) / 15.3 MB (1115-file) | ~95× / ~57× lower; Node includes WASM grammars, workers, plugins |
+| Incremental 1 file | 160–377 ms depending on revision (JSON run: 326.7 ms; edge stage 185.3 ms) | 2.03 ms internal / 6.45 ms process wall | Rust has no edge resolution or plugin work; Node's extract+persist alone was 2.3+1.1 ms |
 
-Secondary Rust 1115-file `src` run: 0.572 ms/file → ~2.8× faster per file than
-Node's pooled full pipeline and ~7.1× vs its single-threaded run.
+Secondary Rust 1115-file `src` run: 0.602 ms/file → ~2.7× faster per file than
+Node's pooled full pipeline and ~6.8× vs its single-threaded run.
 
 ## Limitations / honest scope
 
@@ -128,8 +135,8 @@ Node's pooled full pipeline and ~7.1× vs its single-threaded run.
   plugins (87 integrations), edge resolution, content-hash gate scaffolding, worker
   IPC, etc.; Rust measures only parse + minimal extraction + SQLite/FTS5 writes.
   The ~4× cold gap is therefore an upper bound on what a Rust rewrite buys if it
-  also has to port the full pipeline; the low-level floor (parse 63.7% of Rust
-  time, SQLite+FTS ~13%) is what a native implementation would start from.
+  also has to port the full pipeline; the low-level floor (parse 61.2% of Rust
+  time, SQLite+FTS ~12.7%) is what a native implementation would start from.
 - **Incremental comparison is not like-for-like:** Node's 1-file path spent
   ~185 ms in edge resolution in the recorded JSON run; Rust resolves no edges.
   Node's non-edge extract+persist for 1 file was ~3.4 ms in that run.
@@ -143,8 +150,14 @@ Node's pooled full pipeline and ~7.1× vs its single-threaded run.
 - **Corpus differs from the Node fixture**: 300 deterministic sampled files
   (2.04 MB, mostly small fixtures for PHP/TSX) and a 1115 TS-only secondary run;
   per-file normalization is approximate and file-size distributions differ.
-- **Warm OS page cache** after the first run (median of 5; first external launch
-  outlier noted). One sample per config in the Node baseline; Rust n=5/5/3.
+- **Warm OS page cache** after the first run (median of 5; earlier first-launch
+  outliers were excluded from the reported median and the recorded run had none).
+  One sample per config in the Node baseline; Rust n=5/5/3.
+- **`sync` semantics:** changed files are re-read one at a time in the process
+  loop (hash re-checked against the scan snapshot) rather than retaining all
+  changed bytes; deleted corpus paths are pruned (symbols first so FTS triggers
+  fire, then file rows). A `sync` from an empty DB therefore reads files twice
+  (scan + process) but keeps memory bounded to one file.
 - **DB size baseline** for Node is not recorded in `docs/perf`, so only Rust DB
   sizes are reported. WAL is checkpointed before sizing; `-shm` (32 KiB) is
   transient.
@@ -158,5 +171,6 @@ Node's pooled full pipeline and ~7.1× vs its single-threaded run.
 - `src/main.rs` — CLI + parser/extractor + SQLite writer.
 - `Cargo.toml`, `Cargo.lock` — exact dependency versions.
 - `scripts/make-corpus.sh` — deterministic 300-file corpus builder.
-- `scripts/bench.mjs` — cold/incremental/sync/full-src benchmark harness.
+- `scripts/bench.mjs` — cold/incremental/sync/delete/full-src benchmark harness
+  with strict verification assertions.
 - `results/measurements.json`, `results/summary.md` — recorded run (2026-12-22).

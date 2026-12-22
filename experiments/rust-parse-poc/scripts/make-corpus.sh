@@ -54,7 +54,15 @@ copy_sample "$LIST_DIR/fixture-php.txt" 60
 copy_sample "$LIST_DIR/js.txt" 50
 
 # Deterministic manifest: sha256 of every copied file, sorted by relative path.
-(cd "$DEST" && find . -type f | LC_ALL=C sort | sed 's|^\./||' | xargs shasum -a 256) > "${DEST}.sha256"
+# Read paths line-by-line (not via xargs) so file names containing spaces survive.
+(
+  cd "$DEST"
+  find . -type f | LC_ALL=C sort | while IFS= read -r entry; do
+    rel="${entry#./}"
+    hash=$(shasum -a 256 -- "$rel" | awk '{print $1}')
+    printf '%s  %s\n' "$hash" "$rel"
+  done
+) > "${DEST}.sha256"
 
 count=$(find "$DEST" -type f | wc -l | tr -d ' ')
 digest=$(shasum -a 256 "${DEST}.sha256" | awk '{print $1}')

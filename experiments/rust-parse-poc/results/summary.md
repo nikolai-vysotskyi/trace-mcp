@@ -1,28 +1,30 @@
 # Rust parse PoC — measured summary
 
-Generated: 2026-12-22T13:47:58.955Z
+Generated: 2026-12-22T14:00:23.564Z
 Corpus: 300 files, 2041927 bytes, digest 652024c08dd65aac173d5d59a94551645552ecca6f266b8d2daf37bd21b9075f
 Files: 300, symbols: 1548, parse-error files: 3
 DB size after checkpoint: 676.0 KiB
 
 | Metric | Cold index (median, min, max) |
 |---|---|
-| Internal total | 121.24 (min 118.81, max 137.48) ms |
-| Internal process | 123.26 (min 120.86, max 139.90) ms |
-| External wall | 126.21 (min 123.88, max 493.05) ms |
-| Parse | 77.18 (min 76.08, max 82.43) ms |
-| Extract | 10.98 (min 10.90, max 11.50) ms |
-| Persist (SQLite+FTS triggers) | 14.81 (min 14.42, max 15.69) ms |
-| Commit | 0.81 (min 0.77, max 0.90) ms |
-| Peak RSS | 12.39 MB (min 12.38, max 12.61) |
+| Internal total | 137.58 (min 131.12, max 152.18) ms |
+| Internal process | 139.58 (min 133.12, max 154.39) ms |
+| External wall | 143.30 (min 136.19, max 158.12) ms |
+| Parse | 84.23 (min 82.63, max 93.16) ms |
+| Extract | 11.47 (min 11.35, max 12.65) ms |
+| Persist (SQLite+FTS triggers) | 17.52 (min 16.88, max 20.83) ms |
+| Commit | 0.92 (min 0.85, max 1.06) ms |
+| Peak RSS | 12.17 MB (min 11.84, max 12.22) |
 
-Incremental 1-file (src/indexer/plugins/integration/framework/laravel/migrations.ts, 6836 bytes): total 1.76 (min 1.69, max 1.82) ms; external wall 5.58 (min 5.36, max 6.06) ms; peak RSS 6.44 MB (min 6.39, max 6.48)
+Incremental 1-file (src/indexer/plugins/integration/framework/laravel/migrations.ts, 6836 bytes): total 2.03 (min 1.77, max 2.16) ms; external wall 6.45 (min 6.05, max 7.12) ms; peak RSS 6.52 MB (min 6.44, max 6.55)
 
-No-op incremental: total 0.441 ms, changed=false
+No-op incremental: total 0.655 ms, changed=false
 
-Sync 0 changes: total 9.29 (min 9.10, max 10.35) ms; scan read 4.32 (min 4.08, max 5.15) ms; scan hash 0.69 (min 0.69, max 0.70) ms
-Sync 1 change: total 11.88 (min 11.32, max 11.90) ms; external wall 16.15 (min 15.53, max 16.26) ms; parse 0.47 (min 0.46, max 0.50) ms; persist 0.78 (min 0.67, max 0.79) ms
+Sync 0 changes: total 10.57 (min 10.10, max 10.59) ms; scan read 4.87 (min 4.69, max 4.91) ms; scan hash 0.71 (min 0.71, max 0.74) ms
+Sync 1 change: total 11.78 (min 11.63, max 12.62) ms; external wall 16.27 (min 16.13, max 17.18) ms; reread 0.03 (min 0.02, max 0.03) ms; parse 0.47 (min 0.47, max 0.48) ms; persist 0.81 (min 0.66, max 0.84) ms
+Sync delete (src/session/__tests__/journal-compact-cap.test.ts): deleted 1 file, 1 symbols, total 11.34 ms; follow-up sync changed=0 deleted=0
+Verification: every run asserted quick_check=ok, db_fts_rows==db_symbols, FTS MATCH probe >0, expected db_files/db_symbols
 
-Full src/**/*.ts (1115 files): total 638.27 (min 636.51, max 639.84) ms; parse 434.39 (min 429.93, max 436.75) ms; persist 74.94 (min 72.85, max 75.27) ms; peak RSS 15.61 MB (min 15.50, max 15.75); DB 3048.0 KiB; symbols 7532
+Full src/**/*.ts (1115 files): total 671.19 (min 665.39, max 685.65) ms; parse 454.39 (min 449.81, max 459.77) ms; persist 82.03 (min 81.33, max 84.23) ms; peak RSS 15.31 MB (min 15.25, max 15.56); DB 3048.0 KiB; symbols 7532
 
 Full measurements: /Users/nikolai/.ao/data/worktrees/trace-mcp/trace-mcp-28/experiments/rust-parse-poc/results/measurements.json

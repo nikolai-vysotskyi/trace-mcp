@@ -1,8 +1,8 @@
 {
-  "generated_at": "2026-12-22T13:47:58.955Z",
+  "generated_at": "2026-12-22T14:00:23.564Z",
   "node": "v22.22.2",
   "binary": "/Users/nikolai/.ao/data/worktrees/trace-mcp/trace-mcp-28/experiments/rust-parse-poc/target/release/rust-parse-poc",
-  "binary_sha256": "f6d76aaa6a713df89017deef1a66630a5e98158c6be29bcfa1ea5bed9ffd0cf3",
+  "binary_sha256": "651120a3f4ff6b8c2e86928072f518d8e5af921278d3a677fac1ae9c708702fd",
   "hardware": {
     "platform": "darwin",
     "arch": "arm64",
@@ -12,19 +12,19 @@
     "total_mem_bytes": 137438953472
   },
   "corpus": {
-    "path": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/corpus",
+    "path": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/corpus",
     "file_count": 300,
     "manifest_digest_sha256": "652024c08dd65aac173d5d59a94551645552ecca6f266b8d2daf37bd21b9075f",
     "builder_stdout": [
-      "corpus: 300 files -> /var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/corpus",
-      "manifest: /var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/corpus.sha256",
+      "corpus: 300 files -> /var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/corpus",
+      "manifest: /var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/corpus.sha256",
       "manifest sha256: 652024c08dd65aac173d5d59a94551645552ecca6f266b8d2daf37bd21b9075f"
     ]
   },
   "cold_runs": [
     {
       "run": 0,
-      "external_wall_ms": 493.047,
+      "external_wall_ms": 143.299,
       "by_kind": {
         "class": 90,
         "function": 1058,
@@ -56,8 +56,8 @@
           "symbols": 1077
         }
       },
-      "corpus": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/corpus",
-      "db": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/cold-0.db",
+      "corpus": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/corpus",
+      "db": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/cold-0.db",
       "db_size_after_checkpoint": {
         "main_bytes": 692224,
         "shm_bytes": 32768,
@@ -76,23 +76,25 @@
         "src/indexer/plugins/language/php/helpers.ts",
         "src/tools/navigation/__tests__/get-symbol-integrity.test.ts"
       ],
-      "peak_rss_bytes": 12976128,
+      "peak_rss_bytes": 12795904,
       "symbol_count": 1548,
       "symbol_id_collisions": 4,
       "timings_ms": {
-        "checkpoint_ms": 1.351583,
-        "commit_ms": 0.86375,
-        "discovery_ms": 9.107291,
-        "extract_ms": 11.504174000000006,
-        "hash_ms": 0.7782999999999982,
-        "parse_ms": 82.4302310000001,
-        "persist_ms": 15.685495000000001,
-        "process_ms": 139.900875,
-        "read_ms": 8.689416000000005,
+        "checkpoint_ms": 0.9495,
+        "commit_ms": 0.888,
+        "discovery_ms": 6.72325,
+        "extract_ms": 11.373714000000016,
+        "hash_ms": 0.7730009999999994,
+        "parse_ms": 83.34207700000006,
+        "persist_ms": 16.98425700000001,
+        "process_ms": 139.577083,
+        "prune_ms": 0,
+        "read_ms": 10.080741999999992,
+        "reread_ms": 0,
         "scan_hash_ms": 0,
         "scan_read_ms": 0,
-        "schema_ms": 1.0845,
-        "total_ms": 137.483875
+        "schema_ms": 0.811125,
+        "total_ms": 137.576042
       },
       "total_bytes": 2041927,
       "verification": {
@@ -107,7 +109,7 @@
     },
     {
       "run": 1,
-      "external_wall_ms": 124.93,
+      "external_wall_ms": 158.122,
       "by_kind": {
         "class": 90,
         "function": 1058,
@@ -139,8 +141,8 @@
           "symbols": 1077
         }
       },
-      "corpus": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/corpus",
-      "db": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/cold-1.db",
+      "corpus": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/corpus",
+      "db": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/cold-1.db",
       "db_size_after_checkpoint": {
         "main_bytes": 692224,
         "shm_bytes": 32768,
@@ -159,23 +161,25 @@
         "src/indexer/plugins/language/php/helpers.ts",
         "src/tools/navigation/__tests__/get-symbol-integrity.test.ts"
       ],
-      "peak_rss_bytes": 13221888,
+      "peak_rss_bytes": 12812288,
       "symbol_count": 1548,
       "symbol_id_collisions": 4,
       "timings_ms": {
-        "checkpoint_ms": 0.905166,
-        "commit_ms": 0.766958,
-        "discovery_ms": 3.89725,
-        "extract_ms": 10.976074000000008,
-        "hash_ms": 0.7099979999999987,
-        "parse_ms": 76.59920899999999,
-        "persist_ms": 14.765046000000003,
-        "process_ms": 121.935125,
-        "read_ms": 6.060424000000005,
+        "checkpoint_ms": 1.090084,
+        "commit_ms": 0.91825,
+        "discovery_ms": 5.210667000000001,
+        "extract_ms": 12.647579000000011,
+        "hash_ms": 0.8289659999999991,
+        "parse_ms": 93.16066700000007,
+        "persist_ms": 20.83383500000001,
+        "process_ms": 154.39366600000002,
+        "prune_ms": 0,
+        "read_ms": 9.90433500000001,
+        "reread_ms": 0,
         "scan_hash_ms": 0,
         "scan_read_ms": 0,
-        "schema_ms": 0.585916,
-        "total_ms": 119.973917
+        "schema_ms": 0.694667,
+        "total_ms": 152.1795
       },
       "total_bytes": 2041927,
       "verification": {
@@ -190,7 +194,7 @@
     },
     {
       "run": 2,
-      "external_wall_ms": 123.884,
+      "external_wall_ms": 145.865,
       "by_kind": {
         "class": 90,
         "function": 1058,
@@ -222,8 +226,8 @@
           "symbols": 1077
         }
       },
-      "corpus": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/corpus",
-      "db": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/cold-2.db",
+      "corpus": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/corpus",
+      "db": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/cold-2.db",
       "db_size_after_checkpoint": {
         "main_bytes": 692224,
         "shm_bytes": 32768,
@@ -242,23 +246,25 @@
         "src/indexer/plugins/language/php/helpers.ts",
         "src/tools/navigation/__tests__/get-symbol-integrity.test.ts"
       ],
-      "peak_rss_bytes": 12992512,
+      "peak_rss_bytes": 12763136,
       "symbol_count": 1548,
       "symbol_id_collisions": 4,
       "timings_ms": {
-        "checkpoint_ms": 1.015875,
-        "commit_ms": 0.805833,
-        "discovery_ms": 3.8185409999999997,
-        "extract_ms": 10.897588000000015,
-        "hash_ms": 0.7070049999999989,
-        "parse_ms": 76.07473700000001,
-        "persist_ms": 14.420542999999997,
-        "process_ms": 120.862208,
-        "read_ms": 5.811922,
+        "checkpoint_ms": 0.9650000000000001,
+        "commit_ms": 0.849583,
+        "discovery_ms": 5.2230419999999995,
+        "extract_ms": 12.154302000000017,
+        "hash_ms": 0.7537149999999997,
+        "parse_ms": 87.60795300000005,
+        "persist_ms": 17.837375000000012,
+        "process_ms": 142.374584,
+        "prune_ms": 0,
+        "read_ms": 8.084464000000002,
+        "reread_ms": 0,
         "scan_hash_ms": 0,
         "scan_read_ms": 0,
-        "schema_ms": 0.675333,
-        "total_ms": 118.81462499999999
+        "schema_ms": 0.693083,
+        "total_ms": 140.345292
       },
       "total_bytes": 2041927,
       "verification": {
@@ -273,7 +279,7 @@
     },
     {
       "run": 3,
-      "external_wall_ms": 126.578,
+      "external_wall_ms": 139.808,
       "by_kind": {
         "class": 90,
         "function": 1058,
@@ -305,8 +311,8 @@
           "symbols": 1077
         }
       },
-      "corpus": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/corpus",
-      "db": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/cold-3.db",
+      "corpus": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/corpus",
+      "db": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/cold-3.db",
       "db_size_after_checkpoint": {
         "main_bytes": 692224,
         "shm_bytes": 32768,
@@ -325,23 +331,25 @@
         "src/indexer/plugins/language/php/helpers.ts",
         "src/tools/navigation/__tests__/get-symbol-integrity.test.ts"
       ],
-      "peak_rss_bytes": 13221888,
+      "peak_rss_bytes": 12419072,
       "symbol_count": 1548,
       "symbol_id_collisions": 4,
       "timings_ms": {
-        "checkpoint_ms": 1.314083,
-        "commit_ms": 0.89825,
-        "discovery_ms": 4.242292,
-        "extract_ms": 10.924678000000016,
-        "hash_ms": 0.7196309999999989,
-        "parse_ms": 77.17791400000006,
-        "persist_ms": 14.810291000000007,
-        "process_ms": 123.610042,
-        "read_ms": 6.155127999999999,
+        "checkpoint_ms": 0.902583,
+        "commit_ms": 1.0592080000000001,
+        "discovery_ms": 3.937208,
+        "extract_ms": 11.470579000000015,
+        "hash_ms": 0.7453339999999987,
+        "parse_ms": 84.23217000000005,
+        "persist_ms": 17.517789999999987,
+        "process_ms": 136.57595799999999,
+        "prune_ms": 0,
+        "read_ms": 8.148509000000002,
+        "reread_ms": 0,
         "scan_hash_ms": 0,
         "scan_read_ms": 0,
-        "schema_ms": 0.672625,
-        "total_ms": 121.240667
+        "schema_ms": 0.935417,
+        "total_ms": 134.590083
       },
       "total_bytes": 2041927,
       "verification": {
@@ -356,7 +364,7 @@
     },
     {
       "run": 4,
-      "external_wall_ms": 126.208,
+      "external_wall_ms": 136.187,
       "by_kind": {
         "class": 90,
         "function": 1058,
@@ -388,8 +396,8 @@
           "symbols": 1077
         }
       },
-      "corpus": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/corpus",
-      "db": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/cold-4.db",
+      "corpus": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/corpus",
+      "db": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/cold-4.db",
       "db_size_after_checkpoint": {
         "main_bytes": 692224,
         "shm_bytes": 32768,
@@ -408,23 +416,25 @@
         "src/indexer/plugins/language/php/helpers.ts",
         "src/tools/navigation/__tests__/get-symbol-integrity.test.ts"
       ],
-      "peak_rss_bytes": 12992512,
+      "peak_rss_bytes": 12746752,
       "symbol_count": 1548,
       "symbol_id_collisions": 4,
       "timings_ms": {
-        "checkpoint_ms": 0.891708,
-        "commit_ms": 0.786292,
-        "discovery_ms": 3.9761670000000002,
-        "extract_ms": 11.153410000000004,
-        "hash_ms": 0.706744999999999,
-        "parse_ms": 77.40713000000002,
-        "persist_ms": 14.822929000000002,
-        "process_ms": 123.25595799999999,
-        "read_ms": 6.194769000000003,
+        "checkpoint_ms": 0.936084,
+        "commit_ms": 0.935625,
+        "discovery_ms": 4.315917,
+        "extract_ms": 11.352588000000011,
+        "hash_ms": 0.7387129999999988,
+        "parse_ms": 82.62587799999996,
+        "persist_ms": 16.884074,
+        "process_ms": 133.12125,
+        "prune_ms": 0,
+        "read_ms": 7.378323999999998,
+        "reread_ms": 0,
         "scan_hash_ms": 0,
         "scan_read_ms": 0,
-        "schema_ms": 0.670625,
-        "total_ms": 121.328792
+        "schema_ms": 0.589917,
+        "total_ms": 131.116916
       },
       "total_bytes": 2041927,
       "verification": {
@@ -441,94 +451,94 @@
   "cold_summary": {
     "internal_total_ms": {
       "n": 5,
-      "min": 118.815,
-      "median": 121.241,
-      "mean": 123.768,
-      "max": 137.484
+      "min": 131.117,
+      "median": 137.576,
+      "mean": 139.162,
+      "max": 152.18
     },
     "internal_process_ms": {
       "n": 5,
-      "min": 120.862,
-      "median": 123.256,
-      "mean": 125.913,
-      "max": 139.901
+      "min": 133.121,
+      "median": 139.577,
+      "mean": 141.209,
+      "max": 154.394
     },
     "external_wall_ms": {
       "n": 5,
-      "min": 123.884,
-      "median": 126.208,
-      "mean": 198.929,
-      "max": 493.047
+      "min": 136.187,
+      "median": 143.299,
+      "mean": 144.656,
+      "max": 158.122
     },
     "discovery_ms": {
       "n": 5,
-      "min": 3.819,
-      "median": 3.976,
-      "mean": 5.008,
-      "max": 9.107
+      "min": 3.937,
+      "median": 5.211,
+      "mean": 5.082,
+      "max": 6.723
     },
     "schema_ms": {
       "n": 5,
-      "min": 0.586,
-      "median": 0.673,
-      "mean": 0.738,
-      "max": 1.085
+      "min": 0.59,
+      "median": 0.695,
+      "mean": 0.745,
+      "max": 0.935
     },
     "read_ms": {
       "n": 5,
-      "min": 5.812,
-      "median": 6.155,
-      "mean": 6.582,
-      "max": 8.689
+      "min": 7.378,
+      "median": 8.149,
+      "mean": 8.719,
+      "max": 10.081
     },
     "hash_ms": {
       "n": 5,
-      "min": 0.707,
-      "median": 0.71,
-      "mean": 0.724,
-      "max": 0.778
+      "min": 0.739,
+      "median": 0.754,
+      "mean": 0.768,
+      "max": 0.829
     },
     "parse_ms": {
       "n": 5,
-      "min": 76.075,
-      "median": 77.178,
-      "mean": 77.938,
-      "max": 82.43
+      "min": 82.626,
+      "median": 84.232,
+      "mean": 86.194,
+      "max": 93.161
     },
     "extract_ms": {
       "n": 5,
-      "min": 10.898,
-      "median": 10.976,
-      "mean": 11.091,
-      "max": 11.504
+      "min": 11.353,
+      "median": 11.471,
+      "mean": 11.8,
+      "max": 12.648
     },
     "persist_ms": {
       "n": 5,
-      "min": 14.421,
-      "median": 14.81,
-      "mean": 14.901,
-      "max": 15.685
+      "min": 16.884,
+      "median": 17.518,
+      "mean": 18.011,
+      "max": 20.834
     },
     "commit_ms": {
       "n": 5,
-      "min": 0.767,
-      "median": 0.806,
-      "mean": 0.824,
-      "max": 0.898
+      "min": 0.85,
+      "median": 0.918,
+      "mean": 0.93,
+      "max": 1.059
     },
     "checkpoint_ms": {
       "n": 5,
-      "min": 0.892,
-      "median": 1.016,
-      "mean": 1.096,
-      "max": 1.352
+      "min": 0.903,
+      "median": 0.95,
+      "mean": 0.969,
+      "max": 1.09
     },
     "peak_rss_bytes": {
       "n": 5,
-      "min": 12976128,
-      "median": 12992512,
-      "mean": 13080985.6,
-      "max": 13221888
+      "min": 12419072,
+      "median": 12763136,
+      "mean": 12707430.4,
+      "max": 12812288
     },
     "db_main_bytes": {
       "n": 5,
@@ -597,9 +607,9 @@
     "symbol_id_collisions": 4
   },
   "rss_crosscheck": {
-    "external_wall_ms": 127.523,
-    "getrusage_peak_rss_bytes": 12959744,
-    "time_l_maxrss_bytes": 12959744
+    "external_wall_ms": 142.533,
+    "getrusage_peak_rss_bytes": 12763136,
+    "time_l_maxrss_bytes": 12763136
   },
   "incremental_target": {
     "rel": "src/indexer/plugins/integration/framework/laravel/migrations.ts",
@@ -611,13 +621,13 @@
       "run": 0,
       "target": "src/indexer/plugins/integration/framework/laravel/migrations.ts",
       "target_bytes_before": 6836,
-      "external_wall_ms": 6.062,
+      "external_wall_ms": 6.592,
       "by_kind": {
         "function": 8
       },
       "changed": true,
-      "corpus": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/corpus",
-      "db": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/cold-4.db",
+      "corpus": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/corpus",
+      "db": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/cold-4.db",
       "db_size_after_checkpoint": {
         "main_bytes": 692224,
         "shm_bytes": 32768,
@@ -633,24 +643,26 @@
       "mode": "incremental",
       "new_hash": "d47b9aae6980f789550bdc1b5e10116d3edf42c82840b43ce0f834fa95016f82",
       "parse_error": false,
-      "peak_rss_bytes": 6701056,
+      "peak_rss_bytes": 6832128,
       "previous_hash": "cc1d4c10f76baf89e8499f6f71d05be2e54aec6a8b68cf28d866e597cec8691e",
       "symbol_count": 8,
       "symbol_id_collisions": 0,
       "timings_ms": {
-        "checkpoint_ms": 0.43083299999999997,
-        "commit_ms": 0.23204200000000003,
+        "checkpoint_ms": 0.433458,
+        "commit_ms": 0.218917,
         "discovery_ms": 0,
-        "extract_ms": 0.057374999999999995,
-        "hash_ms": 0.004542,
-        "parse_ms": 0.41895899999999997,
-        "persist_ms": 0.487209,
-        "process_ms": 3.3068329999999997,
-        "read_ms": 0.018917,
+        "extract_ms": 0.061416,
+        "hash_ms": 0.004292,
+        "parse_ms": 0.44949999999999996,
+        "persist_ms": 0.511333,
+        "process_ms": 3.502667,
+        "prune_ms": 0,
+        "read_ms": 0.033708,
+        "reread_ms": 0,
         "scan_hash_ms": 0,
         "scan_read_ms": 0,
-        "schema_ms": 0.038208,
-        "total_ms": 1.800875
+        "schema_ms": 0.044458,
+        "total_ms": 2.032459
       },
       "verification": {
         "db_files": 300,
@@ -666,13 +678,13 @@
       "run": 1,
       "target": "src/indexer/plugins/integration/framework/laravel/migrations.ts",
       "target_bytes_before": 6836,
-      "external_wall_ms": 5.583,
+      "external_wall_ms": 6.05,
       "by_kind": {
         "function": 9
       },
       "changed": true,
-      "corpus": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/corpus",
-      "db": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/cold-4.db",
+      "corpus": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/corpus",
+      "db": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/cold-4.db",
       "db_size_after_checkpoint": {
         "main_bytes": 692224,
         "shm_bytes": 32768,
@@ -688,24 +700,26 @@
       "mode": "incremental",
       "new_hash": "138158bd5293660b1af78ededda1743af29fa2c0068ae3eaaaf578bcfb0595eb",
       "parse_error": false,
-      "peak_rss_bytes": 6799360,
+      "peak_rss_bytes": 6750208,
       "previous_hash": "d47b9aae6980f789550bdc1b5e10116d3edf42c82840b43ce0f834fa95016f82",
       "symbol_count": 9,
       "symbol_id_collisions": 0,
       "timings_ms": {
-        "checkpoint_ms": 0.37866700000000003,
-        "commit_ms": 0.21679199999999998,
+        "checkpoint_ms": 0.37479199999999996,
+        "commit_ms": 0.219041,
         "discovery_ms": 0,
-        "extract_ms": 0.06075,
-        "hash_ms": 0.004417,
-        "parse_ms": 0.414875,
-        "persist_ms": 0.470667,
-        "process_ms": 3.047375,
-        "read_ms": 0.016666,
+        "extract_ms": 0.056291,
+        "hash_ms": 0.004083,
+        "parse_ms": 0.423084,
+        "persist_ms": 0.49283400000000005,
+        "process_ms": 3.3868750000000003,
+        "prune_ms": 0,
+        "read_ms": 0.020208999999999998,
+        "reread_ms": 0,
         "scan_hash_ms": 0,
         "scan_read_ms": 0,
-        "schema_ms": 0.038542,
-        "total_ms": 1.694709
+        "schema_ms": 0.0385,
+        "total_ms": 1.773125
       },
       "verification": {
         "db_files": 300,
@@ -721,13 +735,13 @@
       "run": 2,
       "target": "src/indexer/plugins/integration/framework/laravel/migrations.ts",
       "target_bytes_before": 6836,
-      "external_wall_ms": 5.482,
+      "external_wall_ms": 6.114,
       "by_kind": {
         "function": 10
       },
       "changed": true,
-      "corpus": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/corpus",
-      "db": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/cold-4.db",
+      "corpus": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/corpus",
+      "db": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/cold-4.db",
       "db_size_after_checkpoint": {
         "main_bytes": 692224,
         "shm_bytes": 32768,
@@ -743,24 +757,26 @@
       "mode": "incremental",
       "new_hash": "af8b92e8092d00dd0cd605a66619b3dfe861b658efe42684c9d705f307edcd84",
       "parse_error": false,
-      "peak_rss_bytes": 6750208,
+      "peak_rss_bytes": 6848512,
       "previous_hash": "138158bd5293660b1af78ededda1743af29fa2c0068ae3eaaaf578bcfb0595eb",
       "symbol_count": 10,
       "symbol_id_collisions": 0,
       "timings_ms": {
-        "checkpoint_ms": 0.34925,
-        "commit_ms": 0.18970900000000002,
+        "checkpoint_ms": 0.3885,
+        "commit_ms": 0.23533300000000001,
         "discovery_ms": 0,
-        "extract_ms": 0.05925,
-        "hash_ms": 0.0043749999999999995,
-        "parse_ms": 0.40475,
-        "persist_ms": 0.504375,
-        "process_ms": 3.123375,
-        "read_ms": 0.023208,
+        "extract_ms": 0.059375,
+        "hash_ms": 0.004,
+        "parse_ms": 0.430583,
+        "persist_ms": 0.53975,
+        "process_ms": 3.366542,
+        "prune_ms": 0,
+        "read_ms": 0.0235,
+        "reread_ms": 0,
         "scan_hash_ms": 0,
         "scan_read_ms": 0,
-        "schema_ms": 0.037917000000000006,
-        "total_ms": 1.686791
+        "schema_ms": 0.039292,
+        "total_ms": 1.868209
       },
       "verification": {
         "db_files": 300,
@@ -776,13 +792,13 @@
       "run": 3,
       "target": "src/indexer/plugins/integration/framework/laravel/migrations.ts",
       "target_bytes_before": 6836,
-      "external_wall_ms": 5.362,
+      "external_wall_ms": 7.122,
       "by_kind": {
         "function": 11
       },
       "changed": true,
-      "corpus": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/corpus",
-      "db": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/cold-4.db",
+      "corpus": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/corpus",
+      "db": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/cold-4.db",
       "db_size_after_checkpoint": {
         "main_bytes": 692224,
         "shm_bytes": 32768,
@@ -798,24 +814,26 @@
       "mode": "incremental",
       "new_hash": "e51f83c0cea68539aa38b144ede4c6dbc9de7a51fa3f58d44aa1e5d70abbec93",
       "parse_error": false,
-      "peak_rss_bytes": 6750208,
+      "peak_rss_bytes": 6766592,
       "previous_hash": "af8b92e8092d00dd0cd605a66619b3dfe861b658efe42684c9d705f307edcd84",
       "symbol_count": 11,
       "symbol_id_collisions": 0,
       "timings_ms": {
-        "checkpoint_ms": 0.31704200000000005,
-        "commit_ms": 0.202208,
+        "checkpoint_ms": 0.425125,
+        "commit_ms": 0.266125,
         "discovery_ms": 0,
-        "extract_ms": 0.06025,
-        "hash_ms": 0.004209,
-        "parse_ms": 0.404333,
-        "persist_ms": 0.5827910000000001,
-        "process_ms": 3.155875,
-        "read_ms": 0.017,
+        "extract_ms": 0.062625,
+        "hash_ms": 0.0045000000000000005,
+        "parse_ms": 0.470208,
+        "persist_ms": 0.686458,
+        "process_ms": 3.693041,
+        "prune_ms": 0,
+        "read_ms": 0.023375,
+        "reread_ms": 0,
         "scan_hash_ms": 0,
         "scan_read_ms": 0,
-        "schema_ms": 0.037708,
-        "total_ms": 1.761167
+        "schema_ms": 0.039667,
+        "total_ms": 2.155916
       },
       "verification": {
         "db_files": 300,
@@ -831,13 +849,13 @@
       "run": 4,
       "target": "src/indexer/plugins/integration/framework/laravel/migrations.ts",
       "target_bytes_before": 6836,
-      "external_wall_ms": 5.608,
+      "external_wall_ms": 6.447,
       "by_kind": {
         "function": 12
       },
       "changed": true,
-      "corpus": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/corpus",
-      "db": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/cold-4.db",
+      "corpus": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/corpus",
+      "db": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/cold-4.db",
       "db_size_after_checkpoint": {
         "main_bytes": 692224,
         "shm_bytes": 32768,
@@ -853,24 +871,26 @@
       "mode": "incremental",
       "new_hash": "02d89270ffd6cc3e79ac8507cb843c33b1ab6df598ffd60c545918eb9933a5ef",
       "parse_error": false,
-      "peak_rss_bytes": 6750208,
+      "peak_rss_bytes": 6864896,
       "previous_hash": "e51f83c0cea68539aa38b144ede4c6dbc9de7a51fa3f58d44aa1e5d70abbec93",
       "symbol_count": 12,
       "symbol_id_collisions": 0,
       "timings_ms": {
-        "checkpoint_ms": 0.435791,
-        "commit_ms": 0.20225,
+        "checkpoint_ms": 0.43679100000000004,
+        "commit_ms": 0.227833,
         "discovery_ms": 0,
-        "extract_ms": 0.061417,
-        "hash_ms": 0.0053750000000000004,
-        "parse_ms": 0.408,
-        "persist_ms": 0.63925,
-        "process_ms": 3.282292,
-        "read_ms": 0.01925,
+        "extract_ms": 0.060458000000000005,
+        "hash_ms": 0.004083,
+        "parse_ms": 0.458125,
+        "persist_ms": 0.710791,
+        "process_ms": 3.598375,
+        "prune_ms": 0,
+        "read_ms": 0.019709,
+        "reread_ms": 0,
         "scan_hash_ms": 0,
         "scan_read_ms": 0,
-        "schema_ms": 0.038167,
-        "total_ms": 1.82425
+        "schema_ms": 0.038,
+        "total_ms": 2.0444579999999997
       },
       "verification": {
         "db_files": 300,
@@ -886,87 +906,87 @@
   "incremental_summary": {
     "internal_total_ms": {
       "n": 5,
-      "min": 1.687,
-      "median": 1.761,
-      "mean": 1.754,
-      "max": 1.824
+      "min": 1.773,
+      "median": 2.032,
+      "mean": 1.975,
+      "max": 2.156
     },
     "internal_process_ms": {
       "n": 5,
-      "min": 3.047,
-      "median": 3.156,
-      "mean": 3.183,
-      "max": 3.307
+      "min": 3.367,
+      "median": 3.503,
+      "mean": 3.51,
+      "max": 3.693
     },
     "external_wall_ms": {
       "n": 5,
-      "min": 5.362,
-      "median": 5.583,
-      "mean": 5.619,
-      "max": 6.062
+      "min": 6.05,
+      "median": 6.447,
+      "mean": 6.465,
+      "max": 7.122
     },
     "read_ms": {
       "n": 5,
-      "min": 0.017,
-      "median": 0.019,
-      "mean": 0.019,
-      "max": 0.023
+      "min": 0.02,
+      "median": 0.023,
+      "mean": 0.024,
+      "max": 0.034
     },
     "hash_ms": {
       "n": 5,
       "min": 0.004,
       "median": 0.004,
-      "mean": 0.005,
+      "mean": 0.004,
       "max": 0.005
     },
     "parse_ms": {
       "n": 5,
-      "min": 0.404,
-      "median": 0.408,
-      "mean": 0.41,
-      "max": 0.419
+      "min": 0.423,
+      "median": 0.449,
+      "mean": 0.446,
+      "max": 0.47
     },
     "extract_ms": {
       "n": 5,
-      "min": 0.057,
+      "min": 0.056,
       "median": 0.06,
       "mean": 0.06,
-      "max": 0.061
+      "max": 0.063
     },
     "persist_ms": {
       "n": 5,
-      "min": 0.471,
-      "median": 0.504,
-      "mean": 0.537,
-      "max": 0.639
+      "min": 0.493,
+      "median": 0.54,
+      "mean": 0.588,
+      "max": 0.711
     },
     "commit_ms": {
       "n": 5,
-      "min": 0.19,
-      "median": 0.202,
-      "mean": 0.209,
-      "max": 0.232
+      "min": 0.219,
+      "median": 0.228,
+      "mean": 0.233,
+      "max": 0.266
     },
     "checkpoint_ms": {
       "n": 5,
-      "min": 0.317,
-      "median": 0.379,
-      "mean": 0.382,
-      "max": 0.436
+      "min": 0.375,
+      "median": 0.425,
+      "mean": 0.412,
+      "max": 0.437
     },
     "peak_rss_bytes": {
       "n": 5,
-      "min": 6701056,
-      "median": 6750208,
-      "mean": 6750208,
-      "max": 6799360
+      "min": 6750208,
+      "median": 6832128,
+      "mean": 6812467.2,
+      "max": 6864896
     }
   },
   "incremental_noop_run": {
     "by_kind": {},
     "changed": false,
-    "corpus": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/corpus",
-    "db": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/cold-4.db",
+    "corpus": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/corpus",
+    "db": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/cold-4.db",
     "db_size_after_checkpoint": {
       "main_bytes": 692224,
       "shm_bytes": 32768,
@@ -987,19 +1007,21 @@
     "symbol_count": 0,
     "symbol_id_collisions": 0,
     "timings_ms": {
-      "checkpoint_ms": 0.009833999999999999,
+      "checkpoint_ms": 0.022625000000000003,
       "commit_ms": 0,
       "discovery_ms": 0,
       "extract_ms": 0,
       "hash_ms": 0.00425,
       "parse_ms": 0,
       "persist_ms": 0,
-      "process_ms": 1.573459,
-      "read_ms": 0.023375,
+      "process_ms": 1.8665,
+      "prune_ms": 0,
+      "read_ms": 0.037458,
+      "reread_ms": 0,
       "scan_hash_ms": 0,
       "scan_read_ms": 0,
-      "schema_ms": 0.037083,
-      "total_ms": 0.44125000000000003
+      "schema_ms": 0.059333000000000004,
+      "total_ms": 0.654625
     },
     "verification": {
       "db_files": 300,
@@ -1015,14 +1037,14 @@
     {
       "label": "php",
       "target": "tests/fixtures/laravel-10/app/Providers/EventServiceProvider.php",
-      "external_wall_ms": 4.752,
+      "external_wall_ms": 5.176,
       "by_kind": {
         "class": 1,
         "function": 1
       },
       "changed": true,
-      "corpus": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/corpus",
-      "db": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/cold-4.db",
+      "corpus": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/corpus",
+      "db": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/cold-4.db",
       "db_size_after_checkpoint": {
         "main_bytes": 692224,
         "shm_bytes": 32768,
@@ -1038,24 +1060,26 @@
       "mode": "incremental",
       "new_hash": "df9db18ad429c03865021116c29c5d1ac0e82796c9948c7b447797ec734fa6ea",
       "parse_error": false,
-      "peak_rss_bytes": 5914624,
+      "peak_rss_bytes": 5947392,
       "previous_hash": "194ca73e7e980613e14551eda5233ff5aa9e1278f930d2026229c7a3b404804d",
       "symbol_count": 2,
       "symbol_id_collisions": 0,
       "timings_ms": {
-        "checkpoint_ms": 0.31208400000000003,
-        "commit_ms": 0.147291,
+        "checkpoint_ms": 0.42374999999999996,
+        "commit_ms": 0.1615,
         "discovery_ms": 0,
-        "extract_ms": 0.00975,
-        "hash_ms": 0.002417,
-        "parse_ms": 0.078792,
-        "persist_ms": 0.1865,
-        "process_ms": 2.289041,
-        "read_ms": 0.021583,
+        "extract_ms": 0.009375,
+        "hash_ms": 0.002,
+        "parse_ms": 0.081542,
+        "persist_ms": 0.19799999999999998,
+        "process_ms": 2.5132079999999997,
+        "prune_ms": 0,
+        "read_ms": 0.025292000000000002,
+        "reread_ms": 0,
         "scan_hash_ms": 0,
         "scan_read_ms": 0,
-        "schema_ms": 0.038292,
-        "total_ms": 0.949458
+        "schema_ms": 0.039459,
+        "total_ms": 1.027666
       },
       "verification": {
         "db_files": 300,
@@ -1070,13 +1094,13 @@
     {
       "label": "javascript",
       "target": "scripts/gen-lockup.mjs",
-      "external_wall_ms": 5.183,
+      "external_wall_ms": 5.79,
       "by_kind": {
         "function": 8
       },
       "changed": true,
-      "corpus": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/corpus",
-      "db": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/cold-4.db",
+      "corpus": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/corpus",
+      "db": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/cold-4.db",
       "db_size_after_checkpoint": {
         "main_bytes": 692224,
         "shm_bytes": 32768,
@@ -1092,24 +1116,26 @@
       "mode": "incremental",
       "new_hash": "e918b8f097cf923574c49514a364080722c54b8b2cbeaf98fd65a37a55f9c6d3",
       "parse_error": false,
-      "peak_rss_bytes": 6045696,
+      "peak_rss_bytes": 5996544,
       "previous_hash": "a035368594bbf489d749121d0c01d2d451fe1cf98bd1bac10e4604b00eab5871",
       "symbol_count": 8,
       "symbol_id_collisions": 0,
       "timings_ms": {
-        "checkpoint_ms": 0.346875,
-        "commit_ms": 0.2125,
+        "checkpoint_ms": 0.390583,
+        "commit_ms": 0.254834,
         "discovery_ms": 0,
-        "extract_ms": 0.06483299999999999,
-        "hash_ms": 0.0043749999999999995,
-        "parse_ms": 0.33575,
-        "persist_ms": 0.418792,
-        "process_ms": 2.917125,
-        "read_ms": 0.018458,
+        "extract_ms": 0.065458,
+        "hash_ms": 0.004083,
+        "parse_ms": 0.342708,
+        "persist_ms": 0.448833,
+        "process_ms": 3.145959,
+        "prune_ms": 0,
+        "read_ms": 0.01825,
+        "reread_ms": 0,
         "scan_hash_ms": 0,
         "scan_read_ms": 0,
-        "schema_ms": 0.040667,
-        "total_ms": 1.579875
+        "schema_ms": 0.040791999999999995,
+        "total_ms": 1.701625
       },
       "verification": {
         "db_files": 300,
@@ -1125,12 +1151,12 @@
   "sync_no_change_runs": [
     {
       "run": 0,
-      "external_wall_ms": 13.943,
+      "external_wall_ms": 14.257,
       "by_kind": {},
       "changed_files": 0,
       "changed_paths": [],
-      "corpus": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/corpus",
-      "db": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/cold-4.db",
+      "corpus": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/corpus",
+      "db": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/cold-4.db",
       "db_size_after_checkpoint": {
         "main_bytes": 692224,
         "shm_bytes": 32768,
@@ -1141,26 +1167,32 @@
         "shm_bytes": 32768,
         "wal_bytes": 0
       },
+      "deleted_files": 0,
+      "deleted_paths": [],
+      "deleted_symbols": 0,
       "mode": "sync",
       "parse_error_files": 0,
       "parse_error_paths": [],
-      "peak_rss_bytes": 5931008,
+      "peak_rss_bytes": 6012928,
+      "reread_hash_mismatches": 0,
       "scanned_files": 300,
       "symbol_count": 0,
       "timings_ms": {
-        "checkpoint_ms": 0.017334,
+        "checkpoint_ms": 0.020874999999999998,
         "commit_ms": 0,
-        "discovery_ms": 3.924083,
+        "discovery_ms": 3.8497079999999997,
         "extract_ms": 0,
         "hash_ms": 0,
         "parse_ms": 0,
         "persist_ms": 0,
-        "process_ms": 11.479083,
+        "process_ms": 11.282792,
+        "prune_ms": 0,
         "read_ms": 0,
-        "scan_hash_ms": 0.7012099999999986,
-        "scan_read_ms": 5.150535,
-        "schema_ms": 0.038875,
-        "total_ms": 10.345583
+        "reread_ms": 0,
+        "scan_hash_ms": 0.7128279999999995,
+        "scan_read_ms": 4.873666999999994,
+        "schema_ms": 0.039208,
+        "total_ms": 10.101291999999999
       },
       "verification": {
         "db_files": 300,
@@ -1174,12 +1206,12 @@
     },
     {
       "run": 1,
-      "external_wall_ms": 12.789,
+      "external_wall_ms": 14.603,
       "by_kind": {},
       "changed_files": 0,
       "changed_paths": [],
-      "corpus": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/corpus",
-      "db": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/cold-4.db",
+      "corpus": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/corpus",
+      "db": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/cold-4.db",
       "db_size_after_checkpoint": {
         "main_bytes": 692224,
         "shm_bytes": 32768,
@@ -1190,26 +1222,32 @@
         "shm_bytes": 32768,
         "wal_bytes": 0
       },
+      "deleted_files": 0,
+      "deleted_paths": [],
+      "deleted_symbols": 0,
       "mode": "sync",
       "parse_error_files": 0,
       "parse_error_paths": [],
-      "peak_rss_bytes": 6029312,
+      "peak_rss_bytes": 5963776,
+      "reread_hash_mismatches": 0,
       "scanned_files": 300,
       "symbol_count": 0,
       "timings_ms": {
-        "checkpoint_ms": 0.016208,
+        "checkpoint_ms": 0.020667,
         "commit_ms": 0,
-        "discovery_ms": 3.7141669999999998,
+        "discovery_ms": 4.290958,
         "extract_ms": 0,
         "hash_ms": 0,
         "parse_ms": 0,
         "persist_ms": 0,
-        "process_ms": 10.413084,
+        "process_ms": 11.756917,
+        "prune_ms": 0,
         "read_ms": 0,
-        "scan_hash_ms": 0.6953309999999996,
-        "scan_read_ms": 4.324422000000004,
-        "schema_ms": 0.037291,
-        "total_ms": 9.286375
+        "reread_ms": 0,
+        "scan_hash_ms": 0.7123419999999989,
+        "scan_read_ms": 4.914076000000002,
+        "schema_ms": 0.039333,
+        "total_ms": 10.586500000000001
       },
       "verification": {
         "db_files": 300,
@@ -1223,12 +1261,12 @@
     },
     {
       "run": 2,
-      "external_wall_ms": 12.829,
+      "external_wall_ms": 15.06,
       "by_kind": {},
       "changed_files": 0,
       "changed_paths": [],
-      "corpus": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/corpus",
-      "db": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/cold-4.db",
+      "corpus": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/corpus",
+      "db": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/cold-4.db",
       "db_size_after_checkpoint": {
         "main_bytes": 692224,
         "shm_bytes": 32768,
@@ -1239,26 +1277,32 @@
         "shm_bytes": 32768,
         "wal_bytes": 0
       },
+      "deleted_files": 0,
+      "deleted_paths": [],
+      "deleted_symbols": 0,
       "mode": "sync",
       "parse_error_files": 0,
       "parse_error_paths": [],
-      "peak_rss_bytes": 6062080,
+      "peak_rss_bytes": 5996544,
+      "reread_hash_mismatches": 0,
       "scanned_files": 300,
       "symbol_count": 0,
       "timings_ms": {
-        "checkpoint_ms": 0.0205,
+        "checkpoint_ms": 0.024666,
         "commit_ms": 0,
-        "discovery_ms": 3.780625,
+        "discovery_ms": 4.4779160000000005,
         "extract_ms": 0,
         "hash_ms": 0,
         "parse_ms": 0,
         "persist_ms": 0,
-        "process_ms": 10.259209,
+        "process_ms": 12.02125,
+        "prune_ms": 0,
         "read_ms": 0,
-        "scan_hash_ms": 0.6902929999999984,
-        "scan_read_ms": 4.076206999999999,
-        "schema_ms": 0.039,
-        "total_ms": 9.101167
+        "reread_ms": 0,
+        "scan_hash_ms": 0.7391609999999996,
+        "scan_read_ms": 4.687040999999999,
+        "schema_ms": 0.04475,
+        "total_ms": 10.572958
       },
       "verification": {
         "db_files": 300,
@@ -1274,58 +1318,72 @@
   "sync_no_change_summary": {
     "internal_total_ms": {
       "n": 3,
-      "min": 9.101,
-      "median": 9.286,
-      "mean": 9.578,
-      "max": 10.346
+      "min": 10.101,
+      "median": 10.573,
+      "mean": 10.42,
+      "max": 10.587
     },
     "external_wall_ms": {
       "n": 3,
-      "min": 12.789,
-      "median": 12.829,
-      "mean": 13.187,
-      "max": 13.943
+      "min": 14.257,
+      "median": 14.603,
+      "mean": 14.64,
+      "max": 15.06
     },
     "discovery_ms": {
       "n": 3,
-      "min": 3.714,
-      "median": 3.781,
-      "mean": 3.806,
-      "max": 3.924
+      "min": 3.85,
+      "median": 4.291,
+      "mean": 4.206,
+      "max": 4.478
     },
     "scan_read_ms": {
       "n": 3,
-      "min": 4.076,
-      "median": 4.324,
-      "mean": 4.517,
-      "max": 5.151
+      "min": 4.687,
+      "median": 4.874,
+      "mean": 4.825,
+      "max": 4.914
     },
     "scan_hash_ms": {
       "n": 3,
-      "min": 0.69,
-      "median": 0.695,
-      "mean": 0.696,
-      "max": 0.701
+      "min": 0.712,
+      "median": 0.713,
+      "mean": 0.721,
+      "max": 0.739
+    },
+    "reread_ms": {
+      "n": 3,
+      "min": 0,
+      "median": 0,
+      "mean": 0,
+      "max": 0
+    },
+    "prune_ms": {
+      "n": 3,
+      "min": 0,
+      "median": 0,
+      "mean": 0,
+      "max": 0
     },
     "peak_rss_bytes": {
       "n": 3,
-      "min": 5931008,
-      "median": 6029312,
-      "mean": 6007466.667,
-      "max": 6062080
+      "min": 5963776,
+      "median": 5996544,
+      "mean": 5991082.667,
+      "max": 6012928
     }
   },
   "sync_one_change_runs": [
     {
       "run": 0,
-      "external_wall_ms": 15.528,
+      "external_wall_ms": 16.266,
       "by_kind": {
         "function": 13
       },
       "changed_files": 1,
       "changed_paths": ["src/indexer/plugins/integration/framework/laravel/migrations.ts"],
-      "corpus": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/corpus",
-      "db": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/cold-4.db",
+      "corpus": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/corpus",
+      "db": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/cold-4.db",
       "db_size_after_checkpoint": {
         "main_bytes": 692224,
         "shm_bytes": 32768,
@@ -1336,26 +1394,32 @@
         "shm_bytes": 32768,
         "wal_bytes": 90672
       },
+      "deleted_files": 0,
+      "deleted_paths": [],
+      "deleted_symbols": 0,
       "mode": "sync",
       "parse_error_files": 0,
       "parse_error_paths": [],
-      "peak_rss_bytes": 7618560,
+      "peak_rss_bytes": 7815168,
+      "reread_hash_mismatches": 0,
       "scanned_files": 300,
       "symbol_count": 13,
       "timings_ms": {
-        "checkpoint_ms": 0.42562500000000003,
-        "commit_ms": 0.2155,
-        "discovery_ms": 3.734125,
-        "extract_ms": 0.062375,
+        "checkpoint_ms": 0.47887500000000005,
+        "commit_ms": 0.241917,
+        "discovery_ms": 4.158834000000001,
+        "extract_ms": 0.058541,
         "hash_ms": 0,
-        "parse_ms": 0.460584,
-        "persist_ms": 0.673916,
-        "process_ms": 12.849834,
+        "parse_ms": 0.46462499999999995,
+        "persist_ms": 0.6604589999999999,
+        "process_ms": 13.368375,
+        "prune_ms": 0,
         "read_ms": 0,
-        "scan_hash_ms": 0.6940489999999989,
-        "scan_read_ms": 4.753035000000005,
-        "schema_ms": 0.039458,
-        "total_ms": 11.324292
+        "reread_ms": 0.026250000000000002,
+        "scan_hash_ms": 0.7142529999999991,
+        "scan_read_ms": 4.577903999999998,
+        "schema_ms": 0.038958,
+        "total_ms": 11.778291999999999
       },
       "verification": {
         "db_files": 300,
@@ -1369,14 +1433,14 @@
     },
     {
       "run": 1,
-      "external_wall_ms": 16.15,
+      "external_wall_ms": 17.182,
       "by_kind": {
         "function": 14
       },
       "changed_files": 1,
       "changed_paths": ["src/indexer/plugins/integration/framework/laravel/migrations.ts"],
-      "corpus": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/corpus",
-      "db": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/cold-4.db",
+      "corpus": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/corpus",
+      "db": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/cold-4.db",
       "db_size_after_checkpoint": {
         "main_bytes": 692224,
         "shm_bytes": 32768,
@@ -1387,26 +1451,32 @@
         "shm_bytes": 32768,
         "wal_bytes": 98912
       },
+      "deleted_files": 0,
+      "deleted_paths": [],
+      "deleted_symbols": 0,
       "mode": "sync",
       "parse_error_files": 0,
       "parse_error_paths": [],
-      "peak_rss_bytes": 7831552,
+      "peak_rss_bytes": 7864320,
+      "reread_hash_mismatches": 0,
       "scanned_files": 300,
       "symbol_count": 14,
       "timings_ms": {
-        "checkpoint_ms": 0.40691700000000003,
-        "commit_ms": 0.238333,
-        "discovery_ms": 4.392542,
-        "extract_ms": 0.065917,
+        "checkpoint_ms": 0.417041,
+        "commit_ms": 0.21229199999999998,
+        "discovery_ms": 4.101459,
+        "extract_ms": 0.058958,
         "hash_ms": 0,
-        "parse_ms": 0.497583,
-        "persist_ms": 0.7755000000000001,
-        "process_ms": 13.365292,
+        "parse_ms": 0.476292,
+        "persist_ms": 0.841333,
+        "process_ms": 14.318667,
+        "prune_ms": 0,
         "read_ms": 0,
-        "scan_hash_ms": 0.7111649999999988,
-        "scan_read_ms": 4.473371,
-        "schema_ms": 0.038959,
-        "total_ms": 11.879584
+        "reread_ms": 0.023333,
+        "scan_hash_ms": 0.7957589999999989,
+        "scan_read_ms": 5.252875999999999,
+        "schema_ms": 0.038458,
+        "total_ms": 12.621833
       },
       "verification": {
         "db_files": 300,
@@ -1420,14 +1490,14 @@
     },
     {
       "run": 2,
-      "external_wall_ms": 16.258,
+      "external_wall_ms": 16.13,
       "by_kind": {
         "function": 15
       },
       "changed_files": 1,
       "changed_paths": ["src/indexer/plugins/integration/framework/laravel/migrations.ts"],
-      "corpus": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/corpus",
-      "db": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/cold-4.db",
+      "corpus": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/corpus",
+      "db": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/cold-4.db",
       "db_size_after_checkpoint": {
         "main_bytes": 692224,
         "shm_bytes": 32768,
@@ -1438,26 +1508,32 @@
         "shm_bytes": 32768,
         "wal_bytes": 90672
       },
+      "deleted_files": 0,
+      "deleted_paths": [],
+      "deleted_symbols": 0,
       "mode": "sync",
       "parse_error_files": 0,
       "parse_error_paths": [],
-      "peak_rss_bytes": 7651328,
+      "peak_rss_bytes": 7897088,
+      "reread_hash_mismatches": 0,
       "scanned_files": 300,
       "symbol_count": 15,
       "timings_ms": {
-        "checkpoint_ms": 0.392417,
-        "commit_ms": 0.244125,
-        "discovery_ms": 4.098833,
-        "extract_ms": 0.063084,
+        "checkpoint_ms": 0.507417,
+        "commit_ms": 0.291917,
+        "discovery_ms": 3.8279159999999997,
+        "extract_ms": 0.060875000000000005,
         "hash_ms": 0,
-        "parse_ms": 0.466209,
-        "persist_ms": 0.793167,
-        "process_ms": 13.313583,
+        "parse_ms": 0.472709,
+        "persist_ms": 0.8082919999999999,
+        "process_ms": 13.203291,
+        "prune_ms": 0,
         "read_ms": 0,
-        "scan_hash_ms": 0.732719999999998,
-        "scan_read_ms": 4.690612000000001,
-        "schema_ms": 0.039208,
-        "total_ms": 11.900958
+        "reread_ms": 0.027084,
+        "scan_hash_ms": 0.7114719999999982,
+        "scan_read_ms": 4.546828999999999,
+        "schema_ms": 0.039833,
+        "total_ms": 11.631499999999999
       },
       "verification": {
         "db_files": 300,
@@ -1473,73 +1549,198 @@
   "sync_one_change_summary": {
     "internal_total_ms": {
       "n": 3,
-      "min": 11.324,
-      "median": 11.88,
-      "mean": 11.702,
-      "max": 11.901
+      "min": 11.631,
+      "median": 11.778,
+      "mean": 12.011,
+      "max": 12.622
     },
     "external_wall_ms": {
       "n": 3,
-      "min": 15.528,
-      "median": 16.15,
-      "mean": 15.979,
-      "max": 16.258
+      "min": 16.13,
+      "median": 16.266,
+      "mean": 16.526,
+      "max": 17.182
     },
     "discovery_ms": {
       "n": 3,
-      "min": 3.734,
-      "median": 4.099,
-      "mean": 4.075,
-      "max": 4.393
+      "min": 3.828,
+      "median": 4.101,
+      "mean": 4.029,
+      "max": 4.159
     },
     "scan_read_ms": {
       "n": 3,
-      "min": 4.473,
-      "median": 4.691,
-      "mean": 4.639,
-      "max": 4.753
+      "min": 4.547,
+      "median": 4.578,
+      "mean": 4.793,
+      "max": 5.253
     },
     "scan_hash_ms": {
       "n": 3,
-      "min": 0.694,
-      "median": 0.711,
-      "mean": 0.713,
-      "max": 0.733
+      "min": 0.711,
+      "median": 0.714,
+      "mean": 0.74,
+      "max": 0.796
+    },
+    "reread_ms": {
+      "n": 3,
+      "min": 0.023,
+      "median": 0.026,
+      "mean": 0.026,
+      "max": 0.027
+    },
+    "prune_ms": {
+      "n": 3,
+      "min": 0,
+      "median": 0,
+      "mean": 0,
+      "max": 0
     },
     "parse_ms": {
       "n": 3,
-      "min": 0.461,
-      "median": 0.466,
-      "mean": 0.475,
-      "max": 0.498
+      "min": 0.465,
+      "median": 0.473,
+      "mean": 0.471,
+      "max": 0.476
     },
     "extract_ms": {
       "n": 3,
-      "min": 0.062,
-      "median": 0.063,
-      "mean": 0.064,
-      "max": 0.066
+      "min": 0.059,
+      "median": 0.059,
+      "mean": 0.059,
+      "max": 0.061
     },
     "persist_ms": {
       "n": 3,
-      "min": 0.674,
-      "median": 0.776,
-      "mean": 0.748,
-      "max": 0.793
+      "min": 0.66,
+      "median": 0.808,
+      "mean": 0.77,
+      "max": 0.841
     },
     "commit_ms": {
       "n": 3,
-      "min": 0.216,
-      "median": 0.238,
-      "mean": 0.233,
-      "max": 0.244
+      "min": 0.212,
+      "median": 0.242,
+      "mean": 0.249,
+      "max": 0.292
     },
     "peak_rss_bytes": {
       "n": 3,
-      "min": 7618560,
-      "median": 7651328,
-      "mean": 7700480,
-      "max": 7831552
+      "min": 7815168,
+      "median": 7864320,
+      "mean": 7858858.667,
+      "max": 7897088
+    }
+  },
+  "sync_delete_run": {
+    "run": 0,
+    "target": "src/session/__tests__/journal-compact-cap.test.ts",
+    "target_bytes": 6820,
+    "external_wall_ms": 16.027,
+    "by_kind": {},
+    "changed_files": 0,
+    "changed_paths": [],
+    "corpus": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/corpus",
+    "db": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/cold-4.db",
+    "db_size_after_checkpoint": {
+      "main_bytes": 692224,
+      "shm_bytes": 32768,
+      "wal_bytes": 0
+    },
+    "db_size_before_checkpoint": {
+      "main_bytes": 692224,
+      "shm_bytes": 32768,
+      "wal_bytes": 41232
+    },
+    "deleted_files": 1,
+    "deleted_paths": ["src/session/__tests__/journal-compact-cap.test.ts"],
+    "deleted_symbols": 1,
+    "mode": "sync",
+    "parse_error_files": 0,
+    "parse_error_paths": [],
+    "peak_rss_bytes": 6111232,
+    "reread_hash_mismatches": 0,
+    "scanned_files": 299,
+    "symbol_count": 0,
+    "timings_ms": {
+      "checkpoint_ms": 0.36279100000000003,
+      "commit_ms": 0.17529199999999998,
+      "discovery_ms": 4.502708,
+      "extract_ms": 0,
+      "hash_ms": 0,
+      "parse_ms": 0,
+      "persist_ms": 0,
+      "process_ms": 13.030209,
+      "prune_ms": 0.234084,
+      "read_ms": 0,
+      "reread_ms": 0,
+      "scan_hash_ms": 0.7130369999999993,
+      "scan_read_ms": 4.997329999999998,
+      "schema_ms": 0.038666,
+      "total_ms": 11.343125
+    },
+    "verification": {
+      "db_files": 299,
+      "db_fts_rows": 1557,
+      "db_symbols": 1557,
+      "fts_probe_hits": 2,
+      "fts_probe_name": "experimental_client",
+      "quick_check": "ok",
+      "sqlite_version": "3.55.0"
+    }
+  },
+  "sync_delete_followup_run": {
+    "external_wall_ms": 15.679,
+    "by_kind": {},
+    "changed_files": 0,
+    "changed_paths": [],
+    "corpus": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/corpus",
+    "db": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/cold-4.db",
+    "db_size_after_checkpoint": {
+      "main_bytes": 692224,
+      "shm_bytes": 32768,
+      "wal_bytes": 0
+    },
+    "db_size_before_checkpoint": {
+      "main_bytes": 692224,
+      "shm_bytes": 32768,
+      "wal_bytes": 0
+    },
+    "deleted_files": 0,
+    "deleted_paths": [],
+    "deleted_symbols": 0,
+    "mode": "sync",
+    "parse_error_files": 0,
+    "parse_error_paths": [],
+    "peak_rss_bytes": 5980160,
+    "reread_hash_mismatches": 0,
+    "scanned_files": 299,
+    "symbol_count": 0,
+    "timings_ms": {
+      "checkpoint_ms": 0.028,
+      "commit_ms": 0,
+      "discovery_ms": 4.689292,
+      "extract_ms": 0,
+      "hash_ms": 0,
+      "parse_ms": 0,
+      "persist_ms": 0,
+      "process_ms": 12.451291,
+      "prune_ms": 0,
+      "read_ms": 0,
+      "reread_ms": 0,
+      "scan_hash_ms": 0.7180009999999992,
+      "scan_read_ms": 5.042498,
+      "schema_ms": 0.038292,
+      "total_ms": 11.161208
+    },
+    "verification": {
+      "db_files": 299,
+      "db_fts_rows": 1557,
+      "db_symbols": 1557,
+      "fts_probe_hits": 2,
+      "fts_probe_name": "experimental_client",
+      "quick_check": "ok",
+      "sqlite_version": "3.55.0"
     }
   },
   "full_src": {
@@ -1548,7 +1749,7 @@
     "runs": [
       {
         "run": 0,
-        "external_wall_ms": 649.386,
+        "external_wall_ms": 697.392,
         "by_kind": {
           "class": 326,
           "function": 4680,
@@ -1562,8 +1763,8 @@
             "symbols": 7532
           }
         },
-        "corpus": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/full-src",
-        "db": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/full-src-0.db",
+        "corpus": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/full-src",
+        "db": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/full-src-0.db",
         "db_size_after_checkpoint": {
           "main_bytes": 3121152,
           "shm_bytes": 32768,
@@ -1592,23 +1793,25 @@
           "src/tools/navigation/__tests__/get-symbol-integrity.test.ts",
           "src/tools/navigation/__tests__/zero-index-symlinks.test.ts"
         ],
-        "peak_rss_bytes": 16252928,
+        "peak_rss_bytes": 16318464,
         "symbol_count": 7532,
         "symbol_id_collisions": 35,
         "timings_ms": {
-          "checkpoint_ms": 3.79625,
-          "commit_ms": 3.281209,
-          "discovery_ms": 7.993958000000001,
-          "extract_ms": 60.374692999999965,
-          "hash_ms": 3.8726700000000003,
-          "parse_ms": 429.925341,
-          "persist_ms": 72.84579399999994,
-          "process_ms": 646.1805,
-          "read_ms": 29.984996999999957,
+          "checkpoint_ms": 3.8355,
+          "commit_ms": 3.42,
+          "discovery_ms": 5.828749999999999,
+          "extract_ms": 63.655087000000016,
+          "hash_ms": 4.095749999999993,
+          "parse_ms": 459.76979099999863,
+          "persist_ms": 84.23029799999992,
+          "process_ms": 693.5766249999999,
+          "prune_ms": 0,
+          "read_ms": 31.02133799999996,
+          "reread_ms": 0,
           "scan_hash_ms": 0,
           "scan_read_ms": 0,
-          "schema_ms": 0.896958,
-          "total_ms": 638.269792
+          "schema_ms": 0.762792,
+          "total_ms": 685.651959
         },
         "total_bytes": 11670524,
         "verification": {
@@ -1623,7 +1826,7 @@
       },
       {
         "run": 1,
-        "external_wall_ms": 647.89,
+        "external_wall_ms": 683.172,
         "by_kind": {
           "class": 326,
           "function": 4680,
@@ -1637,8 +1840,8 @@
             "symbols": 7532
           }
         },
-        "corpus": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/full-src",
-        "db": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/full-src-1.db",
+        "corpus": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/full-src",
+        "db": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/full-src-1.db",
         "db_size_after_checkpoint": {
           "main_bytes": 3121152,
           "shm_bytes": 32768,
@@ -1667,23 +1870,25 @@
           "src/tools/navigation/__tests__/get-symbol-integrity.test.ts",
           "src/tools/navigation/__tests__/zero-index-symlinks.test.ts"
         ],
-        "peak_rss_bytes": 16367616,
+        "peak_rss_bytes": 15990784,
         "symbol_count": 7532,
         "symbol_id_collisions": 35,
         "timings_ms": {
-          "checkpoint_ms": 4.209417,
-          "commit_ms": 3.497084,
-          "discovery_ms": 4.769042000000001,
-          "extract_ms": 60.658398000000105,
-          "hash_ms": 3.9268330000000002,
-          "parse_ms": 434.3928359999992,
-          "persist_ms": 74.93564199999997,
-          "process_ms": 644.7704170000001,
-          "read_ms": 24.925713999999978,
+          "checkpoint_ms": 4.296083,
+          "commit_ms": 3.866583,
+          "discovery_ms": 5.2293330000000005,
+          "extract_ms": 61.73454000000002,
+          "hash_ms": 4.069796999999996,
+          "parse_ms": 454.3913649999995,
+          "persist_ms": 82.03181700000012,
+          "process_ms": 679.97325,
+          "prune_ms": 0,
+          "read_ms": 27.73383999999995,
+          "reread_ms": 0,
           "scan_hash_ms": 0,
           "scan_read_ms": 0,
-          "schema_ms": 0.6401669999999999,
-          "total_ms": 636.5150000000001
+          "schema_ms": 0.676458,
+          "total_ms": 671.18575
         },
         "total_bytes": 11670524,
         "verification": {
@@ -1698,7 +1903,7 @@
       },
       {
         "run": 2,
-        "external_wall_ms": 651.804,
+        "external_wall_ms": 676.468,
         "by_kind": {
           "class": 326,
           "function": 4680,
@@ -1712,8 +1917,8 @@
             "symbols": 7532
           }
         },
-        "corpus": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/full-src",
-        "db": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-wjfGqy/full-src-2.db",
+        "corpus": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/full-src",
+        "db": "/var/folders/dz/nm8fcym10f19kp7lh6xl9y2h0000gn/T/rust-parse-poc-bench-3L5rjD/full-src-2.db",
         "db_size_after_checkpoint": {
           "main_bytes": 3121152,
           "shm_bytes": 32768,
@@ -1742,23 +1947,25 @@
           "src/tools/navigation/__tests__/get-symbol-integrity.test.ts",
           "src/tools/navigation/__tests__/zero-index-symlinks.test.ts"
         ],
-        "peak_rss_bytes": 16515072,
+        "peak_rss_bytes": 16056320,
         "symbol_count": 7532,
         "symbol_id_collisions": 35,
         "timings_ms": {
-          "checkpoint_ms": 4.622375,
-          "commit_ms": 3.522208,
-          "discovery_ms": 5.037875,
-          "extract_ms": 61.35017699999996,
-          "hash_ms": 3.924078999999993,
-          "parse_ms": 436.7534809999999,
-          "persist_ms": 75.26641900000008,
-          "process_ms": 648.5226250000001,
-          "read_ms": 24.132322999999996,
+          "checkpoint_ms": 3.545334,
+          "commit_ms": 3.883,
+          "discovery_ms": 5.513541,
+          "extract_ms": 61.16938699999994,
+          "hash_ms": 4.023777999999997,
+          "parse_ms": 449.81005300000015,
+          "persist_ms": 81.33133600000008,
+          "process_ms": 673.2452089999999,
+          "prune_ms": 0,
+          "read_ms": 28.190114000000005,
+          "reread_ms": 0,
           "scan_hash_ms": 0,
           "scan_read_ms": 0,
-          "schema_ms": 0.6427499999999999,
-          "total_ms": 639.835292
+          "schema_ms": 0.7051660000000001,
+          "total_ms": 665.393042
         },
         "total_bytes": 11670524,
         "verification": {
@@ -1775,94 +1982,94 @@
     "summary": {
       "internal_total_ms": {
         "n": 3,
-        "min": 636.515,
-        "median": 638.27,
-        "mean": 638.207,
-        "max": 639.835
+        "min": 665.393,
+        "median": 671.186,
+        "mean": 674.077,
+        "max": 685.652
       },
       "internal_process_ms": {
         "n": 3,
-        "min": 644.77,
-        "median": 646.181,
-        "mean": 646.491,
-        "max": 648.523
+        "min": 673.245,
+        "median": 679.973,
+        "mean": 682.265,
+        "max": 693.577
       },
       "external_wall_ms": {
         "n": 3,
-        "min": 647.89,
-        "median": 649.386,
-        "mean": 649.693,
-        "max": 651.804
+        "min": 676.468,
+        "median": 683.172,
+        "mean": 685.677,
+        "max": 697.392
       },
       "discovery_ms": {
         "n": 3,
-        "min": 4.769,
-        "median": 5.038,
-        "mean": 5.934,
-        "max": 7.994
+        "min": 5.229,
+        "median": 5.514,
+        "mean": 5.524,
+        "max": 5.829
       },
       "schema_ms": {
         "n": 3,
-        "min": 0.64,
-        "median": 0.643,
-        "mean": 0.727,
-        "max": 0.897
+        "min": 0.676,
+        "median": 0.705,
+        "mean": 0.715,
+        "max": 0.763
       },
       "read_ms": {
         "n": 3,
-        "min": 24.132,
-        "median": 24.926,
-        "mean": 26.348,
-        "max": 29.985
+        "min": 27.734,
+        "median": 28.19,
+        "mean": 28.982,
+        "max": 31.021
       },
       "hash_ms": {
         "n": 3,
-        "min": 3.873,
-        "median": 3.924,
-        "mean": 3.908,
-        "max": 3.927
+        "min": 4.024,
+        "median": 4.07,
+        "mean": 4.063,
+        "max": 4.096
       },
       "parse_ms": {
         "n": 3,
-        "min": 429.925,
-        "median": 434.393,
-        "mean": 433.691,
-        "max": 436.753
+        "min": 449.81,
+        "median": 454.391,
+        "mean": 454.657,
+        "max": 459.77
       },
       "extract_ms": {
         "n": 3,
-        "min": 60.375,
-        "median": 60.658,
-        "mean": 60.794,
-        "max": 61.35
+        "min": 61.169,
+        "median": 61.735,
+        "mean": 62.186,
+        "max": 63.655
       },
       "persist_ms": {
         "n": 3,
-        "min": 72.846,
-        "median": 74.936,
-        "mean": 74.349,
-        "max": 75.266
+        "min": 81.331,
+        "median": 82.032,
+        "mean": 82.531,
+        "max": 84.23
       },
       "commit_ms": {
         "n": 3,
-        "min": 3.281,
-        "median": 3.497,
-        "mean": 3.434,
-        "max": 3.522
+        "min": 3.42,
+        "median": 3.867,
+        "mean": 3.723,
+        "max": 3.883
       },
       "checkpoint_ms": {
         "n": 3,
-        "min": 3.796,
-        "median": 4.209,
-        "mean": 4.209,
-        "max": 4.622
+        "min": 3.545,
+        "median": 3.836,
+        "mean": 3.892,
+        "max": 4.296
       },
       "peak_rss_bytes": {
         "n": 3,
-        "min": 16252928,
-        "median": 16367616,
-        "mean": 16378538.667,
-        "max": 16515072
+        "min": 15990784,
+        "median": 16056320,
+        "mean": 16121856,
+        "max": 16318464
       },
       "db_main_bytes": {
         "n": 3,
