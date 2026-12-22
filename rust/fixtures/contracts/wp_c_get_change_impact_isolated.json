@@ -1,0 +1,64 @@
+{
+  "_hints": [
+    {
+      "args": {
+        "symbol_id": "<symbol>"
+      },
+      "tool": "check_rename",
+      "why": "Verify rename is safe across all usages"
+    }
+  ],
+  "_methodology": {
+    "algorithm": "reverse_dependency_graph_bfs",
+    "confidence_formula": "medium — BFS over reverse dependency edges gives the static blast radius; co-change couplings add hidden runtime coupling. Dynamic requires/imports and runtime DI bindings are not traced.",
+    "limitations": [
+      "dynamic require() / import() calls not resolved",
+      "runtime dependency injection bindings not traversed",
+      "transitive depth capped — very deep chains may be truncated",
+      "co-change signal requires git history; absent in fresh repos"
+    ],
+    "signals": [
+      "static import/export edges from the dependency graph",
+      "co-change pairs from git history (temporal coupling)",
+      "breaking-change detection via exported-symbol comparison"
+    ]
+  },
+  "affectedTests": {
+    "files": [],
+    "total": 0
+  },
+  "dependents": [],
+  "empty_result_note": "Only 8 typescript call edges indexed — too few to read this zero as proof of no callers.",
+  "resolution_tiers": {
+    "ast_inferred": 0,
+    "ast_resolved": 0,
+    "lsp_resolved": 0,
+    "scip_resolved": 0,
+    "text_matched": 0
+  },
+  "risk": {
+    "level": "low",
+    "maxComplexity": 0,
+    "mitigations": [],
+    "publicApiBreaking": false,
+    "score": 0,
+    "untestedRatio": 0
+  },
+  "summary": {
+    "crossBoundary": false,
+    "highComplexityDependents": 0,
+    "maxDepth": 0,
+    "publicApiAffected": 0,
+    "sentence": "No dependents found.",
+    "totalFiles": 0,
+    "totalSymbols": 0,
+    "untestedDependents": 0
+  },
+  "target": {
+    "kind": "function",
+    "path": "src/utils/format.ts",
+    "symbolId": "src/utils/format.ts::clamp#function",
+    "symbolName": "clamp"
+  },
+  "totalAffected": 0
+}

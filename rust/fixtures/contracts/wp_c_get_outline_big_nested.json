@@ -1,0 +1,67 @@
+{
+  "_freshness": "fresh",
+  "_meta": {
+    "confidence": 0.8,
+    "confidence_signals": {
+      "freshness": 1,
+      "identity_match": 0,
+      "top1_strength": 1,
+      "top_gap": 1
+    },
+    "freshness": {
+      "edited_uncommitted": 0,
+      "fresh": 1,
+      "repo_is_stale": false,
+      "stale_index": 0
+    }
+  },
+  "language": "typescript",
+  "path": "src/big.ts",
+  "symbols": [
+    {
+      "fqn": "processBatch",
+      "kind": "function",
+      "lineEnd": 127,
+      "lineStart": 1,
+      "name": "processBatch",
+      "signature": "function processBatch(items: string[]): string[]",
+      "symbolId": "src/big.ts::processBatch#function"
+    },
+    {
+      "depth": 1,
+      "kind": "function_expression",
+      "lineEnd": 1,
+      "lineStart": 1,
+      "name": "<anonymous>",
+      "parentId": "src/big.ts::processBatch#function",
+      "symbolId": "src/big.ts::processBatch#function::nested@1"
+    },
+    {
+      "depth": 1,
+      "kind": "arrow_function",
+      "lineEnd": 6,
+      "lineStart": 3,
+      "name": "mapItem",
+      "parentId": "src/big.ts::processBatch#function",
+      "symbolId": "src/big.ts::processBatch#function::nested@3"
+    },
+    {
+      "depth": 1,
+      "kind": "function",
+      "lineEnd": 13,
+      "lineStart": 7,
+      "name": "flushAll",
+      "parentId": "src/big.ts::processBatch#function",
+      "symbolId": "src/big.ts::processBatch#function::nested@7"
+    },
+    {
+      "depth": 2,
+      "kind": "function_expression",
+      "lineEnd": 7,
+      "lineStart": 7,
+      "name": "<anonymous>",
+      "parentId": "src/big.ts::processBatch#function",
+      "symbolId": "src/big.ts::processBatch#function::nested@7"
+    }
+  ]
+}

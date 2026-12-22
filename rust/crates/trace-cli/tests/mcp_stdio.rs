@@ -266,7 +266,14 @@ fn mcp_stdio_session_against_real_binary() {
         .iter()
         .map(|t| t["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, vec!["get_outline", "get_symbol", "search"]);
+    assert!(names.starts_with(&["get_outline", "get_symbol", "search"]));
+    assert!(names.contains(&"get_related_symbols"));
+    assert!(names.contains(&"get_change_impact"));
+    assert!(names.contains(&"get_context_bundle"));
+    assert!(names.contains(&"get_task_context"));
+    assert!(names.contains(&"get_changed_symbols"));
+    assert!(names.contains(&"get_type_hierarchy"));
+    assert!(names.contains(&"get_implementations"));
     assert_eq!(tools["result"], read_contract_json("tools_list.json"));
 
     // 4. tools/call get_outline → matches contract snapshot.
