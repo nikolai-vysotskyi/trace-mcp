@@ -210,6 +210,14 @@ function selectedEntries(argv: readonly string[]): readonly LazyCommandEntry[] {
   return LAZY_COMMANDS;
 }
 
+/**
+ * Primary command key of every lazy module group selected for `argv`.
+ * Exposed for unit tests/diagnostics; does not import any command module.
+ */
+export function selectedLazyCommandKeys(argv: readonly string[]): string[] {
+  return selectedEntries(argv).map((entry) => entry.names[0] ?? '');
+}
+
 /** Load and return only the commands needed for `argv`, in registration order. */
 export async function loadLazyCommands(argv: readonly string[]): Promise<Command[]> {
   const selected = new Set(selectedEntries(argv));
