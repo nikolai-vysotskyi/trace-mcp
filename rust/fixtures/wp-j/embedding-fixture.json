@@ -1,0 +1,40 @@
+{
+  "description": "WP-J embedding fixture: three symbols and the exact embedding text built by the TS buildEmbeddingText compatibility contract.",
+  "model": "mock-model",
+  "dimensions": 3,
+  "provider": "mock",
+  "symbols": [
+    {
+      "id": 1,
+      "symbol_id": "sym-1",
+      "name": "Foo",
+      "kind": "class",
+      "fqn": "App.Foo",
+      "signature": "class Foo {}",
+      "summary": "Foo class"
+    },
+    {
+      "id": 2,
+      "symbol_id": "sym-2",
+      "name": "Bar",
+      "kind": "function",
+      "fqn": null,
+      "signature": null,
+      "summary": "Bar summary"
+    },
+    {
+      "id": 3,
+      "symbol_id": "sym-3",
+      "name": "Baz",
+      "kind": "method",
+      "fqn": "App.Baz",
+      "signature": "baz(): void",
+      "summary": null
+    }
+  ],
+  "expected_texts": [
+    "class App.Foo class Foo {} Foo class",
+    "function Bar Bar summary",
+    "method App.Baz baz(): void"
+  ]
+}

@@ -1,0 +1,122 @@
+{
+  "breaker_state": {
+    "json": "{\"disabledUntilMs\":1700000600000,\"consecutiveFailures\":2,\"lastFailureAt\":1700000000000,\"lastError\":\"backend down\"}",
+    "value": {
+      "consecutiveFailures": 2,
+      "disabledUntilMs": 1700000600000,
+      "lastError": "backend down",
+      "lastFailureAt": 1700000000000
+    }
+  },
+  "embedding_blob": {
+    "bytes": 16,
+    "hex": "CDCCCC3DCDCC4C3E9A99993ECDCCCC3E",
+    "roundtrip": [
+      0.10000000149011612,
+      0.20000000298023224,
+      0.30000001192092896,
+      0.4000000059604645
+    ]
+  },
+  "embedding_texts": [
+    {
+      "symbol_id": "sym-1",
+      "text": "class App.Foo class Foo {} Foo class"
+    },
+    {
+      "symbol_id": "sym-2",
+      "text": "function Bar Bar summary"
+    },
+    {
+      "symbol_id": "sym-3",
+      "text": "method App.Baz baz(): void"
+    }
+  ],
+  "inference_cache": {
+    "budget_100_key": "e875cd6e9d87a42dea36992078608a76c1f7686268da36cf00f5d0d038057d17",
+    "legacy_key": "231febd78820075a09f6257f78d22427a25bb78858044f18e4bcdd3fb4591ca3",
+    "prompt_hash": "7ed65932e8020d4d9f9f6a3685dd16ea62b9bd0477726edcf734750de827e343"
+  },
+  "safe_identifiers": {
+    "accepted": [
+      {
+        "name": "vec_symbol_embeddings",
+        "safe": true
+      },
+      {
+        "name": "_foo_123",
+        "safe": true
+      },
+      {
+        "name": "a",
+        "safe": true
+      }
+    ],
+    "rejected": [
+      {
+        "name": "x; DROP TABLE users; --",
+        "safe": false
+      },
+      {
+        "name": "x` DROP TABLE users --",
+        "safe": false
+      },
+      {
+        "name": "x\"; DROP TABLE users; --",
+        "safe": false
+      },
+      {
+        "name": "x' OR '1'='1",
+        "safe": false
+      },
+      {
+        "name": "has space",
+        "safe": false
+      },
+      {
+        "name": "has\"quote",
+        "safe": false
+      },
+      {
+        "name": "1leading_digit",
+        "safe": false
+      },
+      {
+        "name": "",
+        "safe": false
+      }
+    ]
+  },
+  "vec_rebuild": [
+    {
+      "live": 100,
+      "orphans": 0,
+      "rebuild": false
+    },
+    {
+      "live": 0,
+      "orphans": 999,
+      "rebuild": false
+    },
+    {
+      "live": 0,
+      "orphans": 1000,
+      "rebuild": true
+    },
+    {
+      "live": 3999,
+      "orphans": 1000,
+      "rebuild": true
+    },
+    {
+      "live": 4001,
+      "orphans": 1000,
+      "rebuild": false
+    },
+    {
+      "live": 4500,
+      "orphans": 1500,
+      "rebuild": true
+    }
+  ]
+}
