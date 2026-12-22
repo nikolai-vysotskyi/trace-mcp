@@ -13,6 +13,7 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -92,26 +93,32 @@ fn process_is_alive(pid: u32) -> bool {
     }
 }
 
-fn system_hostname() -> String {
-    #[cfg(unix)]
-    {
-        let mut buf = [0u8; 256];
-        let rc = unsafe { libc::gethostname(buf.as_mut_ptr() as *mut libc::c_char, buf.len()) };
-        if rc == 0 {
-            let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
-            if let Ok(name) = std::str::from_utf8(&buf[..end]) {
-                let name = name.trim();
-                if !name.is_empty() {
-                    return name.to_string();
+fn system_hostname() -> &'static str {
+    static HOSTNAME: OnceLock<String> = OnceLock::new();
+    HOSTNAME
+        .get_or_init(|| {
+            #[cfg(unix)]
+            {
+                let mut buf = [0u8; 256];
+                let rc =
+                    unsafe { libc::gethostname(buf.as_mut_ptr() as *mut libc::c_char, buf.len()) };
+                if rc == 0 {
+                    let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+                    if let Ok(name) = std::str::from_utf8(&buf[..end]) {
+                        let name = name.trim();
+                        if !name.is_empty() {
+                            return name.to_string();
+                        }
+                    }
                 }
             }
-        }
-    }
-    std::env::var("HOSTNAME")
-        .or_else(|_| std::env::var("COMPUTERNAME"))
-        .ok()
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| "localhost".to_string())
+            std::env::var("HOSTNAME")
+                .or_else(|_| std::env::var("COMPUTERNAME"))
+                .ok()
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| "localhost".to_string())
+        })
+        .as_str()
 }
 
 fn read_lock_holder(file_path: &Path) -> Option<LockHolder> {
@@ -141,7 +148,7 @@ pub fn acquire_lock(lock_dir: &Path, name: &str, op: &str) -> Result<LockHandle,
         let payload = LockHolder {
             pid: std::process::id(),
             started_at: now_ms(),
-            hostname: hostname.clone(),
+            hostname: hostname.to_string(),
             op: op.to_string(),
             stack: None,
         };
@@ -155,7 +162,8 @@ pub fn acquire_lock(lock_dir: &Path, name: &str, op: &str) -> Result<LockHandle,
             let mut file = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
             let rendered = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".into());
             file.write_all(rendered.as_bytes())?;
-            let _ = file.sync_all();
+            // The payload is an advisory ephemeral claim; a crash can leave a
+            // truncated file which stale recovery already treats as reclaimable.
             Ok(())
         })();
         if let Err(err) = write_result {
@@ -562,7 +570,7 @@ mod tests {
             &LockHolder {
                 pid: 2_000_000_000,
                 started_at: now_ms(),
-                hostname: system_hostname(),
+                hostname: system_hostname().to_string(),
                 op: "reindex".into(),
                 stack: None,
             },

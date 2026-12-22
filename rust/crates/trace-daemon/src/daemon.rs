@@ -11,9 +11,15 @@
 //! 5. graceful shutdown: stop accepting, close SSE, wait for in-flight
 //!    handlers/reindex jobs (2 s grace), release DB holders, remove pid file.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::io::Write;
+#[cfg(unix)]
+use std::os::unix::io::RawFd;
+#[cfg(unix)]
+use std::os::unix::net::UnixStream;
+#[cfg(not(unix))]
+type RawFd = i32;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -41,10 +47,10 @@ use crate::time::{iso8601_now, now_ms};
 pub const DEFAULT_DAEMON_PORT: u16 = 3741;
 /// How long shutdown waits for in-flight requests / background jobs.
 pub const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
-/// Per-connection read buffer. Request lines are still capped at the HTTP
-/// header limits in `http`, so a small buffer keeps one-request connections
-/// from allocating 64 KiB just to read a `/health` line.
-const REQUEST_READ_BUFFER_BYTES: usize = 8 * 1024;
+/// How many finished connection workers stay warm for the next request.
+const MAX_IDLE_CONN_WORKERS: usize = 2;
+/// How long a warm connection worker waits for another request before exiting.
+const CONN_IDLE_KEEPALIVE: Duration = Duration::from_secs(5);
 
 /// Default daemon port: `$TRACE_MCP_DAEMON_PORT` when it parses as u16, else 3741.
 pub fn default_daemon_port() -> u16 {
@@ -501,7 +507,7 @@ pub(crate) struct State {
     pub(crate) config: DaemonConfig,
     pub(crate) registry: RegistryStore,
     pub(crate) runtimes: RwLock<HashMap<String, Arc<ProjectRuntime>>>,
-    pub(crate) sessions: Mutex<HashMap<String, Arc<Session>>>,
+    pub(crate) sessions: RwLock<HashMap<String, Arc<Session>>>,
     pub(crate) clients: Mutex<Vec<ClientEntry>>,
     pub(crate) events: EventBus,
     pub(crate) shutting_down: AtomicBool,
@@ -520,6 +526,73 @@ pub(crate) struct State {
     /// roots are refused until deletion finishes so a replacement runtime
     /// cannot race artifact cleanup.
     deleting: Mutex<HashSet<String>>,
+    deleting_active: AtomicBool,
+    /// Reusable connection workers (idle keepalive + dynamic growth).
+    conn_pool: ConnPool,
+    /// Shutdown wake pipe so the accept loop and SSE readers sleep instead of
+    /// polling while the daemon is idle.
+    wake: ShutdownWake,
+}
+
+struct ConnJob {
+    stream: TcpStream,
+    peer: SocketAddr,
+    _guard: ActiveGuard,
+}
+
+struct ConnPoolState {
+    queue: VecDeque<ConnJob>,
+    idle: usize,
+    workers: usize,
+}
+
+struct ConnPool {
+    state: Mutex<ConnPoolState>,
+    cv: Condvar,
+}
+
+struct ShutdownWake {
+    #[cfg(unix)]
+    read: UnixStream,
+    #[cfg(unix)]
+    write: UnixStream,
+}
+
+impl ShutdownWake {
+    fn new() -> Self {
+        #[cfg(unix)]
+        {
+            let (read, write) = UnixStream::pair().expect("create daemon wake pipe");
+            let _ = read.set_nonblocking(true);
+            let _ = write.set_nonblocking(true);
+            Self { read, write }
+        }
+        #[cfg(not(unix))]
+        {
+            Self {}
+        }
+    }
+
+    fn wake(&self) {
+        #[cfg(unix)]
+        {
+            use std::io::Write as _;
+            let mut write = &self.write;
+            let _ = write.write(&[1u8]);
+        }
+    }
+
+    fn fd(&self) -> Option<RawFd> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::io::AsRawFd;
+            Some(self.read.as_raw_fd())
+        }
+        #[cfg(not(unix))]
+        {
+            None
+        }
+    }
 }
 
 /// RAII tombstone for one project deletion; clears on drop.
@@ -530,11 +603,15 @@ pub(crate) struct DeletingGuard {
 
 impl Drop for DeletingGuard {
     fn drop(&mut self) {
-        self.state
+        let mut guard = self
+            .state
             .deleting
             .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&self.root);
+            .unwrap_or_else(|e| e.into_inner());
+        guard.remove(&self.root);
+        self.state
+            .deleting_active
+            .store(!guard.is_empty(), Ordering::Release);
     }
 }
 
@@ -549,7 +626,7 @@ impl State {
             config,
             registry,
             runtimes: RwLock::new(HashMap::new()),
-            sessions: Mutex::new(HashMap::new()),
+            sessions: RwLock::new(HashMap::new()),
             clients: Mutex::new(Vec::new()),
             events: EventBus::new(),
             shutting_down: AtomicBool::new(false),
@@ -563,6 +640,16 @@ impl State {
             accept_thread: Mutex::new(None),
             bootstrap_thread: Mutex::new(None),
             deleting: Mutex::new(HashSet::new()),
+            deleting_active: AtomicBool::new(false),
+            conn_pool: ConnPool {
+                state: Mutex::new(ConnPoolState {
+                    queue: VecDeque::new(),
+                    idle: 0,
+                    workers: 0,
+                }),
+                cv: Condvar::new(),
+            },
+            wake: ShutdownWake::new(),
         }
     }
 
@@ -650,13 +737,10 @@ impl State {
 
     /// True when `root` (or its alias) is inside an in-progress deletion.
     pub(crate) fn is_project_deleting(&self, root: &str) -> bool {
-        // Fast path: deletions are rare, avoid path normalisation and
-        // canonicalize syscalls on every request when no deletion is active.
-        {
-            let guard = self.deleting.lock().unwrap_or_else(|e| e.into_inner());
-            if guard.is_empty() {
-                return false;
-            }
+        // Fast path: deletions are rare, avoid a mutex and path normalisation
+        // syscalls on every request when no deletion is active.
+        if !self.deleting_active.load(Ordering::Acquire) {
+            return false;
         }
         let target = normalize_abs(Path::new(root));
         let target_str = target.to_string_lossy();
@@ -683,10 +767,11 @@ impl State {
     /// Start a project deletion tombstone (cleared when the guard drops).
     pub(crate) fn begin_project_delete(self: &Arc<Self>, root: &str) -> DeletingGuard {
         let key = self.effective_root(root);
-        self.deleting
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(key.clone());
+        {
+            let mut guard = self.deleting.lock().unwrap_or_else(|e| e.into_inner());
+            guard.insert(key.clone());
+            self.deleting_active.store(true, Ordering::Release);
+        }
         DeletingGuard {
             state: Arc::clone(self),
             root: key,
@@ -910,36 +995,29 @@ impl State {
 
     pub(crate) fn session_get(&self, id: &str) -> Option<Arc<Session>> {
         self.sessions
-            .lock()
+            .read()
             .unwrap_or_else(|e| e.into_inner())
             .get(id)
             .cloned()
     }
 
-    pub(crate) fn has_session(&self, id: &str) -> bool {
-        self.sessions
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .contains_key(id)
-    }
-
     pub(crate) fn session_insert(&self, session: Arc<Session>) {
         self.sessions
-            .lock()
+            .write()
             .unwrap_or_else(|e| e.into_inner())
             .insert(session.id.clone(), session);
     }
 
     fn session_remove(&self, id: &str) -> Option<Arc<Session>> {
         self.sessions
-            .lock()
+            .write()
             .unwrap_or_else(|e| e.into_inner())
             .remove(id)
     }
 
     pub(crate) fn sessions_snapshot(&self) -> Vec<Arc<Session>> {
         self.sessions
-            .lock()
+            .read()
             .unwrap_or_else(|e| e.into_inner())
             .values()
             .cloned()
@@ -963,6 +1041,27 @@ impl State {
             }));
         }
         Some(session)
+    }
+
+    /// Milliseconds until the next scheduled session sweep (0 = due now).
+    fn next_sweep_timeout_ms(&self) -> i32 {
+        let elapsed_ms = self.started_at.elapsed().as_millis() as u64;
+        let interval_ms = self.config.session_sweep_interval.as_millis() as u64;
+        if interval_ms == 0 {
+            return 0;
+        }
+        let last = self.sweep_last_ms.load(Ordering::Relaxed);
+        let next = last.saturating_add(interval_ms);
+        if elapsed_ms >= next {
+            0
+        } else {
+            (next - elapsed_ms).min(i32::MAX as u64) as i32
+        }
+    }
+
+    /// Wake fd used by SSE/accept loops to observe shutdown without polling.
+    pub(crate) fn wake_fd(&self) -> Option<RawFd> {
+        self.wake.fd()
     }
 
     fn maybe_sweep_sessions(self: &Arc<Self>) {
@@ -1099,9 +1198,11 @@ impl Daemon {
     }
 
     /// Wait until SIGINT/SIGTERM/SIGHUP (or an external shutdown) occurs and
-    /// return the reason label.
+    /// return the reason label. Blocks on the wake pipe instead of polling.
     pub fn wait_for_shutdown(&self) -> &'static str {
         crate::signals::install_signal_handlers();
+        let wake_fd = self.state.wake.fd();
+        let signal_fd = crate::signals::signal_wake_fd();
         loop {
             if self.state.shutting_down() {
                 return "shutdown";
@@ -1109,7 +1210,7 @@ impl Daemon {
             if let Some(name) = crate::signals::take_shutdown_signal() {
                 return name;
             }
-            thread::sleep(Duration::from_millis(20));
+            wait_for_wake(wake_fd, signal_fd);
         }
     }
 
@@ -1131,6 +1232,16 @@ impl State {
             return;
         }
         eprintln!("trace-daemon: shutting down ({reason})");
+        // Wake the accept loop / shutdown waiters and retire idle workers.
+        self.wake.wake();
+        {
+            let _guard = self
+                .conn_pool
+                .state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            self.conn_pool.cv.notify_all();
+        }
         // Wake SSE loops (receivers observe channel disconnect).
         self.events.close();
         // Stop accepting new connections.
@@ -1176,7 +1287,7 @@ impl State {
             runtime.release_holder();
         }
         self.sessions
-            .lock()
+            .write()
             .unwrap_or_else(|e| e.into_inner())
             .clear();
         self.clients
@@ -1275,40 +1386,100 @@ fn bootstrap(state: Arc<State>) {
     state.startup_complete.store(true, Ordering::SeqCst);
 }
 
-/// Wait up to `timeout_ms` for the listener to become readable. Polling wakes
-/// immediately for incoming connections (no accept-loop sleep latency) while
-/// keeping idle wakeups low, and bounds shutdown latency.
+/// Wait for the listener or the shutdown wake fd. Returns true when a new
+/// connection is pending; false on timeout, wake-fd readiness or error.
 #[cfg(unix)]
-fn wait_readable(listener: &TcpListener, timeout_ms: i32) -> bool {
+fn wait_readable_or_wake(listener: &TcpListener, wake_fd: Option<RawFd>, timeout_ms: i32) -> bool {
     use std::os::unix::io::AsRawFd;
-    let mut fd = libc::pollfd {
-        fd: listener.as_raw_fd(),
-        events: libc::POLLIN,
-        revents: 0,
-    };
+    let mut fds = [
+        libc::pollfd {
+            fd: listener.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        },
+        libc::pollfd {
+            fd: wake_fd.unwrap_or(-1),
+            events: libc::POLLIN,
+            revents: 0,
+        },
+    ];
     loop {
-        let rc = unsafe { libc::poll(&mut fd, 1, timeout_ms) };
+        let rc = unsafe { libc::poll(fds.as_mut_ptr(), 2, timeout_ms) };
         if rc < 0 {
             if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
                 continue;
             }
             return false;
         }
-        return rc > 0 && (fd.revents & libc::POLLIN) != 0;
+        if rc == 0 {
+            return false;
+        }
+        return (fds[0].revents & libc::POLLIN) != 0;
     }
 }
 
 #[cfg(not(unix))]
-fn wait_readable(_listener: &TcpListener, _timeout_ms: i32) -> bool {
+fn wait_readable_or_wake(
+    _listener: &TcpListener,
+    _wake_fd: Option<RawFd>,
+    timeout_ms: i32,
+) -> bool {
+    thread::sleep(Duration::from_millis(timeout_ms.clamp(0, 50) as u64));
     true
 }
 
+#[cfg(unix)]
+fn wait_for_wake(wake_fd: Option<RawFd>, signal_fd: Option<RawFd>) {
+    if wake_fd.is_none() && signal_fd.is_none() {
+        thread::sleep(Duration::from_millis(20));
+        return;
+    }
+    let mut fds = [
+        libc::pollfd {
+            fd: wake_fd.unwrap_or(-1),
+            events: libc::POLLIN,
+            revents: 0,
+        },
+        libc::pollfd {
+            fd: signal_fd.unwrap_or(-1),
+            events: libc::POLLIN,
+            revents: 0,
+        },
+    ];
+    loop {
+        let rc = unsafe { libc::poll(fds.as_mut_ptr(), 2, -1) };
+        if rc < 0 {
+            if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            thread::sleep(Duration::from_millis(20));
+            return;
+        }
+        return;
+    }
+}
+
+#[cfg(not(unix))]
+fn wait_for_wake(_wake_fd: Option<RawFd>, _signal_fd: Option<RawFd>) {
+    thread::sleep(Duration::from_millis(20));
+}
+
 fn accept_loop(state: Arc<State>, listener: TcpListener) {
+    let wake_fd = state.wake_fd();
     loop {
         if state.shutting_down() {
             break;
         }
-        if !wait_readable(&listener, 50) {
+        let timeout_ms = state.next_sweep_timeout_ms();
+        if timeout_ms == 0 {
+            state.maybe_sweep_sessions();
+            continue;
+        }
+        let ready = wait_readable_or_wake(&listener, wake_fd, timeout_ms);
+        if state.shutting_down() {
+            break;
+        }
+        if !ready {
             state.maybe_sweep_sessions();
             continue;
         }
@@ -1323,17 +1494,7 @@ fn accept_loop(state: Arc<State>, listener: TcpListener) {
                     break;
                 }
                 let _ = stream.set_nonblocking(false);
-                let guard = state.active.enter();
-                let conn_state = Arc::clone(&state);
-                let spawned = thread::Builder::new()
-                    .name("trace-daemon-conn".into())
-                    .spawn(move || {
-                        let _guard = guard;
-                        handle_connection(conn_state, stream, peer);
-                    });
-                if let Err(err) = spawned {
-                    eprintln!("trace-daemon: failed to spawn connection thread: {err}");
-                }
+                dispatch_connection(&state, stream, peer);
             }
             Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
                 #[cfg(unix)]
@@ -1352,7 +1513,95 @@ fn accept_loop(state: Arc<State>, listener: TcpListener) {
     }
 }
 
-fn handle_connection(state: Arc<State>, stream: TcpStream, peer: SocketAddr) {
+fn dispatch_connection(state: &Arc<State>, stream: TcpStream, peer: SocketAddr) {
+    let guard = state.active.enter();
+    let job = ConnJob {
+        stream,
+        peer,
+        _guard: guard,
+    };
+    let mut pool = state
+        .conn_pool
+        .state
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    // Only reserve an idle worker that is not already matched to a queued
+    // job. A notified worker keeps `idle` counted until it wakes and takes its
+    // job, so checking `idle > 0` alone would queue several jobs behind one
+    // worker and strand them when it enters a long-lived SSE handler.
+    if pool.idle > pool.queue.len() {
+        pool.queue.push_back(job);
+        state.conn_pool.cv.notify_one();
+        return;
+    }
+    // No unreserved warm worker: spawn before queuing so a spawn failure drops
+    // the job and its active guard cleanly.
+    pool.workers += 1;
+    let worker_state = Arc::clone(state);
+    let spawned = thread::Builder::new()
+        .name("trace-daemon-conn".into())
+        .spawn(move || connection_worker(worker_state));
+    match spawned {
+        Ok(_) => {
+            pool.queue.push_back(job);
+            state.conn_pool.cv.notify_one();
+        }
+        Err(err) => {
+            pool.workers = pool.workers.saturating_sub(1);
+            drop(pool);
+            eprintln!("trace-daemon: failed to spawn connection worker: {err}");
+        }
+    }
+}
+
+fn connection_worker(state: Arc<State>) {
+    loop {
+        let job = {
+            let mut pool = state
+                .conn_pool
+                .state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            loop {
+                if let Some(job) = pool.queue.pop_front() {
+                    break Some(job);
+                }
+                if state.shutting_down() || pool.idle >= MAX_IDLE_CONN_WORKERS {
+                    break None;
+                }
+                pool.idle += 1;
+                let (guard, timeout) = state
+                    .conn_pool
+                    .cv
+                    .wait_timeout(pool, CONN_IDLE_KEEPALIVE)
+                    .unwrap_or_else(|e| e.into_inner());
+                pool = guard;
+                pool.idle = pool.idle.saturating_sub(1);
+                if pool.queue.is_empty() && timeout.timed_out() {
+                    break None;
+                }
+            }
+        };
+        let Some(job) = job else {
+            let mut pool = state
+                .conn_pool
+                .state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            pool.workers = pool.workers.saturating_sub(1);
+            return;
+        };
+        let ConnJob {
+            stream,
+            peer,
+            _guard: guard,
+        } = job;
+        handle_connection(&state, stream, peer);
+        drop(guard);
+    }
+}
+
+fn handle_connection(state: &Arc<State>, stream: TcpStream, peer: SocketAddr) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
     let _ = stream.set_nodelay(true);
@@ -1360,15 +1609,15 @@ fn handle_connection(state: Arc<State>, stream: TcpStream, peer: SocketAddr) {
         Ok(writer) => writer,
         Err(_) => return,
     };
-    let continue_stream = writer.try_clone().ok();
-    let mut on_continue = move || {
-        if let Some(stream) = continue_stream.as_ref() {
-            let _ = (&*stream).write_all(b"HTTP/1.1 100 Continue\r\n\r\n");
-            let _ = (&*stream).flush();
-        }
+    let mut reader = http::StackBufReader::new(&stream);
+    let request = {
+        let mut on_continue = || {
+            let _ = writer.write_all(b"HTTP/1.1 100 Continue\r\n\r\n");
+            let _ = writer.flush();
+        };
+        http::read_request_with_continue(&mut reader, &mut on_continue)
     };
-    let mut reader = std::io::BufReader::with_capacity(REQUEST_READ_BUFFER_BYTES, stream);
-    let request = match http::read_request_with_continue(&mut reader, &mut on_continue) {
+    let request = match request {
         Ok(Some(request)) => request,
         Ok(None) => return,
         Err(http::ReadRequestError::TooLarge) => {
@@ -1398,7 +1647,7 @@ fn handle_connection(state: Arc<State>, stream: TcpStream, peer: SocketAddr) {
         let _ = http::write_response(&mut writer, &resp);
         return;
     }
-    route(&state, request, &mut writer);
+    route(state, request, &mut writer);
 }
 
 fn route(state: &Arc<State>, request: HttpRequest, writer: &mut TcpStream) {
@@ -1507,5 +1756,129 @@ mod tests {
         assert_eq!(cfg.host, "127.0.0.1");
         assert!(cfg.add_cwd_project);
         assert_eq!(DEFAULT_DAEMON_PORT, 3741);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shutdown_wake_pipe_becomes_readable() {
+        use std::os::unix::io::AsRawFd;
+        let wake = ShutdownWake::new();
+        let fd = wake.fd().expect("unix wake fd");
+        wake.wake();
+        let mut pfd = libc::pollfd {
+            fd,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let rc = unsafe { libc::poll(&mut pfd, 1, 100) };
+        assert!(rc > 0 && (pfd.revents & libc::POLLIN) != 0);
+        let mut byte = [0u8; 1];
+        let n = unsafe {
+            libc::read(
+                wake.read.as_raw_fd(),
+                byte.as_mut_ptr() as *mut libc::c_void,
+                1,
+            )
+        };
+        assert_eq!(n, 1);
+    }
+
+    #[test]
+    fn burst_sse_connections_are_not_stranded_with_idle_workers() {
+        use std::io::{Read, Write};
+        use std::sync::Barrier;
+
+        let tmp = trace_testkit::TempDir::new("daemon-burst-sse");
+        let mut config = DaemonConfig::new(tmp.path().join("data"));
+        config.port = 0;
+        config.add_cwd_project = false;
+        config.sse_ping_interval = Duration::from_millis(20);
+        let daemon = Daemon::start(config).expect("start daemon");
+        let addr = daemon.local_addr();
+
+        // Warm one worker, then wait until it is back in the idle pool.
+        let mut warm = TcpStream::connect(addr).expect("connect warmup");
+        warm.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        warm.write_all(
+            format!("GET /health HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n").as_bytes(),
+        )
+        .unwrap();
+        warm.flush().unwrap();
+        let mut warm_raw = Vec::new();
+        warm.read_to_end(&mut warm_raw).expect("read warmup");
+        assert!(String::from_utf8_lossy(&warm_raw).starts_with("HTTP/1.1 200"));
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let idle = daemon
+                .state
+                .conn_pool
+                .state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .idle;
+            if idle > 0 {
+                break;
+            }
+            assert!(Instant::now() < deadline, "warm worker never became idle");
+            thread::sleep(Duration::from_millis(5));
+        }
+
+        const BURST: usize = 8;
+        let barrier = Arc::new(Barrier::new(BURST + 1));
+        let mut handles = Vec::with_capacity(BURST);
+        for _ in 0..BURST {
+            let barrier = Arc::clone(&barrier);
+            handles.push(thread::spawn(move || {
+                let mut stream = TcpStream::connect(addr).expect("connect burst SSE");
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                stream
+                    .set_write_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                barrier.wait();
+                let request = format!(
+                    "GET /api/events HTTP/1.1\r\nHost: {addr}\r\nAccept: text/event-stream\r\nConnection: keep-alive\r\n\r\n"
+                );
+                stream.write_all(request.as_bytes()).unwrap();
+                stream.flush().unwrap();
+                let mut raw = Vec::new();
+                let mut chunk = [0u8; 512];
+                let deadline = Instant::now() + Duration::from_secs(3);
+                while Instant::now() < deadline {
+                    match stream.read(&mut chunk) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            raw.extend_from_slice(&chunk[..n]);
+                            let text = String::from_utf8_lossy(&raw);
+                            if text.starts_with("HTTP/1.1 200")
+                                && text.contains("text/event-stream")
+                                && text.contains(": ping")
+                            {
+                                return true;
+                            }
+                        }
+                        Err(err)
+                            if matches!(
+                                err.kind(),
+                                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                            ) =>
+                        {
+                            break;
+                        }
+                        Err(_) => break,
+                    }
+                }
+                false
+            }));
+        }
+        barrier.wait();
+        for handle in handles {
+            assert!(
+                handle.join().expect("SSE client thread"),
+                "burst SSE connection was stranded or did not receive its initial ping"
+            );
+        }
+        drop(daemon);
     }
 }
