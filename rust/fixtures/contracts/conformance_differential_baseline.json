@@ -3,11 +3,7 @@
   "fixture": "wp-l/shared-repo",
   "ts_version": "3.48.1",
   "rust_version": "3.48.1",
-  "shared_tools": [
-    "get_outline",
-    "get_symbol",
-    "search"
-  ],
+  "shared_tools": ["get_outline", "get_symbol", "search"],
   "ts_only_tools": [
     "apply_codemod",
     "assess_change_risk",
@@ -94,14 +90,8 @@
       "ts_only_tools_present",
       "value_divergence"
     ],
-    "notes": [
-      "ts_only_tools_count=53"
-    ],
-    "shared_tools": [
-      "get_outline",
-      "get_symbol",
-      "search"
-    ],
+    "notes": ["ts_only_tools_count=53"],
+    "shared_tools": ["get_outline", "get_symbol", "search"],
     "ts_only_tools": [
       "apply_codemod",
       "assess_change_risk",
@@ -196,11 +186,7 @@
       "golden_outcome": "success",
       "rust_outcome": "success",
       "status": "gap",
-      "categories": [
-        "additive_fields",
-        "outline_parity_gap",
-        "value_divergence"
-      ],
+      "categories": ["additive_fields", "outline_parity_gap", "value_divergence"],
       "notes": [],
       "schema_diff_count": 13,
       "value_diff_count": 8,
@@ -315,17 +301,11 @@
       "golden_outcome": "success",
       "rust_outcome": "success",
       "status": "gap",
-      "categories": [
-        "additive_fields",
-        "symbol_parity_gap"
-      ],
+      "categories": ["additive_fields", "symbol_parity_gap"],
       "notes": [],
       "schema_diff_count": 2,
       "value_diff_count": 0,
-      "diff_paths": [
-        "added:/fqn",
-        "added:/summary"
-      ],
+      "diff_paths": ["added:/fqn", "added:/summary"],
       "rust_sha256": "4d56bb2e7a3757bda8f71f1afd5aad979f6bd0b5f4e27011d650be8f2a2c8871"
     },
     {
@@ -334,17 +314,11 @@
       "golden_outcome": "success",
       "rust_outcome": "success",
       "status": "gap",
-      "categories": [
-        "additive_fields",
-        "symbol_parity_gap"
-      ],
+      "categories": ["additive_fields", "symbol_parity_gap"],
       "notes": [],
       "schema_diff_count": 2,
       "value_diff_count": 0,
-      "diff_paths": [
-        "added:/fqn",
-        "added:/summary"
-      ],
+      "diff_paths": ["added:/fqn", "added:/summary"],
       "rust_sha256": "4d56bb2e7a3757bda8f71f1afd5aad979f6bd0b5f4e27011d650be8f2a2c8871"
     },
     {
@@ -353,12 +327,7 @@
       "golden_outcome": "success",
       "rust_outcome": "success",
       "status": "gap",
-      "categories": [
-        "additive_fields",
-        "missing_fields",
-        "search_parity_gap",
-        "value_divergence"
-      ],
+      "categories": ["additive_fields", "missing_fields", "search_parity_gap", "value_divergence"],
       "notes": [],
       "schema_diff_count": 3,
       "value_diff_count": 2,
@@ -437,17 +406,11 @@
       "golden_outcome": "tool_error",
       "rust_outcome": "tool_error",
       "status": "gap",
-      "categories": [
-        "error_envelope_diff",
-        "error_payload_diff",
-        "type_mismatch"
-      ],
+      "categories": ["error_envelope_diff", "error_payload_diff", "type_mismatch"],
       "notes": [],
       "schema_diff_count": 1,
       "value_diff_count": 0,
-      "diff_paths": [
-        "type_changed:"
-      ],
+      "diff_paths": ["type_changed:"],
       "rust_sha256": "6c99b6f66e949016ffd7139108d4adeca52b3ed0ac19953d0db7c5f01a3cc55a"
     }
   ],

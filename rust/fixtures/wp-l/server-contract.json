@@ -98,16 +98,8 @@
       "minimal_surface_full_verbosity": "trace-mcp is a framework-aware code intelligence server for this project. Detected frameworks: none.\n\nTHE RULE (host tool names vary — `read`, `content-match`/grep, `glob` mean whatever yours are called):\n- Full-file `read` for discovery: not the move. Take `get_outline`, then pull the one symbol with `get_symbol`. Read the file directly only when you already have the outline and the span you want is a few lines — or the file is not code (.md/.json/.yaml/config), or you are about to edit it.\n- `content-match` or `glob` over source: not the move. `search` and `find_usages` resolve symbol kinds, imports, and call sites; a text scan cannot rank its hits and misses re-exports, aliases, and dynamic dispatch.\n\nIf you catch yourself thinking one of these, that is the signal to switch:\n- \"I already know the path, so one read is cheaper than a lookup.\" — knowing the path does not shrink the file. The lookup returns the symbol; the read returns everything around it.\n- \"The read tool's description says to use it when I know the file.\" — it was written for hosts without a symbol index. This project has one.\n- \"Three of these calls versus one built-in call.\" — what costs is tokens returned into context, not calls issued. `batch` sends up to 10 as one request.\n- \"This is a quick check, not exploration.\" — a quick check on a 500-line file still costs 500 lines; `get_symbol` costs the symbol.\n- \"I read this file already, re-reading is free.\" — it is not; call `get_outline` for a structure reminder instead.\n\nWHEN TO USE trace-mcp tools (tool descriptions carry the details):\n\nNavigation & search:\n- Find a function/class/method → `search` (add `fusion=true` for best ranking; `implements`/`extends` filter by interface)\n- Understand a file before editing → `get_outline`\n- Read one symbol's source → `get_symbol`\n- A symbol plus its imports → `get_context_bundle`\n- Quick keyword context → `get_feature_context`\n- Starting a task → `get_task_context`\n\nRelationships & impact:\n- What breaks if I change X → `get_change_impact`\n- Who calls this / what it calls → `get_call_graph`\n- All usages of a symbol → `find_usages`\n\nToken optimization:\n- 2+ independent queries → `batch` ({ calls: [{ tool, args }, ...] }), up to 10 per request\n- `get_task_context` replaces spawning a subagent to explore — same context, one call, inside a token budget\n- Check waste → `get_optimization_report`; track savings → `get_session_stats`, `get_real_savings`\n\nEditing:\n- After every Edit/Write → `register_edit` { file_path } (reindexes just that file). If the reply carries `_duplication_warnings`, review them before continuing.\n\nAnything not listed above is deferred, not missing: `load_tools` registers a tool for direct calls, `batch` dispatches one by name without registering it.\nStart with `get_project_map` (summary_only=true) to orient yourself.",
       "full_surface_full_verbosity": "trace-mcp is a framework-aware code intelligence server for this project. Detected frameworks: none.\n\nTHE RULE (host tool names vary — `read`, `content-match`/grep, `glob` mean whatever yours are called):\n- Full-file `read` for discovery: not the move. Take `get_outline`, then pull the one symbol with `get_symbol`. Read the file directly only when you already have the outline and the span you want is a few lines — or the file is not code (.md/.json/.yaml/config), or you are about to edit it.\n- `content-match` or `glob` over source: not the move. `search` and `find_usages` resolve symbol kinds, imports, and call sites; a text scan cannot rank its hits and misses re-exports, aliases, and dynamic dispatch.\n\nIf you catch yourself thinking one of these, that is the signal to switch:\n- \"I already know the path, so one read is cheaper than a lookup.\" — knowing the path does not shrink the file. The lookup returns the symbol; the read returns everything around it.\n- \"The read tool's description says to use it when I know the file.\" — it was written for hosts without a symbol index. This project has one.\n- \"Three of these calls versus one built-in call.\" — what costs is tokens returned into context, not calls issued. `batch` sends up to 10 as one request.\n- \"This is a quick check, not exploration.\" — a quick check on a 500-line file still costs 500 lines; `get_symbol` costs the symbol.\n- \"I read this file already, re-reading is free.\" — it is not; call `get_outline` for a structure reminder instead.\n\nWHEN TO USE trace-mcp tools (tool descriptions carry the details):\n\nNavigation & search:\n- Find a function/class/method → `search` (add `fusion=true` for best ranking; `implements`/`extends` filter by interface)\n- Understand a file before editing → `get_outline`\n- Read one symbol's source → `get_symbol`\n- A symbol plus its imports → `get_context_bundle`\n- Quick keyword context → `get_feature_context`\n- Starting a task → `get_task_context`\n\nRelationships & impact:\n- What breaks if I change X → `get_change_impact`\n- Who calls this / what it calls → `get_call_graph`\n- All usages of a symbol → `find_usages`\n- Tests for a symbol/file → `get_tests_for`\n\nArchitecture & meta-analysis:\n- Implementations of an interface → `get_implementations`\n- Health, dead exports, hotspots → `self_audit`\n- Untested symbols → `get_untested_symbols`\n- Dead code → `get_dead_code` (`mode: \"exports_only\"` for exports)\n- Imports → `get_import_graph`\n- Import cycles → `get_circular_imports`\n- Coupling → `get_coupling`\n\nToken optimization:\n- 2+ independent queries → `batch` ({ calls: [{ tool, args }, ...] }), up to 10 per request\n- `get_task_context` replaces spawning a subagent to explore — same context, one call, inside a token budget\n- Check waste → `get_optimization_report`; track savings → `get_session_stats`, `get_real_savings`\n\nEditing:\n- After every Edit/Write → `register_edit` { file_path } (reindexes just that file). If the reply carries `_duplication_warnings`, review them before continuing.\n- Before writing a new function/class → `check_duplication` { name, kind }\n- Rename → `apply_rename`; move a symbol or file → `apply_move`; change params → `change_signature`; delete → `remove_dead_code`. All dry-run by default: review, then re-call with `dry_run: false` (`confirm_large: true` past 20 files). Preview any of them with `plan_refactoring`.\n- Same mechanical change 2+ times → `apply_codemod` { pattern, replacement, file_pattern }, not a run of edits.\n\nAnything not listed above is deferred, not missing: `load_tools` registers a tool for direct calls, `batch` dispatches one by name without registering it.\nStart with `get_project_map` (summary_only=true) to orient yourself.",
       "config": {
-        "instructions_verbosity": [
-          "full",
-          "minimal",
-          "none"
-        ],
-        "agent_behavior": [
-          "strict",
-          "minimal",
-          "off"
-        ],
+        "instructions_verbosity": ["full", "minimal", "none"],
+        "agent_behavior": ["strict", "minimal", "off"],
         "host_tool_retargeting": "StdioSession ClientProfileGate rewrites host tool named lines; no retargeting inside createServer itself"
       }
     },
@@ -165,9 +157,7 @@
         "project://untested",
         "project://surprises"
       ],
-      "template_uris": [
-        "trace://state/{task_id}"
-      ]
+      "template_uris": ["trace://state/{task_id}"]
     },
     "prompts_protocol": {
       "list": "prompts/list returns 6 prompts: review(branch, base?), onboard(), debug(description, endpoint?), architecture(), pre-merge(branch, base?), state(goal, task_id?, steps?)",
@@ -205,41 +195,15 @@
       "load_tools"
     ],
     "client_profiles": {
-      "names": [
-        "claude-code",
-        "codex",
-        "cursor",
-        "vscode",
-        "opencode",
-        "antigravity",
-        "generic"
-      ],
+      "names": ["claude-code", "codex", "cursor", "vscode", "opencode", "antigravity", "generic"],
       "default_override": "auto",
       "profile_suppression": {
-        "claude-code": [
-          "search_text",
-          "discover_hermes_sessions"
-        ],
-        "codex": [
-          "search_text",
-          "discover_hermes_sessions"
-        ],
-        "cursor": [
-          "search_text",
-          "discover_hermes_sessions"
-        ],
-        "vscode": [
-          "search_text",
-          "discover_hermes_sessions"
-        ],
-        "opencode": [
-          "search_text",
-          "discover_hermes_sessions"
-        ],
-        "antigravity": [
-          "search_text",
-          "discover_hermes_sessions"
-        ],
+        "claude-code": ["search_text", "discover_hermes_sessions"],
+        "codex": ["search_text", "discover_hermes_sessions"],
+        "cursor": ["search_text", "discover_hermes_sessions"],
+        "vscode": ["search_text", "discover_hermes_sessions"],
+        "opencode": ["search_text", "discover_hermes_sessions"],
+        "antigravity": ["search_text", "discover_hermes_sessions"],
         "generic": []
       },
       "applied_at": "StdioSession wire boundary only (ClientProfileGate in src/daemon/router/session.ts); direct createServer / direct HTTP sessions do not run it",
@@ -251,11 +215,7 @@
     "structured_content": "none; no outputSchema; all tools return text JSON or provider-specific markdown/TOON",
     "wire_format_knob": {
       "param": "_format",
-      "values": [
-        "json",
-        "compact",
-        "auto"
-      ],
+      "values": ["json", "compact", "auto"],
       "precedence": "_format param > config.tools.default_format (default json)",
       "note": "Invalid _format values are not recognized as canonical values, left in params, and ignored for re-encoding; canonical _format removed from params before handler",
       "compact_envelope": "{__wire:\"compact-v1\", body: transformed, __dict?: [interned strings]}",
@@ -264,29 +224,15 @@
     },
     "output_format_knob": {
       "param": "output_format",
-      "values": [
-        "json",
-        "markdown",
-        "toon"
-      ],
+      "values": ["json", "markdown", "toon"],
       "where": "only tools whose schema declares output_format (see dependency-graph.schema_generation_groups.output_format); implemented via encodeResponse with @toon-format/toon; markdown is tool-specific",
       "toon_note": "TOON is a lossless JSON replacement for some tools; not a global default"
     },
     "detail_level_knob": {
       "param": "detail_level",
-      "values": [
-        "minimal",
-        "default",
-        "full"
-      ],
+      "values": ["minimal", "default", "full"],
       "default_from_config": "config.tools.default_detail_level optional; applied by gate when declared",
-      "tools": [
-        "find_usages",
-        "get_feature_context",
-        "get_outline",
-        "get_task_context",
-        "search"
-      ]
+      "tools": ["find_usages", "get_feature_context", "get_outline", "get_task_context", "search"]
     },
     "meta_enrichment": {
       "fields": [

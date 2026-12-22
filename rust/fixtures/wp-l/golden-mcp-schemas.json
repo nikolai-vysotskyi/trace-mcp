@@ -664,11 +664,7 @@
               "postprocess": {
                 "description": "Postprocess level. full = everything (default). minimal = skips LSP/env/snapshots. none = also skips edge resolution.",
                 "type": "string",
-                "enum": [
-                  "full",
-                  "minimal",
-                  "none"
-                ]
+                "enum": ["full", "minimal", "none"]
               }
             }
           },
@@ -692,9 +688,7 @@
                 "description": "Relative path to the edited file"
               }
             },
-            "required": [
-              "file_path"
-            ]
+            "required": ["file_path"]
           },
           "annotations": {
             "readOnlyHint": false,
@@ -818,12 +812,7 @@
               "semantic": {
                 "description": "auto (default): hybrid if AI available. on: force hybrid. off: lexical-only. only: pure vector. Non-\"off\" needs an AI provider.",
                 "type": "string",
-                "enum": [
-                  "auto",
-                  "on",
-                  "off",
-                  "only"
-                ]
+                "enum": ["auto", "on", "off", "only"]
               },
               "semantic_weight": {
                 "description": "[semantic] 0 = lexical only, 0.5 = balanced (default), 1 = vector only.",
@@ -850,13 +839,7 @@
               "mode": {
                 "description": "single (default): top-K. tiered: high/medium/low buckets. drill: scoped to drill_from. flat: raw FTS. get: exact lookup. Omit to auto-pick.",
                 "type": "string",
-                "enum": [
-                  "single",
-                  "tiered",
-                  "drill",
-                  "flat",
-                  "get"
-                ]
+                "enum": ["single", "tiered", "drill", "flat", "get"]
               },
               "drill_from": {
                 "description": "[mode=\"drill\"] File path or symbol_id to restrict results to.",
@@ -878,25 +861,15 @@
               "detail_level": {
                 "description": "Output verbosity. \"minimal\" saves ~40-60% tokens (drops scores, fqn, signatures, summaries). Use to pick a candidate before get_symbol. Default: \"default\".",
                 "type": "string",
-                "enum": [
-                  "minimal",
-                  "default",
-                  "full"
-                ]
+                "enum": ["minimal", "default", "full"]
               },
               "output_format": {
                 "description": "\"json\" (default) or \"toon\" (lossless, 30-60% fewer tokens). \"markdown\" behaves as json here.",
                 "type": "string",
-                "enum": [
-                  "json",
-                  "markdown",
-                  "toon"
-                ]
+                "enum": ["json", "markdown", "toon"]
               }
             },
-            "required": [
-              "query"
-            ]
+            "required": ["query"]
           },
           "annotations": {
             "readOnlyHint": true,
@@ -977,11 +950,7 @@
               "detail_level": {
                 "description": "Output verbosity. \"minimal\" saves ~40-60% tokens (drops scores, fqn, signatures, summaries). Use to pick a candidate before get_symbol. Default: \"default\".",
                 "type": "string",
-                "enum": [
-                  "minimal",
-                  "default",
-                  "full"
-                ]
+                "enum": ["minimal", "default", "full"]
               },
               "nested": {
                 "description": "Walk the body of each top-level symbol past min_loc_for_nesting and emit inner declarations as extra rows carrying `parentId` + `depth`. Default false.",
@@ -996,16 +965,10 @@
               "output_format": {
                 "description": "\"json\" (default) or \"toon\" (lossless, 30-60% fewer tokens). \"markdown\" is unsupported here and behaves as json.",
                 "type": "string",
-                "enum": [
-                  "json",
-                  "markdown",
-                  "toon"
-                ]
+                "enum": ["json", "markdown", "toon"]
               }
             },
-            "required": [
-              "path"
-            ]
+            "required": ["path"]
           },
           "annotations": {
             "readOnlyHint": true,
@@ -1102,9 +1065,7 @@
                 "maximum": 100
               }
             },
-            "required": [
-              "symbol_id"
-            ]
+            "required": ["symbol_id"]
           },
           "annotations": {
             "readOnlyHint": true,
@@ -1151,10 +1112,7 @@
               "output_format": {
                 "description": "Output format (default json).",
                 "type": "string",
-                "enum": [
-                  "json",
-                  "markdown"
-                ]
+                "enum": ["json", "markdown"]
               }
             }
           },
@@ -1189,25 +1147,15 @@
               "detail_level": {
                 "description": "Output verbosity. \"minimal\" saves ~40-60% tokens (drops scores, fqn, signatures, summaries). Use to pick a candidate before get_symbol. Default: \"default\".",
                 "type": "string",
-                "enum": [
-                  "minimal",
-                  "default",
-                  "full"
-                ]
+                "enum": ["minimal", "default", "full"]
               },
               "output_format": {
                 "description": "\"json\" (default, structured items), \"markdown\" (fenced code blocks, ~15-20% cheaper), or \"toon\" (lossless, 30-60% fewer tokens).",
                 "type": "string",
-                "enum": [
-                  "json",
-                  "markdown",
-                  "toon"
-                ]
+                "enum": ["json", "markdown", "toon"]
               }
             },
-            "required": [
-              "description"
-            ]
+            "required": ["description"]
           },
           "annotations": {
             "readOnlyHint": true,
@@ -1240,11 +1188,7 @@
               "focus": {
                 "description": "Context strategy: minimal (fast, essential only), broad (default, wide net), deep (follow full execution chains)",
                 "type": "string",
-                "enum": [
-                  "minimal",
-                  "broad",
-                  "deep"
-                ]
+                "enum": ["minimal", "broad", "deep"]
               },
               "include_tests": {
                 "description": "Include relevant test files (default true)",
@@ -1253,24 +1197,15 @@
               "detail_level": {
                 "description": "Output verbosity. \"minimal\" saves ~40-60% tokens (drops scores, fqn, signatures, summaries). Use to pick a candidate before get_symbol. Default: \"default\".",
                 "type": "string",
-                "enum": [
-                  "minimal",
-                  "default",
-                  "full"
-                ]
+                "enum": ["minimal", "default", "full"]
               },
               "output_format": {
                 "description": "\"json\" (default, structured fields) or \"markdown\" (single LLM-optimized document with code fences, ~15-20% cheaper).",
                 "type": "string",
-                "enum": [
-                  "json",
-                  "markdown"
-                ]
+                "enum": ["json", "markdown"]
               }
             },
-            "required": [
-              "task"
-            ]
+            "required": ["task"]
           },
           "annotations": {
             "readOnlyHint": true,
@@ -1306,11 +1241,7 @@
               "detail_level": {
                 "description": "Output verbosity. \"minimal\" saves ~40-60% tokens (drops scores, fqn, signatures, summaries). Use to pick a candidate before get_symbol. Default: \"default\".",
                 "type": "string",
-                "enum": [
-                  "minimal",
-                  "default",
-                  "full"
-                ]
+                "enum": ["minimal", "default", "full"]
               },
               "include_ambiguous_text_matched": {
                 "description": "Keep text_matched edges whose target name collides with >=3 other symbols (default false — they produce phantom god-nodes).",
@@ -1392,11 +1323,7 @@
               "min_confidence": {
                 "description": "Minimum confidence when narrowing by symbol_id/fqn. Default: import_and_call. Ignored in file-level mode.",
                 "type": "string",
-                "enum": [
-                  "text_match",
-                  "import_and_call",
-                  "direct_invocation"
-                ]
+                "enum": ["text_match", "import_and_call", "direct_invocation"]
               }
             }
           },
@@ -1419,9 +1346,7 @@
                 "description": "Interface or base class name (e.g. UserRepositoryInterface)"
               }
             },
-            "required": [
-              "name"
-            ]
+            "required": ["name"]
           },
           "annotations": {
             "readOnlyHint": true,
@@ -1459,21 +1384,12 @@
               "assessment": {
                 "description": "Filter by stability assessment",
                 "type": "string",
-                "enum": [
-                  "stable",
-                  "neutral",
-                  "unstable",
-                  "isolated"
-                ]
+                "enum": ["stable", "neutral", "unstable", "isolated"]
               },
               "output_format": {
                 "description": "Output format: \"json\" (default), \"markdown\" (tool-specific), or \"toon\" (30-60% fewer tokens on tabular data).",
                 "type": "string",
-                "enum": [
-                  "json",
-                  "markdown",
-                  "toon"
-                ]
+                "enum": ["json", "markdown", "toon"]
               }
             }
           },
@@ -1521,9 +1437,7 @@
                 "maximum": 20
               }
             },
-            "required": [
-              "file_path"
-            ]
+            "required": ["file_path"]
           },
           "annotations": {
             "readOnlyHint": true,
@@ -1556,9 +1470,7 @@
                 "maximum": 20
               }
             },
-            "required": [
-              "file_path"
-            ]
+            "required": ["file_path"]
           },
           "annotations": {
             "readOnlyHint": true,
@@ -1592,9 +1504,7 @@
                 "maximum": 20
               }
             },
-            "required": [
-              "symbol_id"
-            ]
+            "required": ["symbol_id"]
           },
           "annotations": {
             "readOnlyHint": true,
@@ -1622,14 +1532,7 @@
               "kind": {
                 "description": "Symbol kind to narrow search (default: function)",
                 "type": "string",
-                "enum": [
-                  "function",
-                  "class",
-                  "method",
-                  "interface",
-                  "type_alias",
-                  "enum"
-                ]
+                "enum": ["function", "class", "method", "interface", "type_alias", "enum"]
               },
               "threshold": {
                 "description": "Minimum similarity score to report (default: 0.60)",
@@ -1689,11 +1592,7 @@
               "mode": {
                 "description": "Detection algorithm (default: multi-signal)",
                 "type": "string",
-                "enum": [
-                  "multi-signal",
-                  "reachability",
-                  "exports_only"
-                ]
+                "enum": ["multi-signal", "reachability", "exports_only"]
               },
               "entry_points": {
                 "description": "[reachability mode] Extra entry-point file paths (repo-relative)",
@@ -1746,12 +1645,7 @@
               "severity_threshold": {
                 "description": "Minimum severity to report (default: low)",
                 "type": "string",
-                "enum": [
-                  "critical",
-                  "high",
-                  "medium",
-                  "low"
-                ]
+                "enum": ["critical", "high", "medium", "low"]
               },
               "include_low_confidence": {
                 "description": "Also report weakly-grounded \"low\" confidence findings (default: false — the main scanner-noise source).",
@@ -1760,15 +1654,10 @@
               "output_format": {
                 "description": "\"json\" (default, native finding shape) or \"sarif\" (2.1.0 log) for GitHub/GitLab/Azure code-scanning ingestion.",
                 "type": "string",
-                "enum": [
-                  "json",
-                  "sarif"
-                ]
+                "enum": ["json", "sarif"]
               }
             },
-            "required": [
-              "rules"
-            ]
+            "required": ["rules"]
           },
           "annotations": {
             "readOnlyHint": true,
@@ -1811,12 +1700,7 @@
               "severity_threshold": {
                 "description": "Minimum severity to report (default: low)",
                 "type": "string",
-                "enum": [
-                  "critical",
-                  "high",
-                  "medium",
-                  "low"
-                ]
+                "enum": ["critical", "high", "medium", "low"]
               },
               "limit": {
                 "description": "Max findings to return (default: 100)",
@@ -1827,10 +1711,7 @@
               "output_format": {
                 "description": "\"json\" (default, native finding shape) or \"sarif\" (2.1.0 log) for code-scanning ingestion.",
                 "type": "string",
-                "enum": [
-                  "json",
-                  "sarif"
-                ]
+                "enum": ["json", "sarif"]
               }
             }
           },
@@ -1867,20 +1748,12 @@
               "sort_by": {
                 "description": "Sort by metric (default: cyclomatic)",
                 "type": "string",
-                "enum": [
-                  "cyclomatic",
-                  "nesting",
-                  "params"
-                ]
+                "enum": ["cyclomatic", "nesting", "params"]
               },
               "output_format": {
                 "description": "Output format: \"json\" (default), \"markdown\" (tool-specific), or \"toon\" (30-60% fewer tokens on tabular data).",
                 "type": "string",
-                "enum": [
-                  "json",
-                  "markdown",
-                  "toon"
-                ]
+                "enum": ["json", "markdown", "toon"]
               }
             }
           },
@@ -1909,10 +1782,7 @@
                 "description": "Proposed new name"
               }
             },
-            "required": [
-              "symbol_id",
-              "target_name"
-            ]
+            "required": ["symbol_id", "target_name"]
           },
           "annotations": {
             "readOnlyHint": true,
@@ -1938,9 +1808,7 @@
                 "type": "boolean"
               }
             },
-            "required": [
-              "symbol_id"
-            ]
+            "required": ["symbol_id"]
           },
           "annotations": {
             "readOnlyHint": false,
@@ -1980,11 +1848,7 @@
               "engine": {
                 "description": "Engine: \"auto\" (default, AST for ast-grep patterns on supported files, else regex), \"ast\" (force), \"regex\" (force).",
                 "type": "string",
-                "enum": [
-                  "auto",
-                  "ast",
-                  "regex"
-                ]
+                "enum": ["auto", "ast", "regex"]
               },
               "confirm_large": {
                 "description": "Required when >20 files affected. Acknowledges large-scale change.",
@@ -2000,11 +1864,7 @@
                 "type": "boolean"
               }
             },
-            "required": [
-              "pattern",
-              "replacement",
-              "file_pattern"
-            ]
+            "required": ["pattern", "replacement", "file_pattern"]
           },
           "annotations": {
             "readOnlyHint": false,
@@ -2065,15 +1925,10 @@
                 "default": "by_file",
                 "description": "Payload shape. \"by_file\" (default) groups hits per file, so a long path is paid once; \"flat\" is a single matches[] array.",
                 "type": "string",
-                "enum": [
-                  "flat",
-                  "by_file"
-                ]
+                "enum": ["flat", "by_file"]
               }
             },
-            "required": [
-              "query"
-            ]
+            "required": ["query"]
           },
           "annotations": {
             "readOnlyHint": true,
@@ -2219,11 +2074,7 @@
               "output_format": {
                 "description": "Output format: \"json\" (default), \"markdown\" (tool-specific), or \"toon\" (30-60% fewer tokens on tabular data).",
                 "type": "string",
-                "enum": [
-                  "json",
-                  "markdown",
-                  "toon"
-                ]
+                "enum": ["json", "markdown", "toon"]
               }
             }
           },
@@ -2253,11 +2104,7 @@
               "format": {
                 "description": "Output format (default: mermaid)",
                 "type": "string",
-                "enum": [
-                  "json",
-                  "mermaid",
-                  "ascii"
-                ]
+                "enum": ["json", "mermaid", "ascii"]
               },
               "simplify": {
                 "description": "Collapse sequential statements (default: true)",
@@ -2281,10 +2128,7 @@
               "scope": {
                 "description": "Scope: \"project\" (all) or \"changed\" (git diff). Default: project",
                 "type": "string",
-                "enum": [
-                  "project",
-                  "changed"
-                ]
+                "enum": ["project", "changed"]
               },
               "since": {
                 "description": "Git ref for \"changed\" scope (e.g. \"main\")",
@@ -2301,11 +2145,7 @@
                 "properties": {
                   "fail_on": {
                     "type": "string",
-                    "enum": [
-                      "error",
-                      "warning",
-                      "none"
-                    ]
+                    "enum": ["error", "warning", "none"]
                   },
                   "rules": {
                     "type": "object",
@@ -2316,22 +2156,14 @@
                       "type": "object",
                       "properties": {
                         "threshold": {
-                          "type": [
-                            "number",
-                            "string"
-                          ]
+                          "type": ["number", "string"]
                         },
                         "severity": {
                           "type": "string",
-                          "enum": [
-                            "error",
-                            "warning"
-                          ]
+                          "enum": ["error", "warning"]
                         }
                       },
-                      "required": [
-                        "threshold"
-                      ]
+                      "required": ["threshold"]
                     }
                   }
                 }
@@ -2339,10 +2171,7 @@
               "output_format": {
                 "description": "\"json\" (default, native gate report) or \"sarif\" (2.1.0 log, warning/error gates only) for code-scanning ingestion.",
                 "type": "string",
-                "enum": [
-                  "json",
-                  "sarif"
-                ]
+                "enum": ["json", "sarif"]
               }
             }
           },
@@ -2367,11 +2196,7 @@
               "checker": {
                 "description": "Checker (tsc, mypy, pyright)",
                 "type": "string",
-                "enum": [
-                  "tsc",
-                  "mypy",
-                  "pyright"
-                ]
+                "enum": ["tsc", "mypy", "pyright"]
               },
               "max_per_file": {
                 "description": "Max errors per file",
@@ -2440,11 +2265,7 @@
               "strategy": {
                 "description": "Extraction strategy: regex (default, free/fast/low recall), llm (AI provider, costs tokens, higher recall), hybrid (regex + LLM safety net). Falls back to regex with a warning if no AI provider is configured.",
                 "type": "string",
-                "enum": [
-                  "regex",
-                  "llm",
-                  "hybrid"
-                ]
+                "enum": ["regex", "llm", "hybrid"]
               },
               "incremental_cursor": {
                 "description": "Per-call override for `memory.mining.incrementalCursor`. true (default) reuses byte-offset cursors for appended turns; false falls back to legacy mined/unmined semantics.",
@@ -2532,11 +2353,7 @@
                 ]
               }
             },
-            "required": [
-              "title",
-              "content",
-              "type"
-            ]
+            "required": ["title", "content", "type"]
           },
           "annotations": {
             "readOnlyHint": false,
@@ -2605,11 +2422,7 @@
               "review_status": {
                 "description": "Restrict to one review tier (\"pending\" = review queue; overrides default)",
                 "type": "string",
-                "enum": [
-                  "pending",
-                  "approved",
-                  "rejected"
-                ]
+                "enum": ["pending", "approved", "rejected"]
               },
               "git_branch": {
                 "description": "Branch filter: \"current\" (default), \"all\", or a branch name",
@@ -2619,11 +2432,7 @@
               "order_by": {
                 "description": "Result ordering: \"recency\" (default), \"created_at\", or \"heat\" (popular + fresh; falls back to recency when disabled)",
                 "type": "string",
-                "enum": [
-                  "recency",
-                  "heat",
-                  "created_at"
-                ]
+                "enum": ["recency", "heat", "created_at"]
               },
               "limit": {
                 "description": "Max results (default: 50)",
@@ -2638,12 +2447,7 @@
               "verification": {
                 "description": "Filter by verification verdict (implies verify=true): \"stale\" or \"ok\"",
                 "type": "string",
-                "enum": [
-                  "ok",
-                  "symbol_missing",
-                  "code_changed",
-                  "stale"
-                ]
+                "enum": ["ok", "symbol_missing", "code_changed", "stale"]
               },
               "index_only": {
                 "description": "Omit full `content` (default false) — pick ids cheaply, then pull content with `get_decision`",
@@ -2652,11 +2456,7 @@
               "output_format": {
                 "description": "Output format: \"json\" (default), \"markdown\" (tool-specific), or \"toon\" (30-60% fewer tokens on tabular data).",
                 "type": "string",
-                "enum": [
-                  "json",
-                  "markdown",
-                  "toon"
-                ]
+                "enum": ["json", "markdown", "toon"]
               }
             }
           },
@@ -2685,9 +2485,7 @@
                 "maxLength": 30
               }
             },
-            "required": [
-              "id"
-            ]
+            "required": ["id"]
           },
           "annotations": {
             "readOnlyHint": false,
@@ -2724,11 +2522,7 @@
               "scope": {
                 "description": "session (default): this wake-up context. resume: cross-session activity. project: the synthesised project memo. Ignores max_decisions/auto_mine/cache_split when set.",
                 "type": "string",
-                "enum": [
-                  "session",
-                  "resume",
-                  "project"
-                ]
+                "enum": ["session", "resume", "project"]
               },
               "max_sessions": {
                 "description": "[scope=\"resume\"] Number of past sessions to include (default: 5)",
@@ -2808,12 +2602,7 @@
               "period": {
                 "description": "Time period (default: week)",
                 "type": "string",
-                "enum": [
-                  "today",
-                  "week",
-                  "month",
-                  "all"
-                ]
+                "enum": ["today", "week", "month", "all"]
               },
               "session_id": {
                 "description": "Specific session ID to analyze",
@@ -2838,12 +2627,7 @@
               "period": {
                 "description": "Time period (default: week)",
                 "type": "string",
-                "enum": [
-                  "today",
-                  "week",
-                  "month",
-                  "all"
-                ]
+                "enum": ["today", "week", "month", "all"]
               }
             }
           },
@@ -2877,12 +2661,7 @@
               "period": {
                 "description": "Time period (default: week)",
                 "type": "string",
-                "enum": [
-                  "today",
-                  "week",
-                  "month",
-                  "all"
-                ]
+                "enum": ["today", "week", "month", "all"]
               }
             }
           },
@@ -2943,12 +2722,7 @@
               "intent": {
                 "description": "Optional intent hint; auto-classified from task if omitted",
                 "type": "string",
-                "enum": [
-                  "bugfix",
-                  "new_feature",
-                  "refactor",
-                  "understand"
-                ]
+                "enum": ["bugfix", "new_feature", "refactor", "understand"]
               },
               "max_targets": {
                 "description": "Cap on returned targets (default 5)",
@@ -2961,9 +2735,7 @@
                 "type": "boolean"
               }
             },
-            "required": [
-              "task"
-            ]
+            "required": ["task"]
           },
           "annotations": {
             "readOnlyHint": true,
@@ -2998,17 +2770,12 @@
                       "description": "Tool arguments"
                     }
                   },
-                  "required": [
-                    "tool",
-                    "args"
-                  ]
+                  "required": ["tool", "args"]
                 },
                 "description": "Array of tool calls to execute (max 10)"
               }
             },
-            "required": [
-              "calls"
-            ]
+            "required": ["calls"]
           },
           "annotations": {
             "readOnlyHint": true,
@@ -3093,9 +2860,7 @@
                 "description": "Relative path to the edited file"
               }
             },
-            "required": [
-              "file_path"
-            ]
+            "required": ["file_path"]
           },
           "annotations": {
             "readOnlyHint": false,
@@ -3190,12 +2955,7 @@
               "semantic": {
                 "description": "auto (default): hybrid if AI available. on: force hybrid. off: lexical-only. only: pure vector. Non-\"off\" needs an AI provider.",
                 "type": "string",
-                "enum": [
-                  "auto",
-                  "on",
-                  "off",
-                  "only"
-                ]
+                "enum": ["auto", "on", "off", "only"]
               },
               "semantic_weight": {
                 "description": "[semantic] 0 = lexical only, 0.5 = balanced (default), 1 = vector only.",
@@ -3222,13 +2982,7 @@
               "mode": {
                 "description": "single (default): top-K. tiered: high/medium/low buckets. drill: scoped to drill_from. flat: raw FTS. get: exact lookup. Omit to auto-pick.",
                 "type": "string",
-                "enum": [
-                  "single",
-                  "tiered",
-                  "drill",
-                  "flat",
-                  "get"
-                ]
+                "enum": ["single", "tiered", "drill", "flat", "get"]
               },
               "drill_from": {
                 "description": "[mode=\"drill\"] File path or symbol_id to restrict results to.",
@@ -3250,25 +3004,15 @@
               "detail_level": {
                 "description": "Output verbosity. \"minimal\" saves ~40-60% tokens (drops scores, fqn, signatures, summaries). Use to pick a candidate before get_symbol. Default: \"default\".",
                 "type": "string",
-                "enum": [
-                  "minimal",
-                  "default",
-                  "full"
-                ]
+                "enum": ["minimal", "default", "full"]
               },
               "output_format": {
                 "description": "\"json\" (default) or \"toon\" (lossless, 30-60% fewer tokens). \"markdown\" behaves as json here.",
                 "type": "string",
-                "enum": [
-                  "json",
-                  "markdown",
-                  "toon"
-                ]
+                "enum": ["json", "markdown", "toon"]
               }
             },
-            "required": [
-              "query"
-            ]
+            "required": ["query"]
           },
           "annotations": {
             "readOnlyHint": true,
@@ -3349,11 +3093,7 @@
               "detail_level": {
                 "description": "Output verbosity. \"minimal\" saves ~40-60% tokens (drops scores, fqn, signatures, summaries). Use to pick a candidate before get_symbol. Default: \"default\".",
                 "type": "string",
-                "enum": [
-                  "minimal",
-                  "default",
-                  "full"
-                ]
+                "enum": ["minimal", "default", "full"]
               },
               "nested": {
                 "description": "Walk the body of each top-level symbol past min_loc_for_nesting and emit inner declarations as extra rows carrying `parentId` + `depth`. Default false.",
@@ -3368,16 +3108,10 @@
               "output_format": {
                 "description": "\"json\" (default) or \"toon\" (lossless, 30-60% fewer tokens). \"markdown\" is unsupported here and behaves as json.",
                 "type": "string",
-                "enum": [
-                  "json",
-                  "markdown",
-                  "toon"
-                ]
+                "enum": ["json", "markdown", "toon"]
               }
             },
-            "required": [
-              "path"
-            ]
+            "required": ["path"]
           },
           "annotations": {
             "readOnlyHint": true,
@@ -3494,10 +3228,7 @@
               "output_format": {
                 "description": "Output format (default json).",
                 "type": "string",
-                "enum": [
-                  "json",
-                  "markdown"
-                ]
+                "enum": ["json", "markdown"]
               }
             }
           },
@@ -3532,25 +3263,15 @@
               "detail_level": {
                 "description": "Output verbosity. \"minimal\" saves ~40-60% tokens (drops scores, fqn, signatures, summaries). Use to pick a candidate before get_symbol. Default: \"default\".",
                 "type": "string",
-                "enum": [
-                  "minimal",
-                  "default",
-                  "full"
-                ]
+                "enum": ["minimal", "default", "full"]
               },
               "output_format": {
                 "description": "\"json\" (default, structured items), \"markdown\" (fenced code blocks, ~15-20% cheaper), or \"toon\" (lossless, 30-60% fewer tokens).",
                 "type": "string",
-                "enum": [
-                  "json",
-                  "markdown",
-                  "toon"
-                ]
+                "enum": ["json", "markdown", "toon"]
               }
             },
-            "required": [
-              "description"
-            ]
+            "required": ["description"]
           },
           "annotations": {
             "readOnlyHint": true,
@@ -3583,11 +3304,7 @@
               "focus": {
                 "description": "Context strategy: minimal (fast, essential only), broad (default, wide net), deep (follow full execution chains)",
                 "type": "string",
-                "enum": [
-                  "minimal",
-                  "broad",
-                  "deep"
-                ]
+                "enum": ["minimal", "broad", "deep"]
               },
               "include_tests": {
                 "description": "Include relevant test files (default true)",
@@ -3596,24 +3313,15 @@
               "detail_level": {
                 "description": "Output verbosity. \"minimal\" saves ~40-60% tokens (drops scores, fqn, signatures, summaries). Use to pick a candidate before get_symbol. Default: \"default\".",
                 "type": "string",
-                "enum": [
-                  "minimal",
-                  "default",
-                  "full"
-                ]
+                "enum": ["minimal", "default", "full"]
               },
               "output_format": {
                 "description": "\"json\" (default, structured fields) or \"markdown\" (single LLM-optimized document with code fences, ~15-20% cheaper).",
                 "type": "string",
-                "enum": [
-                  "json",
-                  "markdown"
-                ]
+                "enum": ["json", "markdown"]
               }
             },
-            "required": [
-              "task"
-            ]
+            "required": ["task"]
           },
           "annotations": {
             "readOnlyHint": true,
@@ -3649,11 +3357,7 @@
               "detail_level": {
                 "description": "Output verbosity. \"minimal\" saves ~40-60% tokens (drops scores, fqn, signatures, summaries). Use to pick a candidate before get_symbol. Default: \"default\".",
                 "type": "string",
-                "enum": [
-                  "minimal",
-                  "default",
-                  "full"
-                ]
+                "enum": ["minimal", "default", "full"]
               },
               "include_ambiguous_text_matched": {
                 "description": "Keep text_matched edges whose target name collides with >=3 other symbols (default false — they produce phantom god-nodes).",
@@ -3763,15 +3467,10 @@
                 "default": "by_file",
                 "description": "Payload shape. \"by_file\" (default) groups hits per file, so a long path is paid once; \"flat\" is a single matches[] array.",
                 "type": "string",
-                "enum": [
-                  "flat",
-                  "by_file"
-                ]
+                "enum": ["flat", "by_file"]
               }
             },
-            "required": [
-              "query"
-            ]
+            "required": ["query"]
           },
           "annotations": {
             "readOnlyHint": true,
@@ -3797,11 +3496,7 @@
               "checker": {
                 "description": "Checker (tsc, mypy, pyright)",
                 "type": "string",
-                "enum": [
-                  "tsc",
-                  "mypy",
-                  "pyright"
-                ]
+                "enum": ["tsc", "mypy", "pyright"]
               },
               "max_per_file": {
                 "description": "Max errors per file",
@@ -3870,11 +3565,7 @@
               "strategy": {
                 "description": "Extraction strategy: regex (default, free/fast/low recall), llm (AI provider, costs tokens, higher recall), hybrid (regex + LLM safety net). Falls back to regex with a warning if no AI provider is configured.",
                 "type": "string",
-                "enum": [
-                  "regex",
-                  "llm",
-                  "hybrid"
-                ]
+                "enum": ["regex", "llm", "hybrid"]
               },
               "incremental_cursor": {
                 "description": "Per-call override for `memory.mining.incrementalCursor`. true (default) reuses byte-offset cursors for appended turns; false falls back to legacy mined/unmined semantics.",
@@ -3962,11 +3653,7 @@
                 ]
               }
             },
-            "required": [
-              "title",
-              "content",
-              "type"
-            ]
+            "required": ["title", "content", "type"]
           },
           "annotations": {
             "readOnlyHint": false,
@@ -4035,11 +3722,7 @@
               "review_status": {
                 "description": "Restrict to one review tier (\"pending\" = review queue; overrides default)",
                 "type": "string",
-                "enum": [
-                  "pending",
-                  "approved",
-                  "rejected"
-                ]
+                "enum": ["pending", "approved", "rejected"]
               },
               "git_branch": {
                 "description": "Branch filter: \"current\" (default), \"all\", or a branch name",
@@ -4049,11 +3732,7 @@
               "order_by": {
                 "description": "Result ordering: \"recency\" (default), \"created_at\", or \"heat\" (popular + fresh; falls back to recency when disabled)",
                 "type": "string",
-                "enum": [
-                  "recency",
-                  "heat",
-                  "created_at"
-                ]
+                "enum": ["recency", "heat", "created_at"]
               },
               "limit": {
                 "description": "Max results (default: 50)",
@@ -4068,12 +3747,7 @@
               "verification": {
                 "description": "Filter by verification verdict (implies verify=true): \"stale\" or \"ok\"",
                 "type": "string",
-                "enum": [
-                  "ok",
-                  "symbol_missing",
-                  "code_changed",
-                  "stale"
-                ]
+                "enum": ["ok", "symbol_missing", "code_changed", "stale"]
               },
               "index_only": {
                 "description": "Omit full `content` (default false) — pick ids cheaply, then pull content with `get_decision`",
@@ -4082,11 +3756,7 @@
               "output_format": {
                 "description": "Output format: \"json\" (default), \"markdown\" (tool-specific), or \"toon\" (30-60% fewer tokens on tabular data).",
                 "type": "string",
-                "enum": [
-                  "json",
-                  "markdown",
-                  "toon"
-                ]
+                "enum": ["json", "markdown", "toon"]
               }
             }
           },
@@ -4115,9 +3785,7 @@
                 "maxLength": 30
               }
             },
-            "required": [
-              "id"
-            ]
+            "required": ["id"]
           },
           "annotations": {
             "readOnlyHint": false,
@@ -4179,12 +3847,7 @@
               "period": {
                 "description": "Time period (default: week)",
                 "type": "string",
-                "enum": [
-                  "today",
-                  "week",
-                  "month",
-                  "all"
-                ]
+                "enum": ["today", "week", "month", "all"]
               },
               "session_id": {
                 "description": "Specific session ID to analyze",
@@ -4209,12 +3872,7 @@
               "period": {
                 "description": "Time period (default: week)",
                 "type": "string",
-                "enum": [
-                  "today",
-                  "week",
-                  "month",
-                  "all"
-                ]
+                "enum": ["today", "week", "month", "all"]
               }
             }
           },
@@ -4248,12 +3906,7 @@
               "period": {
                 "description": "Time period (default: week)",
                 "type": "string",
-                "enum": [
-                  "today",
-                  "week",
-                  "month",
-                  "all"
-                ]
+                "enum": ["today", "week", "month", "all"]
               }
             }
           },
@@ -4314,12 +3967,7 @@
               "intent": {
                 "description": "Optional intent hint; auto-classified from task if omitted",
                 "type": "string",
-                "enum": [
-                  "bugfix",
-                  "new_feature",
-                  "refactor",
-                  "understand"
-                ]
+                "enum": ["bugfix", "new_feature", "refactor", "understand"]
               },
               "max_targets": {
                 "description": "Cap on returned targets (default 5)",
@@ -4332,9 +3980,7 @@
                 "type": "boolean"
               }
             },
-            "required": [
-              "task"
-            ]
+            "required": ["task"]
           },
           "annotations": {
             "readOnlyHint": true,
@@ -4369,17 +4015,12 @@
                       "description": "Tool arguments"
                     }
                   },
-                  "required": [
-                    "tool",
-                    "args"
-                  ]
+                  "required": ["tool", "args"]
                 },
                 "description": "Array of tool calls to execute (max 10)"
               }
             },
-            "required": [
-              "calls"
-            ]
+            "required": ["calls"]
           },
           "annotations": {
             "readOnlyHint": true,
@@ -4468,12 +4109,7 @@
               "period": {
                 "description": "Time period (default: week)",
                 "type": "string",
-                "enum": [
-                  "today",
-                  "week",
-                  "month",
-                  "all"
-                ]
+                "enum": ["today", "week", "month", "all"]
               },
               "session_id": {
                 "description": "Specific session ID to analyze",
@@ -4498,12 +4134,7 @@
               "period": {
                 "description": "Time period (default: week)",
                 "type": "string",
-                "enum": [
-                  "today",
-                  "week",
-                  "month",
-                  "all"
-                ]
+                "enum": ["today", "week", "month", "all"]
               }
             }
           },
@@ -4537,12 +4168,7 @@
               "period": {
                 "description": "Time period (default: week)",
                 "type": "string",
-                "enum": [
-                  "today",
-                  "week",
-                  "month",
-                  "all"
-                ]
+                "enum": ["today", "week", "month", "all"]
               }
             }
           },
@@ -4603,12 +4229,7 @@
               "intent": {
                 "description": "Optional intent hint; auto-classified from task if omitted",
                 "type": "string",
-                "enum": [
-                  "bugfix",
-                  "new_feature",
-                  "refactor",
-                  "understand"
-                ]
+                "enum": ["bugfix", "new_feature", "refactor", "understand"]
               },
               "max_targets": {
                 "description": "Cap on returned targets (default 5)",
@@ -4621,9 +4242,7 @@
                 "type": "boolean"
               }
             },
-            "required": [
-              "task"
-            ]
+            "required": ["task"]
           },
           "annotations": {
             "readOnlyHint": true,
@@ -4658,17 +4277,12 @@
                       "description": "Tool arguments"
                     }
                   },
-                  "required": [
-                    "tool",
-                    "args"
-                  ]
+                  "required": ["tool", "args"]
                 },
                 "description": "Array of tool calls to execute (max 10)"
               }
             },
-            "required": [
-              "calls"
-            ]
+            "required": ["calls"]
           },
           "annotations": {
             "readOnlyHint": true,
@@ -4846,12 +4460,7 @@
           "semantic": {
             "description": "auto (default): hybrid if AI available. on: force hybrid. off: lexical-only. only: pure vector. Non-\"off\" needs an AI provider.",
             "type": "string",
-            "enum": [
-              "auto",
-              "on",
-              "off",
-              "only"
-            ]
+            "enum": ["auto", "on", "off", "only"]
           },
           "semantic_weight": {
             "description": "[semantic] 0 = lexical only, 0.5 = balanced (default), 1 = vector only.",
@@ -4878,13 +4487,7 @@
           "mode": {
             "description": "single (default): top-K. tiered: high/medium/low buckets. drill: scoped to drill_from. flat: raw FTS. get: exact lookup. Omit to auto-pick.",
             "type": "string",
-            "enum": [
-              "single",
-              "tiered",
-              "drill",
-              "flat",
-              "get"
-            ]
+            "enum": ["single", "tiered", "drill", "flat", "get"]
           },
           "drill_from": {
             "description": "[mode=\"drill\"] File path or symbol_id to restrict results to.",
@@ -4906,25 +4509,15 @@
           "detail_level": {
             "description": "Output verbosity. \"minimal\" saves ~40-60% tokens (drops scores, fqn, signatures, summaries). Use to pick a candidate before get_symbol. Default: \"default\".",
             "type": "string",
-            "enum": [
-              "minimal",
-              "default",
-              "full"
-            ]
+            "enum": ["minimal", "default", "full"]
           },
           "output_format": {
             "description": "\"json\" (default) or \"toon\" (lossless, 30-60% fewer tokens). \"markdown\" behaves as json here.",
             "type": "string",
-            "enum": [
-              "json",
-              "markdown",
-              "toon"
-            ]
+            "enum": ["json", "markdown", "toon"]
           }
         },
-        "required": [
-          "query"
-        ]
+        "required": ["query"]
       },
       "annotations": {
         "readOnlyHint": true,
@@ -4935,9 +4528,7 @@
       "meta": {
         "anthropic/alwaysLoad": true
       },
-      "required_args": [
-        "query"
-      ],
+      "required_args": ["query"],
       "observed_calls": [
         {
           "session": "http-standard",
@@ -4954,14 +4545,7 @@
           "response_shape": {
             "ok": true,
             "payload_type": "dict",
-            "top_level_keys": [
-              "items",
-              "total",
-              "search_mode",
-              "mode",
-              "_meta",
-              "_hints"
-            ],
+            "top_level_keys": ["items", "total", "search_mode", "mode", "_meta", "_hints"],
             "arrays": {
               "items": {
                 "count": 2,
@@ -4978,21 +4562,12 @@
               },
               "_hints": {
                 "count": 2,
-                "item_keys": [
-                  "tool",
-                  "args",
-                  "why"
-                ]
+                "item_keys": ["tool", "args", "why"]
               }
             },
             "objects": {
               "_meta": {
-                "keys": [
-                  "freshness",
-                  "repo_freshness",
-                  "confidence",
-                  "confidence_signals"
-                ]
+                "keys": ["freshness", "repo_freshness", "confidence", "confidence_signals"]
               }
             }
           }
@@ -5012,14 +4587,7 @@
           "response_shape": {
             "ok": true,
             "payload_type": "dict",
-            "top_level_keys": [
-              "items",
-              "total",
-              "search_mode",
-              "mode",
-              "_meta",
-              "_hints"
-            ],
+            "top_level_keys": ["items", "total", "search_mode", "mode", "_meta", "_hints"],
             "arrays": {
               "items": {
                 "count": 8,
@@ -5037,21 +4605,12 @@
               },
               "_hints": {
                 "count": 2,
-                "item_keys": [
-                  "tool",
-                  "args",
-                  "why"
-                ]
+                "item_keys": ["tool", "args", "why"]
               }
             },
             "objects": {
               "_meta": {
-                "keys": [
-                  "freshness",
-                  "repo_freshness",
-                  "confidence",
-                  "confidence_signals"
-                ]
+                "keys": ["freshness", "repo_freshness", "confidence", "confidence_signals"]
               }
             }
           }
@@ -5071,14 +4630,7 @@
           "response_shape": {
             "ok": true,
             "payload_type": "dict",
-            "top_level_keys": [
-              "items",
-              "total",
-              "search_mode",
-              "mode",
-              "_meta",
-              "_hints"
-            ],
+            "top_level_keys": ["items", "total", "search_mode", "mode", "_meta", "_hints"],
             "arrays": {
               "items": {
                 "count": 1,
@@ -5095,21 +4647,12 @@
               },
               "_hints": {
                 "count": 2,
-                "item_keys": [
-                  "tool",
-                  "args",
-                  "why"
-                ]
+                "item_keys": ["tool", "args", "why"]
               }
             },
             "objects": {
               "_meta": {
-                "keys": [
-                  "freshness",
-                  "repo_freshness",
-                  "confidence",
-                  "confidence_signals"
-                ]
+                "keys": ["freshness", "repo_freshness", "confidence", "confidence_signals"]
               }
             }
           }
@@ -5157,14 +4700,7 @@
           "response_shape": {
             "ok": true,
             "payload_type": "dict",
-            "top_level_keys": [
-              "items",
-              "total",
-              "search_mode",
-              "mode",
-              "_meta",
-              "_hints"
-            ],
+            "top_level_keys": ["items", "total", "search_mode", "mode", "_meta", "_hints"],
             "arrays": {
               "items": {
                 "count": 1,
@@ -5181,21 +4717,12 @@
               },
               "_hints": {
                 "count": 2,
-                "item_keys": [
-                  "tool",
-                  "args",
-                  "why"
-                ]
+                "item_keys": ["tool", "args", "why"]
               }
             },
             "objects": {
               "_meta": {
-                "keys": [
-                  "freshness",
-                  "repo_freshness",
-                  "confidence",
-                  "confidence_signals"
-                ]
+                "keys": ["freshness", "repo_freshness", "confidence", "confidence_signals"]
               }
             }
           }
@@ -5245,14 +4772,7 @@
           "response_shape": {
             "ok": true,
             "payload_type": "dict",
-            "top_level_keys": [
-              "items",
-              "total",
-              "search_mode",
-              "mode",
-              "_meta",
-              "_hints"
-            ],
+            "top_level_keys": ["items", "total", "search_mode", "mode", "_meta", "_hints"],
             "arrays": {
               "items": {
                 "count": 2,
@@ -5269,21 +4789,12 @@
               },
               "_hints": {
                 "count": 2,
-                "item_keys": [
-                  "tool",
-                  "args",
-                  "why"
-                ]
+                "item_keys": ["tool", "args", "why"]
               }
             },
             "objects": {
               "_meta": {
-                "keys": [
-                  "freshness",
-                  "repo_freshness",
-                  "confidence",
-                  "confidence_signals"
-                ]
+                "keys": ["freshness", "repo_freshness", "confidence", "confidence_signals"]
               }
             }
           }
@@ -5303,14 +4814,7 @@
           "response_shape": {
             "ok": true,
             "payload_type": "dict",
-            "top_level_keys": [
-              "items",
-              "total",
-              "search_mode",
-              "mode",
-              "_meta",
-              "_hints"
-            ],
+            "top_level_keys": ["items", "total", "search_mode", "mode", "_meta", "_hints"],
             "arrays": {
               "items": {
                 "count": 8,
@@ -5328,21 +4832,12 @@
               },
               "_hints": {
                 "count": 2,
-                "item_keys": [
-                  "tool",
-                  "args",
-                  "why"
-                ]
+                "item_keys": ["tool", "args", "why"]
               }
             },
             "objects": {
               "_meta": {
-                "keys": [
-                  "freshness",
-                  "repo_freshness",
-                  "confidence",
-                  "confidence_signals"
-                ]
+                "keys": ["freshness", "repo_freshness", "confidence", "confidence_signals"]
               }
             }
           }
@@ -5362,14 +4857,7 @@
           "response_shape": {
             "ok": true,
             "payload_type": "dict",
-            "top_level_keys": [
-              "items",
-              "total",
-              "search_mode",
-              "mode",
-              "_meta",
-              "_hints"
-            ],
+            "top_level_keys": ["items", "total", "search_mode", "mode", "_meta", "_hints"],
             "arrays": {
               "items": {
                 "count": 1,
@@ -5386,21 +4874,12 @@
               },
               "_hints": {
                 "count": 2,
-                "item_keys": [
-                  "tool",
-                  "args",
-                  "why"
-                ]
+                "item_keys": ["tool", "args", "why"]
               }
             },
             "objects": {
               "_meta": {
-                "keys": [
-                  "freshness",
-                  "repo_freshness",
-                  "confidence",
-                  "confidence_signals"
-                ]
+                "keys": ["freshness", "repo_freshness", "confidence", "confidence_signals"]
               }
             }
           }
@@ -5448,14 +4927,7 @@
           "response_shape": {
             "ok": true,
             "payload_type": "dict",
-            "top_level_keys": [
-              "items",
-              "total",
-              "search_mode",
-              "mode",
-              "_meta",
-              "_hints"
-            ],
+            "top_level_keys": ["items", "total", "search_mode", "mode", "_meta", "_hints"],
             "arrays": {
               "items": {
                 "count": 1,
@@ -5472,21 +4944,12 @@
               },
               "_hints": {
                 "count": 2,
-                "item_keys": [
-                  "tool",
-                  "args",
-                  "why"
-                ]
+                "item_keys": ["tool", "args", "why"]
               }
             },
             "objects": {
               "_meta": {
-                "keys": [
-                  "freshness",
-                  "repo_freshness",
-                  "confidence",
-                  "confidence_signals"
-                ]
+                "keys": ["freshness", "repo_freshness", "confidence", "confidence_signals"]
               }
             }
           }
@@ -5541,11 +5004,7 @@
           "detail_level": {
             "description": "Output verbosity. \"minimal\" saves ~40-60% tokens (drops scores, fqn, signatures, summaries). Use to pick a candidate before get_symbol. Default: \"default\".",
             "type": "string",
-            "enum": [
-              "minimal",
-              "default",
-              "full"
-            ]
+            "enum": ["minimal", "default", "full"]
           },
           "nested": {
             "description": "Walk the body of each top-level symbol past min_loc_for_nesting and emit inner declarations as extra rows carrying `parentId` + `depth`. Default false.",
@@ -5560,16 +5019,10 @@
           "output_format": {
             "description": "\"json\" (default) or \"toon\" (lossless, 30-60% fewer tokens). \"markdown\" is unsupported here and behaves as json.",
             "type": "string",
-            "enum": [
-              "json",
-              "markdown",
-              "toon"
-            ]
+            "enum": ["json", "markdown", "toon"]
           }
         },
-        "required": [
-          "path"
-        ]
+        "required": ["path"]
       },
       "annotations": {
         "readOnlyHint": true,
@@ -5580,9 +5033,7 @@
       "meta": {
         "anthropic/alwaysLoad": true
       },
-      "required_args": [
-        "path"
-      ],
+      "required_args": ["path"],
       "observed_calls": [
         {
           "session": "http-standard",
@@ -5598,33 +5049,16 @@
           "response_shape": {
             "ok": true,
             "payload_type": "dict",
-            "top_level_keys": [
-              "path",
-              "language",
-              "symbols",
-              "_freshness",
-              "_meta"
-            ],
+            "top_level_keys": ["path", "language", "symbols", "_freshness", "_meta"],
             "arrays": {
               "symbols": {
                 "count": 12,
-                "item_keys": [
-                  "symbolId",
-                  "name",
-                  "kind",
-                  "signature",
-                  "lineStart",
-                  "lineEnd"
-                ]
+                "item_keys": ["symbolId", "name", "kind", "signature", "lineStart", "lineEnd"]
               }
             },
             "objects": {
               "_meta": {
-                "keys": [
-                  "freshness",
-                  "confidence",
-                  "confidence_signals"
-                ]
+                "keys": ["freshness", "confidence", "confidence_signals"]
               }
             }
           }
@@ -5676,33 +5110,16 @@
           "response_shape": {
             "ok": true,
             "payload_type": "dict",
-            "top_level_keys": [
-              "path",
-              "language",
-              "symbols",
-              "_freshness",
-              "_meta"
-            ],
+            "top_level_keys": ["path", "language", "symbols", "_freshness", "_meta"],
             "arrays": {
               "symbols": {
                 "count": 12,
-                "item_keys": [
-                  "symbolId",
-                  "name",
-                  "kind",
-                  "signature",
-                  "lineStart",
-                  "lineEnd"
-                ]
+                "item_keys": ["symbolId", "name", "kind", "signature", "lineStart", "lineEnd"]
               }
             },
             "objects": {
               "_meta": {
-                "keys": [
-                  "freshness",
-                  "confidence",
-                  "confidence_signals"
-                ]
+                "keys": ["freshness", "confidence", "confidence_signals"]
               }
             }
           }
@@ -5816,20 +5233,12 @@
             "arrays": {
               "_hints": {
                 "count": 3,
-                "item_keys": [
-                  "tool",
-                  "args",
-                  "why"
-                ]
+                "item_keys": ["tool", "args", "why"]
               }
             },
             "objects": {
               "_meta": {
-                "keys": [
-                  "freshness",
-                  "confidence",
-                  "confidence_signals"
-                ]
+                "keys": ["freshness", "confidence", "confidence_signals"]
               }
             }
           }
@@ -5898,20 +5307,12 @@
             "arrays": {
               "_hints": {
                 "count": 3,
-                "item_keys": [
-                  "tool",
-                  "args",
-                  "why"
-                ]
+                "item_keys": ["tool", "args", "why"]
               }
             },
             "objects": {
               "_meta": {
-                "keys": [
-                  "freshness",
-                  "confidence",
-                  "confidence_signals"
-                ]
+                "keys": ["freshness", "confidence", "confidence_signals"]
               }
             }
           }
@@ -5979,11 +5380,7 @@
           "detail_level": {
             "description": "Output verbosity. \"minimal\" saves ~40-60% tokens (drops scores, fqn, signatures, summaries). Use to pick a candidate before get_symbol. Default: \"default\".",
             "type": "string",
-            "enum": [
-              "minimal",
-              "default",
-              "full"
-            ]
+            "enum": ["minimal", "default", "full"]
           },
           "include_ambiguous_text_matched": {
             "description": "Keep text_matched edges whose target name collides with >=3 other symbols (default false — they produce phantom god-nodes).",
@@ -6035,29 +5432,16 @@
             "arrays": {
               "references": {
                 "count": 10,
-                "item_keys": [
-                  "edge_type",
-                  "resolution_tier",
-                  "symbol",
-                  "file",
-                  "_freshness"
-                ]
+                "item_keys": ["edge_type", "resolution_tier", "symbol", "file", "_freshness"]
               },
               "_hints": {
                 "count": 2,
-                "item_keys": [
-                  "tool",
-                  "args",
-                  "why"
-                ]
+                "item_keys": ["tool", "args", "why"]
               }
             },
             "objects": {
               "target": {
-                "keys": [
-                  "symbol_id",
-                  "file"
-                ]
+                "keys": ["symbol_id", "file"]
               },
               "resolution_tiers": {
                 "keys": [
@@ -6069,11 +5453,7 @@
                 ]
               },
               "_meta": {
-                "keys": [
-                  "freshness",
-                  "confidence",
-                  "confidence_signals"
-                ]
+                "keys": ["freshness", "confidence", "confidence_signals"]
               }
             }
           }
@@ -6132,29 +5512,16 @@
             "arrays": {
               "references": {
                 "count": 10,
-                "item_keys": [
-                  "edge_type",
-                  "resolution_tier",
-                  "symbol",
-                  "file",
-                  "_freshness"
-                ]
+                "item_keys": ["edge_type", "resolution_tier", "symbol", "file", "_freshness"]
               },
               "_hints": {
                 "count": 2,
-                "item_keys": [
-                  "tool",
-                  "args",
-                  "why"
-                ]
+                "item_keys": ["tool", "args", "why"]
               }
             },
             "objects": {
               "target": {
-                "keys": [
-                  "symbol_id",
-                  "file"
-                ]
+                "keys": ["symbol_id", "file"]
               },
               "resolution_tiers": {
                 "keys": [
@@ -6166,11 +5533,7 @@
                 ]
               },
               "_meta": {
-                "keys": [
-                  "freshness",
-                  "confidence",
-                  "confidence_signals"
-                ]
+                "keys": ["freshness", "confidence", "confidence_signals"]
               }
             }
           }
@@ -6280,51 +5643,24 @@
             "arrays": {
               "dependents": {
                 "count": 3,
-                "item_keys": [
-                  "path",
-                  "edgeTypes",
-                  "depth",
-                  "hasTests",
-                  "symbols"
-                ]
+                "item_keys": ["path", "edgeTypes", "depth", "hasTests", "symbols"]
               },
               "breakingChanges": {
                 "count": 1,
-                "item_keys": [
-                  "symbolId",
-                  "symbolName",
-                  "kind",
-                  "consumers",
-                  "consumerFiles"
-                ]
+                "item_keys": ["symbolId", "symbolName", "kind", "consumers", "consumerFiles"]
               },
               "byModule": {
                 "count": 3,
-                "item_keys": [
-                  "module",
-                  "count",
-                  "files",
-                  "maxDepth",
-                  "hasUntested"
-                ]
+                "item_keys": ["module", "count", "files", "maxDepth", "hasUntested"]
               },
               "_hints": {
                 "count": 2,
-                "item_keys": [
-                  "tool",
-                  "args",
-                  "why"
-                ]
+                "item_keys": ["tool", "args", "why"]
               }
             },
             "objects": {
               "target": {
-                "keys": [
-                  "path",
-                  "symbolId",
-                  "symbolName",
-                  "kind"
-                ]
+                "keys": ["path", "symbolId", "symbolName", "kind"]
               },
               "summary": {
                 "keys": [
@@ -6349,11 +5685,7 @@
                 ]
               },
               "affectedTests": {
-                "keys": [
-                  "total",
-                  "files",
-                  "truncated"
-                ]
+                "keys": ["total", "files", "truncated"]
               },
               "resolution_tiers": {
                 "keys": [
@@ -6365,16 +5697,10 @@
                 ]
               },
               "byEdgeType": {
-                "keys": [
-                  "calls",
-                  "references",
-                  "member_of"
-                ]
+                "keys": ["calls", "references", "member_of"]
               },
               "byDepth": {
-                "keys": [
-                  "1"
-                ]
+                "keys": ["1"]
               }
             }
           }
@@ -6442,51 +5768,24 @@
             "arrays": {
               "dependents": {
                 "count": 3,
-                "item_keys": [
-                  "path",
-                  "edgeTypes",
-                  "depth",
-                  "hasTests",
-                  "symbols"
-                ]
+                "item_keys": ["path", "edgeTypes", "depth", "hasTests", "symbols"]
               },
               "breakingChanges": {
                 "count": 1,
-                "item_keys": [
-                  "symbolId",
-                  "symbolName",
-                  "kind",
-                  "consumers",
-                  "consumerFiles"
-                ]
+                "item_keys": ["symbolId", "symbolName", "kind", "consumers", "consumerFiles"]
               },
               "byModule": {
                 "count": 3,
-                "item_keys": [
-                  "module",
-                  "count",
-                  "files",
-                  "maxDepth",
-                  "hasUntested"
-                ]
+                "item_keys": ["module", "count", "files", "maxDepth", "hasUntested"]
               },
               "_hints": {
                 "count": 2,
-                "item_keys": [
-                  "tool",
-                  "args",
-                  "why"
-                ]
+                "item_keys": ["tool", "args", "why"]
               }
             },
             "objects": {
               "target": {
-                "keys": [
-                  "path",
-                  "symbolId",
-                  "symbolName",
-                  "kind"
-                ]
+                "keys": ["path", "symbolId", "symbolName", "kind"]
               },
               "summary": {
                 "keys": [
@@ -6511,11 +5810,7 @@
                 ]
               },
               "affectedTests": {
-                "keys": [
-                  "total",
-                  "files",
-                  "truncated"
-                ]
+                "keys": ["total", "files", "truncated"]
               },
               "resolution_tiers": {
                 "keys": [
@@ -6527,16 +5822,10 @@
                 ]
               },
               "byEdgeType": {
-                "keys": [
-                  "calls",
-                  "references",
-                  "member_of"
-                ]
+                "keys": ["calls", "references", "member_of"]
               },
               "byDepth": {
-                "keys": [
-                  "1"
-                ]
+                "keys": ["1"]
               }
             }
           }
@@ -6585,10 +5874,7 @@
           "output_format": {
             "description": "Output format (default json).",
             "type": "string",
-            "enum": [
-              "json",
-              "markdown"
-            ]
+            "enum": ["json", "markdown"]
           }
         }
       },
@@ -6630,35 +5916,16 @@
             "arrays": {
               "primary": {
                 "count": 1,
-                "item_keys": [
-                  "symbol_id",
-                  "name",
-                  "kind",
-                  "file",
-                  "line",
-                  "detail",
-                  "_freshness"
-                ]
+                "item_keys": ["symbol_id", "name", "kind", "file", "line", "detail", "_freshness"]
               },
               "callers": {
                 "count": 2,
-                "item_keys": [
-                  "symbol_id",
-                  "name",
-                  "kind",
-                  "file",
-                  "line",
-                  "detail"
-                ]
+                "item_keys": ["symbol_id", "name", "kind", "file", "line", "detail"]
               }
             },
             "objects": {
               "_meta": {
-                "keys": [
-                  "freshness",
-                  "confidence",
-                  "confidence_signals"
-                ]
+                "keys": ["freshness", "confidence", "confidence_signals"]
               }
             }
           }
@@ -6692,35 +5959,16 @@
             "arrays": {
               "primary": {
                 "count": 1,
-                "item_keys": [
-                  "symbol_id",
-                  "name",
-                  "kind",
-                  "file",
-                  "line",
-                  "detail",
-                  "_freshness"
-                ]
+                "item_keys": ["symbol_id", "name", "kind", "file", "line", "detail", "_freshness"]
               },
               "callers": {
                 "count": 2,
-                "item_keys": [
-                  "symbol_id",
-                  "name",
-                  "kind",
-                  "file",
-                  "line",
-                  "detail"
-                ]
+                "item_keys": ["symbol_id", "name", "kind", "file", "line", "detail"]
               }
             },
             "objects": {
               "_meta": {
-                "keys": [
-                  "freshness",
-                  "confidence",
-                  "confidence_signals"
-                ]
+                "keys": ["freshness", "confidence", "confidence_signals"]
               }
             }
           }
@@ -6752,35 +6000,16 @@
             "arrays": {
               "primary": {
                 "count": 1,
-                "item_keys": [
-                  "symbol_id",
-                  "name",
-                  "kind",
-                  "file",
-                  "line",
-                  "detail",
-                  "_freshness"
-                ]
+                "item_keys": ["symbol_id", "name", "kind", "file", "line", "detail", "_freshness"]
               },
               "callers": {
                 "count": 2,
-                "item_keys": [
-                  "symbol_id",
-                  "name",
-                  "kind",
-                  "file",
-                  "line",
-                  "detail"
-                ]
+                "item_keys": ["symbol_id", "name", "kind", "file", "line", "detail"]
               }
             },
             "objects": {
               "_meta": {
-                "keys": [
-                  "freshness",
-                  "confidence",
-                  "confidence_signals"
-                ]
+                "keys": ["freshness", "confidence", "confidence_signals"]
               }
             }
           }
@@ -6814,35 +6043,16 @@
             "arrays": {
               "primary": {
                 "count": 1,
-                "item_keys": [
-                  "symbol_id",
-                  "name",
-                  "kind",
-                  "file",
-                  "line",
-                  "detail",
-                  "_freshness"
-                ]
+                "item_keys": ["symbol_id", "name", "kind", "file", "line", "detail", "_freshness"]
               },
               "callers": {
                 "count": 2,
-                "item_keys": [
-                  "symbol_id",
-                  "name",
-                  "kind",
-                  "file",
-                  "line",
-                  "detail"
-                ]
+                "item_keys": ["symbol_id", "name", "kind", "file", "line", "detail"]
               }
             },
             "objects": {
               "_meta": {
-                "keys": [
-                  "freshness",
-                  "confidence",
-                  "confidence_signals"
-                ]
+                "keys": ["freshness", "confidence", "confidence_signals"]
               }
             }
           }
@@ -6874,11 +6084,7 @@
           "focus": {
             "description": "Context strategy: minimal (fast, essential only), broad (default, wide net), deep (follow full execution chains)",
             "type": "string",
-            "enum": [
-              "minimal",
-              "broad",
-              "deep"
-            ]
+            "enum": ["minimal", "broad", "deep"]
           },
           "include_tests": {
             "description": "Include relevant test files (default true)",
@@ -6887,24 +6093,15 @@
           "detail_level": {
             "description": "Output verbosity. \"minimal\" saves ~40-60% tokens (drops scores, fqn, signatures, summaries). Use to pick a candidate before get_symbol. Default: \"default\".",
             "type": "string",
-            "enum": [
-              "minimal",
-              "default",
-              "full"
-            ]
+            "enum": ["minimal", "default", "full"]
           },
           "output_format": {
             "description": "\"json\" (default, structured fields) or \"markdown\" (single LLM-optimized document with code fences, ~15-20% cheaper).",
             "type": "string",
-            "enum": [
-              "json",
-              "markdown"
-            ]
+            "enum": ["json", "markdown"]
           }
         },
-        "required": [
-          "task"
-        ]
+        "required": ["task"]
       },
       "annotations": {
         "readOnlyHint": true,
@@ -6915,9 +6112,7 @@
       "meta": {
         "anthropic/alwaysLoad": true
       },
-      "required_args": [
-        "task"
-      ],
+      "required_args": ["task"],
       "observed_calls": [
         {
           "session": "http-standard",
@@ -6947,22 +6142,12 @@
             "arrays": {
               "_hints": {
                 "count": 1,
-                "item_keys": [
-                  "tool",
-                  "args",
-                  "why"
-                ]
+                "item_keys": ["tool", "args", "why"]
               }
             },
             "objects": {
               "sections": {
-                "keys": [
-                  "primary",
-                  "dependencies",
-                  "callers",
-                  "tests",
-                  "types"
-                ]
+                "keys": ["primary", "dependencies", "callers", "tests", "types"]
               }
             }
           }
@@ -6995,22 +6180,12 @@
             "arrays": {
               "_hints": {
                 "count": 1,
-                "item_keys": [
-                  "tool",
-                  "args",
-                  "why"
-                ]
+                "item_keys": ["tool", "args", "why"]
               }
             },
             "objects": {
               "sections": {
-                "keys": [
-                  "primary",
-                  "dependencies",
-                  "callers",
-                  "tests",
-                  "types"
-                ]
+                "keys": ["primary", "dependencies", "callers", "tests", "types"]
               }
             }
           }
@@ -7051,11 +6226,7 @@
           "output_format": {
             "description": "Output format: \"json\" (default), \"markdown\" (tool-specific), or \"toon\" (30-60% fewer tokens on tabular data).",
             "type": "string",
-            "enum": [
-              "json",
-              "markdown",
-              "toon"
-            ]
+            "enum": ["json", "markdown", "toon"]
           }
         }
       },
@@ -7106,12 +6277,7 @@
             },
             "objects": {
               "summary": {
-                "keys": [
-                  "added",
-                  "modified",
-                  "removed",
-                  "renamed"
-                ]
+                "keys": ["added", "modified", "removed", "renamed"]
               }
             }
           }
@@ -7182,12 +6348,7 @@
             },
             "objects": {
               "summary": {
-                "keys": [
-                  "added",
-                  "modified",
-                  "removed",
-                  "renamed"
-                ]
+                "keys": ["added", "modified", "removed", "renamed"]
               }
             }
           }
@@ -7252,17 +6413,12 @@
                   "description": "Tool arguments"
                 }
               },
-              "required": [
-                "tool",
-                "args"
-              ]
+              "required": ["tool", "args"]
             },
             "description": "Array of tool calls to execute (max 10)"
           }
         },
-        "required": [
-          "calls"
-        ]
+        "required": ["calls"]
       },
       "annotations": {
         "readOnlyHint": true,
@@ -7273,9 +6429,7 @@
       "meta": {
         "anthropic/alwaysLoad": true
       },
-      "required_args": [
-        "calls"
-      ],
+      "required_args": ["calls"],
       "observed_calls": [
         {
           "session": "http-standard",
@@ -7311,17 +6465,11 @@
           "response_shape": {
             "ok": true,
             "payload_type": "dict",
-            "top_level_keys": [
-              "batch_results",
-              "total"
-            ],
+            "top_level_keys": ["batch_results", "total"],
             "arrays": {
               "batch_results": {
                 "count": 3,
-                "item_keys": [
-                  "tool",
-                  "result"
-                ]
+                "item_keys": ["tool", "result"]
               }
             }
           }
@@ -7354,17 +6502,11 @@
           "response_shape": {
             "ok": true,
             "payload_type": "dict",
-            "top_level_keys": [
-              "batch_results",
-              "total"
-            ],
+            "top_level_keys": ["batch_results", "total"],
             "arrays": {
               "batch_results": {
                 "count": 2,
-                "item_keys": [
-                  "tool",
-                  "result"
-                ]
+                "item_keys": ["tool", "result"]
               }
             }
           }
@@ -7403,17 +6545,11 @@
           "response_shape": {
             "ok": true,
             "payload_type": "dict",
-            "top_level_keys": [
-              "batch_results",
-              "total"
-            ],
+            "top_level_keys": ["batch_results", "total"],
             "arrays": {
               "batch_results": {
                 "count": 3,
-                "item_keys": [
-                  "tool",
-                  "result"
-                ]
+                "item_keys": ["tool", "result"]
               }
             }
           }
@@ -7446,17 +6582,11 @@
           "response_shape": {
             "ok": true,
             "payload_type": "dict",
-            "top_level_keys": [
-              "batch_results",
-              "total"
-            ],
+            "top_level_keys": ["batch_results", "total"],
             "arrays": {
               "batch_results": {
                 "count": 2,
-                "item_keys": [
-                  "tool",
-                  "result"
-                ]
+                "item_keys": ["tool", "result"]
               }
             }
           }
@@ -7739,10 +6869,7 @@
       "timing_ms": 14.522,
       "is_error": null,
       "text": null,
-      "batch_result_tools": [
-        "search",
-        "get_symbol"
-      ]
+      "batch_result_tools": ["search", "get_symbol"]
     },
     "router_load_tools_catalog": {
       "session": "http-router",
@@ -7941,16 +7068,12 @@
       "session": "stdio-minimal",
       "seq": 7,
       "arguments": {
-        "tools": [
-          "get_changed_symbols"
-        ]
+        "tools": ["get_changed_symbols"]
       },
       "timing_ms": 0.854,
       "is_error": null,
       "payload": {
-        "loaded": [
-          "get_changed_symbols"
-        ],
+        "loaded": ["get_changed_symbols"],
         "already_loaded": [],
         "unknown": [],
         "blocked": [],
@@ -7986,11 +7109,7 @@
                 "output_format": {
                   "description": "Output format: \"json\" (default), \"markdown\" (tool-specific), or \"toon\" (30-60% fewer tokens on tabular data).",
                   "type": "string",
-                  "enum": [
-                    "json",
-                    "markdown",
-                    "toon"
-                  ]
+                  "enum": ["json", "markdown", "toon"]
                 }
               },
               "additionalProperties": false
@@ -8545,10 +7664,7 @@
           "content-type: application/json",
           "accept: application/json, text/event-stream"
         ],
-        "after_initialize": [
-          "mcp-session-id: <session id>",
-          "mcp-protocol-version: 2024-11-05"
-        ]
+        "after_initialize": ["mcp-session-id: <session id>", "mcp-protocol-version: 2024-11-05"]
       },
       "initialize_response_header": "mcp-session-id",
       "notification_response": "HTTP 202 Accepted with empty body (no content-type)",

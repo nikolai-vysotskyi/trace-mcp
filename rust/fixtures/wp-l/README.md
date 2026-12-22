@@ -1,7 +1,9 @@
 # WP-L conformance fixtures
 
-Vendored inputs for `rust/conformance` (WP-L), taken verbatim from the
-capture artifacts so the harness is reproducible from a clean checkout.
+Vendored inputs for `rust/conformance` (WP-L), taken from the capture
+artifacts so the harness is reproducible from a clean checkout. JSON files are
+kept Biome-formatted (repo CI runs `biome ci`), so whitespace may differ from
+the raw artifacts while the JSON content is unchanged.
 
 | File | Source artifact | Purpose |
 |---|---|---|
@@ -26,3 +28,12 @@ cargo run -p trace-conformance -- differential \
 Golden wire / schemas / fixture tarball / server contract should be refreshed
 only by re-running the capture drivers from `trace-mcp-27` and `trace-mcp-17`,
 then updating `rust/fixtures/contracts/conformance_replay_baseline.json`.
+
+After regenerating recorded/baseline JSON, normalize formatting for repo CI:
+
+```bash
+pnpm exec biome format --write \
+  rust/fixtures/contracts/conformance_*.json \
+  rust/fixtures/wp-l/*.json \
+  rust/fixtures/wp-l/shared-repo/package.json
+```

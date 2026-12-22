@@ -57,7 +57,10 @@ cargo run -p trace-conformance -- perf --runs 1 --corpus-copies 4
 
 `UPDATE_CONTRACTS=1 cargo test -p trace-conformance` rewrites the replay and
 differential baselines from the current run (only for intentional changes —
-review the diff before committing).
+review the diff before committing). Baseline and recorded-fixture JSON are
+committed Biome-formatted; after refreshing them run
+`pnpm exec biome format --write rust/fixtures/contracts/conformance_*.json rust/fixtures/wp-l/*.json`
+so the repo `biome ci` job stays green.
 
 When `differential` finds no live TS CLI and no `--recorded` path, the CLI
 falls back to the committed `shared-repo-ts-recorded.json`; a library caller

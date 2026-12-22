@@ -1,11 +1,7 @@
 {
   "schema": "trace-mcp.conformance-baseline.v1",
   "rust_version": "3.48.1",
-  "rust_tools": [
-    "get_outline",
-    "get_symbol",
-    "search"
-  ],
+  "rust_tools": ["get_outline", "get_symbol", "search"],
   "golden_records": 66,
   "golden_sessions": [
     "http-standard",
@@ -167,9 +163,7 @@
             "unsupported_tools",
             "value_divergence"
           ],
-          "notes": [
-            "unsupported_tools_count=53"
-          ],
+          "notes": ["unsupported_tools_count=53"],
           "schema_diff_count": 6,
           "value_diff_count": 20,
           "diff_paths": [
@@ -359,11 +353,7 @@
           "golden_outcome": "success",
           "rust_outcome": "success",
           "status": "gap",
-          "categories": [
-            "additive_fields",
-            "outline_parity_gap",
-            "value_divergence"
-          ],
+          "categories": ["additive_fields", "outline_parity_gap", "value_divergence"],
           "notes": [],
           "schema_diff_count": 12,
           "value_diff_count": 4,
@@ -395,20 +385,11 @@
           "golden_outcome": "success",
           "rust_outcome": "success",
           "status": "gap",
-          "categories": [
-            "additive_fields",
-            "symbol_parity_gap",
-            "value_divergence"
-          ],
+          "categories": ["additive_fields", "symbol_parity_gap", "value_divergence"],
           "notes": [],
           "schema_diff_count": 2,
           "value_diff_count": 2,
-          "diff_paths": [
-            "added:/fqn",
-            "added:/summary",
-            "changed:/signature",
-            "changed:/source"
-          ],
+          "diff_paths": ["added:/fqn", "added:/summary", "changed:/signature", "changed:/source"],
           "rust_sha256": "4a29255376e8b268d867384016111f5c821214a5cc1cbfb6eb9239eed85d3874"
         },
         {
@@ -419,9 +400,7 @@
           "golden_outcome": "success",
           "rust_outcome": "protocol_error",
           "status": "gap",
-          "categories": [
-            "unsupported_tool"
-          ],
+          "categories": ["unsupported_tool"],
           "notes": [],
           "schema_diff_count": 0,
           "value_diff_count": 0,
@@ -436,9 +415,7 @@
           "golden_outcome": "success",
           "rust_outcome": "protocol_error",
           "status": "gap",
-          "categories": [
-            "unsupported_tool"
-          ],
+          "categories": ["unsupported_tool"],
           "notes": [],
           "schema_diff_count": 0,
           "value_diff_count": 0,
@@ -453,9 +430,7 @@
           "golden_outcome": "success",
           "rust_outcome": "protocol_error",
           "status": "gap",
-          "categories": [
-            "unsupported_tool"
-          ],
+          "categories": ["unsupported_tool"],
           "notes": [],
           "schema_diff_count": 0,
           "value_diff_count": 0,
@@ -470,9 +445,7 @@
           "golden_outcome": "success",
           "rust_outcome": "protocol_error",
           "status": "gap",
-          "categories": [
-            "unsupported_tool"
-          ],
+          "categories": ["unsupported_tool"],
           "notes": [],
           "schema_diff_count": 0,
           "value_diff_count": 0,
@@ -487,9 +460,7 @@
           "golden_outcome": "success",
           "rust_outcome": "protocol_error",
           "status": "gap",
-          "categories": [
-            "unsupported_tool"
-          ],
+          "categories": ["unsupported_tool"],
           "notes": [],
           "schema_diff_count": 0,
           "value_diff_count": 0,
@@ -504,9 +475,7 @@
           "golden_outcome": "success",
           "rust_outcome": "protocol_error",
           "status": "gap",
-          "categories": [
-            "unsupported_tool"
-          ],
+          "categories": ["unsupported_tool"],
           "notes": [],
           "schema_diff_count": 0,
           "value_diff_count": 0,
@@ -521,9 +490,7 @@
           "golden_outcome": "success",
           "rust_outcome": "protocol_error",
           "status": "gap",
-          "categories": [
-            "unsupported_tool"
-          ],
+          "categories": ["unsupported_tool"],
           "notes": [],
           "schema_diff_count": 0,
           "value_diff_count": 0,
@@ -592,17 +559,11 @@
           "golden_outcome": "tool_error",
           "rust_outcome": "tool_error",
           "status": "gap",
-          "categories": [
-            "error_envelope_diff",
-            "error_payload_diff",
-            "type_mismatch"
-          ],
+          "categories": ["error_envelope_diff", "error_payload_diff", "type_mismatch"],
           "notes": [],
           "schema_diff_count": 1,
           "value_diff_count": 0,
-          "diff_paths": [
-            "type_changed:"
-          ],
+          "diff_paths": ["type_changed:"],
           "rust_sha256": "6c99b6f66e949016ffd7139108d4adeca52b3ed0ac19953d0db7c5f01a3cc55a"
         },
         {
@@ -613,9 +574,7 @@
           "golden_outcome": "tool_error",
           "rust_outcome": "protocol_error",
           "status": "gap",
-          "categories": [
-            "http_error_envelope_diff"
-          ],
+          "categories": ["http_error_envelope_diff"],
           "notes": [
             "golden transport (HTTP) delivers unknown-tool error as isError result; Rust stdio returns -32602"
           ],
@@ -632,9 +591,7 @@
           "golden_outcome": "tool_error",
           "rust_outcome": "protocol_error",
           "status": "gap",
-          "categories": [
-            "unsupported_tool"
-          ],
+          "categories": ["unsupported_tool"],
           "notes": [],
           "schema_diff_count": 0,
           "value_diff_count": 0,
@@ -649,9 +606,7 @@
           "golden_outcome": "tool_error",
           "rust_outcome": "protocol_error",
           "status": "gap",
-          "categories": [
-            "unsupported_tool"
-          ],
+          "categories": ["unsupported_tool"],
           "notes": [],
           "schema_diff_count": 0,
           "value_diff_count": 0,
@@ -666,9 +621,7 @@
           "rust_outcome": "protocol_error",
           "status": "pass",
           "categories": [],
-          "notes": [
-            "protocol_error_message_detail"
-          ],
+          "notes": ["protocol_error_message_detail"],
           "schema_diff_count": 0,
           "value_diff_count": 0,
           "diff_paths": [],
@@ -741,9 +694,7 @@
             "unsupported_tools",
             "value_divergence"
           ],
-          "notes": [
-            "unsupported_tools_count=26"
-          ],
+          "notes": ["unsupported_tools_count=26"],
           "schema_diff_count": 6,
           "value_diff_count": 20,
           "diff_paths": [
@@ -784,9 +735,7 @@
           "golden_outcome": "success",
           "rust_outcome": "success",
           "status": "gap",
-          "categories": [
-            "preset_not_implemented"
-          ],
+          "categories": ["preset_not_implemented"],
           "notes": [],
           "schema_diff_count": 0,
           "value_diff_count": 0,
@@ -801,9 +750,7 @@
           "golden_outcome": "tool_error",
           "rust_outcome": "protocol_error",
           "status": "gap",
-          "categories": [
-            "preset_not_implemented"
-          ],
+          "categories": ["preset_not_implemented"],
           "notes": [],
           "schema_diff_count": 0,
           "value_diff_count": 0,
@@ -869,9 +816,7 @@
             "tool_not_in_golden_fixture",
             "unsupported_tools"
           ],
-          "notes": [
-            "unsupported_tools_count=10"
-          ],
+          "notes": ["unsupported_tools_count=10"],
           "schema_diff_count": 3,
           "value_diff_count": 0,
           "diff_paths": [
@@ -889,9 +834,7 @@
           "golden_outcome": "tool_error",
           "rust_outcome": "success",
           "status": "gap",
-          "categories": [
-            "preset_not_implemented"
-          ],
+          "categories": ["preset_not_implemented"],
           "notes": [],
           "schema_diff_count": 0,
           "value_diff_count": 0,
@@ -906,10 +849,7 @@
           "golden_outcome": "success",
           "rust_outcome": "protocol_error",
           "status": "gap",
-          "categories": [
-            "preset_not_implemented",
-            "unsupported_tool"
-          ],
+          "categories": ["preset_not_implemented", "unsupported_tool"],
           "notes": [],
           "schema_diff_count": 0,
           "value_diff_count": 0,
@@ -924,10 +864,7 @@
           "golden_outcome": "success",
           "rust_outcome": "protocol_error",
           "status": "gap",
-          "categories": [
-            "preset_not_implemented",
-            "unsupported_tool"
-          ],
+          "categories": ["preset_not_implemented", "unsupported_tool"],
           "notes": [],
           "schema_diff_count": 0,
           "value_diff_count": 0,
@@ -999,9 +936,7 @@
             "unsupported_tools",
             "value_divergence"
           ],
-          "notes": [
-            "unsupported_tools_count=53"
-          ],
+          "notes": ["unsupported_tools_count=53"],
           "schema_diff_count": 6,
           "value_diff_count": 20,
           "diff_paths": [
@@ -1191,11 +1126,7 @@
           "golden_outcome": "success",
           "rust_outcome": "success",
           "status": "gap",
-          "categories": [
-            "additive_fields",
-            "outline_parity_gap",
-            "value_divergence"
-          ],
+          "categories": ["additive_fields", "outline_parity_gap", "value_divergence"],
           "notes": [],
           "schema_diff_count": 12,
           "value_diff_count": 4,
@@ -1227,20 +1158,11 @@
           "golden_outcome": "success",
           "rust_outcome": "success",
           "status": "gap",
-          "categories": [
-            "additive_fields",
-            "symbol_parity_gap",
-            "value_divergence"
-          ],
+          "categories": ["additive_fields", "symbol_parity_gap", "value_divergence"],
           "notes": [],
           "schema_diff_count": 2,
           "value_diff_count": 2,
-          "diff_paths": [
-            "added:/fqn",
-            "added:/summary",
-            "changed:/signature",
-            "changed:/source"
-          ],
+          "diff_paths": ["added:/fqn", "added:/summary", "changed:/signature", "changed:/source"],
           "rust_sha256": "4a29255376e8b268d867384016111f5c821214a5cc1cbfb6eb9239eed85d3874"
         },
         {
@@ -1251,9 +1173,7 @@
           "golden_outcome": "success",
           "rust_outcome": "protocol_error",
           "status": "gap",
-          "categories": [
-            "unsupported_tool"
-          ],
+          "categories": ["unsupported_tool"],
           "notes": [],
           "schema_diff_count": 0,
           "value_diff_count": 0,
@@ -1268,9 +1188,7 @@
           "golden_outcome": "success",
           "rust_outcome": "protocol_error",
           "status": "gap",
-          "categories": [
-            "unsupported_tool"
-          ],
+          "categories": ["unsupported_tool"],
           "notes": [],
           "schema_diff_count": 0,
           "value_diff_count": 0,
@@ -1285,9 +1203,7 @@
           "golden_outcome": "success",
           "rust_outcome": "protocol_error",
           "status": "gap",
-          "categories": [
-            "unsupported_tool"
-          ],
+          "categories": ["unsupported_tool"],
           "notes": [],
           "schema_diff_count": 0,
           "value_diff_count": 0,
@@ -1302,9 +1218,7 @@
           "golden_outcome": "success",
           "rust_outcome": "protocol_error",
           "status": "gap",
-          "categories": [
-            "unsupported_tool"
-          ],
+          "categories": ["unsupported_tool"],
           "notes": [],
           "schema_diff_count": 0,
           "value_diff_count": 0,
@@ -1319,9 +1233,7 @@
           "golden_outcome": "success",
           "rust_outcome": "protocol_error",
           "status": "gap",
-          "categories": [
-            "unsupported_tool"
-          ],
+          "categories": ["unsupported_tool"],
           "notes": [],
           "schema_diff_count": 0,
           "value_diff_count": 0,
@@ -1336,9 +1248,7 @@
           "golden_outcome": "success",
           "rust_outcome": "protocol_error",
           "status": "gap",
-          "categories": [
-            "unsupported_tool"
-          ],
+          "categories": ["unsupported_tool"],
           "notes": [],
           "schema_diff_count": 0,
           "value_diff_count": 0,
@@ -1353,9 +1263,7 @@
           "golden_outcome": "success",
           "rust_outcome": "protocol_error",
           "status": "gap",
-          "categories": [
-            "unsupported_tool"
-          ],
+          "categories": ["unsupported_tool"],
           "notes": [],
           "schema_diff_count": 0,
           "value_diff_count": 0,
@@ -1424,17 +1332,11 @@
           "golden_outcome": "tool_error",
           "rust_outcome": "tool_error",
           "status": "gap",
-          "categories": [
-            "error_envelope_diff",
-            "error_payload_diff",
-            "type_mismatch"
-          ],
+          "categories": ["error_envelope_diff", "error_payload_diff", "type_mismatch"],
           "notes": [],
           "schema_diff_count": 1,
           "value_diff_count": 0,
-          "diff_paths": [
-            "type_changed:"
-          ],
+          "diff_paths": ["type_changed:"],
           "rust_sha256": "6c99b6f66e949016ffd7139108d4adeca52b3ed0ac19953d0db7c5f01a3cc55a"
         },
         {
@@ -1445,9 +1347,7 @@
           "golden_outcome": "tool_error",
           "rust_outcome": "protocol_error",
           "status": "gap",
-          "categories": [
-            "http_error_envelope_diff"
-          ],
+          "categories": ["http_error_envelope_diff"],
           "notes": [
             "golden transport (HTTP) delivers unknown-tool error as isError result; Rust stdio returns -32602"
           ],
@@ -1523,9 +1423,7 @@
             "unsupported_tools",
             "value_divergence"
           ],
-          "notes": [
-            "unsupported_tools_count=26"
-          ],
+          "notes": ["unsupported_tools_count=26"],
           "schema_diff_count": 6,
           "value_diff_count": 20,
           "diff_paths": [
@@ -1566,9 +1464,7 @@
           "golden_outcome": "success",
           "rust_outcome": "success",
           "status": "gap",
-          "categories": [
-            "preset_not_implemented"
-          ],
+          "categories": ["preset_not_implemented"],
           "notes": [],
           "schema_diff_count": 0,
           "value_diff_count": 0,
@@ -1583,9 +1479,7 @@
           "golden_outcome": "tool_error",
           "rust_outcome": "protocol_error",
           "status": "gap",
-          "categories": [
-            "preset_not_implemented"
-          ],
+          "categories": ["preset_not_implemented"],
           "notes": [],
           "schema_diff_count": 0,
           "value_diff_count": 0,
@@ -1598,10 +1492,7 @@
           "golden_outcome": "server_notification",
           "rust_outcome": "not_replayed",
           "status": "gap",
-          "categories": [
-            "golden_server_notification",
-            "preset_not_implemented"
-          ],
+          "categories": ["golden_server_notification", "preset_not_implemented"],
           "notes": [],
           "schema_diff_count": 0,
           "value_diff_count": 0,
@@ -1615,10 +1506,7 @@
           "golden_outcome": "success",
           "rust_outcome": "protocol_error",
           "status": "gap",
-          "categories": [
-            "preset_not_implemented",
-            "unsupported_tool"
-          ],
+          "categories": ["preset_not_implemented", "unsupported_tool"],
           "notes": [],
           "schema_diff_count": 0,
           "value_diff_count": 0,
@@ -1645,9 +1533,7 @@
             "unsupported_tools",
             "value_divergence"
           ],
-          "notes": [
-            "unsupported_tools_count=27"
-          ],
+          "notes": ["unsupported_tools_count=27"],
           "schema_diff_count": 6,
           "value_diff_count": 20,
           "diff_paths": [
@@ -1739,9 +1625,7 @@
             "tool_not_in_golden_fixture",
             "unsupported_tools"
           ],
-          "notes": [
-            "unsupported_tools_count=10"
-          ],
+          "notes": ["unsupported_tools_count=10"],
           "schema_diff_count": 3,
           "value_diff_count": 0,
           "diff_paths": [
@@ -1759,9 +1643,7 @@
           "golden_outcome": "tool_error",
           "rust_outcome": "success",
           "status": "gap",
-          "categories": [
-            "preset_not_implemented"
-          ],
+          "categories": ["preset_not_implemented"],
           "notes": [],
           "schema_diff_count": 0,
           "value_diff_count": 0,
@@ -1776,10 +1658,7 @@
           "golden_outcome": "success",
           "rust_outcome": "protocol_error",
           "status": "gap",
-          "categories": [
-            "preset_not_implemented",
-            "unsupported_tool"
-          ],
+          "categories": ["preset_not_implemented", "unsupported_tool"],
           "notes": [],
           "schema_diff_count": 0,
           "value_diff_count": 0,
@@ -1794,10 +1673,7 @@
           "golden_outcome": "success",
           "rust_outcome": "protocol_error",
           "status": "gap",
-          "categories": [
-            "preset_not_implemented",
-            "unsupported_tool"
-          ],
+          "categories": ["preset_not_implemented", "unsupported_tool"],
           "notes": [],
           "schema_diff_count": 0,
           "value_diff_count": 0,
