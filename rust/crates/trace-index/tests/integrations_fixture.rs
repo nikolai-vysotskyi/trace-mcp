@@ -779,8 +779,8 @@ fn vue_components_render_and_composable_edges() {
 fn resolver_fixture_tsconfig_psr4_python_go() {
     let (_tmp, report, store) = run_fixture("resolvers-app");
     assert_eq!(
-        report.files_scanned, 5,
-        "3 TS + 2 PHP; go/python not parsed yet"
+        report.files_scanned, 9,
+        "3 TS + 2 PHP + 2 Python + 2 Go (WP-B1 parsers active)"
     );
 
     let imports: Vec<(String, String)> = store
@@ -802,6 +802,11 @@ fn resolver_fixture_tsconfig_psr4_python_go() {
     assert_eq!(
         imports,
         vec![
+            ("app/views.py".to_string(), "app/utils.py".to_string()),
+            (
+                "cmd/main.go".to_string(),
+                "internal/handler/handler.go".to_string()
+            ),
             (
                 "src/Acme/Domain/Order.php".to_string(),
                 "src/Acme/Domain/Money.php".to_string()
@@ -813,9 +818,9 @@ fn resolver_fixture_tsconfig_psr4_python_go() {
             ),
         ]
     );
+    assert_eq!(report.edges_calls, 1, "Python home -> slugify call");
 
-    // Resolver APIs against the fixture's walked file set (Python/Go ready for
-    // when their language plugins land).
+    // Resolver APIs against the fixture's walked file set.
     let walked = trace_index::walk_repo(_tmp.path(), &trace_index::WalkOptions::default()).unwrap();
     let file_set: HashSet<String> = walked.into_iter().map(|f| f.relative_path).collect();
     let (ts_config, php, go) = resolvers::load_project_resolvers(_tmp.path());

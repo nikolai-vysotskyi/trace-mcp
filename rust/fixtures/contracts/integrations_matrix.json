@@ -731,7 +731,7 @@
       "files_scanned": 4,
       "files_skipped": 0,
       "files_unsupported": 1,
-      "symbols_indexed": 0
+      "symbols_indexed": 13
     },
     "routes": [
       {
@@ -890,6 +890,21 @@
     "components": [],
     "edges": [
       {
+        "edge_type": "calls",
+        "metadata": null,
+        "nodes": "symbol:app/views.py::home#function->symbol:app/utils.py::slugify#function"
+      },
+      {
+        "edge_type": "imports",
+        "metadata": null,
+        "nodes": "file:app/views.py->file:app/utils.py"
+      },
+      {
+        "edge_type": "imports",
+        "metadata": null,
+        "nodes": "file:cmd/main.go->file:internal/handler/handler.go"
+      },
+      {
         "edge_type": "imports",
         "metadata": null,
         "nodes": "file:src/Acme/Domain/Order.php->file:src/Acme/Domain/Money.php"
@@ -906,6 +921,26 @@
       }
     ],
     "files": [
+      {
+        "framework_role": null,
+        "language": "python",
+        "path": "app/utils.py"
+      },
+      {
+        "framework_role": null,
+        "language": "python",
+        "path": "app/views.py"
+      },
+      {
+        "framework_role": null,
+        "language": "go",
+        "path": "cmd/main.go"
+      },
+      {
+        "framework_role": null,
+        "language": "go",
+        "path": "internal/handler/handler.go"
+      },
       {
         "framework_role": null,
         "language": "php",
@@ -935,16 +970,16 @@
     "orm_associations": [],
     "orm_models": [],
     "report": {
-      "edges_calls": 0,
-      "edges_imports": 3,
-      "edges_inserted": 3,
+      "edges_calls": 1,
+      "edges_imports": 5,
+      "edges_inserted": 6,
       "edges_integrations": 0,
       "files_failed": 0,
-      "files_indexed": 5,
-      "files_scanned": 5,
+      "files_indexed": 9,
+      "files_scanned": 9,
       "files_skipped": 0,
-      "files_unsupported": 8,
-      "symbols_indexed": 6
+      "files_unsupported": 4,
+      "symbols_indexed": 10
     },
     "routes": []
   },

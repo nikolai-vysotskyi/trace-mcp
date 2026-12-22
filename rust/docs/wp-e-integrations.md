@@ -29,20 +29,23 @@ default confidence (`0.95`), matching the TS `storeRawEdges` default.
 |---|---|---|
 | `ts_js` | relative `.`/`..`, extension probing (`.ts/.tsx/.js/.jsx/.mjs/.cjs/.vue`), TS ESM `.js → .ts` remap, `/index.*`, `tsconfig.json`/`jsconfig.json` `baseUrl` + `paths` (with JSONC comments/trailing commas) | No `node_modules`/phantom package nodes, workspace packages or tsconfig `extends`; root config only |
 | `php` | `composer.json` `autoload.psr-4` + `autoload-dev.psr-4` (string or array dirs), longer-prefix-first matching, leading `\` normalization, empty root mapping, `autoload.classmap` single-file fallback | No PSR-0, vendor packages, or multi-`composer.json` workspace merge; root `composer.json` only |
-| `python` | dotted modules, packages (`__init__.py`), relative imports (`.`, `..`), progressive shortening for `from pkg.mod import name` | Pure resolver wired by extension; Python language plugin (WP-B1) not in scaffold yet |
-| `go` | `go.mod` module path → package directory `.go` file (prefers non-test, lexicographic) | Pure resolver wired by extension; Go language plugin (WP-B1) not in scaffold yet |
+| `python` | dotted modules, packages (`__init__.py`), relative imports (`.`, `..`), progressive shortening for `from pkg.mod import name` | Active with the WP-B1 Python language plugin (imports resolve in the pipeline; see `resolvers-app`) |
+| `go` | `go.mod` module path → package directory `.go` file (prefers non-test, lexicographic) | Active with the WP-B1 Go language plugin (fixture import resolves) |
 
-`resolvers::resolve_import` dispatches by language name (or file extension) so
-Python/Go imports resolve automatically once WP-B1 lands.
+`resolvers::resolve_import` dispatches by language name (or file extension);
+with WP-B1 landed, Python (`app.views → app/utils.py`) and Go
+(`example.com/app/internal/handler → internal/handler/handler.go`) imports
+resolve in the pipeline alongside TS/JS and PHP (`resolvers-app` fixture).
+Ruby imports (also WP-B1) have no WP-E resolver yet.
 
 ## 3. Pipeline integration (minimal edits to `pipeline.rs`)
 
 - `ProjectIntegrations::detect(root, walked)` reads root manifests and walked
   paths once per run.
 - Pass 1: for files the parser registry cannot parse but an enabled
-  integration handles (`.py` when Django/Flask enabled, `.prisma` when Prisma
-  enabled, `.vue` when Vue enabled), a `files` row is upserted with a synthetic
-  language (`python`, `prisma`, `vue`) and no symbols. Parser failures on
+  integration handles (`.prisma` when Prisma enabled, `.vue` when Vue enabled,
+  or `.py` if no Python parser is available), a `files` row is upserted with a
+  synthetic language (`python`, `prisma`, `vue`) and no symbols. Parser failures on
   integration-handled files (e.g. Blade templates parsed as PHP) fall back to
   the same integration-only ingestion instead of failing the file.
 - Pass 2 (`resolve_edges`): existing `calls`/`imports` resolution is kept;
@@ -88,9 +91,11 @@ Python/Go imports resolve automatically once WP-B1 lands.
    (`components` table + variant name resolution) and `uses_composable`
    file→TS/JS function symbol. Edge types and metadata match; anchors should
    switch to component symbols when the language plugin exists.
-3. **Python symbol-anchored edges.** Django admin/signal/view-model/form edges
-   and model extraction need Python symbols (WP-B1); only route extraction and
-   `url_config`/`flask_routes` roles are covered here.
+3. **Django model/view edges.** Python/Go imports and Python symbols are active
+   with WP-B1, but Django model extraction and admin/signal/view-model/form
+   (including `django_form_meta_model`) edges are not ported in this slice;
+   route extraction and `url_config`/`flask_routes` roles are covered here.
+   Ruby imports have no resolver yet.
 4. **Root-only resolver configuration.** Only root `tsconfig.json`/`jsconfig.json`,
    root `composer.json` and root `go.mod` are loaded; monorepo workspace configs
    and `node_modules`/vendor package resolution are future work.
