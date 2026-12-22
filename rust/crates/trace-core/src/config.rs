@@ -1,26 +1,58 @@
 use std::path::{Component, Path, PathBuf};
 
+/// Resolve the canonical user home directory (`HOME`, then `USERPROFILE`).
+fn home_dir() -> PathBuf {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// Expand a leading `~` against the user home directory (mirrors TS
+/// `override.startsWith('~') ? path.join(os.homedir(), override.slice(1))`).
+fn expand_tilde(value: &str, home: &Path) -> PathBuf {
+    match value.strip_prefix('~') {
+        Some(rest) => {
+            let rest = rest.trim_start_matches(['/', '\\']);
+            if rest.is_empty() {
+                home.to_path_buf()
+            } else {
+                home.join(rest)
+            }
+        }
+        None => PathBuf::from(value),
+    }
+}
+
+/// Pure env-resolution core for [`data_dir`], mirroring TS `src/global.ts`:
+/// `TRACE_MCP_DATA_DIR` → `TRACE_MCP_HOME` → `TRACE_HOME`, `~` expanded
+/// against the home dir, relative overrides resolved against the cwd,
+/// otherwise `<home>/.trace`.
+fn resolve_data_dir(get: &dyn Fn(&str) -> Option<String>, home: &Path, cwd: &Path) -> PathBuf {
+    for key in ["TRACE_MCP_DATA_DIR", "TRACE_MCP_HOME", "TRACE_HOME"] {
+        let Some(raw) = get(key) else { continue };
+        if raw.is_empty() {
+            continue;
+        }
+        let expanded = expand_tilde(&raw, home);
+        let absolute = if expanded.is_absolute() {
+            expanded
+        } else {
+            cwd.join(expanded)
+        };
+        return normalize_abs(&absolute);
+    }
+    home.join(".trace")
+}
+
 /// Resolve the trace-mcp data directory using the same env precedence as the
 /// TypeScript runtime (`TRACE_MCP_DATA_DIR`, then `TRACE_MCP_HOME`, then
-/// `~/.trace`).
+/// `TRACE_HOME`, then `~/.trace`), expanding a leading `~` in the override.
 pub fn data_dir() -> PathBuf {
-    if let Some(v) = std::env::var_os("TRACE_MCP_DATA_DIR") {
-        let p = PathBuf::from(v);
-        if !p.as_os_str().is_empty() {
-            return p;
-        }
-    }
-    if let Some(v) = std::env::var_os("TRACE_MCP_HOME") {
-        let p = PathBuf::from(v);
-        if !p.as_os_str().is_empty() {
-            return p;
-        }
-    }
-    let home = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."));
-    home.join(".trace")
+    let home = home_dir();
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    resolve_data_dir(&|key| std::env::var(key).ok(), &home, &cwd)
 }
 
 /// Per-project index DB directory: `<data_dir>/index`.
@@ -130,6 +162,61 @@ mod tests {
         let p = default_db_path(Path::new("/tmp/my-app"));
         assert!(p.to_string_lossy().contains("my-app-"));
         assert!(p.extension().and_then(|e| e.to_str()) == Some("db"));
+    }
+
+    #[test]
+    fn data_dir_matches_ts_env_contract() {
+        let resolve_with = |vars: &[(&str, &str)]| {
+            let home = Path::new("/Users/tester");
+            let cwd = Path::new("/work");
+            resolve_data_dir(
+                &|key| {
+                    vars.iter()
+                        .find(|(k, _)| *k == key)
+                        .map(|(_, v)| v.to_string())
+                },
+                home,
+                cwd,
+            )
+        };
+        // Default: ~/.trace
+        assert_eq!(resolve_with(&[]), PathBuf::from("/Users/tester/.trace"));
+        // Precedence: TRACE_MCP_DATA_DIR > TRACE_MCP_HOME > TRACE_HOME.
+        assert_eq!(
+            resolve_with(&[
+                ("TRACE_MCP_DATA_DIR", "/data"),
+                ("TRACE_MCP_HOME", "/home"),
+                ("TRACE_HOME", "/third"),
+            ]),
+            PathBuf::from("/data")
+        );
+        assert_eq!(
+            resolve_with(&[("TRACE_MCP_HOME", "/home"), ("TRACE_HOME", "/third")]),
+            PathBuf::from("/home")
+        );
+        assert_eq!(
+            resolve_with(&[("TRACE_HOME", "/third")]),
+            PathBuf::from("/third")
+        );
+        // Empty overrides fall through.
+        assert_eq!(
+            resolve_with(&[("TRACE_MCP_DATA_DIR", ""), ("TRACE_MCP_HOME", "/x")]),
+            PathBuf::from("/x")
+        );
+        // Leading tilde expands against home (no shell expansion in MCP configs).
+        assert_eq!(
+            resolve_with(&[("TRACE_MCP_DATA_DIR", "~/trace-dev")]),
+            PathBuf::from("/Users/tester/trace-dev")
+        );
+        assert_eq!(
+            resolve_with(&[("TRACE_MCP_DATA_DIR", "~")]),
+            PathBuf::from("/Users/tester")
+        );
+        // Relative overrides resolve against cwd (like path.resolve).
+        assert_eq!(
+            resolve_with(&[("TRACE_HOME", "rel/home")]),
+            PathBuf::from("/work/rel/home")
+        );
     }
 
     #[test]

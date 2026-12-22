@@ -196,7 +196,8 @@ impl Store {
         let file_id = if let Some(id) = existing {
             conn.execute(
                 "UPDATE files SET language = ?1, content_hash = ?2, byte_length = ?3, \
-                 indexed_at = datetime('now'), mtime_ms = ?4, status = 'ok' WHERE id = ?5",
+                 indexed_at = datetime('now'), mtime_ms = ?4, status = 'ok', \
+                 metadata = '{\"needsEdgeResolution\":true}' WHERE id = ?5",
                 params![
                     extracted.language.as_str(),
                     extracted.content_hash,
@@ -210,7 +211,9 @@ impl Store {
         } else {
             conn.execute(
                 "INSERT INTO files (path, language, content_hash, byte_length, indexed_at, \
-                 mtime_ms, status) VALUES (?1, ?2, ?3, ?4, datetime('now'), ?5, 'ok')",
+                 mtime_ms, status, metadata) \
+                 VALUES (?1, ?2, ?3, ?4, datetime('now'), ?5, 'ok', \
+                 '{\"needsEdgeResolution\":true}')",
                 params![
                     extracted.path,
                     extracted.language.as_str(),
@@ -335,6 +338,66 @@ impl Store {
             )
             .map_err(TraceError::db)?;
         Ok(changed)
+    }
+
+    /// Delete a file and everything it owns from the index: its symbols, the
+    /// unified node rows for those symbols and for the file itself (incident
+    /// edges cascade via `ON DELETE CASCADE` with `foreign_keys=ON`), then the
+    /// file row. Returns `false` when the path is not indexed.
+    pub fn delete_file(&self, path: &str) -> Result<bool> {
+        let tx = self.conn.unchecked_transaction().map_err(TraceError::db)?;
+        let file_id: Option<i64> = tx
+            .query_row("SELECT id FROM files WHERE path = ?1", [path], |row| {
+                row.get(0)
+            })
+            .optional()
+            .map_err(TraceError::db)?;
+        let Some(file_id) = file_id else {
+            return Ok(false);
+        };
+        tx.execute(
+            "DELETE FROM nodes WHERE node_type = 'symbol' \
+             AND ref_id IN (SELECT id FROM symbols WHERE file_id = ?1)",
+            [file_id],
+        )
+        .map_err(TraceError::db)?;
+        tx.execute(
+            "DELETE FROM nodes WHERE node_type = 'file' AND ref_id = ?1",
+            [file_id],
+        )
+        .map_err(TraceError::db)?;
+        tx.execute("DELETE FROM symbols WHERE file_id = ?1", [file_id])
+            .map_err(TraceError::db)?;
+        tx.execute("DELETE FROM files WHERE id = ?1", [file_id])
+            .map_err(TraceError::db)?;
+        tx.commit().map_err(TraceError::db)?;
+        Ok(true)
+    }
+
+    /// Clear the `needsEdgeResolution` marker from `files.metadata` after the
+    /// indexer successfully resolved edges for these files. Other metadata
+    /// keys (if any) are preserved; an empty object becomes `NULL`.
+    pub fn clear_edge_resolution_markers(&self, paths: &[String]) -> Result<usize> {
+        if paths.is_empty() {
+            return Ok(0);
+        }
+        let tx = self.conn.unchecked_transaction().map_err(TraceError::db)?;
+        let mut cleared = 0usize;
+        {
+            let mut stmt = tx
+                .prepare(
+                    "UPDATE files SET metadata = NULLIF(json_remove(metadata, \
+                     '$.needsEdgeResolution'), '{}') \
+                     WHERE path = ?1 AND json_valid(metadata) \
+                     AND json_extract(metadata, '$.needsEdgeResolution') IS NOT NULL",
+                )
+                .map_err(TraceError::db)?;
+            for path in paths {
+                cleared += stmt.execute([path]).map_err(TraceError::db)?;
+            }
+        }
+        tx.commit().map_err(TraceError::db)?;
+        Ok(cleared)
     }
 
     /// `(symbol_id, name)` for every indexed symbol (edge-resolution index).

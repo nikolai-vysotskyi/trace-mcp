@@ -234,6 +234,130 @@ fn replaces_symbols_and_preserves_edges_on_retained_nodes() {
 }
 
 #[test]
+fn delete_file_removes_rows_nodes_and_edges() {
+    let store = Store::open_in_memory().unwrap();
+    let file_a = file_with(
+        "src/a.ts",
+        vec![symbol("src/a.ts", "alpha", "function", None, 1)],
+        "hash-a",
+    );
+    let file_b = file_with(
+        "src/b.ts",
+        vec![symbol("src/b.ts", "caller", "function", None, 1)],
+        "hash-b",
+    );
+    store.persist_extracted_file(&file_a, None).unwrap();
+    store.persist_extracted_file(&file_b, None).unwrap();
+    let edge = EdgeSpec::new(
+        NodeRef::Symbol("src/b.ts::caller#function".into()),
+        NodeRef::Symbol("src/a.ts::alpha#function".into()),
+        "calls",
+    );
+    assert!(store.insert_edge(&edge).unwrap());
+    assert_eq!(store.stats().unwrap().edges, 1);
+
+    assert!(store.delete_file("src/a.ts").unwrap());
+    assert!(
+        !store.delete_file("src/a.ts").unwrap(),
+        "second delete is a no-op"
+    );
+
+    assert!(store.get_file_by_path("src/a.ts").unwrap().is_none());
+    assert!(store
+        .get_symbol_by_symbol_id("src/a.ts::alpha#function")
+        .unwrap()
+        .is_none());
+    assert_eq!(store.stats().unwrap().edges, 0, "incident edge cascaded");
+    let dangling_symbol_nodes: i64 = store
+        .connection()
+        .query_row(
+            "SELECT COUNT(*) FROM nodes n WHERE n.node_type = 'symbol' \
+             AND NOT EXISTS (SELECT 1 FROM symbols s WHERE s.id = n.ref_id)",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(dangling_symbol_nodes, 0);
+    let dangling_file_nodes: i64 = store
+        .connection()
+        .query_row(
+            "SELECT COUNT(*) FROM nodes n WHERE n.node_type = 'file' \
+             AND NOT EXISTS (SELECT 1 FROM files f WHERE f.id = n.ref_id)",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(dangling_file_nodes, 0);
+    // Surviving file's symbol still resolves.
+    assert!(store
+        .get_symbol_by_symbol_id("src/b.ts::caller#function")
+        .unwrap()
+        .is_some());
+}
+
+#[test]
+fn persist_marks_pending_edge_resolution_and_clear_preserves_metadata() {
+    let store = Store::open_in_memory().unwrap();
+    let file = file_with(
+        "src/a.ts",
+        vec![symbol("src/a.ts", "alpha", "function", None, 1)],
+        "hash-a",
+    );
+    store.persist_extracted_file(&file, None).unwrap();
+    let row = store.get_file_by_path("src/a.ts").unwrap().unwrap();
+    assert_eq!(
+        row.metadata.as_deref(),
+        Some("{\"needsEdgeResolution\":true}"),
+        "persist must mark the file pending resolution in the same transaction"
+    );
+
+    // Other metadata keys written later must survive clearing the marker.
+    store
+        .connection()
+        .execute(
+            "UPDATE files SET metadata = json_set(metadata, '$.other', 'keep') \
+             WHERE path = 'src/a.ts'",
+            [],
+        )
+        .unwrap();
+    assert_eq!(
+        store
+            .clear_edge_resolution_markers(&["src/a.ts".to_string()])
+            .unwrap(),
+        1
+    );
+    let row = store.get_file_by_path("src/a.ts").unwrap().unwrap();
+    let meta = row.metadata.unwrap();
+    assert!(!meta.contains("needsEdgeResolution"), "{meta}");
+    assert!(meta.contains("keep"), "{meta}");
+    // Clearing again is a no-op; a marker-only row becomes NULL.
+    assert_eq!(
+        store
+            .clear_edge_resolution_markers(&["src/a.ts".to_string()])
+            .unwrap(),
+        0
+    );
+    let file2 = file_with(
+        "src/b.ts",
+        vec![symbol("src/b.ts", "beta", "function", None, 1)],
+        "hash-b",
+    );
+    store.persist_extracted_file(&file2, None).unwrap();
+    assert_eq!(
+        store
+            .clear_edge_resolution_markers(&["src/b.ts".to_string()])
+            .unwrap(),
+        1
+    );
+    assert!(store
+        .get_file_by_path("src/b.ts")
+        .unwrap()
+        .unwrap()
+        .metadata
+        .is_none());
+}
+
+#[test]
 fn rebuild_fts_recovers_index_after_manual_wipe() {
     let store = Store::open_in_memory().unwrap();
     let extracted = file_with(

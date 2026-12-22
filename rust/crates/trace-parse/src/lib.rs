@@ -72,10 +72,25 @@ impl ParserRegistry {
     }
 
     /// Parse one file: detect language, run the plugin and attach file-level
-    /// metadata (language, size, SHA-256 hash).
+    /// metadata (language, size, SHA-256 hash of `source`).
     ///
     /// Returns `Ok(None)` when no plugin supports the file extension.
     pub fn parse_file(&self, path: &str, source: &str) -> Result<Option<ExtractedFile>> {
+        let content_hash = util::sha256_hex(source.as_bytes());
+        self.parse_file_with_meta(path, source, content_hash, source.len())
+    }
+
+    /// Like [`parse_file`], but with the content hash and byte length already
+    /// computed from the raw file bytes by the caller (the indexer). This
+    /// guarantees the stored hash/length describe the bytes on disk and are
+    /// not recomputed from a possibly lossy text conversion.
+    pub fn parse_file_with_meta(
+        &self,
+        path: &str,
+        source: &str,
+        content_hash: String,
+        byte_length: usize,
+    ) -> Result<Option<ExtractedFile>> {
         let Some(language) = Language::from_path(std::path::Path::new(path)) else {
             return Ok(None);
         };
@@ -86,8 +101,8 @@ impl ParserRegistry {
         Ok(Some(ExtractedFile {
             path: path.replace('\\', "/"),
             language,
-            content_hash: util::sha256_hex(source.as_bytes()),
-            byte_length: source.len(),
+            content_hash,
+            byte_length,
             symbols: parsed.symbols,
             calls: parsed.calls,
             imports: parsed.imports,

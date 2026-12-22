@@ -83,7 +83,13 @@ fleet, starting with this scaffold.
 - Indexing is incremental by content hash. Re-persisting a file preserves the
   unified `nodes` row of retained `symbol_id`s (so incoming edges from
   unchanged files survive), drops nodes of removed symbols (edges cascade) and
-  refreshes that file's outgoing edges.
+  refreshes that file's outgoing edges. Deleted/renamed/hidden files are pruned
+  from the index on the next run. Each persist stamps
+  `files.metadata.needsEdgeResolution=true`; the marker is cleared only after
+  edge resolution commits, so an interrupted run re-processes marked files
+  instead of skipping them. Files that are not valid UTF-8 fail cleanly
+  (`files_failed`, error recorded) so tree-sitter offsets and hash always
+  describe the exact bytes on disk.
 
 ---
 
@@ -194,7 +200,7 @@ Implemented: `trace --version` / `-v` (bare `3.48.1`, matching Commander),
 transport flag), debug helpers `trace outline <path>`, `trace search <query>`
 (`--limit`, `--kind`, `--language`, `--file-pattern`), `trace symbol <id>`.
 Env: `TRACE_PROJECT_ROOT`, `TRACE_MCP_DB_PATH`, `TRACE_MCP_DATA_DIR`,
-`TRACE_MCP_HOME`.
+`TRACE_MCP_HOME`, `TRACE_HOME` (leading `~` expanded against the home dir, matching TS).
 
 Not yet ported: the rest of the TS CLI (`init`, `reindex`, `status`,
 `doctor`/`repair`, `projects`, `stats`, daemon lifecycle, update, analytics,
@@ -303,6 +309,11 @@ caller requests them):
 - No HTTP daemon, no project registry, no shared index across stdio sessions
   beyond SQLite WAL locking (each `trace serve` opens its own connection; a
   concurrent `trace index` write may fail after the 5 s busy timeout).
+- TS-only env `TRACE_HOME` is the third data-dir fallback in Rust too; the
+  `.agy` sandbox home special-case from TS `resolveUserHome()` is not ported.
+- `files.metadata` is used by the Rust indexer for `{"needsEdgeResolution":true}`
+  while a file's outgoing edges are pending; TS ignores the key, but do not
+  store other file metadata under that key.
 - No client profiles, presets, resources, prompts, annotations, or TOON.
 - No AI/embeddings/onnx, no Electron/desktop integration, no updater.
 

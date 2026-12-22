@@ -331,6 +331,15 @@ fn search_matches_contract_snapshot_and_supports_filters() {
     );
     assert_eq!(no_glob["total"], 0);
 
+    // A plain filename without wildcards matches anywhere in the path
+    // (mirrors TS filePatternToLike); wildcard patterns keep their semantics.
+    let (_, by_basename) = call_tool(
+        &server,
+        "search",
+        json!({ "query": "login", "file_pattern": "auth.ts" }),
+    );
+    assert_eq!(by_basename["total"], 1);
+
     // Pagination and minimal detail level.
     let (_, all_users) = call_tool(&server, "search", json!({ "query": "User", "limit": 50 }));
     assert!(all_users["total"].as_i64().unwrap() >= 2);

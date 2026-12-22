@@ -104,9 +104,10 @@ Project root: `--root` → `$TRACE_PROJECT_ROOT` → current directory.
   tree-sitter-javascript) and PHP (tree-sitter-php): symbols, kinds, FQNs,
   parent links, signatures, decorators/attributes, call sites, imports.
 - **Index**: deterministic walker (ignores `.git`, `node_modules`, `target`,
-  hidden dirs, ...), content-hash incremental skip, per-file transaction,
-  `calls` edges (same-file `ast_resolved`, unique cross-file `ast_inferred`)
-  and relative `imports` edges (`ast_resolved`).
+  hidden dirs, ...), content-hash incremental skip, deleted-file pruning,
+  pending-resolution recovery marker, strict UTF-8 rejection, per-file
+  transaction, `calls` edges (same-file `ast_resolved`, unique cross-file
+  `ast_inferred`) and relative `imports` edges (`ast_resolved`).
 - **MCP**: `initialize` (protocol negotiation), `tools/list`, `tools/call`
   for `get_outline`, `get_symbol`, `search` (FTS5 bm25 + LIKE fallback),
   `ping`, `resources/list` / `prompts/list` stubs, notifications ignored,

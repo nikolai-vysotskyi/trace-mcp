@@ -64,6 +64,9 @@ pub struct IndexReport {
     pub files_scanned: usize,
     pub files_indexed: usize,
     pub files_skipped: usize,
+    /// Files removed from the index because they no longer exist on disk.
+    #[serde(default)]
+    pub files_removed: usize,
     pub files_unsupported: usize,
     pub files_failed: usize,
     pub symbols_indexed: usize,
@@ -106,6 +109,19 @@ pub fn index_repository(options: &IndexOptions) -> Result<IndexReport> {
         ..Default::default()
     };
 
+    // Prune files that disappeared from disk (deleted, renamed, or now hidden/
+    // ignored) so their rows, symbols, nodes and edges are removed. This runs
+    // even with `force` and on zero-change runs.
+    let walked_paths: HashSet<&str> = walked
+        .iter()
+        .map(|file| file.relative_path.as_str())
+        .collect();
+    for indexed in store.list_files()? {
+        if !walked_paths.contains(indexed.path.as_str()) && store.delete_file(&indexed.path)? {
+            report.files_removed += 1;
+        }
+    }
+
     let mut pending: Vec<PendingFile> = Vec::new();
     for file in walked {
         let rel = file.relative_path.clone();
@@ -128,26 +144,41 @@ pub fn index_repository(options: &IndexOptions) -> Result<IndexReport> {
         let existing = store.get_file_by_path(&rel)?;
         if !options.force {
             if let Some(existing) = &existing {
-                if existing.content_hash.as_deref() == Some(content_hash.as_str()) {
+                // A file whose previous indexing pass was interrupted between
+                // persist and edge resolution carries a pending-resolution
+                // marker; re-process it instead of skipping on hash match.
+                if existing.content_hash.as_deref() == Some(content_hash.as_str())
+                    && !needs_edge_resolution(existing)
+                {
                     report.files_skipped += 1;
                     continue;
                 }
             }
         }
 
-        let text = String::from_utf8_lossy(&bytes);
-        let extracted = match registry.parse_file(&rel, &text) {
-            Ok(Some(extracted)) => extracted,
-            Ok(None) => {
-                report.files_unsupported += 1;
-                continue;
-            }
-            Err(err) => {
+        // Strict UTF-8: tree-sitter offsets and `get_symbol`'s disk slice are
+        // only consistent when the indexed text is the exact file bytes.
+        let text = match std::str::from_utf8(&bytes) {
+            Ok(text) => text,
+            Err(_) => {
                 report.files_failed += 1;
-                report.errors.push(format!("{rel}: parse failed: {err}"));
+                report.errors.push(format!("{rel}: invalid UTF-8"));
                 continue;
             }
         };
+        let extracted =
+            match registry.parse_file_with_meta(&rel, text, content_hash.clone(), bytes.len()) {
+                Ok(Some(extracted)) => extracted,
+                Ok(None) => {
+                    report.files_unsupported += 1;
+                    continue;
+                }
+                Err(err) => {
+                    report.files_failed += 1;
+                    report.errors.push(format!("{rel}: parse failed: {err}"));
+                    continue;
+                }
+            };
 
         match store.persist_extracted_file(&extracted, file.mtime_ms) {
             Ok(_) => {
@@ -170,6 +201,10 @@ pub fn index_repository(options: &IndexOptions) -> Result<IndexReport> {
 
     if !pending.is_empty() {
         let resolve = resolve_edges(&store, &pending)?;
+        // Only clear the per-file pending-resolution marker after the edge
+        // transaction succeeded, so an interrupted run is retried next time.
+        let resolved_paths: Vec<String> = pending.iter().map(|p| p.path.clone()).collect();
+        store.clear_edge_resolution_markers(&resolved_paths)?;
         report.edges_calls = resolve.calls_attempted;
         report.edges_imports = resolve.imports_attempted;
         report.edges_inserted = resolve.inserted;
@@ -177,6 +212,16 @@ pub fn index_repository(options: &IndexOptions) -> Result<IndexReport> {
 
     report.duration_ms = started.elapsed().as_millis() as u64;
     Ok(report)
+}
+
+/// True when `files.metadata` carries the pending-edge-resolution marker set
+/// by `Store::persist_extracted_file`.
+fn needs_edge_resolution(file: &trace_core::FileRow) -> bool {
+    file.metadata
+        .as_deref()
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+        .and_then(|value| value.get("needsEdgeResolution")?.as_bool())
+        .unwrap_or(false)
 }
 
 struct ResolveOutcome {

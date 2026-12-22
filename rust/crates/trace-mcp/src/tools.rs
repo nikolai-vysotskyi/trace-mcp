@@ -611,17 +611,15 @@ fn optional_i64(args: &Map<String, Value>, key: &str) -> Result<Option<i64>> {
     }
 }
 
-/// Convert a simple glob (`*`, `?`) into a SQL LIKE pattern.
+/// Convert a `file_pattern` into a SQL LIKE pattern, mirroring TS
+/// `filePatternToLike()` (`src/db/fts.ts`): wildcard-free patterns are wrapped
+/// in `%...%` so a plain filename matches anywhere in the path; otherwise
+/// `*` → `%` and `?` → `_`.
 fn glob_to_like(pattern: &str) -> String {
-    let mut out = String::with_capacity(pattern.len());
-    for ch in pattern.chars() {
-        match ch {
-            '*' => out.push('%'),
-            '?' => out.push('_'),
-            other => out.push(other),
-        }
+    if !pattern.contains(['*', '?']) {
+        return format!("%{pattern}%");
     }
-    out
+    pattern.replace('*', "%").replace('?', "_")
 }
 
 // ── Path / symbol resolution ───────────────────────────────────────────────

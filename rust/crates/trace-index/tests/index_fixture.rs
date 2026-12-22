@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::fs;
 
 use trace_index::{index_repository, walk_repo, IndexOptions, WalkOptions};
+use trace_parse::ParserRegistry;
 use trace_store::Store;
 use trace_testkit::{write_file, TempDir};
 
@@ -153,6 +154,7 @@ fn second_run_is_a_zero_change_noop() {
     assert_eq!(second.files_scanned, 7);
     assert_eq!(second.files_indexed, 0);
     assert_eq!(second.files_skipped, 7);
+    assert_eq!(second.files_removed, 0);
     assert_eq!(second.symbols_indexed, 0);
     assert_eq!(second.edges_inserted, 0);
     assert_eq!(second.errors, Vec::<String>::new());
@@ -339,6 +341,143 @@ fn walker_respects_ignored_dirs_and_hidden_files() {
     let files = walk_repo(tmp.path(), &custom).unwrap();
     assert!(!files.iter().any(|f| f.relative_path.starts_with("src/")));
     assert!(files.iter().all(|f| f.size <= 10));
+}
+
+#[test]
+fn deleted_files_are_pruned_from_index() {
+    let (tmp, options) = setup();
+    index_repository(&options).unwrap();
+
+    // Delete src/auth.ts from disk and re-index without --force.
+    fs::remove_file(tmp.join("src/auth.ts")).unwrap();
+    let report = index_repository(&options).unwrap();
+    assert_eq!(report.files_removed, 1);
+    assert_eq!(report.files_indexed, 0);
+    assert_eq!(report.files_skipped, 6);
+    assert_eq!(report.files_failed, 0);
+
+    let store = Store::open(&options.db_path).unwrap();
+    assert!(store.get_file_by_path("src/auth.ts").unwrap().is_none());
+    assert!(store
+        .get_symbol_by_symbol_id("src/auth.ts::AuthService::login#method")
+        .unwrap()
+        .is_none());
+    let auth_symbols: i64 = store
+        .connection()
+        .query_row(
+            "SELECT COUNT(*) FROM symbols WHERE symbol_id LIKE 'src/auth.ts::%'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(auth_symbols, 0);
+    // auth.ts owned 8 outgoing `calls` edges and 3 `imports` edges.
+    assert_eq!(store.stats().unwrap().edges, 19 - 11);
+    assert_eq!(
+        store
+            .search_symbols("login", &Default::default(), 10, 0)
+            .unwrap()
+            .total,
+        0
+    );
+    // No unified node rows are left dangling for the deleted file/symbols.
+    let dangling: i64 = store
+        .connection()
+        .query_row(
+            "SELECT (SELECT COUNT(*) FROM nodes n WHERE n.node_type = 'symbol' \
+                      AND NOT EXISTS (SELECT 1 FROM symbols s WHERE s.id = n.ref_id)) \
+                  + (SELECT COUNT(*) FROM nodes n WHERE n.node_type = 'file' \
+                      AND NOT EXISTS (SELECT 1 FROM files f WHERE f.id = n.ref_id))",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(dangling, 0);
+
+    // Re-creating the file brings it back on the next run.
+    write_file(
+        tmp.path(),
+        "src/auth.ts",
+        "export function login(): string {\n  return 'ok';\n}\n",
+    );
+    let report = index_repository(&options).unwrap();
+    assert_eq!(report.files_removed, 0);
+    assert_eq!(report.files_indexed, 1);
+    assert_eq!(report.files_skipped, 6);
+}
+
+#[test]
+fn interrupted_run_recovers_edges_from_pending_marker() {
+    let (tmp, options) = setup();
+    index_repository(&options).unwrap();
+
+    // Simulate a process killed right after persisting src/auth.ts and before
+    // edge resolution: persist rewrites the hash, removes outgoing symbol
+    // edges, and stamps the pending-resolution marker.
+    let src = fs::read_to_string(tmp.join("src/auth.ts")).unwrap();
+    let parsed = ParserRegistry::new()
+        .parse_file("src/auth.ts", &src)
+        .unwrap()
+        .unwrap();
+    {
+        let store = Store::open(&options.db_path).unwrap();
+        store.persist_extracted_file(&parsed, None).unwrap();
+        let file = store.get_file_by_path("src/auth.ts").unwrap().unwrap();
+        assert!(file.metadata.unwrap().contains("needsEdgeResolution"));
+        // 8 outgoing calls from auth.ts are gone; 3 import edges remain.
+        assert_eq!(store.stats().unwrap().edges, 19 - 8);
+    }
+
+    // Next run must not skip auth.ts despite the unchanged content hash.
+    let report = index_repository(&options).unwrap();
+    assert_eq!(report.files_indexed, 1);
+    assert_eq!(report.files_skipped, 6);
+    assert_eq!(report.edges_inserted, 11, "8 calls + 3 imports re-resolved");
+    assert_eq!(report.edges_calls, 8);
+    assert_eq!(report.edges_imports, 3);
+
+    let store = Store::open(&options.db_path).unwrap();
+    assert_eq!(store.stats().unwrap().edges, 19);
+    let file = store.get_file_by_path("src/auth.ts").unwrap().unwrap();
+    assert!(
+        !file
+            .metadata
+            .unwrap_or_default()
+            .contains("needsEdgeResolution"),
+        "marker cleared only after successful resolution"
+    );
+
+    // A subsequent zero-change run is a normal no-op again.
+    let report = index_repository(&options).unwrap();
+    assert_eq!(report.files_indexed, 0);
+    assert_eq!(report.files_skipped, 7);
+}
+
+#[test]
+fn invalid_utf8_file_fails_cleanly_and_is_not_indexed() {
+    let (tmp, options) = setup();
+    fs::write(
+        tmp.join("src/broken.ts"),
+        b"export const bad = '\xff\xfe';\n",
+    )
+    .unwrap();
+
+    let report = index_repository(&options).unwrap();
+    assert_eq!(report.files_failed, 1);
+    assert_eq!(report.files_indexed, 7);
+    assert!(
+        report.errors.iter().any(|e| e.contains("invalid UTF-8")),
+        "errors: {:?}",
+        report.errors
+    );
+    let store = Store::open(&options.db_path).unwrap();
+    assert!(store.get_file_by_path("src/broken.ts").unwrap().is_none());
+
+    // Re-run fails the same file again instead of "indexing" a lossy hash.
+    let report = index_repository(&options).unwrap();
+    assert_eq!(report.files_failed, 1);
+    assert_eq!(report.files_indexed, 0);
+    assert_eq!(report.files_skipped, 7);
 }
 
 #[test]

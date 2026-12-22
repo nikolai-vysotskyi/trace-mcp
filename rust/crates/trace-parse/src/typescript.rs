@@ -310,7 +310,8 @@ impl<'a> Extractor<'a> {
             if name.is_empty() || name == "__proto__" {
                 continue;
             }
-            let kind = match declarator.child_by_field_name("value").map(|v| v.kind()) {
+            let value_node = declarator.child_by_field_name("value");
+            let kind = match value_node.map(|v| v.kind()) {
                 Some("arrow_function")
                 | Some("function_expression")
                 | Some("function")
@@ -323,11 +324,12 @@ impl<'a> Extractor<'a> {
                 _ => name.to_string(),
             };
             let symbol_id = trace_core::make_symbol_id(self.path, name, kind);
+            let idx = self.symbols.len();
             let mut sym = ExtractedSymbol::new(
                 self.path,
                 name,
                 kind,
-                Some(fqn),
+                Some(fqn.clone()),
                 parent.as_ref().map(|p| p.index),
                 signature.clone(),
                 node.start_byte(),
@@ -338,6 +340,25 @@ impl<'a> Extractor<'a> {
             sym.symbol_id = symbol_id;
             sym.metadata = util::metadata_object(exported.then_some(true), &[], None);
             self.symbols.push(sym);
+
+            // `const Foo = class { bar() {} }`: emit `Foo#class` and extract
+            // its methods with the new class as parent (mirrors TS
+            // `extractVariable`).
+            if let Some(value) = value_node {
+                if value.kind() == "class" {
+                    if let Some(body) = value.child_by_field_name("body") {
+                        self.visit_children(
+                            body,
+                            Some(ParentCtx {
+                                index: idx,
+                                name: name.to_string(),
+                                fqn,
+                                is_class: true,
+                            }),
+                        );
+                    }
+                }
+            }
         }
     }
 
@@ -593,6 +614,28 @@ export default function () {}
             parsed.calls
         );
         assert!(login_calls.contains(&"verify"), "calls: {:?}", parsed.calls);
+    }
+
+    #[test]
+    fn extracts_methods_from_class_expressions() {
+        let src = "export const Widget = class {\n  render() { return this.mount(); }\n  mount() {}\n};\n";
+        let parsed = TypeScriptPlugin.parse("src/widget.ts", src).unwrap();
+        let class_idx = parsed
+            .symbols
+            .iter()
+            .position(|s| s.symbol_id == "src/widget.ts::Widget#class")
+            .expect("Widget class");
+        let render = parsed
+            .symbols
+            .iter()
+            .find(|s| s.symbol_id == "src/widget.ts::Widget::render#method")
+            .expect("render method");
+        assert_eq!(render.parent_index, Some(class_idx));
+        assert_eq!(render.fqn.as_deref(), Some("Widget.render"));
+        assert!(parsed
+            .symbols
+            .iter()
+            .any(|s| s.symbol_id == "src/widget.ts::Widget::mount#method"));
     }
 
     #[test]
