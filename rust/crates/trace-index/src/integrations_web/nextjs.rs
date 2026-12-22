@@ -686,13 +686,23 @@ pub(crate) fn resolve_nextjs_scoped(
 
 /// Source file ids whose outgoing Next.js edges may change when `dirty_paths`
 /// (all dirty paths, including removed ones) change and `dirty_ids` are the
-/// surviving dirty file ids. Symbol-source scopes cover layouts/templates/
-/// interceptors/parallel parents of dirty pages as well as dirty sources.
+/// surviving dirty file ids. Returns `None` when any App Router layout path is
+/// dirty (layout additions/removals change `files.iter().find` winners for
+/// parallel-slot parent layouts across non-dirty pages), in which case all
+/// Next.js edges are recomputed project-wide.
 pub(crate) fn nextjs_source_scope(
     files: &[FileRow],
     dirty_paths: &[String],
     dirty_ids: &std::collections::HashSet<i64>,
-) -> HashSet<i64> {
+) -> Option<HashSet<i64>> {
+    let layout_path_dirty = dirty_paths.iter().any(|p| {
+        let np = normalize_src_path(p);
+        np.starts_with("app/") && stem(basename(&np)) == "layout"
+    });
+    if layout_path_dirty {
+        return None;
+    }
+
     let mut scope: HashSet<i64> = dirty_ids.iter().copied().collect();
 
     let is_named_app_file = |f: &FileRow, names: &[&str]| -> bool {
@@ -789,7 +799,7 @@ pub(crate) fn nextjs_source_scope(
         }
     }
 
-    scope
+    Some(scope)
 }
 
 fn is_named_app_path(path: &str, name: &str) -> bool {

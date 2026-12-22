@@ -37,17 +37,18 @@ use trace_store::Store;
 use model::{FileExtraction, WebEdge};
 use project::ProjectInfo;
 
-/// Context handed to Pass-2 resolvers. Sources are read lazily per file (and
-/// dropped after the resolver finishes with them on full passes) rather than
-/// keeping every indexed file's text in memory for the whole pass. On scoped
-/// passes `cache_reads` reuses dirty-file buffers across Pass 1 and Pass 2, and
-/// `symbols_for` caches batched symbol lookups instead of per-file queries.
+/// Context handed to Pass-2 resolvers. Sources are read lazily per file and
+/// dropped after each read; when `cache_paths` is `Some`, only paths in that set
+/// (the bounded dirty/Pass-1 scope) are memoized and reused across Pass 1 and
+/// Pass 2, so wide cross-file resolver scans never accumulate project text in
+/// memory. `symbols_for` caches batched symbol lookups instead of per-file
+/// queries.
 pub struct ResolveCtx<'a> {
     pub store: &'a Store,
     pub files: &'a [FileRow],
     pub root: &'a Path,
     pub project: &'a ProjectInfo,
-    cache_reads: bool,
+    cache_paths: Option<HashSet<String>>,
     sources: RefCell<HashMap<String, Option<String>>>,
     symbols: RefCell<HashMap<i64, Rc<Vec<SymbolRow>>>>,
 }
@@ -58,22 +59,25 @@ impl<'a> ResolveCtx<'a> {
         files: &'a [FileRow],
         root: &'a Path,
         project: &'a ProjectInfo,
-        cache_reads: bool,
+        cache_paths: Option<HashSet<String>>,
     ) -> Self {
         Self {
             store,
             files,
             root,
             project,
-            cache_reads,
+            cache_paths,
             sources: RefCell::new(HashMap::new()),
             symbols: RefCell::new(HashMap::new()),
         }
     }
 
-    /// Read one repository-relative source file (memoized when `cache_reads`).
+    /// Read one repository-relative source file (memoized only when in `cache_paths`).
     pub fn read_source(&self, rel_path: &str) -> Option<String> {
-        if !self.cache_reads {
+        let Some(cacheable) = &self.cache_paths else {
+            return read_source_disk(self.root, rel_path);
+        };
+        if !cacheable.contains(rel_path) {
             return read_source_disk(self.root, rel_path);
         }
         if let Some(hit) = self.sources.borrow().get(rel_path) {
@@ -741,7 +745,7 @@ pub fn run_web_integrations(root: &Path, store: &Store) -> Result<usize> {
     } else {
         &empty_files
     };
-    let ctx = ResolveCtx::new(store, ctx_files, root, &project, false);
+    let ctx = ResolveCtx::new(store, ctx_files, root, &project, None);
 
     let conn = store.connection();
     let tx = conn.unchecked_transaction().map_err(TraceError::db)?;
@@ -932,6 +936,14 @@ pub fn run_web_integrations_scoped(
         Vec::new()
     };
 
+    // Invalidate completion markers in autocommit BEFORE any mutation: if this
+    // transaction fails and rolls back, core `index_paths` changes to dirty
+    // files are already committed without their web repair, so the next run
+    // must fall back to a full rebuild (both `index_repository` and scoped
+    // `index_paths` check `FINGERPRINT_KEY` and rebuild when it is missing).
+    write_fingerprint_conn(conn, None)?;
+    delete_kv_conn(conn, SCOPE_CTX_KEY)?;
+
     let tx = conn.unchecked_transaction().map_err(TraceError::db)?;
 
     persist::ensure_web_schema_conn(&tx)?;
@@ -939,7 +951,8 @@ pub fn run_web_integrations_scoped(
     // project-wide cleanup followed by Pass 1, keeping ORM lookup order exact).
     persist::cleanup_web_files_conn(&tx, wp_e.vue, &c_files)?;
 
-    let ctx = ResolveCtx::new(store, &files, root, &project, true);
+    let cache_paths: HashSet<String> = c_files.iter().map(|f| f.path.clone()).collect();
+    let ctx = ResolveCtx::new(store, &files, root, &project, Some(cache_paths));
     let pass1_edges = run_pass1_for_files(&tx, &ctx, &c_files, nuxt_src, &detection, wp_e)?;
 
     let mut pass2_edges: Vec<WebEdge> = Vec::new();
@@ -1011,18 +1024,29 @@ pub fn run_web_integrations_scoped(
 
     // 2. Next.js.
     if detection.nextjs {
-        let next_scope = nextjs::nextjs_source_scope(&files, dirty_paths, &dirty_ids);
-        let mut next_ids: Vec<i64> = next_scope.iter().copied().collect();
-        next_ids.sort_unstable();
-        deletes.push(EdgeDelete::FileSources(
-            vec!["next_entry_point"],
-            next_ids.clone(),
-        ));
-        deletes.push(EdgeDelete::SymbolSources(
-            NEXT_SYMBOL_EDGE_TYPES.to_vec(),
-            next_ids,
-        ));
-        pass2_edges.extend(nextjs::resolve_nextjs_scoped(&ctx, Some(&next_scope)));
+        match nextjs::nextjs_source_scope(&files, dirty_paths, &dirty_ids) {
+            None => {
+                // App Router layout add/remove/change can re-route parallel-slot
+                // and layout/page edges globally; recompute all Next.js edges.
+                let mut all_next: Vec<&'static str> = vec!["next_entry_point"];
+                all_next.extend_from_slice(NEXT_SYMBOL_EDGE_TYPES);
+                deletes.push(EdgeDelete::Types(all_next));
+                pass2_edges.extend(nextjs::resolve_nextjs_scoped(&ctx, None));
+            }
+            Some(next_scope) => {
+                let mut next_ids: Vec<i64> = next_scope.iter().copied().collect();
+                next_ids.sort_unstable();
+                deletes.push(EdgeDelete::FileSources(
+                    vec!["next_entry_point"],
+                    next_ids.clone(),
+                ));
+                deletes.push(EdgeDelete::SymbolSources(
+                    NEXT_SYMBOL_EDGE_TYPES.to_vec(),
+                    next_ids,
+                ));
+                pass2_edges.extend(nextjs::resolve_nextjs_scoped(&ctx, Some(&next_scope)));
+            }
+        }
     }
 
     // 3. Nuxt.
@@ -1228,13 +1252,11 @@ pub fn run_web_integrations_scoped(
     .map_err(|e| TraceError::InvalidInput(e.to_string()))?;
     write_kv_conn(&tx, SCOPE_CTX_KEY, &ctx_json)?;
 
-    let full_fp_may_change = dirty_paths
-        .iter()
-        .any(|rel| rel.ends_with(".vue") || !rel.contains('/'));
-    if full_fp_may_change {
-        let fp = detection_fingerprint_with_vue(root, &project, has_vue_source_file);
-        write_fingerprint_conn(&tx, Some(&fp))?;
-    }
+    // Always restore `FINGERPRINT_KEY` inside the transaction (it was cleared
+    // in autocommit before BEGIN); equals the prior fingerprint when inputs
+    // were unchanged and refreshes it on `.vue` / top-level entry changes.
+    let fp = detection_fingerprint_with_vue(root, &project, has_vue_source_file);
+    write_fingerprint_conn(&tx, Some(&fp))?;
 
     tx.commit().map_err(TraceError::db)?;
     Ok(inserted)
@@ -1243,4 +1265,34 @@ pub fn run_web_integrations_scoped(
 /// Semantic version of the integration module for diagnostics.
 pub fn module_version() -> &'static str {
     "web-integrations-1.0.0"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_source_cache_only_memoizes_allowlisted_paths() {
+        let tmp = trace_testkit::TempDir::new("web-ctx-cache-test");
+        trace_testkit::write_file(tmp.path(), "a.ts", "export const a = 1;\n");
+        trace_testkit::write_file(tmp.path(), "b.ts", "export const b = 2;\n");
+        let store = Store::open_in_memory().unwrap();
+        let project = ProjectInfo::load(tmp.path());
+
+        let allow: HashSet<String> = ["a.ts".to_string()].into_iter().collect();
+        let ctx = ResolveCtx::new(&store, &[], tmp.path(), &project, Some(allow));
+        for _ in 0..3 {
+            assert!(ctx.read_source("b.ts").is_some());
+        }
+        assert!(
+            ctx.sources.borrow().is_empty(),
+            "non-allowlisted sources must never be cached"
+        );
+        assert!(ctx.read_source("a.ts").is_some());
+        assert_eq!(ctx.sources.borrow().len(), 1);
+
+        let uncached = ResolveCtx::new(&store, &[], tmp.path(), &project, None);
+        assert!(uncached.read_source("a.ts").is_some());
+        assert!(uncached.sources.borrow().is_empty());
+    }
 }

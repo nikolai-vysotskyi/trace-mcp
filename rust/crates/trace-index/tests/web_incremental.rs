@@ -993,3 +993,141 @@ fn symbol_db_ids(tmp: &TempDir, rel: &str) -> Vec<i64> {
         .collect();
     rows
 }
+
+#[test]
+fn nextjs_parallel_slot_parent_layout_add_remove_parity() {
+    let tmp = TempDir::new("web-inc-parallel-slot-isolated");
+    // Custom App Router subtree where `sub/layout.tsx` initially wins `parent_layout`.
+    write_file(
+        tmp.path(),
+        "package.json",
+        "{\"dependencies\":{\"next\":\"^15.0.0\",\"react\":\"^19.0.0\"}}\n",
+    );
+    write_file(
+        tmp.path(),
+        "app/dash/@billing/page.tsx",
+        "export default function BillingSlot() { return <div>Slot</div>; }\n",
+    );
+    write_file(
+        tmp.path(),
+        "app/dash/sub/layout.tsx",
+        "export default function SubLayout({ children }: any) { return children; }\n",
+    );
+    write_file(
+        tmp.path(),
+        "app/layout.tsx",
+        "export default function RootLayout({ children }: any) { return children; }\n",
+    );
+
+    let db = tmp.join(".index/inc.db");
+    let options = IndexOptions::new(tmp.path(), &db);
+    index_repository(&options).unwrap();
+
+    let slot_edges = |db: &std::path::Path| -> Value {
+        let snap = snapshot_db(db);
+        let mut edges: Vec<Value> = snap["edges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["type"] == "next_parallel_slot")
+            .cloned()
+            .collect();
+        edges.sort_by_key(|v| v.to_string());
+        Value::Array(edges)
+    };
+    assert_eq!(
+        slot_edges(&db).as_array().unwrap().len(),
+        1,
+        "initial sub/layout slot edge"
+    );
+
+    // Add `app/dash/layout.tsx` (wins `files.iter().find` over `app/dash/sub/layout.tsx`).
+    write_file(
+        tmp.path(),
+        "app/dash/layout.tsx",
+        "export default function DashLayout({ children }: any) { return children; }\n",
+    );
+    index_paths(&options, &["app/dash/layout.tsx"]).unwrap();
+
+    let cold_dir = TempDir::new("web-inc-slot-cold1");
+    let cold_db = cold_dir.join("cold.db");
+    index_repository(&IndexOptions::new(tmp.path(), &cold_db)).unwrap();
+    assert_snapshot_eq(
+        &snapshot_db(&db),
+        &snapshot_db(&cold_db),
+        "after adding dash/layout",
+    );
+    assert_eq!(slot_edges(&db).as_array().unwrap().len(), 1);
+
+    // Remove `app/dash/layout.tsx` -> parent layout reverts to `sub/layout`.
+    fs::remove_file(tmp.join("app/dash/layout.tsx")).unwrap();
+    index_paths(&options, &["app/dash/layout.tsx"]).unwrap();
+
+    let cold_db2 = cold_dir.join("cold2.db");
+    index_repository(&IndexOptions::new(tmp.path(), &cold_db2)).unwrap();
+    assert_snapshot_eq(
+        &snapshot_db(&db),
+        &snapshot_db(&cold_db2),
+        "after removing dash/layout",
+    );
+    assert_eq!(
+        slot_edges(&db)[0]["src"],
+        json!("symbol:app/dash/sub/layout.tsx::SubLayout#function")
+    );
+}
+
+#[test]
+fn failed_scoped_web_pass_invalidates_markers_and_next_run_heals() {
+    let mut env = Env::new("next-app");
+    // Modify a page so `index_paths` core persistence commits before web pass.
+    env.apply_fs("app/page.tsx", &|cur| {
+        Some(format!("{}\nexport const failingEdit = 1;\n", cur.unwrap()))
+    });
+
+    // Inject a failure on web Pass-2 `next_entry_point` inserts (not emitted by core).
+    {
+        let store = Store::open(&env.inc_db).unwrap();
+        store
+            .connection()
+            .execute_batch(
+                "CREATE TRIGGER fail_next_entry BEFORE INSERT ON edges \
+                 WHEN NEW.edge_type_id IN (SELECT id FROM edge_types WHERE name = 'next_entry_point') \
+                 BEGIN SELECT RAISE(FAIL, 'injected scoped web failure'); END;",
+            )
+            .unwrap();
+    }
+
+    let err = index_paths(&env.inc_options(), &["app/page.tsx"]);
+    assert!(
+        err.is_err(),
+        "injected trigger must fail the scoped web pass"
+    );
+
+    {
+        let store = Store::open(&env.inc_db).unwrap();
+        let count: i64 = store
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM repo_metadata WHERE key IN ('web_integrations_fingerprint', 'web_integrations_scope_ctx')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            count, 0,
+            "both completion markers must be absent after failed tx"
+        );
+        store
+            .connection()
+            .execute_batch("DROP TRIGGER fail_next_entry;")
+            .unwrap();
+    }
+
+    // Sync walk side to same disk edits, then run index_paths on an unrelated file:
+    // missing fingerprint must force a full rebuild that heals app/page.tsx.
+    index_repository(&env.walk_options()).unwrap();
+    env.run_dirty(
+        &["app/users/[id]/page.tsx"],
+        "recovery run on unrelated path heals failed dirty file",
+    );
+}
