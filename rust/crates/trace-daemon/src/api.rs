@@ -9,7 +9,7 @@
 //! Every other route is documented as post-MVP and answered with an empty 404
 //! like the TS daemon's unmatched-route fallthrough.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
@@ -69,7 +69,7 @@ fn basename(root: &str) -> String {
 fn handle_health(state: &Arc<State>) -> HttpResponse {
     let mut projects: Vec<Value> = Vec::new();
     let runtimes = state.runtime_snapshot();
-    let loaded_roots: HashSet<String> = runtimes.iter().map(|rt| rt.root.clone()).collect();
+    let loaded_roots: HashSet<&str> = runtimes.iter().map(|rt| rt.root.as_str()).collect();
     for rt in &runtimes {
         let status = rt.status();
         let status_str = if Path::new(&rt.root).exists() {
@@ -88,10 +88,10 @@ fn handle_health(state: &Arc<State>) -> HttpResponse {
         }
         projects.push(entry);
     }
-    for entry in state.registry.list() {
-        if !loaded_roots.contains(&entry.root) {
+    for entry_root in state.registry.roots() {
+        if !loaded_roots.contains(entry_root.as_str()) {
             projects.push(json!({
-                "root": entry.root,
+                "root": entry_root,
                 "status": "unloaded",
                 "resident": false,
             }));
@@ -125,25 +125,26 @@ fn handle_health(state: &Arc<State>) -> HttpResponse {
 // ── /api/projects ────────────────────────────────────────────────────────
 
 fn handle_list_projects(state: &Arc<State>) -> HttpResponse {
-    let resident: Vec<(String, String, Option<String>)> = state
-        .runtime_snapshot()
-        .into_iter()
-        .map(|rt| {
-            let status = rt.status();
+    let runtimes = state.runtime_snapshot();
+    let mut resident: HashMap<&str, (String, Option<String>)> =
+        HashMap::with_capacity(runtimes.len());
+    for rt in &runtimes {
+        let status = rt.status();
+        resident.insert(
+            rt.root.as_str(),
             (
-                rt.root.clone(),
                 status.as_str().to_string(),
                 status.error().map(str::to_string),
-            )
-        })
-        .collect();
+            ),
+        );
+    }
     let mut projects: Vec<Value> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
-    for entry in state.registry.list() {
-        seen.insert(entry.root.clone());
-        if let Some((_, status, error)) = resident.iter().find(|(root, _, _)| root == &entry.root) {
+    for entry_root in state.registry.roots() {
+        seen.insert(entry_root.clone());
+        if let Some((status, error)) = resident.get(entry_root.as_str()) {
             let mut value = json!({
-                "root": entry.root,
+                "root": entry_root,
                 "status": status,
                 "resident": true,
             });
@@ -154,18 +155,21 @@ fn handle_list_projects(state: &Arc<State>) -> HttpResponse {
         } else {
             // TRA-1052: registered-but-unloaded reports index-readiness (`ready`).
             projects.push(json!({
-                "root": entry.root,
+                "root": entry_root,
                 "status": "ready",
                 "resident": false,
             }));
         }
     }
-    for (root, status, error) in &resident {
-        if seen.contains(root) {
+    for rt in &runtimes {
+        if seen.contains(&rt.root) {
             continue;
         }
+        let Some((status, error)) = resident.get(rt.root.as_str()) else {
+            continue;
+        };
         let mut value = json!({
-            "root": root,
+            "root": rt.root,
             "status": status,
             "resident": true,
         });
@@ -217,23 +221,23 @@ fn handle_add_project(state: &Arc<State>, request: &HttpRequest) -> HttpResponse
     }
 
     // Subdirectory of a registered project → route to the parent.
-    if let Some(ancestor) = state.registry.resolve_ancestor(&abs_root) {
-        if ancestor.root != abs_root {
-            if state.is_project_deleting(&ancestor.root) {
+    if let Some(ancestor) = state.registry.resolve_ancestor_root(&abs_root) {
+        if ancestor != abs_root {
+            if state.is_project_deleting(&ancestor) {
                 return retry_response(
                     503,
                     json!({"error": "project is stopping", "retryAfterSec": 5}),
                     5,
                 );
             }
-            if state.runtime_by_root(&ancestor.root).is_none() {
-                let _ = state.load_project(&ancestor.root);
+            if state.runtime_by_root(&ancestor).is_none() {
+                let _ = state.load_project(&ancestor);
             }
             return HttpResponse::json(
                 200,
                 &json!({
                     "status": "using_parent",
-                    "project": ancestor.root,
+                    "project": ancestor,
                     "requested": abs_root,
                 }),
             );
@@ -288,18 +292,13 @@ fn handle_remove_project(state: &Arc<State>, request: &HttpRequest, writer: &mut
         .into_owned();
     if let Some(rt) = &runtime {
         effective = rt.root.clone();
-    } else if let Some(entry) = state.registry.get(raw_project) {
-        effective = entry.root;
+    } else if let Some(entry_root) = state.registry.root_for(raw_project) {
+        effective = entry_root;
     }
     let db_path = runtime
         .as_ref()
         .map(|rt| rt.db_path.clone())
-        .or_else(|| {
-            state
-                .registry
-                .get(&effective)
-                .map(|entry| normalize_abs(Path::new(&entry.db_path)))
-        })
+        .or_else(|| state.registry.db_path_for(&effective))
         .unwrap_or_else(|| state.default_db_path(&effective));
 
     // Tombstone the root for the whole deletion (including the response write):
@@ -357,10 +356,7 @@ fn handle_remove_project(state: &Arc<State>, request: &HttpRequest, writer: &mut
     // Tear down sessions and clients bound to this project.
     teardown_project_sessions_clients(state, &effective);
 
-    let registry_entries = state.registry.list();
-    let shared_with_sibling = registry_entries.iter().any(|entry| {
-        entry.root != effective && normalize_abs(Path::new(&entry.db_path)) == db_path
-    });
+    let shared_with_sibling = state.registry.db_shared_with_sibling(&db_path, &effective);
     let held_by_other = has_live_holder_or_unknown(&db_path, Some(&effective));
     state.registry.unregister(&effective);
     let artifacts = remove_project_artifacts(
@@ -449,10 +445,7 @@ fn cleanup_replacement_runtimes(state: &Arc<State>, effective: &str, db_path: &P
         replacement.release_holder();
         teardown_project_sessions_clients(state, effective);
         state.registry.unregister(effective);
-        let registry_entries = state.registry.list();
-        let shared_with_sibling = registry_entries.iter().any(|entry| {
-            entry.root != effective && normalize_abs(Path::new(&entry.db_path)) == db_path
-        });
+        let shared_with_sibling = state.registry.db_shared_with_sibling(db_path, effective);
         let held_by_other = has_live_holder_or_unknown(db_path, Some(effective));
         let _ = remove_project_artifacts(
             &state.config.data_dir,
@@ -606,7 +599,7 @@ fn resolve_project_for_rest(
     if let Some(runtime) = state.runtime_by_root(root) {
         return Ok(runtime);
     }
-    let Some(entry) = state.registry.get(root) else {
+    let Some(entry_root) = state.registry.root_for(root) else {
         return Err(RestResolutionError {
             status: 404,
             reason: "not_registered",
@@ -617,25 +610,25 @@ fn resolve_project_for_rest(
             retry_after: None,
         });
     };
-    if !Path::new(&entry.root).exists() {
+    if !Path::new(&entry_root).exists() {
         return Err(RestResolutionError {
             status: 404,
             reason: "folder_missing",
             message: format!(
                 "\"{}\"'s folder no longer exists on disk. Remove it from the project list.",
-                basename(&entry.root)
+                basename(&entry_root)
             ),
             retry_after: None,
         });
     }
-    let load_root = entry.root.clone();
+    let load_root = entry_root.clone();
     state.spawn_bg(move |bg_state| {
         let _ = bg_state.load_project(&load_root);
     });
     Err(RestResolutionError {
         status: 503,
         reason: "loading",
-        message: format!("Loading \"{}\"…", basename(&entry.root)),
+        message: format!("Loading \"{}\"…", basename(&entry_root)),
         retry_after: Some(5),
     })
 }
@@ -690,7 +683,7 @@ fn run_reindex_job(state: Arc<State>, root: String, db_path: PathBuf) {
     // Queued before the gate: the project may have been removed while waiting.
     if state.is_project_deleting(&root)
         || !state.runtime_is_current(&root, &runtime)
-        || state.registry.get(&root).is_none()
+        || !state.registry.contains(&root)
     {
         state.events.broadcast(&json!({
             "type": "reindex_errored",
@@ -775,11 +768,10 @@ fn handle_reindex_file(state: &Arc<State>, request: &HttpRequest) -> HttpRespons
 
     let Some(runtime) = state.runtime_by_root(project) else {
         // Registered but idle-unloaded → lazy reload + 503 Retry-After (TRA route).
-        if let Some(entry) = state.registry.get(project) {
-            if Path::new(&entry.root).exists() {
-                let root = entry.root.clone();
+        if let Some(entry_root) = state.registry.root_for(project) {
+            if Path::new(&entry_root).exists() {
                 state.spawn_bg(move |bg_state| {
-                    let _ = bg_state.load_project(&root);
+                    let _ = bg_state.load_project(&entry_root);
                 });
                 return retry_response(503, json!({"error": "project not ready: reloading"}), 5);
             }
@@ -894,7 +886,7 @@ fn run_reindex_file_job(state: Arc<State>, root: String, db_path: PathBuf, dirty
     // Queued before the gate: bail if the project was removed/unregistered.
     if state.is_project_deleting(&root)
         || !state.runtime_is_current(&root, &runtime)
-        || state.registry.get(&root).is_none()
+        || !state.registry.contains(&root)
     {
         return;
     }

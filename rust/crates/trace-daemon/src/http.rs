@@ -8,6 +8,7 @@
 //! HTTP/2, no request keep-alive, no chunked request bodies.
 
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::io::{self, BufRead, Write};
 use std::net::TcpStream;
 use std::time::Duration;
@@ -49,9 +50,15 @@ pub struct HttpRequest {
 impl HttpRequest {
     /// Header value by case-insensitive name.
     pub fn header(&self, name: &str) -> Option<&str> {
+        // Stored names are already lower-case; avoid allocating a lowercased
+        // probe string on the hot path and only scan for mixed-case callers.
+        if let Some(value) = self.headers.get(name) {
+            return Some(value.as_str());
+        }
         self.headers
-            .get(&name.to_ascii_lowercase())
-            .map(String::as_str)
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_str())
     }
 
     /// First query parameter with `name`.
@@ -71,9 +78,22 @@ impl HttpRequest {
 
     /// True when the client asked for `text/event-stream` (or `*/*`).
     pub fn accepts_event_stream(&self) -> bool {
-        let accept = self.accept();
-        accept.contains("text/event-stream") || accept.contains("*/*")
+        let Some(accept) = self.header("accept") else {
+            return false;
+        };
+        contains_ascii_case_insensitive(accept, "text/event-stream")
+            || contains_ascii_case_insensitive(accept, "*/*")
     }
+}
+
+fn contains_ascii_case_insensitive(haystack: &str, needle: &str) -> bool {
+    let (haystack, needle) = (haystack.as_bytes(), needle.as_bytes());
+    if needle.is_empty() {
+        return true;
+    }
+    haystack
+        .windows(needle.len())
+        .any(|window| window.eq_ignore_ascii_case(needle))
 }
 
 /// Failure modes while reading a request.
@@ -93,12 +113,16 @@ impl From<io::Error> for ReadRequestError {
     }
 }
 
-fn read_line_limited<R: BufRead>(reader: &mut R, max: usize) -> io::Result<Option<Vec<u8>>> {
-    let mut out = Vec::new();
+fn read_line_limited_into<R: BufRead>(
+    reader: &mut R,
+    max: usize,
+    out: &mut Vec<u8>,
+) -> io::Result<bool> {
+    out.clear();
     loop {
         let buf = reader.fill_buf()?;
         if buf.is_empty() {
-            return Ok(if out.is_empty() { None } else { Some(out) });
+            return Ok(!out.is_empty());
         }
         if let Some(pos) = buf.iter().position(|&b| b == b'\n') {
             if out.len() + pos + 1 > max {
@@ -109,7 +133,7 @@ fn read_line_limited<R: BufRead>(reader: &mut R, max: usize) -> io::Result<Optio
             }
             out.extend_from_slice(&buf[..=pos]);
             reader.consume(pos + 1);
-            return Ok(Some(out));
+            return Ok(true);
         }
         let len = buf.len();
         if out.len() + len > max {
@@ -135,58 +159,64 @@ pub fn read_request_with_continue<R: BufRead>(
     reader: &mut R,
     on_continue: &mut dyn FnMut(),
 ) -> Result<Option<HttpRequest>, ReadRequestError> {
-    let first = match read_line_limited(reader, MAX_LINE_BYTES) {
-        Ok(Some(line)) => line,
-        Ok(None) => return Ok(None),
+    let mut line_buf = Vec::with_capacity(256);
+    let has_first = match read_line_limited_into(reader, MAX_LINE_BYTES, &mut line_buf) {
+        Ok(has_first) => has_first,
         Err(err) if err.kind() == io::ErrorKind::InvalidData => {
             return Err(ReadRequestError::Invalid(err.to_string()))
         }
         Err(err) => return Err(ReadRequestError::Io(err)),
     };
-    let first_line = String::from_utf8_lossy(&first);
-    let first_line = first_line.trim_end_matches(['\r', '\n']);
-    let mut parts = first_line.split_whitespace();
-    let (Some(method), Some(target), Some(version)) = (parts.next(), parts.next(), parts.next())
-    else {
-        return Err(ReadRequestError::Invalid(
-            "malformed request line".to_string(),
-        ));
+    if !has_first {
+        return Ok(None);
+    }
+    let (method, target) = {
+        let first_line = String::from_utf8_lossy(&line_buf);
+        let first_line = first_line.trim_end_matches(['\r', '\n']);
+        let mut parts = first_line.split_whitespace();
+        let (Some(method), Some(target), Some(version)) =
+            (parts.next(), parts.next(), parts.next())
+        else {
+            return Err(ReadRequestError::Invalid(
+                "malformed request line".to_string(),
+            ));
+        };
+        if parts.next().is_some() {
+            return Err(ReadRequestError::Invalid(
+                "malformed request line".to_string(),
+            ));
+        }
+        if !version.starts_with("HTTP/1.") {
+            return Err(ReadRequestError::Invalid(format!(
+                "unsupported HTTP version: {version}"
+            )));
+        }
+        (method.to_ascii_uppercase(), target.to_string())
     };
-    if parts.next().is_some() {
-        return Err(ReadRequestError::Invalid(
-            "malformed request line".to_string(),
-        ));
-    }
-    if !version.starts_with("HTTP/1.") {
-        return Err(ReadRequestError::Invalid(format!(
-            "unsupported HTTP version: {version}"
-        )));
-    }
-    let method = method.to_ascii_uppercase();
 
-    let mut headers: HashMap<String, String> = HashMap::new();
+    let mut headers: HashMap<String, String> = HashMap::with_capacity(16);
     let mut header_bytes = 0usize;
     let mut last_header: Option<String> = None;
     loop {
-        let line = match read_line_limited(reader, MAX_LINE_BYTES) {
-            Ok(Some(line)) => line,
-            Ok(None) => {
-                return Err(ReadRequestError::Invalid(
-                    "unexpected EOF in headers".to_string(),
-                ))
-            }
+        let has_line = match read_line_limited_into(reader, MAX_LINE_BYTES, &mut line_buf) {
+            Ok(has_line) => has_line,
             Err(err) if err.kind() == io::ErrorKind::InvalidData => {
                 return Err(ReadRequestError::Invalid(err.to_string()))
             }
             Err(err) => return Err(ReadRequestError::Io(err)),
         };
-        header_bytes += line.len();
+        if !has_line {
+            return Err(ReadRequestError::Invalid(
+                "unexpected EOF in headers".to_string(),
+            ));
+        }
+        header_bytes += line_buf.len();
         if header_bytes > MAX_HEADER_BYTES {
             return Err(ReadRequestError::Invalid(
                 "request headers too large".to_string(),
             ));
         }
-        let text = String::from_utf8_lossy(&line);
+        let text = String::from_utf8_lossy(&line_buf);
         let trimmed = text.trim_end_matches(['\r', '\n']);
         if trimmed.is_empty() {
             break;
@@ -267,10 +297,10 @@ pub fn read_request_with_continue<R: BufRead>(
         })?;
     }
 
-    let (path, query) = parse_target(target);
+    let (path, query) = parse_target(&target);
     Ok(Some(HttpRequest {
         method,
-        target: target.to_string(),
+        target,
         path,
         query,
         headers,
@@ -300,7 +330,7 @@ fn parse_target(target: &str) -> (String, Vec<(String, String)>) {
 
 /// Parse an `application/x-www-form-urlencoded` query string.
 pub fn parse_query(raw: &str) -> Vec<(String, String)> {
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(raw.bytes().filter(|&b| b == b'&').count() + 1);
     for pair in raw.split('&') {
         if pair.is_empty() {
             continue;
@@ -317,6 +347,12 @@ pub fn parse_query(raw: &str) -> Vec<(String, String)> {
 /// Percent-decode a URL component (with `+` as space for query values).
 pub fn percent_decode(input: &str, plus_as_space: bool) -> String {
     let bytes = input.as_bytes();
+    if !bytes
+        .iter()
+        .any(|&b| b == b'%' || (plus_as_space && b == b'+'))
+    {
+        return input.to_string();
+    }
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
@@ -455,35 +491,32 @@ pub fn reason_phrase(status: u16) -> &'static str {
 /// caller drops the socket). CORS headers and `Connection: close` are always
 /// present unless already supplied.
 pub fn write_response(stream: &mut TcpStream, resp: &HttpResponse) -> io::Result<()> {
-    let mut head = String::new();
-    head.push_str(&format!(
+    let mut head = String::with_capacity(160 + resp.headers.len() * 48);
+    let _ = write!(
+        head,
         "HTTP/1.1 {} {}\r\n",
         resp.status,
         reason_phrase(resp.status)
-    ));
-    let mut names: Vec<String> = resp
-        .headers
-        .iter()
-        .map(|(key, _)| key.to_ascii_lowercase())
-        .collect();
+    );
     for (name, value) in &resp.headers {
-        head.push_str(&format!("{name}: {value}\r\n"));
+        let _ = write!(head, "{name}: {value}\r\n");
     }
-    for (name, value) in CORS_HEADERS {
-        if !names
+    let has_header = |name: &str| {
+        resp.headers
             .iter()
-            .any(|existing| existing == &name.to_ascii_lowercase())
-        {
-            head.push_str(&format!("{name}: {value}\r\n"));
-            names.push(name.to_ascii_lowercase());
+            .any(|(key, _)| key.eq_ignore_ascii_case(name))
+    };
+    for (name, value) in CORS_HEADERS {
+        if !has_header(name) {
+            let _ = write!(head, "{name}: {value}\r\n");
         }
     }
-    if !names.iter().any(|existing| existing == "connection") {
+    if !has_header("connection") {
         head.push_str("Connection: close\r\n");
     }
     let no_body_status = resp.status == 204 || resp.status == 304;
-    if !no_body_status && !names.iter().any(|existing| existing == "content-length") {
-        head.push_str(&format!("Content-Length: {}\r\n", resp.body.len()));
+    if !no_body_status && !has_header("content-length") {
+        let _ = write!(head, "Content-Length: {}\r\n", resp.body.len());
     }
     head.push_str("\r\n");
     stream.write_all(head.as_bytes())?;
@@ -504,13 +537,36 @@ pub fn preflight_response() -> HttpResponse {
 /// Chunked `text/event-stream` writer for long-lived SSE responses.
 pub struct SseStream {
     stream: TcpStream,
+    frame_buf: Vec<u8>,
+    json_buf: Vec<u8>,
+}
+
+fn push_chunk_len(out: &mut Vec<u8>, mut len: usize) {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut digits = [0u8; 16];
+    let mut count = 0;
+    if len == 0 {
+        digits[0] = b'0';
+        count = 1;
+    } else {
+        while len > 0 {
+            digits[count] = HEX[len & 0xf];
+            len >>= 4;
+            count += 1;
+        }
+    }
+    for i in (0..count).rev() {
+        out.push(digits[i]);
+    }
+    out.extend_from_slice(b"\r\n");
 }
 
 impl SseStream {
     /// Write `200 OK` SSE headers and switch the socket into 1 ms read
     /// timeouts so [`SseStream::peer_closed`] can poll for disconnect.
     pub fn start(mut stream: TcpStream, extra_headers: &[(&str, &str)]) -> io::Result<Self> {
-        let mut head = String::from(
+        let mut head = String::with_capacity(192 + extra_headers.len() * 32);
+        head.push_str(
             "HTTP/1.1 200 OK\r\n\
              Content-Type: text/event-stream\r\n\
              Cache-Control: no-cache\r\n\
@@ -518,16 +574,25 @@ impl SseStream {
              Transfer-Encoding: chunked\r\n",
         );
         for (name, value) in CORS_HEADERS {
-            head.push_str(&format!("{name}: {value}\r\n"));
+            let _ = write!(head, "{name}: {value}\r\n");
         }
         for (name, value) in extra_headers {
-            head.push_str(&format!("{name}: {value}\r\n"));
+            let _ = write!(head, "{name}: {value}\r\n");
         }
         head.push_str("\r\n");
         stream.write_all(head.as_bytes())?;
         stream.flush()?;
         stream.set_read_timeout(Some(Duration::from_millis(1)))?;
-        Ok(Self { stream })
+        Ok(Self {
+            stream,
+            frame_buf: Vec::with_capacity(512),
+            json_buf: Vec::with_capacity(512),
+        })
+    }
+
+    fn write_frame(&mut self) -> io::Result<()> {
+        self.stream.write_all(&self.frame_buf)?;
+        self.stream.flush()
     }
 
     /// Write one HTTP chunk and flush.
@@ -535,26 +600,49 @@ impl SseStream {
         if bytes.is_empty() {
             return Ok(());
         }
-        let mut frame = format!("{:x}\r\n", bytes.len()).into_bytes();
-        frame.extend_from_slice(bytes);
-        frame.extend_from_slice(b"\r\n");
-        self.stream.write_all(&frame)?;
-        self.stream.flush()
+        self.frame_buf.clear();
+        push_chunk_len(&mut self.frame_buf, bytes.len());
+        self.frame_buf.extend_from_slice(bytes);
+        self.frame_buf.extend_from_slice(b"\r\n");
+        self.write_frame()
     }
 
     /// Send one `data: <JSON>\n\n` SSE frame.
     pub fn send_event(&mut self, event: &Value) -> io::Result<()> {
-        let rendered = serde_json::to_string(event).unwrap_or_else(|_| "{}".to_string());
-        self.send_chunk(format!("data: {rendered}\n\n").as_bytes())
+        self.json_buf.clear();
+        if serde_json::to_writer(&mut self.json_buf, event).is_err() {
+            self.json_buf.clear();
+            self.json_buf.extend_from_slice(b"{}");
+        }
+        let payload_len = 6 + self.json_buf.len() + 2;
+        self.frame_buf.clear();
+        push_chunk_len(&mut self.frame_buf, payload_len);
+        self.frame_buf.extend_from_slice(b"data: ");
+        self.frame_buf.extend_from_slice(&self.json_buf);
+        self.frame_buf.extend_from_slice(b"\n\n\r\n");
+        self.write_frame()
     }
 
     /// Send an SSE comment line (`: ping\n\n`).
     pub fn send_comment(&mut self, comment: &str) -> io::Result<()> {
-        let clean: String = comment
-            .chars()
-            .map(|c| if c == '\r' || c == '\n' { ' ' } else { c })
-            .collect();
-        self.send_chunk(format!(": {clean}\n\n").as_bytes())
+        self.json_buf.clear();
+        self.json_buf.extend_from_slice(b": ");
+        for c in comment.chars() {
+            if c == '\r' || c == '\n' {
+                self.json_buf.push(b' ');
+            } else {
+                let mut buf = [0u8; 4];
+                self.json_buf
+                    .extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
+            }
+        }
+        self.json_buf.extend_from_slice(b"\n\n");
+        let payload_len = self.json_buf.len();
+        self.frame_buf.clear();
+        push_chunk_len(&mut self.frame_buf, payload_len);
+        self.frame_buf.extend_from_slice(&self.json_buf);
+        self.frame_buf.extend_from_slice(b"\r\n");
+        self.write_frame()
     }
 
     /// Terminate the chunked body cleanly.
@@ -636,6 +724,18 @@ mod tests {
                 ("empty".into(), "".into())
             ]
         );
+    }
+
+    #[test]
+    fn header_and_accept_checks_are_case_insensitive() {
+        let req = read_one(
+            b"GET /mcp HTTP/1.1\r\nAccept: TEXT/EVENT-STREAM\r\nMCp-Session-Id: abc\r\n\r\n",
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(req.header("MCP-SESSION-ID"), Some("abc"));
+        assert_eq!(req.header("mcp-session-id"), Some("abc"));
+        assert!(req.accepts_event_stream());
     }
 
     #[test]

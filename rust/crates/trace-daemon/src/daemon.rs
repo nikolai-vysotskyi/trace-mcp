@@ -14,9 +14,9 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Write;
-use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -41,6 +41,10 @@ use crate::time::{iso8601_now, now_ms};
 pub const DEFAULT_DAEMON_PORT: u16 = 3741;
 /// How long shutdown waits for in-flight requests / background jobs.
 pub const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
+/// Per-connection read buffer. Request lines are still capped at the HTTP
+/// header limits in `http`, so a small buffer keeps one-request connections
+/// from allocating 64 KiB just to read a `/health` line.
+const REQUEST_READ_BUFFER_BYTES: usize = 8 * 1024;
 
 /// Default daemon port: `$TRACE_MCP_DAEMON_PORT` when it parses as u16, else 3741.
 pub fn default_daemon_port() -> u16 {
@@ -310,32 +314,42 @@ impl Session {
 // ── Active request counter (graceful shutdown) ───────────────────────────
 
 pub(crate) struct ActiveCounter {
-    count: Mutex<usize>,
+    count: AtomicUsize,
+    waiters: AtomicUsize,
     cv: Condvar,
+    wait_lock: Mutex<()>,
 }
 
 impl ActiveCounter {
     fn new() -> Self {
         Self {
-            count: Mutex::new(0),
+            count: AtomicUsize::new(0),
+            waiters: AtomicUsize::new(0),
             cv: Condvar::new(),
+            wait_lock: Mutex::new(()),
         }
     }
 
     fn enter(self: &Arc<Self>) -> ActiveGuard {
-        *self.count.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+        self.count.fetch_add(1, Ordering::SeqCst);
         ActiveGuard {
             counter: Arc::clone(self),
         }
     }
 
     fn wait_zero(&self, timeout: Duration) -> bool {
+        if self.count.load(Ordering::SeqCst) == 0 {
+            return true;
+        }
+        self.waiters.fetch_add(1, Ordering::SeqCst);
         let deadline = Instant::now() + timeout;
-        let mut guard = self.count.lock().unwrap_or_else(|e| e.into_inner());
-        while *guard > 0 {
+        let mut drained = true;
+        let mut guard = self.wait_lock.lock().unwrap_or_else(|e| e.into_inner());
+        while self.count.load(Ordering::SeqCst) > 0 {
             let now = Instant::now();
             if now >= deadline {
-                return false;
+                drained = false;
+                break;
             }
             let (next, _) = self
                 .cv
@@ -343,7 +357,9 @@ impl ActiveCounter {
                 .unwrap_or_else(|e| e.into_inner());
             guard = next;
         }
-        true
+        drop(guard);
+        self.waiters.fetch_sub(1, Ordering::SeqCst);
+        drained
     }
 }
 
@@ -353,9 +369,18 @@ struct ActiveGuard {
 
 impl Drop for ActiveGuard {
     fn drop(&mut self) {
-        let mut guard = self.counter.count.lock().unwrap_or_else(|e| e.into_inner());
-        *guard = guard.saturating_sub(1);
-        self.counter.cv.notify_all();
+        if self.counter.count.fetch_sub(1, Ordering::SeqCst) == 1 {
+            // Normal request completion is lock-free; only lock when a
+            // shutdown waiter actually needs a wake-up.
+            if self.counter.waiters.load(Ordering::SeqCst) > 0 {
+                let _guard = self
+                    .counter
+                    .wait_lock
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                self.counter.cv.notify_all();
+            }
+        }
     }
 }
 
@@ -403,10 +428,30 @@ impl RateLimiter {
     }
 
     /// True when the request is allowed (and consumes one token).
+    #[cfg(test)]
     pub fn allow(&self, ip: &str, now: u64) -> bool {
         if is_localhost_ip(ip) {
             return true;
         }
+        self.allow_remote(ip, now)
+    }
+
+    /// IP-typed entry point avoiding a per-request String allocation for
+    /// loopback peers (the common local case).
+    pub fn allow_ip(&self, ip: IpAddr, now: u64) -> bool {
+        match ip {
+            IpAddr::V4(v4) if v4 == Ipv4Addr::LOCALHOST => true,
+            IpAddr::V6(v6)
+                if v6 == Ipv6Addr::LOCALHOST
+                    || v6.to_ipv4_mapped() == Some(Ipv4Addr::LOCALHOST) =>
+            {
+                true
+            }
+            other => self.allow_remote(&other.to_string(), now),
+        }
+    }
+
+    fn allow_remote(&self, ip: &str, now: u64) -> bool {
         let mut buckets = self.buckets.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(bucket) = buckets.get_mut(ip) {
             if now >= bucket.reset_at {
@@ -442,6 +487,7 @@ impl RateLimiter {
     }
 }
 
+#[cfg(test)]
 fn is_localhost_ip(ip: &str) -> bool {
     matches!(
         ip,
@@ -465,7 +511,8 @@ pub(crate) struct State {
     pub(crate) active: Arc<ActiveCounter>,
     pub(crate) rate: RateLimiter,
     daemon_pid: Mutex<Option<DaemonPidFile>>,
-    sweep_last: Mutex<Instant>,
+    /// Monotonic milliseconds since `started_at` of the last session sweep.
+    sweep_last_ms: AtomicU64,
     accept_thread: Mutex<Option<JoinHandle<()>>>,
     bootstrap_thread: Mutex<Option<JoinHandle<()>>>,
     /// Roots with an in-progress `DELETE /api/projects` (tombstone for the
@@ -512,7 +559,7 @@ impl State {
             active: Arc::new(ActiveCounter::new()),
             rate: RateLimiter::new(),
             daemon_pid: Mutex::new(daemon_pid),
-            sweep_last: Mutex::new(Instant::now()),
+            sweep_last_ms: AtomicU64::new(0),
             accept_thread: Mutex::new(None),
             bootstrap_thread: Mutex::new(None),
             deleting: Mutex::new(HashSet::new()),
@@ -528,16 +575,16 @@ impl State {
     }
 
     pub(crate) fn db_path_for_root(&self, root: &str) -> PathBuf {
-        match self.registry.get(root) {
-            Some(entry) => normalize_abs(Path::new(&entry.db_path)),
+        match self.registry.db_path_for(root) {
+            Some(db_path) => db_path,
             None => self.default_db_path(root),
         }
     }
 
     /// Normalised runtime key for `root`, resolving registry aliases.
     fn effective_root(&self, root: &str) -> String {
-        match self.registry.get(root) {
-            Some(entry) => entry.root,
+        match self.registry.root_for(root) {
+            Some(entry_root) => entry_root,
             None => normalize_abs(Path::new(root))
                 .to_string_lossy()
                 .into_owned(),
@@ -546,15 +593,25 @@ impl State {
 
     /// Look up a resident runtime by root or filesystem alias.
     pub(crate) fn runtime_by_root(&self, root: &str) -> Option<Arc<ProjectRuntime>> {
-        let effective = self.effective_root(root);
-        {
-            let map = self.runtimes.read().unwrap_or_else(|e| e.into_inner());
-            if let Some(rt) = map.get(&effective) {
-                return Some(Arc::clone(rt));
+        let map = self.runtimes.read().unwrap_or_else(|e| e.into_inner());
+        if let Some(rt) = map.get(root) {
+            return Some(Arc::clone(rt));
+        }
+        let normalized = normalize_abs(Path::new(root));
+        let normalized_str = normalized.to_string_lossy();
+        if let Some(rt) = map.get(normalized_str.as_ref()) {
+            return Some(Arc::clone(rt));
+        }
+        drop(map);
+        if let Some(entry_root) = self.registry.root_for(root) {
+            if entry_root != normalized_str.as_ref() {
+                let map = self.runtimes.read().unwrap_or_else(|e| e.into_inner());
+                if let Some(rt) = map.get(&entry_root) {
+                    return Some(Arc::clone(rt));
+                }
             }
         }
-        let abs = normalize_abs(Path::new(root));
-        let real = fs::canonicalize(&abs).ok()?;
+        let real = fs::canonicalize(&normalized).ok()?;
         let map = self.runtimes.read().unwrap_or_else(|e| e.into_inner());
         map.values()
             .find(|rt| {
@@ -593,22 +650,33 @@ impl State {
 
     /// True when `root` (or its alias) is inside an in-progress deletion.
     pub(crate) fn is_project_deleting(&self, root: &str) -> bool {
+        // Fast path: deletions are rare, avoid path normalisation and
+        // canonicalize syscalls on every request when no deletion is active.
+        {
+            let guard = self.deleting.lock().unwrap_or_else(|e| e.into_inner());
+            if guard.is_empty() {
+                return false;
+            }
+        }
         let target = normalize_abs(Path::new(root));
-        let target_str = target.to_string_lossy().into_owned();
-        let target_real = fs::canonicalize(&target).ok();
+        let target_str = target.to_string_lossy();
         let guard = self.deleting.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.is_empty() {
+            return false;
+        }
+        if guard
+            .iter()
+            .any(|marked| marked == target_str.as_ref() || Path::new(marked) == target.as_path())
+        {
+            return true;
+        }
+        let Some(target_real) = fs::canonicalize(&target).ok() else {
+            return false;
+        };
         guard.iter().any(|marked| {
-            if marked == &target_str {
-                return true;
-            }
-            let marked_path = Path::new(marked);
-            if marked_path == target.as_path() {
-                return true;
-            }
-            match (&target_real, fs::canonicalize(marked_path).ok()) {
-                (Some(target_real), Some(marked_real)) => target_real == &marked_real,
-                _ => false,
-            }
+            fs::canonicalize(marked)
+                .map(|marked_real| marked_real == target_real)
+                .unwrap_or(false)
         })
     }
 
@@ -698,7 +766,7 @@ impl State {
                         if current_revision == revision
                             && matches!(current_status, ProjectStatus::Error(_))
                             && self.runtime_is_current(&effective, &runtime)
-                            && self.registry.get(&effective).is_some()
+                            && self.registry.contains(&effective)
                         {
                             self.perform_load_locked(&runtime);
                         }
@@ -721,7 +789,7 @@ impl State {
             return;
         }
         if !self.runtime_is_current(&runtime.root, runtime)
-            || self.registry.get(&runtime.root).is_none()
+            || !self.registry.contains(&runtime.root)
         {
             runtime.set_status(ProjectStatus::Error("project was removed".into()));
             return;
@@ -848,6 +916,13 @@ impl State {
             .cloned()
     }
 
+    pub(crate) fn has_session(&self, id: &str) -> bool {
+        self.sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(id)
+    }
+
     pub(crate) fn session_insert(&self, session: Arc<Session>) {
         self.sessions
             .lock()
@@ -891,13 +966,18 @@ impl State {
     }
 
     fn maybe_sweep_sessions(self: &Arc<Self>) {
-        let now = Instant::now();
+        let elapsed_ms = self.started_at.elapsed().as_millis() as u64;
+        let interval_ms = self.config.session_sweep_interval.as_millis() as u64;
+        let last = self.sweep_last_ms.load(Ordering::Relaxed);
+        if elapsed_ms.saturating_sub(last) < interval_ms {
+            return;
+        }
+        if self
+            .sweep_last_ms
+            .compare_exchange(last, elapsed_ms, Ordering::SeqCst, Ordering::Relaxed)
+            .is_err()
         {
-            let mut last = self.sweep_last.lock().unwrap_or_else(|e| e.into_inner());
-            if now.duration_since(*last) < self.config.session_sweep_interval {
-                return;
-            }
-            *last = now;
+            return;
         }
         let now_ms = now_ms();
         let ttl_ms = self.config.session_idle_ttl.as_millis() as u64;
@@ -1170,7 +1250,7 @@ fn bootstrap(state: Arc<State>) {
             if abs.is_dir()
                 && is_dangerous_root(&abs_str, &state.config.data_dir).is_none()
                 && has_root_markers(&abs)
-                && state.registry.get(&abs_str).is_none()
+                && !state.registry.contains(&abs_str)
             {
                 let db = state.default_db_path(&abs_str);
                 match state
@@ -1185,12 +1265,7 @@ fn bootstrap(state: Arc<State>) {
             }
         }
     }
-    let roots: Vec<String> = state
-        .registry
-        .list()
-        .into_iter()
-        .map(|entry| entry.root)
-        .collect();
+    let roots: Vec<String> = state.registry.roots();
     for root in roots {
         if state.shutting_down() {
             break;
@@ -1200,10 +1275,42 @@ fn bootstrap(state: Arc<State>) {
     state.startup_complete.store(true, Ordering::SeqCst);
 }
 
+/// Wait up to `timeout_ms` for the listener to become readable. Polling wakes
+/// immediately for incoming connections (no accept-loop sleep latency) while
+/// keeping idle wakeups low, and bounds shutdown latency.
+#[cfg(unix)]
+fn wait_readable(listener: &TcpListener, timeout_ms: i32) -> bool {
+    use std::os::unix::io::AsRawFd;
+    let mut fd = libc::pollfd {
+        fd: listener.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    loop {
+        let rc = unsafe { libc::poll(&mut fd, 1, timeout_ms) };
+        if rc < 0 {
+            if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            return false;
+        }
+        return rc > 0 && (fd.revents & libc::POLLIN) != 0;
+    }
+}
+
+#[cfg(not(unix))]
+fn wait_readable(_listener: &TcpListener, _timeout_ms: i32) -> bool {
+    true
+}
+
 fn accept_loop(state: Arc<State>, listener: TcpListener) {
     loop {
         if state.shutting_down() {
             break;
+        }
+        if !wait_readable(&listener, 50) {
+            state.maybe_sweep_sessions();
+            continue;
         }
         match listener.accept() {
             Ok((stream, peer)) => {
@@ -1229,6 +1336,9 @@ fn accept_loop(state: Arc<State>, listener: TcpListener) {
                 }
             }
             Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                #[cfg(unix)]
+                thread::sleep(Duration::from_millis(1));
+                #[cfg(not(unix))]
                 thread::sleep(Duration::from_millis(10));
             }
             Err(err) => {
@@ -1257,7 +1367,7 @@ fn handle_connection(state: Arc<State>, stream: TcpStream, peer: SocketAddr) {
             let _ = (&*stream).flush();
         }
     };
-    let mut reader = std::io::BufReader::with_capacity(64 * 1024, stream);
+    let mut reader = std::io::BufReader::with_capacity(REQUEST_READ_BUFFER_BYTES, stream);
     let request = match http::read_request_with_continue(&mut reader, &mut on_continue) {
         Ok(Some(request)) => request,
         Ok(None) => return,
@@ -1282,8 +1392,7 @@ fn handle_connection(state: Arc<State>, stream: TcpStream, peer: SocketAddr) {
         let _ = http::write_response(&mut writer, &http::preflight_response());
         return;
     }
-    let client_ip = peer.ip().to_string();
-    if !state.rate.allow(&client_ip, now_ms()) {
+    if !state.rate.allow_ip(peer.ip(), now_ms()) {
         let mut resp = HttpResponse::json(429, &json!({"error": "Too many requests"}));
         resp.set_header("Retry-After", "60");
         let _ = http::write_response(&mut writer, &resp);
@@ -1319,6 +1428,33 @@ mod tests {
         let refusal = check_bind_host("0.0.0.0", false).unwrap();
         assert!(refusal.contains("Refusing to bind --host 0.0.0.0"));
         assert!(refusal.contains("--allow-remote"));
+    }
+
+    #[test]
+    fn active_counter_drains_and_times_out() {
+        let counter = Arc::new(ActiveCounter::new());
+        let guard = counter.enter();
+        assert!(!counter.wait_zero(Duration::from_millis(10)));
+        drop(guard);
+        assert!(counter.wait_zero(Duration::from_millis(10)));
+    }
+
+    #[test]
+    fn rate_limiter_ip_entry_matches_string_rules() {
+        use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+        let limiter = RateLimiter::with_limits(1_000, 1, 10);
+        let loopback_v4 = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1));
+        let loopback_v6 = IpAddr::V6(Ipv6Addr::LOCALHOST);
+        let mapped = IpAddr::V6(Ipv6Addr::new(0, 0, 0, 0, 0, 0xffff, 0x7f00, 1));
+        for ip in [loopback_v4, loopback_v6, mapped] {
+            for _ in 0..5 {
+                assert!(limiter.allow_ip(ip, 100));
+            }
+        }
+        let remote = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 5));
+        assert!(limiter.allow_ip(remote, 100));
+        assert!(!limiter.allow_ip(remote, 101));
+        assert!(limiter.allow_ip(remote, 1_100));
     }
 
     #[test]

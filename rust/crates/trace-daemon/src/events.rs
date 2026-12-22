@@ -138,8 +138,17 @@ impl EventBus {
     /// Apply throttle bookkeeping and deliver `event` to every subscriber.
     /// Returns `true` when the event passed the throttle floor.
     pub fn broadcast(&self, event: &Value) -> bool {
-        let now = now_ms();
-        {
+        let kind = event.get("type").and_then(Value::as_str).unwrap_or("");
+        let touches_throttle = matches!(
+            kind,
+            "indexing_progress"
+                | "embed_progress"
+                | "reindex_completed"
+                | "reindex_errored"
+                | "embed_completed"
+        );
+        if touches_throttle {
+            let now = now_ms();
             let mut throttle = self.throttle.lock().unwrap_or_else(|e| e.into_inner());
             if throttle.len() > PROGRESS_MAP_SOFT_CAP {
                 prune_stale(&mut throttle, now, PROGRESS_STALE_MS);

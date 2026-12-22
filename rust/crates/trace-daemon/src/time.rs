@@ -7,9 +7,13 @@
 
 use std::io::Read;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 static ID_COUNTER: AtomicU64 = AtomicU64::new(0);
+/// Keep one `/dev/urandom` descriptor open instead of opening it for every
+/// session/client UUID.
+static URANDOM: OnceLock<Option<std::fs::File>> = OnceLock::new();
 
 /// Current Unix time in milliseconds.
 pub fn now_ms() -> u64 {
@@ -122,8 +126,9 @@ fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
 pub fn uuid_v4() -> String {
     let mut bytes = [0u8; 16];
     let mut filled = false;
-    if let Ok(mut file) = std::fs::File::open("/dev/urandom") {
-        if file.read_exact(&mut bytes).is_ok() {
+    if let Some(file) = URANDOM.get_or_init(|| std::fs::File::open("/dev/urandom").ok()) {
+        let mut reader = file;
+        if reader.read_exact(&mut bytes).is_ok() {
             filled = true;
         }
     }
