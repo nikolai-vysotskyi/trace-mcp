@@ -4,7 +4,9 @@ use std::path::Path;
 ///
 /// The string form matches the `files.language` values stored by the
 /// TypeScript implementation (`typescript`, `javascript`, `tsx`, `php`,
-/// `java`, `kotlin`, `csharp`).
+/// `java`, `kotlin`, `csharp`, `python`, `go`, `ruby`, `blade`, `vue`,
+/// `svelte`, `html`, `markdown`, `ejs`, `astro`, `sql`, `swift`, `dart`,
+/// `scala`, `lua`, `elixir`, `perl`, `haskell`, `c`, `cpp`, `rust`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Language {
     TypeScript,
@@ -33,6 +35,9 @@ pub enum Language {
     Elixir,
     Perl,
     Haskell,
+    C,
+    Cpp,
+    Rust,
 }
 
 impl Language {
@@ -73,6 +78,12 @@ impl Language {
             "ex" | "exs" => Some(Language::Elixir),
             "pl" | "pm" | "t" => Some(Language::Perl),
             "hs" | "lhs" => Some(Language::Haskell),
+            "c" | "h" => Some(Language::C),
+            // Mirrors `CppLanguagePlugin.supportedExtensions` in TS.
+            "cpp" | "cxx" | "cc" | "hpp" | "hxx" | "hh" | "h++" | "ino" | "pde" => {
+                Some(Language::Cpp)
+            }
+            "rs" => Some(Language::Rust),
             _ => None,
         }
     }
@@ -106,6 +117,9 @@ impl Language {
             "elixir" | "ex" => Some(Language::Elixir),
             "perl" | "pl" => Some(Language::Perl),
             "haskell" | "hs" => Some(Language::Haskell),
+            "c" => Some(Language::C),
+            "cpp" | "c++" => Some(Language::Cpp),
+            "rust" | "rs" => Some(Language::Rust),
             _ => None,
         }
     }
@@ -139,6 +153,9 @@ impl Language {
             Language::Elixir => "elixir",
             Language::Perl => "perl",
             Language::Haskell => "haskell",
+            Language::C => "c",
+            Language::Cpp => "cpp",
+            Language::Rust => "rust",
         }
     }
 
@@ -171,6 +188,9 @@ impl Language {
             Language::Elixir,
             Language::Perl,
             Language::Haskell,
+            Language::C,
+            Language::Cpp,
+            Language::Rust,
         ]
     }
 
@@ -203,6 +223,9 @@ impl Language {
             Language::Elixir => &["ex", "exs"],
             Language::Perl => &["pl", "pm", "t"],
             Language::Haskell => &["hs", "lhs"],
+            Language::C => &["c", "h"],
+            Language::Cpp => &["cpp", "cxx", "cc", "hpp", "hxx", "hh", "h++", "ino", "pde"],
+            Language::Rust => &["rs"],
         }
     }
 }
@@ -235,12 +258,31 @@ mod tests {
             Language::from_path(Path::new("a/b.php")),
             Some(Language::Php)
         );
-        assert_eq!(Language::from_path(Path::new("a/b.rs")), None);
+        assert_eq!(Language::from_path(Path::new("a/b.c")), Some(Language::C));
+        assert_eq!(Language::from_path(Path::new("a/b.h")), Some(Language::C));
+        assert_eq!(
+            Language::from_path(Path::new("a/b.cpp")),
+            Some(Language::Cpp)
+        );
+        assert_eq!(
+            Language::from_path(Path::new("a/b.hpp")),
+            Some(Language::Cpp)
+        );
+        assert_eq!(
+            Language::from_path(Path::new("a/b.rs")),
+            Some(Language::Rust)
+        );
+        assert_eq!(Language::from_path(Path::new("a/b.md")), None);
     }
 
     #[test]
     fn names_match_ts_contract() {
         assert_eq!(Language::TypeScript.as_str(), "typescript");
         assert_eq!(Language::from_name("php"), Some(Language::Php));
+        assert_eq!(Language::C.as_str(), "c");
+        assert_eq!(Language::Cpp.as_str(), "cpp");
+        assert_eq!(Language::from_name("c++"), Some(Language::Cpp));
+        assert_eq!(Language::Rust.as_str(), "rust");
+        assert_eq!(Language::from_name("rust"), Some(Language::Rust));
     }
 }
