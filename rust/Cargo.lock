@@ -463,11 +463,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "trace-ai"
+version = "3.48.1"
+dependencies = [
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "trace-store",
+ "trace-testkit",
+]
+
+[[package]]
 name = "trace-cli"
 version = "3.48.1"
 dependencies = [
  "clap",
  "serde_json",
+ "trace-ai",
  "trace-core",
  "trace-index",
  "trace-mcp",

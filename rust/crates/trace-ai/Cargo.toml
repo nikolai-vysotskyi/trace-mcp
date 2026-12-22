@@ -1,0 +1,27 @@
+[package]
+name = "trace-ai"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+description = "Feature-gated AI/embeddings foundation (v37-compatible vector store, lazy pipeline, inference cache) for trace-mcp (Rust)"
+
+[features]
+# Everything is opt-in. The default build links no ONNX runtime and does not
+# dynamically load sqlite-vec.
+default = []
+# Optional ONNX-compatible pipeline abstraction + JSON sidecar adapter.
+onnx = []
+# Allow Vec0Index::try_create to load a sqlite-vec shared library from
+# TRACE_MCP_SQLITE_VEC_PATH (adds rusqlite's load_extension feature).
+sqlite-vec = ["rusqlite/load_extension"]
+
+[dependencies]
+rusqlite = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+trace-store = { path = "../trace-store" }
+trace-testkit = { path = "../trace-testkit" }

@@ -5,6 +5,17 @@ edition.workspace = true
 repository.workspace = true
 description = "trace CLI (Rust rewrite): index, serve --stdio, outline/search/symbol helpers"
 
+[features]
+# AI/embeddings foundation is opt-in so the default binary links no ONNX or
+# native extension. Enable with `--features ai` (WP-J).
+default = []
+ai = ["dep:trace-ai"]
+
+# `trace-ai` is intentionally opt-in and has no CLI command yet; avoid the
+# manifest warning while keeping the feature ready for the integration WP.
+[lints.cargo]
+unused_dependencies = "allow"
+
 [[bin]]
 name = "trace"
 path = "src/main.rs"
@@ -14,6 +25,7 @@ trace-core = { path = "../trace-core" }
 trace-store = { path = "../trace-store" }
 trace-index = { path = "../trace-index" }
 trace-mcp = { path = "../trace-mcp" }
+trace-ai = { path = "../trace-ai", optional = true }
 clap.workspace = true
 serde_json.workspace = true
 

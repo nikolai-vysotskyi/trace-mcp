@@ -6,6 +6,7 @@ members = [
   "crates/trace-parse",
   "crates/trace-index",
   "crates/trace-mcp",
+  "crates/trace-ai",
   "crates/trace-cli",
   "crates/trace-testkit",
   "conformance",
