@@ -23,3 +23,8 @@ tree-sitter-go.workspace = true
 
 [dev-dependencies]
 trace-testkit = { path = "../trace-testkit" }
+criterion.workspace = true
+
+[[bench]]
+name = "server"
+harness = false

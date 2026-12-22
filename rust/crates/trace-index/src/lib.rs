@@ -11,7 +11,10 @@ pub mod resolvers;
 pub mod walk;
 
 pub use integrations::ProjectIntegrations;
-pub use pipeline::{index_project, index_repository, IndexOptions, IndexReport};
+pub use pipeline::{
+    index_project, index_repository, resolve_edges, IndexOptions, IndexReport, PendingFile,
+    ResolveOutcome,
+};
 pub use walk::{
     walk_repo, walk_repo_report, WalkOptions, WalkReport, WalkedFile, DEFAULT_IGNORED_DIRS,
     DEFAULT_MAX_FILE_BYTES,

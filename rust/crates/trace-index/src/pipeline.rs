@@ -85,16 +85,16 @@ pub struct IndexReport {
     pub errors: Vec<String>,
 }
 
-/// One parsed file awaiting edge resolution.
-struct PendingFile {
-    path: String,
-    #[allow(dead_code)]
-    language: Option<Language>,
-    symbols: Vec<ExtractedSymbol>,
-    calls: Vec<CallSite>,
-    imports: Vec<ImportRef>,
+/// One parsed file awaiting cross-file edge resolution.
+#[derive(Debug, Clone)]
+pub struct PendingFile {
+    pub path: String,
+    pub language: Option<Language>,
+    pub symbols: Vec<ExtractedSymbol>,
+    pub calls: Vec<CallSite>,
+    pub imports: Vec<ImportRef>,
     /// Framework integration facts extracted for this file (WP-E).
-    integrations: Vec<IntegrationOutput>,
+    pub integrations: Vec<IntegrationOutput>,
 }
 
 /// Index `options.root` into `options.db_path`. Creates the DB and v37 schema
@@ -345,14 +345,23 @@ fn needs_edge_resolution(file: &trace_core::FileRow) -> bool {
         .unwrap_or(false)
 }
 
-struct ResolveOutcome {
-    calls_attempted: usize,
-    imports_attempted: usize,
-    integrations_attempted: usize,
-    inserted: usize,
+/// Edge-resolution counters for one [`resolve_edges`] pass.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ResolveOutcome {
+    pub calls_attempted: usize,
+    pub imports_attempted: usize,
+    pub integrations_attempted: usize,
+    pub inserted: usize,
 }
 
-fn resolve_edges(store: &Store, pending: &[PendingFile], root: &Path) -> Result<ResolveOutcome> {
+/// Resolve cross-file `calls`/`imports`/integration edges for `pending` files
+/// already persisted in `store`, loading resolver config (`tsconfig.json` /
+/// `jsconfig.json`, `composer.json`, `go.mod`) from `root`.
+pub fn resolve_edges(
+    store: &Store,
+    pending: &[PendingFile],
+    root: &Path,
+) -> Result<ResolveOutcome> {
     // Symbol name → symbol ids (all indexed files, including skipped ones).
     let mut name_index: HashMap<String, Vec<String>> = HashMap::new();
     for (symbol_id, name) in store.all_symbol_refs()? {

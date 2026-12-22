@@ -58,6 +58,42 @@ Refresh recorded contract snapshots after an intentional contract change:
 UPDATE_CONTRACTS=1 cargo test -p trace-mcp --test handler_contract
 ```
 
+## Benchmarks
+
+Criterion benchmarks cover the Rust hot paths: `trace-parse`
+(`parse_file_with_meta` and direct plugin parsing), `trace-store`
+(`persist_extracted_file_with_source` single/batch, FTS `search_fts`,
+`search_like`, `rebuild_fts`, `insert_edges`, `Store::open`), `trace-index`
+(`resolve_edges`, `load_project_resolvers`) and `trace-mcp` (`Server::handle_line`,
+`tools/list`, `get_outline`, `get_symbol`). Fixtures and temporary databases are
+prepared outside the timed region and are deterministic.
+
+```bash
+cd rust
+cargo bench --workspace --no-run   # compile benches without running them (CI-safe)
+cargo bench -p trace-parse         # run one crate's benches
+cargo bench -p trace-store
+cargo bench -p trace-index
+cargo bench -p trace-mcp
+cargo bench --workspace            # full local run (slow)
+```
+
+The conformance performance gate must measure an optimized binary. `perf`
+resolves `target/release/trace` (and builds it with
+`cargo build --release -p trace-cli` when missing) rather than the debug
+binary; `--rust-bin` / `$TRACE_BIN` still override the path explicitly:
+
+```bash
+cd rust
+cargo build --release -p trace-cli
+cargo run -p trace-conformance -- perf \
+  --rust-bin target/release/trace --require-ts \
+  --report target/conformance/perf-report.json
+```
+
+`--require-ts` enforces the Rust-vs-TypeScript ratio gates; without the TS CLI,
+absolute budgets are still checked and ratio checks are reported as skipped.
+
 ## Quickstart (vertical slice)
 
 ```bash
