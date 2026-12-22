@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use trace_core::{Result, TraceError};
 
-use crate::repositories::create_node;
+use crate::repositories::{create_node, execute_cached};
 use crate::store::Store;
 
 const ROUTE_COLS: &str =
@@ -125,7 +125,8 @@ pub fn insert_route(conn: &Connection, file_id: i64, route: &RawRoute) -> Result
     };
     let metadata_json = route.metadata.as_ref().map(|value| value.to_string());
 
-    conn.execute(
+    execute_cached(
+        conn,
         "INSERT INTO routes (method, uri, name, controller_symbol_id, middleware, metadata, file_id, line) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![
@@ -138,8 +139,7 @@ pub fn insert_route(conn: &Connection, file_id: i64, route: &RawRoute) -> Result
             file_id,
             route.line,
         ],
-    )
-    .map_err(TraceError::db)?;
+    )?;
     let route_id = conn.last_insert_rowid();
     let _ = create_node(conn, "route", route_id)?;
     Ok(route_id)
@@ -158,14 +158,17 @@ pub fn get_route_by_uri_and_method(
 
 pub fn get_all_routes(conn: &Connection) -> Result<Vec<RouteRow>> {
     let sql = format!("SELECT {ROUTE_COLS} FROM routes r");
-    let mut stmt = conn.prepare(&sql).map_err(TraceError::db)?;
+    let mut stmt = conn.prepare_cached(&sql).map_err(TraceError::db)?;
     let rows = stmt.query_map([], map_route).map_err(TraceError::db)?;
     collect(rows)
 }
 
 pub fn update_route_uri(conn: &Connection, id: i64, uri: &str) -> Result<()> {
-    conn.execute("UPDATE routes SET uri = ?1 WHERE id = ?2", params![uri, id])
-        .map_err(TraceError::db)?;
+    execute_cached(
+        conn,
+        "UPDATE routes SET uri = ?1 WHERE id = ?2",
+        params![uri, id],
+    )?;
     Ok(())
 }
 
@@ -178,7 +181,7 @@ pub fn find_route_by_pattern(
 ) -> Result<Option<RouteRow>> {
     let like_pattern = replace_path_params(uri);
     let sql = format!("SELECT {ROUTE_COLS} FROM routes r WHERE r.method = ?1 AND r.uri LIKE ?2");
-    let mut stmt = conn.prepare(&sql).map_err(TraceError::db)?;
+    let mut stmt = conn.prepare_cached(&sql).map_err(TraceError::db)?;
     let rows = stmt
         .query_map(params![method.to_uppercase(), like_pattern], map_route)
         .map_err(TraceError::db)?;

@@ -123,7 +123,7 @@ pub fn index_repository(options: &IndexOptions) -> Result<IndexReport> {
     let root = trace_core::normalize_abs(&options.root);
     let db_path = trace_core::normalize_abs(&options.db_path);
 
-    let mut store = Store::open(&db_path)?;
+    let store = Store::open(&db_path)?;
     let registry = ParserRegistry::new();
     let walk_options = WalkOptions {
         ignored_dirs: options.ignored_dirs.clone(),
@@ -165,7 +165,7 @@ pub fn index_repository(options: &IndexOptions) -> Result<IndexReport> {
     let mut had_pending = false;
     if !walked.is_empty() {
         had_pending = index_candidates(
-            &mut store,
+            &store,
             &registry,
             &integrations,
             &root,
@@ -202,7 +202,7 @@ pub fn index_paths<P: AsRef<str>>(options: &IndexOptions, paths: &[P]) -> Result
         )));
     }
 
-    let mut store = Store::open(&db_path)?;
+    let store = Store::open(&db_path)?;
     let registry = ParserRegistry::new();
     let walk_options = WalkOptions {
         ignored_dirs: options.ignored_dirs.clone(),
@@ -253,7 +253,7 @@ pub fn index_paths<P: AsRef<str>>(options: &IndexOptions, paths: &[P]) -> Result
     let mut had_pending = false;
     if !candidates.is_empty() {
         had_pending = index_candidates(
-            &mut store,
+            &store,
             &registry,
             &integrations,
             &root,
@@ -573,8 +573,50 @@ fn extract_file_outcome(
     }
 }
 
+/// Files committed per chunk transaction by [`persist_planned`] (mirrors TS
+/// `PERSIST_WRITE_CHUNK`). Individual files remain isolated by savepoints so a
+/// failing file rolls back alone and its error lands in `IndexReport.errors`
+/// in input order, exactly as with per-file transactions.
+const PERSIST_WRITE_CHUNK: usize = 50;
+
+/// True when the on-disk stat fields stored in `files` prove the file is
+/// unchanged (mirrors TS `isUnchangedByStat`; conservative — anything
+/// unexpected counts as a candidate).
+fn unchanged_by_stat(file: &WalkedFile, existing: &FileRow) -> bool {
+    let Some(stored_mtime) = existing.mtime_ms else {
+        return false;
+    };
+    if file.mtime_ms != Some(stored_mtime) {
+        return false;
+    }
+    match existing.byte_length {
+        Some(len) => len == file.size as i64,
+        None => true,
+    }
+}
+
+/// Count files the incremental gate will actually send through extraction,
+/// mirroring TS TRA-1536/TRA-1541 (`useFtsRebuild` sized by candidates, not
+/// the whole walk). `force` keeps every walked file a candidate.
+fn candidate_count(
+    files: &[WalkedFile],
+    existing: &HashMap<String, FileRow>,
+    force: bool,
+) -> usize {
+    if force {
+        return files.len();
+    }
+    files
+        .iter()
+        .filter(|file| match existing.get(&file.relative_path) {
+            None => true,
+            Some(row) => needs_edge_resolution(row) || !unchanged_by_stat(file, row),
+        })
+        .count()
+}
+
 fn apply_outcome(
-    store: &mut Store,
+    store: &Store,
     file: &WalkedFile,
     outcome: FileOutcome,
     report: &mut IndexReport,
@@ -600,14 +642,17 @@ fn apply_outcome(
             byte_length,
             integrations,
         } => {
-            match persist::ensure_integration_file(
-                store,
-                rel,
-                language,
-                &content_hash,
-                byte_length,
-                file.mtime_ms,
-            ) {
+            let persisted = store.with_savepoint(|s| {
+                persist::ensure_integration_file(
+                    s,
+                    rel,
+                    language,
+                    &content_hash,
+                    byte_length,
+                    file.mtime_ms,
+                )
+            });
+            match persisted {
                 Ok(_) => {
                     report.files_indexed += 1;
                     pending.push(PendingFile {
@@ -629,38 +674,129 @@ fn apply_outcome(
             extracted,
             source,
             integrations,
-        } => match store.persist_extracted_file_with_source(&extracted, &source, file.mtime_ms) {
-            Ok(_) => {
-                report.files_indexed += 1;
-                let ExtractedFile {
-                    path,
-                    language,
-                    symbols,
-                    calls,
-                    imports,
-                    ..
-                } = *extracted;
-                report.symbols_indexed += symbols.len();
-                pending.push(PendingFile {
-                    path,
-                    language: Some(language),
-                    symbols,
-                    calls,
-                    imports,
-                    integrations,
-                });
+        } => {
+            let persisted = store.with_savepoint(|s| {
+                s.persist_extracted_file_with_source(&extracted, &source, file.mtime_ms)
+            });
+            match persisted {
+                Ok(_) => {
+                    report.files_indexed += 1;
+                    let ExtractedFile {
+                        path,
+                        language,
+                        symbols,
+                        calls,
+                        imports,
+                        ..
+                    } = *extracted;
+                    report.symbols_indexed += symbols.len();
+                    pending.push(PendingFile {
+                        path,
+                        language: Some(language),
+                        symbols,
+                        calls,
+                        imports,
+                        integrations,
+                    });
+                }
+                Err(err) => {
+                    report.files_failed += 1;
+                    report.errors.push(format!("{rel}: persist failed: {err}"));
+                }
             }
-            Err(err) => {
-                report.files_failed += 1;
-                report.errors.push(format!("{rel}: persist failed: {err}"));
+        }
+    }
+}
+
+/// Apply buffered outcomes in input order. Consecutive persistable files share
+/// one `BEGIN IMMEDIATE` transaction (each isolated by a savepoint in
+/// `apply_outcome`); parse/skip outcomes update the report in place and never
+/// open a transaction on their own.
+fn flush_outcomes(
+    store: &Store,
+    files: &[WalkedFile],
+    buffered: &mut Vec<(usize, FileOutcome)>,
+    report: &mut IndexReport,
+    pending: &mut Vec<PendingFile>,
+) -> Result<()> {
+    if buffered.is_empty() {
+        return Ok(());
+    }
+    let items = std::mem::take(buffered);
+    let needs_transaction = items.iter().any(|(_, outcome)| {
+        matches!(
+            outcome,
+            FileOutcome::Parsed { .. } | FileOutcome::IntegrationOnly { .. }
+        )
+    });
+    if needs_transaction {
+        store.with_transaction(|s| {
+            for (index, outcome) in items {
+                apply_outcome(s, &files[index], outcome, report, pending);
             }
-        },
+            Ok(())
+        })
+    } else {
+        for (index, outcome) in items {
+            apply_outcome(store, &files[index], outcome, report, pending);
+        }
+        Ok(())
     }
 }
 
 #[allow(clippy::too_many_arguments)]
+fn persist_planned(
+    store: &Store,
+    registry: &ParserRegistry,
+    integrations: &ProjectIntegrations,
+    files: &[WalkedFile],
+    existing: &HashMap<String, FileRow>,
+    options: &IndexOptions,
+    planned: &[PlannedTask],
+    report: &mut IndexReport,
+    pending: &mut Vec<PendingFile>,
+) -> Result<()> {
+    let threads = resolve_thread_count(options);
+    let mut buffered: Vec<(usize, FileOutcome)> =
+        Vec::with_capacity(PERSIST_WRITE_CHUNK.min(planned.len()));
+    if threads <= 1 || planned.len() <= 1 {
+        for task in planned {
+            let file = &files[task.index];
+            let outcome = extract_file_outcome(
+                file,
+                task.parse_supported,
+                task.integration_only_lang,
+                existing.get(&file.relative_path),
+                options.force,
+                registry,
+                integrations,
+            );
+            buffered.push((task.index, outcome));
+            if buffered.len() >= PERSIST_WRITE_CHUNK {
+                flush_outcomes(store, files, &mut buffered, report, pending)?;
+            }
+        }
+    } else {
+        run_parallel_extraction(
+            store,
+            registry,
+            integrations,
+            files,
+            existing,
+            options,
+            planned,
+            report,
+            pending,
+            &mut buffered,
+            threads,
+        )?;
+    }
+    flush_outcomes(store, files, &mut buffered, report, pending)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn index_candidates(
-    store: &mut Store,
+    store: &Store,
     registry: &ParserRegistry,
     integrations: &ProjectIntegrations,
     root: &Path,
@@ -685,23 +821,26 @@ fn index_candidates(
     }
 
     let mut pending: Vec<PendingFile> = Vec::new();
-    let threads = resolve_thread_count(options);
-    if threads <= 1 || planned.len() <= 1 {
-        for task in &planned {
-            let file = &files[task.index];
-            let outcome = extract_file_outcome(
-                file,
-                task.parse_supported,
-                task.integration_only_lang,
-                existing.get(&file.relative_path),
-                options.force,
+    let use_bulk_fts = Store::should_use_bulk_fts(candidate_count(files, existing, options.force));
+    if use_bulk_fts {
+        // Bulk path: drop FTS triggers for the whole persist pass, then rebuild
+        // both index families once and re-arm triggers (error/crash-safe via
+        // the pending marker handled inside `with_bulk_fts` / `Store::open`).
+        store.with_bulk_fts(|s| {
+            persist_planned(
+                s,
                 registry,
                 integrations,
-            );
-            apply_outcome(store, file, outcome, report, &mut pending);
-        }
+                files,
+                existing,
+                options,
+                &planned,
+                report,
+                &mut pending,
+            )
+        })?;
     } else {
-        run_parallel_extraction(
+        persist_planned(
             store,
             registry,
             integrations,
@@ -711,7 +850,6 @@ fn index_candidates(
             &planned,
             report,
             &mut pending,
-            threads,
         )?;
     }
 
@@ -752,7 +890,7 @@ fn shared_thread_pool(threads: usize) -> Result<Arc<rayon::ThreadPool>> {
 /// parallel iterators use rayon's join/steal machinery instead.
 #[allow(clippy::too_many_arguments)]
 fn run_parallel_extraction(
-    store: &mut Store,
+    store: &Store,
     registry: &ParserRegistry,
     integrations: &ProjectIntegrations,
     files: &[WalkedFile],
@@ -761,6 +899,7 @@ fn run_parallel_extraction(
     planned: &[PlannedTask],
     report: &mut IndexReport,
     pending: &mut Vec<PendingFile>,
+    buffered: &mut Vec<(usize, FileOutcome)>,
     threads: usize,
 ) -> Result<()> {
     let batch_size = threads.saturating_mul(4).max(1);
@@ -791,9 +930,18 @@ fn run_parallel_extraction(
         for (task, outcome) in batch.iter().zip(outcomes) {
             match outcome {
                 Ok(outcome) => {
-                    apply_outcome(store, &files[task.index], outcome, report, pending);
+                    buffered.push((task.index, outcome));
+                    if buffered.len() >= PERSIST_WRITE_CHUNK {
+                        flush_outcomes(store, files, buffered, report, pending)?;
+                    }
                 }
-                Err(payload) => std::panic::resume_unwind(payload),
+                Err(payload) => {
+                    // Persist outcomes that completed before the panic (same
+                    // progress as the prior per-outcome apply loop), then
+                    // resume unwinding.
+                    flush_outcomes(store, files, buffered, report, pending)?;
+                    std::panic::resume_unwind(payload);
+                }
             }
         }
     }
@@ -1084,5 +1232,63 @@ mod tests {
             Some("src/component.tsx")
         );
         assert_eq!(resolve_relative_import("src/app.ts", "react", &files), None);
+    }
+
+    #[test]
+    fn bulk_fts_chunked_index_rearms_triggers_and_stays_searchable() {
+        let files = 505usize;
+        let tmp = trace_testkit::TempDir::new("pipeline-bulk-fts");
+        let root = tmp.path();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        for i in 0..files {
+            std::fs::write(
+                root.join(format!("src/f_{i:03}.ts")),
+                format!("export function fn_{i}() {{ return {i}; }}\n"),
+            )
+            .unwrap();
+        }
+        let options = IndexOptions::new(root, tmp.db_path()).threads(1);
+        let report = index_repository(&options).unwrap();
+        assert_eq!(report.files_indexed, files);
+        assert_eq!(report.files_failed, 0, "errors: {:?}", report.errors);
+        assert_eq!(report.symbols_indexed, files);
+
+        let store = Store::open(&options.db_path).unwrap();
+        assert_eq!(
+            store
+                .get_repo_metadata(trace_store::FTS_REBUILD_PENDING_KEY)
+                .unwrap(),
+            None
+        );
+        let triggers: i64 = store
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(triggers, 7);
+        let hits = store
+            .search_symbols("fn_504", &trace_store::SearchFilter::default(), 5, 0)
+            .unwrap();
+        assert_eq!(hits.total, 1);
+        assert_eq!(hits.hits[0].symbol.name, "fn_504");
+
+        // Triggers remain armed for the next incremental edit.
+        std::fs::write(
+            root.join("src/f_504.ts"),
+            "export function renamed_504() { return 1; }\n",
+        )
+        .unwrap();
+        let report = index_repository(&options).unwrap();
+        assert_eq!(report.files_indexed, 1);
+        assert_eq!(report.files_skipped, files - 1);
+        let store = Store::open(&options.db_path).unwrap();
+        let hits = store
+            .search_symbols("renamed_504", &trace_store::SearchFilter::default(), 5, 0)
+            .unwrap();
+        assert_eq!(hits.total, 1);
+        assert_eq!(hits.hits[0].symbol.name, "renamed_504");
     }
 }

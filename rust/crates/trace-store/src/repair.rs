@@ -179,7 +179,7 @@ fn rebuild_fts(conn: &Connection) -> Result<RepairResult> {
         schema::create_symbols_name_tri_table(conn, false)?;
         conn.execute_batch("INSERT INTO symbols_name_tri(symbols_name_tri) VALUES('rebuild')")
             .map_err(TraceError::db)?;
-        schema::ensure_name_tri_triggers(conn)?;
+        // Re-arms both trigger families (idempotent).
         schema::ensure_fts5_triggers(conn)?;
         Ok(info)
     })?;

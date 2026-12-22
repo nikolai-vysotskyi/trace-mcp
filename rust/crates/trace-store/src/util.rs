@@ -47,14 +47,16 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
 
 /// True when a regular table (or virtual table) exists in `sqlite_master`.
 pub fn table_exists(conn: &Connection, name: &str) -> Result<bool> {
-    let count: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type IN ('table','view') AND name = ?1",
-            [name],
-            |row| row.get(0),
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master \
+             WHERE type IN ('table','view') AND name = ?1)",
         )
         .map_err(TraceError::db)?;
-    Ok(count > 0)
+    let exists: i64 = stmt
+        .query_row([name], |row| row.get(0))
+        .map_err(TraceError::db)?;
+    Ok(exists != 0)
 }
 
 /// True when `table` has a column called `column` (SQLite has no
@@ -66,7 +68,7 @@ pub fn column_exists(conn: &Connection, table: &str, column: &str) -> Result<boo
         )));
     }
     let mut stmt = conn
-        .prepare(&format!("PRAGMA table_info({table})"))
+        .prepare_cached(&format!("PRAGMA table_info({table})"))
         .map_err(TraceError::db)?;
     let rows = stmt
         .query_map([], |row| row.get::<_, String>(1))

@@ -77,53 +77,52 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
     // Only take effect when no table exists yet; harmless no-ops otherwise.
     conn.execute_batch("PRAGMA page_size = 4096; PRAGMA auto_vacuum = INCREMENTAL;")
         .map_err(TraceError::db)?;
-    conn.execute_batch(SCHEMA_DDL).map_err(TraceError::db)?;
-    conn.execute_batch(SEED_EXTRA_INDEXES)
-        .map_err(TraceError::db)?;
-
     let now = now_iso8601();
+    // One transaction for DDL + index creation + seed rows: keeps a fresh
+    // database creation in a single journal commit and makes failure atomic.
+    let tx = conn.unchecked_transaction().map_err(TraceError::db)?;
+    tx.execute_batch(SCHEMA_DDL).map_err(TraceError::db)?;
+    tx.execute_batch(SEED_EXTRA_INDEXES)
+        .map_err(TraceError::db)?;
     {
-        let tx = conn.unchecked_transaction().map_err(TraceError::db)?;
-        {
-            let mut nt = tx
-                .prepare("INSERT OR IGNORE INTO node_types (name) VALUES (?1)")
-                .map_err(TraceError::db)?;
-            for name in SEED_NODE_TYPES {
-                nt.execute([name]).map_err(TraceError::db)?;
-            }
-            let mut et = tx
-                .prepare(
-                    "INSERT OR IGNORE INTO edge_types (name, category, directed, description) \
-                     VALUES (?1, ?2, 1, ?3)",
-                )
-                .map_err(TraceError::db)?;
-            for (name, category, description) in SEED_EDGE_TYPES {
-                et.execute(params![name, category, description])
-                    .map_err(TraceError::db)?;
-            }
-            tx.execute_batch(
-                "INSERT OR IGNORE INTO indexing_progress (pipeline) VALUES ('indexing');\
-                 INSERT OR IGNORE INTO indexing_progress (pipeline) VALUES ('summarization');\
-                 INSERT OR IGNORE INTO indexing_progress (pipeline) VALUES ('embedding');",
-            )
+        let mut nt = tx
+            .prepare_cached("INSERT OR IGNORE INTO node_types (name) VALUES (?1)")
             .map_err(TraceError::db)?;
-            tx.execute(
-                "INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('schema_version', ?1)",
-                params![SCHEMA_VERSION.to_string()],
-            )
-            .map_err(TraceError::db)?;
-            // Fresh DBs skip migration bodies: mark every migration applied.
-            let mut sm = tx
-                .prepare(
-                    "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
-                )
-                .map_err(TraceError::db)?;
-            for version in 2..=SCHEMA_VERSION {
-                sm.execute(params![version, &now]).map_err(TraceError::db)?;
-            }
+        for name in SEED_NODE_TYPES {
+            nt.execute([name]).map_err(TraceError::db)?;
         }
-        tx.commit().map_err(TraceError::db)?;
+        let mut et = tx
+            .prepare_cached(
+                "INSERT OR IGNORE INTO edge_types (name, category, directed, description) \
+                 VALUES (?1, ?2, 1, ?3)",
+            )
+            .map_err(TraceError::db)?;
+        for (name, category, description) in SEED_EDGE_TYPES {
+            et.execute(params![name, category, description])
+                .map_err(TraceError::db)?;
+        }
+        tx.execute_batch(
+            "INSERT OR IGNORE INTO indexing_progress (pipeline) VALUES ('indexing');\
+             INSERT OR IGNORE INTO indexing_progress (pipeline) VALUES ('summarization');\
+             INSERT OR IGNORE INTO indexing_progress (pipeline) VALUES ('embedding');",
+        )
+        .map_err(TraceError::db)?;
+        tx.execute(
+            "INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('schema_version', ?1)",
+            params![SCHEMA_VERSION.to_string()],
+        )
+        .map_err(TraceError::db)?;
+        // Fresh DBs skip migration bodies: mark every migration applied.
+        let mut sm = tx
+            .prepare_cached(
+                "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
+            )
+            .map_err(TraceError::db)?;
+        for version in 2..=SCHEMA_VERSION {
+            sm.execute(params![version, &now]).map_err(TraceError::db)?;
+        }
     }
+    tx.commit().map_err(TraceError::db)?;
     Ok(())
 }
 
@@ -134,23 +133,26 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
 /// with a newer version is rejected so Rust never downgrades a DB written by a
 /// newer runtime.
 pub fn ensure_schema(conn: &Connection) -> Result<()> {
-    let has_meta: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'schema_meta'",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(TraceError::db)?;
+    let has_meta: i64 = {
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master \
+                 WHERE type = 'table' AND name = 'schema_meta')",
+            )
+            .map_err(TraceError::db)?;
+        stmt.query_row([], |row| row.get(0))
+            .map_err(TraceError::db)?
+    };
 
     if has_meta > 0 {
-        let current: Option<String> = conn
-            .query_row(
-                "SELECT value FROM schema_meta WHERE key = 'schema_version'",
-                [],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(TraceError::db)?;
+        let current: Option<String> = {
+            let mut stmt = conn
+                .prepare_cached("SELECT value FROM schema_meta WHERE key = 'schema_version'")
+                .map_err(TraceError::db)?;
+            stmt.query_row([], |row| row.get(0))
+                .optional()
+                .map_err(TraceError::db)?
+        };
         if let Some(raw) = current {
             let version = raw
                 .trim()
@@ -175,13 +177,13 @@ pub fn ensure_schema(conn: &Connection) -> Result<()> {
 
 /// Query the schema version recorded in `schema_meta`.
 pub fn schema_version(conn: &Connection) -> Result<i64> {
-    let raw: String = conn
-        .query_row(
-            "SELECT value FROM schema_meta WHERE key = 'schema_version'",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(TraceError::db)?;
+    let raw: String = {
+        let mut stmt = conn
+            .prepare_cached("SELECT value FROM schema_meta WHERE key = 'schema_version'")
+            .map_err(TraceError::db)?;
+        stmt.query_row([], |row| row.get(0))
+            .map_err(TraceError::db)?
+    };
     raw.trim()
         .parse::<i64>()
         .map_err(|e| TraceError::Db(format!("invalid schema_version {raw:?}: {e}")))
@@ -628,7 +630,7 @@ fn apply_migration(conn: &Connection, version: i64) -> Result<()> {
         }
         20 => {
             let mut stmt = conn
-                .prepare(
+                .prepare_cached(
                     "INSERT OR IGNORE INTO edge_types (name, category, directed, description) \
                      VALUES (?1, ?2, 1, ?3)",
                 )
@@ -862,15 +864,48 @@ pub fn ensure_name_tri_triggers(conn: &Connection) -> Result<()> {
         .map_err(TraceError::db)
 }
 
+/// Count the armed FTS trigger families and whether the trigram table exists.
+fn fts_trigger_state(conn: &Connection) -> Result<(i64, i64, bool)> {
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT \
+               (SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' \
+                  AND name IN ('symbols_ai','symbols_ad','symbols_au')), \
+               (SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' \
+                  AND name IN ('symbols_tri_ai','symbols_tri_ad','symbols_tri_au')), \
+               (SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' \
+                  AND name = 'symbols_name_tri')",
+        )
+        .map_err(TraceError::db)?;
+    let (fts, tri, has_tri): (i64, i64, i64) = stmt
+        .query_row([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .map_err(TraceError::db)?;
+    Ok((fts, tri, has_tri > 0))
+}
+
 /// (Re)create the 6 FTS sync triggers without touching rows. Idempotent
 /// repair for a bulk run that crashed between disable and re-enable.
 pub fn ensure_fts5_triggers(conn: &Connection) -> Result<()> {
-    conn.execute_batch(SYMBOLS_FTS_TRIGGERS)
-        .map_err(TraceError::db)?;
-    if crate::util::table_exists(conn, "symbols_name_tri")? {
-        ensure_name_tri_triggers(conn)?;
+    let (fts, tri, has_tri) = fts_trigger_state(conn)?;
+    if has_tri {
+        if fts == 3 && tri == 3 {
+            return Ok(());
+        }
+        if fts != 3 {
+            conn.execute_batch(SYMBOLS_FTS_TRIGGERS)
+                .map_err(TraceError::db)?;
+        }
+        if tri != 3 {
+            ensure_name_tri_triggers(conn)?;
+        }
+        Ok(())
+    } else {
+        if fts == 3 {
+            return Ok(());
+        }
+        conn.execute_batch(SYMBOLS_FTS_TRIGGERS)
+            .map_err(TraceError::db)
     }
-    Ok(())
 }
 
 /// Drop both trigger families (`symbols_{ai,ad,au}` and

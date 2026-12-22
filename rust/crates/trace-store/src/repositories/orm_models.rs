@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use trace_core::{Result, TraceError};
 
-use crate::repositories::create_node;
+use crate::repositories::{create_node, execute_cached};
 use crate::store::Store;
 
 const ORM_MODEL_COLS: &str =
@@ -158,7 +158,8 @@ pub fn insert_orm_model(conn: &Connection, file_id: i64, model: &RawOrmModel) ->
         ),
         None => None,
     };
-    conn.execute(
+    execute_cached(
+        conn,
         "INSERT INTO orm_models (file_id, name, orm, collection_or_table, fields, options, metadata) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![
@@ -170,8 +171,7 @@ pub fn insert_orm_model(conn: &Connection, file_id: i64, model: &RawOrmModel) ->
             model.options.as_ref().map(|v| v.to_string()),
             model.metadata.as_ref().map(|v| v.to_string()),
         ],
-    )
-    .map_err(TraceError::db)?;
+    )?;
     let model_id = conn.last_insert_rowid();
     let _ = create_node(conn, "orm_model", model_id)?;
     Ok(model_id)
@@ -186,7 +186,7 @@ pub fn get_orm_model_by_name(conn: &Connection, name: &str) -> Result<Option<Orm
 
 pub fn get_orm_models_by_orm(conn: &Connection, orm: &str) -> Result<Vec<OrmModelRow>> {
     let sql = format!("SELECT {ORM_MODEL_COLS} FROM orm_models m WHERE m.orm = ?1");
-    let mut stmt = conn.prepare(&sql).map_err(TraceError::db)?;
+    let mut stmt = conn.prepare_cached(&sql).map_err(TraceError::db)?;
     let rows = stmt
         .query_map([orm], map_orm_model)
         .map_err(TraceError::db)?;
@@ -195,7 +195,7 @@ pub fn get_orm_models_by_orm(conn: &Connection, orm: &str) -> Result<Vec<OrmMode
 
 pub fn get_all_orm_models(conn: &Connection) -> Result<Vec<OrmModelRow>> {
     let sql = format!("SELECT {ORM_MODEL_COLS} FROM orm_models m");
-    let mut stmt = conn.prepare(&sql).map_err(TraceError::db)?;
+    let mut stmt = conn.prepare_cached(&sql).map_err(TraceError::db)?;
     let rows = stmt.query_map([], map_orm_model).map_err(TraceError::db)?;
     collect(rows)
 }
@@ -211,7 +211,8 @@ pub fn insert_orm_association(
     file_id: Option<i64>,
     line: Option<i64>,
 ) -> Result<i64> {
-    conn.execute(
+    execute_cached(
+        conn,
         "INSERT INTO orm_associations \
          (source_model_id, target_model_id, target_model_name, kind, options, file_id, line) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -224,8 +225,7 @@ pub fn insert_orm_association(
             file_id,
             line,
         ],
-    )
-    .map_err(TraceError::db)?;
+    )?;
     Ok(conn.last_insert_rowid())
 }
 
@@ -239,7 +239,7 @@ pub fn get_all_orm_associations(
 ) -> Result<Vec<OrmAssociationRow>> {
     let Some(file_ids) = file_ids else {
         let sql = format!("SELECT {ORM_ASSOC_COLS} FROM orm_associations a");
-        let mut stmt = conn.prepare(&sql).map_err(TraceError::db)?;
+        let mut stmt = conn.prepare_cached(&sql).map_err(TraceError::db)?;
         let rows = stmt
             .query_map([], map_orm_association)
             .map_err(TraceError::db)?;
@@ -247,7 +247,7 @@ pub fn get_all_orm_associations(
     };
     if file_ids.is_empty() {
         let sql = format!("SELECT {ORM_ASSOC_COLS} FROM orm_associations a");
-        let mut stmt = conn.prepare(&sql).map_err(TraceError::db)?;
+        let mut stmt = conn.prepare_cached(&sql).map_err(TraceError::db)?;
         let rows = stmt
             .query_map([], map_orm_association)
             .map_err(TraceError::db)?;
@@ -266,7 +266,7 @@ pub fn get_all_orm_associations(
                     AND a.target_model_name IN \
                         (SELECT name FROM orm_models WHERE file_id IN ({placeholders})))"
         );
-        let mut stmt = conn.prepare(&sql).map_err(TraceError::db)?;
+        let mut stmt = conn.prepare_cached(&sql).map_err(TraceError::db)?;
         let mut values: Vec<i64> = Vec::with_capacity(chunk.len() * 2);
         values.extend_from_slice(chunk);
         values.extend_from_slice(chunk);
@@ -292,7 +292,7 @@ pub fn get_orm_associations_by_model(
 ) -> Result<Vec<OrmAssociationRow>> {
     let sql =
         format!("SELECT {ORM_ASSOC_COLS} FROM orm_associations a WHERE a.source_model_id = ?1");
-    let mut stmt = conn.prepare(&sql).map_err(TraceError::db)?;
+    let mut stmt = conn.prepare_cached(&sql).map_err(TraceError::db)?;
     let rows = stmt
         .query_map([model_id], map_orm_association)
         .map_err(TraceError::db)?;
@@ -300,7 +300,8 @@ pub fn get_orm_associations_by_model(
 }
 
 pub fn insert_rn_screen(conn: &Connection, file_id: i64, screen: &RawRnScreen) -> Result<i64> {
-    conn.execute(
+    execute_cached(
+        conn,
         "INSERT INTO rn_screens \
          (file_id, name, component_path, navigator_type, options, deep_link, metadata) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -313,8 +314,7 @@ pub fn insert_rn_screen(conn: &Connection, file_id: i64, screen: &RawRnScreen) -
             screen.deep_link,
             screen.metadata.as_ref().map(|v| v.to_string()),
         ],
-    )
-    .map_err(TraceError::db)?;
+    )?;
     let screen_id = conn.last_insert_rowid();
     let _ = create_node(conn, "rn_screen", screen_id)?;
     Ok(screen_id)
@@ -329,7 +329,7 @@ pub fn get_rn_screen_by_name(conn: &Connection, name: &str) -> Result<Option<RnS
 
 pub fn get_all_rn_screens(conn: &Connection) -> Result<Vec<RnScreenRow>> {
     let sql = format!("SELECT {RN_SCREEN_COLS} FROM rn_screens s");
-    let mut stmt = conn.prepare(&sql).map_err(TraceError::db)?;
+    let mut stmt = conn.prepare_cached(&sql).map_err(TraceError::db)?;
     let rows = stmt.query_map([], map_rn_screen).map_err(TraceError::db)?;
     collect(rows)
 }
