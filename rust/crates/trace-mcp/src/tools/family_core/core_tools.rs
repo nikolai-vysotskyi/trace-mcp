@@ -192,7 +192,9 @@ fn call_reindex(ctx: &ToolContext, args: &Value) -> Result<Value> {
         TraceError::Unsupported("reindex requires a file-backed SQLite database".into())
     })?;
     let options = IndexOptions::new(&ctx.project_root, db_path).force(force);
-    let report = index_repository(&options)?;
+    let report = index_repository(&options);
+    ctx.store.invalidate_pagerank_cache();
+    let report = report?;
     Ok(json!({
         "status": "completed",
         "totalFiles": report.files_scanned,
@@ -909,7 +911,9 @@ fn call_register_edit(ctx: &ToolContext, args: &Value) -> Result<Value> {
         TraceError::Unsupported("register_edit requires a file-backed SQLite database".into())
     })?;
     let options = IndexOptions::new(&ctx.project_root, db_path).force(false);
-    let report = index_repository(&options)?;
+    let report = index_repository(&options);
+    ctx.store.invalidate_pagerank_cache();
+    let report = report?;
     Ok(json!({
         "status": "reindexed",
         "file": file_path,

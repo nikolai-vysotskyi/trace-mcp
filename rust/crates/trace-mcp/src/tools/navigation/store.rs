@@ -598,6 +598,9 @@ pub fn call_edge_resolution(conn: &Connection, language: &str) -> Result<(i64, i
 
 /// Simple PageRank over resolved edges (20 iterations, d = 0.85, sink mass
 /// redistributed evenly), mirroring `src/scoring/pagerank.ts`.
+/// Kept as the standalone reference implementation; callers use the cached
+/// `Store::cached_pagerank` API.
+#[allow(dead_code)]
 pub fn compute_pagerank(conn: &Connection) -> Result<HashMap<i64, f64>> {
     let edges: Vec<(i64, i64)> = {
         let mut stmt = conn

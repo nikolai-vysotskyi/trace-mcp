@@ -200,11 +200,12 @@ fn metadata_i64(metadata: Option<&serde_json::Value>, key: &str) -> Option<i64> 
     value.as_i64().or_else(|| value.as_f64().map(|f| f as i64))
 }
 
-/// Edge-count-validated PageRank memo (mirrors the TS per-Database WeakMap
-/// cache, keyed additionally by iterations and damping).
+/// Edge-count + cross-connection change-validated PageRank memo (mirrors the
+/// TS per-Database WeakMap cache, keyed additionally by iterations and damping).
 #[derive(Debug)]
 struct PageRankCacheEntry {
     edge_count: i64,
+    data_version: i64,
     iterations: usize,
     damping_bits: u64,
     scores: Arc<HashMap<i64, f64>>,
@@ -1525,9 +1526,13 @@ impl Store {
 
     // ── PageRank cache ──────────────────────────────────────────────────
 
-    /// Edge-count-validated PageRank result for the current graph. Mirrors TS
-    /// `computePageRank`'s per-Database cache (validated by an unfiltered
-    /// `COUNT(*) FROM edges`), additionally keyed by `iterations`/`damping`.
+    /// Edge-count and cross-connection-validated PageRank result for the
+    /// current graph. Mirrors TS `computePageRank`'s per-Database cache
+    /// (validated by an unfiltered `COUNT(*) FROM edges`), additionally keyed
+    /// by `iterations`/`damping` and `PRAGMA data_version` so a commit from
+    /// another connection (for example an in-process `reindex` or
+    /// `register_edit` opening its own Store) invalidates this memo even when
+    /// the total edge count is unchanged.
     pub fn cached_pagerank(
         &self,
         iterations: usize,
@@ -1537,8 +1542,13 @@ impl Store {
             .conn
             .query_row("SELECT COUNT(*) FROM edges", [], |row| row.get(0))
             .map_err(TraceError::db)?;
+        let data_version: i64 = self
+            .conn
+            .query_row("PRAGMA data_version", [], |row| row.get(0))
+            .map_err(TraceError::db)?;
         if let Some(entry) = self.pagerank_cache.borrow().as_ref() {
             if entry.edge_count == edge_count
+                && entry.data_version == data_version
                 && entry.iterations == iterations
                 && entry.damping_bits == damping.to_bits()
             {
@@ -1549,6 +1559,7 @@ impl Store {
         let scores = Arc::new(computed);
         *self.pagerank_cache.borrow_mut() = Some(PageRankCacheEntry {
             edge_count,
+            data_version,
             iterations,
             damping_bits: damping.to_bits(),
             scores: Arc::clone(&scores),

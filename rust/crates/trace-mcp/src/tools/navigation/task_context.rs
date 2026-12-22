@@ -5,6 +5,7 @@
 //! structured token-budget assembly.
 
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::Connection;
@@ -14,9 +15,12 @@ use trace_core::{FileRow, Result, SymbolRow, TraceError};
 
 use crate::tools::{Tool, ToolContext};
 
-use super::common::{self, strip_nulls};
-use super::context_bundle::{assemble_structured, AssembledItem, CtxItem};
+use super::common::{self, estimate_tokens, strip_nulls};
+use super::context_bundle::AssembledItem;
 use super::store::{self, EdgeWithPivot};
+
+const PAGERANK_ITERATIONS: usize = 20;
+const PAGERANK_DAMPING: f64 = 0.85;
 
 pub const GET_TASK_CONTEXT_DESCRIPTION: &str = "All-in-one context for starting a dev task: execution paths, tests, entry points, adapted by task type. Use as your FIRST call when beginning any new task — replaces manual chaining of search → get_symbol → Read. For narrower feature-code lookup use get_feature_context instead. Read-only. Returns JSON (default) or Markdown.";
 
@@ -390,8 +394,12 @@ impl Tool for GetTaskContextTool {
 
         let focus = focus.unwrap_or_else(|| "broad".to_string());
         let conn = ctx.store.connection();
+        let pagerank = ctx
+            .store
+            .cached_pagerank(PAGERANK_ITERATIONS, PAGERANK_DAMPING)?;
         let mut output = compute_task_context(
             conn,
+            &pagerank,
             &ctx.project_root,
             task,
             token_budget,
@@ -466,7 +474,8 @@ fn empty_result(task: &str, intent: &str) -> Value {
 
 fn compute_task_context(
     conn: &Connection,
-    root: &std::path::Path,
+    pagerank: &HashMap<i64, f64>,
+    root: &Path,
     task: &str,
     token_budget: f64,
     focus: &str,
@@ -550,9 +559,15 @@ fn compute_task_context(
         .filter(|r| r.node_type == "symbol")
         .map(|r| r.ref_id)
         .collect();
+    let mut symbol_node_ids: HashMap<i64, i64> = HashMap::new();
     let node_refs: HashMap<i64, (String, i64)> = node_refs_rows
         .into_iter()
-        .map(|r| (r.id, (r.node_type, r.ref_id)))
+        .map(|r| {
+            if r.node_type == "symbol" {
+                symbol_node_ids.insert(r.ref_id, r.id);
+            }
+            (r.id, (r.node_type, r.ref_id))
+        })
         .collect();
     let symbol_rows = store::get_symbols_by_ids(conn, &symbol_ref_ids)?;
     let symbol_map: HashMap<i64, SymbolRow> =
@@ -568,8 +583,7 @@ fn compute_task_context(
         .map(|f| (f.id, f))
         .collect();
 
-    // Step 5: PageRank.
-    let pagerank = store::compute_pagerank(conn)?;
+    // Step 5: PageRank (edge-count-cached on the store).
     let max_pr = pagerank.values().copied().fold(0.001f64, f64::max);
     let now_secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -644,24 +658,9 @@ fn compute_task_context(
             .iter()
             .filter(|e| e.section == "primary" || e.section == "dependencies")
             .collect();
-        let unresolved: Vec<i64> = primary_and_dep
-            .iter()
-            .filter(|e| !seed_node_map.contains_key(&e.symbol.id))
-            .map(|e| e.symbol.id)
-            .collect();
-        let extra_map = if unresolved.is_empty() {
-            HashMap::new()
-        } else {
-            store::get_node_ids_for_symbols(conn, &unresolved)?
-        };
         let node_ids: Vec<i64> = primary_and_dep
             .iter()
-            .filter_map(|e| {
-                seed_node_map
-                    .get(&e.symbol.id)
-                    .or_else(|| extra_map.get(&e.symbol.id))
-                    .copied()
-            })
+            .filter_map(|e| symbol_node_ids.get(&e.symbol.id).copied())
             .collect();
         if !node_ids.is_empty() {
             let test_edges = store::get_edges_for_nodes_batch(conn, &node_ids)?;
@@ -715,37 +714,24 @@ fn compute_task_context(
         }
     }
 
-    // Step 8: build context items per section.
-    let mut section_primary: Vec<CtxItem> = Vec::new();
-    let mut section_dependencies: Vec<CtxItem> = Vec::new();
-    let mut section_callers: Vec<CtxItem> = Vec::new();
-    let mut section_tests: Vec<CtxItem> = Vec::new();
-    let mut section_types: Vec<CtxItem> = Vec::new();
-    for entry in &entries {
-        let metadata = format!(
-            "[{}] {} ({})",
-            entry.symbol.kind,
-            entry.symbol.fqn.as_deref().unwrap_or(&entry.symbol.name),
-            entry.file.path
-        );
-        let source = read_byte_range(root, &entry.symbol, &entry.file);
-        let item = CtxItem {
-            id: entry.symbol.symbol_id.clone(),
-            score: entry.score,
-            source,
-            signature: entry.symbol.signature.clone(),
-            metadata,
-        };
+    // Step 8: split entries into sections in walk order (no source reads yet).
+    let mut section_primary: Vec<usize> = Vec::new();
+    let mut section_dependencies: Vec<usize> = Vec::new();
+    let mut section_callers: Vec<usize> = Vec::new();
+    let mut section_tests: Vec<usize> = Vec::new();
+    let mut section_types: Vec<usize> = Vec::new();
+    for (idx, entry) in entries.iter().enumerate() {
         match entry.section {
-            "primary" => section_primary.push(item),
-            "dependencies" => section_dependencies.push(item),
-            "callers" => section_callers.push(item),
-            "tests" => section_tests.push(item),
-            _ => section_types.push(item),
+            "primary" => section_primary.push(idx),
+            "dependencies" => section_dependencies.push(idx),
+            "callers" => section_callers.push(idx),
+            "tests" => section_tests.push(idx),
+            _ => section_types.push(idx),
         }
     }
 
-    // Step 9: budget split + structured assembly.
+    // Step 9: budget split + lazy source assembly. Sources are opened, read
+    // and UTF-16-sliced only when the budgeted packer actually visits an entry.
     let weight_sum = cfg.weights.0 + cfg.weights.1 + cfg.weights.2 + cfg.weights.3;
     let test_ratio = if include_tests {
         (1.0 - weight_sum).max(0.0)
@@ -754,26 +740,35 @@ fn compute_task_context(
     };
     let main_budget = (token_budget * (1.0 - test_ratio)).floor();
     let test_budget = token_budget - main_budget;
-    let assembled = assemble_structured(
-        section_primary,
-        section_dependencies,
-        section_callers,
-        section_types,
-        main_budget,
-        Some(cfg.weights),
-        false,
-        false,
-    );
-    let test_assembled = assemble_structured(
+    let counts = [
+        section_primary.len(),
+        section_dependencies.len(),
+        section_callers.len(),
+        section_types.len(),
+    ];
+    let budgets = section_budgets(counts, cfg.weights, main_budget);
+    let mut reader = SourceReader::new(root);
+    let primary_outcome = assemble_section(&entries, section_primary, budgets[0], &mut reader);
+    let dependencies_outcome =
+        assemble_section(&entries, section_dependencies, budgets[1], &mut reader);
+    let callers_outcome = assemble_section(&entries, section_callers, budgets[2], &mut reader);
+    let types_outcome = assemble_section(&entries, section_types, budgets[3], &mut reader);
+    let tests_outcome = assemble_section(
+        &entries,
         section_tests,
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-        test_budget,
-        Some((1.0, 0.0, 0.0, 0.0)),
-        false,
-        false,
+        (test_budget * 1.0).floor() as i64,
+        &mut reader,
     );
+    let total_tokens = primary_outcome.total_tokens
+        + dependencies_outcome.total_tokens
+        + callers_outcome.total_tokens
+        + types_outcome.total_tokens
+        + tests_outcome.total_tokens;
+    let truncated = primary_outcome.truncated
+        || dependencies_outcome.truncated
+        || callers_outcome.truncated
+        || types_outcome.truncated
+        || tests_outcome.truncated;
 
     // Step 10: build result.
     let mut entry_by_symbol_id: HashMap<String, usize> = HashMap::new();
@@ -824,14 +819,14 @@ fn compute_task_context(
         "task": task,
         "intent": intent,
         "sections": {
-            "primary": map_items(&assembled.primary),
-            "dependencies": map_items(&assembled.dependencies),
-            "callers": map_items(&assembled.callers),
-            "tests": map_items(&test_assembled.primary),
-            "types": map_items(&assembled.type_context),
+            "primary": map_items(&primary_outcome.items),
+            "dependencies": map_items(&dependencies_outcome.items),
+            "callers": map_items(&callers_outcome.items),
+            "tests": map_items(&tests_outcome.items),
+            "types": map_items(&types_outcome.items),
         },
-        "totalTokens": assembled.total_tokens + test_assembled.total_tokens,
-        "truncated": assembled.truncated || test_assembled.truncated,
+        "totalTokens": total_tokens,
+        "truncated": truncated,
         "seedCount": seeds.len(),
         "graphNodesExplored": visited.len(),
     });
@@ -896,18 +891,596 @@ fn walk_graph(
     Ok((order, visited))
 }
 
-fn read_byte_range(root: &std::path::Path, symbol: &SymbolRow, file: &FileRow) -> Option<String> {
-    if file.gitignored != 0 && !super::resolve::is_env_file(&file.path) {
-        return Some("[content hidden — file is gitignored]".to_string());
+fn section_budgets(
+    counts: [usize; 4],
+    weights: (f64, f64, f64, f64),
+    total_budget: f64,
+) -> [i64; 4] {
+    let weights = [weights.0, weights.1, weights.2, weights.3];
+    let mut surplus_weight = 0.0;
+    let mut active_weight = 0.0;
+    for i in 0..4 {
+        if counts[i] == 0 {
+            surplus_weight += weights[i];
+        } else {
+            active_weight += weights[i];
+        }
     }
-    if symbol.byte_end <= symbol.byte_start || symbol.byte_start < 0 {
-        return Some(String::new());
+    let mut effective = [0.0f64; 4];
+    for i in 0..4 {
+        if counts[i] == 0 {
+            effective[i] = 0.0;
+        } else if active_weight > 0.0 {
+            effective[i] = weights[i] + surplus_weight * (weights[i] / active_weight);
+        }
     }
-    let bytes = std::fs::read(root.join(&file.path)).ok()?;
-    let content = String::from_utf8_lossy(&bytes);
-    Some(trace_store::offset::slice_utf16_source(
-        &content,
-        symbol.byte_start,
-        symbol.byte_end,
-    ))
+    let mut budgets = [0i64; 4];
+    for i in 0..4 {
+        budgets[i] = (total_budget * effective[i]).floor() as i64;
+    }
+    budgets
+}
+
+struct SectionOutcome {
+    items: Vec<AssembledItem>,
+    total_tokens: i64,
+    truncated: bool,
+}
+
+fn assemble_section(
+    entries: &[ScoredEntry],
+    mut indices: Vec<usize>,
+    token_budget: i64,
+    reader: &mut SourceReader<'_>,
+) -> SectionOutcome {
+    indices.sort_by(|a, b| {
+        entries[*b]
+            .score
+            .partial_cmp(&entries[*a].score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let mut items = Vec::new();
+    let mut total_tokens = 0i64;
+    let mut truncated = false;
+    for idx in indices {
+        let remaining = token_budget - total_tokens;
+        if remaining <= 0 {
+            truncated = true;
+            break;
+        }
+        if let Some(assembled) = try_assemble_entry(&entries[idx], remaining, reader) {
+            total_tokens += assembled.tokens;
+            items.push(assembled);
+        } else {
+            truncated = true;
+        }
+    }
+    SectionOutcome {
+        items,
+        total_tokens,
+        truncated,
+    }
+}
+
+fn entry_metadata(entry: &ScoredEntry, name: &str) -> String {
+    format!("[{}] {} ({})", entry.symbol.kind, name, entry.file.path)
+}
+
+/// UTF-16 code-unit length of `text` (matches `estimate_tokens`'s denominator).
+fn utf16_len(text: &str) -> usize {
+    if text.is_ascii() {
+        text.len()
+    } else {
+        text.encode_utf16().count()
+    }
+}
+
+/// Token estimate for a known UTF-16 unit count; identical arithmetic to
+/// `common::estimate_tokens`.
+fn tokens_for_units(units: usize) -> i64 {
+    ((units as f64 / 4.0) * 1.15).ceil() as i64
+}
+
+fn try_assemble_entry(
+    entry: &ScoredEntry,
+    remaining: i64,
+    reader: &mut SourceReader<'_>,
+) -> Option<AssembledItem> {
+    let name = entry.symbol.fqn.as_deref().unwrap_or(&entry.symbol.name);
+    // `[kind] name (path)` = kind + name + path + 6 punctuation units.
+    let metadata_units =
+        utf16_len(&entry.symbol.kind) + utf16_len(name) + utf16_len(&entry.file.path) + 6;
+    let signature = entry.symbol.signature.as_deref().filter(|s| !s.is_empty());
+    let signature_units = signature.map(utf16_len);
+    // Lower bounds ignore the body/omission suffix and keep only the minimal
+    // content each detail level can produce. If even the minimum exceeds the
+    // remaining budget the source file never needs to be opened.
+    let full_may_fit = tokens_for_units(metadata_units + 1 + 1) <= remaining;
+    let degraded_may_fit = signature_units
+        .is_some_and(|units| tokens_for_units(metadata_units + 1 + units) <= remaining);
+
+    let mut source: Option<Option<String>> = None;
+    if full_may_fit || degraded_may_fit {
+        source = Some(reader.read_symbol(&entry.symbol, &entry.file));
+    }
+
+    if full_may_fit {
+        if let Some(source) = source
+            .as_ref()
+            .and_then(|s| s.as_deref())
+            .filter(|s| !s.is_empty())
+        {
+            let tokens = tokens_for_units(metadata_units + 1 + utf16_len(source));
+            if tokens <= remaining {
+                let metadata = entry_metadata(entry, name);
+                let content = format!("{metadata}\n{source}");
+                return Some(AssembledItem {
+                    id: entry.symbol.symbol_id.clone(),
+                    score: entry.score,
+                    detail: "full".into(),
+                    content,
+                    tokens,
+                });
+            }
+        }
+    }
+    if degraded_may_fit {
+        if let Some(signature) = signature {
+            let omitted = match source
+                .as_ref()
+                .and_then(|s| s.as_deref())
+                .filter(|s| !s.is_empty())
+            {
+                Some(source) => format!(
+                    "\n[body omitted — {} tokens, over this section's budget]",
+                    estimate_tokens(source)
+                ),
+                None => String::new(),
+            };
+            let tokens = tokens_for_units(
+                metadata_units + 1 + signature_units.unwrap_or(0) + utf16_len(&omitted),
+            );
+            if tokens <= remaining {
+                let metadata = entry_metadata(entry, name);
+                let content = format!("{metadata}\n{signature}{omitted}");
+                return Some(AssembledItem {
+                    id: entry.symbol.symbol_id.clone(),
+                    score: entry.score,
+                    detail: "no_source".into(),
+                    content,
+                    tokens,
+                });
+            }
+        }
+    }
+    if let Some(signature) = signature {
+        let tokens = tokens_for_units(signature_units.unwrap_or(0));
+        if tokens <= remaining {
+            return Some(AssembledItem {
+                id: entry.symbol.symbol_id.clone(),
+                score: entry.score,
+                detail: "signature_only".into(),
+                content: signature.to_string(),
+                tokens,
+            });
+        }
+    }
+    None
+}
+
+struct SourceReader<'a> {
+    root: &'a Path,
+    files: HashMap<i64, Option<String>>,
+}
+
+impl<'a> SourceReader<'a> {
+    fn new(root: &'a Path) -> Self {
+        Self {
+            root,
+            files: HashMap::new(),
+        }
+    }
+
+    fn read_symbol(&mut self, symbol: &SymbolRow, file: &FileRow) -> Option<String> {
+        if file.gitignored != 0 && !super::resolve::is_env_file(&file.path) {
+            return Some("[content hidden — file is gitignored]".to_string());
+        }
+        if symbol.byte_end <= symbol.byte_start || symbol.byte_start < 0 {
+            return Some(String::new());
+        }
+        let root = self.root;
+        let content = self
+            .files
+            .entry(file.id)
+            .or_insert_with(|| {
+                std::fs::read(root.join(&file.path))
+                    .ok()
+                    .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+            })
+            .as_deref()?;
+        Some(slice_utf16_source_fast(
+            content,
+            symbol.byte_start,
+            symbol.byte_end,
+        ))
+    }
+}
+
+/// Slice a UTF-16 code-unit range without materializing the whole document's
+/// UTF-16 encoding. Matches [`trace_store::offset::slice_utf16_source`] for
+/// valid boundaries and lossy-decodes lone surrogates the same way.
+fn slice_utf16_source_fast(text: &str, start: i64, end: i64) -> String {
+    if start < 0 || end <= start {
+        return String::new();
+    }
+    let start = start as usize;
+    let end = end as usize;
+    if text.is_ascii() {
+        let len = text.len();
+        if start >= len {
+            return String::new();
+        }
+        let stop = end.min(len);
+        if stop <= start {
+            return String::new();
+        }
+        return text[start..stop].to_string();
+    }
+    let mut out = String::new();
+    let mut unit = 0usize;
+    for ch in text.chars() {
+        let len = ch.len_utf16();
+        let next = unit + len;
+        if next <= start {
+            unit = next;
+            continue;
+        }
+        if unit >= end {
+            break;
+        }
+        if unit >= start && next <= end {
+            out.push(ch);
+        } else if len == 2 {
+            out.push('\u{FFFD}');
+        }
+        unit = next;
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tools::navigation::context_bundle::{assemble_structured, CtxItem};
+    use trace_testkit::TempDir;
+
+    fn file_row(id: i64, path: &str, gitignored: i64) -> FileRow {
+        FileRow {
+            id,
+            path: path.to_string(),
+            language: Some("typescript".to_string()),
+            framework_role: None,
+            status: None,
+            content_hash: None,
+            byte_length: None,
+            indexed_at: "2026-01-01 00:00:00".to_string(),
+            metadata: None,
+            workspace: None,
+            gitignored,
+            mtime_ms: None,
+        }
+    }
+
+    fn symbol_row(
+        id: i64,
+        file_id: i64,
+        symbol_id: &str,
+        start: i64,
+        end: i64,
+        signature: Option<&str>,
+    ) -> SymbolRow {
+        let name = symbol_id
+            .rsplit("::")
+            .next()
+            .unwrap_or(symbol_id)
+            .split('#')
+            .next()
+            .unwrap_or(symbol_id)
+            .to_string();
+        SymbolRow {
+            id,
+            file_id,
+            symbol_id: symbol_id.to_string(),
+            name: name.clone(),
+            kind: "function".to_string(),
+            fqn: Some(format!("mod::{name}")),
+            parent_id: None,
+            signature: signature.map(str::to_string),
+            summary: None,
+            byte_start: start,
+            byte_end: end,
+            line_start: Some(1),
+            line_end: Some(2),
+            metadata: None,
+            cyclomatic: None,
+            max_nesting: None,
+            param_count: None,
+        }
+    }
+
+    fn unit_span(text: &str, needle: &str) -> (i64, i64) {
+        let byte_start = text.find(needle).expect("needle present");
+        let byte_end = byte_start + needle.len();
+        (
+            trace_store::offset::utf8_byte_to_utf16_offset(text, byte_start) as i64,
+            trace_store::offset::utf8_byte_to_utf16_offset(text, byte_end) as i64,
+        )
+    }
+
+    fn eager_read(root: &Path, symbol: &SymbolRow, file: &FileRow) -> Option<String> {
+        if file.gitignored != 0 && !super::super::resolve::is_env_file(&file.path) {
+            return Some("[content hidden — file is gitignored]".to_string());
+        }
+        if symbol.byte_end <= symbol.byte_start || symbol.byte_start < 0 {
+            return Some(String::new());
+        }
+        let bytes = std::fs::read(root.join(&file.path)).ok()?;
+        let content = String::from_utf8_lossy(&bytes);
+        Some(trace_store::offset::slice_utf16_source(
+            &content,
+            symbol.byte_start,
+            symbol.byte_end,
+        ))
+    }
+
+    fn eager_assemble_section(
+        root: &Path,
+        entries: &[ScoredEntry],
+        indices: &[usize],
+        budget: i64,
+    ) -> (Vec<AssembledItem>, i64, bool) {
+        let items: Vec<CtxItem> = indices
+            .iter()
+            .map(|&idx| {
+                let entry = &entries[idx];
+                let metadata = format!(
+                    "[{}] {} ({})",
+                    entry.symbol.kind,
+                    entry.symbol.fqn.as_deref().unwrap_or(&entry.symbol.name),
+                    entry.file.path
+                );
+                CtxItem {
+                    id: entry.symbol.symbol_id.clone(),
+                    score: entry.score,
+                    source: eager_read(root, &entry.symbol, &entry.file),
+                    signature: entry.symbol.signature.clone(),
+                    metadata,
+                }
+            })
+            .collect();
+        let outcome = assemble_structured(
+            items,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            budget as f64,
+            Some((1.0, 0.0, 0.0, 0.0)),
+            false,
+            false,
+        );
+        (outcome.primary, outcome.total_tokens, outcome.truncated)
+    }
+
+    fn assert_same_outcome(
+        label: &str,
+        lazy: &SectionOutcome,
+        eager: &(Vec<AssembledItem>, i64, bool),
+    ) {
+        assert_eq!(lazy.total_tokens, eager.1, "{label}: total tokens");
+        assert_eq!(lazy.truncated, eager.2, "{label}: truncated");
+        assert_eq!(lazy.items.len(), eager.0.len(), "{label}: item count");
+        for (l, e) in lazy.items.iter().zip(eager.0.iter()) {
+            assert_eq!(l.id, e.id, "{label}: id");
+            assert_eq!(l.detail, e.detail, "{label}: detail for {}", e.id);
+            assert_eq!(l.content, e.content, "{label}: content for {}", e.id);
+            assert_eq!(l.tokens, e.tokens, "{label}: tokens for {}", e.id);
+            assert_eq!(l.score.to_bits(), e.score.to_bits(), "{label}: score");
+        }
+    }
+
+    fn build_fixture_entries(tmp: &TempDir) -> Vec<ScoredEntry> {
+        let unicode = "// café 😀\nexport function alpha() { return 1; }\nexport function beta() { return 2; }\n";
+        let ascii = "export function gamma() {\n  return 3;\n}\nexport function delta() {\n  return 4;\n}\n";
+        let small = "export const tiny = 1;\n";
+        std::fs::create_dir_all(tmp.path().join("src")).unwrap();
+        std::fs::write(tmp.path().join("src/uni.ts"), unicode).unwrap();
+        std::fs::write(tmp.path().join("src/ascii.ts"), ascii).unwrap();
+        std::fs::write(tmp.path().join("src/tiny.ts"), small).unwrap();
+        std::fs::write(
+            tmp.path().join("src/secret.ts"),
+            "export function secret() {}\n",
+        )
+        .unwrap();
+        // File row exists but the file is absent from disk.
+        let (a_start, a_end) = unit_span(unicode, "export function alpha() { return 1; }");
+        let (b_start, b_end) = unit_span(unicode, "export function beta() { return 2; }");
+        let (g_start, g_end) = unit_span(ascii, "export function gamma() {\n  return 3;\n}");
+        let (d_start, d_end) = unit_span(ascii, "export function delta() {\n  return 4;\n}");
+        let (t_start, t_end) = unit_span(small, "export const tiny = 1;");
+        let rows = vec![
+            (
+                file_row(1, "src/uni.ts", 0),
+                symbol_row(
+                    1,
+                    1,
+                    "src/uni.ts::alpha#function",
+                    a_start,
+                    a_end,
+                    Some("function alpha(): number"),
+                ),
+                0.95,
+            ),
+            (
+                file_row(1, "src/uni.ts", 0),
+                symbol_row(
+                    2,
+                    1,
+                    "src/uni.ts::beta#function",
+                    b_start,
+                    b_end,
+                    Some("function beta(): number"),
+                ),
+                0.95,
+            ),
+            (
+                file_row(2, "src/ascii.ts", 0),
+                symbol_row(
+                    3,
+                    2,
+                    "src/ascii.ts::gamma#function",
+                    g_start,
+                    g_end,
+                    Some("function gamma(): number"),
+                ),
+                0.9,
+            ),
+            (
+                file_row(2, "src/ascii.ts", 0),
+                symbol_row(4, 2, "src/ascii.ts::delta#function", d_start, d_end, None),
+                0.8,
+            ),
+            (
+                file_row(3, "src/tiny.ts", 0),
+                symbol_row(
+                    5,
+                    3,
+                    "src/tiny.ts::tiny#const",
+                    t_start,
+                    t_end,
+                    Some("const tiny = 1"),
+                ),
+                0.7,
+            ),
+            (
+                file_row(4, "src/missing.ts", 0),
+                symbol_row(
+                    6,
+                    4,
+                    "src/missing.ts::ghost#function",
+                    0,
+                    10,
+                    Some("function ghost()"),
+                ),
+                0.6,
+            ),
+            (
+                file_row(5, "src/secret.ts", 1),
+                symbol_row(
+                    7,
+                    5,
+                    "src/secret.ts::secret#function",
+                    0,
+                    30,
+                    Some("function secret()"),
+                ),
+                0.5,
+            ),
+            (
+                file_row(3, "src/tiny.ts", 0),
+                symbol_row(8, 3, "src/tiny.ts::empty_span#function", 5, 5, Some("x")),
+                0.4,
+            ),
+            (
+                file_row(2, "src/ascii.ts", 0),
+                symbol_row(
+                    9,
+                    2,
+                    "src/ascii.ts::empty_sig#function",
+                    g_start,
+                    g_end,
+                    Some(""),
+                ),
+                0.3,
+            ),
+        ];
+        rows.into_iter()
+            .map(|(file, symbol, score)| ScoredEntry {
+                symbol,
+                file,
+                score,
+                section: "primary",
+            })
+            .collect()
+    }
+
+    #[test]
+    fn slice_utf16_fast_matches_reference_for_every_boundary() {
+        let samples = [
+            "",
+            "plain ascii source\nfunction f() {}\n",
+            "export async function greet() {\n  // café 😀 中文\n  return 'héllo 🌍';\n}\n",
+            "😀😀a😀",
+        ];
+        for text in samples {
+            let units = text.encode_utf16().count() as i64;
+            for start in -1..=units + 2 {
+                for end in -1..=units + 2 {
+                    assert_eq!(
+                        slice_utf16_source_fast(text, start, end),
+                        trace_store::offset::slice_utf16_source(text, start, end),
+                        "slice({start}, {end}) of {text:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn lazy_budgeted_assembly_matches_eager_reference() {
+        let tmp = TempDir::new("task-context-lazy-parity");
+        let entries = build_fixture_entries(&tmp);
+        let indices: Vec<usize> = (0..entries.len()).collect();
+        for budget in [
+            0i64, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 300, 800, 5000, 100_000,
+        ] {
+            let mut reader = SourceReader::new(tmp.path());
+            let lazy = assemble_section(&entries, indices.clone(), budget, &mut reader);
+            let eager = eager_assemble_section(tmp.path(), &entries, &indices, budget);
+            assert_same_outcome(&format!("budget={budget}"), &lazy, &eager);
+        }
+    }
+
+    #[test]
+    fn exact_budget_exhaustion_skips_further_file_reads() {
+        let tmp = TempDir::new("task-context-lazy-reads");
+        let entries = build_fixture_entries(&tmp);
+        let indices: Vec<usize> = (0..entries.len()).collect();
+        let top = entries
+            .iter()
+            .enumerate()
+            .max_by(|(_, a), (_, b)| {
+                a.score
+                    .partial_cmp(&b.score)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .map(|(idx, _)| idx)
+            .unwrap();
+        let entry = &entries[top];
+        let metadata = format!(
+            "[{}] {} ({})",
+            entry.symbol.kind,
+            entry.symbol.fqn.as_deref().unwrap_or(&entry.symbol.name),
+            entry.file.path
+        );
+        let source = eager_read(tmp.path(), &entry.symbol, &entry.file).unwrap();
+        let budget = estimate_tokens(&format!("{metadata}\n{source}"));
+        let mut reader = SourceReader::new(tmp.path());
+        let lazy = assemble_section(&entries, indices, budget, &mut reader);
+        assert_eq!(lazy.total_tokens, budget);
+        assert_eq!(lazy.items.len(), 1);
+        assert_eq!(lazy.items[0].detail, "full");
+        assert!(lazy.truncated);
+        // Every remaining entry belongs to a file that must not have been opened.
+        assert_eq!(reader.files.len(), 1, "opened {:?}", reader.files.keys());
+    }
 }
