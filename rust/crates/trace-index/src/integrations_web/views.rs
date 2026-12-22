@@ -16,7 +16,6 @@ use regex::Regex;
 use serde_json::{json, Value};
 use trace_core::{FileRow, Language, SymbolRow};
 use trace_parse::integrations::web::scan;
-use trace_store::Store;
 
 use super::model::{Endpoint, FileExtraction, WebComponent, WebEdge, WebRoute};
 use super::ResolveCtx;
@@ -268,11 +267,15 @@ pub struct InertiaRender {
 }
 
 pub fn extract_inertia_renders(source: &str) -> Vec<InertiaRender> {
-    let re = Regex::new(
-        r#"(?:Inertia::render|inertia)\(\s*['"]([\w/.-]+)['"]\s*(?:,\s*\[([^\]]*)\])?\s*\)"#,
-    )
-    .unwrap();
-    let key_re = Regex::new(r#"['"](\w+)['"]\s*=>"#).unwrap();
+    static RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    static KEY_RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let re = RE.get_or_init(|| {
+        Regex::new(
+            r#"(?:Inertia::render|inertia)\(\s*['"]([\w/.-]+)['"]\s*(?:,\s*\[([^\]]*)\])?\s*\)"#,
+        )
+        .unwrap()
+    });
+    let key_re = KEY_RE.get_or_init(|| Regex::new(r#"['"](\w+)['"]\s*=>"#).unwrap());
     let mut calls = Vec::new();
     for cap in re.captures_iter(source) {
         let page_name = cap[1].to_string();
@@ -304,13 +307,28 @@ pub fn extract_inertia(source: &str, language: Language) -> FileExtraction {
 }
 
 pub fn resolve_inertia(ctx: &ResolveCtx) -> Vec<WebEdge> {
-    let store: &Store = ctx.store;
+    resolve_inertia_scoped(ctx, None)
+}
+
+pub(crate) fn resolve_inertia_scoped(
+    ctx: &ResolveCtx,
+    source_scope: Option<&HashSet<i64>>,
+) -> Vec<WebEdge> {
+    let in_scope = |id: i64| source_scope.map(|s| s.contains(&id)).unwrap_or(true);
     let mut edges = Vec::new();
     let file_by_path: HashMap<&str, &FileRow> =
         ctx.files.iter().map(|f| (f.path.as_str(), f)).collect();
 
+    let php_ids: Vec<i64> = ctx
+        .files
+        .iter()
+        .filter(|f| f.language.as_deref() == Some("php") && in_scope(f.id))
+        .map(|f| f.id)
+        .collect();
+    ctx.preload_symbols(&php_ids);
+
     for file in ctx.files {
-        if file.language.as_deref() != Some("php") {
+        if file.language.as_deref() != Some("php") || !in_scope(file.id) {
             continue;
         }
         let Some(source) = ctx.read_source(&file.path) else {
@@ -324,7 +342,7 @@ pub fn resolve_inertia(ctx: &ResolveCtx) -> Vec<WebEdge> {
         if renders.is_empty() {
             continue;
         }
-        let symbols = store.get_symbols_by_file(file.id).unwrap_or_default();
+        let symbols = ctx.symbols_for(file.id);
         let Some(controller_class) = symbols.iter().find(|s| s.kind == "class") else {
             continue;
         };
@@ -333,7 +351,7 @@ pub fn resolve_inertia(ctx: &ResolveCtx) -> Vec<WebEdge> {
             let Some(page_file) = file_by_path.get(page_path.as_str()) else {
                 continue;
             };
-            let page_symbols = store.get_symbols_by_file(page_file.id).unwrap_or_default();
+            let page_symbols = ctx.symbols_for(page_file.id);
             let Some(page_component) = page_symbols.iter().find(|s| s.kind == "class") else {
                 continue;
             };
@@ -379,17 +397,23 @@ pub fn resolve_inertia(ctx: &ResolveCtx) -> Vec<WebEdge> {
 // ─────────────────────────────────────────────────────────────────────────
 
 pub fn extract_vue_framework(source: &str, language: Language) -> FileExtraction {
+    static IMPORT_RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    static CALL_RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
     if !matches!(
         language,
         Language::TypeScript | Language::JavaScript | Language::Vue
     ) {
         return FileExtraction::default();
     }
-    let import_re = Regex::new(r#"(?:from|require\()\s*['"]@vue/server-renderer['"]"#).unwrap();
-    let call_re = Regex::new(
-        r"\b(?:renderToString|renderToWebStream|renderToNodeStream|renderToSimpleStream|pipeToWebWritable|pipeToNodeWritable)\s*\(",
-    )
-    .unwrap();
+    let import_re = IMPORT_RE.get_or_init(|| {
+        Regex::new(r#"(?:from|require\()\s*['"]@vue/server-renderer['"]"#).unwrap()
+    });
+    let call_re = CALL_RE.get_or_init(|| {
+        Regex::new(
+            r"\b(?:renderToString|renderToWebStream|renderToNodeStream|renderToSimpleStream|pipeToWebWritable|pipeToNodeWritable)\s*\(",
+        )
+        .unwrap()
+    });
     if import_re.is_match(source) || call_re.is_match(source) {
         return FileExtraction::with_role("vue_ssr_renderer");
     }
@@ -575,11 +599,14 @@ fn is_distinctive_component_name(name: &str) -> bool {
 }
 
 fn is_nuxt_entry_point(file_path: &str) -> bool {
-    let re = Regex::new(
-        r"(?:^|/)app/pages/|(?:^|/)app/layouts/|(?:^|/)app/error\.vue$|(?:^|/)app/app\.vue$|(?:^|/)pages/|(?:^|/)layouts/|(?:^|/)error\.vue$|(?:^|/)app\.vue$|(?:^|/)nova-components/[^/]+/resources/js/|(?:^|/)resources/(?:js|assets/js)/components/",
-    )
-    .unwrap();
-    re.is_match(file_path)
+    static RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(
+            r"(?:^|/)app/pages/|(?:^|/)app/layouts/|(?:^|/)app/error\.vue$|(?:^|/)app/app\.vue$|(?:^|/)pages/|(?:^|/)layouts/|(?:^|/)error\.vue$|(?:^|/)app\.vue$|(?:^|/)nova-components/[^/]+/resources/js/|(?:^|/)resources/(?:js|assets/js)/components/",
+        )
+        .unwrap()
+    })
+    .is_match(file_path)
 }
 
 fn classify_nuxt_entry(file_path: &str) -> &'static str {
@@ -636,28 +663,52 @@ fn first_class(symbols: &[SymbolRow]) -> Option<&SymbolRow> {
 }
 
 pub fn resolve_vue_framework(ctx: &ResolveCtx) -> Vec<WebEdge> {
-    resolve_vue_internal(ctx, true)
+    resolve_vue_internal(ctx, true, None, None)
 }
 
 /// WP-E owns base Vue components/renders; WP-E2 still contributes Nuxt entry
 /// point and dynamic component-reference edges on Nuxt projects.
 pub fn resolve_vue_extras(ctx: &ResolveCtx) -> Vec<WebEdge> {
-    resolve_vue_internal(ctx, false)
+    resolve_vue_internal(ctx, false, None, None)
 }
 
-fn resolve_vue_internal(ctx: &ResolveCtx, include_component_edges: bool) -> Vec<WebEdge> {
-    let store: &Store = ctx.store;
+/// Scoped Vue resolution: `renders_component`/`uses_composable` (when enabled)
+/// are always computed for all `.vue` files from cached symbol metadata; the
+/// `references_component` and `nuxt_entry_point` loops honour `ref_scope` and
+/// `entry_scope` (`None` = all files).
+pub(crate) fn resolve_vue_scoped(
+    ctx: &ResolveCtx,
+    include_component_edges: bool,
+    ref_scope: Option<&HashSet<i64>>,
+    entry_scope: Option<&HashSet<i64>>,
+) -> Vec<WebEdge> {
+    resolve_vue_internal(ctx, include_component_edges, ref_scope, entry_scope)
+}
+
+fn resolve_vue_internal(
+    ctx: &ResolveCtx,
+    include_component_edges: bool,
+    ref_scope: Option<&HashSet<i64>>,
+    entry_scope: Option<&HashSet<i64>>,
+) -> Vec<WebEdge> {
     let files = ctx.files;
+    let in_ref_scope = |id: i64| ref_scope.map(|s| s.contains(&id)).unwrap_or(true);
+    let in_entry_scope = |id: i64| entry_scope.map(|s| s.contains(&id)).unwrap_or(true);
     let mut edges = Vec::new();
 
     let vue_files: Vec<&FileRow> = files.iter().filter(|f| f.path.ends_with(".vue")).collect();
+    static USE_PATH_RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let use_re = USE_PATH_RE.get_or_init(|| Regex::new(r"/use[A-Z]").unwrap());
     let composable_files: Vec<&FileRow> = files
         .iter()
         .filter(|f| {
-            (f.path.ends_with(".ts") || f.path.ends_with(".js"))
-                && Regex::new(r"/use[A-Z]").unwrap().is_match(&f.path)
+            (f.path.ends_with(".ts") || f.path.ends_with(".js")) && use_re.is_match(&f.path)
         })
         .collect();
+
+    let mut preload_ids: Vec<i64> = vue_files.iter().map(|f| f.id).collect();
+    preload_ids.extend(composable_files.iter().map(|f| f.id));
+    ctx.preload_symbols(&preload_ids);
 
     // nuxt.config component configs (first config found wins).
     let mut nuxt_configs: Vec<NuxtComponentConfig> = Vec::new();
@@ -681,7 +732,7 @@ fn resolve_vue_internal(ctx: &ResolveCtx, include_component_edges: bool) -> Vec<
     let mut component_name_to_symbol: HashMap<String, String> = HashMap::new();
     let mut component_name_to_file: HashMap<String, String> = HashMap::new();
     for file in &vue_files {
-        let symbols = store.get_symbols_by_file(file.id).unwrap_or_default();
+        let symbols = ctx.symbols_for(file.id);
         let Some(comp_sym) = first_class(&symbols) else {
             continue;
         };
@@ -698,10 +749,10 @@ fn resolve_vue_internal(ctx: &ResolveCtx, include_component_edges: bool) -> Vec<
     // Composable function name → symbolId.
     let mut composable_map: HashMap<String, String> = HashMap::new();
     for file in &composable_files {
-        let symbols = store.get_symbols_by_file(file.id).unwrap_or_default();
-        for sym in symbols {
+        let symbols = ctx.symbols_for(file.id);
+        for sym in symbols.iter() {
             if sym.kind == "function" && sym.name.starts_with("use") {
-                composable_map.insert(sym.name, sym.symbol_id);
+                composable_map.insert(sym.name.clone(), sym.symbol_id.clone());
             }
         }
     }
@@ -772,7 +823,7 @@ fn resolve_vue_internal(ctx: &ResolveCtx, include_component_edges: bool) -> Vec<
 
     if include_component_edges {
         for file in &vue_files {
-            let symbols = store.get_symbols_by_file(file.id).unwrap_or_default();
+            let symbols = ctx.symbols_for(file.id);
             let Some(comp_sym) = first_class(&symbols) else {
                 continue;
             };
@@ -856,7 +907,8 @@ fn resolve_vue_internal(ctx: &ResolveCtx, include_component_edges: bool) -> Vec<
                 if !matches!(
                     file.language.as_deref(),
                     Some("typescript") | Some("javascript") | Some("vue")
-                ) {
+                ) || !in_ref_scope(file.id)
+                {
                     continue;
                 }
                 let Some(source) = ctx.read_source(&file.path) else {
@@ -894,10 +946,10 @@ fn resolve_vue_internal(ctx: &ResolveCtx, include_component_edges: bool) -> Vec<
 
     // Nuxt entry points.
     for file in &vue_files {
-        if !is_nuxt_entry_point(&file.path) {
+        if !in_entry_scope(file.id) || !is_nuxt_entry_point(&file.path) {
             continue;
         }
-        let symbols = store.get_symbols_by_file(file.id).unwrap_or_default();
+        let symbols = ctx.symbols_for(file.id);
         let Some(comp_sym) = first_class(&symbols) else {
             continue;
         };

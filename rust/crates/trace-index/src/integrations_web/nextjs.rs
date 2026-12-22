@@ -5,13 +5,13 @@
 //! Pages Router extraction and Pass-2 entry-point/layout/boundary/slot/
 //! intercepting/template/data-fetching edge resolution).
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::OnceLock;
 
 use regex::Regex;
 use serde_json::json;
 use trace_core::{FileRow, Language};
-use trace_store::Store;
 
 use super::model::{Endpoint, FileExtraction, WebEdge, WebRoute};
 use super::ResolveCtx;
@@ -397,33 +397,16 @@ fn first_symbol(symbols: &[trace_core::SymbolRow]) -> Option<&trace_core::Symbol
 }
 
 pub fn resolve_nextjs(ctx: &ResolveCtx) -> Vec<WebEdge> {
-    let store: &Store = ctx.store;
-    let files: &[FileRow] = ctx.files;
-    let mut edges = Vec::new();
+    resolve_nextjs_scoped(ctx, None)
+}
 
-    // Entry points.
-    for file in files {
-        let Some(entry_type) = classify_next_entry_point(&file.path) else {
-            continue;
-        };
-        let symbols = store.get_symbols_by_file(file.id).unwrap_or_default();
-        for sym in symbols {
-            if sym.kind != "function" && sym.kind != "class" {
-                continue;
-            }
-            if sym.name.starts_with("__module__") {
-                continue;
-            }
-            edges.push(
-                WebEdge::new(
-                    Endpoint::FileId(file.id),
-                    Some(symbol_endpoint(&sym)),
-                    "next_entry_point",
-                )
-                .with_metadata(json!({ "entryType": entry_type })),
-            );
-        }
-    }
+pub(crate) fn resolve_nextjs_scoped(
+    ctx: &ResolveCtx,
+    source_scope: Option<&HashSet<i64>>,
+) -> Vec<WebEdge> {
+    let files: &[FileRow] = ctx.files;
+    let in_scope = |id: i64| source_scope.map(|s| s.contains(&id)).unwrap_or(true);
+    let mut edges = Vec::new();
 
     let layouts: Vec<&FileRow> = files
         .iter()
@@ -458,16 +441,59 @@ pub fn resolve_nextjs(ctx: &ResolveCtx) -> Vec<WebEdge> {
         );
     }
 
+    // Preload symbols once (batched SQL) for all files touched by Next.js rules.
+    let mut preload_ids: Vec<i64> = Vec::new();
+    for f in files {
+        let np = normalize_src_path(&f.path);
+        if np.starts_with("app/")
+            || np.starts_with("pages/")
+            || classify_next_entry_point(&f.path).is_some()
+        {
+            preload_ids.push(f.id);
+        }
+    }
+    ctx.preload_symbols(&preload_ids);
+
+    // Entry points.
+    for file in files {
+        if !in_scope(file.id) {
+            continue;
+        }
+        let Some(entry_type) = classify_next_entry_point(&file.path) else {
+            continue;
+        };
+        let symbols = ctx.symbols_for(file.id);
+        for sym in symbols.iter() {
+            if sym.kind != "function" && sym.kind != "class" {
+                continue;
+            }
+            if sym.name.starts_with("__module__") {
+                continue;
+            }
+            edges.push(
+                WebEdge::new(
+                    Endpoint::FileId(file.id),
+                    Some(symbol_endpoint(sym)),
+                    "next_entry_point",
+                )
+                .with_metadata(json!({ "entryType": entry_type })),
+            );
+        }
+    }
+
     for layout in &layouts {
+        if !in_scope(layout.id) {
+            continue;
+        }
         let layout_dir = dirname(&layout.path);
-        let layout_symbols = store.get_symbols_by_file(layout.id).unwrap_or_default();
+        let layout_symbols = ctx.symbols_for(layout.id);
         let Some(layout_sym) = first_symbol(&layout_symbols) else {
             continue;
         };
 
         for page in &pages {
             if page.path.starts_with(&format!("{layout_dir}/")) || layout_dir == "app" {
-                let page_symbols = store.get_symbols_by_file(page.id).unwrap_or_default();
+                let page_symbols = ctx.symbols_for(page.id);
                 let Some(page_sym) = first_symbol(&page_symbols) else {
                     continue;
                 };
@@ -484,7 +510,7 @@ pub fn resolve_nextjs(ctx: &ResolveCtx) -> Vec<WebEdge> {
                 if dirname(&file.path) == layout_dir
                     || (file.path.starts_with(&format!("{layout_dir}/")) && layout_dir == "app")
                 {
-                    let file_symbols = store.get_symbols_by_file(file.id).unwrap_or_default();
+                    let file_symbols = ctx.symbols_for(file.id);
                     let Some(file_sym) = first_symbol(&file_symbols) else {
                         continue;
                     };
@@ -498,7 +524,7 @@ pub fn resolve_nextjs(ctx: &ResolveCtx) -> Vec<WebEdge> {
         }
     }
 
-    // Parallel route slots.
+    // Parallel route slots (edge source is the parent layout).
     let parallel_pages: Vec<&FileRow> = files
         .iter()
         .filter(|f| {
@@ -506,6 +532,7 @@ pub fn resolve_nextjs(ctx: &ResolveCtx) -> Vec<WebEdge> {
             np.starts_with("app/") && extract_parallel_slot(&np).is_some()
         })
         .collect();
+    let layout_re = Regex::new(r"^layout\.(tsx|ts|jsx|js)$").unwrap();
     for file in parallel_pages {
         let Some(slot) = extract_parallel_slot(&file.path) else {
             continue;
@@ -521,16 +548,15 @@ pub fn resolve_nextjs(ctx: &ResolveCtx) -> Vec<WebEdge> {
         let parent_layout = files.iter().find(|f| {
             f.path.starts_with(&format!("{parent_dir}/"))
                 && !f.path.contains('@')
-                && Regex::new(r"^layout\.(tsx|ts|jsx|js)$")
-                    .unwrap()
-                    .is_match(basename(&f.path))
+                && layout_re.is_match(basename(&f.path))
         });
         if let Some(parent_layout) = parent_layout {
-            let layout_symbols = store
-                .get_symbols_by_file(parent_layout.id)
-                .unwrap_or_default();
+            if !in_scope(parent_layout.id) {
+                continue;
+            }
+            let layout_symbols = ctx.symbols_for(parent_layout.id);
             let layout_sym = first_symbol(&layout_symbols);
-            let file_symbols = store.get_symbols_by_file(file.id).unwrap_or_default();
+            let file_symbols = ctx.symbols_for(file.id);
             let file_sym = first_symbol(&file_symbols);
             if let (Some(layout_sym), Some(file_sym)) = (layout_sym, file_sym) {
                 edges.push(
@@ -547,6 +573,9 @@ pub fn resolve_nextjs(ctx: &ResolveCtx) -> Vec<WebEdge> {
 
     // Intercepting routes.
     for file in files {
+        if !in_scope(file.id) {
+            continue;
+        }
         let np = normalize_src_path(&file.path);
         if !np.starts_with("app/") {
             continue;
@@ -554,7 +583,7 @@ pub fn resolve_nextjs(ctx: &ResolveCtx) -> Vec<WebEdge> {
         let Some((pattern, intercepted_route)) = extract_intercepting_info(&file.path) else {
             continue;
         };
-        let file_symbols = store.get_symbols_by_file(file.id).unwrap_or_default();
+        let file_symbols = ctx.symbols_for(file.id);
         let Some(file_sym) = first_symbol(&file_symbols) else {
             continue;
         };
@@ -562,9 +591,7 @@ pub fn resolve_nextjs(ctx: &ResolveCtx) -> Vec<WebEdge> {
             .iter()
             .find(|p| app_router_path_to_route(&p.path) == intercepted_route);
         if let Some(target_page) = target_page {
-            let target_symbols = store
-                .get_symbols_by_file(target_page.id)
-                .unwrap_or_default();
+            let target_symbols = ctx.symbols_for(target_page.id);
             if let Some(target_sym) = first_symbol(&target_symbols) {
                 edges.push(
                     WebEdge::new(
@@ -590,14 +617,17 @@ pub fn resolve_nextjs(ctx: &ResolveCtx) -> Vec<WebEdge> {
         })
         .collect();
     for template in templates {
+        if !in_scope(template.id) {
+            continue;
+        }
         let template_dir = dirname(&template.path);
-        let template_symbols = store.get_symbols_by_file(template.id).unwrap_or_default();
+        let template_symbols = ctx.symbols_for(template.id);
         let Some(template_sym) = first_symbol(&template_symbols) else {
             continue;
         };
         for page in &pages {
             if page.path.starts_with(&format!("{template_dir}/")) || template_dir == "app" {
-                let page_symbols = store.get_symbols_by_file(page.id).unwrap_or_default();
+                let page_symbols = ctx.symbols_for(page.id);
                 let Some(page_sym) = first_symbol(&page_symbols) else {
                     continue;
                 };
@@ -612,6 +642,9 @@ pub fn resolve_nextjs(ctx: &ResolveCtx) -> Vec<WebEdge> {
 
     // Pages Router data fetching.
     for file in files {
+        if !in_scope(file.id) {
+            continue;
+        }
         let np = normalize_src_path(&file.path);
         if !(np.starts_with("pages/")
             && !np.starts_with("pages/api/")
@@ -627,7 +660,7 @@ pub fn resolve_nextjs(ctx: &ResolveCtx) -> Vec<WebEdge> {
         if data_fns.is_empty() {
             continue;
         }
-        let file_symbols = store.get_symbols_by_file(file.id).unwrap_or_default();
+        let file_symbols = ctx.symbols_for(file.id);
         let Some(page_sym) = first_symbol(&file_symbols) else {
             continue;
         };
@@ -649,6 +682,119 @@ pub fn resolve_nextjs(ctx: &ResolveCtx) -> Vec<WebEdge> {
     }
 
     edges
+}
+
+/// Source file ids whose outgoing Next.js edges may change when `dirty_paths`
+/// (all dirty paths, including removed ones) change and `dirty_ids` are the
+/// surviving dirty file ids. Symbol-source scopes cover layouts/templates/
+/// interceptors/parallel parents of dirty pages as well as dirty sources.
+pub(crate) fn nextjs_source_scope(
+    files: &[FileRow],
+    dirty_paths: &[String],
+    dirty_ids: &std::collections::HashSet<i64>,
+) -> HashSet<i64> {
+    let mut scope: HashSet<i64> = dirty_ids.iter().copied().collect();
+
+    let is_named_app_file = |f: &FileRow, names: &[&str]| -> bool {
+        let np = normalize_src_path(&f.path);
+        np.starts_with("app/") && names.contains(&stem(basename(&np)).as_str())
+    };
+    let is_page = |f: &FileRow| is_named_app_file(f, &["page"]);
+    let is_boundary = |f: &FileRow| is_named_app_file(f, &["loading", "error", "not-found"]);
+
+    let dirty_pages_or_boundaries: Vec<&FileRow> = files
+        .iter()
+        .filter(|f| dirty_ids.contains(&f.id) && (is_page(f) || is_boundary(f)))
+        .collect();
+
+    let layouts: Vec<&FileRow> = files
+        .iter()
+        .filter(|f| {
+            let np = normalize_src_path(&f.path);
+            np.starts_with("app/") && stem(basename(&np)) == "layout"
+        })
+        .collect();
+    for layout in &layouts {
+        let layout_dir = dirname(&layout.path);
+        let covers_dirty = dirty_pages_or_boundaries
+            .iter()
+            .any(|page| page.path.starts_with(&format!("{layout_dir}/")) || layout_dir == "app");
+        if covers_dirty {
+            scope.insert(layout.id);
+        }
+    }
+
+    // Templates emit `next_template` to covering pages -> include templates of dirty pages.
+    let templates: Vec<&FileRow> = files
+        .iter()
+        .filter(|f| {
+            let np = normalize_src_path(&f.path);
+            np.starts_with("app/") && stem(basename(&np)) == "template"
+        })
+        .collect();
+    for template in &templates {
+        let template_dir = dirname(&template.path);
+        let covers_dirty = dirty_pages_or_boundaries.iter().any(|page| {
+            is_page(page)
+                && (page.path.starts_with(&format!("{template_dir}/")) || template_dir == "app")
+        });
+        if covers_dirty {
+            scope.insert(template.id);
+        }
+    }
+
+    // Dirty parallel pages: include their parent layout (source of the slot edge).
+    let layout_re = Regex::new(r"^layout\.(tsx|ts|jsx|js)$").unwrap();
+    for file in files {
+        if !dirty_ids.contains(&file.id) {
+            continue;
+        }
+        let np = normalize_src_path(&file.path);
+        if !np.starts_with("app/") || extract_parallel_slot(&np).is_none() {
+            continue;
+        }
+        let segments: Vec<&str> = file.path.split('/').collect();
+        if let Some(slot_idx) = segments.iter().position(|s| s.starts_with('@')) {
+            if slot_idx < 1 {
+                continue;
+            }
+            let parent_dir = segments[..slot_idx].join("/");
+            if let Some(parent_layout) = files.iter().find(|f| {
+                f.path.starts_with(&format!("{parent_dir}/"))
+                    && !f.path.contains('@')
+                    && layout_re.is_match(basename(&f.path))
+            }) {
+                scope.insert(parent_layout.id);
+            }
+        }
+    }
+
+    // Dirty or removed pages can change which page an intercepting route finds.
+    let dirty_routes: HashSet<String> = dirty_paths
+        .iter()
+        .filter(|p| is_named_app_path(p, "page"))
+        .map(|p| app_router_path_to_route(p))
+        .collect();
+    if !dirty_routes.is_empty() {
+        for f in files {
+            let np = normalize_src_path(&f.path);
+            if !np.starts_with("app/") {
+                continue;
+            }
+            if let Some((_, intercepted_route)) = extract_intercepting_info(&f.path) {
+                if dirty_routes.contains(&intercepted_route) {
+                    scope.insert(f.id);
+                }
+            }
+        }
+    }
+
+    scope
+}
+
+fn is_named_app_path(path: &str, name: &str) -> bool {
+    let np = normalize_src_path(path);
+    np.starts_with("app/") && stem(basename(&np)) == name
 }
 
 fn classify_next_entry_point(file_path: &str) -> Option<String> {
