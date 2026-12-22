@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::mcp::McpServer;
-use crate::normalize::{canonical_sha256, compare_values, diff_values, JsonDiff, NormalizeContext};
+use crate::normalize::{compare_values, diff_values, stable_sha256, JsonDiff, NormalizeContext};
 use crate::paths::{
     copy_dir_recursive, default_differential_baseline, default_shared_repo, run_command, TempDir,
 };
@@ -1177,7 +1177,7 @@ fn compare_call(
     };
     exchange.golden_outcome = golden_info.outcome.to_string();
     exchange.rust_outcome = actual_info.outcome.to_string();
-    exchange.rust_sha256 = Some(canonical_sha256(&outcome_hash_value(
+    exchange.rust_sha256 = Some(stable_sha256(&outcome_hash_value(
         actual_info.outcome,
         &ctx.normalize(&actual_info.payload),
     )));

@@ -427,6 +427,34 @@ pub fn canonical_sha256(value: &Value) -> String {
     format!("{:x}", hasher.finalize())
 }
 
+/// Recursively remove `score` keys before hashing. Ranking scores embed a
+/// recency term computed from the current clock (with seconds-level
+/// `indexed_at`), so they drift at sub-microsecond precision between runs even
+/// though the exchange structure and diff categories are stable.
+fn strip_score_keys(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            map.remove("score");
+            for item in map.values_mut() {
+                strip_score_keys(item);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                strip_score_keys(item);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Baseline hash of a normalized payload with clock-dependent scores stripped.
+pub fn stable_sha256(value: &Value) -> String {
+    let mut copy = value.clone();
+    strip_score_keys(&mut copy);
+    canonical_sha256(&copy)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

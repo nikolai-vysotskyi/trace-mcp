@@ -74,19 +74,19 @@
       "extensions": [".kt", ".kts"],
       "name": "kotlin-language",
       "priority": 5,
-      "version": "1.0.0"
+      "version": "2.0.0"
     },
     {
       "extensions": [".cs"],
       "name": "csharp-language",
       "priority": 5,
-      "version": "1.0.0"
+      "version": "2.0.0"
     },
     {
       "extensions": [".py", ".pyi"],
       "name": "python-language",
       "priority": 5,
-      "version": "1.0.0"
+      "version": "2.0.0"
     },
     {
       "extensions": [".go"],
@@ -122,13 +122,13 @@
       "extensions": [".html", ".htm"],
       "name": "html-language",
       "priority": 6,
-      "version": "1.0.0"
+      "version": "2.0.0"
     },
     {
       "extensions": [".md", ".mdx", ".markdown", ".qmd"],
       "name": "markdown-language",
       "priority": 3,
-      "version": "1.0.0"
+      "version": "2.1.0"
     },
     {
       "extensions": [".ejs"],
@@ -140,6 +140,54 @@
       "extensions": [".astro"],
       "name": "astro-language",
       "priority": 12,
+      "version": "1.0.0"
+    },
+    {
+      "extensions": [".sql"],
+      "name": "sql-language",
+      "priority": 6,
+      "version": "2.0.0"
+    },
+    {
+      "extensions": [".swift"],
+      "name": "swift-language",
+      "priority": 5,
+      "version": "1.0.0"
+    },
+    {
+      "extensions": [".dart"],
+      "name": "dart-language",
+      "priority": 5,
+      "version": "2.0.0"
+    },
+    {
+      "extensions": [".scala", ".sc"],
+      "name": "scala-language",
+      "priority": 5,
+      "version": "2.0.0"
+    },
+    {
+      "extensions": [".lua", ".luau"],
+      "name": "lua-language",
+      "priority": 5,
+      "version": "2.1.0"
+    },
+    {
+      "extensions": [".ex", ".exs"],
+      "name": "elixir-language",
+      "priority": 5,
+      "version": "2.0.0"
+    },
+    {
+      "extensions": [".pl", ".pm", ".t"],
+      "name": "perl-language",
+      "priority": 6,
+      "version": "1.0.0"
+    },
+    {
+      "extensions": [".hs", ".lhs"],
+      "name": "haskell-language",
+      "priority": 6,
       "version": "1.0.0"
     }
   ]

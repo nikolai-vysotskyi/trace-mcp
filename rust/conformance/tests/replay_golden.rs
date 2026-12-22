@@ -80,7 +80,7 @@ fn golden_wire_replay_matches_baseline_and_reports_gaps() {
     }
     assert_eq!(report.rust_version.as_deref(), Some("3.48.1"));
 
-    // Current unsupported tools are reported explicitly.
+    // Unported tools in the golden surface remain explicitly unsupported.
     let unsupported = &report.summary.unsupported_tools;
     assert_eq!(unsupported.len(), 15);
     for tool in [
