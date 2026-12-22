@@ -808,6 +808,24 @@ fn persist_planned(
     flush_outcomes(store, files, &mut buffered, report, pending)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Test hook fired after bulk-path extraction and before the write
+    /// transaction opens (used to prove the write lock is not held while
+    /// files are read/parsed).
+    static AFTER_BULK_EXTRACTION_HOOK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn run_after_bulk_extraction_hook() {
+    AFTER_BULK_EXTRACTION_HOOK.with(|slot| {
+        if let Some(hook) = slot.borrow_mut().take() {
+            hook();
+        }
+    });
+}
+
 /// Extract all planned files upfront (parallel reads/hashing/parsing) without
 /// holding any write transaction. Used by the bulk-FTS path so the write lock
 /// is acquired only for persistence + FTS rebuild, never across extraction.
@@ -909,6 +927,8 @@ fn index_candidates(
         // text is dropped, keeping buffered outcomes memory-bounded.
         let mut outcomes =
             extract_all_planned(registry, integrations, files, existing, options, &planned)?;
+        #[cfg(test)]
+        run_after_bulk_extraction_hook();
         let has_persistable = outcomes.iter().any(|(_, outcome)| {
             matches!(
                 outcome,
@@ -1329,13 +1349,45 @@ mod tests {
             )
             .unwrap();
         }
-        let options = IndexOptions::new(root, tmp.db_path()).threads(1);
+        let options = IndexOptions::new(root, tmp.db_path()).threads(4);
+        let hook_ran = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let lock_free = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        {
+            let hook_ran = std::sync::Arc::clone(&hook_ran);
+            let lock_free = std::sync::Arc::clone(&lock_free);
+            let db_path = options.db_path.clone();
+            AFTER_BULK_EXTRACTION_HOOK.with(|slot| {
+                *slot.borrow_mut() = Some(Box::new(move || {
+                    hook_ran.store(true, std::sync::atomic::Ordering::SeqCst);
+                    let conn = rusqlite::Connection::open(&db_path).unwrap();
+                    conn.busy_timeout(std::time::Duration::from_millis(100))
+                        .unwrap();
+                    let wrote = conn.execute_batch(
+                        "BEGIN IMMEDIATE;\
+                         INSERT OR REPLACE INTO repo_metadata (key, value) \
+                         VALUES ('lock_probe', 'ok');\
+                         COMMIT;",
+                    );
+                    assert!(
+                        wrote.is_ok(),
+                        "bulk extraction must not hold a write lock: {wrote:?}"
+                    );
+                    lock_free.store(true, std::sync::atomic::Ordering::SeqCst);
+                }));
+            });
+        }
         let report = index_repository(&options).unwrap();
+        assert!(hook_ran.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(lock_free.load(std::sync::atomic::Ordering::SeqCst));
         assert_eq!(report.files_indexed, files);
         assert_eq!(report.files_failed, 0, "errors: {:?}", report.errors);
         assert_eq!(report.symbols_indexed, files);
 
         let store = Store::open(&options.db_path).unwrap();
+        assert_eq!(
+            store.get_repo_metadata("lock_probe").unwrap().as_deref(),
+            Some("ok")
+        );
         assert_eq!(
             store
                 .get_repo_metadata(trace_store::FTS_REBUILD_PENDING_KEY)
