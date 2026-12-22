@@ -8,14 +8,18 @@
 //! the TS pattern used lookbehind).
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use regex::Regex;
 use serde_json::Value;
 use trace_core::{ExtractedSymbol, ImportRef, Result, TraceError};
 
 /// Cache of compiled regexes for dynamically constructed patterns.
-static DYNAMIC_REGEX_CACHE: LazyLock<Mutex<HashMap<String, Regex>>> =
+///
+/// Stored behind an `Arc` so cache hits only bump a refcount: cloning a
+/// `regex::Regex` itself rebuilds its internal search pool, which made every
+/// cached lookup pay a fresh first-search cache build.
+static DYNAMIC_REGEX_CACHE: LazyLock<Mutex<HashMap<String, Arc<Regex>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// Cache of compiled regexes for literal patterns, keyed by pattern text.
@@ -40,7 +44,7 @@ pub(crate) fn static_regex(
 }
 
 /// Compile (or reuse) a regex for a dynamically constructed pattern.
-pub(crate) fn cached_regex(pattern: &str) -> std::result::Result<Regex, regex::Error> {
+pub(crate) fn cached_regex(pattern: &str) -> std::result::Result<Arc<Regex>, regex::Error> {
     // Bound retained regex programs for dynamically built patterns: the cache
     // is process-global and long-lived daemons keep it after indexing.
     const MAX_CACHED_PATTERNS: usize = 256;
@@ -48,16 +52,16 @@ pub(crate) fn cached_regex(pattern: &str) -> std::result::Result<Regex, regex::E
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some(re) = cache.get(pattern) {
-        return Ok(re.clone());
+        return Ok(Arc::clone(re));
     }
-    let re = Regex::new(pattern)?;
+    let re = Arc::new(Regex::new(pattern)?);
     if cache.len() >= MAX_CACHED_PATTERNS {
         // Patterns from input-derived names must not grow the cache forever;
         // clearing only drops cached compiled programs, never behavior.
         cache.clear();
         cache.shrink_to_fit();
     }
-    cache.insert(pattern.to_string(), re.clone());
+    cache.insert(pattern.to_string(), Arc::clone(&re));
     Ok(re)
 }
 
@@ -108,7 +112,7 @@ pub fn extract_signature(text: &str, max_len: usize) -> String {
     }
 }
 
-fn compile(pattern: &str) -> Result<Regex> {
+fn compile(pattern: &str) -> Result<Arc<Regex>> {
     cached_regex(pattern).map_err(|e| TraceError::Parse(format!("invalid regex {pattern:?}: {e}")))
 }
 
@@ -224,6 +228,7 @@ mod tests {
         let dynamic = format!("{}{}", "bar", r"\d+");
         let a = cached_regex(&dynamic).expect("valid dynamic regex");
         let b = cached_regex(&dynamic).expect("valid dynamic regex");
+        assert!(Arc::ptr_eq(&a, &b));
         assert!(a.is_match("bar7"));
         assert!(b.is_match("bar7"));
         assert!(cached_regex(r"(").is_err());
