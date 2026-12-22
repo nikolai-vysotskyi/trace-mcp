@@ -268,6 +268,12 @@ pub fn setup_project_for_init(
     force: bool,
 ) -> std::result::Result<(crate::commands::registry::RegistryEntry, bool), String> {
     let abs = normalize_abs(root);
+    let abs_str = abs.to_string_lossy().into_owned();
+    if let Some(reason) = dangerous_root_reason(&abs_str) {
+        return Err(format!(
+            "Refusing to register \"{abs_str}\" as a trace-mcp project: {reason}. Projects must point to a specific source directory, not a system or root path."
+        ));
+    }
     let existed = get_project(paths, &abs).is_some();
     if existed && !force {
         let entry = get_project(paths, &abs).unwrap();

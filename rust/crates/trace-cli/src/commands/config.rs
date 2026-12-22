@@ -12,6 +12,7 @@ use serde_json::{Map, Value};
 use super::jsonc::{
     self, insert_nested_prop_if_missing, insert_root_prop_if_missing, set_project_section,
 };
+use super::lock::acquire_named_lock;
 use super::paths::{atomic_write_string, ensure_global_dirs, read_to_string_if_exists, Paths};
 
 pub const DEFAULT_MAX_FILE_SIZE_BYTES: u64 = 1_048_576;
@@ -686,6 +687,7 @@ pub fn save_project_config(
     config: &Map<String, Value>,
 ) -> Result<(), String> {
     ensure_global_dirs(paths).map_err(|e| e.to_string())?;
+    let _guard = acquire_named_lock(paths, "global-config", "config-write", 3000);
     let text = read_global_config_text(paths)?;
     let abs_root = trace_core::normalize_abs(Path::new(project_root))
         .to_string_lossy()
@@ -718,6 +720,7 @@ pub fn save_project_config(
 
 /// Remove `projects[<root>]` from `.config.json` (JSONC-safe).
 pub fn remove_project_config(paths: &Paths, project_root: &str) -> Result<bool, String> {
+    let _guard = acquire_named_lock(paths, "global-config", "config-write", 3000);
     let Some(text) = read_to_string_if_exists(&paths.global_config_path) else {
         return Ok(false);
     };
@@ -743,6 +746,7 @@ pub struct MigrateResult {
 /// default template without overwriting existing values or comments.
 pub fn migrate_global_config(paths: &Paths) -> Result<MigrateResult, String> {
     ensure_global_dirs(paths).map_err(|e| e.to_string())?;
+    let _guard = acquire_named_lock(paths, "global-config", "config-write", 3000);
     let template_val =
         jsonc::parse_value(super::paths::DEFAULT_CONFIG_JSONC).map_err(|e| e.to_string())?;
     let Some(template) = template_val.as_object() else {
@@ -826,6 +830,9 @@ pub fn find_prunable_project_sections(paths: &Paths, registered_roots: &[String]
 
 /// Remove the given dead `projects[...]` sections from `.config.json`.
 pub fn prune_project_sections(paths: &Paths, roots: &[String]) -> Result<Vec<String>, String> {
+    let Some(_guard) = acquire_named_lock(paths, "global-config", "config-prune", 3000) else {
+        return Ok(Vec::new());
+    };
     let Some(mut text) = read_to_string_if_exists(&paths.global_config_path) else {
         return Ok(Vec::new());
     };

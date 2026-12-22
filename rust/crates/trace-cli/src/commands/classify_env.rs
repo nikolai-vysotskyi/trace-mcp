@@ -56,9 +56,11 @@ fn is_env_template(base: &str) -> bool {
 }
 
 fn detect_managed_emitter(head: &str) -> Option<String> {
-    let bytes = head.as_bytes();
-    let limit = bytes.len().min(512);
-    let sample = &head[..limit.min(head.len())];
+    let mut limit = head.len().min(512);
+    while limit > 0 && !head.is_char_boundary(limit) {
+        limit -= 1;
+    }
+    let sample = &head[..limit];
     for raw_line in sample.split('\n') {
         let line = raw_line.trim();
         if line.is_empty() {
@@ -168,5 +170,17 @@ mod tests {
         assert_eq!(not_env.tier, "not-env");
         let untrusted = classify_env_file(Path::new("/x/.env"), Some("# Managed by attacker\n"));
         assert_eq!(untrusted.tier, "user-secret");
+    }
+
+    #[test]
+    fn handles_multibyte_and_invalid_utf8_at_512_byte_scan_boundary() {
+        let mut head = "a".repeat(511);
+        head.push('é');
+        head.push_str(&"b".repeat(600));
+        let result = classify_env_file(Path::new("/x/.env"), Some(&head));
+        assert_eq!(result.tier, "user-secret");
+        let head_invalid = format!("{}é", "x".repeat(511));
+        let result = classify_env_file(Path::new("/x/.env"), Some(&head_invalid));
+        assert_eq!(result.tier, "user-secret");
     }
 }

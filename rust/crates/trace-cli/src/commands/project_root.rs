@@ -134,14 +134,13 @@ fn expand_env_root(raw: &str) -> PathBuf {
     trace_core::normalize_abs(&expanded)
 }
 
-/// Resolve the project root by marker walk-up (or env override). Mirrors TS
-/// `findProjectRoot`, also accepting `TRACE_PROJECT_ROOT` for CLI parity.
+/// Resolve the project root by marker walk-up (or `TRACE_MCP_REPO_ROOT`).
+/// Mirrors TS `findProjectRoot`; `TRACE_PROJECT_ROOT` is only honored by
+/// callers when no explicit path was supplied (index/helper defaults).
 pub fn find_project_root(paths: &Paths, from: &Path) -> Result<PathBuf, String> {
-    for var in ["TRACE_MCP_REPO_ROOT", "TRACE_PROJECT_ROOT"] {
-        if let Ok(raw) = std::env::var(var) {
-            if !raw.is_empty() {
-                return Ok(expand_env_root(&raw));
-            }
+    if let Ok(raw) = std::env::var("TRACE_MCP_REPO_ROOT") {
+        if !raw.is_empty() {
+            return Ok(expand_env_root(&raw));
         }
     }
     let original = from.to_string_lossy().into_owned();
@@ -290,10 +289,38 @@ const SYSTEM_DIRS: &[&str] = &[
     "/sys",
 ];
 
+fn strip_private(path: &Path) -> PathBuf {
+    let s = path.to_string_lossy();
+    if let Some(rest) = s.strip_prefix("/private/") {
+        PathBuf::from(format!("/{rest}"))
+    } else {
+        path.to_path_buf()
+    }
+}
+
+fn same_path_or_alias(a: &Path, b: &Path) -> bool {
+    let ca = trace_core::normalize_abs(a);
+    let cb = trace_core::normalize_abs(b);
+    ca == cb
+        || strip_private(&ca) == cb
+        || ca == strip_private(&cb)
+        || strip_private(&ca) == strip_private(&cb)
+}
+
 fn is_inside_or_equal(candidate: &Path, root: &Path) -> bool {
-    let c = trace_core::normalize_abs(candidate);
-    let r = trace_core::normalize_abs(root);
-    c == r || c.starts_with(&r)
+    let variants = |p: &Path| {
+        let norm = trace_core::normalize_abs(p);
+        let alt = strip_private(&norm);
+        if alt != norm {
+            vec![norm, alt]
+        } else {
+            vec![norm]
+        }
+    };
+    let cs = variants(candidate);
+    let rs = variants(root);
+    cs.iter()
+        .any(|c| rs.iter().any(|r| c == r || c.starts_with(r)))
 }
 
 /// Reason a root must not be indexed, or `None` when acceptable.
@@ -304,11 +331,11 @@ pub fn dangerous_root_reason(root: &str) -> Option<String> {
         return Some("filesystem root".to_string());
     }
     let user_home = trace_core::normalize_abs(&resolve_user_home());
-    if abs == user_home {
+    if same_path_or_alias(&abs, &user_home) {
         return Some("home directory".to_string());
     }
     let sys_tmp = trace_core::normalize_abs(&std::env::temp_dir());
-    if abs == sys_tmp {
+    if same_path_or_alias(&abs, &sys_tmp) {
         return Some("system directory".to_string());
     }
     if SYSTEM_DIRS.contains(&abs_str.as_str()) {

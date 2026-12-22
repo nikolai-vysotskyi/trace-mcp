@@ -13,6 +13,7 @@ use trace_core::Result;
 use super::config::{
     find_orphan_tmp_files_under_home, find_prunable_project_sections, prune_project_sections,
 };
+use super::holders::has_live_holder_or_unknown;
 use super::paths::{ensure_global_dirs, file_mtime_ms, fmt_bytes, short_path, Paths};
 use super::registry::{
     db_family_size_and_mtime, delete_db_family, find_ephemeral_projects, list_projects,
@@ -168,12 +169,15 @@ fn scan_index_dir(paths: &Paths, stale_roots: &BTreeSet<String>, ttl_days: i64) 
             .or_else(|| anchors.and_then(|list| list.first()))
             .map(|(root, _)| root.clone());
 
+        let held = !session && has_live_holder_or_unknown(&full, None);
         let category = if session {
             if mtime_ms < ttl_cutoff {
                 "session_expired"
             } else {
                 "session_active"
             }
+        } else if held {
+            "live"
         } else if anchors.is_none_or(|a| a.is_empty()) {
             "orphan_unregistered"
         } else if live_anchor.is_none() {
@@ -343,6 +347,10 @@ fn scan_orphan_holder_dirs(dir: &Path) -> Vec<(String, String)> {
         }
         let path = entry.path();
         if path.is_dir() {
+            let stem_path = dir.join(stem);
+            if has_live_holder_or_unknown(&stem_path, None) {
+                continue;
+            }
             out.push((path.to_string_lossy().into_owned(), name));
         }
     }

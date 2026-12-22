@@ -77,6 +77,7 @@ fn apply_agent_behavior(paths: &Paths, target: &str, dry_run: bool) -> Value {
             "detail": format!("Would set tools.agent_behavior = \"{target}\""),
         });
     }
+    let _guard = super::lock::acquire_named_lock(paths, "global-config", "agent-behavior", 3000);
     let text = read_to_string_if_exists(config_path)
         .unwrap_or_else(|| super::paths::DEFAULT_CONFIG_JSONC.to_string());
     let current = jsonc::parse_value(&text)

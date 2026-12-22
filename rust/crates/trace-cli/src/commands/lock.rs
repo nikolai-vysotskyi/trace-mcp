@@ -5,6 +5,7 @@
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
@@ -86,40 +87,95 @@ pub fn lock_name_for(paths: &Paths, project_root: &Path) -> PathBuf {
     paths.locks_dir.join(format!("{hash}-reindex.pid"))
 }
 
+fn try_claim(path: &Path, op: &str) -> Option<LockGuard> {
+    let payload = json!({
+        "pid": std::process::id(),
+        "started_at": std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0),
+        "hostname": hostname(),
+        "op": op,
+    });
+    let body = payload.to_string();
+    match OpenOptions::new().write(true).create_new(true).open(path) {
+        Ok(mut file) => {
+            let _ = file.write_all(body.as_bytes());
+            let _ = file.sync_all();
+            #[cfg(unix)]
+            super::paths::set_mode(path, 0o600);
+            Some(LockGuard {
+                path: path.to_path_buf(),
+            })
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+            if holder_alive(path) {
+                return None;
+            }
+            let _ = fs::remove_file(path);
+            match OpenOptions::new().write(true).create_new(true).open(path) {
+                Ok(mut file) => {
+                    let _ = file.write_all(body.as_bytes());
+                    let _ = file.sync_all();
+                    #[cfg(unix)]
+                    super::paths::set_mode(path, 0o600);
+                    Some(LockGuard {
+                        path: path.to_path_buf(),
+                    })
+                }
+                Err(_) => None,
+            }
+        }
+        Err(_) => None,
+    }
+}
+
 /// Try to acquire the reindex lock, reclaiming stale locks from dead PIDs.
 pub fn acquire_reindex_lock(paths: &Paths, project_root: &Path, op: &str) -> LockOutcome {
     let _ = ensure_global_dirs(paths);
     let _ = fs::create_dir_all(&paths.locks_dir);
     let path = lock_name_for(paths, project_root);
-
-    for _attempt in 0..2 {
-        let payload = json!({
-            "pid": std::process::id(),
-            "started_at": std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_millis() as u64)
-                .unwrap_or(0),
-            "hostname": hostname(),
-            "op": op,
-        });
-        let body = payload.to_string();
-        match OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(mut file) => {
-                let _ = file.write_all(body.as_bytes());
-                let _ = file.sync_all();
-                #[cfg(unix)]
-                super::paths::set_mode(&path, 0o600);
-                return LockOutcome::Acquired(LockGuard { path });
-            }
-            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
-                if holder_alive(&path) {
-                    return LockOutcome::Busy;
-                }
-                let _ = fs::remove_file(&path);
-                continue;
-            }
-            Err(_) => return LockOutcome::Busy,
-        }
+    match try_claim(&path, op) {
+        Some(guard) => LockOutcome::Acquired(guard),
+        None => LockOutcome::Busy,
     }
-    LockOutcome::Busy
+}
+
+/// Acquire a named pid lock under `locks/<name>.pid`, polling for up to
+/// `wait_ms` (mirrors TS `acquireLock`/`tryAcquireConfigLock`). Returns `None`
+/// when another live process still holds it after the wait.
+pub fn acquire_named_lock(paths: &Paths, name: &str, op: &str, wait_ms: u64) -> Option<LockGuard> {
+    let _ = ensure_global_dirs(paths);
+    let _ = fs::create_dir_all(&paths.locks_dir);
+    let path = paths.locks_dir.join(format!("{name}.pid"));
+    let deadline = Instant::now() + Duration::from_millis(wait_ms);
+    loop {
+        if let Some(guard) = try_claim(&path, op) {
+            return Some(guard);
+        }
+        if Instant::now() >= deadline {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use trace_testkit::TempDir;
+
+    #[test]
+    fn named_lock_serialises_and_releases() {
+        let tmp = TempDir::new("lock-test");
+        let paths = Paths::with_home(tmp.join("home"));
+        let guard = acquire_named_lock(&paths, "global-config", "test", 20).expect("first lock");
+        let lock_path = paths.locks_dir.join("global-config.pid");
+        assert!(lock_path.is_file());
+        assert!(acquire_named_lock(&paths, "global-config", "test-2", 60).is_none());
+        drop(guard);
+        assert!(!lock_path.exists());
+        let again = acquire_named_lock(&paths, "global-config", "test-3", 60).expect("reacquire");
+        drop(again);
+    }
 }

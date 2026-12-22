@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 use trace_core::{normalize_abs, Result, TraceError};
 
 use super::config::remove_project_config;
+use super::holders::has_live_holder_or_unknown;
 use super::paths::{short_path, Paths};
 use super::project_root::find_project_root;
 use super::registry::{
@@ -48,6 +49,13 @@ fn guarded_delete_db(
             db_deleted: false,
             db_kept: true,
             reason: Some(reason),
+        };
+    }
+    if has_live_holder_or_unknown(db, Some(self_root)) {
+        return DbDeleteOutcome {
+            db_deleted: false,
+            db_kept: true,
+            reason: Some("holder"),
         };
     }
     let (deleted, _) = delete_db_family(db);

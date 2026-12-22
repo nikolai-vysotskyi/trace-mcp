@@ -417,21 +417,435 @@ fn detect_codex(config_path: &Path, expected: &Value) -> (&'static str, Option<&
     ("up_to_date", None)
 }
 
-fn detect_hermes(config_path: &Path) -> (&'static str, Option<&'static str>) {
+fn leading_spaces(line: &str) -> usize {
+    line.bytes().take_while(|b| *b == b' ').count()
+}
+
+fn yaml_blank_or_comment(line: &str) -> bool {
+    let trimmed = line.trim();
+    trimmed.is_empty() || trimmed.starts_with('#')
+}
+
+fn yaml_scalar(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    if raw.starts_with('"') {
+        let bytes = raw.as_bytes();
+        let mut i = 1;
+        let mut escaped = false;
+        while i < bytes.len() {
+            let b = bytes[i];
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                let slice = &raw[..=i];
+                if let Ok(decoded) = serde_json::from_str::<String>(slice) {
+                    return Some(decoded);
+                }
+                break;
+            }
+            i += 1;
+        }
+        return Some(raw.trim_matches('"').to_string());
+    }
+    if let Some(rest) = raw.strip_prefix('\'') {
+        let end = rest.find('\'').unwrap_or(rest.len());
+        return Some(rest[..end].replace("''", "'"));
+    }
+    let value = if let Some(idx) = raw.find(" #") {
+        &raw[..idx]
+    } else {
+        raw
+    };
+    let value = value.trim();
+    if value.is_empty() {
+        None
+    } else {
+        Some(value.to_string())
+    }
+}
+
+fn parse_yaml_inline_list(raw: &str) -> Vec<String> {
+    let trimmed = raw.trim();
+    let inner = trimmed
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(trimmed);
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for ch in inner.chars() {
+        if let Some(q) = quote {
+            cur.push(ch);
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' && q == '"' {
+                escaped = true;
+            } else if ch == q {
+                quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '"' | '\'' => {
+                quote = Some(ch);
+                cur.push(ch);
+            }
+            ',' => {
+                if let Some(v) = yaml_scalar(&cur) {
+                    out.push(v);
+                }
+                cur.clear();
+            }
+            _ => cur.push(ch),
+        }
+    }
+    if let Some(v) = yaml_scalar(&cur) {
+        out.push(v);
+    }
+    out
+}
+
+#[derive(Debug, Clone)]
+struct HermesBlock {
+    key: String,
+    start: usize,
+    end: usize,
+}
+
+struct HermesScan {
+    header: Option<usize>,
+    end: usize,
+    entry_indent: usize,
+    inline_value: bool,
+    blocks: Vec<HermesBlock>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct HermesEntry {
+    command: Option<String>,
+    args: Vec<String>,
+    cwd: Option<String>,
+}
+
+fn scan_hermes(lines: &[String]) -> HermesScan {
+    let mut header: Option<usize> = None;
+    let mut inline_value = false;
+    for (idx, line) in lines.iter().enumerate() {
+        if leading_spaces(line) != 0 {
+            continue;
+        }
+        let trimmed = line.trim_end();
+        if let Some(rest) = trimmed.strip_prefix("mcp_servers:") {
+            header = Some(idx);
+            let rest = rest.trim();
+            inline_value = !rest.is_empty() && !rest.starts_with('#');
+            break;
+        }
+    }
+    let Some(header_idx) = header else {
+        return HermesScan {
+            header: None,
+            end: lines.len(),
+            entry_indent: 2,
+            inline_value: false,
+            blocks: Vec::new(),
+        };
+    };
+    if inline_value {
+        return HermesScan {
+            header,
+            end: header_idx + 1,
+            entry_indent: 2,
+            inline_value: true,
+            blocks: Vec::new(),
+        };
+    }
+    let mut end = lines.len();
+    for (idx, line) in lines.iter().enumerate().skip(header_idx + 1) {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if leading_spaces(line) == 0 {
+            end = idx;
+            break;
+        }
+    }
+    let mut entry_indent = 2usize;
+    for line in lines.iter().take(end).skip(header_idx + 1) {
+        if yaml_blank_or_comment(line) {
+            continue;
+        }
+        let ind = leading_spaces(line);
+        if ind > 0 {
+            entry_indent = ind;
+            break;
+        }
+    }
+    let mut blocks: Vec<HermesBlock> = Vec::new();
+    for (idx, line) in lines.iter().enumerate().take(end).skip(header_idx + 1) {
+        if yaml_blank_or_comment(line) {
+            continue;
+        }
+        let ind = leading_spaces(line);
+        if ind != entry_indent {
+            continue;
+        }
+        let trimmed = line.trim();
+        if trimmed.starts_with('-') {
+            continue;
+        }
+        if let Some((key_raw, _)) = trimmed.split_once(':') {
+            let key = yaml_scalar(key_raw).unwrap_or_else(|| key_raw.trim().to_string());
+            if let Some(prev) = blocks.last_mut() {
+                prev.end = idx;
+            }
+            blocks.push(HermesBlock {
+                key,
+                start: idx,
+                end,
+            });
+        }
+    }
+    if let Some(last) = blocks.last_mut() {
+        last.end = end;
+    }
+    HermesScan {
+        header,
+        end,
+        entry_indent,
+        inline_value: false,
+        blocks,
+    }
+}
+
+fn parse_hermes_entry(lines: &[String], block: &HermesBlock) -> HermesEntry {
+    let mut entry = HermesEntry::default();
+    let mut in_args = false;
+    let entry_indent = leading_spaces(&lines[block.start]);
+    for line in lines.iter().take(block.end).skip(block.start + 1) {
+        if yaml_blank_or_comment(line) {
+            continue;
+        }
+        let ind = leading_spaces(line);
+        if ind <= entry_indent {
+            break;
+        }
+        let trimmed = line.trim();
+        if let Some(item) = trimmed.strip_prefix('-') {
+            if in_args {
+                if let Some(v) = yaml_scalar(item) {
+                    entry.args.push(v);
+                }
+            }
+            continue;
+        }
+        let Some((key_raw, value_raw)) = trimmed.split_once(':') else {
+            continue;
+        };
+        let key = yaml_scalar(key_raw).unwrap_or_else(|| key_raw.trim().to_string());
+        match key.as_str() {
+            "command" => {
+                in_args = false;
+                entry.command = yaml_scalar(value_raw);
+            }
+            "cwd" => {
+                in_args = false;
+                entry.cwd = yaml_scalar(value_raw);
+            }
+            "args" => {
+                let value = value_raw.trim();
+                if value.starts_with('[') {
+                    entry.args = parse_yaml_inline_list(value);
+                    in_args = false;
+                } else {
+                    in_args = true;
+                }
+            }
+            _ => in_args = false,
+        }
+    }
+    entry
+}
+
+fn detect_hermes(config_path: &Path, expected: &Value) -> (&'static str, Option<&'static str>) {
     let Ok(raw) = fs::read_to_string(config_path) else {
         return ("missing", None);
     };
-    let has_trace = raw.lines().any(|l| l.trim_start().starts_with("trace:"));
-    let has_legacy = raw
-        .lines()
-        .any(|l| l.trim_start().starts_with("trace-mcp:"));
-    if has_legacy {
-        return ("stale", Some("legacy-key"));
+    let lines: Vec<String> = raw.split('\n').map(str::to_string).collect();
+    let scan = scan_hermes(&lines);
+    if scan.blocks.iter().any(|b| b.key == "trace-mcp") {
+        return ("stale", Some("fields"));
     }
-    if !has_trace {
+    let Some(trace) = scan.blocks.iter().find(|b| b.key == "trace") else {
         return ("missing", None);
+    };
+    let parsed = parse_hermes_entry(&lines, trace);
+    let expected_command = expected["command"].as_str().unwrap_or("");
+    let expected_args: Vec<String> = expected["args"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    let expected_cwd = expected["cwd"].as_str();
+    if parsed.command.as_deref() == Some(expected_command)
+        && parsed.args == expected_args
+        && parsed.cwd.as_deref() == expected_cwd
+    {
+        ("up_to_date", None)
+    } else {
+        ("stale", Some("fields"))
     }
-    ("up_to_date", None)
+}
+
+fn hermes_trace_lines(indent: usize, expected: &Value) -> Vec<String> {
+    let key_indent = " ".repeat(indent);
+    let field_indent = " ".repeat(indent + 2);
+    let item_indent = " ".repeat(indent + 4);
+    let quote = |s: &str| serde_json::to_string(s).unwrap_or_else(|_| format!("\"{s}\""));
+    let command = expected["command"].as_str().unwrap_or("");
+    let mut out = vec![format!("{key_indent}trace:")];
+    out.push(format!("{field_indent}command: {}", quote(command)));
+    let args: Vec<&str> = expected["args"]
+        .as_array()
+        .map(|arr| arr.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    if args.is_empty() {
+        out.push(format!("{field_indent}args: []"));
+    } else {
+        out.push(format!("{field_indent}args:"));
+        for arg in args {
+            out.push(format!("{item_indent}- {}", quote(arg)));
+        }
+    }
+    if let Some(cwd) = expected["cwd"].as_str() {
+        out.push(format!("{field_indent}cwd: {}", quote(cwd)));
+    }
+    out.push(format!("{field_indent}timeout: 180"));
+    out.push(format!("{field_indent}connect_timeout: 120"));
+    out
+}
+
+fn hermes_header_has_inline_value(line: &str) -> bool {
+    let trimmed = line.trim_end();
+    if let Some(rest) = trimmed.strip_prefix("mcp_servers:") {
+        let rest = rest.trim();
+        return !rest.is_empty() && !rest.starts_with('#');
+    }
+    false
+}
+
+/// Merge the trace entry into an existing `mcp_servers` YAML section,
+/// removing any legacy `trace-mcp` block whole (including child lines).
+fn write_hermes_entry(config_path: &Path, expected: &Value) -> std::result::Result<(), String> {
+    let raw = fs::read_to_string(config_path).unwrap_or_default();
+    let lines: Vec<String> = raw.split('\n').map(str::to_string).collect();
+    let scan = scan_hermes(&lines);
+    let trace_lines = hermes_trace_lines(
+        if scan.inline_value {
+            2
+        } else {
+            scan.entry_indent
+        },
+        expected,
+    );
+
+    let updated = if let Some(header) = scan.header {
+        let mut prefix: Vec<String> = lines[..=header].to_vec();
+        if hermes_header_has_inline_value(&prefix[header]) {
+            prefix[header] = "mcp_servers:".to_string();
+        }
+        let removed: Vec<(usize, usize)> = scan
+            .blocks
+            .iter()
+            .filter(|b| b.key == "trace" || b.key == "trace-mcp")
+            .map(|b| (b.start, b.end))
+            .collect();
+        let mut out = prefix;
+        let mut i = header + 1;
+        let end = scan.end.min(lines.len());
+        while i < end {
+            if let Some((_, block_end)) = removed.iter().find(|(start, _)| *start == i) {
+                i = *block_end;
+                continue;
+            }
+            out.push(lines[i].clone());
+            i += 1;
+        }
+        out.extend(trace_lines);
+        out.extend(lines[end..].iter().cloned());
+        out.join("\n")
+    } else {
+        let mut out = raw;
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
+        }
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out.push_str("mcp_servers:\n");
+        for line in trace_lines {
+            out.push_str(&line);
+            out.push('\n');
+        }
+        out
+    };
+
+    super::paths::atomic_write_string(config_path, &updated, None).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn remove_hermes_entries(config_path: &Path) -> std::result::Result<&'static str, String> {
+    let raw = fs::read_to_string(config_path).map_err(|e| e.to_string())?;
+    let lines: Vec<String> = raw.split('\n').map(str::to_string).collect();
+    let scan = scan_hermes(&lines);
+    let Some(header) = scan.header else {
+        return Ok("already_absent");
+    };
+    let removed: Vec<(usize, usize)> = scan
+        .blocks
+        .iter()
+        .filter(|b| b.key == "trace" || b.key == "trace-mcp")
+        .map(|b| (b.start, b.end))
+        .collect();
+    if removed.is_empty() {
+        return Ok("already_absent");
+    }
+    let end = scan.end.min(lines.len());
+    let mut retained: Vec<String> = Vec::new();
+    let mut i = header + 1;
+    while i < end {
+        if let Some((_, block_end)) = removed.iter().find(|(start, _)| *start == i) {
+            i = *block_end;
+            continue;
+        }
+        retained.push(lines[i].clone());
+        i += 1;
+    }
+    let has_content = retained.iter().any(|line| !yaml_blank_or_comment(line));
+    let mut out: Vec<String> = lines[..=header].to_vec();
+    if has_content {
+        if hermes_header_has_inline_value(&out[header]) {
+            out[header] = "mcp_servers:".to_string();
+        }
+        out.extend(retained);
+    } else {
+        out[header] = "mcp_servers: {}".to_string();
+    }
+    out.extend(lines[end..].iter().cloned());
+    super::paths::atomic_write_string(config_path, &out.join("\n"), None)
+        .map_err(|e| e.to_string())?;
+    Ok("removed")
 }
 
 fn detect_amp(config_path: &Path, expected: &Value) -> (&'static str, Option<&'static str>) {
@@ -566,7 +980,7 @@ fn detect_client_status(
     let expected = expected_entry(paths, client, project_root, scope);
     let (status, reason): (&'static str, Option<&'static str>) = match client {
         "codex" => detect_codex(&path, &expected),
-        "hermes" => detect_hermes(&path),
+        "hermes" => detect_hermes(&path, &expected),
         "amp" => detect_amp(&path, &expected),
         "zed" => detect_zed(&path, &expected),
         "opencode" => {
@@ -826,30 +1240,7 @@ fn write_client_entry(
     let expected = expected_entry(paths, client, project_root, scope);
     match client {
         "hermes" => {
-            let mut raw = fs::read_to_string(path).unwrap_or_default();
-            // Drop legacy key line, append our block if absent.
-            if raw.lines().any(|l| l.trim() == "trace-mcp:") {
-                raw = raw
-                    .lines()
-                    .filter(|l| l.trim() != "trace-mcp:")
-                    .collect::<Vec<_>>()
-                    .join("\n");
-            }
-            if !raw.lines().any(|l| l.trim() == "trace:") {
-                if !raw.is_empty() && !raw.ends_with('\n') {
-                    raw.push('\n');
-                }
-                raw.push_str("mcp_servers:\n  trace:\n");
-                raw.push_str(&format!(
-                    "    command: \"{}\"\n    args:\n      - \"serve\"\n",
-                    expected["command"].as_str().unwrap_or("")
-                ));
-                if let Some(cwd) = expected["cwd"].as_str() {
-                    raw.push_str(&format!("    cwd: \"{cwd}\"\n"));
-                }
-                raw.push_str("    timeout: 180\n    connect_timeout: 120\n");
-            }
-            atomic_write_string(path, &raw, None).map_err(|e| e.to_string())?;
+            write_hermes_entry(path, &expected)?;
         }
         "codex" => {
             let existing = fs::read_to_string(path).unwrap_or_default();
@@ -977,23 +1368,21 @@ fn remove_client_entry(
         return Ok("removed");
     }
     match client {
-        "hermes" | "codex" => {
+        "hermes" => {
+            return remove_hermes_entries(path);
+        }
+        "codex" => {
             let raw = fs::read_to_string(path).map_err(|e| e.to_string())?;
             let mut out_lines = Vec::new();
             let mut skipping = false;
             for line in raw.lines() {
                 let trimmed = line.trim();
-                if client == "codex" {
-                    if trimmed == "[mcp_servers.trace]" || trimmed == "[mcp_servers.trace-mcp]" {
-                        skipping = true;
-                        continue;
-                    }
-                    if skipping && trimmed.starts_with('[') {
-                        skipping = false;
-                    }
-                } else if trimmed == "trace:" || trimmed == "trace-mcp:" {
+                if trimmed == "[mcp_servers.trace]" || trimmed == "[mcp_servers.trace-mcp]" {
                     skipping = true;
                     continue;
+                }
+                if skipping && trimmed.starts_with('[') {
+                    skipping = false;
                 }
                 if !skipping {
                     out_lines.push(line);

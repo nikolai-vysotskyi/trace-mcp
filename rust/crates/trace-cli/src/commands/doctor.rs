@@ -257,9 +257,7 @@ fn version_drift(paths: &Paths) -> Value {
 
 fn diagnose_processes(paths: &Paths) -> Value {
     // Best-effort inventory via `ps`; failure is reported, never fatal.
-    let registered_pid: Option<i64> = fs::read_to_string(&paths.daemon_pid_path)
-        .ok()
-        .and_then(|raw| raw.lines().next().and_then(|l| l.trim().parse().ok()));
+    let registered_pid: Option<i64> = super::daemon::read_registered_daemon_pid(paths);
     if !cfg!(unix) {
         return json!({
             "processes": [],
@@ -647,12 +645,41 @@ fn registry_fix(paths: &Paths, registry: &Value, dry_run: bool) -> Value {
         .filter_map(|e| e["root"].as_str().map(str::to_string))
         .collect();
     let overlaps = registry["overlaps"].as_array().cloned().unwrap_or_default();
+    let unregistered_nested = registry["unregisteredNestedRepos"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
     let mut overlap_containers: Vec<String> = Vec::new();
+    let mut blocked_containers: Vec<Value> = Vec::new();
     for o in &overlaps {
-        if let Some(root) = o["ancestorRoot"].as_str() {
-            if !overlap_containers.iter().any(|r| r == root) {
-                overlap_containers.push(root.to_string());
-            }
+        let Some(root) = o["ancestorRoot"].as_str() else {
+            continue;
+        };
+        if overlap_containers.iter().any(|r| r == root)
+            || blocked_containers
+                .iter()
+                .any(|b| b["root"].as_str() == Some(root))
+        {
+            continue;
+        }
+        let orphaned_paths: Vec<Value> = unregistered_nested
+            .iter()
+            .filter(|nr| nr["parentRoot"].as_str() == Some(root))
+            .filter_map(|nr| {
+                nr["nestedRepoRoot"]
+                    .as_str()
+                    .map(|p| Value::String(p.to_string()))
+            })
+            .collect();
+        if !orphaned_paths.is_empty() {
+            let name = o["ancestorName"].as_str().unwrap_or(root);
+            blocked_containers.push(json!({
+                "root": root,
+                "name": name,
+                "orphanedPaths": orphaned_paths,
+            }));
+        } else {
+            overlap_containers.push(root.to_string());
         }
     }
     let ephemeral_roots: Vec<String> = registry["ephemeralProjects"]
@@ -667,7 +694,7 @@ fn registry_fix(paths: &Paths, registry: &Value, dry_run: bool) -> Value {
         return json!({
             "removedMissingRoots": missing_roots,
             "removedOverlapContainers": overlap_containers,
-            "blockedOverlapContainers": [],
+            "blockedOverlapContainers": blocked_containers,
             "removedEphemeralProjects": ephemeral_roots,
         });
     }
@@ -681,7 +708,7 @@ fn registry_fix(paths: &Paths, registry: &Value, dry_run: bool) -> Value {
     json!({
         "removedMissingRoots": removed_missing,
         "removedOverlapContainers": overlap_containers,
-        "blockedOverlapContainers": [],
+        "blockedOverlapContainers": blocked_containers,
         "removedEphemeralProjects": ephemeral_roots,
     })
 }
@@ -1023,6 +1050,25 @@ pub fn run(
         if let Some(arr) = state_fix["removedConfigSections"].as_array() {
             if !arr.is_empty() {
                 println!("  {} config section(s)", arr.len());
+            }
+        }
+        if let Some(blocked) = reg_fix["blockedOverlapContainers"].as_array() {
+            for entry in blocked {
+                println!(
+                    "  Left overlap container {} ({}) in place — unregistering would drop index coverage for:",
+                    entry["name"].as_str().unwrap_or(""),
+                    short_path(Path::new(entry["root"].as_str().unwrap_or("")))
+                );
+                for orphan in entry["orphanedPaths"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default()
+                {
+                    println!(
+                        "    at risk: {}",
+                        short_path(Path::new(orphan.as_str().unwrap_or("")))
+                    );
+                }
             }
         }
         for fix_result in &fixes {

@@ -97,6 +97,14 @@ fn physical(path: &Path) -> PathBuf {
     fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
+fn now_iso() -> String {
+    let out = Command::new("date")
+        .args(["-u", "+%Y-%m-%dT%H:%M:%S.000Z"])
+        .output()
+        .expect("date -u");
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
 #[test]
 fn config_discovery_precedence_and_validation() {
     let tmp = TempDir::new("wp-h-config");
@@ -388,6 +396,24 @@ fn classify_env_matches_contract_snapshot() {
         .into_owned();
     let out = run_in(&home, &home, &["classify-env", &missing]);
     assert_eq!(stdout_json(&out)["tier"], "template");
+
+    // Invalid UTF-8 / multibyte bytes around the 512-byte scan boundary must
+    // still produce JSON (no char-boundary panic).
+    let tmp = TempDir::new("wp-h-classify-bin");
+    let bin_home = make_home(&tmp);
+    let env_path = tmp.join(".env");
+    let mut bytes = vec![b'a'; 600];
+    bytes[511] = 0xff;
+    bytes[512] = 0xff;
+    bytes[513] = 0xc3;
+    fs::write(&env_path, bytes).unwrap();
+    let out = run_in(
+        &bin_home,
+        &bin_home,
+        &["classify-env", &env_path.to_string_lossy()],
+    );
+    assert!(out.status.success(), "stderr: {}", stderr_text(&out));
+    assert_eq!(stdout_json(&out)["tier"], "user-secret");
     assert_eq!(
         contract_path("wp_h_classify_env.json").file_name().unwrap(),
         "wp_h_classify_env.json"
@@ -545,6 +571,33 @@ fn add_list_status_remove_lifecycle() {
     assert_eq!(removed["dbDeleted"], false);
     assert_eq!(removed["dbKept"], true);
     assert!(kept_db.is_file());
+
+    // A live holder for another root keeps the DB even without sibling sharing.
+    let out = run_in(&home, &repo, &["add", ".", "--no-index", "--json"]);
+    assert!(out.status.success());
+    let added = stdout_json(&out);
+    let holder_db = PathBuf::from(added["project"]["dbPath"].as_str().unwrap());
+    let holders = PathBuf::from(format!("{}.holders", holder_db.to_string_lossy()));
+    fs::create_dir_all(&holders).unwrap();
+    fs::write(
+        holders.join("other.json"),
+        json!({
+            "pid": std::process::id(),
+            "root": "/tmp/another-root",
+            "startedAt": now_iso()
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let out = run_in(&home, &repo, &["remove", ".", "--json"]);
+    assert!(out.status.success(), "stderr: {}", stderr_text(&out));
+    let removed = stdout_json(&out);
+    assert_eq!(removed["status"], "removed");
+    assert_eq!(removed["dbDeleted"], false);
+    assert_eq!(removed["dbKept"], true);
+    assert_eq!(removed["dbShared"], true);
+    assert_eq!(removed["dbSharedReason"], "holder");
+    assert!(holder_db.is_file());
 }
 
 #[test]
@@ -565,6 +618,49 @@ fn prune_dry_run_and_apply() {
     let sidecar = index_dir.join("gone-0123456789ab.db-wal");
     fs::write(&sidecar, b"wal").unwrap();
 
+    // A DB held by a live holder marker for another root must be classified
+    // live and survive prune --apply.
+    let held = index_dir.join("held-111111111111.db");
+    fs::write(&held, b"helddb").unwrap();
+    let held_holders = index_dir.join("held-111111111111.db.holders");
+    fs::create_dir_all(&held_holders).unwrap();
+    fs::write(
+        held_holders.join("other.json"),
+        json!({
+            "pid": std::process::id(),
+            "root": "/tmp/other-root",
+            "startedAt": now_iso()
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    // Holders-only orphan dirs: dead holder is collectable, live holder protects.
+    let stale_holders = index_dir.join("stale-222222222222.db.holders");
+    fs::create_dir_all(&stale_holders).unwrap();
+    fs::write(
+        stale_holders.join("dead.json"),
+        json!({
+            "pid": 999999999999i64,
+            "root": "/tmp/dead-root",
+            "startedAt": now_iso()
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let live_holders = index_dir.join("live-333333333333.db.holders");
+    fs::create_dir_all(&live_holders).unwrap();
+    fs::write(
+        live_holders.join("live.json"),
+        json!({
+            "pid": std::process::id(),
+            "root": "/tmp/live-root",
+            "startedAt": now_iso()
+        })
+        .to_string(),
+    )
+    .unwrap();
+
     let out = run_in(&home, &home, &["prune", "--json"]);
     assert!(out.status.success(), "stderr: {}", stderr_text(&out));
     let dry = stdout_json(&out);
@@ -574,14 +670,31 @@ fn prune_dry_run_and_apply() {
         index_dir.to_string_lossy()
     );
     let candidates = dry["candidates"].as_array().unwrap();
-    assert_eq!(candidates.len(), 1);
-    assert_eq!(candidates[0]["category"], "orphan_unregistered");
-    assert_eq!(candidates[0]["basename"], "orphan-abcdef123456.db");
+    assert_eq!(candidates.len(), 2);
+    let orphan_candidate = candidates
+        .iter()
+        .find(|c| c["basename"] == "orphan-abcdef123456.db")
+        .expect("orphan candidate");
+    assert_eq!(orphan_candidate["category"], "orphan_unregistered");
+    let held_candidate = candidates
+        .iter()
+        .find(|c| c["basename"] == "held-111111111111.db")
+        .expect("held candidate");
+    assert_eq!(held_candidate["category"], "live");
     assert_eq!(dry["totals"]["orphan_unregistered"]["count"], 1);
+    assert_eq!(dry["totals"]["live"]["count"], 1);
     assert_eq!(dry["deleted"], json!([]));
     assert_eq!(dry["orphanSidecars"]["count"], 1);
+    let holder_dirs = dry["orphanHolderDirs"]["dirs"].as_array().unwrap();
+    assert_eq!(holder_dirs.len(), 1);
+    assert_eq!(
+        holder_dirs[0].as_str().unwrap(),
+        stale_holders.to_string_lossy()
+    );
     assert!(orphan.is_file(), "dry-run must not delete");
     assert!(sidecar.is_file(), "dry-run must not delete sidecars");
+    assert!(held.is_file());
+    assert!(held_holders.is_dir());
     for key in [
         "staleRegistryRoots",
         "removedRegistryRoots",
@@ -618,6 +731,13 @@ fn prune_dry_run_and_apply() {
         applied["orphanSidecars"]["deleted"],
         json!([sidecar.to_string_lossy()])
     );
+    assert!(held.is_file(), "live holder must protect the DB");
+    assert!(held_holders.is_dir(), "live holder dir must survive");
+    assert!(
+        !stale_holders.exists(),
+        "dead-holder orphan dir must be removed"
+    );
+    assert!(live_holders.is_dir(), "live-holder orphan dir must survive");
 
     // Stale registry roots are reported dry-run and removed with --apply.
     let repo = make_repo(&tmp);
@@ -631,8 +751,12 @@ fn prune_dry_run_and_apply() {
     let dry = stdout_json(&out);
     assert_eq!(dry["staleRegistryRoots"], json!([root.clone()]));
     assert_eq!(dry["removedRegistryRoots"], json!([]));
-    assert_eq!(
-        dry["candidates"][0]["category"], "orphan_missing_root",
+    assert!(
+        dry["candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["category"] == "orphan_missing_root"),
         "registered-but-missing-root DB must be classified as orphan_missing_root"
     );
     let out = run_in(&home, &home, &["prune", "--apply", "--json"]);
@@ -1048,6 +1172,61 @@ fn daemon_client_commands_and_serve_http_guards() {
     );
     assert_eq!(out.status.code(), Some(1));
     assert!(stderr_text(&out).contains("is not ported yet"));
+
+    // daemon stop verifies daemon.pid ownership (liveness + start token).
+    let make_sleeper = || {
+        Command::new("sleep")
+            .arg("30")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("spawn sleep")
+    };
+    // Wrong token -> PID reused by an unrelated process, must NOT be killed;
+    // the stale pid file is discarded.
+    let mut child = make_sleeper();
+    let pid_file = state.join("daemon.pid");
+    fs::write(
+        &pid_file,
+        format!("{}\nposix:definitely-wrong\n", child.id()),
+    )
+    .unwrap();
+    let out = run_in(&home, &home, &["daemon", "stop"]);
+    assert!(out.status.success());
+    assert!(!pid_file.exists(), "stale daemon.pid must be unlinked");
+    assert!(
+        child.try_wait().unwrap().is_none(),
+        "unrelated reused PID must not be signalled"
+    );
+    let _ = child.kill();
+    let _ = child.wait();
+
+    // Out-of-range PID in daemon.pid is ignored and cleaned up.
+    fs::write(&pid_file, "999999999999\n").unwrap();
+    let out = run_in(&home, &home, &["daemon", "stop"]);
+    assert!(out.status.success());
+    assert!(!pid_file.exists());
+
+    // Legacy token-less pid file is accepted by liveness and the process is
+    // signalled + daemon.pid removed.
+    let mut child = make_sleeper();
+    fs::write(&pid_file, format!("{}\n", child.id())).unwrap();
+    let out = run_in(&home, &home, &["daemon", "stop"]);
+    assert!(out.status.success());
+    assert!(!pid_file.exists());
+    let mut exited = false;
+    for _ in 0..100 {
+        if child.try_wait().unwrap().is_some() {
+            exited = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    if !exited {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    assert!(exited, "legacy daemon.pid process should receive SIGTERM");
 }
 
 #[test]
@@ -1193,6 +1372,39 @@ fn init_dry_run_and_config_migration() {
     let listed = stdout_json(&out);
     assert_eq!(listed.as_array().unwrap().len(), 1);
     assert_eq!(listed[0]["root"], phys2);
+
+    // --index refuses a dangerous root (home directory with a .git marker).
+    let tmp3 = TempDir::new("wp-h-init-danger");
+    let home3 = make_home(&tmp3);
+    fs::create_dir_all(home3.join(".git")).unwrap();
+    let out = run_in(
+        &home3,
+        &home3,
+        &[
+            "init",
+            "--yes",
+            "--json",
+            "--skip-mcp-client",
+            "--skip-hooks",
+            "--skip-app",
+            "--skip-claude-md",
+            "--index",
+        ],
+    );
+    assert!(out.status.success(), "stderr: {}", stderr_text(&out));
+    let ran = stdout_json(&out);
+    let steps = ran["steps"].as_array().unwrap();
+    let index_step = steps
+        .iter()
+        .find(|s| {
+            s["detail"]
+                .as_str()
+                .is_some_and(|d| d.contains("Refusing to register"))
+        })
+        .expect("dangerous root refusal step");
+    assert_eq!(index_step["action"], "skipped");
+    let out = run_in(&home3, &home3, &["list", "--json"]);
+    assert_eq!(stdout_json(&out), json!([]));
 }
 
 #[test]
@@ -1331,4 +1543,215 @@ fn savings_report_json_and_human() {
     let human = stdout_text(&run_in(&home, &home, &["savings"]));
     assert!(human.contains("Token savings since 2026-01-02"));
     assert!(human.contains("60% fewer input tokens"));
+}
+
+#[test]
+fn env_repo_root_does_not_hijack_explicit_directory() {
+    let tmp = TempDir::new("wp-h-env-scope");
+    let home = make_home(&tmp);
+    let repo_a = tmp.join("repo-a");
+    let repo_b = tmp.join("repo-b");
+    for (repo, name) in [(&repo_a, "a"), (&repo_b, "b")] {
+        fs::create_dir_all(repo.join("src")).unwrap();
+        fs::write(
+            repo.join("package.json"),
+            format!("{{\"name\":\"{name}\"}}\n"),
+        )
+        .unwrap();
+        fs::write(
+            repo.join("src/app.ts"),
+            "export function f() { return 1; }\n",
+        )
+        .unwrap();
+    }
+    let out = run_in(&home, &repo_a, &["add", ".", "--no-index", "--json"]);
+    assert!(out.status.success(), "stderr: {}", stderr_text(&out));
+    let out = run_in(&home, &repo_b, &["add", ".", "--no-index", "--json"]);
+    assert!(out.status.success(), "stderr: {}", stderr_text(&out));
+    let phys_a = physical(&repo_a).to_string_lossy().into_owned();
+    let phys_b = physical(&repo_b).to_string_lossy().into_owned();
+
+    // TRACE_PROJECT_ROOT is only a default for path-less invocations, never
+    // an override for an explicit directory (remove must target repo B).
+    let out = run_in_env(
+        &home,
+        &repo_b,
+        &["remove", ".", "--json"],
+        &[("TRACE_PROJECT_ROOT", &phys_a)],
+    );
+    assert!(out.status.success(), "stderr: {}", stderr_text(&out));
+    let removed = stdout_json(&out);
+    assert_eq!(removed["status"], "removed");
+    assert_eq!(removed["root"], phys_b);
+    let out = run_in(&home, &repo_a, &["list", "--json"]);
+    let listed = stdout_json(&out);
+    assert_eq!(listed.as_array().unwrap().len(), 1);
+    assert_eq!(listed[0]["root"], phys_a);
+}
+
+#[test]
+fn doctor_fix_blocks_overlap_container_with_unregistered_nested_repo() {
+    let tmp = TempDir::new("wp-h-doctor-overlap");
+    let home = make_home(&tmp);
+    let container = tmp.join("container");
+    let child = container.join("child");
+    let nested = container.join("nested");
+    for (dir, name) in [
+        (&container, "container"),
+        (&child, "child"),
+        (&nested, "nested"),
+    ] {
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(
+            dir.join("package.json"),
+            format!("{{\"name\":\"{name}\"}}\n"),
+        )
+        .unwrap();
+        fs::write(
+            dir.join("src/app.ts"),
+            "export function f() { return 1; }\n",
+        )
+        .unwrap();
+    }
+    let out = run_in(&home, &container, &["add", ".", "--no-index", "--json"]);
+    assert!(out.status.success(), "stderr: {}", stderr_text(&out));
+    let out = run_in(
+        &home,
+        &child,
+        &["add", ".", "--no-index", "--allow-overlap", "--json"],
+    );
+    assert!(out.status.success(), "stderr: {}", stderr_text(&out));
+    let container_root = physical(&container).to_string_lossy().into_owned();
+    let nested_root = physical(&nested).to_string_lossy().into_owned();
+
+    let out = run_in(&home, tmp.path(), &["doctor", "--json"]);
+    assert!(out.status.success(), "stderr: {}", stderr_text(&out));
+    let report = stdout_json(&out);
+    assert!(!report["registry"]["overlaps"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    assert!(report["registry"]["unregisteredNestedRepos"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|nr| nr["nestedRepoRoot"] == nested_root));
+
+    let out = run_in(&home, tmp.path(), &["doctor", "--fix", "--json"]);
+    assert!(out.status.success(), "stderr: {}", stderr_text(&out));
+    let fixed = stdout_json(&out);
+    let fix = &fixed["registryFix"];
+    assert_eq!(fix["removedOverlapContainers"], json!([]));
+    let blocked = fix["blockedOverlapContainers"].as_array().unwrap();
+    assert_eq!(blocked.len(), 1);
+    assert_eq!(blocked[0]["root"], container_root);
+    assert_eq!(blocked[0]["name"], "container");
+    assert_eq!(blocked[0]["orphanedPaths"], json!([nested_root]));
+    // The container must remain registered (coverage preserved).
+    let out = run_in(&home, tmp.path(), &["list", "--json"]);
+    let listed = stdout_json(&out);
+    assert!(listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["root"] == container_root));
+}
+
+#[test]
+fn clients_hermes_merges_yaml_section_and_detects_entry() {
+    let tmp = TempDir::new("wp-h-hermes");
+    let home = make_home(&tmp);
+    let hermes_dir = home.join(".hermes");
+    fs::create_dir_all(&hermes_dir).unwrap();
+    let config_path = hermes_dir.join("config.yaml");
+    fs::write(
+        &config_path,
+        "model: test\nmcp_servers:\n  other:\n    command: \"other-server\"\n    args:\n      - \"x\"\n  trace-mcp:\n    command: \"/old/bin/trace\"\n    args:\n      - \"serve\"\n",
+    )
+    .unwrap();
+
+    let out = run_in(
+        &home,
+        &home,
+        &["clients", "status", "--json", "--client", "hermes"],
+    );
+    assert!(out.status.success(), "stderr: {}", stderr_text(&out));
+    let row = &stdout_json(&out)["statuses"][0];
+    assert_eq!(row["client"], "hermes");
+    assert_eq!(row["status"], "stale");
+    assert_eq!(row["staleReason"], "fields");
+    assert_eq!(row["configPath"], config_path.to_string_lossy().to_string());
+    assert_eq!(row["pickup"], "restart-session");
+
+    let out = run_in(&home, &home, &["clients", "update", "--json", "hermes"]);
+    assert!(out.status.success(), "stderr: {}", stderr_text(&out));
+    let updated = stdout_json(&out);
+    assert_eq!(updated["steps"][0]["action"], "updated");
+    let text = fs::read_to_string(&config_path).unwrap();
+    assert_eq!(
+        text.lines().filter(|l| l.trim() == "mcp_servers:").count(),
+        1,
+        "single mcp_servers section expected:\n{text}"
+    );
+    assert!(text.contains("other:"), "existing server kept:\n{text}");
+    assert!(text.contains("other-server"), "{text}");
+    assert!(
+        !text.contains("/old/bin/trace"),
+        "legacy block removed whole:\n{text}"
+    );
+    assert!(!text.contains("trace-mcp:"), "legacy key removed:\n{text}");
+    assert!(text.contains("trace:"), "{text}");
+    assert!(text.contains("timeout: 180"), "{text}");
+    assert!(text.contains("connect_timeout: 120"), "{text}");
+    assert!(
+        text.contains("model: test"),
+        "other top-level keys kept:\n{text}"
+    );
+
+    let out = run_in(
+        &home,
+        &home,
+        &["clients", "status", "--json", "--client", "hermes"],
+    );
+    let row = &stdout_json(&out)["statuses"][0];
+    assert_eq!(row["status"], "up_to_date");
+    assert_eq!(row["configExists"], true);
+
+    // Disconnect removes trace and leaves other servers valid under one header.
+    let out = run_in(&home, &home, &["clients", "disconnect", "--json", "hermes"]);
+    assert!(out.status.success(), "stderr: {}", stderr_text(&out));
+    let removed = stdout_json(&out);
+    assert_eq!(removed["steps"][0]["action"], "removed");
+    let text = fs::read_to_string(&config_path).unwrap();
+    assert_eq!(
+        text.lines().filter(|l| l.trim() == "mcp_servers:").count(),
+        1,
+        "{text}"
+    );
+    assert!(text.contains("other:"), "{text}");
+    assert!(!text.contains("trace:"), "{text}");
+    let out = run_in(
+        &home,
+        &home,
+        &["clients", "status", "--json", "--client", "hermes"],
+    );
+    assert_eq!(stdout_json(&out)["statuses"][0]["status"], "missing");
+
+    // Update on a config without mcp_servers creates one section at EOF.
+    fs::write(&config_path, "model: solo\n").unwrap();
+    let out = run_in(&home, &home, &["clients", "update", "--json", "hermes"]);
+    assert!(out.status.success(), "stderr: {}", stderr_text(&out));
+    let text = fs::read_to_string(&config_path).unwrap();
+    assert_eq!(
+        text.lines().filter(|l| l.trim() == "mcp_servers:").count(),
+        1,
+        "{text}"
+    );
+    assert!(text.contains("trace:"), "{text}");
+    let out = run_in(
+        &home,
+        &home,
+        &["clients", "status", "--json", "--client", "hermes"],
+    );
+    assert_eq!(stdout_json(&out)["statuses"][0]["status"], "up_to_date");
 }

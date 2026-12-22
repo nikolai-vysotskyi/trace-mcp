@@ -217,6 +217,40 @@ pub struct Paths {
 }
 
 impl Paths {
+    /// Deterministic paths rooted at an explicit home (unit tests / isolated
+    /// helpers). Production resolves via [`Paths::resolve`].
+    #[cfg(test)]
+    pub fn with_home(home: PathBuf) -> Self {
+        let home = trace_core::normalize_abs(&home);
+        let index_dir = home.join("index");
+        let ephemeral_index_dir = index_dir.join("ephemeral");
+        Self {
+            index_dir: index_dir.clone(),
+            ephemeral_index_dir,
+            registry_path: home.join("registry.json"),
+            global_config_path: home.join(".config.json"),
+            status_dir: home.join("status"),
+            locks_dir: home.join("locks"),
+            sessions_dir: home.join("sessions"),
+            daemon_log_path: home.join("daemon.log"),
+            daemon_disabled_path: home.join("daemon.disabled"),
+            daemon_pid_path: home.join("daemon.pid"),
+            restart_marker_path: home.join("daemon-restart.marker"),
+            consent_path: home.join("consent.json"),
+            savings_path: home.join("savings.json"),
+            topology_db_path: home.join("topology.db"),
+            decisions_db_path: home.join("decisions.db"),
+            state_db_path: home.join("state.db"),
+            hook_stats_path: home.join("hook-stats.jsonl"),
+            session_fallbacks_path: home.join("session-fallbacks.jsonl"),
+            last_init_version_path: home.join("last_init_version.txt"),
+            launcher_env_path: home.join("launcher.env"),
+            launcher_bin_path: home.join("bin").join("trace"),
+            default_daemon_port: 3741,
+            home,
+        }
+    }
+
     pub fn resolve() -> Self {
         let home = resolve_state_home();
         let index_dir = home.join("index");

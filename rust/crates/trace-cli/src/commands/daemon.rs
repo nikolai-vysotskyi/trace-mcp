@@ -32,6 +32,115 @@ fn daemon_log_path(paths: &Paths, health: Option<&Value>, local: bool) -> Option
     Some(paths.daemon_log_path.to_string_lossy().into_owned())
 }
 
+fn valid_pid(pid: i64) -> bool {
+    (1..=i32::MAX as i64).contains(&pid)
+}
+
+fn daemon_pid_alive(pid: i64) -> bool {
+    if !valid_pid(pid) {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        let rc = unsafe { libc::kill(pid as libc::pid_t, 0) };
+        if rc == 0 {
+            return true;
+        }
+        let err = std::io::Error::last_os_error();
+        matches!(err.raw_os_error(), Some(code) if code == libc::EPERM)
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
+}
+
+/// Capture an opaque process-start token (Linux jiffies or POSIX `lstart`),
+/// mirroring `captureProcessStartToken` in `src/daemon/lifecycle.ts`.
+fn capture_process_start_token(pid: i64) -> Option<String> {
+    if !valid_pid(pid) {
+        return None;
+    }
+    if cfg!(target_os = "linux") {
+        let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        let close_paren = stat.rfind(')')?;
+        let fields: Vec<&str> = stat.get(close_paren + 2..)?.split_whitespace().collect();
+        let starttime = fields.get(19)?;
+        if starttime.is_empty() || !starttime.chars().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        return Some(format!("linux:{starttime}"));
+    }
+    if cfg!(target_os = "windows") {
+        return None;
+    }
+    let out = std::process::Command::new("ps")
+        .args(["-p", &pid.to_string(), "-o", "lstart="])
+        .env("LC_ALL", "C")
+        .env("LANG", "C")
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if text.is_empty() {
+        None
+    } else {
+        Some(format!("posix:{text}"))
+    }
+}
+
+struct ParsedPidFile {
+    pid: i64,
+    token: Option<String>,
+}
+
+fn parse_pid_file(content: &str) -> Option<ParsedPidFile> {
+    let mut lines = content.lines();
+    let first = lines.next()?.trim();
+    let pid = first.parse::<i64>().ok()?;
+    if !valid_pid(pid) {
+        return None;
+    }
+    let token = lines
+        .next()
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(str::to_string);
+    Some(ParsedPidFile { pid, token })
+}
+
+/// Verify daemon.pid ownership (liveness + recorded start-token match), or
+/// return None and discard the stale/reused file. Mirrors
+/// `verifyPidFileOwnership` + `readDaemonPid`.
+fn read_owned_daemon_pid(path: &Path) -> Option<i64> {
+    let raw = fs::read_to_string(path).ok()?;
+    let Some(parsed) = parse_pid_file(&raw) else {
+        let _ = fs::remove_file(path);
+        return None;
+    };
+    if !daemon_pid_alive(parsed.pid) {
+        let _ = fs::remove_file(path);
+        return None;
+    }
+    if let Some(recorded) = &parsed.token {
+        if let Some(current) = capture_process_start_token(parsed.pid) {
+            if &current != recorded {
+                let _ = fs::remove_file(path);
+                return None;
+            }
+        }
+    }
+    Some(parsed.pid)
+}
+
+/// PID named by daemon.pid without ownership verification (doctor inventory).
+pub fn read_registered_daemon_pid(paths: &Paths) -> Option<i64> {
+    let raw = fs::read_to_string(&paths.daemon_pid_path).ok()?;
+    parse_pid_file(&raw).map(|p| p.pid)
+}
+
 pub fn run_status(paths: &Paths, port_raw: &str) -> Result<i32> {
     let port = parse_port(port_raw, paths.default_daemon_port);
     let health = health(port);
@@ -416,19 +525,16 @@ pub fn run_start(paths: &Paths, port_raw: &str) -> Result<i32> {
 pub fn run_stop(paths: &Paths) -> Result<i32> {
     let _ = ensure_global_dirs(paths);
     let mut stopped = 0usize;
-    if let Ok(raw) = fs::read_to_string(&paths.daemon_pid_path) {
-        if let Some(first) = raw.lines().next() {
-            if let Ok(pid) = first.trim().parse::<i64>() {
-                if pid > 0 {
-                    #[cfg(unix)]
-                    unsafe {
-                        if libc::kill(pid as libc::pid_t, libc::SIGTERM) == 0 {
-                            stopped += 1;
-                        }
-                    }
-                }
+    if let Some(pid) = read_owned_daemon_pid(&paths.daemon_pid_path) {
+        #[cfg(unix)]
+        unsafe {
+            if libc::kill(pid as libc::pid_t, libc::SIGTERM) == 0 {
+                stopped += 1;
             }
         }
+        // Ownership verified (or no token to compare): drop the registration
+        // after signalling, mirroring TS stopDaemonByPid.
+        let _ = fs::remove_file(&paths.daemon_pid_path);
     }
     let _ = fs::write(&paths.daemon_disabled_path, b"");
     let _ = stopped;
