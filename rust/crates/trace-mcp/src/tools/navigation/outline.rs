@@ -25,6 +25,18 @@ const TS_FUNCTION_NODE_TYPES: &[&str] = &[
     "generator_function",
     "generator_function_declaration",
 ];
+const PY_FUNCTION_NODE_TYPES: &[&str] = &["function_definition", "lambda"];
+const GO_FUNCTION_NODE_TYPES: &[&str] =
+    &["function_declaration", "method_declaration", "func_literal"];
+
+fn function_node_types_for(language: &str) -> Option<&'static [&'static str]> {
+    match language {
+        "typescript" | "javascript" | "tsx" | "jsx" => Some(TS_FUNCTION_NODE_TYPES),
+        "python" => Some(PY_FUNCTION_NODE_TYPES),
+        "go" => Some(GO_FUNCTION_NODE_TYPES),
+        _ => None,
+    }
+}
 
 pub struct GetOutlineTool;
 
@@ -127,7 +139,7 @@ impl Tool for GetOutlineTool {
                 let Some(language) = file.language.as_deref() else {
                     continue;
                 };
-                if !matches!(language, "typescript" | "javascript" | "tsx" | "jsx") {
+                if function_node_types_for(language).is_none() {
                     continue;
                 }
                 let nested_rows = extract_nested_rows(
@@ -266,6 +278,8 @@ fn ts_language_for(language: &str, file_path: &str) -> Option<tree_sitter::Langu
         "typescript" => Some(tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into()),
         "tsx" => Some(tree_sitter_typescript::LANGUAGE_TSX.into()),
         "javascript" | "jsx" => Some(tree_sitter_javascript::LANGUAGE.into()),
+        "python" => Some(tree_sitter_python::LANGUAGE.into()),
+        "go" => Some(tree_sitter_go::LANGUAGE.into()),
         _ => None,
     }
 }
@@ -281,6 +295,9 @@ fn extract_nested_rows(
     parsed: &mut Option<(String, Tree)>,
 ) -> Vec<OutlineRow> {
     let Some(ts_language) = ts_language_for(language, &file.path) else {
+        return Vec::new();
+    };
+    let Some(func_types) = function_node_types_for(language) else {
         return Vec::new();
     };
     if parsed.is_none() {
@@ -316,6 +333,7 @@ fn extract_nested_rows(
     collect_nested(
         parent_node,
         source,
+        func_types,
         parent_line_start,
         parent_line_end,
         MAX_NESTING_DEPTH,
@@ -378,6 +396,7 @@ fn line_byte_range(source: &str, line_start: i64, line_end: i64) -> Option<(usiz
 fn collect_nested(
     node: Node<'_>,
     source: &str,
+    func_types: &[&str],
     parent_line_start: i64,
     parent_line_end: i64,
     max_depth: usize,
@@ -392,13 +411,14 @@ fn collect_nested(
             continue;
         };
         let kind = child.kind();
-        if TS_FUNCTION_NODE_TYPES.contains(&kind) {
+        if func_types.contains(&kind) {
             let line_start = child.start_position().row as i64 + 1;
             let line_end = child.end_position().row as i64 + 1;
             if line_start == parent_line_start && line_end == parent_line_end {
                 collect_nested(
                     child,
                     source,
+                    func_types,
                     parent_line_start,
                     parent_line_end,
                     max_depth,
@@ -419,6 +439,7 @@ fn collect_nested(
                 collect_nested(
                     child,
                     source,
+                    func_types,
                     parent_line_start,
                     parent_line_end,
                     max_depth,
@@ -430,6 +451,7 @@ fn collect_nested(
             collect_nested(
                 child,
                 source,
+                func_types,
                 parent_line_start,
                 parent_line_end,
                 max_depth,

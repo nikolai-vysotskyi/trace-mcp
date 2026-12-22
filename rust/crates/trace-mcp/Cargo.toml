@@ -15,6 +15,8 @@ sha2.workspace = true
 tree-sitter.workspace = true
 tree-sitter-typescript.workspace = true
 tree-sitter-javascript.workspace = true
+tree-sitter-python.workspace = true
+tree-sitter-go.workspace = true
 
 [dev-dependencies]
 trace-parse = { path = "../trace-parse" }

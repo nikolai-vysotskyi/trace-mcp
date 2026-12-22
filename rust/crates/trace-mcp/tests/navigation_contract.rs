@@ -185,6 +185,71 @@ fn get_outline_nested_expansion_and_suffix_resolution() {
 // ── get_symbol ──────────────────────────────────────────────────────────────
 
 #[test]
+fn get_outline_nested_expands_python_and_go_functions() {
+    let tmp = TempDir::from_fixture("nav-outline-pygo", "wp-c");
+    let mut py = String::from(
+        "def process_items(items):\n    def inner(x):\n        return x + 1\n    total = 0\n",
+    );
+    for i in 0..110 {
+        py.push_str(&format!("    # padding {i}\n"));
+    }
+    py.push_str("    return total\n");
+    write_file(tmp.path(), "src/batch.py", &py);
+
+    let mut go = String::from(
+        "package main\n\nfunc processGo(items []int) int {\n\tinner := func(x int) int {\n\t\treturn x + 1\n\t}\n\ttotal := 0\n",
+    );
+    for i in 0..110 {
+        go.push_str(&format!("\t// padding {i}\n"));
+    }
+    go.push_str("\treturn total\n}\n");
+    write_file(tmp.path(), "src/batch.go", &go);
+
+    let options = IndexOptions::new(tmp.path(), tmp.db_path());
+    index_repository(&options).unwrap();
+    let server = Server::new(tmp.path(), tmp.db_path()).unwrap();
+
+    let (is_error, py_outline) = call_tool(
+        &server,
+        "get_outline",
+        json!({ "path": "src/batch.py", "nested": true }),
+    );
+    assert!(!is_error, "{py_outline}");
+    let py_rows = py_outline["symbols"].as_array().unwrap();
+    let py_parent = py_rows
+        .iter()
+        .find(|r| r["name"] == "process_items")
+        .expect("python parent");
+    let py_parent_id = py_parent["symbolId"].as_str().unwrap();
+    assert!(
+        py_rows.iter().any(|r| r["name"] == "inner"
+            && r["kind"] == "function"
+            && r["depth"] == 1
+            && r["parentId"] == py_parent_id),
+        "missing nested python function: {py_outline}"
+    );
+
+    let (is_error, go_outline) = call_tool(
+        &server,
+        "get_outline",
+        json!({ "path": "src/batch.go", "nested": true }),
+    );
+    assert!(!is_error, "{go_outline}");
+    let go_rows = go_outline["symbols"].as_array().unwrap();
+    let go_parent = go_rows
+        .iter()
+        .find(|r| r["name"] == "processGo")
+        .expect("go parent");
+    let go_parent_id = go_parent["symbolId"].as_str().unwrap();
+    assert!(
+        go_rows.iter().any(|r| r["kind"] == "function_expression"
+            && r["depth"] == 1
+            && r["parentId"] == go_parent_id),
+        "missing nested go func literal: {go_outline}"
+    );
+}
+
+#[test]
 fn get_symbol_flexible_lookup_and_contract() {
     let (tmp, server) = index_and_server("nav-symbol");
     let symbol_id = "src/auth.ts::AuthService::login#method";
