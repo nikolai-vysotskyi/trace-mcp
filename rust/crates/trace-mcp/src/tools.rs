@@ -14,9 +14,11 @@
 pub mod family_framework;
 pub mod family_memory;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::OnceLock;
 
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value};
 
 use trace_core::{Result, TraceError};
 use trace_store::Store;
@@ -65,9 +67,89 @@ pub trait Tool: Send + Sync {
     }
 }
 
+/// A registered tool plus lazily cached, immutable metadata.
+///
+/// Registration stays cheap (no schemas are parsed until the session first
+/// asks for `tools/list` or `load_tools`), while repeated list requests reuse
+/// the same metadata instead of re-running `input_schema()`/`annotations()`.
+struct RegisteredTool {
+    tool: Box<dyn Tool>,
+    name: &'static str,
+    description: &'static str,
+    supports_toon: bool,
+    schema: OnceLock<Value>,
+    annotations: OnceLock<Value>,
+    entry: OnceLock<Value>,
+}
+
+impl RegisteredTool {
+    fn new(tool: Box<dyn Tool>) -> Self {
+        let name = tool.name();
+        let description = tool.description();
+        let supports_toon = tool.supports_toon();
+        Self {
+            tool,
+            name,
+            description,
+            supports_toon,
+            schema: OnceLock::new(),
+            annotations: OnceLock::new(),
+            entry: OnceLock::new(),
+        }
+    }
+
+    fn schema(&self) -> &Value {
+        self.schema.get_or_init(|| self.tool.input_schema())
+    }
+
+    fn annotations(&self) -> &Value {
+        self.annotations.get_or_init(|| {
+            self.tool
+                .annotations()
+                .unwrap_or_else(|| crate::annotations::annotations_for(self.name))
+        })
+    }
+
+    /// One `tools/list` entry: metadata, annotations and the always-load stamp.
+    fn entry(&self) -> &Value {
+        self.entry.get_or_init(|| {
+            let mut entry = Map::new();
+            entry.insert("name".into(), Value::String(self.name.to_string()));
+            entry.insert(
+                "description".into(),
+                Value::String(self.description.to_string()),
+            );
+            entry.insert("inputSchema".into(), self.schema().clone());
+            entry.insert("annotations".into(), self.annotations().clone());
+            if crate::presets::is_always_load_tool(self.name) {
+                let mut meta = Map::with_capacity(1);
+                meta.insert("anthropic/alwaysLoad".into(), Value::Bool(true));
+                entry.insert("_meta".into(), Value::Object(meta));
+            }
+            Value::Object(entry)
+        })
+    }
+
+    /// `load_tools` entry in its response `tools` array (`input_schema` is
+    /// snake_case there, matching TS `runLoadTools`).
+    fn descriptor(&self) -> Value {
+        let mut descriptor = Map::with_capacity(3);
+        descriptor.insert("name".into(), Value::String(self.name.to_string()));
+        descriptor.insert(
+            "description".into(),
+            Value::String(self.description.to_string()),
+        );
+        descriptor.insert("input_schema".into(), self.schema().clone());
+        Value::Object(descriptor)
+    }
+}
+
 /// Ordered registry of available tools. `tools/list` preserves this order.
 pub struct ToolRegistry {
-    tools: Vec<Box<dyn Tool>>,
+    tools: Vec<RegisteredTool>,
+    index: HashMap<&'static str, usize>,
+    names: Vec<&'static str>,
+    tools_list_cache: OnceLock<Value>,
 }
 
 impl Default for ToolRegistry {
@@ -77,24 +159,36 @@ impl Default for ToolRegistry {
 }
 
 impl ToolRegistry {
+    fn empty() -> Self {
+        Self {
+            tools: Vec::new(),
+            index: HashMap::new(),
+            names: Vec::new(),
+            tools_list_cache: OnceLock::new(),
+        }
+    }
+
     /// Registry with the tools ported so far. Order is append-only and
     /// preserved by `tools/list`.
     pub fn with_builtin() -> Self {
-        let mut registry = Self {
-            tools: vec![
-                Box::new(GetOutlineTool),
-                Box::new(GetSymbolTool),
-                Box::new(SearchTool),
-                Box::new(GetRelatedSymbolsTool),
-                Box::new(GetChangeImpactTool),
-                Box::new(GetContextBundleTool),
-                Box::new(GetTaskContextTool),
-                Box::new(GetChangedSymbolsTool),
-                Box::new(GetTypeHierarchyTool),
-                Box::new(GetImplementationsTool),
-            ],
-        };
-        registry.tools.extend(family_memory::builtin_tools());
+        let mut registry = Self::empty();
+        for tool in [
+            Box::new(GetOutlineTool) as Box<dyn Tool>,
+            Box::new(GetSymbolTool),
+            Box::new(SearchTool),
+            Box::new(GetRelatedSymbolsTool),
+            Box::new(GetChangeImpactTool),
+            Box::new(GetContextBundleTool),
+            Box::new(GetTaskContextTool),
+            Box::new(GetChangedSymbolsTool),
+            Box::new(GetTypeHierarchyTool),
+            Box::new(GetImplementationsTool),
+        ] {
+            registry.register(tool);
+        }
+        for tool in family_memory::builtin_tools() {
+            registry.register(tool);
+        }
         crate::tools::family_framework::register(&mut registry);
         family_core::register(&mut registry);
         family_analysis::register(&mut registry);
@@ -102,40 +196,66 @@ impl ToolRegistry {
     }
 
     pub fn register(&mut self, tool: Box<dyn Tool>) {
-        self.tools.push(tool);
+        let registered = RegisteredTool::new(tool);
+        let index = self.tools.len();
+        // Preserve first-registration-wins lookup semantics on duplicate names.
+        self.index.entry(registered.name).or_insert(index);
+        self.names.push(registered.name);
+        self.tools.push(registered);
+        // Invalidate the cached full list; it is rebuilt lazily on demand.
+        self.tools_list_cache = OnceLock::new();
     }
 
     pub fn get(&self, name: &str) -> Option<&dyn Tool> {
-        self.tools
-            .iter()
-            .find(|t| t.name() == name)
-            .map(|t| t.as_ref())
+        self.index
+            .get(name)
+            .map(|&index| self.tools[index].tool.as_ref())
     }
 
     pub fn names(&self) -> Vec<&'static str> {
-        self.tools.iter().map(|t| t.name()).collect()
+        self.names.clone()
+    }
+
+    /// Borrowed view of registered names (avoids allocating on hot paths).
+    pub fn names_slice(&self) -> &[&'static str] {
+        &self.names
+    }
+
+    /// Whether the named tool encodes `output_format: "toon"`.
+    pub fn supports_toon(&self, name: &str) -> bool {
+        self.index
+            .get(name)
+            .map(|&index| self.tools[index].supports_toon)
+            .unwrap_or(false)
     }
 
     /// One `tools/list` entry: metadata, annotations and the always-load stamp.
     pub fn tool_entry(&self, tool: &dyn Tool) -> Value {
-        let mut entry = Map::new();
-        entry.insert("name".into(), json!(tool.name()));
-        entry.insert("description".into(), json!(tool.description()));
-        entry.insert("inputSchema".into(), tool.input_schema());
-        entry.insert(
-            "annotations".into(),
-            tool.annotations()
-                .unwrap_or_else(|| crate::annotations::annotations_for(tool.name())),
-        );
-        if crate::presets::is_always_load_tool(tool.name()) {
-            entry.insert("_meta".into(), json!({ "anthropic/alwaysLoad": true }));
+        if let Some(&index) = self.index.get(tool.name()) {
+            let registered = &self.tools[index];
+            if std::ptr::eq(registered.tool.as_ref(), tool) {
+                return registered.entry().clone();
+            }
         }
-        Value::Object(entry)
+        let schema = tool.input_schema();
+        let annotations = tool
+            .annotations()
+            .unwrap_or_else(|| crate::annotations::annotations_for(tool.name()));
+        build_tool_entry(tool.name(), tool.description(), schema, annotations)
     }
 
     /// `tools/list` result payload (all registered tools).
     pub fn tools_list(&self) -> Value {
-        self.tools_list_filtered(|_| true)
+        self.tools_list_cache
+            .get_or_init(|| {
+                let tools: Vec<Value> = self
+                    .tools
+                    .iter()
+                    .map(|registered| registered.entry().clone())
+                    .collect();
+                tools_payload(tools)
+            })
+            .clone()
     }
 
     /// `tools/list` result payload filtered to the session's advertised surface.
@@ -143,21 +263,17 @@ impl ToolRegistry {
         let tools: Vec<Value> = self
             .tools
             .iter()
-            .filter(|tool| filter(tool.name()))
-            .map(|tool| self.tool_entry(tool.as_ref()))
+            .filter(|registered| filter(registered.name))
+            .map(|registered| registered.entry().clone())
             .collect();
-        json!({ "tools": tools })
+        tools_payload(tools)
     }
 
     /// `load_tools` entry in its response `tools` array (`input_schema` is
     /// snake_case there, matching TS `runLoadTools`).
     pub fn load_tools_descriptor(&self, name: &str) -> Option<Value> {
-        let tool = self.get(name)?;
-        Some(json!({
-            "name": tool.name(),
-            "description": tool.description(),
-            "input_schema": tool.input_schema(),
-        }))
+        let index = *self.index.get(name)?;
+        Some(self.tools[index].descriptor())
     }
 
     /// Dispatch a `tools/call` invocation to the named tool.
@@ -172,4 +288,24 @@ impl ToolRegistry {
         }
         tool.call(ctx, args)
     }
+}
+
+fn tools_payload(tools: Vec<Value>) -> Value {
+    let mut payload = Map::with_capacity(1);
+    payload.insert("tools".into(), Value::Array(tools));
+    Value::Object(payload)
+}
+
+fn build_tool_entry(name: &str, description: &str, schema: Value, annotations: Value) -> Value {
+    let mut entry = Map::new();
+    entry.insert("name".into(), Value::String(name.to_string()));
+    entry.insert("description".into(), Value::String(description.to_string()));
+    entry.insert("inputSchema".into(), schema);
+    entry.insert("annotations".into(), annotations);
+    if crate::presets::is_always_load_tool(name) {
+        let mut meta = Map::with_capacity(1);
+        meta.insert("anthropic/alwaysLoad".into(), Value::Bool(true));
+        entry.insert("_meta".into(), Value::Object(meta));
+    }
+    Value::Object(entry)
 }
