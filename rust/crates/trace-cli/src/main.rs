@@ -54,7 +54,7 @@ struct Cli {
 enum Commands {
     /// Start MCP server (stdio transport; also the default command)
     Serve(ServeArgs),
-    /// Start MCP server (HTTP/SSE daemon transport — not ported yet, WP-I)
+    /// Start MCP server (HTTP/SSE daemon transport, indexes all registered projects)
     ServeHttp(ServeHttpArgs),
     /// Index a project directory
     Index(IndexArgs),
@@ -173,7 +173,7 @@ struct ServeArgs {
 
 #[derive(Args, Debug)]
 struct ServeHttpArgs {
-    /// Port to listen on
+    /// Port to listen on (default: $TRACE_MCP_DAEMON_PORT or 3741)
     #[arg(short = 'p', long)]
     port: Option<String>,
     /// Host to bind to
@@ -182,7 +182,7 @@ struct ServeHttpArgs {
     /// Permit a non-loopback --host (the daemon is unauthenticated)
     #[arg(long)]
     allow_remote: bool,
-    /// Tool preset for direct HTTP clients
+    /// Tool preset for clients that connect directly over HTTP
     #[arg(long)]
     preset: Option<String>,
 }
@@ -545,10 +545,12 @@ fn run(cli: Cli) -> Result<i32> {
     match command {
         Commands::Serve(args) => {
             if args.http {
-                return Err(trace_core::TraceError::Unsupported(
-                    "`trace serve --http` (long-running HTTP daemon) is not ported yet; use `--stdio` (serve-http belongs to WP-I)"
-                        .into(),
-                ));
+                return commands::daemon::run_serve_http(
+                    paths.default_daemon_port,
+                    "127.0.0.1",
+                    false,
+                    args.preset.clone(),
+                );
             }
             commands::run_serve_stdio(args.root, args.db, args.preset)
         }
@@ -557,8 +559,7 @@ fn run(cli: Cli) -> Result<i32> {
             let port: u16 = port_raw.trim().parse().map_err(|_| {
                 trace_core::TraceError::InvalidInput(format!("Invalid --port: {port_raw}"))
             })?;
-            let _ = args.preset;
-            commands::daemon::run_serve_http(port, &args.host, args.allow_remote)
+            commands::daemon::run_serve_http(port, &args.host, args.allow_remote, args.preset)
         }
         Commands::Index(args) => {
             commands::index_cmd::run_index(&paths, args.path, args.db, args.force, args.json)

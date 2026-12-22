@@ -1,0 +1,1122 @@
+// Copyright (c) 2026 Nikolai Vysotskyi. MIT licensed; see LICENSE.
+
+//! REST + SSE route handlers for the daemon MVP contract.
+//!
+//! Implemented P0 surface (see `docs/rust-daemon.md`):
+//! `GET /health`, `GET/POST/DELETE /api/projects`,
+//! `POST /api/projects/reindex`, `POST /api/projects/reindex-file`,
+//! `GET/POST/PATCH/DELETE /api/clients`, `GET /api/events` (SSE).
+//! Every other route is documented as post-MVP and answered with an empty 404
+//! like the TS daemon's unmatched-route fallthrough.
+
+use std::collections::HashSet;
+use std::fs;
+use std::net::TcpStream;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+
+use trace_core::{normalize_abs, project_hash, project_name};
+use trace_index::{index_repository, IndexOptions};
+
+use crate::daemon::{project_status_event, ClientEntry, ProjectRuntime, ProjectStatus, State};
+use crate::http::{self, HttpRequest, HttpResponse, SseStream};
+use crate::locks::{
+    acquire_lock, db_family_paths, has_live_holder_or_unknown, remove_holders_dir, try_unlink,
+};
+use crate::time::iso8601_now;
+
+/// Dispatch a non-`/mcp` request to the REST/SSE handlers.
+pub(crate) fn route(state: &Arc<State>, request: HttpRequest, writer: &mut TcpStream) {
+    let response = match (request.method.as_str(), request.path.as_str()) {
+        ("GET", "/health") => Some(handle_health(state)),
+        ("GET", "/api/projects") => Some(handle_list_projects(state)),
+        ("POST", "/api/projects") => Some(handle_add_project(state, &request)),
+        ("DELETE", "/api/projects") => {
+            handle_remove_project(state, &request, writer);
+            return;
+        }
+        ("POST", "/api/projects/reindex") => Some(handle_reindex(state, &request)),
+        ("POST", "/api/projects/reindex-file") => Some(handle_reindex_file(state, &request)),
+        ("GET", "/api/clients") => Some(handle_list_clients(state)),
+        ("POST", "/api/clients") => Some(handle_register_client(state, &request)),
+        ("PATCH", "/api/clients") => Some(handle_update_client(state, &request)),
+        ("DELETE", "/api/clients") => Some(handle_delete_client(state, &request)),
+        ("GET", "/api/events") => {
+            handle_events(state, writer);
+            return;
+        }
+        _ => None,
+    };
+    let response = response.unwrap_or_else(|| HttpResponse::empty(404));
+    let _ = http::write_response(writer, &response);
+}
+
+fn basename(root: &str) -> String {
+    Path::new(root)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| root.to_string())
+}
+
+// ── /health ──────────────────────────────────────────────────────────────
+
+fn handle_health(state: &Arc<State>) -> HttpResponse {
+    let mut projects: Vec<Value> = Vec::new();
+    let runtimes = state.runtime_snapshot();
+    let loaded_roots: HashSet<String> = runtimes.iter().map(|rt| rt.root.clone()).collect();
+    for rt in &runtimes {
+        let status = rt.status();
+        let status_str = if Path::new(&rt.root).exists() {
+            status.as_str()
+        } else {
+            // TRA-1715: never advertise a live status for a vanished root.
+            "missing"
+        };
+        let mut entry = json!({
+            "root": rt.root,
+            "status": status_str,
+            "resident": true,
+        });
+        if let Some(error) = status.error() {
+            entry["error"] = json!(error);
+        }
+        projects.push(entry);
+    }
+    for entry in state.registry.list() {
+        if !loaded_roots.contains(&entry.root) {
+            projects.push(json!({
+                "root": entry.root,
+                "status": "unloaded",
+                "resident": false,
+            }));
+        }
+    }
+    let startup_complete = state
+        .startup_complete
+        .load(std::sync::atomic::Ordering::SeqCst);
+    let mut payload = json!({
+        "status": if startup_complete { "ok" } else { "starting" },
+        "transport": "http",
+        "version": env!("CARGO_PKG_VERSION"),
+        "uptime": state.started_at.elapsed().as_secs(),
+        "pid": std::process::id(),
+        "projects": projects,
+    });
+    if !startup_complete {
+        payload["phase"] = json!("startup_index");
+        let ready = projects
+            .iter()
+            .filter(|p| p.get("status").and_then(Value::as_str) == Some("ready"))
+            .count();
+        payload["progress"] = json!({
+            "projectsReady": ready,
+            "projectsTotal": projects.len(),
+        });
+    }
+    HttpResponse::json(200, &payload)
+}
+
+// ── /api/projects ────────────────────────────────────────────────────────
+
+fn handle_list_projects(state: &Arc<State>) -> HttpResponse {
+    let resident: Vec<(String, String, Option<String>)> = state
+        .runtime_snapshot()
+        .into_iter()
+        .map(|rt| {
+            let status = rt.status();
+            (
+                rt.root.clone(),
+                status.as_str().to_string(),
+                status.error().map(str::to_string),
+            )
+        })
+        .collect();
+    let mut projects: Vec<Value> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for entry in state.registry.list() {
+        seen.insert(entry.root.clone());
+        if let Some((_, status, error)) = resident.iter().find(|(root, _, _)| root == &entry.root) {
+            let mut value = json!({
+                "root": entry.root,
+                "status": status,
+                "resident": true,
+            });
+            if let Some(error) = error {
+                value["error"] = json!(error);
+            }
+            projects.push(value);
+        } else {
+            // TRA-1052: registered-but-unloaded reports index-readiness (`ready`).
+            projects.push(json!({
+                "root": entry.root,
+                "status": "ready",
+                "resident": false,
+            }));
+        }
+    }
+    for (root, status, error) in &resident {
+        if seen.contains(root) {
+            continue;
+        }
+        let mut value = json!({
+            "root": root,
+            "status": status,
+            "resident": true,
+        });
+        if let Some(error) = error {
+            value["error"] = json!(error);
+        }
+        projects.push(value);
+    }
+    HttpResponse::json(200, &json!({ "projects": projects }))
+}
+
+fn handle_add_project(state: &Arc<State>, request: &HttpRequest) -> HttpResponse {
+    let body: Value = match serde_json::from_slice(&request.body) {
+        Ok(value) => value,
+        Err(err) => {
+            return HttpResponse::json(400, &json!({"error": format!("invalid JSON body: {err}")}))
+        }
+    };
+    let raw_root = body
+        .get("root")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|root| !root.is_empty());
+    let Some(raw_root) = raw_root else {
+        return HttpResponse::json(400, &json!({"error": "Invalid or missing root path"}));
+    };
+    let abs = normalize_abs(Path::new(raw_root));
+    if !abs.exists() {
+        return HttpResponse::json(400, &json!({"error": "Invalid or missing root path"}));
+    }
+    let abs_root = abs.to_string_lossy().into_owned();
+    if let Some(reason) = crate::registry::is_dangerous_root(&abs_root, &state.config.data_dir) {
+        return HttpResponse::json(
+            400,
+            &json!({
+                "error": format!(
+                    "Refusing to register \"{abs_root}\" as a project: {reason}. \
+                     Configure a \"cwd\" on the MCP server entry pointing at a specific source directory."
+                )
+            }),
+        );
+    }
+    if state.is_project_deleting(&abs_root) {
+        return retry_response(
+            503,
+            json!({"error": "project is stopping", "retryAfterSec": 5}),
+            5,
+        );
+    }
+
+    // Subdirectory of a registered project → route to the parent.
+    if let Some(ancestor) = state.registry.resolve_ancestor(&abs_root) {
+        if ancestor.root != abs_root {
+            if state.is_project_deleting(&ancestor.root) {
+                return retry_response(
+                    503,
+                    json!({"error": "project is stopping", "retryAfterSec": 5}),
+                    5,
+                );
+            }
+            if state.runtime_by_root(&ancestor.root).is_none() {
+                let _ = state.load_project(&ancestor.root);
+            }
+            return HttpResponse::json(
+                200,
+                &json!({
+                    "status": "using_parent",
+                    "project": ancestor.root,
+                    "requested": abs_root,
+                }),
+            );
+        }
+    }
+
+    let db_path = state.default_db_path(&abs_root);
+    let entry = match state
+        .registry
+        .register(&abs_root, db_path.to_string_lossy().as_ref())
+    {
+        Ok(entry) => entry,
+        Err(err) => {
+            return HttpResponse::json(
+                500,
+                &json!({"error": format!("Failed to add project: {err}")}),
+            )
+        }
+    };
+    let existed = state.runtime_by_root(&entry.root).is_some();
+    if existed {
+        state.broadcast_project_status(&entry.root, "indexing", None);
+    }
+    let runtime = state.load_project(&entry.root);
+    if existed {
+        let status = runtime.status();
+        state.broadcast_project_status(&entry.root, status.as_str(), status.error());
+    }
+    HttpResponse::json(
+        201,
+        &json!({
+            "status": "added",
+            "project": runtime.root,
+        }),
+    )
+}
+
+fn handle_remove_project(state: &Arc<State>, request: &HttpRequest, writer: &mut TcpStream) {
+    let Some(raw_project) = request
+        .query_param("project")
+        .map(str::trim)
+        .filter(|project| !project.is_empty())
+    else {
+        let resp = HttpResponse::json(400, &json!({"error": "Missing ?project= query param"}));
+        let _ = http::write_response(writer, &resp);
+        return;
+    };
+
+    let runtime = state.runtime_by_root(raw_project);
+    let mut effective = normalize_abs(Path::new(raw_project))
+        .to_string_lossy()
+        .into_owned();
+    if let Some(rt) = &runtime {
+        effective = rt.root.clone();
+    } else if let Some(entry) = state.registry.get(raw_project) {
+        effective = entry.root;
+    }
+    let db_path = runtime
+        .as_ref()
+        .map(|rt| rt.db_path.clone())
+        .or_else(|| {
+            state
+                .registry
+                .get(&effective)
+                .map(|entry| normalize_abs(Path::new(&entry.db_path)))
+        })
+        .unwrap_or_else(|| state.default_db_path(&effective));
+
+    // Tombstone the root for the whole deletion (including the response write):
+    // new registrations/loads for it answer 503 instead of racing cleanup.
+    let _deleting = state.begin_project_delete(&effective);
+
+    // Drain in-flight load/reindex (bounded by config) before touching
+    // artifacts. A timeout means a writer may still be using the DB: answer
+    // 503 and leave the project/DB untouched rather than deleting underneath it.
+    let _gate_guard = if let Some(rt) = &runtime {
+        let deadline = Instant::now() + state.config.reindex_drain_timeout;
+        let mut guard = None;
+        loop {
+            match rt.reindex_gate.try_lock() {
+                Ok(acquired) => {
+                    guard = Some(acquired);
+                    break;
+                }
+                Err(std::sync::TryLockError::Poisoned(poison)) => {
+                    guard = Some(poison.into_inner());
+                    break;
+                }
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    if Instant::now() >= deadline {
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(10));
+                }
+            }
+        }
+        let Some(guard) = guard else {
+            let resp = retry_response(
+                503,
+                json!({
+                    "error": "project is busy — reindex in progress",
+                    "retryAfterSec": 5,
+                }),
+                5,
+            );
+            let _ = http::write_response(writer, &resp);
+            return;
+        };
+        Some(guard)
+    } else {
+        None
+    };
+    if let Some(rt) = &runtime {
+        // Stop the old runtime from handing out Ready sessions while deleting;
+        // keep it in the resident map until cleanup finishes so no replacement
+        // runtime can be created in parallel.
+        rt.set_status(ProjectStatus::Error("project is being removed".into()));
+        rt.release_holder();
+    }
+
+    // Tear down sessions and clients bound to this project.
+    teardown_project_sessions_clients(state, &effective);
+
+    let registry_entries = state.registry.list();
+    let shared_with_sibling = registry_entries.iter().any(|entry| {
+        entry.root != effective && normalize_abs(Path::new(&entry.db_path)) == db_path
+    });
+    let held_by_other = has_live_holder_or_unknown(&db_path, Some(&effective));
+    state.registry.unregister(&effective);
+    let artifacts = remove_project_artifacts(
+        &state.config.data_dir,
+        &effective,
+        &db_path,
+        shared_with_sibling || held_by_other,
+    );
+    if let Some(rt) = &runtime {
+        state.remove_runtime_if_current(&effective, rt);
+    }
+    // Recheck for any replacement runtime that raced in before unregistering;
+    // gate and remove it (or answer 503) before returning `removed`.
+    teardown_project_sessions_clients(state, &effective);
+    if !cleanup_replacement_runtimes(state, &effective, &db_path) {
+        let resp = retry_response(
+            503,
+            json!({"error": "project is stopping", "retryAfterSec": 5}),
+            5,
+        );
+        let _ = http::write_response(writer, &resp);
+        return;
+    }
+    state
+        .events
+        .broadcast(&project_status_event(&effective, "removed", None, None));
+
+    let resp = HttpResponse::json(
+        200,
+        &json!({
+            "status": "removed",
+            "project": effective,
+            "deletedFiles": artifacts.deleted.len(),
+            "keptFiles": artifacts.kept.len(),
+            "kept": artifacts.kept,
+            "freedBytes": artifacts.freed_bytes,
+            // Topology/decision stores are post-MVP; report the documented zero shape.
+            "topology": { "subprojects": 0, "services": 0 },
+            "decisions": { "decisions": 0, "chunks": 0, "clusters": 0, "memos": 0 },
+            "failures": artifacts.failures,
+            "watcherUnsubscribed": true,
+        }),
+    );
+    // Write while the tombstone is still held, then let the guard clear it.
+    let _ = http::write_response(writer, &resp);
+}
+
+fn teardown_project_sessions_clients(state: &Arc<State>, effective: &str) {
+    let session_ids: Vec<String> = state
+        .sessions_snapshot()
+        .into_iter()
+        .filter(|session| session.project_root == effective)
+        .map(|session| session.id.clone())
+        .collect();
+    for session_id in session_ids {
+        state.close_session(&session_id, true);
+    }
+    let orphan_clients: Vec<ClientEntry> = state
+        .clients_list()
+        .into_iter()
+        .filter(|client| client.project == effective)
+        .collect();
+    for client in orphan_clients {
+        state.clients_remove(&client.id);
+        state.events.broadcast(&json!({
+            "type": "client_disconnect",
+            "clientId": client.id,
+            "project": effective,
+        }));
+    }
+}
+
+/// Gate and remove any replacement runtime that raced in for a root being
+/// deleted; returns `false` when one is actively busy (caller answers 503).
+fn cleanup_replacement_runtimes(state: &Arc<State>, effective: &str, db_path: &Path) -> bool {
+    for _ in 0..3 {
+        let Some(replacement) = state.runtime_by_root(effective) else {
+            return true;
+        };
+        let _guard = match replacement.reindex_gate.try_lock() {
+            Ok(guard) => guard,
+            Err(std::sync::TryLockError::Poisoned(poison)) => poison.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return false,
+        };
+        replacement.set_status(ProjectStatus::Error("project is being removed".into()));
+        replacement.release_holder();
+        teardown_project_sessions_clients(state, effective);
+        state.registry.unregister(effective);
+        let registry_entries = state.registry.list();
+        let shared_with_sibling = registry_entries.iter().any(|entry| {
+            entry.root != effective && normalize_abs(Path::new(&entry.db_path)) == db_path
+        });
+        let held_by_other = has_live_holder_or_unknown(db_path, Some(effective));
+        let _ = remove_project_artifacts(
+            &state.config.data_dir,
+            effective,
+            db_path,
+            shared_with_sibling || held_by_other,
+        );
+        let _ = state.remove_runtime_if_current(effective, &replacement);
+    }
+    state.runtime_by_root(effective).is_none()
+}
+
+struct ArtifactSummary {
+    deleted: Vec<String>,
+    kept: Vec<String>,
+    freed_bytes: u64,
+    failures: Vec<Value>,
+}
+
+fn strip_db_sidecar(name: &str) -> &str {
+    for suffix in ["-wal", "-shm", "-journal"] {
+        if let Some(stripped) = name.strip_suffix(suffix) {
+            return stripped;
+        }
+    }
+    name
+}
+
+fn db_name_hash(db_path: &Path, effective_root: &str) -> (String, String) {
+    if let Some(file_name) = db_path.file_name().and_then(|name| name.to_str()) {
+        if let Some(stem) = file_name.strip_suffix(".db") {
+            if stem.len() > 13 && stem.is_char_boundary(stem.len() - 13) {
+                let split = stem.len() - 13;
+                let hash = &stem[split + 1..];
+                if stem.as_bytes()[split] == b'-'
+                    && hash.len() == 12
+                    && hash.chars().all(|c| c.is_ascii_hexdigit())
+                {
+                    return (stem[..split].to_string(), hash.to_string());
+                }
+            }
+        }
+    }
+    (project_name(effective_root), project_hash(effective_root))
+}
+
+fn remove_project_artifacts(
+    data_dir: &Path,
+    effective_root: &str,
+    db_path: &Path,
+    keep_db: bool,
+) -> ArtifactSummary {
+    let mut summary = ArtifactSummary {
+        deleted: Vec::new(),
+        kept: Vec::new(),
+        freed_bytes: 0,
+        failures: Vec::new(),
+    };
+
+    if keep_db {
+        for member in db_family_paths(db_path) {
+            if member.exists() {
+                summary.kept.push(member.to_string_lossy().into_owned());
+            }
+        }
+    } else {
+        for member in db_family_paths(db_path) {
+            let outcome = try_unlink(&member);
+            if outcome.deleted {
+                summary.deleted.push(member.to_string_lossy().into_owned());
+                summary.freed_bytes += outcome.bytes;
+            }
+            if let Some(error) = outcome.error {
+                summary
+                    .failures
+                    .push(json!({"tier": "index_db", "error": error}));
+            }
+        }
+        remove_holders_dir(db_path);
+    }
+
+    // Per-connection session DBs + daemon task-cache DBs are always reclaimed.
+    let (name, hash) = db_name_hash(db_path, effective_root);
+    let index_dir = data_dir.join("index");
+    let session_prefix = format!("{name}-{hash}-session-");
+    let task_prefix = "daemon-task-cache-";
+    let task_suffix = format!("-{hash}.db");
+    let mut seen: HashSet<PathBuf> = HashSet::new();
+    if let Ok(entries) = fs::read_dir(&index_dir) {
+        for entry in entries.flatten() {
+            let Some(file_name) = entry.file_name().to_str().map(str::to_string) else {
+                continue;
+            };
+            let stripped = strip_db_sidecar(&file_name);
+            let is_session = stripped.starts_with(&session_prefix) && stripped.ends_with(".db");
+            let is_task = stripped.starts_with(task_prefix) && stripped.ends_with(&task_suffix);
+            if !is_session && !is_task {
+                continue;
+            }
+            let base = index_dir.join(stripped);
+            if !seen.insert(base.clone()) {
+                continue;
+            }
+            for member in db_family_paths(&base) {
+                let outcome = try_unlink(&member);
+                if outcome.deleted {
+                    summary.deleted.push(member.to_string_lossy().into_owned());
+                    summary.freed_bytes += outcome.bytes;
+                }
+                if let Some(error) = outcome.error {
+                    summary
+                        .failures
+                        .push(json!({"tier": "session_task_cache_db", "error": error}));
+                }
+            }
+        }
+    }
+    summary
+}
+
+// ── reindex / reindex-file ───────────────────────────────────────────────
+
+struct RestResolutionError {
+    status: u16,
+    reason: &'static str,
+    message: String,
+    retry_after: Option<u32>,
+}
+
+fn resolution_error_response(error: RestResolutionError) -> HttpResponse {
+    let mut response = HttpResponse::json(
+        error.status,
+        &json!({"error": error.message, "reason": error.reason}),
+    );
+    if let Some(seconds) = error.retry_after {
+        response.set_header("Retry-After", seconds.to_string());
+    }
+    response
+}
+
+fn retry_response(status: u16, payload: Value, retry_after_secs: u32) -> HttpResponse {
+    let mut response = HttpResponse::json(status, &payload);
+    response.set_header("Retry-After", retry_after_secs.to_string());
+    response
+}
+
+fn resolve_project_for_rest(
+    state: &Arc<State>,
+    root: &str,
+) -> Result<Arc<ProjectRuntime>, RestResolutionError> {
+    if let Some(runtime) = state.runtime_by_root(root) {
+        return Ok(runtime);
+    }
+    let Some(entry) = state.registry.get(root) else {
+        return Err(RestResolutionError {
+            status: 404,
+            reason: "not_registered",
+            message: format!(
+                "\"{}\" isn't registered with this daemon. Add it from the app's project list.",
+                basename(root)
+            ),
+            retry_after: None,
+        });
+    };
+    if !Path::new(&entry.root).exists() {
+        return Err(RestResolutionError {
+            status: 404,
+            reason: "folder_missing",
+            message: format!(
+                "\"{}\"'s folder no longer exists on disk. Remove it from the project list.",
+                basename(&entry.root)
+            ),
+            retry_after: None,
+        });
+    }
+    let load_root = entry.root.clone();
+    state.spawn_bg(move |bg_state| {
+        let _ = bg_state.load_project(&load_root);
+    });
+    Err(RestResolutionError {
+        status: 503,
+        reason: "loading",
+        message: format!("Loading \"{}\"…", basename(&entry.root)),
+        retry_after: Some(5),
+    })
+}
+
+fn handle_reindex(state: &Arc<State>, request: &HttpRequest) -> HttpResponse {
+    let Some(project) = request
+        .query_param("project")
+        .map(str::trim)
+        .filter(|project| !project.is_empty())
+    else {
+        return HttpResponse::json(400, &json!({"error": "Missing ?project= query param"}));
+    };
+    let runtime = match resolve_project_for_rest(state, project) {
+        Ok(runtime) => runtime,
+        Err(error) => return resolution_error_response(error),
+    };
+    if state.is_project_deleting(&runtime.root) {
+        return retry_response(
+            503,
+            json!({"error": "project is stopping", "retryAfterSec": 5}),
+            5,
+        );
+    }
+    state.events.broadcast(&json!({
+        "type": "reindex_started",
+        "project": runtime.root,
+        "pipeline": "index",
+    }));
+    let root = runtime.root.clone();
+    let db_path = runtime.db_path.clone();
+    state.spawn_bg(move |bg_state| run_reindex_job(bg_state, root, db_path));
+    HttpResponse::json(
+        202,
+        &json!({
+            "status": "reindex_started",
+            "project": runtime.root,
+        }),
+    )
+}
+
+fn run_reindex_job(state: Arc<State>, root: String, db_path: PathBuf) {
+    let Some(runtime) = state.runtime_by_root(&root) else {
+        return;
+    };
+    let _gate = runtime
+        .reindex_gate
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if state.shutting_down() {
+        return;
+    }
+    // Queued before the gate: the project may have been removed while waiting.
+    if state.is_project_deleting(&root)
+        || !state.runtime_is_current(&root, &runtime)
+        || state.registry.get(&root).is_none()
+    {
+        state.events.broadcast(&json!({
+            "type": "reindex_errored",
+            "project": root,
+            "pipeline": "index",
+            "message": "project is no longer registered",
+        }));
+        return;
+    }
+    let lock_dir = state.config.data_dir.join("locks");
+    let lock_name = format!("{}-reindex", project_hash(&root));
+    let _lock = match acquire_lock(&lock_dir, &lock_name, "reindex") {
+        Ok(lock) => lock,
+        Err(err) => {
+            state.events.broadcast(&json!({
+                "type": "reindex_errored",
+                "project": root,
+                "pipeline": "index",
+                "message": err.message,
+            }));
+            return;
+        }
+    };
+    let options = IndexOptions::new(&root, &db_path).force(true);
+    match index_repository(&options) {
+        Ok(report) => {
+            state.registry.update_last_indexed(&root, &iso8601_now());
+            if runtime.status() != ProjectStatus::Ready {
+                runtime.set_status(ProjectStatus::Ready);
+                state.broadcast_project_status(&root, "ready", None);
+            }
+            let summary = serde_json::to_value(&report).unwrap_or(Value::Null);
+            state.events.broadcast(&json!({
+                "type": "reindex_completed",
+                "project": root,
+                "pipeline": "index",
+                "duration_ms": report.duration_ms,
+                "summary": summary,
+            }));
+        }
+        Err(err) => {
+            state.events.broadcast(&json!({
+                "type": "reindex_errored",
+                "project": root,
+                "pipeline": "index",
+                "message": err.to_string(),
+            }));
+        }
+    }
+}
+
+fn handle_reindex_file(state: &Arc<State>, request: &HttpRequest) -> HttpResponse {
+    let body: Value = match serde_json::from_slice(&request.body) {
+        Ok(value) => value,
+        Err(err) => {
+            return HttpResponse::json(400, &json!({"error": format!("invalid JSON body: {err}")}))
+        }
+    };
+    let project = body
+        .get("project")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let Some(project) = project else {
+        return HttpResponse::json(400, &json!({"error": "project is required"}));
+    };
+    let raw_path = body
+        .get("path")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let Some(raw_path) = raw_path else {
+        return HttpResponse::json(400, &json!({"error": "path is required"}));
+    };
+    if state.is_project_deleting(project) {
+        return retry_response(
+            503,
+            json!({"error": "project is stopping", "retryAfterSec": 5}),
+            5,
+        );
+    }
+
+    let Some(runtime) = state.runtime_by_root(project) else {
+        // Registered but idle-unloaded → lazy reload + 503 Retry-After (TRA route).
+        if let Some(entry) = state.registry.get(project) {
+            if Path::new(&entry.root).exists() {
+                let root = entry.root.clone();
+                state.spawn_bg(move |bg_state| {
+                    let _ = bg_state.load_project(&root);
+                });
+                return retry_response(503, json!({"error": "project not ready: reloading"}), 5);
+            }
+        }
+        return HttpResponse::json(
+            404,
+            &json!({"error": format!("project not registered: {project}")}),
+        );
+    };
+
+    let status = runtime.status();
+    if status != ProjectStatus::Ready {
+        return retry_response(
+            503,
+            json!({"error": format!("project not ready: {}", status.as_str())}),
+            5,
+        );
+    }
+
+    let root_path = normalize_abs(Path::new(&runtime.root));
+    let raw = Path::new(raw_path);
+    let joined = if raw.is_absolute() {
+        raw.to_path_buf()
+    } else {
+        root_path.join(raw)
+    };
+    let normalized = normalize_abs(&joined);
+    let rel = match normalized.strip_prefix(&root_path) {
+        Ok(rel_path) => rel_path.to_path_buf(),
+        Err(_) => match (fs::canonicalize(&root_path), fs::canonicalize(&normalized)) {
+            (Ok(real_root), Ok(real_input)) => match real_input.strip_prefix(&real_root) {
+                Ok(rel_path) => rel_path.to_path_buf(),
+                Err(_) => {
+                    return HttpResponse::json(
+                        400,
+                        &json!({"error": "path is outside project root"}),
+                    )
+                }
+            },
+            _ => return HttpResponse::json(400, &json!({"error": "path is outside project root"})),
+        },
+    };
+    if rel.as_os_str().is_empty() {
+        return HttpResponse::json(400, &json!({"error": "path is outside project root"}));
+    }
+    let rel_str = rel.to_string_lossy().replace('\\', "/");
+    let wait_for_result = request
+        .query_param("wait")
+        .map(|value| value == "1" || value == "true")
+        .unwrap_or(false);
+
+    if wait_for_result {
+        // Own-daemon contention must answer 503 immediately, not block behind
+        // the in-flight reindex and then run a redundant second index.
+        let _gate = match runtime.reindex_gate.try_lock() {
+            Ok(guard) => guard,
+            Err(std::sync::TryLockError::Poisoned(poison)) => poison.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                return retry_response(
+                    503,
+                    json!({
+                        "error": "reindex_in_progress: another reindex is already running for this project"
+                    }),
+                    5,
+                );
+            }
+        };
+        let lock_dir = state.config.data_dir.join("locks");
+        let lock_name = format!("{}-reindex", project_hash(&runtime.root));
+        let _lock = match acquire_lock(&lock_dir, &lock_name, "reindex-file-http") {
+            Ok(lock) => lock,
+            Err(err) => {
+                return retry_response(
+                    503,
+                    json!({"error": format!("reindex_in_progress: {}", err.message)}),
+                    5,
+                )
+            }
+        };
+        let options = IndexOptions::new(&runtime.root, &runtime.db_path);
+        match index_repository(&options) {
+            Ok(_) => {
+                state
+                    .registry
+                    .update_last_indexed(&runtime.root, &iso8601_now());
+                HttpResponse::empty(204)
+            }
+            Err(err) => HttpResponse::json(500, &json!({"error": err.to_string()})),
+        }
+    } else {
+        let root = runtime.root.clone();
+        let db_path = runtime.db_path.clone();
+        state.spawn_bg(move |bg_state| {
+            run_reindex_file_job(bg_state, root, db_path);
+        });
+        HttpResponse::json(202, &json!({"status": "queued", "path": rel_str}))
+    }
+}
+
+fn run_reindex_file_job(state: Arc<State>, root: String, db_path: PathBuf) {
+    let Some(runtime) = state.runtime_by_root(&root) else {
+        return;
+    };
+    let _gate = runtime
+        .reindex_gate
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if state.shutting_down() {
+        return;
+    }
+    // Queued before the gate: bail if the project was removed/unregistered.
+    if state.is_project_deleting(&root)
+        || !state.runtime_is_current(&root, &runtime)
+        || state.registry.get(&root).is_none()
+    {
+        return;
+    }
+    let lock_dir = state.config.data_dir.join("locks");
+    let lock_name = format!("{}-reindex", project_hash(&root));
+    let _lock = loop {
+        if state.shutting_down() {
+            return;
+        }
+        match acquire_lock(&lock_dir, &lock_name, "reindex-file-http") {
+            Ok(lock) => break lock,
+            Err(_) => thread::sleep(Duration::from_millis(100)),
+        }
+    };
+    let options = IndexOptions::new(&root, &db_path);
+    match index_repository(&options) {
+        Ok(_) => {
+            state.registry.update_last_indexed(&root, &iso8601_now());
+            if runtime.status() != ProjectStatus::Ready {
+                runtime.set_status(ProjectStatus::Ready);
+                state.broadcast_project_status(&root, "ready", None);
+            }
+        }
+        Err(err) => eprintln!("trace-daemon: queued reindex-file failed for {root}: {err}"),
+    }
+}
+
+// ── clients ──────────────────────────────────────────────────────────────
+
+fn handle_list_clients(state: &Arc<State>) -> HttpResponse {
+    HttpResponse::json(200, &json!({ "clients": state.clients_list() }))
+}
+
+fn handle_register_client(state: &Arc<State>, request: &HttpRequest) -> HttpResponse {
+    let body: Value = match serde_json::from_slice(&request.body) {
+        Ok(value) => value,
+        Err(err) => {
+            return HttpResponse::json(400, &json!({"error": format!("invalid JSON body: {err}")}))
+        }
+    };
+    let id = body
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let Some(id) = id else {
+        return HttpResponse::json(400, &json!({"error": "id is required"}));
+    };
+    let project = body
+        .get("project")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let Some(project) = project else {
+        return HttpResponse::json(400, &json!({"error": "project is required"}));
+    };
+    let transport = body
+        .get("transport")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("stdio")
+        .to_string();
+    let name = body
+        .get("name")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+    let now = iso8601_now();
+    state.clients_put(ClientEntry {
+        id: id.to_string(),
+        name: name.clone(),
+        project: project.to_string(),
+        transport: transport.clone(),
+        connected_at: now.clone(),
+        last_seen: now,
+    });
+    let mut event = json!({
+        "type": "client_connect",
+        "clientId": id,
+        "transport": transport,
+        "project": project,
+    });
+    if let Some(name) = name {
+        event["name"] = json!(name);
+    }
+    state.events.broadcast(&event);
+    HttpResponse::json(201, &json!({ "status": "registered" }))
+}
+
+fn handle_update_client(state: &Arc<State>, request: &HttpRequest) -> HttpResponse {
+    let body: Value = match serde_json::from_slice(&request.body) {
+        Ok(value) => value,
+        Err(err) => {
+            return HttpResponse::json(400, &json!({"error": format!("invalid JSON body: {err}")}))
+        }
+    };
+    let id = body.get("id").and_then(Value::as_str).unwrap_or("");
+    let name = body
+        .get("name")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+    if let Some(updated) = state.clients_update(id, name.clone(), true) {
+        let mut event = json!({
+            "type": "client_update",
+            "clientId": id,
+            "project": updated.project,
+        });
+        if let Some(name) = name {
+            event["name"] = json!(name);
+        }
+        state.events.broadcast(&event);
+    }
+    HttpResponse::json(200, &json!({ "status": "updated" }))
+}
+
+fn handle_delete_client(state: &Arc<State>, request: &HttpRequest) -> HttpResponse {
+    if let Some(id) = request.query_param("id") {
+        if let Some(removed) = state.clients_remove(id) {
+            state.events.broadcast(&json!({
+                "type": "client_disconnect",
+                "clientId": id,
+                "project": removed.project,
+            }));
+        }
+    }
+    HttpResponse::json(200, &json!({ "status": "removed" }))
+}
+
+// ── /api/events (SSE) ────────────────────────────────────────────────────
+
+fn handle_events(state: &Arc<State>, writer: &mut TcpStream) {
+    let (subscription_id, receiver) = state.events.subscribe();
+    // Initial snapshot of resident project statuses (with a progress object).
+    let snapshot: Vec<Value> = state
+        .runtime_snapshot()
+        .into_iter()
+        .map(|runtime| {
+            let status = runtime.status();
+            let progress = json!({
+                "phase": status.as_str(),
+                "processed": 0,
+                "total": 0,
+            });
+            project_status_event(
+                &runtime.root,
+                status.as_str(),
+                status.error(),
+                Some(progress),
+            )
+        })
+        .collect();
+    let stream = match writer.try_clone() {
+        Ok(stream) => stream,
+        Err(_) => {
+            state.events.unsubscribe(subscription_id);
+            return;
+        }
+    };
+    let mut sse = match SseStream::start(stream, &[]) {
+        Ok(sse) => sse,
+        Err(_) => {
+            state.events.unsubscribe(subscription_id);
+            return;
+        }
+    };
+    for event in &snapshot {
+        if sse.send_event(event).is_err() {
+            state.events.unsubscribe(subscription_id);
+            return;
+        }
+    }
+    let ping_interval = state.config.sse_ping_interval;
+    let mut last_ping = Instant::now();
+    loop {
+        if state.shutting_down() {
+            break;
+        }
+        match receiver.recv_timeout(Duration::from_millis(100)) {
+            Ok(event) => {
+                if sse.send_event(&event).is_err() {
+                    break;
+                }
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+        if last_ping.elapsed() >= ping_interval {
+            if sse.send_comment("ping").is_err() {
+                break;
+            }
+            last_ping = Instant::now();
+        }
+        if sse.peer_closed() {
+            break;
+        }
+    }
+    state.events.unsubscribe(subscription_id);
+    sse.finish();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn db_name_hash_parses_standard_and_falls_back() {
+        let (name, hash) = db_name_hash(
+            Path::new("/data/index/my-app-0123456789ab.db"),
+            "/work/my-app",
+        );
+        assert_eq!(name, "my-app");
+        assert_eq!(hash, "0123456789ab");
+        let (name, hash) = db_name_hash(Path::new("/tmp/other.db"), "/work/ünicode");
+        assert_eq!(name, project_name("/work/ünicode"));
+        assert_eq!(hash, project_hash("/work/ünicode"));
+    }
+
+    #[test]
+    fn sidecar_stripping_covers_sqlite_suffixes() {
+        assert_eq!(strip_db_sidecar("app.db-wal"), "app.db");
+        assert_eq!(strip_db_sidecar("app.db-shm"), "app.db");
+        assert_eq!(strip_db_sidecar("app.db-journal"), "app.db");
+        assert_eq!(strip_db_sidecar("app.db"), "app.db");
+    }
+}

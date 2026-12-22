@@ -486,6 +486,7 @@ dependencies = [
  "serde_json",
  "trace-ai",
  "trace-core",
+ "trace-daemon",
  "trace-index",
  "trace-mcp",
  "trace-store",
@@ -510,6 +511,20 @@ dependencies = [
  "serde_json",
  "sha2",
  "thiserror",
+]
+
+[[package]]
+name = "trace-daemon"
+version = "3.48.1"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2",
+ "trace-core",
+ "trace-index",
+ "trace-mcp",
+ "trace-testkit",
 ]
 
 [[package]]

@@ -1,0 +1,828 @@
+// Copyright (c) 2026 Nikolai Vysotskyi. MIT licensed; see LICENSE.
+
+//! Global project registry (`<data_dir>/registry.json`) plus the shared
+//! project-root guards (dangerous roots, root markers, DB path naming).
+//!
+//! Wire/disk compatibility: registry keys are resolved absolute roots and each
+//! entry carries `name`, `root`, `dbPath`, `lastIndexed` and `addedAt`
+//! (`src/registry.ts` `RegistryEntry`). Unknown fields written by the TS
+//! implementation are preserved verbatim via `#[serde(flatten)]`.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::Read;
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
+use std::time::SystemTime;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use trace_core::{normalize_abs, project_hash, project_name, TraceError};
+
+use crate::time::{iso8601_now, uuid_v4};
+
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Root markers mirroring `ROOT_MARKERS` in `src/project-root.ts`.
+pub const ROOT_MARKERS: &[&str] = &[
+    ".git",
+    "package.json",
+    "go.mod",
+    "Cargo.toml",
+    "composer.json",
+    "pyproject.toml",
+    "setup.py",
+    "setup.cfg",
+    "Gemfile",
+    "pom.xml",
+    "build.gradle",
+    "build.gradle.kts",
+    "CMakeLists.txt",
+    "meson.build",
+    "Directory.Build.props",
+    "pubspec.yaml",
+    "mix.exs",
+    "Package.swift",
+    "build.sbt",
+    "dune-project",
+    "stack.yaml",
+    "cabal.project",
+    "rebar.config",
+    "project.clj",
+    "deno.json",
+    "deno.jsonc",
+    "bun.lockb",
+    "bun.lock",
+    "uv.lock",
+    "poetry.lock",
+    "Pipfile",
+];
+
+/// True when `dir` contains at least one project root marker.
+pub fn has_root_markers(dir: &Path) -> bool {
+    ROOT_MARKERS.iter().any(|marker| dir.join(marker).exists())
+}
+
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+}
+
+fn normalised_str(path: &Path) -> String {
+    normalize_abs(path).to_string_lossy().into_owned()
+}
+
+fn same_path(a: &str, b: &str) -> bool {
+    if a == b {
+        return true;
+    }
+    // macOS `/tmp` -> `/private/tmp`, `/var` -> `/private/var` aliases.
+    let strip_private = |p: &str| p.strip_prefix("/private/").map(str::to_string);
+    match (strip_private(a), strip_private(b)) {
+        (Some(ua), _) if ua == b => true,
+        (_, Some(ub)) if a == ub => true,
+        (Some(ua), Some(ub)) if ua == ub => true,
+        _ => false,
+    }
+}
+
+/// Reject obviously-wrong project roots: filesystem root, user home, the OS
+/// scratch directory, top-level system dirs, and trace-mcp's own state tree.
+///
+/// Mirrors `isDangerousProjectRoot` (`src/dangerous-root.ts`) for the POSIX
+/// paths this workspace targets. Test-fixture path rejection (TRA-2946) is
+/// intentionally not ported so isolated test daemons can index temp fixtures.
+pub fn is_dangerous_root(abs_root: &str, data_dir: &Path) -> Option<&'static str> {
+    let abs = normalize_abs(Path::new(abs_root));
+    let root_str = abs.to_string_lossy();
+
+    // Filesystem root (`/` POSIX, `C:\` Windows).
+    if abs.parent().is_none() || root_str == "/" {
+        return Some("filesystem root");
+    }
+    if is_windows_drive_root(&root_str) {
+        return Some("filesystem root");
+    }
+
+    // User home directory.
+    if let Some(home) = home_dir() {
+        let home_str = normalised_str(&home);
+        if same_path(&root_str, &home_str) {
+            return Some("home directory");
+        }
+    }
+
+    // OS scratch directory itself (never its subdirectories).
+    let temp_str = normalised_str(&std::env::temp_dir());
+    if same_path(&root_str, &temp_str) {
+        return Some("system directory");
+    }
+
+    const SYSTEM_DIRS: &[&str] = &[
+        "/Users",
+        "/home",
+        "/root",
+        "/System",
+        "/Library",
+        "/private",
+        "/tmp",
+        "/private/tmp",
+        "/var",
+        "/etc",
+        "/bin",
+        "/sbin",
+        "/usr",
+        "/opt",
+        "/dev",
+        "/Volumes",
+        "/Applications",
+        "/Network",
+        "/cores",
+        "/proc",
+        "/sys",
+    ];
+    if SYSTEM_DIRS.iter().any(|dir| same_path(&root_str, dir)) {
+        return Some("system directory");
+    }
+
+    // Windows top-level system directories (checked on every platform like TS).
+    if let Some(tail) = windows_path_tail(&root_str) {
+        if tail.is_empty() {
+            return Some("filesystem root");
+        }
+        const WINDOWS_SYSTEM_DIRS: &[&str] = &[
+            "windows",
+            "windows\\system32",
+            "windows\\temp",
+            "users",
+            "program files",
+            "program files (x86)",
+            "programdata",
+        ];
+        if WINDOWS_SYSTEM_DIRS.contains(&tail.as_str()) {
+            return Some("system directory");
+        }
+    }
+
+    // Trace-mcp state directories: configured data dir plus ~/.trace / ~/.trace-mcp.
+    let state_roots = trace_state_roots(data_dir);
+    if state_roots.iter().any(|dir| is_inside_or_equal(&abs, dir)) {
+        return Some("trace state directory");
+    }
+
+    // Any path component named `.trace` / `.trace-mcp` is internal state.
+    if abs.components().any(|comp| {
+        matches!(
+            comp,
+            Component::Normal(name)
+                if name == ".trace" || name == ".trace-mcp"
+        )
+    }) {
+        return Some("trace state directory");
+    }
+
+    None
+}
+
+fn trace_state_roots(data_dir: &Path) -> Vec<PathBuf> {
+    let mut roots = vec![normalize_abs(data_dir)];
+    if let Some(home) = home_dir() {
+        roots.push(normalize_abs(&home.join(".trace")));
+        roots.push(normalize_abs(&home.join(".trace-mcp")));
+    }
+    for key in ["TRACE_MCP_DATA_DIR", "TRACE_MCP_HOME", "TRACE_HOME"] {
+        if let Some(raw) = std::env::var_os(key) {
+            let raw = raw.to_string_lossy();
+            if raw.is_empty() {
+                continue;
+            }
+            let expanded: PathBuf = match raw.strip_prefix('~') {
+                Some(rest) => {
+                    let rest = rest.trim_start_matches(['/', '\\']);
+                    match home_dir() {
+                        Some(home) if rest.is_empty() => home,
+                        Some(home) => home.join(rest),
+                        None => PathBuf::from(raw.as_ref()),
+                    }
+                }
+                None => PathBuf::from(raw.as_ref()),
+            };
+            roots.push(normalize_abs(&expanded));
+        }
+    }
+    roots
+}
+
+fn is_inside_or_equal(candidate: &Path, target: &Path) -> bool {
+    if candidate == target || candidate.starts_with(target) {
+        return true;
+    }
+    let unpriv = |p: &Path| -> Option<PathBuf> {
+        p.strip_prefix("/private")
+            .ok()
+            .map(|rest| rest.to_path_buf())
+    };
+    match (unpriv(candidate), unpriv(target)) {
+        (Some(c), Some(t)) => c == t || c.starts_with(&t),
+        _ => false,
+    }
+}
+
+fn is_windows_drive_root(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    bytes.len() == 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/')
+}
+
+fn windows_path_tail(path: &str) -> Option<String> {
+    let bytes = path.as_bytes();
+    if bytes.len() < 3 || !bytes[0].is_ascii_alphabetic() || bytes[1] != b':' {
+        return None;
+    }
+    if bytes[2] != b'\\' && bytes[2] != b'/' {
+        return None;
+    }
+    let tail = path[3..]
+        .split(['\\', '/'])
+        .filter(|seg| !seg.is_empty())
+        .collect::<Vec<_>>()
+        .join("\\")
+        .to_ascii_lowercase();
+    Some(tail)
+}
+
+/// Default per-project SQLite path for an explicit data directory:
+/// `<data_dir>/index/<projectName>-<projectHash12>.db`.
+pub fn db_path_for(data_dir: &Path, project_root: &str) -> PathBuf {
+    let abs = normalize_abs(Path::new(project_root));
+    let abs_str = abs.to_string_lossy();
+    let name = project_name(&abs_str);
+    let hash = project_hash(&abs_str);
+    normalize_abs(data_dir)
+        .join("index")
+        .join(format!("{name}-{hash}.db"))
+}
+
+/// One persistent registry row (`RegistryEntry` in `src/registry.ts`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RegistryEntry {
+    pub name: String,
+    pub root: String,
+    #[serde(rename = "dbPath")]
+    pub db_path: String,
+    #[serde(rename = "lastIndexed", default)]
+    pub last_indexed: Option<String>,
+    #[serde(rename = "addedAt")]
+    pub added_at: String,
+    /// Unknown/optional fields from the TS schema (`type`, `children`,
+    /// `explicit`, `remoteIdentity`, `pendingReindexForVersion`, ...) kept
+    /// verbatim so Rust writes never drop them.
+    #[serde(flatten, default)]
+    pub extra: Map<String, Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct RegistryFile {
+    version: u32,
+    #[serde(default)]
+    projects: BTreeMap<String, RegistryEntry>,
+}
+
+impl Default for RegistryFile {
+    fn default() -> Self {
+        Self {
+            version: 1,
+            projects: BTreeMap::new(),
+        }
+    }
+}
+
+const DANGEROUS_REGISTRY_KEYS: &[&str] = &["__proto__", "constructor", "prototype"];
+
+fn map_get_alias(map: &BTreeMap<String, RegistryEntry>, root: &str) -> Option<RegistryEntry> {
+    let abs = normalize_abs(Path::new(root));
+    let key = abs.to_string_lossy().into_owned();
+    if let Some(entry) = map.get(&key) {
+        return Some(entry.clone());
+    }
+    // Alias-tolerant lookup: `/tmp/x` vs `/private/tmp/x` on macOS.
+    let real = fs::canonicalize(&abs).ok()?;
+    if let Some(entry) = map.get(real.to_string_lossy().as_ref()) {
+        return Some(entry.clone());
+    }
+    for entry in map.values() {
+        if let Ok(entry_real) = fs::canonicalize(&entry.root) {
+            if entry_real == real {
+                return Some(entry.clone());
+            }
+        }
+    }
+    None
+}
+
+fn map_key_alias(map: &BTreeMap<String, RegistryEntry>, root: &str) -> Option<String> {
+    let abs = normalize_abs(Path::new(root));
+    let key = abs.to_string_lossy().into_owned();
+    if map.contains_key(&key) {
+        return Some(key);
+    }
+    let real = fs::canonicalize(&abs).ok()?;
+    let real_key = real.to_string_lossy().into_owned();
+    if map.contains_key(&real_key) {
+        return Some(real_key);
+    }
+    for (entry_key, entry) in map {
+        if let Ok(entry_real) = fs::canonicalize(&entry.root) {
+            if entry_real == real {
+                return Some(entry_key.clone());
+            }
+        }
+    }
+    None
+}
+
+type FileMeta = (SystemTime, u64);
+
+fn file_meta(path: &Path) -> Option<FileMeta> {
+    fs::metadata(path)
+        .ok()
+        .and_then(|meta| meta.modified().ok().map(|modified| (modified, meta.len())))
+}
+
+struct RegistryCache {
+    file: RegistryFile,
+    meta: Option<FileMeta>,
+}
+
+/// How recent a file write must be before we bypass the mtime/size cache
+/// (mirrors TS `MTIME_GRANULARITY_MS = 50`: coarse filesystems can give two
+/// writes the same timestamp).
+const MTIME_GRANULARITY_MS: u128 = 50;
+
+/// In-process handle to `<data_dir>/registry.json` with atomic writes and
+/// cross-process reload (mtime + size invalidation) before reads and saves.
+pub struct RegistryStore {
+    path: PathBuf,
+    inner: Mutex<RegistryCache>,
+}
+
+impl RegistryStore {
+    /// Load the registry from `<data_dir>/registry.json` (missing/corrupt
+    /// files read as an empty v1 registry, matching `loadRegistry`).
+    pub fn load(data_dir: &Path) -> Self {
+        let path = normalize_abs(data_dir).join("registry.json");
+        let (file, meta) = read_registry_file_with_meta(&path);
+        Self {
+            path,
+            inner: Mutex::new(RegistryCache { file, meta }),
+        }
+    }
+
+    /// Path of the backing `registry.json`.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Reload from disk when the file changed externally (mtime/size), or when
+    /// the file is younger than one filesystem timestamp tick. Must be called
+    /// with the store lock held.
+    fn sync_locked(&self, cache: &mut RegistryCache) {
+        let meta = file_meta(&self.path);
+        let young = meta
+            .as_ref()
+            .map(|(modified, _)| {
+                SystemTime::now()
+                    .duration_since(*modified)
+                    .map(|elapsed| elapsed.as_millis() < MTIME_GRANULARITY_MS)
+                    .unwrap_or(true)
+            })
+            .unwrap_or(false);
+        if meta != cache.meta || (young && cache.meta.is_some()) {
+            let (file, actual_meta) = read_registry_file_with_meta(&self.path);
+            cache.file = file;
+            cache.meta = actual_meta;
+        }
+    }
+
+    /// All registered entries (sorted by root because the map is a `BTreeMap`).
+    pub fn list(&self) -> Vec<RegistryEntry> {
+        let mut guard = self.lock();
+        self.sync_locked(&mut guard);
+        guard.file.projects.values().cloned().collect()
+    }
+
+    /// Look up one entry by exact root or filesystem alias.
+    pub fn get(&self, root: &str) -> Option<RegistryEntry> {
+        let mut guard = self.lock();
+        self.sync_locked(&mut guard);
+        map_get_alias(&guard.file.projects, root)
+    }
+
+    /// Register `root` unless it already exists. Existing rows keep their
+    /// original `dbPath`/`addedAt` (and any TS-specific extra fields).
+    ///
+    /// Reloads external writes first, and rolls the in-memory insert back
+    /// when the persistence write fails so a failed registration can never be
+    /// reported as successful or mask a later retry.
+    pub fn register(&self, root: &str, db_path: &str) -> Result<RegistryEntry, TraceError> {
+        let abs = normalize_abs(Path::new(root));
+        let root_str = abs.to_string_lossy().into_owned();
+        let mut guard = self.lock();
+        self.sync_locked(&mut guard);
+        if let Some(existing) = map_get_alias(&guard.file.projects, &root_str) {
+            return Ok(existing);
+        }
+        let entry = RegistryEntry {
+            name: project_name(&root_str),
+            root: root_str.clone(),
+            db_path: normalize_abs(Path::new(db_path))
+                .to_string_lossy()
+                .into_owned(),
+            last_indexed: None,
+            added_at: iso8601_now(),
+            extra: Map::new(),
+        };
+        guard.file.projects.insert(root_str.clone(), entry.clone());
+        if let Err(err) = self.save_locked(&mut guard) {
+            guard.file.projects.remove(&root_str);
+            return Err(err);
+        }
+        Ok(entry)
+    }
+
+    /// Remove `root` from the registry, returning the removed row if present.
+    pub fn unregister(&self, root: &str) -> Option<RegistryEntry> {
+        let mut guard = self.lock();
+        self.sync_locked(&mut guard);
+        let key = map_key_alias(&guard.file.projects, root)?;
+        let removed = guard.file.projects.remove(&key)?;
+        if let Err(err) = self.save_locked(&mut guard) {
+            eprintln!("trace-daemon: failed to persist registry after unregister: {err}");
+            guard.file.projects.insert(key, removed);
+            return None;
+        }
+        Some(removed)
+    }
+
+    /// Stamp `lastIndexed` (ISO-8601) for a registered root and persist.
+    pub fn update_last_indexed(&self, root: &str, timestamp: &str) {
+        let mut guard = self.lock();
+        self.sync_locked(&mut guard);
+        let Some(key) = map_key_alias(&guard.file.projects, root) else {
+            return;
+        };
+        let Some(entry) = guard.file.projects.get_mut(&key) else {
+            return;
+        };
+        let previous = entry.last_indexed.clone();
+        entry.last_indexed = Some(timestamp.to_string());
+        if let Err(err) = self.save_locked(&mut guard) {
+            eprintln!("trace-daemon: failed to persist registry lastIndexed: {err}");
+            if let Some(entry) = guard.file.projects.get_mut(&key) {
+                entry.last_indexed = previous;
+            }
+        }
+    }
+
+    /// Walk up from `root` and return the first registered ancestor-or-self,
+    /// mirroring `resolveRegisteredAncestor` (`src/registry.ts`).
+    pub fn resolve_ancestor(&self, root: &str) -> Option<RegistryEntry> {
+        let mut guard = self.lock();
+        self.sync_locked(&mut guard);
+        let abs = normalize_abs(Path::new(root));
+        let mut dir = Some(abs.as_path());
+        while let Some(current) = dir {
+            if let Some(entry) =
+                map_get_alias(&guard.file.projects, current.to_string_lossy().as_ref())
+            {
+                return Some(entry);
+            }
+            dir = current.parent();
+        }
+        None
+    }
+
+    /// Most-specific known root for a client cwd: registered ancestor if any,
+    /// otherwise the raw normalised path (mirrors `resolveDeepestKnownRoot`).
+    pub fn resolve_deepest_known_root(&self, root: &str) -> String {
+        match self.resolve_ancestor(root) {
+            Some(entry) => entry.root,
+            None => normalize_abs(Path::new(root))
+                .to_string_lossy()
+                .into_owned(),
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, RegistryCache> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn save_locked(&self, cache: &mut RegistryCache) -> Result<(), TraceError> {
+        if let Some(parent) = self.path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let rendered = serde_json::to_string_pretty(&cache.file)
+            .map_err(|e| TraceError::Parse(format!("serialize registry: {e}")))?;
+        let tmp = self.path.with_file_name(format!(
+            ".registry.json.tmp.{}.{}.{}",
+            std::process::id(),
+            TEMP_COUNTER.fetch_add(1, Ordering::SeqCst),
+            uuid_v4()
+        ));
+        fs::write(&tmp, format!("{rendered}\n"))?;
+        match fs::rename(&tmp, &self.path) {
+            Ok(()) => {
+                cache.meta = file_meta(&self.path);
+                Ok(())
+            }
+            Err(first) => {
+                // Windows cannot rename over an existing file.
+                if fs::remove_file(&self.path).is_ok() && fs::rename(&tmp, &self.path).is_ok() {
+                    cache.meta = file_meta(&self.path);
+                    Ok(())
+                } else {
+                    let _ = fs::remove_file(&tmp);
+                    Err(TraceError::Io(first))
+                }
+            }
+        }
+    }
+}
+
+fn read_registry_file_with_meta(path: &Path) -> (RegistryFile, Option<FileMeta>) {
+    let mut file = match fs::File::open(path) {
+        Ok(file) => file,
+        Err(_) => return (RegistryFile::default(), None),
+    };
+    let meta = file
+        .metadata()
+        .ok()
+        .and_then(|meta| meta.modified().ok().map(|modified| (modified, meta.len())));
+    let mut raw = String::new();
+    if file.read_to_string(&mut raw).is_err() {
+        return (RegistryFile::default(), meta);
+    }
+    let mut parsed: RegistryFile = match serde_json::from_str(&raw) {
+        Ok(parsed) => parsed,
+        Err(_) => return (RegistryFile::default(), meta),
+    };
+    if parsed.version != 1 {
+        return (RegistryFile::default(), meta);
+    }
+    for key in DANGEROUS_REGISTRY_KEYS {
+        parsed.projects.remove(*key);
+    }
+    (parsed, meta)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use trace_testkit::TempDir;
+
+    #[test]
+    fn db_path_matches_ts_naming() {
+        let data = Path::new("/data/trace");
+        let root = "/work/my-app";
+        let path = db_path_for(data, root);
+        let expected = format!(
+            "/data/trace/index/{}-{}.db",
+            project_name(root),
+            project_hash(root)
+        );
+        assert_eq!(path.to_string_lossy(), expected);
+    }
+
+    #[test]
+    fn root_markers_detected() {
+        let tmp = TempDir::new("markers");
+        let root = tmp.path();
+        assert!(!has_root_markers(root));
+        fs::write(root.join("package.json"), "{}").unwrap();
+        assert!(has_root_markers(root));
+        let plain = root.join("nested");
+        fs::create_dir_all(&plain).unwrap();
+        assert!(!has_root_markers(&plain));
+    }
+
+    #[test]
+    fn dangerous_roots_are_rejected_but_temp_subdirs_allowed() {
+        let tmp = TempDir::new("danger");
+        let data = tmp.db_path().parent().unwrap().join("data");
+        assert_eq!(is_dangerous_root("/", &data), Some("filesystem root"));
+        if let Some(home) = home_dir() {
+            assert_eq!(
+                is_dangerous_root(home.to_string_lossy().as_ref(), &data),
+                Some("home directory")
+            );
+        }
+        let temp = std::env::temp_dir();
+        assert_eq!(
+            is_dangerous_root(temp.to_string_lossy().as_ref(), &data),
+            Some("system directory")
+        );
+        assert_eq!(is_dangerous_root("/tmp", &data), Some("system directory"));
+        assert_eq!(is_dangerous_root("/etc", &data), Some("system directory"));
+        // The configured data dir and subpaths are internal state.
+        assert_eq!(
+            is_dangerous_root(data.to_string_lossy().as_ref(), &data),
+            Some("trace state directory")
+        );
+        assert_eq!(
+            is_dangerous_root(data.join("index").to_string_lossy().as_ref(), &data),
+            Some("trace state directory")
+        );
+        // A real temp project directory is fine.
+        let repo = tmp.path().join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        assert_eq!(
+            is_dangerous_root(repo.to_string_lossy().as_ref(), &data),
+            None
+        );
+    }
+
+    #[test]
+    fn registry_roundtrips_preserves_extras_and_aliases() {
+        let tmp = TempDir::new("registry");
+        let data = tmp.db_path().parent().unwrap().join("data");
+        let repo = tmp.path().join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        let root = normalize_abs(&repo).to_string_lossy().into_owned();
+        let db_path = db_path_for(&data, &root);
+        let store = RegistryStore::load(&data);
+        assert!(store.list().is_empty());
+
+        let entry = store
+            .register(&root, db_path.to_string_lossy().as_ref())
+            .unwrap();
+        assert_eq!(entry.name, "repo");
+        assert_eq!(entry.root, root);
+        assert!(entry.last_indexed.is_none());
+        assert!(store.path().is_file());
+
+        // Idempotent re-register preserves addedAt/lastIndexed.
+        store.update_last_indexed(&root, "2026-01-01T00:00:00.000Z");
+        let again = store
+            .register(&root, db_path.to_string_lossy().as_ref())
+            .unwrap();
+        assert_eq!(
+            again.last_indexed.as_deref(),
+            Some("2026-01-01T00:00:00.000Z")
+        );
+
+        // Unknown TS fields survive a reload + write cycle.
+        {
+            let raw = fs::read_to_string(store.path()).unwrap();
+            let mut value: Value = serde_json::from_str(&raw).unwrap();
+            value["projects"][&root]["explicit"] = Value::Bool(true);
+            value["projects"][&root]["remoteIdentity"] = Value::String("github.com/a/b".into());
+            fs::write(store.path(), serde_json::to_string(&value).unwrap()).unwrap();
+        }
+        let reloaded = RegistryStore::load(&data);
+        let got = reloaded.get(&root).unwrap();
+        assert_eq!(got.extra.get("explicit"), Some(&Value::Bool(true)));
+        assert_eq!(
+            got.extra.get("remoteIdentity"),
+            Some(&Value::String("github.com/a/b".into()))
+        );
+
+        // Ancestor lookup returns the registered parent for a subdirectory.
+        let sub = repo.join("src");
+        fs::create_dir_all(&sub).unwrap();
+        let ancestor = reloaded
+            .resolve_ancestor(sub.to_string_lossy().as_ref())
+            .unwrap();
+        assert_eq!(ancestor.root, root);
+        assert_eq!(
+            reloaded.resolve_deepest_known_root(sub.to_string_lossy().as_ref()),
+            root
+        );
+
+        let removed = reloaded.unregister(&root).unwrap();
+        assert_eq!(removed.root, root);
+        assert!(reloaded.list().is_empty());
+    }
+
+    #[test]
+    fn corrupt_or_foreign_registry_reads_as_empty() {
+        let tmp = TempDir::new("bad-registry");
+        let data = tmp.db_path().parent().unwrap().join("data");
+        fs::create_dir_all(&data).unwrap();
+        fs::write(data.join("registry.json"), "{ not json").unwrap();
+        assert!(RegistryStore::load(&data).list().is_empty());
+        fs::write(
+            data.join("registry.json"),
+            r#"{"version":2,"projects":{"x":{"name":"x","root":"x","dbPath":"x","addedAt":"t"}}}"#,
+        )
+        .unwrap();
+        assert!(RegistryStore::load(&data).list().is_empty());
+    }
+
+    #[test]
+    fn register_rolls_back_in_memory_entry_when_persistence_fails() {
+        let tmp = TempDir::new("registry-save-fail");
+        let data = tmp.db_path().parent().unwrap().join("data");
+        let repo = tmp.path().join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        let root = normalize_abs(&repo).to_string_lossy().into_owned();
+        let db_path = db_path_for(&data, &root);
+        let store = RegistryStore::load(&data);
+
+        // A directory at registry.json makes the atomic rename fail.
+        fs::create_dir_all(store.path()).unwrap();
+        let err = store
+            .register(&root, db_path.to_string_lossy().as_ref())
+            .expect_err("persistence must fail");
+        assert!(!err.to_string().is_empty());
+        assert!(
+            store.list().is_empty(),
+            "failed insert must not remain in memory"
+        );
+        assert!(store.get(&root).is_none());
+
+        // Retrying after the cause is fixed registers and persists normally.
+        fs::remove_dir(store.path()).unwrap();
+        let entry = store
+            .register(&root, db_path.to_string_lossy().as_ref())
+            .unwrap();
+        assert_eq!(entry.root, root);
+        assert_eq!(store.list().len(), 1);
+        assert!(store.path().is_file());
+    }
+
+    #[test]
+    fn reloads_external_registry_changes_before_reads_and_saves() {
+        let tmp = TempDir::new("registry-reload");
+        let data = tmp.db_path().parent().unwrap().join("data");
+        let repo_a = tmp.path().join("a");
+        let repo_b = tmp.path().join("b");
+        fs::create_dir_all(&repo_a).unwrap();
+        fs::create_dir_all(&repo_b).unwrap();
+        let root_a = normalize_abs(&repo_a).to_string_lossy().into_owned();
+        let root_b = normalize_abs(&repo_b).to_string_lossy().into_owned();
+        let db_a = db_path_for(&data, &root_a);
+        let db_b = db_path_for(&data, &root_b);
+        let store = RegistryStore::load(&data);
+        store
+            .register(&root_a, db_a.to_string_lossy().as_ref())
+            .unwrap();
+
+        // Another process adds a project while this store holds a snapshot.
+        let mut raw: Value =
+            serde_json::from_str(&fs::read_to_string(store.path()).unwrap()).unwrap();
+        raw["projects"][&root_b] = serde_json::json!({
+            "name": "b",
+            "root": root_b,
+            "dbPath": db_b.to_string_lossy(),
+            "lastIndexed": null,
+            "addedAt": "2026-01-01T00:00:00.000Z"
+        });
+        fs::write(store.path(), serde_json::to_string_pretty(&raw).unwrap()).unwrap();
+
+        // Reads see the external addition...
+        let listed = store.list();
+        assert_eq!(listed.len(), 2);
+        assert!(listed.iter().any(|entry| entry.root == root_b));
+        assert!(store.get(&root_b).is_some());
+
+        // ...and the next mutation preserves it instead of clobbering the file.
+        store.update_last_indexed(&root_a, "2026-02-02T00:00:00.000Z");
+        let saved: Value =
+            serde_json::from_str(&fs::read_to_string(store.path()).unwrap()).unwrap();
+        assert_eq!(
+            saved["projects"][&root_a]["lastIndexed"],
+            "2026-02-02T00:00:00.000Z"
+        );
+        assert!(saved["projects"].get(&root_b).is_some());
+
+        // An external removal is also picked up (no resurrected entry).
+        let mut without_a = saved.clone();
+        without_a["projects"]
+            .as_object_mut()
+            .unwrap()
+            .remove(&root_a);
+        fs::write(
+            store.path(),
+            serde_json::to_string_pretty(&without_a).unwrap(),
+        )
+        .unwrap();
+        assert!(store.get(&root_a).is_none());
+        let listed = store.list();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].root, root_b);
+        store.update_last_indexed(&root_b, "2026-03-03T00:00:00.000Z");
+        let final_raw: Value =
+            serde_json::from_str(&fs::read_to_string(store.path()).unwrap()).unwrap();
+        assert!(final_raw["projects"].get(&root_a).is_none());
+        assert_eq!(
+            final_raw["projects"][&root_b]["lastIndexed"],
+            "2026-03-03T00:00:00.000Z"
+        );
+    }
+}
