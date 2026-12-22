@@ -1,0 +1,153 @@
+{
+  "files": [
+    {
+      "calls": [],
+      "imports": [
+        {
+          "line": 2,
+          "specifier": "./Button.svelte"
+        },
+        {
+          "line": 3,
+          "specifier": "./counter.css"
+        }
+      ],
+      "language": "svelte",
+      "path": "languages/svelte/src/components/Counter.svelte",
+      "symbols": [
+        {
+          "byteEnd": 104,
+          "byteStart": 85,
+          "fqn": "label",
+          "kind": "property",
+          "lineEnd": 5,
+          "lineStart": 4,
+          "metadata": {
+            "prop": true
+          },
+          "name": "label",
+          "parentIndex": null,
+          "signature": "",
+          "symbolId": "languages/svelte/src/components/Counter.svelte::label#property"
+        },
+        {
+          "byteEnd": 133,
+          "byteStart": 114,
+          "fqn": "STEP",
+          "kind": "constant",
+          "lineEnd": 6,
+          "lineStart": 6,
+          "metadata": null,
+          "name": "STEP",
+          "parentIndex": null,
+          "signature": "export const STEP",
+          "symbolId": "languages/svelte/src/components/Counter.svelte::STEP#constant"
+        },
+        {
+          "byteEnd": 166,
+          "byteStart": 139,
+          "fqn": "increment",
+          "kind": "function",
+          "lineEnd": 7,
+          "lineStart": 7,
+          "metadata": null,
+          "name": "increment",
+          "parentIndex": null,
+          "signature": "export function increment",
+          "symbolId": "languages/svelte/src/components/Counter.svelte::increment#function"
+        },
+        {
+          "byteEnd": 286,
+          "byteStart": 272,
+          "fqn": "summary",
+          "kind": "variable",
+          "lineEnd": 13,
+          "lineStart": 13,
+          "metadata": {
+            "reactive": true
+          },
+          "name": "summary",
+          "parentIndex": null,
+          "signature": "$: summary =",
+          "symbolId": "languages/svelte/src/components/Counter.svelte::summary#variable"
+        },
+        {
+          "byteEnd": 259,
+          "byteStart": 235,
+          "fqn": "doubled",
+          "kind": "variable",
+          "lineEnd": 12,
+          "lineStart": 12,
+          "metadata": {
+            "rune": true
+          },
+          "name": "doubled",
+          "parentIndex": null,
+          "signature": "let doubled = $derived",
+          "symbolId": "languages/svelte/src/components/Counter.svelte::doubled#variable"
+        },
+        {
+          "byteEnd": 325,
+          "byteStart": 309,
+          "fqn": "reset",
+          "kind": "function",
+          "lineEnd": 14,
+          "lineStart": 14,
+          "metadata": null,
+          "name": "reset",
+          "parentIndex": null,
+          "signature": "function reset",
+          "symbolId": "languages/svelte/src/components/Counter.svelte::reset#function"
+        },
+        {
+          "byteEnd": 447,
+          "byteStart": 434,
+          "fqn": "row",
+          "kind": "variable",
+          "lineEnd": 20,
+          "lineStart": 20,
+          "metadata": {
+            "snippet": true
+          },
+          "name": "row",
+          "parentIndex": null,
+          "signature": "{#snippet row",
+          "symbolId": "languages/svelte/src/components/Counter.svelte::row#variable"
+        },
+        {
+          "byteEnd": 206,
+          "byteStart": 201,
+          "fqn": "count",
+          "kind": "property",
+          "lineEnd": 11,
+          "lineStart": 11,
+          "metadata": {
+            "prop": true,
+            "rune": true
+          },
+          "name": "count",
+          "parentIndex": null,
+          "signature": "count = 0",
+          "symbolId": "languages/svelte/src/components/Counter.svelte::count#property"
+        },
+        {
+          "byteEnd": 220,
+          "byteStart": 212,
+          "fqn": "onchange",
+          "kind": "property",
+          "lineEnd": 11,
+          "lineStart": 11,
+          "metadata": {
+            "prop": true,
+            "rune": true
+          },
+          "name": "onchange",
+          "parentIndex": null,
+          "signature": "onchange",
+          "symbolId": "languages/svelte/src/components/Counter.svelte::onchange#property"
+        }
+      ]
+    }
+  ],
+  "language": "svelte"
+}

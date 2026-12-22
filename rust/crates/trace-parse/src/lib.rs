@@ -2,15 +2,25 @@
 
 //! Parser plugin registry and shared tree-sitter helpers.
 
+pub mod astro;
+pub mod blade;
 pub mod csharp;
+pub mod ejs;
 pub mod go;
+pub mod html;
 pub mod java;
 pub mod kotlin;
+pub mod markdown;
+pub mod markup;
 pub mod php;
 pub mod python;
+pub mod regex_base;
 pub mod ruby;
+pub mod svelte;
+pub mod ts_block;
 pub mod typescript;
 pub mod util;
+pub mod vue;
 
 use trace_core::{ExtractedFile, Language, ParsedFile, Result};
 
@@ -40,8 +50,8 @@ impl Default for ParserRegistry {
 }
 
 impl ParserRegistry {
-    /// Registry with all built-in language plugins (TypeScript/JS/TSX/JSX, PHP,
-    /// Java, Kotlin, C#, Python, Go, Ruby).
+    /// Registry with all built-in language plugins (TypeScript/JS/TSX/JSX,
+    /// PHP, Java, Kotlin, C#, Python, Go, Ruby, and the template batch).
     pub fn new() -> Self {
         Self {
             plugins: vec![
@@ -53,6 +63,13 @@ impl ParserRegistry {
                 Box::new(python::PythonPlugin),
                 Box::new(go::GoPlugin),
                 Box::new(ruby::RubyPlugin),
+                Box::new(blade::BladePlugin),
+                Box::new(vue::VuePlugin),
+                Box::new(svelte::SveltePlugin),
+                Box::new(html::HtmlPlugin),
+                Box::new(markdown::MarkdownPlugin),
+                Box::new(ejs::EjsPlugin),
+                Box::new(astro::AstroPlugin),
             ],
         }
     }
@@ -151,14 +168,23 @@ mod tests {
         assert!(registry.supports("src/Main.kt"));
         assert!(registry.supports("scripts/build.kts"));
         assert!(registry.supports("src/Program.cs"));
-        assert!(!registry.supports("README.md"));
+        assert!(registry.supports("resources/views/home.blade.php"));
+        assert!(registry.supports("src/App.vue"));
+        assert!(registry.supports("src/App.svelte"));
+        assert!(registry.supports("public/index.html"));
+        assert!(registry.supports("docs/guide.md"));
+        assert!(registry.supports("views/page.ejs"));
+        assert!(registry.supports("src/pages/index.astro"));
         assert!(!registry.supports("main.rs"));
     }
 
     #[test]
     fn parse_file_returns_none_for_unknown_extension() {
         let registry = ParserRegistry::new();
-        assert!(registry.parse_file("README.md", "# hi").unwrap().is_none());
+        assert!(registry
+            .parse_file("main.rs", "fn main() {}")
+            .unwrap()
+            .is_none());
     }
 
     #[test]

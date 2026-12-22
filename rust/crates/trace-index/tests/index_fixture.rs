@@ -23,12 +23,15 @@ fn cold_index_populates_files_symbols_edges_and_ignores_node_modules() {
     let (_tmp, options) = setup();
     let report = index_repository(&options).unwrap();
 
-    assert_eq!(report.files_scanned, 7);
-    assert_eq!(report.files_indexed, 7);
+    assert_eq!(report.files_scanned, 8);
+    assert_eq!(report.files_indexed, 8);
     assert_eq!(report.files_skipped, 0);
-    assert_eq!(report.files_unsupported, 1, "README.md is unsupported");
+    assert_eq!(
+        report.files_unsupported, 0,
+        "README.md is indexed as markdown"
+    );
     assert_eq!(report.files_failed, 0, "errors: {:?}", report.errors);
-    assert_eq!(report.symbols_indexed, 39);
+    assert_eq!(report.symbols_indexed, 42);
     assert_eq!(report.edges_calls, 16);
     assert_eq!(report.edges_imports, 3);
     assert_eq!(report.edges_inserted, 19);
@@ -36,8 +39,8 @@ fn cold_index_populates_files_symbols_edges_and_ignores_node_modules() {
 
     let store = Store::open(&options.db_path).unwrap();
     let stats = store.stats().unwrap();
-    assert_eq!(stats.files, 7);
-    assert_eq!(stats.symbols, 39);
+    assert_eq!(stats.files, 8);
+    assert_eq!(stats.symbols, 42);
     assert_eq!(stats.edges, 19);
     assert_eq!(stats.schema_version, 37);
 
@@ -147,20 +150,20 @@ fn cold_index_populates_files_symbols_edges_and_ignores_node_modules() {
 fn second_run_is_a_zero_change_noop() {
     let (_tmp, options) = setup();
     let first = index_repository(&options).unwrap();
-    assert_eq!(first.files_indexed, 7);
+    assert_eq!(first.files_indexed, 8);
     assert_eq!(first.edges_inserted, 19);
 
     let second = index_repository(&options).unwrap();
-    assert_eq!(second.files_scanned, 7);
+    assert_eq!(second.files_scanned, 8);
     assert_eq!(second.files_indexed, 0);
-    assert_eq!(second.files_skipped, 7);
+    assert_eq!(second.files_skipped, 8);
     assert_eq!(second.files_removed, 0);
     assert_eq!(second.symbols_indexed, 0);
     assert_eq!(second.edges_inserted, 0);
     assert_eq!(second.errors, Vec::<String>::new());
 
     let store = Store::open(&options.db_path).unwrap();
-    assert_eq!(store.stats().unwrap().symbols, 39);
+    assert_eq!(store.stats().unwrap().symbols, 42);
     assert_eq!(store.stats().unwrap().edges, 19);
 }
 
@@ -181,9 +184,9 @@ fn incremental_change_reindexes_one_file_and_preserves_incoming_edges() {
     .unwrap();
 
     let report = index_repository(&options).unwrap();
-    assert_eq!(report.files_scanned, 7);
+    assert_eq!(report.files_scanned, 8);
     assert_eq!(report.files_indexed, 1);
-    assert_eq!(report.files_skipped, 6);
+    assert_eq!(report.files_skipped, 7);
     assert_eq!(report.symbols_indexed, 3);
     // New file has outgoing calls shortenEmail → truncate + formatEmail (2).
     assert_eq!(report.edges_calls, 2);
@@ -296,13 +299,13 @@ fn force_reindex_rebuilds_all_files_and_edges() {
 
     options.force = true;
     let report = index_repository(&options).unwrap();
-    assert_eq!(report.files_indexed, 7);
+    assert_eq!(report.files_indexed, 8);
     assert_eq!(report.files_skipped, 0);
-    assert_eq!(report.symbols_indexed, 39);
+    assert_eq!(report.symbols_indexed, 42);
     assert_eq!(report.edges_inserted, 19);
 
     let store = Store::open(&options.db_path).unwrap();
-    assert_eq!(store.stats().unwrap().symbols, 39);
+    assert_eq!(store.stats().unwrap().symbols, 42);
     assert_eq!(store.stats().unwrap().edges, 19);
     // FTS not duplicated by force re-index (trigger delete/insert).
     assert_eq!(
@@ -353,7 +356,7 @@ fn deleted_files_are_pruned_from_index() {
     let report = index_repository(&options).unwrap();
     assert_eq!(report.files_removed, 1);
     assert_eq!(report.files_indexed, 0);
-    assert_eq!(report.files_skipped, 6);
+    assert_eq!(report.files_skipped, 7);
     assert_eq!(report.files_failed, 0);
 
     let store = Store::open(&options.db_path).unwrap();
@@ -403,7 +406,7 @@ fn deleted_files_are_pruned_from_index() {
     let report = index_repository(&options).unwrap();
     assert_eq!(report.files_removed, 0);
     assert_eq!(report.files_indexed, 1);
-    assert_eq!(report.files_skipped, 6);
+    assert_eq!(report.files_skipped, 7);
 }
 
 #[test]
@@ -431,7 +434,7 @@ fn interrupted_run_recovers_edges_from_pending_marker() {
     // Next run must not skip auth.ts despite the unchanged content hash.
     let report = index_repository(&options).unwrap();
     assert_eq!(report.files_indexed, 1);
-    assert_eq!(report.files_skipped, 6);
+    assert_eq!(report.files_skipped, 7);
     assert_eq!(report.edges_inserted, 11, "8 calls + 3 imports re-resolved");
     assert_eq!(report.edges_calls, 8);
     assert_eq!(report.edges_imports, 3);
@@ -450,7 +453,7 @@ fn interrupted_run_recovers_edges_from_pending_marker() {
     // A subsequent zero-change run is a normal no-op again.
     let report = index_repository(&options).unwrap();
     assert_eq!(report.files_indexed, 0);
-    assert_eq!(report.files_skipped, 7);
+    assert_eq!(report.files_skipped, 8);
 }
 
 #[cfg(unix)]
@@ -496,14 +499,14 @@ fn incomplete_walk_skips_pruning() {
         .get_file_by_path("src/utils/math.js")
         .unwrap()
         .is_some());
-    assert_eq!(store.stats().unwrap().files, 7);
+    assert_eq!(store.stats().unwrap().files, 8);
     assert_eq!(store.stats().unwrap().edges, 19);
 
-    // Once readable again, everything is unchanged: 0 removed, 7 skipped.
+    // Once readable again, everything is unchanged: 0 removed, 8 skipped.
     let report = index_repository(&options).unwrap();
     assert_eq!(report.files_removed, 0);
     assert_eq!(report.files_indexed, 0);
-    assert_eq!(report.files_skipped, 7);
+    assert_eq!(report.files_skipped, 8);
 }
 
 #[test]
@@ -517,7 +520,7 @@ fn invalid_utf8_file_fails_cleanly_and_is_not_indexed() {
 
     let report = index_repository(&options).unwrap();
     assert_eq!(report.files_failed, 1);
-    assert_eq!(report.files_indexed, 7);
+    assert_eq!(report.files_indexed, 8);
     assert!(
         report.errors.iter().any(|e| e.contains("invalid UTF-8")),
         "errors: {:?}",
@@ -530,7 +533,7 @@ fn invalid_utf8_file_fails_cleanly_and_is_not_indexed() {
     let report = index_repository(&options).unwrap();
     assert_eq!(report.files_failed, 1);
     assert_eq!(report.files_indexed, 0);
-    assert_eq!(report.files_skipped, 7);
+    assert_eq!(report.files_skipped, 8);
 }
 
 #[test]

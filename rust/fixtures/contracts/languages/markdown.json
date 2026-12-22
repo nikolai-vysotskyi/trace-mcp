@@ -1,0 +1,153 @@
+{
+  "files": [
+    {
+      "calls": [],
+      "imports": [],
+      "language": "markdown",
+      "path": "languages/markdown/vault/guide.md",
+      "symbols": [
+        {
+          "byteEnd": 322,
+          "byteStart": 0,
+          "fqn": "note:guide",
+          "kind": "namespace",
+          "lineEnd": 20,
+          "lineStart": 1,
+          "metadata": {
+            "aliases": [
+              "Home",
+              "Start Here"
+            ],
+            "blockRefs": [
+              "sec-details"
+            ],
+            "frontmatter": {
+              "aliases": [
+                "Home",
+                "Start Here"
+              ],
+              "tags": [
+                "docs",
+                "intro"
+              ],
+              "title": "Guide Home"
+            },
+            "mdLinks": [
+              {
+                "line": 11,
+                "target": "reference.md",
+                "text": "Reference"
+              }
+            ],
+            "note": true,
+            "tags": [
+              "docs",
+              "intro",
+              "guide"
+            ],
+            "wikilinks": [
+              {
+                "line": 8,
+                "raw": "[[Overview]]",
+                "target": "Overview"
+              },
+              {
+                "alias": "install",
+                "line": 8,
+                "raw": "[[Setup#Install|install]]",
+                "section": "Install",
+                "target": "Setup"
+              }
+            ],
+            "wordCount": 22
+          },
+          "name": "guide",
+          "parentIndex": null,
+          "signature": "Guide Home",
+          "symbolId": "languages/markdown/vault/guide.md::guide#namespace"
+        },
+        {
+          "byteEnd": 225,
+          "byteStart": 74,
+          "fqn": "note:guide#Getting Started",
+          "kind": "heading",
+          "lineEnd": 13,
+          "lineStart": 6,
+          "metadata": {
+            "heading": true,
+            "level": 1
+          },
+          "name": "Getting Started",
+          "parentIndex": 0,
+          "signature": "# Getting Started",
+          "symbolId": "languages/markdown/vault/guide.md::guide#Getting Started#class"
+        },
+        {
+          "byteEnd": 322,
+          "byteStart": 225,
+          "fqn": "note:guide#Details",
+          "kind": "heading",
+          "lineEnd": 20,
+          "lineStart": 13,
+          "metadata": {
+            "heading": true,
+            "level": 2
+          },
+          "name": "Details",
+          "parentIndex": 0,
+          "signature": "## Details",
+          "symbolId": "languages/markdown/vault/guide.md::guide#Details#class"
+        },
+        {
+          "byteEnd": 0,
+          "byteStart": 0,
+          "fqn": "tag:docs",
+          "kind": "tag",
+          "lineEnd": 1,
+          "lineStart": 1,
+          "metadata": {
+            "source": "frontmatter",
+            "tag": true
+          },
+          "name": "docs",
+          "parentIndex": 0,
+          "signature": "#docs",
+          "symbolId": "languages/markdown/vault/guide.md::guide::tag::docs#constant"
+        },
+        {
+          "byteEnd": 0,
+          "byteStart": 0,
+          "fqn": "tag:intro",
+          "kind": "tag",
+          "lineEnd": 1,
+          "lineStart": 1,
+          "metadata": {
+            "source": "frontmatter",
+            "tag": true
+          },
+          "name": "intro",
+          "parentIndex": 0,
+          "signature": "#intro",
+          "symbolId": "languages/markdown/vault/guide.md::guide::tag::intro#constant"
+        },
+        {
+          "byteEnd": 0,
+          "byteStart": 0,
+          "fqn": "tag:guide",
+          "kind": "tag",
+          "lineEnd": 1,
+          "lineStart": 1,
+          "metadata": {
+            "source": "inline",
+            "tag": true
+          },
+          "name": "guide",
+          "parentIndex": 0,
+          "signature": "#guide",
+          "symbolId": "languages/markdown/vault/guide.md::guide::tag::guide#constant"
+        }
+      ]
+    }
+  ],
+  "language": "markdown"
+}

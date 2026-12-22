@@ -1,0 +1,152 @@
+{
+  "files": [
+    {
+      "calls": [
+        {
+          "callee": "getEntry",
+          "callerIndex": 4,
+          "line": 6
+        },
+        {
+          "callee": "createStore",
+          "callerIndex": 6,
+          "line": 26
+        }
+      ],
+      "imports": [
+        {
+          "line": 2,
+          "specifier": "../layouts/Layout.astro"
+        },
+        {
+          "line": 3,
+          "specifier": "../components/Button.astro"
+        },
+        {
+          "line": 4,
+          "specifier": "astro:content"
+        },
+        {
+          "line": 25,
+          "specifier": "./store.js"
+        }
+      ],
+      "language": "astro",
+      "path": "languages/astro/src/pages/index.astro",
+      "symbols": [
+        {
+          "byteEnd": 725,
+          "byteStart": 0,
+          "fqn": "index",
+          "kind": "class",
+          "lineEnd": 29,
+          "lineStart": 1,
+          "metadata": {
+            "framework": "astro",
+            "hasClientScripts": true,
+            "sfc": true,
+            "styleLangs": [
+              "scss"
+            ],
+            "templateComponents": [
+              "Layout",
+              "Button",
+              "el-card"
+            ]
+          },
+          "name": "index",
+          "parentIndex": null,
+          "signature": null,
+          "symbolId": "languages/astro/src/pages/index.astro::index#class"
+        },
+        {
+          "byteEnd": 197,
+          "byteStart": 142,
+          "fqn": "post",
+          "kind": "variable",
+          "lineEnd": 6,
+          "lineStart": 6,
+          "metadata": null,
+          "name": "post",
+          "parentIndex": null,
+          "signature": "const post = await getEntry('blog', Astro.params.slug)",
+          "symbolId": "languages/astro/src/pages/index.astro::post#variable"
+        },
+        {
+          "byteEnd": 306,
+          "byteStart": 240,
+          "fqn": "greet",
+          "kind": "function",
+          "lineEnd": 10,
+          "lineStart": 8,
+          "metadata": null,
+          "name": "greet",
+          "parentIndex": null,
+          "signature": "function greet(name: string): string",
+          "symbolId": "languages/astro/src/pages/index.astro::greet#function"
+        },
+        {
+          "byteEnd": 347,
+          "byteStart": 307,
+          "fqn": "PageProps",
+          "kind": "interface",
+          "lineEnd": 13,
+          "lineStart": 11,
+          "metadata": null,
+          "name": "PageProps",
+          "parentIndex": null,
+          "signature": "interface PageProps",
+          "symbolId": "languages/astro/src/pages/index.astro::PageProps#interface"
+        },
+        {
+          "byteEnd": 348,
+          "byteStart": 4,
+          "fqn": "__module___frontmatter",
+          "kind": "namespace",
+          "lineEnd": 14,
+          "lineStart": 2,
+          "metadata": {
+            "moduleBody": true,
+            "synthetic": true
+          },
+          "name": "__module___frontmatter:index",
+          "parentIndex": null,
+          "signature": "(astro frontmatter body) languages/astro/src/pages/index.astro",
+          "symbolId": "languages/astro/src/pages/index.astro::__module___frontmatter#namespace"
+        },
+        {
+          "byteEnd": 395,
+          "byteStart": 383,
+          "fqn": "main-content",
+          "kind": "constant",
+          "lineEnd": 16,
+          "lineStart": 16,
+          "metadata": {
+            "htmlId": true
+          },
+          "name": "main-content",
+          "parentIndex": null,
+          "signature": null,
+          "symbolId": "languages/astro/src/pages/index.astro::main-content#constant"
+        },
+        {
+          "byteEnd": 667,
+          "byteStart": 591,
+          "fqn": "__module___script",
+          "kind": "namespace",
+          "lineEnd": 27,
+          "lineStart": 24,
+          "metadata": {
+            "moduleBody": true,
+            "synthetic": true
+          },
+          "name": "__module___script:index",
+          "parentIndex": null,
+          "signature": "(astro script body) languages/astro/src/pages/index.astro",
+          "symbolId": "languages/astro/src/pages/index.astro::__module___script#namespace"
+        }
+      ]
+    }
+  ],
+  "language": "astro"
+}
