@@ -132,18 +132,35 @@ impl NormalizeContext {
     }
 
     pub fn normalize(&self, value: &Value) -> Value {
+        self.normalize_inner(value, false)
+    }
+
+    fn normalize_inner(&self, value: &Value, in_sections: bool) -> Value {
         match value {
             Value::String(s) => Value::String(self.apply_string(s)),
-            Value::Array(items) => {
-                Value::Array(items.iter().map(|item| self.normalize(item)).collect())
-            }
+            Value::Array(items) => Value::Array(
+                items
+                    .iter()
+                    .map(|item| self.normalize_inner(item, in_sections))
+                    .collect(),
+            ),
             Value::Object(map) => {
                 let mut out = Map::new();
                 for (key, val) in map {
                     if VOLATILE_KEYS.contains(&key.as_str()) {
                         continue;
                     }
-                    out.insert(key.clone(), self.normalize(val));
+                    let child_in_sections = in_sections || key == "sections";
+                    if child_in_sections
+                        && key == "score"
+                        && (val.is_f64() || val.is_i64() || val.is_u64())
+                    {
+                        // `get_task_context` scores blend wall-clock recency;
+                        // keep the field/type but drop the time-dependent value.
+                        out.insert(key.clone(), Value::from(0.0));
+                        continue;
+                    }
+                    out.insert(key.clone(), self.normalize_inner(val, child_in_sections));
                 }
                 Value::Object(out)
             }
@@ -151,7 +168,7 @@ impl NormalizeContext {
                 // Quantize float noise (e.g. wall-clock recency scores differing
                 // in the 8th decimal between runs) so baselines stay stable.
                 n.as_f64()
-                    .map(|f| (f * 1_000_000.0).round() / 1_000_000.0)
+                    .map(|f| (f * 10_000.0).round() / 10_000.0)
                     .filter(|f| f.is_finite())
                     .and_then(serde_json::Number::from_f64)
                     .map(Value::Number)

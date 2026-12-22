@@ -56,18 +56,23 @@ unit tests in the new modules.
 ## Integration notes (WP-B/C/E/F2/L)
 
 - The default server preset is `minimal`; contract tests for tools outside
-  `minimal` (WP-C navigation, WP-F2 family) instantiate the server with
-  `--preset full` / `ServerOptions::with_preset("full")`, while `tools/list`
-  snapshots cover the default minimal surface.
+  `minimal` (WP-C navigation, WP-F2 family, WP-F4 framework/advanced) instantiate
+  the server with `--preset full` / `ServerOptions::with_preset("full")`, while
+  `tools/list` snapshots cover the default minimal surface.
+- WP-F4's `f4_tools_list.json` snapshot carries the WP-G `annotations`/`_meta`
+  fields, and `f4_export_graph.json` was refreshed because master's file-node
+  persistence now includes all indexed files (not just files referenced by
+  edges).
 - `load_tools` is registered by the WP-F2 family metadata (its description /
   schema match `tools.json`) and intercepted by the WP-G session state. `batch`
   is likewise intercepted server-side (see above) instead of WP-F2's
   `unsupported` stub.
 - The conformance harness (`rust/conformance`) now passes each golden
   session's `--preset` to the Rust binary, validates expected
-  `notifications/tools/list_changed` messages at session end, and rounds
-  floats in normalized responses (WP-C's `get_task_context` recency score
-  depends on wall clock). The replay/differential baselines were refreshed for
+  `notifications/tools/list_changed` messages at session end, quantizes
+  non-integer numbers to 4 decimals, and zeroes `sections[].score` values
+  (WP-C's `get_task_context` recency score depends on wall clock) so baseline
+  hashes stay stable. The replay/differential baselines were refreshed for
   the merged surface; WP-F2's `f2_benchmark_markdown.json` was refreshed for
   TS `MODEL_PRICING` insertion order exposed by `preserve_order`.
 - Worktree tool state scope and worktree index routing remain WP-C/WP-I gaps.

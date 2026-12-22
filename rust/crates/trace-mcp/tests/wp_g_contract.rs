@@ -7,7 +7,6 @@ use std::collections::HashSet;
 
 use serde_json::{json, Map, Value};
 
-use trace_core::Result as TraceResult;
 use trace_index::{index_repository, IndexOptions};
 use trace_mcp::instructions::{
     self, build_instructions, detect_client_profile, get_client_profile, retarget_instructions,
@@ -17,8 +16,9 @@ use trace_mcp::presets::{
     self, all_preset_tools, list_presets, preset_members, resolve_preset, ALWAYS_LOAD_TOOLS,
     NAVIGATION_PRIMITIVES, TOOL_PRESETS, UNGATED_META_TOOLS,
 };
+use trace_mcp::tools::family_framework::tool_names as framework_tool_names;
 use trace_mcp::tools::family_memory::F2_TOOL_NAMES;
-use trace_mcp::{annotations, prompts, resources, toon, Server, ServerOptions, Tool, ToolContext};
+use trace_mcp::{annotations, prompts, resources, toon, Server, ServerOptions};
 use trace_testkit::{assert_contract_matches, read_contract_json, TempDir};
 
 fn base_options() -> ServerOptions {
@@ -49,6 +49,7 @@ const NAV_TOOL_NAMES: [&str; 10] = [
 fn registered_names() -> Vec<&'static str> {
     let mut names = NAV_TOOL_NAMES.to_vec();
     names.extend(F2_TOOL_NAMES.iter().copied());
+    names.extend(framework_tool_names());
     names
 }
 
@@ -794,7 +795,7 @@ fn server_tools_list_annotations_and_always_load_meta() {
     .unwrap();
     let list = request(&server, 1, "tools/list", Value::Null);
     let tools = list["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), NAV_TOOL_NAMES.len() + F2_TOOL_NAMES.len());
+    assert_eq!(tools.len(), registered_names().len());
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert_eq!(names, registered_names());
     for tool in tools {
@@ -1146,33 +1147,12 @@ fn state_preset_and_tools_exclude() {
     assert!(server2.take_notifications().is_empty());
 }
 
-struct DummySearchText;
-
-impl Tool for DummySearchText {
-    fn name(&self) -> &'static str {
-        "search_text"
-    }
-
-    fn description(&self) -> &'static str {
-        "Dummy text search tool used to exercise client-profile suppression."
-    }
-
-    fn input_schema(&self) -> Value {
-        json!({ "type": "object", "properties": {} })
-    }
-
-    fn call(&self, _ctx: &ToolContext, _args: &Value) -> TraceResult<Value> {
-        Ok(json!({ "ok": true, "total": 0 }))
-    }
-}
-
 #[test]
 fn client_profile_retargets_instructions_and_suppresses_tools() {
     let retarget = read_contract_json("g_profile_retarget.json");
     let instr = read_contract_json("g_instructions.json");
     let tmp = indexed_fixture("wp-g-profile");
-    let mut server = Server::with_options(tmp.path(), tmp.db_path(), base_options()).unwrap();
-    server.registry_mut().register(Box::new(DummySearchText));
+    let server = Server::with_options(tmp.path(), tmp.db_path(), base_options()).unwrap();
 
     // Claude Code: retargeted host tools + suppression notice.
     let init = request(
@@ -1208,9 +1188,10 @@ fn client_profile_retargets_instructions_and_suppresses_tools() {
         .map(|t| t["name"].as_str().unwrap())
         .collect();
     assert!(!names.contains(&"search_text"));
-    let (is_error, payload) = call_tool_json(&server, 3, "search_text", json!({}));
+    let (is_error, payload) =
+        call_tool_json(&server, 3, "search_text", json!({ "query": "login" }));
     assert!(!is_error);
-    assert_eq!(payload["ok"], true);
+    assert!(payload["total_matches"].as_u64().unwrap() >= 1);
 
     // load_tools reinstates it (already_loaded) and fires one list_changed.
     let (is_error, loaded) = call_tool_json(
@@ -1234,8 +1215,7 @@ fn client_profile_retargets_instructions_and_suppresses_tools() {
 
     // Generic client: base instructions untouched, no suppression.
     let tmp2 = indexed_fixture("wp-g-profile-generic");
-    let mut server2 = Server::with_options(tmp2.path(), tmp2.db_path(), base_options()).unwrap();
-    server2.registry_mut().register(Box::new(DummySearchText));
+    let server2 = Server::with_options(tmp2.path(), tmp2.db_path(), base_options()).unwrap();
     let init = request(
         &server2,
         1,
@@ -1261,13 +1241,12 @@ fn client_profile_retargets_instructions_and_suppresses_tools() {
 
     // Explicit override `off` disables the profile layer even for claude-code.
     let tmp3 = indexed_fixture("wp-g-profile-off");
-    let mut server3 = Server::with_options(
+    let server3 = Server::with_options(
         tmp3.path(),
         tmp3.db_path(),
         base_options().with_client_profile("off"),
     )
     .unwrap();
-    server3.registry_mut().register(Box::new(DummySearchText));
     let init = request(
         &server3,
         1,

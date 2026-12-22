@@ -69,6 +69,11 @@ fn spec(index: usize) -> &'static F4Spec {
     &specs()[index]
 }
 
+/// Names of all 59 framework/advanced tools, in registration order.
+pub fn tool_names() -> Vec<&'static str> {
+    specs().iter().map(|spec| spec.name).collect()
+}
+
 /// Append all 59 framework/advanced tools to a registry.
 pub fn register(registry: &mut ToolRegistry) {
     for index in 0..specs().len() {
