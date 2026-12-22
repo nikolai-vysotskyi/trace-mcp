@@ -98,6 +98,40 @@ impl McpServer {
         std::mem::take(&mut self.notifications)
     }
 
+    /// Read pending server lines for up to `window` without requiring a
+    /// response, collecting JSON-RPC notifications into `self.notifications`.
+    pub fn collect_notifications(&mut self, window: Duration) {
+        let deadline = Instant::now() + window;
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            match self.rx.recv_timeout(remaining) {
+                Err(_) => break,
+                Ok(line) => {
+                    let trimmed = line.trim();
+                    if trimmed.is_empty() {
+                        continue;
+                    }
+                    if let Ok(value) = serde_json::from_str::<Value>(trimmed) {
+                        if value.get("id").is_none() && value.get("method").is_some() {
+                            self.notifications.push(value);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Remove and return a queued notification matching `method`, if any.
+    pub fn take_notification(&mut self, method: &str) -> Option<Value> {
+        let position = self.notifications.iter().position(|notification| {
+            notification.get("method").and_then(Value::as_str) == Some(method)
+        })?;
+        Some(self.notifications.remove(position))
+    }
+
     /// Write one already-serialized JSON line (no trailing newline required).
     pub fn write_raw(&mut self, raw: &str) -> Result<(), String> {
         let stdin = self

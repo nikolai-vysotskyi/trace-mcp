@@ -550,8 +550,10 @@ fn collect_rust_run(
     };
 
     let mut cmd = Command::new(&options.rust_bin);
-    cmd.args(["serve", "--stdio", "--root", &repo_str, "--db", &db_str])
-        .current_dir(&repo);
+    cmd.args([
+        "serve", "--stdio", "--preset", "standard", "--root", &repo_str, "--db", &db_str,
+    ])
+    .current_dir(&repo);
     let mut server = McpServer::spawn(cmd, "rust[differential]")?;
     let session = drive_session(&mut server, options.timeout)?;
     let shutdown = server.shutdown(Duration::from_secs(5));

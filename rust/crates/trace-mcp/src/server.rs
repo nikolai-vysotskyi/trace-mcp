@@ -416,6 +416,24 @@ impl Server {
                 Err(err) => tool_error_result(id, &err),
             };
         }
+        if name == "batch" {
+            return match self.handle_batch(&args) {
+                Ok(payload) => {
+                    let text = serde_json::to_string(&payload).unwrap_or_else(|e| {
+                        json!({ "error": { "code": "serialize_error", "message": e.to_string() } })
+                            .to_string()
+                    });
+                    success(
+                        id,
+                        json!({
+                            "content": [{ "type": "text", "text": text }],
+                            "isError": false,
+                        }),
+                    )
+                }
+                Err(err) => tool_error_result(id, &err),
+            };
+        }
 
         let callable = {
             let session = self.lock_session();
@@ -460,6 +478,87 @@ impl Server {
             }
             Err(err) => tool_error_result(id, &err),
         }
+    }
+
+    /// Execute up to 10 registered tools in one request. Preset-deferred tools
+    /// are dispatchable here (TS batch semantics); `tools.exclude` stays a hard
+    /// restriction.
+    fn handle_batch(&self, args: &Value) -> Result<Value> {
+        let args = match args {
+            Value::Null => Map::new(),
+            Value::Object(map) => map.clone(),
+            _ => {
+                return Err(TraceError::InvalidInput(
+                    "tool arguments must be a JSON object".into(),
+                ))
+            }
+        };
+        let Some(calls) = args.get("calls").and_then(Value::as_array) else {
+            return Err(TraceError::InvalidInput("calls is required".into()));
+        };
+        if calls.is_empty() || calls.len() > 10 {
+            return Err(TraceError::InvalidInput(
+                "calls must contain between 1 and 10 items".into(),
+            ));
+        }
+        let excluded = {
+            let session = self.lock_session();
+            session.options.exclude.clone()
+        };
+        let mut results: Vec<Value> = Vec::with_capacity(calls.len());
+        for call in calls {
+            let Some(obj) = call.as_object() else {
+                return Err(TraceError::InvalidInput(
+                    "each batch call must be an object".into(),
+                ));
+            };
+            let Some(tool) = obj.get("tool").and_then(Value::as_str) else {
+                return Err(TraceError::InvalidInput(
+                    "each batch call requires a string `tool`".into(),
+                ));
+            };
+            if tool.is_empty() {
+                return Err(TraceError::InvalidInput(
+                    "each batch call requires a non-empty `tool`".into(),
+                ));
+            }
+            let call_args = match obj.get("args") {
+                Some(Value::Object(map)) => Value::Object(map.clone()),
+                Some(Value::Null) | None => Map::new().into(),
+                Some(_) => {
+                    return Err(TraceError::InvalidInput(
+                        "each batch call's `args` must be an object".into(),
+                    ))
+                }
+            };
+            if excluded.iter().any(|name| name == tool) {
+                results.push(json!({
+                    "tool": tool,
+                    "error": format!("Tool \"{tool}\" is excluded by config"),
+                }));
+                continue;
+            }
+            if self.registry.get(tool).is_none() {
+                results.push(json!({
+                    "tool": tool,
+                    "error": format!("Unknown tool: {tool}"),
+                }));
+                continue;
+            }
+            if matches!(tool, "batch" | "load_tools") {
+                results.push(json!({
+                    "tool": tool,
+                    "error": format!("Tool \"{tool}\" cannot be dispatched from batch"),
+                }));
+                continue;
+            }
+            match self.registry.call(&self.ctx, tool, &call_args) {
+                Ok(payload) => results.push(json!({ "tool": tool, "result": payload })),
+                Err(err) => results.push(json!({ "tool": tool, "error": err.to_string() })),
+            }
+        }
+        let total = results.len();
+        Ok(json!({ "batch_results": results, "total": total }))
     }
 
     fn handle_load_tools(&self, args: &Value) -> Result<Value> {

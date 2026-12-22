@@ -109,18 +109,16 @@ fn golden_wire_replay_matches_baseline_and_reports_gaps() {
         assert!(!unsupported.iter().any(|name| name == tool));
     }
 
-    // No hard failures; known gaps are categorized.
+    // No hard failures; known gaps are categorized. WP-G closed the
+    // initialize/capability and preset gaps.
     assert_eq!(report.summary.failures, 0);
     assert_eq!(report.summary.total_exchanges, 66);
     assert!(report.summary.gaps > 40);
     let gaps: &BTreeMap<String, usize> = &report.summary.gap_counts;
     for category in [
-        "initialize_capabilities_diff",
-        "initialize_instructions_diff",
         "tool_schema_diff",
         "unsupported_tool",
         "unsupported_tools",
-        "preset_not_implemented",
         "search_parity_gap",
         "outline_parity_gap",
         "symbol_parity_gap",

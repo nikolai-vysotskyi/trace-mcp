@@ -469,7 +469,7 @@ pub fn run_replay(options: &ReplayOptions) -> Result<ReplayOutcome, String> {
     let mut session_reports: Vec<SessionReport> = Vec::new();
 
     for session in &sessions {
-        let preset_supported = session.preset == "standard";
+        let preset_supported = matches!(session.preset.as_str(), "standard" | "minimal" | "router");
         let mut session_report = SessionReport {
             name: session.name.clone(),
             transport: session.transport.clone(),
@@ -482,8 +482,17 @@ pub fn run_replay(options: &ReplayOptions) -> Result<ReplayOutcome, String> {
         };
 
         let mut cmd = Command::new(&options.rust_bin);
-        cmd.args(["serve", "--stdio", "--root", &project_str, "--db", &db_str])
-            .current_dir(&project);
+        cmd.args([
+            "serve",
+            "--stdio",
+            "--preset",
+            &session.preset,
+            "--root",
+            &project_str,
+            "--db",
+            &db_str,
+        ])
+        .current_dir(&project);
         let mut server = match McpServer::spawn(cmd, &format!("rust[{}]", session.name)) {
             Ok(server) => server,
             Err(error) => {
@@ -496,6 +505,20 @@ pub fn run_replay(options: &ReplayOptions) -> Result<ReplayOutcome, String> {
 
         let mut golden_tools: Vec<String> = Vec::new();
         let mut rust_tools: Vec<String> = Vec::new();
+        let mut expected_notifications: Vec<String> = session
+            .records
+            .iter()
+            .filter(|record| record.kind == "server_notification")
+            .map(|record| {
+                record
+                    .parsed
+                    .as_ref()
+                    .and_then(|parsed| parsed.get("method"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string()
+            })
+            .collect();
 
         for record in &session.records {
             let exchange = match record.kind.as_str() {
@@ -503,14 +526,14 @@ pub fn run_replay(options: &ReplayOptions) -> Result<ReplayOutcome, String> {
                     replay_client_notification(record, &mut server, options.timeout)
                 }
                 "server_notification" => {
+                    // Golden captures may record the unsolicited notification
+                    // before or after the triggering request; validate the
+                    // expected server notifications once the session ends.
                     let mut ex = ExchangeReport::base(record);
                     ex.golden_outcome = "server_notification".into();
-                    ex.rust_outcome = "not_replayed".into();
+                    ex.rust_outcome = "deferred_check".into();
                     ex.status = "gap".into();
                     push_unique(&mut ex.categories, "golden_server_notification");
-                    if !preset_supported {
-                        push_unique(&mut ex.categories, "preset_not_implemented");
-                    }
                     ex.finalize()
                 }
                 "request_response" => replay_request_response(
@@ -566,10 +589,28 @@ pub fn run_replay(options: &ReplayOptions) -> Result<ReplayOutcome, String> {
             }
         }
         for notification in &shutdown.notifications {
+            let method = notification
+                .get("method")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            if let Some(position) = expected_notifications
+                .iter()
+                .position(|expected| expected == method)
+            {
+                expected_notifications.remove(position);
+                continue;
+            }
             let error = format!(
                 "session {}: unexpected server notification: {}",
                 session.name,
                 ellipsize(&notification.to_string(), 200)
+            );
+            failures.push(error);
+        }
+        for missing in &expected_notifications {
+            let error = format!(
+                "session {}: missing expected server notification: {missing}",
+                session.name
             );
             failures.push(error);
         }

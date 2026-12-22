@@ -53,6 +53,25 @@ instructions, annotations, `_meta` and the `load_tools` tool.
 Tests live in `rust/crates/trace-mcp/tests/wp_g_contract.rs` (16 tests) plus
 unit tests in the new modules.
 
+## Integration notes (WP-B/C/E/F2/L)
+
+- The default server preset is `minimal`; contract tests for tools outside
+  `minimal` (WP-C navigation, WP-F2 family) instantiate the server with
+  `--preset full` / `ServerOptions::with_preset("full")`, while `tools/list`
+  snapshots cover the default minimal surface.
+- `load_tools` is registered by the WP-F2 family metadata (its description /
+  schema match `tools.json`) and intercepted by the WP-G session state. `batch`
+  is likewise intercepted server-side (see above) instead of WP-F2's
+  `unsupported` stub.
+- The conformance harness (`rust/conformance`) now passes each golden
+  session's `--preset` to the Rust binary, validates expected
+  `notifications/tools/list_changed` messages at session end, and rounds
+  floats in normalized responses (WP-C's `get_task_context` recency score
+  depends on wall clock). The replay/differential baselines were refreshed for
+  the merged surface; WP-F2's `f2_benchmark_markdown.json` was refreshed for
+  TS `MODEL_PRICING` insertion order exposed by `preserve_order`.
+- Worktree tool state scope and worktree index routing remain WP-C/WP-I gaps.
+
 ## Known gaps vs TypeScript
 
 ### Transport / result envelope
@@ -119,8 +138,9 @@ unit tests in the new modules.
   shape.
 - `trace://state/{task_id}`: always returns the TS "not initialized" Markdown
   (`# State: <id> (not initialized)...`); the state engine/store and
-  `notifications/resources/updated` listener are not ported. Task ids are
-  percent-decoded.
+  `notifications/resources/updated` listener are not ported. Percent-decoding
+  of task ids is implemented (the WP-F2 `trace_state_*` tools populate no
+  shared state engine yet).
 
 ### Prompts
 
@@ -170,10 +190,11 @@ unit tests in the new modules.
 ### Presets / `load_tools`
 
 - All 11 preset membership lists match TS exactly; `full` = all registered
-  tools. Only the 3 slice tools + `load_tools` are registered, so served tool
-  counts are far smaller than TS (e.g. router serves just `load_tools`; the
-  other 9 ungated meta tools — `get_preset_info`, `batch`, analytics/session
-  tools, etc. — and all family tools are future work packages).
+  tools. With WP-C and WP-F2 merged the registry holds the 10 navigation tools
+  plus the WP-F2 memory/knowledge/state/session family (including all 10
+  ungated meta-tools). Served counts still trail TS because unported family
+  tools are absent: standard serves 24 tools (TS 56), minimal ~21 (TS 29),
+  router serves exactly the 10 ungated meta-tools (TS router 10).
 - Unknown preset names fall back to `minimal` and warn to stderr (TS logs a
   warning); `load_tools({preset:"<unknown>"})` reports `preset:<unknown>` in
   `unknown`.
@@ -191,8 +212,16 @@ unit tests in the new modules.
 - `load_tools` itself is always advertised (ungated meta) and intercepted by
   the server; direct `Server::call_tool("load_tools", ...)` returns
   `unsupported` because there is no session in that helper.
-- Preset `state` membership includes the unported `trace_state_*` tools; only
-  `search`, `get_symbol`, `load_tools` are served today.
+- `batch` is intercepted at the server layer (up to 10 calls, returns
+  `{batch_results:[{tool,result|error}], total}`). It dispatches registered
+  tools including preset-deferred ones (TS TRA-675 semantics), rejects
+  `tools.exclude` names with `Tool "<name>" is excluded by config`, reports
+  unknown names per-call, and blocks recursive `batch`/`load_tools` dispatch.
+  WP-F2 previously returned `unsupported` for `batch`; WP-G replaces that
+  stub and WP-F2's unsupported-case test was updated accordingly.
+- Preset `state` serves `search`, `get_symbol`, the WP-F2 `trace_state_*`
+  tools and ungated meta-tools; `register_edit` and other state members are
+  deferred/unported as applicable.
 
 ### TOON
 
@@ -201,10 +230,12 @@ unit tests in the new modules.
   mode, empty containers, quoting/escaping and ECMAScript number layout;
   covered by `g_toon.json` (17 synthetic cases incl. float/exponent
   thresholds, BOM root, escaping) and fixture payloads.
-- Only tools whose schema declares `output_format` and which are wired in this
-  slice emit TOON: `get_outline` and `search`. TS currently wires TOON on a
-  wider allowlist (13 tools in `toon-drift.test.ts` / 5 keepers in
-  `docs/toon-savings.md`); unported tools inherit the encoder when ported.
+- Only tools whose schema declares `output_format` and which are wired emit
+  TOON: `get_outline`, `search` and WP-C's `get_changed_symbols`. TS currently
+  wires TOON on a wider allowlist (13 tools in `toon-drift.test.ts` / 5
+  keepers in `docs/toon-savings.md`); unported tools inherit the encoder when
+  ported. `get_changed_symbols` emits its JSON payload through `toon::encode`
+  when requested via the server gate.
 - `output_format: "markdown"` on `get_outline`/`search` behaves as JSON here
   (matches the slice descriptions); tool-specific Markdown renderers are not
   ported. `output_format: "toon"` on `get_symbol` (not in its schema) is

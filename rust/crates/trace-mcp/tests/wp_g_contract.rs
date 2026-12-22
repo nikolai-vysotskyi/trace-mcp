@@ -17,6 +17,7 @@ use trace_mcp::presets::{
     self, all_preset_tools, list_presets, preset_members, resolve_preset, ALWAYS_LOAD_TOOLS,
     NAVIGATION_PRIMITIVES, TOOL_PRESETS, UNGATED_META_TOOLS,
 };
+use trace_mcp::tools::family_memory::F2_TOOL_NAMES;
 use trace_mcp::{annotations, prompts, resources, toon, Server, ServerOptions, Tool, ToolContext};
 use trace_testkit::{assert_contract_matches, read_contract_json, TempDir};
 
@@ -30,6 +31,41 @@ fn base_options() -> ServerOptions {
         exclude: Vec::new(),
         detected_frameworks: "none".to_string(),
     }
+}
+
+const NAV_TOOL_NAMES: [&str; 10] = [
+    "get_outline",
+    "get_symbol",
+    "search",
+    "get_related_symbols",
+    "get_change_impact",
+    "get_context_bundle",
+    "get_task_context",
+    "get_changed_symbols",
+    "get_type_hierarchy",
+    "get_implementations",
+];
+
+fn registered_names() -> Vec<&'static str> {
+    let mut names = NAV_TOOL_NAMES.to_vec();
+    names.extend(F2_TOOL_NAMES.iter().copied());
+    names
+}
+
+fn ungated_meta_names() -> Vec<&'static str> {
+    F2_TOOL_NAMES
+        .iter()
+        .copied()
+        .filter(|name| UNGATED_META_TOOLS.contains(name))
+        .collect()
+}
+
+fn router_deferred_names() -> Vec<&'static str> {
+    let router = resolve_preset("router").unwrap();
+    registered_names()
+        .into_iter()
+        .filter(|name| !presets::tool_allowed(name, &router, &[], &[]))
+        .collect()
 }
 
 fn indexed_fixture(tag: &str) -> TempDir {
@@ -758,38 +794,38 @@ fn server_tools_list_annotations_and_always_load_meta() {
     .unwrap();
     let list = request(&server, 1, "tools/list", Value::Null);
     let tools = list["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 11);
+    assert_eq!(tools.len(), NAV_TOOL_NAMES.len() + F2_TOOL_NAMES.len());
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(
-        names,
-        vec![
-            "get_outline",
-            "get_symbol",
-            "search",
-            "get_related_symbols",
-            "get_change_impact",
-            "get_context_bundle",
-            "get_task_context",
-            "get_changed_symbols",
-            "get_type_hierarchy",
-            "get_implementations",
-            "load_tools",
-        ]
-    );
+    assert_eq!(names, registered_names());
     for tool in tools {
+        let name = tool["name"].as_str().unwrap();
         assert_eq!(
             tool["annotations"],
-            annotations::annotations_for(tool["name"].as_str().unwrap())
+            annotations::annotations_for(name),
+            "annotations for {name}"
         );
-        assert_eq!(tool["annotations"]["readOnlyHint"], true);
-        assert_eq!(tool["annotations"]["destructiveHint"], false);
-        assert_eq!(tool["annotations"]["idempotentHint"], true);
-        assert_eq!(tool["annotations"]["openWorldHint"], false);
+        if NAV_TOOL_NAMES.contains(&name) {
+            assert_eq!(tool["annotations"]["readOnlyHint"], true);
+            assert_eq!(tool["annotations"]["destructiveHint"], false);
+            assert_eq!(tool["annotations"]["idempotentHint"], true);
+            assert_eq!(tool["annotations"]["openWorldHint"], false);
+        }
     }
+    let remember = tools
+        .iter()
+        .find(|t| t["name"] == "remember_decision")
+        .unwrap();
+    assert_eq!(remember["annotations"]["readOnlyHint"], false);
+    assert_eq!(remember["annotations"]["idempotentHint"], false);
     for always in ["get_outline", "get_symbol", "search"] {
         let tool = tools.iter().find(|t| t["name"] == always).unwrap();
         assert_eq!(tool["_meta"]["anthropic/alwaysLoad"], true);
     }
+    let related = tools
+        .iter()
+        .find(|t| t["name"] == "get_related_symbols")
+        .unwrap();
+    assert!(related.get("_meta").is_none());
     let load_tools = tools.iter().find(|t| t["name"] == "load_tools").unwrap();
     assert!(load_tools.get("_meta").is_none());
     assert_eq!(
@@ -812,7 +848,9 @@ fn router_preset_defers_tools_and_load_tools_escalates() {
         .iter()
         .map(|t| t["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, vec!["load_tools"]);
+    // Router serves exactly the ten ungated meta-tools (TS router surface).
+    let meta_names = ungated_meta_names();
+    assert_eq!(names, meta_names);
 
     // Calling a deferred tool returns the TS-style disabled text.
     let (is_error, text) = call_tool_raw(&server, 2, "search", json!({ "query": "login" }));
@@ -823,21 +861,20 @@ fn router_preset_defers_tools_and_load_tools_escalates() {
     let (is_error, discovery) = call_tool_json(&server, 3, "load_tools", json!({}));
     assert!(!is_error);
     assert_eq!(discovery["loaded"], json!([]));
-    assert_eq!(
-        discovery["deferred_tools"],
-        json!([
-            "get_outline",
-            "get_symbol",
-            "search",
-            "get_related_symbols",
-            "get_change_impact",
-            "get_context_bundle",
-            "get_task_context",
-            "get_changed_symbols",
-            "get_type_hierarchy",
-            "get_implementations"
-        ])
-    );
+    let initial_deferred = router_deferred_names();
+    assert_eq!(discovery["deferred_tools"], json!(initial_deferred));
+    // Deferred covers both WP-C navigation and WP-F2 family tools; the ten
+    // ungated meta-tools (including batch/load_tools) are never deferred.
+    assert!(discovery["deferred_tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v == "mine_sessions"));
+    assert!(!discovery["deferred_tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v == "batch"));
     assert_eq!(
         discovery["hint"],
         golden["discovery_hint"].as_str().unwrap()
@@ -861,7 +898,7 @@ fn router_preset_defers_tools_and_load_tools_escalates() {
         loaded["tools"][0]["input_schema"]["required"],
         json!(["query"])
     );
-    assert_eq!(loaded["still_deferred"], 9);
+    assert_eq!(loaded["still_deferred"], initial_deferred.len() - 1);
     assert_eq!(loaded["hint"], golden["load_hint"].as_str().unwrap());
     let notifications = server.take_notifications();
     assert_eq!(notifications.len(), 1);
@@ -880,7 +917,9 @@ fn router_preset_defers_tools_and_load_tools_escalates() {
         .iter()
         .map(|t| t["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, vec!["search", "load_tools"]);
+    let mut expected_after_search = vec!["search"];
+    expected_after_search.extend(meta_names.iter().copied());
+    assert_eq!(names, expected_after_search);
     let (is_error, search) = call_tool_json(&server, 6, "search", json!({ "query": "login" }));
     assert!(!is_error);
     assert_eq!(search["total"], 1);
@@ -900,19 +939,21 @@ fn router_preset_defers_tools_and_load_tools_escalates() {
         "load_tools",
         json!({ "preset": "standard", "tools": ["nope"] }),
     );
-    assert_eq!(
-        by_preset["loaded"],
-        json!([
-            "get_outline",
-            "get_symbol",
-            "get_change_impact",
-            "get_related_symbols",
-            "get_context_bundle",
-            "get_task_context",
-            "get_implementations",
-            "get_changed_symbols"
-        ])
-    );
+    let deferred_before_preset: Vec<&str> = initial_deferred
+        .iter()
+        .copied()
+        .filter(|name| *name != "search")
+        .collect();
+    let standard_members = preset_members("standard").unwrap();
+    let expected_loaded: Vec<&str> = standard_members
+        .iter()
+        .copied()
+        .filter(|name| deferred_before_preset.contains(name))
+        .collect();
+    assert!(!expected_loaded.is_empty());
+    assert_eq!(by_preset["loaded"], json!(expected_loaded));
+    assert!(expected_loaded.contains(&"get_outline"));
+    assert!(expected_loaded.contains(&"get_symbol"));
     assert!(by_preset["unknown"]
         .as_array()
         .unwrap()
@@ -923,7 +964,10 @@ fn router_preset_defers_tools_and_load_tools_escalates() {
         .unwrap()
         .iter()
         .any(|v| v == "get_env_vars"));
-    assert_eq!(by_preset["still_deferred"], 1);
+    assert_eq!(
+        by_preset["still_deferred"],
+        deferred_before_preset.len() - expected_loaded.len()
+    );
     assert_eq!(server.take_notifications().len(), 1);
 
     // Unknown preset names surface as `preset:<name>`.
@@ -938,6 +982,72 @@ fn router_preset_defers_tools_and_load_tools_escalates() {
     assert_eq!(bogus["loaded"], json!([]));
     assert_eq!(bogus["unknown"], json!(["preset:bogus"]));
     assert!(server2.take_notifications().is_empty());
+}
+
+#[test]
+fn server_batch_dispatches_deferred_tools_and_respects_exclude() {
+    let tmp = indexed_fixture("wp-g-batch");
+    let server = Server::with_options(
+        tmp.path(),
+        tmp.db_path(),
+        base_options().with_preset("router"),
+    )
+    .unwrap();
+    // Router defers search, but batch dispatch bypasses the preset gate.
+    let (is_error, batch) = call_tool_json(
+        &server,
+        1,
+        "batch",
+        json!({
+            "calls": [
+                { "tool": "search", "args": { "query": "login" } },
+                { "tool": "nope", "args": {} },
+            ]
+        }),
+    );
+    assert!(!is_error);
+    assert_eq!(batch["total"], 2);
+    assert_eq!(batch["batch_results"][0]["tool"], "search");
+    assert_eq!(batch["batch_results"][0]["result"]["total"], 1);
+    assert_eq!(batch["batch_results"][1]["tool"], "nope");
+    assert!(batch["batch_results"][1]["error"]
+        .as_str()
+        .unwrap()
+        .contains("Unknown tool"));
+
+    // Empty / oversized call lists are validation errors.
+    let eleven: Vec<Value> = (0..11)
+        .map(|_| json!({ "tool": "search", "args": {} }))
+        .collect();
+    for calls in [json!([]), Value::Array(eleven)] {
+        let (is_error, invalid) = call_tool_json(&server, 2, "batch", json!({ "calls": calls }));
+        assert!(is_error);
+        assert_eq!(invalid["error"]["code"], "invalid_input");
+    }
+
+    // tools.exclude stays a hard restriction inside batch too.
+    let tmp2 = indexed_fixture("wp-g-batch-exclude");
+    let server2 = Server::with_options(
+        tmp2.path(),
+        tmp2.db_path(),
+        base_options()
+            .with_preset("router")
+            .with_excluded_tools(vec!["search".to_string()]),
+    )
+    .unwrap();
+    let (is_error, blocked) = call_tool_json(
+        &server2,
+        1,
+        "batch",
+        json!({ "calls": [{ "tool": "search", "args": { "query": "login" } }] }),
+    );
+    assert!(!is_error);
+    assert_eq!(blocked["total"], 1);
+    assert!(blocked["batch_results"][0]["error"]
+        .as_str()
+        .unwrap()
+        .contains("excluded by config"));
+    assert!(blocked["batch_results"][0].get("result").is_none());
 }
 
 #[test]
@@ -956,7 +1066,36 @@ fn state_preset_and_tools_exclude() {
         .iter()
         .map(|t| t["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, vec!["get_symbol", "search", "load_tools"]);
+    for expected in [
+        "get_symbol",
+        "search",
+        "trace_state_init",
+        "trace_state_patch",
+        "trace_state_get",
+        "trace_state_checkpoint",
+        "trace_state_rollback",
+        "trace_state_add_dead_end",
+        "trace_state_list",
+        "load_tools",
+        "batch",
+        "get_preset_info",
+    ] {
+        assert!(
+            names.contains(&expected),
+            "state surface missing {expected}"
+        );
+    }
+    for deferred in [
+        "get_outline",
+        "get_related_symbols",
+        "mine_sessions",
+        "query_decisions",
+    ] {
+        assert!(
+            !names.contains(&deferred),
+            "state surface should defer {deferred}"
+        );
+    }
     let (is_error, text) =
         call_tool_raw(&server, 2, "get_outline", json!({ "path": "src/auth.ts" }));
     assert!(is_error);
@@ -977,10 +1116,9 @@ fn state_preset_and_tools_exclude() {
         .iter()
         .map(|t| t["name"].as_str().unwrap())
         .collect();
-    assert_eq!(
-        names,
-        vec!["get_outline", "get_symbol", "search", "load_tools"]
-    );
+    assert_eq!(names.first().copied(), Some("get_outline"));
+    assert!(names.contains(&"search"));
+    assert!(names.contains(&"load_tools"));
 
     // tools.exclude is a hard block: load_tools reports it in `blocked`.
     let tmp2 = indexed_fixture("wp-g-exclude");
@@ -999,7 +1137,9 @@ fn state_preset_and_tools_exclude() {
         .iter()
         .map(|t| t["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, vec!["load_tools"]);
+    assert!(names.contains(&"load_tools"));
+    assert!(names.contains(&"get_preset_info"));
+    assert!(!names.contains(&"search"));
     let (_, blocked) = call_tool_json(&server2, 2, "load_tools", json!({ "tools": ["search"] }));
     assert_eq!(blocked["loaded"], json!([]));
     assert_eq!(blocked["blocked"], json!(["search"]));

@@ -39,14 +39,9 @@ fn differential_recorded_ts_matches_baseline_and_reports_divergences() {
     assert_eq!(report.ts_version.as_deref(), Some("3.48.1"));
     assert_eq!(report.rust_version.as_deref(), Some("3.48.1"));
 
-    // Initialize and tool schema surfaces match on identity, diverge on
-    // documented capability/schema gaps.
-    assert_eq!(report.initialize.status, "gap");
-    assert!(report
-        .initialize
-        .categories
-        .iter()
-        .any(|category| category == "initialize_capabilities_diff"));
+    // WP-G instructions/capabilities now match the recorded TS baseline.
+    assert_eq!(report.initialize.status, "pass");
+    assert!(report.initialize.categories.is_empty());
     assert_eq!(report.tools_list.status, "gap");
     assert_eq!(report.tools_list.shared_tools.len(), 54);
     for shared in [
