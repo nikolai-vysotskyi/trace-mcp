@@ -1,0 +1,29 @@
+{
+  "edits": [
+    {
+      "file": "src/domain/entity.ts",
+      "new_text": "export function cleanId(id: string): string {",
+      "original_line": 9,
+      "original_text": "export function normalizeId(id: string): string {"
+    },
+    {
+      "file": "src/domain/user.ts",
+      "new_text": "import { BaseEntity, Entity, cleanId } from './entity';",
+      "original_line": 1,
+      "original_text": "import { BaseEntity, Entity, normalizeId } from './entity';"
+    },
+    {
+      "file": "src/domain/user.ts",
+      "new_text": "return cleanId(this.email);",
+      "original_line": 9,
+      "original_text": "return normalizeId(this.email);"
+    }
+  ],
+  "files_modified": [
+    "src/domain/entity.ts",
+    "src/domain/user.ts"
+  ],
+  "success": true,
+  "tool": "apply_rename",
+  "warnings": []
+}

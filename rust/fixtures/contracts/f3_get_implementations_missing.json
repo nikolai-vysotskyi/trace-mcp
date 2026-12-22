@@ -1,0 +1,14 @@
+{
+  "evidence": {
+    "indexed_files": 7,
+    "indexed_symbols": 13,
+    "query_expanded": false,
+    "scope": "full_index",
+    "suggestion": "Symbol not in indexed codebase. Verify spelling or check if the file is in include patterns.",
+    "symbol": "NoSuchInterface",
+    "verdict": "not_found"
+  },
+  "implementors": [],
+  "target": "NoSuchInterface",
+  "total": 0
+}

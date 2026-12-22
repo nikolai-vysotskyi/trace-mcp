@@ -1,0 +1,323 @@
+{
+  "dead_exports_top10": [
+    {
+      "file": "src/cycle/a.ts",
+      "kind": "function",
+      "line": 3,
+      "name": "a",
+      "recommendation": "delete_symbol",
+      "signals": [
+        "not_imported"
+      ],
+      "symbol_id": "src/cycle/a.ts::a#function"
+    },
+    {
+      "file": "src/cycle/b.ts",
+      "kind": "function",
+      "line": 3,
+      "name": "b",
+      "recommendation": "delete_symbol",
+      "signals": [
+        "not_imported"
+      ],
+      "symbol_id": "src/cycle/b.ts::b#function"
+    },
+    {
+      "file": "src/domain/bad.ts",
+      "kind": "function",
+      "line": 3,
+      "name": "badImport",
+      "recommendation": "delete_symbol",
+      "signals": [
+        "not_imported"
+      ],
+      "symbol_id": "src/domain/bad.ts::badImport#function"
+    },
+    {
+      "file": "src/domain/entity.ts",
+      "kind": "interface",
+      "line": 1,
+      "name": "Entity",
+      "recommendation": "delete_symbol",
+      "signals": [
+        "not_imported"
+      ],
+      "symbol_id": "src/domain/entity.ts::Entity#interface"
+    },
+    {
+      "file": "src/domain/entity.ts",
+      "kind": "class",
+      "line": 5,
+      "name": "BaseEntity",
+      "recommendation": "delete_symbol",
+      "signals": [
+        "not_imported"
+      ],
+      "symbol_id": "src/domain/entity.ts::BaseEntity#class"
+    },
+    {
+      "file": "src/domain/entity.ts",
+      "kind": "function",
+      "line": 9,
+      "name": "normalizeId",
+      "recommendation": "delete_symbol",
+      "signals": [
+        "not_imported"
+      ],
+      "symbol_id": "src/domain/entity.ts::normalizeId#function"
+    },
+    {
+      "file": "src/domain/entity.ts",
+      "kind": "function",
+      "line": 13,
+      "name": "unusedHelper",
+      "recommendation": "delete_symbol",
+      "signals": [
+        "not_imported"
+      ],
+      "symbol_id": "src/domain/entity.ts::unusedHelper#function"
+    },
+    {
+      "file": "src/domain/user.ts",
+      "kind": "class",
+      "line": 3,
+      "name": "UserEntity",
+      "recommendation": "delete_symbol",
+      "signals": [
+        "not_imported"
+      ],
+      "symbol_id": "src/domain/user.ts::UserEntity#class"
+    },
+    {
+      "file": "src/domain/user.ts",
+      "kind": "function",
+      "line": 13,
+      "name": "createUser",
+      "recommendation": "delete_symbol",
+      "signals": [
+        "not_imported"
+      ],
+      "symbol_id": "src/domain/user.ts::createUser#function"
+    },
+    {
+      "file": "src/infrastructure/repo.ts",
+      "kind": "function",
+      "line": 3,
+      "name": "loadUser",
+      "recommendation": "delete_symbol",
+      "signals": [
+        "not_imported"
+      ],
+      "symbol_id": "src/infrastructure/repo.ts::loadUser#function"
+    }
+  ],
+  "most_complex_symbols": [
+    {
+      "cyclomatic": 2,
+      "file": "src/domain/user.ts",
+      "name": "createUser",
+      "symbol_id": "src/domain/user.ts::createUser#function"
+    },
+    {
+      "cyclomatic": 1,
+      "file": "src/__tests__/user.test.ts",
+      "name": "runUserTest",
+      "symbol_id": "src/__tests__/user.test.ts::runUserTest#function"
+    },
+    {
+      "cyclomatic": 1,
+      "file": "src/cycle/a.ts",
+      "name": "a",
+      "symbol_id": "src/cycle/a.ts::a#function"
+    },
+    {
+      "cyclomatic": 1,
+      "file": "src/cycle/b.ts",
+      "name": "b",
+      "symbol_id": "src/cycle/b.ts::b#function"
+    },
+    {
+      "cyclomatic": 1,
+      "file": "src/domain/bad.ts",
+      "name": "badImport",
+      "symbol_id": "src/domain/bad.ts::badImport#function"
+    },
+    {
+      "cyclomatic": 1,
+      "file": "src/domain/entity.ts",
+      "name": "BaseEntity",
+      "symbol_id": "src/domain/entity.ts::BaseEntity#class"
+    },
+    {
+      "cyclomatic": 1,
+      "file": "src/domain/entity.ts",
+      "name": "Entity",
+      "symbol_id": "src/domain/entity.ts::Entity#interface"
+    },
+    {
+      "cyclomatic": 1,
+      "file": "src/domain/entity.ts",
+      "name": "normalizeId",
+      "symbol_id": "src/domain/entity.ts::normalizeId#function"
+    },
+    {
+      "cyclomatic": 1,
+      "file": "src/domain/entity.ts",
+      "name": "unusedHelper",
+      "symbol_id": "src/domain/entity.ts::unusedHelper#function"
+    },
+    {
+      "cyclomatic": 1,
+      "file": "src/domain/user.ts",
+      "name": "UserEntity",
+      "symbol_id": "src/domain/user.ts::UserEntity#class"
+    }
+  ],
+  "most_dependent_files": [
+    {
+      "file": "src/infrastructure/repo.ts",
+      "imports_count": 1
+    },
+    {
+      "file": "src/domain/bad.ts",
+      "imports_count": 1
+    },
+    {
+      "file": "src/cycle/b.ts",
+      "imports_count": 1
+    },
+    {
+      "file": "src/cycle/a.ts",
+      "imports_count": 1
+    },
+    {
+      "file": "src/domain/user.ts",
+      "imports_count": 1
+    },
+    {
+      "file": "src/__tests__/user.test.ts",
+      "imports_count": 1
+    }
+  ],
+  "most_imported_files": [
+    {
+      "file": "src/domain/user.ts",
+      "imported_by_count": 2
+    },
+    {
+      "file": "src/domain/entity.ts",
+      "imported_by_count": 1
+    },
+    {
+      "file": "src/infrastructure/repo.ts",
+      "imported_by_count": 1
+    },
+    {
+      "file": "src/cycle/b.ts",
+      "imported_by_count": 1
+    },
+    {
+      "file": "src/cycle/a.ts",
+      "imported_by_count": 1
+    }
+  ],
+  "most_unstable": [
+    {
+      "ca": 0,
+      "ce": 1,
+      "file": "src/domain/bad.ts",
+      "instability": 1.0
+    }
+  ],
+  "summary": {
+    "avg_cyclomatic": 1.08,
+    "dead_exports": 10,
+    "dependency_cycles": 1,
+    "heritage_edges": 0,
+    "import_edges": 6,
+    "test_covers_edges": 0,
+    "test_files": 1,
+    "total_edges": 13,
+    "total_exports": 10,
+    "total_files": 7,
+    "total_symbols": 13,
+    "unstable_modules": 1,
+    "untested_exports": 11
+  },
+  "untested_top10": [
+    {
+      "file": "src/cycle/a.ts",
+      "kind": "function",
+      "line": 3,
+      "name": "a",
+      "signature": "function a(): string",
+      "symbol_id": "src/cycle/a.ts::a#function"
+    },
+    {
+      "file": "src/cycle/b.ts",
+      "kind": "function",
+      "line": 3,
+      "name": "b",
+      "signature": "function b(): string",
+      "symbol_id": "src/cycle/b.ts::b#function"
+    },
+    {
+      "file": "src/domain/bad.ts",
+      "kind": "function",
+      "line": 3,
+      "name": "badImport",
+      "signature": "function badImport(email: string): string",
+      "symbol_id": "src/domain/bad.ts::badImport#function"
+    },
+    {
+      "file": "src/domain/entity.ts",
+      "kind": "interface",
+      "line": 1,
+      "name": "Entity",
+      "signature": "interface Entity",
+      "symbol_id": "src/domain/entity.ts::Entity#interface"
+    },
+    {
+      "file": "src/domain/entity.ts",
+      "kind": "class",
+      "line": 5,
+      "name": "BaseEntity",
+      "signature": "class BaseEntity implements Entity",
+      "symbol_id": "src/domain/entity.ts::BaseEntity#class"
+    },
+    {
+      "file": "src/domain/entity.ts",
+      "kind": "function",
+      "line": 9,
+      "name": "normalizeId",
+      "signature": "function normalizeId(id: string): string",
+      "symbol_id": "src/domain/entity.ts::normalizeId#function"
+    },
+    {
+      "file": "src/domain/entity.ts",
+      "kind": "function",
+      "line": 13,
+      "name": "unusedHelper",
+      "signature": "function unusedHelper(value: string): string",
+      "symbol_id": "src/domain/entity.ts::unusedHelper#function"
+    },
+    {
+      "file": "src/infrastructure/repo.ts",
+      "kind": "function",
+      "line": 3,
+      "name": "loadUser",
+      "signature": "function loadUser(email: string): UserEntity",
+      "symbol_id": "src/infrastructure/repo.ts::loadUser#function"
+    }
+  ],
+  "widest_interfaces": [
+    {
+      "implementor_count": 2,
+      "name": "Entity"
+    },
+    {
+      "implementor_count": 1,
+      "name": "BaseEntity"
+    }
+  ]
+}

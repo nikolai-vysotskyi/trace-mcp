@@ -21,6 +21,7 @@ use serde_json::{json, Map, Value};
 use trace_core::{Result, TraceError};
 use trace_store::{SearchFilter, Store};
 
+pub mod family_analysis;
 pub mod family_core;
 pub mod navigation;
 
@@ -90,6 +91,7 @@ impl ToolRegistry {
         registry.tools.extend(family_memory::builtin_tools());
         crate::tools::family_framework::register(&mut registry);
         family_core::register(&mut registry);
+        family_analysis::register(&mut registry);
         registry
     }
 

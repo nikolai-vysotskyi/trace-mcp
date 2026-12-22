@@ -1,0 +1,13 @@
+{
+  "_warnings": [
+    "No quality gates configured. Add `quality_gates.rules` to .trace-mcp.{json,yaml} or pass inline `config.rules` to define gates. See docs/quality-gates.md."
+  ],
+  "gates": [],
+  "summary": {
+    "errors": 0,
+    "passed": 0,
+    "result": "NO_GATES_CONFIGURED",
+    "total": 0,
+    "warnings": 0
+  }
+}

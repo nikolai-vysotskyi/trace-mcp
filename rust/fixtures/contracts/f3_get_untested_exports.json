@@ -1,0 +1,70 @@
+{
+  "total_exports": 11,
+  "total_untested": 8,
+  "untested": [
+    {
+      "file": "src/cycle/a.ts",
+      "kind": "function",
+      "line": 3,
+      "name": "a",
+      "signature": "function a(): string",
+      "symbol_id": "src/cycle/a.ts::a#function"
+    },
+    {
+      "file": "src/cycle/b.ts",
+      "kind": "function",
+      "line": 3,
+      "name": "b",
+      "signature": "function b(): string",
+      "symbol_id": "src/cycle/b.ts::b#function"
+    },
+    {
+      "file": "src/domain/bad.ts",
+      "kind": "function",
+      "line": 3,
+      "name": "badImport",
+      "signature": "function badImport(email: string): string",
+      "symbol_id": "src/domain/bad.ts::badImport#function"
+    },
+    {
+      "file": "src/domain/entity.ts",
+      "kind": "interface",
+      "line": 1,
+      "name": "Entity",
+      "signature": "interface Entity",
+      "symbol_id": "src/domain/entity.ts::Entity#interface"
+    },
+    {
+      "file": "src/domain/entity.ts",
+      "kind": "class",
+      "line": 5,
+      "name": "BaseEntity",
+      "signature": "class BaseEntity implements Entity",
+      "symbol_id": "src/domain/entity.ts::BaseEntity#class"
+    },
+    {
+      "file": "src/domain/entity.ts",
+      "kind": "function",
+      "line": 9,
+      "name": "normalizeId",
+      "signature": "function normalizeId(id: string): string",
+      "symbol_id": "src/domain/entity.ts::normalizeId#function"
+    },
+    {
+      "file": "src/domain/entity.ts",
+      "kind": "function",
+      "line": 13,
+      "name": "unusedHelper",
+      "signature": "function unusedHelper(value: string): string",
+      "symbol_id": "src/domain/entity.ts::unusedHelper#function"
+    },
+    {
+      "file": "src/infrastructure/repo.ts",
+      "kind": "function",
+      "line": 3,
+      "name": "loadUser",
+      "signature": "function loadUser(email: string): UserEntity",
+      "symbol_id": "src/infrastructure/repo.ts::loadUser#function"
+    }
+  ]
+}

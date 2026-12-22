@@ -1,0 +1,44 @@
+{
+  "communities": [
+    {
+      "cohesion": 0.67,
+      "externalEdges": 2,
+      "fileCount": 3,
+      "id": 0,
+      "internalEdges": 4,
+      "keyFiles": [
+        "src/__tests__/user.test.ts",
+        "src/domain/entity.ts",
+        "src/domain/user.ts"
+      ],
+      "label": "domain"
+    },
+    {
+      "cohesion": 1.0,
+      "externalEdges": 0,
+      "fileCount": 2,
+      "id": 1,
+      "internalEdges": 4,
+      "keyFiles": [
+        "src/cycle/a.ts",
+        "src/cycle/b.ts"
+      ],
+      "label": "cycle"
+    },
+    {
+      "cohesion": 0.5,
+      "externalEdges": 2,
+      "fileCount": 2,
+      "id": 2,
+      "internalEdges": 2,
+      "keyFiles": [
+        "src/domain/bad.ts",
+        "src/infrastructure/repo.ts"
+      ],
+      "label": "src/domain"
+    }
+  ],
+  "resolution": 1.0,
+  "seed": 0,
+  "totalFiles": 7
+}

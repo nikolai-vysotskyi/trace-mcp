@@ -1,0 +1,31 @@
+{
+  "files_scanned": 1,
+  "issues": [
+    {
+      "category": "dead_path",
+      "file": "CLAUDE.md",
+      "fix": "Remove or update reference to src/missing/file.ts",
+      "issue": "Dead path: `src/missing/file.ts` — file does not exist",
+      "line": 5,
+      "severity": "error"
+    },
+    {
+      "category": "dead_tool_ref",
+      "file": "CLAUDE.md",
+      "fix": "Check the current trace-mcp tool list with get_preset_info",
+      "issue": "Dead MCP tool reference: `get_missing_tool` — not registered",
+      "line": 5,
+      "severity": "warning"
+    },
+    {
+      "category": "dead_tool_ref",
+      "file": "CLAUDE.md",
+      "fix": "Check the current trace-mcp tool list with get_preset_info",
+      "issue": "Dead MCP tool reference: `generate_ghost_report` — not registered",
+      "line": 7,
+      "severity": "warning"
+    }
+  ],
+  "summary": "1 errors, 2 warnings, 0 info",
+  "total_tokens": 39
+}

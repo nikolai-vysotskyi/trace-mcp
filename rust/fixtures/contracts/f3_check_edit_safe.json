@@ -1,0 +1,29 @@
+{
+  "blockers": [
+    {
+      "detail": "1 exported symbol(s) with 1 cross-file consumer(s) depend on the current contract: createUser (1 consumer). Preserve these signatures.",
+      "severity": "high",
+      "signal": "signature_impact"
+    },
+    {
+      "detail": "No test coverage on the target — a regression would go undetected. Add a failing test before editing.",
+      "severity": "medium",
+      "signal": "untested"
+    }
+  ],
+  "confidence": 1.0,
+  "recommended_action": "Preserve the public contract of 1 exported symbol(s) (1 consumer(s)); change behavior without altering signatures, or update all call sites.",
+  "signals": {
+    "breaking_consumers": 1,
+    "dependent_files": 1,
+    "target_complexity": 2,
+    "target_has_tests": false
+  },
+  "target": {
+    "kind": "function",
+    "path": "src/domain/user.ts",
+    "symbol_id": "src/domain/user.ts::createUser#function",
+    "symbol_name": "createUser"
+  },
+  "verdict": "signature_impact"
+}

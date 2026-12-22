@@ -1,0 +1,25 @@
+{
+  "cohesion": 0.67,
+  "dependedBy": [
+    {
+      "community": "src/domain",
+      "edgeCount": 2
+    }
+  ],
+  "dependsOn": [],
+  "externalEdges": 2,
+  "fileCount": 3,
+  "files": [
+    "src/__tests__/user.test.ts",
+    "src/domain/entity.ts",
+    "src/domain/user.ts"
+  ],
+  "id": 0,
+  "internalEdges": 4,
+  "keyFiles": [
+    "src/__tests__/user.test.ts",
+    "src/domain/entity.ts",
+    "src/domain/user.ts"
+  ],
+  "label": "domain"
+}

@@ -1,0 +1,68 @@
+{
+  "articulationPoints": [
+    {
+      "file": "src/domain/user.ts",
+      "fileId": 6
+    },
+    {
+      "file": "src/infrastructure/repo.ts",
+      "fileId": 7
+    }
+  ],
+  "edges": [
+    {
+      "betweenness": 4.0,
+      "bottleneckScore": 1.0,
+      "coChangeWeight": 0.0,
+      "isBridge": true,
+      "sourceFile": "src/domain/user.ts",
+      "targetFile": "src/domain/entity.ts"
+    },
+    {
+      "betweenness": 4.0,
+      "bottleneckScore": 1.0,
+      "coChangeWeight": 0.0,
+      "isBridge": true,
+      "sourceFile": "src/infrastructure/repo.ts",
+      "targetFile": "src/domain/user.ts"
+    },
+    {
+      "betweenness": 3.0,
+      "bottleneckScore": 0.75,
+      "coChangeWeight": 0.0,
+      "isBridge": true,
+      "sourceFile": "src/domain/bad.ts",
+      "targetFile": "src/infrastructure/repo.ts"
+    },
+    {
+      "betweenness": 2.0,
+      "bottleneckScore": 0.5,
+      "coChangeWeight": 0.0,
+      "isBridge": true,
+      "sourceFile": "src/__tests__/user.test.ts",
+      "targetFile": "src/domain/user.ts"
+    },
+    {
+      "betweenness": 1.0,
+      "bottleneckScore": 0.25,
+      "coChangeWeight": 0.0,
+      "isBridge": true,
+      "sourceFile": "src/cycle/a.ts",
+      "targetFile": "src/cycle/b.ts"
+    },
+    {
+      "betweenness": 1.0,
+      "bottleneckScore": 0.25,
+      "coChangeWeight": 0.0,
+      "isBridge": true,
+      "sourceFile": "src/cycle/b.ts",
+      "targetFile": "src/cycle/a.ts"
+    }
+  ],
+  "stats": {
+    "edges": 6,
+    "nodes": 7,
+    "sampleSize": 7,
+    "sampled": false
+  }
+}

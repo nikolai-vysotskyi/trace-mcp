@@ -1,0 +1,51 @@
+{
+  "dry_run": true,
+  "engine_used": "regex",
+  "files_modified": [],
+  "matches": [
+    {
+      "context_after": [
+        "  return id.trim();",
+        "}"
+      ],
+      "context_before": [
+        "}",
+        ""
+      ],
+      "file": "src/domain/entity.ts",
+      "line": 9,
+      "original": "normalizeId",
+      "replaced": "canonicalId"
+    },
+    {
+      "context_after": [
+        "",
+        "export class UserEntity extends BaseEntity implements Entity {"
+      ],
+      "context_before": [],
+      "file": "src/domain/user.ts",
+      "line": 1,
+      "original": "normalizeId",
+      "replaced": "canonicalId"
+    },
+    {
+      "context_after": [
+        "  }",
+        "}"
+      ],
+      "context_before": [
+        "",
+        "  greet(): string {"
+      ],
+      "file": "src/domain/user.ts",
+      "line": 9,
+      "original": "normalizeId",
+      "replaced": "canonicalId"
+    }
+  ],
+  "success": true,
+  "tool": "apply_codemod",
+  "total_files": 2,
+  "total_replacements": 3,
+  "warnings": []
+}

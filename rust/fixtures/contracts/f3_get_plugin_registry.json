@@ -1,0 +1,79 @@
+{
+  "active_frameworks": [],
+  "edge_type_categories": {
+    "async-db": 5,
+    "blade": 4,
+    "broadcasting": 3,
+    "celery": 3,
+    "core": 9,
+    "data-fetching": 1,
+    "django": 8,
+    "drf": 4,
+    "expo-router": 2,
+    "express": 5,
+    "fastapi": 5,
+    "fastify": 3,
+    "filament": 6,
+    "flask": 4,
+    "graphql": 2,
+    "hono": 2,
+    "inertia": 2,
+    "infra": 1,
+    "laravel": 11,
+    "laravel-data": 3,
+    "livewire": 7,
+    "markdown": 2,
+    "mongoose": 8,
+    "nestjs": 9,
+    "nextjs": 11,
+    "nova": 6,
+    "nuxt": 3,
+    "pennant": 3,
+    "php": 4,
+    "polars": 5,
+    "pydantic": 2,
+    "pytest": 2,
+    "python": 7,
+    "react": 7,
+    "react-native": 5,
+    "runtime": 6,
+    "sequelize": 7,
+    "socketio": 2,
+    "sql": 2,
+    "sqlalchemy": 3,
+    "state-management": 4,
+    "testing": 3,
+    "trpc": 1,
+    "typescript": 2,
+    "vue": 3,
+    "workspace": 3,
+    "zod": 1
+  },
+  "edge_types_total": 201,
+  "framework_plugins": [],
+  "language_plugins": [
+    {
+      "extensions": [
+        ".ts",
+        ".tsx",
+        ".mts",
+        ".cts",
+        ".js",
+        ".jsx",
+        ".mjs",
+        ".cjs"
+      ],
+      "name": "typescript-language",
+      "priority": 5,
+      "version": "1.0.0"
+    },
+    {
+      "extensions": [
+        ".php"
+      ],
+      "name": "php-language",
+      "priority": 0,
+      "version": "1.0.0"
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "edits": [
+    {
+      "file": "src/domain/entity.ts",
+      "new_text": "(removed)",
+      "original_line": 13,
+      "original_text": "export function unusedHelper(value: string): string {\nreturn value;\n}"
+    }
+  ],
+  "files_modified": [
+    "src/domain/entity.ts"
+  ],
+  "success": true,
+  "tool": "remove_dead_code",
+  "warnings": []
+}

@@ -1,0 +1,50 @@
+[
+  {
+    "assessment": "unstable",
+    "ca": 0,
+    "ce": 1,
+    "file": "src/domain/bad.ts",
+    "file_id": 4,
+    "instability": 1.0
+  },
+  {
+    "assessment": "neutral",
+    "ca": 1,
+    "ce": 1,
+    "file": "src/cycle/a.ts",
+    "file_id": 2,
+    "instability": 0.5
+  },
+  {
+    "assessment": "neutral",
+    "ca": 1,
+    "ce": 1,
+    "file": "src/cycle/b.ts",
+    "file_id": 3,
+    "instability": 0.5
+  },
+  {
+    "assessment": "neutral",
+    "ca": 1,
+    "ce": 1,
+    "file": "src/infrastructure/repo.ts",
+    "file_id": 7,
+    "instability": 0.5
+  },
+  {
+    "assessment": "neutral",
+    "ca": 2,
+    "ce": 1,
+    "file": "src/domain/user.ts",
+    "file_id": 6,
+    "instability": 0.333
+  },
+  {
+    "assessment": "stable",
+    "ca": 1,
+    "ce": 0,
+    "file": "src/domain/entity.ts",
+    "file_id": 5,
+    "instability": 0.0
+  }
+]

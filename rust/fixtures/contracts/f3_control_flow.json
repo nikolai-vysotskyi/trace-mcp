@@ -1,0 +1,94 @@
+{
+  "cfg": {
+    "cyclomatic_complexity": 2,
+    "edges": [
+      {
+        "from": 0,
+        "to": 1
+      },
+      {
+        "from": 1,
+        "to": 2
+      },
+      {
+        "from": 2,
+        "to": 3
+      },
+      {
+        "from": 3,
+        "to": 4
+      },
+      {
+        "from": 4,
+        "to": 5
+      },
+      {
+        "from": 5,
+        "to": 6
+      },
+      {
+        "from": 6,
+        "to": 7
+      }
+    ],
+    "max_nesting": 2,
+    "nodes": [
+      {
+        "code_snippet": "Entry",
+        "id": 0,
+        "kind": "entry",
+        "line": 13
+      },
+      {
+        "code_snippet": "export function createUser(email: string): UserEntity {",
+        "id": 1,
+        "kind": "statement",
+        "line": 13
+      },
+      {
+        "code_snippet": "if (!email) {",
+        "condition": "!email",
+        "id": 2,
+        "kind": "if",
+        "line": 14
+      },
+      {
+        "code_snippet": "return new UserEntity('unknown');",
+        "id": 3,
+        "kind": "return",
+        "line": 15
+      },
+      {
+        "code_snippet": "}",
+        "id": 4,
+        "kind": "statement",
+        "line": 16
+      },
+      {
+        "code_snippet": "return new UserEntity(email);",
+        "id": 5,
+        "kind": "return",
+        "line": 17
+      },
+      {
+        "code_snippet": "}",
+        "id": 6,
+        "kind": "statement",
+        "line": 18
+      },
+      {
+        "code_snippet": "Exit",
+        "id": 7,
+        "kind": "exit",
+        "line": 18
+      }
+    ],
+    "paths": 1
+  },
+  "cyclomatic_complexity": 2,
+  "file": "src/domain/user.ts",
+  "format": "json",
+  "max_nesting": 2,
+  "paths": 1,
+  "symbol": "createUser"
+}

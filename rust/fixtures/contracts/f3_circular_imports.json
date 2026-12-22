@@ -1,0 +1,12 @@
+{
+  "cycles": [
+    {
+      "files": [
+        "src/cycle/a.ts",
+        "src/cycle/b.ts"
+      ],
+      "length": 2
+    }
+  ],
+  "total_cycles": 1
+}

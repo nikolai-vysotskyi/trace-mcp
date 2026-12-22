@@ -1,0 +1,35 @@
+{
+  "_defaults_used": true,
+  "_warnings": [
+    "Used built-in default quality gates (max_cyclomatic_complexity=30, max_circular_import_chains=0, max_coupling_instability=0.9). Define `quality_gates.rules` in .trace-mcp.{json,yaml} to customize."
+  ],
+  "gates": [
+    {
+      "actual": 1,
+      "details": "Cycles: src/cycle/a.ts → src/cycle/b.ts",
+      "rule": "max_circular_import_chains",
+      "status": "error",
+      "threshold": 0
+    },
+    {
+      "actual": 1.0,
+      "details": "Most unstable: src/domain/bad.ts (100%)",
+      "rule": "max_coupling_instability",
+      "status": "warning",
+      "threshold": 0.9
+    },
+    {
+      "actual": 2,
+      "rule": "max_cyclomatic_complexity",
+      "status": "pass",
+      "threshold": 30
+    }
+  ],
+  "summary": {
+    "errors": 1,
+    "passed": 1,
+    "result": "FAIL",
+    "total": 3,
+    "warnings": 1
+  }
+}

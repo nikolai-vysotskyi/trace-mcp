@@ -1,0 +1,35 @@
+{
+  "budget_report": {
+    "headroom": 49613,
+    "per_section": {
+      "outlines": {
+        "items_included": 7,
+        "status": "included",
+        "tokens": 211
+      },
+      "routes": {
+        "items_included": 0,
+        "status": "included",
+        "tokens": 3
+      },
+      "source": {
+        "items_included": 7,
+        "status": "included",
+        "tokens": 173
+      }
+    },
+    "strategy": "most_relevant",
+    "total_budget": 50000,
+    "total_used": 387
+  },
+  "content": "# Outlines\n\n## src/cycle/a.ts\n- L3 `a` function a(): string\n\n## src/cycle/b.ts\n- L3 `b` function b(): string\n\n## src/domain/entity.ts\n- L1 `Entity` interface Entity\n- L5 `BaseEntity` class BaseEntity implements Entity\n- L9 `normalizeId` function normalizeId(id: string): string\n- L13 `unusedHelper` function unusedHelper(value: string): string\n\n## src/domain/user.ts\n- L3 `UserEntity` class UserEntity extends BaseEntity implements Entity\n- L4 `constructor` constructor(public email: string)\n- L8 `greet` greet(): string\n- L13 `createUser` function createUser(email: string): UserEntity\n\n## src/infrastructure/repo.ts\n- L3 `loadUser` function loadUser(email: string): UserEntity\n\n## src/__tests__/user.test.ts\n- L3 `runUserTest` function runUserTest(): string\n\n## src/domain/bad.ts\n- L3 `badImport` function badImport(email: string): string\n\n\n# Source\n\n## src/cycle/a.ts\n```\nfunction a(): string\n\n```\n\n## src/cycle/b.ts\n```\nfunction b(): string\n\n```\n\n## src/domain/entity.ts\n```\ninterface Entity\nclass BaseEntity implements Entity\nfunction normalizeId(id: string): string\nfunction unusedHelper(value: string): string\n\n```\n\n## src/domain/user.ts\n```\nclass UserEntity extends BaseEntity implements Entity\nconstructor(public email: string)\ngreet(): string\nfunction createUser(email: string): UserEntity\n\n```\n\n## src/infrastructure/repo.ts\n```\nfunction loadUser(email: string): UserEntity\n\n```\n\n## src/__tests__/user.test.ts\n```\nfunction runUserTest(): string\n\n```\n\n## src/domain/bad.ts\n```\nfunction badImport(email: string): string\n\n```\n\n\n# Routes\n",
+  "files_included": 8,
+  "format": "markdown",
+  "sections": [
+    "outlines",
+    "source",
+    "routes"
+  ],
+  "token_budget": 50000,
+  "token_count": 387
+}
