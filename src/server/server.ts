@@ -25,13 +25,14 @@ export const SERVER_IDENTITY = {
   websiteUrl: 'https://trace-mcp.com',
 } as const;
 
-import {
-  type AIProvider,
-  BlobVectorStore,
-  createAIProvider,
-  type RerankerService,
-} from '../ai/index.js';
-import { LLMReranker } from '../ai/reranker.js';
+import type { AIProvider, RerankerService } from '../ai/interfaces.js';
+// AI is disabled by default: import only the tiny fallback/vector-store leaves
+// so a normal session boot does not evaluate every provider implementation or
+// the reranker. Full provider factory is loaded lazily in ./lazy-ai.ts when
+// `ai.enabled` is true.
+import { FallbackProvider } from '../ai/fallback.js';
+import { BlobVectorStore } from '../ai/vector-store.js';
+import { createLazyAI } from './lazy-ai.js';
 import type { TraceMcpConfig } from '../config.js';
 import type { Store } from '../db/store.js';
 import { formatToolError } from '../errors.js';
@@ -736,15 +737,13 @@ export function createServer(
     return j(hinted);
   }
 
-  // AI layer (optional)
-  const aiProvider: AIProvider = createAIProvider(config);
-  const vectorStore = config.ai?.enabled ? new BlobVectorStore(store.db) : null;
-  const embeddingService = config.ai?.enabled ? aiProvider.embedding() : null;
-  const fastInference = aiProvider.fastInference();
-  const reranker: RerankerService | null =
-    config.ai?.enabled && !fastInference.isFallback
-      ? new LLMReranker(fastInference, config.ai.rerank_max_tokens, config.ai.rerank_max_candidates)
-      : null;
+  // AI layer (optional). Disabled is the default and never loads the provider
+  // stack; enabled starts one background import and proxies async calls.
+  const lazyAI = config.ai?.enabled ? createLazyAI(config) : null;
+  const aiProvider: AIProvider = lazyAI?.provider ?? new FallbackProvider();
+  const vectorStore = lazyAI ? new BlobVectorStore(store.db) : null;
+  const embeddingService = lazyAI ? aiProvider.embedding() : null;
+  const reranker: RerankerService | null = lazyAI?.reranker ?? null;
 
   function guardPath(
     filePath: string,

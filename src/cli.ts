@@ -6,229 +6,33 @@
 // session. We force UTF-8 and route stdout writes to stderr until the MCP
 // server is wired (see src/server/transport-hardening.ts).
 import { hardenStdio } from './server/transport-hardening.js';
-import { installProcessSafetyNet } from './server/process-safety-net.js';
-import { armBoundedExit, DAEMON_SHUTDOWN_DEADLINE_MS } from './server/bounded-shutdown.js';
-import { trackHttpConnections } from './server/http-connection-tracker.js';
-import {
-  clearOwnDaemonPidFile,
-  checkDaemonRuntimeIntact,
-  describeStopContext,
-  ephemeralServeHttpRefusal,
-  getLaunchdLastExit,
-  logPreviousExit,
-  PID_REASSERT_INTERVAL_MS,
-  reassertOwnDaemonPidFile,
-  startDaemonLogRotation,
-  writeOwnDaemonPidFile,
-} from './daemon/lifecycle.js';
-import { installDaemonExitBreadcrumb, noteDaemonShutdownReason } from './daemon/exit-breadcrumb.js';
-import { multicaTaskDaemonRefusal } from './daemon/multica-task-guard.js';
-import {
-  logUncleanStopDiagnosis,
-  readRecentOomCrashes,
-  readRecentOomCrashesWithDiagnostics,
-  readRecentStallAlerts,
-  STALL_ALERTS_FILENAME,
-  summarizeStallAlerts,
-} from './daemon/unclean-stop.js';
-import { startHeapGuard } from './daemon/heap-guard.js';
-import {
-  printTelemetryNoticeOnce,
-  readDaemonReliabilityCounters,
-  recordDaemonCleanStop,
-  recordDaemonStart,
-} from './telemetry/usage-ping.js';
-
-if (process.argv.includes('serve') || process.argv.length === 2) {
-  hardenStdio();
-}
-
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import http from 'node:http';
 import { Command } from 'commander';
+import { loadLazyCommands } from './cli/lazy-commands.js';
+import { DEFAULT_DAEMON_PORT } from './global.js';
+import type { TraceMcpConfig } from './config.js';
+import type { ManagedProject } from './daemon/project-manager.js';
+import type { GuardEnforceTier } from './init/hooks.js';
+import type { JournalStatsContext } from './api/journal-stats-routes.js';
+import type { StreamableHTTPServerTransport as StreamableHTTPServerTransportType } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import type { ActivityStore as ActivityStoreType } from './session/activity-store.js';
+import type { EventLoopLagMonitor as EventLoopLagMonitorType } from './utils/event-loop.js';
+import type { StallWatchdog as StallWatchdogType } from './utils/stall-watchdog.js';
+import type { MemoryScheduler as MemorySchedulerType } from './memory/scheduler/memory-scheduler.js';
+
+// Keep the stdio guard as the first module-body action. Heavy runtimes are
+// loaded lazily inside command actions, after this point.
+if (process.argv.includes('serve') || process.argv.length === 2) {
+  hardenStdio();
+}
 
 declare const PKG_VERSION_INJECTED: string;
 const PKG_VERSION =
   typeof PKG_VERSION_INJECTED !== 'undefined' ? PKG_VERSION_INJECTED : '0.0.0-dev';
-
-import http from 'node:http';
-import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import { stripRedundantSchemaKeyword } from './server/schema-shim.js';
-import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
-import { aiTracker } from './ai/index.js';
-import { detectCoverageRecursive } from './analytics/tech-detector.js';
-import { addCommand } from './cli/add.js';
-import { analyticsCommand, benchmarkCommand } from './cli/analytics.js';
-import { askCommand } from './cli/ask.js';
-import { blastCommand } from './cli/blast.js';
-import { bundlesCommand } from './cli/bundles.js';
-import { checkCommand } from './cli/check.js';
-import { clientsCommand } from './cli/clients.js';
-import { ciReportCommand } from './cli/ci.js';
-import { scanSecurityCommand } from './cli/scan-security.js';
-import { daemonCommand } from './cli/daemon.js';
-import { consentCommand } from './cli/consent.js';
-import { detectLlmCommand } from './cli/detect-llm.js';
-import { doctorCommand } from './cli/doctor.js';
-import { savingsCommand } from './cli/savings.js';
-import { evalCommand } from './cli/eval.js';
-import { exportSecurityContextCommand } from './cli/export-security-context.js';
-import { initCommand } from './cli/init.js';
-import { installAppCommand } from './cli/install-app.js';
-import { memoryCommand } from './cli/memory.js';
-import {
-  pruneCommand,
-  pruneIndexDir,
-  sweepOrphanStatusSentinels,
-  sweepTopLevelOrphanDbs,
-} from './cli/prune.js';
-import { removeCommand } from './cli/remove.js';
-import { searchCommand } from './cli/search.js';
-import { splitCommand } from './cli/split.js';
-import { statusCommand } from './cli/status.js';
-import { subprojectCommand } from './cli/subproject.js';
-import { upgradeCommand } from './cli/upgrade.js';
-import { sweepImplicitProjects, sweepMissingRoots } from './registry.js';
-import { visualizeCommand } from './cli/visualize.js';
-import type { TraceMcpConfig } from './config.js';
-import { loadConfig, loadGlobalConfigRaw, validateConfigUpdate } from './config.js';
-import { saveGlobalSettingsJsonc } from './config-jsonc.js';
-import { isDaemonRunning } from './daemon/client.js';
-import {
-  describeIndexFileOutcome,
-  dispatchIndexFile,
-  indexFilePathForProject,
-  resolveIndexFileProjectRoot,
-} from './cli/index-file.js';
-import { buildHealthPayload, withMissingRoots } from './daemon/health-payload.js';
-import { buildApiProjectsList } from './daemon/api-projects-payload.js';
-import { DaemonIdleMonitor } from './daemon/idle-monitor.js';
-import { MemoryScheduler } from './memory/scheduler/memory-scheduler.js';
-import { ProjectManager } from './daemon/project-manager.js';
-import type { ManagedProject } from './daemon/project-manager.js';
-import { createDaemonProjectRelay } from './daemon/project-relay.js';
-import {
-  acceptReindexFile,
-  beginReindex,
-  countReindexingProjects,
-  handleReindexFile,
-  isProjectStopping,
-  isReindexing,
-  markProjectStopping,
-} from './daemon/reindex-file-handler.js';
-import { startVitalsLog } from './daemon/vitals-log.js';
-import { armStartupWatchdog } from './daemon/startup-watchdog.js';
-import { getDroppedEventStats } from './indexer/watcher.js';
-import { runStdioSession, StdioSession } from './daemon/router/session.js';
-// Statically imported (unlike session.ts's own default dynamic import) so
-// `serve`'s SnapshotBackend fast path (TRA-948) resolves it near-instantly
-// from this already-loaded reference below, instead of paying a first-load
-// cost inside its <400ms budget — cli.js already carries this whole
-// dependency tree via its other commands, so there is nothing to save by
-// deferring it here the way the thin proxy entry does (TRA-970).
-import { SnapshotBackend } from './daemon/router/snapshot-backend.js';
-import { initializeDatabase } from './db/schema.js';
-import { Store } from './db/store.js';
-import {
-  DAEMON_LOG_PATH,
-  DECISIONS_DB_PATH,
-  DEFAULT_DAEMON_PORT,
-  ensureGlobalDirs,
-  EPHEMERAL_INDEX_DIR,
-  getAutoRegisterMode,
-  GLOBAL_CONFIG_PATH,
-  INDEX_DIR,
-  TOPOLOGY_DB_PATH,
-} from './global.js';
-import { DecisionStore } from './memory/decision-store.js';
-import { sweepOrphanedSessionDbs } from './daemon/router/session-db.js';
-import { IndexingPipeline, readIndexTruncation } from './indexer/pipeline.js';
-import {
-  type GuardEnforceTier,
-  installGuardHook,
-  installLifecycleHooks,
-  uninstallGuardHook,
-  uninstallLifecycleHooks,
-} from './init/hooks.js';
-import { attachFileLogging, logger } from './logger.js';
-import { pruneProjectConfigSections } from './config-jsonc.js';
-import { TRACE_MCP_HOME } from './global.js';
-import { ensureInitialized, warmUpGrammars } from './parser/tree-sitter.js';
-import { checkBindHost, isLoopbackHost } from './daemon/bind-host.js';
-import { PluginRegistry } from './plugin-api/registry.js';
-import {
-  detectGitWorktree,
-  findProjectRoot,
-  hasRootMarkers,
-  resolveServeRoots,
-} from './project-root.js';
-import { isDangerousProjectRoot, setupProject } from './project-setup.js';
-import { sweepEphemeralTopology } from './daemon/project-artifacts.js';
-import {
-  getProject,
-  listProjects,
-  pruneStaleProjects,
-  resolveDbPath,
-  resolveRegisteredAncestor,
-  sweepEphemeralDbs,
-  updateLastIndexed,
-} from './registry.js';
-import { isKnownSubproject, resolveDeepestKnownRoot } from './subproject/resolve.js';
-import { getWorktreeDelta, resolveWorktreeLink, summarizeWorktreeDelta } from './worktree-delta.js';
-import { resolveWorktreeIndexSettings, WorktreeIndexManager } from './daemon/worktree-index.js';
-import {
-  buildProjectNotFoundError,
-  buildResolutionFailureError,
-  extractRpcId,
-} from './daemon/mcp-error-response.js';
-import { resolveProjectForMcpRequest } from './daemon/mcp-project-router.js';
-import { recordUnresolvableResolution } from './daemon/resolution-telemetry.js';
-import {
-  collectIdleSessions,
-  dropSessionBookkeeping,
-  resolveSessionIdleMs,
-  teardownProjectBookkeeping as teardownProjectBookkeepingImpl,
-} from './daemon/project-bookkeeping.js';
-import {
-  clearKeyForTerminalEvent as clearProgressKeyForTerminalEvent,
-  maybePruneOnHighWatermark as maybePruneProgressThrottle,
-  shouldEmitThrottledEvent as shouldEmitProgressEvent,
-} from './daemon/progress-throttle.js';
-import { handleAskSessionsRequest } from './api/ask-sessions-routes.js';
-import { handleDashboardRequest } from './api/dashboard-routes.js';
-import { handleJournalStatsRequest, type JournalStatsContext } from './api/journal-stats-routes.js';
-import { handleMemoryRequest } from './api/memory-routes.js';
-import { handleProjectStatsRequest } from './api/project-stats-routes.js';
-import { buildProjectFilesQuery } from './api/project-files-query.js';
-import { parseProjectSecurityQuery } from './api/project-security-query.js';
-import { parseProjectSmellsQuery } from './api/project-smells-query.js';
-import { parseProjectCoverageQuery } from './api/project-coverage-query.js';
-import {
-  getCachedCoverage,
-  setCachedCoverage,
-  invalidateCoverageCache,
-} from './api/coverage-cache.js';
-import { buildSymbolsSearchQuery } from './api/symbols-search-query.js';
-import { buildMemoryReport } from './daemon/memory-report.js';
-import { getTreeCacheStats } from './parser/tree-cache.js';
-import { buildJournalEvent, buildJournalSnapshot } from './server/journal-broadcast.js';
-import { createServer } from './server/server.js';
-import { SubprojectManager } from './subproject/manager.js';
-import { buildGraphData, generateHtml } from './tools/analysis/visualize.js';
-import { scanCodeSmells } from './tools/quality/code-smells.js';
-import { scanSecurity } from './tools/quality/security-scan.js';
-import { TopologyStore } from './topology/topology-db.js';
-import { checkAndInstallUpdate, scheduleBackgroundUpdate, semverGt } from './updater.js';
-import { atomicWriteJson, sweepOrphanTmpFilesUnderHome } from './utils/atomic-write.js';
-import { sweepOrphanDbSidecars } from './utils/db-family.js';
-import { EventLoopLagMonitor, yieldToEventLoopFair } from './utils/event-loop.js';
-import { StallWatchdog } from './utils/stall-watchdog.js';
-import { sweepSessionFiles } from './session/sweeper.js';
-import { sqliteUtcToIso } from './utils/sqlite-time.js';
-import { ProjectResourcePool } from './daemon/resource-pool.js';
-import { ActivityStore } from './session/activity-store.js';
 
 /**
  * Auto-discover subprojects: after indexing, detect services within the project
@@ -347,7 +151,24 @@ function collectKnownLanguages(projects: ManagedProject[]): string[] {
  * task workdirs, deleted the moment the run ends) don't accumulate orphaned
  * indexes for the life of a long-running daemon.
  */
-function softGcSweep(): void {
+async function softGcSweep(): Promise<void> {
+  // Loaded on demand: the sweep runs after the session/daemon is already
+  // answering, so its prune/registry/config modules are not startup work.
+  const {
+    pruneIndexDir,
+    sweepMissingRoots,
+    sweepImplicitProjects,
+    pruneProjectConfigSections,
+    sweepOrphanTmpFilesUnderHome,
+    sweepSessionFiles,
+    TopologyStore,
+    DecisionStore,
+    sweepOrphanDbSidecars,
+    TRACE_MCP_HOME,
+    TOPOLOGY_DB_PATH,
+    DECISIONS_DB_PATH,
+    logger,
+  } = await import('./cli/soft-gc-runtime.js');
   try {
     const summary = pruneIndexDir({
       apply: true,
@@ -521,6 +342,17 @@ async function runSubprojectAutoSync(projectRoot: string, config: TraceMcpConfig
   if (config.topology?.enabled === false) return;
   if (config.topology?.auto_discover === false) return;
 
+  const [
+    { ensureGlobalDirs, TOPOLOGY_DB_PATH },
+    { TopologyStore },
+    { SubprojectManager },
+    { logger },
+  ] = await Promise.all([
+    import('./global.js'),
+    import('./topology/topology-db.js'),
+    import('./subproject/manager.js'),
+    import('./logger.js'),
+  ]);
   try {
     ensureGlobalDirs();
     const topoStore = new TopologyStore(TOPOLOGY_DB_PATH);
@@ -570,8 +402,13 @@ program
   // installs that never touch the CLI; the shared `noticeShown` flag means
   // whichever runs first is the only one that speaks. Skipped for
   // `classify-env`, which the shell guard runs on every tool call.
-  .hook('preAction', (_program, actionCommand) => {
-    if (actionCommand.name() !== 'classify-env') printTelemetryNoticeOnce();
+  .hook('preAction', async (_program, actionCommand) => {
+    // Deferred: usage-ping pulls config/savings, and `--version`/`--help` or
+    // `classify-env` (run on every guarded shell call) never need it.
+    if (actionCommand.name() !== 'classify-env') {
+      const { printTelemetryNoticeOnce } = await import('./telemetry/usage-ping.js');
+      printTelemetryNoticeOnce();
+    }
   });
 
 program
@@ -582,6 +419,21 @@ program
     'Tool preset (e.g. router, minimal, review, dev, security, design, perf, architecture, standard, full)',
   )
   .action(async (opts: { preset?: string } = {}) => {
+    const {
+      installProcessSafetyNet,
+      loadConfig,
+      loadGlobalConfigRaw,
+      runStdioSession,
+      StdioSession,
+      attachFileLogging,
+      logger,
+      findProjectRoot,
+      resolveServeRoots,
+      getProject,
+      resolveDbPath,
+      scheduleBackgroundUpdate,
+    } = await import('./cli/serve-runtime.js');
+
     if (opts.preset) {
       process.env.TRACE_MCP_PRESET = opts.preset;
     }
@@ -631,6 +483,8 @@ program
       try {
         const root = findProjectRoot(indexRoot);
         if (root === path.resolve(indexRoot)) {
+          // Only an unregistered root pays the detector/plugin-registry load.
+          const { setupProject } = await import('./project-setup.js');
           setupProject(root);
           logger.info({ root }, 'Auto-registered project');
         } else {
@@ -667,6 +521,13 @@ program
     // daemon (when alive) and running a local McpServer (when daemon is dead).
     // See src/daemon/router/session.ts for the full state machine.
     const sharedDbPath = resolveDbPath(indexRoot);
+    // The snapshot backend pulls in the full createServer/tool-family tree.
+    // Keep it off cli.ts's static import graph, but start the import now when
+    // there is an on-disk index to snapshot so it still overlaps config load
+    // and session setup (TRA-948's <400ms snapshot fast path).
+    const snapshotBackendPromise = fs.existsSync(sharedDbPath)
+      ? import('./daemon/router/snapshot-backend.js')
+      : null;
     const idleTimeoutMs = (config.idle_timeout_minutes ?? 30) * 60_000;
     const daemonStabilityMs = (config.daemon_stability_seconds ?? 30) * 1_000;
     const drainTimeoutMs = config.backend_swap_drain_ms ?? 5_000;
@@ -703,10 +564,11 @@ program
       drainTimeoutMs,
       autoSpawnDaemon,
       autoSpawnTimeoutMs,
-      // See the import comment above: resolves instantly from the reference
-      // already loaded by this file, so the snapshot fast path (TRA-948)
-      // keeps its <400ms budget.
-      loadSnapshotBackend: () => Promise.resolve({ SnapshotBackend }),
+      // The snapshot fast path (TRA-948) reuses the conditional preload above
+      // when an index exists; a later-created DB still resolves via dynamic
+      // import in StdioSession's default loader.
+      loadSnapshotBackend: () =>
+        snapshotBackendPromise ?? import('./daemon/router/snapshot-backend.js'),
     });
 
     logger.info(
@@ -718,11 +580,9 @@ program
     // delay handshake, but keep .config.json and orphan tmp files clean even when
     // running in standalone stdio mode without the daemon (TRA-1197).
     setImmediate(() => {
-      try {
-        softGcSweep();
-      } catch (err) {
+      void softGcSweep().catch((err) => {
         logger.debug({ err }, 'stdio softGcSweep error');
-      }
+      });
     });
 
     // Shared with the thin proxy entry (src/proxy-entry.ts, TRA-970) so both
@@ -746,6 +606,141 @@ program
     'Tool preset for clients that connect to this daemon directly over HTTP (e.g. router, minimal, review, dev, security, design, perf, architecture, standard, full). A stdio session carries its own preset and is never narrowed by this.',
   )
   .action(async (opts: { port: string; host: string; allowRemote?: boolean; preset?: string }) => {
+    const {
+      ActivityStore,
+      DAEMON_LOG_PATH,
+      DAEMON_SHUTDOWN_DEADLINE_MS,
+      DaemonIdleMonitor,
+      DecisionStore,
+      EPHEMERAL_INDEX_DIR,
+      EventLoopLagMonitor,
+      GLOBAL_CONFIG_PATH,
+      INDEX_DIR,
+      MemoryScheduler,
+      PID_REASSERT_INTERVAL_MS,
+      ProjectManager,
+      ProjectResourcePool,
+      STALL_ALERTS_FILENAME,
+      StallWatchdog,
+      Store,
+      StreamableHTTPServerTransport,
+      SubprojectManager,
+      TOPOLOGY_DB_PATH,
+      TopologyStore,
+      WorktreeIndexManager,
+      acceptReindexFile,
+      aiTracker,
+      armBoundedExit,
+      armStartupWatchdog,
+      beginReindex,
+      buildApiProjectsList,
+      buildGraphData,
+      buildHealthPayload,
+      buildJournalEvent,
+      buildJournalSnapshot,
+      buildMemoryReport,
+      buildProjectFilesQuery,
+      buildProjectNotFoundError,
+      buildResolutionFailureError,
+      buildSymbolsSearchQuery,
+      checkAndInstallUpdate,
+      checkBindHost,
+      checkDaemonRuntimeIntact,
+      clearOwnDaemonPidFile,
+      clearProgressKeyForTerminalEvent,
+      collectIdleSessions,
+      countReindexingProjects,
+      createDaemonProjectRelay,
+      createServer,
+      describeStopContext,
+      detectCoverageRecursive,
+      dropSessionBookkeeping,
+      ensureGlobalDirs,
+      ensureInitialized,
+      ephemeralServeHttpRefusal,
+      extractRpcId,
+      findProjectRoot,
+      generateHtml,
+      getAutoRegisterMode,
+      getCachedCoverage,
+      getDroppedEventStats,
+      getLaunchdLastExit,
+      getProject,
+      getTreeCacheStats,
+      getWorktreeDelta,
+      handleAskSessionsRequest,
+      handleDashboardRequest,
+      handleJournalStatsRequest,
+      handleMemoryRequest,
+      handleProjectStatsRequest,
+      handleReindexFile,
+      hasRootMarkers,
+      installDaemonExitBreadcrumb,
+      installProcessSafetyNet,
+      invalidateCoverageCache,
+      isDangerousProjectRoot,
+      isInitializeRequest,
+      isKnownSubproject,
+      isLoopbackHost,
+      isProjectStopping,
+      isReindexing,
+      listProjects,
+      loadConfig,
+      loadGlobalConfigRaw,
+      logPreviousExit,
+      logUncleanStopDiagnosis,
+      logger,
+      markProjectStopping,
+      maybePruneProgressThrottle,
+      multicaTaskDaemonRefusal,
+      noteDaemonShutdownReason,
+      parseProjectCoverageQuery,
+      parseProjectSecurityQuery,
+      parseProjectSmellsQuery,
+      pruneStaleProjects,
+      readDaemonReliabilityCounters,
+      readIndexTruncation,
+      readRecentOomCrashesWithDiagnostics,
+      readRecentStallAlerts,
+      reassertOwnDaemonPidFile,
+      recordDaemonCleanStop,
+      recordDaemonStart,
+      recordUnresolvableResolution,
+      resolveDeepestKnownRoot,
+      resolveProjectForMcpRequest,
+      resolveRegisteredAncestor,
+      resolveSessionIdleMs,
+      resolveWorktreeIndexSettings,
+      resolveWorktreeLink,
+      saveGlobalSettingsJsonc,
+      scanCodeSmells,
+      scanSecurity,
+      scheduleBackgroundUpdate,
+      semverGt,
+      setCachedCoverage,
+      shouldEmitProgressEvent,
+      sqliteUtcToIso,
+      startDaemonLogRotation,
+      startHeapGuard,
+      startVitalsLog,
+      stripRedundantSchemaKeyword,
+      summarizeStallAlerts,
+      summarizeWorktreeDelta,
+      sweepEphemeralDbs,
+      sweepEphemeralTopology,
+      sweepMissingRoots,
+      sweepOrphanStatusSentinels,
+      sweepOrphanedSessionDbs,
+      sweepTopLevelOrphanDbs,
+      teardownProjectBookkeepingImpl,
+      trackHttpConnections,
+      validateConfigUpdate,
+      warmUpGrammars,
+      withMissingRoots,
+      writeOwnDaemonPidFile,
+      yieldToEventLoopFair,
+    } = await import('./cli/serve-http-runtime.js');
+
     // TRA-1911: install the synchronous exit breadcrumb FIRST, before any early
     // `process.exit()` below. Pino buffers asynchronously, so a log line
     // immediately followed by `process.exit()` can die in the buffer and the
@@ -1140,7 +1135,7 @@ program
 
     // Per-session MCP transports: sessionId → transport
     // Multiple clients can connect to the same project simultaneously.
-    const sessionTransports = new Map<string, StreamableHTTPServerTransport>();
+    const sessionTransports = new Map<string, StreamableHTTPServerTransportType>();
     // Session handles for cleanup: sessionId → ServerHandle
     const sessionHandles = new Map<string, import('./server/server.js').ServerHandle>();
     // Session → client tracking: sessionId → clientId
@@ -1161,7 +1156,7 @@ program
     // is a client that disconnects — so the Activity tab read zero on every
     // window regardless of how busy the project was (TRA-1071). Entries are
     // appended here as they are broadcast and read back per time window.
-    let activityStore: ActivityStore | null = null;
+    let activityStore: ActivityStoreType | null = null;
     let stopActivityWatchdog: (() => void) | null = null;
     // Last time a journal broadcast actually reached the store. Distinct from
     // the store's own flush health: this answers "is anything emitting",
@@ -1231,7 +1226,7 @@ program
       clientPreset: string | undefined,
       /** Linked worktree the stdio proxy routed to this canonical project, if any. */
       worktreeHint?: string,
-    ): Promise<StreamableHTTPServerTransport | null> {
+    ): Promise<StreamableHTTPServerTransportType | null> {
       const managed = projectManager.getProject(projectRoot);
       if (!managed) return null;
 
@@ -1381,7 +1376,9 @@ program
       return transport;
     }
 
-    function getTransportBySessionId(sessionId: string): StreamableHTTPServerTransport | undefined {
+    function getTransportBySessionId(
+      sessionId: string,
+    ): StreamableHTTPServerTransportType | undefined {
       return sessionTransports.get(sessionId);
     }
 
@@ -1666,10 +1663,10 @@ program
         // `createdTransport` live outside the try so the catch can close a
         // freshly minted session that never became usable (TRA-1627).
         const sessionId = req.headers['mcp-session-id'] as string | undefined;
-        let transport: StreamableHTTPServerTransport | undefined;
+        let transport: StreamableHTTPServerTransportType | undefined;
         // Transport minted below in this request: not yet usable by any
         // client, so a failure before it is stored must close it (TRA-1627).
-        let createdTransport: StreamableHTTPServerTransport | undefined;
+        let createdTransport: StreamableHTTPServerTransportType | undefined;
         try {
           if (sessionId) {
             transport = getTransportBySessionId(sessionId);
@@ -3845,13 +3842,13 @@ program
     // `daemon-disappeared` but the daemon logged nothing. The monitor counts
     // stalls and warn-logs each one so QA can tell "daemon busy" apart from
     // "daemon dead". Started in the listen() callback below, stopped here.
-    let lagMonitor: EventLoopLagMonitor | null = null;
-    let stallWatchdog: StallWatchdog | null = null;
+    let lagMonitor: EventLoopLagMonitorType | null = null;
+    let stallWatchdog: StallWatchdogType | null = null;
     // TRA-2056: heap-pressure guard timer — stopped here so shutdown never
     // re-triggers a restart mid-drain.
     let stopHeapGuard: (() => void) | null = null;
     const httpConnections = trackHttpConnections(httpServer);
-    let memoryScheduler: MemoryScheduler | null = null;
+    let memoryScheduler: MemorySchedulerType | null = null;
     let memorySchedulerInitPromise: Promise<void> | null = null;
     let activityPoker: NodeJS.Timeout | undefined;
     let stalenessTimer: NodeJS.Timeout | undefined;
@@ -4525,8 +4522,10 @@ program
         // Soft GC (TRA-23): run once now, then hourly for the life of the
         // daemon — long-running daemons otherwise only swept at startup
         // while orphans (e.g. ephemeral per-run workdirs) keep accumulating.
-        softGcSweep();
-        const softGcTimer = setInterval(softGcSweep, 60 * 60_000);
+        void softGcSweep().catch((err) => logger.warn({ err }, 'softGcSweep failed (non-fatal)'));
+        const softGcTimer = setInterval(() => {
+          void softGcSweep().catch((err) => logger.warn({ err }, 'softGcSweep failed (non-fatal)'));
+        }, 60 * 60_000);
         softGcTimer.unref();
 
         // Soft GC (TRA-36): deregistering roots missing >7 days now happens
@@ -4707,6 +4706,17 @@ program
   .argument('[dir]', 'Directory to index (default: current directory)')
   .option('-f, --force', 'Force reindex all files')
   .action(async (dir: string | undefined, opts: { force?: boolean }) => {
+    const {
+      loadConfig,
+      initializeDatabase,
+      Store,
+      ensureGlobalDirs,
+      IndexingPipeline,
+      logger,
+      PluginRegistry,
+      resolveDbPath,
+      updateLastIndexed,
+    } = await import('./cli/index-runtime.js');
     const resolvedDir = path.resolve(dir ?? '.');
     if (!fs.existsSync(resolvedDir)) {
       logger.error({ dir: resolvedDir }, 'Directory does not exist');
@@ -4768,6 +4778,21 @@ program
     'Wait for a running daemon to finish the reindex instead of returning once it is queued (benchmarks)',
   )
   .action(async (file: string, opts: { wait?: boolean }) => {
+    const {
+      loadConfig,
+      isDaemonRunning,
+      describeIndexFileOutcome,
+      dispatchIndexFile,
+      indexFilePathForProject,
+      resolveIndexFileProjectRoot,
+      initializeDatabase,
+      Store,
+      ensureGlobalDirs,
+      IndexingPipeline,
+      PluginRegistry,
+      getProject,
+      resolveDbPath,
+    } = await import('./cli/index-file-runtime.js');
     const resolvedFile = path.resolve(file);
     if (!fs.existsSync(resolvedFile)) {
       process.exit(0); // file may have been deleted — exit silently
@@ -4847,13 +4872,19 @@ program
     'advisory',
   )
   .action(
-    (opts: {
+    async (opts: {
       global?: boolean;
       uninstall?: boolean;
       lifecycle?: boolean;
       strict?: boolean;
       enforce?: string;
     }) => {
+      const {
+        installGuardHook,
+        installLifecycleHooks,
+        uninstallGuardHook,
+        uninstallLifecycleHooks,
+      } = await import('./cli/hooks-runtime.js');
       if (opts.lifecycle) {
         if (opts.uninstall) {
           const removed = uninstallLifecycleHooks({ global: opts.global });
@@ -4897,7 +4928,8 @@ program
   .command('list')
   .description('List all registered projects')
   .option('--json', 'Output as JSON')
-  .action((opts: { json?: boolean }) => {
+  .action(async (opts: { json?: boolean }) => {
+    const { listProjects } = await import('./registry.js');
     const projects = listProjects();
     if (opts.json) {
       console.log(JSON.stringify(projects, null, 2));
@@ -4938,34 +4970,11 @@ program
     }
   });
 
-program.addCommand(initCommand);
-program.addCommand(upgradeCommand);
-program.addCommand(addCommand);
-program.addCommand(removeCommand);
-program.addCommand(pruneCommand);
-program.addCommand(splitCommand);
-program.addCommand(doctorCommand);
-program.addCommand(savingsCommand);
-program.addCommand(detectLlmCommand);
-program.addCommand(consentCommand);
-program.addCommand(ciReportCommand);
-program.addCommand(checkCommand);
-program.addCommand(scanSecurityCommand);
-program.addCommand(clientsCommand);
-program.addCommand(bundlesCommand);
-program.addCommand(subprojectCommand);
-program.addCommand(memoryCommand);
-program.addCommand(analyticsCommand);
-program.addCommand(benchmarkCommand);
-program.addCommand(evalCommand);
-program.addCommand(statusCommand);
-program.addCommand(visualizeCommand);
-program.addCommand(daemonCommand);
-program.addCommand(installAppCommand);
-program.addCommand(askCommand);
-program.addCommand(searchCommand);
-program.addCommand(blastCommand);
-program.addCommand(exportSecurityContextCommand);
+// Only the selected command module(s) are imported — top-level help loads all
+// so its command list stays complete; `add`, `doctor`, etc. load just themselves.
+for (const command of await loadLazyCommands(process.argv)) {
+  program.addCommand(command);
+}
 
 // Tiny synchronous subcommand consumed by the shell PreToolUse guard
 // (hooks/trace-mcp-guard.sh). Keeps the guard's secrecy model in lockstep
