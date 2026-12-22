@@ -1160,18 +1160,18 @@ fn daemon_client_commands_and_serve_http_guards() {
     assert!(out.status.success());
     assert!(state.join("daemon.disabled").is_file());
 
-    // serve-http refuses non-loopback without --allow-remote, and stays an
-    // explicit Unsupported for the loopback path (WP-I owns the daemon).
+    // serve-http refuses non-loopback without --allow-remote, and rejects
+    // port 0 (WP-I provides the HTTP daemon transport).
     let out = run_in(&home, &home, &["serve-http", "--host", "0.0.0.0"]);
     assert_eq!(out.status.code(), Some(1));
-    assert!(stderr_text(&out).contains("Refusing to bind non-loopback host"));
+    assert!(stderr_text(&out).contains("Refusing to bind --host 0.0.0.0"));
     let out = run_in(
         &home,
         &home,
-        &["serve-http", "--host", "127.0.0.1", "--port", "39991"],
+        &["serve-http", "--host", "127.0.0.1", "--port", "0"],
     );
     assert_eq!(out.status.code(), Some(1));
-    assert!(stderr_text(&out).contains("is not ported yet"));
+    assert!(stderr_text(&out).contains("Invalid --port"));
 
     // daemon stop verifies daemon.pid ownership (liveness + start token).
     let make_sleeper = || {

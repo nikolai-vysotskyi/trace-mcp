@@ -1,0 +1,1024 @@
+// Copyright (c) 2026 Nikolai Vysotskyi. MIT licensed; see LICENSE.
+
+//! MCP Streamable-HTTP endpoint (`/mcp`) plus the pure project-resolution
+//! chain and JSON-RPC error envelopes shared with contract tests.
+//!
+//! Transport subset implemented here:
+//! - `POST /mcp` with either `application/json` or `text/event-stream`
+//!   responses (SSE chosen when the client accepts `text/event-stream`),
+//! - `GET /mcp` opens a chunked SSE stream bound to a session,
+//! - `DELETE /mcp` terminates the session and its tracked client entry,
+//! - `mcp-session-id` header assigned on `initialize` and required afterwards,
+//! - notification requests (no `id`) answer `202 Accepted` with no body.
+//!
+//! Project resolution precedence mirrors `src/daemon/mcp-project-router.ts`:
+//! query `?project=` → `X-Trace-Project` header → body
+//! `params._meta["traceMcp/projectRoot"]` → tracked client `clientInfo.name` →
+//! sole registered project → 404/400 JSON-RPC errors. Dangerous hints
+//! (filesystem root, home, system dirs, trace state) are dropped and logged;
+//! if resolution then fails, the 404 names the rejected root.
+
+use std::net::TcpStream;
+use std::path::Path;
+use std::sync::atomic::AtomicU64;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+
+use trace_mcp::protocol::{error, error_codes};
+use trace_mcp::Server;
+
+use crate::daemon::{ClientEntry, ProjectStatus, Session, State};
+use crate::http::{self, HttpRequest, HttpResponse, SseStream};
+use crate::registry::{has_root_markers, is_dangerous_root};
+use crate::time::{iso8601_now, now_ms, uuid_v4};
+
+// ── Pure resolution chain ────────────────────────────────────────────────
+
+/// Where a resolved project came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResolutionSource {
+    Query,
+    Header,
+    Meta,
+    TrackedClient,
+    SingleProject,
+}
+
+impl ResolutionSource {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ResolutionSource::Query => "query",
+            ResolutionSource::Header => "header",
+            ResolutionSource::Meta => "meta",
+            ResolutionSource::TrackedClient => "tracked-client",
+            ResolutionSource::SingleProject => "single-project",
+        }
+    }
+}
+
+/// Tracked client row consulted for `clientInfo.name` recovery.
+#[derive(Debug, Clone)]
+pub struct TrackedClient {
+    pub name: Option<String>,
+    pub project: String,
+}
+
+/// Explicit hint that named a dangerous root and was therefore dropped.
+#[derive(Debug, Clone)]
+pub struct IgnoredDangerousHint {
+    pub project_root: String,
+    pub reason: &'static str,
+    pub via: ResolutionSource,
+}
+
+#[derive(Debug, Clone)]
+pub enum ResolutionKind {
+    Resolved {
+        project_root: String,
+        via: ResolutionSource,
+    },
+    NoProjects,
+    Ambiguous {
+        registered: Vec<String>,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct ProjectResolution {
+    pub kind: ResolutionKind,
+    pub ignored_dangerous_hint: Option<IgnoredDangerousHint>,
+}
+
+/// Inputs for [`resolve_project_for_mcp_request`].
+pub struct ResolveProjectArgs<'a> {
+    pub query_project: Option<&'a str>,
+    pub header_project: Option<&'a str>,
+    pub body: Option<&'a Value>,
+    pub projects: &'a [String],
+    pub tracked_clients: &'a [TrackedClient],
+    pub data_dir: &'a Path,
+}
+
+/// Read `params._meta["traceMcp/projectRoot"]` from any JSON-RPC body.
+pub fn extract_meta_project_root(body: &Value) -> Option<String> {
+    let params = body.get("params")?;
+    let meta = params.get("_meta")?;
+    let value = meta.get("traceMcp/projectRoot")?;
+    value
+        .as_str()
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+}
+
+/// Read `params.clientInfo.name` from an MCP initialize body.
+pub fn extract_initialize_client_name(body: &Value) -> Option<String> {
+    let params = body.get("params")?;
+    let client_info = params.get("clientInfo")?;
+    let name = client_info.get("name")?;
+    name.as_str()
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+}
+
+/// True for an MCP `initialize` request (`method === "initialize"` with a
+/// non-null `id`).
+pub fn is_initialize_request(body: Option<&Value>) -> bool {
+    let Some(body) = body else {
+        return false;
+    };
+    body.get("method").and_then(Value::as_str) == Some("initialize")
+        && matches!(body.get("id"), Some(id) if !id.is_null())
+}
+
+/// Extract the JSON-RPC `id` for error echoes (`null` when absent/null).
+pub fn extract_rpc_id(body: Option<&Value>) -> Value {
+    body.and_then(|body| body.get("id"))
+        .cloned()
+        .filter(|id| !id.is_null())
+        .unwrap_or(Value::Null)
+}
+
+fn check_hint(
+    value: Option<&str>,
+    via: ResolutionSource,
+    ignored: &mut Option<IgnoredDangerousHint>,
+    data_dir: &Path,
+) -> Option<String> {
+    let value = value?;
+    if value.is_empty() {
+        return None;
+    }
+    if let Some(reason) = is_dangerous_root(value, data_dir) {
+        if ignored.is_none() {
+            *ignored = Some(IgnoredDangerousHint {
+                project_root: value.to_string(),
+                reason,
+                via,
+            });
+        }
+        return None;
+    }
+    Some(value.to_string())
+}
+
+/// Apply the full resolution precedence chain (pure, deterministic).
+pub fn resolve_project_for_mcp_request(args: ResolveProjectArgs<'_>) -> ProjectResolution {
+    let mut ignored: Option<IgnoredDangerousHint> = None;
+
+    if let Some(root) = check_hint(
+        args.query_project,
+        ResolutionSource::Query,
+        &mut ignored,
+        args.data_dir,
+    ) {
+        return ProjectResolution {
+            kind: ResolutionKind::Resolved {
+                project_root: root,
+                via: ResolutionSource::Query,
+            },
+            ignored_dangerous_hint: ignored,
+        };
+    }
+    if let Some(root) = check_hint(
+        args.header_project,
+        ResolutionSource::Header,
+        &mut ignored,
+        args.data_dir,
+    ) {
+        return ProjectResolution {
+            kind: ResolutionKind::Resolved {
+                project_root: root,
+                via: ResolutionSource::Header,
+            },
+            ignored_dangerous_hint: ignored,
+        };
+    }
+    if let Some(body) = args.body {
+        let meta_root = extract_meta_project_root(body);
+        if let Some(root) = check_hint(
+            meta_root.as_deref(),
+            ResolutionSource::Meta,
+            &mut ignored,
+            args.data_dir,
+        ) {
+            return ProjectResolution {
+                kind: ResolutionKind::Resolved {
+                    project_root: root,
+                    via: ResolutionSource::Meta,
+                },
+                ignored_dangerous_hint: ignored,
+            };
+        }
+        if is_initialize_request(Some(body)) {
+            if let Some(client_name) = extract_initialize_client_name(body) {
+                let matches: Vec<&TrackedClient> = args
+                    .tracked_clients
+                    .iter()
+                    .filter(|client| {
+                        client.name.as_deref() == Some(client_name.as_str())
+                            && args.projects.iter().any(|root| root == &client.project)
+                    })
+                    .collect();
+                if matches.len() == 1 {
+                    return ProjectResolution {
+                        kind: ResolutionKind::Resolved {
+                            project_root: matches[0].project.clone(),
+                            via: ResolutionSource::TrackedClient,
+                        },
+                        ignored_dangerous_hint: ignored,
+                    };
+                }
+            }
+        }
+    }
+    if args.projects.len() == 1 {
+        return ProjectResolution {
+            kind: ResolutionKind::Resolved {
+                project_root: args.projects[0].clone(),
+                via: ResolutionSource::SingleProject,
+            },
+            ignored_dangerous_hint: ignored,
+        };
+    }
+    if args.projects.is_empty() {
+        return ProjectResolution {
+            kind: ResolutionKind::NoProjects,
+            ignored_dangerous_hint: ignored,
+        };
+    }
+    ProjectResolution {
+        kind: ResolutionKind::Ambiguous {
+            registered: args.projects.to_vec(),
+        },
+        ignored_dangerous_hint: ignored,
+    }
+}
+
+// ── JSON-RPC error envelopes ─────────────────────────────────────────────
+
+/// Reason strings for `/mcp` project-not-found JSON-RPC errors.
+pub const REASON_FOLDER_MISSING: &str = "folder_missing";
+pub const REASON_DANGEROUS_ROOT: &str = "dangerous_root";
+pub const REASON_NO_PROJECT_MARKERS: &str = "no_project_markers";
+pub const REASON_AUTO_REGISTER_FAILED: &str = "auto_register_failed";
+
+/// Build the 404 JSON-RPC error for a project that could not be served.
+pub fn build_project_not_found_error(
+    project_root: &str,
+    folder_missing: bool,
+    danger_reason: Option<&str>,
+    has_markers: bool,
+    rpc_id: Value,
+) -> Value {
+    let (reason, message) = if folder_missing {
+        (
+            REASON_FOLDER_MISSING,
+            format!(
+                "Project folder no longer exists: {project_root}. \
+                 Remove the stale registration with `trace-mcp remove {project_root}`, \
+                 or point your MCP client at an existing project root."
+            ),
+        )
+    } else if let Some(danger_reason) = danger_reason {
+        (
+            REASON_DANGEROUS_ROOT,
+            format!(
+                "Refusing to index {project_root} ({danger_reason}). \
+                 Your MCP client connected with that directory as its project root — \
+                 point it at a real project directory \
+                 (the folder containing package.json / pyproject.toml / go.mod / .git) \
+                 instead of your home or a system directory, then reconnect the client \
+                 so it picks up the new root."
+            ),
+        )
+    } else if !has_markers {
+        (
+            REASON_NO_PROJECT_MARKERS,
+            format!(
+                "Project not found: {project_root} (no package.json / pyproject.toml / .git / similar markers). \
+                 Register it explicitly with `trace-mcp add {project_root}` if this really is a project root."
+            ),
+        )
+    } else {
+        (
+            REASON_AUTO_REGISTER_FAILED,
+            format!(
+                "Project not found: {project_root}. \
+                 Auto-registration failed — check the daemon log for details."
+            ),
+        )
+    };
+    json!({
+        "jsonrpc": "2.0",
+        "id": rpc_id,
+        "error": {
+            "code": -32002,
+            "message": message,
+            "data": {
+                "reason": reason,
+                "projectRoot": project_root,
+            },
+        },
+    })
+}
+
+/// Build the 404 JSON-RPC error when no projects are registered.
+pub fn build_no_projects_error(rpc_id: Value) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": rpc_id,
+        "error": {
+            "code": -32002,
+            "message": "No projects registered with trace-mcp. Run `trace-mcp add <absolute-project-path>` (or open the desktop app) to register a project, then reconnect.",
+            "data": { "reason": "no_projects_registered" },
+        },
+    })
+}
+
+/// Build the 400 JSON-RPC error when multiple projects are registered and no
+/// hint selected one.
+pub fn build_ambiguous_project_error(registered: &[String], rpc_id: Value) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": rpc_id,
+        "error": {
+            "code": -32602,
+            "message": format!(
+                "Multiple projects registered — pass ?project=<absolute-path> on /mcp, \
+                 set the X-Trace-Project header, or include params._meta[\"traceMcp/projectRoot\"] in the MCP initialize body. \
+                 Registered roots: {}",
+                registered.join(", ")
+            ),
+            "data": {
+                "reason": "ambiguous_project",
+                "registered": registered,
+            },
+        },
+    })
+}
+
+/// Map a failed resolution to `(http_status, jsonrpc_error_body)`.
+/// Naming the dropped dangerous root turns an unresolvable-session error into
+/// the actionable instruction (TRA-720).
+pub fn build_resolution_failure_error(
+    resolution: &ProjectResolution,
+    rpc_id: Value,
+) -> (u16, Value) {
+    if let Some(dropped) = &resolution.ignored_dangerous_hint {
+        return (
+            404,
+            build_project_not_found_error(
+                &dropped.project_root,
+                false,
+                Some(dropped.reason),
+                false,
+                rpc_id,
+            ),
+        );
+    }
+    match &resolution.kind {
+        ResolutionKind::NoProjects => (404, build_no_projects_error(rpc_id)),
+        ResolutionKind::Ambiguous { registered } => {
+            (400, build_ambiguous_project_error(registered, rpc_id))
+        }
+        ResolutionKind::Resolved { .. } => (200, Value::Null),
+    }
+}
+
+fn session_not_found_response() -> HttpResponse {
+    HttpResponse::json(
+        404,
+        &json!({
+            "jsonrpc": "2.0",
+            "error": { "code": -32000, "message": "Session not found" },
+            "id": null,
+        }),
+    )
+}
+
+fn session_expired_response() -> HttpResponse {
+    HttpResponse::json(
+        404,
+        &json!({
+            "jsonrpc": "2.0",
+            "error": { "code": -32000, "message": "Session expired, reinitialize required" },
+            "id": null,
+        }),
+    )
+}
+
+fn parse_error_response(detail: &str) -> HttpResponse {
+    HttpResponse::json(
+        400,
+        &error(
+            Value::Null,
+            error_codes::PARSE_ERROR,
+            "Parse error",
+            Some(json!({ "detail": detail })),
+        ),
+    )
+}
+
+fn invalid_request_response() -> HttpResponse {
+    HttpResponse::json(
+        400,
+        &error(
+            Value::Null,
+            error_codes::INVALID_REQUEST,
+            "Invalid Request: expected a JSON object",
+            None,
+        ),
+    )
+}
+
+// ── Session mode hints ────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Default)]
+struct SessionModeHints {
+    full_surface: bool,
+    preset: Option<String>,
+    worktree: Option<String>,
+}
+
+fn parse_session_modes(query: &[(String, String)]) -> SessionModeHints {
+    let full_surface = query
+        .iter()
+        .any(|(key, value)| key == "surface" && value == "full");
+    let preset = query
+        .iter()
+        .find(|(key, value)| key == "preset" && !value.is_empty())
+        .map(|(_, value)| value.clone());
+    let worktree = query
+        .iter()
+        .find(|(key, value)| key == "worktree" && !value.is_empty())
+        .map(|(_, value)| value.clone());
+    SessionModeHints {
+        full_surface,
+        preset,
+        worktree,
+    }
+}
+
+// ── Entry point ──────────────────────────────────────────────────────────
+
+/// Route a `/mcp` request (all HTTP methods) and write the response.
+pub(crate) fn handle_mcp(state: &Arc<State>, request: HttpRequest, writer: &mut TcpStream) {
+    match request.method.as_str() {
+        "POST" => {
+            let response = handle_mcp_post(state, &request);
+            let _ = http::write_response(writer, &response);
+        }
+        "GET" => handle_mcp_get(state, &request, writer),
+        "DELETE" => {
+            let response = handle_mcp_delete(state, &request);
+            let _ = http::write_response(writer, &response);
+        }
+        _ => {
+            let response = HttpResponse::json(405, &json!({"error": "Method not allowed"}))
+                .header("Allow", "GET, POST, DELETE");
+            let _ = http::write_response(writer, &response);
+        }
+    }
+}
+
+fn mcp_success_response(
+    response: Value,
+    request: &HttpRequest,
+    session_id: Option<&str>,
+) -> HttpResponse {
+    let mut response = if request.accepts_event_stream() {
+        let mut resp = HttpResponse::text(
+            200,
+            "text/event-stream",
+            http::sse_message_body(&[response]),
+        );
+        resp.set_header("Cache-Control", "no-cache");
+        resp
+    } else {
+        HttpResponse::json(200, &response)
+    };
+    if let Some(session_id) = session_id {
+        response.set_header("mcp-session-id", session_id);
+    }
+    response
+}
+
+fn handle_mcp_post(state: &Arc<State>, request: &HttpRequest) -> HttpResponse {
+    let parse_result: Result<Option<Value>, serde_json::Error> = if request.body.is_empty() {
+        Ok(None)
+    } else {
+        serde_json::from_slice(&request.body).map(Some)
+    };
+    let session_id = request
+        .header("mcp-session-id")
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+
+    if let Some(session_id) = session_id {
+        let Some(session) = state.session_get(session_id) else {
+            return session_not_found_response();
+        };
+        session.touch();
+        let parsed = match parse_result {
+            Ok(Some(value)) => value,
+            Ok(None) => return parse_error_response("empty request body"),
+            Err(err) => return parse_error_response(&err.to_string()),
+        };
+        if !parsed.is_object() {
+            return invalid_request_response();
+        }
+        let response = {
+            let server = session.server.lock().unwrap_or_else(|e| e.into_inner());
+            server.handle_message(&parsed)
+        };
+        return match response {
+            None => HttpResponse::empty(202),
+            Some(response) => mcp_success_response(response, request, None),
+        };
+    }
+
+    // No session id: only POST initialize opens a new session; everything else
+    // is the recoverable "reinitialize" 404 contract.
+    let Ok(Some(parsed)) = parse_result else {
+        return session_expired_response();
+    };
+    if !is_initialize_request(Some(&parsed)) {
+        return session_expired_response();
+    }
+    create_session_response(state, request, &parsed)
+}
+
+fn create_session_response(
+    state: &Arc<State>,
+    request: &HttpRequest,
+    body: &Value,
+) -> HttpResponse {
+    let rpc_id = extract_rpc_id(Some(body));
+    let projects: Vec<String> = state
+        .registry
+        .list()
+        .into_iter()
+        .map(|entry| entry.root)
+        .collect();
+    let tracked_clients: Vec<TrackedClient> = state
+        .clients_list()
+        .into_iter()
+        .map(|client| TrackedClient {
+            name: client.name,
+            project: client.project,
+        })
+        .collect();
+    let resolution = resolve_project_for_mcp_request(ResolveProjectArgs {
+        query_project: request.query_param("project"),
+        header_project: request.header("x-trace-project"),
+        body: Some(body),
+        projects: &projects,
+        tracked_clients: &tracked_clients,
+        data_dir: &state.config.data_dir,
+    });
+    if let Some(ignored) = &resolution.ignored_dangerous_hint {
+        eprintln!(
+            "trace-daemon: ignored dangerous project hint {} ({}, {}) — resolved without it",
+            ignored.project_root,
+            ignored.reason,
+            ignored.via.as_str()
+        );
+    }
+    let requested_root = match &resolution.kind {
+        ResolutionKind::Resolved { project_root, via } => {
+            if *via == ResolutionSource::TrackedClient {
+                eprintln!(
+                    "trace-daemon: recovered project {project_root} from tracked client clientInfo.name"
+                );
+            }
+            project_root.clone()
+        }
+        ResolutionKind::NoProjects | ResolutionKind::Ambiguous { .. } => {
+            let (status, body) = build_resolution_failure_error(&resolution, rpc_id);
+            return HttpResponse::json(status, &body);
+        }
+    };
+
+    let project_root = state.registry.resolve_deepest_known_root(&requested_root);
+    let folder_missing = !Path::new(&project_root).exists();
+    let danger_reason = if folder_missing {
+        None
+    } else {
+        is_dangerous_root(&project_root, &state.config.data_dir)
+    };
+    let has_markers = !folder_missing && has_root_markers(Path::new(&project_root));
+    let is_registered = state.registry.get(&project_root).is_some();
+    let can_auto_add = !folder_missing && danger_reason.is_none() && (has_markers || is_registered);
+
+    if state.is_project_deleting(&project_root) {
+        return HttpResponse::json(503, &json!({"error": "project is stopping"}));
+    }
+    let runtime_existing = state.runtime_by_root(&project_root);
+    if runtime_existing.is_none() && !can_auto_add {
+        let body = build_project_not_found_error(
+            &project_root,
+            folder_missing,
+            danger_reason,
+            has_markers,
+            rpc_id,
+        );
+        return HttpResponse::json(404, &body);
+    }
+    // Register an unregistered root (or re-register an auto-addable root whose
+    // previous rollback removed the row) before load_project so a retry can run.
+    if !is_registered && can_auto_add {
+        let db_path = state.default_db_path(&project_root);
+        if let Err(err) = state
+            .registry
+            .register(&project_root, db_path.to_string_lossy().as_ref())
+        {
+            eprintln!("trace-daemon: auto-register failed for {project_root}: {err}");
+            let body =
+                build_project_not_found_error(&project_root, false, None, has_markers, rpc_id);
+            return HttpResponse::json(404, &body);
+        }
+        eprintln!("trace-daemon: auto-registered project {project_root} on first MCP connect");
+    }
+    // Creates, waits for an in-flight load, or re-attempts a runtime that
+    // previously settled in Error (e.g. folder restored / lock cleared).
+    let runtime = state.load_project(&project_root);
+    let status = runtime.wait_settled(&state.shutting_down);
+    match status {
+        ProjectStatus::Ready => {
+            if state.is_project_deleting(&project_root) {
+                return HttpResponse::json(503, &json!({"error": "project is stopping"}));
+            }
+        }
+        ProjectStatus::Error(err) => {
+            if !is_registered {
+                // Auto-registration rolled back: evict the Error runtime too so
+                // the next connect can register and load cleanly.
+                state.registry.unregister(&runtime.root);
+                runtime.release_holder();
+                state.remove_runtime_if_current(&runtime.root, &runtime);
+                let body =
+                    build_project_not_found_error(&runtime.root, false, None, has_markers, rpc_id);
+                return HttpResponse::json(404, &body);
+            }
+            return HttpResponse::json(
+                500,
+                &json!({"error": format!("Project failed to load: {err}")}),
+            );
+        }
+        ProjectStatus::Starting | ProjectStatus::Indexing => {
+            let mut response =
+                HttpResponse::json(503, &json!({"error": "Daemon is shutting down"}));
+            response.set_header("Connection", "close");
+            return response;
+        }
+    }
+
+    let server = match Server::new(&runtime.root, &runtime.db_path) {
+        Ok(server) => server,
+        Err(err) => {
+            eprintln!(
+                "trace-daemon: failed to open MCP server for {}: {err}",
+                runtime.root
+            );
+            return HttpResponse::json(500, &json!({"error": "Internal server error"}));
+        }
+    };
+    if state.is_project_deleting(&runtime.root) {
+        return HttpResponse::json(503, &json!({"error": "project is stopping"}));
+    }
+    let initialize_response = match server.handle_message(body) {
+        Some(response) => response,
+        None => return session_expired_response(),
+    };
+    if state.is_project_deleting(&runtime.root) {
+        return HttpResponse::json(503, &json!({"error": "project is stopping"}));
+    }
+    let modes = parse_session_modes(&request.query);
+    let session = create_session(state, runtime.root.clone(), server, modes);
+    mcp_success_response(initialize_response, request, Some(&session.id))
+}
+
+fn create_session(
+    state: &Arc<State>,
+    project_root: String,
+    server: Server,
+    modes: SessionModeHints,
+) -> Arc<Session> {
+    let session_id = uuid_v4();
+    let client_id = uuid_v4();
+    let created_ms = now_ms();
+    let session = Arc::new(Session {
+        id: session_id,
+        project_root: project_root.clone(),
+        client_id: client_id.clone(),
+        server: Mutex::new(server),
+        full_surface: modes.full_surface,
+        preset: modes.preset,
+        worktree: modes.worktree,
+        last_seen_ms: AtomicU64::new(created_ms),
+    });
+    state.session_insert(Arc::clone(&session));
+    let now = iso8601_now();
+    state.clients_put(ClientEntry {
+        id: client_id.clone(),
+        name: None,
+        project: project_root.clone(),
+        transport: "http".to_string(),
+        connected_at: now.clone(),
+        last_seen: now,
+    });
+    state.events.broadcast(&json!({
+        "type": "client_connect",
+        "clientId": client_id,
+        "project": project_root,
+    }));
+    session
+}
+
+fn handle_mcp_get(state: &Arc<State>, request: &HttpRequest, writer: &mut TcpStream) {
+    let session_id = request
+        .header("mcp-session-id")
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let Some(session_id) = session_id else {
+        let _ = http::write_response(writer, &session_expired_response());
+        return;
+    };
+    let Some(session) = state.session_get(session_id) else {
+        let _ = http::write_response(writer, &session_not_found_response());
+        return;
+    };
+    session.touch();
+    if !request.accepts_event_stream() {
+        let mut response = HttpResponse::json(
+            406,
+            &json!({
+                "jsonrpc": "2.0",
+                "error": {
+                    "code": -32000,
+                    "message": "Not Acceptable: Client must accept text/event-stream",
+                },
+                "id": null,
+            }),
+        );
+        response.set_header("Accept", "text/event-stream");
+        let _ = http::write_response(writer, &response);
+        return;
+    }
+    let stream = match writer.try_clone() {
+        Ok(stream) => stream,
+        Err(_) => return,
+    };
+    let mut sse = match SseStream::start(stream, &[]) {
+        Ok(sse) => sse,
+        Err(_) => return,
+    };
+    if sse
+        .send_comment(&format!("trace-mcp streamable-http session {}", session.id))
+        .is_err()
+    {
+        sse.finish();
+        return;
+    }
+    let ping_interval = state.config.sse_ping_interval;
+    let mut last_ping = Instant::now();
+    let mut clean_exit = false;
+    loop {
+        if state.shutting_down() || sse.peer_closed() {
+            clean_exit = true;
+            break;
+        }
+        if last_ping.elapsed() >= ping_interval {
+            if sse.send_comment("ping").is_err() {
+                break;
+            }
+            last_ping = Instant::now();
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    if clean_exit {
+        sse.finish();
+    }
+}
+
+fn handle_mcp_delete(state: &Arc<State>, request: &HttpRequest) -> HttpResponse {
+    let session_id = request
+        .header("mcp-session-id")
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let Some(session_id) = session_id else {
+        return session_expired_response();
+    };
+    if state.session_get(session_id).is_none() {
+        return session_not_found_response();
+    }
+    state.close_session(session_id, true);
+    HttpResponse::empty(200)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use trace_testkit::assert_contract_matches;
+
+    fn args<'a>(
+        query: Option<&'a str>,
+        header: Option<&'a str>,
+        body: Option<&'a Value>,
+        projects: &'a [String],
+        clients: &'a [TrackedClient],
+        data_dir: &'a Path,
+    ) -> ResolveProjectArgs<'a> {
+        ResolveProjectArgs {
+            query_project: query,
+            header_project: header,
+            body,
+            projects,
+            tracked_clients: clients,
+            data_dir,
+        }
+    }
+
+    #[test]
+    fn resolution_precedence_and_errors() {
+        let projects = vec!["/work/a".to_string(), "/work/b".to_string()];
+        let clients = vec![TrackedClient {
+            name: Some("ide".into()),
+            project: "/work/b".into(),
+        }];
+        let data = Path::new("/data/trace");
+        let init_body = json!({
+            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": { "clientInfo": { "name": "ide" }, "_meta": { "traceMcp/projectRoot": "/work/a" } }
+        });
+
+        // Query beats header/meta.
+        let r = resolve_project_for_mcp_request(args(
+            Some("/work/a"),
+            Some("/work/b"),
+            Some(&init_body),
+            &projects,
+            &clients,
+            data,
+        ));
+        assert!(
+            matches!(r.kind, ResolutionKind::Resolved { ref project_root, via } if project_root == "/work/a" && via == ResolutionSource::Query)
+        );
+
+        // Header beats meta.
+        let r = resolve_project_for_mcp_request(args(
+            None,
+            Some("/work/b"),
+            Some(&init_body),
+            &projects,
+            &clients,
+            data,
+        ));
+        assert!(
+            matches!(r.kind, ResolutionKind::Resolved { ref project_root, via } if project_root == "/work/b" && via == ResolutionSource::Header)
+        );
+
+        // Meta beats tracked client.
+        let r = resolve_project_for_mcp_request(args(
+            None,
+            None,
+            Some(&init_body),
+            &projects,
+            &clients,
+            data,
+        ));
+        assert!(
+            matches!(r.kind, ResolutionKind::Resolved { ref project_root, via } if project_root == "/work/a" && via == ResolutionSource::Meta)
+        );
+
+        // Tracked client when no explicit hints.
+        let init_no_meta = json!({
+            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": { "clientInfo": { "name": "ide" } }
+        });
+        let r = resolve_project_for_mcp_request(args(
+            None,
+            None,
+            Some(&init_no_meta),
+            &projects,
+            &clients,
+            data,
+        ));
+        assert!(
+            matches!(r.kind, ResolutionKind::Resolved { ref project_root, via } if project_root == "/work/b" && via == ResolutionSource::TrackedClient)
+        );
+
+        // Ambiguous without hints.
+        let r = resolve_project_for_mcp_request(args(None, None, None, &projects, &clients, data));
+        assert!(matches!(r.kind, ResolutionKind::Ambiguous { .. }));
+
+        // Single project fallback.
+        let single = vec!["/work/only".to_string()];
+        let r = resolve_project_for_mcp_request(args(None, None, None, &single, &[], data));
+        assert!(
+            matches!(r.kind, ResolutionKind::Resolved { ref project_root, via } if project_root == "/work/only" && via == ResolutionSource::SingleProject)
+        );
+
+        // No projects.
+        let r = resolve_project_for_mcp_request(args(None, None, None, &[], &[], data));
+        assert!(matches!(r.kind, ResolutionKind::NoProjects));
+
+        // Dangerous hints are dropped and recorded.
+        let r = resolve_project_for_mcp_request(args(
+            Some("/"),
+            Some("/work/b"),
+            None,
+            &projects,
+            &clients,
+            data,
+        ));
+        assert!(
+            matches!(r.kind, ResolutionKind::Resolved { ref project_root, via } if project_root == "/work/b" && via == ResolutionSource::Header)
+        );
+        let dropped = r.ignored_dangerous_hint.unwrap();
+        assert_eq!(dropped.project_root, "/");
+        assert_eq!(dropped.reason, "filesystem root");
+        assert_eq!(dropped.via, ResolutionSource::Query);
+
+        // Dangerous hint with nothing to fall back to → 404 naming the root.
+        let r = resolve_project_for_mcp_request(args(Some("/"), None, None, &[], &[], data));
+        let (status, body) = build_resolution_failure_error(&r, json!(3));
+        assert_eq!(status, 404);
+        assert_eq!(body["error"]["code"], -32002);
+        assert_eq!(body["error"]["data"]["reason"], "dangerous_root");
+        assert_eq!(body["error"]["data"]["projectRoot"], "/");
+        assert_eq!(body["id"], 3);
+    }
+
+    #[test]
+    fn resolution_error_envelopes_match_contract_snapshot() {
+        let data = Path::new("/data/trace");
+        let ambiguous = resolve_project_for_mcp_request(args(
+            None,
+            None,
+            None,
+            &["/work/a".to_string(), "/work/b".to_string()],
+            &[],
+            data,
+        ));
+        let ambiguous_err = build_ambiguous_project_error(
+            &["/work/a".to_string(), "/work/b".to_string()],
+            json!(7),
+        );
+        let no_projects = build_no_projects_error(json!(2));
+        let folder_missing =
+            build_project_not_found_error("/work/gone", true, None, false, json!("req-1"));
+        let dangerous_hint = {
+            let r = resolve_project_for_mcp_request(args(Some("/"), None, None, &[], &[], data));
+            let (status, body) = build_resolution_failure_error(&r, json!(4));
+            assert_eq!(status, 404);
+            body
+        };
+        let no_markers = build_project_not_found_error("/work/plain", false, None, false, json!(5));
+        let auto_failed =
+            build_project_not_found_error("/work/broken", false, None, true, json!(6));
+        let snapshot = json!({
+            "no_projects": no_projects,
+            "ambiguous": ambiguous_err,
+            "folder_missing": folder_missing,
+            "dangerous_hint": dangerous_hint,
+            "no_project_markers": no_markers,
+            "auto_register_failed": auto_failed,
+            "ambiguous_resolution_status": build_resolution_failure_error(&ambiguous, json!(7)).0,
+        });
+        assert_contract_matches("daemon_resolution_errors.json", &snapshot);
+    }
+
+    #[test]
+    fn session_mode_hints_parse() {
+        let query: Vec<(String, String)> = vec![
+            ("surface".into(), "full".into()),
+            ("preset".into(), "review".into()),
+            ("worktree".into(), "/work/wt".into()),
+        ];
+        let modes = parse_session_modes(&query);
+        assert!(modes.full_surface);
+        assert_eq!(modes.preset.as_deref(), Some("review"));
+        assert_eq!(modes.worktree.as_deref(), Some("/work/wt"));
+        let empty = parse_session_modes(&[]);
+        assert!(!empty.full_surface);
+        assert!(empty.preset.is_none());
+    }
+
+    #[test]
+    fn initialize_detection_and_client_name_extraction() {
+        let init = json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"cursor"}}});
+        assert!(is_initialize_request(Some(&init)));
+        assert_eq!(
+            extract_initialize_client_name(&init).as_deref(),
+            Some("cursor")
+        );
+        assert_eq!(extract_rpc_id(Some(&init)), json!(1));
+        let notify = json!({"jsonrpc":"2.0","method":"initialize","params":{}});
+        assert!(!is_initialize_request(Some(&notify)));
+        assert_eq!(extract_rpc_id(Some(&notify)), Value::Null);
+        assert_eq!(extract_meta_project_root(&init), None);
+    }
+}

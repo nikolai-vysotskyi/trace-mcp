@@ -1,0 +1,18 @@
+[package]
+name = "trace-daemon"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+description = "HTTP daemon + project registry for trace-mcp (Rust rewrite, WP-I)"
+
+[dependencies]
+trace-core = { path = "../trace-core" }
+trace-index = { path = "../trace-index" }
+trace-mcp = { path = "../trace-mcp" }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+libc = "0.2"
+
+[dev-dependencies]
+trace-testkit = { path = "../trace-testkit" }

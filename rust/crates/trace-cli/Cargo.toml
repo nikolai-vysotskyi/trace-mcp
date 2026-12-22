@@ -26,6 +26,7 @@ trace-store = { path = "../trace-store" }
 trace-index = { path = "../trace-index" }
 trace-mcp = { path = "../trace-mcp" }
 trace-ai = { path = "../trace-ai", optional = true }
+trace-daemon = { path = "../trace-daemon" }
 clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true

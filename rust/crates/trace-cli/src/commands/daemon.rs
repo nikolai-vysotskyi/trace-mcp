@@ -554,21 +554,41 @@ pub fn run_restart(paths: &Paths, port_raw: &str) -> Result<i32> {
     }
 }
 
-/// `serve-http` flag validation. The HTTP daemon transport is WP-I; after
-/// validating bind-host rules we answer with an explicit Unsupported error.
-pub fn run_serve_http(port: u16, host: &str, allow_remote: bool) -> Result<i32> {
-    let loopback = matches!(host, "127.0.0.1" | "localhost" | "::1" | "[::1]");
-    if !loopback && !allow_remote {
-        eprintln!(
-            "Refusing to bind non-loopback host \"{host}\": the daemon is unauthenticated. Pass --allow-remote only behind your own auth."
-        );
-        return Ok(1);
-    }
+/// Start the HTTP/SSE daemon (WP-I) and block until a signal triggers
+/// graceful shutdown. Exit codes match the TS `serve-http` contract:
+/// `0` graceful shutdown, `2` EADDRINUSE bind race, `1` bind-host refusal /
+/// invalid port / other startup failure.
+pub fn run_serve_http(
+    port: u16,
+    host: &str,
+    allow_remote: bool,
+    preset: Option<String>,
+) -> Result<i32> {
     if port == 0 {
         eprintln!("Invalid --port: must be between 1 and 65535.");
         return Ok(1);
     }
-    Err(TraceError::Unsupported(format!(
-        "`trace serve-http` on {host}:{port} (HTTP daemon transport) is not ported yet; use `trace serve --stdio`"
-    )))
+    let mut config = trace_daemon::DaemonConfig::new(trace_core::data_dir());
+    config.host = host.to_string();
+    config.port = port;
+    config.allow_remote = allow_remote;
+    config.preset = preset;
+    match trace_daemon::Daemon::start(config) {
+        Ok(daemon) => {
+            let reason = daemon.wait_for_shutdown();
+            daemon.shutdown(reason);
+            Ok(0)
+        }
+        Err(err) => match err {
+            trace_daemon::DaemonError::BindAddrInUse(_) => {
+                eprintln!("error: {err}");
+                Ok(2)
+            }
+            trace_daemon::DaemonError::BindRefused(_) => {
+                eprintln!("{err}");
+                Ok(1)
+            }
+            other => Err(TraceError::InvalidInput(other.to_string())),
+        },
+    }
 }

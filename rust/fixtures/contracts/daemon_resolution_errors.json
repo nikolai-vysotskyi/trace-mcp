@@ -1,0 +1,74 @@
+{
+  "ambiguous": {
+    "error": {
+      "code": -32602,
+      "data": {
+        "reason": "ambiguous_project",
+        "registered": ["/work/a", "/work/b"]
+      },
+      "message": "Multiple projects registered — pass ?project=<absolute-path> on /mcp, set the X-Trace-Project header, or include params._meta[\"traceMcp/projectRoot\"] in the MCP initialize body. Registered roots: /work/a, /work/b"
+    },
+    "id": 7,
+    "jsonrpc": "2.0"
+  },
+  "ambiguous_resolution_status": 400,
+  "auto_register_failed": {
+    "error": {
+      "code": -32002,
+      "data": {
+        "projectRoot": "/work/broken",
+        "reason": "auto_register_failed"
+      },
+      "message": "Project not found: /work/broken. Auto-registration failed — check the daemon log for details."
+    },
+    "id": 6,
+    "jsonrpc": "2.0"
+  },
+  "dangerous_hint": {
+    "error": {
+      "code": -32002,
+      "data": {
+        "projectRoot": "/",
+        "reason": "dangerous_root"
+      },
+      "message": "Refusing to index / (filesystem root). Your MCP client connected with that directory as its project root — point it at a real project directory (the folder containing package.json / pyproject.toml / go.mod / .git) instead of your home or a system directory, then reconnect the client so it picks up the new root."
+    },
+    "id": 4,
+    "jsonrpc": "2.0"
+  },
+  "folder_missing": {
+    "error": {
+      "code": -32002,
+      "data": {
+        "projectRoot": "/work/gone",
+        "reason": "folder_missing"
+      },
+      "message": "Project folder no longer exists: /work/gone. Remove the stale registration with `trace-mcp remove /work/gone`, or point your MCP client at an existing project root."
+    },
+    "id": "req-1",
+    "jsonrpc": "2.0"
+  },
+  "no_project_markers": {
+    "error": {
+      "code": -32002,
+      "data": {
+        "projectRoot": "/work/plain",
+        "reason": "no_project_markers"
+      },
+      "message": "Project not found: /work/plain (no package.json / pyproject.toml / .git / similar markers). Register it explicitly with `trace-mcp add /work/plain` if this really is a project root."
+    },
+    "id": 5,
+    "jsonrpc": "2.0"
+  },
+  "no_projects": {
+    "error": {
+      "code": -32002,
+      "data": {
+        "reason": "no_projects_registered"
+      },
+      "message": "No projects registered with trace-mcp. Run `trace-mcp add <absolute-project-path>` (or open the desktop app) to register a project, then reconnect."
+    },
+    "id": 2,
+    "jsonrpc": "2.0"
+  }
+}
