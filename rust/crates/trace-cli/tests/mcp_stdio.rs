@@ -260,16 +260,19 @@ fn mcp_stdio_session_against_real_binary() {
     );
     let tools = read_message(&mut reader);
     assert_eq!(tools["id"], 2);
-    let names: Vec<&str> = tools["result"]["tools"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|t| t["name"].as_str().unwrap())
-        .collect();
+    let listed = tools["result"]["tools"].as_array().unwrap();
+    let names: Vec<&str> = listed.iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert!(names.starts_with(&["get_outline", "get_symbol", "search"]));
     assert!(names.contains(&"find_usages"));
     assert!(names.contains(&"search_text"));
     for expected in [
+        "get_related_symbols",
+        "get_change_impact",
+        "get_context_bundle",
+        "get_task_context",
+        "get_changed_symbols",
+        "get_type_hierarchy",
+        "get_implementations",
         "get_index_health",
         "reindex",
         "embed_repo",
@@ -297,7 +300,11 @@ fn mcp_stdio_session_against_real_binary() {
     ] {
         assert!(names.contains(&expected), "missing tool {expected}");
     }
-    assert_eq!(tools["result"], read_contract_json("tools_list.json"));
+    // The recorded snapshot covers the families merged before F3; assert it
+    // remains the stable prefix of the expanded registry.
+    let recorded = read_contract_json("tools_list.json");
+    let recorded_tools = recorded["tools"].as_array().unwrap();
+    assert_eq!(&listed[..recorded_tools.len()], recorded_tools.as_slice());
 
     // 4. tools/call get_outline → matches contract snapshot.
     send(

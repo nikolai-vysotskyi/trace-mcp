@@ -48,7 +48,7 @@ fn differential_recorded_ts_matches_baseline_and_reports_divergences() {
         .iter()
         .any(|category| category == "initialize_capabilities_diff"));
     assert_eq!(report.tools_list.status, "gap");
-    assert_eq!(report.tools_list.shared_tools.len(), 42);
+    assert_eq!(report.tools_list.shared_tools.len(), 54);
     for shared in [
         "get_outline",
         "get_symbol",
@@ -60,14 +60,18 @@ fn differential_recorded_ts_matches_baseline_and_reports_divergences() {
         "get_index_health",
         "get_dead_code",
         "check_rename",
+        "self_audit",
+        "check_quality_gates",
+        "apply_codemod",
+        "remove_dead_code",
     ] {
         assert!(
             report.tools_list.shared_tools.iter().any(|t| t == shared),
             "expected shared tool {shared}"
         );
     }
-    assert_eq!(report.tools_list.ts_only_tools.len(), 14);
-    assert_eq!(report.tools_list.rust_only_tools.len(), 103);
+    assert_eq!(report.tools_list.ts_only_tools.len(), 2);
+    assert_eq!(report.tools_list.rust_only_tools.len(), 139);
     for rust_only in [
         "get_component_tree",
         "get_type_hierarchy",
@@ -121,7 +125,9 @@ fn differential_recorded_ts_matches_baseline_and_reports_divergences() {
     }
 
     assert_eq!(baseline.summary.total_calls, 8);
-    assert_eq!(baseline.ts_only_tools.len(), 14);
+    assert_eq!(baseline.shared_tools.len(), 54);
+    assert_eq!(baseline.ts_only_tools.len(), 2);
+    assert_eq!(baseline.rust_only_tools.len(), 139);
     let baseline_json = serde_json::to_string(&baseline).unwrap();
     assert!(!baseline_json.contains("/private/var/folders"));
     assert!(!baseline_json.contains("/Users/"));

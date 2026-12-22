@@ -1,0 +1,26 @@
+{
+  "implementors": [
+    {
+      "file": "src/domain/entity.ts",
+      "kind": "class",
+      "line": 5,
+      "name": "BaseEntity",
+      "relation": "implements",
+      "signature": "class BaseEntity implements Entity",
+      "symbol_id": "src/domain/entity.ts::BaseEntity#class",
+      "via": ["Entity"]
+    },
+    {
+      "file": "src/domain/user.ts",
+      "kind": "class",
+      "line": 3,
+      "name": "UserEntity",
+      "relation": "implements",
+      "signature": "class UserEntity extends BaseEntity implements Entity",
+      "symbol_id": "src/domain/user.ts::UserEntity#class",
+      "via": ["Entity"]
+    }
+  ],
+  "target": "Entity",
+  "total": 2
+}

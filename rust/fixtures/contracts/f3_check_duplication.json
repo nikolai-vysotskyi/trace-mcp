@@ -1,0 +1,38 @@
+{
+  "symbols_checked": 1,
+  "threshold": 0.3,
+  "warnings": [
+    {
+      "duplicate_file": "src/domain/entity.ts",
+      "duplicate_line": 5,
+      "duplicate_name": "BaseEntity",
+      "duplicate_symbol_id": "src/domain/entity.ts::BaseEntity#class",
+      "score": 0.64,
+      "signals": {
+        "kind_match": 1.0,
+        "name_similarity": 0.7,
+        "signature_similarity": 0.5,
+        "token_overlap": 0.333
+      },
+      "source_file": "src/domain/user.ts",
+      "source_name": "UserEntity",
+      "source_symbol_id": "src/domain/user.ts::UserEntity#class"
+    },
+    {
+      "duplicate_file": "src/domain/entity.ts",
+      "duplicate_line": 1,
+      "duplicate_name": "Entity",
+      "duplicate_symbol_id": "src/domain/entity.ts::Entity#interface",
+      "score": 0.395,
+      "signals": {
+        "kind_match": 0.0,
+        "name_similarity": 0.6,
+        "signature_similarity": 0.5,
+        "token_overlap": 0.0
+      },
+      "source_file": "src/domain/user.ts",
+      "source_name": "UserEntity",
+      "source_symbol_id": "src/domain/user.ts::UserEntity#class"
+    }
+  ]
+}

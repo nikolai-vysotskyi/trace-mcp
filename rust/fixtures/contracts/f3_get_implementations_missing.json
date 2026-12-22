@@ -1,0 +1,14 @@
+{
+  "evidence": {
+    "indexed_files": 9,
+    "indexed_symbols": 17,
+    "query_expanded": false,
+    "scope": "full_index",
+    "suggestion": "No classes implement or extend this name. It may be unused, an external type, or the indexer did not capture the heritage relation.",
+    "symbol": "NoSuchInterface",
+    "verdict": "not_found"
+  },
+  "implementors": [],
+  "target": "NoSuchInterface",
+  "total": 0
+}

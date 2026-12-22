@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::mcp::McpServer;
-use crate::normalize::{canonical_sha256, compare_values, diff_values, JsonDiff, NormalizeContext};
+use crate::normalize::{compare_values, diff_values, stable_sha256, JsonDiff, NormalizeContext};
 use crate::paths::{
     default_fixture_tarball, default_golden_schemas, default_golden_wire, default_replay_baseline,
     default_server_contract, extract_fixture_project, run_command, TempDir,
@@ -893,7 +893,7 @@ fn compare_initialize(
         push_unique(&mut ex.categories, "initialize_instructions_diff");
     }
 
-    ex.rust_sha256 = Some(canonical_sha256(&ctx.normalize(actual_result)));
+    ex.rust_sha256 = Some(stable_sha256(&ctx.normalize(actual_result)));
     if let Some(message) = hard_failure {
         return ex.fail(message);
     }
@@ -1050,7 +1050,7 @@ fn compare_tools_list(
             }
         }
     }
-    ex.rust_sha256 = Some(canonical_sha256(
+    ex.rust_sha256 = Some(stable_sha256(
         &ctx.normalize(actual.get("result").unwrap_or(actual)),
     ));
     ex.status = if ex.categories.is_empty() {
@@ -1092,7 +1092,7 @@ fn compare_tool_call(
             push_unique(&mut ex.categories, "unsupported_tool");
         }
         push_unique(&mut ex.categories, "preset_not_implemented");
-        ex.rust_sha256 = Some(canonical_sha256(&ctx.normalize(actual)));
+        ex.rust_sha256 = Some(stable_sha256(&ctx.normalize(actual)));
         ex.status = "gap".into();
         return ex;
     }
@@ -1115,7 +1115,7 @@ fn compare_tool_call(
                 ));
             }
             push_unique(&mut ex.categories, "unsupported_tool");
-            ex.rust_sha256 = Some(canonical_sha256(&outcome_hash_value(
+            ex.rust_sha256 = Some(stable_sha256(&outcome_hash_value(
                 "protocol_error",
                 &ctx.normalize(&actual_info.payload),
             )));
@@ -1133,12 +1133,12 @@ fn compare_tool_call(
                     golden_info.error_code, actual_info.error_code
                 ));
             }
-            ex.rust_sha256 = Some(canonical_sha256(&ctx.normalize(actual)));
+            ex.rust_sha256 = Some(stable_sha256(&ctx.normalize(actual)));
             return ex;
         }
         push_unique(&mut ex.categories, "http_error_envelope_diff");
         push_unique(&mut ex.notes, "golden transport (HTTP) delivers unknown-tool error as isError result; Rust stdio returns -32602");
-        ex.rust_sha256 = Some(canonical_sha256(&outcome_hash_value(
+        ex.rust_sha256 = Some(stable_sha256(&outcome_hash_value(
             "protocol_error",
             &ctx.normalize(&actual_info.payload),
         )));
@@ -1153,7 +1153,7 @@ fn compare_tool_call(
         && payload_error_code(&actual_info.payload).as_deref() == Some("unsupported")
     {
         push_unique(&mut ex.categories, "unsupported_tool");
-        ex.rust_sha256 = Some(canonical_sha256(&outcome_hash_value(
+        ex.rust_sha256 = Some(stable_sha256(&outcome_hash_value(
             actual_info.outcome,
             &ctx.normalize(&actual_info.payload),
         )));
@@ -1162,7 +1162,7 @@ fn compare_tool_call(
     }
 
     if golden_info.outcome != actual_info.outcome {
-        ex.rust_sha256 = Some(canonical_sha256(&outcome_hash_value(
+        ex.rust_sha256 = Some(stable_sha256(&outcome_hash_value(
             actual_info.outcome,
             &ctx.normalize(&actual_info.payload),
         )));
@@ -1235,7 +1235,7 @@ fn compare_tool_call(
         _ => return ex.fail("unexpected outcome variant"),
     }
 
-    ex.rust_sha256 = Some(canonical_sha256(&outcome_hash_value(
+    ex.rust_sha256 = Some(stable_sha256(&outcome_hash_value(
         actual_info.outcome,
         &ctx.normalize(&actual_info.payload),
     )));
@@ -1284,7 +1284,7 @@ fn compare_protocol_exchange(
     } else {
         ex.status = "pass".into();
     }
-    ex.rust_sha256 = Some(canonical_sha256(&outcome_hash_value(
+    ex.rust_sha256 = Some(stable_sha256(&outcome_hash_value(
         actual_info.outcome,
         &ctx.normalize(&actual_info.payload),
     )));

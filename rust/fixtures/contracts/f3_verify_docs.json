@@ -1,0 +1,37 @@
+{
+  "doc": "docs/guide.md",
+  "forward": {
+    "checked": 4,
+    "misses": [
+      {
+        "heading": "Guide",
+        "kind": "symbol",
+        "line": 5,
+        "token": "neverDefinedSymbol"
+      },
+      {
+        "heading": "Guide",
+        "kind": "path",
+        "line": 5,
+        "token": "src/missing/guide.ts"
+      }
+    ],
+    "resolved": 2,
+    "verified": [
+      {
+        "heading": "Guide",
+        "kind": "symbol",
+        "line": 3,
+        "token": "createUser",
+        "via": "index"
+      },
+      {
+        "heading": "Guide",
+        "kind": "path",
+        "line": 3,
+        "token": "src/domain/user.ts",
+        "via": "index"
+      }
+    ]
+  }
+}

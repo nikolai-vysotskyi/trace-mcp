@@ -1,0 +1,79 @@
+{
+  "cycles": [
+    {
+      "files": ["src/cycle/a.ts", "src/cycle/b.ts"],
+      "length": 2
+    }
+  ],
+  "extraction_candidates": [],
+  "hotspots": [],
+  "most_unstable": [
+    {
+      "assessment": "unstable",
+      "ca": 0,
+      "ce": 1,
+      "file": "src/domain/bad.ts",
+      "file_id": 6,
+      "instability": 1.0
+    }
+  ],
+  "summary": {
+    "avg_instability": 0.472,
+    "dependency_cycles": 1,
+    "files_in_graph": 6,
+    "total_files": 9,
+    "total_symbols": 17,
+    "unstable_modules": 1
+  },
+  "top_pagerank": [
+    {
+      "file": "src/cycle/a.ts",
+      "file_id": 4,
+      "in_degree": 1,
+      "out_degree": 1,
+      "score": 0.271942
+    },
+    {
+      "file": "src/cycle/b.ts",
+      "file_id": 5,
+      "in_degree": 1,
+      "out_degree": 1,
+      "score": 0.271942
+    },
+    {
+      "file": "src/domain/entity.ts",
+      "file_id": 7,
+      "in_degree": 1,
+      "out_degree": 0,
+      "score": 0.159459
+    },
+    {
+      "file": "src/domain/user.ts",
+      "file_id": 8,
+      "in_degree": 2,
+      "out_degree": 1,
+      "score": 0.139609
+    },
+    {
+      "file": "src/infrastructure/repo.ts",
+      "file_id": 9,
+      "in_degree": 1,
+      "out_degree": 1,
+      "score": 0.075464
+    },
+    {
+      "file": "src/__tests__/user.test.ts",
+      "file_id": 3,
+      "in_degree": 0,
+      "out_degree": 1,
+      "score": 0.040792
+    },
+    {
+      "file": "src/domain/bad.ts",
+      "file_id": 6,
+      "in_degree": 0,
+      "out_degree": 1,
+      "score": 0.040792
+    }
+  ]
+}

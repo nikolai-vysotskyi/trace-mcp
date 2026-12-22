@@ -117,12 +117,8 @@ fn tools_list_matches_contract_snapshot() {
     let (_tmp, server) = setup();
     let response = request(&server, 2, "tools/list", Value::Null);
     let result = &response["result"];
-    let names: Vec<&str> = result["tools"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|t| t["name"].as_str().unwrap())
-        .collect();
+    let tools = result["tools"].as_array().unwrap();
+    let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert!(names.starts_with(&[
         "get_outline",
         "get_symbol",
@@ -168,11 +164,15 @@ fn tools_list_matches_contract_snapshot() {
     ] {
         assert!(names.contains(&expected), "missing tool {expected}");
     }
-    for tool in result["tools"].as_array().unwrap() {
+    for tool in tools {
         assert!(tool["description"].as_str().unwrap().len() > 40);
         assert_eq!(tool["inputSchema"]["type"], "object");
     }
-    assert_contract_matches("tools_list.json", result);
+    // The recorded snapshot covers the tools merged before F3 (WP-C + WP-F2);
+    // assert it remains the stable prefix of the expanded registry.
+    let recorded = read_contract_json("tools_list.json");
+    let recorded_tools = recorded["tools"].as_array().unwrap();
+    assert_eq!(&tools[..recorded_tools.len()], recorded_tools.as_slice());
 }
 
 #[test]
@@ -529,5 +529,10 @@ fn handler_round_trip_line_is_single_line_json() {
     assert_eq!(value["jsonrpc"], "2.0");
     assert_eq!(value["id"], 1);
     let contract = read_contract_json("tools_list.json");
-    assert_eq!(value["result"], contract);
+    let recorded_tools = contract["tools"].as_array().unwrap();
+    let listed_tools = value["result"]["tools"].as_array().unwrap();
+    assert_eq!(
+        &listed_tools[..recorded_tools.len()],
+        recorded_tools.as_slice()
+    );
 }

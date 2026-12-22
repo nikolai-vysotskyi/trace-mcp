@@ -1,0 +1,42 @@
+[
+  {
+    "caller_file_count": 2,
+    "cyclomatic": 2,
+    "file": "src/domain/user.ts",
+    "name": "createUser",
+    "score": 4,
+    "symbol_id": "src/domain/user.ts::createUser#function"
+  },
+  {
+    "caller_file_count": 1,
+    "cyclomatic": 1,
+    "file": "src/cycle/a.ts",
+    "name": "a",
+    "score": 1,
+    "symbol_id": "src/cycle/a.ts::a#function"
+  },
+  {
+    "caller_file_count": 1,
+    "cyclomatic": 1,
+    "file": "src/cycle/b.ts",
+    "name": "b",
+    "score": 1,
+    "symbol_id": "src/cycle/b.ts::b#function"
+  },
+  {
+    "caller_file_count": 1,
+    "cyclomatic": 1,
+    "file": "src/domain/entity.ts",
+    "name": "normalizeId",
+    "score": 1,
+    "symbol_id": "src/domain/entity.ts::normalizeId#function"
+  },
+  {
+    "caller_file_count": 1,
+    "cyclomatic": 1,
+    "file": "src/infrastructure/repo.ts",
+    "name": "loadUser",
+    "score": 1,
+    "symbol_id": "src/infrastructure/repo.ts::loadUser#function"
+  }
+]

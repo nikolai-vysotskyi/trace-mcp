@@ -1,0 +1,34 @@
+{
+  "ancestors": [
+    {
+      "children": [
+        {
+          "children": [],
+          "file": "src/domain/entity.ts",
+          "kind": "interface",
+          "line": 1,
+          "name": "Entity",
+          "relation": "implements",
+          "symbol_id": "src/domain/entity.ts::Entity#interface"
+        }
+      ],
+      "file": "src/domain/entity.ts",
+      "kind": "class",
+      "line": 5,
+      "name": "BaseEntity",
+      "relation": "extends",
+      "symbol_id": "src/domain/entity.ts::BaseEntity#class"
+    },
+    {
+      "children": [],
+      "file": "src/domain/entity.ts",
+      "kind": "interface",
+      "line": 1,
+      "name": "Entity",
+      "relation": "implements",
+      "symbol_id": "src/domain/entity.ts::Entity#interface"
+    }
+  ],
+  "descendants": [],
+  "root": "UserEntity"
+}

@@ -1,0 +1,13 @@
+{
+  "layers_checked": ["domain", "application", "infrastructure", "presentation"],
+  "total_violations": 1,
+  "violations": [
+    {
+      "rule": "domain may not import infrastructure",
+      "source_file": "src/domain/bad.ts",
+      "source_layer": "domain",
+      "target_file": "src/infrastructure/repo.ts",
+      "target_layer": "infrastructure"
+    }
+  ]
+}

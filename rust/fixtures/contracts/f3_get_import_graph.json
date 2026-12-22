@@ -1,0 +1,22 @@
+{
+  "file": "src/domain/user.ts",
+  "imported_by": [
+    {
+      "source": "src/__tests__/user.test.ts",
+      "specifiers": [],
+      "target": "src/domain/user.ts"
+    },
+    {
+      "source": "src/infrastructure/repo.ts",
+      "specifiers": [],
+      "target": "src/domain/user.ts"
+    }
+  ],
+  "imports": [
+    {
+      "source": "src/domain/user.ts",
+      "specifiers": [],
+      "target": "src/domain/entity.ts"
+    }
+  ]
+}

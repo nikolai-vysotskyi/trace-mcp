@@ -9,17 +9,17 @@ description = "MCP stdio JSON-RPC server and tool implementations for trace-mcp 
 trace-core = { path = "../trace-core" }
 trace-store = { path = "../trace-store" }
 trace-index = { path = "../trace-index" }
+trace-parse = { path = "../trace-parse" }
 serde.workspace = true
 serde_json.workspace = true
 rusqlite.workspace = true
+regex = "1"
 sha2.workspace = true
 tree-sitter.workspace = true
 tree-sitter-typescript.workspace = true
 tree-sitter-javascript.workspace = true
 tree-sitter-python.workspace = true
 tree-sitter-go.workspace = true
-regex = "1"
 
 [dev-dependencies]
-trace-parse = { path = "../trace-parse" }
 trace-testkit = { path = "../trace-testkit" }

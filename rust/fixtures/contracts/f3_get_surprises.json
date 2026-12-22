@@ -1,0 +1,16 @@
+{
+  "edges": [
+    {
+      "edgeCount": 2,
+      "inDegreeTarget": 4,
+      "pathDistance": 1,
+      "sourceCommunity": "src/domain",
+      "sourceFile": "src/infrastructure/repo.ts",
+      "surpriseScore": 1.195,
+      "targetCommunity": "domain",
+      "targetFile": "src/domain/user.ts"
+    }
+  ],
+  "inspectedEdgePairs": 1,
+  "totalCommunities": 3
+}

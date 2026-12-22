@@ -1,0 +1,194 @@
+{
+  "active_frameworks": [],
+  "edge_type_categories": {
+    "async-db": 5,
+    "blade": 4,
+    "broadcasting": 3,
+    "celery": 3,
+    "core": 9,
+    "data-fetching": 1,
+    "django": 8,
+    "drf": 4,
+    "expo-router": 2,
+    "express": 5,
+    "fastapi": 5,
+    "fastify": 3,
+    "filament": 6,
+    "flask": 4,
+    "graphql": 2,
+    "hono": 2,
+    "inertia": 2,
+    "infra": 1,
+    "laravel": 11,
+    "laravel-data": 3,
+    "livewire": 7,
+    "markdown": 2,
+    "mongoose": 8,
+    "nestjs": 9,
+    "nextjs": 11,
+    "nova": 6,
+    "nuxt": 3,
+    "pennant": 3,
+    "php": 4,
+    "polars": 5,
+    "pydantic": 2,
+    "pytest": 2,
+    "python": 7,
+    "react": 7,
+    "react-native": 5,
+    "runtime": 6,
+    "sequelize": 7,
+    "socketio": 2,
+    "sql": 2,
+    "sqlalchemy": 3,
+    "state-management": 4,
+    "testing": 3,
+    "trpc": 1,
+    "typescript": 2,
+    "vue": 3,
+    "workspace": 3,
+    "zod": 1
+  },
+  "edge_types_total": 201,
+  "framework_plugins": [],
+  "language_plugins": [
+    {
+      "extensions": [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"],
+      "name": "typescript-language",
+      "priority": 5,
+      "version": "1.0.0"
+    },
+    {
+      "extensions": [".php"],
+      "name": "php-language",
+      "priority": 0,
+      "version": "1.0.0"
+    },
+    {
+      "extensions": [".java"],
+      "name": "java-language",
+      "priority": 5,
+      "version": "1.0.0"
+    },
+    {
+      "extensions": [".kt", ".kts"],
+      "name": "kotlin-language",
+      "priority": 5,
+      "version": "2.0.0"
+    },
+    {
+      "extensions": [".cs"],
+      "name": "csharp-language",
+      "priority": 5,
+      "version": "2.0.0"
+    },
+    {
+      "extensions": [".py", ".pyi"],
+      "name": "python-language",
+      "priority": 5,
+      "version": "2.0.0"
+    },
+    {
+      "extensions": [".go"],
+      "name": "go-language",
+      "priority": 5,
+      "version": "1.0.0"
+    },
+    {
+      "extensions": [".rb", ".rake"],
+      "name": "ruby-language",
+      "priority": 5,
+      "version": "1.0.0"
+    },
+    {
+      "extensions": [".blade.php"],
+      "name": "blade-language",
+      "priority": 6,
+      "version": "1.0.0"
+    },
+    {
+      "extensions": [".vue"],
+      "name": "vue-language",
+      "priority": 10,
+      "version": "1.0.0"
+    },
+    {
+      "extensions": [".svelte"],
+      "name": "svelte-language",
+      "priority": 6,
+      "version": "1.0.0"
+    },
+    {
+      "extensions": [".html", ".htm"],
+      "name": "html-language",
+      "priority": 6,
+      "version": "2.0.0"
+    },
+    {
+      "extensions": [".md", ".mdx", ".markdown", ".qmd"],
+      "name": "markdown-language",
+      "priority": 3,
+      "version": "2.1.0"
+    },
+    {
+      "extensions": [".ejs"],
+      "name": "ejs-language",
+      "priority": 6,
+      "version": "1.0.0"
+    },
+    {
+      "extensions": [".astro"],
+      "name": "astro-language",
+      "priority": 12,
+      "version": "1.0.0"
+    },
+    {
+      "extensions": [".sql"],
+      "name": "sql-language",
+      "priority": 6,
+      "version": "2.0.0"
+    },
+    {
+      "extensions": [".swift"],
+      "name": "swift-language",
+      "priority": 5,
+      "version": "1.0.0"
+    },
+    {
+      "extensions": [".dart"],
+      "name": "dart-language",
+      "priority": 5,
+      "version": "2.0.0"
+    },
+    {
+      "extensions": [".scala", ".sc"],
+      "name": "scala-language",
+      "priority": 5,
+      "version": "2.0.0"
+    },
+    {
+      "extensions": [".lua", ".luau"],
+      "name": "lua-language",
+      "priority": 5,
+      "version": "2.1.0"
+    },
+    {
+      "extensions": [".ex", ".exs"],
+      "name": "elixir-language",
+      "priority": 5,
+      "version": "2.0.0"
+    },
+    {
+      "extensions": [".pl", ".pm", ".t"],
+      "name": "perl-language",
+      "priority": 6,
+      "version": "1.0.0"
+    },
+    {
+      "extensions": [".hs", ".lhs"],
+      "name": "haskell-language",
+      "priority": 6,
+      "version": "1.0.0"
+    }
+  ]
+}
