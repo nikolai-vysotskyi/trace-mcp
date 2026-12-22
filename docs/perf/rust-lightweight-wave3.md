@@ -14,10 +14,19 @@ trimming and build settings for the `trace` CLI binary. Only
 `rust/Cargo.toml` and `rust/crates/trace-cli/{Cargo.toml,src/main.rs}` were
 candidates; parser/index/store/daemon sources were untouched.
 
-**Adopted:** `panic = "abort"` in `[profile.release]`. Thin LTO,
-`codegen-units = 1`, `opt-level = 3` and `strip = "symbols"` stay as-is.
-Allocator changes, fat LTO, `opt-level = "s"` and `codegen-units = 16` were
-measured and reverted (details below).
+**Adopted:** none. `[profile.release]` stays at the base settings: `lto = "thin"`,
+`codegen-units = 1`, `opt-level = 3`, `strip = "symbols"` and default unwind
+panics. Every candidate below was measured and reverted.
+
+`panic = "abort"` was initially a size candidate (-2.30 MB / -3.75%) but was
+rejected on review: the release binary runs the long-lived `serve-http` daemon
+and native `serve` server (`rust/crates/trace-cli/src/main.rs`), where request,
+reindex and bootstrap threads rely on unwinding for `Store::with_transaction` /
+`with_savepoint` rollback, `with_bulk_fts` trigger recovery, RAII lock/daemon
+cleanup and poisoned-mutex recovery (`trace-store`, `trace-daemon`). Abort turns
+a single thread-local panic into a process-wide SIGABRT, dropping every MCP
+client and reversing the server safety-net contract; the measured gain did not
+justify that risk.
 
 ## Method
 
@@ -42,9 +51,10 @@ Corpora:
   and indexes the corpus in-process; sampled after ready and after 1 s idle;
   peak from `wait4` after SIGTERM.
 
-## Before / after
+## Measured candidate (not adopted): `panic = "abort"`
 
-Paired A/B medians (baseline `4d755fe3` vs final `panic = "abort"`), MB = 10^6 B:
+Paired A/B medians (baseline `4d755fe3` vs `panic = "abort"` build), MB = 10^6 B.
+The profile was reverted; the shipped binary is the baseline column.
 
 | Metric | Baseline | Final | Delta |
 |---|---:|---:|---:|
@@ -63,11 +73,13 @@ Paired A/B medians (baseline `4d755fe3` vs final `panic = "abort"`), MB = 10^6 B
 | daemon small — idle RSS / peak | 18.81 / 18.87 MB | 18.40 / 18.45 MB | -0.41 / -0.42 MB (-2.2%) |
 | daemon large — idle / peak RSS | 188.12 / 200.38 MB | 183.19 / 195.44 MB | -4.93 / -4.94 MB (-2.6% / -2.5%) |
 
-Final binary verified with the repo's perf gate (`cargo run -p
+The candidate binary also passed the repo's perf gate (`cargo run -p
 trace-conformance -- perf --rust-bin target/release/trace`): **PASS** — cold
 159.40 ms (peak 19.91 MB), incremental 51.46 ms (peak 12.23 MB), query p50
 0.80 ms / p95 1.03 ms, server RSS 10.72 MB / peak 10.73 MB, all thresholds
-passed (including all speedup/RSS ratios against the TS baseline).
+passed (including all speedup/RSS ratios against the TS baseline). The passing
+gate is not sufficient for `panic = "abort"` because the test suite/profile does
+not exercise the daemon's unwind/recovery paths under a release abort build.
 
 The binary is dominated by linked tree-sitter grammar tables: the `__const`
 section is ~45.9 MB of the ~59 MB binary (`trace-parse` grammar crates, not
@@ -76,10 +88,14 @@ text plus headers/allocator.
 
 ## Rejected variants
 
-Each was built and A/B-measured; all were reverted. MB = 10^6 B.
+Each was built and A/B-measured; all were reverted. MB = 10^6 B. The LTO,
+opt-level, codegen-unit and allocator rows were measured on top of
+`panic = "abort"` to compare build settings against the thin+abort baseline;
+they were not adopted either.
 
 | Variant | Binary | Key measured result | Verdict |
 |---|---:|---|---|
+| `panic = "abort"` | 59.01 MB (-2.30 MB, -3.75%) | startup 5.42 vs 5.33 ms; RSS deltas -0.4 to -4.9 MB on most scenarios, +1% on large index; daemon small idle 18.81 vs 18.40 MB | Rejected: abort drops all daemon clients on one thread panic, skipping unwind rollback/cleanup and the server safety-net contract |
 | `lto = "fat"` (+ abort) | 58.41 MB (-0.60 MB vs thin) | index large CPU 7.25 vs 6.71 s; stdio large query p50 1.11 vs 0.64 ms; daemon small idle 19.25 vs 18.37 MB; startup 7.68 vs 5.63 ms (reversed A/B) | Rejected: 1% size win, consistent CPU/latency/RSS regressions, slower build |
 | `opt-level = "s"` (+ abort) | 57.41 MB (-1.60 MB) | index large CPU 7.92 vs 7.41 s (+7%); daemon large ready 5.01 vs 3.91 s; index small CPU 0.196 vs 0.182 s | Rejected: runtime regression for size |
 | `codegen-units = 16` (+ thin+abort) | 59.98 MB (+1.03 MB) | stdio small serving 11.39 vs 11.08 MB; daemon small idle 19.27 vs 18.92 MB; startup 5.22 vs 4.96 ms; index CPU noisy | Rejected: larger and no runtime win |
@@ -107,16 +123,16 @@ Other checked items, no change adopted:
 
 ## Risks and rollback
 
-- `panic = "abort"` means a panic no longer unwinds. `trace-store` wraps write
-  transactions/savepoints and the index pipeline wraps per-file extraction in
-  `catch_unwind` for rollback/propagation; under abort the process terminates
-  immediately (SQLite still rolls back the uncommitted transaction on next
-  open) and any panic exits via SIGABRT instead of the previous unwinding path.
-  Tests (`cargo test --workspace`) use the test profile (`panic=unwind`) and all
-  pass; a normal run has no expected panics. Rollback is a one-line removal of
-  `panic = "abort"` from `[profile.release]`.
-- Rejected variants need no rollback; their dependencies/features were removed
-  and `rust/Cargo.lock` is unchanged from the base commit.
+- No production setting changed: `[profile.release]` is identical to the base
+  commit (`lto = "thin"`, `codegen-units = 1`, `strip = "symbols"`, default
+  unwind panics). No rollback is required.
+- `panic = "abort"` must not be re-enabled while `trace` serves long-lived
+  daemon/MCP threads: unwinding is load-bearing for transaction rollback,
+  trigger recovery, RAII cleanup and poisoned-mutex recovery. Rollback if ever
+  reintroduced is a one-line removal from `[profile.release]`.
+- Allocator experiments were only tried behind optional Cargo features and
+  removed with their `Cargo.lock` entries; `rust/Cargo.lock` is unchanged from
+  the base commit.
 
 ## Verification
 
