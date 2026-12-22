@@ -25,15 +25,9 @@
       "lineEnd": 38,
       "lineStart": 7,
       "metadata": {
-        "annotations": [
-          "RestController",
-          "RequestMapping"
-        ],
+        "annotations": ["RestController", "RequestMapping"],
         "extends": "BaseService",
-        "implements": [
-          "UserService",
-          "Serializable"
-        ]
+        "implements": ["UserService", "Serializable"]
       },
       "name": "ApiController",
       "signature": "@RestController",
@@ -61,9 +55,7 @@
       "lineEnd": 21,
       "lineStart": 18,
       "metadata": {
-        "annotations": [
-          "GetMapping"
-        ],
+        "annotations": ["GetMapping"],
         "visibility": "public"
       },
       "name": "getUsers",

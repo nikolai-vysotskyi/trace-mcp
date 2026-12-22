@@ -25,16 +25,10 @@
       "lineEnd": 43,
       "lineStart": 9,
       "metadata": {
-        "annotations": [
-          "RestController",
-          "RequestMapping"
-        ],
+        "annotations": ["RestController", "RequestMapping"],
         "data": true,
         "extends": "BaseService",
-        "implements": [
-          "Serializable",
-          "Closeable"
-        ],
+        "implements": ["Serializable", "Closeable"],
         "modifiers": "@RestController @RequestMapping(\"/api\") data"
       },
       "name": "UserService",
@@ -49,9 +43,7 @@
       "lineEnd": 18,
       "lineStart": 15,
       "metadata": {
-        "annotations": [
-          "GetMapping"
-        ],
+        "annotations": ["GetMapping"],
         "suspend": true
       },
       "name": "fetch",

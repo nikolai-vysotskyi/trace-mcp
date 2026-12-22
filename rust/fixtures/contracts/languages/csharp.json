@@ -40,13 +40,8 @@
       "lineEnd": 31,
       "lineStart": 8,
       "metadata": {
-        "attributes": [
-          "Serializable"
-        ],
-        "baseTypes": [
-          "BaseEntity",
-          "IComparable<User>"
-        ],
+        "attributes": ["Serializable"],
+        "baseTypes": ["BaseEntity", "IComparable<User>"],
         "visibility": "public"
       },
       "name": "User",
