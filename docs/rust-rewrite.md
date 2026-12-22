@@ -1,3 +1,10 @@
+---
+layout: default
+title: "Rust rewrite — architecture, contracts and porting plan"
+description: "Crate ownership, MCP/SQLite/CLI contract parity and parallel work packages for the trace-mcp Rust rewrite."
+noindex: true
+---
+
 # Rust rewrite — architecture, contracts and porting plan
 
 Status: **foundation scaffold + vertical slice** (Cargo workspace under
@@ -104,13 +111,13 @@ fleet, starting with this scaffold.
 
 | Crate | Owns | Key files | Extension point | Tests |
 |---|---|---|---|---|
-| `trace-core` | Shared types (`ExtractedSymbol`, `FileRow`, `SymbolRow`, `EdgeSpec`, `NodeRef`, outline DTOs), symbol-id conventions, `Language`, path/DB-path rules, `TraceError` | `src/types.rs`, `src/ids.rs`, `src/language.rs`, `src/config.rs`, `src/error.rs` | New value types; **do not** add DB/parser deps here | unit tests in-crate |
-| `trace-store` | SQLite store: v37 schema bootstrap, WAL pragmas, file/symbol persistence, unified nodes/edges, FTS5 search + LIKE fallback, stats/rebuild | `src/store.rs`, `src/schema.rs`, generated `src/schema_ddl.rs` | New repository methods (one module per entity family recommended) | `tests/store_contract.rs` |
-| `trace-parse` | Language plugin trait + registry, tree-sitter grammars, symbol/call/import extraction, shared AST helpers | `src/lib.rs`, `src/util.rs`, `src/typescript.rs`, `src/php.rs` | Add `src/<lang>.rs` implementing `LanguagePlugin`; register in `ParserRegistry::new()` | unit tests per plugin |
-| `trace-index` | Walker (ignore rules), pipeline (hash skip, persist), edge resolution (`calls`, `imports`), `IndexReport` | `src/walk.rs`, `src/pipeline.rs` | Add resolvers/integration passes as new modules; extend `IndexOptions` | `tests/index_fixture.rs` |
-| `trace-mcp` | MCP protocol helpers, `Server` dispatcher, `Tool` trait + registry, `ToolContext`, tool implementations | `src/protocol.rs`, `src/server.rs`, `src/tools.rs` | Implement `Tool` and register in `ToolRegistry::with_builtin()`; split tool families into new modules | `tests/handler_contract.rs` |
-| `trace-cli` | `trace` binary: arg parsing, config/env resolution, subcommands, stdio harness | `src/main.rs` | Add subcommands as new `commands/*.rs` modules | `tests/mcp_stdio.rs` (real binary) |
-| `trace-testkit` | Dev-only helpers: fixture/contract paths, `TempDir`, fixture copy, `assert_contract_matches` | `src/lib.rs` | Add fixture builders for new WPs | in-crate tests |
+| `trace-core` | Shared types (`ExtractedSymbol`, `FileRow`, `SymbolRow`, `EdgeSpec`, `NodeRef`, outline DTOs), symbol-id conventions, `Language`, path/DB-path rules, `TraceError` | `rust/crates/trace-core/src/types.rs`, `rust/crates/trace-core/src/ids.rs`, `rust/crates/trace-core/src/language.rs`, `rust/crates/trace-core/src/config.rs`, `rust/crates/trace-core/src/error.rs` | New value types; **do not** add DB/parser deps here | unit tests in-crate |
+| `trace-store` | SQLite store: v37 schema bootstrap, WAL pragmas, file/symbol persistence, unified nodes/edges, FTS5 search + LIKE fallback, stats/rebuild | `rust/crates/trace-store/src/store.rs`, `rust/crates/trace-store/src/schema.rs`, generated `rust/crates/trace-store/src/schema_ddl.rs` | New repository methods (one module per entity family recommended) | `rust/crates/trace-store/tests/store_contract.rs` |
+| `trace-parse` | Language plugin trait + registry, tree-sitter grammars, symbol/call/import extraction, shared AST helpers | `rust/crates/trace-parse/src/lib.rs`, `rust/crates/trace-parse/src/util.rs`, `rust/crates/trace-parse/src/typescript.rs`, `rust/crates/trace-parse/src/php.rs` | Add `rust/crates/trace-parse/src/<lang>.rs` implementing `LanguagePlugin`; register in `ParserRegistry::new()` | unit tests per plugin |
+| `trace-index` | Walker (ignore rules), pipeline (hash skip, persist), edge resolution (`calls`, `imports`), `IndexReport` | `rust/crates/trace-index/src/walk.rs`, `rust/crates/trace-index/src/pipeline.rs` | Add resolvers/integration passes as new modules; extend `IndexOptions` | `rust/crates/trace-index/tests/index_fixture.rs` |
+| `trace-mcp` | MCP protocol helpers, `Server` dispatcher, `Tool` trait + registry, `ToolContext`, tool implementations | `rust/crates/trace-mcp/src/protocol.rs`, `rust/crates/trace-mcp/src/server.rs`, `rust/crates/trace-mcp/src/tools.rs` | Implement `Tool` and register in `ToolRegistry::with_builtin()`; split tool families into new modules | `rust/crates/trace-mcp/tests/handler_contract.rs` |
+| `trace-cli` | `trace` binary: arg parsing, config/env resolution, subcommands, stdio harness | `rust/crates/trace-cli/src/main.rs` | Add subcommands as new `commands/*.rs` modules | `rust/crates/trace-cli/tests/mcp_stdio.rs` (real binary) |
+| `trace-testkit` | Dev-only helpers: fixture/contract paths, `TempDir`, fixture copy, `assert_contract_matches` | `rust/crates/trace-testkit/src/lib.rs` | Add fixture builders for new WPs | in-crate tests |
 
 **Parallel merge hygiene**
 
@@ -265,9 +272,9 @@ WP-H, WP-I** → **WP-J, WP-K, WP-L**.
 | `rust/fixtures/sample-repo/` | Canonical small mixed repo (TS, JS, TSX, PHP, ignored `node_modules`, unsupported `README.md`). Indexed counts today: 7 files, 39 symbols, 16 `calls` + 3 `imports` edges. |
 | `rust/fixtures/contracts/tools_list.json` | Exact `tools/list` result snapshot. |
 | `rust/fixtures/contracts/initialize.json` | Exact `initialize` result snapshot (protocol `2025-06-18`, server identity/version). |
-| `rust/fixtures/contracts/get_outline_auth.json` | `get_outline` payload for `src/auth.ts`. |
+| `rust/fixtures/contracts/get_outline_auth.json` | `get_outline` payload for `rust/fixtures/sample-repo/src/auth.ts`. |
 | `rust/fixtures/contracts/search_login.json` | `search` payload for query `login`. |
-| `rust/fixtures/contracts/get_symbol_login.json` | `get_symbol` payload for `src/auth.ts::AuthService::login#method`. |
+| `rust/fixtures/contracts/get_symbol_login.json` | `get_symbol` payload for `rust/fixtures/sample-repo/src/auth.ts::AuthService::login#method`. |
 
 - `trace_testkit::assert_contract_matches(name, &value)` compares JSON values
   (key-order agnostic) and rewrites the snapshot when `UPDATE_CONTRACTS=1`.
