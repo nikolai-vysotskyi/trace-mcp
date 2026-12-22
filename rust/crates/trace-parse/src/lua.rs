@@ -55,10 +55,13 @@ impl LanguagePlugin for LuaPlugin {
 
         // Tree-sitter pass: top-level function declarations.
         let root = tree.root_node();
-        for i in 0..root.named_child_count() {
-            if let Some(child) = root.named_child(i as u32) {
-                if child.kind() == "function_declaration" {
-                    ex.extract_function_declaration(child);
+        {
+            let mut cursor = root.walk();
+            for child in root.named_children(&mut cursor) {
+                {
+                    if child.kind() == "function_declaration" {
+                        ex.extract_function_declaration(child);
+                    }
                 }
             }
         }
@@ -129,20 +132,22 @@ impl Extractor<'_> {
     }
 
     fn extract_function_declaration(&mut self, node: Node) {
-        let is_local = (0..node.child_count()).any(|i| {
-            node.child(i)
-                .map(|c| !c.is_named() && c.kind() == "local")
-                .unwrap_or(false)
-        });
+        let is_local = {
+            let mut cur = node.walk();
+            let found = node
+                .children(&mut cur)
+                .any(|c| !c.is_named() && c.kind() == "local");
+            found
+        };
         let name_node = node.child_by_field_name("name").or_else(|| {
-            (0..node.named_child_count()).find_map(|i| {
-                let c = node.named_child(i as u32)?;
+            let mut cur = node.walk();
+            let found = node.named_children(&mut cur).find(|c| {
                 matches!(
                     c.kind(),
                     "identifier" | "dot_index_expression" | "method_index_expression"
                 )
-                .then_some(c)
-            })
+            });
+            found
         });
         let Some(name_node) = name_node else {
             return;
@@ -174,9 +179,11 @@ impl Extractor<'_> {
                 self.push_symbol(sym, None);
             }
             "dot_index_expression" | "method_index_expression" => {
-                let named: Vec<Node> = (0..name_node.named_child_count())
-                    .filter_map(|i| name_node.named_child(i as u32))
-                    .collect();
+                let named: Vec<Node> = {
+                    let mut cur = name_node.walk();
+                    let v: Vec<Node> = name_node.named_children(&mut cur).collect();
+                    v
+                };
                 if named.len() < 2 {
                     return;
                 }

@@ -70,9 +70,12 @@ struct Extractor<'a> {
 
 impl<'a> Extractor<'a> {
     fn walk_top_level(&mut self, root: Node) {
-        for i in 0..root.named_child_count() {
-            if let Some(child) = root.named_child(i as u32) {
-                self.walk_node(child);
+        {
+            let mut cursor = root.walk();
+            for child in root.named_children(&mut cursor) {
+                {
+                    self.walk_node(child);
+                }
             }
         }
     }
@@ -93,8 +96,9 @@ impl<'a> Extractor<'a> {
             // a guarded header; descend for symbols too.
             "preproc_ifdef" | "preproc_if" | "preproc_elif" | "preproc_elifdef"
             | "preproc_else" => {
-                for i in 0..node.named_child_count() {
-                    if let Some(child) = node.named_child(i as u32) {
+                let mut cursor = node.walk();
+                for child in node.named_children(&mut cursor) {
+                    {
                         self.walk_node(child);
                     }
                 }
@@ -196,41 +200,41 @@ impl<'a> Extractor<'a> {
     }
 
     fn extract_fields(&mut self, body: Node, parent_name: &str, parent_index: usize) {
-        for i in 0..body.named_child_count() {
-            let Some(child) = body.named_child(i as u32) else {
-                continue;
-            };
-            if child.kind() != "field_declaration" {
-                continue;
+        {
+            let mut cursor = body.walk();
+            for child in body.named_children(&mut cursor) {
+                if child.kind() != "field_declaration" {
+                    continue;
+                }
+                let Some(declarator) = child.child_by_field_name("declarator") else {
+                    continue;
+                };
+                let Some(name) = find_declarator_name(declarator, self.source) else {
+                    continue;
+                };
+                let name = name.to_string();
+                let mut meta: Vec<(&str, Value)> = Vec::new();
+                if let Some(type_node) = child.child_by_field_name("type") {
+                    meta.push((
+                        "type",
+                        Value::String(util::node_text(type_node, self.source).to_string()),
+                    ));
+                }
+                let signature = util::node_text(child, self.source)
+                    .trim()
+                    .replace('\n', " ");
+                let fqn = format!("{parent_name}::{name}");
+                self.push(
+                    child,
+                    &name,
+                    "property",
+                    fqn,
+                    Some(parent_index),
+                    Some(parent_name),
+                    Some(signature),
+                    meta_object(meta),
+                );
             }
-            let Some(declarator) = child.child_by_field_name("declarator") else {
-                continue;
-            };
-            let Some(name) = find_declarator_name(declarator, self.source) else {
-                continue;
-            };
-            let name = name.to_string();
-            let mut meta: Vec<(&str, Value)> = Vec::new();
-            if let Some(type_node) = child.child_by_field_name("type") {
-                meta.push((
-                    "type",
-                    Value::String(util::node_text(type_node, self.source).to_string()),
-                ));
-            }
-            let signature = util::node_text(child, self.source)
-                .trim()
-                .replace('\n', " ");
-            let fqn = format!("{parent_name}::{name}");
-            self.push(
-                child,
-                &name,
-                "property",
-                fqn,
-                Some(parent_index),
-                Some(parent_name),
-                Some(signature),
-                meta_object(meta),
-            );
         }
     }
 
@@ -262,49 +266,49 @@ impl<'a> Extractor<'a> {
     }
 
     fn extract_enumerators(&mut self, body: Node, parent_name: &str, parent_index: usize) {
-        for i in 0..body.named_child_count() {
-            let Some(child) = body.named_child(i as u32) else {
-                continue;
-            };
-            if child.kind() != "enumerator" {
-                continue;
+        {
+            let mut cursor = body.walk();
+            for child in body.named_children(&mut cursor) {
+                if child.kind() != "enumerator" {
+                    continue;
+                }
+                let Some(name) = get_node_name(child, self.source) else {
+                    continue;
+                };
+                let name = name.to_string();
+                let meta = child.child_by_field_name("value").and_then(|v| {
+                    meta_object(vec![(
+                        "value",
+                        Value::String(util::node_text(v, self.source).to_string()),
+                    )])
+                });
+                let signature = util::node_text(child, self.source).trim().to_string();
+                let fqn = format!("{parent_name}::{name}");
+                self.push(
+                    child,
+                    &name,
+                    "enum_case",
+                    fqn,
+                    Some(parent_index),
+                    Some(parent_name),
+                    Some(signature),
+                    meta,
+                );
             }
-            let Some(name) = get_node_name(child, self.source) else {
-                continue;
-            };
-            let name = name.to_string();
-            let meta = child.child_by_field_name("value").and_then(|v| {
-                meta_object(vec![(
-                    "value",
-                    Value::String(util::node_text(v, self.source).to_string()),
-                )])
-            });
-            let signature = util::node_text(child, self.source).trim().to_string();
-            let fqn = format!("{parent_name}::{name}");
-            self.push(
-                child,
-                &name,
-                "enum_case",
-                fqn,
-                Some(parent_index),
-                Some(parent_name),
-                Some(signature),
-                meta,
-            );
         }
     }
 
     fn extract_typedef(&mut self, node: Node) {
         // `typedef struct Node { ... } Node;` — inner specifier first (TS order).
-        for i in 0..node.named_child_count() {
-            let Some(child) = node.named_child(i as u32) else {
-                continue;
-            };
-            match child.kind() {
-                "struct_specifier" => self.extract_struct_like(child, "struct"),
-                "enum_specifier" => self.extract_enum(child),
-                "union_specifier" => self.extract_struct_like(child, "union"),
-                _ => {}
+        {
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                match child.kind() {
+                    "struct_specifier" => self.extract_struct_like(child, "struct"),
+                    "enum_specifier" => self.extract_enum(child),
+                    "union_specifier" => self.extract_struct_like(child, "union"),
+                    _ => {}
+                }
             }
         }
         let Some(declarator) = node.child_by_field_name("declarator") else {
@@ -463,27 +467,27 @@ impl<'a> Extractor<'a> {
         // Preorder over named children: `#include` directives behind
         // header guards / `#if` chains (flattened by tree-sitter-c onto the
         // conditional wrapper) are found at any depth, in document order.
-        for i in 0..node.named_child_count() {
-            let Some(child) = node.named_child(i as u32) else {
-                continue;
-            };
-            if child.kind() == "preproc_include" {
-                if let Some(path_node) = child.child_by_field_name("path") {
-                    let raw = util::node_text(path_node, self.source).trim();
-                    let module = raw
-                        .strip_prefix(['"', '<'])
-                        .unwrap_or(raw)
-                        .strip_suffix(['"', '>'])
-                        .unwrap_or(raw.strip_prefix(['"', '<']).unwrap_or(raw));
-                    if !module.is_empty() {
-                        self.imports.push(ImportRef {
-                            specifier: module.to_string(),
-                            line: child.start_position().row as i64 + 1,
-                        });
+        {
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                if child.kind() == "preproc_include" {
+                    if let Some(path_node) = child.child_by_field_name("path") {
+                        let raw = util::node_text(path_node, self.source).trim();
+                        let module = raw
+                            .strip_prefix(['"', '<'])
+                            .unwrap_or(raw)
+                            .strip_suffix(['"', '>'])
+                            .unwrap_or(raw.strip_prefix(['"', '<']).unwrap_or(raw));
+                        if !module.is_empty() {
+                            self.imports.push(ImportRef {
+                                specifier: module.to_string(),
+                                line: child.start_position().row as i64 + 1,
+                            });
+                        }
                     }
+                } else {
+                    self.collect_imports(child);
                 }
-            } else {
-                self.collect_imports(child);
             }
         }
     }
@@ -534,10 +538,13 @@ fn declaration_signature(node: Node, source: &str) -> Option<String> {
 /// Storage-class / type-qualifier keywords among all children (TS helper).
 fn extract_qualifiers(node: Node, source: &str) -> Vec<String> {
     let mut out = Vec::new();
-    for i in 0..node.child_count() {
-        if let Some(child) = node.child(i) {
-            if child.kind() == "storage_class_specifier" || child.kind() == "type_qualifier" {
-                out.push(util::node_text(child, source).trim().to_string());
+    {
+        let mut cursor = node.walk();
+        for child in node.children(&mut cursor) {
+            {
+                if child.kind() == "storage_class_specifier" || child.kind() == "type_qualifier" {
+                    out.push(util::node_text(child, source).trim().to_string());
+                }
             }
         }
     }
@@ -558,26 +565,26 @@ fn find_declarator_name<'a>(node: Node, source: &'a str) -> Option<&'a str> {
             return Some(name);
         }
     }
-    for i in 0..node.named_child_count() {
-        let Some(child) = node.named_child(i as u32) else {
-            continue;
-        };
-        match child.kind() {
-            "identifier" | "field_identifier" | "type_identifier" | "primitive_type" => {
-                let text = util::node_text(child, source);
-                if !text.is_empty() {
-                    return Some(text);
+    {
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            match child.kind() {
+                "identifier" | "field_identifier" | "type_identifier" | "primitive_type" => {
+                    let text = util::node_text(child, source);
+                    if !text.is_empty() {
+                        return Some(text);
+                    }
                 }
-            }
-            "pointer_declarator"
-            | "function_declarator"
-            | "array_declarator"
-            | "parenthesized_declarator" => {
-                if let Some(name) = find_declarator_name(child, source) {
-                    return Some(name);
+                "pointer_declarator"
+                | "function_declarator"
+                | "array_declarator"
+                | "parenthesized_declarator" => {
+                    if let Some(name) = find_declarator_name(child, source) {
+                        return Some(name);
+                    }
                 }
+                _ => {}
             }
-            _ => {}
         }
     }
     None
@@ -593,19 +600,19 @@ fn contains_function_declarator(node: Node) -> bool {
             return true;
         }
     }
-    for i in 0..node.named_child_count() {
-        let Some(child) = node.named_child(i as u32) else {
-            continue;
-        };
-        if child.kind() == "function_declarator" {
-            return true;
-        }
-        if matches!(
-            child.kind(),
-            "pointer_declarator" | "parenthesized_declarator"
-        ) && contains_function_declarator(child)
-        {
-            return true;
+    {
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            if child.kind() == "function_declarator" {
+                return true;
+            }
+            if matches!(
+                child.kind(),
+                "pointer_declarator" | "parenthesized_declarator"
+            ) && contains_function_declarator(child)
+            {
+                return true;
+            }
         }
     }
     false
@@ -625,9 +632,12 @@ fn walk_calls(node: Node, source: &str, symbols: &[ExtractedSymbol], calls: &mut
             );
         }
     }
-    for i in 0..node.named_child_count() {
-        if let Some(child) = node.named_child(i as u32) {
-            walk_calls(child, source, symbols, calls);
+    {
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            {
+                walk_calls(child, source, symbols, calls);
+            }
         }
     }
 }

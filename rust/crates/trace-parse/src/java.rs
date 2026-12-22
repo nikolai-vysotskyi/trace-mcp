@@ -58,16 +58,18 @@ struct Extractor<'a> {
 
 impl<'a> Extractor<'a> {
     fn walk_top_level(&mut self, node: Node, package_name: Option<&str>) {
-        for i in 0..node.named_child_count() {
-            let Some(child) = node.named_child(i as u32) else {
-                continue;
-            };
-            match child.kind() {
-                "class_declaration" => self.extract_class(child, package_name),
-                "interface_declaration" => self.extract_interface(child, package_name),
-                "enum_declaration" => self.extract_enum(child, package_name),
-                "annotation_type_declaration" => self.extract_annotation_type(child, package_name),
-                _ => {}
+        {
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                match child.kind() {
+                    "class_declaration" => self.extract_class(child, package_name),
+                    "interface_declaration" => self.extract_interface(child, package_name),
+                    "enum_declaration" => self.extract_enum(child, package_name),
+                    "annotation_type_declaration" => {
+                        self.extract_annotation_type(child, package_name)
+                    }
+                    _ => {}
+                }
             }
         }
     }
@@ -112,15 +114,15 @@ impl<'a> Extractor<'a> {
         };
         self.extract_methods(body, name, class_index);
         self.extract_fields(body, name, class_index);
-        for i in 0..body.named_child_count() {
-            let Some(inner) = body.named_child(i as u32) else {
-                continue;
-            };
-            match inner.kind() {
-                "class_declaration" => self.extract_class(inner, package_name),
-                "interface_declaration" => self.extract_interface(inner, package_name),
-                "enum_declaration" => self.extract_enum(inner, package_name),
-                _ => {}
+        {
+            let mut cursor = body.walk();
+            for inner in body.named_children(&mut cursor) {
+                match inner.kind() {
+                    "class_declaration" => self.extract_class(inner, package_name),
+                    "interface_declaration" => self.extract_interface(inner, package_name),
+                    "enum_declaration" => self.extract_enum(inner, package_name),
+                    _ => {}
+                }
             }
         }
     }
@@ -186,31 +188,31 @@ impl<'a> Extractor<'a> {
         let Some(body) = node.child_by_field_name("body") else {
             return;
         };
-        for i in 0..body.named_child_count() {
-            let Some(child) = body.named_child(i as u32) else {
-                continue;
-            };
-            if child.kind() != "enum_constant" {
-                continue;
+        {
+            let mut cursor = body.walk();
+            for child in body.named_children(&mut cursor) {
+                if child.kind() != "enum_constant" {
+                    continue;
+                }
+                let Some(case_name) = get_node_name(child, self.source) else {
+                    continue;
+                };
+                let mut case = ExtractedSymbol::new(
+                    self.path,
+                    case_name,
+                    "enum_case",
+                    None,
+                    Some(enum_index),
+                    None,
+                    child.start_byte(),
+                    child.end_byte(),
+                    child.start_position().row as i64 + 1,
+                    child.end_position().row as i64 + 1,
+                );
+                case.symbol_id =
+                    trace_core::make_member_symbol_id(self.path, name, case_name, "enum_case");
+                self.symbols.push(case);
             }
-            let Some(case_name) = get_node_name(child, self.source) else {
-                continue;
-            };
-            let mut case = ExtractedSymbol::new(
-                self.path,
-                case_name,
-                "enum_case",
-                None,
-                Some(enum_index),
-                None,
-                child.start_byte(),
-                child.end_byte(),
-                child.start_position().row as i64 + 1,
-                child.end_position().row as i64 + 1,
-            );
-            case.symbol_id =
-                trace_core::make_member_symbol_id(self.path, name, case_name, "enum_case");
-            self.symbols.push(case);
         }
         self.extract_methods(body, name, enum_index);
     }
@@ -237,126 +239,126 @@ impl<'a> Extractor<'a> {
     }
 
     fn extract_methods(&mut self, body: Node, class_name: &str, class_index: usize) {
-        for i in 0..body.named_child_count() {
-            let Some(child) = body.named_child(i as u32) else {
-                continue;
-            };
-            let (name, is_constructor) = match child.kind() {
-                "method_declaration" => {
-                    let Some(name) = get_node_name(child, self.source) else {
-                        continue;
-                    };
-                    (name.to_string(), false)
-                }
-                "constructor_declaration" => {
-                    let name = get_node_name(child, self.source)
-                        .unwrap_or(class_name)
-                        .to_string();
-                    (name, true)
-                }
-                _ => continue,
-            };
-            let annotations = extract_annotations(child, self.source);
-            let modifiers = extract_modifier_keywords(child, self.source);
-            let mut meta = Map::new();
-            if !annotations.is_empty() {
-                meta.insert("annotations".into(), string_array(&annotations));
-            }
-            if is_constructor {
-                meta.insert("isConstructor".into(), Value::Bool(true));
-            } else {
-                if modifiers.iter().any(|m| m == "static") {
-                    meta.insert("static".into(), Value::Bool(true));
-                }
-                if modifiers.iter().any(|m| m == "abstract") {
-                    meta.insert("abstract".into(), Value::Bool(true));
-                }
-                if modifiers.iter().any(|m| m == "final") {
-                    meta.insert("final".into(), Value::Bool(true));
-                }
-                if annotations.iter().any(|a| a == "Override") {
-                    meta.insert("override".into(), Value::Bool(true));
-                }
-            }
-            if let Some(visibility) = find_visibility(&modifiers) {
-                meta.insert("visibility".into(), Value::String(visibility.to_string()));
-            }
-
-            let mut sym = ExtractedSymbol::new(
-                self.path,
-                name.clone(),
-                "method",
-                None,
-                Some(class_index),
-                extract_signature(child, self.source),
-                child.start_byte(),
-                child.end_byte(),
-                child.start_position().row as i64 + 1,
-                child.end_position().row as i64 + 1,
-            );
-            sym.symbol_id =
-                trace_core::make_member_symbol_id(self.path, class_name, &name, "method");
-            sym.metadata = metadata(meta);
-            self.symbols.push(sym);
-        }
-    }
-
-    fn extract_fields(&mut self, body: Node, class_name: &str, class_index: usize) {
-        for i in 0..body.named_child_count() {
-            let Some(child) = body.named_child(i as u32) else {
-                continue;
-            };
-            if child.kind() != "field_declaration" {
-                continue;
-            }
-            let annotations = extract_annotations(child, self.source);
-            let modifiers = extract_modifier_keywords(child, self.source);
-            let is_constant =
-                modifiers.iter().any(|m| m == "static") && modifiers.iter().any(|m| m == "final");
-            let kind = if is_constant { "constant" } else { "property" };
-            let visibility = find_visibility(&modifiers);
-            let signature = field_signature(child, self.source);
-
-            for j in 0..child.named_child_count() {
-                let Some(vc) = child.named_child(j as u32) else {
-                    continue;
+        {
+            let mut cursor = body.walk();
+            for child in body.named_children(&mut cursor) {
+                let (name, is_constructor) = match child.kind() {
+                    "method_declaration" => {
+                        let Some(name) = get_node_name(child, self.source) else {
+                            continue;
+                        };
+                        (name.to_string(), false)
+                    }
+                    "constructor_declaration" => {
+                        let name = get_node_name(child, self.source)
+                            .unwrap_or(class_name)
+                            .to_string();
+                        (name, true)
+                    }
+                    _ => continue,
                 };
-                if vc.kind() != "variable_declarator" {
-                    continue;
-                }
-                let Some(name) = get_node_name(vc, self.source) else {
-                    continue;
-                };
+                let annotations = extract_annotations(child, self.source);
+                let modifiers = extract_modifier_keywords(child, self.source);
                 let mut meta = Map::new();
                 if !annotations.is_empty() {
                     meta.insert("annotations".into(), string_array(&annotations));
                 }
-                if modifiers.iter().any(|m| m == "static") {
-                    meta.insert("static".into(), Value::Bool(true));
+                if is_constructor {
+                    meta.insert("isConstructor".into(), Value::Bool(true));
+                } else {
+                    if modifiers.iter().any(|m| m == "static") {
+                        meta.insert("static".into(), Value::Bool(true));
+                    }
+                    if modifiers.iter().any(|m| m == "abstract") {
+                        meta.insert("abstract".into(), Value::Bool(true));
+                    }
+                    if modifiers.iter().any(|m| m == "final") {
+                        meta.insert("final".into(), Value::Bool(true));
+                    }
+                    if annotations.iter().any(|a| a == "Override") {
+                        meta.insert("override".into(), Value::Bool(true));
+                    }
                 }
-                if modifiers.iter().any(|m| m == "final") {
-                    meta.insert("final".into(), Value::Bool(true));
-                }
-                if let Some(visibility) = visibility {
+                if let Some(visibility) = find_visibility(&modifiers) {
                     meta.insert("visibility".into(), Value::String(visibility.to_string()));
                 }
 
                 let mut sym = ExtractedSymbol::new(
                     self.path,
-                    name,
-                    kind,
+                    name.clone(),
+                    "method",
                     None,
                     Some(class_index),
-                    signature.clone(),
+                    extract_signature(child, self.source),
                     child.start_byte(),
                     child.end_byte(),
                     child.start_position().row as i64 + 1,
                     child.end_position().row as i64 + 1,
                 );
                 sym.symbol_id =
-                    trace_core::make_member_symbol_id(self.path, class_name, name, kind);
+                    trace_core::make_member_symbol_id(self.path, class_name, &name, "method");
                 sym.metadata = metadata(meta);
                 self.symbols.push(sym);
+            }
+        }
+    }
+
+    fn extract_fields(&mut self, body: Node, class_name: &str, class_index: usize) {
+        {
+            let mut cursor = body.walk();
+            for child in body.named_children(&mut cursor) {
+                if child.kind() != "field_declaration" {
+                    continue;
+                }
+                let annotations = extract_annotations(child, self.source);
+                let modifiers = extract_modifier_keywords(child, self.source);
+                let is_constant = modifiers.iter().any(|m| m == "static")
+                    && modifiers.iter().any(|m| m == "final");
+                let kind = if is_constant { "constant" } else { "property" };
+                let visibility = find_visibility(&modifiers);
+                let signature = field_signature(child, self.source);
+
+                {
+                    let mut cursor = child.walk();
+                    for vc in child.named_children(&mut cursor) {
+                        if vc.kind() != "variable_declarator" {
+                            continue;
+                        }
+                        let Some(name) = get_node_name(vc, self.source) else {
+                            continue;
+                        };
+                        let mut meta = Map::new();
+                        if !annotations.is_empty() {
+                            meta.insert("annotations".into(), string_array(&annotations));
+                        }
+                        if modifiers.iter().any(|m| m == "static") {
+                            meta.insert("static".into(), Value::Bool(true));
+                        }
+                        if modifiers.iter().any(|m| m == "final") {
+                            meta.insert("final".into(), Value::Bool(true));
+                        }
+                        if let Some(visibility) = visibility {
+                            meta.insert("visibility".into(), Value::String(visibility.to_string()));
+                        }
+
+                        let mut sym = ExtractedSymbol::new(
+                            self.path,
+                            name,
+                            kind,
+                            None,
+                            Some(class_index),
+                            signature.clone(),
+                            child.start_byte(),
+                            child.end_byte(),
+                            child.start_position().row as i64 + 1,
+                            child.end_position().row as i64 + 1,
+                        );
+                        sym.symbol_id =
+                            trace_core::make_member_symbol_id(self.path, class_name, name, kind);
+                        sym.metadata = metadata(meta);
+                        self.symbols.push(sym);
+                    }
+                }
             }
         }
     }
@@ -388,14 +390,14 @@ fn get_node_name<'a>(node: Node, source: &'a str) -> Option<&'a str> {
             return Some(text);
         }
     }
-    for i in 0..node.named_child_count() {
-        let Some(child) = node.named_child(i as u32) else {
-            continue;
-        };
-        if child.kind() == "identifier" {
-            let text = util::node_text(child, source).trim();
-            if !text.is_empty() {
-                return Some(text);
+    {
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            if child.kind() == "identifier" {
+                let text = util::node_text(child, source).trim();
+                if !text.is_empty() {
+                    return Some(text);
+                }
             }
         }
     }
@@ -403,21 +405,21 @@ fn get_node_name<'a>(node: Node, source: &'a str) -> Option<&'a str> {
 }
 
 fn extract_package_name(root: Node, source: &str) -> Option<String> {
-    for i in 0..root.named_child_count() {
-        let Some(child) = root.named_child(i as u32) else {
-            continue;
-        };
-        if child.kind() != "package_declaration" {
-            continue;
-        }
-        for j in 0..child.named_child_count() {
-            let Some(inner) = child.named_child(j as u32) else {
+    {
+        let mut cursor = root.walk();
+        for child in root.named_children(&mut cursor) {
+            if child.kind() != "package_declaration" {
                 continue;
-            };
-            if inner.kind() == "scoped_identifier" || inner.kind() == "identifier" {
-                let text = util::node_text(inner, source).trim();
-                if !text.is_empty() {
-                    return Some(text.to_string());
+            }
+            {
+                let mut cursor = child.walk();
+                for inner in child.named_children(&mut cursor) {
+                    if inner.kind() == "scoped_identifier" || inner.kind() == "identifier" {
+                        let text = util::node_text(inner, source).trim();
+                        if !text.is_empty() {
+                            return Some(text.to_string());
+                        }
+                    }
                 }
             }
         }
@@ -427,39 +429,39 @@ fn extract_package_name(root: Node, source: &str) -> Option<String> {
 
 fn extract_imports(root: Node, source: &str) -> Vec<ImportRef> {
     let mut imports = Vec::new();
-    for i in 0..root.named_child_count() {
-        let Some(node) = root.named_child(i as u32) else {
-            continue;
-        };
-        if node.kind() != "import_declaration" {
-            continue;
-        }
-        let mut import_path = "";
-        let mut is_wildcard = false;
-        for j in 0..node.named_child_count() {
-            let Some(child) = node.named_child(j as u32) else {
+    {
+        let mut cursor = root.walk();
+        for node in root.named_children(&mut cursor) {
+            if node.kind() != "import_declaration" {
                 continue;
-            };
-            match child.kind() {
-                "scoped_identifier" | "identifier" => {
-                    import_path = util::node_text(child, source).trim();
-                }
-                "asterisk" => is_wildcard = true,
-                _ => {}
             }
+            let mut import_path = "";
+            let mut is_wildcard = false;
+            {
+                let mut cursor = node.walk();
+                for child in node.named_children(&mut cursor) {
+                    match child.kind() {
+                        "scoped_identifier" | "identifier" => {
+                            import_path = util::node_text(child, source).trim();
+                        }
+                        "asterisk" => is_wildcard = true,
+                        _ => {}
+                    }
+                }
+            }
+            if import_path.is_empty() {
+                continue;
+            }
+            let full_path = if is_wildcard {
+                format!("{import_path}.*")
+            } else {
+                import_path.to_string()
+            };
+            imports.push(ImportRef {
+                specifier: full_path,
+                line: node.start_position().row as i64 + 1,
+            });
         }
-        if import_path.is_empty() {
-            continue;
-        }
-        let full_path = if is_wildcard {
-            format!("{import_path}.*")
-        } else {
-            import_path.to_string()
-        };
-        imports.push(ImportRef {
-            specifier: full_path,
-            line: node.start_position().row as i64 + 1,
-        });
     }
     imports
 }
@@ -468,12 +470,12 @@ fn find_modifiers<'tree>(node: Node<'tree>) -> Option<Node<'tree>> {
     if let Some(modifiers) = node.child_by_field_name("modifiers") {
         return Some(modifiers);
     }
-    for i in 0..node.named_child_count() {
-        let Some(child) = node.named_child(i as u32) else {
-            continue;
-        };
-        if child.kind() == "modifiers" {
-            return Some(child);
+    {
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            if child.kind() == "modifiers" {
+                return Some(child);
+            }
         }
     }
     None
@@ -484,23 +486,24 @@ fn extract_annotations(node: Node, source: &str) -> Vec<String> {
     let Some(modifiers) = find_modifiers(node) else {
         return annotations;
     };
-    for i in 0..modifiers.named_child_count() {
-        let Some(child) = modifiers.named_child(i as u32) else {
-            continue;
-        };
-        if child.kind() != "marker_annotation" && child.kind() != "annotation" {
-            continue;
-        }
-        let name_node = child.child_by_field_name("name").or_else(|| {
-            (0..child.named_child_count()).find_map(|j| {
-                let c = child.named_child(j as u32)?;
-                (c.kind() == "identifier" || c.kind() == "scoped_identifier").then_some(c)
-            })
-        });
-        if let Some(name_node) = name_node {
-            let text = util::node_text(name_node, source).trim();
-            if !text.is_empty() {
-                annotations.push(text.to_string());
+    {
+        let mut cursor = modifiers.walk();
+        for child in modifiers.named_children(&mut cursor) {
+            if child.kind() != "marker_annotation" && child.kind() != "annotation" {
+                continue;
+            }
+            let name_node = child.child_by_field_name("name").or_else(|| {
+                let mut cur = child.walk();
+                let found = child
+                    .named_children(&mut cur)
+                    .find(|c| c.kind() == "identifier" || c.kind() == "scoped_identifier");
+                found
+            });
+            if let Some(name_node) = name_node {
+                let text = util::node_text(name_node, source).trim();
+                if !text.is_empty() {
+                    annotations.push(text.to_string());
+                }
             }
         }
     }
@@ -525,16 +528,16 @@ fn extract_modifier_keywords(node: Node, source: &str) -> Vec<String> {
     let Some(modifiers) = find_modifiers(node) else {
         return keywords;
     };
-    for i in 0..modifiers.child_count() {
-        let Some(child) = modifiers.child(i) else {
-            continue;
-        };
-        if child.is_named() {
-            continue;
-        }
-        let text = util::node_text(child, source);
-        if KEYWORDS.contains(&text) {
-            keywords.push(text.to_string());
+    {
+        let mut cursor = modifiers.walk();
+        for child in modifiers.children(&mut cursor) {
+            if child.is_named() {
+                continue;
+            }
+            let text = util::node_text(child, source);
+            if KEYWORDS.contains(&text) {
+                keywords.push(text.to_string());
+            }
         }
     }
     keywords
@@ -578,14 +581,16 @@ fn extract_super_types(node: Node, source: &str) -> (Option<String>, Option<Vec<
         ) {
             Some(superclass)
         } else {
-            (0..superclass.named_child_count()).find_map(|i| {
-                let child = superclass.named_child(i as u32)?;
-                matches!(
-                    child.kind(),
-                    "type_identifier" | "generic_type" | "scoped_type_identifier"
-                )
-                .then_some(child)
-            })
+            {
+                let mut cur = superclass.walk();
+                let found = superclass.named_children(&mut cur).find(|child| {
+                    matches!(
+                        child.kind(),
+                        "type_identifier" | "generic_type" | "scoped_type_identifier"
+                    )
+                });
+                found
+            }
         };
         let text = match type_node {
             Some(t) => util::node_text(t, source).trim().to_string(),
@@ -603,23 +608,26 @@ fn extract_super_types(node: Node, source: &str) -> (Option<String>, Option<Vec<
 
     if let Some(interfaces) = node.child_by_field_name("interfaces") {
         let mut types = Vec::new();
-        for i in 0..interfaces.named_child_count() {
-            let Some(child) = interfaces.named_child(i as u32) else {
-                continue;
-            };
-            if child.kind() == "type_list" {
-                for j in 0..child.named_child_count() {
-                    if let Some(t) = child.named_child(j as u32) {
-                        let text = util::node_text(t, source).trim();
-                        if !text.is_empty() {
-                            types.push(text.to_string());
+        {
+            let mut cursor = interfaces.walk();
+            for child in interfaces.named_children(&mut cursor) {
+                if child.kind() == "type_list" {
+                    {
+                        let mut cursor = child.walk();
+                        for t in child.named_children(&mut cursor) {
+                            {
+                                let text = util::node_text(t, source).trim();
+                                if !text.is_empty() {
+                                    types.push(text.to_string());
+                                }
+                            }
                         }
                     }
-                }
-            } else {
-                let text = util::node_text(child, source).trim();
-                if !text.is_empty() {
-                    types.push(text.to_string());
+                } else {
+                    let text = util::node_text(child, source).trim();
+                    if !text.is_empty() {
+                        types.push(text.to_string());
+                    }
                 }
             }
         }
@@ -639,23 +647,26 @@ fn extract_interface_extends(node: Node, source: &str) -> Vec<String> {
     let Some(extends_node) = node.child_by_field_name("extends") else {
         return result;
     };
-    for i in 0..extends_node.named_child_count() {
-        let Some(child) = extends_node.named_child(i as u32) else {
-            continue;
-        };
-        if child.kind() == "type_list" {
-            for j in 0..child.named_child_count() {
-                if let Some(t) = child.named_child(j as u32) {
-                    let text = util::node_text(t, source).trim();
-                    if !text.is_empty() {
-                        result.push(text.to_string());
+    {
+        let mut cursor = extends_node.walk();
+        for child in extends_node.named_children(&mut cursor) {
+            if child.kind() == "type_list" {
+                {
+                    let mut cursor = child.walk();
+                    for t in child.named_children(&mut cursor) {
+                        {
+                            let text = util::node_text(t, source).trim();
+                            if !text.is_empty() {
+                                result.push(text.to_string());
+                            }
+                        }
                     }
                 }
-            }
-        } else {
-            let text = util::node_text(child, source).trim();
-            if !text.is_empty() {
-                result.push(text.to_string());
+            } else {
+                let text = util::node_text(child, source).trim();
+                if !text.is_empty() {
+                    result.push(text.to_string());
+                }
             }
         }
     }

@@ -113,10 +113,13 @@ fn call_target(node: Node, source: &str) -> Option<String> {
             return Some(util::node_text(target, source).to_string());
         }
     }
-    for i in 0..node.named_child_count() {
-        if let Some(child) = node.named_child(i as u32) {
-            if child.kind() == "identifier" {
-                return Some(util::node_text(child, source).to_string());
+    {
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            {
+                if child.kind() == "identifier" {
+                    return Some(util::node_text(child, source).to_string());
+                }
             }
         }
     }
@@ -124,10 +127,13 @@ fn call_target(node: Node, source: &str) -> Option<String> {
 }
 
 fn call_arguments<'tree>(node: Node<'tree>) -> Option<Node<'tree>> {
-    for i in 0..node.named_child_count() {
-        if let Some(child) = node.named_child(i as u32) {
-            if child.kind() == "arguments" {
-                return Some(child);
+    {
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            {
+                if child.kind() == "arguments" {
+                    return Some(child);
+                }
             }
         }
     }
@@ -136,20 +142,23 @@ fn call_arguments<'tree>(node: Node<'tree>) -> Option<Node<'tree>> {
 
 fn extract_module_name(node: Node, source: &str) -> Option<String> {
     let args = call_arguments(node)?;
-    for i in 0..args.named_child_count() {
-        let child = args.named_child(i as u32)?;
-        match child.kind() {
-            "alias" => return Some(util::node_text(child, source).to_string()),
-            "arguments" => {
-                for j in 0..child.named_child_count() {
-                    if let Some(inner) = child.named_child(j as u32) {
-                        if inner.kind() == "alias" {
-                            return Some(util::node_text(inner, source).to_string());
+    {
+        let mut cursor = args.walk();
+        for child in args.named_children(&mut cursor) {
+            match child.kind() {
+                "alias" => return Some(util::node_text(child, source).to_string()),
+                "arguments" => {
+                    let mut cursor = child.walk();
+                    for inner in child.named_children(&mut cursor) {
+                        {
+                            if inner.kind() == "alias" {
+                                return Some(util::node_text(inner, source).to_string());
+                            }
                         }
                     }
                 }
+                _ => {}
             }
-            _ => {}
         }
     }
     None
@@ -157,29 +166,32 @@ fn extract_module_name(node: Node, source: &str) -> Option<String> {
 
 fn extract_function_name(node: Node, source: &str) -> Option<String> {
     let args = call_arguments(node)?;
-    for i in 0..args.named_child_count() {
-        let child = args.named_child(i as u32)?;
-        match child.kind() {
-            "call" => {
-                if let Some(target) = call_target(child, source) {
-                    return Some(target);
+    {
+        let mut cursor = args.walk();
+        for child in args.named_children(&mut cursor) {
+            match child.kind() {
+                "call" => {
+                    if let Some(target) = call_target(child, source) {
+                        return Some(target);
+                    }
                 }
-            }
-            "identifier" => return Some(util::node_text(child, source).to_string()),
-            "arguments" => {
-                for j in 0..child.named_child_count() {
-                    if let Some(inner) = child.named_child(j as u32) {
-                        if inner.kind() == "call" {
-                            if let Some(target) = call_target(inner, source) {
-                                return Some(target);
+                "identifier" => return Some(util::node_text(child, source).to_string()),
+                "arguments" => {
+                    let mut cursor = child.walk();
+                    for inner in child.named_children(&mut cursor) {
+                        {
+                            if inner.kind() == "call" {
+                                if let Some(target) = call_target(inner, source) {
+                                    return Some(target);
+                                }
+                            } else if inner.kind() == "identifier" {
+                                return Some(util::node_text(inner, source).to_string());
                             }
-                        } else if inner.kind() == "identifier" {
-                            return Some(util::node_text(inner, source).to_string());
                         }
                     }
                 }
+                _ => {}
             }
-            _ => {}
         }
     }
     None
@@ -194,65 +206,67 @@ fn extract_import_targets(node: Node, source: &str) -> Vec<String> {
     let Some(args) = call_arguments(node) else {
         return Vec::new();
     };
-    for i in 0..args.named_child_count() {
-        let Some(child) = args.named_child(i as u32) else {
-            continue;
-        };
-        match child.kind() {
-            "alias" => return vec![util::node_text(child, source).to_string()],
-            "dot" => {
-                if child.named_child_count() >= 2 {
-                    if let (Some(left), Some(right)) = (child.named_child(0), child.named_child(1))
-                    {
-                        if right.kind() == "tuple" {
-                            let prefix = util::node_text(left, source);
-                            let mut targets = Vec::new();
-                            for j in 0..right.named_child_count() {
-                                let Some(item) = right.named_child(j as u32) else {
-                                    continue;
-                                };
-                                if item.kind() == "comment" {
-                                    continue;
+    {
+        let mut cursor = args.walk();
+        for child in args.named_children(&mut cursor) {
+            match child.kind() {
+                "alias" => return vec![util::node_text(child, source).to_string()],
+                "dot" => {
+                    if child.named_child_count() >= 2 {
+                        if let (Some(left), Some(right)) =
+                            (child.named_child(0), child.named_child(1))
+                        {
+                            if right.kind() == "tuple" {
+                                let prefix = util::node_text(left, source);
+                                let mut targets = Vec::new();
+                                {
+                                    let mut cursor = right.walk();
+                                    for item in right.named_children(&mut cursor) {
+                                        if item.kind() == "comment" {
+                                            continue;
+                                        }
+                                        let raw = util::node_text(item, source);
+                                        let cleaned = raw.split('#').next().unwrap_or("").trim();
+                                        if !cleaned.is_empty() {
+                                            targets.push(format!("{prefix}.{cleaned}"));
+                                        }
+                                    }
                                 }
-                                let raw = util::node_text(item, source);
-                                let cleaned = raw.split('#').next().unwrap_or("").trim();
-                                if !cleaned.is_empty() {
-                                    targets.push(format!("{prefix}.{cleaned}"));
+                                if !targets.is_empty() {
+                                    return targets;
                                 }
                             }
-                            if !targets.is_empty() {
-                                return targets;
+                        }
+                    }
+                    let text = util::node_text(child, source);
+                    if let Some(caps) = brace_alias_re().captures(text) {
+                        let prefix = caps.get(1).map(|m| m.as_str().trim()).unwrap_or("");
+                        let body = caps.get(2).map(|m| m.as_str()).unwrap_or("");
+                        let targets: Vec<String> = body
+                            .split(',')
+                            .map(|s| s.split('#').next().unwrap_or("").trim())
+                            .filter(|s| !s.is_empty())
+                            .map(|s| format!("{prefix}.{s}"))
+                            .collect();
+                        if !targets.is_empty() {
+                            return targets;
+                        }
+                    }
+                    return vec![text.to_string()];
+                }
+                "identifier" => return vec![util::node_text(child, source).to_string()],
+                "arguments" => {
+                    let mut cursor = child.walk();
+                    for inner in child.named_children(&mut cursor) {
+                        {
+                            if inner.kind() == "alias" {
+                                return vec![util::node_text(inner, source).to_string()];
                             }
                         }
                     }
                 }
-                let text = util::node_text(child, source);
-                if let Some(caps) = brace_alias_re().captures(text) {
-                    let prefix = caps.get(1).map(|m| m.as_str().trim()).unwrap_or("");
-                    let body = caps.get(2).map(|m| m.as_str()).unwrap_or("");
-                    let targets: Vec<String> = body
-                        .split(',')
-                        .map(|s| s.split('#').next().unwrap_or("").trim())
-                        .filter(|s| !s.is_empty())
-                        .map(|s| format!("{prefix}.{s}"))
-                        .collect();
-                    if !targets.is_empty() {
-                        return targets;
-                    }
-                }
-                return vec![text.to_string()];
+                _ => {}
             }
-            "identifier" => return vec![util::node_text(child, source).to_string()],
-            "arguments" => {
-                for j in 0..child.named_child_count() {
-                    if let Some(inner) = child.named_child(j as u32) {
-                        if inner.kind() == "alias" {
-                            return vec![util::node_text(inner, source).to_string()];
-                        }
-                    }
-                }
-            }
-            _ => {}
         }
     }
     Vec::new()
@@ -260,55 +274,53 @@ fn extract_import_targets(node: Node, source: &str) -> Vec<String> {
 
 fn attribute_symbol_name(call_node: Node, source: &str) -> Option<String> {
     let args = call_arguments(call_node)?;
-    for i in 0..args.named_child_count() {
-        let Some(child) = args.named_child(i as u32) else {
-            continue;
-        };
-        match child.kind() {
-            "binary_operator" => {
-                if let Some(left) = child.child_by_field_name("left") {
-                    if left.kind() == "call" {
-                        if let Some(target) = call_target(left, source) {
-                            return Some(target);
+    {
+        let mut cursor = args.walk();
+        for child in args.named_children(&mut cursor) {
+            match child.kind() {
+                "binary_operator" => {
+                    if let Some(left) = child.child_by_field_name("left") {
+                        if left.kind() == "call" {
+                            if let Some(target) = call_target(left, source) {
+                                return Some(target);
+                            }
+                        }
+                        if left.kind() == "identifier" {
+                            return Some(util::node_text(left, source).to_string());
                         }
                     }
-                    if left.kind() == "identifier" {
-                        return Some(util::node_text(left, source).to_string());
+                }
+                "call" => {
+                    if let Some(target) = call_target(child, source) {
+                        return Some(target);
                     }
                 }
-            }
-            "call" => {
-                if let Some(target) = call_target(child, source) {
-                    return Some(target);
-                }
-            }
-            "identifier" => return Some(util::node_text(child, source).to_string()),
-            "arguments" => {
-                for j in 0..child.named_child_count() {
-                    let Some(inner) = child.named_child(j as u32) else {
-                        continue;
-                    };
-                    if inner.kind() == "binary_operator" {
-                        if let Some(left) = inner.child_by_field_name("left") {
-                            if left.kind() == "call" {
-                                if let Some(target) = call_target(left, source) {
-                                    return Some(target);
+                "identifier" => return Some(util::node_text(child, source).to_string()),
+                "arguments" => {
+                    let mut cursor = child.walk();
+                    for inner in child.named_children(&mut cursor) {
+                        if inner.kind() == "binary_operator" {
+                            if let Some(left) = inner.child_by_field_name("left") {
+                                if left.kind() == "call" {
+                                    if let Some(target) = call_target(left, source) {
+                                        return Some(target);
+                                    }
+                                }
+                                if left.kind() == "identifier" {
+                                    return Some(util::node_text(left, source).to_string());
                                 }
                             }
-                            if left.kind() == "identifier" {
-                                return Some(util::node_text(left, source).to_string());
-                            }
+                        }
+                        if inner.kind() == "call" {
+                            return call_target(inner, source);
+                        }
+                        if inner.kind() == "identifier" {
+                            return Some(util::node_text(inner, source).to_string());
                         }
                     }
-                    if inner.kind() == "call" {
-                        return call_target(inner, source);
-                    }
-                    if inner.kind() == "identifier" {
-                        return Some(util::node_text(inner, source).to_string());
-                    }
                 }
+                _ => {}
             }
-            _ => {}
         }
     }
     None
@@ -316,14 +328,14 @@ fn attribute_symbol_name(call_node: Node, source: &str) -> Option<String> {
 
 impl Extractor<'_> {
     fn walk_node<'tree>(&mut self, node: Node<'tree>, ctx: Option<&ModuleCtx>) {
-        for i in 0..node.named_child_count() {
-            let Some(child) = node.named_child(i as u32) else {
-                continue;
-            };
-            match child.kind() {
-                "call" => self.process_call(child, ctx),
-                "unary_operator" => self.process_attribute(child, ctx),
-                _ => self.walk_node(child, ctx),
+        {
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                match child.kind() {
+                    "call" => self.process_call(child, ctx),
+                    "unary_operator" => self.process_attribute(child, ctx),
+                    _ => self.walk_node(child, ctx),
+                }
             }
         }
     }

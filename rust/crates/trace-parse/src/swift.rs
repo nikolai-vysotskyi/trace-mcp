@@ -44,9 +44,12 @@ impl LanguagePlugin for SwiftPlugin {
             imports: Vec::new(),
         };
         let root = tree.root_node();
-        for i in 0..root.named_child_count() {
-            if let Some(child) = root.named_child(i as u32) {
-                ex.extract_node(child, None, None);
+        {
+            let mut cursor = root.walk();
+            for child in root.named_children(&mut cursor) {
+                {
+                    ex.extract_node(child, None, None);
+                }
             }
         }
 
@@ -98,22 +101,28 @@ fn meta_to_option(map: Map<String, Value>) -> Option<Value> {
 fn declaration_name(node: Node, source: &str) -> Option<String> {
     let kind = node.kind();
     if kind == "function_declaration" || kind == "protocol_function_declaration" {
-        for i in 0..node.named_child_count() {
-            if let Some(child) = node.named_child(i as u32) {
-                if child.kind() == "simple_identifier" {
-                    return Some(util::node_text(child, source).trim().to_string());
+        {
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                {
+                    if child.kind() == "simple_identifier" {
+                        return Some(util::node_text(child, source).trim().to_string());
+                    }
                 }
             }
         }
         return None;
     }
     for target in ["type_identifier", "user_type", "simple_identifier"] {
-        for i in 0..node.named_child_count() {
-            if let Some(child) = node.named_child(i as u32) {
-                if child.kind() == target {
-                    let text = util::node_text(child, source).trim();
-                    if !text.is_empty() {
-                        return Some(text.to_string());
+        {
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                {
+                    if child.kind() == target {
+                        let text = util::node_text(child, source).trim();
+                        if !text.is_empty() {
+                            return Some(text.to_string());
+                        }
                     }
                 }
             }
@@ -123,19 +132,19 @@ fn declaration_name(node: Node, source: &str) -> Option<String> {
 }
 
 fn detect_class_keyword(node: Node) -> &'static str {
-    for i in 0..node.child_count() {
-        let Some(child) = node.child(i) else {
-            continue;
-        };
-        if child.is_named() {
-            continue;
-        }
-        match child.kind() {
-            "struct" => return "struct",
-            "enum" => return "enum",
-            "extension" => return "extension",
-            "class" => return "class",
-            _ => {}
+    {
+        let mut cursor = node.walk();
+        for child in node.children(&mut cursor) {
+            if child.is_named() {
+                continue;
+            }
+            match child.kind() {
+                "struct" => return "struct",
+                "enum" => return "enum",
+                "extension" => return "extension",
+                "class" => return "class",
+                _ => {}
+            }
         }
     }
     "class"
@@ -143,12 +152,18 @@ fn detect_class_keyword(node: Node) -> &'static str {
 
 fn extract_modifier_texts(node: Node, source: &str) -> Vec<String> {
     let mut mods = Vec::new();
-    for i in 0..node.named_child_count() {
-        if let Some(child) = node.named_child(i as u32) {
-            if child.kind() == "modifiers" {
-                for j in 0..child.named_child_count() {
-                    if let Some(sub) = child.named_child(j as u32) {
-                        mods.push(util::node_text(sub, source).trim().to_string());
+    {
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            {
+                if child.kind() == "modifiers" {
+                    {
+                        let mut cursor = child.walk();
+                        for sub in child.named_children(&mut cursor) {
+                            {
+                                mods.push(util::node_text(sub, source).trim().to_string());
+                            }
+                        }
                     }
                 }
             }
@@ -168,10 +183,13 @@ fn extract_visibility(mods: &[String]) -> Option<String> {
 
 fn extract_inheritance(node: Node, source: &str) -> Vec<String> {
     let mut out = Vec::new();
-    for i in 0..node.named_child_count() {
-        if let Some(child) = node.named_child(i as u32) {
-            if child.kind() == "inheritance_specifier" {
-                out.push(util::node_text(child, source).trim().to_string());
+    {
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            {
+                if child.kind() == "inheritance_specifier" {
+                    out.push(util::node_text(child, source).trim().to_string());
+                }
             }
         }
     }
@@ -179,15 +197,18 @@ fn extract_inheritance(node: Node, source: &str) -> Vec<String> {
 }
 
 fn find_body<'tree>(node: Node<'tree>) -> Option<Node<'tree>> {
-    for i in 0..node.named_child_count() {
-        if let Some(child) = node.named_child(i as u32) {
-            let kind = child.kind();
-            if kind == "class_body"
-                || kind == "enum_class_body"
-                || kind == "protocol_body"
-                || kind.ends_with("_body")
+    {
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
             {
-                return Some(child);
+                let kind = child.kind();
+                if kind == "class_body"
+                    || kind == "enum_class_body"
+                    || kind == "protocol_body"
+                    || kind.ends_with("_body")
+                {
+                    return Some(child);
+                }
             }
         }
     }
@@ -200,17 +221,23 @@ fn property_name_re() -> &'static Regex {
 }
 
 fn extract_property_name(node: Node, source: &str) -> Option<String> {
-    for i in 0..node.named_child_count() {
-        if let Some(child) = node.named_child(i as u32) {
-            if child.kind() == "pattern" {
-                for j in 0..child.named_child_count() {
-                    if let Some(id) = child.named_child(j as u32) {
-                        if id.kind() == "simple_identifier" {
-                            return Some(util::node_text(id, source).trim().to_string());
+    {
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            {
+                if child.kind() == "pattern" {
+                    {
+                        let mut cursor = child.walk();
+                        for id in child.named_children(&mut cursor) {
+                            {
+                                if id.kind() == "simple_identifier" {
+                                    return Some(util::node_text(id, source).trim().to_string());
+                                }
+                            }
                         }
                     }
+                    return Some(util::node_text(child, source).trim().to_string());
                 }
-                return Some(util::node_text(child, source).trim().to_string());
             }
         }
     }
@@ -279,8 +306,9 @@ impl Extractor<'_> {
             "property_declaration" => self.extract_property(node, parent_name, parent_index),
             "enum_entry" => self.extract_enum_case(node, parent_name, parent_index),
             _ => {
-                for i in 0..node.named_child_count() {
-                    if let Some(child) = node.named_child(i as u32) {
+                let mut cursor = node.walk();
+                for child in node.named_children(&mut cursor) {
+                    {
                         self.extract_node(child, parent_name, parent_index);
                     }
                 }
@@ -354,9 +382,12 @@ impl Extractor<'_> {
             meta_to_option(meta),
         );
         if let Some(body) = find_body(node) {
-            for i in 0..body.named_child_count() {
-                if let Some(child) = body.named_child(i as u32) {
-                    self.extract_node(child, Some(&name), Some(idx));
+            {
+                let mut cursor = body.walk();
+                for child in body.named_children(&mut cursor) {
+                    {
+                        self.extract_node(child, Some(&name), Some(idx));
+                    }
                 }
             }
         }
@@ -393,9 +424,12 @@ impl Extractor<'_> {
             meta_to_option(meta),
         );
         if let Some(body) = find_body(node) {
-            for i in 0..body.named_child_count() {
-                if let Some(child) = body.named_child(i as u32) {
-                    self.extract_node(child, Some(&name), Some(idx));
+            {
+                let mut cursor = body.walk();
+                for child in body.named_children(&mut cursor) {
+                    {
+                        self.extract_node(child, Some(&name), Some(idx));
+                    }
                 }
             }
         }
@@ -632,10 +666,13 @@ impl Extractor<'_> {
         parent_index: Option<usize>,
     ) {
         let mut case_names = Vec::new();
-        for i in 0..node.named_child_count() {
-            if let Some(child) = node.named_child(i as u32) {
-                if child.kind() == "simple_identifier" {
-                    case_names.push(util::node_text(child, self.source).to_string());
+        {
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                {
+                    if child.kind() == "simple_identifier" {
+                        case_names.push(util::node_text(child, self.source).to_string());
+                    }
                 }
             }
         }

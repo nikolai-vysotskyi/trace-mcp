@@ -66,24 +66,24 @@ impl LanguagePlugin for ScalaPlugin {
         let root = tree.root_node();
 
         let mut package_parts: Vec<String> = Vec::new();
-        for i in 0..root.named_child_count() {
-            let Some(child) = root.named_child(i as u32) else {
-                continue;
-            };
-            if child.kind() == "package_clause" {
-                if let Some(pkg) = extract_package_name(child, source) {
-                    let signature = Some(format!("package {pkg}"));
-                    ex.push_symbol(
-                        child,
-                        &pkg,
-                        "namespace",
-                        pkg.clone(),
-                        None,
-                        None,
-                        signature,
-                        None,
-                    );
-                    package_parts.push(pkg);
+        {
+            let mut cursor = root.walk();
+            for child in root.named_children(&mut cursor) {
+                if child.kind() == "package_clause" {
+                    if let Some(pkg) = extract_package_name(child, source) {
+                        let signature = Some(format!("package {pkg}"));
+                        ex.push_symbol(
+                            child,
+                            &pkg,
+                            "namespace",
+                            pkg.clone(),
+                            None,
+                            None,
+                            signature,
+                            None,
+                        );
+                        package_parts.push(pkg);
+                    }
                 }
             }
         }
@@ -145,12 +145,15 @@ fn get_node_name(node: Node, source: &str) -> Option<String> {
             return Some(text.to_string());
         }
     }
-    for i in 0..node.named_child_count() {
-        if let Some(child) = node.named_child(i as u32) {
-            if child.kind() == "identifier" || child.kind() == "type_identifier" {
-                let text = util::node_text(child, source).trim();
-                if !text.is_empty() {
-                    return Some(text.to_string());
+    {
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            {
+                if child.kind() == "identifier" || child.kind() == "type_identifier" {
+                    let text = util::node_text(child, source).trim();
+                    if !text.is_empty() {
+                        return Some(text.to_string());
+                    }
                 }
             }
         }
@@ -165,12 +168,15 @@ fn extract_package_name(node: Node, source: &str) -> Option<String> {
             return Some(text.to_string());
         }
     }
-    for i in 0..node.named_child_count() {
-        if let Some(child) = node.named_child(i as u32) {
-            if child.kind() == "package_identifier" || child.kind() == "identifier" {
-                let text = util::node_text(child, source).trim();
-                if !text.is_empty() {
-                    return Some(text.to_string());
+    {
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            {
+                if child.kind() == "package_identifier" || child.kind() == "identifier" {
+                    let text = util::node_text(child, source).trim();
+                    if !text.is_empty() {
+                        return Some(text.to_string());
+                    }
                 }
             }
         }
@@ -195,16 +201,16 @@ fn raw_first_line(node: Node, source: &str) -> Option<String> {
 }
 
 fn is_case_definition(node: Node, source: &str) -> bool {
-    for i in 0..node.child_count() {
-        let Some(child) = node.child(i) else {
-            continue;
-        };
-        let text = util::node_text(child, source);
-        if child.kind() == "case" || text == "case" {
-            return true;
-        }
-        if text == "class" || text == "object" {
-            return false;
+    {
+        let mut cursor = node.walk();
+        for child in node.children(&mut cursor) {
+            let text = util::node_text(child, source);
+            if child.kind() == "case" || text == "case" {
+                return true;
+            }
+            if text == "class" || text == "object" {
+                return false;
+            }
         }
     }
     false
@@ -212,26 +218,29 @@ fn is_case_definition(node: Node, source: &str) -> bool {
 
 fn extract_modifiers(node: Node, source: &str) -> Vec<String> {
     let mut mods = Vec::new();
-    for i in 0..node.child_count() {
-        let Some(child) = node.child(i) else {
-            continue;
-        };
-        let text = util::node_text(child, source);
-        let trimmed = text.trim();
-        if DEFINITION_KEYWORDS.contains(&trimmed) {
-            break;
-        }
-        if MODIFIER_TYPES.contains(&trimmed) {
-            mods.push(trimmed.to_string());
-        }
-        let kind = child.kind();
-        if matches!(kind, "modifiers" | "access_modifier" | "annotation") {
-            for j in 0..child.child_count() {
-                if let Some(inner) = child.child(j) {
-                    let inner_text = util::node_text(inner, source);
-                    let inner_trimmed = inner_text.trim();
-                    if MODIFIER_TYPES.contains(&inner_trimmed) {
-                        mods.push(inner_trimmed.to_string());
+    {
+        let mut cursor = node.walk();
+        for child in node.children(&mut cursor) {
+            let text = util::node_text(child, source);
+            let trimmed = text.trim();
+            if DEFINITION_KEYWORDS.contains(&trimmed) {
+                break;
+            }
+            if MODIFIER_TYPES.contains(&trimmed) {
+                mods.push(trimmed.to_string());
+            }
+            let kind = child.kind();
+            if matches!(kind, "modifiers" | "access_modifier" | "annotation") {
+                {
+                    let mut cursor = child.walk();
+                    for inner in child.children(&mut cursor) {
+                        {
+                            let inner_text = util::node_text(inner, source);
+                            let inner_trimmed = inner_text.trim();
+                            if MODIFIER_TYPES.contains(&inner_trimmed) {
+                                mods.push(inner_trimmed.to_string());
+                            }
+                        }
                     }
                 }
             }
@@ -255,30 +264,30 @@ fn type_name(node: Node, source: &str) -> String {
 fn extract_inheritance(node: Node, source: &str) -> (Vec<String>, Vec<String>) {
     let mut extends = Vec::new();
     let mut mixins = Vec::new();
-    for i in 0..node.named_child_count() {
-        let Some(clause) = node.named_child(i as u32) else {
-            continue;
-        };
-        if clause.kind() != "extends_clause" {
-            continue;
-        }
-        // Partition the clause once around the first `with`: parent types
-        // before it go to extends, every type after it is a mixin.
-        let mut seen_with = false;
-        for j in 0..clause.child_count() {
-            let Some(child) = clause.child(j) else {
-                continue;
-            };
-            if !child.is_named() && util::node_text(child, source).trim() == "with" {
-                seen_with = true;
+    {
+        let mut cursor = node.walk();
+        for clause in node.named_children(&mut cursor) {
+            if clause.kind() != "extends_clause" {
                 continue;
             }
-            if child.is_named() && TYPE_NAME_KINDS.contains(&child.kind()) {
-                let name = type_name(child, source);
-                if seen_with {
-                    mixins.push(name);
-                } else {
-                    extends.push(name);
+            // Partition the clause once around the first `with`: parent types
+            // before it go to extends, every type after it is a mixin.
+            let mut seen_with = false;
+            {
+                let mut cursor = clause.walk();
+                for child in clause.children(&mut cursor) {
+                    if !child.is_named() && util::node_text(child, source).trim() == "with" {
+                        seen_with = true;
+                        continue;
+                    }
+                    if child.is_named() && TYPE_NAME_KINDS.contains(&child.kind()) {
+                        let name = type_name(child, source);
+                        if seen_with {
+                            mixins.push(name);
+                        } else {
+                            extends.push(name);
+                        }
+                    }
                 }
             }
         }
@@ -289,45 +298,50 @@ fn extract_inheritance(node: Node, source: &str) -> (Vec<String>, Vec<String>) {
 fn extract_type_params(node: Node, source: &str) -> Option<Vec<String>> {
     let mut type_params = node.child_by_field_name("type_parameters");
     if type_params.is_none() {
-        for i in 0..node.named_child_count() {
-            if let Some(child) = node.named_child(i as u32) {
-                if child.kind() == "type_parameters" {
-                    type_params = Some(child);
-                    break;
+        {
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                {
+                    if child.kind() == "type_parameters" {
+                        type_params = Some(child);
+                        break;
+                    }
                 }
             }
         }
     }
     let type_params = type_params?;
     let mut params = Vec::new();
-    for i in 0..type_params.named_child_count() {
-        let Some(child) = type_params.named_child(i as u32) else {
-            continue;
-        };
-        if let Some(name) = child.child_by_field_name("name") {
-            let text = util::node_text(name, source).trim();
-            if !text.is_empty() {
-                params.push(text.to_string());
+    {
+        let mut cursor = type_params.walk();
+        for child in type_params.named_children(&mut cursor) {
+            if let Some(name) = child.child_by_field_name("name") {
+                let text = util::node_text(name, source).trim();
+                if !text.is_empty() {
+                    params.push(text.to_string());
+                }
+                continue;
             }
-            continue;
-        }
-        if child.kind() == "identifier" || child.kind() == "type_identifier" {
-            params.push(util::node_text(child, source).trim().to_string());
-            continue;
-        }
-        if matches!(
-            child.kind(),
-            "_variant_type_parameter" | "covariant_type_parameter" | "contravariant_type_parameter"
-        ) {
-            let name = child.child_by_field_name("name").or_else(|| {
-                (0..child.named_child_count()).find_map(|j| {
-                    let inner = child.named_child(j as u32)?;
-                    (inner.kind() == "identifier" || inner.kind() == "type_identifier")
-                        .then_some(inner)
-                })
-            });
-            if let Some(name) = name {
-                params.push(util::node_text(name, source).trim().to_string());
+            if child.kind() == "identifier" || child.kind() == "type_identifier" {
+                params.push(util::node_text(child, source).trim().to_string());
+                continue;
+            }
+            if matches!(
+                child.kind(),
+                "_variant_type_parameter"
+                    | "covariant_type_parameter"
+                    | "contravariant_type_parameter"
+            ) {
+                let name = child.child_by_field_name("name").or_else(|| {
+                    (0..child.named_child_count()).find_map(|j| {
+                        let inner = child.named_child(j as u32)?;
+                        (inner.kind() == "identifier" || inner.kind() == "type_identifier")
+                            .then_some(inner)
+                    })
+                });
+                if let Some(name) = name {
+                    params.push(util::node_text(name, source).trim().to_string());
+                }
             }
         }
     }
@@ -344,10 +358,13 @@ fn extract_val_var_name(node: Node, source: &str) -> Option<String> {
     if let Some(name) = node.child_by_field_name("name") {
         return Some(util::node_text(name, source).trim().to_string());
     }
-    for i in 0..node.named_child_count() {
-        if let Some(child) = node.named_child(i as u32) {
-            if child.kind() == "identifier" {
-                return Some(util::node_text(child, source).trim().to_string());
+    {
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            {
+                if child.kind() == "identifier" {
+                    return Some(util::node_text(child, source).trim().to_string());
+                }
             }
         }
     }
@@ -390,22 +407,22 @@ fn import_prefix(import_text: &str) -> String {
 
 fn extract_imports(root: Node, source: &str) -> Vec<ImportRef> {
     let mut imports = Vec::new();
-    for i in 0..root.named_child_count() {
-        let Some(child) = root.named_child(i as u32) else {
-            continue;
-        };
-        if child.kind() != "import_declaration" {
-            continue;
+    {
+        let mut cursor = root.walk();
+        for child in root.named_children(&mut cursor) {
+            if child.kind() != "import_declaration" {
+                continue;
+            }
+            let text = util::node_text(child, source);
+            let import_text = text.trim_start_matches("import").trim().to_string();
+            if import_text.is_empty() {
+                continue;
+            }
+            imports.push(ImportRef {
+                specifier: import_prefix(&import_text),
+                line: child.start_position().row as i64 + 1,
+            });
         }
-        let text = util::node_text(child, source);
-        let import_text = text.trim_start_matches("import").trim().to_string();
-        if import_text.is_empty() {
-            continue;
-        }
-        imports.push(ImportRef {
-            specifier: import_prefix(&import_text),
-            line: child.start_position().row as i64 + 1,
-        });
     }
     imports
 }
@@ -414,10 +431,13 @@ fn find_body<'tree>(node: Node<'tree>) -> Option<Node<'tree>> {
     if let Some(body) = node.child_by_field_name("body") {
         return Some(body);
     }
-    for i in 0..node.named_child_count() {
-        if let Some(child) = node.named_child(i as u32) {
-            if matches!(child.kind(), "template_body" | "block" | "enum_body") {
-                return Some(child);
+    {
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            {
+                if matches!(child.kind(), "template_body" | "block" | "enum_body") {
+                    return Some(child);
+                }
             }
         }
     }
@@ -457,26 +477,26 @@ impl Extractor<'_> {
     }
 
     fn walk_top_level(&mut self, node: Node, fqn_parts: &[String]) {
-        for i in 0..node.named_child_count() {
-            let Some(child) = node.named_child(i as u32) else {
-                continue;
-            };
-            match child.kind() {
-                "package_clause" => self.walk_package_body(child, fqn_parts),
-                "class_definition" => self.extract_class(child, fqn_parts),
-                "object_definition" => self.extract_object(child, fqn_parts),
-                "trait_definition" => self.extract_trait(child, fqn_parts),
-                "enum_definition" => self.extract_enum(child, fqn_parts),
-                "function_definition" => self.extract_top_level_function(child, fqn_parts),
-                "val_definition" | "val_declaration" => {
-                    self.extract_top_level_val(child, fqn_parts)
+        {
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                match child.kind() {
+                    "package_clause" => self.walk_package_body(child, fqn_parts),
+                    "class_definition" => self.extract_class(child, fqn_parts),
+                    "object_definition" => self.extract_object(child, fqn_parts),
+                    "trait_definition" => self.extract_trait(child, fqn_parts),
+                    "enum_definition" => self.extract_enum(child, fqn_parts),
+                    "function_definition" => self.extract_top_level_function(child, fqn_parts),
+                    "val_definition" | "val_declaration" => {
+                        self.extract_top_level_val(child, fqn_parts)
+                    }
+                    "var_definition" | "var_declaration" => {
+                        self.extract_top_level_var(child, fqn_parts)
+                    }
+                    "type_definition" => self.extract_top_level_type(child, fqn_parts),
+                    "given_definition" => self.extract_given(child, fqn_parts),
+                    _ => {}
                 }
-                "var_definition" | "var_declaration" => {
-                    self.extract_top_level_var(child, fqn_parts)
-                }
-                "type_definition" => self.extract_top_level_type(child, fqn_parts),
-                "given_definition" => self.extract_given(child, fqn_parts),
-                _ => {}
             }
         }
     }
@@ -485,10 +505,13 @@ impl Extractor<'_> {
         if let Some(body) = node.child_by_field_name("body") {
             self.walk_top_level(body, fqn_parts);
         }
-        for i in 0..node.named_child_count() {
-            if let Some(child) = node.named_child(i as u32) {
-                if matches!(child.kind(), "template_body" | "block") {
-                    self.walk_top_level(child, fqn_parts);
+        {
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                {
+                    if matches!(child.kind(), "template_body" | "block") {
+                        self.walk_top_level(child, fqn_parts);
+                    }
                 }
             }
         }
@@ -825,51 +848,51 @@ impl Extractor<'_> {
         container_idx: usize,
         fqn_parts: &[String],
     ) {
-        for i in 0..body.named_child_count() {
-            let Some(child) = body.named_child(i as u32) else {
-                continue;
-            };
-            if !matches!(child.kind(), "function_definition" | "function_declaration") {
-                continue;
+        {
+            let mut cursor = body.walk();
+            for child in body.named_children(&mut cursor) {
+                if !matches!(child.kind(), "function_definition" | "function_declaration") {
+                    continue;
+                }
+                let Some(name) = get_node_name(child, self.source) else {
+                    continue;
+                };
+                let mut meta = Map::new();
+                if child.kind() == "function_declaration" {
+                    meta.insert("abstract".into(), json!(true));
+                }
+                let mods = extract_modifiers(child, self.source);
+                if mods.iter().any(|m| m == "override") {
+                    meta.insert("override".into(), json!(true));
+                }
+                if mods.iter().any(|m| m == "implicit") {
+                    meta.insert("implicit".into(), json!(true));
+                }
+                if mods.iter().any(|m| m == "private") {
+                    meta.insert("private".into(), json!(true));
+                }
+                if mods.iter().any(|m| m == "protected") {
+                    meta.insert("protected".into(), json!(true));
+                }
+                if !mods.is_empty() {
+                    meta.insert("modifiers".into(), json!(mods));
+                }
+                if let Some(type_params) = extract_type_params(child, self.source) {
+                    meta.insert("typeParams".into(), json!(type_params));
+                }
+                let parts = Self::spec_parts(fqn_parts, &name);
+                let signature = extract_signature(child, self.source);
+                self.push_symbol(
+                    child,
+                    &name,
+                    "method",
+                    make_fqn(&parts),
+                    Some(container_name),
+                    Some(container_idx),
+                    signature,
+                    meta_to_option(meta),
+                );
             }
-            let Some(name) = get_node_name(child, self.source) else {
-                continue;
-            };
-            let mut meta = Map::new();
-            if child.kind() == "function_declaration" {
-                meta.insert("abstract".into(), json!(true));
-            }
-            let mods = extract_modifiers(child, self.source);
-            if mods.iter().any(|m| m == "override") {
-                meta.insert("override".into(), json!(true));
-            }
-            if mods.iter().any(|m| m == "implicit") {
-                meta.insert("implicit".into(), json!(true));
-            }
-            if mods.iter().any(|m| m == "private") {
-                meta.insert("private".into(), json!(true));
-            }
-            if mods.iter().any(|m| m == "protected") {
-                meta.insert("protected".into(), json!(true));
-            }
-            if !mods.is_empty() {
-                meta.insert("modifiers".into(), json!(mods));
-            }
-            if let Some(type_params) = extract_type_params(child, self.source) {
-                meta.insert("typeParams".into(), json!(type_params));
-            }
-            let parts = Self::spec_parts(fqn_parts, &name);
-            let signature = extract_signature(child, self.source);
-            self.push_symbol(
-                child,
-                &name,
-                "method",
-                make_fqn(&parts),
-                Some(container_name),
-                Some(container_idx),
-                signature,
-                meta_to_option(meta),
-            );
         }
     }
 
@@ -880,68 +903,68 @@ impl Extractor<'_> {
         container_idx: usize,
         fqn_parts: &[String],
     ) {
-        for i in 0..body.named_child_count() {
-            let Some(child) = body.named_child(i as u32) else {
-                continue;
-            };
-            match child.kind() {
-                "val_definition" | "val_declaration" => {
-                    let Some(name) = extract_val_var_name(child, self.source) else {
-                        continue;
-                    };
-                    let mut meta = Map::new();
-                    let mods = extract_modifiers(child, self.source);
-                    if mods.iter().any(|m| m == "lazy") {
-                        meta.insert("lazy".into(), json!(true));
+        {
+            let mut cursor = body.walk();
+            for child in body.named_children(&mut cursor) {
+                match child.kind() {
+                    "val_definition" | "val_declaration" => {
+                        let Some(name) = extract_val_var_name(child, self.source) else {
+                            continue;
+                        };
+                        let mut meta = Map::new();
+                        let mods = extract_modifiers(child, self.source);
+                        if mods.iter().any(|m| m == "lazy") {
+                            meta.insert("lazy".into(), json!(true));
+                        }
+                        if mods.iter().any(|m| m == "override") {
+                            meta.insert("override".into(), json!(true));
+                        }
+                        if mods.iter().any(|m| m == "implicit") {
+                            meta.insert("implicit".into(), json!(true));
+                        }
+                        if !mods.is_empty() {
+                            meta.insert("modifiers".into(), json!(mods));
+                        }
+                        let parts = Self::spec_parts(fqn_parts, &name);
+                        let signature = raw_first_line(child, self.source);
+                        self.push_symbol(
+                            child,
+                            &name,
+                            "constant",
+                            make_fqn(&parts),
+                            Some(container_name),
+                            Some(container_idx),
+                            signature,
+                            meta_to_option(meta),
+                        );
                     }
-                    if mods.iter().any(|m| m == "override") {
-                        meta.insert("override".into(), json!(true));
+                    "var_definition" | "var_declaration" => {
+                        let Some(name) = extract_val_var_name(child, self.source) else {
+                            continue;
+                        };
+                        let mut meta = Map::new();
+                        let mods = extract_modifiers(child, self.source);
+                        if mods.iter().any(|m| m == "override") {
+                            meta.insert("override".into(), json!(true));
+                        }
+                        if !mods.is_empty() {
+                            meta.insert("modifiers".into(), json!(mods));
+                        }
+                        let parts = Self::spec_parts(fqn_parts, &name);
+                        let signature = raw_first_line(child, self.source);
+                        self.push_symbol(
+                            child,
+                            &name,
+                            "variable",
+                            make_fqn(&parts),
+                            Some(container_name),
+                            Some(container_idx),
+                            signature,
+                            meta_to_option(meta),
+                        );
                     }
-                    if mods.iter().any(|m| m == "implicit") {
-                        meta.insert("implicit".into(), json!(true));
-                    }
-                    if !mods.is_empty() {
-                        meta.insert("modifiers".into(), json!(mods));
-                    }
-                    let parts = Self::spec_parts(fqn_parts, &name);
-                    let signature = raw_first_line(child, self.source);
-                    self.push_symbol(
-                        child,
-                        &name,
-                        "constant",
-                        make_fqn(&parts),
-                        Some(container_name),
-                        Some(container_idx),
-                        signature,
-                        meta_to_option(meta),
-                    );
+                    _ => {}
                 }
-                "var_definition" | "var_declaration" => {
-                    let Some(name) = extract_val_var_name(child, self.source) else {
-                        continue;
-                    };
-                    let mut meta = Map::new();
-                    let mods = extract_modifiers(child, self.source);
-                    if mods.iter().any(|m| m == "override") {
-                        meta.insert("override".into(), json!(true));
-                    }
-                    if !mods.is_empty() {
-                        meta.insert("modifiers".into(), json!(mods));
-                    }
-                    let parts = Self::spec_parts(fqn_parts, &name);
-                    let signature = raw_first_line(child, self.source);
-                    self.push_symbol(
-                        child,
-                        &name,
-                        "variable",
-                        make_fqn(&parts),
-                        Some(container_name),
-                        Some(container_idx),
-                        signature,
-                        meta_to_option(meta),
-                    );
-                }
-                _ => {}
             }
         }
     }
@@ -953,36 +976,36 @@ impl Extractor<'_> {
         container_idx: usize,
         fqn_parts: &[String],
     ) {
-        for i in 0..body.named_child_count() {
-            let Some(child) = body.named_child(i as u32) else {
-                continue;
-            };
-            if child.kind() != "type_definition" {
-                continue;
+        {
+            let mut cursor = body.walk();
+            for child in body.named_children(&mut cursor) {
+                if child.kind() != "type_definition" {
+                    continue;
+                }
+                let Some(name) = get_node_name(child, self.source) else {
+                    continue;
+                };
+                let mut meta = Map::new();
+                let mods = extract_modifiers(child, self.source);
+                if mods.iter().any(|m| m == "opaque") {
+                    meta.insert("opaque".into(), json!(true));
+                }
+                if !mods.is_empty() {
+                    meta.insert("modifiers".into(), json!(mods));
+                }
+                let parts = Self::spec_parts(fqn_parts, &name);
+                let signature = raw_first_line(child, self.source);
+                self.push_symbol(
+                    child,
+                    &name,
+                    "type",
+                    make_fqn(&parts),
+                    Some(container_name),
+                    Some(container_idx),
+                    signature,
+                    meta_to_option(meta),
+                );
             }
-            let Some(name) = get_node_name(child, self.source) else {
-                continue;
-            };
-            let mut meta = Map::new();
-            let mods = extract_modifiers(child, self.source);
-            if mods.iter().any(|m| m == "opaque") {
-                meta.insert("opaque".into(), json!(true));
-            }
-            if !mods.is_empty() {
-                meta.insert("modifiers".into(), json!(mods));
-            }
-            let parts = Self::spec_parts(fqn_parts, &name);
-            let signature = raw_first_line(child, self.source);
-            self.push_symbol(
-                child,
-                &name,
-                "type",
-                make_fqn(&parts),
-                Some(container_name),
-                Some(container_idx),
-                signature,
-                meta_to_option(meta),
-            );
         }
     }
 
@@ -993,75 +1016,80 @@ impl Extractor<'_> {
         enum_idx: usize,
         fqn_parts: &[String],
     ) {
-        for i in 0..body.named_child_count() {
-            let Some(child) = body.named_child(i as u32) else {
-                continue;
-            };
-            let is_case_container = matches!(
-                child.kind(),
-                "enum_case_definitions" | "simple_enum_case" | "enum_case" | "full_enum_case"
-            );
-            if !is_case_container {
-                continue;
-            }
-            for j in 0..child.named_child_count() {
-                let Some(inner) = child.named_child(j as u32) else {
-                    continue;
-                };
-                let name = match inner.kind() {
-                    "identifier" => Some(util::node_text(inner, self.source).trim().to_string()),
-                    "simple_enum_case" | "full_enum_case" | "enum_case" => {
-                        get_node_name(inner, self.source).or_else(|| {
-                            Some(util::node_text(inner, self.source).trim().to_string())
-                        })
-                    }
-                    _ => None,
-                };
-                let Some(name) = name.filter(|n| !n.is_empty()) else {
-                    continue;
-                };
-                let parts = Self::spec_parts(fqn_parts, &name);
-                let mut sym = ExtractedSymbol::new(
-                    self.path,
-                    &name,
-                    "enum_case",
-                    Some(make_fqn(&parts)),
-                    Some(enum_idx),
-                    None,
-                    inner.start_byte(),
-                    inner.end_byte(),
-                    inner.start_position().row as i64 + 1,
-                    inner.end_position().row as i64 + 1,
+        {
+            let mut cursor = body.walk();
+            for child in body.named_children(&mut cursor) {
+                let is_case_container = matches!(
+                    child.kind(),
+                    "enum_case_definitions" | "simple_enum_case" | "enum_case" | "full_enum_case"
                 );
-                sym.symbol_id = make_symbol_id(self.path, &name, "enum_case", Some(enum_name));
-                self.symbols.push(sym);
-            }
-            if matches!(
-                child.kind(),
-                "simple_enum_case" | "full_enum_case" | "enum_case"
-            ) {
-                if let Some(name) = get_node_name(child, self.source) {
-                    let already = self.symbols.iter().any(|s| {
-                        s.name == name && s.parent_index == Some(enum_idx) && s.kind == "enum_case"
-                    });
-                    if !already {
+                if !is_case_container {
+                    continue;
+                }
+                {
+                    let mut cursor = child.walk();
+                    for inner in child.named_children(&mut cursor) {
+                        let name = match inner.kind() {
+                            "identifier" => {
+                                Some(util::node_text(inner, self.source).trim().to_string())
+                            }
+                            "simple_enum_case" | "full_enum_case" | "enum_case" => {
+                                get_node_name(inner, self.source).or_else(|| {
+                                    Some(util::node_text(inner, self.source).trim().to_string())
+                                })
+                            }
+                            _ => None,
+                        };
+                        let Some(name) = name.filter(|n| !n.is_empty()) else {
+                            continue;
+                        };
                         let parts = Self::spec_parts(fqn_parts, &name);
-                        let signature = raw_first_line(child, self.source);
                         let mut sym = ExtractedSymbol::new(
                             self.path,
                             &name,
                             "enum_case",
                             Some(make_fqn(&parts)),
                             Some(enum_idx),
-                            signature,
-                            child.start_byte(),
-                            child.end_byte(),
-                            child.start_position().row as i64 + 1,
-                            child.end_position().row as i64 + 1,
+                            None,
+                            inner.start_byte(),
+                            inner.end_byte(),
+                            inner.start_position().row as i64 + 1,
+                            inner.end_position().row as i64 + 1,
                         );
                         sym.symbol_id =
                             make_symbol_id(self.path, &name, "enum_case", Some(enum_name));
                         self.symbols.push(sym);
+                    }
+                }
+                if matches!(
+                    child.kind(),
+                    "simple_enum_case" | "full_enum_case" | "enum_case"
+                ) {
+                    if let Some(name) = get_node_name(child, self.source) {
+                        let already = self.symbols.iter().any(|s| {
+                            s.name == name
+                                && s.parent_index == Some(enum_idx)
+                                && s.kind == "enum_case"
+                        });
+                        if !already {
+                            let parts = Self::spec_parts(fqn_parts, &name);
+                            let signature = raw_first_line(child, self.source);
+                            let mut sym = ExtractedSymbol::new(
+                                self.path,
+                                &name,
+                                "enum_case",
+                                Some(make_fqn(&parts)),
+                                Some(enum_idx),
+                                signature,
+                                child.start_byte(),
+                                child.end_byte(),
+                                child.start_position().row as i64 + 1,
+                                child.end_position().row as i64 + 1,
+                            );
+                            sym.symbol_id =
+                                make_symbol_id(self.path, &name, "enum_case", Some(enum_name));
+                            self.symbols.push(sym);
+                        }
                     }
                 }
             }
@@ -1069,16 +1097,16 @@ impl Extractor<'_> {
     }
 
     fn walk_nested_definitions(&mut self, body: Node, fqn_parts: &[String]) {
-        for i in 0..body.named_child_count() {
-            let Some(child) = body.named_child(i as u32) else {
-                continue;
-            };
-            match child.kind() {
-                "class_definition" => self.extract_class(child, fqn_parts),
-                "object_definition" => self.extract_object(child, fqn_parts),
-                "trait_definition" => self.extract_trait(child, fqn_parts),
-                "enum_definition" => self.extract_enum(child, fqn_parts),
-                _ => {}
+        {
+            let mut cursor = body.walk();
+            for child in body.named_children(&mut cursor) {
+                match child.kind() {
+                    "class_definition" => self.extract_class(child, fqn_parts),
+                    "object_definition" => self.extract_object(child, fqn_parts),
+                    "trait_definition" => self.extract_trait(child, fqn_parts),
+                    "enum_definition" => self.extract_enum(child, fqn_parts),
+                    _ => {}
+                }
             }
         }
     }

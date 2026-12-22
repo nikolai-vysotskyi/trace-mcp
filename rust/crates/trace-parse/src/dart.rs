@@ -195,12 +195,15 @@ fn get_node_name(node: Node, source: &str) -> Option<String> {
             return Some(text.to_string());
         }
     }
-    for i in 0..node.named_child_count() {
-        if let Some(child) = node.named_child(i as u32) {
-            if child.kind() == "identifier" || child.kind() == "type_identifier" {
-                let text = util::node_text(child, source).trim();
-                if !text.is_empty() {
-                    return Some(text.to_string());
+    {
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            {
+                if child.kind() == "identifier" || child.kind() == "type_identifier" {
+                    let text = util::node_text(child, source).trim();
+                    if !text.is_empty() {
+                        return Some(text.to_string());
+                    }
                 }
             }
         }
@@ -210,19 +213,22 @@ fn get_node_name(node: Node, source: &str) -> Option<String> {
             return Some(name);
         }
     }
-    for i in 0..node.named_child_count() {
-        if let Some(child) = node.named_child(i as u32) {
-            if matches!(
-                child.kind(),
-                "function_signature"
-                    | "getter_signature"
-                    | "setter_signature"
-                    | "constructor_signature"
-                    | "factory_constructor_signature"
-                    | "extension_type_name"
-            ) {
-                if let Some(name) = get_node_name(child, source) {
-                    return Some(name);
+    {
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            {
+                if matches!(
+                    child.kind(),
+                    "function_signature"
+                        | "getter_signature"
+                        | "setter_signature"
+                        | "constructor_signature"
+                        | "factory_constructor_signature"
+                        | "extension_type_name"
+                ) {
+                    if let Some(name) = get_node_name(child, source) {
+                        return Some(name);
+                    }
                 }
             }
         }
@@ -246,10 +252,13 @@ fn uri_re() -> &'static Regex {
 }
 
 fn find_child<'tree>(node: Node<'tree>, kinds: &[&str]) -> Option<Node<'tree>> {
-    for i in 0..node.named_child_count() {
-        if let Some(child) = node.named_child(i as u32) {
-            if kinds.contains(&child.kind()) {
-                return Some(child);
+    {
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            {
+                if kinds.contains(&child.kind()) {
+                    return Some(child);
+                }
             }
         }
     }
@@ -262,10 +271,13 @@ fn extract_uri(node: Node, source: &str) -> Option<String> {
             if n.kind() == kind {
                 return Some(n);
             }
-            for i in 0..n.named_child_count() {
-                if let Some(c) = n.named_child(i as u32) {
-                    if let Some(found) = find_uri_node(c, kind) {
-                        return Some(found);
+            {
+                let mut cursor = n.walk();
+                for c in n.named_children(&mut cursor) {
+                    {
+                        if let Some(found) = find_uri_node(c, kind) {
+                            return Some(found);
+                        }
                     }
                 }
             }
@@ -315,25 +327,25 @@ impl Extractor<'_> {
     }
 
     fn walk_top_level(&mut self, root: Node) {
-        for i in 0..root.named_child_count() {
-            let Some(node) = root.named_child(i as u32) else {
-                continue;
-            };
-            match node.kind() {
-                "import_or_export" | "part_directive" | "part_of_directive" => {
-                    self.extract_directive(node)
+        {
+            let mut cursor = root.walk();
+            for node in root.named_children(&mut cursor) {
+                match node.kind() {
+                    "import_or_export" | "part_directive" | "part_of_directive" => {
+                        self.extract_directive(node)
+                    }
+                    "class_declaration" => self.extract_class(node),
+                    "mixin_declaration" => self.extract_mixin(node),
+                    "extension_declaration" => self.extract_extension(node, "extension", "class"),
+                    "extension_type_declaration" => self.extract_extension_type(node),
+                    "enum_declaration" => self.extract_enum(node),
+                    "type_alias" => self.extract_typedef(node),
+                    "function_declaration" => self.extract_top_level_function(node),
+                    "getter_declaration" => self.extract_top_level_getter(node),
+                    "setter_declaration" => self.extract_top_level_setter(node),
+                    "top_level_variable_declaration" => self.extract_top_level_variable(node),
+                    _ => {}
                 }
-                "class_declaration" => self.extract_class(node),
-                "mixin_declaration" => self.extract_mixin(node),
-                "extension_declaration" => self.extract_extension(node, "extension", "class"),
-                "extension_type_declaration" => self.extract_extension_type(node),
-                "enum_declaration" => self.extract_enum(node),
-                "type_alias" => self.extract_typedef(node),
-                "function_declaration" => self.extract_top_level_function(node),
-                "getter_declaration" => self.extract_top_level_getter(node),
-                "setter_declaration" => self.extract_top_level_setter(node),
-                "top_level_variable_declaration" => self.extract_top_level_variable(node),
-                _ => {}
             }
         }
     }
@@ -349,20 +361,20 @@ impl Extractor<'_> {
 
     fn class_modifiers(&self, node: Node) -> Vec<String> {
         let mut mods = Vec::new();
-        for i in 0..node.child_count() {
-            let Some(child) = node.child(i) else {
-                continue;
-            };
-            if child.is_named() {
-                continue;
-            }
-            let text = child.kind();
-            match text {
-                "abstract" | "sealed" | "base" | "final" | "mixin" | "interface" => {
-                    mods.push(text.to_string())
+        {
+            let mut cursor = node.walk();
+            for child in node.children(&mut cursor) {
+                if child.is_named() {
+                    continue;
                 }
-                "class" => break,
-                _ => {}
+                let text = child.kind();
+                match text {
+                    "abstract" | "sealed" | "base" | "final" | "mixin" | "interface" => {
+                        mods.push(text.to_string())
+                    }
+                    "class" => break,
+                    _ => {}
+                }
             }
         }
         mods
@@ -467,33 +479,33 @@ impl Extractor<'_> {
         meta.insert("dartKind".into(), json!("mixin"));
         let mut bases: Vec<String> = Vec::new();
         let mut after_on = false;
-        for i in 0..node.child_count() {
-            let Some(child) = node.child(i) else {
-                continue;
-            };
-            if !child.is_named() {
-                let text = child.kind();
-                if text == "on" {
-                    after_on = true;
-                } else if text == "mixin" {
-                    after_on = false;
-                }
-                continue;
-            }
-            if after_on {
-                if child.kind() == "interfaces" {
-                    after_on = false;
+        {
+            let mut cursor = node.walk();
+            for child in node.children(&mut cursor) {
+                if !child.is_named() {
+                    let text = child.kind();
+                    if text == "on" {
+                        after_on = true;
+                    } else if text == "mixin" {
+                        after_on = false;
+                    }
                     continue;
                 }
-                if child.kind() == "type" || child.kind() == "type_identifier" {
-                    let text = util::node_text(child, self.source);
-                    let base = text
-                        .trim()
-                        .split(|c: char| c.is_whitespace() || c == '<')
-                        .next()
-                        .unwrap_or("");
-                    if !base.is_empty() {
-                        bases.push(base.to_string());
+                if after_on {
+                    if child.kind() == "interfaces" {
+                        after_on = false;
+                        continue;
+                    }
+                    if child.kind() == "type" || child.kind() == "type_identifier" {
+                        let text = util::node_text(child, self.source);
+                        let base = text
+                            .trim()
+                            .split(|c: char| c.is_whitespace() || c == '<')
+                            .next()
+                            .unwrap_or("");
+                        if !base.is_empty() {
+                            bases.push(base.to_string());
+                        }
                     }
                 }
             }
@@ -528,24 +540,24 @@ impl Extractor<'_> {
         meta.insert("dartKind".into(), json!(dart_kind));
         let mut on_type: Option<String> = None;
         let mut after_on = false;
-        for i in 0..node.child_count() {
-            let Some(child) = node.child(i) else {
-                continue;
-            };
-            if !child.is_named() {
-                if child.kind() == "on" {
-                    after_on = true;
+        {
+            let mut cursor = node.walk();
+            for child in node.children(&mut cursor) {
+                if !child.is_named() {
+                    if child.kind() == "on" {
+                        after_on = true;
+                    }
+                    continue;
                 }
-                continue;
-            }
-            if after_on {
-                let text = util::node_text(child, self.source);
-                if child.kind() == "type"
-                    || child.kind() == "type_identifier"
-                    || child.kind() == "on_type"
-                {
-                    on_type = Some(text.trim().to_string());
-                    break;
+                if after_on {
+                    let text = util::node_text(child, self.source);
+                    if child.kind() == "type"
+                        || child.kind() == "type_identifier"
+                        || child.kind() == "on_type"
+                    {
+                        on_type = Some(text.trim().to_string());
+                        break;
+                    }
                 }
             }
         }
@@ -603,30 +615,32 @@ impl Extractor<'_> {
             .child_by_field_name("body")
             .or_else(|| find_child(node, &["enum_body"]))
         {
-            for i in 0..body.named_child_count() {
-                let Some(child) = body.named_child(i as u32) else {
-                    continue;
-                };
-                if child.kind() != "enum_entry" {
-                    continue;
-                }
-                let case_name = get_node_name(child, self.source).or_else(|| {
-                    (0..child.named_child_count()).find_map(|j| {
-                        let c = child.named_child(j as u32)?;
-                        (c.kind() == "identifier")
-                            .then(|| util::node_text(c, self.source).to_string())
-                    })
-                });
-                if let Some(case_name) = case_name {
-                    self.push(
-                        child,
-                        &case_name,
-                        "enum_case",
-                        Some(&name),
-                        Some(idx),
-                        None,
-                        None,
-                    );
+            {
+                let mut cursor = body.walk();
+                for child in body.named_children(&mut cursor) {
+                    if child.kind() != "enum_entry" {
+                        continue;
+                    }
+                    let case_name = get_node_name(child, self.source).or_else(|| {
+                        let mut cur = child.walk();
+                        for c in child.named_children(&mut cur) {
+                            if c.kind() == "identifier" {
+                                return Some(util::node_text(c, self.source).to_string());
+                            }
+                        }
+                        None
+                    });
+                    if let Some(case_name) = case_name {
+                        self.push(
+                            child,
+                            &case_name,
+                            "enum_case",
+                            Some(&name),
+                            Some(idx),
+                            None,
+                            None,
+                        );
+                    }
                 }
             }
             self.extract_members(body, &name, idx);
@@ -715,45 +729,43 @@ impl Extractor<'_> {
     // ── Class / container members ────────────────────────────────────────
 
     fn extract_members(&mut self, container: Node, parent_name: &str, parent_idx: usize) {
-        for i in 0..container.named_child_count() {
-            let Some(child) = container.named_child(i as u32) else {
-                continue;
-            };
-            match child.kind() {
-                "member_declaration" => {
-                    for j in 0..child.named_child_count() {
-                        let Some(inner) = child.named_child(j as u32) else {
-                            continue;
-                        };
-                        match inner.kind() {
-                            "method_declaration" => {
-                                self.extract_method_declaration(inner, parent_name, parent_idx)
+        {
+            let mut cursor = container.walk();
+            for child in container.named_children(&mut cursor) {
+                match child.kind() {
+                    "member_declaration" => {
+                        let mut cursor = child.walk();
+                        for inner in child.named_children(&mut cursor) {
+                            match inner.kind() {
+                                "method_declaration" => {
+                                    self.extract_method_declaration(inner, parent_name, parent_idx)
+                                }
+                                "declaration" => {
+                                    self.extract_declaration(inner, parent_name, parent_idx)
+                                }
+                                _ => {}
                             }
-                            "declaration" => {
-                                self.extract_declaration(inner, parent_name, parent_idx)
-                            }
-                            _ => {}
                         }
                     }
+                    "method_declaration" => {
+                        self.extract_method_declaration(child, parent_name, parent_idx)
+                    }
+                    "declaration" => self.extract_declaration(child, parent_name, parent_idx),
+                    "method_signature" => {
+                        self.dispatch_signature(child, child, parent_name, parent_idx)
+                    }
+                    "static_final_declaration_list" | "initialized_identifier_list" => {
+                        self.extract_variable_list(child, parent_name, parent_idx)
+                    }
+                    "function_signature"
+                    | "getter_signature"
+                    | "setter_signature"
+                    | "constructor_signature"
+                    | "factory_constructor_signature" => {
+                        self.dispatch_signature(child, child, parent_name, parent_idx)
+                    }
+                    _ => {}
                 }
-                "method_declaration" => {
-                    self.extract_method_declaration(child, parent_name, parent_idx)
-                }
-                "declaration" => self.extract_declaration(child, parent_name, parent_idx),
-                "method_signature" => {
-                    self.dispatch_signature(child, child, parent_name, parent_idx)
-                }
-                "static_final_declaration_list" | "initialized_identifier_list" => {
-                    self.extract_variable_list(child, parent_name, parent_idx)
-                }
-                "function_signature"
-                | "getter_signature"
-                | "setter_signature"
-                | "constructor_signature"
-                | "factory_constructor_signature" => {
-                    self.dispatch_signature(child, child, parent_name, parent_idx)
-                }
-                _ => {}
             }
         }
     }
@@ -780,28 +792,30 @@ impl Extractor<'_> {
             self.extract_member_variable(node, parent_name, parent_idx);
             return;
         }
-        for i in 0..node.named_child_count() {
-            let Some(child) = node.named_child(i as u32) else {
-                continue;
-            };
-            match child.kind() {
-                "method_signature" => self.dispatch_signature(child, node, parent_name, parent_idx),
-                "function_signature"
-                | "getter_signature"
-                | "setter_signature"
-                | "constructor_signature"
-                | "factory_constructor_signature"
-                | "redirecting_factory_constructor_signature"
-                | "constant_constructor_signature" => {
-                    self.dispatch_signature(child, node, parent_name, parent_idx)
+        {
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                match child.kind() {
+                    "method_signature" => {
+                        self.dispatch_signature(child, node, parent_name, parent_idx)
+                    }
+                    "function_signature"
+                    | "getter_signature"
+                    | "setter_signature"
+                    | "constructor_signature"
+                    | "factory_constructor_signature"
+                    | "redirecting_factory_constructor_signature"
+                    | "constant_constructor_signature" => {
+                        self.dispatch_signature(child, node, parent_name, parent_idx)
+                    }
+                    "static_final_declaration_list" | "initialized_identifier_list" => {
+                        self.extract_variable_list(child, parent_name, parent_idx)
+                    }
+                    "method_declaration" => {
+                        self.extract_method_declaration(child, parent_name, parent_idx)
+                    }
+                    _ => {}
                 }
-                "static_final_declaration_list" | "initialized_identifier_list" => {
-                    self.extract_variable_list(child, parent_name, parent_idx)
-                }
-                "method_declaration" => {
-                    self.extract_method_declaration(child, parent_name, parent_idx)
-                }
-                _ => {}
             }
         }
     }
@@ -819,24 +833,24 @@ impl Extractor<'_> {
         let mut leaf = sig;
         if matches!(sig.kind(), "method_signature" | "declaration") {
             let mut found = None;
-            for i in 0..sig.named_child_count() {
-                let Some(child) = sig.named_child(i as u32) else {
-                    continue;
-                };
-                if matches!(
-                    child.kind(),
-                    "function_signature"
-                        | "getter_signature"
-                        | "setter_signature"
-                        | "constructor_signature"
-                        | "factory_constructor_signature"
-                        | "redirecting_factory_constructor_signature"
-                        | "constant_constructor_signature"
-                        | "operator_signature"
-                        | "primary_constructor_body_signature"
-                ) {
-                    found = Some(child);
-                    break;
+            {
+                let mut cursor = sig.walk();
+                for child in sig.named_children(&mut cursor) {
+                    if matches!(
+                        child.kind(),
+                        "function_signature"
+                            | "getter_signature"
+                            | "setter_signature"
+                            | "constructor_signature"
+                            | "factory_constructor_signature"
+                            | "redirecting_factory_constructor_signature"
+                            | "constant_constructor_signature"
+                            | "operator_signature"
+                            | "primary_constructor_body_signature"
+                    ) {
+                        found = Some(child);
+                        break;
+                    }
                 }
             }
             let Some(found) = found else { return };
@@ -968,10 +982,13 @@ impl Extractor<'_> {
 
     fn extract_variable_list(&mut self, list: Node, parent_name: &str, parent_idx: usize) {
         let mut names = Vec::new();
-        for i in 0..list.named_child_count() {
-            if let Some(inner) = list.named_child(i as u32) {
-                if let Some(name) = get_node_name(inner, self.source) {
-                    names.push(name);
+        {
+            let mut cursor = list.walk();
+            for inner in list.named_children(&mut cursor) {
+                {
+                    if let Some(name) = get_node_name(inner, self.source) {
+                        names.push(name);
+                    }
                 }
             }
         }
@@ -1017,18 +1034,24 @@ fn variable_names(node: Node, source: &str) -> Vec<String> {
                 return;
             }
             "static_final_declaration_list" | "initialized_identifier_list" => {
-                for i in 0..node.named_child_count() {
-                    if let Some(child) = node.named_child(i as u32) {
-                        collect(child, source, names, visited);
+                {
+                    let mut cursor = node.walk();
+                    for child in node.named_children(&mut cursor) {
+                        {
+                            collect(child, source, names, visited);
+                        }
                     }
                 }
                 return;
             }
             "identifier_list" => {
-                for i in 0..node.named_child_count() {
-                    if let Some(child) = node.named_child(i as u32) {
-                        if child.kind() == "identifier" {
-                            names.push(util::node_text(child, source).to_string());
+                {
+                    let mut cursor = node.walk();
+                    for child in node.named_children(&mut cursor) {
+                        {
+                            if child.kind() == "identifier" {
+                                names.push(util::node_text(child, source).to_string());
+                            }
                         }
                     }
                 }
@@ -1036,17 +1059,20 @@ fn variable_names(node: Node, source: &str) -> Vec<String> {
             }
             _ => {}
         }
-        for i in 0..node.named_child_count() {
-            if let Some(child) = node.named_child(i as u32) {
-                if matches!(
-                    child.kind(),
-                    "static_final_declaration_list"
-                        | "initialized_identifier_list"
-                        | "static_final_declaration"
-                        | "initialized_identifier"
-                        | "identifier_list"
-                ) {
-                    collect(child, source, names, visited);
+        {
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                {
+                    if matches!(
+                        child.kind(),
+                        "static_final_declaration_list"
+                            | "initialized_identifier_list"
+                            | "static_final_declaration"
+                            | "initialized_identifier"
+                            | "identifier_list"
+                    ) {
+                        collect(child, source, names, visited);
+                    }
                 }
             }
         }
