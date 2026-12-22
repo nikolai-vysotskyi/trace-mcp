@@ -54,6 +54,38 @@ impl ResolveCtx<'_> {
     }
 }
 
+const VUE_RUNTIME_PKGS: &[&str] = &[
+    "vue",
+    "nuxt",
+    "nuxt3",
+    "@nuxt/core",
+    "vite-plugin-vue",
+    "quasar",
+    "@quasar/app",
+    "vitepress",
+    "vuepress",
+    "@vuepress/core",
+    "laravel-nova",
+    "laravel-mix",
+];
+const VUE_TOOLING_PKGS: &[&str] = &["@vue/compiler-sfc", "@vue/server-renderer"];
+
+/// Plugins already owned by WP-E's integration pass. WP-E2 skips duplicate
+/// base Vue extraction in those projects while still contributing Nuxt extras.
+struct WpEOverlap {
+    vue: bool,
+}
+
+impl WpEOverlap {
+    fn detect(project: &ProjectInfo, files: &[FileRow]) -> Self {
+        let has_vue_file = files.iter().any(|f| f.path.ends_with(".vue"));
+        let vue = project.any_runtime_dep(VUE_RUNTIME_PKGS)
+            || (has_vue_file
+                && (project.any_dep(VUE_RUNTIME_PKGS) || project.any_dep(VUE_TOOLING_PKGS)));
+        Self { vue }
+    }
+}
+
 struct Detection {
     vue: bool,
     nextjs: bool,
@@ -78,25 +110,10 @@ struct Detection {
 
 impl Detection {
     fn detect(project: &ProjectInfo) -> Self {
-        const VUE_RUNTIME: &[&str] = &[
-            "vue",
-            "nuxt",
-            "nuxt3",
-            "@nuxt/core",
-            "vite-plugin-vue",
-            "quasar",
-            "@quasar/app",
-            "vitepress",
-            "vuepress",
-            "@vuepress/core",
-            "laravel-nova",
-            "laravel-mix",
-        ];
-        const VUE_TOOLING: &[&str] = &["@vue/compiler-sfc", "@vue/server-renderer"];
-        let vue_dep_signal = project.any_runtime_dep(VUE_RUNTIME)
-            || project.any_dep(VUE_RUNTIME)
-            || project.any_dep(VUE_TOOLING);
-        let vue = project.any_runtime_dep(VUE_RUNTIME)
+        let vue_dep_signal = project.any_runtime_dep(VUE_RUNTIME_PKGS)
+            || project.any_dep(VUE_RUNTIME_PKGS)
+            || project.any_dep(VUE_TOOLING_PKGS);
+        let vue = project.any_runtime_dep(VUE_RUNTIME_PKGS)
             || (vue_dep_signal && project.has_vue_source_file())
             || project.has_nova_components_dir();
         let gql_deps = [
@@ -283,6 +300,7 @@ pub fn run_web_integrations(root: &Path, store: &Store) -> Result<usize> {
     let detection = Detection::detect(&project);
     let current_fingerprint = detection_fingerprint(root, &project);
     let files = store.list_files()?;
+    let wp_e = WpEOverlap::detect(&project, &files);
 
     // Invalidate the completion marker before any mutation so a failed pass
     // (or an interrupted cleanup) is always retried by the next index run.
@@ -290,7 +308,7 @@ pub fn run_web_integrations(root: &Path, store: &Store) -> Result<usize> {
 
     // Remove stale web-owned entities/edges/extra symbols before recompute.
     // Cleanup and schema registration are database-only and need no sources.
-    persist::cleanup_web(store)?;
+    persist::cleanup_web(store, wp_e.vue)?;
     persist::ensure_web_schema(store)?;
 
     let mut edges: Vec<WebEdge> = Vec::new();
@@ -320,7 +338,7 @@ pub fn run_web_integrations(root: &Path, store: &Store) -> Result<usize> {
             // Vue SFC language-plugin component rows (the TS VueLanguagePlugin
             // returns a `RawComponent` alongside its symbols; the Rust parse
             // contract only carries symbols, so emit the component row here).
-            if language == Language::Vue {
+            if language == Language::Vue && !wp_e.vue {
                 if let Ok(Some(extracted)) = registry.parse_file(&file.path, source) {
                     if let Some(comp_sym) = extracted.symbols.iter().find(|s| s.kind == "class") {
                         let meta = comp_sym.metadata.clone().unwrap_or(Value::Null);
@@ -370,7 +388,7 @@ pub fn run_web_integrations(root: &Path, store: &Store) -> Result<usize> {
             }
 
             // Priority order mirrors the TS manifest priorities (lower first).
-            if detection.vue {
+            if detection.vue && !wp_e.vue {
                 let e = views::extract_vue_framework(source, language);
                 touch |= has_content(&e);
                 extraction.merge(e);
@@ -498,13 +516,17 @@ pub fn run_web_integrations(root: &Path, store: &Store) -> Result<usize> {
         // (e.g. Vue framework + Nuxt `renders_component`) keep the earlier
         // plugin's metadata under `INSERT OR IGNORE`.
         if detection.vue {
-            edges.extend(views::resolve_vue_framework(&ctx));
+            if !wp_e.vue {
+                edges.extend(views::resolve_vue_framework(&ctx));
+            } else if detection.nuxt {
+                edges.extend(views::resolve_vue_extras(&ctx));
+            }
         }
         if detection.nextjs {
             edges.extend(nextjs::resolve_nextjs(&ctx));
         }
         if detection.nuxt {
-            edges.extend(nuxt::resolve_nuxt(&ctx, nuxt_src));
+            edges.extend(nuxt::resolve_nuxt(&ctx, nuxt_src, !wp_e.vue));
         }
         if detection.inertia {
             edges.extend(views::resolve_inertia(&ctx));

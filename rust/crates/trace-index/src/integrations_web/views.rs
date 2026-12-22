@@ -636,6 +636,16 @@ fn first_class(symbols: &[SymbolRow]) -> Option<&SymbolRow> {
 }
 
 pub fn resolve_vue_framework(ctx: &ResolveCtx) -> Vec<WebEdge> {
+    resolve_vue_internal(ctx, true)
+}
+
+/// WP-E owns base Vue components/renders; WP-E2 still contributes Nuxt entry
+/// point and dynamic component-reference edges on Nuxt projects.
+pub fn resolve_vue_extras(ctx: &ResolveCtx) -> Vec<WebEdge> {
+    resolve_vue_internal(ctx, false)
+}
+
+fn resolve_vue_internal(ctx: &ResolveCtx, include_component_edges: bool) -> Vec<WebEdge> {
     let store: &Store = ctx.store;
     let files = ctx.files;
     let mut edges = Vec::new();
@@ -760,67 +770,69 @@ pub fn resolve_vue_framework(ctx: &ResolveCtx) -> Vec<WebEdge> {
         })
     };
 
-    for file in &vue_files {
-        let symbols = store.get_symbols_by_file(file.id).unwrap_or_default();
-        let Some(comp_sym) = first_class(&symbols) else {
-            continue;
-        };
-        let template_components = metadata_string_array(comp_sym, "templateComponents");
-        let composables = metadata_string_array(comp_sym, "composables");
+    if include_component_edges {
+        for file in &vue_files {
+            let symbols = store.get_symbols_by_file(file.id).unwrap_or_default();
+            let Some(comp_sym) = first_class(&symbols) else {
+                continue;
+            };
+            let template_components = metadata_string_array(comp_sym, "templateComponents");
+            let composables = metadata_string_array(comp_sym, "composables");
 
-        for tag in &template_components {
-            let mut target_symbol_id = component_name_to_symbol
-                .get(tag)
-                .cloned()
-                .or_else(|| {
-                    component_name_to_symbol
-                        .get(&scan::to_pascal_case(tag))
-                        .cloned()
-                })
-                .or_else(|| {
-                    component_name_to_symbol
-                        .get(&scan::to_kebab_case(tag))
-                        .cloned()
-                });
-            if target_symbol_id.is_none() {
-                // File-path fallback via imports + auto-registered files.
-                let pascal = scan::to_pascal_case(tag);
-                let kebab = scan::to_kebab_case(tag);
-                let target_path = get_import(tag, &file.path)
-                    .filter(|p| !p.is_empty())
-                    .or_else(|| get_import(&pascal, &file.path).filter(|p| !p.is_empty()))
-                    .or_else(|| get_import(&kebab, &file.path).filter(|p| !p.is_empty()))
-                    .or_else(|| component_name_to_file.get(tag).cloned())
-                    .or_else(|| component_name_to_file.get(&pascal).cloned())
-                    .or_else(|| component_name_to_file.get(&kebab).cloned());
-                if let Some(path) = target_path {
-                    if let Some(target_name) = path.rsplit('/').next() {
-                        let target_name = target_name.trim_end_matches(".vue");
-                        target_symbol_id = component_name_to_symbol.get(target_name).cloned();
+            for tag in &template_components {
+                let mut target_symbol_id = component_name_to_symbol
+                    .get(tag)
+                    .cloned()
+                    .or_else(|| {
+                        component_name_to_symbol
+                            .get(&scan::to_pascal_case(tag))
+                            .cloned()
+                    })
+                    .or_else(|| {
+                        component_name_to_symbol
+                            .get(&scan::to_kebab_case(tag))
+                            .cloned()
+                    });
+                if target_symbol_id.is_none() {
+                    // File-path fallback via imports + auto-registered files.
+                    let pascal = scan::to_pascal_case(tag);
+                    let kebab = scan::to_kebab_case(tag);
+                    let target_path = get_import(tag, &file.path)
+                        .filter(|p| !p.is_empty())
+                        .or_else(|| get_import(&pascal, &file.path).filter(|p| !p.is_empty()))
+                        .or_else(|| get_import(&kebab, &file.path).filter(|p| !p.is_empty()))
+                        .or_else(|| component_name_to_file.get(tag).cloned())
+                        .or_else(|| component_name_to_file.get(&pascal).cloned())
+                        .or_else(|| component_name_to_file.get(&kebab).cloned());
+                    if let Some(path) = target_path {
+                        if let Some(target_name) = path.rsplit('/').next() {
+                            let target_name = target_name.trim_end_matches(".vue");
+                            target_symbol_id = component_name_to_symbol.get(target_name).cloned();
+                        }
                     }
                 }
+                if let Some(target_symbol_id) = target_symbol_id {
+                    edges.push(
+                        WebEdge::new(
+                            Endpoint::SymbolId(comp_sym.symbol_id.clone()),
+                            Some(Endpoint::SymbolId(target_symbol_id)),
+                            "renders_component",
+                        )
+                        .with_metadata(json!({ "tag": tag })),
+                    );
+                }
             }
-            if let Some(target_symbol_id) = target_symbol_id {
-                edges.push(
-                    WebEdge::new(
-                        Endpoint::SymbolId(comp_sym.symbol_id.clone()),
-                        Some(Endpoint::SymbolId(target_symbol_id)),
-                        "renders_component",
-                    )
-                    .with_metadata(json!({ "tag": tag })),
-                );
-            }
-        }
-        for composable_name in &composables {
-            if let Some(target_id) = composable_map.get(composable_name) {
-                edges.push(
-                    WebEdge::new(
-                        Endpoint::SymbolId(comp_sym.symbol_id.clone()),
-                        Some(Endpoint::SymbolId(target_id.clone())),
-                        "uses_composable",
-                    )
-                    .with_metadata(json!({ "composable": composable_name })),
-                );
+            for composable_name in &composables {
+                if let Some(target_id) = composable_map.get(composable_name) {
+                    edges.push(
+                        WebEdge::new(
+                            Endpoint::SymbolId(comp_sym.symbol_id.clone()),
+                            Some(Endpoint::SymbolId(target_id.clone())),
+                            "uses_composable",
+                        )
+                        .with_metadata(json!({ "composable": composable_name })),
+                    );
+                }
             }
         }
     }

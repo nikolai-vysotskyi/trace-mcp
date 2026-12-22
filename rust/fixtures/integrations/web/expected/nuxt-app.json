@@ -397,8 +397,8 @@
       },
       "resolution_tier": "ast_resolved",
       "resolved": 1,
-      "source": "symbol:app/pages/index.vue::index#class",
-      "target": "symbol:app/components/AppHeader.vue::AppHeader#class",
+      "source": "file:app/pages/index.vue",
+      "target": "file:app/components/AppHeader.vue",
       "type": "renders_component"
     },
     {
@@ -408,8 +408,8 @@
       },
       "resolution_tier": "ast_resolved",
       "resolved": 1,
-      "source": "symbol:app/pages/index.vue::index#class",
-      "target": "symbol:app/components/forms/CheckboxInput.vue::CheckboxInput#class",
+      "source": "file:app/pages/index.vue",
+      "target": "file:app/components/forms/CheckboxInput.vue",
       "type": "renders_component"
     },
     {
@@ -419,7 +419,7 @@
       },
       "resolution_tier": "ast_resolved",
       "resolved": 1,
-      "source": "symbol:app/pages/about.vue::about#class",
+      "source": "file:app/pages/about.vue",
       "target": "symbol:app/composables/useAuth.ts::useAuth#function",
       "type": "uses_composable"
     }

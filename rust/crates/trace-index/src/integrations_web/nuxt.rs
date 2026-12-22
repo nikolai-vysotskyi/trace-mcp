@@ -236,7 +236,7 @@ fn first_class(symbols: &[SymbolRow]) -> Option<&SymbolRow> {
     symbols.iter().find(|s| s.kind == "class")
 }
 
-pub fn resolve_nuxt(ctx: &ResolveCtx, src_dir: &str) -> Vec<WebEdge> {
+pub fn resolve_nuxt(ctx: &ResolveCtx, src_dir: &str, emit_renders: bool) -> Vec<WebEdge> {
     let store: &Store = ctx.store;
     let files: &[FileRow] = ctx.files;
     let mut edges = Vec::new();
@@ -329,18 +329,20 @@ pub fn resolve_nuxt(ctx: &ResolveCtx, src_dir: &str) -> Vec<WebEdge> {
         let Some(comp_sym) = first_class(&symbols) else {
             continue;
         };
-        let template_components = metadata_string_array(comp_sym, "templateComponents");
-        for tag in template_components {
-            if let Some(target) = component_map.get(&tag) {
-                if target.id != comp_sym.id {
-                    edges.push(
-                        WebEdge::new(
-                            symbol_endpoint(comp_sym),
-                            Some(symbol_endpoint(target)),
-                            "renders_component",
-                        )
-                        .with_metadata(json!({ "component": tag })),
-                    );
+        if emit_renders {
+            let template_components = metadata_string_array(comp_sym, "templateComponents");
+            for tag in template_components {
+                if let Some(target) = component_map.get(&tag) {
+                    if target.id != comp_sym.id {
+                        edges.push(
+                            WebEdge::new(
+                                symbol_endpoint(comp_sym),
+                                Some(symbol_endpoint(target)),
+                                "renders_component",
+                            )
+                            .with_metadata(json!({ "component": tag })),
+                        );
+                    }
                 }
             }
         }

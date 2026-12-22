@@ -148,9 +148,24 @@ fn is_candidate(file: &FileRow) -> bool {
 
 /// Remove all web integration entities, tracked extra symbols, roles and owned
 /// edges before a project-wide recompute.
-pub fn cleanup_web(store: &Store) -> trace_core::Result<()> {
+pub fn cleanup_web(store: &Store, preserve_vue_components: bool) -> trace_core::Result<()> {
     let conn = store.connection();
     for edge_type in WEB_EDGE_TYPES {
+        if matches!(*edge_type, "renders_component" | "uses_composable") {
+            // WP-E owns the Vue framework's file-anchored render/composable
+            // edges. Only remove WP-E2's rows (symbol-anchored, or non-Vue
+            // file-anchored) so both passes coexist.
+            conn.execute(
+                "DELETE FROM edges WHERE edge_type_id IN \
+                 (SELECT id FROM edge_types WHERE name = ?1) \
+                 AND NOT (source_node_id IN ( \
+                     SELECT n.id FROM nodes n JOIN files f ON f.id = n.ref_id \
+                     WHERE n.node_type = 'file' AND f.path LIKE '%.vue'))",
+                [edge_type],
+            )
+            .map_err(trace_core::TraceError::db)?;
+            continue;
+        }
         conn.execute(
             "DELETE FROM edges WHERE edge_type_id IN \
              (SELECT id FROM edge_types WHERE name = ?1)",
@@ -204,6 +219,11 @@ pub fn cleanup_web(store: &Store) -> trace_core::Result<()> {
             ("migrations", "migration"),
             ("orm_models", "orm_model"),
         ] {
+            // WP-E owns Vue component rows when its Vue integration is active;
+            // WP-E2 contributes only Nuxt extras there and preserves them.
+            if preserve_vue_components && table == "components" && file.path.ends_with(".vue") {
+                continue;
+            }
             conn.execute(
                 &format!(
                     "DELETE FROM nodes WHERE node_type = '{}' AND ref_id IN \
