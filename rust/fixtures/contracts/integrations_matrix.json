@@ -253,27 +253,27 @@
       },
       {
         "framework_role": "blade_view",
-        "language": "php",
+        "language": "blade",
         "path": "resources/views/components/alert.blade.php"
       },
       {
         "framework_role": "blade_view",
-        "language": "php",
+        "language": "blade",
         "path": "resources/views/components/banner.blade.php"
       },
       {
         "framework_role": "blade_view",
-        "language": "php",
+        "language": "blade",
         "path": "resources/views/home.blade.php"
       },
       {
         "framework_role": "blade_layout",
-        "language": "php",
+        "language": "blade",
         "path": "resources/views/layouts/app.blade.php"
       },
       {
         "framework_role": "blade_view",
-        "language": "php",
+        "language": "blade",
         "path": "resources/views/partials/header.blade.php"
       },
       {
@@ -294,7 +294,7 @@
       "files_scanned": 14,
       "files_skipped": 0,
       "files_unsupported": 1,
-      "symbols_indexed": 21
+      "symbols_indexed": 23
     },
     "routes": [
       {
@@ -979,7 +979,7 @@
       "files_scanned": 9,
       "files_skipped": 0,
       "files_unsupported": 4,
-      "symbols_indexed": 10
+      "symbols_indexed": 11
     },
     "routes": []
   },
@@ -1028,6 +1028,26 @@
       }
     ],
     "edges": [
+      {
+        "edge_type": "calls",
+        "metadata": null,
+        "nodes": "symbol:src/App.vue::__module___setup#namespace->symbol:src/composables/useUser.ts::useUser#function"
+      },
+      {
+        "edge_type": "calls",
+        "metadata": null,
+        "nodes": "symbol:src/components/UserCard.vue::__module___setup#namespace->symbol:src/composables/useI18n.ts::useI18n#function"
+      },
+      {
+        "edge_type": "imports",
+        "metadata": null,
+        "nodes": "file:src/App.vue->file:src/composables/useUser.ts"
+      },
+      {
+        "edge_type": "imports",
+        "metadata": null,
+        "nodes": "file:src/components/UserCard.vue->file:src/composables/useI18n.ts"
+      },
       {
         "edge_type": "renders_component",
         "metadata": {
@@ -1087,16 +1107,16 @@
     "orm_associations": [],
     "orm_models": [],
     "report": {
-      "edges_calls": 0,
-      "edges_imports": 0,
-      "edges_inserted": 4,
+      "edges_calls": 2,
+      "edges_imports": 2,
+      "edges_inserted": 8,
       "edges_integrations": 4,
       "files_failed": 0,
       "files_indexed": 5,
       "files_scanned": 5,
       "files_skipped": 0,
       "files_unsupported": 1,
-      "symbols_indexed": 2
+      "symbols_indexed": 8
     },
     "routes": []
   }

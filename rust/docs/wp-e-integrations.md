@@ -17,8 +17,8 @@ matches the persisted TS graph rather than resurrecting them.
 | **Flask routes** (`flask`) | `requirements.txt` / `pyproject.toml` `flask` | `@app.route` / `@bp.route` with first string arg and `methods=[...]` list (default GET), blueprint mounts/before_request/errorhandler for role | `routes` rows (`controllerRef` = handler def name, `line` = def line), `framework_role = "flask_routes"` | none — TS metadata-only edges are dropped | `fixtures/integrations/python-web` |
 | **Prisma** (`prisma`) | `@prisma/client`/`prisma` dep or `schema.prisma` | `model`/`enum`/`type` blocks, fields (`@id`, `@unique`, `@default`, `@updatedAt`, `@map`, `@@map`, `@@index/@@unique/@@id`), `@relation` associations with `fields:` side only | `orm_models`, `orm_associations`, `framework_role = "prisma_schema"`, integration-only file (`language = "prisma"`) | none — TS emits none (and `prisma_relation` is not seeded in v37) | `fixtures/integrations/orm-app` |
 | **TypeORM** (`typeorm`) | `package.json` dep `typeorm` | `@Entity(...)` classes, `@Column`/`@Primary*`/`@Create/Update/DeleteDateColumn` fields, `@OneToMany/@ManyToOne/@OneToOne/@ManyToMany` associations, `@Index([...])` metadata | `orm_models`, `orm_associations` (target linked by name after persistence), `framework_role = "typeorm_entity"` | none — TS emits none (`typeorm_*` edge types not seeded in v37) | `fixtures/integrations/orm-app` |
-| **Vue SFC views** (`vue`) | `vue` runtime dep (and `.vue` files) | `<script setup>` props/emits/composables, template custom tags (HTML/SVG/Vue builtins filtered) | `components` rows (`name`, `kind = "component"`, `framework = "vue"`, props map `{type:"unknown"}`, emits/composables), integration-only file (`language = "vue"`) | `renders_component`, `uses_composable` | `fixtures/integrations/vue-app` |
-| **Blade views** (`blade`) | `.blade.php` files present | directives (`@extends`, `@include*`, `@component`, `<x-…>`), `<script src>` asset refs (helper/path candidates), `{{ }}`/`{!! !!}`/`@if(...)` PHP function calls filtered against the TS builtin list | `framework_role = "blade_layout"` (has `@yield`) / `"blade_view"` | `blade_extends`, `blade_includes`, `blade_component` (file→file), `uses_asset` (file→file, `resolved` in metadata), `calls` (file→PHP function symbol, `kind: "blade_expr"`) | `fixtures/integrations/laravel-app` |
+| **Vue SFC views** (`vue`) | `vue` runtime dep (and `.vue` files) | `<script setup>` props/emits/composables, template custom tags (HTML/SVG/Vue builtins filtered) | `components` rows (`name`, `kind = "component"`, `framework = "vue"`, props map `{type:"unknown"}`, emits/composables); `.vue` files are now parsed by WP-B4's Vue language plugin (its import/call/module symbols also appear) | `renders_component`, `uses_composable` | `fixtures/integrations/vue-app` |
+| **Blade views** (`blade`) | `.blade.php` files present | directives (`@extends`, `@include*`, `@component`, `<x-…>`), `<script src>` asset refs (helper/path candidates), `{{ }}`/`{!! !!}`/`@if(...)` PHP function calls filtered against the TS builtin list | `framework_role = "blade_layout"` (has `@yield`) / `"blade_view"`; files are parsed by WP-B4's Blade language plugin (`language = "blade"`) | `blade_extends`, `blade_includes`, `blade_component` (file→file), `uses_asset` (file→file, `resolved` in metadata), `calls` (file→PHP function symbol, `kind: "blade_expr"`) | `fixtures/integrations/laravel-app` |
 
 All integration edges use `resolution_tier = 'ast_resolved'` and the schema
 default confidence (`0.95`), matching the TS `storeRawEdges` default.
@@ -44,8 +44,8 @@ internal/handler/handler.go`) resolve in the pipeline alongside TS/JS and PHP
 - `ProjectIntegrations::detect(root, walked)` reads root manifests and walked
   paths once per run.
 - Pass 1: for files the parser registry cannot parse but an enabled
-  integration handles (`.prisma` when Prisma enabled, `.vue` when Vue enabled,
-  or `.py` if no Python parser is available), a `files` row is upserted with a
+  integration handles (`.prisma` when Prisma enabled; `.py`/`.vue` only if
+  their language plugins are absent), a `files` row is upserted with a
   synthetic language (`python`, `prisma`, `vue`) and no symbols. Parser failures on
   integration-handled files (e.g. Blade templates parsed as PHP) fall back to
   the same integration-only ingestion instead of failing the file.
@@ -87,11 +87,11 @@ internal/handler/handler.go`) resolve in the pipeline alongside TS/JS and PHP
    edges in TS; the Rust passes persist the same domain rows/roles and omit
    those edges (see matrix).
 2. **Vue edge anchors.** TS anchors `renders_component`/`uses_composable` at
-   Vue component class symbols from the Vue language plugin. Until WP-B
-   lands the Vue plugin, this slice anchors `renders_component` file→file
+   Vue component class symbols (`path::Name#class`). WP-B4 now provides those
+   symbols, but this slice still anchors `renders_component` file→file
    (`components` table + variant name resolution) and `uses_composable`
-   file→TS/JS function symbol. Edge types and metadata match; anchors should
-   switch to component symbols when the language plugin exists.
+   source file→TS/JS function symbol. Edge types and metadata match; switching
+   anchors to the component symbols is a follow-up.
 3. **Django model/view edges.** Python/Go imports and Python symbols are active
    with WP-B1, but Django model extraction and admin/signal/view-model/form
    (including `django_form_meta_model`) edges are not ported in this slice;
@@ -110,3 +110,9 @@ internal/handler/handler.go`) resolve in the pipeline alongside TS/JS and PHP
    and tests; a differential TS-vs-Rust run belongs to WP-L.
 8. **Report surface.** `IndexReport` adds `edges_integrations` (additive JSON
    field for `trace index --json`); existing fields/tests are unchanged.
+9. **In-flight upstream merges.** The branch was rebased over WP-B1 (Python/Go/
+   Ruby), WP-B4 (PHP extras + Vue/Blade/template language plugins) and WP-C
+   (navigation tools). The integration fixtures reflect the merged plugins:
+   Python/Go imports resolve in-pipeline, `.vue`/`.blade.php` carry the WP-B4
+   language labels and symbols, and Vue fixture edge counts include the Vue
+   language plugin's `imports`/`calls` in addition to WP-E integration edges.
