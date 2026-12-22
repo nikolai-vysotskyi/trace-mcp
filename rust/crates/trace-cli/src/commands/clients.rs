@@ -523,6 +523,7 @@ struct HermesScan {
     end: usize,
     entry_indent: usize,
     inline_value: bool,
+    inline_text: Option<String>,
     blocks: Vec<HermesBlock>,
 }
 
@@ -536,6 +537,7 @@ struct HermesEntry {
 fn scan_hermes(lines: &[String]) -> HermesScan {
     let mut header: Option<usize> = None;
     let mut inline_value = false;
+    let mut inline_text: Option<String> = None;
     for (idx, line) in lines.iter().enumerate() {
         if leading_spaces(line) != 0 {
             continue;
@@ -545,6 +547,9 @@ fn scan_hermes(lines: &[String]) -> HermesScan {
             header = Some(idx);
             let rest = rest.trim();
             inline_value = !rest.is_empty() && !rest.starts_with('#');
+            if inline_value {
+                inline_text = Some(rest.to_string());
+            }
             break;
         }
     }
@@ -554,6 +559,7 @@ fn scan_hermes(lines: &[String]) -> HermesScan {
             end: lines.len(),
             entry_indent: 2,
             inline_value: false,
+            inline_text: None,
             blocks: Vec::new(),
         };
     };
@@ -563,6 +569,7 @@ fn scan_hermes(lines: &[String]) -> HermesScan {
             end: header_idx + 1,
             entry_indent: 2,
             inline_value: true,
+            inline_text,
             blocks: Vec::new(),
         };
     }
@@ -621,6 +628,7 @@ fn scan_hermes(lines: &[String]) -> HermesScan {
         end,
         entry_indent,
         inline_value: false,
+        inline_text: None,
         blocks,
     }
 }
@@ -674,19 +682,192 @@ fn parse_hermes_entry(lines: &[String], block: &HermesBlock) -> HermesEntry {
     entry
 }
 
-fn detect_hermes(config_path: &Path, expected: &Value) -> (&'static str, Option<&'static str>) {
-    let Ok(raw) = fs::read_to_string(config_path) else {
-        return ("missing", None);
-    };
-    let lines: Vec<String> = raw.split('\n').map(str::to_string).collect();
-    let scan = scan_hermes(&lines);
-    if scan.blocks.iter().any(|b| b.key == "trace-mcp") {
-        return ("stale", Some("fields"));
+#[derive(Debug, Clone)]
+struct FlowEntry {
+    key: String,
+    value: String,
+    raw: String,
+}
+
+fn strip_yaml_inline_comment(text: &str) -> &str {
+    let bytes = text.as_bytes();
+    let mut quote: Option<u8> = None;
+    let mut escaped = false;
+    for (i, &b) in bytes.iter().enumerate() {
+        if let Some(q) = quote {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' && q == b'"' {
+                escaped = true;
+            } else if b == q {
+                quote = None;
+            }
+            continue;
+        }
+        if b == b'"' || b == b'\'' {
+            quote = Some(b);
+        } else if b == b'#' && (i == 0 || bytes[i - 1].is_ascii_whitespace()) {
+            return text[..i].trim_end();
+        }
     }
-    let Some(trace) = scan.blocks.iter().find(|b| b.key == "trace") else {
-        return ("missing", None);
-    };
-    let parsed = parse_hermes_entry(&lines, trace);
+    text.trim_end()
+}
+
+fn split_top_level_commas(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    let mut depth = 0i32;
+    for ch in text.chars() {
+        if let Some(q) = quote {
+            cur.push(ch);
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' && q == '"' {
+                escaped = true;
+            } else if ch == q {
+                quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '"' | '\'' => {
+                quote = Some(ch);
+                cur.push(ch);
+            }
+            '{' | '[' => {
+                depth += 1;
+                cur.push(ch);
+            }
+            '}' | ']' => {
+                depth -= 1;
+                cur.push(ch);
+            }
+            ',' if depth == 0 => {
+                out.push(cur.trim().to_string());
+                cur.clear();
+            }
+            _ => cur.push(ch),
+        }
+    }
+    if !cur.trim().is_empty() {
+        out.push(cur.trim().to_string());
+    }
+    out
+}
+
+fn split_flow_key_value(raw: &str) -> Option<(String, String)> {
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    let mut depth = 0i32;
+    for (idx, ch) in raw.char_indices() {
+        if let Some(q) = quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' && q == '"' {
+                escaped = true;
+            } else if ch == q {
+                quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '"' | '\'' => quote = Some(ch),
+            '{' | '[' => depth += 1,
+            '}' | ']' => depth -= 1,
+            ':' if depth == 0 => {
+                let key_raw = &raw[..idx];
+                let value_raw = &raw[idx + 1..];
+                let key = yaml_scalar(key_raw)?;
+                return Some((key, value_raw.trim().to_string()));
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn parse_flow_mapping(text: &str) -> Option<Vec<FlowEntry>> {
+    let text = strip_yaml_inline_comment(text.trim());
+    let bytes = text.as_bytes();
+    if bytes.first() != Some(&b'{') || bytes.last() != Some(&b'}') {
+        return None;
+    }
+    // Verify brackets are balanced and the outer brace closes at the end.
+    let mut quote: Option<u8> = None;
+    let mut escaped = false;
+    let mut stack: Vec<u8> = Vec::new();
+    for (idx, &b) in bytes.iter().enumerate() {
+        if let Some(q) = quote {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' && q == b'"' {
+                escaped = true;
+            } else if b == q {
+                quote = None;
+            }
+            continue;
+        }
+        match b {
+            b'"' | b'\'' => quote = Some(b),
+            b'{' => stack.push(b'}'),
+            b'[' => stack.push(b']'),
+            b'}' | b']' => {
+                let expected = stack.pop()?;
+                if expected != b {
+                    return None;
+                }
+                if stack.is_empty() && idx != bytes.len() - 1 {
+                    return None;
+                }
+            }
+            _ => {}
+        }
+    }
+    if !stack.is_empty() || quote.is_some() {
+        return None;
+    }
+    let inner = &text[1..text.len() - 1];
+    let inner = inner.trim();
+    if inner.is_empty() {
+        return Some(Vec::new());
+    }
+    let mut entries = Vec::new();
+    for segment in split_top_level_commas(inner) {
+        if segment.is_empty() {
+            continue;
+        }
+        let (key, value) = split_flow_key_value(&segment)?;
+        entries.push(FlowEntry {
+            key,
+            value,
+            raw: segment,
+        });
+    }
+    Some(entries)
+}
+
+fn hermes_entry_from_flow(value: &str) -> Option<HermesEntry> {
+    let entries = parse_flow_mapping(value)?;
+    let mut entry = HermesEntry::default();
+    for item in entries {
+        match item.key.as_str() {
+            "command" => entry.command = yaml_scalar(&item.value),
+            "cwd" => entry.cwd = yaml_scalar(&item.value),
+            "args" => {
+                let v = item.value.trim();
+                if v.starts_with('[') {
+                    entry.args = parse_yaml_inline_list(v);
+                }
+            }
+            _ => {}
+        }
+    }
+    Some(entry)
+}
+
+fn hermes_matches_expected(parsed: &HermesEntry, expected: &Value) -> bool {
     let expected_command = expected["command"].as_str().unwrap_or("");
     let expected_args: Vec<String> = expected["args"]
         .as_array()
@@ -698,10 +879,64 @@ fn detect_hermes(config_path: &Path, expected: &Value) -> (&'static str, Option<
         })
         .unwrap_or_default();
     let expected_cwd = expected["cwd"].as_str();
-    if parsed.command.as_deref() == Some(expected_command)
+    parsed.command.as_deref() == Some(expected_command)
         && parsed.args == expected_args
         && parsed.cwd.as_deref() == expected_cwd
-    {
+}
+
+fn hermes_flow_trace_entry(expected: &Value) -> FlowEntry {
+    let quote = |s: &str| serde_json::to_string(s).unwrap_or_else(|_| format!("\"{s}\""));
+    let command = expected["command"].as_str().unwrap_or("");
+    let args: Vec<String> = expected["args"]
+        .as_array()
+        .map(|arr| arr.iter().filter_map(Value::as_str).map(quote).collect())
+        .unwrap_or_default();
+    let mut fields = vec![
+        format!("command: {}", quote(command)),
+        format!("args: [{}]", args.join(", ")),
+    ];
+    if let Some(cwd) = expected["cwd"].as_str() {
+        fields.push(format!("cwd: {}", quote(cwd)));
+    }
+    fields.push("timeout: 180".to_string());
+    fields.push("connect_timeout: 120".to_string());
+    let value = format!("{{{}}}", fields.join(", "));
+    FlowEntry {
+        key: "trace".to_string(),
+        raw: format!("trace: {value}"),
+        value,
+    }
+}
+
+fn detect_hermes(config_path: &Path, expected: &Value) -> (&'static str, Option<&'static str>) {
+    let Ok(raw) = fs::read_to_string(config_path) else {
+        return ("missing", None);
+    };
+    let lines: Vec<String> = raw.split('\n').map(str::to_string).collect();
+    let scan = scan_hermes(&lines);
+    if scan.inline_value {
+        let Some(entries) = parse_flow_mapping(scan.inline_text.as_deref().unwrap_or("")) else {
+            return ("missing", None);
+        };
+        if entries.iter().any(|e| e.key == "trace-mcp") {
+            return ("stale", Some("fields"));
+        }
+        let Some(trace) = entries.iter().find(|e| e.key == "trace") else {
+            return ("missing", None);
+        };
+        return match hermes_entry_from_flow(&trace.value) {
+            Some(parsed) if hermes_matches_expected(&parsed, expected) => ("up_to_date", None),
+            _ => ("stale", Some("fields")),
+        };
+    }
+    if scan.blocks.iter().any(|b| b.key == "trace-mcp") {
+        return ("stale", Some("fields"));
+    }
+    let Some(trace) = scan.blocks.iter().find(|b| b.key == "trace") else {
+        return ("missing", None);
+    };
+    let parsed = parse_hermes_entry(&lines, trace);
+    if hermes_matches_expected(&parsed, expected) {
         ("up_to_date", None)
     } else {
         ("stale", Some("fields"))
@@ -751,14 +986,42 @@ fn write_hermes_entry(config_path: &Path, expected: &Value) -> std::result::Resu
     let raw = fs::read_to_string(config_path).unwrap_or_default();
     let lines: Vec<String> = raw.split('\n').map(str::to_string).collect();
     let scan = scan_hermes(&lines);
-    let trace_lines = hermes_trace_lines(
-        if scan.inline_value {
-            2
-        } else {
-            scan.entry_indent
-        },
-        expected,
-    );
+    if scan.inline_value {
+        let header = scan
+            .header
+            .ok_or_else(|| "missing mcp_servers header".to_string())?;
+        let Some(entries) = parse_flow_mapping(scan.inline_text.as_deref().unwrap_or("")) else {
+            return Err(
+                "mcp_servers uses an inline value that cannot be merged safely; refusing to overwrite"
+                    .to_string(),
+            );
+        };
+        if entries.is_empty() {
+            let mut out = lines.clone();
+            out[header] = "mcp_servers:".to_string();
+            let trace_lines = hermes_trace_lines(2, expected);
+            out.splice(header + 1..header + 1, trace_lines);
+            super::paths::atomic_write_string(config_path, &out.join("\n"), None)
+                .map_err(|e| e.to_string())?;
+            return Ok(());
+        }
+        let mut kept: Vec<FlowEntry> = entries
+            .into_iter()
+            .filter(|e| e.key != "trace" && e.key != "trace-mcp")
+            .collect();
+        kept.push(hermes_flow_trace_entry(expected));
+        let joined = kept
+            .iter()
+            .map(|e| e.raw.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let mut out = lines.clone();
+        out[header] = format!("mcp_servers: {{{joined}}}");
+        super::paths::atomic_write_string(config_path, &out.join("\n"), None)
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    let trace_lines = hermes_trace_lines(scan.entry_indent, expected);
 
     let updated = if let Some(header) = scan.header {
         let mut prefix: Vec<String> = lines[..=header].to_vec();
@@ -812,6 +1075,35 @@ fn remove_hermes_entries(config_path: &Path) -> std::result::Result<&'static str
     let Some(header) = scan.header else {
         return Ok("already_absent");
     };
+    if scan.inline_value {
+        let Some(entries) = parse_flow_mapping(scan.inline_text.as_deref().unwrap_or("")) else {
+            return Ok("already_absent");
+        };
+        if !entries
+            .iter()
+            .any(|e| e.key == "trace" || e.key == "trace-mcp")
+        {
+            return Ok("already_absent");
+        }
+        let kept: Vec<FlowEntry> = entries
+            .into_iter()
+            .filter(|e| e.key != "trace" && e.key != "trace-mcp")
+            .collect();
+        let mut out = lines.clone();
+        if kept.is_empty() {
+            out[header] = "mcp_servers: {}".to_string();
+        } else {
+            let joined = kept
+                .iter()
+                .map(|e| e.raw.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            out[header] = format!("mcp_servers: {{{joined}}}");
+        }
+        super::paths::atomic_write_string(config_path, &out.join("\n"), None)
+            .map_err(|e| e.to_string())?;
+        return Ok("removed");
+    }
     let removed: Vec<(usize, usize)> = scan
         .blocks
         .iter()

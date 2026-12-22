@@ -14,6 +14,7 @@ use super::registry::is_ephemeral_project_root;
 
 pub struct LockGuard {
     path: PathBuf,
+    owner_pid: i64,
 }
 
 impl Drop for LockGuard {
@@ -24,7 +25,7 @@ impl Drop for LockGuard {
         if let Ok(raw) = fs::read_to_string(&self.path) {
             if let Ok(value) = serde_json::from_str::<Value>(&raw) {
                 if let Some(pid) = value.get("pid").and_then(Value::as_i64) {
-                    if pid != std::process::id() as i64 {
+                    if pid != self.owner_pid {
                         return;
                     }
                 }
@@ -153,6 +154,7 @@ fn try_claim(path: &Path, op: &str) -> Option<LockGuard> {
     match publish_lock_file(path, &body) {
         Ok(()) => Some(LockGuard {
             path: path.to_path_buf(),
+            owner_pid: std::process::id() as i64,
         }),
         Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
             if holder_alive(path) {
@@ -162,6 +164,7 @@ fn try_claim(path: &Path, op: &str) -> Option<LockGuard> {
             match publish_lock_file(path, &body) {
                 Ok(()) => Some(LockGuard {
                     path: path.to_path_buf(),
+                    owner_pid: std::process::id() as i64,
                 }),
                 Err(_) => None,
             }

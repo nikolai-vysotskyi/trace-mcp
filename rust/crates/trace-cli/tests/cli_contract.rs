@@ -1754,4 +1754,93 @@ fn clients_hermes_merges_yaml_section_and_detects_entry() {
         &["clients", "status", "--json", "--client", "hermes"],
     );
     assert_eq!(stdout_json(&out)["statuses"][0]["status"], "up_to_date");
+
+    // Flow-style mcp_servers mapping is merged, not replaced.
+    fs::write(
+        &config_path,
+        "model: flow\nmcp_servers: {other: {command: \"other-server\", args: [x]}}\n",
+    )
+    .unwrap();
+    let out = run_in(
+        &home,
+        &home,
+        &["clients", "status", "--json", "--client", "hermes"],
+    );
+    assert_eq!(stdout_json(&out)["statuses"][0]["status"], "missing");
+    let out = run_in(&home, &home, &["clients", "update", "--json", "hermes"]);
+    assert!(out.status.success(), "stderr: {}", stderr_text(&out));
+    let text = fs::read_to_string(&config_path).unwrap();
+    assert_eq!(
+        text.lines()
+            .filter(|l| l.trim_start().starts_with("mcp_servers:"))
+            .count(),
+        1,
+        "single mcp_servers key expected:\n{text}"
+    );
+    assert!(text.contains("model: flow"), "{text}");
+    assert!(
+        text.contains("other-server"),
+        "existing flow servers kept:\n{text}"
+    );
+    assert!(text.contains("trace:"), "flow trace entry added:\n{text}");
+    assert!(text.contains("args: [\"serve\"]"), "{text}");
+    let out = run_in(
+        &home,
+        &home,
+        &["clients", "status", "--json", "--client", "hermes"],
+    );
+    assert_eq!(
+        stdout_json(&out)["statuses"][0]["status"],
+        "up_to_date",
+        "flow trace entry should be parsed for detection"
+    );
+    let out = run_in(&home, &home, &["clients", "disconnect", "--json", "hermes"]);
+    assert!(out.status.success(), "stderr: {}", stderr_text(&out));
+    let removed = stdout_json(&out);
+    assert_eq!(removed["steps"][0]["action"], "removed");
+    let text = fs::read_to_string(&config_path).unwrap();
+    assert!(
+        text.contains("other-server"),
+        "flow other server kept:\n{text}"
+    );
+    assert!(
+        !text.contains("trace:"),
+        "flow trace entry removed:\n{text}"
+    );
+    assert_eq!(
+        text.lines()
+            .filter(|l| l.trim_start().starts_with("mcp_servers:"))
+            .count(),
+        1,
+        "{text}"
+    );
+    let out = run_in(
+        &home,
+        &home,
+        &["clients", "status", "--json", "--client", "hermes"],
+    );
+    assert_eq!(stdout_json(&out)["statuses"][0]["status"], "missing");
+
+    // Empty flow mapping ({}) can be safely upgraded to block style.
+    fs::write(&config_path, "model: empty\nmcp_servers: {}\n").unwrap();
+    let out = run_in(&home, &home, &["clients", "update", "--json", "hermes"]);
+    assert!(out.status.success(), "stderr: {}", stderr_text(&out));
+    let text = fs::read_to_string(&config_path).unwrap();
+    assert!(text.contains("mcp_servers:\n  trace:"), "{text}");
+    let out = run_in(
+        &home,
+        &home,
+        &["clients", "status", "--json", "--client", "hermes"],
+    );
+    assert_eq!(stdout_json(&out)["statuses"][0]["status"], "up_to_date");
+
+    // Unparseable inline value is refused without touching the file.
+    let bad = "model: bad\nmcp_servers: {other: {command: x}\n";
+    fs::write(&config_path, bad).unwrap();
+    let out = run_in(&home, &home, &["clients", "update", "--json", "hermes"]);
+    assert_eq!(out.status.code(), Some(1));
+    let steps = stdout_json(&out)["steps"].as_array().unwrap().clone();
+    assert_eq!(steps[0]["action"], "skipped");
+    assert!(steps[0]["detail"].as_str().unwrap().starts_with("Error:"));
+    assert_eq!(fs::read_to_string(&config_path).unwrap(), bad);
 }
