@@ -1,14 +1,7 @@
 {
   "src/lib.rs": {
-    "calls": [
-      "build",
-      "check",
-      "validate"
-    ],
-    "imports": [
-      "std::collections::HashMap",
-      "self::service"
-    ],
+    "calls": ["build", "check", "validate"],
+    "imports": ["std::collections::HashMap", "self::service"],
     "language": "rust",
     "symbols": [
       {
@@ -62,14 +55,8 @@
     ]
   },
   "src/main.c": {
-    "calls": [
-      "compute",
-      "helper"
-    ],
-    "imports": [
-      "stdio.h",
-      "point.h"
-    ],
+    "calls": ["compute", "helper"],
+    "imports": ["stdio.h", "point.h"],
     "language": "c",
     "symbols": [
       {
@@ -183,13 +170,8 @@
     ]
   },
   "src/main.cpp": {
-    "calls": [
-      "draw",
-      "add"
-    ],
-    "imports": [
-      "widget.hpp"
-    ],
+    "calls": ["draw", "add"],
+    "imports": ["widget.hpp"],
     "language": "cpp",
     "symbols": [
       {
@@ -220,9 +202,7 @@
   },
   "src/point.h": {
     "calls": [],
-    "imports": [
-      "config.h"
-    ],
+    "imports": ["config.h"],
     "language": "c",
     "symbols": [
       {
@@ -258,9 +238,7 @@
     ]
   },
   "src/service.rs": {
-    "calls": [
-      "download"
-    ],
+    "calls": ["download"],
     "imports": [],
     "language": "rust",
     "symbols": [
@@ -327,14 +305,8 @@
     ]
   },
   "src/widget.hpp": {
-    "calls": [
-      "render",
-      "fetch"
-    ],
-    "imports": [
-      "string",
-      "ui"
-    ],
+    "calls": ["render", "fetch"],
+    "imports": ["string", "ui"],
     "language": "cpp",
     "symbols": [
       {
