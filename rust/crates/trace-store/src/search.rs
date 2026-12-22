@@ -448,6 +448,103 @@ fn append_quoted_trigram(out: &mut String, trigram: &str) {
     out.push('"');
 }
 
+/// Lowercase `input` into the reusable `out` buffer (matching
+/// `str::to_lowercase()`), avoiding a fresh allocation per candidate.
+fn lowercase_into(input: &str, out: &mut String) {
+    out.clear();
+    if input.is_ascii() {
+        out.reserve(input.len());
+        for &byte in input.as_bytes() {
+            out.push(byte.to_ascii_lowercase() as char);
+        }
+    } else {
+        out.push_str(&input.to_lowercase());
+    }
+}
+
+/// Collect unique trigrams of an already-lowercased string in first-seen
+/// order, borrowing slices of `lower`.
+fn push_unique_trigrams<'a>(lower: &'a str, out: &mut Vec<&'a str>) {
+    let mut seen: HashSet<&'a str> = HashSet::new();
+    if lower.is_ascii() {
+        let bytes = lower.as_bytes();
+        if bytes.len() < 3 {
+            if seen.insert(lower) {
+                out.push(lower);
+            }
+            return;
+        }
+        for i in 0..=bytes.len() - 3 {
+            let trigram = &lower[i..i + 3];
+            if seen.insert(trigram) {
+                out.push(trigram);
+            }
+        }
+        return;
+    }
+    let mut boundaries: Vec<usize> = lower.char_indices().map(|(i, _)| i).collect();
+    boundaries.push(lower.len());
+    let count = boundaries.len() - 1;
+    if count < 3 {
+        if seen.insert(lower) {
+            out.push(lower);
+        }
+        return;
+    }
+    for i in 0..=count - 3 {
+        let trigram = &lower[boundaries[i]..boundaries[i + 3]];
+        if seen.insert(trigram) {
+            out.push(trigram);
+        }
+    }
+}
+
+/// Jaccard similarity between the query trigram set and `name_lower`. The ASCII
+/// fast path avoids allocating a `HashSet` per candidate by checking duplicate
+/// trigrams against earlier windows of the short name.
+fn jaccard_against_query(query_set: &HashSet<&str>, name_lower: &str) -> f64 {
+    let bytes = name_lower.as_bytes();
+    if !name_lower.is_ascii() || bytes.len() > 64 {
+        let name_trigrams = trigram_set_lower(name_lower);
+        return jaccard_similarity(query_set, &name_trigrams);
+    }
+    let q_len = query_set.len();
+    if bytes.len() < 3 {
+        let inter = usize::from(query_set.contains(name_lower));
+        let union = q_len + 1 - inter;
+        return if union == 0 {
+            1.0
+        } else {
+            inter as f64 / union as f64
+        };
+    }
+    let mut distinct = 0usize;
+    let mut intersection = 0usize;
+    for i in 0..=bytes.len() - 3 {
+        let trigram = &name_lower[i..i + 3];
+        let mut seen_before = false;
+        for j in 0..i {
+            if &name_lower[j..j + 3] == trigram {
+                seen_before = true;
+                break;
+            }
+        }
+        if seen_before {
+            continue;
+        }
+        distinct += 1;
+        if query_set.contains(trigram) {
+            intersection += 1;
+        }
+    }
+    let union = q_len + distinct - intersection;
+    if union == 0 {
+        1.0
+    } else {
+        intersection as f64 / union as f64
+    }
+}
+
 /// Port of `fuzzySearch` (`src/db/fuzzy.ts`): trigram candidates + Jaccard +
 /// Levenshtein re-ranking. Queries shorter than three characters use a LIKE
 /// candidate probe; the similarity and edit-distance gates are unchanged.
@@ -460,16 +557,11 @@ pub fn fuzzy_search(
         return Ok(Vec::new());
     }
 
-    let trigrams = generate_trigrams(query);
-    // Preserve insertion order (`Set` in TS) for deterministic MATCH strings.
-    let mut seen: HashSet<&str> = HashSet::with_capacity(trigrams.len());
-    let mut ordered_trigrams: Vec<&str> = Vec::with_capacity(trigrams.len());
-    for t in &trigrams {
-        if seen.insert(t.as_str()) {
-            ordered_trigrams.push(t.as_str());
-        }
-    }
     let query_lower = query.to_lowercase();
+    let query_char_count = query_lower.chars().count();
+    // Preserve insertion order (`Set` in TS) for deterministic MATCH strings.
+    let mut ordered_trigrams: Vec<&str> = Vec::with_capacity(query_char_count.max(1));
+    push_unique_trigrams(&query_lower, &mut ordered_trigrams);
     let query_trigram_set = trigram_set_lower(&query_lower);
 
     let filters = &options.filters;
@@ -491,6 +583,13 @@ pub fn fuzzy_search(
             filter_params.push(Value::Text(file_pattern_to_like(file_pattern)));
         }
     }
+    // `to_lowercase()` never shortens a string, so a name whose original
+    // character count already exceeds the edit-distance upper bound can never
+    // pass the length gate later. Narrow candidates before `LIMIT 200` so
+    // near-miss rows cannot crowd out real candidates.
+    let max_name_chars = (query_char_count as i64).saturating_add(options.max_edit_distance);
+    filter_conditions.push("length(s.name) <= ?".to_string());
+    filter_params.push(Value::Integer(max_name_chars));
     let where_extra = if filter_conditions.is_empty() {
         String::new()
     } else {
@@ -563,32 +662,34 @@ pub fn fuzzy_search(
         return Ok(Vec::new());
     }
 
-    let query_char_count = query_lower.chars().count();
+    let query_is_ascii = query_lower.is_ascii();
+    let query_chars: Vec<char> = query_lower.chars().collect();
+    let mut name_lower_buf = String::new();
+    let mut name_chars_buf: Vec<char> = Vec::new();
     let mut lev_prev = Vec::new();
     let mut lev_curr = Vec::new();
     let mut results: Vec<FuzzyMatch> = Vec::new();
     for (id, symbol_id_str, name, fqn, kind, file_id) in candidates {
-        let name_lower = name.to_lowercase();
-        let name_trigrams = trigram_set_lower(&name_lower);
-        let similarity = jaccard_similarity(&query_trigram_set, &name_trigrams);
+        lowercase_into(&name, &mut name_lower_buf);
+        let similarity = jaccard_against_query(&query_trigram_set, &name_lower_buf);
         if similarity < options.threshold {
             continue;
         }
-        let name_char_count = name_lower.chars().count();
+        let name_char_count = name_lower_buf.chars().count();
         if (query_char_count as i64 - name_char_count as i64).abs() > options.max_edit_distance {
             continue;
         }
-        let edit_distance = if query_lower.is_ascii() && name_lower.is_ascii() {
+        let edit_distance = if query_is_ascii && name_lower_buf.is_ascii() {
             levenshtein_rows(
                 query_lower.as_bytes(),
-                name_lower.as_bytes(),
+                name_lower_buf.as_bytes(),
                 &mut lev_prev,
                 &mut lev_curr,
             )
         } else {
-            let q_chars: Vec<char> = query_lower.chars().collect();
-            let n_chars: Vec<char> = name_lower.chars().collect();
-            levenshtein_rows(&q_chars, &n_chars, &mut lev_prev, &mut lev_curr)
+            name_chars_buf.clear();
+            name_chars_buf.extend(name_lower_buf.chars());
+            levenshtein_rows(&query_chars, &name_chars_buf, &mut lev_prev, &mut lev_curr)
         };
         if edit_distance > options.max_edit_distance {
             continue;
@@ -636,56 +737,84 @@ pub fn compute_pagerank(
         .map_err(TraceError::db)?;
     let edges = collect_rows(edge_iter)?;
 
-    let mut node_seen = HashSet::new();
-    let mut nodes: Vec<i64> = Vec::new();
-    let mut outgoing: HashMap<i64, Vec<i64>> = HashMap::new();
+    let mut node_index: HashMap<i64, usize> = HashMap::with_capacity(edges.len().min(1024));
+    let mut nodes: Vec<i64> = Vec::with_capacity(edges.len().min(1024));
+    let mut edge_indices: Vec<(usize, usize)> = Vec::with_capacity(edges.len());
     for (source, target) in edges {
-        if node_seen.insert(source) {
-            nodes.push(source);
-        }
-        if node_seen.insert(target) {
-            nodes.push(target);
-        }
-        outgoing.entry(source).or_default().push(target);
+        let source_idx = match node_index.get(&source) {
+            Some(idx) => *idx,
+            None => {
+                let idx = nodes.len();
+                nodes.push(source);
+                node_index.insert(source, idx);
+                idx
+            }
+        };
+        let target_idx = match node_index.get(&target) {
+            Some(idx) => *idx,
+            None => {
+                let idx = nodes.len();
+                nodes.push(target);
+                node_index.insert(target, idx);
+                idx
+            }
+        };
+        edge_indices.push((source_idx, target_idx));
     }
+    drop(node_index);
     let n = nodes.len();
     let mut scores: HashMap<i64, f64> = HashMap::with_capacity(n);
     if n == 0 {
         return Ok(scores);
     }
-    let initial = 1.0 / n as f64;
-    for node in &nodes {
-        scores.insert(*node, initial);
+
+    // CSR adjacency keeps the inner PageRank loop to flat vector indexing.
+    let mut offsets = vec![0usize; n + 1];
+    for (source_idx, _) in &edge_indices {
+        offsets[*source_idx + 1] += 1;
     }
+    for idx in 0..n {
+        offsets[idx + 1] += offsets[idx];
+    }
+    let mut cursor = offsets.clone();
+    let mut targets = vec![0usize; edge_indices.len()];
+    for (source_idx, target_idx) in &edge_indices {
+        let slot = cursor[*source_idx];
+        targets[slot] = *target_idx;
+        cursor[*source_idx] = slot + 1;
+    }
+
+    let initial = 1.0 / n as f64;
+    let mut dense_scores = vec![initial; n];
+    let mut next_scores = vec![0.0f64; n];
     let base = (1.0 - damping) / n as f64;
 
     for _ in 0..iterations {
-        let mut new_scores: HashMap<i64, f64> = HashMap::with_capacity(n);
-        for node in &nodes {
-            new_scores.insert(*node, base);
-        }
+        next_scores.fill(base);
         let mut sink_mass = 0.0f64;
-        for node in &nodes {
-            let score = *scores.get(node).unwrap_or(&0.0);
-            match outgoing.get(node) {
-                Some(targets) if !targets.is_empty() => {
-                    let share = score * damping / targets.len() as f64;
-                    for target in targets {
-                        *new_scores.entry(*target).or_insert(base) += share;
-                    }
+        for idx in 0..n {
+            let score = dense_scores[idx];
+            let start = offsets[idx];
+            let end = offsets[idx + 1];
+            if end > start {
+                let share = score * damping / (end - start) as f64;
+                for target in &targets[start..end] {
+                    next_scores[*target] += share;
                 }
-                _ => {
-                    sink_mass += score * damping;
-                }
+            } else {
+                sink_mass += score * damping;
             }
         }
         if sink_mass > 0.0 {
             let sink_share = sink_mass / n as f64;
-            for node in &nodes {
-                *new_scores.entry(*node).or_insert(base) += sink_share;
+            for value in &mut next_scores {
+                *value += sink_share;
             }
         }
-        scores = new_scores;
+        std::mem::swap(&mut dense_scores, &mut next_scores);
+    }
+    for (idx, node) in nodes.iter().enumerate() {
+        scores.insert(*node, dense_scores[idx]);
     }
     Ok(scores)
 }
@@ -1112,4 +1241,183 @@ pub fn first_symbol_of_file(conn: &Connection, file_id: i64) -> Result<Option<Sy
     stmt.query_row([file_id], |row| map_symbol_offset(row, 0))
         .optional()
         .map_err(TraceError::db)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{RawSymbol, Store};
+
+    fn insert_symbol(store: &Store, file_id: i64, name: &str) {
+        store
+            .insert_symbol(
+                file_id,
+                RawSymbol {
+                    symbol_id: Some(format!("src/f.ts::{name}#function")),
+                    name: name.into(),
+                    kind: "function".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn fuzzy_length_narrowing_keeps_valid_and_expanding_names() {
+        let store = Store::open_in_memory().unwrap();
+        let file_id = store
+            .insert_file("src/f.ts", Some("typescript"), None, None, None, None)
+            .unwrap();
+        insert_symbol(&store, file_id, "login");
+        insert_symbol(&store, file_id, "İstanbul");
+        insert_symbol(&store, file_id, "login_with_a_very_long_suffix_name");
+
+        // Trigram candidates share `log`/`ogi`/`gin`, but the long name fails
+        // the edit-distance length gate; the SQL prefilter must not drop the
+        // surviving matches or mis-handle lowercase expansion (İ -> i + dot).
+        let conn = store.connection();
+        let matches = fuzzy_search(
+            conn,
+            "logni",
+            &FuzzyOptions {
+                threshold: 0.2,
+                max_edit_distance: 3,
+                limit: 20,
+                filters: FuzzyFilters::default(),
+            },
+        )
+        .unwrap();
+        assert!(matches.iter().any(|m| m.name == "login"));
+        assert!(matches
+            .iter()
+            .all(|m| m.name != "login_with_a_very_long_suffix_name"));
+
+        let unicode = fuzzy_search(
+            conn,
+            "istanbul",
+            &FuzzyOptions {
+                threshold: 0.0,
+                max_edit_distance: 2,
+                limit: 20,
+                filters: FuzzyFilters::default(),
+            },
+        )
+        .unwrap();
+        let istanbul = unicode
+            .iter()
+            .find(|m| m.name == "İstanbul")
+            .expect("expanding lowercase name survives SQL length narrowing");
+        assert!(istanbul.edit_distance <= 2);
+    }
+
+    #[test]
+    fn jaccard_fast_path_matches_set_implementation() {
+        for (query, name) in [
+            ("login", "login"),
+            ("login", "logout"),
+            ("authservce", "AuthService"),
+            ("aaaa", "aaaaaa"),
+            ("xyz", "abc"),
+            ("ab", "abc"),
+        ] {
+            let query_lower = query.to_lowercase();
+            let name_lower = name.to_lowercase();
+            let query_set = trigram_set_lower(&query_lower);
+            let name_set = trigram_set_lower(&name_lower);
+            let expected = jaccard_similarity(&query_set, &name_set);
+            let actual = jaccard_against_query(&query_set, &name_lower);
+            assert!(
+                (actual - expected).abs() < f64::EPSILON,
+                "{query} vs {name}: {actual} != {expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn dense_pagerank_matches_hashmap_reference_on_sinks_and_cycles() {
+        let store = Store::open_in_memory().unwrap();
+        let file_id = store
+            .insert_file("src/g.ts", Some("typescript"), None, None, None, None)
+            .unwrap();
+        for name in ["a", "b", "c", "d"] {
+            store
+                .insert_symbol(
+                    file_id,
+                    RawSymbol {
+                        symbol_id: Some(format!("src/g.ts::{name}#function")),
+                        name: name.into(),
+                        kind: "function".into(),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        }
+        // a -> b, b -> c, c -> a (cycle) and d -> c (d has no outgoing sink).
+        for (src, dst) in [("a", "b"), ("b", "c"), ("c", "a"), ("d", "c")] {
+            store
+                .insert_edge(&trace_core::EdgeSpec::new(
+                    trace_core::NodeRef::Symbol(format!("src/g.ts::{src}#function")),
+                    trace_core::NodeRef::Symbol(format!("src/g.ts::{dst}#function")),
+                    "calls",
+                ))
+                .unwrap();
+        }
+        let conn = store.connection();
+        let dense = compute_pagerank(conn, 20, 0.85).unwrap();
+
+        // Legacy reference implementation (HashMap per iteration).
+        let mut stmt = conn
+            .prepare("SELECT source_node_id, target_node_id FROM edges WHERE resolved = 1")
+            .unwrap();
+        let edges: Vec<(i64, i64)> = stmt
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        let mut seen = HashSet::new();
+        let mut nodes = Vec::new();
+        let mut outgoing: HashMap<i64, Vec<i64>> = HashMap::new();
+        for (source, target) in edges {
+            if seen.insert(source) {
+                nodes.push(source);
+            }
+            if seen.insert(target) {
+                nodes.push(target);
+            }
+            outgoing.entry(source).or_default().push(target);
+        }
+        let n = nodes.len();
+        let mut scores: HashMap<i64, f64> = HashMap::new();
+        for node in &nodes {
+            scores.insert(*node, 1.0 / n as f64);
+        }
+        let base = (1.0 - 0.85) / n as f64;
+        for _ in 0..20 {
+            let mut new_scores: HashMap<i64, f64> = HashMap::new();
+            for node in &nodes {
+                new_scores.insert(*node, base);
+            }
+            let mut sink_mass = 0.0;
+            for node in &nodes {
+                let score = *scores.get(node).unwrap();
+                match outgoing.get(node) {
+                    Some(targets) if !targets.is_empty() => {
+                        let share = score * 0.85 / targets.len() as f64;
+                        for target in targets {
+                            *new_scores.entry(*target).or_insert(base) += share;
+                        }
+                    }
+                    _ => sink_mass += score * 0.85,
+                }
+            }
+            if sink_mass > 0.0 {
+                let sink_share = sink_mass / n as f64;
+                for node in &nodes {
+                    *new_scores.entry(*node).or_insert(base) += sink_share;
+                }
+            }
+            scores = new_scores;
+        }
+        assert_eq!(dense, scores);
+    }
 }
