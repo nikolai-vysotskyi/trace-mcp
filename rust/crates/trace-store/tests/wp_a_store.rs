@@ -1539,4 +1539,269 @@ fn utf16_offset_convention_at_store_boundary_and_migration() {
         .unwrap();
     assert_eq!(migrated.byte_start, expected_start_u16 as i64);
     assert_eq!(migrated.byte_end, expected_end_u16 as i64);
+    let converted_marker = format!("{}{}", trace_store::OFFSET_MIGRATION_MARKER_PREFIX, file_id);
+    let missing_marker = format!(
+        "{}{}",
+        trace_store::OFFSET_MIGRATION_MARKER_PREFIX,
+        missing_file
+    );
+    assert_eq!(
+        legacy
+            .get_repo_metadata(&converted_marker)
+            .unwrap()
+            .as_deref(),
+        Some("1")
+    );
+    assert!(legacy.get_repo_metadata(&missing_marker).unwrap().is_none());
+
+    // Retrying after a missing-file report skips already-converted files.
+    let report2 = legacy.migrate_utf8_offsets_to_utf16(root.path()).unwrap();
+    assert_eq!(report2.files_scanned, 1);
+    assert_eq!(report2.files_updated, 0);
+    assert_eq!(report2.symbols_updated, 0);
+    assert_eq!(report2.files_missing, 1);
+    assert_eq!(report2.errors.len(), 1);
+    let migrated_again = legacy
+        .get_symbol_by_symbol_id("src/unicode.ts::greet#function")
+        .unwrap()
+        .unwrap();
+    assert_eq!(migrated_again.byte_start, expected_start_u16 as i64);
+    assert_eq!(migrated_again.byte_end, expected_end_u16 as i64);
+
+    // Restoring the missing file lets the retry convert only that file.
+    let missing_source = "// 😀😀 abcdefghij\n";
+    fs::write(root.path().join("src/missing.ts"), missing_source).unwrap();
+    let expected_missing_start = utf8_byte_to_utf16_offset(missing_source, 5) as i64;
+    let expected_missing_end = utf8_byte_to_utf16_offset(missing_source, 10) as i64;
+    assert_ne!(expected_missing_start, 5);
+    assert_ne!(expected_missing_end, 10);
+    let report3 = legacy.migrate_utf8_offsets_to_utf16(root.path()).unwrap();
+    assert_eq!(report3.files_scanned, 1);
+    assert_eq!(report3.files_updated, 1);
+    assert_eq!(report3.symbols_updated, 1);
+    assert_eq!(report3.files_missing, 0);
+    assert!(report3.errors.is_empty());
+    let migrated_missing = legacy
+        .get_symbol_by_symbol_id("src/missing.ts::x#function")
+        .unwrap()
+        .unwrap();
+    assert_eq!(migrated_missing.byte_start, expected_missing_start);
+    assert_eq!(migrated_missing.byte_end, expected_missing_end);
+    assert_eq!(
+        legacy
+            .get_repo_metadata(&missing_marker)
+            .unwrap()
+            .as_deref(),
+        Some("1")
+    );
+
+    // Once every file is stamped, repeated runs are complete no-ops.
+    let report4 = legacy.migrate_utf8_offsets_to_utf16(root.path()).unwrap();
+    assert_eq!(report4.files_scanned, 0);
+    assert_eq!(report4.files_updated, 0);
+    assert_eq!(report4.symbols_updated, 0);
+    assert_eq!(report4.files_missing, 0);
+}
+
+#[test]
+fn resolve_file_mirrors_ts_normalization_and_absolute_rules() {
+    let store = Store::open_in_memory().unwrap();
+    let seed = |paths: &[&str]| {
+        for path in paths {
+            store
+                .insert_file(path, Some("php"), None, None, None, None)
+                .unwrap();
+        }
+    };
+    let path_of = |path: &str| store.resolve_file(path).unwrap().map(|f| f.path);
+
+    // Exact + normalized exact must win over ambiguous suffix candidates.
+    seed(&["app/Models/City.php", "sub/app/Models/City.php"]);
+    assert_eq!(
+        path_of("app/Models/City.php").as_deref(),
+        Some("app/Models/City.php")
+    );
+    assert_eq!(
+        path_of("./app/Models/City.php").as_deref(),
+        Some("app/Models/City.php")
+    );
+    assert_eq!(
+        path_of("/app/Models/City.php").as_deref(),
+        Some("app/Models/City.php")
+    );
+
+    // Unique suffix resolution.
+    let unique = Store::open_in_memory().unwrap();
+    unique
+        .insert_file(
+            "thewed-laravel/app/Http/Controllers/SitemapController.php",
+            Some("php"),
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+    unique
+        .insert_file("other/Readme.php", Some("php"), None, None, None, None)
+        .unwrap();
+    assert_eq!(
+        unique
+            .resolve_file("app/Http/Controllers/SitemapController.php")
+            .unwrap()
+            .map(|f| f.path),
+        Some("thewed-laravel/app/Http/Controllers/SitemapController.php".into())
+    );
+    assert_eq!(
+        unique
+            .resolve_file("/work/thewed-laravel/app/Http/Controllers/SitemapController.php")
+            .unwrap()
+            .map(|f| f.path),
+        Some("thewed-laravel/app/Http/Controllers/SitemapController.php".into())
+    );
+
+    // Ambiguous suffixes are not guessed.
+    let ambiguous = Store::open_in_memory().unwrap();
+    for path in ["a/app/Models/City.php", "b/app/Models/City.php"] {
+        ambiguous
+            .insert_file(path, Some("php"), None, None, None, None)
+            .unwrap();
+    }
+    assert!(ambiguous
+        .resolve_file("app/Models/City.php")
+        .unwrap()
+        .is_none());
+
+    // LIKE wildcards in the query stay literal.
+    let wildcard = Store::open_in_memory().unwrap();
+    for path in ["app/Models/City.php", "app/Models/Town.php"] {
+        wildcard
+            .insert_file(path, Some("php"), None, None, None, None)
+            .unwrap();
+    }
+    assert!(wildcard.resolve_file("app/Models/%.php").unwrap().is_none());
+    assert!(wildcard
+        .resolve_file("app/Models/Cit_.php")
+        .unwrap()
+        .is_none());
+
+    // Absolute paths walk tails longest-first, and Windows drive spellings
+    // count as absolute.
+    let absolute = Store::open_in_memory().unwrap();
+    for path in ["src/auth.ts", "sub/src/auth.ts"] {
+        absolute
+            .insert_file(path, Some("typescript"), None, None, None, None)
+            .unwrap();
+    }
+    assert_eq!(
+        absolute
+            .resolve_file("/proj/src/auth.ts")
+            .unwrap()
+            .map(|f| f.path),
+        Some("src/auth.ts".into())
+    );
+    assert_eq!(
+        absolute
+            .resolve_file("/x/sub/src/auth.ts")
+            .unwrap()
+            .map(|f| f.path),
+        Some("sub/src/auth.ts".into())
+    );
+
+    let windows = Store::open_in_memory().unwrap();
+    windows
+        .insert_file("src/foo.ts", Some("typescript"), None, None, None, None)
+        .unwrap();
+    assert_eq!(
+        windows
+            .resolve_file("C:\\work\\src\\foo.ts")
+            .unwrap()
+            .map(|f| f.path),
+        Some("src/foo.ts".into())
+    );
+    assert_eq!(
+        windows
+            .resolve_file("C:/work/src/foo.ts")
+            .unwrap()
+            .map(|f| f.path),
+        Some("src/foo.ts".into())
+    );
+    assert_eq!(
+        windows
+            .resolve_file("\\work\\src\\foo.ts")
+            .unwrap()
+            .map(|f| f.path),
+        Some("src/foo.ts".into())
+    );
+    assert!(windows
+        .resolve_file("/proj/src/ghost.ts")
+        .unwrap()
+        .is_none());
+}
+
+#[test]
+fn delete_symbols_by_file_cleans_vec_rows_for_multiple_symbols() {
+    let store = Store::open_in_memory().unwrap();
+    // Stub of the optional sqlite-vec virtual table (v37 DBs may carry it).
+    store
+        .connection()
+        .execute_batch("CREATE TABLE vec_symbol_embeddings (symbol_id INTEGER PRIMARY KEY)")
+        .unwrap();
+    let file_a = store
+        .insert_file("src/a.ts", Some("typescript"), None, None, None, None)
+        .unwrap();
+    let file_b = store
+        .insert_file("src/b.ts", Some("typescript"), None, None, None, None)
+        .unwrap();
+    let mut a_ids = Vec::new();
+    for index in 0..3 {
+        let id = store
+            .insert_symbol(
+                file_a,
+                RawSymbol {
+                    symbol_id: Some(format!("src/a.ts::fn{index}#function")),
+                    name: format!("fn{index}"),
+                    kind: "function".into(),
+                    byte_start: Some(0),
+                    byte_end: Some(10),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        a_ids.push(id);
+    }
+    let b_id = store
+        .insert_symbol(
+            file_b,
+            RawSymbol {
+                symbol_id: Some("src/b.ts::keep#function".into()),
+                name: "keep".into(),
+                kind: "function".into(),
+                byte_start: Some(0),
+                byte_end: Some(10),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    for id in a_ids.iter().chain(std::iter::once(&b_id)) {
+        store
+            .connection()
+            .execute(
+                "INSERT INTO vec_symbol_embeddings (symbol_id) VALUES (?1)",
+                [id],
+            )
+            .unwrap();
+    }
+
+    store.delete_symbols_by_file(file_a).unwrap();
+
+    let remaining: Vec<i64> = {
+        let mut stmt = store
+            .connection()
+            .prepare("SELECT symbol_id FROM vec_symbol_embeddings ORDER BY symbol_id")
+            .unwrap();
+        let rows = stmt.query_map([], |row| row.get(0)).unwrap();
+        rows.map(|row| row.unwrap()).collect()
+    };
+    assert_eq!(remaining, vec![b_id]);
 }

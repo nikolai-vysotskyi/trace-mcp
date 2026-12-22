@@ -219,9 +219,10 @@ retargeting, instruction verbosity.
   `persist_extracted_file_with_source`), and converts back when slicing source
   (`utf16_slice`, `slice_symbol_source`, used by `get_symbol`). ASCII is
   identity. For early Rust-written DBs carrying raw UTF-8 byte offsets,
-  `Store::migrate_utf8_offsets_to_utf16(root)` is a documented one-shot
-  re-interpretation migration (reads indexed files from disk; reports missing
-  files; must not be run twice). TS-written DBs need no migration.
+  `Store::migrate_utf8_offsets_to_utf16(root)` reinterprets indexed files from
+  disk and records a per-file `repo_metadata` marker in the same transaction,
+  so retries after missing files are safe and already-converted files are
+  skipped. TS-written DBs need no migration.
 - Per-project DB path matches `getDbPath`: `<data_dir>/index/<projectName>-<projectHash>.db`
   where `projectHash = sha256(absPath)[..12]` and `projectName` is the
   sanitized basename. `<data_dir>` = `$TRACE_MCP_DATA_DIR` → `$TRACE_MCP_HOME`
@@ -342,7 +343,8 @@ caller requests them):
   cross-file callees are left unresolved; `imports` edges only resolve
   relative TS/JS specifiers (PHP namespaces and path aliases are future WP-E).
 - Byte offset convention is UTF-16 code units for both runtimes (see §4.3);
-  early Rust DBs can run `Store::migrate_utf8_offsets_to_utf16(root)` once.
+  early Rust DBs can run the idempotent
+  `Store::migrate_utf8_offsets_to_utf16(root)` migration.
 - No HTTP daemon, no project registry, no shared index across stdio sessions
   beyond SQLite WAL locking (each `trace serve` opens its own connection; a
   concurrent `trace index` write may fail after the 5 s busy timeout).

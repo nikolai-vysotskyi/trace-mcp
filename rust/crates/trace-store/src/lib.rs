@@ -17,7 +17,7 @@ pub mod verify;
 pub use offset::{
     convert_extracted_offsets_to_utf16, convert_symbol_offsets_to_utf16, slice_symbol_source,
     slice_utf16_source, utf16_offset_to_utf8_byte, utf16_slice, utf8_byte_to_utf16_offset,
-    OffsetMigrationReport,
+    utf8_to_utf16_offset_map, OffsetMigrationReport, OFFSET_MIGRATION_MARKER_PREFIX,
 };
 pub use repair::{
     is_corrupt_db_error, is_foreign_key_violation, is_sqlite_busy_error, repair_index, RepairMode,

@@ -26,17 +26,26 @@
 //! `Store::migrate_utf8_offsets_to_utf16(root)` walks the indexed files from
 //! disk and reinterprets stored offsets as UTF-8 byte positions, rewriting
 //! them to UTF-16 code units (only files present on disk can be converted;
-//! missing files are reported). Do not run it twice. TS-written DBs are
-//! already UTF-16 and need no migration.
+//! missing files are reported). Each successfully processed file is stamped in
+//! `repo_metadata` inside the same transaction (`OFFSET_MIGRATION_MARKER_PREFIX`
+//! followed by the file id), so retrying after a partial/missing-file run
+//! skips files that were already converted and only processes the remaining
+//! ones. TS-written DBs are already UTF-16 and need no migration.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 
 use trace_core::{ExtractedFile, ExtractedSymbol, Result, TraceError};
 
 use crate::store::Store;
 use crate::util::table_exists;
+
+/// `repo_metadata` key prefix marking a file whose symbol offsets have been
+/// migrated from legacy Rust UTF-8 byte offsets to schema-v37 UTF-16 units.
+pub const OFFSET_MIGRATION_MARKER_PREFIX: &str = "offset_migration.utf8_to_utf16.file:";
 
 /// Convert a UTF-8 byte offset into a UTF-16 code-unit offset.
 ///
@@ -61,6 +70,45 @@ pub fn utf8_byte_to_utf16_offset(text: &str, byte_offset: usize) -> usize {
         utf16_units += ch.len_utf16();
     }
     utf16_units
+}
+
+/// Convert a set of UTF-8 byte offsets into UTF-16 code units in one pass over
+/// `text`. Offsets are sorted/deduped and mapped while scanning characters
+/// once, so persisting a file with thousands of symbols is O(text + symbols)
+/// instead of rescanning the prefix per symbol. Offsets inside a multi-byte
+/// character map to that character's start; offsets past the end clamp.
+pub fn utf8_to_utf16_offset_map<I>(text: &str, offsets: I) -> HashMap<usize, usize>
+where
+    I: IntoIterator<Item = usize>,
+{
+    let mut targets: Vec<usize> = offsets.into_iter().collect();
+    targets.sort_unstable();
+    targets.dedup();
+    let mut map = HashMap::with_capacity(targets.len());
+    let mut next = 0usize;
+    let mut utf8_seen = 0usize;
+    let mut utf16_units = 0usize;
+    for ch in text.chars() {
+        let next_utf8 = utf8_seen + ch.len_utf8();
+        while next < targets.len() && targets[next] < next_utf8 {
+            map.insert(targets[next], utf16_units);
+            next += 1;
+        }
+        utf8_seen = next_utf8;
+        utf16_units += ch.len_utf16();
+        if next < targets.len() && targets[next] == utf8_seen {
+            map.insert(utf8_seen, utf16_units);
+            next += 1;
+        }
+        if next >= targets.len() {
+            break;
+        }
+    }
+    while next < targets.len() {
+        map.insert(targets[next], utf16_units);
+        next += 1;
+    }
+    map
 }
 
 /// Convert a UTF-16 code-unit offset into a UTF-8 byte offset.
@@ -206,6 +254,14 @@ impl Store {
         if !table_exists(self.connection(), "symbols")? {
             return Ok(OffsetMigrationReport::default());
         }
+        if !table_exists(self.connection(), "repo_metadata")? {
+            self.connection()
+                .execute_batch(
+                    "CREATE TABLE IF NOT EXISTS repo_metadata (\
+                     key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+                )
+                .map_err(TraceError::db)?;
+        }
         let files: Vec<(i64, String)> = {
             let mut stmt = self
                 .connection()
@@ -227,6 +283,18 @@ impl Store {
             .unchecked_transaction()
             .map_err(TraceError::db)?;
         for (file_id, rel_path) in files {
+            let marker_key = format!("{OFFSET_MIGRATION_MARKER_PREFIX}{file_id}");
+            let already_converted: Option<String> = tx
+                .query_row(
+                    "SELECT value FROM repo_metadata WHERE key = ?1",
+                    [&marker_key],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(TraceError::db)?;
+            if already_converted.is_some() {
+                continue;
+            }
             report.files_scanned += 1;
             let abs = root.join(&rel_path);
             let text = match std::fs::read_to_string(&abs) {
@@ -250,10 +318,18 @@ impl Store {
                 }
                 out
             };
+            let offset_map = utf8_to_utf16_offset_map(
+                &text,
+                symbols
+                    .iter()
+                    .flat_map(|&(_, start, end)| [start.max(0) as usize, end.max(0) as usize]),
+            );
             let mut file_changed = false;
             for (symbol_db_id, start, end) in symbols {
-                let new_start = utf8_byte_to_utf16_offset(&text, start.max(0) as usize) as i64;
-                let new_end = utf8_byte_to_utf16_offset(&text, end.max(0) as usize) as i64;
+                let old_start = start.max(0) as usize;
+                let old_end = end.max(0) as usize;
+                let new_start = *offset_map.get(&old_start).unwrap_or(&old_start) as i64;
+                let new_end = *offset_map.get(&old_end).unwrap_or(&old_end) as i64;
                 if new_start != start || new_end != end {
                     tx.execute(
                         "UPDATE symbols SET byte_start = ?1, byte_end = ?2 WHERE id = ?3",
@@ -267,6 +343,13 @@ impl Store {
             if file_changed {
                 report.files_updated += 1;
             }
+            // Stamp the file inside the same transaction as its offset rewrite
+            // so retries never reinterpret already-converted UTF-16 values.
+            tx.execute(
+                "INSERT OR REPLACE INTO repo_metadata (key, value) VALUES (?1, '1')",
+                [&marker_key],
+            )
+            .map_err(TraceError::db)?;
         }
         tx.commit().map_err(TraceError::db)?;
         Ok(report)
@@ -315,6 +398,21 @@ mod tests {
         assert_eq!(sliced, "function greet() {");
         let extended = slice_symbol_source(text, start_u16 as i64, end_u16 as i64);
         assert!(extended.starts_with("export async function greet()"));
+    }
+
+    #[test]
+    fn offset_map_matches_scalar_and_handles_unsorted_duplicates() {
+        let text = "aé😀b中文c\nfunction f() {}\n";
+        let mut offsets: Vec<usize> = (0..=text.len()).rev().collect();
+        offsets.extend([0, text.len(), 2, 2, 3, 7]);
+        let map = utf8_to_utf16_offset_map(text, offsets);
+        for offset in 0..=text.len() {
+            assert_eq!(
+                map.get(&offset).copied(),
+                Some(utf8_byte_to_utf16_offset(text, offset)),
+                "offset {offset}"
+            );
+        }
     }
 
     #[test]

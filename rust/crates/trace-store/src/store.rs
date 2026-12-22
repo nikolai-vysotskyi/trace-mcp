@@ -21,7 +21,7 @@ use trace_core::{
     TraceError,
 };
 
-use crate::offset::utf8_byte_to_utf16_offset;
+use crate::offset::utf8_to_utf16_offset_map;
 use crate::repositories::delete_entities_by_file as delete_entities_for_file;
 use crate::repositories::symbol_heritage::sync_symbol_heritage;
 use crate::schema;
@@ -328,12 +328,15 @@ impl Store {
     }
 
     /// Exact path lookup, then unique suffix match, then longest-tail match
-    /// for absolute paths. Mirrors TS `FileRepository.resolveFile`.
+    /// for absolute paths. Mirrors TS `FileRepository.resolveFile`: strips an
+    /// optional leading `./` or single leading `/`, treats `/`, `\` and
+    /// Windows drive spellings (`C:\...`, `C:/...`) as absolute, and tries
+    /// longest-tail-first exact/suffix probes.
     pub fn resolve_file(&self, path: &str) -> Result<Option<FileRow>> {
         if let Some(exact) = self.get_file_by_path(path)? {
             return Ok(Some(exact));
         }
-        let normalized = path.strip_prefix("./").unwrap_or(path);
+        let normalized = strip_leading_dot_or_slash(path);
         if normalized.is_empty() {
             return Ok(None);
         }
@@ -345,7 +348,7 @@ impl Store {
         if let Some(hit) = self.resolve_suffix_unique(normalized)? {
             return Ok(Some(hit));
         }
-        if path.starts_with('/') || path.starts_with('\\') {
+        if is_absolute_path_like(path) {
             let segments: Vec<&str> = normalized
                 .split(['/', '\\'])
                 .filter(|s| !s.is_empty())
@@ -780,6 +783,18 @@ impl Store {
         conn.execute("DELETE FROM symbols WHERE file_id = ?1", [file_id])
             .map_err(TraceError::db)?;
 
+        // Precompute UTF-8 -> UTF-16 offsets once per file (sorted single
+        // scan) instead of rescanning the source prefix for every symbol.
+        let offset_map = source.map(|text| {
+            utf8_to_utf16_offset_map(
+                text,
+                extracted
+                    .symbols
+                    .iter()
+                    .flat_map(|sym| [sym.byte_start, sym.byte_end]),
+            )
+        });
+
         let mut inserted: Vec<Option<i64>> = Vec::with_capacity(extracted.symbols.len());
         let mut fresh_ids: HashMap<String, i64> = HashMap::with_capacity(extracted.symbols.len());
         {
@@ -797,10 +812,10 @@ impl Store {
                     .filter(|p| *p < idx)
                     .and_then(|p| inserted.get(p).copied().flatten());
                 let metadata = sym.metadata.as_ref().map(|value| value.to_string());
-                let (start, end) = match source {
-                    Some(text) => (
-                        utf8_byte_to_utf16_offset(text, sym.byte_start) as i64,
-                        utf8_byte_to_utf16_offset(text, sym.byte_end) as i64,
+                let (start, end) = match &offset_map {
+                    Some(map) => (
+                        *map.get(&sym.byte_start).unwrap_or(&sym.byte_start) as i64,
+                        *map.get(&sym.byte_end).unwrap_or(&sym.byte_end) as i64,
                     ),
                     None => (sym.byte_start as i64, sym.byte_end as i64),
                 };
@@ -1637,15 +1652,38 @@ fn delete_symbols_by_file_conn(conn: &Connection, file_id: i64) -> Result<()> {
                 let sql = format!(
                     "DELETE FROM vec_symbol_embeddings WHERE symbol_id IN ({placeholders})"
                 );
-                let mut stmt = conn.prepare(&sql)?;
-                for id in chunk {
-                    stmt.execute([id])?;
-                }
+                conn.execute(&sql, params_from_iter(chunk.iter()))?;
             }
             Ok(())
         })();
     }
     Ok(())
+}
+
+fn strip_leading_dot_or_slash(path: &str) -> &str {
+    // Mirrors TS `path.replace(/^\.?\//, '')`.
+    if let Some(rest) = path.strip_prefix("./") {
+        rest
+    } else if let Some(rest) = path.strip_prefix('/') {
+        rest
+    } else {
+        path
+    }
+}
+
+fn is_absolute_path_like(path: &str) -> bool {
+    // Mirrors TS `isAbsolutePathLike`: /^([A-Za-z]:)?[\\/]/.
+    let bytes = path.as_bytes();
+    if bytes.is_empty() {
+        return false;
+    }
+    if matches!(bytes[0], b'/' | b'\\') {
+        return true;
+    }
+    bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'/' | b'\\')
 }
 
 fn collect_rows<T>(rows: impl Iterator<Item = rusqlite::Result<T>>) -> Result<Vec<T>> {
