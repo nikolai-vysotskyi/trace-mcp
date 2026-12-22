@@ -17,7 +17,7 @@ pr_context:
   data: docs/_data/pr_context_bench.json
   prereg: docs/perf/prereg-pr-context.md
   page: /pr-context-benchmark.html
-  historical: true # measured at 3.9.0, published from 3.17.1 — re-measure to clear
+  historical: false # re-measured at 3.48.1 (2026-12-22)
 
 response_tokens:
   title: Tool response token cost

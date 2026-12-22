@@ -180,9 +180,9 @@ partial body loss, not just total loss — see the [preregistration's release
 gate section]({{ '/perf/prereg-pr-quality/' | relative_url }}#release-gate-tra-1100).
 
 **And once it measured something, it failed.** Under the corrected definition
-the trace arm reads {{ site.data.pr_context_bench.trace_changed_symbol_readable }}
+the trace arm reads 71%
 against the naive arm's
-{{ site.data.pr_context_bench.baseline_changed_symbol_readable }}: 98 of 338
+100%: 98 of 338
 changed symbols across the corpus arrive without their bodies. That misses a
 [preregistered quality floor]({{ '/perf/prereg-pr-context/' | relative_url }}),
 which now publishes as MISSED.
