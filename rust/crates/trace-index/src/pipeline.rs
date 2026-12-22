@@ -955,16 +955,18 @@ fn resolve_edges_with_scratch(
     // `clear_integration_entities`; for every other file that call is a
     // 12-statement no-op. Files persisted below with new entities are added to
     // `entity_files` so later duplicate entries in `pending` still clear them.
+    // `routes.file_id` and `orm_associations.file_id` are nullable in v37;
+    // NULL-file rows belong to no file and must not enter `entity_files`.
     {
         let mut stmt = store
             .connection()
             .prepare_cached(
-                "SELECT file_id FROM routes \
-                 UNION SELECT file_id FROM components \
-                 UNION SELECT file_id FROM migrations \
-                 UNION SELECT file_id FROM orm_models \
-                 UNION SELECT file_id FROM rn_screens \
-                 UNION SELECT file_id FROM orm_associations",
+                "SELECT file_id FROM routes WHERE file_id IS NOT NULL \
+                 UNION SELECT file_id FROM components WHERE file_id IS NOT NULL \
+                 UNION SELECT file_id FROM migrations WHERE file_id IS NOT NULL \
+                 UNION SELECT file_id FROM orm_models WHERE file_id IS NOT NULL \
+                 UNION SELECT file_id FROM rn_screens WHERE file_id IS NOT NULL \
+                 UNION SELECT file_id FROM orm_associations WHERE file_id IS NOT NULL",
             )
             .map_err(TraceError::db)?;
         let rows = stmt
@@ -1842,6 +1844,94 @@ mod tests {
         let out_opt = resolve_edges(&opt_store, &pending, &root).unwrap();
         assert_eq!(out_opt, out_ref);
         assert_eq!(dump_state(&opt_store), dump_state(&ref_store));
+    }
+
+    #[test]
+    fn resolve_edges_ignores_null_file_id_entity_rows() {
+        let tmp = trace_testkit::TempDir::new("resolve-null-file-id");
+        let root = tmp.path().to_path_buf();
+        let seed_dir = tmp.path().join("seed");
+        std::fs::create_dir_all(&seed_dir).unwrap();
+        let seed_path = seed_dir.join("seed.db");
+        let (seed_store, pending) = seed_store(&seed_path, true);
+
+        // Source model owned by a non-pending file so FK ON DELETE CASCADE does
+        // not remove the association when pending files are re-persisted.
+        seed_store
+            .connection()
+            .execute(
+                "INSERT INTO orm_models (file_id, name, orm) \
+                 SELECT id, 'UntouchedModel', 'typeorm' FROM files \
+                 WHERE path = 'src/untouched.ts'",
+                [],
+            )
+            .unwrap();
+        let source_model_id: i64 = seed_store.connection().last_insert_rowid();
+        // Nullable file_id columns (schema v37): Store::insert_orm_association
+        // supports file_id = None and routes.file_id is also nullable.
+        seed_store
+            .insert_orm_association(
+                source_model_id,
+                None,
+                "NullFileAssocTarget",
+                "many-to-one",
+                None,
+                None,
+                Some(12),
+            )
+            .unwrap();
+        seed_store
+            .connection()
+            .execute(
+                "INSERT INTO routes (method, uri, file_id) VALUES ('GET', '/null-file-route', NULL)",
+                [],
+            )
+            .unwrap();
+        seed_store
+            .connection()
+            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+            .unwrap();
+        drop(seed_store);
+
+        let (ref_store, opt_store) = open_clones(&seed_path, &tmp.path().join("clone"));
+        for store in [&opt_store, &ref_store] {
+            let null_assocs: i64 = store
+                .connection()
+                .query_row(
+                    "SELECT COUNT(*) FROM orm_associations WHERE file_id IS NULL",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(null_assocs, 1, "precondition: NULL file_id row seeded");
+        }
+
+        // Non-empty pending batch against a DB holding NULL file_id entity rows
+        // must succeed and leave those NULL rows untouched, matching reference.
+        let out_opt = resolve_edges(&opt_store, &pending, &root).unwrap();
+        let out_ref = reference_resolve_edges(&ref_store, &pending, &root).unwrap();
+        assert_eq!(out_opt, out_ref);
+        assert_eq!(dump_state(&opt_store), dump_state(&ref_store));
+        for store in [&opt_store, &ref_store] {
+            let null_assocs: i64 = store
+                .connection()
+                .query_row(
+                    "SELECT COUNT(*) FROM orm_associations WHERE file_id IS NULL",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(null_assocs, 1);
+            let null_routes: i64 = store
+                .connection()
+                .query_row(
+                    "SELECT COUNT(*) FROM routes WHERE file_id IS NULL",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(null_routes, 1);
+        }
     }
 
     #[test]
