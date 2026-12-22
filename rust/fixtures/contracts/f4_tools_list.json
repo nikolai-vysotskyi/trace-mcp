@@ -1,0 +1,1372 @@
+[
+  {
+    "description": "Build a component render tree starting from a given .vue file. Use to visualize parent-child component hierarchy. Read-only. Returns JSON: { root, children: [{ component, props, slots, depth }], totalComponents }.",
+    "inputSchema": {
+      "properties": {
+        "component_path": {
+          "description": "Relative path to the root .vue file",
+          "maxLength": 512,
+          "type": "string"
+        },
+        "depth": {
+          "description": "Max tree depth (default 3)",
+          "maximum": 20,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "token_budget": {
+          "description": "Max tokens for the tree (default 8000)",
+          "maximum": 100000,
+          "minimum": 100,
+          "type": "integer"
+        }
+      },
+      "required": ["component_path"],
+      "type": "object"
+    },
+    "name": "get_component_tree"
+  },
+  {
+    "description": "Trace request flow for a URL+method: route → middleware → controller → service (Laravel/Express/NestJS/Fastify/Hono/tRPC/FastAPI/Flask/DRF). Use to understand how a request is handled end-to-end. For middleware-only analysis use get_middleware_chain instead. Read-only. Returns JSON: { route, steps: [{ type, symbol_id, name, file }] }.",
+    "inputSchema": {
+      "properties": {
+        "method": {
+          "description": "HTTP method (default GET)",
+          "maxLength": 64,
+          "type": "string"
+        },
+        "url": {
+          "description": "Route URL (e.g. /api/users)",
+          "maxLength": 512,
+          "type": "string"
+        }
+      },
+      "required": ["url"],
+      "type": "object"
+    },
+    "name": "get_request_flow"
+  },
+  {
+    "description": "Trace middleware chain for a route URL (Express/NestJS/FastAPI/Flask). Use when you only need the middleware stack, not the full request flow. For full route→controller→service flow use get_request_flow instead. Read-only. Returns JSON: { url, middlewares: [{ name, file, order }] }.",
+    "inputSchema": {
+      "properties": {
+        "url": {
+          "description": "Route URL to trace middleware for",
+          "maxLength": 512,
+          "type": "string"
+        }
+      },
+      "required": ["url"],
+      "type": "object"
+    },
+    "name": "get_middleware_chain"
+  },
+  {
+    "description": "Build NestJS module dependency graph (module -> imports -> controllers -> providers -> exports). Use to understand NestJS module structure and DI wiring. For provider-level DI tree use get_di_tree instead. Read-only. Returns JSON: { module, imports, controllers, providers, exports, edges }.",
+    "inputSchema": {
+      "properties": {
+        "module_name": {
+          "description": "NestJS module class name (e.g. AppModule)",
+          "maxLength": 256,
+          "type": "string"
+        }
+      },
+      "required": ["module_name"],
+      "type": "object"
+    },
+    "name": "get_module_graph"
+  },
+  {
+    "description": "Trace NestJS dependency injection tree (what a service injects + who injects it). Use to understand DI wiring for a specific provider. For module-level graph use get_module_graph instead. Read-only. Returns JSON: { service, injects: [{ name, kind }], injected_by: [{ name, kind }] }.",
+    "inputSchema": {
+      "properties": {
+        "service_name": {
+          "description": "NestJS service/provider class name",
+          "maxLength": 256,
+          "type": "string"
+        }
+      },
+      "required": ["service_name"],
+      "type": "object"
+    },
+    "name": "get_di_tree"
+  },
+  {
+    "description": "Build React Native navigation tree from screens, navigators, and deep links. Use to understand app navigation structure. For details on a specific screen use get_screen_context instead. Read-only. Returns JSON: { navigators, screens, deepLinks, edges }.",
+    "inputSchema": {
+      "properties": {},
+      "type": "object"
+    },
+    "name": "get_navigation_graph"
+  },
+  {
+    "description": "Get full context for a React Native screen: navigator, navigation edges, deep link, platform variants, native modules. Use to understand a specific screen before modifying it. For the full navigation tree use get_navigation_graph instead. Read-only. Returns JSON: { screen, navigator, deepLink, platformVariants, nativeModules, navigationEdges }.",
+    "inputSchema": {
+      "properties": {
+        "screen_name": {
+          "description": "Screen name (e.g. ProfileScreen or Profile)",
+          "maxLength": 256,
+          "type": "string"
+        }
+      },
+      "required": ["screen_name"],
+      "type": "object"
+    },
+    "name": "get_screen_context"
+  },
+  {
+    "description": "Get full model context: relationships, schema, and metadata (Eloquent/Mongoose/Sequelize/SQLAlchemy/Prisma/TypeORM/Drizzle). Use to understand a specific ORM model. For raw table schema without ORM context use get_schema instead. Read-only. Returns JSON: { model, table, relationships: [{ type, related, foreignKey }], fields, metadata }.",
+    "inputSchema": {
+      "properties": {
+        "model_name": {
+          "description": "Model class name (e.g. User, Post)",
+          "maxLength": 256,
+          "type": "string"
+        }
+      },
+      "required": ["model_name"],
+      "type": "object"
+    },
+    "name": "get_model_context"
+  },
+  {
+    "description": "Get database schema reconstructed from migrations or ORM model definitions. Use to understand table structure. For ORM-level context with relationships use get_model_context instead. Read-only. Returns JSON: { tables: [{ name, columns: [{ name, type, nullable, default }], indexes }] }.",
+    "inputSchema": {
+      "properties": {
+        "table_name": {
+          "description": "Table/collection/model name (omit for all)",
+          "maxLength": 256,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "get_schema"
+  },
+  {
+    "description": "Get event/signal/task dispatch graph (Laravel events, Django signals, NestJS events, Celery tasks, Socket.io events). Use to understand event-driven architecture and trace event producers/consumers. Read-only. Returns JSON: { events: [{ name, dispatchers, listeners, file }] }.",
+    "inputSchema": {
+      "properties": {
+        "event_name": {
+          "description": "Filter to a specific event class name",
+          "maxLength": 256,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "get_event_graph"
+  },
+  {
+    "description": "Find all references to a symbol or file (imports, calls, renders, dispatches). Use instead of Grep for symbol usages — semantic, not text matches. For raw text use search_text; for a bidirectional call graph use get_call_graph. Weakly-grounded `text_matched` edges into a name-colliding target are dropped by default (phantom god-node filter); `include_ambiguous_text_matched: true` keeps them. Read-only. Returns JSON: { references: [{ edge_type, resolution_tier, file, symbol }], total, truncated?, ambiguous_filtered? } — page caps at 50, `total` counts all.",
+    "inputSchema": {
+      "properties": {
+        "detail_level": {
+          "description": "Output verbosity. \"minimal\" saves ~40-60% tokens (drops scores, fqn, signatures, summaries). Use to pick a candidate before get_symbol. Default: \"default\".",
+          "enum": ["minimal", "default", "full"],
+          "type": "string"
+        },
+        "file_path": {
+          "description": "File path to find references for",
+          "maxLength": 512,
+          "type": "string"
+        },
+        "fqn": {
+          "description": "Fully qualified name to find references for",
+          "maxLength": 512,
+          "type": "string"
+        },
+        "include_ambiguous_text_matched": {
+          "description": "Keep text_matched edges whose target name collides with >=3 other symbols (default false — they produce phantom god-nodes).",
+          "type": "boolean"
+        },
+        "limit": {
+          "description": "Max references returned (default 50).",
+          "maximum": 1000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "symbol_id": {
+          "description": "Symbol ID to find references for",
+          "maxLength": 512,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "find_usages"
+  },
+  {
+    "description": "Build a bidirectional call graph centered on a symbol (who calls it + what it calls). Each branch keeps its direction: depth 2 = callers of callers, callees of callees. Use to understand control flow through a function. For flat list of all references use find_usages instead. Read-only. Returns JSON: { root: { symbol_id, name, calls: [...], called_by: [...] } }.",
+    "inputSchema": {
+      "properties": {
+        "depth": {
+          "description": "Traversal depth on each side (default 2)",
+          "maximum": 20,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "fqn": {
+          "description": "Fully qualified name to center the graph on",
+          "maxLength": 512,
+          "type": "string"
+        },
+        "symbol_id": {
+          "description": "Symbol ID to center the graph on",
+          "maxLength": 512,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "get_call_graph"
+  },
+  {
+    "description": "Find test files/functions covering a given symbol or file. Understands test-to-source mapping, not just filename conventions. With symbol_id/fqn, narrows to tests that actually exercise it (direct_invocation, import_and_call, or text_match confidence tiers; default min_confidence is import_and_call). For project-wide coverage gaps use get_untested_symbols instead. Read-only. Returns JSON: { tests: [{ test_file, symbol_id, test_name, line, edge_type, confidence }], total, symbol_filtered?, fell_back_to_file_level? }.",
+    "inputSchema": {
+      "properties": {
+        "file_path": {
+          "description": "File path to find tests for",
+          "maxLength": 512,
+          "type": "string"
+        },
+        "fqn": {
+          "description": "Fully qualified name to find tests for",
+          "maxLength": 512,
+          "type": "string"
+        },
+        "min_confidence": {
+          "description": "Minimum confidence when narrowing by symbol_id/fqn. Default: import_and_call. Ignored in file-level mode.",
+          "enum": ["text_match", "import_and_call", "direct_invocation"],
+          "type": "string"
+        },
+        "symbol_id": {
+          "description": "Symbol ID to find tests for",
+          "maxLength": 512,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "get_tests_for"
+  },
+  {
+    "description": "Get full context for a Livewire component: properties, actions, events, view, child components. Use to understand a specific Livewire component before modifying it. Read-only. Returns JSON: { component, properties, actions, events, view, children }.",
+    "inputSchema": {
+      "properties": {
+        "component_name": {
+          "description": "Livewire component class name or FQN (e.g. UserProfile or App\\Livewire\\UserProfile)",
+          "maxLength": 256,
+          "type": "string"
+        }
+      },
+      "required": ["component_name"],
+      "type": "object"
+    },
+    "name": "get_livewire_context"
+  },
+  {
+    "description": "Get full context for a Laravel Nova resource: model, fields, actions, filters, lenses, metrics. Use to understand a Nova admin resource before modifying it. Read-only. Returns JSON: { resource, model, fields, actions, filters, lenses, metrics }.",
+    "inputSchema": {
+      "properties": {
+        "resource_name": {
+          "description": "Nova resource class name or FQN (e.g. User or App\\Nova\\User)",
+          "maxLength": 256,
+          "type": "string"
+        }
+      },
+      "required": ["resource_name"],
+      "type": "object"
+    },
+    "name": "get_nova_resource"
+  },
+  {
+    "description": "List all Zustand stores and Redux Toolkit slices with their state fields, actions/reducers, and dispatch sites. Use to understand state management architecture. Read-only. Returns JSON: { stores: [{ type, name, handler, metadata }], dispatches, totalStores, totalDispatches }.",
+    "inputSchema": {
+      "properties": {},
+      "type": "object"
+    },
+    "name": "get_state_stores"
+  },
+  {
+    "description": "Get map of all services, their APIs, and inter-service dependencies. Auto-detects services from Docker Compose or treats each repo as a service. Use to understand microservice topology. For subproject-level graph use get_subproject_graph instead. Read-only. Returns JSON: { services: [{ name, endpoints, dependencies }], total }.",
+    "inputSchema": {
+      "properties": {
+        "include_endpoints": {
+          "description": "Include full endpoint list per service (default false)",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "name": "get_service_map"
+  },
+  {
+    "description": "Analyze cross-service impact of changing an endpoint or event. Shows which services would be affected. Use before modifying a shared endpoint. For within-codebase impact use get_change_impact instead; for the full cross-repo blast radius use get_federation_impact. Read-only. Returns JSON: { service, affectedServices: [{ name, reason }], total }.",
+    "inputSchema": {
+      "properties": {
+        "endpoint": {
+          "description": "Endpoint path (e.g. /api/users/{id})",
+          "maxLength": 512,
+          "type": "string"
+        },
+        "event": {
+          "description": "Event channel name (e.g. user.created)",
+          "maxLength": 256,
+          "type": "string"
+        },
+        "service": {
+          "description": "Service name",
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": ["service"],
+      "type": "object"
+    },
+    "name": "get_cross_service_impact"
+  },
+  {
+    "description": "Get API contract (OpenAPI/gRPC/GraphQL) for a service. Parses spec files found in the service repo. Use to inspect a service's public API. For detecting spec-vs-code mismatches use get_contract_drift instead. Read-only. Returns JSON: { service, contract_type, endpoints, schemas }.",
+    "inputSchema": {
+      "properties": {
+        "contract_type": {
+          "description": "Filter by contract type",
+          "enum": ["openapi", "grpc", "graphql"],
+          "type": "string"
+        },
+        "service": {
+          "description": "Service name",
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": ["service"],
+      "type": "object"
+    },
+    "name": "get_api_contract"
+  },
+  {
+    "description": "Get external service dependencies: which services this one calls (outgoing) and which call it (incoming). Use to understand a single service's dependency profile. For full topology use get_service_map instead. Read-only. Returns JSON: { service, outgoing, incoming }.",
+    "inputSchema": {
+      "properties": {
+        "direction": {
+          "description": "Dependency direction (default both)",
+          "enum": ["outgoing", "incoming", "both"],
+          "type": "string"
+        },
+        "service": {
+          "description": "Service name",
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": ["service"],
+      "type": "object"
+    },
+    "name": "get_service_deps"
+  },
+  {
+    "description": "Detect mismatches between API spec and implementation: endpoints in spec but not in code, or in code but not in spec. Use to verify API contract accuracy. For reading the contract itself use get_api_contract instead. Read-only. Returns JSON: { service, missingInCode, missingInSpec, total }.",
+    "inputSchema": {
+      "properties": {
+        "service": {
+          "description": "Service name",
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": ["service"],
+      "type": "object"
+    },
+    "name": "get_contract_drift"
+  },
+  {
+    "description": "Aggregates cross-repo impact into ONE call: if you change an endpoint, service, or symbol, this combines subproject client-call impact (which repos/files call it), cross-service edge impact (dependent services via HTTP/event edges), and contract drift (spec vs implementation) into a single blast-radius report — instead of manually chaining get_subproject_impact + get_cross_service_impact + get_contract_drift. Requires at least one of endpoint or service. Read-only. Returns JSON: { target, affected_clients, affected_services, contract_drift, risk_level, summary, total_affected }.",
+    "inputSchema": {
+      "properties": {
+        "endpoint": {
+          "description": "Endpoint path or pattern (e.g. /api/users). Used to find client callers and service-level impact.",
+          "maxLength": 512,
+          "type": "string"
+        },
+        "method": {
+          "description": "HTTP method filter (e.g. GET, POST)",
+          "maxLength": 10,
+          "type": "string"
+        },
+        "service": {
+          "description": "Service name. Used for cross-service edge impact and contract drift.",
+          "maxLength": 256,
+          "type": "string"
+        },
+        "symbol_id": {
+          "description": "Symbol FQN being changed (informational, included in the target field; resolved automatically when per-repo indexes exist).",
+          "maxLength": 512,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "get_federation_impact"
+  },
+  {
+    "description": "Show all subprojects and their cross-repo connections. A subproject is any working repository in your project ecosystem (microservices, frontends, backends, shared libraries, CLI tools, etc.). Displays repos, endpoints, client calls, and inter-repo dependency edges. Use to understand multi-repo topology. Register repos first with subproject_add_repo. Read-only. Returns JSON: { repos, endpoints, clientCalls, edges }.",
+    "inputSchema": {
+      "properties": {},
+      "type": "object"
+    },
+    "name": "get_subproject_graph"
+  },
+  {
+    "description": "Cross-repo impact analysis: find all client code across subprojects that would break if an endpoint changes. Resolves down to symbol level when per-repo indexes exist. Use before modifying a shared API endpoint; for the full cross-repo blast radius use get_federation_impact. Read-only. Returns JSON: { endpoint, affectedClients: [{ repo, file, line, callType }], total }.",
+    "inputSchema": {
+      "properties": {
+        "endpoint": {
+          "description": "Endpoint path pattern (e.g. /api/users)",
+          "maxLength": 512,
+          "type": "string"
+        },
+        "method": {
+          "description": "HTTP method filter (e.g. GET, POST)",
+          "maxLength": 10,
+          "type": "string"
+        },
+        "service": {
+          "description": "Service name filter",
+          "maxLength": 256,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "get_subproject_impact"
+  },
+  {
+    "description": "Add a repository as a subproject of the current project. Pass `repo_path` for a local checkout, or `git_url` to shallow-clone a remote repo into .trace-mcp/subprojects/<owner>/<repo> first (idempotent — re-runs reuse the existing clone). A subproject is any working repository in your ecosystem: microservices, frontends, backends, shared libraries, CLI tools. Discovers services, parses API contracts (OpenAPI/gRPC/GraphQL), scans for HTTP client calls, and links them to known endpoints. Mutates the topology store; idempotent. Returns JSON: { added, services, contracts, clientCalls, cloned? }.",
+    "inputSchema": {
+      "properties": {
+        "contract_paths": {
+          "description": "Explicit contract file paths relative to repo root",
+          "items": {
+            "maxLength": 512,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "git_ref": {
+          "description": "Optional branch / tag / SHA to check out after cloning.",
+          "maxLength": 256,
+          "type": "string"
+        },
+        "git_url": {
+          "description": "HTTPS or SSH git URL to clone. Restricted to https://host/owner/repo and git@host:owner/repo forms — no shell metacharacters, no leading dash.",
+          "maxLength": 1024,
+          "minLength": 1,
+          "type": "string"
+        },
+        "name": {
+          "description": "Display name for the repo (default: directory basename)",
+          "maxLength": 256,
+          "type": "string"
+        },
+        "project": {
+          "description": "Project root this subproject belongs to (default: current project)",
+          "maxLength": 1024,
+          "type": "string"
+        },
+        "repo_path": {
+          "description": "Absolute or relative path to a local repository/service. Mutually exclusive with git_url.",
+          "maxLength": 1024,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "subproject_add_repo"
+  },
+  {
+    "description": "Re-scan all subprojects: re-discover services, re-parse contracts, re-scan client calls, and re-link everything. Mutates the topology store; idempotent. Use after code changes in subproject repos. Returns JSON: { synced, services, contracts, clientCalls }.",
+    "inputSchema": {
+      "properties": {},
+      "type": "object"
+    },
+    "name": "subproject_sync"
+  },
+  {
+    "description": "Cross-project topic tunnels: links between registered subprojects sharing canonical entities — manifest package names, top-level declared dependencies, and git contributors (bots filtered). Tunnel weight favors shared people/project names over common deps (noisy deps down-weighted). Use to discover hidden cross-repo coupling or seed cross-project search. Read-only. Returns JSON: { tunnels: [{ project_a, project_b, shared: [{ kind, canonical, display }], weight }], total }.",
+    "inputSchema": {
+      "properties": {
+        "limit": {
+          "description": "Cap on tunnels returned (highest-weight first; default 100).",
+          "maximum": 500,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "min_weight": {
+          "description": "Minimum raw tunnel weight to surface (default 1).",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "name": "detect_topic_tunnels"
+  },
+  {
+    "description": "Find all client calls across subprojects that call a specific endpoint. Shows file, line, call type, and confidence. Use to find all consumers of an endpoint before modifying it. Read-only. Returns JSON: { endpoint, clients: [{ repo, file, line, callType, confidence }], total }.",
+    "inputSchema": {
+      "properties": {
+        "endpoint": {
+          "description": "Endpoint path to search for (e.g. /api/users)",
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string"
+        },
+        "method": {
+          "description": "HTTP method filter",
+          "maxLength": 10,
+          "type": "string"
+        }
+      },
+      "required": ["endpoint"],
+      "type": "object"
+    },
+    "name": "get_subproject_clients"
+  },
+  {
+    "description": "Show version history for a service API contract with breaking change detection between versions. Compares request/response schemas across snapshots to flag removed fields, type changes, and renames. Use to review API evolution. For current spec-vs-code drift use get_contract_drift instead. Read-only. Returns JSON: { service, versions: [{ version, date, breakingChanges }] }.",
+    "inputSchema": {
+      "properties": {
+        "limit": {
+          "description": "Max versions to show (default 10)",
+          "maximum": 50,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "service": {
+          "description": "Service name",
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": ["service"],
+      "type": "object"
+    },
+    "name": "get_contract_versions"
+  },
+  {
+    "description": "Scan ~/.claude/projects for projects Claude Code has touched on this machine, decode each directory name back to its absolute path, and report which ones still exist plus session-file count and last activity. With add_as_subprojects=true, every existing project is registered as a subproject in one call — useful for spinning up multi-repo intelligence after a fresh clone. Reads local filesystem; with add_as_subprojects=true also mutates topology store. Returns JSON: { projects: [{ path, sessions, lastActivity }], total }.",
+    "inputSchema": {
+      "properties": {
+        "add_as_subprojects": {
+          "description": "Register every discovered project as a subproject in one shot (default: false)",
+          "type": "boolean"
+        },
+        "exclude_current": {
+          "description": "Exclude the current project from results (default: true)",
+          "type": "boolean"
+        },
+        "limit": {
+          "description": "Max sessions to return, most recently active first (default: 50)",
+          "maximum": 500,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "only_existing": {
+          "description": "Drop entries whose decoded path no longer exists on disk (default: true)",
+          "type": "boolean"
+        },
+        "scan_root": {
+          "description": "Override the scan root (default: ~/.claude/projects)",
+          "maxLength": 1024,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "discover_claude_sessions"
+  },
+  {
+    "description": "Open interactive HTML visualization of the subproject topology: services as nodes, API calls as edges, health/risk indicators per service. Node size = endpoint count, color = health (green/yellow/red). Writes an HTML file to disk. Use for visual architecture review. Returns JSON: { outputPath, services, edges }.",
+    "inputSchema": {
+      "properties": {
+        "layout": {
+          "description": "Graph layout (default force)",
+          "enum": ["force", "hierarchical", "radial"],
+          "type": "string"
+        },
+        "output": {
+          "description": "Output file path (default: /tmp/trace-mcp-subproject-topology.html)",
+          "maxLength": 512,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "visualize_subproject_topology"
+  },
+  {
+    "description": "Runtime profile for a symbol or route: call count, latency percentiles (p50/p95/p99), error rate, calls per hour. Requires OTLP trace ingestion. Read-only, queries external runtime data. Use for performance analysis of specific endpoints. Returns JSON: { symbol_id, callCount, latency: { p50, p95, p99 }, errorRate, callsPerHour }.",
+    "inputSchema": {
+      "properties": {
+        "fqn": {
+          "description": "Fully qualified name",
+          "maxLength": 512,
+          "type": "string"
+        },
+        "route_uri": {
+          "description": "Route URI to profile",
+          "maxLength": 512,
+          "type": "string"
+        },
+        "since": {
+          "description": "ISO8601 start time (default: 24h ago)",
+          "maxLength": 64,
+          "type": "string"
+        },
+        "symbol_id": {
+          "description": "Symbol ID to profile",
+          "maxLength": 512,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "get_runtime_profile"
+  },
+  {
+    "description": "Actual call graph from runtime traces (vs static analysis). Shows observed call paths with call counts and latency. Requires OTLP trace ingestion. Read-only, queries external runtime data. For static call graph use get_call_graph instead. Returns JSON: { root, calls: [{ symbol, count, latency }] }.",
+    "inputSchema": {
+      "properties": {
+        "depth": {
+          "description": "Max traversal depth (default 3)",
+          "maximum": 10,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "fqn": {
+          "description": "Fully qualified name as root",
+          "maxLength": 512,
+          "type": "string"
+        },
+        "since": {
+          "description": "ISO8601 start time (default: 24h ago)",
+          "maxLength": 64,
+          "type": "string"
+        },
+        "symbol_id": {
+          "description": "Symbol ID as root",
+          "maxLength": 512,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "get_runtime_call_graph"
+  },
+  {
+    "description": "Per-route analytics: request count, error rate, latency, caller services. Requires OTLP trace ingestion. Read-only, queries external runtime data. Use to understand endpoint performance and traffic. Returns JSON: { uri, method, requestCount, errorRate, latency, callerServices }.",
+    "inputSchema": {
+      "properties": {
+        "method": {
+          "description": "HTTP method filter",
+          "maxLength": 10,
+          "type": "string"
+        },
+        "since": {
+          "description": "ISO8601 start time (default: 24h ago)",
+          "maxLength": 64,
+          "type": "string"
+        },
+        "uri": {
+          "description": "Route URI (e.g. \"/api/users/{id}\")",
+          "maxLength": 512,
+          "type": "string"
+        }
+      },
+      "required": ["uri"],
+      "type": "object"
+    },
+    "name": "get_endpoint_analytics"
+  },
+  {
+    "description": "Which external services (databases, caches, APIs, queues) does this code actually call at runtime. Based on OTLP traces. Read-only, queries external runtime data. Use to discover actual runtime dependencies vs static analysis. Returns JSON: { dependencies: [{ type, name, callCount }] }.",
+    "inputSchema": {
+      "properties": {
+        "file_path": {
+          "description": "File path",
+          "maxLength": 512,
+          "type": "string"
+        },
+        "fqn": {
+          "description": "Fully qualified name",
+          "maxLength": 512,
+          "type": "string"
+        },
+        "symbol_id": {
+          "description": "Symbol ID",
+          "maxLength": 512,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "get_runtime_deps"
+  },
+  {
+    "description": "List Hermes Agent (NousResearch) sessions visible on this machine. Scans $HERMES_HOME (default ~/.hermes) for state.db plus any profiles/<name>/state.db. Hermes conversations are GLOBAL — results are NOT filtered by the current project. Read-only. Returns JSON: { enabled, sessions: [{ sessionId, sourcePath, profile, lastActivity, sizeBytes }], total }.",
+    "inputSchema": {
+      "properties": {
+        "home_override": {
+          "description": "Override HERMES_HOME resolution (bypasses $HERMES_HOME env)",
+          "maxLength": 1024,
+          "type": "string"
+        },
+        "limit": {
+          "description": "Max sessions to return, most recently active first (default: 100)",
+          "maximum": 500,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "profile": {
+          "description": "Scope discovery to a single profile under <home>/profiles/<name>/",
+          "maxLength": 128,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "discover_hermes_sessions"
+  },
+  {
+    "description": "Map a business question to domain taxonomy → returns domain ownership and relevance scores (no source code). Use when you need to know WHICH DOMAIN owns specific functionality. For actual source code use get_feature_context instead. Read-only. Returns JSON: { symbols: [{ symbol_id, domain, relevance }] }.",
+    "inputSchema": {
+      "properties": {
+        "limit": {
+          "description": "Max symbols to return (default 15)",
+          "maximum": 50,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "query": {
+          "description": "Business-level question about the codebase",
+          "maxLength": 500,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": ["query"],
+      "type": "object"
+    },
+    "name": "query_by_intent"
+  },
+  {
+    "description": "Get hierarchical map of business domains with key symbols per domain. Auto-builds domain taxonomy on first call using heuristic classification. Use to understand business domain boundaries. For specific domain code use get_domain_context instead. Read-only. Returns JSON: { domains: [{ name, children, symbols }] }.",
+    "inputSchema": {
+      "properties": {
+        "depth": {
+          "description": "Max taxonomy depth (default 3)",
+          "maximum": 5,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "include_symbols": {
+          "description": "Include top symbols per domain (default true)",
+          "type": "boolean"
+        },
+        "symbols_per_domain": {
+          "description": "Max symbols per domain (default 5)",
+          "maximum": 20,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "name": "get_domain_map"
+  },
+  {
+    "description": "Get all code related to a specific business domain. Supports \"parent/child\" notation (e.g. \"payments/refunds\"). Use to explore code within a domain boundary. For the full domain taxonomy use get_domain_map instead. Read-only. Returns JSON: { domain, symbols: [{ symbol_id, name, file, source }], relatedDomains }.",
+    "inputSchema": {
+      "properties": {
+        "domain": {
+          "description": "Domain name (e.g. \"payments\" or \"payments/refunds\")",
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "include_related": {
+          "description": "Include symbols from related domains (default false)",
+          "type": "boolean"
+        },
+        "token_budget": {
+          "description": "Token budget for source context (default 4000)",
+          "maximum": 16000,
+          "minimum": 500,
+          "type": "integer"
+        }
+      },
+      "required": ["domain"],
+      "type": "object"
+    },
+    "name": "get_domain_context"
+  },
+  {
+    "description": "Show which business domains depend on which. Based on edges between symbols in different domains. Use to understand domain coupling. Read-only. Returns JSON: { dependencies: [{ from, to, edgeCount }] }.",
+    "inputSchema": {
+      "properties": {
+        "domain": {
+          "description": "Focus on a specific domain (default: all)",
+          "maxLength": 256,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "get_cross_domain_deps"
+  },
+  {
+    "description": "Trace how named symbols relate in the dependency graph → returns subgraph + Mermaid diagram. Input is NATURAL LANGUAGE only — NOT SQL. Must contain symbol/class names (e.g. \"How does AuthService reach Database?\", \"What depends on UserModel?\", \"trace the flow of LoginHandler\"). SQL-shaped input (SELECT/FROM/WHERE/JOIN…) is rejected with VALIDATION_ERROR — there is no SQL endpoint for the index. Weakly-grounded anchors (single-word collisions with many symbols) are dropped via god-name filter. Use for ad-hoc graph exploration. For structured call graph use get_call_graph instead. Read-only. Returns JSON: { nodes, edges, mermaid, truncated? }.",
+    "inputSchema": {
+      "properties": {
+        "depth": {
+          "description": "Max traversal depth (default 3)",
+          "maximum": 6,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_nodes": {
+          "description": "Max nodes in result graph (default 100)",
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "query": {
+          "description": "Natural-language question about code relationships. SQL is not accepted — use symbol names, e.g. \"what depends on UserModel\".",
+          "maxLength": 500,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": ["query"],
+      "type": "object"
+    },
+    "name": "graph_query"
+  },
+  {
+    "description": "Walk the dependency graph from a starting symbol or file using BFS/DFS, with a hard token budget on the response. Use when you want a structured \"what reaches this from N hops away?\" answer without committing to the call-graph or impact-radius shape. Read-only. Returns JSON: { start, direction, nodes: [{ id, kind, name, depth, edge_type, in_degree }], total_visited, truncated_by_depth, truncated_by_nodes, truncated_by_budget }.",
+    "inputSchema": {
+      "properties": {
+        "direction": {
+          "description": "Direction of traversal (default outgoing — follow what the start node points to).",
+          "enum": ["outgoing", "incoming", "both"],
+          "type": "string"
+        },
+        "edge_types": {
+          "description": "Restrict the walk to these edge types (default: all).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "max_depth": {
+          "description": "Maximum BFS depth (default 3).",
+          "maximum": 15,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_nodes": {
+          "description": "Maximum nodes to visit (default 100).",
+          "maximum": 2000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "start_file_path": {
+          "description": "File path to start from. Mutually exclusive with start_symbol_id.",
+          "maxLength": 512,
+          "type": "string"
+        },
+        "start_symbol_id": {
+          "description": "Symbol ID to start from. Mutually exclusive with start_file_path.",
+          "maxLength": 512,
+          "type": "string"
+        },
+        "token_budget": {
+          "description": "Approximate token cap on the response (default 4000).",
+          "maximum": 50000,
+          "minimum": 200,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "name": "traverse_graph"
+  },
+  {
+    "description": "Intra-function dataflow analysis: track how each parameter flows through the function body — into which calls, where it gets mutated, and what is returned. Phase 1: single function scope. Use to understand data transformations within a function. For security-focused data flow use taint_analysis instead. Read-only. Returns JSON: { symbol_id, params: [{ name, flows: [{ target, mutated }] }], returnPaths }.",
+    "inputSchema": {
+      "properties": {
+        "depth": {
+          "description": "Max analysis depth for chained calls (default 3)",
+          "maximum": 5,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "direction": {
+          "description": "Analysis direction (default both)",
+          "enum": ["forward", "backward", "both"],
+          "type": "string"
+        },
+        "fqn": {
+          "description": "Fully qualified name of the function/method",
+          "maxLength": 512,
+          "type": "string"
+        },
+        "symbol_id": {
+          "description": "Symbol ID of the function/method to analyze",
+          "maxLength": 512,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "get_dataflow"
+  },
+  {
+    "description": "Capture the current graph shape (file/symbol counts, edges by type, top in-degree files, communities, exported symbols) under a named label. Use as a checkpoint before/after a refactor; later compare with diff_graph_snapshots. Mutates a single graph_snapshots row; idempotent (re-stamps if name exists). Returns JSON: { id, name, captured_at, summary }.",
+    "inputSchema": {
+      "properties": {
+        "name": {
+          "description": "Stable label for the snapshot, e.g. \"before-refactor\" or \"v1.2.0\".",
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": ["name"],
+      "type": "object"
+    },
+    "name": "snapshot_graph"
+  },
+  {
+    "description": "List previously captured graph snapshots, most recent first. Each entry includes its summary so you can inspect counts without diffing. Read-only. Returns JSON: { snapshots: [{ id, name, captured_at, summary }], total }.",
+    "inputSchema": {
+      "properties": {},
+      "type": "object"
+    },
+    "name": "list_graph_snapshots"
+  },
+  {
+    "description": "Compare two named graph snapshots and report deltas in counts, communities, and top in-degree files. Use to track graph evolution over time without git as the axis (e.g. before/after a refactor, week-over-week health). Read-only. Returns JSON: { base, head, files, symbols, symbols_by_kind, edges_by_type, exported_symbols, communities, top_files }.",
+    "inputSchema": {
+      "properties": {
+        "base": {
+          "description": "Snapshot name to compare from.",
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "head": {
+          "description": "Snapshot name to compare to.",
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": ["base", "head"],
+      "type": "object"
+    },
+    "name": "diff_graph_snapshots"
+  },
+  {
+    "description": "Graph-evolution timeline: samples evenly-spaced historical commits (via git log) and reports file-count + commit churn per period, with a short narrative diff marker. Symbol/edge counts reflect the current HEAD only, not reconstructed per historical commit. For point-in-time named checkpoints use snapshot_graph + diff_graph_snapshots instead. Requires git. Read-only. Returns JSON: { since_days, granularity, periods: [{ period, commit, date, file_count, commits_in_period, files_changed, insertions, deletions, narrative }], current: { files, symbols, edges_by_type }, _tier, _methodology }.",
+    "inputSchema": {
+      "properties": {
+        "granularity": {
+          "description": "Bucket size for periods (default: monthly)",
+          "enum": ["daily", "weekly", "monthly"],
+          "type": "string"
+        },
+        "max_periods": {
+          "description": "Cap on number of periods returned, most recent kept (default: 24)",
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "since_days": {
+          "description": "Git history window in days (default: 90)",
+          "maximum": 3650,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "name": "get_graph_timeline"
+  },
+  {
+    "description": "Export the dependency graph in formats external tools understand. Supports GraphML (Gephi/yEd/NetworkX), Cypher (Neo4j import script), and Obsidian (markdown vault with [[wikilinks]]). Use to crunch the graph in tools that already exist — Cypher queries, betweenness-centrality in NetworkX, vault navigation. For interactive HTML use visualize_graph; for Mermaid/DOT diagrams use get_dependency_diagram. Read-only. Returns JSON: { format, content, node_count, edge_count }.",
+    "inputSchema": {
+      "properties": {
+        "format": {
+          "description": "Export format. graphml=Gephi/yEd, cypher=Neo4j, obsidian=markdown vault.",
+          "enum": ["graphml", "cypher", "obsidian"],
+          "type": "string"
+        },
+        "max_nodes": {
+          "description": "Cap on exported nodes (default 5000). Beyond ~50k Gephi struggles.",
+          "maximum": 50000,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": ["format"],
+      "type": "object"
+    },
+    "name": "export_graph"
+  },
+  {
+    "description": "Open interactive HTML graph in browser showing file/symbol dependencies. Supports force/hierarchical/radial layouts, community coloring. Use granularity=symbol to see individual functions/classes/methods as nodes instead of files. Writes an HTML file to disk. For static Mermaid/DOT output use get_dependency_diagram instead. Returns JSON: { outputPath, nodes, edges }.",
+    "inputSchema": {
+      "properties": {
+        "color_by": {
+          "description": "Node coloring strategy (default community)",
+          "enum": ["community", "language", "framework_role"],
+          "type": "string"
+        },
+        "depth": {
+          "description": "Max hops from scope (default 2)",
+          "maximum": 5,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "granularity": {
+          "description": "Node granularity: file (default) or symbol (functions/classes/methods)",
+          "enum": ["file", "symbol"],
+          "type": "string"
+        },
+        "hide_isolated": {
+          "description": "Hide nodes with no edges (default: true — removes disconnected ring)",
+          "type": "boolean"
+        },
+        "include_bottlenecks": {
+          "description": "Annotate edges with bottleneckScore/isBridge and nodes with isArticulation (file granularity only). Default false.",
+          "type": "boolean"
+        },
+        "include_edges": {
+          "description": "Filter edge types (default: all)",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "layout": {
+          "description": "Graph layout algorithm (default force)",
+          "enum": ["force", "hierarchical", "radial"],
+          "type": "string"
+        },
+        "max_files": {
+          "description": "Max seed files for file-level graph (default 10000)",
+          "maximum": 100000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_nodes": {
+          "description": "Max viz nodes for symbol-level graph (default 100000)",
+          "maximum": 100000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "output": {
+          "description": "Output file path (default: /tmp/trace-mcp-graph.html)",
+          "maxLength": 512,
+          "type": "string"
+        },
+        "scope": {
+          "description": "Scope: file path, directory (e.g. \"src/\"), or \"project\"",
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string"
+        },
+        "symbol_kinds": {
+          "description": "Filter symbol kinds when granularity=symbol (e.g. [\"function\",\"class\",\"method\"])",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["scope"],
+      "type": "object"
+    },
+    "name": "visualize_graph"
+  },
+  {
+    "description": "Render dependency diagram for a file/directory path as Mermaid or DOT. Input: a path like \"src/tools/\" — not a question. Trims to max_nodes most important nodes. Read-only. For interactive HTML visualization use visualize_graph instead. Returns JSON: { format, diagram, nodes, edges }.",
+    "inputSchema": {
+      "properties": {
+        "depth": {
+          "description": "Max hops from scope (default 2)",
+          "maximum": 5,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "format": {
+          "description": "Output format (default mermaid)",
+          "enum": ["mermaid", "dot"],
+          "type": "string"
+        },
+        "max_nodes": {
+          "description": "Max nodes in diagram (default 30)",
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "scope": {
+          "description": "Scope: file path, directory, or \"project\"",
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": ["scope"],
+      "type": "object"
+    },
+    "name": "get_dependency_diagram"
+  },
+  {
+    "description": "Full-text search across all indexed files. Supports regex, glob file patterns, language filter. Use for finding strings, comments, TODOs, config values, error messages — anything not captured as a symbol. Skips .env files: secret values are never searched or returned, use get_env_vars for env keys. For symbol search (functions, classes) use search instead. Read-only. Returns JSON: { files: [{ file, language, hits: [{ line, column, match, context }] }], total_matches } — hits grouped per file, so a long path is paid once. Pass `grouping: \"flat\"` for the ungrouped matches[] shape.",
+    "inputSchema": {
+      "properties": {
+        "case_sensitive": {
+          "description": "Case-sensitive search (default false)",
+          "type": "boolean"
+        },
+        "context_lines": {
+          "description": "Lines of context before/after each match (default 0 — set higher if you need surrounding code)",
+          "maximum": 10,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "file_pattern": {
+          "description": "Glob filter, e.g. \"src/**/*.ts\"",
+          "maxLength": 512,
+          "type": "string"
+        },
+        "grouping": {
+          "default": "by_file",
+          "description": "Payload shape. \"by_file\" (default) groups hits per file, so a long path is paid once; \"flat\" is a single matches[] array.",
+          "enum": ["flat", "by_file"],
+          "type": "string"
+        },
+        "is_regex": {
+          "description": "Treat query as regex (default false)",
+          "type": "boolean"
+        },
+        "language": {
+          "description": "Filter by language (e.g. \"typescript\", \"python\")",
+          "maxLength": 64,
+          "type": "string"
+        },
+        "max_results": {
+          "description": "Max matches to return (default 50)",
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "query": {
+          "description": "Search string or regex pattern",
+          "maxLength": 1000,
+          "minLength": 1,
+          "type": "string"
+        },
+        "timeout_ms": {
+          "description": "Wall-clock budget in ms — caps a catastrophic-backtracking regex. Default 2000; 0 disables.",
+          "maximum": 30000,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": ["query"],
+      "type": "object"
+    },
+    "name": "search_text"
+  },
+  {
+    "description": "Heuristic bug-risk triage: ranks files by git churn, fix-commit ratio, complexity, coupling, PageRank, and author count — a prioritization heuristic, NOT a validated predictor (calibration notes in the response's _methodology field). Cached 1h; refresh=true to recompute. Requires git. Use to prioritize where to look, not to certify a file as buggy. For complexity+churn only use get_risk_hotspots, for one file's trend over time get_file_health_timeline. Read-only. Returns JSON: { predictions: [{ file, score, risk, confidence_level, signals }], total }.",
+    "inputSchema": {
+      "properties": {
+        "file_pattern": {
+          "description": "Filter files containing this substring",
+          "maxLength": 256,
+          "type": "string"
+        },
+        "limit": {
+          "description": "Max results (default: 50)",
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "min_score": {
+          "description": "Min bug probability score to include (default: 0)",
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "refresh": {
+          "description": "Force recomputation (default: false)",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "name": "predict_bugs"
+  },
+  {
+    "description": "Detect architectural drift: cross-module co-change anomalies (files in different modules that always change together) and shotgun surgery patterns (commits touching 3+ modules). Requires git. Use to identify hidden coupling across modules. For file-pair co-changes use get_co_changes instead. Read-only. Returns JSON: { anomalies, shotgunSurgery, total }.",
+    "inputSchema": {
+      "properties": {
+        "min_confidence": {
+          "description": "Min Jaccard confidence for co-change anomalies (default: 0.3)",
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "since_days": {
+          "description": "Analyze commits from last N days (default: 180)",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "name": "detect_drift"
+  },
+  {
+    "description": "Per-module tech debt score (A–F grade) combining: complexity, coupling instability, test coverage gaps, and git churn. Includes actionable recommendations. Use for architecture review and prioritizing cleanup. Read-only. Returns JSON: { modules: [{ module, grade, score, factors, recommendations }] }.",
+    "inputSchema": {
+      "properties": {
+        "module": {
+          "description": "Focus on a specific module path (e.g. \"src/tools\")",
+          "maxLength": 256,
+          "type": "string"
+        },
+        "refresh": {
+          "description": "Force recomputation (default: false)",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "name": "get_tech_debt"
+  },
+  {
+    "description": "Before modifying a file or symbol, predict risk level (low/medium/high/critical) with contributing factors and recommended mitigations. Combines blast radius, complexity, git churn, test coverage, and coupling. Use as a quick risk check. For full impact report with affected tests and dependents use get_change_impact instead. Read-only. Returns JSON: { risk, level, factors: [{ name, value }], mitigations }.",
+    "inputSchema": {
+      "properties": {
+        "file_path": {
+          "description": "File path to assess",
+          "maxLength": 512,
+          "type": "string"
+        },
+        "symbol_id": {
+          "description": "Symbol ID to assess",
+          "maxLength": 512,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "assess_change_risk"
+  },
+  {
+    "description": "Time-series health metrics for a file or module: bug score, complexity, coupling, churn over time. Populated by predict_bugs runs. Use to track if a module is improving or degrading. Read-only. Returns JSON: { dataPoints: [{ date, bugScore, complexity, coupling, churn }] }.",
+    "inputSchema": {
+      "properties": {
+        "file_path": {
+          "description": "File path to check",
+          "maxLength": 512,
+          "type": "string"
+        },
+        "limit": {
+          "description": "Max data points (default: 50)",
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "module": {
+          "description": "Module path prefix to check",
+          "maxLength": 256,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "get_health_trends"
+  },
+  {
+    "description": "Aggregates get_complexity_trend, get_coupling_trend, and get_git_churn into one per-file time series: complexity, coupling, and a lightweight risk_score per historical snapshot, plus a whole-window churn summary. Answers \"is this file getting healthier or worse\" in one call. For cross-file bug-risk ranking use predict_bugs instead. Requires git. Read-only. Returns JSON: { file, current, historical: [{ date, commit, max_cyclomatic, avg_cyclomatic, ca, ce, instability, risk_score }], churn, trend }.",
+    "inputSchema": {
+      "properties": {
+        "file_path": {
+          "description": "File path to analyze",
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string"
+        },
+        "since_days": {
+          "description": "Git history window in days (default: 90)",
+          "maximum": 3650,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "snapshots": {
+          "description": "Number of historical snapshots to sample (default: 6)",
+          "maximum": 20,
+          "minimum": 2,
+          "type": "integer"
+        }
+      },
+      "required": ["file_path"],
+      "type": "object"
+    },
+    "name": "get_file_health_timeline"
+  },
+  {
+    "description": "List all detected monorepo workspaces with file counts, symbol counts, and languages. Returns dependency graph between workspaces showing cross-workspace imports. Use for monorepo structure overview. For impact of changes on other workspaces use get_cross_workspace_impact instead. Read-only. Returns JSON: { workspaces: [{ name, files, symbols, languages }], dependencies }.",
+    "inputSchema": {
+      "properties": {
+        "include_dependencies": {
+          "description": "Include cross-workspace dependency graph (default: true)",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "name": "get_workspace_map"
+  },
+  {
+    "description": "Show which workspaces are affected by changes in a given workspace. Lists all cross-workspace edges, affected symbols, and the public API surface consumed by other workspaces. Use before modifying shared code in a monorepo. Read-only. Returns JSON: { workspace, public_api, consumed_by, depends_on, cross_workspace_edges }.",
+    "inputSchema": {
+      "properties": {
+        "workspace": {
+          "description": "Workspace name to analyze",
+          "maxLength": 256,
+          "type": "string"
+        }
+      },
+      "required": ["workspace"],
+      "type": "object"
+    },
+    "name": "get_cross_workspace_impact"
+  }
+]

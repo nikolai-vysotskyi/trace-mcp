@@ -1,0 +1,6 @@
+{
+  "diagram": "digraph G {\n  rankdir=LR;\n  node [shape=box, style=rounded];\n  src_auth_ts [label=\"auth.ts\"];\n  src_utils_format_ts [label=\"format.ts\"];\n  src_session_ts [label=\"session.ts\"];\n  src_token_ts [label=\"token.ts\"];\n  src_auth_test_ts [label=\"auth.test.ts\"];\n  src_ui_Badge_ts [label=\"Badge.ts\"];\n  src_auth_test_ts -> src_auth_ts [label=\"imports\"];\n  src_auth_ts -> src_token_ts [label=\"calls\"];\n  src_auth_ts -> src_utils_format_ts [label=\"calls\"];\n  src_session_ts -> src_auth_ts [label=\"calls\"];\n}",
+  "edges": 4,
+  "format": "dot",
+  "nodes": 6
+}

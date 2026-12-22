@@ -1,0 +1,36 @@
+{
+  "model": {
+    "collection": "users",
+    "filePath": "src/auth.ts",
+    "fqn": "User",
+    "name": "User",
+    "orm": "sequelize",
+    "symbolId": "orm:User"
+  },
+  "ormMetadata": {},
+  "relatedControllers": [],
+  "relatedRequests": [],
+  "relationships": [
+    {
+      "method": "posts",
+      "relatedModel": "Post",
+      "type": "has_many"
+    }
+  ],
+  "schema": [
+    {
+      "columns": [
+        {
+          "name": "id",
+          "type": "integer"
+        },
+        {
+          "name": "email",
+          "type": "string"
+        }
+      ],
+      "operation": "schema",
+      "tableName": "users"
+    }
+  ]
+}

@@ -1,0 +1,41 @@
+{
+  "ormSchemas": [
+    {
+      "collection": "users",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer"
+        },
+        {
+          "name": "email",
+          "type": "string"
+        }
+      ],
+      "name": "User",
+      "orm": "sequelize"
+    }
+  ],
+  "tables": [
+    {
+      "columns": [
+        {
+          "name": "id",
+          "primary": true,
+          "type": "integer"
+        },
+        {
+          "name": "email",
+          "type": "string"
+        }
+      ],
+      "operations": [
+        {
+          "operation": "create",
+          "timestamp": "2026-01-01"
+        }
+      ],
+      "tableName": "users"
+    }
+  ]
+}

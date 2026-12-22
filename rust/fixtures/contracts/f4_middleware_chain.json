@@ -1,0 +1,16 @@
+{
+  "chain": [
+    {
+      "name": "auth",
+      "path": "/api/login",
+      "scope": "route"
+    },
+    {
+      "name": "throttle",
+      "path": "/api/login",
+      "scope": "route"
+    }
+  ],
+  "framework": "unknown",
+  "url": "/api/login"
+}

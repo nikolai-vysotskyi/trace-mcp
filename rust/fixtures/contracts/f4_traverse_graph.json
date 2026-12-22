@@ -1,0 +1,54 @@
+{
+  "direction": "both",
+  "nodes": [
+    {
+      "depth": 0,
+      "edge_type": null,
+      "id": "src/auth.ts::AuthService::login#method",
+      "in_degree": 0,
+      "kind": "symbol",
+      "name": "login"
+    },
+    {
+      "depth": 1,
+      "edge_type": "calls",
+      "id": "src/auth.ts::AuthService::checkPassword#method",
+      "in_degree": 1,
+      "kind": "symbol",
+      "name": "checkPassword"
+    },
+    {
+      "depth": 1,
+      "edge_type": "calls",
+      "id": "src/utils/format.ts::formatEmail#function",
+      "in_degree": 1,
+      "kind": "symbol",
+      "name": "formatEmail"
+    },
+    {
+      "depth": 1,
+      "edge_type": "calls",
+      "id": "src/token.ts::signToken#function",
+      "in_degree": 1,
+      "kind": "symbol",
+      "name": "signToken"
+    },
+    {
+      "depth": 1,
+      "edge_type": "calls",
+      "id": "src/session.ts::startSession#function",
+      "in_degree": 1,
+      "kind": "symbol",
+      "name": "startSession"
+    }
+  ],
+  "start": {
+    "id": "src/auth.ts::AuthService::login#method",
+    "kind": "symbol",
+    "name": "login"
+  },
+  "total_visited": 5,
+  "truncated_by_budget": false,
+  "truncated_by_depth": true,
+  "truncated_by_nodes": false
+}

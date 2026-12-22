@@ -1,0 +1,44 @@
+{
+  "_meta": {
+    "confidence": 0.55,
+    "confidence_signals": {
+      "freshness": 1.0,
+      "identity_match": 0.0,
+      "top1_strength": 1.0,
+      "top_gap": 0.0
+    },
+    "freshness": {
+      "edited_uncommitted": 0,
+      "fresh": 2,
+      "repo_is_stale": false,
+      "stale_index": 0
+    }
+  },
+  "references": [
+    {
+      "_freshness": "fresh",
+      "edge_type": "imports",
+      "file": "src/auth.test.ts",
+      "resolution_tier": "ast_resolved",
+      "symbol": null
+    },
+    {
+      "_freshness": "fresh",
+      "edge_type": "imports",
+      "file": "src/session.ts",
+      "resolution_tier": "ast_resolved",
+      "symbol": null
+    }
+  ],
+  "resolution_tiers": {
+    "ast_inferred": 0,
+    "ast_resolved": 2,
+    "lsp_resolved": 0,
+    "scip_resolved": 0,
+    "text_matched": 0
+  },
+  "target": {
+    "file": "src/auth.ts"
+  },
+  "total": 2
+}

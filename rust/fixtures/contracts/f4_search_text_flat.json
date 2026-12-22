@@ -1,0 +1,45 @@
+{
+  "files_matched": 3,
+  "files_searched": 7,
+  "matches": [
+    {
+      "column": 27,
+      "context": [
+        "  5:     const service = new AuthService();",
+        "> 6:     const token = service.login('user@example.com', 'password123');",
+        "  7:     expect(token).toBeDefined();"
+      ],
+      "file": "src/auth.test.ts",
+      "language": "typescript",
+      "line": 6,
+      "match": "login"
+    },
+    {
+      "column": 9,
+      "context": [
+        "  6: ",
+        "> 7:   async login(email: string, password: string): Promise<string | null> {",
+        "  8:     const normalized = formatEmail(email);"
+      ],
+      "file": "src/auth.ts",
+      "language": "typescript",
+      "line": 7,
+      "match": "login"
+    },
+    {
+      "column": 15,
+      "context": [
+        "  3: export function startSession(auth: AuthService, email: string, password: string): string | null {",
+        "> 4:   return auth.login(email, password);",
+        "  5: }"
+      ],
+      "file": "src/session.ts",
+      "language": "typescript",
+      "line": 4,
+      "match": "login"
+    }
+  ],
+  "timed_out": false,
+  "total_matches": 3,
+  "truncated": false
+}

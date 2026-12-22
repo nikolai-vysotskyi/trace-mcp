@@ -1,0 +1,39 @@
+{
+  "localAssignments": [],
+  "parameters": [
+    {
+      "flows_to": [
+        {
+          "file": null,
+          "kind": "call_arg",
+          "line": 28,
+          "symbolId": null,
+          "target": "normalizeEmail"
+        },
+        {
+          "file": "src/utils/format.ts",
+          "kind": "call_arg",
+          "line": 29,
+          "symbolId": "src/utils/format.ts::formatEmail#function",
+          "target": "formatEmail"
+        }
+      ],
+      "mutations": [],
+      "name": "email",
+      "type": "string"
+    }
+  ],
+  "returns": [
+    {
+      "expression": "formatEmail(email)",
+      "line": 29,
+      "sources": ["email"]
+    }
+  ],
+  "symbol": {
+    "file": "src/auth.ts",
+    "kind": "function",
+    "name": "normalizeEmail",
+    "symbolId": "src/auth.ts::normalizeEmail#function"
+  }
+}

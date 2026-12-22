@@ -48,12 +48,38 @@ fn differential_recorded_ts_matches_baseline_and_reports_divergences() {
         .iter()
         .any(|category| category == "initialize_capabilities_diff"));
     assert_eq!(report.tools_list.status, "gap");
-    assert_eq!(
-        report.tools_list.shared_tools,
-        vec!["get_outline", "get_symbol", "search"]
-    );
-    assert_eq!(report.tools_list.ts_only_tools.len(), 53);
-    assert!(report.tools_list.rust_only_tools.is_empty());
+    assert_eq!(report.tools_list.shared_tools.len(), 32);
+    for shared in [
+        "get_outline",
+        "get_symbol",
+        "search",
+        "find_usages",
+        "get_call_graph",
+        "get_tests_for",
+        "search_text",
+    ] {
+        assert!(
+            report.tools_list.shared_tools.iter().any(|t| t == shared),
+            "expected shared tool {shared}"
+        );
+    }
+    assert_eq!(report.tools_list.ts_only_tools.len(), 24);
+    assert_eq!(report.tools_list.rust_only_tools.len(), 89);
+    for rust_only in [
+        "get_component_tree",
+        "get_type_hierarchy",
+        "get_session_journal",
+        "export_graph",
+    ] {
+        assert!(
+            report
+                .tools_list
+                .rust_only_tools
+                .iter()
+                .any(|t| t == rust_only),
+            "expected Rust-only tool {rust_only}"
+        );
+    }
 
     // All 8 shared-matrix calls match outcomes (success/error), with payload
     // parity gaps reported for the slice's known divergences.
@@ -92,7 +118,7 @@ fn differential_recorded_ts_matches_baseline_and_reports_divergences() {
     }
 
     assert_eq!(baseline.summary.total_calls, 8);
-    assert_eq!(baseline.ts_only_tools.len(), 53);
+    assert_eq!(baseline.ts_only_tools.len(), 24);
     let baseline_json = serde_json::to_string(&baseline).unwrap();
     assert!(!baseline_json.contains("/private/var/folders"));
     assert!(!baseline_json.contains("/Users/"));

@@ -1,0 +1,12 @@
+{
+  "target": {
+    "file": "src/auth.ts"
+  },
+  "tests": [
+    {
+      "edge_type": "heuristic_path",
+      "test_file": "src/auth.test.ts"
+    }
+  ],
+  "total": 1
+}

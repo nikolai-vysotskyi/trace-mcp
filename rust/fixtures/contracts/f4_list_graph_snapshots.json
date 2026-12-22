@@ -1,0 +1,77 @@
+{
+  "snapshots": [
+    {
+      "captured_at": "<timestamp>",
+      "id": 2,
+      "name": "f4-head",
+      "summary": {
+        "communities": [],
+        "edges_by_type": {
+          "calls": 6,
+          "imports": 4
+        },
+        "exported_symbols": 7,
+        "files": 8,
+        "symbols": 16,
+        "symbols_by_kind": {
+          "class": 2,
+          "function": 5,
+          "heading": 3,
+          "method": 5,
+          "namespace": 1
+        },
+        "top_files": [
+          {
+            "file": "src/auth.ts",
+            "in_degree": 5
+          },
+          {
+            "file": "src/utils/format.ts",
+            "in_degree": 3
+          },
+          {
+            "file": "src/token.ts",
+            "in_degree": 2
+          }
+        ]
+      }
+    },
+    {
+      "captured_at": "<timestamp>",
+      "id": 1,
+      "name": "f4-base",
+      "summary": {
+        "communities": [],
+        "edges_by_type": {
+          "calls": 6,
+          "imports": 4
+        },
+        "exported_symbols": 7,
+        "files": 7,
+        "symbols": 16,
+        "symbols_by_kind": {
+          "class": 2,
+          "function": 5,
+          "heading": 3,
+          "method": 5,
+          "namespace": 1
+        },
+        "top_files": [
+          {
+            "file": "src/auth.ts",
+            "in_degree": 5
+          },
+          {
+            "file": "src/utils/format.ts",
+            "in_degree": 3
+          },
+          {
+            "file": "src/token.ts",
+            "in_degree": 2
+          }
+        ]
+      }
+    }
+  ],
+  "total": 2
+}

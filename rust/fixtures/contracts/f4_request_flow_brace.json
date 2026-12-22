@@ -1,0 +1,19 @@
+{
+  "method": "GET",
+  "steps": [
+    {
+      "details": {
+        "method": "GET",
+        "routeName": "orders.get",
+        "uri": "/api/orders/{orderId}"
+      },
+      "name": "orders.get",
+      "type": "route"
+    },
+    {
+      "name": "throttle",
+      "type": "middleware"
+    }
+  ],
+  "url": "/api/orders/{orderId}"
+}

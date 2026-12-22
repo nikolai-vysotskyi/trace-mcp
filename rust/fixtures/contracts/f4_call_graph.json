@@ -1,0 +1,66 @@
+{
+  "edge_types_used": ["calls"],
+  "max_depth": 2,
+  "resolution_tiers": {
+    "ast_inferred": 7,
+    "ast_resolved": 2,
+    "lsp_resolved": 0,
+    "scip_resolved": 0,
+    "text_matched": 0
+  },
+  "root": {
+    "called_by": [
+      {
+        "edge": {
+          "edge_type": "calls",
+          "resolution": "ast_inferred"
+        },
+        "file": "src/session.ts",
+        "kind": "function",
+        "line": 3,
+        "name": "startSession",
+        "symbol_id": "src/session.ts::startSession#function"
+      }
+    ],
+    "calls": [
+      {
+        "edge": {
+          "edge_type": "calls",
+          "resolution": "ast_inferred"
+        },
+        "file": "src/utils/format.ts",
+        "kind": "function",
+        "line": 1,
+        "name": "formatEmail",
+        "symbol_id": "src/utils/format.ts::formatEmail#function"
+      },
+      {
+        "edge": {
+          "edge_type": "calls",
+          "resolution": "ast_resolved"
+        },
+        "file": "src/auth.ts",
+        "kind": "method",
+        "line": 19,
+        "name": "checkPassword",
+        "symbol_id": "src/auth.ts::AuthService::checkPassword#method"
+      },
+      {
+        "edge": {
+          "edge_type": "calls",
+          "resolution": "ast_inferred"
+        },
+        "file": "src/token.ts",
+        "kind": "function",
+        "line": 1,
+        "name": "signToken",
+        "symbol_id": "src/token.ts::signToken#function"
+      }
+    ],
+    "file": "src/auth.ts",
+    "kind": "method",
+    "line": 7,
+    "name": "login",
+    "symbol_id": "src/auth.ts::AuthService::login#method"
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "method": "GET",
+  "steps": [
+    {
+      "details": {
+        "method": "GET",
+        "routeName": "auth.login",
+        "uri": "/api/login"
+      },
+      "name": "auth.login",
+      "type": "route"
+    },
+    {
+      "name": "auth",
+      "type": "middleware"
+    },
+    {
+      "name": "throttle",
+      "type": "middleware"
+    },
+    {
+      "details": {
+        "action": "login"
+      },
+      "fqn": "AuthService::login",
+      "name": "AuthService@login",
+      "symbolId": "src/auth.ts::AuthService#class",
+      "type": "controller"
+    }
+  ],
+  "url": "/api/login"
+}

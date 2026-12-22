@@ -1,0 +1,72 @@
+{
+  "base": {
+    "captured_at": "<timestamp>",
+    "name": "f4-base"
+  },
+  "communities": {
+    "added": [],
+    "removed": []
+  },
+  "edges_by_type": {
+    "calls": {
+      "base": 6,
+      "delta": 0,
+      "head": 6
+    },
+    "imports": {
+      "base": 4,
+      "delta": 0,
+      "head": 4
+    }
+  },
+  "exported_symbols": {
+    "base": 7,
+    "delta": 0,
+    "head": 7
+  },
+  "files": {
+    "added": 1,
+    "net": 1,
+    "removed": 0
+  },
+  "head": {
+    "captured_at": "<timestamp>",
+    "name": "f4-head"
+  },
+  "symbols": {
+    "added": 0,
+    "net": 0,
+    "removed": 0
+  },
+  "symbols_by_kind": {
+    "class": {
+      "base": 2,
+      "delta": 0,
+      "head": 2
+    },
+    "function": {
+      "base": 5,
+      "delta": 0,
+      "head": 5
+    },
+    "heading": {
+      "base": 3,
+      "delta": 0,
+      "head": 3
+    },
+    "method": {
+      "base": 5,
+      "delta": 0,
+      "head": 5
+    },
+    "namespace": {
+      "base": 1,
+      "delta": 0,
+      "head": 1
+    }
+  },
+  "top_files": {
+    "fell": [],
+    "rose": []
+  }
+}
