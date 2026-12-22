@@ -103,6 +103,7 @@ export {
   extractRpcId,
 } from '../daemon/mcp-error-response.js';
 export { resolveProjectForMcpRequest } from '../daemon/mcp-project-router.js';
+export { handleGraphSmellsRequest } from '../daemon/rest/graph-smells-routes.js';
 export { recordUnresolvableResolution } from '../daemon/resolution-telemetry.js';
 export {
   collectIdleSessions,

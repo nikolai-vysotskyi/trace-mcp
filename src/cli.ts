@@ -661,6 +661,7 @@ program
       extractRpcId,
       findProjectRoot,
       generateHtml,
+      handleGraphSmellsRequest,
       getAutoRegisterMode,
       getCachedCoverage,
       getDroppedEventStats,
@@ -1567,6 +1568,16 @@ program
       }
 
       const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
+
+      // Daemon-owned graph/smells routes (bounded cache, ETag, pagination) —
+      // returns false for every other path.
+      if (
+        handleGraphSmellsRequest(req, res, url, {
+          resolveProject: resolveProjectForRest,
+          writeProjectResolutionError,
+        })
+      )
+        return;
 
       // MCP endpoint — route by session ID, create new session on initialize.
       //
