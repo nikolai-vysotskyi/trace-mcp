@@ -488,6 +488,16 @@ fn zero_index_fallback_scans_the_project_root() {
     std::fs::write(tmp.join(".gitignore"), "ignored.txt\n").unwrap();
     std::fs::write(tmp.join("secret.txt"), "AuthService SECRET_MARKER\n").unwrap();
     std::fs::write(tmp.join("ignored.txt"), "AuthService IGNORED_MARKER\n").unwrap();
+    // Hidden names and env files must never be read by the fallback walk.
+    std::fs::write(tmp.join(".env"), "AuthService ENV_SECRET_MARKER\n").unwrap();
+    std::fs::write(tmp.join("prod.env"), "AuthService PROD_ENV_MARKER\n").unwrap();
+    std::fs::write(tmp.join(".npmrc"), "AuthService NPMRC_SECRET_MARKER\n").unwrap();
+    std::fs::create_dir_all(tmp.join(".config")).unwrap();
+    std::fs::write(
+        tmp.join(".config/config.ts"),
+        "AuthService HIDDEN_CONFIG_MARKER\n",
+    )
+    .unwrap();
 
     let server = Server::new(tmp.path(), tmp.db_path()).unwrap();
     let payload = assert_ok(&server, json!({ "query": "AuthService" }));
@@ -504,8 +514,23 @@ fn zero_index_fallback_scans_the_project_root() {
         .unwrap()
         .starts_with("Empty index for "));
     let matches = payload["matches"].as_array().unwrap();
-    assert!(matches.iter().all(|m| m["file"] != "secret.txt"));
-    assert!(matches.iter().all(|m| m["file"] != "ignored.txt"));
+    for skipped in [
+        "secret.txt",
+        "ignored.txt",
+        ".env",
+        "prod.env",
+        ".npmrc",
+        ".config/config.ts",
+    ] {
+        assert!(matches.iter().all(|m| m["file"] != skipped), "{skipped}");
+    }
+    assert!(matches.iter().all(|m| {
+        let text = m["text"].as_str().unwrap_or("");
+        !text.contains("SECRET_MARKER")
+            && !text.contains("IGNORED_MARKER")
+            && !text.contains("PROD_ENV_MARKER")
+            && !text.contains("HIDDEN_CONFIG_MARKER")
+    }));
     let first = &matches[0];
     assert_eq!(first["file"], "src/auth.ts");
     assert!(first["line"].is_number());

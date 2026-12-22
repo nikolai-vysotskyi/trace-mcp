@@ -2929,7 +2929,10 @@ fn fallback_search(
                 return;
             }
             let name = entry.file_name().to_string_lossy().to_string();
-            if is_skipped_dir(&name) {
+            // Hidden files/dirs and env files are never returned raw by the
+            // zero-index fallback (matches TS rg hidden exclusion + searchText
+            // env-file filtering).
+            if name.starts_with('.') || is_skipped_dir(&name) {
                 continue;
             }
             let path = entry.path();
@@ -2949,7 +2952,7 @@ fn fallback_search(
                     continue;
                 };
                 let rel = relative.to_string_lossy().replace('\\', "/");
-                if ctx.ignore.is_ignored(&rel) {
+                if is_env_file(&rel) || ctx.ignore.is_ignored(&rel) {
                     continue;
                 }
                 if let Some(pattern) = ctx.file_pattern {
