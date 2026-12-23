@@ -56,6 +56,7 @@ pub(crate) fn route(state: &Arc<State>, request: HttpRequest, writer: &mut TcpSt
             handle_events(state, writer);
             return;
         }
+        _ if crate::api_ai::route_if_match(state, &request, writer) => return,
         _ => crate::api_analysis::dispatch(state, &request),
     };
     let response = response.unwrap_or_else(|| HttpResponse::empty(404));

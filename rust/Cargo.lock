@@ -860,6 +860,7 @@ dependencies = [
  "trace-mcp",
  "trace-store",
  "trace-testkit",
+ "trace-token",
 ]
 
 [[package]]
