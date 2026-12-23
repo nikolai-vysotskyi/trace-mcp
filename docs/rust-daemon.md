@@ -317,6 +317,123 @@ Body `{project:string, path:string}`.
   `{error:{code,message}}`. The TS wire shim (`$schema`/`execution` stripping)
   is not needed by the slice's schemas (they contain neither key).
 
+### Projects extras
+
+Storage (same files the TS daemon uses):
+
+- `<data_dir>/activity.db` — `journal_entries` + `meta` tables. Opened
+  lazily on the first journal/stats request; the open reproduces the TS
+  `ActivityStore` constructor (WAL, `busy_timeout=5000`, `synchronous=NORMAL`,
+  schema creation and the `meta.recording_since` initialization/read). If the
+  open fails, the journal falls back to an empty list and stats omits
+  `recording_since` (the TS missing-`ActivityStore` fallback; the Rust daemon
+  has no live session journal to fall back to).
+- `<data_dir>/topology.db` — `services`, `api_contracts`, `api_endpoints`,
+  `subprojects`, `client_calls`, ... (`TOPOLOGY_DDL` subset plus the
+  `services.project_group` migration). `GET`/`DELETE` open an existing file
+  only; `POST`/`PATCH` create it if missing. The TS `preMigrate()` step runs
+  before the DDL: a legacy `federated_repos` table is cleared/dropped (along
+  with a legacy `client_calls` FK to it) and a legacy `subprojects` table
+  without `project_root` is cleared/dropped so the DDL recreates the current
+  schema. The remaining `runOnce` data migrations (dangerous-root pruning,
+  duplicate-contract cleanup, snapshot cleanups) are not run.
+
+#### `GET /api/projects/journal?project=<root>&limit=<n>`
+
+- `project` required (missing/empty → `400 {"error":"project query param is required"}`).
+- `limit`: `parseInt` base 10, `|| 200`, clamped to `1..1000`.
+- Reads `journal_entries` for `project` in `[now - 24h, now]` oldest-first,
+  takes the newest `limit`, returns newest-first as
+  `[{type:"journal_entry", project, ts, tool, params_summary, result_count,
+  result_tokens?, latency_ms?, is_error, session_id}]`; NULL
+  `result_tokens`/`latency_ms` are omitted, `is_error` is `r.is_error === 1`.
+- `200 []` when the store is absent/unopenable.
+
+#### `GET /api/projects/journal/stats?project=<root>&window=<ms>&before=<ms>`
+
+- `project` required (same `400` as above).
+- `window`: digits-only after trim, else
+  `400 {"error":"window must be a positive integer number of milliseconds","got":<raw>}`;
+  default `3600000` when absent (or `parseInt` yields `0`), clamped to
+  `1..86400000`.
+- `before`: JS `Number(raw)`, finite and `> 0`; otherwise `now`.
+- `200` with `Cache-Control: no-store`, key order `window_ms, window_end,
+  total_calls, error_rate, hot_tools, hot_files, latency_buckets,
+  error_groups, by_minute, recording_since?` (assigned last, like TS).
+  Aggregation mirrors `aggregate()` in `src/api/journal-stats-routes.ts`:
+  inclusive `[before-window, before]` window, count-stable hot tools/files
+  (top 10), latency buckets `[0,10,50,100,500,1000,5000]` plus open-ended
+  `bucket_ms:-1`, error groups in first-seen order, minute-floor pre-filled
+  `by_minute` across the window. `recording_since` is
+  `max(stored, now - 7d)` when the store is available.
+
+#### `GET /api/projects/subprojects?project=<root>`
+
+- Missing topology DB (or failed open) → `200 {"repos":[],"services":[]}`.
+- `project` optional (empty string is treated as absent).
+  `repos` = `subprojects` rows (filtered by `project_root` when given) ordered
+  by `name`, shaped `{name, repoRoot, services, endpoints, clientCalls,
+  lastSynced}` where counts come from `services` at that `repo_root`,
+  `api_endpoints` for those services and `client_calls.source_repo_id`.
+  `services` = `services` shaped `{id, name, repoRoot, serviceType,
+  projectGroup, endpointCount}` ordered by `project_group NULLS LAST, name`,
+  scoped to the project's subproject `repo_root`s when `project` is given.
+- Query errors → `500 {"error":"<message>"}`.
+
+#### `PATCH /api/projects/services`
+
+Body `{serviceId, projectGroup}`.
+
+- Malformed JSON, `null` or a non-bindable value → `400 {"error":"Invalid JSON body"}`.
+- `serviceId` null/missing → `400 {"error":"serviceId is required"}`.
+- Opens/creates topology DB (open failure → `500 {"error":"<message>"}`),
+  runs `UPDATE services SET project_group = ? WHERE id = ?` with
+  `projectGroup ?? null`, returns `200 {"ok":true}` (also for unknown ids).
+
+#### `POST /api/projects/subprojects`
+
+Body `{repoPath, project}`.
+
+- Malformed JSON/`null` → `400 {"error":"Invalid JSON body"}`;
+  missing/empty fields → `400 {"error":"repoPath and project are required"}`.
+- Opens/creates topology DB (failure → `500`). Resolves both paths
+  lexically; nonexistent repo → `400 Repository path does not exist: <abs>`;
+  dangerous repo/project roots → `400 Refusing to use "<abs>" as a subproject
+  <repo|project> root: <reason>. Point it at a specific source directory, not
+  a system or root path.`
+- Upserts the `subprojects` row on `(repo_root, project_root)` with
+  `name=basename(absRoot)`, `db_path` when the registry index DB exists, and
+  refreshes `last_synced`, then returns
+  `200 {repo, name, services, contracts, endpoints, clientCalls, linkedCalls}`.
+- **Not ported**: `detectServices`, `parseContracts`, `scanClientCalls` and
+  cross-service edge building. The response therefore reports `services:0,
+  clientCalls:0, linkedCalls:0`, while `contracts`/`endpoints` are the real
+  global counts from `api_contracts`/`api_endpoints`.
+
+#### `DELETE /api/projects/subprojects?name=<name-or-repo-root>`
+
+- Missing/empty `name` → `400 {"error":"name parameter is required"}`;
+  missing/unopenable topology DB → `404 {"error":"No subproject data"}`.
+- Resolves `name` by `subprojects.name = ? OR repo_root = ?` (with the TS
+  realpath-on-miss probe), then runs the transactional
+  `removeByRepoRoot(repo.repo_root)` cascade: repo-root candidates include the
+  path, lexical abs, realpath and `/private` ↔ `/tmp`/`/var` aliases;
+  project-root candidates add the same for `projectRoot ?? repoRoot` plus
+  TRA-2782 canonical-path project-root discovery. Detaches
+  `client_calls.matched_endpoint_id` and `client_calls.target_repo_id`, then
+  deletes the repo's services (FK cascade to contracts/endpoints/events/edges/
+  snapshots) and scoped subprojects in one transaction, with
+  `PRAGMA foreign_keys = ON`.
+- `200 {"ok":true}` on match; `404 {"error":"Subproject '<name>' not found"}` otherwise;
+  cascade errors → `500 {"error":"<message>"}`.
+- **TS parity note**: the TS route calls `manager.remove(name)` →
+  `removeByRepoRoot(repo.repo_root)` without a `projectRoot`, so candidate
+  project roots are derived from `repo_root`. A row whose `project_root`
+  differs from `repo_root` (e.g. registered by `POST` with a separate
+  `project`) has its services removed and the route returns `{ "ok": true }`,
+  but the `subprojects` row itself is left in place. The Rust port matches
+  this behavior (`src/topology/topology-subprojects.ts#removeByRepoRoot`).
+
 ## Resident-project runtime (ported from the TS daemon)
 
 - **Filesystem watcher** (`watcher.rs`): one polling watcher per resident
@@ -452,10 +569,10 @@ implemented yet; unmatched routes currently answer `404` with an empty body:
   `GET /api/projects/stats`, `GET/DELETE /api/projects/worktree`,
   `GET /api/projects/smells`, `GET /api/projects/security`,
   `GET /api/projects/coverage`, `GET /api/projects/files`,
-  `GET /api/projects/subprojects`, `PATCH /api/projects/services`,
-  `POST/DELETE /api/projects/subprojects`, `GET /api/projects/full-stats`.
-- Journal/activity: `GET /api/projects/journal`,
-  `GET /api/projects/journal/stats` (session journals / `activity.db`).
+  `GET /api/projects/full-stats`.
+- Journal/activity: live `journal_entry` SSE broadcasts and session-journal
+  capture (the journal/stats read routes over `activity.db` are implemented
+  under "Projects extras" above).
 - Memory/decisions/corpora/sessions: `GET/POST /api/projects/decisions`,
   `PATCH /api/projects/decisions/:id`, `POST .../invalidate`,
   `POST .../review`, `GET .../timeline`, `GET .../stats`,
@@ -469,7 +586,9 @@ implemented yet; unmatched routes currently answer `404` with an empty body:
   `POST /api/benchmark-lab/run`.
 - Project/config persistence: `.config.json` sections, `config.json` project
   entries, `auto_register.mode` gating (`never`/`ask` → `403`), topology and
-  decisions DB cleanup/counts, activity DB journaling.
+  decisions DB cleanup/counts, status sentinels, activity DB journaling
+  (entries written to `activity.db`; the read routes above serve whatever is
+  stored).
 - Daemon lifecycle/supervision: `trace daemon start|stop|restart|status|logs|stats`
   (launchd plist / detached process / spawn locks), `daemon.log` rotation,
   post-update pending-reindex stamps, auto-update, worktree branch index
@@ -499,6 +618,13 @@ implemented yet; unmatched routes currently answer `404` with an empty body:
   lazy reload, pinned-project exemption, queued reindex-file retry backoff,
   `/debug/memory` + sentinel lifecycle/tool-call counter + delete cleanup,
   client-aware idle self-exit and heap-guard restart shutdown.
+- Projects extras (`trace-daemon/tests/projects_extras.rs`): HTTP roundtrips
+  with seeded `activity.db`/`topology.db` — journal list/limit/omissions,
+  stats window/`before`/error contract + `Cache-Control`/`recording_since`,
+  subproject list filters/counts/ordering, service group updates, subproject
+  add validation/upsert, delete cascade/FK detach/symlink alias, legacy
+  topology pre-migration (`federated_repos`, `subprojects` without
+  `project_root`) and the manager.remove scope parity case.
 - CLI e2e (`trace-cli/tests/serve_http.rs`): spawns the real `trace` binary —
   bind-host refusal, EADDRINUSE exit `2`, cwd auto-registration + MCP over
   HTTP + SIGTERM exit `0`, `$TRACE_MCP_DAEMON_PORT` and `serve --http` alias.

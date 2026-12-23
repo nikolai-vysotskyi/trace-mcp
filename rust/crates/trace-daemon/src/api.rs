@@ -32,6 +32,10 @@ use crate::time::iso8601_now;
 
 /// Dispatch a non-`/mcp` request to the REST/SSE handlers.
 pub(crate) fn route(state: &Arc<State>, request: HttpRequest, writer: &mut TcpStream) {
+    if let Some(response) = crate::api_projects_extra::route(state, &request) {
+        let _ = http::write_response(writer, &response);
+        return;
+    }
     let response = match (request.method.as_str(), request.path.as_str()) {
         ("GET", "/health") => Some(handle_health(state)),
         ("GET", "/debug/memory") => Some(handle_debug_memory(state)),
