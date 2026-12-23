@@ -430,6 +430,9 @@ function connect(opts, env) {
   const legacy = findLegacyConnectors(connectors);
   const desiredEnv = desiredEnvEntries(opts);
   const explicitEnvRequested = opts.preset != null || opts.engine != null;
+  const explicitSettingsRequested =
+    opts.name != null || opts.projects.length > 0 || opts.excludeProjects.length > 0;
+  const explicitUpdateRequested = explicitEnvRequested || explicitSettingsRequested;
   const expectedCommand = desired.command;
   const expectedArgs = CONNECTOR_ARGS;
 
@@ -466,84 +469,103 @@ function connect(opts, env) {
   let refused = null;
   let needAdd = false;
 
+  // Lingering legacy trace-mcp connectors are always migrated away, even
+  // when an existing trace connector already matches. Check env loss before
+  // mutating anything so a refusal leaves connector state untouched.
+  for (const old of legacy) {
+    const lost = checkEnvLoss(old, `${old.key} (legacy)`);
+    if (lost && !refused) refused = lost;
+  }
+
   if (trace && shapeMatchesIgnoringEnabled(trace, expectedCommand, expectedArgs)) {
-    if (!orchestratorConnectorEnabled(trace) && !explicitEnvRequested) {
-      // Re-enable in place so project scope and stored env values survive.
-      if (opts.dryRun) {
-        actions.push({
-          action: 'would-enable',
-          key: CONNECTOR_KEY,
-          detail: 'connector is disabled',
-        });
-      } else {
-        const enabled = runAo(context.aoCli, ['connector', 'enable', CONNECTOR_KEY, '--json'], {
-          timeoutMs: opts.timeoutMs,
-        });
-        if (!enabled.ok) {
-          return {
-            ok: false,
-            exitCode: 1,
-            result: { ...resultBase, ok: false, error: enabled.error },
-          };
-        }
-        actions.push({ action: 'enabled', key: CONNECTOR_KEY, detail: 'connector was disabled' });
-      }
-    } else if (explicitEnvRequested) {
-      // Explicit --preset/--engine: re-add with the desired env. A disabled
-      // connector reaches this branch too (the re-add enables it), and addArgs
-      // carries over its project scope and display name unless overridden.
-      const existingNames = envKeySet(trace);
-      const desiredNames = desiredEnv.map((entry) => entry.name);
-      const allCovered = [...existingNames].every((name) => desiredNames.includes(name));
-      if (!allCovered) {
-        // Sets `refused` only when --force is absent; --force falls through
-        // to the remove/re-add below instead of reporting success unchanged.
-        refused = checkEnvLoss(trace, `${CONNECTOR_KEY}`);
-      }
-      if (!refused) {
+    if (!refused) {
+      if (!orchestratorConnectorEnabled(trace) && !explicitUpdateRequested) {
+        // Re-enable in place so project scope and stored env values survive.
         if (opts.dryRun) {
           actions.push({
-            action: 'would-update',
+            action: 'would-enable',
             key: CONNECTOR_KEY,
-            detail: `re-add with env ${desiredNames.join(', ') || '(none)'}`,
+            detail: 'connector is disabled',
           });
         } else {
-          const removed = runAo(context.aoCli, ['connector', 'remove', CONNECTOR_KEY, '--json'], {
+          const enabled = runAo(context.aoCli, ['connector', 'enable', CONNECTOR_KEY, '--json'], {
             timeoutMs: opts.timeoutMs,
           });
-          if (!removed.ok) {
+          if (!enabled.ok) {
             return {
               ok: false,
               exitCode: 1,
-              result: { ...resultBase, ok: false, error: removed.error },
+              result: { ...resultBase, ok: false, error: enabled.error },
             };
           }
-          const added = runAo(context.aoCli, addArgs(CONNECTOR_KEY), { timeoutMs: opts.timeoutMs });
-          if (!added.ok) {
-            return {
-              ok: false,
-              exitCode: 1,
-              result: {
-                ...resultBase,
-                ok: false,
-                error: `${added.error} (connector had been removed; re-run connect with --force or check ao connector list)`,
-              },
-            };
-          }
-          actions.push({
-            action: 'updated',
-            key: CONNECTOR_KEY,
-            detail: `re-added with env ${desiredNames.join(', ') || '(none)'}`,
-          });
+          actions.push({ action: 'enabled', key: CONNECTOR_KEY, detail: 'connector was disabled' });
         }
+      } else if (explicitUpdateRequested) {
+        // Explicit --preset/--engine/--name/--project/--exclude-project:
+        // re-add with the desired env and settings. A disabled connector
+        // reaches this branch too (the re-add enables it), and addArgs carries
+        // over its project scope and display name unless overridden.
+        const existingNames = envKeySet(trace);
+        const desiredNames = desiredEnv.map((entry) => entry.name);
+        const allCovered = [...existingNames].every((name) => desiredNames.includes(name));
+        if (!allCovered) {
+          // Sets `refused` only when --force is absent; --force falls through
+          // to the remove/re-add below instead of reporting success unchanged.
+          refused = checkEnvLoss(trace, `${CONNECTOR_KEY}`);
+        }
+        const updateDetail = () => {
+          const parts = [];
+          if (desiredNames.length) parts.push(`env ${desiredNames.join(', ')}`);
+          if (explicitSettingsRequested) parts.push('scope/name');
+          return `re-add${parts.length ? ` with ${parts.join(' and ')}` : ''}`;
+        };
+        if (!refused) {
+          if (opts.dryRun) {
+            actions.push({
+              action: 'would-update',
+              key: CONNECTOR_KEY,
+              detail: updateDetail(),
+            });
+          } else {
+            const removed = runAo(context.aoCli, ['connector', 'remove', CONNECTOR_KEY, '--json'], {
+              timeoutMs: opts.timeoutMs,
+            });
+            if (!removed.ok) {
+              return {
+                ok: false,
+                exitCode: 1,
+                result: { ...resultBase, ok: false, error: removed.error },
+              };
+            }
+            const added = runAo(context.aoCli, addArgs(CONNECTOR_KEY), {
+              timeoutMs: opts.timeoutMs,
+            });
+            if (!added.ok) {
+              return {
+                ok: false,
+                exitCode: 1,
+                result: {
+                  ...resultBase,
+                  ok: false,
+                  error: `${added.error} (connector had been removed; re-run connect with --force or check ao connector list)`,
+                },
+              };
+            }
+            actions.push({
+              action: 'updated',
+              key: CONNECTOR_KEY,
+              detail: updateDetail(),
+            });
+          }
+        }
+      } else {
+        // Canonical entry already present; keep user-configured extra env/project scope.
+        actions.push({
+          action: 'already_configured',
+          key: CONNECTOR_KEY,
+          detail: 'command, args and enabled state match',
+        });
       }
-    } else {
-      // Canonical entry already present; keep user-configured extra env/project scope.
-      actions.push({
-        action: 'already_configured',
-        key: CONNECTOR_KEY,
-        detail: 'command, args and enabled state match',
-      });
     }
   } else {
     needAdd = true;
@@ -554,10 +576,6 @@ function connect(opts, env) {
       const lost = checkEnvLoss(trace, `${CONNECTOR_KEY}`);
       if (lost) refused = lost;
     }
-    for (const old of legacy) {
-      const lost = checkEnvLoss(old, `${old.key} (legacy)`);
-      if (lost && !refused) refused = lost;
-    }
   }
   if (refused) {
     return {
@@ -567,21 +585,13 @@ function connect(opts, env) {
     };
   }
 
-  if (needAdd) {
-    const legacyKeys = legacy.map((connector) => connector.key);
+  // Legacy removal runs regardless of `needAdd`: a matching trace connector
+  // must not leave the old trace-mcp connector active alongside it.
+  if (legacy.length) {
     if (opts.dryRun) {
-      for (const key of [trace?.key, ...legacyKeys].filter(Boolean)) {
-        actions.push({
-          action: 'would-remove',
-          key,
-          detail: trace?.key === key ? 'drifted/outdated' : 'legacy key',
-        });
+      for (const old of legacy) {
+        actions.push({ action: 'would-remove', key: old.key, detail: 'legacy key' });
       }
-      actions.push({
-        action: 'would-add',
-        key: CONNECTOR_KEY,
-        detail: `ao connector add ${CONNECTOR_KEY}${desiredEnv.length ? ` --env ${desiredEnv.map((e) => e.name).join(',')}` : ''} -- ${expectedCommand} ${expectedArgs.join(' ')}`,
-      });
     } else {
       for (const old of legacy) {
         const removed = runAo(context.aoCli, ['connector', 'remove', old.key, '--json'], {
@@ -596,6 +606,24 @@ function connect(opts, env) {
         }
         actions.push({ action: 'removed-legacy', key: old.key, detail: 'migrated to trace' });
       }
+    }
+  }
+
+  if (needAdd) {
+    if (opts.dryRun) {
+      if (trace) {
+        actions.push({
+          action: 'would-remove',
+          key: trace.key,
+          detail: 'drifted/outdated',
+        });
+      }
+      actions.push({
+        action: 'would-add',
+        key: CONNECTOR_KEY,
+        detail: `ao connector add ${CONNECTOR_KEY}${desiredEnv.length ? ` --env ${desiredEnv.map((e) => e.name).join(',')}` : ''} -- ${expectedCommand} ${expectedArgs.join(' ')}`,
+      });
+    } else {
       if (trace) {
         const removed = runAo(context.aoCli, ['connector', 'remove', CONNECTOR_KEY, '--json'], {
           timeoutMs: opts.timeoutMs,

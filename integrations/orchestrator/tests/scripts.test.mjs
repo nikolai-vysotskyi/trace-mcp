@@ -671,6 +671,185 @@ describe('orchestrator-connect script', { skip: SKIP_ON_WIN }, () => {
     assert.ok(absent.json.actions.some((a) => a.action === 'already_absent'));
   });
 
+  it('removes lingering legacy trace-mcp even when trace already matches', () => {
+    const seed = (overrides = {}) =>
+      sandbox.writeState({
+        connectors: [
+          {
+            key: 'trace',
+            name: 'trace',
+            transport: 'stdio',
+            command: sandbox.tracePath,
+            args: ['serve'],
+            envKeys: [],
+            enabled: true,
+            status: 'connected',
+            tools: ['search'],
+            ...overrides,
+          },
+          {
+            key: 'trace-mcp',
+            name: 'trace-mcp',
+            transport: 'stdio',
+            command: '/old',
+            args: ['serve'],
+            envKeys: [],
+            enabled: true,
+            status: 'connected',
+            tools: ['search'],
+          },
+        ],
+        calls: [],
+        secrets: {},
+      });
+
+    // Dry-run plans the legacy removal without touching state.
+    seed();
+    const dry = run(CONNECT, ['connect', '--dry-run', '--json'], sandbox);
+    assert.equal(dry.status, 0, dry.stderr);
+    assert.ok(
+      dry.json.actions.some((a) => a.action === 'would-remove' && a.key === 'trace-mcp'),
+      JSON.stringify(dry.json.actions),
+    );
+    assert.deepEqual(
+      sandbox.readState().connectors.map((c) => c.key),
+      ['trace', 'trace-mcp'],
+    );
+
+    // Matching canonical connector: remove legacy, keep trace untouched.
+    seed();
+    const cleaned = run(CONNECT, ['connect', '--no-test', '--json'], sandbox);
+    assert.equal(cleaned.status, 0, cleaned.stderr);
+    assert.ok(cleaned.json.actions.some((a) => a.action === 'already_configured'));
+    assert.ok(
+      cleaned.json.actions.some((a) => a.action === 'removed-legacy' && a.key === 'trace-mcp'),
+    );
+    assert.deepEqual(
+      sandbox.readState().connectors.map((c) => c.key),
+      ['trace'],
+    );
+
+    // Disabled canonical connector: enable in place and still remove legacy.
+    seed({ enabled: false });
+    const enabled = run(CONNECT, ['connect', '--no-test', '--json'], sandbox);
+    assert.equal(enabled.status, 0, enabled.stderr);
+    assert.ok(enabled.json.actions.some((a) => a.action === 'enabled'));
+    assert.ok(enabled.json.actions.some((a) => a.action === 'removed-legacy'));
+    assert.deepEqual(
+      sandbox.readState().connectors.map((c) => c.key),
+      ['trace'],
+    );
+
+    // Legacy connector with unexposed stored env is refused without --force,
+    // leaving both connectors and the stored values untouched.
+    seed();
+    const before = sandbox.readState();
+    before.connectors[1].envKeys = ['TRACE_MCP_DATA_DIR'];
+    before.secrets = { 'trace-mcp': { env: { TRACE_MCP_DATA_DIR: '/tmp/legacy-data' } } };
+    sandbox.writeState(before);
+    const refused = run(CONNECT, ['connect', '--no-test', '--json'], sandbox);
+    assert.equal(refused.status, 1);
+    assert.match(refused.json.error, /refusing to replace trace-mcp \(legacy\)/);
+    assert.deepEqual(
+      sandbox.readState().connectors.map((c) => c.key),
+      ['trace', 'trace-mcp'],
+    );
+    assert.equal(
+      sandbox.readState().secrets['trace-mcp'].env.TRACE_MCP_DATA_DIR,
+      '/tmp/legacy-data',
+    );
+
+    // --force honors the migration and drops the legacy connector.
+    const forced = run(CONNECT, ['connect', '--no-test', '--force', '--json'], sandbox);
+    assert.equal(forced.status, 0, forced.stderr);
+    assert.ok(forced.json.actions.some((a) => a.action === 'removed-legacy'));
+    assert.deepEqual(
+      sandbox.readState().connectors.map((c) => c.key),
+      ['trace'],
+    );
+    assert.equal(sandbox.readState().secrets['trace-mcp'], undefined);
+  });
+
+  it('applies explicit --name/--project/--exclude-project on a matching connector', () => {
+    const seed = (overrides = {}) =>
+      sandbox.writeState({
+        connectors: [
+          {
+            key: 'trace',
+            name: 'trace',
+            transport: 'stdio',
+            command: sandbox.tracePath,
+            args: ['serve'],
+            envKeys: [],
+            enabled: true,
+            status: 'connected',
+            tools: ['search'],
+            ...overrides,
+          },
+        ],
+        calls: [],
+        secrets: {},
+      });
+
+    // --name alone triggers an update and is applied; args stay canonical.
+    seed();
+    const named = run(
+      CONNECT,
+      ['connect', '--name', 'Custom Trace', '--no-test', '--json'],
+      sandbox,
+    );
+    assert.equal(named.status, 0, named.stderr);
+    assert.ok(named.json.actions.some((a) => a.action === 'updated'));
+    let connector = sandbox.readState().connectors[0];
+    assert.equal(connector.name, 'Custom Trace');
+    assert.deepEqual(connector.args, ['serve']);
+
+    // --project triggers an update and sets the project scope.
+    seed();
+    const scoped = run(
+      CONNECT,
+      ['connect', '--project', 'proj-a', '--project', 'proj-b', '--no-test', '--json'],
+      sandbox,
+    );
+    assert.equal(scoped.status, 0, scoped.stderr);
+    assert.ok(scoped.json.actions.some((a) => a.action === 'updated'));
+    connector = sandbox.readState().connectors[0];
+    assert.deepEqual(connector.projectIds, ['proj-a', 'proj-b']);
+
+    // --exclude-project triggers an update and sets the exclusion scope.
+    seed();
+    const excluded = run(
+      CONNECT,
+      ['connect', '--exclude-project', 'proj-x', '--no-test', '--json'],
+      sandbox,
+    );
+    assert.equal(excluded.status, 0, excluded.stderr);
+    assert.ok(excluded.json.actions.some((a) => a.action === 'updated'));
+    connector = sandbox.readState().connectors[0];
+    assert.deepEqual(connector.excludedProjectIds, ['proj-x']);
+    assert.equal(connector.projectIds, undefined);
+
+    // Disabled connector + explicit scope flag re-adds enabled with the scope.
+    seed({ enabled: false });
+    const enabledScoped = run(
+      CONNECT,
+      ['connect', '--project', 'proj-a', '--no-test', '--json'],
+      sandbox,
+    );
+    assert.equal(enabledScoped.status, 0, enabledScoped.stderr);
+    assert.ok(enabledScoped.json.actions.some((a) => a.action === 'updated'));
+    connector = sandbox.readState().connectors[0];
+    assert.equal(connector.enabled, true);
+    assert.deepEqual(connector.projectIds, ['proj-a']);
+
+    // Dry-run reports the planned update and changes nothing.
+    seed();
+    const dry = run(CONNECT, ['connect', '--name', 'Custom Trace', '--dry-run', '--json'], sandbox);
+    assert.equal(dry.status, 0, dry.stderr);
+    assert.ok(dry.json.actions.some((a) => a.action === 'would-update'));
+    assert.equal(sandbox.readState().connectors[0].name, 'trace');
+  });
+
   it('reports a missing ao CLI and unknown options with nonzero exit', () => {
     const missing = run(CONNECT, ['status', '--json'], sandbox, {
       HOME: path.join(sandbox.home, 'empty-home'),
