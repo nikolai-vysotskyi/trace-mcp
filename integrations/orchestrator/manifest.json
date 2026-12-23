@@ -1,0 +1,57 @@
+{
+  "id": "orchestrator",
+  "displayName": "Orchestrator (AO)",
+  "connector": {
+    "key": "trace",
+    "legacyKeys": ["trace-mcp"],
+    "transport": "stdio",
+    "args": ["serve"],
+    "launcher": {
+      "envDir": "TRACE_MCP_HOME",
+      "defaultDir": "~/.trace",
+      "path": "bin/trace",
+      "windowsPath": "bin/trace.cmd",
+      "legacyPaths": ["~/.trace-mcp/bin/trace-mcp", "~/.local/bin/trace-mcp"],
+      "pathBinaries": ["trace-mcp"]
+    },
+    "env": {
+      "preset": "TRACE_MCP_PRESET",
+      "engine": "TRACE_MCP_ENGINE",
+      "noRust": "TRACE_MCP_NO_RUST",
+      "rustCli": "TRACE_MCP_RUST_CLI",
+      "rustBin": "TRACE_MCP_RUST_BIN"
+    }
+  },
+  "presets": {
+    "default": "minimal",
+    "leanest": "router",
+    "recommended": ["minimal", "router"],
+    "all": [
+      "router",
+      "minimal",
+      "standard",
+      "state",
+      "full",
+      "review",
+      "dev",
+      "security",
+      "design",
+      "perf",
+      "architecture"
+    ]
+  },
+  "engines": {
+    "supported": ["auto", "ts", "rust"],
+    "default": "ts",
+    "envOverrides": ["TRACE_MCP_ENGINE", "TRACE_ENGINE", "TRACE_MCP_NO_RUST", "TRACE_MCP_RUST_BIN"]
+  },
+  "skill": {
+    "name": "trace-mcp",
+    "source": "skills/trace-mcp",
+    "targets": ["~/.agents/skills/trace-mcp", "~/.claude/skills/trace-mcp"]
+  },
+  "instructions": {
+    "template": "instructions/AGENTS.template.md",
+    "markers": ["<!-- trace-mcp:orchestrator:start -->", "<!-- trace-mcp:orchestrator:end -->"]
+  }
+}
