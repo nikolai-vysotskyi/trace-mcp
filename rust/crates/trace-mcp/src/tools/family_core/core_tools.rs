@@ -5,7 +5,7 @@
 
 #![allow(clippy::type_complexity)]
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use regex::Regex;
@@ -318,6 +318,24 @@ fn push_check(
     }
     if let Some(r) = suggested_repair {
         map.insert("suggested_repair".into(), json!(r));
+        if status != "ok" {
+            let repair = match r {
+                "reindex --force" => json!({ "tool": "reindex", "args": { "force": true } }),
+                "drop-orphans" | "drop-vec" | "rebuild-fts" => {
+                    json!({ "tool": "repair_index", "args": { "mode": r } })
+                }
+                other => json!({ "tool": "reindex", "args": {}, "note": other }),
+            };
+            map.insert("repair".into(), repair);
+            if r == "drop-orphans" {
+                map.insert(
+                    "repair_note".into(),
+                    json!(
+                        "drop-orphans only deletes embedding rows that reference deleted symbols; for general foreign-key violations, run reindex with force=true."
+                    ),
+                );
+            }
+        }
     }
     checks.push(Value::Object(map));
 }
@@ -353,7 +371,7 @@ fn call_verify_index(ctx: &ToolContext, args: &Value) -> Result<Value> {
                             "PRAGMA integrity_check returned {} issues: {shown}{suffix}",
                             list.len()
                         ),
-                        None,
+                        Some(list.len() as i64),
                         Some("reindex --force"),
                     );
                 }
@@ -389,8 +407,9 @@ fn call_verify_index(ctx: &ToolContext, args: &Value) -> Result<Value> {
             });
             match mapped {
                 Ok(rows) => {
-                    let violations: Vec<(String, i64, String)> =
+                    let mut violations: Vec<(String, i64, String)> =
                         rows.filter_map(|r| r.ok()).collect();
+                    violations.sort();
                     if violations.is_empty() {
                         push_check(
                             &mut checks,
@@ -471,7 +490,7 @@ fn call_verify_index(ctx: &ToolContext, args: &Value) -> Result<Value> {
             "required_tables",
             "error",
             format!("Missing tables: {}", missing.join(", ")),
-            None,
+            Some(missing.len() as i64),
             Some("reindex --force"),
         );
     }
@@ -662,7 +681,7 @@ fn call_verify_index(ctx: &ToolContext, args: &Value) -> Result<Value> {
         let paths: Vec<String> = {
             let mut stmt = conn
                 .prepare(
-                    "SELECT path FROM files WHERE path NOT GLOB '__external__/*' AND path != '__external__'",
+                    "SELECT path FROM files WHERE path NOT GLOB '__external__/*' AND path != '__external__' ORDER BY path",
                 )
                 .map_err(TraceError::db)?;
             let paths: Vec<String> = stmt
@@ -745,9 +764,12 @@ fn call_verify_index(ctx: &ToolContext, args: &Value) -> Result<Value> {
                     found_raw.unwrap_or_else(|| "unknown".into()),
                     limit_raw.unwrap_or_else(|| "unknown".into())
                 ),
-                None,
+                found,
                 Some("increase security.max_files in config and run reindex"),
             );
+            if let (Some(limit), Some(Value::Object(map))) = (limit, checks.last_mut()) {
+                map.insert("limit".into(), json!(limit));
+            }
         } else {
             push_check(
                 &mut checks,
@@ -769,11 +791,59 @@ fn call_verify_index(ctx: &ToolContext, args: &Value) -> Result<Value> {
     } else {
         "ok"
     };
-    Ok(json!({
-        "ok": status == "ok",
-        "status": status,
-        "checks": checks,
-    }))
+    let mut out = Map::new();
+    out.insert("ok".into(), json!(status == "ok"));
+    out.insert("status".into(), json!(status));
+    if status != "ok" {
+        let ok_count = checks.iter().filter(|c| c["status"] == "ok").count();
+        let warn_count = checks.iter().filter(|c| c["status"] == "warn").count();
+        let error_count = checks.iter().filter(|c| c["status"] == "error").count();
+        out.insert(
+            "summary".into(),
+            json!({ "ok": ok_count, "warn": warn_count, "error": error_count }),
+        );
+        let mut recommendations: Vec<String> = Vec::new();
+        for c in &checks {
+            if c["status"] == "ok" {
+                continue;
+            }
+            if let Some(repair) = c.get("repair") {
+                let tool = repair["tool"].as_str().unwrap_or("");
+                let args = repair.get("args").cloned().unwrap_or(json!({}));
+                let mut msg = format!(
+                    "{} check `{}`: call `{}` with {}",
+                    c["status"].as_str().unwrap_or(""),
+                    c["name"].as_str().unwrap_or(""),
+                    tool,
+                    args
+                );
+                if let Some(note) = repair.get("note").and_then(Value::as_str) {
+                    msg.push_str(&format!(" ({note})"));
+                }
+                if c.get("suggested_repair").and_then(Value::as_str) == Some("drop-orphans") {
+                    msg.push_str(
+                        " — note: drop-orphans only prunes embedding rows; general FK violations need reindex with force=true",
+                    );
+                }
+                msg.push('.');
+                recommendations.push(msg);
+            }
+        }
+        if !recommendations.is_empty() {
+            out.insert("recommendations".into(), json!(recommendations));
+        }
+    }
+    let mut notes: Vec<String> = Vec::new();
+    if !table_exists(conn, "symbol_embeddings") {
+        notes.push(
+            "symbol_embeddings/embedding_meta tables are absent — embedding_dim and orphan_embeddings checks were skipped (FTS/BM25 search is unaffected).".into(),
+        );
+    }
+    if !notes.is_empty() {
+        out.insert("_notes".into(), json!(notes));
+    }
+    out.insert("checks".into(), json!(checks));
+    Ok(Value::Object(out))
 }
 
 impl Tool for VerifyIndexTool {
@@ -832,7 +902,7 @@ fn call_repair_index(ctx: &ToolContext, args: &Value) -> Result<Value> {
                 return Ok(json!({
                     "mode": "drop-orphans",
                     "ok": true,
-                    "detail": "No symbol_embeddings table — nothing to drop",
+                    "detail": "No symbol_embeddings table — nothing to drop (FTS/BM25 search is unaffected)",
                     "affected": 0,
                 }));
             }
@@ -867,8 +937,9 @@ fn call_repair_index(ctx: &ToolContext, args: &Value) -> Result<Value> {
         }
         "drop-vec" => {
             let tx = conn.unchecked_transaction().map_err(TraceError::db)?;
+            let had_store = table_exists(&tx, "symbol_embeddings");
             let mut affected = 0i64;
-            if table_exists(&tx, "symbol_embeddings") {
+            if had_store {
                 affected = table_row_count(&tx, "symbol_embeddings");
                 tx.execute_batch("DROP TABLE symbol_embeddings")
                     .map_err(TraceError::db)?;
@@ -878,10 +949,17 @@ fn call_repair_index(ctx: &ToolContext, args: &Value) -> Result<Value> {
                     .map_err(TraceError::db)?;
             }
             tx.commit().map_err(TraceError::db)?;
+            let detail = if had_store {
+                format!(
+                    "Dropped vector store ({affected} embeddings discarded). Semantic embeddings are unavailable in this build; search/get_outline continue on FTS/BM25."
+                )
+            } else {
+                "No vector store tables present — nothing to drop (FTS/BM25 search is unaffected).".to_string()
+            };
             Ok(json!({
                 "mode": "drop-vec",
                 "ok": true,
-                "detail": format!("Dropped vector store ({affected} embeddings discarded). Run embed_repo to rebuild."),
+                "detail": detail,
                 "affected": affected,
             }))
         }
@@ -953,7 +1031,8 @@ fn call_register_edit(ctx: &ToolContext, args: &Value) -> Result<Value> {
     check_max_len(file_path, "file_path", 512)?;
     if resolve_contained(&ctx.project_root, file_path).is_none() {
         return Err(TraceError::InvalidInput(format!(
-            "path escapes project root: {file_path}"
+            "path escapes project root: {file_path}. Pass a path relative to {}",
+            ctx.project_root.display()
         )));
     }
     let db_path = database_path(&ctx.store).ok_or_else(|| {
@@ -963,16 +1042,33 @@ fn call_register_edit(ctx: &ToolContext, args: &Value) -> Result<Value> {
     let report = index_repository(&options);
     ctx.store.invalidate_pagerank_cache();
     let report = report?;
-    Ok(json!({
-        "status": "reindexed",
-        "file": file_path,
-        "totalFiles": report.files_scanned,
-        "indexed": report.files_indexed,
-        "skipped": report.files_skipped + report.files_unsupported,
-        "errors": report.files_failed,
-        "durationMs": report.duration_ms,
-        "postprocess": "minimal",
-    }))
+    let mut out = Map::new();
+    out.insert("status".into(), json!("reindexed"));
+    out.insert("file".into(), json!(file_path));
+    out.insert("totalFiles".into(), json!(report.files_scanned));
+    out.insert("indexed".into(), json!(report.files_indexed));
+    out.insert(
+        "skipped".into(),
+        json!(report.files_skipped + report.files_unsupported),
+    );
+    out.insert("errors".into(), json!(report.files_failed));
+    out.insert("durationMs".into(), json!(report.duration_ms));
+    out.insert("postprocess".into(), json!("minimal"));
+    if report.files_failed > 0 || report.files_indexed == 0 {
+        let hint = if report.files_failed > 0 {
+            format!(
+                "{} file(s) failed to parse — run verify_index to inspect the index and confirm the file extension is supported.",
+                report.files_failed
+            )
+        } else {
+            format!(
+                "No files were indexed (0 parsed) — confirm {file_path} is a regular file inside {} with a supported language extension, or run reindex for a full refresh.",
+                ctx.project_root.display()
+            )
+        };
+        out.insert("hint".into(), json!(hint));
+    }
+    Ok(Value::Object(out))
 }
 
 impl Tool for RegisterEditTool {
@@ -1061,7 +1157,7 @@ fn call_get_project_map(ctx: &ToolContext, args: &Value) -> Result<Value> {
 
     if summary_only {
         let mut stmt = conn
-            .prepare("SELECT language FROM files WHERE language IS NOT NULL GROUP BY language ORDER BY COUNT(*) DESC")
+            .prepare("SELECT language FROM files WHERE language IS NOT NULL GROUP BY language ORDER BY COUNT(*) DESC, language ASC")
             .map_err(TraceError::db)?;
         let languages: Vec<String> = stmt
             .query_map([], |row| row.get::<_, String>(0))
@@ -1089,7 +1185,7 @@ fn call_get_project_map(ctx: &ToolContext, args: &Value) -> Result<Value> {
     }
 
     let mut stmt = conn
-        .prepare("SELECT language, COUNT(*) as count FROM files WHERE language IS NOT NULL GROUP BY language ORDER BY count DESC")
+        .prepare("SELECT language, COUNT(*) as count FROM files WHERE language IS NOT NULL GROUP BY language ORDER BY count DESC, language ASC")
         .map_err(TraceError::db)?;
     let languages: Vec<Value> = stmt
         .query_map([], |row| {
@@ -1220,10 +1316,10 @@ fn suggestions_for_task(task: &str) -> Vec<Value> {
             json!({ "tool": "compare_branches", "hint": "Symbol-level diff for the current branch vs main" }),
             json!({ "tool": "get_changed_symbols", "hint": "List of changed functions/classes/methods since the merge-base" }),
             json!({ "tool": "check_quality_gates", "args": { "scope": "changed" }, "hint": "CI-grade quality check on just the changed surface" }),
-            json!({ "tool": "scan_security", "args": { "rules": ["all"] }, "hint": "OWASP Top-10 sweep before requesting review" }),
+            json!({ "tool": "scan_code_smells", "args": { "priority_threshold": "medium" }, "hint": "Sweep for hardcoded values, empty functions, debug artifacts and TODOs before requesting review" }),
         ],
         "refactor" => vec![
-            json!({ "tool": "assess_change_risk", "hint": "Risk score + factors before touching the symbol" }),
+            json!({ "tool": "get_complexity_report", "hint": "High cyclomatic / nesting / parameter-count symbols worth simplifying first" }),
             json!({ "tool": "get_change_impact", "hint": "Reverse dependency report — what breaks if you change X" }),
             json!({ "tool": "get_refactor_candidates", "hint": "High-complexity, multi-caller functions worth extracting" }),
             json!({ "tool": "plan_refactoring", "hint": "Preview rename/move/extract/signature changes before applying" }),
@@ -1235,9 +1331,9 @@ fn suggestions_for_task(task: &str) -> Vec<Value> {
             json!({ "tool": "get_call_graph", "hint": "Bidirectional view of what reaches the suspect symbol" }),
         ],
         "add_feature" => vec![
-            json!({ "tool": "plan_turn", "args": { "task": "<one-line description of the feature>" }, "hint": "Opening-move router — verdict, confidence, scaffolding hints" }),
-            json!({ "tool": "check_duplication", "hint": "Before creating new functions, check no equivalent already exists" }),
-            json!({ "tool": "get_feature_context", "args": { "description": "<feature description>" }, "hint": "Ranked source snippets relevant to a natural-language description" }),
+            json!({ "tool": "get_task_context", "args": { "task": "<one-line description of the feature>" }, "hint": "One-call execution context (relevant files, symbols, tests) for the planned feature" }),
+            json!({ "tool": "check_duplication", "args": { "name": "<planned symbol name>" }, "hint": "Before creating new functions, check no equivalent already exists" }),
+            json!({ "tool": "search", "args": { "query": "<feature keyword>", "detail_level": "minimal" }, "hint": "Locate existing symbols near the planned feature area" }),
         ],
         _ => vec![
             json!({ "tool": "get_task_context", "args": { "task": "<paste the user request verbatim>", "focus": "broad" }, "hint": "One-call execution context for an unfamiliar task" }),
@@ -1266,7 +1362,7 @@ fn compute_pagerank_top(store: &Store, top_n: usize) -> Vec<(String, f64)> {
     }) else {
         return Vec::new();
     };
-    let mut forward: HashMap<i64, HashSet<i64>> = HashMap::new();
+    let mut forward: HashMap<i64, BTreeSet<i64>> = HashMap::new();
     let mut all_ids: Vec<i64> = Vec::new();
     let mut seen: HashSet<i64> = HashSet::new();
     for row in mapped.flatten() {
@@ -1286,6 +1382,7 @@ fn compute_pagerank_top(store: &Store, top_n: usize) -> Vec<(String, f64)> {
     if all_ids.is_empty() {
         return Vec::new();
     }
+    all_ids.sort_unstable();
     // path map
     let mut paths: HashMap<i64, String> = HashMap::new();
     for id in &all_ids {
@@ -1401,7 +1498,7 @@ fn call_get_minimal_context(ctx: &ToolContext, args: &Value) -> Result<Value> {
     let mut community_total = 0usize;
     let mut community_top: Vec<Value> = Vec::new();
     if let Ok(mut stmt) =
-        conn.prepare("SELECT label, file_count, cohesion FROM communities ORDER BY file_count DESC")
+        conn.prepare("SELECT label, file_count, cohesion FROM communities ORDER BY file_count DESC, label ASC")
     {
         if let Ok(rows) = stmt.query_map([], |row| {
             Ok((
@@ -1448,17 +1545,32 @@ fn call_get_minimal_context(ctx: &ToolContext, args: &Value) -> Result<Value> {
     if let Some(raw_task) = task.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
         let mut task_aware: Vec<Value> = Vec::new();
         if let Some(module_hint) = infer_module_from_task(raw_task) {
-            task_aware.push(json!({
-                "tool": "get_outline",
-                "args": { "path": module_hint },
-                "hint": format!("Likely-relevant module for \"{raw_task}\" — start here for structure"),
-            }));
+            let rel = module_hint.trim_end_matches('/');
+            let on_disk = ctx.project_root.join(rel).exists();
+            let indexed = conn
+                .query_row(
+                    "SELECT 1 FROM files WHERE path = ?1 OR path LIKE ?1 || '/%' LIMIT 1",
+                    [rel],
+                    |_| Ok(()),
+                )
+                .optional()
+                .ok()
+                .flatten()
+                .is_some();
+            if on_disk || indexed {
+                task_aware.push(json!({
+                    "tool": "get_outline",
+                    "args": { "path": module_hint },
+                    "hint": format!("Likely-relevant module for \"{raw_task}\" — start here for structure"),
+                }));
+            }
         }
         task_aware.push(json!({
             "tool": "get_task_context",
             "args": { "task": raw_task },
             "hint": "Full execution context for the supplied task (tests + entry points)",
         }));
+        next_steps.retain(|s| s["tool"] != "get_task_context");
         task_aware.extend(next_steps);
         next_steps = task_aware;
     }
