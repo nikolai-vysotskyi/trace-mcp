@@ -207,6 +207,23 @@ fn mcp_stdio_session_against_real_binary() {
 
     let mut child = Command::new(trace_bin())
         .args(["serve", "--stdio", "--root", &root, "--db", &db_str])
+        // Isolate from any live daemon (and the developer's state home) so this
+        // test deterministically exercises the in-process local backend: a dead
+        // daemon port makes the session start local, and a temp data dir keeps
+        // config/registry reads off the real home.
+        .env(
+            "TRACE_MCP_DATA_DIR",
+            tmp.db_path()
+                .parent()
+                .expect("temp base")
+                .join("mcp-stdio-data"),
+        )
+        .env("TRACE_MCP_DAEMON_PORT", {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind ephemeral");
+            listener.local_addr().expect("addr").port().to_string()
+        })
+        .env_remove("TRACE_MCP_PRESET")
+        .env_remove("TRACE_MCP_CLIENT_PROFILE")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

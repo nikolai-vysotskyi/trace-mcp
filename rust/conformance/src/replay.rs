@@ -422,6 +422,11 @@ pub fn run_replay(options: &ReplayOptions) -> Result<ReplayOutcome, String> {
     let db = temp.path().join("replay-index.db");
     let project_str = project.to_string_lossy().to_string();
     let db_str = db.to_string_lossy().to_string();
+    // Keep the Rust replay hermetic: empty data dir (default config, no user
+    // overrides) and a dead daemon port so `serve --stdio` stays local.
+    let home = temp.path().join("replay-home");
+    std::fs::create_dir_all(&home)
+        .map_err(|e| format!("failed to create {}: {e}", home.display()))?;
     let ctx = NormalizeContext::new().project_root(&project).db_path(&db);
 
     let mut failures: Vec<String> = Vec::new();
@@ -429,7 +434,12 @@ pub fn run_replay(options: &ReplayOptions) -> Result<ReplayOutcome, String> {
 
     // Index the fixture once; all sessions read the same SQLite DB.
     let mut index_cmd = Command::new(&options.rust_bin);
-    index_cmd.args(["index", &project_str, "--db", &db_str, "--json"]);
+    index_cmd
+        .args(["index", &project_str, "--db", &db_str, "--json"])
+        .env("TRACE_MCP_DATA_DIR", &home)
+        .env("TRACE_MCP_NO_DAEMON", "1")
+        .env("TRACE_MCP_DAEMON_PORT", "3796")
+        .env("NO_COLOR", "1");
     let index_out = run_command(&mut index_cmd, Duration::from_secs(120))?;
     if !index_out.status.success() {
         return Err(format!(
@@ -492,7 +502,11 @@ pub fn run_replay(options: &ReplayOptions) -> Result<ReplayOutcome, String> {
             "--db",
             &db_str,
         ])
-        .current_dir(&project);
+        .current_dir(&project)
+        .env("TRACE_MCP_DATA_DIR", &home)
+        .env("TRACE_MCP_NO_DAEMON", "1")
+        .env("TRACE_MCP_DAEMON_PORT", "3796")
+        .env("NO_COLOR", "1");
         let mut server = match McpServer::spawn(cmd, &format!("rust[{}]", session.name)) {
             Ok(server) => server,
             Err(error) => {

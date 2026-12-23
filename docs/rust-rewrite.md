@@ -232,9 +232,20 @@ retargeting, instruction verbosity.
 
 Implemented: `trace --version` / `-v` (bare `3.48.1`, matching Commander),
 `trace index [path] [--db PATH] [--force] [--json]`,
-`trace serve --stdio [--root PATH] [--db PATH]` (also default when no
-transport flag), debug helpers `trace outline <path>`, `trace search <query>`
-(`--limit`, `--kind`, `--language`, `--file-pattern`), `trace symbol <id>`.
+`trace serve --stdio [--root PATH] [--db PATH] [--preset NAME]` (also default
+when no transport flag), debug helpers `trace outline <path>`,
+`trace search <query>` (`--limit`, `--kind`, `--language`, `--file-pattern`),
+`trace symbol <id>`.
+`trace serve --stdio` mirrors the TS `StdioSession` router: it proxies to a
+reachable Rust daemon on `$TRACE_MCP_DAEMON_PORT` (routing via `?project=`,
+`?worktree=`, `?surface=full&preset=`, registering through `/api/clients`,
+applying the session preset at the proxy boundary, answering `load_tools` /
+`get_preset_info` locally), and falls back to the in-process
+`trace_mcp::Server` with no session drop when the daemon is unreachable, dies
+mid-session, or wedges. No daemon auto-spawn; `TRACE_MCP_NO_DAEMON=1` only
+disables TS auto-spawn. `TRACE_MCP_PROXY_INITIALIZE_TIMEOUT` (ms, default
+1000) and `TRACE_MCP_PROXY_WARMUP_GRACE_MS` (ms, default 20000) tune the
+adaptive initialize budget.
 Env: `TRACE_PROJECT_ROOT`, `TRACE_MCP_DB_PATH`, `TRACE_MCP_DATA_DIR`,
 `TRACE_MCP_HOME`, `TRACE_HOME` (leading `~` expanded against the home dir, matching TS).
 
@@ -250,8 +261,7 @@ vitals, rotation, exit breadcrumb, clean-stop counter). See
 
 Not yet ported: the rest of the TS CLI (`init`, `reindex`, `status`,
 `doctor`/`repair`, `projects`, `stats`, update, analytics, savings, hooks,
-client config install) → WP-H. `--http` returns an explicit `Unsupported`
-error.
+client config install) → WP-H.
 
 ### 4.5 Client configs, daemon, desktop
 
@@ -358,9 +368,9 @@ caller requests them):
 - Byte offset convention is UTF-16 code units for both runtimes (see §4.3);
   early Rust DBs can run the idempotent
   `Store::migrate_utf8_offsets_to_utf16(root)` migration.
-- No HTTP daemon, no project registry, no shared index across stdio sessions
-  beyond SQLite WAL locking (each `trace serve` opens its own connection; a
-  concurrent `trace index` write may fail after the 5 s busy timeout).
+- An in-process stdio session (daemon unreachable or killed) opens its own
+  SQLite connection while a concurrent `trace index` write may fail after the
+  5 s busy timeout; a proxied session shares the daemon's project runtime.
 - TS-only env `TRACE_HOME` is the third data-dir fallback in Rust too; the
   `.agy` sandbox home special-case from TS `resolveUserHome()` is not ported.
 - `files.metadata` is used by the Rust indexer for `{"needsEdgeResolution":true}`
@@ -371,7 +381,9 @@ caller requests them):
 - Ephemeral workdir DB routing (`~/.trace/index/ephemeral`, legacy/tmp-root
   heuristics from TS `isEphemeralProjectRoot`) is not ported: every project uses
   the standard per-project DB path.
-- No client profiles, presets, resources, prompts, annotations, or TOON.
+- No resources, prompts, annotations, or TOON; worktree branch indexes and
+  the snapshot fast-path are not ported (presets, `load_tools`,
+  `get_preset_info` and stdio↔daemon session fallback are).
 - No AI/embeddings/onnx, no Electron/desktop integration, no updater.
 
 ---

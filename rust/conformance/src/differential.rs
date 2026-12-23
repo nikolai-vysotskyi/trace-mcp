@@ -529,9 +529,20 @@ fn collect_rust_run(
     let db = temp.join("rust-index.db");
     let repo_str = repo.to_string_lossy().to_string();
     let db_str = db.to_string_lossy().to_string();
+    // Isolate the Rust run the same way the TS run is isolated: an empty data
+    // dir (default config, no user overrides) and a dead daemon port so the
+    // stdio session stays local and deterministic.
+    let home = temp.join("rust-home");
+    std::fs::create_dir_all(&home)
+        .map_err(|e| format!("failed to create {}: {e}", home.display()))?;
 
     let mut index_cmd = Command::new(&options.rust_bin);
-    index_cmd.args(["index", &repo_str, "--db", &db_str, "--json"]);
+    index_cmd
+        .args(["index", &repo_str, "--db", &db_str, "--json"])
+        .env("TRACE_MCP_DATA_DIR", &home)
+        .env("TRACE_MCP_NO_DAEMON", "1")
+        .env("TRACE_MCP_DAEMON_PORT", "3796")
+        .env("NO_COLOR", "1");
     let output = run_command(&mut index_cmd, Duration::from_secs(120))?;
     if !output.status.success() {
         return Err(format!(
@@ -553,7 +564,11 @@ fn collect_rust_run(
     cmd.args([
         "serve", "--stdio", "--preset", "standard", "--root", &repo_str, "--db", &db_str,
     ])
-    .current_dir(&repo);
+    .current_dir(&repo)
+    .env("TRACE_MCP_DATA_DIR", &home)
+    .env("TRACE_MCP_NO_DAEMON", "1")
+    .env("TRACE_MCP_DAEMON_PORT", "3796")
+    .env("NO_COLOR", "1");
     let mut server = McpServer::spawn(cmd, "rust[differential]")?;
     let session = drive_session(&mut server, options.timeout)?;
     let shutdown = server.shutdown(Duration::from_secs(5));

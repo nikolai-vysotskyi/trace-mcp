@@ -129,18 +129,6 @@ pub fn run_serve_stdio(
 ) -> Result<i32> {
     let paths = Paths::resolve();
     let root = resolve_helper_root(root);
-    let db = resolve_helper_db(&paths, &root, db);
-    let mut options = trace_mcp::ServerOptions::from_env();
-    if let Some(preset) = preset {
-        options = options.with_preset(preset);
-    }
-    let server = Server::with_options(&root, &db, options)?;
-    eprintln!(
-        "trace-mcp (rust) {} serving MCP over stdio (root: {}, db: {})",
-        env!("CARGO_PKG_VERSION"),
-        root.display(),
-        db.display()
-    );
-    server.serve_stdio()?;
-    Ok(0)
+    let db_path = resolve_helper_db(&paths, &root, db);
+    crate::serve_session::run(root, db_path, &paths, preset)
 }

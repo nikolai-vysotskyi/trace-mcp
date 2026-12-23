@@ -633,6 +633,83 @@ fn mcp_http_sse_tools_sessions_and_limits() {
 }
 
 #[test]
+fn mcp_full_surface_keeps_client_preset_instructions() {
+    let daemon = RunningDaemon::start();
+    daemon.wait_startup();
+    let root = daemon.root_str();
+    daemon.register_ready(&root);
+    let init_body = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "full-surface-test", "version": "1.0"}
+        }
+    });
+    let instructions_of = |target: &str| -> String {
+        let resp = daemon.request_json_with_headers(
+            "POST",
+            target,
+            &[("Accept", "application/json")],
+            &init_body,
+        );
+        assert_eq!(resp.status, 200, "{}", resp.text());
+        resp.json()["result"]["instructions"]
+            .as_str()
+            .expect("instructions")
+            .to_string()
+    };
+
+    // Proxy-style session: registers the full surface, but its instructions
+    // describe the client's narrow preset (TRA-951 `serveFullSurface` +
+    // `sessionPreset`), not the daemon's widened registration.
+    let narrow = format!(
+        "{}&surface=full&preset=minimal",
+        project_query("/mcp", &root)
+    );
+    let instructions = instructions_of(&narrow);
+    assert!(instructions.contains("get_outline"), "{instructions}");
+    assert!(!instructions.contains("get_tests_for"), "{instructions}");
+
+    // Registration stays full: the deferred tool is listed and callable.
+    let resp = daemon.request_json_with_headers(
+        "POST",
+        &narrow,
+        &[("Accept", "application/json")],
+        &init_body,
+    );
+    let session_id = resp.header("mcp-session-id").unwrap().to_string();
+    let listed = daemon.request_json_with_headers(
+        "POST",
+        &narrow,
+        &[
+            ("Accept", "application/json"),
+            ("mcp-session-id", session_id.as_str()),
+        ],
+        &json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+    );
+    assert_eq!(listed.status, 200, "{}", listed.text());
+    let tools = listed.json()["result"]["tools"].as_array().unwrap().clone();
+    assert!(tools.iter().any(|tool| tool["name"] == "get_tests_for"));
+    assert!(tools
+        .iter()
+        .any(|tool| tool["name"] == "get_related_symbols"));
+
+    // No client preset on the wire falls back to the daemon preset (minimal),
+    // never to the widened registration surface.
+    let defaulted = format!("{}&surface=full", project_query("/mcp", &root));
+    let instructions = instructions_of(&defaulted);
+    assert!(!instructions.contains("get_tests_for"), "{instructions}");
+
+    // A wide client preset gets the full instructions block.
+    let full = format!("{}&surface=full&preset=full", project_query("/mcp", &root));
+    let instructions = instructions_of(&full);
+    assert!(instructions.contains("get_tests_for"), "{instructions}");
+}
+
+#[test]
 fn mcp_project_resolution_auto_register_and_hints() {
     let daemon = RunningDaemon::start();
     daemon.wait_startup();

@@ -11,6 +11,7 @@ pub mod commands;
 pub mod fsutil;
 pub mod launcher;
 pub mod launcher_route;
+pub mod serve_session;
 
 /// Run the `trace` CLI and exit on a non-zero status.
 pub fn run() {

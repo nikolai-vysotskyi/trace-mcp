@@ -356,6 +356,7 @@ Body `{project:string, path:string}`.
     branch index and the hint names a linked worktree of this canonical
     checkout, index-scope tool calls are served from a branch copy of the
     canonical index (falling back to canonical with `stale_on_branch` marks).
+    The stdio proxy passes the session's worktree hint here.
 - **Tools**: `trace-mcp::Server` over the same `tools/list` / `tools/call`
   JSON-RPC handling as stdio, shaped per session by the resolved preset,
   `tools.include`/`tools.exclude`, `instructions_verbosity`,
@@ -663,10 +664,57 @@ Shared behavior:
   `/mcp` endpoint; proxy-relevant query parameters are parsed and stored on the
   session (`surface=full`, `preset`, `worktree`) and client connections are
   tracked in `/api/clients` (`transport:"http"`).
-- **Not ported in WP-I**: the stdio→HTTP `StdioSession`/`ProxyBackend` router
-  and `proxy-entry.ts` thin proxy (the Rust `trace serve --stdio` remains a
-  local in-process server). Tool preset filtering and snapshot fast-path are
-  post-MVP.
+- Both daemon and stdio paths share the same `trace_mcp::Server` surface,
+  including presets, `load_tools` escalation and `get_preset_info`.
+
+### Rust stdio proxy (`trace serve --stdio`)
+
+`trace serve --stdio` mirrors the TS `StdioSession` router
+(`rust/crates/trace-cli/src/serve_session/`):
+
+- **Daemon proxy by default**: `/health` + `daemon.pid` decide reachability at
+  `$TRACE_MCP_DAEMON_PORT` (default 3741). A reachable daemon receives every
+  frame at `POST /mcp?project=<root>[&worktree=<hint>]&surface=full&preset=<name>`
+  with `X-Trace-Project` and `mcp-session-id` headers; a silent daemon selects
+  the in-process `trace_mcp::Server` local backend. No daemon auto-spawn
+  (`TRACE_MCP_NO_DAEMON=1`, like TS, does not force local mode while a daemon
+  is listening). `TRACE_MCP_PROXY_INITIALIZE_TIMEOUT` (ms, default 1000) and
+  `TRACE_MCP_PROXY_WARMUP_GRACE_MS` (ms, default 20000) tune the adaptive
+  initialize budget (`starting` slices while startup progress moves,
+  alive-but-busy grace, RTT-scaled load extra, 120 s absolute cap).
+- **Project routing**: deepest registered ancestor (`?project=`), independent
+  nested git checkout below a known root, or a linked git worktree routed to its
+  canonical repo with a `?worktree=` hint; `X-Trace-Project` is sent as the
+  routing fallback.
+- **Client lifecycle**: best-effort `POST /api/projects` +
+  `POST /api/clients` (`transport:"stdio-proxy"`) at start and on recovery;
+  best-effort `DELETE /api/clients?id=<id>` on stop. The id is a per-session
+  UUID (`uuid_v4`).
+- **Session preset boundary**: `tools/list` responses are filtered by the
+  session filter (preset + `tools.include` + `tools.exclude` + `load_tools`
+  escalations); filtered-out `tools/call`s answer `-32601`; `load_tools` and
+  `get_preset_info` are answered locally from the daemon's full catalog
+  (`load_tools` emits `notifications/tools/list_changed`); `batch` rejects
+  inner excluded tool names. The local backend builds its `ServerOptions` from
+  the same resolved config and implements `get_preset_info` natively.
+- **Zero-downtime fallback**: transient send retries (3 attempts, 200/400 ms);
+  a lost daemon session (`404` session-not-found / session-expired) is repaired
+  by replaying the cached client `initialize` (2 attempts, 10 s) and retrying
+  the frame; a failed send probes `/health` — an alive-but-starved daemon keeps
+  the session on the proxy and fails only that request (`-32603 Backend send
+  failed`, transient streak limit 3, then pinned local with a 60 s re-adoption
+  recheck via pid change or `probeMcpHandshake`), while a dead daemon promotes
+  to local and replays the same frame. A polling watcher (10 s interval, 30 s
+  stability window) swaps backends on stable `/health` transitions. Failed
+  notifications are logged and dropped, never promoting.
+- **Tests**: `trace-cli/tests/stdio_proxy.rs` spawns the real `trace` binary
+  and a `trace serve-http` daemon on an ephemeral port — proxy mode + preset
+  filtering + local `get_preset_info`/`load_tools` + client registration and
+  unregistration; SIGKILL mid-session followed by transparent local answers in
+  the same session; daemon restart followed by transparent reinitialize/retry.
+  `mcp_stdio.rs` runs the local path with an isolated data dir and dead daemon
+  port.
+- **Not ported**: snapshot fast-path and the TS `proxy-entry.ts` thin shim.
 
 ## Daemon CLI + supervision (implemented)
 
@@ -911,6 +959,8 @@ in `KNOWN_PARTIAL_GAPS` (`rust/conformance/src/daemon_diff.rs`).
   `/mcp` session-router parity below).
 - [ ] MCP surface details: TOON output, wire shim (`$schema`/`execution`),
   resources/prompts registries, client profile retargeting.
+  (Presets/tool filtering, `load_tools`, `get_preset_info` and the Rust CLI
+  stdio proxy/router in `trace-cli/src/serve_session/` are implemented.)
 - [ ] Project/config persistence: full `.config.json` write paths/sections,
   `config.json` project entries, `auto_register.exclude` globs, topology and
   decisions DB cleanup/counts, status sentinels, activity DB journaling.
@@ -977,6 +1027,10 @@ checkbox here and run the harness with `--fail-on-gaps` in review.
 - CLI e2e (`trace-cli/tests/serve_http.rs`): spawns the real `trace` binary —
   bind-host refusal, EADDRINUSE exit `2`, cwd auto-registration + MCP over
   HTTP + SIGTERM exit `0`, `$TRACE_MCP_DAEMON_PORT` and `serve --http` alias.
+- CLI stdio proxy (`trace-cli/tests/stdio_proxy.rs`): spawned daemon on an
+  ephemeral port — proxy mode with preset filtering, `get_preset_info` /
+  `load_tools`, client registration lifecycle, SIGKILL mid-session → local
+  fallback without a session drop, restart → reinitialize + retry.
 - Snapshot: `rust/fixtures/contracts/daemon_resolution_errors.json`.
 - Differential REST/SSE contract harness (`rust/conformance`, `daemon-rest`):
   boots the Rust `trace` binary in a seeded temp workspace and replays the 81
@@ -989,8 +1043,8 @@ checkbox here and run the harness with `--fail-on-gaps` in review.
 
 The behaviors below port `src/cli.ts` serve-http `/mcp` +
 `src/daemon/{router,project-bookkeeping,session-guards,resolution-telemetry}`
-to the in-process Rust daemon (no stdio proxy: the daemon serves `/mcp`
-directly).
+to the Rust daemon (the daemon serves `/mcp` directly; the `trace-cli`
+stdio proxy in `serve_session/` routes to it).
 
 ### Project resolution extras
 
@@ -1025,8 +1079,8 @@ directly).
   concurrent sessions and persisted as `autoRegisterNoticedAt` on the
   registry entry; later sessions and `explicit:true` entries stay quiet.
   Deliberate deviation: TS attaches the notice in the stdio proxy; the Rust
-  daemon has no proxy, so it places the notice on the `/mcp` initialize
-  instructions directly.
+  daemon places the notice on the `/mcp` initialize instructions directly,
+  and the stdio proxy forwards them.
 
 ### Sessions, sweeps and clients
 
@@ -1082,10 +1136,11 @@ directly).
   path heuristic for ordinary roots are not implemented (only read-mostly
   subprojects use `index/ephemeral`).
 - `src/daemon/router/{message-router,proxy-timeout,handshake-watchdog}.ts`
-  are stdio-proxy plumbing; with no stdio proxy in Rust the daemon answers
-  each `/mcp` request in-process, so there is nothing to route or time out.
-  Session guards that apply to direct HTTP sessions are honored; proxy-only
-  handshake watchdog semantics are N/A.
+  are stdio-proxy plumbing: the Rust daemon answers each `/mcp` request
+  in-process while the `trace-cli` stdio proxy implements client-side routing,
+  adaptive initialize timeout and local fallback (`trace-cli/src/serve_session/`).
+  Session guards that apply to direct HTTP sessions are honored daemon-side;
+  proxy-only handshake watchdog semantics are N/A there.
 - `GET /api/projects/subprojects` and the topology write paths remain
   post-MVP; only read-only subproject resolution is implemented.
 - Other TS backends (`config.json` project entries, decisions/topology
