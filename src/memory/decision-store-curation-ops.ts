@@ -307,7 +307,6 @@ export class CurationOperations {
   findStaleDecisions(opts: FindStaleOptions = {}): StaleDecisionFinding[] {
     const now = opts.now ?? new Date();
     const rows = this.listRows(opts);
-    const byId = new Map(rows.map((r) => [r.id, r]));
     const pairs = findContradictionPairs(rows, { now });
     const supersededBy = new Map<number, number>();
     for (const pair of pairs) {
@@ -338,8 +337,6 @@ export class CurationOperations {
         link,
       });
       if (!assessment.stale && !(opts.include_aged && assessment.aged)) continue;
-      // Winner lookup is purely informational (for superseded rows).
-      if (!byId.has(row.id)) continue;
       findings.push({
         id: row.id,
         title: row.title,

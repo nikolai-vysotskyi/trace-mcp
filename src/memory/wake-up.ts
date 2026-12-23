@@ -17,7 +17,6 @@ import type { Store } from '../db/store.js';
 import type { DecisionRow, DecisionStore, DecisionType } from './decision-store.js';
 import { curateDecisionRows } from './decision-curation.js';
 import { verifyDecisions } from './decision-verification.js';
-import { computeHeat } from './heat.js';
 
 // ════════════════════════════════════════════════════════════════════════
 // TYPES
@@ -329,23 +328,6 @@ export function assembleWakeUpSplit(
   const recentLimit = Math.min(opts.maxRecent ?? SPLIT_LIMITS.recent, 30);
   const heatEnabled = opts.heatEnabled === true;
   const heatNow = new Date();
-  const heatParams = {
-    now: heatNow,
-    halfLifeDays: opts.heatHalfLifeDays,
-    freshnessDays: opts.heatFreshnessDays,
-  };
-  const byHeatDesc = (a: DecisionRow, b: DecisionRow) => {
-    const ha = computeHeat(
-      { hit_count: a.hit_count ?? 0, last_hit_at: a.last_hit_at, created_at: a.created_at },
-      heatParams,
-    );
-    const hb = computeHeat(
-      { hit_count: b.hit_count ?? 0, last_hit_at: b.last_hit_at, created_at: b.created_at },
-      heatParams,
-    );
-    if (hb !== ha) return hb - ha;
-    return a.valid_from < b.valid_from ? 1 : a.valid_from > b.valid_from ? -1 : 0;
-  };
 
   // Stable: conventions + architecture (high-signal, slow-moving).
   const conventionRows = decisionStore.queryDecisions({

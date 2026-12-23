@@ -116,16 +116,19 @@ describe('decision retrieval benchmark', () => {
 
   it('FTS5-only clears the recall floor', () => {
     const summary = evaluate(ftsRank);
-    // Conservative floors — catch regressions, not overfit. Re-baselined in
-    // TRA-1619A: the harness used to hand-build `t1 OR t2` MATCH syntax, but
-    // `search` is plain user text (escaped AND) — the tool never built OR.
-    // Measured verbatim baseline on this corpus: recall@{1,3,5}≈0.66, MRR≈0.75.
-    // The misses are AND-brittleness on queries with absent words (e.g.
-    // "password hashing algorithm" — no row contains "algorithm"), a
-    // pre-existing recall gap tracked separately, not a ranking regression.
-    expect(summary.recallAt5).toBeGreaterThanOrEqual(0.6);
-    expect(summary.recallAt3).toBeGreaterThanOrEqual(0.6);
-    expect(summary.mrr).toBeGreaterThanOrEqual(0.7);
+    // Wave 5 re-baseline (decision-memory quality): `queryDecisions({search})`
+    // now matches with a relaxed OR form plus safe prefix matching (terms of
+    // 4+ alphanumerics become `"term"*`), bm25-prefilters a bounded pool, and
+    // reranks in JS by lexical relevance + confidence/freshness/provenance.
+    // Measured verbatim on this corpus:
+    //   before (TRA-1619A escaped-AND): recall@1 .656, recall@3/5 .656, MRR .750
+    //   after  (Wave 5):                recall@1 .875, recall@3/5 1.000, MRR 1.000
+    // Floors stay conservative (below measured) — they catch regressions, not
+    // overfit to the exact corpus.
+    expect(summary.recallAt1).toBeGreaterThanOrEqual(0.85);
+    expect(summary.recallAt5).toBeGreaterThanOrEqual(0.95);
+    expect(summary.recallAt3).toBeGreaterThanOrEqual(0.95);
+    expect(summary.mrr).toBeGreaterThanOrEqual(0.95);
     // Sanity: full query set evaluated.
     expect(summary.queries).toBe(16);
   });
