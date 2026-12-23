@@ -269,6 +269,20 @@ pub fn db_path_for(data_dir: &Path, project_root: &str) -> PathBuf {
         .join(format!("{name}-{hash}.db"))
 }
 
+/// Ephemeral per-project SQLite path for unpersisted (read-mostly) roots:
+/// `<data_dir>/index/ephemeral/<projectName>-<projectHash12>.db`
+/// (`getDbPath(root, { ephemeral: true })` / `EPHEMERAL_INDEX_DIR`).
+pub fn ephemeral_db_path_for(data_dir: &Path, project_root: &str) -> PathBuf {
+    let abs = normalize_abs(Path::new(project_root));
+    let abs_str = abs.to_string_lossy();
+    let name = project_name(&abs_str);
+    let hash = project_hash(&abs_str);
+    normalize_abs(data_dir)
+        .join("index")
+        .join("ephemeral")
+        .join(format!("{name}-{hash}.db"))
+}
+
 /// One persistent registry row (`RegistryEntry` in `src/registry.ts`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct RegistryEntry {
@@ -304,6 +318,18 @@ impl Default for RegistryFile {
 }
 
 const DANGEROUS_REGISTRY_KEYS: &[&str] = &["__proto__", "constructor", "prototype"];
+
+/// JS truthiness for the optional registry-extra flags (`explicit`,
+/// `autoRegisterNoticedAt`): a TS entry object stores them verbatim.
+fn json_truthy(value: Option<&Value>) -> bool {
+    match value {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(flag)) => *flag,
+        Some(Value::Number(number)) => number.as_f64().map(|n| n != 0.0).unwrap_or(false),
+        Some(Value::String(text)) => !text.is_empty(),
+        Some(Value::Array(_)) | Some(Value::Object(_)) => true,
+    }
+}
 
 fn map_get_alias_ref<'a>(
     map: &'a BTreeMap<String, RegistryEntry>,
@@ -544,6 +570,47 @@ impl RegistryStore {
         }
     }
 
+    /// Claim the one-time auto-registration notice for `root`
+    /// (`claimAutoRegisterNotice` in `src/registry.ts`, #936).
+    ///
+    /// True exactly once per registry entry: the first caller stamps
+    /// `autoRegisterNoticedAt` and persists; every later caller reads it back
+    /// and gets false. A root the user registered deliberately (`explicit`)
+    /// and one that never reached `registry.json` answer false too.
+    pub fn claim_auto_register_notice(&self, root: &str) -> bool {
+        let mut guard = self.lock();
+        self.sync_locked(&mut guard);
+        let Some(key) = map_key_alias(&guard.file.projects, root) else {
+            return false;
+        };
+        let Some(entry) = guard.file.projects.get_mut(&key) else {
+            return false;
+        };
+        if json_truthy(entry.extra.get("explicit"))
+            || json_truthy(entry.extra.get("autoRegisterNoticedAt"))
+        {
+            return false;
+        }
+        let previous = entry
+            .extra
+            .insert("autoRegisterNoticedAt".into(), Value::String(iso8601_now()));
+        if let Err(err) = self.save_locked(&mut guard) {
+            eprintln!("trace-daemon: failed to persist autoRegisterNoticedAt: {err}");
+            if let Some(entry) = guard.file.projects.get_mut(&key) {
+                match previous {
+                    Some(value) => {
+                        entry.extra.insert("autoRegisterNoticedAt".into(), value);
+                    }
+                    None => {
+                        entry.extra.remove("autoRegisterNoticedAt");
+                    }
+                }
+            }
+            return false;
+        }
+        true
+    }
+
     /// Walk up from `root` and return the first registered ancestor-or-self,
     /// mirroring `resolveRegisteredAncestor` (`src/registry.ts`).
     pub fn resolve_ancestor(&self, root: &str) -> Option<RegistryEntry> {
@@ -778,6 +845,46 @@ mod tests {
         let removed = reloaded.unregister(&root).unwrap();
         assert_eq!(removed.root, root);
         assert!(reloaded.list().is_empty());
+    }
+
+    #[test]
+    fn claim_auto_register_notice_is_once_per_non_explicit_entry() {
+        let tmp = TempDir::new("registry-notice");
+        let data = tmp.db_path().parent().unwrap().join("data");
+        let repo = tmp.path().join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        let root = normalize_abs(&repo).to_string_lossy().into_owned();
+        let store = RegistryStore::load(&data);
+        // Unregistered root: nothing claimed.
+        assert!(!store.claim_auto_register_notice(&root));
+        store
+            .register(&root, db_path_for(&data, &root).to_string_lossy().as_ref())
+            .unwrap();
+        // First claim stamps + persists `autoRegisterNoticedAt`.
+        assert!(store.claim_auto_register_notice(&root));
+        let raw: Value = serde_json::from_str(&fs::read_to_string(store.path()).unwrap()).unwrap();
+        assert!(raw["projects"][&root]["autoRegisterNoticedAt"]
+            .as_str()
+            .is_some_and(|value| !value.is_empty()));
+        // Second claim (even after a reload) is refused.
+        let reloaded = RegistryStore::load(&data);
+        assert!(!reloaded.claim_auto_register_notice(&root));
+
+        // A deliberately registered (`explicit`) entry is never owed a notice.
+        let repo2 = tmp.path().join("repo2");
+        fs::create_dir_all(&repo2).unwrap();
+        let root2 = normalize_abs(&repo2).to_string_lossy().into_owned();
+        reloaded
+            .register(
+                &root2,
+                db_path_for(&data, &root2).to_string_lossy().as_ref(),
+            )
+            .unwrap();
+        let mut raw: Value =
+            serde_json::from_str(&fs::read_to_string(store.path()).unwrap()).unwrap();
+        raw["projects"][&root2]["explicit"] = Value::Bool(true);
+        fs::write(store.path(), serde_json::to_string(&raw).unwrap()).unwrap();
+        assert!(!reloaded.claim_auto_register_notice(&root2));
     }
 
     #[test]

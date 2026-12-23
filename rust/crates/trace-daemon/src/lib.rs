@@ -19,6 +19,7 @@
 //! `docs/rust-daemon.md`.
 
 pub mod api_projects_extra;
+pub mod config;
 pub mod events;
 pub mod http;
 pub mod idle;
@@ -26,6 +27,9 @@ pub mod locks;
 pub mod mcp;
 pub mod memory;
 pub mod registry;
+pub mod session_db;
+pub mod subproject;
+pub mod telemetry;
 pub mod time;
 pub mod watcher;
 pub mod worktree_delta;

@@ -27,12 +27,14 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+use trace_core::normalize_abs;
 use trace_mcp::protocol::{error, error_codes};
 use trace_mcp::Server;
 
-use crate::daemon::{ClientEntry, ProjectStatus, Session, State};
+use crate::daemon::{ClientEntry, ProjectStatus, Session, SessionNotifier, State};
 use crate::http::{self, HttpRequest, HttpResponse, SseStream};
 use crate::registry::{has_root_markers, is_dangerous_root};
+use crate::subproject;
 use crate::time::{iso8601_now, now_ms, uuid_v4};
 
 /// Reused per connection-worker thread for `tools/call` payload encoding, so
@@ -568,19 +570,25 @@ fn handle_mcp_post(state: &Arc<State>, request: &HttpRequest) -> HttpResponse {
                 branch_answered = true;
             }
         }
+        let mut has_response = branch_answered;
+        let mut notifications = Vec::new();
         if !branch_answered {
-            let has_response = with_text_buf(|text_buf| {
+            let (written, drained) = with_text_buf(|text_buf| {
                 let server = session.server.lock().unwrap_or_else(|e| e.into_inner());
-                server.write_message_response(&parsed, &mut response_json, text_buf)
+                let written = server.write_message_response(&parsed, &mut response_json, text_buf);
+                let drained = server.take_notifications();
+                (written, drained)
             });
-            if !has_response {
-                return HttpResponse::empty(202);
-            }
-            if let Some(route) = &session.worktree_route {
-                enrich_canonical_response(state, &parsed, route, &mut response_json);
+            has_response = written;
+            notifications = drained;
+            if has_response {
+                if let Some(route) = &session.worktree_route {
+                    enrich_canonical_response(state, &parsed, route, &mut response_json);
+                }
             }
         }
-        if parsed.get("method").and_then(Value::as_str) == Some("tools/call") {
+        // Upstream project-runtime activity accounting.
+        if has_response && parsed.get("method").and_then(Value::as_str) == Some("tools/call") {
             let success = serde_json::from_slice::<Value>(&response_json)
                 .map(|value| {
                     value.get("error").is_none()
@@ -593,7 +601,33 @@ fn handle_mcp_post(state: &Arc<State>, request: &HttpRequest) -> HttpResponse {
                 .unwrap_or(false);
             state.record_tool_call(&session.project_root, success);
         }
-        return mcp_success_response_wire(response_json, request, None);
+        if has_response {
+            if request.accepts_event_stream() {
+                // Server-initiated notifications (e.g. tools/list_changed after
+                // load_tools) precede the response frame on the POST SSE
+                // stream, mirroring the TS SDK transport order.
+                let mut body = Vec::with_capacity(response_json.len() + 64);
+                for notification in &notifications {
+                    if let Ok(json) = serde_json::to_vec(notification) {
+                        body.extend_from_slice(&http::sse_message_frame(&json));
+                    }
+                }
+                body.extend_from_slice(&http::sse_message_frame(&response_json));
+                let mut response = HttpResponse::text(200, "text/event-stream", body);
+                response.set_header("Cache-Control", "no-cache");
+                return response;
+            }
+            for notification in notifications {
+                session.push_notification(notification);
+            }
+            return mcp_success_response_wire(response_json, request, None);
+        }
+        // Notification-only request (202): any queued server notifications ride
+        // the standalone GET stream instead.
+        for notification in notifications {
+            session.push_notification(notification);
+        }
+        return HttpResponse::empty(202);
     }
 
     // No session id: only POST initialize opens a new session; everything else
@@ -650,12 +684,37 @@ fn create_session_response(
             project_root.clone()
         }
         ResolutionKind::NoProjects | ResolutionKind::Ambiguous { .. } => {
+            // TRA-1791: no project to attribute the failure to, so record it
+            // in the daemon-global telemetry snapshot. Never breaks handling.
+            let kind = match &resolution.kind {
+                ResolutionKind::NoProjects => crate::telemetry::KIND_NO_PROJECTS,
+                _ => crate::telemetry::KIND_AMBIGUOUS,
+            };
+            let hint = resolution
+                .ignored_dangerous_hint
+                .as_ref()
+                .map(|hint| (hint.project_root.as_str(), hint.reason));
+            state.telemetry.record(&state.config.data_dir, kind, hint);
             let (status, body) = build_resolution_failure_error(&resolution, rpc_id);
             return HttpResponse::json(status, &body);
         }
     };
 
-    let project_root = state.registry.resolve_deepest_known_root(&requested_root);
+    // Resolve to the deepest KNOWN root: a registered subproject (topology.db
+    // `subprojects.repo_root` or a deeper registry entry) wins over its
+    // container ancestor so the session serves the subproject's scoped index
+    // instead of the container's mixed blob (#209). Falls back to the raw
+    // requested root when nothing covers it.
+    let project_root = subproject::resolve_deepest_known_root(
+        &requested_root,
+        state.registry.resolve_ancestor_root(&requested_root),
+        &state.config.data_dir,
+    )
+    .unwrap_or_else(|| {
+        normalize_abs(Path::new(&requested_root))
+            .to_string_lossy()
+            .into_owned()
+    });
     let folder_missing = !Path::new(&project_root).exists();
     let danger_reason = if folder_missing {
         None
@@ -664,7 +723,25 @@ fn create_session_response(
     };
     let has_markers = !folder_missing && has_root_markers(Path::new(&project_root));
     let is_registered = state.registry.contains(&project_root);
-    let can_auto_add = !folder_missing && danger_reason.is_none() && (has_markers || is_registered);
+    // A user-registered subproject (topology.db) is served read-mostly: no
+    // registry.json entry, no registry write; re-resolved from topology.db on
+    // every connect (#209, `asSubproject` in `src/cli.ts`).
+    let as_subproject = !folder_missing
+        && !is_registered
+        && subproject::is_known_subproject(&project_root, &state.config.data_dir);
+    // Candidate for the one-time auto-registration notice: the root was absent
+    // from registry.json before this session (mirrors `AutoRegisterNotice`).
+    let was_registered = is_registered;
+    // GH#1371 / TRA-1881: `auto_register.mode: "never"` (or `"ask"`) disables
+    // fresh implicit registrations; an already-registered root still resolves.
+    // Read-mostly subprojects never touch `registry.json` (TS `persist:false`
+    // skips the `setupProject` gate), so the mode does not block them.
+    let auto_mode = crate::config::auto_register_mode(&state.config.data_dir);
+    let auto_register_disabled = !is_registered && !as_subproject && auto_mode.disables_implicit();
+    let can_auto_add = !folder_missing
+        && danger_reason.is_none()
+        && (has_markers || as_subproject || is_registered)
+        && !auto_register_disabled;
 
     if state.is_project_deleting(&project_root) {
         return HttpResponse::json(503, &json!({"error": "project is stopping"}));
@@ -682,7 +759,8 @@ fn create_session_response(
     }
     // Register an unregistered root (or re-register an auto-addable root whose
     // previous rollback removed the row) before load_project so a retry can run.
-    if !is_registered && can_auto_add {
+    // Known subprojects stay unregistered (read-mostly).
+    if !is_registered && !as_subproject && can_auto_add {
         let db_path = state.default_db_path(&project_root);
         if let Err(err) = state
             .registry
@@ -694,10 +772,19 @@ fn create_session_response(
             return HttpResponse::json(404, &body);
         }
         eprintln!("trace-daemon: auto-registered project {project_root} on first MCP connect");
+    } else if as_subproject && runtime_existing.is_none() {
+        eprintln!(
+            "trace-daemon: auto-served registered subproject {project_root} read-mostly on first MCP connect"
+        );
     }
     // Creates, waits for an in-flight load, or re-attempts a runtime that
     // previously settled in Error (e.g. folder restored / lock cleared).
-    let runtime = state.load_project(&project_root);
+    // Known subprojects are served read-mostly without a registry row.
+    let runtime = if as_subproject {
+        state.load_read_mostly_project(&project_root)
+    } else {
+        state.load_project(&project_root)
+    };
     let status = runtime.wait_settled(&state.shutting_down);
     match status {
         ProjectStatus::Ready => {
@@ -708,8 +795,11 @@ fn create_session_response(
         ProjectStatus::Error(err) => {
             if !is_registered {
                 // Auto-registration rolled back: evict the Error runtime too so
-                // the next connect can register and load cleanly.
-                state.registry.unregister(&runtime.root);
+                // the next connect can register and load cleanly. A read-mostly
+                // subproject was never registered, so only the runtime is evicted.
+                if !runtime.read_mostly {
+                    state.registry.unregister(&runtime.root);
+                }
                 runtime.release_holder();
                 state.remove_runtime_if_current(&runtime.root, &runtime);
                 let body =
@@ -729,7 +819,15 @@ fn create_session_response(
         }
     }
 
-    let server = match Server::new(&runtime.root, &runtime.db_path) {
+    let modes = parse_session_modes(&request.query);
+    let options = crate::config::resolve_session_server_options(
+        &state.config.data_dir,
+        Path::new(&runtime.root),
+        modes.full_surface,
+        modes.preset.as_deref(),
+        state.config.preset.as_deref(),
+    );
+    let server = match Server::with_options(&runtime.root, &runtime.db_path, options) {
         Ok(server) => server,
         Err(err) => {
             eprintln!(
@@ -752,7 +850,12 @@ fn create_session_response(
     if state.is_project_deleting(&runtime.root) {
         return HttpResponse::json(503, &json!({"error": "project is stopping"}));
     }
-    let modes = parse_session_modes(&request.query);
+    apply_auto_register_notice(
+        state,
+        &runtime.root,
+        was_registered,
+        &mut initialize_response_json,
+    );
     let session = create_session(
         state,
         runtime.root.clone(),
@@ -761,6 +864,55 @@ fn create_session_response(
         modes,
     );
     mcp_success_response_wire(initialize_response_json, request, Some(&session.id))
+}
+
+fn auto_register_notice_text(project_root: &str) -> String {
+    format!(
+        "Notice: trace-mcp registered and indexed {project_root} automatically, because an MCP client connected from it — no one ran `trace-mcp add` or `trace-mcp init` here. It stays in the project registry and is re-indexed as files change. Mention this to the user; if it was not intended, the way out is `trace-mcp remove {project_root}`."
+    )
+}
+
+/// Append the one-time auto-registration notice to an `initialize` result.
+/// Mirrors `AutoRegisterNotice.applyTo` (`auto-register-notice.ts`), placed
+/// in the daemon because the Rust daemon has no stdio proxy.
+fn apply_auto_register_notice(
+    state: &Arc<State>,
+    project_root: &str,
+    was_registered: bool,
+    response_json: &mut Vec<u8>,
+) {
+    if was_registered || response_json.is_empty() {
+        return;
+    }
+    let Ok(mut value) = serde_json::from_slice::<Value>(response_json) else {
+        return;
+    };
+    let Some(result) = value.get_mut("result").and_then(Value::as_object_mut) else {
+        return;
+    };
+    // protocolVersion, not instructions: instructions are absent when
+    // instruction verbosity is `none`, and that session still owes the notice.
+    if !matches!(result.get("protocolVersion"), Some(Value::String(_))) {
+        return;
+    }
+    if !state.registry.claim_auto_register_notice(project_root) {
+        return;
+    }
+    let notice = auto_register_notice_text(project_root);
+    let previous = result
+        .get("instructions")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let instructions = if previous.is_empty() {
+        notice
+    } else {
+        format!("{previous}\n\n{notice}")
+    };
+    result.insert("instructions".into(), Value::String(instructions));
+    if let Ok(bytes) = serde_json::to_vec(&value) {
+        *response_json = bytes;
+    }
 }
 
 fn create_session(
@@ -786,6 +938,7 @@ fn create_session(
         worktree: modes.worktree,
         worktree_route,
         canonical_db,
+        notifier: Arc::new(SessionNotifier::new()),
         last_seen_ms: AtomicU64::new(created_ms),
     });
     state.session_insert(Arc::clone(&session));
@@ -1241,7 +1394,9 @@ fn handle_mcp_get(state: &Arc<State>, request: &HttpRequest, writer: &mut TcpStr
     session.touch();
     // Don't keep the session (and its Server/Store) pinned for the lifetime of
     // the SSE stream: a DELETE/sweep should be able to reclaim it while the
-    // stream drains and observes shutdown.
+    // stream drains and observes shutdown. The small notifier (pending queue +
+    // wake pipe) is shared so queued notifications still reach this stream.
+    let notifier = Arc::clone(&session.notifier);
     drop(session);
     if !request.accepts_event_stream() {
         let mut response = HttpResponse::json(
@@ -1276,12 +1431,24 @@ fn handle_mcp_get(state: &Arc<State>, request: &HttpRequest, writer: &mut TcpStr
     }
     let ping_interval = state.config.sse_ping_interval;
     let mut next_ping = Instant::now() + ping_interval;
-    let wake_fd = state.wake_fd();
+    let global_wake = state.wake_fd();
+    let session_wake = notifier.fd();
     let mut clean_exit = false;
     loop {
-        if state.shutting_down() || sse.peer_closed() {
+        if state.shutting_down() || sse.peer_closed() || state.session_get(session_id).is_none() {
             clean_exit = true;
             break;
+        }
+        // Drain server-initiated notifications queued for this session
+        // (`notifications/tools/list_changed` after `load_tools`) as standard
+        // `event: message` frames on the standalone SSE stream.
+        notifier.drain();
+        for notification in notifier.take() {
+            if let Ok(json) = serde_json::to_vec(&notification) {
+                if sse.send_chunk(&http::sse_message_frame(&json)).is_err() {
+                    break;
+                }
+            }
         }
         if Instant::now() >= next_ping {
             if sse.send_comment("ping").is_err() {
@@ -1291,7 +1458,14 @@ fn handle_mcp_get(state: &Arc<State>, request: &HttpRequest, writer: &mut TcpStr
         }
         let wait = next_ping.saturating_duration_since(Instant::now());
         let wait_ms = wait.as_millis().min(i32::MAX as u128) as i32;
-        if sse.poll_socket_or_wake(wake_fd, wait_ms) && !sse.peer_closed() {
+        let mut wake_fds = Vec::with_capacity(2);
+        if let Some(fd) = global_wake {
+            wake_fds.push(fd);
+        }
+        if let Some(fd) = session_wake {
+            wake_fds.push(fd);
+        }
+        if sse.poll_socket_or_wakes(&wake_fds, wait_ms) && !sse.peer_closed() {
             std::thread::sleep(Duration::from_millis(10));
         }
     }

@@ -355,6 +355,27 @@ fn handle_add_project(state: &Arc<State>, request: &HttpRequest) -> HttpResponse
         }
     }
 
+    // GH#1371 / TRA-1881: `auto_register.mode: "never"` (or `"ask"`)
+    // refuses *new* implicit registrations with an honest 403 instead of a
+    // cold index. Already-registered roots (and the ancestor path above)
+    // still resolve — this only blocks creating fresh rows.
+    if !state.registry.contains(&abs_root) {
+        let auto_mode = crate::config::auto_register_mode(&state.config.data_dir);
+        if auto_mode.disables_implicit() {
+            return HttpResponse::json(
+                403,
+                &json!({
+                    "error": format!(
+                        "Auto-registration is disabled (auto_register.mode: \"{}\"). \
+                         Register \"{}\" deliberately with `trace-mcp add` to index it.",
+                        auto_mode.as_str(),
+                        abs_root
+                    )
+                }),
+            );
+        }
+    }
+
     let db_path = state.default_db_path(&abs_root);
     let entry = match state
         .registry
@@ -799,7 +820,7 @@ fn run_reindex_job(state: Arc<State>, root: String, db_path: PathBuf) {
     // Queued before the gate: the project may have been removed while waiting.
     if state.is_project_deleting(&root)
         || !state.runtime_is_current(&root, &runtime)
-        || !state.registry.contains(&root)
+        || !(state.registry.contains(&root) || runtime.read_mostly)
     {
         state.events.broadcast(&json!({
             "type": "reindex_errored",
