@@ -20,6 +20,12 @@ use trace_parse::integrations::{self, IntegrationOutput};
 
 use crate::walk::WalkedFile;
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static DETECT_FROM_PATHS_CALLS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
 const LARAVEL_DEPENDENCY_HINTS: &[&str] = &[
     "laravel/framework",
     "laravel/nova",
@@ -78,14 +84,10 @@ impl ProjectIntegrations {
     }
 
     /// Like [`detect`](Self::detect), but from an iterator of repo-relative
-    /// paths. Used by the scoped dirty-set pipeline (`index_paths`) so
-    /// single-file updates do not have to walk the repository.
+    /// paths.
     pub(crate) fn detect_from_paths<'a>(root: &Path, paths: impl Iterator<Item = &'a str>) -> Self {
-        let package_json = read_json(&root.join("package.json"));
-        let (deps, all_deps) = package_deps(package_json.as_ref());
-        let composer_json = read_json(&root.join("composer.json"));
-        let composer_deps = composer_deps(composer_json.as_ref());
-
+        #[cfg(test)]
+        DETECT_FROM_PATHS_CALLS.with(|calls| calls.set(calls.get() + 1));
         let mut has_vue_file = false;
         let mut has_blade_file = false;
         let mut has_prisma_schema = false;
@@ -100,6 +102,23 @@ impl ProjectIntegrations {
                 has_prisma_schema = true;
             }
         }
+        Self::detect_from_flags(root, has_vue_file, has_blade_file, has_prisma_schema)
+    }
+
+    /// Like [`detect_from_paths`](Self::detect_from_paths), but with the three
+    /// path-dependent detection flags already established by the caller (the
+    /// scoped dirty-set pipeline queries them with indexed `EXISTS` probes
+    /// instead of scanning every known path).
+    pub(crate) fn detect_from_flags(
+        root: &Path,
+        has_vue_file: bool,
+        has_blade_file: bool,
+        has_prisma_schema: bool,
+    ) -> Self {
+        let package_json = read_json(&root.join("package.json"));
+        let (deps, all_deps) = package_deps(package_json.as_ref());
+        let composer_json = read_json(&root.join("composer.json"));
+        let composer_deps = composer_deps(composer_json.as_ref());
 
         let express = all_deps.contains("express");
         let typeorm = all_deps.contains("typeorm");
