@@ -1454,7 +1454,7 @@ fn call_get_complexity_report(ctx: &ToolContext, args: &Value) -> Result<Value> 
          s.cyclomatic, s.max_nesting, s.param_count \
          FROM symbols s JOIN files f ON s.file_id = f.id \
          WHERE s.cyclomatic IS NOT NULL AND s.cyclomatic >= ?1{} \
-         ORDER BY {sort_col} DESC, s.cyclomatic DESC, s.symbol_id ASC, s.line_start ASC \
+         ORDER BY {sort_col} DESC, s.cyclomatic DESC, f.path ASC, s.line_start ASC, s.symbol_id ASC \
          LIMIT ?{}",
         if file_path.is_some() {
             " AND f.path = ?2"
