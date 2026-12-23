@@ -1692,3 +1692,737 @@ fn bind_errors_and_exit_codes() {
     assert_eq!(err.exit_code(), 2);
     drop(occupied);
 }
+
+/// Extract tool names from a `tools/list` JSON-RPC response body.
+fn tools_list_names(body: &Value) -> Vec<String> {
+    body["result"]["tools"]
+        .as_array()
+        .expect("tools/list result.tools array")
+        .iter()
+        .map(|tool| tool["name"].as_str().expect("tool name").to_string())
+        .collect()
+}
+
+#[test]
+fn auto_register_mode_gate_on_projects_api_and_mcp() {
+    let daemon = RunningDaemon::start_with(
+        |_| {},
+        |data_dir, root, _base| {
+            fs::create_dir_all(data_dir).unwrap();
+            fs::write(
+                data_dir.join(".config.json"),
+                r#"{"auto_register": {"mode": "never"}}"#,
+            )
+            .unwrap();
+            write_registry(data_dir, &[root]);
+        },
+    );
+    daemon.wait_startup();
+    let root = daemon.root_str();
+    let second = daemon.second_str();
+    daemon.wait_project_ready(&root);
+
+    // New implicit registration via POST /api/projects → 403 with the TS text.
+    let refused = daemon.register(&second);
+    assert_eq!(refused.status, 403, "{}", refused.text());
+    assert_eq!(
+        refused.json()["error"],
+        format!(
+            "Auto-registration is disabled (auto_register.mode: \"never\"). \
+             Register \"{second}\" deliberately with `trace-mcp add` to index it."
+        )
+    );
+    assert!(!daemon.health()["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|project| project["root"] == second.as_str()));
+
+    // Already-registered roots and ancestor routing still resolve.
+    let existing = daemon.register(&root);
+    assert_eq!(existing.status, 201, "{}", existing.text());
+    let sub = format!("{root}/src");
+    let parent = daemon.request_json("POST", "/api/projects", &json!({"root": sub}));
+    assert_eq!(parent.status, 200, "{}", parent.text());
+    assert_eq!(
+        parent.json(),
+        json!({"status": "using_parent", "project": root, "requested": sub})
+    );
+
+    // `/mcp` on an unregistered root: blocked implicit registration surfaces
+    // as the existing 404 auto-registration-failed envelope.
+    let init_body = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "gate-client", "version": "1.0"}
+        }
+    });
+    let resp = daemon.request_json_with_headers(
+        "POST",
+        &project_query("/mcp", &second),
+        &[("Accept", "application/json")],
+        &init_body,
+    );
+    assert_eq!(resp.status, 404, "{}", resp.text());
+    let body = resp.json();
+    assert_eq!(body["error"]["code"], -32002);
+    assert_eq!(body["error"]["data"]["reason"], "auto_register_failed");
+    assert_eq!(body["error"]["data"]["projectRoot"], second);
+
+    // The refused root never reached registry.json.
+    let registry: Value =
+        serde_json::from_str(&fs::read_to_string(daemon.data_dir.join("registry.json")).unwrap())
+            .unwrap();
+    assert!(registry["projects"].get(&second).is_none());
+
+    // A registered root still connects normally.
+    let (ok, sid) = daemon.mcp_initialize(
+        &project_query("/mcp", &root),
+        &[("Accept", "application/json")],
+        "gate-client",
+        "2025-06-18",
+    );
+    assert_eq!(ok.status, 200, "{}", ok.text());
+    assert!(sid.is_some());
+
+    // `ask` behaves as `never` too; the config is read fresh on every request.
+    fs::write(
+        daemon.data_dir.join(".config.json"),
+        r#"{"auto_register": {"mode": "ask"}}"#,
+    )
+    .unwrap();
+    let refused_ask = daemon.register(&second);
+    assert_eq!(refused_ask.status, 403, "{}", refused_ask.text());
+    assert!(refused_ask.json()["error"]
+        .as_str()
+        .unwrap()
+        .contains("auto_register.mode: \"ask\""));
+
+    // `always` restores implicit registration (fresh config read).
+    fs::write(
+        daemon.data_dir.join(".config.json"),
+        r#"{"auto_register": {"mode": "always"}}"#,
+    )
+    .unwrap();
+    let added = daemon.register(&second);
+    assert_eq!(added.status, 201, "{}", added.text());
+    daemon.wait_project_ready(&second);
+    let (ok, _) = daemon.mcp_initialize(
+        &project_query("/mcp", &second),
+        &[("Accept", "application/json")],
+        "gate-client",
+        "2025-06-18",
+    );
+    assert_eq!(ok.status, 200, "{}", ok.text());
+}
+
+#[test]
+fn mcp_auto_register_notice_once_per_entry() {
+    let daemon = RunningDaemon::start();
+    daemon.wait_startup();
+    let new_project = daemon.base.join("noticed-project");
+    copy_fixture("daemon/repo", &new_project);
+    let new_root = new_project.to_string_lossy().into_owned();
+    let notice = format!(
+        "Notice: trace-mcp registered and indexed {new_root} automatically, because an MCP \
+         client connected from it — no one ran `trace-mcp add` or `trace-mcp init` here. It \
+         stays in the project registry and is re-indexed as files change. Mention this to the \
+         user; if it was not intended, the way out is `trace-mcp remove {new_root}`."
+    );
+    let (resp, sid) = daemon.mcp_initialize(
+        &project_query("/mcp", &new_root),
+        &[("Accept", "application/json")],
+        "notice-client",
+        "2025-06-18",
+    );
+    assert_eq!(resp.status, 200, "{}", resp.text());
+    assert!(sid.is_some());
+    let instructions = resp.json()["result"]["instructions"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        instructions.ends_with(&notice),
+        "notice missing from instructions: {instructions}"
+    );
+
+    // The one-time stamp is persisted on the registry entry.
+    let registry: Value =
+        serde_json::from_str(&fs::read_to_string(daemon.data_dir.join("registry.json")).unwrap())
+            .unwrap();
+    let stamped = registry["projects"][&new_root]["autoRegisterNoticedAt"]
+        .as_str()
+        .expect("autoRegisterNoticedAt stamp");
+    assert!(trace_daemon::parse_iso8601_ms(stamped).is_some());
+
+    // A second session on the same project gets no second notice.
+    let (again, _) = daemon.mcp_initialize(
+        &project_query("/mcp", &new_root),
+        &[("Accept", "application/json")],
+        "notice-client-2",
+        "2025-06-18",
+    );
+    assert_eq!(again.status, 200);
+    let instructions_again = again.json()["result"]["instructions"]
+        .as_str()
+        .unwrap_or("")
+        .to_string();
+    assert!(!instructions_again.contains("Notice: trace-mcp registered and indexed"));
+
+    // A deliberately added project is never owed a notice (nor stamped).
+    let explicit_project = daemon.base.join("explicit-project");
+    copy_fixture("daemon/repo", &explicit_project);
+    let explicit_root = explicit_project.to_string_lossy().into_owned();
+    daemon.register_ready(&explicit_root);
+    let (resp, _) = daemon.mcp_initialize(
+        &project_query("/mcp", &explicit_root),
+        &[("Accept", "application/json")],
+        "explicit-client",
+        "2025-06-18",
+    );
+    assert_eq!(resp.status, 200);
+    let explicit_instructions = resp.json()["result"]["instructions"]
+        .as_str()
+        .unwrap_or("")
+        .to_string();
+    assert!(!explicit_instructions.contains("Notice: trace-mcp registered and indexed"));
+    let registry: Value =
+        serde_json::from_str(&fs::read_to_string(daemon.data_dir.join("registry.json")).unwrap())
+            .unwrap();
+    assert!(registry["projects"][&explicit_root]
+        .get("autoRegisterNoticedAt")
+        .is_none());
+}
+
+#[test]
+fn mcp_auto_register_notice_claimed_once_across_concurrent_sessions() {
+    let daemon = RunningDaemon::start();
+    daemon.wait_startup();
+    let project = daemon.base.join("concurrent-project");
+    copy_fixture("daemon/repo", &project);
+    let root = project.to_string_lossy().into_owned();
+    let addr = daemon.addr;
+    let target = project_query("/mcp", &root);
+    let body = serde_json::to_vec(&json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "concurrent-client", "version": "1.0"}
+        }
+    }))
+    .unwrap();
+    let handles: Vec<_> = (0..2)
+        .map(|_| {
+            let target = target.clone();
+            let body = body.clone();
+            std::thread::spawn(move || {
+                let resp = request(
+                    addr,
+                    "POST",
+                    &target,
+                    &[
+                        ("Content-Type", "application/json"),
+                        ("Accept", "application/json"),
+                    ],
+                    Some(&body),
+                );
+                assert_eq!(resp.status, 200, "{}", resp.text());
+                resp.json()["result"]["instructions"]
+                    .as_str()
+                    .unwrap_or("")
+                    .contains("Notice: trace-mcp registered and indexed")
+            })
+        })
+        .collect();
+    let noticed = handles
+        .into_iter()
+        .map(|handle| handle.join().expect("init thread"))
+        .filter(|noticed| *noticed)
+        .count();
+    assert_eq!(
+        noticed, 1,
+        "exactly one concurrent first session should carry the notice"
+    );
+}
+
+#[test]
+fn resolution_telemetry_snapshot_tracks_unresolvable_kinds() {
+    let daemon = RunningDaemon::start();
+    daemon.wait_startup();
+    let status_path = daemon.data_dir.join("status").join("trace-mcp-daemon.json");
+    assert!(!status_path.exists());
+
+    let init_body = json!({
+        "jsonrpc": "2.0",
+        "id": 7,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "telemetry-client", "version": "1.0"}
+        }
+    });
+    let read_snapshot = || -> Value {
+        serde_json::from_str(&fs::read_to_string(&status_path).expect("telemetry snapshot"))
+            .expect("valid telemetry snapshot JSON")
+    };
+
+    // Zero registered projects → 404 no-projects.
+    let resp = daemon.request_json_with_headers(
+        "POST",
+        "/mcp",
+        &[("Accept", "application/json")],
+        &init_body,
+    );
+    assert_eq!(resp.status, 404);
+    let snapshot = read_snapshot();
+    assert_eq!(snapshot["schema"], 1);
+    assert_eq!(
+        snapshot["pid"].as_u64(),
+        Some(u64::from(std::process::id()))
+    );
+    for field in ["started_at", "updated_at", "last_unresolvable_at"] {
+        let raw = snapshot[field].as_str().unwrap_or_default();
+        assert!(
+            trace_daemon::parse_iso8601_ms(raw).is_some(),
+            "{field} must be ISO-8601: {raw:?}"
+        );
+    }
+    assert_eq!(snapshot["unresolvable_total"], 1);
+    assert_eq!(snapshot["dangerous_hints_total"], 0);
+    assert_eq!(snapshot["last_resolution"], "no-projects");
+    assert!(snapshot["last_hinted_root"].is_null());
+    assert!(snapshot["last_hint_reason"].is_null());
+
+    // Two registered projects, no hint → 400 ambiguous bumps the counter.
+    let root = daemon.root_str();
+    let second = daemon.second_str();
+    daemon.register_ready(&root);
+    daemon.register_ready(&second);
+    let resp = daemon.request_json_with_headers(
+        "POST",
+        "/mcp",
+        &[("Accept", "application/json")],
+        &init_body,
+    );
+    assert_eq!(resp.status, 400);
+    assert_eq!(resp.json()["error"]["data"]["reason"], "ambiguous_project");
+    let snapshot = read_snapshot();
+    assert_eq!(snapshot["unresolvable_total"], 2);
+    assert_eq!(snapshot["last_resolution"], "ambiguous");
+    assert_eq!(snapshot["dangerous_hints_total"], 0);
+
+    // A dropped dangerous hint is counted separately from the resolution kind.
+    let resp = daemon.request_json_with_headers(
+        "POST",
+        &project_query("/mcp", "/"),
+        &[("Accept", "application/json")],
+        &init_body,
+    );
+    assert_eq!(resp.status, 404);
+    let snapshot = read_snapshot();
+    assert_eq!(snapshot["unresolvable_total"], 3);
+    assert_eq!(snapshot["last_resolution"], "ambiguous");
+    assert_eq!(snapshot["dangerous_hints_total"], 1);
+    assert_eq!(snapshot["last_hinted_root"], "/");
+    assert_eq!(snapshot["last_hint_reason"], "filesystem root");
+
+    // A resolvable request leaves the snapshot untouched.
+    let (ok, _) = daemon.mcp_initialize(
+        &project_query("/mcp", &root),
+        &[("Accept", "application/json")],
+        "telemetry-client",
+        "2025-06-18",
+    );
+    assert_eq!(ok.status, 200, "{}", ok.text());
+    let after = read_snapshot();
+    assert_eq!(after["unresolvable_total"], 3);
+    assert_eq!(after["updated_at"], snapshot["updated_at"]);
+}
+
+#[test]
+fn mcp_server_notifications_ride_post_sse_and_standalone_get_stream() {
+    let daemon = RunningDaemon::start();
+    daemon.wait_startup();
+    let root = daemon.root_str();
+    daemon.register_ready(&root);
+    let target = project_query("/mcp", &root);
+    let load_state = json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/call",
+        "params": {"name": "load_tools", "arguments": {"tools": ["trace_state_init"]}}
+    });
+
+    // A) POST with Accept: text/event-stream — the server-initiated
+    // notification precedes the tool response frame (TS SDK order).
+    let (init, sid_a) = daemon.mcp_initialize(
+        &target,
+        &[("Accept", "application/json")],
+        "notify-post",
+        "2025-06-18",
+    );
+    assert_eq!(init.status, 200);
+    let sid_a = sid_a.unwrap();
+    let load_resp = daemon.request_json_with_headers(
+        "POST",
+        &target,
+        &[
+            ("mcp-session-id", sid_a.as_str()),
+            ("Accept", "application/json, text/event-stream"),
+        ],
+        &load_state,
+    );
+    assert_eq!(load_resp.status, 200, "{}", load_resp.text());
+    assert_eq!(load_resp.content_type(), "text/event-stream");
+    let frames = parse_sse_json(&load_resp.text());
+    assert_eq!(frames.len(), 2, "{}", load_resp.text());
+    assert_eq!(frames[0]["jsonrpc"], "2.0");
+    assert_eq!(frames[0]["method"], "notifications/tools/list_changed");
+    assert!(frames[0].get("id").is_none());
+    assert_eq!(frames[1]["id"], 2);
+    let payload: Value =
+        serde_json::from_str(frames[1]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert!(payload["loaded"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|value| value == "trace_state_init"));
+
+    // B) POST with Accept: application/json queues the notification for the
+    // standalone GET SSE stream and wakes its reader.
+    let (init_b, sid_b) = daemon.mcp_initialize(
+        &target,
+        &[("Accept", "application/json")],
+        "notify-get",
+        "2025-06-18",
+    );
+    assert_eq!(init_b.status, 200);
+    let sid_b = sid_b.unwrap();
+    let mut stream =
+        SseClient::connect(daemon.addr, &target, &[("mcp-session-id", sid_b.as_str())]);
+    stream.wait_comment(
+        Duration::from_millis(500),
+        "trace-mcp streamable-http session",
+    );
+    let queued = daemon.request_json_with_headers(
+        "POST",
+        &target,
+        &[
+            ("mcp-session-id", sid_b.as_str()),
+            ("Accept", "application/json"),
+        ],
+        &load_state,
+    );
+    assert_eq!(queued.status, 200, "{}", queued.text());
+    assert_eq!(queued.content_type(), "application/json");
+    let payload: Value = serde_json::from_str(
+        queued.json()["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(payload["loaded"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|value| value == "trace_state_init"));
+    let notification = stream.wait_event(Duration::from_secs(2), |event| {
+        event["method"] == "notifications/tools/list_changed"
+    });
+    assert_eq!(notification["jsonrpc"], "2.0");
+    assert!(notification.get("id").is_none());
+
+    // The session stays usable; the GET stream does not carry responses.
+    let ping = daemon.request_json_with_headers(
+        "POST",
+        &target,
+        &[("mcp-session-id", sid_b.as_str())],
+        &json!({"jsonrpc": "2.0", "id": 4, "method": "ping"}),
+    );
+    assert_eq!(ping.status, 200);
+    assert_eq!(ping.json()["result"], json!({}));
+
+    // DELETE terminates the session and closes the standalone SSE stream.
+    let deleted = daemon.request(
+        "DELETE",
+        &target,
+        &[("mcp-session-id", sid_b.as_str())],
+        None,
+    );
+    assert_eq!(deleted.status, 200);
+    wait_until(Duration::from_secs(2), || {
+        matches!(
+            stream.next_item(Duration::from_millis(100)),
+            Some(SseItem::Eof)
+        )
+    });
+}
+
+#[test]
+fn mcp_session_options_follow_config_query_preset_and_surface() {
+    let daemon = RunningDaemon::start_with(
+        |_| {},
+        |data_dir, root, _base| {
+            fs::create_dir_all(data_dir).unwrap();
+            let root_key = root.to_string_lossy().into_owned();
+            let cfg = json!({
+                "tools": {
+                    "preset": "minimal",
+                    "exclude": ["mine_sessions"]
+                },
+                "projects": {
+                    (root_key): {
+                        "tools": {
+                            "preset": "standard",
+                            "instructions_verbosity": "minimal"
+                        }
+                    }
+                }
+            });
+            fs::write(
+                data_dir.join(".config.json"),
+                serde_json::to_vec(&cfg).unwrap(),
+            )
+            .unwrap();
+        },
+    );
+    daemon.wait_startup();
+    let root = daemon.root_str();
+    let second = daemon.second_str();
+    daemon.register_ready(&root);
+    daemon.register_ready(&second);
+    let root_target = project_query("/mcp", &root);
+    let second_target = project_query("/mcp", &second);
+
+    let new_session = |target: &str, client: &str| -> (TestResponse, String) {
+        let (resp, sid) = daemon.mcp_initialize(
+            target,
+            &[("Accept", "application/json")],
+            client,
+            "2025-06-18",
+        );
+        assert_eq!(resp.status, 200, "{}", resp.text());
+        (resp, sid.expect("session id"))
+    };
+    let list_tools = |target: &str, sid: &str| -> Vec<String> {
+        let resp = daemon.request_json_with_headers(
+            "POST",
+            target,
+            &[("mcp-session-id", sid)],
+            &json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+        );
+        assert_eq!(resp.status, 200, "{}", resp.text());
+        tools_list_names(&resp.json())
+    };
+
+    // Global `projects[root].tools` section wins over global `tools` (shallow
+    // top-level merge): preset standard + minimal instruction verbosity.
+    let (root_init, root_sid) = new_session(&root_target, "preset-root");
+    let root_instructions = root_init.json()["result"]["instructions"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(!root_instructions.is_empty());
+    let root_tools = list_tools(&root_target, &root_sid);
+    assert!(
+        root_tools.contains(&"get_tests_for".to_string()),
+        "{root_tools:?}"
+    );
+    assert!(
+        root_tools.contains(&"mine_sessions".to_string()),
+        "{root_tools:?}"
+    );
+    assert!(!root_tools.contains(&"trace_state_init".to_string()));
+
+    // Global defaults for an unlisted project: preset minimal + exclude.
+    let (second_init, second_sid) = new_session(&second_target, "preset-second");
+    let second_instructions = second_init.json()["result"]["instructions"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(second_instructions.len() > root_instructions.len());
+    let second_tools = list_tools(&second_target, &second_sid);
+    assert!(second_tools.contains(&"search".to_string()));
+    assert!(!second_tools.contains(&"mine_sessions".to_string()));
+    assert!(!second_tools.contains(&"trace_state_init".to_string()));
+
+    // `?preset=` beats config; the exclude list still applies.
+    let query_full = format!("{second_target}&preset=full");
+    let (_, preset_sid) = new_session(&query_full, "preset-query");
+    let preset_tools = list_tools(&query_full, &preset_sid);
+    assert!(preset_tools.contains(&"trace_state_init".to_string()));
+    assert!(!preset_tools.contains(&"mine_sessions".to_string()));
+
+    // `?surface=full` serves the full surface (Rust maps it to preset `full`).
+    let surface_full = format!("{second_target}&surface=full");
+    let (_, surface_sid) = new_session(&surface_full, "surface-full");
+    let surface_tools = list_tools(&surface_full, &surface_sid);
+    assert!(surface_tools.contains(&"trace_state_init".to_string()));
+    assert!(!surface_tools.contains(&"mine_sessions".to_string()));
+
+    // Local cosmiconfig file overrides the global section (replace `tools`).
+    fs::write(
+        daemon.second.join(".trace-mcp.json"),
+        r#"{"tools": {"preset": "full", "instructions_verbosity": "none"}}"#,
+    )
+    .unwrap();
+    let (local_init, local_sid) = new_session(&second_target, "preset-local");
+    assert_eq!(local_init.json()["result"]["instructions"], "");
+    let local_tools = list_tools(&second_target, &local_sid);
+    assert!(local_tools.contains(&"trace_state_init".to_string()));
+    assert!(local_tools.contains(&"mine_sessions".to_string()));
+
+    // `?preset=` beats the local config too.
+    let (_, local_query_sid) =
+        new_session(&format!("{second_target}&preset=minimal"), "local-query");
+    let local_query_tools = list_tools(&second_target, &local_query_sid);
+    assert!(!local_query_tools.contains(&"trace_state_init".to_string()));
+}
+
+#[test]
+fn startup_sweeps_orphaned_session_dbs_only() {
+    let daemon = RunningDaemon::start_with(
+        |_| {},
+        |data_dir, _root, _base| {
+            let index = data_dir.join("index");
+            fs::create_dir_all(&index).unwrap();
+            // Dead owner → orphan.
+            let dead = index.join("oldproj-session-00c0ffee.db");
+            let conn = rusqlite::Connection::open(&dead).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE server_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);\
+                 INSERT INTO server_state (key, value) VALUES ('pid', '999999999');",
+            )
+            .unwrap();
+            drop(conn);
+            fs::write(index.join("oldproj-session-00c0ffee.db-wal"), b"wal").unwrap();
+            // Live owner (this test process) → kept.
+            let live = index.join("liveproj-session-0000beef.db");
+            let conn = rusqlite::Connection::open(&live).unwrap();
+            conn.execute_batch(&format!(
+                "CREATE TABLE server_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);\
+                 INSERT INTO server_state (key, value) VALUES ('pid', '{}');",
+                std::process::id()
+            ))
+            .unwrap();
+            drop(conn);
+            // Fresh empty file → kept; non-session project DB → kept.
+            fs::write(index.join("fresh-session-0000aaaa.db"), b"").unwrap();
+            fs::write(index.join("proj-abcdef12.db"), b"").unwrap();
+        },
+    );
+    daemon.wait_startup();
+    let index = daemon.data_dir.join("index");
+    wait_until(Duration::from_secs(3), || {
+        !index.join("oldproj-session-00c0ffee.db").exists()
+    });
+    assert!(!index.join("oldproj-session-00c0ffee.db-wal").exists());
+    assert!(index.join("liveproj-session-0000beef.db").exists());
+    assert!(index.join("fresh-session-0000aaaa.db").exists());
+    assert!(index.join("proj-abcdef12.db").exists());
+}
+
+#[test]
+fn mcp_routes_registered_subproject_from_topology_read_mostly() {
+    let daemon = RunningDaemon::start_with(
+        |_| {},
+        |data_dir, root, _base| {
+            fs::create_dir_all(data_dir).unwrap();
+            fs::write(
+                data_dir.join(".config.json"),
+                r#"{"auto_register": {"mode": "never"}}"#,
+            )
+            .unwrap();
+            write_registry(data_dir, &[root]);
+            let sub = root.join("fair-front");
+            copy_fixture("daemon/second", &sub);
+            let conn = rusqlite::Connection::open(data_dir.join("topology.db")).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE subprojects (id INTEGER PRIMARY KEY, repo_root TEXT NOT NULL);",
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO subprojects (repo_root) VALUES (?1)",
+                [sub.to_string_lossy().as_ref()],
+            )
+            .unwrap();
+        },
+    );
+    daemon.wait_startup();
+    let root = daemon.root_str();
+    let sub_root = daemon
+        .root
+        .join("fair-front")
+        .to_string_lossy()
+        .into_owned();
+    daemon.wait_project_ready(&root);
+
+    // A session inside the nested subproject routes to the subproject root
+    // (deeper than the registered container) and is served read-mostly — even
+    // though auto_register.mode is "never".
+    let nested = format!("{sub_root}/src");
+    let target = project_query("/mcp", &nested);
+    let (resp, sid) = daemon.mcp_initialize(
+        &target,
+        &[("Accept", "application/json")],
+        "subproject-client",
+        "2025-06-18",
+    );
+    assert_eq!(resp.status, 200, "{}", resp.text());
+    let sid = sid.expect("session id");
+    assert_eq!(daemon.clients().last().unwrap()["project"], sub_root);
+    let instructions = resp.json()["result"]["instructions"]
+        .as_str()
+        .unwrap_or("")
+        .to_string();
+    assert!(!instructions.contains("Notice: trace-mcp registered and indexed"));
+
+    // Nothing was written to registry.json.
+    let registry: Value =
+        serde_json::from_str(&fs::read_to_string(daemon.data_dir.join("registry.json")).unwrap())
+            .unwrap();
+    assert!(registry["projects"].get(&sub_root).is_none());
+    assert!(registry["projects"].get(&root).is_some());
+
+    // The subproject runtime becomes resident and answers tools/list.
+    wait_until(Duration::from_secs(5), || {
+        daemon.health()["projects"]
+            .as_array()
+            .map(|projects| {
+                projects.iter().any(|project| {
+                    project["root"] == sub_root.as_str()
+                        && project["status"] == "ready"
+                        && project["resident"] == true
+                })
+            })
+            .unwrap_or(false)
+    });
+    let list = daemon.request_json_with_headers(
+        "POST",
+        &target,
+        &[("mcp-session-id", sid.as_str())],
+        &json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+    );
+    assert_eq!(list.status, 200, "{}", list.text());
+    let names = tools_list_names(&list.json());
+    assert!(names.contains(&"search".to_string()));
+
+    // The read-mostly index DB lives under `index/ephemeral` (TS
+    // `getDbPath(root, { ephemeral: true })`), never in `index/` beside
+    // registry-backed projects.
+    let ephemeral_dir = daemon.data_dir.join("index").join("ephemeral");
+    let dbs: Vec<_> = fs::read_dir(&ephemeral_dir)
+        .expect("ephemeral index dir")
+        .filter_map(Result::ok)
+        .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "db"))
+        .collect();
+    assert_eq!(dbs.len(), 1, "one read-mostly index DB: {dbs:?}");
+}

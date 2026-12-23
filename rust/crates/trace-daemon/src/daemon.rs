@@ -188,9 +188,11 @@ pub struct DaemonConfig {
 
 impl DaemonConfig {
     pub fn new(data_dir: impl Into<PathBuf>) -> Self {
+        let data_dir = normalize_abs(&data_dir.into());
+        let session_idle_ttl = crate::config::resolve_session_idle_ttl(&data_dir);
         let managed_by_launchd = std::env::var("TRACE_MCP_MANAGED_BY").as_deref() == Ok("launchd");
         Self {
-            data_dir: normalize_abs(&data_dir.into()),
+            data_dir,
             host: "127.0.0.1".to_string(),
             port: default_daemon_port(),
             allow_remote: false,
@@ -198,7 +200,9 @@ impl DaemonConfig {
             add_cwd_project: true,
             bootstrap_delay: None,
             sse_ping_interval: Duration::from_secs(30),
-            session_idle_ttl: Duration::from_secs(60 * 60),
+            // TS `resolveSessionIdleMs`: half of `project_idle_unload_minutes`
+            // (default 30 → 15 min), clamped to [5 min, 1 h].
+            session_idle_ttl,
             session_sweep_interval: Duration::from_secs(5 * 60),
             reindex_drain_timeout: Duration::from_secs(2),
             watch_enabled: true,
@@ -280,10 +284,15 @@ pub struct ProjectRuntime {
     /// Epoch ms the project entered `starting`/`indexing` (0 = not busy);
     /// drives the stalled-indexing warn latch.
     indexing_started_ms: AtomicU64,
+    /// Served read-mostly: a known registered subproject (topology.db) with
+    /// no `registry.json` row, indexed once for the daemon's lifetime
+    /// (`persist: false` in TS). Not restored on restart; re-resolved from
+    /// topology.db on the next MCP connect.
+    pub read_mostly: bool,
 }
 
 impl ProjectRuntime {
-    fn new(root: String, db_path: PathBuf) -> Self {
+    fn with_mode(root: String, db_path: PathBuf, read_mostly: bool) -> Self {
         Self {
             root,
             db_path,
@@ -294,6 +303,7 @@ impl ProjectRuntime {
             revision: AtomicU64::new(0),
             last_accessed_ms: AtomicU64::new(now_ms()),
             indexing_started_ms: AtomicU64::new(now_ms()),
+            read_mostly,
         }
     }
 
@@ -404,6 +414,8 @@ pub struct Session {
     pub(crate) worktree_route: Option<crate::worktree_delta::WorktreeLink>,
     /// Canonical project index DB (copied for the branch index).
     pub(crate) canonical_db: PathBuf,
+    /// Server-initiated notifications owed to the standalone GET SSE stream.
+    pub(crate) notifier: Arc<SessionNotifier>,
     pub(crate) last_seen_ms: AtomicU64,
 }
 
@@ -414,6 +426,59 @@ impl Session {
 
     pub fn last_seen_ms(&self) -> u64 {
         self.last_seen_ms.load(Ordering::SeqCst)
+    }
+
+    /// Queue a server-initiated JSON-RPC notification for this session's
+    /// standalone SSE stream and wake its reader.
+    pub(crate) fn push_notification(&self, notification: Value) {
+        self.notifier.push(notification);
+    }
+
+    /// Wake the standalone GET SSE reader (close/session teardown).
+    pub(crate) fn wake_stream(&self) {
+        self.notifier.wake();
+    }
+}
+
+/// Per-session notification queue + wake pipe shared with a standalone
+/// `/mcp` GET SSE stream. Kept separate from [`Session`] so the stream does
+/// not pin the session's `Server`/SQLite connection: the reader holds only
+/// this small notifier and observes removal from `State::sessions` when woken.
+pub(crate) struct SessionNotifier {
+    pending: Mutex<Vec<Value>>,
+    wake: ShutdownWake,
+}
+
+impl SessionNotifier {
+    pub(crate) fn new() -> Self {
+        Self {
+            pending: Mutex::new(Vec::new()),
+            wake: ShutdownWake::new(),
+        }
+    }
+
+    pub(crate) fn push(&self, notification: Value) {
+        self.pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(notification);
+        self.wake.wake();
+    }
+
+    pub(crate) fn take(&self) -> Vec<Value> {
+        std::mem::take(&mut *self.pending.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    pub(crate) fn wake(&self) {
+        self.wake.wake();
+    }
+
+    pub(crate) fn drain(&self) {
+        self.wake.drain();
+    }
+
+    pub(crate) fn fd(&self) -> Option<RawFd> {
+        self.wake.fd()
     }
 }
 
@@ -621,9 +686,13 @@ pub(crate) struct State {
     pub(crate) local_addr: SocketAddr,
     pub(crate) active: Arc<ActiveCounter>,
     pub(crate) rate: RateLimiter,
+    /// Daemon-global unresolvable-resolution telemetry (`resolution-telemetry.ts`).
+    pub(crate) telemetry: crate::telemetry::ResolutionTelemetry,
     daemon_pid: Mutex<Option<DaemonPidFile>>,
     /// Monotonic milliseconds since `started_at` of the last session sweep.
     sweep_last_ms: AtomicU64,
+    /// Unix milliseconds of the last orphaned session-DB sweep (hourly janitor).
+    session_db_sweep_last_ms: AtomicU64,
     accept_thread: Mutex<Option<JoinHandle<()>>>,
     bootstrap_thread: Mutex<Option<JoinHandle<()>>>,
     /// Roots with an in-progress `DELETE /api/projects` (tombstone for the
@@ -726,6 +795,25 @@ impl ShutdownWake {
         }
     }
 
+    /// Consume pending wake bytes so a reused level-triggered poll does not
+    /// spin on an already-readable pipe.
+    fn drain(&self) {
+        #[cfg(unix)]
+        {
+            use std::io::Read as _;
+            let mut read = &self.read;
+            let mut buf = [0u8; 64];
+            loop {
+                match read.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(_) => continue,
+                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => break,
+                    Err(_) => break,
+                }
+            }
+        }
+    }
+
     fn fd(&self) -> Option<RawFd> {
         #[cfg(unix)]
         {
@@ -800,8 +888,10 @@ impl State {
             local_addr,
             active: Arc::new(ActiveCounter::new()),
             rate: RateLimiter::new(),
+            telemetry: crate::telemetry::ResolutionTelemetry::new(),
             daemon_pid: Mutex::new(daemon_pid),
             sweep_last_ms: AtomicU64::new(0),
+            session_db_sweep_last_ms: AtomicU64::new(now_ms()),
             accept_thread: Mutex::new(None),
             bootstrap_thread: Mutex::new(None),
             deleting: Mutex::new(HashSet::new()),
@@ -980,14 +1070,39 @@ impl State {
     /// runtime settled in `Error` is re-attempted (single-flight via the
     /// status revision) instead of being joined forever.
     pub(crate) fn load_project(self: &Arc<Self>, root: &str) -> Arc<ProjectRuntime> {
-        let effective = self.effective_root(root);
+        self.load_project_mode(root, false)
+    }
+
+    /// Load (or join/re-attempt) a known registered subproject served
+    /// read-mostly: no `registry.json` row, DB under `index/ephemeral` so the
+    /// orphan sweeps can collect it (`persist: false` in TS).
+    pub(crate) fn load_read_mostly_project(self: &Arc<Self>, root: &str) -> Arc<ProjectRuntime> {
+        self.load_project_mode(root, true)
+    }
+
+    fn load_project_mode(self: &Arc<Self>, root: &str, read_mostly: bool) -> Arc<ProjectRuntime> {
+        let effective = if read_mostly {
+            normalize_abs(Path::new(root))
+                .to_string_lossy()
+                .into_owned()
+        } else {
+            self.effective_root(root)
+        };
         if self.is_project_deleting(&effective) {
             if let Some(existing) = self.runtime_by_root(&effective) {
                 existing.set_status(ProjectStatus::Error("project is being removed".into()));
                 return existing;
             }
-            let db_path = self.db_path_for_root(&effective);
-            let rt = Arc::new(ProjectRuntime::new(effective.clone(), db_path));
+            let db_path = if read_mostly {
+                crate::registry::ephemeral_db_path_for(&self.config.data_dir, &effective)
+            } else {
+                self.db_path_for_root(&effective)
+            };
+            let rt = Arc::new(ProjectRuntime::with_mode(
+                effective.clone(),
+                db_path,
+                read_mostly,
+            ));
             rt.set_status(ProjectStatus::Error("project is being removed".into()));
             return rt;
         }
@@ -996,8 +1111,16 @@ impl State {
             if let Some(existing) = map.get(&effective) {
                 (Arc::clone(existing), false)
             } else {
-                let db_path = self.db_path_for_root(&effective);
-                let rt = Arc::new(ProjectRuntime::new(effective.clone(), db_path));
+                let db_path = if read_mostly {
+                    crate::registry::ephemeral_db_path_for(&self.config.data_dir, &effective)
+                } else {
+                    self.db_path_for_root(&effective)
+                };
+                let rt = Arc::new(ProjectRuntime::with_mode(
+                    effective.clone(),
+                    db_path,
+                    read_mostly,
+                ));
                 map.insert(effective.clone(), Arc::clone(&rt));
                 (rt, true)
             }
@@ -1032,7 +1155,7 @@ impl State {
                         if current_revision == revision
                             && matches!(current_status, ProjectStatus::Error(_))
                             && self.runtime_is_current(&effective, &runtime)
-                            && self.registry.contains(&effective)
+                            && (self.registry.contains(&effective) || runtime.read_mostly)
                         {
                             self.perform_load_locked(&runtime);
                         }
@@ -1055,7 +1178,7 @@ impl State {
             return;
         }
         if !self.runtime_is_current(&runtime.root, runtime)
-            || !self.registry.contains(&runtime.root)
+            || !(runtime.read_mostly || self.registry.contains(&runtime.root))
         {
             runtime.set_status(ProjectStatus::Error("project was removed".into()));
             return;
@@ -1211,6 +1334,8 @@ impl State {
     /// broadcast `client_disconnect`.
     pub(crate) fn close_session(&self, id: &str, broadcast: bool) -> Option<Arc<Session>> {
         let session = self.session_remove(id)?;
+        // Unblock a standalone GET /mcp SSE reader so it observes removal.
+        session.wake_stream();
         let removed_client = self.clients_remove(&session.client_id);
         let project = removed_client
             .as_ref()
@@ -1265,12 +1390,17 @@ impl State {
         }
         let now_ms = now_ms();
         let ttl_ms = self.config.session_idle_ttl.as_millis() as u64;
-        let stale: Vec<String> = self
-            .sessions_snapshot()
-            .into_iter()
-            .filter(|session| now_ms.saturating_sub(session.last_seen_ms()) > ttl_ms)
-            .map(|session| session.id.clone())
-            .collect();
+        // `collectIdleSessions` in `project-bookkeeping.ts`: `idleMs <= 0`
+        // disables the sweep; otherwise `now - lastSeen >= idleMs` is due.
+        let stale: Vec<String> = if ttl_ms == 0 {
+            Vec::new()
+        } else {
+            self.sessions_snapshot()
+                .into_iter()
+                .filter(|session| now_ms.saturating_sub(session.last_seen_ms()) >= ttl_ms)
+                .map(|session| session.id.clone())
+                .collect()
+        };
         for session_id in stale {
             eprintln!("trace-daemon: sweeping stale MCP session {session_id}");
             self.close_session(&session_id, true);
@@ -1279,6 +1409,53 @@ impl State {
         // worktree is gone (mirrors TS WorktreeIndexManager timers).
         self.worktree_index.sweep_idle();
         self.worktree_index.gc();
+        // Stale `/api/clients` rows (> 1 h without a PATCH touch) — matches
+        // the TS serve-http sweep on the same timer.
+        const CLIENT_STALE_MS: u64 = 60 * 60 * 1000;
+        let cutoff = now_ms.saturating_sub(CLIENT_STALE_MS);
+        let stale_clients: Vec<ClientEntry> = self
+            .clients_list()
+            .into_iter()
+            .filter(|client| {
+                crate::time::parse_iso8601_ms(&client.last_seen).is_some_and(|seen| seen < cutoff)
+            })
+            .collect();
+        for client in stale_clients {
+            if let Some(removed) = self.clients_remove(&client.id) {
+                self.events.broadcast(&json!({
+                    "type": "client_disconnect",
+                    "clientId": removed.id,
+                    "project": removed.project,
+                }));
+            }
+        }
+        self.maybe_sweep_session_dbs();
+    }
+
+    /// Hourly orphaned session-DB janitor (`session-db.ts` runs at startup and
+    /// then once an hour). Best-effort, never waits on a live DB.
+    fn maybe_sweep_session_dbs(&self) {
+        const SESSION_DB_SWEEP_INTERVAL_MS: u64 = 60 * 60 * 1000;
+        let now = now_ms();
+        let last = self.session_db_sweep_last_ms.load(Ordering::Relaxed);
+        if now.saturating_sub(last) < SESSION_DB_SWEEP_INTERVAL_MS {
+            return;
+        }
+        if self
+            .session_db_sweep_last_ms
+            .compare_exchange(last, now, Ordering::SeqCst, Ordering::Relaxed)
+            .is_err()
+        {
+            return;
+        }
+        let index_dir = self.config.data_dir.join("index");
+        let (scanned, removed) = crate::session_db::sweep_orphaned_session_dbs(&index_dir);
+        if removed > 0 {
+            eprintln!(
+                "trace-daemon: swept {removed} orphaned session DB(s) in {} (scanned {scanned})",
+                index_dir.display()
+            );
+        }
     }
 
     // ── Resident-project runtime: activity, watchers, sentinels ──────────
@@ -1379,7 +1556,13 @@ impl State {
         &self,
         root: &str,
     ) -> Option<HashMap<String, watcher::FileStamp>> {
-        if !self.config.watch_enabled || !Path::new(root).is_dir() {
+        if !self.config.watch_enabled
+            || !Path::new(root).is_dir()
+            || self
+                .runtime_by_root(root)
+                .map(|runtime| runtime.read_mostly)
+                .unwrap_or(false)
+        {
             return None;
         }
         if self
@@ -1454,6 +1637,10 @@ impl State {
         let Some(runtime) = self.runtime_by_root(root) else {
             return;
         };
+        // Read-mostly subprojects are indexed once, never watched (#209).
+        if runtime.read_mostly {
+            return;
+        }
         self.start_project_watch(&runtime.root, baseline);
         self.upsert_sentinel(&runtime.root);
     }
@@ -2086,7 +2273,9 @@ impl State {
             let Some(runtime) = self.runtime_by_root(&root) else {
                 continue;
             };
-            if self.is_project_deleting(&runtime.root) || !self.registry.contains(&runtime.root) {
+            if self.is_project_deleting(&runtime.root)
+                || !(self.registry.contains(&runtime.root) || runtime.read_mostly)
+            {
                 continue;
             }
             // Acquire the reindex gate, polling so shutdown/project removal
@@ -2116,7 +2305,7 @@ impl State {
             if self.shutting_down()
                 || self.is_project_deleting(&runtime.root)
                 || !self.runtime_is_current(&runtime.root, &runtime)
-                || !self.registry.contains(&runtime.root)
+                || !(self.registry.contains(&runtime.root) || runtime.read_mostly)
             {
                 continue;
             }
@@ -2515,6 +2704,17 @@ fn bootstrap(state: Arc<State>) {
     if state.shutting_down() {
         state.startup_complete.store(true, Ordering::SeqCst);
         return;
+    }
+    // Janitor: reclaim session DBs leaked by SIGKILLed stdio sessions
+    // (TRA-2993 / `src/daemon/router/session-db.ts`). Best-effort, runs in the
+    // background bootstrap thread so it never delays first requests.
+    let index_dir = state.config.data_dir.join("index");
+    let (scanned, removed) = crate::session_db::sweep_orphaned_session_dbs(&index_dir);
+    if removed > 0 {
+        eprintln!(
+            "trace-daemon: swept {removed} orphaned session DB(s) in {} (scanned {scanned})",
+            index_dir.display()
+        );
     }
     // Auto-register cwd when it is a real project root (CLI default, matching TS).
     if state.config.add_cwd_project {
@@ -3002,6 +3202,20 @@ mod tests {
         assert_eq!(cfg.host, "127.0.0.1");
         assert!(cfg.add_cwd_project);
         assert_eq!(DEFAULT_DAEMON_PORT, 3741);
+    }
+
+    #[test]
+    fn config_session_idle_ttl_follows_global_config() {
+        let tmp = trace_testkit::TempDir::new("daemon-idle-config");
+        let default_cfg = DaemonConfig::new(tmp.path());
+        assert_eq!(default_cfg.session_idle_ttl, Duration::from_secs(15 * 60));
+        fs::write(
+            tmp.path().join(".config.json"),
+            r#"{"project_idle_unload_minutes": 20}"#,
+        )
+        .unwrap();
+        let cfg = DaemonConfig::new(tmp.path());
+        assert_eq!(cfg.session_idle_ttl, Duration::from_secs(10 * 60));
     }
 
     #[cfg(unix)]

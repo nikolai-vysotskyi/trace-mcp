@@ -762,22 +762,37 @@ impl SseStream {
         wake_fd: Option<std::os::unix::io::RawFd>,
         timeout_ms: i32,
     ) -> bool {
+        match wake_fd {
+            Some(fd) => self.poll_socket_or_wakes(&[fd], timeout_ms),
+            None => self.poll_socket_or_wakes(&[], timeout_ms),
+        }
+    }
+
+    /// Like [`SseStream::poll_socket_or_wake`] with several wake fds (global
+    /// shutdown wake + per-session notification wake). Returns true when the
+    /// socket side became readable; false on timeout or wake-fd readiness.
+    #[cfg(unix)]
+    pub fn poll_socket_or_wakes(
+        &self,
+        wake_fds: &[std::os::unix::io::RawFd],
+        timeout_ms: i32,
+    ) -> bool {
         use std::os::unix::io::AsRawFd;
-        let mut fds = [
-            libc::pollfd {
-                fd: self.stream.as_raw_fd(),
+        let mut fds = Vec::with_capacity(1 + wake_fds.len());
+        fds.push(libc::pollfd {
+            fd: self.stream.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        });
+        for fd in wake_fds {
+            fds.push(libc::pollfd {
+                fd: *fd,
                 events: libc::POLLIN,
                 revents: 0,
-            },
-            libc::pollfd {
-                fd: wake_fd.unwrap_or(-1),
-                events: libc::POLLIN,
-                revents: 0,
-            },
-        ];
-        let count = if wake_fd.is_some() { 2 } else { 1 };
+            });
+        }
         loop {
-            let rc = unsafe { libc::poll(fds.as_mut_ptr(), count, timeout_ms) };
+            let rc = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout_ms) };
             if rc < 0 {
                 if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
                     continue;
@@ -795,6 +810,11 @@ impl SseStream {
 
     #[cfg(not(unix))]
     pub fn poll_socket_or_wake(&self, _wake_fd: Option<i32>, timeout_ms: i32) -> bool {
+        self.poll_socket_or_wakes(&[], timeout_ms)
+    }
+
+    #[cfg(not(unix))]
+    pub fn poll_socket_or_wakes(&self, _wake_fds: &[i32], timeout_ms: i32) -> bool {
         std::thread::sleep(Duration::from_millis(timeout_ms.clamp(1, 50) as u64));
         false
     }

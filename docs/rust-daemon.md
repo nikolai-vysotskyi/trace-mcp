@@ -138,6 +138,10 @@ Body `{root:string}`.
 - `400 {"error":"Refusing to register \"<root>\" as a project: <reason>. ..."}`
   for dangerous roots (filesystem root, home, OS temp root, system dirs, trace
   state tree).
+- `403 {"error":"Auto-registration is disabled (auto_register.mode: \"<mode>\"). Register \"<absRoot>\" deliberately with \`trace-mcp add\` to index it."}`
+  when `auto_register.mode` is `never`/`ask` (global `.config.json`, overridden
+  by `TRACE_MCP_AUTO_REGISTER_MODE`) and `root` is neither registered nor
+  inside a registered ancestor (ancestor routing still answers `using_parent`).
 - `500 {"error":"Failed to add project: ..."}` for registry persistence errors.
 
 ### `DELETE /api/projects?project=<root>`
@@ -302,7 +306,8 @@ Body `{project:string, path:string}`.
     `404 {"jsonrpc":"2.0","error":{"code":-32000,"message":"Session expired, reinitialize required"},"id":null}`.
 - `GET /mcp` with a valid session id and `Accept: text/event-stream` opens a
   chunked SSE stream (initial `: trace-mcp streamable-http session <id>`
-  comment, keep-alive pings, server-initiated notifications post-MVP). Missing
+  comment, keep-alive pings, and server-initiated notifications queued by
+  requests that did not answer as SSE — see the parity section below). Missing
   `Accept: text/event-stream` → `406` JSON-RPC error; unknown session → `404`.
   Closing the GET stream does not close the session.
 - `DELETE /mcp` with a valid session id terminates the session, removes its
@@ -340,18 +345,22 @@ Body `{project:string, path:string}`.
     not re-run project resolution.
   - Error envelope contract snapshot:
     `rust/fixtures/contracts/daemon_resolution_errors.json`.
-- **Session mode hints** recorded on the session/client:
-  - `?surface=full` — stdio-proxy marker (proxy applies its own preset
-    client-side; the Rust slice serves all three builtin tools anyway);
-  - `?preset=<name>` — stored verbatim (no preset/tool filtering in the slice);
+- **Session mode hints** resolved per session (see the parity section below
+  for precedence and config merging):
+  - `?surface=full` — serves the full tool surface (`serve_full_surface`)
+    while the `initialize` instructions stay shaped by the client/daemon/config
+    preset;
+  - `?preset=<name>` — client preset hint (beats env/config, stored verbatim);
   - `?worktree=<path>` — linked-worktree hint; when the global config
     `worktree_index` section (or `TRACE_MCP_WORKTREE_INDEX=1`) enables the
     branch index and the hint names a linked worktree of this canonical
     checkout, index-scope tool calls are served from a branch copy of the
     canonical index (falling back to canonical with `stale_on_branch` marks).
-- **Tools**: the existing `trace-mcp::Server` surface (`get_outline`,
-  `get_symbol`, `search`) over the same `tools/list` / `tools/call` JSON-RPC
-  handling as stdio; tool errors are `isError:true` payloads with
+- **Tools**: `trace-mcp::Server` over the same `tools/list` / `tools/call`
+  JSON-RPC handling as stdio, shaped per session by the resolved preset,
+  `tools.include`/`tools.exclude`, `instructions_verbosity`,
+  `agent_behavior` and the separate full-surface serving flag; tool errors
+  are `isError:true` payloads with
   `{error:{code,message}}`. The TS wire shim (`$schema`/`execution` stripping)
   is not needed by the slice's schemas (they contain neither key).
 
@@ -740,13 +749,18 @@ cargo run -p trace-conformance -- daemon-rest --fail-on-gaps   # strict: fails w
 
 - [x] `/mcp` probe payloads and MVP session router (see `/mcp` contract above;
   wire parity tracked by `cargo run -p trace-conformance -- replay`).
-- [ ] MCP surface details: presets/tool filtering, deferred `load_tools`, TOON
-  output, wire shim (`$schema`/`execution`), resources/prompts registries,
-  client profile retargeting, server-initiated notifications on `GET /mcp`.
-- [ ] Project/config persistence: `.config.json` sections, `config.json`
-  project entries, `auto_register.mode` gating (`never`/`ask` → `403`),
-  topology and decisions DB cleanup/counts, status sentinels, activity DB
-  journaling.
+- [x] `/mcp` session router parity: project resolution (incl. topology.db
+  subprojects served read-mostly), auto-register notice + notice gate
+  (`never`/`ask` → `403` on `POST /api/projects`, `404` on `/mcp`),
+  resolution telemetry snapshot, server-initiated notifications on POST SSE
+  and the standalone `GET /mcp` stream, per-session presets/tool filtering,
+  deferred `load_tools`, idle-session and orphaned session-DB sweeps (see
+  `/mcp` session-router parity below).
+- [ ] MCP surface details: TOON output, wire shim (`$schema`/`execution`),
+  resources/prompts registries, client profile retargeting.
+- [ ] Project/config persistence: full `.config.json` write paths/sections,
+  `config.json` project entries, `auto_register.exclude` globs, topology and
+  decisions DB cleanup/counts, status sentinels, activity DB journaling.
 - [ ] Daemon lifecycle/supervision beyond the implemented CLI parity (see
   "Daemon CLI + supervision (implemented)" above): `trace daemon
   start|stop|restart|status|logs|stats`, launchd plist v5 / detached spawn,
@@ -803,3 +817,108 @@ checkbox here and run the harness with `--fail-on-gaps` in review.
   (`cargo run -p trace-conformance -- daemon-rest`; see the parity checklist
   above and `docs/rust-daemon-api-contract.md`).
 - Fixtures: `rust/fixtures/daemon/{repo,second}/`.
+
+## `/mcp` session-router parity (WAVE D)
+
+The behaviors below port `src/cli.ts` serve-http `/mcp` +
+`src/daemon/{router,project-bookkeeping,session-guards,resolution-telemetry}`
+to the in-process Rust daemon (no stdio proxy: the daemon serves `/mcp`
+directly).
+
+### Project resolution extras
+
+- **Known subprojects** (`src/subproject/resolve.ts`): read-only
+  `topology.db` (`<data_dir>/topology.db`, table `subprojects.repo_root`).
+  Resolution picks the deeper of the registered ancestor and the deepest
+  registered subproject root covering the requested path; `/` rows are
+  ignored. A root that is itself a known subproject and not in
+  `registry.json` is served **read-mostly**: indexed once, no registry row,
+  DB under `<data_dir>/index/ephemeral/<name>-<hash>.db`, `auto_register.mode`
+  does not block it, and a failed load evicts only the runtime. Registry
+  projects always win full watched mode.
+- **Telemetry** (`src/daemon/resolution-telemetry.ts`): every unresolvable
+  resolution (`no-projects`, `ambiguous`) best-effort writes
+  `<data_dir>/status/trace-mcp-daemon.json` (`schema:1`, `pid`, `started_at`,
+  `updated_at`, `unresolvable_total`, `dangerous_hints_total`,
+  `last_unresolvable_at`, `last_resolution`, `last_hinted_root`,
+  `last_hint_reason`). Dropped dangerous hints increment
+  `dangerous_hints_total` and set `last_hinted_root`/`last_hint_reason`
+  without changing `last_resolution`; resolvable requests do not touch it.
+- **Auto-register gate** (GH#1371 / TRA-1881): `auto_register.mode`
+  `never`/`ask` (global `.config.json`, overridden by
+  `TRACE_MCP_AUTO_REGISTER_MODE=always|never|ask`; JSONC comments/trailing
+  commas accepted) refuses new implicit registrations. `POST /api/projects`
+  answers the exact TS `403`; `/mcp` keeps the existing `404`
+  `auto_register_failed` envelope. Already-registered roots and ancestor
+  routing still resolve, and the config is re-read per request.
+- **Auto-register notice** (`src/daemon/router/auto-register-notice.ts`):
+  on an `initialize` that created a new registry row (not previously
+  registered, not explicit), the exact notice text is appended to the
+  initialize `result.instructions`. The claim is single-flight across
+  concurrent sessions and persisted as `autoRegisterNoticedAt` on the
+  registry entry; later sessions and `explicit:true` entries stay quiet.
+  Deliberate deviation: TS attaches the notice in the stdio proxy; the Rust
+  daemon has no proxy, so it places the notice on the `/mcp` initialize
+  instructions directly.
+
+### Sessions, sweeps and clients
+
+- **Server-initiated notifications** (`notifications/tools/list_changed`
+  from `load_tools`, etc.): after a `POST /mcp` tool call, pending
+  notifications are drained. If the POST accepted SSE they are written as
+  `event: message\ndata: <json>\n\n` frames before the response frame (TS
+  order); otherwise they queue on the session and wake its `GET /mcp` SSE
+  reader (per-session wake pipe) so the standalone stream emits them.
+- **Idle session sweep** (`project-bookkeeping.ts`): `session_idle_ttl` is
+  derived at startup from `project_idle_unload_minutes` (default 30 → half =
+  15 min), clamped to `[5 min, 1 h]`; sessions are reaped when
+  `now - lastSeen >= idleMs` (a non-positive TTL disables the sweep), waking
+  any `GET /mcp` stream and closing it.
+- **Stale clients**: the periodic sweep reaps `/api/clients` rows whose
+  `lastSeen` is older than 1 h and broadcasts `client_disconnect`. `/mcp`
+  traffic does not touch client `lastSeen` (only client PATCH does), matching
+  TS.
+- **Session DB sweep** (`src/daemon/router/session-db.ts`): at startup
+  (bootstrap thread) and hourly, orphaned
+  `*-session-<8 hex>.db` families in `<data_dir>/index/` are removed
+  (sidecars `-wal`/`-shm`/`-journal`/`.watcher-snapshot`): dead owner pid
+  (from `server_state` `pid`), empty files older than 5 min, or unreadable
+  owner older than 7 days. Live owner pids, fresh empty files and non-matching
+  project DBs are kept.
+- **Client rows**: `GET/POST/PATCH/DELETE /api/clients` remain compatible;
+  `/mcp` `initialize` registers a tracked client row (`transport:"http"`)
+  bound to the project, and `DELETE /mcp` removes it and broadcasts
+  `client_disconnect`.
+
+### Per-session options
+
+- Config merge mirrors `loadConfig`: global defaults → global
+  `projects[absRoot]` section → local cosmiconfig file (search order
+  `.trace/.config.json`, `.trace.json`, `.trace-mcp/.config.json`,
+  `.trace-mcp.json`, `.trace-mcp`, `.config/trace.json`,
+  `.config/trace-mcp.json`, `package.json` (`trace-mcp` key), stopping at
+  `$HOME`). Top-level merge is shallow; local `null` values are skipped.
+- Preset precedence: `?surface=full` → preset `full`; else `?preset=<name>`;
+  else daemon `--preset`; else `TRACE_MCP_PRESET`; else `tools.preset`; else
+  `minimal`. `tools.instructions_verbosity`, `tools.agent_behavior`,
+  `tools.include`, `tools.exclude` and `tools.client_profile` (env
+  `TRACE_MCP_CLIENT_PROFILE` first) feed `trace_mcp::ServerOptions`.
+- Deliberate deviations: TS keeps the resolved preset name while serving the
+  full surface for `?surface=full`; Rust maps it to preset `full`. The
+  `client_profile` value is passed through as a profile name; the TS
+  profile-retargeting layer is post-MVP.
+
+### Deliberate gaps (out of scope)
+
+- `auto_register.exclude` glob matching and the TS `isEphemeralProjectRoot`
+  path heuristic for ordinary roots are not implemented (only read-mostly
+  subprojects use `index/ephemeral`).
+- `src/daemon/router/{message-router,proxy-timeout,handshake-watchdog}.ts`
+  are stdio-proxy plumbing; with no stdio proxy in Rust the daemon answers
+  each `/mcp` request in-process, so there is nothing to route or time out.
+  Session guards that apply to direct HTTP sessions are honored; proxy-only
+  handshake watchdog semantics are N/A.
+- `GET /api/projects/subprojects` and the topology write paths remain
+  post-MVP; only read-only subproject resolution is implemented.
+- Other TS backends (`config.json` project entries, decisions/topology
+  cleanup counts, activity journals) remain as listed under post-MVP.
