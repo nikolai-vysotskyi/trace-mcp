@@ -353,6 +353,24 @@ describe.skipIf(!LABEL)('postinstall Rust engine selection', () => {
     expect(sidecarAt(home).version).toBe('0.7.0');
   });
 
+  it('refuses to replace a foreign launcher and never falls through to the shell shim', () => {
+    installRustBinary(optionalDir);
+    installLauncherBinary(optionalDir);
+    const binDir = path.join(home, 'bin');
+    fs.mkdirSync(binDir, { recursive: true });
+    const dest =
+      process.platform === 'win32' ? path.join(binDir, 'trace.cmd') : path.join(binDir, 'trace');
+    const foreignBody = '#!/bin/sh\necho my wrapper "$@"\n';
+    fs.writeFileSync(dest, foreignBody, { mode: 0o755 });
+
+    const { raw, log } = run();
+    expect(log).toMatch(/refusing to replace unowned launcher/);
+    expect(fs.readFileSync(dest, 'utf-8')).toBe(foreignBody);
+    expect(fs.existsSync(path.join(binDir, '.trace-mcp-launcher.json'))).toBe(false);
+    expect(fs.existsSync(path.join(binDir, 'trace-mcp-launcher.ps1'))).toBe(false);
+    expect(raw).not.toContain('TRACE_MCP_LAUNCHER_VERSION');
+  });
+
   it('falls back to the shell shim when the optional package ships only the Rust binary', () => {
     installRustBinary(optionalDir);
     const { raw } = run();

@@ -672,17 +672,28 @@ pub fn is_native_owned_file(env: &ClientEnv, file: &Path) -> bool {
     if sidecar.kind != "trace-mcp-launcher" {
         return false;
     }
-    let mismatches = |path: &Path| {
+    let matches = |path: &Path| {
         sha256_file_hex(path)
-            .map(|digest| digest != sidecar.sha256)
-            .unwrap_or(true)
+            .map(|digest| digest == sidecar.sha256)
+            .unwrap_or(false)
     };
-    if !mismatches(file) {
+    if matches(file) {
         return true;
     }
     if env.platform == Platform::Win32 {
+        // The sidecar hashes `trace-mcp-launcher.exe`; the canonical
+        // `trace.cmd` beside it is our delegating wrapper. Only that exact
+        // pair is native-owned — an arbitrary/legacy `.cmd` is not ours just
+        // because the canonical exe still matches the sidecar.
         let exe = launcher_dir(env).join("bin").join("trace-mcp-launcher.exe");
-        if !mismatches(&exe) {
+        let canonical_cmd = launcher_path(env);
+        if normalize_for_compare(file) == normalize_for_compare(&canonical_cmd)
+            && matches(&exe)
+            && read_head(file, 256)
+                .ok()
+                .and_then(|head| parse_launcher_header_version(&head))
+                .is_some()
+        {
             return true;
         }
     }
@@ -2324,6 +2335,73 @@ mod tests {
         // Tampering invalidates sidecar ownership.
         fs::write(&native, b"\x7fELFdifferent-bytes").unwrap();
         assert!(!is_owned_shim(&env, &native));
+    }
+
+    #[test]
+    fn windows_native_ownership_is_scoped_to_the_canonical_cmd_and_backing_exe() {
+        let tmp = trace_testkit::TempDir::new("launcher-sidecar-win");
+        let env = env_at(tmp.path(), Platform::Win32);
+        let bin_dir = launcher_dir(&env).join("bin");
+        fs::create_dir_all(&bin_dir).unwrap();
+        let exe = bin_dir.join("trace-mcp-launcher.exe");
+        fs::write(&exe, b"MZ-native-launcher-bytes").unwrap();
+        let cmd = launcher_path(&env);
+        fs::write(&cmd, native_cmd_delegator(&exe)).unwrap();
+        write_launcher_ownership(
+            &env,
+            &exe,
+            NATIVE_LAUNCHER_VERSION,
+            "win32-x64",
+            "2026-12-22T00:00:00Z",
+        )
+        .unwrap();
+
+        assert!(is_native_owned_file(&env, &exe));
+        assert!(is_native_owned_file(&env, &cmd));
+        assert!(is_owned_shim(&env, &cmd));
+        assert_eq!(
+            check_launcher_file(&env, &cmd).status,
+            LauncherPathStatus::Ok
+        );
+
+        // The canonical exe's sidecar hash does not confer ownership on any
+        // other path, including a legacy/foreign `.cmd` under the old home.
+        let legacy_dir = legacy_bin_dir(&env);
+        fs::create_dir_all(&legacy_dir).unwrap();
+        let foreign_legacy = legacy_dir.join("trace-mcp.cmd");
+        fs::write(&foreign_legacy, "@echo off\r\necho user legacy\r\n").unwrap();
+        assert!(!is_native_owned_file(&env, &foreign_legacy));
+        assert!(!is_owned_shim(&env, &foreign_legacy));
+        assert_eq!(
+            check_launcher_file(&env, &foreign_legacy).status,
+            LauncherPathStatus::Foreign
+        );
+
+        let foreign_other = bin_dir.join("user-wrapper.cmd");
+        fs::write(&foreign_other, "@echo off\r\necho mine\r\n").unwrap();
+        assert!(!is_native_owned_file(&env, &foreign_other));
+        assert!(!is_owned_shim(&env, &foreign_other));
+        assert_eq!(
+            check_launcher_file(&env, &foreign_other).status,
+            LauncherPathStatus::Foreign
+        );
+
+        // Legacy compat repair leaves a foreign file alone.
+        install_legacy_bin_compat(&env);
+        assert_eq!(
+            fs::read_to_string(&foreign_legacy).unwrap(),
+            "@echo off\r\necho user legacy\r\n"
+        );
+
+        // Replacing the canonical delegator with foreign content revokes
+        // native ownership instead of trusting the sidecar path alone.
+        fs::write(&cmd, "@echo off\r\necho hijacked\r\n").unwrap();
+        assert!(!is_native_owned_file(&env, &cmd));
+        assert!(!is_owned_shim(&env, &cmd));
+        assert_eq!(
+            check_launcher_file(&env, &cmd).status,
+            LauncherPathStatus::Foreign
+        );
     }
 
     #[test]

@@ -556,7 +556,12 @@ function writeLauncherEnv(nodePath, cliPath, version, selection) {
     lines.push(`TRACE_MCP_RUST_CLI=${quoteEnvValue(rustPath)}`);
     lines.push(`TRACE_MCP_RUST_VERSION=${quoteEnvValue(resolved.rust.version)}`);
     if (resolved.launcher) {
-      lines.push(`TRACE_MCP_LAUNCHER_VERSION=${quoteEnvValue(NATIVE_LAUNCHER_VERSION)}`);
+      // A foreign file at the canonical path blocks the native install; don't
+      // claim the launcher version for a binary this run refused to install.
+      const dest = path.join(LAUNCHER_DIR, IS_WINDOWS ? 'trace.cmd' : 'trace');
+      if (!(fs.existsSync(dest) && !isOwnedShim(dest))) {
+        lines.push(`TRACE_MCP_LAUNCHER_VERSION=${quoteEnvValue(NATIVE_LAUNCHER_VERSION)}`);
+      }
     }
     log(
       'engine',
@@ -705,7 +710,10 @@ function installLauncherShim(selection = resolveEngineSelection(readLauncherEnvR
   const primaryDest = path.join(LAUNCHER_DIR, IS_WINDOWS ? 'trace.cmd' : 'trace');
   if (selection.engine !== 'ts' && selection.rust) {
     if (selection.launcher) {
-      if (installNativeLauncher(selection.launcher, primaryDest)) return;
+      // Whether it installed or refused a foreign file, never fall through to
+      // the shell-shim artifact loop — that would clobber the user's file.
+      installNativeLauncher(selection.launcher, primaryDest);
+      return;
     } else if (isNativeOwnedLauncher(primaryDest)) {
       // No native binary in this package (e.g. an older platform package):
       // keep the verified native launcher already installed while active.
