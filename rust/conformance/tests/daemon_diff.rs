@@ -86,6 +86,24 @@ fn daemon_rest_contract_gate_passes_on_committed_goldens() {
     assert_eq!(report.counts.total, 81);
     assert_eq!(report.counts.failed, 0, "no implemented route may diverge");
     assert_eq!(report.routes.len(), 81);
+    assert_eq!(
+        report.counts.matched
+            + report.counts.expected_missing
+            + report.counts.expected_gap
+            + report.counts.failed,
+        81
+    );
+    for route in &report.routes {
+        assert!(
+            matches!(
+                route.status.as_str(),
+                "matched" | "expected_missing" | "expected_gap" | "failed"
+            ),
+            "{}: unknown status {}",
+            route.id,
+            route.status
+        );
+    }
 
     // Implemented routes match the TS goldens.
     for id in [
@@ -114,7 +132,11 @@ fn daemon_rest_contract_gate_passes_on_committed_goldens() {
     // Routes the Rust daemon does not implement yet are classified as
     // expected-missing gaps, never failures — including TS routes whose own
     // golden is a 404 (benchmark export, subproject removal, ...)
-    // and routes whose TS golden is a validation error.
+    // and routes whose TS golden is a validation error. As routes land in
+    // Rust their entries may move from expected_missing to matched/expected_gap;
+    // golden statuses stay fixed.
+    assert!(report.counts.matched >= 18);
+    assert!(report.counts.expected_gap <= 2);
     for (id, golden_status) in [
         ("config.settings.get", 200),
         ("stats.reindex.summary", 200),
@@ -131,44 +153,57 @@ fn daemon_rest_contract_gate_passes_on_committed_goldens() {
         ("config.settings.put.noop", 200),
     ] {
         let route = outcome(&report.routes, id);
-        assert_eq!(
-            route.status, "expected_missing",
+        assert_eq!(route.golden_status, golden_status, "{id}");
+        assert!(
+            matches!(
+                route.status.as_str(),
+                "matched" | "expected_missing" | "expected_gap"
+            ),
             "{id}: {:?}",
             route.reasons
         );
-        assert_eq!(route.golden_status, golden_status, "{id}");
-        assert_eq!(route.rust_status, Some(404), "{id}");
+        if route.status == "expected_missing" {
+            assert_eq!(route.rust_status, Some(404), "{id}");
+        }
     }
-    assert_eq!(report.counts.matched, 18);
-    assert_eq!(report.counts.expected_missing, 61);
 
-    // Two implemented MVP routes diverge from the TS contract only in the
+    // Two implemented MVP routes may diverge from the TS contract only in the
     // documented post-MVP fields, recorded as expected-gap rather than hidden.
+    // Once either route reaches full parity it becomes `matched`.
     let events = outcome(&report.routes, "core.events.initial_snapshot");
-    assert_eq!(events.status, "expected_gap");
-    assert!(events
-        .diffs
-        .iter()
-        .all(|diff| diff.path.starts_with("/0/progress")));
-    assert!(
-        events
-            .gap_note
-            .as_deref()
-            .unwrap_or_default()
-            .contains("progress"),
-        "{:?}",
-        events.gap_note
-    );
+    match events.status.as_str() {
+        "expected_gap" => {
+            assert!(events
+                .diffs
+                .iter()
+                .all(|diff| diff.path.starts_with("/0/progress")));
+            assert!(
+                events
+                    .gap_note
+                    .as_deref()
+                    .unwrap_or_default()
+                    .contains("progress"),
+                "{:?}",
+                events.gap_note
+            );
+        }
+        "matched" => {}
+        other => panic!("unexpected core.events.initial_snapshot status {other}"),
+    }
 
     let delete_project = outcome(&report.routes, "core.projects.remove.second");
-    assert_eq!(delete_project.status, "expected_gap");
-    assert!(delete_project
-        .diffs
-        .iter()
-        .all(|diff| diff.path.starts_with("/deletedFiles")
-            || diff.path.starts_with("/topology")
-            || diff.path.starts_with("/decisions")));
-    assert_eq!(report.counts.expected_gap, 2);
+    match delete_project.status.as_str() {
+        "expected_gap" => {
+            assert!(delete_project
+                .diffs
+                .iter()
+                .all(|diff| diff.path.starts_with("/deletedFiles")
+                    || diff.path.starts_with("/topology")
+                    || diff.path.starts_with("/decisions")));
+        }
+        "matched" => {}
+        other => panic!("unexpected core.projects.remove.second status {other}"),
+    }
 
     // Goldens/seed are machine independent: no temp paths in the report.
     let report_json = serde_json::to_string(&report).unwrap();
