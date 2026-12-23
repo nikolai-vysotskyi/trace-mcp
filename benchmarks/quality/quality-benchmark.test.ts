@@ -437,6 +437,49 @@ rl.on('line', (line) => {
       await client.close();
     }
   });
+
+  it('rejects pending calls instead of crashing when the child closes stdin', async () => {
+    const dir = makeTempDir('trace-quality-mcp-epipe-');
+    const script = path.join(dir, 'closing-stdin-server.mjs');
+    fs.writeFileSync(
+      script,
+      `import readline from 'node:readline';
+const rl = readline.createInterface({ input: process.stdin });
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === 'notifications/initialized') return;
+  if (msg.method === 'initialize') {
+    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'mock', version: '0' } } }) + '\\n');
+    return;
+  }
+  if (msg.method === 'tools/list') {
+    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { tools: [{ name: 'echo' }] } }) + '\\n');
+    // Close the read end while staying alive briefly, so the client's next
+    // write hits a broken pipe and emits an async stdin 'error' event.
+    process.stdin.destroy();
+    setTimeout(() => process.exit(0), 1_500);
+  }
+});
+`,
+    );
+    const client = new McpStdioClient({
+      command: process.execPath,
+      args: [script],
+      cwd: dir,
+      requestTimeoutMs: 5_000,
+    });
+    try {
+      await client.connect();
+      expect(await client.listTools()).toHaveLength(1);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      await expect(client.callTool('echo', { value: 1 })).rejects.toThrow(
+        /stdin error|EPIPE|not writable|exited/i,
+      );
+    } finally {
+      await client.close();
+    }
+  });
 });
 
 function availableEngines(): { engines: EngineName[]; rustBin?: string; tsEntry?: string } {

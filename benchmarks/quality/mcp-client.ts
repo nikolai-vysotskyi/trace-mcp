@@ -78,24 +78,19 @@ export class McpStdioClient {
     this.child.stderr.on('data', (chunk: string) => {
       this.stderrTail = (this.stderrTail + chunk).slice(-8_192);
     });
+    // A child that exits while a request write is in flight (or during close)
+    // emits an async EPIPE on stdin. Without a listener that becomes an
+    // uncaught exception and aborts the whole benchmark; instead, reject the
+    // in-flight requests so the task is recorded as an engine error.
+    this.child.stdin.on('error', (error: Error) => {
+      this.rejectAllPending(new Error(`MCP server stdin error: ${error.message}`));
+    });
     this.child.on('exit', (code, signal) => {
       this.exited = { code, signal };
-      for (const [id, pending] of this.pending) {
-        this.pending.delete(id);
-        clearTimeout(pending.timer);
-        pending.reject(
-          new Error(
-            `MCP server exited (code=${code}, signal=${signal}) while waiting for ${pending.label}`,
-          ),
-        );
-      }
+      this.rejectAllPending(new Error(`MCP server exited (code=${code}, signal=${signal})`));
     });
     this.child.on('error', (error) => {
-      for (const [id, pending] of this.pending) {
-        this.pending.delete(id);
-        clearTimeout(pending.timer);
-        pending.reject(error);
-      }
+      this.rejectAllPending(error);
     });
 
     // initialize request
@@ -142,11 +137,7 @@ export class McpStdioClient {
     if (!this.child) return;
     const child = this.child;
     this.child = null;
-    for (const [id, pending] of this.pending) {
-      this.pending.delete(id);
-      clearTimeout(pending.timer);
-      pending.reject(new Error(`MCP client closed while waiting for ${pending.label}`));
-    }
+    this.rejectAllPending(new Error('MCP client closed while waiting for a request'));
     if (this.exited) return;
     await new Promise<void>((resolve) => {
       const done = () => resolve();
@@ -179,6 +170,14 @@ export class McpStdioClient {
         resolve();
       }
     });
+  }
+
+  private rejectAllPending(error: Error): void {
+    for (const [id, pending] of this.pending) {
+      this.pending.delete(id);
+      clearTimeout(pending.timer);
+      pending.reject(error);
+    }
   }
 
   private request(method: string, params: unknown, timeoutMs?: number): Promise<unknown> {

@@ -202,6 +202,9 @@ function baseEnv(daemonPort: number): NodeJS.ProcessEnv {
   env.TRACE_MCP_NO_AUTO_UPDATE = '1';
   env.TRACE_MCP_NO_DAEMON = '1';
   env.TRACE_MCP_DAEMON_PORT = String(daemonPort);
+  // Readiness is detected from the indexer's info-level completion log; an
+  // ambient warn/error level would hide it and stall the run until timeout.
+  env.TRACE_MCP_LOG_LEVEL = 'info';
   return env;
 }
 
@@ -540,20 +543,12 @@ async function runEngineTasks(
     tools = await client.listTools();
     const toolNames = new Set(tools.map((tool) => tool.name));
 
-    const needsDecisions = tasks.some((task) => task.category === 'decisions_memory');
-    if (needsDecisions) {
-      const seeds = dataset.decisions ?? [];
-      if (!toolNames.has('remember_decision')) {
-        missingTools.add('remember_decision');
-        options.log(`[${engine}] remember_decision not available; decisions not seeded`);
-      } else {
-        seeded = await seedDecisions(client, engine, seeds, options.log);
-      }
-    }
-
     // TypeScript `serve` builds its index in the background; wait until it is
-    // queryable before any measured task. Rust's index was built synchronously
-    // by `trace index` before the server started.
+    // queryable before seeding or any measured task. Rust's index was built
+    // synchronously by `trace index` before the server started. Seeding must
+    // follow readiness: `remember_decision` retries against a backend that is
+    // not yet writable, and its short retry budget can expire while an index
+    // is still building.
     if (engine === 'ts') {
       const indexWaitMs = await waitForTsIndexReady(
         client,
@@ -564,6 +559,17 @@ async function runEngineTasks(
         connectStarted,
       );
       indexMeta = { duration_ms: indexWaitMs };
+    }
+
+    const needsDecisions = tasks.some((task) => task.category === 'decisions_memory');
+    if (needsDecisions) {
+      const seeds = dataset.decisions ?? [];
+      if (!toolNames.has('remember_decision')) {
+        missingTools.add('remember_decision');
+        options.log(`[${engine}] remember_decision not available; decisions not seeded`);
+      } else {
+        seeded = await seedDecisions(client, engine, seeds, options.log);
+      }
     }
 
     if (options.warmup && toolNames.has('search')) {

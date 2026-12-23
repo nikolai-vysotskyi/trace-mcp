@@ -75,8 +75,10 @@ Other flags: `--dataset <file>`, `--ts-entry <file>`, `--rust-bin <file>`,
   worktree).
 - **Isolated data directories.** Each engine gets its own `ts-data/` and
   `rust-data/` under the run's temp dir. `TRACE_MCP_TELEMETRY=off`,
-  `TRACE_MCP_NO_AUTO_UPDATE=1`, `TRACE_MCP_NO_DAEMON=1`, and
-  `TRACE_MCP_DAEMON_PORT` set to a freshly reserved free port. The unused port
+  `TRACE_MCP_NO_AUTO_UPDATE=1`, `TRACE_MCP_NO_DAEMON=1`,
+  `TRACE_MCP_LOG_LEVEL=info` (readiness is detected from the indexer's
+  info-level completion log, so an ambient `warn`/`error` level must not hide
+  it), and `TRACE_MCP_DAEMON_PORT` set to a freshly reserved free port. The unused port
   matters on a developer machine: the TS stdio session probes the configured
   daemon port and would otherwise proxy to a real trace-mcp daemon running on
   the default port, serving that daemon's projects instead of this run's data.
