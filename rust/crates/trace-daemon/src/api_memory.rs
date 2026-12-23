@@ -1666,47 +1666,47 @@ fn extract_turn_content(message: &Value, role: &str, timestamp: &str) -> Option<
     })
 }
 
+/// Read exactly the `size - start_offset` bytes captured from metadata.
+/// Bounds the read with `take` so lines appended while mining are left for
+/// the next pass (cursor advances to `size`, never past or short of it).
+fn read_session_chunk(
+    file: &mut fs::File,
+    start_offset: usize,
+    size: usize,
+) -> std::io::Result<Vec<u8>> {
+    file.seek(SeekFrom::Start(start_offset as u64))?;
+    let length = size.saturating_sub(start_offset);
+    let mut bytes = Vec::with_capacity(length);
+    file.by_ref().take(length as u64).read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
 fn parse_conversation_turns(
     path: &str,
     start_offset: usize,
-) -> (Vec<ConversationTurn>, usize, f64) {
-    let Ok(meta) = fs::metadata(path) else {
-        return (Vec::new(), start_offset, 0.0);
-    };
+) -> Result<(Vec<ConversationTurn>, usize, f64), String> {
+    let meta = fs::metadata(path).map_err(|err| err.to_string())?;
     let size = meta.len() as usize;
     let modified_ms = meta_mtime_ms(&meta);
     if start_offset >= size {
-        return (Vec::new(), size, modified_ms);
+        return Ok((Vec::new(), size, modified_ms));
     }
-    let Ok(mut file) = fs::File::open(path) else {
-        return (Vec::new(), size, modified_ms);
-    };
+    let mut file = fs::File::open(path).map_err(|err| err.to_string())?;
     let prev_is_newline = if start_offset > 0 {
         let mut byte = [0u8; 1];
-        if file
-            .seek(SeekFrom::Start((start_offset - 1) as u64))
-            .is_err()
-            || file.read_exact(&mut byte).is_err()
-        {
-            false
-        } else {
-            byte[0] == b'\n'
-        }
+        file.seek(SeekFrom::Start((start_offset - 1) as u64))
+            .map_err(|err| err.to_string())?;
+        file.read_exact(&mut byte).map_err(|err| err.to_string())?;
+        byte[0] == b'\n'
     } else {
         true
     };
-    if file.seek(SeekFrom::Start(start_offset as u64)).is_err() {
-        return (Vec::new(), size, modified_ms);
-    }
-    let mut bytes = Vec::new();
-    if file.read_to_end(&mut bytes).is_err() {
-        return (Vec::new(), size, modified_ms);
-    }
+    let bytes = read_session_chunk(&mut file, start_offset, size).map_err(|err| err.to_string())?;
     let mut content = String::from_utf8_lossy(&bytes).into_owned();
     if start_offset > 0 && !prev_is_newline {
         match content.find('\n') {
             Some(idx) => content = content[idx + 1..].to_string(),
-            None => return (Vec::new(), size, modified_ms),
+            None => return Ok((Vec::new(), size, modified_ms)),
         }
     }
     let mut turns: Vec<ConversationTurn> = Vec::new();
@@ -1750,7 +1750,7 @@ fn parse_conversation_turns(
             }
         }
     }
-    (turns, size, modified_ms)
+    Ok((turns, size, modified_ms))
 }
 
 fn static_regex<'a>(cell: &'a OnceLock<Regex>, pattern: &str) -> &'a Regex {
@@ -2957,7 +2957,7 @@ fn mine_one_session(
     start_offset: usize,
     branch_cache: &mut HashMap<String, Option<String>>,
 ) -> Result<Option<MinedSession>, String> {
-    let (turns, end_offset, modified_ms) = parse_conversation_turns(session_path, start_offset);
+    let (turns, end_offset, modified_ms) = parse_conversation_turns(session_path, start_offset)?;
     if turns.is_empty() {
         update_session_cursor(
             &db.conn,
@@ -2984,6 +2984,12 @@ fn mine_one_session(
             .entry(canonical.to_string())
             .or_insert_with(|| get_current_branch(Path::new(canonical)))
             .clone();
+        // TS `addDecisions` wraps the whole batch in one sqlite transaction:
+        // a mid-batch failure leaves no partial rows and no cursor advance.
+        let tx = db
+            .conn
+            .unchecked_transaction()
+            .map_err(|err| err.to_string())?;
         for (decision, tier) in &tiered {
             let input = DecisionInput {
                 title: decision.title.clone(),
@@ -3008,6 +3014,7 @@ fn mine_one_session(
             db.add_decision(&input).map_err(|err| err.to_string())?;
             added += 1;
         }
+        tx.commit().map_err(|err| err.to_string())?;
     }
     update_session_cursor(
         &db.conn,
@@ -3293,5 +3300,142 @@ mod tests {
         assert_eq!(first.timestamp, "2026-08-01T12:00:05.000Z");
         assert!(first.tags.iter().any(|t| t == "database"));
         assert!(first.confidence >= 0.75);
+    }
+
+    fn open_test_decision_db(base: &Path) -> DecisionDb {
+        DecisionDb::open_at(&base.join("decisions.db")).expect("open decisions db")
+    }
+
+    fn mined_session_row_count(db: &DecisionDb) -> i64 {
+        db.conn
+            .query_row("SELECT COUNT(*) FROM mined_sessions", [], |row| row.get(0))
+            .unwrap()
+    }
+
+    #[test]
+    fn parse_conversation_turns_propagates_io_errors_without_advancing_cursor() {
+        let temp = temp_dir("mine-io-error");
+        let base = temp.path();
+        let db = open_test_decision_db(base);
+
+        let missing = base.join("missing.jsonl");
+        let missing_str = missing.to_string_lossy().into_owned();
+        assert!(
+            parse_conversation_turns(&missing_str, 0).is_err(),
+            "missing session file must be an error"
+        );
+
+        // Metadata succeeds for a directory, but opening/reading it fails.
+        let directory = base.join("session-dir");
+        fs::create_dir_all(&directory).unwrap();
+        let directory_str = directory.to_string_lossy().into_owned();
+        assert!(
+            parse_conversation_turns(&directory_str, 0).is_err(),
+            "IO failure after metadata must be an error, not an empty turn list"
+        );
+
+        let mut cache = HashMap::new();
+        let result = mine_one_session(&db, &missing_str, &base.to_string_lossy(), 0, &mut cache);
+        assert!(result.is_err(), "mining must surface the parse error");
+        assert_eq!(mined_session_row_count(&db), 0);
+    }
+
+    #[test]
+    fn read_session_chunk_reads_exactly_the_metadata_slice() {
+        let temp = temp_dir("bounded-chunk");
+        let path = temp.path().join("session.jsonl");
+        let first = "{\"type\":\"user\"}\n";
+        let second = "{\"type\":\"assistant\"}\n";
+        fs::write(&path, format!("{first}{second}")).unwrap();
+
+        // Simulate a stale metadata size: the read must stop at `size` and
+        // leave bytes appended afterwards for the next pass.
+        let stale_size = first.len();
+        let mut file = fs::File::open(&path).unwrap();
+        let bytes = read_session_chunk(&mut file, 0, stale_size).unwrap();
+        assert_eq!(bytes, first.as_bytes());
+
+        let mut file = fs::File::open(&path).unwrap();
+        assert!(read_session_chunk(&mut file, stale_size, stale_size)
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn mine_one_session_rolls_back_batch_when_an_insert_fails() {
+        let temp = temp_dir("mine-tx-rollback");
+        let base = temp.path();
+        let db = open_test_decision_db(base);
+        let canonical = base.to_string_lossy().into_owned();
+        let session = base.join("session.jsonl");
+        let lines = [
+            json!({
+                "type": "assistant",
+                "message": {
+                    "role": "assistant",
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": "We decided to use SQLite for the local cache because it runs in-process."
+                        },
+                        {
+                            "type": "tool_use",
+                            "name": "get_symbol",
+                            "input": {"file_path": "src/cache.rs", "symbol_id": "CacheStore"}
+                        }
+                    ]
+                },
+                "timestamp": "2026-08-01T12:00:05.000Z"
+            }),
+            json!({
+                "type": "assistant",
+                "message": {
+                    "role": "assistant",
+                    "content": "We decided to enable a write-ahead log for the local database because it improves concurrency."
+                },
+                "timestamp": "2026-08-01T12:01:00.000Z"
+            }),
+        ];
+        let body = lines
+            .iter()
+            .map(|line| format!("{}\n", serde_json::to_string(line).unwrap()))
+            .collect::<String>();
+        fs::write(&session, body).unwrap();
+
+        db.conn
+            .execute_batch(
+                "CREATE TRIGGER fail_second_mined_insert \
+                 BEFORE INSERT ON decisions \
+                 WHEN NEW.content LIKE '%write-ahead%' \
+                 BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;",
+            )
+            .unwrap();
+
+        let session_str = session.to_string_lossy().into_owned();
+        let mut cache = HashMap::new();
+        let result = mine_one_session(&db, &session_str, &canonical, 0, &mut cache);
+        assert!(result.is_err(), "second insert must fail the batch");
+
+        // The first decision must roll back and the cursor must not move.
+        let decisions: i64 = db
+            .conn
+            .query_row("SELECT COUNT(*) FROM decisions", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(decisions, 0);
+        assert_eq!(mined_session_row_count(&db), 0);
+
+        // Dropping the failing trigger lets a retry mine and advance.
+        db.conn
+            .execute_batch("DROP TRIGGER fail_second_mined_insert;")
+            .unwrap();
+        let retry = mine_one_session(&db, &session_str, &canonical, 0, &mut cache)
+            .expect("retry succeeds")
+            .expect("mined session");
+        assert!(
+            retry.added >= 2,
+            "expected both decisions after retry, got {}",
+            retry.added
+        );
+        assert_eq!(mined_session_row_count(&db), 1);
     }
 }
