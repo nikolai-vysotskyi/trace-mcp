@@ -7777,7 +7777,10 @@ fn h_verify_docs(ctx: &ToolContext, args: &Map<String, Value>, _name: &str) -> R
             // different spelling (snake_case vs kebab vs camel), so authors
             // can fix a rename instead of adding a duplicate mention.
             let lower_name = sym.name.to_ascii_lowercase();
-            let suggestion = words
+            // `words` is a HashSet with randomized iteration order, so sort
+            // candidates deterministically (best similarity, then
+            // lexicographically) before picking one.
+            let mut candidates: Vec<(f64, String)> = words
                 .iter()
                 .filter(|w| w.len() >= 3)
                 .map(|w| {
@@ -7787,10 +7790,13 @@ fn h_verify_docs(ctx: &ToolContext, args: &Map<String, Value>, _name: &str) -> R
                     (1.0 - l / max, w.clone())
                 })
                 .filter(|(sim, _)| *sim >= 0.6)
-                .fold(None::<(f64, String)>, |best, cur| match best {
-                    Some(b) if b.0 >= cur.0 => Some(b),
-                    _ => Some(cur),
-                });
+                .collect();
+            candidates.sort_by(|a, b| {
+                b.0.partial_cmp(&a.0)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .then_with(|| a.1.cmp(&b.1))
+            });
+            let suggestion = candidates.into_iter().next();
             let (confidence, suggestion_text) = match suggestion {
                 Some((sim, word)) => (
                     round_to(0.55 + 0.4 * sim, 2),

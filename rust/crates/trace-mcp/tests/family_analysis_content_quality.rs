@@ -417,12 +417,12 @@ fn verify_docs_reverse_suggests_and_cites_lines() {
     write_file(
         root,
         "src/index.ts",
-        "export function parseUserRecord() {\n  return 1;\n}\nexport function renderView() {\n  return 2;\n}\n",
+        "export function parseUserRecord() {\n  return 1;\n}\nexport function renderView() {\n  return 2;\n}\nexport function getUser() {\n  return 3;\n}\n",
     );
     write_file(
         root,
         "docs/guide.md",
-        "# Guide\n\nMention of parse_user_record spelling.\n",
+        "# Guide\n\nMention of parse_user_record spelling and get_user and get_USER ties.\n",
     );
     let options = IndexOptions::new(root, tmp.db_path());
     index_repository(&options).unwrap();
@@ -443,13 +443,34 @@ fn verify_docs_reverse_suggests_and_cites_lines() {
     }
     let items = reverse["unmentioned"].as_array().unwrap();
     assert!(
-        items
-            .first()
-            .map(|i| i["suggestion"]
+        items.iter().any(|i| i["name"] == "parseUserRecord"
+            && i["suggestion"]
                 .as_str()
                 .unwrap_or("")
-                .contains("parse_user_record"))
-            .unwrap_or(false),
+                .contains("parse_user_record")),
         "near-miss spelling should be suggested: {items:?}"
     );
+
+    // Randomized HashSet iteration must not change the chosen suggestion word
+    // when two doc tokens tie on similarity (`get_user` vs `get_USER`).
+    for _ in 0..10 {
+        let again = call_ok(
+            &server,
+            "verify_docs",
+            json!({ "path": "docs/guide.md", "direction": "reverse", "scope": "src/" }),
+        );
+        let get_user = again["reverse"]["unmentioned"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["name"] == "getUser")
+            .expect("getUser is unmentioned");
+        assert!(
+            get_user["suggestion"]
+                .as_str()
+                .unwrap_or("")
+                .contains("get_USER"),
+            "tie-break must pick the lexicographically smallest word: {get_user}"
+        );
+    }
 }
