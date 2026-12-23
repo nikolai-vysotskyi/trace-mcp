@@ -99,6 +99,11 @@ export function computeRetrievalConfidence(input: ConfidenceInput): ConfidenceBr
   // ranker is not discriminating between candidates. Scale gently (max 0.2)
   // so a 4-way tie still lands in the medium bucket rather than flipping to
   // low, while a large tie pile-up does fall below the 0.4 gate.
+  //
+  // Only damp when scores actually vary. Non-ranked callers (find_usages,
+  // get_context_bundle, get_task_context) pass a synthetic constant 1 for
+  // every item; damping those would make confidence shrink purely as the
+  // list grows even though there is no ranker to be non-discriminating.
   let tieCount = 1;
   for (let i = 1; i < input.scores.length; i++) {
     const s = input.scores[i];
@@ -108,7 +113,10 @@ export function computeRetrievalConfidence(input: ConfidenceInput): ConfidenceBr
       break;
     }
   }
-  const tiePenalty = Math.min(0.2, 0.025 * (tieCount - 1));
+  const hasScoreVariation = input.scores.some(
+    (s) => typeof s === 'number' && Number.isFinite(s) && Math.abs(s - top1) > 1e-9,
+  );
+  const tiePenalty = hasScoreVariation ? Math.min(0.2, 0.025 * (tieCount - 1)) : 0;
 
   const confidence = clamp01(
     w.top1_strength * top1Strength +

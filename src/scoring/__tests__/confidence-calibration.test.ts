@@ -66,14 +66,14 @@ describe('confidence calibration — identifier identity', () => {
 });
 
 describe('confidence calibration — competitive ties', () => {
-  it('damps confidence when several results tie for the top score', () => {
+  it('damps confidence when several ranked results tie for the top score', () => {
     const uniqueTop = computeRetrievalConfidence({
       scores: [5, 4, 3],
       query: 'missing',
       freshnessSummary: fresh,
     })!;
     const fourWayTie = computeRetrievalConfidence({
-      scores: [5, 5, 5, 5],
+      scores: [5, 5, 5, 5, 3],
       query: 'missing',
       freshnessSummary: fresh,
     })!;
@@ -82,13 +82,27 @@ describe('confidence calibration — competitive ties', () => {
     expect(fourWayTie.level).toBe('medium');
   });
 
-  it('pushes a large tie pile-up into the low bucket', () => {
+  it('pushes a large ranked tie pile-up into the low bucket', () => {
     const r = computeRetrievalConfidence({
-      scores: Array.from({ length: 10 }, () => 5),
+      scores: [...Array.from({ length: 10 }, () => 5), 3],
       query: 'missing',
       freshnessSummary: fresh,
     })!;
     expect(r.confidence).toBeLessThan(0.4);
     expect(r.level).toBe('low');
+  });
+
+  it('does not penalise uniform synthetic score lists by length', () => {
+    const shortList = computeRetrievalConfidence({
+      scores: Array.from({ length: 2 }, () => 1),
+      freshnessSummary: fresh,
+    })!;
+    const longList = computeRetrievalConfidence({
+      scores: Array.from({ length: 10 }, () => 1),
+      freshnessSummary: fresh,
+    })!;
+    expect(longList.confidence).toBe(shortList.confidence);
+    expect(longList.confidence).toBe(0.55);
+    expect(longList.level).toBe('medium');
   });
 });
