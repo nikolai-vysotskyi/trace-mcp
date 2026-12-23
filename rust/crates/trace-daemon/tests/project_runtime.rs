@@ -450,6 +450,91 @@ fn idle_exit_waits_for_clients_then_shuts_down() {
 }
 
 #[test]
+fn vanishing_root_unloads_project_via_watcher_rescan() {
+    let daemon = RunningDaemon::start_with(
+        |cfg| {
+            cfg.watch_poll_interval_ms = 30;
+            cfg.watch_debounce_ms = 40;
+            cfg.vitals_interval = Duration::ZERO;
+            cfg.heap_guard_interval = Duration::ZERO;
+        },
+        |_, _, _| {},
+    );
+    daemon.wait_startup();
+    let root = daemon.root_str();
+    let mut events = SseClient::connect(daemon.addr, "/api/events", &[]);
+    events.wait_comment(Duration::from_secs(1), "ping");
+    daemon.register_ready(&root);
+    // Let the watcher capture its baseline before removing the whole root.
+    std::thread::sleep(Duration::from_millis(150));
+
+    fs::remove_dir_all(&daemon.root).unwrap();
+
+    // The missing root must not be treated as an empty tick: the watcher
+    // triggers the reconcile/unload path, emits an error+unloaded status,
+    // and the project stays registered as non-resident.
+    wait_until(Duration::from_secs(6), || {
+        let health = daemon.health();
+        health["projects"]
+            .as_array()
+            .map(|projects| {
+                projects.iter().any(|p| {
+                    p["root"] == root && p["status"] == "unloaded" && p["resident"] == false
+                })
+            })
+            .unwrap_or(false)
+    });
+    let event = events.wait_event(Duration::from_secs(3), |event| {
+        event["type"] == "project_status"
+            && event["project"] == root
+            && event["status"] == "unloaded"
+    });
+    assert_eq!(event["project"], root);
+}
+
+#[test]
+fn idle_exit_rearms_after_unpoked_sse_subscriber_disconnects() {
+    let tmp = TempDir::from_fixture("idle-sse", "daemon/repo");
+    let base = tmp.db_path().parent().expect("temp base").to_path_buf();
+    let data_dir = base.join("data");
+    let mut cfg = DaemonConfig::new(&data_dir);
+    cfg.port = 0;
+    cfg.add_cwd_project = false;
+    cfg.watch_enabled = false;
+    cfg.status_sentinels = false;
+    cfg.idle_exit_timeout = Duration::from_millis(250);
+    cfg.idle_sweep_interval = Duration::ZERO;
+    cfg.vitals_interval = Duration::ZERO;
+    cfg.heap_guard_interval = Duration::ZERO;
+    cfg.maintenance_tick = Duration::from_millis(15);
+    cfg.sse_ping_interval = Duration::from_millis(40);
+    let daemon = Daemon::start(cfg).expect("start daemon");
+    let addr = daemon.local_addr();
+    wait_until(Duration::from_secs(3), || {
+        request(addr, "GET", "/health", &[], None).status == 200
+    });
+
+    // An SSE subscriber keeps the daemon busy without poking activity.
+    let mut sse = SseClient::connect(addr, "/api/events", &[]);
+    sse.wait_comment(Duration::from_secs(1), "ping");
+    // Stay connected well past the idle timeout: any armed deadline must clear.
+    std::thread::sleep(Duration::from_millis(450));
+    assert_eq!(request(addr, "GET", "/health", &[], None).status, 200);
+
+    drop(sse);
+    // After the last subscriber leaves, the daemon must stay up for the full
+    // idle timeout rather than firing a stale deadline on the next tick.
+    std::thread::sleep(Duration::from_millis(90));
+    assert!(
+        TcpStream::connect_timeout(&addr, Duration::from_millis(50)).is_ok(),
+        "daemon exited immediately after an unpoked SSE subscriber left"
+    );
+    // ...and still self-exit once the idle timeout actually elapses.
+    wait_until(Duration::from_secs(3), || listener_closed(addr));
+    daemon.shutdown("test-cleanup");
+}
+
+#[test]
 fn heap_guard_requests_restart_above_override_threshold() {
     let tmp = TempDir::from_fixture("heap-guard", "daemon/repo");
     let base = tmp.db_path().parent().expect("temp base").to_path_buf();

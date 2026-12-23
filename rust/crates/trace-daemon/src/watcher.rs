@@ -724,6 +724,22 @@ impl FileWatcher {
         on_deletes: Option<WatchCallback>,
         on_rescan: Option<RescanCallback>,
     ) -> Option<Self> {
+        Self::start_with_baseline(root, opts, None, on_changes, on_deletes, on_rescan)
+    }
+
+    /// Start watching `root` seeded with a snapshot captured before indexing
+    /// completed. The first poll diffs against `baseline`, so edits made while
+    /// the initial index ran are reported as changes instead of being adopted
+    /// as the already-indexed state. `None` captures the baseline in the
+    /// watcher thread (default).
+    pub fn start_with_baseline(
+        root: impl Into<String>,
+        opts: WatchOptions,
+        baseline: Option<HashMap<String, FileStamp>>,
+        on_changes: WatchCallback,
+        on_deletes: Option<WatchCallback>,
+        on_rescan: Option<RescanCallback>,
+    ) -> Option<Self> {
         let root = root.into();
         let root_path = Path::new(&root).to_path_buf();
         let stop = Arc::new(AtomicBool::new(false));
@@ -738,6 +754,7 @@ impl FileWatcher {
                     root_path,
                     root_for_thread,
                     opts,
+                    baseline,
                     on_changes,
                     on_deletes,
                     on_rescan,
@@ -818,17 +835,22 @@ fn watch_loop(
     root_path: std::path::PathBuf,
     root_label: String,
     opts: WatchOptions,
+    baseline: Option<HashMap<String, FileStamp>>,
     on_changes: WatchCallback,
     on_deletes: Option<WatchCallback>,
     on_rescan: Option<RescanCallback>,
     stop: Arc<AtomicBool>,
     ready: mpsc::Sender<()>,
 ) {
-    let mut snapshot = snapshot_root(&root_path, &opts).unwrap_or_default();
+    let mut snapshot = match baseline {
+        Some(baseline) => baseline,
+        None => snapshot_root(&root_path, &opts).unwrap_or_default(),
+    };
     let _ = ready.send(());
     let mut queue = DebounceQueue::new(opts.debounce_ms);
     let mut breaker = StormBreaker::from_options(&opts);
     let mut next_scan = now_ms().saturating_add(opts.poll_interval_ms);
+    let mut root_missing = false;
 
     let run_reconcile = |root_label: &str,
                          on_rescan: &Option<RescanCallback>,
@@ -852,6 +874,7 @@ fn watch_loop(
         if now >= next_scan {
             next_scan = now.saturating_add(opts.poll_interval_ms);
             if let Some(next) = snapshot_root(&root_path, &opts) {
+                root_missing = false;
                 let diff = diff_snapshots(&snapshot, &next);
                 snapshot = next;
                 let overflow = diff.changed.len() + diff.deleted.len() > opts.max_changed_per_scan;
@@ -895,6 +918,16 @@ fn watch_loop(
                     if !diff.changed.is_empty() {
                         queue.push(&diff.changed, now);
                     }
+                }
+            } else if !root_path.is_dir() && !root_missing {
+                // `walk_repo_report` errors with NotFound when the root is
+                // gone; treat that as a vanished root (never as an empty
+                // tick): fire the reconcile/unload path once per missing
+                // episode instead of polling the missing path forever.
+                root_missing = true;
+                eprintln!("trace-daemon: watcher root missing for {root_label} — reconciling");
+                if let Some(rescan) = &on_rescan {
+                    rescan();
                 }
             }
         }
@@ -1196,5 +1229,93 @@ mod tests {
         assert_eq!(stats.drops, 1);
         assert_eq!(stats.reconciles, 1);
         assert_eq!(stats.suppressed, 0);
+    }
+
+    #[test]
+    fn polling_watcher_missing_root_triggers_rescan_once() {
+        let tmp = trace_testkit::TempDir::new("watcher-root-gone");
+        let root = tmp.path().join("proj");
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("src/a.rs"), "fn a() {}").unwrap();
+        let rescans = Arc::new(AtomicU64::new(0));
+        let rescans_cb = Arc::clone(&rescans);
+        let opts = WatchOptions {
+            poll_interval_ms: 20,
+            debounce_ms: 20,
+            ..WatchOptions::default()
+        };
+        let watcher = FileWatcher::start(
+            root.to_string_lossy().into_owned(),
+            opts,
+            Arc::new(|_| {}),
+            None,
+            Some(Arc::new(move || {
+                rescans_cb.fetch_add(1, Ordering::SeqCst);
+            })),
+        )
+        .expect("start watcher");
+        assert!(watcher.wait_ready(Duration::from_secs(1)));
+        fs::remove_dir_all(&root).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while rescans.load(Ordering::SeqCst) == 0 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "missing root never triggered rescan"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+        thread::sleep(Duration::from_millis(150));
+        assert_eq!(
+            rescans.load(Ordering::SeqCst),
+            1,
+            "vanished root triggers one reconcile per missing episode"
+        );
+    }
+
+    #[test]
+    fn start_with_baseline_reports_edits_made_after_capture() {
+        let tmp = trace_testkit::TempDir::new("watcher-baseline");
+        let root = tmp.path().join("proj");
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("src/a.rs"), "fn a() {}").unwrap();
+        let opts = WatchOptions {
+            poll_interval_ms: 20,
+            debounce_ms: 20,
+            ..WatchOptions::default()
+        };
+        // Capture the baseline before "indexing", then edit while the index
+        // runs — index_repository does not see the edit, so the watcher must.
+        let baseline = snapshot_root(&root, &opts).unwrap();
+        fs::write(root.join("src/a.rs"), "fn a() { let changed = 1; }").unwrap();
+
+        let changes: Arc<std::sync::Mutex<Vec<Vec<String>>>> =
+            Arc::new(std::sync::Mutex::new(Vec::new()));
+        let changes_cb = Arc::clone(&changes);
+        let watcher = FileWatcher::start_with_baseline(
+            root.to_string_lossy().into_owned(),
+            opts,
+            Some(baseline),
+            Arc::new(move |paths| changes_cb.lock().unwrap().push(paths)),
+            None,
+            None,
+        )
+        .expect("start watcher");
+        assert!(watcher.wait_ready(Duration::from_secs(1)));
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            if changes
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|batch| batch.iter().any(|p| p == "src/a.rs"))
+            {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "edit made after baseline capture never reported"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
     }
 }

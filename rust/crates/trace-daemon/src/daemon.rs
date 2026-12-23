@@ -1068,6 +1068,7 @@ impl State {
                 return;
             }
         };
+        let baseline = self.capture_watch_baseline(&runtime.root);
         let options = IndexOptions::new(&runtime.root, &runtime.db_path);
         match index_repository(&options) {
             Ok(report) => {
@@ -1082,7 +1083,7 @@ impl State {
                 );
                 runtime.set_status(ProjectStatus::Ready);
                 self.broadcast_project_status(&runtime.root, "ready", None);
-                self.on_project_ready(&runtime.root);
+                self.on_project_ready(&runtime.root, baseline);
             }
             Err(err) => {
                 let message = err.to_string();
@@ -1321,15 +1322,9 @@ impl State {
         }
     }
 
-    /// Start the polling watcher for a resident project (idempotent).
-    fn start_project_watch(self: &Arc<Self>, root: &str, db_path: &Path) {
-        if !self.config.watch_enabled || !Path::new(root).is_dir() {
-            return;
-        }
-        let mut watchers = self.watchers.lock().unwrap_or_else(|e| e.into_inner());
-        if watchers.contains_key(root) {
-            return;
-        }
+    /// Build the watcher options for `root`, including descendant-root
+    /// exclude globs so child projects are not double-indexed by a parent.
+    fn watch_options_for(&self, root: &str) -> WatchOptions {
         let mut opts = WatchOptions {
             debounce_ms: self.config.watch_debounce_ms.max(1),
             poll_interval_ms: self.config.watch_poll_interval_ms.max(10),
@@ -1350,6 +1345,47 @@ impl State {
             }
         }
         opts.descendant_exclude_globs = descendant_globs;
+        opts
+    }
+
+    /// Capture the watcher's baseline snapshot before indexing starts. Edits
+    /// made while the initial index runs are then seen by the watcher's first
+    /// poll instead of being adopted as the already-indexed snapshot. Returns
+    /// `None` when watching is disabled, the root is not a directory, or a
+    /// watcher is already running (nothing to seed).
+    pub(crate) fn capture_watch_baseline(
+        &self,
+        root: &str,
+    ) -> Option<HashMap<String, watcher::FileStamp>> {
+        if !self.config.watch_enabled || !Path::new(root).is_dir() {
+            return None;
+        }
+        if self
+            .watchers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(root)
+        {
+            return None;
+        }
+        let opts = self.watch_options_for(root);
+        watcher::snapshot_root(Path::new(root), &opts)
+    }
+
+    /// Start the polling watcher for a resident project (idempotent).
+    fn start_project_watch(
+        self: &Arc<Self>,
+        root: &str,
+        baseline: Option<HashMap<String, watcher::FileStamp>>,
+    ) {
+        if !self.config.watch_enabled || !Path::new(root).is_dir() {
+            return;
+        }
+        let mut watchers = self.watchers.lock().unwrap_or_else(|e| e.into_inner());
+        if watchers.contains_key(root) {
+            return;
+        }
+        let opts = self.watch_options_for(root);
 
         let weak = Arc::downgrade(self);
         let root_changes = root.to_string();
@@ -1372,10 +1408,10 @@ impl State {
                 state.handle_watch_rescan(&root_rescan);
             }
         });
-        let _ = db_path;
-        if let Some(watcher) = FileWatcher::start(
+        if let Some(watcher) = FileWatcher::start_with_baseline(
             root.to_string(),
             opts,
+            baseline,
             on_changes,
             Some(on_deletes),
             Some(on_rescan),
@@ -1386,11 +1422,17 @@ impl State {
 
     /// Attach resident-project services once a project reaches `ready`:
     /// start its filesystem watcher (idempotent) and heartbeat sentinel.
-    pub(crate) fn on_project_ready(self: &Arc<Self>, root: &str) {
+    /// `baseline` is the snapshot captured before this project's index run
+    /// (seeds a new watcher so edits during indexing are not missed).
+    pub(crate) fn on_project_ready(
+        self: &Arc<Self>,
+        root: &str,
+        baseline: Option<HashMap<String, watcher::FileStamp>>,
+    ) {
         let Some(runtime) = self.runtime_by_root(root) else {
             return;
         };
-        self.start_project_watch(&runtime.root, &runtime.db_path);
+        self.start_project_watch(&runtime.root, baseline);
         self.upsert_sentinel(&runtime.root);
     }
 
@@ -1942,10 +1984,18 @@ impl State {
         let busy = self.is_busy();
         let fired = {
             let mut monitor = self.idle_monitor.lock().unwrap_or_else(|e| e.into_inner());
-            if !busy && monitor.deadline_ms().is_none() {
-                let last = self.last_activity_ms.load(Ordering::SeqCst);
-                monitor.on_activity(last, false);
-            }
+            // Refresh on every tick: a busy period that never pokes activity
+            // (e.g. an SSE subscriber or a straddling request) must clear any
+            // armed deadline and keep the idle clock fresh, and the transition
+            // back to idle must re-arm from the last activity instead of
+            // firing a stale past deadline immediately.
+            let last = if busy {
+                self.last_activity_ms.store(now, Ordering::SeqCst);
+                now
+            } else {
+                self.last_activity_ms.load(Ordering::SeqCst)
+            };
+            monitor.on_activity(last, busy);
             monitor.poll(now, busy)
         };
         if fired {

@@ -764,6 +764,7 @@ fn run_reindex_job(state: Arc<State>, root: String, db_path: PathBuf) {
             return;
         }
     };
+    let baseline = state.capture_watch_baseline(&root);
     let options = IndexOptions::new(&root, &db_path).force(true);
     match index_repository(&options) {
         Ok(report) => {
@@ -772,7 +773,7 @@ fn run_reindex_job(state: Arc<State>, root: String, db_path: PathBuf) {
                 runtime.set_status(ProjectStatus::Ready);
                 state.broadcast_project_status(&root, "ready", None);
             }
-            state.on_project_ready(&root);
+            state.on_project_ready(&root, baseline);
             let summary = serde_json::to_value(&report).unwrap_or(Value::Null);
             state.events.broadcast(&json!({
                 "type": "reindex_completed",

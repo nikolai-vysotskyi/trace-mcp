@@ -331,7 +331,12 @@ Body `{project:string, path:string}`.
   debouncing. A scan with more changes than the overflow cap reports a dropped
   event in a process-wide tally and runs (or coalesces through) a reconcile
   storm breaker (`3` drops inside `5 min` → `5 min` cooldown → one trailing
-  full reconcile), mirroring `src/indexer/watcher.ts`.
+  full reconcile), mirroring `src/indexer/watcher.ts`. The baseline snapshot
+  is captured before the initial index runs and handed to the watcher when the
+  project reaches `ready`, so edits made while indexing are reported on the
+  first poll instead of being adopted as already indexed. A root that vanished
+  on disk (`walk_repo_report` → `NotFound`) is never treated as an empty tick:
+  the watcher triggers the reconcile/unload path once per missing episode.
 - **Eager-load cap**: bootstrap loads at most `daemon_eager_load_projects`
   (default `8`) by recency (`lastIndexed ?? addedAt`); registered projects
   beyond the cap stay `unloaded` (`resident:false`) and lazy-load on first
