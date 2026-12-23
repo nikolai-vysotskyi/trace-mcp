@@ -5516,6 +5516,10 @@ fn git_changed_symbols(
                         item.insert("fqn".into(), json!(fqn));
                     }
                     item.insert("file".into(), json!(file_path));
+                    if let Some(line) = sym.line_start {
+                        item.insert("line".into(), json!(line));
+                        item.insert("evidence".into(), json!(evidence_at(file_path, Some(line))));
+                    }
                     item.insert("changeKind".into(), json!(change_kind));
                     item.insert("linesChanged".into(), json!(hunk.new_count));
                     changed.push(Value::Object(item));
@@ -5549,6 +5553,10 @@ fn git_changed_symbols(
                 item.insert("fqn".into(), json!(fqn));
             }
             item.insert("file".into(), json!(file_path));
+            if let Some(line) = sym.line_start {
+                item.insert("line".into(), json!(line));
+                item.insert("evidence".into(), json!(evidence_at(file_path, Some(line))));
+            }
             item.insert("changeKind".into(), json!(change_kind));
             item.insert("linesChanged".into(), json!(end - start));
             changed.push(Value::Object(item));
@@ -5561,6 +5569,16 @@ fn git_changed_symbols(
     summary.insert("modified".into(), json!(count_kind("modified")));
     summary.insert("removed".into(), json!(count_kind("removed")));
     summary.insert("renamed".into(), json!(count_kind("renamed")));
+
+    // HashMap iteration above makes the raw order nondeterministic; pin it.
+    changed.sort_by(|a, b| {
+        a["file"]
+            .as_str()
+            .cmp(&b["file"].as_str())
+            .then_with(|| a["line"].as_i64().cmp(&b["line"].as_i64()))
+            .then_with(|| a["symbolId"].as_str().cmp(&b["symbolId"].as_str()))
+            .then_with(|| a["changeKind"].as_str().cmp(&b["changeKind"].as_str()))
+    });
 
     if include_blast {
         for value in changed.iter_mut() {
@@ -5696,7 +5714,7 @@ fn h_compare_branches(ctx: &ToolContext, args: &Map<String, Value>, _name: &str)
         };
         grouped.entry(key).or_default().push(sym.clone());
     }
-    let mut risk: Vec<(i64, Value)> = changed_symbols
+    let mut risk: Vec<(i64, String, Value)> = changed_symbols
         .iter()
         .filter_map(|sym| {
             let br = sym["blastRadius"].as_i64().unwrap_or(0);
@@ -5710,8 +5728,19 @@ fn h_compare_branches(ctx: &ToolContext, args: &Map<String, Value>, _name: &str)
             } else {
                 "low"
             };
+            let symbol_label = format!(
+                "{} ({})",
+                sym["name"].as_str().unwrap_or(""),
+                sym["kind"].as_str().unwrap_or("")
+            );
+            let recommendation = match level {
+                "high" => "Blast radius is wide: coordinate with owners and run get_change_impact before editing.",
+                "medium" => "Review direct dependents before editing; run check_edit_safe on this file.",
+                _ => "Low blast radius; a normal review is enough.",
+            };
             Some((
                 br,
+                symbol_label,
                 json!({
                     "level": level,
                     "symbol": format!(
@@ -5719,13 +5748,23 @@ fn h_compare_branches(ctx: &ToolContext, args: &Map<String, Value>, _name: &str)
                         sym["name"].as_str().unwrap_or(""),
                         sym["kind"].as_str().unwrap_or("")
                     ),
-                    "dependents": br
+                    "symbol_id": sym["symbolId"],
+                    "file": sym["file"],
+                    "evidence": sym["evidence"],
+                    "dependents": br,
+                    "severity": level,
+                    "confidence": 0.75,
+                    "recommendation": recommendation
                 }),
             ))
         })
         .collect();
-    risk.sort_by_key(|a| std::cmp::Reverse(a.0));
-    let risk_assessment: Vec<Value> = risk.into_iter().take(20).map(|(_, v)| v).collect();
+    risk.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| a.1.cmp(&b.1))
+            .then_with(|| a.2["symbol_id"].as_str().cmp(&b.2["symbol_id"].as_str()))
+    });
+    let risk_assessment: Vec<Value> = risk.into_iter().take(20).map(|(_, _, v)| v).collect();
     let mut payload = changed.as_object().cloned().unwrap_or_default();
     payload.insert("branch".into(), json!(branch));
     payload.insert("base".into(), json!(base));
@@ -5925,12 +5964,12 @@ fn h_get_co_changes(ctx: &ToolContext, args: &Map<String, Value>, _name: &str) -
              FROM co_changes \
              WHERE (file_a = ?1 OR file_b = ?1) AND confidence >= ?2 AND co_change_count >= ?3 \
              AND window_days = ?4 \
-             ORDER BY confidence DESC, co_change_count DESC LIMIT ?5",
+             ORDER BY confidence DESC, co_change_count DESC, co_file ASC LIMIT ?5",
         )
         .map_err(TraceError::db)?;
     let rows = stmt
         .query_map(
-            rusqlite::params![file, min_confidence, min_count, window_days, limit],
+            rusqlite::params![file, min_confidence, min_count, window_days, limit + 1],
             |r| {
                 Ok(json!({
                     "file": r.get::<_, String>(0)?,
@@ -5945,6 +5984,30 @@ fn h_get_co_changes(ctx: &ToolContext, args: &Map<String, Value>, _name: &str) -
     for row in rows {
         co_changes.push(row.map_err(TraceError::db)?);
     }
+    let truncated = co_changes.len() as i64 > limit;
+    if truncated {
+        co_changes.truncate(limit as usize);
+    }
+    for c in co_changes.iter_mut() {
+        let confidence = round_to(c["confidence"].as_f64().unwrap_or(0.0), 2);
+        let count = c["count"].as_i64().unwrap_or(0);
+        let severity = if confidence >= 0.8 && count >= 3 {
+            "high"
+        } else if confidence >= 0.5 {
+            "medium"
+        } else {
+            "low"
+        };
+        if let Some(obj) = c.as_object_mut() {
+            obj.insert("confidence".into(), json!(confidence));
+            obj.insert("severity".into(), json!(severity));
+            obj.insert(
+                "recommendation".into(),
+                json!("Files changed together in git history — check whether a change to one needs a matching change to the other (get_change_impact)."),
+            );
+        }
+    }
+    let returned = co_changes.len() as i64;
     let days_old: Option<f64> = ctx
         .store
         .connection()
@@ -5967,6 +6030,11 @@ fn h_get_co_changes(ctx: &ToolContext, args: &Map<String, Value>, _name: &str) -
     payload.insert("file".into(), json!(file));
     payload.insert("coChanges".into(), Value::Array(co_changes));
     payload.insert("windowDays".into(), json!(window_days));
+    payload.insert("returned".into(), json!(returned));
+    payload.insert("truncated".into(), json!(truncated));
+    if truncated {
+        payload.insert("_hints".into(), json!([{ "tool": "get_co_changes", "args": { "file": file, "limit": 100 }, "why": "Raise limit to see the omitted co-changing files" }]));
+    }
     if !warnings.is_empty() {
         payload.insert("_warnings".into(), json!(warnings));
     }
@@ -6746,8 +6814,9 @@ fn resolve_under_root(root: &Path, file: &str) -> Option<std::path::PathBuf> {
     }
 }
 
-fn is_known_tool_name(name: &str) -> bool {
-    matches!(name, "get_outline" | "get_symbol" | "search")
+fn is_known_tool_name(name: &str, registry: &HashSet<&str>) -> bool {
+    registry.contains(name)
+        || matches!(name, "get_outline" | "get_symbol" | "search")
         || TOOL_META.iter().any(|m| m.name == name)
 }
 
@@ -6794,6 +6863,8 @@ fn run_audit_config(
         .expect("path regex");
     let backtick_re = Regex::new(r"`([^`\n]+)`").expect("backtick regex");
 
+    let registry = ToolRegistry::with_builtin();
+    let registry_names: HashSet<&str> = registry.names_slice().iter().copied().collect();
     let mut issues: Vec<Value> = Vec::new();
     let mut files_scanned = 0i64;
     let mut total_tokens = 0i64;
@@ -6953,7 +7024,7 @@ fn run_audit_config(
                     {
                         continue;
                     }
-                    if is_known_tool_name(token) {
+                    if is_known_tool_name(token, &registry_names) {
                         continue;
                     }
                     if !tool_prefix.is_match(token) {
@@ -6980,7 +7051,11 @@ fn run_audit_config(
                     if fix_suggestions {
                         issue.insert(
                             "fix".into(),
-                            json!("Check the current trace-mcp tool list with get_preset_info"),
+                            if drift_only {
+                                json!("Check the current trace-mcp tool list with get_preset_info")
+                            } else {
+                                json!("Remove the reference or replace it with a currently registered trace-mcp tool")
+                            },
                         );
                     }
                     issues.push(Value::Object(issue));
@@ -7134,8 +7209,77 @@ fn run_audit_config(
     } else {
         issues
     };
+    if drift_only {
+        let count_sev = |sev: &str| {
+            filtered
+                .iter()
+                .filter(|i| i["severity"].as_str() == Some(sev))
+                .count()
+        };
+        let errors = count_sev("error");
+        let warnings = count_sev("warning");
+        let info = count_sev("info");
+        let summary = if filtered.is_empty() {
+            "No issues found".to_string()
+        } else {
+            format!("{errors} errors, {warnings} warnings, {info} info")
+        };
+        return Ok(json!({
+            "files_scanned": files_scanned,
+            "total_tokens": total_tokens,
+            "issues": filtered,
+            "summary": summary
+        }));
+    }
+    // Enrich audit_config: attach confidence per category, dedupe, sort stably,
+    // and roll up counts so callers can act without re-scanning the list.
+    let category_confidence = |category: &str| -> f64 {
+        match category {
+            "dead_path" => 0.95,
+            "dead_tool_ref" => 0.9,
+            "dead_skill_ref" => 0.85,
+            "stale_symbol" => 0.75,
+            "oversized_section" => 0.7,
+            "bloat" => 0.65,
+            "redundancy" => 0.6,
+            _ => 0.5,
+        }
+    };
+    let mut enriched: Vec<Value> = Vec::new();
+    let mut seen: HashSet<(String, i64, String, String)> = HashSet::new();
+    for mut issue in filtered {
+        let file = issue["file"].as_str().unwrap_or("").to_string();
+        let line = issue["line"].as_i64().unwrap_or(0);
+        let category = issue["category"].as_str().unwrap_or("").to_string();
+        let text = issue["issue"].as_str().unwrap_or("").to_string();
+        if !seen.insert((file, line, category.clone(), text)) {
+            continue;
+        }
+        if let Some(obj) = issue.as_object_mut() {
+            obj.insert(
+                "evidence".into(),
+                json!(evidence_at(
+                    obj.get("file").and_then(Value::as_str).unwrap_or(""),
+                    obj.get("line").and_then(Value::as_i64)
+                )),
+            );
+            obj.insert(
+                "confidence".into(),
+                json!(round_to(category_confidence(&category), 2)),
+            );
+        }
+        enriched.push(issue);
+    }
+    enriched.sort_by(|a, b| {
+        severity_rank(a["severity"].as_str().unwrap_or("info"))
+            .cmp(&severity_rank(b["severity"].as_str().unwrap_or("info")))
+            .then_with(|| a["file"].as_str().cmp(&b["file"].as_str()))
+            .then_with(|| a["line"].as_i64().cmp(&b["line"].as_i64()))
+            .then_with(|| a["category"].as_str().cmp(&b["category"].as_str()))
+            .then_with(|| a["issue"].as_str().cmp(&b["issue"].as_str()))
+    });
     let count_sev = |sev: &str| {
-        filtered
+        enriched
             .iter()
             .filter(|i| i["severity"].as_str() == Some(sev))
             .count()
@@ -7143,7 +7287,13 @@ fn run_audit_config(
     let errors = count_sev("error");
     let warnings = count_sev("warning");
     let info = count_sev("info");
-    let summary = if filtered.is_empty() {
+    let mut by_category: BTreeMap<String, i64> = BTreeMap::new();
+    for issue in &enriched {
+        if let Some(cat) = issue["category"].as_str() {
+            *by_category.entry(cat.to_string()).or_insert(0) += 1;
+        }
+    }
+    let summary = if enriched.is_empty() {
         "No issues found".to_string()
     } else {
         format!("{errors} errors, {warnings} warnings, {info} info")
@@ -7151,8 +7301,12 @@ fn run_audit_config(
     Ok(json!({
         "files_scanned": files_scanned,
         "total_tokens": total_tokens,
-        "issues": filtered,
-        "summary": summary
+        "total_issues": enriched.len(),
+        "by_severity": { "error": errors, "warning": warnings, "info": info },
+        "by_category": by_category,
+        "issues": enriched,
+        "summary": summary,
+        "confidence_scale": "0.5-0.95; higher means stronger evidence (exists-on-disk/index lookup vs heuristic)"
     }))
 }
 
@@ -8553,6 +8707,7 @@ fn h_get_suggested_questions(
     let symbols = load_symbols(&ctx.store)?;
     let files = ctx.store.list_files()?;
     let file_paths: HashSet<&str> = files.iter().map(|f| f.path.as_str()).collect();
+    let cycles = dependency_cycles(&ctx.store, false)?;
     let mut questions: Vec<Value> = Vec::new();
     let mut untested = 0usize;
     for sym in &symbols {
@@ -8598,10 +8753,12 @@ fn h_get_suggested_questions(
             untested += 1;
             if untested <= 3 {
                 questions.push(json!({
-                    "id": "untested_framework_entry_point",
+                    "id": format!("untested_framework_entry_point:{}", sym.symbol_id),
                     "severity": "high",
+                    "confidence": 0.8,
+                    "evidence": evidence_at(&sym.file_path, sym.line_start),
                     "question": format!("Is \"{}\" exercised by an integration or unit test?", sym.name),
-                    "reason": format!("{} declares a framework entry point (controller/service/handler) with no obvious test file partner.", sym.file_path),
+                    "reason": format!("{}:{} declares a framework entry point (controller/service/handler) with no obvious test file partner.", sym.file_path, sym.line_start.unwrap_or(1)),
                     "follow_up": { "tool": "get_tests_for", "args": { "symbol_id": sym.symbol_id } }
                 }));
             }
@@ -8616,19 +8773,34 @@ fn h_get_suggested_questions(
             "follow_up": { "tool": "get_untested_symbols", "args": { "scope": "exports_only" } }
         }));
     }
+    if let Some(first) = cycles.first() {
+        questions.push(json!({
+            "id": "circular_imports",
+            "severity": if cycles.len() >= 3 { "high" } else { "medium" },
+            "confidence": 0.85,
+            "evidence": evidence_at(first.first().map(String::as_str).unwrap_or(""), None),
+            "question": format!("How should the {} circular import chain(s) be broken, starting with `{}`?", cycles.len(), first.join(" → ")),
+            "reason": format!("get_circular_imports reports {} chain(s); the shortest touches {} file(s). Cycles inflate cold-start time and break tree-shaking.", cycles.len(), first.len()),
+            "follow_up": { "tool": "get_circular_imports" }
+        }));
+    } else {
+        questions.push(json!({
+            "id": "circular_imports",
+            "severity": "low",
+            "confidence": 0.9,
+            "evidence": "get_circular_imports: 0 chains",
+            "question": "Is keeping the import graph acyclic a requirement for this project?",
+            "reason": "No circular import chains are currently detected; a quality gate on get_circular_imports can keep it that way.",
+            "follow_up": { "tool": "get_circular_imports" }
+        }));
+    }
     questions.push(json!({
-        "id": "circular_imports",
+        "id": "duplication_cluster",
         "severity": "medium",
-        "question": "Are there any circular import chains in the changed surface?",
-        "reason": "Circular imports inflate cold-start time and break tree-shaking; if accidental they should be broken with an interface or DI.",
-        "follow_up": { "tool": "get_circular_imports" }
-    }));
-    questions.push(json!({
-        "id": "ast_clone_cluster",
-        "severity": "medium",
-        "question": "Have any structural clones (Type-2) appeared on this branch?",
-        "reason": "Type-2 clones share an AST shape after identifier/literal normalisation — the prime DRY-refactor candidates.",
-        "follow_up": { "tool": "detect_ast_clones" }
+        "confidence": 0.6,
+        "question": "Are there duplicated code clusters worth extracting?",
+        "reason": "check_duplication reports repeated blocks — the prime DRY-refactor candidates.",
+        "follow_up": { "tool": "check_duplication" }
     }));
     let exported_count = symbols
         .iter()
@@ -8638,8 +8810,9 @@ fn h_get_suggested_questions(
         questions.push(json!({
             "id": "dead_export_audit",
             "severity": "low",
+            "confidence": 0.7,
             "question": format!("Are all {exported_count} exports actually consumed, or has the public surface drifted?"),
-            "reason": "Public APIs accrete over time; a periodic dead-export audit catches code that should have been deleted in a prior PR.",
+            "reason": format!("{exported_count} exports are indexed; public APIs accrete over time, and a periodic dead-export audit catches code that should have been deleted in a prior PR."),
             "follow_up": { "tool": "get_dead_code", "args": { "mode": "exports_only" } }
         }));
     }
@@ -8650,6 +8823,7 @@ fn h_get_suggested_questions(
         questions.push(json!({
             "id": "untested_symbols",
             "severity": "medium",
+            "confidence": 0.7,
             "question": "Which exported symbols have no test coverage at all (vs imported-but-not-called)?",
             "reason": "get_untested_symbols classifies \"unreached\" vs \"imported_not_called\" — the unreached set is the highest-leverage place to add tests.",
             "follow_up": { "tool": "get_untested_symbols" }
@@ -8663,12 +8837,16 @@ fn h_get_suggested_questions(
     questions.sort_by(|a, b| {
         rank(a["severity"].as_str().unwrap_or("low"))
             .cmp(&rank(b["severity"].as_str().unwrap_or("low")))
+            .then_with(|| a["id"].as_str().cmp(&b["id"].as_str()))
     });
     let total = questions.len();
-    questions.truncate(12);
+    if questions.len() > 12 {
+        questions.truncate(12);
+    }
     Ok(json!({
         "questions": questions,
         "total": total,
+        "summary": format!("{} prioritized question(s) derived from index facts (cycles: {})", questions.len(), cycles.len()),
         "generated_at": display_timestamp(&ctx.store)
     }))
 }
@@ -9202,7 +9380,7 @@ fn classify_security_call(name: &str) -> Option<&'static str> {
         | "renameSync" | "copyFile" | "copyFileSync" | "mkdir" | "mkdirSync" | "write" => {
             Some("file_write")
         }
-        "fetch" | "request" | "got" | "axios" | "connect" | "get" => Some("network_outbound"),
+        "fetch" | "request" | "got" | "axios" => Some("network_outbound"),
         "exec" | "execSync" | "spawn" | "spawnSync" | "execFile" | "execFileSync" => {
             Some("shell_exec")
         }
@@ -9217,7 +9395,8 @@ fn h_export_security_context(
     args: &Map<String, Value>,
     _name: &str,
 ) -> Result<Value> {
-    let scope = opt_str(args, "scope")?;
+    let scope = opt_str(args, "scope")?
+        .map(|s| s.trim_start_matches("./").trim_end_matches('/').to_string());
     if let Some(s) = &scope {
         check_max("scope", s, 512)?;
     }
@@ -9290,34 +9469,124 @@ fn h_export_security_context(
                     .entry(file.path.clone())
                     .or_default()
                     .insert(category.to_string());
+                let call_severity = match category {
+                    "shell_exec" | "file_write" => "high",
+                    "network_outbound" | "env_read" => "medium",
+                    _ => "low",
+                };
                 handler_calls.push(json!({
                     "function": func,
                     "file": file.path,
                     "line": call_line,
-                    "category": category
+                    "evidence": evidence_at(&file.path, Some(call_line)),
+                    "category": category,
+                    "severity": call_severity,
+                    "confidence": 0.7
                 }));
             }
             let handler_resolved = !handler_calls.is_empty();
+            let has_destructive = annotations
+                .get("destructiveHint")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let has_open_world = annotations
+                .get("openWorldHint")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let max_call_severity = handler_calls
+                .iter()
+                .filter_map(|c| c["severity"].as_str())
+                .map(severity_rank)
+                .min()
+                .map(|rank| match rank {
+                    1 => "high",
+                    2 => "medium",
+                    _ => "low",
+                })
+                .unwrap_or("low");
+            let severity = if has_destructive {
+                "high"
+            } else if has_open_world && max_call_severity != "high" {
+                "medium"
+            } else {
+                max_call_severity
+            };
+            let confidence = if handler_calls.is_empty() { 0.5 } else { 0.7 };
+            let recommendation = match severity {
+                "high" => "Destructive or shell/file-write capability: gate behind explicit confirmation and audit inputs.",
+                "medium" => "Outbound or env-reading capability: validate and bound inputs, and document the tool's trust boundary.",
+                _ => "Low-risk surface: keep the safe annotations accurate so reviewers can trust the metadata.",
+            };
             let mut entry = Map::new();
             entry.insert("name".into(), json!(tool_name));
             entry.insert("file".into(), json!(file.path));
             entry.insert("line".into(), json!(line));
+            entry.insert(
+                "evidence".into(),
+                json!(evidence_at(&file.path, Some(line))),
+            );
             if !annotations.is_empty() {
                 entry.insert("annotations".into(), Value::Object(annotations));
             } else {
                 entry.insert("annotations".into(), Value::Null);
             }
             entry.insert("handler_resolved".into(), json!(handler_resolved));
-            entry.insert("handler_calls".into(), Value::Array(handler_calls));
+            entry.insert("severity".into(), json!(severity));
+            entry.insert("confidence".into(), json!(confidence));
+            entry.insert("recommendation".into(), json!(recommendation));
+            entry.insert("handler_calls".into(), Value::Array(handler_calls.clone()));
+            for call in &handler_calls {
+                if matches!(call["severity"].as_str(), Some("high") | Some("medium")) {
+                    sensitive_flows.push(json!({
+                        "tool": tool_name,
+                        "from": evidence_at(&file.path, Some(line)),
+                        "to": call["evidence"],
+                        "function": call["function"],
+                        "category": call["category"],
+                        "severity": call["severity"],
+                        "confidence": call["confidence"],
+                        "recommendation": recommendation
+                    }));
+                }
+            }
             tool_registrations.push(Value::Object(entry));
         }
     }
-    // residual messages don't need taint flows; keep the shape stable
-    let _ = &mut sensitive_flows;
+    sensitive_flows.sort_by(|a, b| {
+        severity_rank(a["severity"].as_str().unwrap_or("low"))
+            .cmp(&severity_rank(b["severity"].as_str().unwrap_or("low")))
+            .then_with(|| a["from"].as_str().cmp(&b["from"].as_str()))
+            .then_with(|| a["to"].as_str().cmp(&b["to"].as_str()))
+    });
 
     if tool_registrations.is_empty() {
         warnings.push(
             "No MCP tool registrations found in the index. Ensure the project uses @modelcontextprotocol/sdk and has been indexed."
+                .to_string(),
+        );
+    }
+    let unannotated = tool_registrations
+        .iter()
+        .filter(|t| t["annotations"].is_null())
+        .count();
+    if unannotated > 0 {
+        warnings.push(format!(
+            "{unannotated} tool registration(s) lack readOnly/destructive/openWorld annotations; severity for those is inferred from handler calls only."
+        ));
+    }
+    let high_count = tool_registrations
+        .iter()
+        .filter(|t| t["severity"].as_str() == Some("high"))
+        .count();
+    let mut recommendations = Vec::new();
+    if high_count > 0 {
+        recommendations.push(format!(
+            "{high_count} tool(s) expose high-risk capabilities (shell/file-write/destructive); review each with its evidence citation before release."
+        ));
+    }
+    if unannotated > 0 {
+        recommendations.push(
+            "Add MCP tool annotations (readOnlyHint/destructiveHint/openWorldHint) so the risk classification is explicit."
                 .to_string(),
         );
     }
@@ -9333,6 +9602,13 @@ fn h_export_security_context(
         "tool_registrations": tool_registrations,
         "sensitive_flows": sensitive_flows,
         "capability_map": Value::Object(capability_json),
+        "summary": {
+            "tool_registrations": tool_registrations.len(),
+            "high_risk_tools": high_count,
+            "sensitive_flows": sensitive_flows.len(),
+            "unannotated_tools": unannotated
+        },
+        "recommendations": recommendations,
         "warnings": warnings
     }))
 }
