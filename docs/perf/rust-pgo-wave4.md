@@ -205,6 +205,9 @@ point at a larger tree instead of the generated fixture.
 ## Verification
 
 - `python3 -m py_compile rust/scripts/pgo-rust.py` — pass
+- `python3 rust/scripts/pgo-rust.py --self-test` — 8 tests pass (bare
+  `23.1.5`, rustup/Apple/lowercase prefixed versions, unknown text, matching
+  and mismatched `llvm-profdata` guard)
 - full study run with `--repro-check` (report written outside the repo) —
   exit 0; all builds, training, merge, paired A/B and reproducibility check ran
 - short rerun with the content-addressed merged-profile path — exit 0

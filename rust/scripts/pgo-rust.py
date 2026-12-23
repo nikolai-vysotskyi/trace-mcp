@@ -25,6 +25,7 @@ Usage (from the repository root):
     python3 rust/scripts/pgo-rust.py
     python3 rust/scripts/pgo-rust.py --rounds 7 --report /tmp/pgo-report.json
     python3 rust/scripts/pgo-rust.py --repro-check --report /tmp/pgo-report.json
+    python3 rust/scripts/pgo-rust.py --self-test
     python3 rust/scripts/pgo-rust.py --help
 
 The default workload corpus is 20 copies of `rust/fixtures/wp-l/shared-repo`,
@@ -47,8 +48,10 @@ import signal
 import statistics
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+import unittest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -168,6 +171,95 @@ def find_llvm_profdata(cargo: str, rustc_info: dict[str, str]) -> tuple[str, str
         "`rustup component add llvm-tools-preview` or set LLVM_PROFDATA.\n"
         + (f"checked:\n{detail}" if detail else "")
     )
+
+
+class LlvmVersionParsingTests(unittest.TestCase):
+    def test_bare_rustc_vv_version(self) -> None:
+        self.assertEqual(llvm_major_from_version_text("23.1.5"), "23")
+
+    def test_bare_version_with_whitespace(self) -> None:
+        self.assertEqual(llvm_major_from_version_text("  23.1.5\n"), "23")
+
+    def test_rustup_prefixed_version(self) -> None:
+        text = (
+            "LLVM (http://llvm.org/):\n"
+            "  LLVM version 23.1.5-rust-1.100.1-stable\n"
+            "  Optimized build."
+        )
+        self.assertEqual(llvm_major_from_version_text(text), "23")
+
+    def test_apple_prefixed_version(self) -> None:
+        self.assertEqual(
+            llvm_major_from_version_text("Apple LLVM version 21.0.0\n  Optimized build."),
+            "21",
+        )
+
+    def test_lowercase_prefixed_version(self) -> None:
+        self.assertEqual(llvm_major_from_version_text("version 22.0.1"), "22")
+
+    def test_unknown_text_has_no_major(self) -> None:
+        self.assertIsNone(llvm_major_from_version_text("not a version string"))
+
+
+class ProfdataGuardTests(unittest.TestCase):
+    def _make_tool(self, version_text: str) -> Path:
+        directory = Path(tempfile.mkdtemp(prefix="pgo-profdata-test-"))
+        self.addCleanup(shutil.rmtree, directory, True)
+        tool = directory / "llvm-profdata"
+        tool.write_text(f'#!/bin/sh\necho "{version_text}"\n', encoding="utf-8")
+        tool.chmod(0o755)
+        return tool
+
+    def test_mismatched_major_is_refused_at_startup(self) -> None:
+        tool = self._make_tool("Apple LLVM version 21.0.0")
+        cargo = str(tool.parent / "missing-cargo")
+        rustc_info = {"host": "aarch64-apple-darwin", "LLVM version": "23.1.5"}
+        saved = os.environ.get("LLVM_PROFDATA")
+        saved_path = os.environ.get("PATH", "")
+        os.environ["LLVM_PROFDATA"] = str(tool)
+        os.environ["PATH"] = str(tool.parent)
+        try:
+            with self.assertRaises(SystemExit) as caught:
+                find_llvm_profdata(cargo, rustc_info)
+        finally:
+            if saved is None:
+                os.environ.pop("LLVM_PROFDATA", None)
+            else:
+                os.environ["LLVM_PROFDATA"] = saved
+            os.environ["PATH"] = saved_path
+        message = str(caught.exception)
+        self.assertIn("llvm-profdata LLVM 21 != rustc LLVM 23", message)
+        self.assertIn("no matching llvm-profdata found", message)
+
+    def test_matching_major_is_accepted(self) -> None:
+        tool = self._make_tool("LLVM version 23.1.5-rust-1.100.1-stable")
+        cargo = str(tool.parent / "missing-cargo")
+        rustc_info = {"host": "aarch64-apple-darwin", "LLVM version": "23.1.5"}
+        saved = os.environ.get("LLVM_PROFDATA")
+        saved_path = os.environ.get("PATH", "")
+        os.environ["LLVM_PROFDATA"] = str(tool)
+        os.environ["PATH"] = str(tool.parent)
+        try:
+            path, version_text = find_llvm_profdata(cargo, rustc_info)
+        finally:
+            if saved is None:
+                os.environ.pop("LLVM_PROFDATA", None)
+            else:
+                os.environ["LLVM_PROFDATA"] = saved
+            os.environ["PATH"] = saved_path
+        self.assertEqual(path, str(tool))
+        self.assertIn("LLVM version 23.1.5", version_text)
+
+
+def run_self_tests(test_names: list[str] | None = None) -> int:
+    loader = unittest.defaultTestLoader
+    if test_names:
+        suite = unittest.TestSuite(loader.loadTestsFromName(name) for name in test_names)
+    else:
+        suite = loader.loadTestsFromTestCase(LlvmVersionParsingTests)
+        suite.addTests(loader.loadTestsFromTestCase(ProfdataGuardTests))
+    result = unittest.TextTestRunner(verbosity=2).run(suite)
+    return 0 if result.wasSuccessful() else 1
 
 
 def sha256_file(path: Path) -> str:
@@ -965,8 +1057,12 @@ def main() -> int:
                         help="remove the work directory before starting")
     parser.add_argument("--repro-check", action="store_true",
                         help="rebuild the profile-use variant in a second target dir and compare")
+    parser.add_argument("--self-test", action="store_true",
+                        help="run the harness unit tests (LLVM version parsing and profdata guard)")
     args = parser.parse_args()
 
+    if args.self_test:
+        return run_self_tests()
     if args.rounds < 1:
         parser.error("--rounds must be >= 1")
     if args.copies < 1 and args.corpus is None:
