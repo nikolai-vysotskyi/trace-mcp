@@ -110,6 +110,13 @@ export function buildSearchCacheKey(parts: {
   offset: number;
   mode: string;
 }): string {
+  // FTS5's default unicode61 tokenizer folds ASCII case and treats runs of
+  // whitespace identically, so `User  Controller ` and `user controller`
+  // produce the same ranked rows. Normalising the query the same way turns
+  // formatting-only variations into cache hits instead of duplicate DB
+  // scans; mode/filters/limit/offset still distinguish semantically
+  // different requests.
+  const normalizedQuery = parts.query.trim().replace(/\s+/g, ' ').toLowerCase();
   // Stable JSON: sort filter keys so {a:1,b:2} == {b:2,a:1}
   const sortedFilters: Record<string, unknown> = {};
   if (parts.filters) {
@@ -119,7 +126,7 @@ export function buildSearchCacheKey(parts: {
     }
   }
   return JSON.stringify({
-    q: parts.query,
+    q: normalizedQuery,
     f: sortedFilters,
     l: parts.limit,
     o: parts.offset,

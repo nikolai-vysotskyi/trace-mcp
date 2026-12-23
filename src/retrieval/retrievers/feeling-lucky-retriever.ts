@@ -83,16 +83,28 @@ export type RouteMatchReason =
   | 'pascalcase'
   | 'snake_case'
   | 'screaming'
+  | 'kebab_case'
   | 'dotted_fqn'
+  | 'symbol_id'
+  | 'path_shaped'
   | 'phrase_fallback'
   | 'unmatched_token'
   | 'empty';
 
+const KNOWN_PATH_EXTENSIONS =
+  /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs|py|php|rb|go|rs|java|kt|kts|cs|c|cc|cpp|h|hpp|vue|svelte|astro|json|jsonc|ya?ml|toml|md|mdx|sql|html|css|scss|sh|bash|zsh|lua|dart|swift|scala|ex|exs|erl|hs|tf|proto|graphql|gql|xml|ini|cfg|env|lock)$/i;
+
 const SYMBOL_PATTERNS: Array<{ reason: RouteMatchReason; re: RegExp }> = [
+  // Full symbol id (`lang:path:line:col:name`) and file paths are direct
+  // lookups — FTS (lexical) is the right, cheaper channel; no embedding call.
+  { reason: 'symbol_id', re: /^[A-Za-z0-9_+-]+:\S+:\d+:\d+:\S+$/ },
+  { reason: 'path_shaped', re: /^[^\s]+(?:[\\/][^\s]*)+$/ },
+  { reason: 'path_shaped', re: KNOWN_PATH_EXTENSIONS },
   { reason: 'camelcase', re: /^[a-z][a-zA-Z0-9]*$/ },
   { reason: 'pascalcase', re: /^[A-Z][a-zA-Z0-9]*$/ },
   { reason: 'snake_case', re: /^[a-z][a-z0-9_]*$/ },
   { reason: 'screaming', re: /^[A-Z][A-Z0-9_]*$/ },
+  { reason: 'kebab_case', re: /^[a-z][a-z0-9]*(?:-[a-z0-9]+)+$/ },
   { reason: 'dotted_fqn', re: /^[a-zA-Z_$][\w$]*(\.[a-zA-Z_$][\w$]*)+$/ },
 ];
 
@@ -125,6 +137,8 @@ export function classifyQuery(text: string): 'lexical' | 'hybrid' | 'empty' {
 
 export class FeelingLuckyRetriever implements BaseRetriever<FeelingLuckyQuery, FeelingLuckyResult> {
   readonly name = 'feeling_lucky';
+  /** Requested top-K, captured in getContext and applied in getAnswer. */
+  private lastLimit: number | null = null;
 
   constructor(
     private readonly lexical: BaseRetriever<LexicalQuery, LexicalResult>,
@@ -140,6 +154,10 @@ export class FeelingLuckyRetriever implements BaseRetriever<FeelingLuckyQuery, F
     const text = (query.text ?? '').trim();
     const detail = classifyQueryDetailed(text);
     const route = detail.route === 'lexical' ? 'lexical' : 'hybrid';
+    this.lastLimit =
+      typeof query.limit === 'number' && Number.isFinite(query.limit) && query.limit > 0
+        ? Math.floor(query.limit)
+        : null;
 
     // Emit a one-shot routing event so production traffic feeds back
     // which heuristic branch fires for each shape. We intentionally
@@ -196,8 +214,9 @@ export class FeelingLuckyRetriever implements BaseRetriever<FeelingLuckyQuery, F
   }
 
   async getAnswer(results: FeelingLuckyResult[]): Promise<FeelingLuckyResult[]> {
-    // Delegate already capped; this is a pass-through.
-    return results.slice(0, DEFAULT_LIMIT);
+    // Delegate already capped to its own limit; this still enforces an
+    // explicit caller limit when the delegate is a stub or returns more.
+    return results.slice(0, this.lastLimit ?? DEFAULT_LIMIT);
   }
 }
 
