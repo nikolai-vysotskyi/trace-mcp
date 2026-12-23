@@ -221,6 +221,33 @@ Body `{project:string, path:string}`.
   and its nodes/edges cascade; cross-file edge resolution still uses the
   indexed symbol graph. Response and lock semantics match.
 
+### `GET/DELETE /api/projects/worktree`
+
+- `GET ?project=<worktree>` → `400 {"error":"Missing ?project= query param"}`
+  when absent; `200 {"is_linked_worktree":false}` for a main checkout / plain
+  directory; `404 {"error":"Canonical checkout \"<name>\" isn't registered
+  with this daemon."}` when the worktree's main checkout is not registered;
+  `503 {"error":"git could not compute the worktree delta"}` when git cannot
+  answer; otherwise `200` with `summarizeWorktreeDelta` (worktree/canonical
+  roots + HEADs, `modified`/`deleted`/`untracked` capped at 200, `total`,
+  `truncated`, `served_from`, optional `branch_index`, `note`). Delta is
+  cached for 2 s.
+- `DELETE ?project=<absolute worktree>` → `400 {"error":"Missing or relative
+  ?project= query param"}`; deletes only branch-index copies whose sidecar
+  names that worktree (never the canonical index) → `200 {"dropped":<n>}`.
+- The branch index manager copies the canonical SQLite DB (rusqlite online
+  backup), re-indexes the worktree delta with `index_paths`, reuses copies
+  after idle unload, rebuilds when `index_head_sha` changes, enforces
+  `max_loaded`/`max_snapshots`/`max_disk_mb`/`max_delta_files`, and GCs copies
+  whose worktree is gone. `POST /api/projects/reindex-file` for an
+  unregistered linked worktree routes to its copy (`204`), or answers
+  `202 {"status":"no_copy","reason":...,"path":...}`.
+- `serve-http` reads the global config `worktree_index` section (`enabled`
+  default `false`, `initial_wait_ms` 3000, `sync_wait_ms` 1000,
+  `idle_unload_minutes` 30, `max_loaded` 3, `max_snapshots` 8,
+  `max_disk_mb` 8192, `max_delta_files` 2000); `TRACE_MCP_WORKTREE_INDEX`
+  forces on/off.
+
 ### `GET/POST/PATCH/DELETE /api/clients`
 
 - `GET` → `200 {clients:[{id,name?,project,transport,connectedAt,lastSeen}]}`
@@ -317,7 +344,11 @@ Body `{project:string, path:string}`.
   - `?surface=full` — stdio-proxy marker (proxy applies its own preset
     client-side; the Rust slice serves all three builtin tools anyway);
   - `?preset=<name>` — stored verbatim (no preset/tool filtering in the slice);
-  - `?worktree=<path>` — stored verbatim; branch-index routing is post-MVP.
+  - `?worktree=<path>` — linked-worktree hint; when the global config
+    `worktree_index` section (or `TRACE_MCP_WORKTREE_INDEX=1`) enables the
+    branch index and the hint names a linked worktree of this canonical
+    checkout, index-scope tool calls are served from a branch copy of the
+    canonical index (falling back to canonical with `stale_on_branch` marks).
 - **Tools**: the existing `trace-mcp::Server` surface (`get_outline`,
   `get_symbol`, `search`) over the same `tools/list` / `tools/call` JSON-RPC
   handling as stdio; tool errors are `isError:true` payloads with
@@ -560,8 +591,8 @@ Body `{repoPath, project}`.
   tracked in `/api/clients` (`transport:"http"`).
 - **Not ported in WP-I**: the stdio→HTTP `StdioSession`/`ProxyBackend` router
   and `proxy-entry.ts` thin proxy (the Rust `trace serve --stdio` remains a
-  local in-process server). Tool preset filtering, worktree branch indexes,
-  and snapshot fast-path are post-MVP.
+  local in-process server). Tool preset filtering and snapshot fast-path are
+  post-MVP.
 
 ## Daemon CLI + supervision (implemented)
 
@@ -758,6 +789,10 @@ checkbox here and run the harness with `--fail-on-gaps` in review.
   add validation/upsert, delete cascade/FK detach/symlink alias, legacy
   topology pre-migration (`federated_repos`, `subprojects` without
   `project_root`) and the manager.remove scope parity case.
+- Integration (`trace-daemon/tests/worktree_index.rs`): real temporary git
+  main repo + linked worktree — worktree REST GET/DELETE, branch-index serving
+  of index-scope tools, `get_index_health` worktree summary, reindex-file
+  routing, canonical fallback `stale_on_branch` warnings, delta-limit refusal.
 - CLI e2e (`trace-cli/tests/serve_http.rs`): spawns the real `trace` binary —
   bind-host refusal, EADDRINUSE exit `2`, cwd auto-registration + MCP over
   HTTP + SIGTERM exit `0`, `$TRACE_MCP_DAEMON_PORT` and `serve --http` alias.

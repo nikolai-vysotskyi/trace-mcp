@@ -28,6 +28,8 @@ pub mod memory;
 pub mod registry;
 pub mod time;
 pub mod watcher;
+pub mod worktree_delta;
+pub mod worktree_index;
 
 mod api;
 mod daemon;

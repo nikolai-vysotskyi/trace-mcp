@@ -182,6 +182,8 @@ pub struct DaemonConfig {
     pub status_sentinels: bool,
     /// Maintenance loop wake cap (tests shrink this).
     pub maintenance_tick: Duration,
+    /// `worktree_index` of the global config (branch index for linked worktrees).
+    pub worktree_index: crate::worktree_index::WorktreeIndexSettings,
 }
 
 impl DaemonConfig {
@@ -218,6 +220,10 @@ impl DaemonConfig {
             heap_restart_mb: 0,
             status_sentinels: true,
             maintenance_tick: Duration::from_millis(250),
+            worktree_index: crate::worktree_index::resolve_worktree_index_settings(
+                None,
+                std::env::var("TRACE_MCP_WORKTREE_INDEX").ok().as_deref(),
+            ),
         }
     }
 }
@@ -392,8 +398,12 @@ pub struct Session {
     pub full_surface: bool,
     /// `?preset=<name>` — client preset hint recorded on the session.
     pub preset: Option<String>,
-    /// `?worktree=<path>` — linked-worktree hint (branch index post-MVP).
+    /// `?worktree=<path>` — linked-worktree hint (branch index).
     pub worktree: Option<String>,
+    /// Resolved linked-worktree route (feature on + linked worktree/hint).
+    pub(crate) worktree_route: Option<crate::worktree_delta::WorktreeLink>,
+    /// Canonical project index DB (copied for the branch index).
+    pub(crate) canonical_db: PathBuf,
     pub(crate) last_seen_ms: AtomicU64,
 }
 
@@ -652,6 +662,8 @@ pub(crate) struct State {
     last_vitals_ms: AtomicU64,
     last_heap_tick_ms: AtomicU64,
     last_orphan_sweep_ms: AtomicU64,
+    /// Branch-index manager for linked git worktrees.
+    pub(crate) worktree_index: Arc<crate::worktree_index::WorktreeIndexManager>,
 }
 
 struct ConnJob {
@@ -770,6 +782,11 @@ impl State {
             && config.heap_guard_interval > Duration::ZERO
             && thresholds.warn_mb != u64::MAX;
         let idle_exit_ms = config.idle_exit_timeout.as_millis() as u64;
+        let worktree_index = Arc::new(crate::worktree_index::WorktreeIndexManager::new(
+            config.worktree_index.clone(),
+            config.data_dir.join("index").join("worktrees"),
+            env!("CARGO_PKG_VERSION"),
+        ));
         Self {
             config,
             registry,
@@ -813,6 +830,7 @@ impl State {
             last_vitals_ms: AtomicU64::new(now_ms()),
             last_heap_tick_ms: AtomicU64::new(now_ms()),
             last_orphan_sweep_ms: AtomicU64::new(0),
+            worktree_index,
         }
     }
 
@@ -1257,6 +1275,10 @@ impl State {
             eprintln!("trace-daemon: sweeping stale MCP session {session_id}");
             self.close_session(&session_id, true);
         }
+        // Idle-unload branch-index copies and garbage-collect copies whose
+        // worktree is gone (mirrors TS WorktreeIndexManager timers).
+        self.worktree_index.sweep_idle();
+        self.worktree_index.gc();
     }
 
     // ── Resident-project runtime: activity, watchers, sentinels ──────────
@@ -2413,6 +2435,7 @@ impl State {
             // shutdown; tests only reach this with tiny fixtures.
             drop(bootstrap_handle);
         }
+        self.worktree_index.shutdown();
         // Release DB holders and drop resident runtimes.
         self.remove_all_sentinels();
         self.reindex_queues
