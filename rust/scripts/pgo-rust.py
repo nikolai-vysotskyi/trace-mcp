@@ -121,6 +121,10 @@ def llvm_major_from_version_text(text: str) -> str | None:
     if match:
         return match.group(1)
     match = re.search(r"version\s+(\d+)(?:\.\d+)*", text)
+    if match:
+        return match.group(1)
+    # `rustc -vV` stores the bare value (`23.1.5`) under `LLVM version:`.
+    match = re.match(r"\s*v?(\d+)(?:\.\d+)*", text)
     return match.group(1) if match else None
 
 
