@@ -134,9 +134,24 @@ fn open_project(state: &Arc<State>, project: &str) -> Result<ResolvedProject, Re
         }));
     }
     match Store::open(&runtime.db_path) {
-        Ok(store) => Ok(ResolvedProject { runtime, store }),
+        Ok(store) => {
+            // REST handlers are short-lived, read-mostly connections. The
+            // default Store profile is tuned for the indexer/write path (16 MiB
+            // page cache, 64 MiB mmap, in-memory temp tables); shrink it after
+            // open so per-request connections stay cheap to allocate and drop.
+            configure_rest_read_profile(&store)
+                .map_err(|error| ResolveFailure::Internal(error.to_string()))?;
+            Ok(ResolvedProject { runtime, store })
+        }
         Err(error) => Err(ResolveFailure::Internal(error.to_string())),
     }
+}
+
+const REST_READ_PROFILE_PRAGMAS: &str =
+    "PRAGMA cache_size = -4096; PRAGMA mmap_size = 0; PRAGMA temp_store = FILE;";
+
+fn configure_rest_read_profile(store: &Store) -> Result<(), rusqlite::Error> {
+    store.connection().execute_batch(REST_READ_PROFILE_PRAGMAS)
 }
 
 fn resolve_failure_response(
@@ -380,7 +395,9 @@ const EXPOSE_CACHED_HEADERS: &str =
 
 #[derive(Debug, Clone)]
 struct CacheEntry {
-    body: Vec<u8>,
+    // Shared so cache hits/clones only bump a refcount instead of copying the
+    // serialized response body.
+    body: Arc<Vec<u8>>,
     etag: String,
     content_type: String,
     status: u16,
@@ -390,6 +407,22 @@ struct CacheEntry {
     bytes: usize,
     scope: String,
     version: String,
+}
+
+fn scope_targets_project(scope: &str, project_root: &str) -> bool {
+    let target = scope
+        .split_once('|')
+        .map(|(_, target)| target)
+        .unwrap_or(scope)
+        .trim_end_matches('/');
+    let root = project_root.trim_end_matches('/');
+    if root.is_empty() {
+        return false;
+    }
+    target == root
+        || target
+            .strip_prefix(root)
+            .is_some_and(|rest| rest.starts_with('/'))
 }
 
 struct ResponseCache {
@@ -447,6 +480,11 @@ impl ResponseCache {
         }
         self.entries.push((key, entry));
     }
+
+    fn invalidate_project(&mut self, project_root: &str) {
+        self.entries
+            .retain(|(_, entry)| !scope_targets_project(&entry.scope, project_root));
+    }
 }
 
 fn rest_cache() -> &'static Mutex<ResponseCache> {
@@ -472,7 +510,7 @@ fn create_response_entry(
     let etag = build_response_etag(&body);
     let bytes = body.len();
     CacheEntry {
-        body,
+        body: Arc::new(body),
         etag,
         content_type: content_type.to_string(),
         status: 200,
@@ -515,7 +553,7 @@ fn send_cached_entry(request: &HttpRequest, entry: &CacheEntry, hit: bool) -> Ht
     } else {
         let mut r = HttpResponse::new(entry.status);
         r.set_header("Content-Type", &entry.content_type);
-        r.body = entry.body.clone();
+        r.body = entry.body.as_ref().clone();
         r
     };
     response.set_header("Cache-Control", "private, max-age=0, must-revalidate");
@@ -530,9 +568,81 @@ fn send_cached_entry(request: &HttpRequest, entry: &CacheEntry, hit: bool) -> Ht
 
 // ── Store change detector ────────────────────────────────────────────────
 
+const OBSERVER_CACHE_MAX_ENTRIES: usize = 32;
+
 struct VersionObserver {
     ino: u64,
     conn: Connection,
+}
+
+/// Bounded LRU of long-lived `PRAGMA data_version` observer connections.
+/// Every entry pins a file descriptor for its DB path, so stale paths are
+/// evicted (closing the connection) instead of accumulating forever.
+struct ObserverCache {
+    /// Insertion order == LRU order (oldest first); hits move to the tail.
+    entries: Vec<(PathBuf, VersionObserver)>,
+}
+
+impl ObserverCache {
+    fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+        }
+    }
+
+    fn data_version(&mut self, db_path: &Path, ino: u64) -> i64 {
+        if let Some(pos) = self.entries.iter().position(|(path, _)| path == db_path) {
+            let (path, observer) = self.entries.remove(pos);
+            if observer.ino == ino {
+                let dv = read_observer_data_version(&observer.conn);
+                self.entries.push((path, observer));
+                return dv;
+            }
+            // The DB file was replaced (new inode): keep `observer` out of the
+            // cache and let it drop at the end of this block, closing its fd
+            // before opening the replacement.
+        }
+        let observer = match Connection::open(db_path) {
+            Ok(conn) => conn,
+            Err(_) => return 0,
+        };
+        let dv = read_observer_data_version(&observer);
+        while self.entries.len() >= OBSERVER_CACHE_MAX_ENTRIES {
+            self.entries.remove(0);
+        }
+        self.entries.push((
+            db_path.to_path_buf(),
+            VersionObserver {
+                ino,
+                conn: observer,
+            },
+        ));
+        dv
+    }
+
+    fn clear(&mut self, db_path: &Path) {
+        self.entries.retain(|(path, _)| path != db_path);
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    #[cfg(test)]
+    fn contains(&self, db_path: &Path) -> bool {
+        self.entries.iter().any(|(path, _)| path == db_path)
+    }
+}
+
+fn read_observer_data_version(conn: &Connection) -> i64 {
+    conn.query_row("PRAGMA data_version", [], |row| row.get(0))
+        .unwrap_or(0)
+}
+
+fn observers() -> &'static Mutex<ObserverCache> {
+    static OBSERVERS: OnceLock<Mutex<ObserverCache>> = OnceLock::new();
+    OBSERVERS.get_or_init(|| Mutex::new(ObserverCache::new()))
 }
 
 fn file_inode(path: &Path) -> u64 {
@@ -563,32 +673,11 @@ fn compute_store_cache_version(db_path: &Path, store: &Store) -> Option<String> 
         .query_row("PRAGMA data_version", [], |row| row.get(0))
         .unwrap_or(0);
 
-    static OBSERVERS: OnceLock<Mutex<HashMap<PathBuf, VersionObserver>>> = OnceLock::new();
-    let observers = OBSERVERS.get_or_init(|| Mutex::new(HashMap::new()));
     let ino = file_inode(db_path);
-    let mut guard = observers.lock().unwrap_or_else(|e| e.into_inner());
-    let observer_dv = match guard.get(db_path) {
-        Some(observer) if observer.ino == ino => observer
-            .conn
-            .query_row("PRAGMA data_version", [], |row| row.get::<_, i64>(0))
-            .unwrap_or(0),
-        _ => match Connection::open(db_path) {
-            Ok(observer) => {
-                let dv = observer
-                    .query_row("PRAGMA data_version", [], |row| row.get::<_, i64>(0))
-                    .unwrap_or(0);
-                guard.insert(
-                    db_path.to_path_buf(),
-                    VersionObserver {
-                        ino,
-                        conn: observer,
-                    },
-                );
-                dv
-            }
-            Err(_) => 0,
-        },
-    };
+    let observer_dv = observers()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .data_version(db_path, ino);
     Some(format!("{total}:{fresh_data_version}:{observer_dv}"))
 }
 
@@ -903,6 +992,146 @@ fn graph_options(params: &GraphParams, include_bottlenecks: bool) -> GraphOption
     }
 }
 
+// ── Per-version graph result cache ───────────────────────────────────────
+
+const GRAPH_RESULT_CACHE_MAX_ENTRIES: usize = 8;
+const GRAPH_RESULT_CACHE_MAX_BYTES: usize = 64 * 1024 * 1024;
+
+struct GraphResultCacheEntry {
+    project_root: String,
+    version: String,
+    bytes: usize,
+    graph: Arc<GraphResult>,
+}
+
+fn graph_result_cache() -> &'static Mutex<Vec<(String, GraphResultCacheEntry)>> {
+    static CACHE: OnceLock<Mutex<Vec<(String, GraphResultCacheEntry)>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn graph_result_cache_key(project_root: &str, version: &str, opts: &GraphOptions) -> String {
+    let symbol_kinds = match &opts.symbol_kinds {
+        Some(kinds) => json!(kinds),
+        None => Value::Null,
+    };
+    format!(
+        "{}|{}|{}",
+        project_root.trim_end_matches('/'),
+        version,
+        Value::Array(vec![
+            json!(opts.scope),
+            json!(opts.depth),
+            json!(opts.granularity),
+            json!(opts.hide_isolated),
+            symbol_kinds,
+            json!(opts.max_files),
+            json!(opts.max_nodes),
+            json!(opts.include_bottlenecks),
+        ])
+    )
+}
+
+fn estimate_graph_bytes(graph: &GraphResult) -> usize {
+    let optional_len = |value: &Option<String>| value.as_deref().map_or(0, str::len);
+    let node_bytes: usize = graph
+        .nodes
+        .iter()
+        .map(|node| {
+            std::mem::size_of::<VizNode>()
+                + node.id.len()
+                + node.label.len()
+                + optional_len(&node.language)
+                + optional_len(&node.framework_role)
+        })
+        .sum();
+    let edge_bytes: usize = graph
+        .edges
+        .iter()
+        .map(|edge| {
+            std::mem::size_of::<VizEdge>()
+                + edge.source.len()
+                + edge.target.len()
+                + edge.edge_type.len()
+        })
+        .sum();
+    let community_bytes: usize = graph
+        .communities
+        .iter()
+        .map(|community| {
+            std::mem::size_of::<VizCommunity>() + community.label.len() + community.color.len()
+        })
+        .sum();
+    node_bytes + edge_bytes + community_bytes
+}
+
+fn get_cached_graph_result(key: &str) -> Option<Arc<GraphResult>> {
+    let mut guard = graph_result_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let pos = guard.iter().position(|(existing, _)| existing == key)?;
+    let (key, entry) = guard.remove(pos);
+    let graph = Arc::clone(&entry.graph);
+    guard.push((key, entry));
+    Some(graph)
+}
+
+fn set_cached_graph_result(
+    key: String,
+    project_root: &str,
+    version: &str,
+    graph: Arc<GraphResult>,
+) {
+    let bytes = estimate_graph_bytes(&graph);
+    if bytes > GRAPH_RESULT_CACHE_MAX_BYTES {
+        return;
+    }
+    let project_root = project_root.trim_end_matches('/');
+    let mut guard = graph_result_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    // A newer store version supersedes every cached graph shape for the project.
+    guard.retain(|(_, entry)| !(entry.project_root == project_root && entry.version != version));
+    if let Some(pos) = guard.iter().position(|(existing, _)| *existing == key) {
+        guard.remove(pos);
+    }
+    let total_bytes = |entries: &[(String, GraphResultCacheEntry)]| -> usize {
+        entries.iter().map(|(_, entry)| entry.bytes).sum()
+    };
+    while !guard.is_empty()
+        && (guard.len() + 1 > GRAPH_RESULT_CACHE_MAX_ENTRIES
+            || total_bytes(&guard) + bytes > GRAPH_RESULT_CACHE_MAX_BYTES)
+    {
+        guard.remove(0);
+    }
+    guard.push((
+        key,
+        GraphResultCacheEntry {
+            project_root: project_root.to_string(),
+            version: version.to_string(),
+            bytes,
+            graph,
+        },
+    ));
+}
+
+fn obtain_graph(
+    store: &Store,
+    project_root: &str,
+    version: Option<&str>,
+    opts: &GraphOptions,
+) -> Result<Arc<GraphResult>, String> {
+    let Some(version) = version else {
+        return build_graph_data(store, opts).map(Arc::new);
+    };
+    let key = graph_result_cache_key(project_root, version, opts);
+    if let Some(graph) = get_cached_graph_result(&key) {
+        return Ok(graph);
+    }
+    let graph = Arc::new(build_graph_data(store, opts)?);
+    set_cached_graph_result(key, project_root, version, Arc::clone(&graph));
+    Ok(graph)
+}
+
 #[derive(Serialize)]
 struct GraphPage {
     offset: i64,
@@ -913,9 +1142,9 @@ struct GraphPage {
 }
 
 #[derive(Serialize)]
-struct GraphPayload<'a> {
+struct GraphPayload<'a, E> {
     nodes: &'a [VizNode],
-    edges: &'a [VizEdge],
+    edges: E,
     communities: &'a [VizCommunity],
     #[serde(skip_serializing_if = "Option::is_none")]
     page: Option<GraphPage>,
@@ -955,13 +1184,14 @@ fn build_graph_json_body(graph: &GraphResult, params: &GraphParams) -> Vec<u8> {
     let (start_idx, end_idx) = js_slice_bounds(graph.nodes.len(), offset, end);
     let page_nodes = &graph.nodes[start_idx..end_idx];
     let page_ids: HashSet<&str> = page_nodes.iter().map(|node| node.id.as_str()).collect();
-    let page_edges: Vec<VizEdge> = graph
+    // Borrow edges from the cached graph instead of cloning every VizEdge in
+    // the page; serialization order and bytes stay identical.
+    let page_edges: Vec<&VizEdge> = graph
         .edges
         .iter()
         .filter(|edge| {
             page_ids.contains(edge.source.as_str()) && page_ids.contains(edge.target.as_str())
         })
-        .cloned()
         .collect();
     let page = GraphPage {
         offset,
@@ -972,7 +1202,7 @@ fn build_graph_json_body(graph: &GraphResult, params: &GraphParams) -> Vec<u8> {
     };
     let payload = GraphPayload {
         nodes: page_nodes,
-        edges: &page_edges,
+        edges: page_edges.as_slice(),
         communities: &graph.communities,
         page: Some(page),
     };
@@ -994,7 +1224,7 @@ fn handle_graph(state: &Arc<State>, request: &HttpRequest) -> HttpResponse {
         Err(failure) => return resolve_failure_response(failure, "Graph build failed", false),
     };
     let version = compute_store_cache_version(&resolved.runtime.db_path, &resolved.store);
-    let scope = format!("graph|{project}");
+    let scope = format!("graph|{}", resolved.runtime.root);
     let key = version
         .as_deref()
         .map(|version| graph_cache_key("graph", project, version, &params, &[]));
@@ -1009,9 +1239,12 @@ fn handle_graph(state: &Arc<State>, request: &HttpRequest) -> HttpResponse {
         }
     }
 
-    let built = build_graph_data(
+    let opts = graph_options(&params, params.include_bottlenecks);
+    let built = obtain_graph(
         &resolved.store,
-        &graph_options(&params, params.include_bottlenecks),
+        &resolved.runtime.root,
+        version.as_deref(),
+        &opts,
     );
     let graph = match built {
         Ok(graph) => graph,
@@ -1055,7 +1288,7 @@ fn handle_graph_html(state: &Arc<State>, request: &HttpRequest) -> HttpResponse 
     let embedded = request.query_param("embedded") == Some("true");
     let theme = request.query_param("theme").unwrap_or("dark");
     let version = compute_store_cache_version(&resolved.runtime.db_path, &resolved.store);
-    let scope = format!("graph-html|{project}");
+    let scope = format!("graph-html|{}", resolved.runtime.root);
     let key = version.as_deref().map(|version| {
         graph_cache_key(
             "graph-html",
@@ -1076,7 +1309,13 @@ fn handle_graph_html(state: &Arc<State>, request: &HttpRequest) -> HttpResponse 
         }
     }
 
-    let built = build_graph_data(&resolved.store, &graph_options(&params, false));
+    let opts = graph_options(&params, false);
+    let built = obtain_graph(
+        &resolved.store,
+        &resolved.runtime.root,
+        version.as_deref(),
+        &opts,
+    );
     let graph = match built {
         Ok(graph) => graph,
         Err(message) => {
@@ -1193,7 +1432,7 @@ fn handle_smells(state: &Arc<State>, request: &HttpRequest) -> HttpResponse {
         }
     };
     let version = compute_store_cache_version(&resolved.runtime.db_path, &resolved.store);
-    let scope = format!("smells|{project}");
+    let scope = format!("smells|{}", resolved.runtime.root);
     let key = version.as_deref().map(|version| {
         let key_params = json!([
             match &query.category {
@@ -1716,6 +1955,7 @@ fn handle_security(state: &Arc<State>, request: &HttpRequest) -> HttpResponse {
 // ── /api/projects/coverage ───────────────────────────────────────────────
 
 const COVERAGE_CACHE_TTL_MS: u64 = 60_000;
+const COVERAGE_CACHE_MAX_ENTRIES: usize = 64;
 
 struct CoverageCacheEntry {
     cached_at: u64,
@@ -1727,10 +1967,14 @@ fn coverage_cache() -> &'static Mutex<HashMap<String, CoverageCacheEntry>> {
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+fn coverage_entry_expired(entry: &CoverageCacheEntry, now: u64) -> bool {
+    now.saturating_sub(entry.cached_at) > COVERAGE_CACHE_TTL_MS
+}
+
 fn get_cached_coverage(project_root: &str, now: u64) -> Option<MergedCoverage> {
     let mut guard = coverage_cache().lock().unwrap_or_else(|e| e.into_inner());
     let entry = guard.get(project_root)?;
-    if now.saturating_sub(entry.cached_at) > COVERAGE_CACHE_TTL_MS {
+    if coverage_entry_expired(entry, now) {
         guard.remove(project_root);
         return None;
     }
@@ -1738,16 +1982,26 @@ fn get_cached_coverage(project_root: &str, now: u64) -> Option<MergedCoverage> {
 }
 
 fn set_cached_coverage(project_root: &str, data: &MergedCoverage, now: u64) {
-    coverage_cache()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(
-            project_root.to_string(),
-            CoverageCacheEntry {
-                cached_at: now,
-                data: data.clone(),
-            },
-        );
+    let mut guard = coverage_cache().lock().unwrap_or_else(|e| e.into_inner());
+    guard.retain(|_, entry| !coverage_entry_expired(entry, now));
+    guard.remove(project_root);
+    while guard.len() >= COVERAGE_CACHE_MAX_ENTRIES {
+        let Some(oldest) = guard
+            .iter()
+            .min_by_key(|(_, entry)| entry.cached_at)
+            .map(|(key, _)| key.clone())
+        else {
+            break;
+        };
+        guard.remove(&oldest);
+    }
+    guard.insert(
+        project_root.to_string(),
+        CoverageCacheEntry {
+            cached_at: now,
+            data: data.clone(),
+        },
+    );
 }
 
 #[derive(Serialize)]
@@ -1799,6 +2053,8 @@ fn handle_coverage(request: &HttpRequest) -> HttpResponse {
 
 const FULL_STATS_CACHE_TTL_MS: u64 = 30_000;
 const FULL_STATS_MAX_ENTRIES: usize = 32;
+const FULL_STATS_MAX_BYTES: usize = 8 * 1024 * 1024;
+const FULL_STATS_MAX_ENTRY_BYTES: usize = 4 * 1024 * 1024;
 const TOOLS_WINDOW_MS: i64 = 86_400_000;
 
 #[derive(Serialize)]
@@ -1934,12 +2190,18 @@ fn full_stats_cache() -> &'static Mutex<Vec<(String, FullStatsCacheEntry)>> {
     CACHE.get_or_init(|| Mutex::new(Vec::new()))
 }
 
+fn full_stats_total_bytes(entries: &[(String, FullStatsCacheEntry)]) -> usize {
+    entries.iter().map(|(_, entry)| entry.body.len()).sum()
+}
+
+fn purge_expired_full_stats(entries: &mut Vec<(String, FullStatsCacheEntry)>, now: u64) {
+    entries.retain(|(_, entry)| entry.expires_at > now);
+}
+
 fn get_cached_full_stats(project: &str, now: u64) -> Option<Vec<u8>> {
     let mut guard = full_stats_cache().lock().unwrap_or_else(|e| e.into_inner());
+    purge_expired_full_stats(&mut guard, now);
     let pos = guard.iter().position(|(key, _)| key == project)?;
-    if guard[pos].1.expires_at <= now {
-        return None;
-    }
     let (key, entry) = guard.remove(pos);
     let body = entry.body.clone();
     guard.push((key, entry));
@@ -1947,9 +2209,18 @@ fn get_cached_full_stats(project: &str, now: u64) -> Option<Vec<u8>> {
 }
 
 fn set_cached_full_stats(project: &str, body: &[u8], now: u64) {
+    if body.len() > FULL_STATS_MAX_ENTRY_BYTES || body.len() > FULL_STATS_MAX_BYTES {
+        return;
+    }
     let mut guard = full_stats_cache().lock().unwrap_or_else(|e| e.into_inner());
-    guard.retain(|(_, entry)| entry.expires_at > now);
-    while guard.len() >= FULL_STATS_MAX_ENTRIES {
+    purge_expired_full_stats(&mut guard, now);
+    if let Some(pos) = guard.iter().position(|(key, _)| key == project) {
+        guard.remove(pos);
+    }
+    while !guard.is_empty()
+        && (guard.len() + 1 > FULL_STATS_MAX_ENTRIES
+            || full_stats_total_bytes(&guard) + body.len() > FULL_STATS_MAX_BYTES)
+    {
         guard.remove(0);
     }
     guard.push((
@@ -2550,6 +2821,33 @@ fn handle_full_stats(state: &Arc<State>, request: &HttpRequest) -> HttpResponse 
     }
 }
 
+/// Drop every per-project analysis cache and observer connection for a root
+/// that is being removed (or unloaded). Called from the project-removal path;
+/// safe to call for an unknown root.
+pub(crate) fn clear_project_analysis_caches(project_root: &str, db_path: &Path) {
+    let root = project_root.trim_end_matches('/');
+    rest_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .invalidate_project(root);
+    graph_result_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .retain(|(_, entry)| entry.project_root != root);
+    coverage_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .retain(|key, _| key.trim_end_matches('/') != root);
+    full_stats_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .retain(|(key, _)| key.trim_end_matches('/') != root);
+    observers()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear(db_path);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2662,5 +2960,234 @@ mod tests {
         assert_eq!(parse_clamped_limit(Some("abc"), 500, 2000), 500);
         assert_eq!(parse_clamped_limit(Some("-5"), 500, 2000), 0);
         assert_eq!(parse_clamped_limit(Some("99999"), 500, 2000), 2000);
+    }
+
+    #[test]
+    fn rest_read_profile_shrinks_cache_mapping_and_temp_store() {
+        let tmp = trace_testkit::TempDir::new("rest-read-profile");
+        let store = Store::open(tmp.path().join("profile.db")).unwrap();
+        configure_rest_read_profile(&store).unwrap();
+        let conn = store.connection();
+        let cache_size: i64 = conn
+            .query_row("PRAGMA cache_size", [], |row| row.get(0))
+            .unwrap();
+        let mmap_size: i64 = conn
+            .query_row("PRAGMA mmap_size", [], |row| row.get(0))
+            .unwrap();
+        let temp_store: i64 = conn
+            .query_row("PRAGMA temp_store", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(cache_size, -4096);
+        assert_eq!(mmap_size, 0);
+        assert_eq!(temp_store, 1);
+    }
+
+    #[test]
+    fn response_cache_invalidates_removed_project_scopes() {
+        let mut cache = ResponseCache::new();
+        let now = 10_000u64;
+        let make = |scope: &str| {
+            create_response_entry(
+                vec![b'x'; 4],
+                "application/json",
+                Vec::new(),
+                scope,
+                "v1",
+                60_000,
+                now,
+            )
+        };
+        cache.set("keep".into(), make("graph|/projects/keep"), now);
+        cache.set("remove".into(), make("graph|/projects/removed"), now);
+        cache.set(
+            "remove-child".into(),
+            make("smells|/projects/removed/pkg"),
+            now,
+        );
+        cache.set(
+            "prefix-sibling".into(),
+            make("graph|/projects/removed-other"),
+            now,
+        );
+
+        cache.invalidate_project("/projects/removed/");
+
+        assert!(cache.get("keep", now + 1).is_some());
+        assert!(cache.get("prefix-sibling", now + 1).is_some());
+        assert!(cache.get("remove", now + 1).is_none());
+        assert!(cache.get("remove-child", now + 1).is_none());
+    }
+
+    #[test]
+    fn observer_cache_bounds_lru_and_clears_connections() {
+        let tmp = trace_testkit::TempDir::new("observer-lru");
+        let dir = tmp.path();
+        let paths: Vec<PathBuf> = (0..OBSERVER_CACHE_MAX_ENTRIES + 8)
+            .map(|index| dir.join(format!("obs-{index}.db")))
+            .collect();
+        let mut cache = ObserverCache::new();
+        for (index, path) in paths.iter().enumerate() {
+            cache.data_version(path, index as u64 + 1);
+            assert!(cache.len() <= OBSERVER_CACHE_MAX_ENTRIES);
+        }
+        assert_eq!(cache.len(), OBSERVER_CACHE_MAX_ENTRIES);
+        let first_kept_index = paths.len() - OBSERVER_CACHE_MAX_ENTRIES;
+        assert!(!cache.contains(&paths[0]));
+        assert!(cache.contains(&paths[first_kept_index]));
+        assert!(cache.contains(paths.last().unwrap()));
+
+        let oldest_kept = &paths[first_kept_index];
+        cache.data_version(oldest_kept, OBSERVER_CACHE_MAX_ENTRIES as u64 + 1);
+        let extra = dir.join("obs-extra.db");
+        cache.data_version(&extra, 999);
+        assert_eq!(cache.len(), OBSERVER_CACHE_MAX_ENTRIES);
+        assert!(cache.contains(oldest_kept));
+        assert!(!cache.contains(&paths[first_kept_index + 1]));
+        assert!(cache.contains(&extra));
+
+        let before_replace = cache.len();
+        cache.data_version(oldest_kept, 42);
+        assert_eq!(cache.len(), before_replace);
+
+        cache.clear(&extra);
+        assert!(!cache.contains(&extra));
+        assert_eq!(cache.len(), OBSERVER_CACHE_MAX_ENTRIES - 1);
+    }
+
+    fn empty_coverage() -> MergedCoverage {
+        MergedCoverage {
+            coverage: CoverageSummary {
+                total_significant: 0,
+                covered: 0,
+                coverage_pct: 100,
+            },
+            gaps: Vec::new(),
+            unknown: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn analysis_caches_prune_bound_and_clear_for_removed_root() {
+        // ── coverage cache: prune expired on insert + cap at 64 oldest-out ──
+        let cov_base = "/__trace_test_cov__";
+        let now = 5_000_000u64;
+        let expired_key = format!("{cov_base}/expired");
+        let live_key = format!("{cov_base}/live");
+        {
+            let mut guard = coverage_cache().lock().unwrap();
+            guard.insert(
+                expired_key.clone(),
+                CoverageCacheEntry {
+                    cached_at: now - COVERAGE_CACHE_TTL_MS - 1,
+                    data: empty_coverage(),
+                },
+            );
+            guard.insert(
+                live_key.clone(),
+                CoverageCacheEntry {
+                    cached_at: now,
+                    data: empty_coverage(),
+                },
+            );
+        }
+        let fresh_key = format!("{cov_base}/fresh");
+        set_cached_coverage(&fresh_key, &empty_coverage(), now);
+        {
+            let guard = coverage_cache().lock().unwrap();
+            assert!(!guard.contains_key(&expired_key));
+            assert!(guard.contains_key(&live_key));
+            assert!(guard.contains_key(&fresh_key));
+        }
+        for offset in 0..(COVERAGE_CACHE_MAX_ENTRIES as u64 + 8) {
+            set_cached_coverage(
+                &format!("{cov_base}/cap-{offset}"),
+                &empty_coverage(),
+                now + offset + 10,
+            );
+        }
+        {
+            let guard = coverage_cache().lock().unwrap();
+            let cap_count = guard
+                .keys()
+                .filter(|key| key.starts_with(&format!("{cov_base}/cap-")))
+                .count();
+            assert!(cap_count <= COVERAGE_CACHE_MAX_ENTRIES);
+            assert!(!guard.contains_key(&format!("{cov_base}/cap-0")));
+            assert!(guard.contains_key(&format!(
+                "{cov_base}/cap-{}",
+                COVERAGE_CACHE_MAX_ENTRIES + 7
+            )));
+        }
+        coverage_cache()
+            .lock()
+            .unwrap()
+            .retain(|key, _| !key.starts_with(cov_base));
+
+        // ── full-stats cache: total-byte and per-entry caps ──
+        let fs_base = "/__trace_test_full_stats__";
+        let big = vec![b'a'; 3 * 1024 * 1024];
+        set_cached_full_stats(&format!("{fs_base}/a"), &big, now);
+        set_cached_full_stats(&format!("{fs_base}/b"), &big, now + 1);
+        set_cached_full_stats(&format!("{fs_base}/c"), &big, now + 2);
+        assert!(get_cached_full_stats(&format!("{fs_base}/a"), now + 3).is_none());
+        assert!(get_cached_full_stats(&format!("{fs_base}/b"), now + 3).is_some());
+        assert!(get_cached_full_stats(&format!("{fs_base}/c"), now + 3).is_some());
+        assert!(
+            full_stats_total_bytes(&full_stats_cache().lock().unwrap()) <= FULL_STATS_MAX_BYTES
+        );
+        let too_big = vec![0u8; FULL_STATS_MAX_ENTRY_BYTES + 1];
+        set_cached_full_stats(&format!("{fs_base}/too_big"), &too_big, now + 4);
+        assert!(get_cached_full_stats(&format!("{fs_base}/too_big"), now + 5).is_none());
+        full_stats_cache()
+            .lock()
+            .unwrap()
+            .retain(|(key, _)| !key.starts_with(fs_base));
+
+        // ── clear_project_analysis_caches drops every per-project cache ──
+        let tmp = trace_testkit::TempDir::new("clear-analysis-caches");
+        let root = "/__trace_test_clear__/project";
+        let db_path = tmp.path().join("project.db");
+        let rest_key = "graph|__trace_test_clear__|v1".to_string();
+        rest_cache().lock().unwrap().set(
+            rest_key.clone(),
+            create_response_entry(
+                vec![b'z'; 8],
+                "application/json",
+                Vec::new(),
+                &format!("graph|{root}"),
+                "v1",
+                60_000,
+                now,
+            ),
+            now,
+        );
+        set_cached_coverage(root, &empty_coverage(), now);
+        set_cached_full_stats(root, b"{}", now);
+        let graph_key = graph_result_cache_key(root, "v1", &GraphOptions::default());
+        let graph = Arc::new(GraphResult {
+            nodes: Vec::new(),
+            edges: Vec::new(),
+            communities: Vec::new(),
+        });
+        set_cached_graph_result(graph_key.clone(), root, "v1", graph);
+        assert!(get_cached_graph_result(&graph_key).is_some());
+        observers().lock().unwrap().data_version(&db_path, 7);
+        assert!(observers().lock().unwrap().contains(&db_path));
+
+        clear_project_analysis_caches(root, &db_path);
+
+        assert!(rest_cache()
+            .lock()
+            .unwrap()
+            .get(&rest_key, now + 1)
+            .is_none());
+        assert!(!coverage_cache().lock().unwrap().contains_key(root));
+        assert!(!full_stats_cache()
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(key, _)| key == root));
+        assert!(get_cached_graph_result(&graph_key).is_none());
+        assert!(!observers().lock().unwrap().contains(&db_path));
     }
 }

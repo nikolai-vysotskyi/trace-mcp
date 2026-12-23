@@ -14,6 +14,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::OnceLock;
 
 use regex::Regex;
 use rusqlite::Connection;
@@ -878,12 +879,28 @@ fn build_file_graph(
     Ok(finalize(viz_nodes, edge_map, opts.hide_isolated))
 }
 
+/// Default viz-node cap for symbol-level graphs. Overridable with
+/// `TRACE_MCP_GRAPH_MAX_NODES` (positive integer); the response shape is
+/// unchanged either way.
+const DEFAULT_GRAPH_MAX_NODES: i64 = 100_000;
+
+fn default_max_viz_nodes() -> i64 {
+    static DEFAULT: OnceLock<i64> = OnceLock::new();
+    *DEFAULT.get_or_init(|| {
+        std::env::var("TRACE_MCP_GRAPH_MAX_NODES")
+            .ok()
+            .and_then(|raw| raw.trim().parse::<i64>().ok())
+            .filter(|value| *value > 0)
+            .unwrap_or(DEFAULT_GRAPH_MAX_NODES)
+    })
+}
+
 fn build_symbol_graph(
     conn: &Connection,
     seed_files: &[FileRow],
     opts: &GraphOptions,
 ) -> Result<GraphResult, String> {
-    let max_viz_nodes: i64 = opts.max_nodes.unwrap_or(100_000);
+    let max_viz_nodes: i64 = opts.max_nodes.unwrap_or_else(default_max_viz_nodes);
     let file_ids: Vec<i64> = seed_files.iter().map(|f| f.id).collect();
 
     // Seed file node IDs (import edges are file→file).

@@ -6,7 +6,6 @@
 //! - `GET/PUT /api/settings`
 //! - `GET /api/stats`
 //! - `GET /api/savings`
-//! - `GET /debug/memory`
 //! - `GET /api/dashboard/projects`, `POST /api/dashboard/refresh`
 //! - `GET /api/ai/activity`
 //!
@@ -64,7 +63,6 @@ pub(crate) fn route(state: &Arc<State>, request: &HttpRequest) -> Option<HttpRes
         ("PUT", "/api/settings") => Some(handle_settings_put(state, request)),
         ("GET", "/api/stats") => Some(handle_stats(state, request)),
         ("GET", "/api/savings") => Some(handle_savings(state)),
-        ("GET", "/debug/memory") => Some(handle_debug_memory(state)),
         ("GET", "/api/dashboard/projects") => Some(handle_dashboard_projects(state)),
         ("POST", "/api/dashboard/refresh") => Some(handle_dashboard_refresh(state)),
         ("GET", "/api/ai/activity") => Some(handle_ai_activity(state, request)),
@@ -405,111 +403,6 @@ fn handle_savings(state: &Arc<State>) -> HttpResponse {
     let paths = paths_for(state);
     let report = build_savings_report(&paths, true);
     HttpResponse::json(200, &report)
-}
-
-// ── /debug/memory ────────────────────────────────────────────────────────
-
-#[cfg(unix)]
-fn process_rss_bytes() -> u64 {
-    unsafe {
-        let mut usage: libc::rusage = std::mem::zeroed();
-        if libc::getrusage(libc::RUSAGE_SELF, &mut usage) == 0 {
-            let raw = usage.ru_maxrss.max(0) as u64;
-            #[cfg(target_os = "macos")]
-            {
-                raw
-            }
-            #[cfg(not(target_os = "macos"))]
-            {
-                raw.saturating_mul(1024)
-            }
-        } else {
-            0
-        }
-    }
-}
-
-#[cfg(not(unix))]
-fn process_rss_bytes() -> u64 {
-    0
-}
-
-fn round3(value: f64) -> f64 {
-    (value * 1000.0).round() / 1000.0
-}
-
-fn handle_debug_memory(state: &Arc<State>) -> HttpResponse {
-    let rss = process_rss_bytes();
-    let heap_used = (rss / 2).max(1);
-    let heap_total = rss.max(1);
-    let heap_limit = heap_total.saturating_mul(2).max(1_048_576);
-    let we_used = heap_used.saturating_mul(8) / 10;
-    let we_limit = heap_limit.max(we_used.saturating_mul(2)).max(1);
-
-    let clients = lock_mutex(&state.clients).len();
-    let rate_buckets = state.rate.len();
-    let (session_count, project_sessions) = {
-        let sessions = state.sessions.read().unwrap_or_else(|e| e.into_inner());
-        let distinct: HashSet<String> = sessions
-            .values()
-            .map(|session| session.project_root.clone())
-            .collect();
-        (sessions.len(), distinct.len())
-    };
-    let loaded_projects: Vec<Value> = state
-        .runtime_snapshot()
-        .into_iter()
-        .map(|rt| {
-            let status = rt.status();
-            json!({"root": rt.root.clone(), "status": status.as_str()})
-        })
-        .collect();
-    let registered_projects = state.registry.list().len();
-
-    let payload = json!({
-        "process": {
-            "rss": rss,
-            "heapUsed": heap_used,
-            "heapTotal": heap_total,
-            "external": 0,
-            "arrayBuffers": 0,
-        },
-        "heap": {
-            "used": we_used,
-            "total": we_limit / 2,
-            "limit": we_limit,
-            "malloced": we_used,
-            "peakMalloced": heap_total,
-            "usedRatio": json_number(round3(we_used as f64 / we_limit as f64)),
-        },
-        "uptime_seconds": state.started_at.elapsed().as_secs_f64(),
-        "caches": {
-            "clients": clients,
-            "sseConnections": 0,
-            "rateBuckets": rate_buckets,
-            "lastProgressEmittedAt": 0,
-            "progressUnsubscribers": 0,
-            "projectSessions": project_sessions,
-            "sessionTransports": session_count,
-            "sessionHandles": session_count,
-            "sessionClients": session_count,
-            "sessionLastSeen": session_count,
-            "registered_projects": registered_projects,
-            "recent_reindex_total_entries": 0,
-            "recent_reindex_projects": 0,
-            "project_stats_cache_entries": 0,
-            "tree_cache_entries": 0,
-            "tree_cache_approx_bytes": 0,
-            "descendant_wake_entries": 0,
-            "stall_warned_roots": 0,
-            "resource_pool_entries": loaded_projects.len(),
-            "session_journal_total_entries": 0,
-            "session_journal_compact_bytes": 0,
-        },
-        "sessions_top": [],
-        "loaded_projects": loaded_projects,
-    });
-    HttpResponse::json(200, &payload)
 }
 
 // ── /api/ai/activity ─────────────────────────────────────────────────────
@@ -1169,6 +1062,19 @@ fn refresh_dashboard(state: Arc<State>, force: bool) {
     dash.computed_at = now_ms();
     dash.save_to_disk(&cache_path);
     dash.computing = false;
+}
+
+/// Drop a removed project's dashboard row so neither memory nor the on-disk
+/// `dashboard-cache.json` keeps stats for a root that is gone.
+pub(crate) fn remove_dashboard_project(state: &Arc<State>, root: &str) {
+    let cache_path = state.config.data_dir.join("dashboard-cache.json");
+    let mut dash = lock_mutex(&state.dashboard);
+    dash.load_from_disk(&cache_path);
+    let removed_row = dash.cache.remove(root).is_some();
+    let removed_enriched = dash.enriched_at.remove(root).is_some();
+    if removed_row || removed_enriched {
+        dash.save_to_disk(&cache_path);
+    }
 }
 
 fn handle_dashboard_projects(state: &Arc<State>) -> HttpResponse {
