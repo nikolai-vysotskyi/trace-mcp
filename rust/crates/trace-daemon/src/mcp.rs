@@ -563,6 +563,19 @@ fn handle_mcp_post(state: &Arc<State>, request: &HttpRequest) -> HttpResponse {
             let server = session.server.lock().unwrap_or_else(|e| e.into_inner());
             server.write_message_response(&parsed, &mut response_json, text_buf)
         });
+        if has_response && parsed.get("method").and_then(Value::as_str) == Some("tools/call") {
+            let success = serde_json::from_slice::<Value>(&response_json)
+                .map(|value| {
+                    value.get("error").is_none()
+                        && value
+                            .get("result")
+                            .and_then(|result| result.get("isError"))
+                            .and_then(Value::as_bool)
+                            != Some(true)
+                })
+                .unwrap_or(false);
+            state.record_tool_call(&session.project_root, success);
+        }
         return if has_response {
             mcp_success_response_wire(response_json, request, None)
         } else {
@@ -765,6 +778,8 @@ fn create_session(
         "clientId": client_id,
         "project": project_root,
     }));
+    state.poke_activity(Some(&project_root));
+    state.sync_sentinel_sessions(&project_root);
     session
 }
 

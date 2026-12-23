@@ -31,17 +31,20 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use trace_core::{normalize_abs, project_hash};
-use trace_index::{index_repository, IndexOptions};
+use trace_index::{index_paths, index_repository, IndexOptions};
 use trace_mcp::Server;
 
 use crate::events::EventBus;
 use crate::http::{self, HttpRequest, HttpResponse};
+use crate::idle::{self, IdleMonitor, OverCapLatch, ReindexQueue, StallWarnLatch, StatusSentinel};
 use crate::locks::{
     acquire_lock, announce_db_holder, write_daemon_pid_file, DaemonPidFile, DbHolderGuard,
 };
 use crate::mcp;
+use crate::memory::{self, HeapGuard, HeapGuardAction};
 use crate::registry::{db_path_for, has_root_markers, is_dangerous_root, RegistryStore};
 use crate::time::{iso8601_now, now_ms};
+use crate::watcher::{self, FileWatcher, WatchOptions};
 
 /// Default daemon port (`DEFAULT_DAEMON_PORT` in `src/global.ts`).
 pub const DEFAULT_DAEMON_PORT: u16 = 3741;
@@ -149,10 +152,41 @@ pub struct DaemonConfig {
     /// How long `DELETE /api/projects` waits for an in-flight load/reindex
     /// before answering `503` (default 2 s, matching the TS stop drain).
     pub reindex_drain_timeout: Duration,
+    /// Watch resident projects for filesystem changes (polling watcher).
+    pub watch_enabled: bool,
+    /// Debounce window for coalesced watcher change batches (ms).
+    pub watch_debounce_ms: u64,
+    /// Polling scan cadence for the snapshot watcher (ms).
+    pub watch_poll_interval_ms: u64,
+    /// Eager-load cap and steady-state LRU ceiling (0 = unlimited).
+    pub eager_load_projects: usize,
+    /// Project idle-unload TTL in minutes (0 disables the TTL rule).
+    pub project_idle_unload_minutes: u64,
+    /// Idle-unload sweep cadence (default 5 minutes).
+    pub idle_sweep_interval: Duration,
+    /// Self-exit after this long with no clients/sessions/activity
+    /// (0 disables, default 15 minutes; disabled under launchd supervision).
+    pub idle_exit_timeout: Duration,
+    /// Vitals breadcrumb cadence (0 disables, default 60 s).
+    pub vitals_interval: Duration,
+    /// Heap-pressure guard interval (0 or `heap_guard_enabled=false` disables).
+    pub heap_guard_interval: Duration,
+    /// Enable the heap-pressure guard (env `TRACE_MCP_HEAP_GUARD=0` disables).
+    pub heap_guard_enabled: bool,
+    /// Heap ceiling in MB used to resolve default warn/restart thresholds.
+    pub heap_limit_mb: u64,
+    /// Absolute warn/restart overrides in MB (0 = resolve from env/defaults).
+    pub heap_warn_mb: u64,
+    pub heap_restart_mb: u64,
+    /// Write `status/` heartbeat sentinels for resident projects.
+    pub status_sentinels: bool,
+    /// Maintenance loop wake cap (tests shrink this).
+    pub maintenance_tick: Duration,
 }
 
 impl DaemonConfig {
     pub fn new(data_dir: impl Into<PathBuf>) -> Self {
+        let managed_by_launchd = std::env::var("TRACE_MCP_MANAGED_BY").as_deref() == Ok("launchd");
         Self {
             data_dir: normalize_abs(&data_dir.into()),
             host: "127.0.0.1".to_string(),
@@ -165,6 +199,25 @@ impl DaemonConfig {
             session_idle_ttl: Duration::from_secs(60 * 60),
             session_sweep_interval: Duration::from_secs(5 * 60),
             reindex_drain_timeout: Duration::from_secs(2),
+            watch_enabled: true,
+            watch_debounce_ms: watcher::DEFAULT_DEBOUNCE_MS,
+            watch_poll_interval_ms: watcher::DEFAULT_POLL_INTERVAL_MS,
+            eager_load_projects: 8,
+            project_idle_unload_minutes: 30,
+            idle_sweep_interval: Duration::from_secs(5 * 60),
+            idle_exit_timeout: if managed_by_launchd {
+                Duration::ZERO
+            } else {
+                Duration::from_secs(15 * 60)
+            },
+            vitals_interval: Duration::from_secs(60),
+            heap_guard_interval: Duration::from_secs(60),
+            heap_guard_enabled: true,
+            heap_limit_mb: memory::DEFAULT_HEAP_LIMIT_MB,
+            heap_warn_mb: 0,
+            heap_restart_mb: 0,
+            status_sentinels: true,
+            maintenance_tick: Duration::from_millis(250),
         }
     }
 }
@@ -215,6 +268,12 @@ pub struct ProjectRuntime {
     /// Bumped on every status transition so retry callers can tell whether
     /// another caller already performed the load attempt.
     revision: AtomicU64,
+    /// Epoch ms of the last request/watcher touch routed to this project
+    /// (drives the idle-unload sweep).
+    last_accessed_ms: AtomicU64,
+    /// Epoch ms the project entered `starting`/`indexing` (0 = not busy);
+    /// drives the stalled-indexing warn latch.
+    indexing_started_ms: AtomicU64,
 }
 
 impl ProjectRuntime {
@@ -227,6 +286,8 @@ impl ProjectRuntime {
             reindex_gate: Mutex::new(()),
             holder: Mutex::new(None),
             revision: AtomicU64::new(0),
+            last_accessed_ms: AtomicU64::new(now_ms()),
+            indexing_started_ms: AtomicU64::new(now_ms()),
         }
     }
 
@@ -244,9 +305,38 @@ impl ProjectRuntime {
 
     pub(crate) fn set_status(&self, status: ProjectStatus) {
         let mut guard = self.status.lock().unwrap_or_else(|e| e.into_inner());
+        match &status {
+            ProjectStatus::Starting | ProjectStatus::Indexing => {
+                // Arm the stall clock on entering a busy state.
+                self.indexing_started_ms
+                    .store(now_ms().max(1), Ordering::SeqCst);
+            }
+            ProjectStatus::Ready | ProjectStatus::Error(_) => {
+                self.indexing_started_ms.store(0, Ordering::SeqCst);
+            }
+        }
         *guard = status;
         self.revision.fetch_add(1, Ordering::SeqCst);
         self.status_cv.notify_all();
+    }
+
+    /// Record a request/watcher touch, resetting the idle-unload clock.
+    pub fn touch_activity(&self) {
+        self.last_accessed_ms.store(now_ms(), Ordering::SeqCst);
+    }
+
+    pub fn last_accessed_ms(&self) -> u64 {
+        self.last_accessed_ms.load(Ordering::SeqCst)
+    }
+
+    /// Epoch ms when the project entered `starting`/`indexing`, if busy.
+    pub fn indexing_started_ms(&self) -> Option<u64> {
+        let value = self.indexing_started_ms.load(Ordering::SeqCst);
+        if value == 0 {
+            None
+        } else {
+            Some(value)
+        }
     }
 
     /// Wait until the project leaves `starting`/`indexing` (or shutdown starts).
@@ -491,6 +581,11 @@ impl RateLimiter {
     fn bucket_count(&self) -> usize {
         self.buckets.lock().unwrap_or_else(|e| e.into_inner()).len()
     }
+
+    /// Number of live rate-limit buckets (diagnostics / memory report).
+    pub(crate) fn len(&self) -> usize {
+        self.buckets.lock().unwrap_or_else(|e| e.into_inner()).len()
+    }
 }
 
 #[cfg(test)]
@@ -532,6 +627,31 @@ pub(crate) struct State {
     /// Shutdown wake pipe so the accept loop and SSE readers sleep instead of
     /// polling while the daemon is idle.
     wake: ShutdownWake,
+    /// Resident project watchers keyed by root.
+    watchers: Mutex<HashMap<String, FileWatcher>>,
+    /// Per-resident-project status sentinels (heartbeat).
+    sentinels: Mutex<HashMap<String, SentinelEntry>>,
+    /// Pending queued reindex-file batches keyed by root.
+    reindex_queues: Mutex<HashMap<String, ReindexDrain>>,
+    /// Last daemon-wide activity epoch ms (drives idle self-exit).
+    last_activity_ms: AtomicU64,
+    /// Over-ceiling warning latch for the idle sweep.
+    over_cap_latch: Mutex<OverCapLatch>,
+    /// Stalled-indexing warning latch.
+    stall_latch: Mutex<StallWarnLatch>,
+    /// Idle-exit monitor state.
+    idle_monitor: Mutex<IdleMonitor>,
+    /// Heap-pressure guard state.
+    heap_guard: Mutex<HeapGuard>,
+    heap_guard_enabled: bool,
+    /// Eligibility breakdown from the most recent idle sweep.
+    last_sweep_eligibility: Mutex<idle::SweepEligibility>,
+    /// Maintenance loop (vitals, heap guard, sentinels, idle sweep/exit).
+    maintenance_thread: Mutex<Option<JoinHandle<()>>>,
+    last_sweep_tick_ms: AtomicU64,
+    last_vitals_ms: AtomicU64,
+    last_heap_tick_ms: AtomicU64,
+    last_orphan_sweep_ms: AtomicU64,
 }
 
 struct ConnJob {
@@ -544,6 +664,18 @@ struct ConnPoolState {
     queue: VecDeque<ConnJob>,
     idle: usize,
     workers: usize,
+}
+
+/// One resident project's heartbeat sentinel and its last flush time.
+struct SentinelEntry {
+    sentinel: StatusSentinel,
+    last_flush_ms: u64,
+}
+
+/// Per-project queued reindex-file state.
+struct ReindexDrain {
+    queue: ReindexQueue,
+    draining: bool,
 }
 
 struct ConnPool {
@@ -622,6 +754,22 @@ impl State {
         local_addr: SocketAddr,
         daemon_pid: Option<DaemonPidFile>,
     ) -> Self {
+        let (mut thresholds, env_enabled) =
+            memory::resolve_heap_thresholds(|key| std::env::var(key).ok(), config.heap_limit_mb);
+        if config.heap_warn_mb > 0 {
+            thresholds.warn_mb = config.heap_warn_mb;
+        }
+        if config.heap_restart_mb > 0 {
+            thresholds.restart_mb = config.heap_restart_mb;
+        }
+        thresholds.restart_mb = thresholds
+            .restart_mb
+            .max(thresholds.warn_mb.saturating_add(1));
+        let heap_guard_enabled = config.heap_guard_enabled
+            && env_enabled
+            && config.heap_guard_interval > Duration::ZERO
+            && thresholds.warn_mb != u64::MAX;
+        let idle_exit_ms = config.idle_exit_timeout.as_millis() as u64;
         Self {
             config,
             registry,
@@ -650,6 +798,21 @@ impl State {
                 cv: Condvar::new(),
             },
             wake: ShutdownWake::new(),
+            watchers: Mutex::new(HashMap::new()),
+            sentinels: Mutex::new(HashMap::new()),
+            reindex_queues: Mutex::new(HashMap::new()),
+            last_activity_ms: AtomicU64::new(now_ms()),
+            over_cap_latch: Mutex::new(OverCapLatch::default()),
+            stall_latch: Mutex::new(StallWarnLatch::default()),
+            idle_monitor: Mutex::new(IdleMonitor::new(idle_exit_ms)),
+            heap_guard: Mutex::new(HeapGuard::new(thresholds)),
+            heap_guard_enabled,
+            last_sweep_eligibility: Mutex::new(idle::SweepEligibility::default()),
+            maintenance_thread: Mutex::new(None),
+            last_sweep_tick_ms: AtomicU64::new(now_ms()),
+            last_vitals_ms: AtomicU64::new(now_ms()),
+            last_heap_tick_ms: AtomicU64::new(now_ms()),
+            last_orphan_sweep_ms: AtomicU64::new(0),
         }
     }
 
@@ -905,6 +1068,7 @@ impl State {
                 return;
             }
         };
+        let baseline = self.capture_watch_baseline(&runtime.root);
         let options = IndexOptions::new(&runtime.root, &runtime.db_path);
         match index_repository(&options) {
             Ok(report) => {
@@ -919,6 +1083,7 @@ impl State {
                 );
                 runtime.set_status(ProjectStatus::Ready);
                 self.broadcast_project_status(&runtime.root, "ready", None);
+                self.on_project_ready(&runtime.root, baseline);
             }
             Err(err) => {
                 let message = err.to_string();
@@ -1029,17 +1194,19 @@ impl State {
     pub(crate) fn close_session(&self, id: &str, broadcast: bool) -> Option<Arc<Session>> {
         let session = self.session_remove(id)?;
         let removed_client = self.clients_remove(&session.client_id);
+        let project = removed_client
+            .as_ref()
+            .map(|c| c.project.clone())
+            .unwrap_or_else(|| session.project_root.clone());
         if broadcast {
-            let project = removed_client
-                .as_ref()
-                .map(|c| c.project.clone())
-                .unwrap_or_else(|| session.project_root.clone());
             self.events.broadcast(&json!({
                 "type": "client_disconnect",
                 "clientId": session.client_id,
                 "project": project,
             }));
         }
+        self.poke_activity(Some(&project));
+        self.sync_sentinel_sessions(&project);
         Some(session)
     }
 
@@ -1090,6 +1257,949 @@ impl State {
             eprintln!("trace-daemon: sweeping stale MCP session {session_id}");
             self.close_session(&session_id, true);
         }
+    }
+
+    // ── Resident-project runtime: activity, watchers, sentinels ──────────
+
+    /// Number of live MCP sessions bound to `root` (the pin count that
+    /// exempts a project from idle unload).
+    pub(crate) fn project_ref_count(&self, root: &str) -> usize {
+        let target = normalize_abs(Path::new(root));
+        self.sessions
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .filter(|session| {
+                session.project_root == root
+                    || normalize_abs(Path::new(&session.project_root)) == target
+            })
+            .count()
+    }
+
+    /// True while any client, MCP session, SSE subscriber or in-flight
+    /// request keeps the daemon busy (idle self-exit is suppressed).
+    pub(crate) fn is_busy(&self) -> bool {
+        let sessions = self
+            .sessions
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .len();
+        if sessions > 0 {
+            return true;
+        }
+        if !self.clients_list().is_empty() {
+            return true;
+        }
+        if self.events.subscriber_count() > 0 {
+            return true;
+        }
+        self.active.count.load(Ordering::SeqCst) > 0
+    }
+
+    /// Record request/session/watcher activity: bumps the daemon idle clock,
+    /// the per-project idle-unload clock (when `root` is given) and the idle
+    /// monitor.
+    pub(crate) fn poke_activity(&self, root: Option<&str>) {
+        let now = now_ms();
+        self.last_activity_ms.store(now, Ordering::SeqCst);
+        if let Some(root) = root {
+            if let Some(runtime) = self.runtime_by_root(root) {
+                runtime.touch_activity();
+            }
+        }
+        let busy = self.is_busy();
+        if let Ok(mut monitor) = self.idle_monitor.lock() {
+            monitor.on_activity(now, busy);
+        }
+    }
+
+    /// Effective heap ceiling in MB.
+    fn heap_limit_mb(&self) -> u64 {
+        if self.config.heap_limit_mb == 0 {
+            memory::DEFAULT_HEAP_LIMIT_MB
+        } else {
+            self.config.heap_limit_mb
+        }
+    }
+
+    /// Build the watcher options for `root`, including descendant-root
+    /// exclude globs so child projects are not double-indexed by a parent.
+    fn watch_options_for(&self, root: &str) -> WatchOptions {
+        let mut opts = WatchOptions {
+            debounce_ms: self.config.watch_debounce_ms.max(1),
+            poll_interval_ms: self.config.watch_poll_interval_ms.max(10),
+            ..WatchOptions::default()
+        };
+        // Exclude registered descendant roots from an ancestor's watcher so
+        // their files are not double-indexed (mirrors descendantExcludeGlobs).
+        let prefix = format!("{}/", root.trim_end_matches('/'));
+        let mut descendant_globs = Vec::new();
+        for entry_root in self.registry.roots() {
+            if entry_root != root {
+                if let Some(rel) = entry_root.strip_prefix(&prefix) {
+                    let rel = rel.trim_matches('/');
+                    if !rel.is_empty() {
+                        descendant_globs.push(format!("{rel}/**"));
+                    }
+                }
+            }
+        }
+        opts.descendant_exclude_globs = descendant_globs;
+        opts
+    }
+
+    /// Capture the watcher's baseline snapshot before indexing starts. Edits
+    /// made while the initial index runs are then seen by the watcher's first
+    /// poll instead of being adopted as the already-indexed snapshot. Returns
+    /// `None` when watching is disabled, the root is not a directory, or a
+    /// watcher is already running (nothing to seed).
+    pub(crate) fn capture_watch_baseline(
+        &self,
+        root: &str,
+    ) -> Option<HashMap<String, watcher::FileStamp>> {
+        if !self.config.watch_enabled || !Path::new(root).is_dir() {
+            return None;
+        }
+        if self
+            .watchers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(root)
+        {
+            return None;
+        }
+        let opts = self.watch_options_for(root);
+        watcher::snapshot_root(Path::new(root), &opts)
+    }
+
+    /// Start the polling watcher for a resident project (idempotent).
+    fn start_project_watch(
+        self: &Arc<Self>,
+        root: &str,
+        baseline: Option<HashMap<String, watcher::FileStamp>>,
+    ) {
+        if !self.config.watch_enabled || !Path::new(root).is_dir() {
+            return;
+        }
+        let mut watchers = self.watchers.lock().unwrap_or_else(|e| e.into_inner());
+        if watchers.contains_key(root) {
+            return;
+        }
+        let opts = self.watch_options_for(root);
+
+        let weak = Arc::downgrade(self);
+        let root_changes = root.to_string();
+        let on_changes: watcher::WatchCallback = Arc::new(move |paths| {
+            if let Some(state) = weak.upgrade() {
+                state.handle_watch_batch(&root_changes, &paths);
+            }
+        });
+        let weak = Arc::downgrade(self);
+        let root_deletes = root.to_string();
+        let on_deletes: watcher::WatchCallback = Arc::new(move |paths| {
+            if let Some(state) = weak.upgrade() {
+                state.handle_watch_batch(&root_deletes, &paths);
+            }
+        });
+        let weak = Arc::downgrade(self);
+        let root_rescan = root.to_string();
+        let on_rescan: watcher::RescanCallback = Arc::new(move || {
+            if let Some(state) = weak.upgrade() {
+                state.handle_watch_rescan(&root_rescan);
+            }
+        });
+        if let Some(watcher) = FileWatcher::start_with_baseline(
+            root.to_string(),
+            opts,
+            baseline,
+            on_changes,
+            Some(on_deletes),
+            Some(on_rescan),
+        ) {
+            watchers.insert(root.to_string(), watcher);
+        }
+    }
+
+    /// Attach resident-project services once a project reaches `ready`:
+    /// start its filesystem watcher (idempotent) and heartbeat sentinel.
+    /// `baseline` is the snapshot captured before this project's index run
+    /// (seeds a new watcher so edits during indexing are not missed).
+    pub(crate) fn on_project_ready(
+        self: &Arc<Self>,
+        root: &str,
+        baseline: Option<HashMap<String, watcher::FileStamp>>,
+    ) {
+        let Some(runtime) = self.runtime_by_root(root) else {
+            return;
+        };
+        self.start_project_watch(&runtime.root, baseline);
+        self.upsert_sentinel(&runtime.root);
+    }
+
+    /// Signal and wait for one project's watcher to stop.
+    pub(crate) fn stop_project_watch(&self, root: &str) {
+        let watcher = self
+            .watchers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(root);
+        if let Some(watcher) = watcher {
+            watcher.request_stop();
+            watcher.wait_with_budget(Duration::from_millis(100));
+        }
+    }
+
+    /// Drop all in-memory bookkeeping attached to one project root
+    /// (watcher, sentinel files, throttle keys, queued reindex work) on
+    /// removal. The caller holds the delete tombstone and the reindex gate.
+    pub(crate) fn forget_project_runtime_state(&self, root: &str) {
+        self.stop_project_watch(root);
+        self.remove_sentinel(root);
+        self.reindex_queues
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(root);
+        self.events.clear_project_throttle(root);
+        idle::delete_status_sentinels_for_root(root, &self.config.data_dir);
+    }
+
+    /// Drain and stop every project watcher within a bounded total budget.
+    fn stop_all_watches(&self) {
+        let drained: Vec<FileWatcher> = self
+            .watchers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .drain()
+            .map(|(_, watcher)| watcher)
+            .collect();
+        for watcher in &drained {
+            watcher.request_stop();
+        }
+        let deadline = Instant::now() + Duration::from_secs(1);
+        for watcher in drained {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                drop(watcher);
+                continue;
+            }
+            watcher.wait_with_budget(remaining.min(Duration::from_millis(500)));
+        }
+    }
+
+    /// Wait for the per-project reindex PID lock with bounded backoff
+    /// (250 ms doubling to 2 s). `warn_after` logs one warning when the wait
+    /// exceeds that duration. Returns `None` on shutdown.
+    fn acquire_reindex_lock_with_retry(
+        &self,
+        root: &str,
+        op: &str,
+        warn_after: Option<Duration>,
+    ) -> Option<crate::locks::LockHandle> {
+        let lock_dir = self.config.data_dir.join("locks");
+        let lock_name = format!("{}-reindex", project_hash(root));
+        let started = Instant::now();
+        let mut delay_ms = idle::QUEUED_REINDEX_RETRY_DELAY_MS;
+        let mut warned = false;
+        loop {
+            if self.shutting_down() {
+                return None;
+            }
+            match acquire_lock(&lock_dir, &lock_name, op) {
+                Ok(handle) => return Some(handle),
+                Err(_) => {
+                    if let Some(warn_after) = warn_after {
+                        if !warned && started.elapsed() >= warn_after {
+                            warned = true;
+                            eprintln!(
+                                "trace-daemon: queued reindex batch for {root} still waiting on reindex lock after {}s",
+                                started.elapsed().as_secs()
+                            );
+                        }
+                    }
+                    sleep_interruptible(self, Duration::from_millis(delay_ms));
+                    delay_ms = idle::next_retry_delay_ms(delay_ms);
+                }
+            }
+        }
+    }
+
+    /// Incrementally index one watcher batch for `root` under the reindex
+    /// gate and lock. Deleted paths are handled by `index_paths` (missing
+    /// paths prune their prior rows).
+    fn handle_watch_batch(self: &Arc<Self>, root: &str, paths: &[String]) {
+        if paths.is_empty() || self.shutting_down() {
+            return;
+        }
+        let _active = self.active.enter();
+        let Some(runtime) = self.runtime_by_root(root) else {
+            return;
+        };
+        if self.is_project_deleting(&runtime.root) {
+            return;
+        }
+        self.poke_activity(Some(&runtime.root));
+        let _gate = runtime
+            .reindex_gate
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if self.shutting_down()
+            || !self.runtime_is_current(&runtime.root, &runtime)
+            || self.is_project_deleting(&runtime.root)
+            || !self.registry.contains(&runtime.root)
+        {
+            return;
+        }
+        let Some(_lock) =
+            self.acquire_reindex_lock_with_retry(&runtime.root, "watch-reindex", None)
+        else {
+            return;
+        };
+        if self.shutting_down()
+            || !self.runtime_is_current(&runtime.root, &runtime)
+            || self.is_project_deleting(&runtime.root)
+        {
+            return;
+        }
+        let options = IndexOptions::new(&runtime.root, &runtime.db_path);
+        let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+        match index_paths(&options, &refs) {
+            Ok(report) => {
+                self.registry
+                    .update_last_indexed(&runtime.root, &iso8601_now());
+                runtime.touch_activity();
+                if runtime.status() != ProjectStatus::Ready {
+                    runtime.set_status(ProjectStatus::Ready);
+                    self.broadcast_project_status(&runtime.root, "ready", None);
+                }
+                if report.files_indexed > 0 || report.files_removed > 0 {
+                    eprintln!(
+                        "trace-daemon: watcher reindex {} ({} indexed, {} removed, {} paths)",
+                        runtime.root,
+                        report.files_indexed,
+                        report.files_removed,
+                        paths.len()
+                    );
+                }
+            }
+            Err(err) => {
+                eprintln!(
+                    "trace-daemon: watcher reindex failed for {}: {err}",
+                    runtime.root
+                );
+            }
+        }
+    }
+
+    /// Full reconcile walk after a dropped-event overflow. If the root has
+    /// vanished, mark the runtime errored and unload it (stays registered);
+    /// otherwise re-walk hash-gated under the gate and lock.
+    fn handle_watch_rescan(self: &Arc<Self>, root: &str) {
+        if self.shutting_down() {
+            return;
+        }
+        let _active = self.active.enter();
+        let Some(runtime) = self.runtime_by_root(root) else {
+            return;
+        };
+        if !Path::new(&runtime.root).exists() {
+            let message = format!("Project root no longer exists: {}", runtime.root);
+            runtime.set_status(ProjectStatus::Error(message.clone()));
+            self.broadcast_project_status(&runtime.root, "error", Some(&message));
+            let root_owned = runtime.root.clone();
+            self.spawn_bg(move |bg_state| {
+                let _ = bg_state.unload_project(&root_owned);
+            });
+            return;
+        }
+        let _gate = runtime
+            .reindex_gate
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if self.shutting_down()
+            || !self.runtime_is_current(&runtime.root, &runtime)
+            || self.is_project_deleting(&runtime.root)
+            || !self.registry.contains(&runtime.root)
+        {
+            return;
+        }
+        let Some(_lock) =
+            self.acquire_reindex_lock_with_retry(&runtime.root, "watch-reconcile", None)
+        else {
+            return;
+        };
+        let options = IndexOptions::new(&runtime.root, &runtime.db_path);
+        match index_repository(&options) {
+            Ok(report) => {
+                self.registry
+                    .update_last_indexed(&runtime.root, &iso8601_now());
+                runtime.touch_activity();
+                if runtime.status() != ProjectStatus::Ready {
+                    runtime.set_status(ProjectStatus::Ready);
+                    self.broadcast_project_status(&runtime.root, "ready", None);
+                }
+                eprintln!(
+                    "trace-daemon: watcher reconcile {} ({} files indexed, {} removed)",
+                    runtime.root, report.files_indexed, report.files_removed
+                );
+            }
+            Err(err) => {
+                eprintln!(
+                    "trace-daemon: watcher reconcile failed for {}: {err}",
+                    runtime.root
+                );
+            }
+        }
+    }
+
+    // ── Status sentinels ─────────────────────────────────────────────────
+
+    fn upsert_sentinel(&self, root: &str) {
+        if !self.config.status_sentinels {
+            return;
+        }
+        let active = self.project_ref_count(root);
+        {
+            let mut map = self.sentinels.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(entry) = map.get_mut(root) {
+                entry.sentinel.set_sessions_active(active);
+                return;
+            }
+        }
+        let mut sentinel = StatusSentinel::new(root, &self.config.data_dir, iso8601_now(), "http");
+        sentinel.set_sessions_active(active);
+        sentinel.flush();
+        self.sentinels
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(
+                root.to_string(),
+                SentinelEntry {
+                    sentinel,
+                    last_flush_ms: now_ms(),
+                },
+            );
+    }
+
+    pub(crate) fn remove_sentinel(&self, root: &str) {
+        if let Some(entry) = self
+            .sentinels
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(root)
+        {
+            entry.sentinel.stop();
+        }
+    }
+
+    fn remove_all_sentinels(&self) {
+        let drained: Vec<SentinelEntry> = self
+            .sentinels
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .drain()
+            .map(|(_, entry)| entry)
+            .collect();
+        for entry in drained {
+            entry.sentinel.stop();
+        }
+    }
+
+    /// Update a resident project's sentinel active-session count (retargets
+    /// its flush cadence between 5 s active / 30 s idle).
+    pub(crate) fn sync_sentinel_sessions(&self, root: &str) {
+        let count = self.project_ref_count(root);
+        let mut map = self.sentinels.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = map.get_mut(root) {
+            entry.sentinel.set_sessions_active(count);
+        }
+    }
+
+    /// Record one MCP tool call result in the project's status sentinel.
+    pub(crate) fn record_tool_call(&self, root: &str, success: bool) {
+        let mut map = self.sentinels.lock().unwrap_or_else(|e| e.into_inner());
+        let key = self
+            .runtime_by_root(root)
+            .map(|rt| rt.root.clone())
+            .unwrap_or_else(|| root.to_string());
+        if let Some(entry) = map.get_mut(&key) {
+            entry.sentinel.record_tool_call(success);
+        }
+    }
+
+    /// Flush sentinels whose active/idle cadence is due.
+    fn flush_due_sentinels(&self, now: u64) {
+        let mut map = self.sentinels.lock().unwrap_or_else(|e| e.into_inner());
+        for (root, entry) in map.iter_mut() {
+            let interval = entry.sentinel.flush_interval_ms();
+            if now.saturating_sub(entry.last_flush_ms) >= interval {
+                entry
+                    .sentinel
+                    .set_sessions_active(self.project_ref_count(root));
+                entry.sentinel.flush();
+                entry.last_flush_ms = now;
+            }
+        }
+    }
+
+    // ── Idle unload / eager cap / sweep ──────────────────────────────────
+
+    /// Unload one idle project from memory: stops its watcher, drops the
+    /// runtime/holder and writes `project_status: unloaded`. The registry row
+    /// survives so the next request lazily reloads. Refuses busy/pinned
+    /// projects and a runtime whose gate is held.
+    pub(crate) fn unload_project(self: &Arc<Self>, root: &str) -> bool {
+        if self.shutting_down() {
+            return false;
+        }
+        let Some(runtime) = self.runtime_by_root(root) else {
+            return false;
+        };
+        if matches!(
+            runtime.status(),
+            ProjectStatus::Starting | ProjectStatus::Indexing
+        ) {
+            return false;
+        }
+        if self.project_ref_count(&runtime.root) > 0 {
+            return false;
+        }
+        let gate = match runtime.reindex_gate.try_lock() {
+            Ok(guard) => guard,
+            Err(std::sync::TryLockError::Poisoned(poison)) => poison.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return false,
+        };
+        // Re-check under the gate: a request may have touched/pinned it.
+        if matches!(
+            runtime.status(),
+            ProjectStatus::Starting | ProjectStatus::Indexing
+        ) || self.project_ref_count(&runtime.root) > 0
+            || self.is_project_deleting(&runtime.root)
+            || !self.runtime_is_current(&runtime.root, &runtime)
+        {
+            return false;
+        }
+        // Detach the watcher without blocking yet: a callback may be waiting
+        // on the gate we hold. It re-checks runtime membership after waking.
+        let watcher = self
+            .watchers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&runtime.root);
+        // Clean up bookkeeping and announce the unload while this runtime is
+        // still current under the gate, BEFORE removing it from the runtimes
+        // map: a lazy request for the registered root can only create a
+        // replacement runtime after the removal, so this unload can never
+        // clobber the replacement's sentinel, throttle or reindex queue.
+        self.remove_sentinel(&runtime.root);
+        self.events.clear_project_throttle(&runtime.root);
+        self.reindex_queues
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&runtime.root);
+        self.broadcast_project_status(&runtime.root, "unloaded", None);
+        runtime.release_holder();
+        let removed = self.remove_runtime_if_current(&runtime.root, &runtime);
+        drop(gate);
+        if let Some(watcher) = watcher {
+            watcher.request_stop();
+            watcher.wait_with_budget(Duration::from_millis(500));
+        }
+        if !removed {
+            // Lost a race with another removal of this exact runtime; its
+            // bookkeeping was already cleaned above and any replacement keeps
+            // its own watcher (detached one stops above, never reinserted).
+            return false;
+        }
+        eprintln!(
+            "trace-daemon: unloaded idle project {} (stays registered)",
+            runtime.root
+        );
+        true
+    }
+
+    /// Build resident candidates for sweep planning.
+    fn resident_candidates(&self) -> Vec<idle::ResidentCandidate> {
+        self.runtime_snapshot()
+            .into_iter()
+            .map(|runtime| {
+                let status = runtime.status();
+                idle::ResidentCandidate {
+                    root: runtime.root.clone(),
+                    last_accessed_at: runtime.last_accessed_ms(),
+                    busy: matches!(status, ProjectStatus::Starting | ProjectStatus::Indexing),
+                    ref_count: self.project_ref_count(&runtime.root),
+                }
+            })
+            .collect()
+    }
+
+    /// One idle-unload / LRU sweep tick (`unloadIdleProjects`).
+    pub(crate) fn run_idle_sweep(self: &Arc<Self>) {
+        let now = now_ms();
+        let idle_ms = self
+            .config
+            .project_idle_unload_minutes
+            .saturating_mul(60_000);
+        let max_loaded = self.config.eager_load_projects;
+        self.last_sweep_tick_ms.store(now, Ordering::SeqCst);
+        if idle_ms == 0 && max_loaded == 0 {
+            return;
+        }
+        let residents = self.resident_candidates();
+        let plan = idle::plan_unload(&residents, now, idle_ms, max_loaded);
+        *self
+            .last_sweep_eligibility
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = plan.eligibility;
+        for root in &plan.roots {
+            self.unload_project(root);
+        }
+        let post_loaded = self.runtime_snapshot().len();
+        let still_over = max_loaded > 0 && post_loaded > max_loaded;
+        let warn = self
+            .over_cap_latch
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .record(still_over);
+        if warn {
+            eprintln!(
+                "trace-daemon: Idle-unload sweep over maxLoaded ({post_loaded} loaded > {max_loaded}) but nothing evictable — remainder is indexing or serving connected clients"
+            );
+        }
+    }
+
+    // ── Vitals, heap guard and idle exit ─────────────────────────────────
+
+    /// Emit one vitals line and update stalled-indexing warning latches.
+    fn run_vitals_tick(&self) {
+        let now = now_ms();
+        self.last_vitals_ms.store(now, Ordering::SeqCst);
+        let runtimes = self.runtime_snapshot();
+        let loaded = runtimes.len();
+        let mut indexing = 0usize;
+        let mut stall_entries: Vec<(String, String, Option<u64>)> =
+            Vec::with_capacity(runtimes.len());
+        for runtime in &runtimes {
+            let status = runtime.status();
+            let label = status.as_str().to_string();
+            if matches!(status, ProjectStatus::Starting | ProjectStatus::Indexing) {
+                indexing += 1;
+            }
+            stall_entries.push((runtime.root.clone(), label, runtime.indexing_started_ms()));
+        }
+        let stalled = idle::stalled_indexing(&stall_entries, now, idle::INDEXING_STALL_WARN_MS);
+        let fresh = self
+            .stall_latch
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .warn_new(&stalled);
+        for item in fresh {
+            eprintln!(
+                "trace-daemon: Project stuck indexing for {}s (threshold {}s) {} status={} (TRA-1843)",
+                item.stalled_ms / 1000,
+                idle::INDEXING_STALL_WARN_MS / 1000,
+                item.root,
+                item.status
+            );
+        }
+        let idle_ms = self
+            .config
+            .project_idle_unload_minutes
+            .saturating_mul(60_000);
+        let max_loaded = self.config.eager_load_projects;
+        let residents = self.resident_candidates();
+        let sweep = idle::sweep_eligibility(&residents, now, idle_ms, max_loaded);
+        *self
+            .last_sweep_eligibility
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = sweep;
+        let dropped = watcher::get_dropped_event_stats();
+        let counts = memory::ProjectCounts {
+            loaded,
+            indexing,
+            sweep: Some(memory::SweepBreakdown {
+                busy: sweep.busy,
+                pinned: sweep.pinned,
+                fresh: sweep.fresh,
+                evictable: sweep.evictable,
+            }),
+            reconcile: Some(memory::ReconcileCounts {
+                drops: dropped.drops,
+                reconciles: dropped.reconciles,
+                suppressed: dropped.suppressed,
+            }),
+        };
+        let vitals = memory::build_vitals(&counts, self.started_at.elapsed().as_secs());
+        eprintln!(
+            "trace-daemon: Daemon vitals {}",
+            memory::vitals_to_json(&vitals)
+        );
+    }
+
+    /// Sample memory and evaluate the heap guard; requests graceful shutdown
+    /// on the restart threshold.
+    fn run_heap_tick(self: &Arc<Self>) {
+        let now = now_ms();
+        self.last_heap_tick_ms.store(now, Ordering::SeqCst);
+        if !self.heap_guard_enabled {
+            return;
+        }
+        let limit_mb = self.heap_limit_mb();
+        let sample = memory::read_heap_sample(limit_mb);
+        let action = {
+            let mut guard = self.heap_guard.lock().unwrap_or_else(|e| e.into_inner());
+            let read = || memory::read_heap_sample(limit_mb);
+            let mut collect = || false;
+            guard.evaluate(sample, &read, &mut collect)
+        };
+        match action {
+            HeapGuardAction::None => {}
+            HeapGuardAction::GcRelieved { pressure, sample } => {
+                eprintln!(
+                    "trace-daemon: Heap pressure relieved after collection (used {} MB, pressure {:?})",
+                    sample.used_mb, pressure
+                );
+            }
+            HeapGuardAction::Warn { sample } => {
+                eprintln!(
+                    "trace-daemon: Heap pressure over warn threshold — used {} MB / {} MB (TRA-2056)",
+                    sample.used_mb, sample.limit_mb
+                );
+            }
+            HeapGuardAction::Restart { sample } => {
+                eprintln!(
+                    "trace-daemon: Heap pressure over restart threshold — used {} MB / {} MB, requesting graceful restart (TRA-2056)",
+                    sample.used_mb, sample.limit_mb
+                );
+                self.shutdown("heap-pressure");
+            }
+        }
+    }
+
+    /// Self-exit when nobody has touched the daemon for the configured idle
+    /// timeout and no client/session/SSE/request keeps it busy.
+    fn check_idle_exit(self: &Arc<Self>, now: u64) {
+        if self.config.idle_exit_timeout.is_zero() || self.shutting_down() {
+            return;
+        }
+        let busy = self.is_busy();
+        let fired = {
+            let mut monitor = self.idle_monitor.lock().unwrap_or_else(|e| e.into_inner());
+            // Refresh on every tick: a busy period that never pokes activity
+            // (e.g. an SSE subscriber or a straddling request) must clear any
+            // armed deadline and keep the idle clock fresh, and the transition
+            // back to idle must re-arm from the last activity instead of
+            // firing a stale past deadline immediately.
+            let last = if busy {
+                self.last_activity_ms.store(now, Ordering::SeqCst);
+                now
+            } else {
+                self.last_activity_ms.load(Ordering::SeqCst)
+            };
+            monitor.on_activity(last, busy);
+            monitor.poll(now, busy)
+        };
+        if fired {
+            eprintln!("trace-daemon: Daemon idle — self-exiting");
+            self.shutdown("idle-exit");
+        }
+    }
+
+    // ── Queued reindex-file drain ────────────────────────────────────────
+
+    /// Enqueue one reindex-file path for background indexing. Returns true
+    /// when the caller should spawn the drain worker for this root.
+    pub(crate) fn enqueue_reindex_file(&self, root: &str, rel_path: String) -> bool {
+        let mut map = self
+            .reindex_queues
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let entry = map.entry(root.to_string()).or_insert_with(|| ReindexDrain {
+            queue: ReindexQueue::new(),
+            draining: false,
+        });
+        entry.queue.enqueue(rel_path, now_ms());
+        if entry.draining {
+            false
+        } else {
+            entry.draining = true;
+            true
+        }
+    }
+
+    /// Drain queued reindex-file paths for one project in batches of
+    /// `QUEUED_REINDEX_MAX_BATCH`, holding the reindex gate + PID lock and
+    /// retrying the lock with 250→2000 ms backoff.
+    pub(crate) fn drain_reindex_queue(self: &Arc<Self>, root: String) {
+        loop {
+            if self.shutting_down() {
+                self.finish_reindex_drain(&root, true);
+                return;
+            }
+            let batch = {
+                let mut map = self
+                    .reindex_queues
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                match map.get_mut(&root) {
+                    Some(entry) => entry.queue.take_batch(idle::QUEUED_REINDEX_MAX_BATCH),
+                    None => Vec::new(),
+                }
+            };
+            if batch.is_empty() {
+                let mut map = self
+                    .reindex_queues
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                let still_pending = map
+                    .get(&root)
+                    .map(|entry| !entry.queue.is_empty())
+                    .unwrap_or(false);
+                if still_pending {
+                    continue;
+                }
+                map.remove(&root);
+                return;
+            }
+            let Some(runtime) = self.runtime_by_root(&root) else {
+                continue;
+            };
+            if self.is_project_deleting(&runtime.root) || !self.registry.contains(&runtime.root) {
+                continue;
+            }
+            // Acquire the reindex gate, polling so shutdown/project removal
+            // are observed while waiting behind a load or full reindex.
+            let gate = loop {
+                if self.shutting_down() {
+                    break None;
+                }
+                match runtime.reindex_gate.try_lock() {
+                    Ok(guard) => break Some(guard),
+                    Err(std::sync::TryLockError::Poisoned(poison)) => {
+                        break Some(poison.into_inner())
+                    }
+                    Err(std::sync::TryLockError::WouldBlock) => {
+                        if !self.runtime_is_current(&runtime.root, &runtime)
+                            || self.is_project_deleting(&runtime.root)
+                        {
+                            break None;
+                        }
+                        sleep_interruptible(self, Duration::from_millis(10));
+                    }
+                }
+            };
+            let Some(_gate) = gate else {
+                continue;
+            };
+            if self.shutting_down()
+                || self.is_project_deleting(&runtime.root)
+                || !self.runtime_is_current(&runtime.root, &runtime)
+                || !self.registry.contains(&runtime.root)
+            {
+                continue;
+            }
+            let Some(_lock) = self.acquire_reindex_lock_with_retry(
+                &runtime.root,
+                "reindex-file-http",
+                Some(Duration::from_millis(idle::QUEUED_REINDEX_WAIT_WARN_MS)),
+            ) else {
+                self.finish_reindex_drain(&root, true);
+                return;
+            };
+            if self.shutting_down()
+                || self.is_project_deleting(&runtime.root)
+                || !self.runtime_is_current(&runtime.root, &runtime)
+            {
+                continue;
+            }
+            let refs: Vec<&str> = batch.iter().map(|(path, _)| path.as_str()).collect();
+            let options = IndexOptions::new(&runtime.root, &runtime.db_path);
+            match index_paths(&options, &refs) {
+                Ok(_) => {
+                    self.registry
+                        .update_last_indexed(&runtime.root, &iso8601_now());
+                    runtime.touch_activity();
+                    if runtime.status() != ProjectStatus::Ready {
+                        runtime.set_status(ProjectStatus::Ready);
+                        self.broadcast_project_status(&runtime.root, "ready", None);
+                    }
+                }
+                Err(err) => {
+                    eprintln!(
+                        "trace-daemon: queued reindex-file failed for {} ({} paths): {err}",
+                        runtime.root,
+                        batch.len()
+                    );
+                }
+            }
+        }
+    }
+
+    fn finish_reindex_drain(&self, root: &str, clear: bool) {
+        let mut map = self
+            .reindex_queues
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if clear {
+            map.remove(root);
+        } else if let Some(entry) = map.get_mut(root) {
+            entry.draining = false;
+            if entry.queue.is_empty() {
+                map.remove(root);
+            }
+        }
+    }
+
+    /// Build the `/debug/memory` payload.
+    pub(crate) fn debug_memory_report(&self) -> memory::MemoryReport {
+        let runtimes = self.runtime_snapshot();
+        let loaded_projects: Vec<memory::LoadedProjectInfo> = runtimes
+            .iter()
+            .map(|runtime| memory::LoadedProjectInfo {
+                root: runtime.root.clone(),
+                status: runtime.status().as_str().to_string(),
+            })
+            .collect();
+        let sessions = self.sessions_snapshot();
+        let distinct_roots: HashSet<String> = sessions
+            .iter()
+            .map(|session| session.project_root.clone())
+            .collect();
+        let stall_warned_roots = self
+            .stall_latch
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .len();
+        let deps = memory::MemoryReportDeps {
+            clients: self.clients_list().len(),
+            sse_connections: self.events.subscriber_count(),
+            rate_buckets: self.rate.len(),
+            last_progress_emitted_at: self.events.throttle_len(),
+            progress_unsubscribers: 0,
+            project_sessions: distinct_roots.len(),
+            session_transports: sessions.len(),
+            session_handles: sessions.len(),
+            session_clients: sessions.len(),
+            session_last_seen: sessions.len(),
+            registered_projects: self.registry.roots().len(),
+            recent_reindex_total_entries: 0,
+            recent_reindex_projects: 0,
+            project_stats_cache_entries: 0,
+            tree_cache_entries: 0,
+            tree_cache_approx_bytes: 0,
+            descendant_wake_entries: 0,
+            stall_warned_roots,
+            resource_pool_entries: distinct_roots.len(),
+            session_journal_entries: 0,
+            session_journal_compact_bytes: 0,
+            session_journals: Vec::new(),
+            loaded_projects,
+        };
+        let limit_mb = self.heap_limit_mb();
+        let limit_bytes = limit_mb.saturating_mul(1024 * 1024);
+        let sample = memory::read_memory_process(limit_mb);
+        let uptime = self.started_at.elapsed().as_secs_f64();
+        memory::build_memory_report_at(&deps, &sample, limit_bytes, uptime)
     }
 }
 
@@ -1179,6 +2289,18 @@ impl Daemon {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner()) = Some(handle);
         }
+        // Maintenance thread (idle sweep, vitals, heap guard, sentinels, idle exit).
+        {
+            let maint_state = Arc::clone(&state);
+            let handle = thread::Builder::new()
+                .name("trace-daemon-maintenance".into())
+                .spawn(move || maintenance_loop(maint_state))
+                .map_err(DaemonError::Io)?;
+            *state
+                .maintenance_thread
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = Some(handle);
+        }
         Ok(Self { state })
     }
 
@@ -1232,6 +2354,19 @@ impl State {
             return;
         }
         eprintln!("trace-daemon: shutting down ({reason})");
+        // Stop resident-project watchers before anything else: callbacks must
+        // not start new reindex work once shutdown begin.
+        self.stop_all_watches();
+        self.idle_monitor
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .stop();
+        // Detach the maintenance loop handle (never join: shutdown may be
+        // invoked from the maintenance thread itself on idle-exit/heap-pressure).
+        self.maintenance_thread
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
         // Wake the accept loop / shutdown waiters and retire idle workers.
         self.wake.wake();
         {
@@ -1279,6 +2414,11 @@ impl State {
             drop(bootstrap_handle);
         }
         // Release DB holders and drop resident runtimes.
+        self.remove_all_sentinels();
+        self.reindex_queues
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
         let runtimes: Vec<Arc<ProjectRuntime>> = {
             let mut map = self.runtimes.write().unwrap_or_else(|e| e.into_inner());
             map.drain().map(|(_, runtime)| runtime).collect()
@@ -1376,14 +2516,97 @@ fn bootstrap(state: Arc<State>) {
             }
         }
     }
-    let roots: Vec<String> = state.registry.roots();
-    for root in roots {
+    // Sweep orphan status sentinels left behind by removed projects (gated:
+    // only past the TTL and only hashes no registry row / DB references).
+    let entries = state.registry.list();
+    if state.config.status_sentinels {
+        let sweep = idle::sweep_orphan_status_sentinels(
+            &state.config.data_dir,
+            &entries,
+            now_ms(),
+            idle::DEFAULT_ORPHAN_STATUS_TTL_DAYS,
+        );
+        if !sweep.removed.is_empty() {
+            eprintln!(
+                "trace-daemon: swept {} orphan status sentinel(s) ({} within TTL, {} live)",
+                sweep.removed.len(),
+                sweep.retained_within_ttl,
+                sweep.retained_live
+            );
+        }
+    }
+    // Eager-load only the most-recently-used projects up to the cap; the rest
+    // stay registered (`/health` reports `unloaded`) and load on first request.
+    let selection = idle::select_eager_load_roots(&entries, state.config.eager_load_projects);
+    if !selection.deferred.is_empty() {
+        eprintln!(
+            "trace-daemon: deferring {} project(s) beyond eager-load cap {} (lazy load on first request)",
+            selection.deferred.len(),
+            state.config.eager_load_projects
+        );
+    }
+    for entry in selection.eager {
         if state.shutting_down() {
             break;
         }
-        let _ = state.load_project(&root);
+        let _ = state.load_project(&entry.root);
     }
     state.startup_complete.store(true, Ordering::SeqCst);
+}
+
+/// Background maintenance loop: idle-unload sweep, vitals, heap guard,
+/// sentinel flushes and idle self-exit.
+fn maintenance_loop(state: Arc<State>) {
+    let tick = state.config.maintenance_tick.max(Duration::from_millis(10));
+    while !state.shutting_down() {
+        let now = now_ms();
+        let sweep_ms = state.config.idle_sweep_interval.as_millis() as u64;
+        if sweep_ms > 0
+            && now.saturating_sub(state.last_sweep_tick_ms.load(Ordering::SeqCst)) >= sweep_ms
+        {
+            state.run_idle_sweep();
+        }
+        let vitals_ms = state.config.vitals_interval.as_millis() as u64;
+        if vitals_ms > 0
+            && now.saturating_sub(state.last_vitals_ms.load(Ordering::SeqCst)) >= vitals_ms
+        {
+            state.run_vitals_tick();
+        }
+        let heap_ms = state.config.heap_guard_interval.as_millis() as u64;
+        if heap_ms > 0
+            && now.saturating_sub(state.last_heap_tick_ms.load(Ordering::SeqCst)) >= heap_ms
+        {
+            state.run_heap_tick();
+        }
+        if state.config.status_sentinels {
+            state.flush_due_sentinels(now);
+        }
+        let orphan_ms = idle::DEFAULT_ORPHAN_STATUS_TTL_DAYS * 24 * 60 * 60 * 1000;
+        if state.config.status_sentinels
+            && now.saturating_sub(state.last_orphan_sweep_ms.load(Ordering::SeqCst)) >= orphan_ms
+        {
+            state.last_orphan_sweep_ms.store(now, Ordering::SeqCst);
+            let entries = state.registry.list();
+            let sweep = idle::sweep_orphan_status_sentinels(
+                &state.config.data_dir,
+                &entries,
+                now,
+                idle::DEFAULT_ORPHAN_STATUS_TTL_DAYS,
+            );
+            if !sweep.removed.is_empty() {
+                eprintln!(
+                    "trace-daemon: swept {} orphan status sentinel(s)",
+                    sweep.removed.len()
+                );
+            }
+        }
+        state.check_idle_exit(now);
+        // Sleep in short slices so shutdown is observed promptly.
+        let deadline = Instant::now() + tick;
+        while Instant::now() < deadline && !state.shutting_down() {
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
 }
 
 /// Wait for the listener or the shutdown wake fd. Returns true when a new

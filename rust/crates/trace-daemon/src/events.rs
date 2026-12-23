@@ -178,6 +178,24 @@ impl EventBus {
         let mut guard = self.subscribers.lock().unwrap_or_else(|e| e.into_inner());
         guard.clear();
     }
+
+    /// Number of progress-throttle buckets currently retained.
+    pub fn throttle_len(&self) -> usize {
+        self.throttle
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .len()
+    }
+
+    /// Drop throttle keys for one project root (`<root>::<pipeline>`),
+    /// mirroring teardown after a project is unloaded or removed.
+    pub fn clear_project_throttle(&self, root: &str) -> usize {
+        let prefix = format!("{root}::");
+        let mut throttle = self.throttle.lock().unwrap_or_else(|e| e.into_inner());
+        let before = throttle.len();
+        throttle.retain(|key, _| !key.starts_with(&prefix));
+        before - throttle.len()
+    }
 }
 
 #[cfg(test)]
