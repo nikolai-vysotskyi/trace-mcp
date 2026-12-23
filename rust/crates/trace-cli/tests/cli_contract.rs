@@ -31,6 +31,8 @@ fn clean_env(home: &Path) -> Command {
         "TRACE_SAVINGS_MODEL",
         "TRACE_MODEL",
         "VITEST",
+        "CI",
+        "TRACE_MCP_TELEMETRY",
     ] {
         cmd.env_remove(key);
     }
@@ -1891,6 +1893,8 @@ fn daemon_lifecycle_status_logs_and_serve_http_breadcrumbs() {
         .env_remove("TRACE_MCP_DATA_DIR")
         .env_remove("TRACE_MCP_HOME")
         .env_remove("TRACE_HOME")
+        .env_remove("CI")
+        .env_remove("TRACE_MCP_TELEMETRY")
         .env("HOME", &home)
         .current_dir(&home)
         .stdin(std::process::Stdio::null())
