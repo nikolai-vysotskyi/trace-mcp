@@ -1025,22 +1025,21 @@ pub fn get_symbol_by_fqn(conn: &Connection, fqn: &str) -> Result<Option<SymbolRo
 
 /// Count populated rows in `symbol_embeddings` (fusion similarity gate).
 pub fn count_embeddings(conn: &Connection) -> i64 {
-    conn.query_row("SELECT COUNT(*) AS cnt FROM symbol_embeddings", [], |row| {
-        row.get::<_, i64>(0)
-    })
-    .unwrap_or(0)
+    let Ok(mut stmt) = conn.prepare_cached("SELECT COUNT(*) AS cnt FROM symbol_embeddings") else {
+        return 0;
+    };
+    stmt.query_row([], |row| row.get::<_, i64>(0)).unwrap_or(0)
 }
 
 /// Read a `repo_metadata` value; missing table/key → `None`.
 pub fn get_repo_metadata(conn: &Connection, key: &str) -> Option<String> {
-    conn.query_row(
-        "SELECT value FROM repo_metadata WHERE key = ?1",
-        [key],
-        |row| row.get::<_, String>(0),
-    )
-    .optional()
-    .ok()
-    .flatten()
+    let Ok(mut stmt) = conn.prepare_cached("SELECT value FROM repo_metadata WHERE key = ?1") else {
+        return None;
+    };
+    stmt.query_row([key], |row| row.get::<_, String>(0))
+        .optional()
+        .ok()
+        .flatten()
 }
 
 /// File row information needed by `search_text` fallback.
@@ -1091,44 +1090,35 @@ pub struct TraverseNode {
 }
 
 fn start_symbol_node_id(conn: &Connection, symbol_id: &str) -> Option<i64> {
-    let symbol_row: Option<i64> = conn
-        .query_row(
-            "SELECT id FROM symbols WHERE symbol_id = ?1",
-            [symbol_id],
-            |row| row.get(0),
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT n.id FROM symbols s \
+             JOIN nodes n ON n.node_type = 'symbol' AND n.ref_id = s.id \
+             WHERE s.symbol_id = ?1",
         )
+        .ok()?;
+    stmt.query_row([symbol_id], |row| row.get(0))
         .optional()
         .ok()
-        .flatten();
-    let symbol_row = symbol_row?;
-    conn.query_row(
-        "SELECT id FROM nodes WHERE node_type = 'symbol' AND ref_id = ?1",
-        [symbol_row],
-        |row| row.get(0),
-    )
-    .optional()
-    .ok()
-    .flatten()
+        .flatten()
 }
 
 fn describe_node(conn: &Connection, node_id: i64) -> Option<TraverseNode> {
-    let (node_type, ref_id): (String, i64) = conn
-        .query_row(
-            "SELECT node_type, ref_id FROM nodes WHERE id = ?1",
-            [node_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
+    let mut node_stmt = conn
+        .prepare_cached("SELECT node_type, ref_id FROM nodes WHERE id = ?1")
+        .ok()?;
+    let (node_type, ref_id): (String, i64) = node_stmt
+        .query_row([node_id], |row| Ok((row.get(0)?, row.get(1)?)))
         .optional()
         .ok()
         .flatten()?;
     match node_type.as_str() {
         "symbol" => {
-            let (symbol_id, name): (String, String) = conn
-                .query_row(
-                    "SELECT symbol_id, name FROM symbols WHERE id = ?1",
-                    [ref_id],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
+            let mut sym_stmt = conn
+                .prepare_cached("SELECT symbol_id, name FROM symbols WHERE id = ?1")
+                .ok()?;
+            let (symbol_id, name): (String, String) = sym_stmt
+                .query_row([ref_id], |row| Ok((row.get(0)?, row.get(1)?)))
                 .optional()
                 .ok()
                 .flatten()?;
@@ -1140,10 +1130,11 @@ fn describe_node(conn: &Connection, node_id: i64) -> Option<TraverseNode> {
             })
         }
         "file" => {
-            let path: String = conn
-                .query_row("SELECT path FROM files WHERE id = ?1", [ref_id], |row| {
-                    row.get(0)
-                })
+            let mut file_stmt = conn
+                .prepare_cached("SELECT path FROM files WHERE id = ?1")
+                .ok()?;
+            let path: String = file_stmt
+                .query_row([ref_id], |row| row.get(0))
                 .optional()
                 .ok()
                 .flatten()?;
@@ -1164,7 +1155,6 @@ fn fetch_outgoing_neighbors(conn: &Connection, node_id: i64) -> Vec<i64> {
     let Ok(mut stmt) = conn.prepare_cached(
         "SELECT e.target_node_id \
          FROM edges e \
-         JOIN edge_types et ON e.edge_type_id = et.id \
          WHERE e.source_node_id = ?1",
     ) else {
         return out;
@@ -1231,11 +1221,28 @@ pub fn traverse_outgoing(
 
 /// Build the `files`/`symbols` lookup needed by the `search` tool's
 /// `get`-mode first-symbol helper. Returns the first symbol of a file ordered
-/// by `line_start` (same as `Store::get_symbols_by_file`).
+/// by `line_start` (NULLs last) with `id` as the tiebreaker.
 pub fn first_symbol_of_file(conn: &Connection, file_id: i64) -> Result<Option<SymbolRow>> {
+    // Split the NULLs-last ordering into an indexed search over non-NULL
+    // line_start values plus a fallback for files whose symbols all have
+    // NULL line_start. `(line_start IS NULL), line_start` would force a temp
+    // B-tree instead of idx_symbols_file_line.
     let sql = format!(
         "SELECT {SYMBOL_COLS} FROM symbols s WHERE s.file_id = ?1 \
-         ORDER BY (s.line_start IS NULL), s.line_start, s.id LIMIT 1"
+         AND s.line_start IS NOT NULL ORDER BY s.line_start, s.id LIMIT 1"
+    );
+    let mut stmt = conn.prepare_cached(&sql).map_err(TraceError::db)?;
+    if let Some(row) = stmt
+        .query_row([file_id], |row| map_symbol_offset(row, 0))
+        .optional()
+        .map_err(TraceError::db)?
+    {
+        return Ok(Some(row));
+    }
+    drop(stmt);
+    let sql = format!(
+        "SELECT {SYMBOL_COLS} FROM symbols s WHERE s.file_id = ?1 \
+         ORDER BY s.id LIMIT 1"
     );
     let mut stmt = conn.prepare_cached(&sql).map_err(TraceError::db)?;
     stmt.query_row([file_id], |row| map_symbol_offset(row, 0))
