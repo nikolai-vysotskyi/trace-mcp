@@ -110,6 +110,10 @@ pnpm exec tsx scripts/capture-daemon-rest-contracts.ts
 pnpm exec biome format --write rust/fixtures/contracts/daemon_rest
 ```
 
+`--out` only replaces a directory inside the committed fixtures dir, under the
+OS temp dir, a not-yet-existing path, or a previous capture dir with its
+`manifest.json` sentinel; other existing targets are refused before capture.
+
 The manifest is self-contained: `seed.files` (corpus manifests/pack bodies)
 and `seed.databases` (full SQL for `decisions.db`, `activity.db`, `chat.db`)
 are substituted with the harness temp paths and replayed via `rusqlite`

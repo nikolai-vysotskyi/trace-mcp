@@ -205,11 +205,27 @@ fn daemon_rest_contract_gate_passes_on_committed_goldens() {
         other => panic!("unexpected core.projects.remove.second status {other}"),
     }
 
-    // Goldens/seed are machine independent: no temp paths in the report.
+    // Goldens/seed are machine independent: no temp workspace path may leak
+    // into the report. `TempDir::new("daemon-rest")` builds
+    // `trace-conformance-{pid}-daemon-rest-{counter}-{nanos}` names under the
+    // OS temp dir, so assert on that real prefix, its generic stem and the
+    // temp root itself (a vacuous pattern would silently pass).
     let report_json = serde_json::to_string(&report).unwrap();
+    let workspace_prefix = format!("trace-conformance-{}-daemon-rest-", std::process::id());
     assert!(
-        !report_json.contains("trace-conformance-daemon-rest-"),
-        "temp workspace path leaked into the report"
+        !report_json.contains(&workspace_prefix),
+        "temp workspace path leaked into the report: {workspace_prefix}*"
+    );
+    assert!(
+        !report_json.contains("trace-conformance-"),
+        "trace-conformance temp path leaked into the report"
+    );
+    let temp_root = std::env::temp_dir();
+    let temp_root_str = temp_root.to_string_lossy();
+    let temp_root_needle = temp_root_str.trim_end_matches(['/', '\\']);
+    assert!(
+        !report_json.contains(temp_root_needle),
+        "OS temp directory path leaked into the report: {temp_root_needle}"
     );
 }
 

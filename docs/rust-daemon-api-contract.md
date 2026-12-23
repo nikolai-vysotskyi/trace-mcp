@@ -63,6 +63,13 @@ pnpm exec biome format --write rust/fixtures/contracts/daemon_rest
 # options: --out <dir> --cli <dist/cli.js> --keep
 ```
 
+`--out` is guarded before the capture starts: the script only replaces a
+directory inside `rust/fixtures/contracts/daemon_rest/`, under the OS temp
+dir, a path that does not exist yet, or a previous capture directory carrying
+its `manifest.json` sentinel (`schema` + `generator`). Any other existing
+directory (e.g. a mistyped `--out .` or `--out ~`) is refused without deleting
+anything.
+
 The script boots `node dist/cli.js serve-http -p <free port> --host 127.0.0.1`
 in an isolated temp `HOME` + `TRACE_MCP_DATA_DIR`, copies
 `rust/fixtures/daemon/{repo,second}`, seeds decisions/corpora/activity/chat,

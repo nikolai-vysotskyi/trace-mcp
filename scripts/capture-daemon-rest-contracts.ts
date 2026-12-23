@@ -16,7 +16,10 @@
  *   pnpm exec tsx scripts/capture-daemon-rest-contracts.ts
  *   pnpm exec biome format --write rust/fixtures/contracts/daemon_rest
  *
- * Options: --out <dir> (default rust/fixtures/contracts/daemon_rest),
+ * Options: --out <dir> (default rust/fixtures/contracts/daemon_rest; must be
+ * inside that directory, under the OS temp dir, a not-yet-existing path, or a
+ * previous capture directory carrying its `manifest.json` sentinel — other
+ * existing directories are refused before any capture or deletion),
  *          --cli <path> (default dist/cli.js), --keep (keep temp dir).
  *
  * The capture is deterministic: running it twice on the same machine yields
@@ -1911,8 +1914,73 @@ function normalizationDoc(): Record<string, unknown> {
   };
 }
 
+/** Resolve symlinks for the deepest existing ancestor of `p` (`p` may not exist yet). */
+function realPathLoose(p: string): string {
+  const missing: string[] = [];
+  let cur = path.resolve(p);
+  while (!fs.existsSync(cur)) {
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    missing.unshift(path.basename(cur));
+    cur = parent;
+  }
+  let base = cur;
+  try {
+    base = fs.realpathSync(cur);
+  } catch {
+    /* keep the resolved path when realpath fails */
+  }
+  return missing.length > 0 ? path.join(base, ...missing) : base;
+}
+
+/** True when `child` equals `parent` or lies below it. */
+function isWithin(child: string, parent: string): boolean {
+  const rel = path.relative(parent, child);
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+}
+
+/** True when `dir` holds a manifest.json written by this capture script. */
+function hasCaptureManifest(dir: string): boolean {
+  try {
+    const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf-8')) as {
+      schema?: unknown;
+      generator?: unknown;
+    };
+    return (
+      manifest.schema === SCHEMA &&
+      manifest.generator === 'scripts/capture-daemon-rest-contracts.ts'
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Refuse `--out` targets that the write step would destructively replace
+ * (rmSync recursive) unless they are recognisably ours. Allowed targets:
+ * anything inside the committed fixtures output dir, anything inside the OS
+ * temp dir, a path that does not exist yet (nothing to delete), or an existing
+ * directory carrying this script's `manifest.json` sentinel. A mistyped
+ * `--out .`, `--out ~` or `--out /` aborts before anything is captured or
+ * removed.
+ */
+function assertSafeOutDir(out: string): void {
+  const target = realPathLoose(out);
+  if (isWithin(target, realPathLoose(DEFAULT_OUT))) return;
+  if (isWithin(target, realPathLoose(os.tmpdir()))) return;
+  if (!fs.existsSync(target)) return;
+  if (fs.statSync(target).isDirectory() && hasCaptureManifest(target)) return;
+  throw new Error(
+    `Refusing to replace --out ${out}: only a directory inside ${DEFAULT_OUT}, under the OS ` +
+      `temp dir (${os.tmpdir()}), a path that does not exist yet, or a previous capture ` +
+      `directory identified by its "${SCHEMA}" manifest.json may be replaced. Choose a ` +
+      'dedicated output directory.',
+  );
+}
+
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
+  assertSafeOutDir(args.out);
   const ctx = setupWorkspace();
   let daemon: SpawnedDaemon | null = null;
   try {
@@ -1983,6 +2051,9 @@ async function main(): Promise<void> {
     daemon = null;
 
     // ── Write family files + manifest ───────────────────────────────────
+    // Re-check before the destructive replace: only directories accepted by
+    // the guard (see assertSafeOutDir) may be removed.
+    assertSafeOutDir(args.out);
     fs.rmSync(args.out, { recursive: true, force: true });
     fs.mkdirSync(args.out, { recursive: true });
 
