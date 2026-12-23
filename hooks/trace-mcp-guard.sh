@@ -1,6 +1,32 @@
 #!/usr/bin/env bash
-# trace-mcp-guard v0.20
+# trace-mcp-guard v0.21
 # REQUIRES: trace-mcp >= 1.32.7   (status JSON sentinel introduced in this version)
+#
+# v0.21 quality pass (hooks wave 5):
+#   - Robust input/config handling: missing jq, malformed stdin JSON and empty
+#     tool names exit 0 silently instead of aborting under `set -e` (fail-open
+#     with no JSON is not a deny). Non-guarded tools exit before any sentinel,
+#     sha256, stat or state-directory work.
+#   - All tool_input fields are parsed in one NUL-delimited jq call instead of
+#     5-6 separate jq forks; hasher/stat/date are resolved once. Status JSON is
+#     read in one jq call. No eager mkdir of the state home unless a bypass is
+#     written.
+#   - Valid JSON envelope for arbitrary user text: reason/context are emitted
+#     through jq --arg (Grep patterns with `\d` or `"`, quoted paths, newlines
+#     no longer break deny JSON and get dropped).
+#   - The StateEngine hint no longer short-circuits the turn: it is attached on
+#     an allowing exit and deferred when a deny/security rule wins, so a `.env`
+#     Read on the hint turn is still blocked.
+#   - Fewer false positives: Grep on a non-code file path / excluded dir /
+#     out-of-repo path, Glob under excluded dirs or outside the project, and
+#     boundary-safe EXCLUDE/SOURCE match on commands. `.mts`/`.cts` are code.
+#   - .env safety: Bash secret detection is token-based (pipes/redirections and
+#     a trailing .env.example can no longer hide `cat .env`), template variants
+#     are exempted per token, and Grep/Glob env patterns are anchored so
+#     `.environment`/`*.envrc` are not false positives.
+#   - Conciser route messages for token economy; behavior and guards unchanged.
+#   - Works with TRACE_MCP_HOME / TRACE_HOME state-home overrides and modern
+#     ~/.trace/bin/trace launcher path (legacy ~/.trace-mcp still supported).
 #
 # v0.20 changes (GH #1481 — linked git worktrees):
 #   - A linked worktree is served from the MAIN checkout's index, so the index
@@ -278,15 +304,69 @@ if [[ "$ENFORCE_TIER" == "off" ]]; then
   exit 0
 fi
 
-INPUT=$(cat)
-TOOL_NAME="${CLAUDE_TOOL_NAME:-$(echo "$INPUT" | jq -r '.tool_name // empty')}"
+if ! command -v jq >/dev/null 2>&1; then
+  exit 0   # no JSON parser: degrade silently, never emit non-JSON errors
+fi
+
+INPUT=$(cat 2>/dev/null || true)
+
+# Parse every field the branches may need in ONE jq call. NUL-separated so
+# quotes/newlines in patterns and paths survive verbatim (bash 3.2 compatible).
+TOOL_NAME_JSON=""; SESSION_ID=""; HOOK_CWD=""; FILE_PATH=""; READ_OFFSET=""; READ_LIMIT=""
+GREP_PATH=""; GREP_GLOB=""; GREP_TYPE=""; GREP_PATTERN=""; GLOB_PATTERN=""; GLOB_PATH=""
+COMMAND=""; SUBAGENT_TYPE=""; DESCRIPTION=""; JSON_OK=""
+if [[ -n "$INPUT" ]]; then
+  {
+    IFS= read -r -d '' TOOL_NAME_JSON || true
+    IFS= read -r -d '' SESSION_ID || true
+    IFS= read -r -d '' HOOK_CWD || true
+    IFS= read -r -d '' FILE_PATH || true
+    IFS= read -r -d '' READ_OFFSET || true
+    IFS= read -r -d '' READ_LIMIT || true
+    IFS= read -r -d '' GREP_PATH || true
+    IFS= read -r -d '' GREP_GLOB || true
+    IFS= read -r -d '' GREP_TYPE || true
+    IFS= read -r -d '' GREP_PATTERN || true
+    IFS= read -r -d '' COMMAND || true
+    IFS= read -r -d '' SUBAGENT_TYPE || true
+    IFS= read -r -d '' DESCRIPTION || true
+    IFS= read -r -d '' JSON_OK || true
+  } < <(printf '%s' "$INPUT" | jq -j '
+    def s: if . == null then "" elif type == "string" then .
+           elif (type == "number" or type == "boolean") then tostring
+           else "" end;
+    ((.tool_input? // {}) | if type == "object" then . else {} end) as $ti
+    | [ .tool_name, .session_id, .cwd, $ti.file_path, $ti.offset, $ti.limit,
+        $ti.path, $ti.glob, $ti.type, $ti.pattern, $ti.command,
+        $ti.subagent_type, $ti.description ]
+    | map(s) | join("\u0000") + "\u0000ok\u0000"
+  ' 2>/dev/null || true)
+fi
+[[ "$JSON_OK" == "ok" ]] || exit 0
+
+TOOL_NAME="${CLAUDE_TOOL_NAME:-$TOOL_NAME_JSON}"
+# Tools outside the matcher are a fast no-op: no sentinel walk, no state dirs.
+case "$TOOL_NAME" in
+  Read|Grep|Glob|Bash|Agent) ;;
+  *) exit 0 ;;
+esac
+SESSION_ID="${SESSION_ID:-default}"
+PATTERN="$GREP_PATTERN"
+# Grep and Glob both carry their search/glob pattern in tool_input.pattern.
+GLOB_PATTERN="$GREP_PATTERN"
+SUBAGENT_TYPE="${SUBAGENT_TYPE:-general-purpose}"
 
 # ─── File-extension classifiers ────────────────────────────────────
 # Code file extensions to guard
-CODE_EXT_RE='\.(ts|tsx|js|jsx|mjs|cjs|py|pyi|go|rs|java|kt|kts|rb|php|cs|cpp|c|h|hpp|swift|scala|vue|svelte|astro|blade\.php)$'
+CODE_EXT_RE='\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|py|pyi|go|rs|java|kt|kts|rb|php|cs|cpp|c|h|hpp|swift|scala|vue|svelte|astro|blade\.php)$'
 
 # Non-code extensions — always allow
-NONCODE_EXT_RE='\.(md|json|jsonc|yaml|yml|toml|ini|cfg|txt|html|xml|csv|svg|lock|log|sh|bash|zsh|fish|ps1|bat|cmd|dockerfile|dockerignore|gitignore|gitattributes|editorconfig|prettierrc|eslintrc|stylelintrc)$'
+NONCODE_EXT_RE='\.(md|mdx|json|jsonc|yaml|yml|toml|ini|cfg|txt|html|css|scss|sql|xml|csv|svg|lock|log|sh|bash|zsh|fish|ps1|bat|cmd|dockerfile|dockerignore|gitignore|gitattributes|editorconfig|prettierrc|eslintrc|stylelintrc)$'
+# Same set for a fragment in a glob/pattern (not necessarily at end of string).
+NONCODE_GLOB_RE='\.(md|mdx|json|jsonc|yaml|yml|toml|ini|cfg|txt|html|css|scss|sql|xml|csv|svg|lock|log|sh|bash|zsh|fish|ps1|bat|cmd|dockerfile|dockerignore|gitignore|gitattributes|editorconfig|prettierrc|eslintrc|stylelintrc)([^A-Za-z0-9]|$)'
+# Excluded/vendored directories (boundary-safe: `/src/rebuild/x.ts` is not `build/`).
+EXCLUDE_PATH_RE='(^|/)(node_modules|vendor|dist|build|coverage|\.git|\.trace-mcp|target|out)(/|$)'
+EXCLUDE_DIR_CMD_RE='(^|[[:space:]/])(node_modules|vendor|dist|build|coverage|\.git|\.trace-mcp|target|out)/'
 
 # .env files — always route through trace-mcp to prevent secret leakage
 ENV_FILE_RE='\.env(\.[a-zA-Z0-9._-]+)?$'
@@ -304,38 +384,145 @@ ENV_EXAMPLE_RE='\.env\.(example|examples|sample|samples|template|templates|dist|
 # returns a non-JSON answer, or the path is a pattern rather than a
 # real file (grep/glob arguments). The fallback preserves the legacy
 # behaviour, so the hook never gets *less* strict on classifier failure.
+# Resolve the trace-mcp CLI once (PATH first, then modern launcher shim, then
+# legacy shim). Used by the env classifier and other best-effort calls.
+trace_cli_path() {
+  local c
+  command -v trace-mcp >/dev/null 2>&1 && { command -v trace-mcp; return 0; }
+  for c in "${TRACE_STATE_HOME:-$HOME/.trace}/bin/trace" "$HOME/.trace/bin/trace" "$HOME/.trace/bin/trace-mcp" "$HOME/.trace-mcp/bin/trace-mcp" "$HOME/.trace-mcp/bin/trace"; do
+    [[ -n "$c" && -x "$c" ]] && { printf '%s' "$c"; return 0; }
+  done
+  # Bare `trace` on PATH last: macOS ships an unrelated /usr/bin/trace.
+  c=$(command -v trace 2>/dev/null || true)
+  case "$c" in
+    ""|/usr/bin/trace|/bin/trace) ;;
+    *) printf '%s' "$c"; return 0 ;;
+  esac
+  return 1
+}
+
 classify_env_tier() {
-  local p="$1"
-  local out tier
-  # Only worth spawning trace-mcp when the path actually exists — the
-  # provenance check needs to read the file head. Otherwise filename
-  # alone is the most we can decide.
-  [[ -f "$p" ]] || { echo ""; return; }
-  command -v trace-mcp >/dev/null 2>&1 || { echo ""; return; }
-  out=$(trace-mcp classify-env "$p" 2>/dev/null) || { echo ""; return; }
-  # Extract the `tier` field without a JSON dependency. The CLI emits a
-  # single line of compact JSON like {"tier":"managed","reasons":[...]}.
-  tier=$(echo "$out" | sed -n 's/.*"tier"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
-  echo "$tier"
+  local p="$1" cli out tier
+  [[ -f "$p" ]] || return 0
+  cli=$(trace_cli_path) || return 0
+  if command -v timeout >/dev/null 2>&1; then
+    out=$(timeout 3s "$cli" classify-env "$p" 2>/dev/null) || return 0
+  elif command -v gtimeout >/dev/null 2>&1; then
+    out=$(gtimeout 3s "$cli" classify-env "$p" 2>/dev/null) || return 0
+  else
+    out=$("$cli" classify-env "$p" 2>/dev/null) || return 0
+  fi
+  # Single-line compact JSON like {"tier":"managed","reasons":[...]}; parse the
+  # tier without spawning sed/cut (parameter expansion on the quoted value).
+  [[ "$out" =~ \"tier\"[[:space:]]*:[[:space:]]*\"([^\"]*)\" ]] || return 0
+  tier="${BASH_REMATCH[1]}"
+  printf '%s' "$tier"
 }
 
 is_sensitive_env_file() {
   local p="$1"
-  echo "$p" | grep -qiE "$ENV_FILE_RE" || return 1
-  echo "$p" | grep -qiE "$ENV_EXAMPLE_RE" && return 1
+  [[ -n "$p" ]] || return 1
+  printf '%s' "$p" | grep -qiE "$ENV_FILE_RE" || return 1
+  printf '%s' "$p" | grep -qiE "$ENV_EXAMPLE_RE" && return 1
   case "$(classify_env_tier "$p")" in
     managed|template|not-env) return 1 ;;
   esac
   return 0
 }
 
+# True when a Grep path/glob or Glob pattern targets a sensitive .env file.
+# Anchored so `.environment.ts` / `*.envrc` are not false positives, and
+# template-only globs (.env.example, .env.{example,sample}) stay allowed.
+env_pattern_is_sensitive() {
+  local s="$1" base inner item
+  [[ -n "$s" ]] || return 1
+  # Match case-insensitively like ENV_FILE_RE / the old grep -qiE: `.ENV`
+  # opens `.env` on the default case-insensitive macOS filesystem.
+  base=$(printf '%s' "${s##*/}" | LC_ALL=C tr '[:upper:]' '[:lower:]')
+  case "$base" in
+    .env|.env.*)
+      case "$base" in
+        .env.example|.env.examples|.env.sample|.env.samples|.env.template|.env.templates|.env.dist|.env.default|.env.defaults|.env.doc|.env.docs) return 1 ;;
+      esac
+      if [[ "$base" == .env.*'{'*'}' ]]; then
+        inner="${base#.env.}"
+        inner="${inner#\{}"
+        inner="${inner%\}}"
+        local IFS=','
+        for item in $inner; do
+          case "$item" in
+            example|examples|sample|samples|template|templates|dist|default|defaults|doc|docs) ;;
+            *) return 0 ;;
+          esac
+        done
+        return 1
+      fi
+      return 0 ;;
+    # Template-only globs with a leading wildcard stay allowed.
+    '*.env.example'|'*.env.examples'|'*.env.sample'|'*.env.samples'|'*.env.template'|'*.env.templates'|'*.env.dist'|'*.env.default'|'*.env.defaults'|'*.env.doc'|'*.env.docs') return 1 ;;
+  esac
+  # Any other glob that can name a dotenv file is sensitive — wildcard forms
+  # like `**/.env*`, `*.env*`, `.env?`, `.env-*` and `*.env.local*` and
+  # brace-expansion forms like `.env{,.local}` / `*.env{,.prod}` would
+  # otherwise slip past the literal cases above and reach native Grep/Glob
+  # before the navigation gate fires. Lookalikes such as `.environment.ts`
+  # and `*.envrc` have a plain letter after `.env` and stay ordinary patterns.
+  case "$base" in
+    *'.env'|*'.env.'*|*'.env-'*|*'.env_'*|*'.env{'*|*'.env''*'*|*'.env''?'*|*'.env''['*)
+      return 0 ;;
+  esac
+  return 1
+}
+
+# Token-boundary .env detection for shell commands (v0.21). An unanchored
+# substring check both missed `cat .env | grep X` (anchored at end of the whole
+# command) and exempted `diff .env .env.example` (example suffix at the end).
+# Split on shell separators and test each filename basename; templates are
+# exempted per token, not per whole command.
+command_touches_sensitive_env() {
+  local cmd="$1" tok base re example
+  re='^\.env(\.[A-Za-z0-9._-]+)?$'
+  example='^\.env\.(example|examples|sample|samples|template|templates|dist|defaults?|docs?)$'
+  local tokens=()
+  local IFS=$' \t\n|;&<>()'
+  # Case-insensitive like the Read/Grep path checks: `.ENV` is `.env` on
+  # case-insensitive filesystems.
+  cmd=$(printf '%s' "$cmd" | LC_ALL=C tr '[:upper:]' '[:lower:]')
+  read -r -a tokens <<< "$cmd" || true
+  for tok in "${tokens[@]}"; do
+    tok="${tok#[\"\'\`]}"; tok="${tok%[\"\'\`]}"
+    base="${tok##*/}"
+    base="${base%%[,:;\"\']*}"
+    if [[ "$base" =~ $re ]] && [[ ! "$base" =~ $example ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
 # Safe Bash command prefixes (full prefix or env-prefixed: `LC_ALL=C cmd`).
 SAFE_BASH_RE='^((([A-Z_][A-Z0-9_]*=[^ ]*) +)*)(git|npm|npx|pnpm|yarn|bun|node|deno|cargo|go|make|mvn|gradle|docker|kubectl|helm|terraform|pip|poetry|uv|pytest|vitest|jest|phpunit|composer|artisan|rails|bundle|mix|dotnet|cmake|ninja|meson)( |$)'
 
-# Cross-platform sha256 hash
-file_sha256() {
-  echo -n "$1" | sha256sum 2>/dev/null | cut -d' ' -f1 || echo -n "$1" | shasum -a 256 2>/dev/null | cut -d' ' -f1
+# Cross-platform sha256 hash — resolve the hasher once, and strip the filename
+# without forking cut on every call.
+HASH_STYLE=""
+if command -v sha256sum >/dev/null 2>&1; then
+  HASH_STYLE=gnu
+elif command -v shasum >/dev/null 2>&1; then
+  HASH_STYLE=bsd
+fi
+sha256_hex_full() {
+  local out
+  if [[ "$HASH_STYLE" == "gnu" ]]; then
+    out=$(printf '%s' "$1" | sha256sum 2>/dev/null) || return 1
+  elif [[ "$HASH_STYLE" == "bsd" ]]; then
+    out=$(printf '%s' "$1" | shasum -a 256 2>/dev/null) || return 1
+  else
+    return 1
+  fi
+  printf '%s' "${out%% *}"
 }
+file_sha256() { sha256_hex_full "$1" || true; }
 
 # Canonical consultation-marker key (TRA-1737) — shell mirror of
 # canonicalMarkerKey in src/server/consultation-markers.ts. $1 is the path
@@ -353,14 +540,34 @@ canonical_marker_key() {
   printf '%s' "$rel"
 }
 
-# Portable mtime (Linux: stat -c %Y; macOS/BSD: stat -f %m).
+# Portable mtime — detect the stat flavor once (bash's OSTYPE builtin, no fork)
+# instead of paying a failing `stat -c` lookup on every macOS call.
+case "${OSTYPE:-}" in
+  darwin*) STAT_STYLE=bsd ;;
+  linux*) STAT_STYLE=gnu ;;
+  *) if stat -c %Y / >/dev/null 2>&1; then STAT_STYLE=gnu; else STAT_STYLE=bsd; fi ;;
+esac
 file_mtime() {
-  stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || echo 0
+  if [[ "$STAT_STYLE" == "gnu" ]]; then
+    stat -c %Y "$1" 2>/dev/null || echo 0
+  else
+    stat -f %m "$1" 2>/dev/null || echo 0
+  fi
+}
+
+# Message templates keep the historical literal `\n` separators; convert them
+# to real newlines before handing strings to jq --arg, which then JSON-escapes
+# arbitrary user text (quotes, backslashes, newlines) correctly.
+normalize_newlines() {
+  local s="$1"
+  s="${s//\\n/$'\n'}"
+  printf '%s' "$s"
 }
 
 deny() {
-  local reason="$1"
-  local context="$2"
+  local reason context
+  reason=$(normalize_newlines "$1")
+  context=$(normalize_newlines "$2")
   # Enforcement decision matrix:
   #
   # ENFORCE_TIER=advisory → always allow + hint (overrides GUARD_MODE=strict).
@@ -379,41 +586,40 @@ deny() {
 
   if (( should_block == 0 )); then
     # Allow but surface the recommendation via additionalContext.
-    cat <<EOF
-{
-  "hookSpecificOutput": {
-    "hookEventName": "PreToolUse",
-    "additionalContext": "[trace-mcp guard] $reason\\n$context"
-  }
-}
-EOF
+    jq -nc --arg reason "$reason" --arg context "$context" \
+      '{hookSpecificOutput:{hookEventName:"PreToolUse",additionalContext:("[trace-mcp guard] " + $reason + "\n" + $context)}}'
     exit 0
   fi
 
   # Hard block.
-  cat <<EOF
-{
-  "hookSpecificOutput": {
-    "hookEventName": "PreToolUse",
-    "permissionDecision": "deny",
-    "permissionDecisionReason": "$reason",
-    "additionalContext": "$context"
-  }
-}
-EOF
+  jq -nc --arg reason "$reason" --arg context "$context" \
+    '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:$reason,additionalContext:$context}}'
   exit 0
 }
 
 allow_with_context() {
-  local context="$1"
-  cat <<EOF
-{
-  "hookSpecificOutput": {
-    "hookEventName": "PreToolUse",
-    "additionalContext": "$context"
-  }
+  local context
+  context=$(normalize_newlines "$1")
+  # A pending StateEngine hint rides along on an allowing exit instead of
+  # short-circuiting the routing/security rules earlier in this call.
+  if [[ -n "${STATE_HINT_MSG:-}" ]]; then
+    context="${context}"$'\n'"${STATE_HINT_MSG}"
+    touch "${STATE_HINT_FILE:-/dev/null}" 2>/dev/null || true
+    STATE_HINT_MSG=""
+  fi
+  jq -nc --arg context "$context" \
+    '{hookSpecificOutput:{hookEventName:"PreToolUse",additionalContext:$context}}'
+  exit 0
 }
-EOF
+
+# Silent allow, emitting a pending StateEngine hint exactly when one is due.
+allow_exit() {
+  if [[ -n "${STATE_HINT_MSG:-}" ]]; then
+    local hint="$STATE_HINT_MSG"
+    STATE_HINT_MSG=""
+    touch "${STATE_HINT_FILE:-/dev/null}" 2>/dev/null || true
+    allow_with_context "$hint"
+  fi
   exit 0
 }
 
@@ -439,13 +645,13 @@ backoff_hit() {
   count=$((count + 1))
   echo "$count" > "$counter_file" 2>/dev/null || true
   if (( count > HOOK_BACKOFF_LIMIT )); then
-    # Demoted: emit nothing, let the tool call proceed silently.
-    exit 0
+    # Demoted: emit nothing, let the tool call proceed silently (pending hint still fires).
+    allow_exit
   fi
 }
 
 # ─── Project + session paths ───────────────────────────────────────
-SESSION_ID=$(echo "$INPUT" | jq -r '.session_id // "default"')
+# SESSION_ID was parsed with the rest of stdin above.
 
 # The server↔hook sentinels live under the state home, NOT $TMPDIR (TRA-869).
 # $TMPDIR is per-process: the server is spawned by the MCP client, this hook by
@@ -455,20 +661,24 @@ SESSION_ID=$(echo "$INPUT" | jq -r '.session_id // "default"')
 # running" against a live session and degraded to the Read/Grep fallback
 # trace-mcp exists to replace. $TMPDIR stays as the second choice so a server
 # installed before that fix is still found.
-TRACE_STATE_HOME="${TRACE_MCP_DATA_DIR:-$HOME/.trace}"
-case "$TRACE_STATE_HOME" in
-  "~") TRACE_STATE_HOME="$HOME" ;;
-  "~"/*) TRACE_STATE_HOME="$HOME/${TRACE_STATE_HOME#\~/}" ;;
+# Same precedence as src/global.ts: TRACE_MCP_DATA_DIR → TRACE_MCP_HOME → TRACE_HOME → ~/.trace.
+_raw_state_home="${TRACE_MCP_DATA_DIR:-${TRACE_MCP_HOME:-${TRACE_HOME:-}}}"
+if [[ -z "$_raw_state_home" ]]; then
+  _raw_state_home="$HOME/.trace"
+fi
+case "$_raw_state_home" in
+  "~") _raw_state_home="$HOME" ;;
+  "~"/*) _raw_state_home="$HOME/${_raw_state_home#\~/}" ;;
 esac
+TRACE_STATE_HOME="$_raw_state_home"
+unset _raw_state_home
 STATUS_HOME="$TRACE_STATE_HOME/status"
 TMP_HOME="${TMPDIR:-/tmp}"
 
 project_hash_of() {
-  if command -v sha256sum >/dev/null 2>&1; then
-    printf '%s' "$1" | sha256sum | cut -c1-12
-  elif command -v shasum >/dev/null 2>&1; then
-    printf '%s' "$1" | shasum -a 256 | cut -c1-12
-  fi
+  local h
+  h=$(sha256_hex_full "$1") || return 0
+  printf '%s' "${h:0:12}"
 }
 
 # The server hashes the root the MCP CLIENT launched it with; this hook runs in
@@ -513,7 +723,7 @@ project_hash_of() {
 is_shared_ancestor() {
   local candidate
   for candidate in "$1" "${1#/private}"; do
-    [[ "$candidate" == "/" || "$candidate" == "$HOME" || "$candidate" == "${TMP_HOME%/}" || "$candidate" == "$HOME/.trace" || "$candidate" == "$HOME/.trace/"* || "$candidate" == "$HOME/.trace-mcp" || "$candidate" == "$HOME/.trace-mcp/"* ]] && return 0
+    [[ "$candidate" == "/" || "$candidate" == "$HOME" || "$candidate" == "${TMP_HOME%/}" || "$candidate" == "$HOME/.trace" || "$candidate" == "$HOME/.trace/"* || "$candidate" == "$HOME/.trace-mcp" || "$candidate" == "$HOME/.trace-mcp/"* || "$candidate" == "$TRACE_STATE_HOME" || "$candidate" == "$TRACE_STATE_HOME/"* ]] && return 0
     case "$candidate" in
       /Users|/home|/root|/System|/Library|/private|/tmp|/private/tmp|/var|/etc) return 0 ;;
       /bin|/sbin|/usr|/opt|/dev|/Volumes|/Applications|/Network|/cores|/proc|/sys) return 0 ;;
@@ -539,6 +749,7 @@ sentinel_for() {
   fi
 }
 
+NOW=$(date +%s)
 PROJECT_ROOT="$(pwd)"
 PROJECT_HASH=$(project_hash_of "$PROJECT_ROOT")
 if [[ -n "$PROJECT_HASH" ]]; then
@@ -547,7 +758,7 @@ if [[ -n "$PROJECT_HASH" ]]; then
   probe_depth=0
   stale_dir=""
   stale_hash=""
-  now_epoch=$(date +%s)
+  now_epoch=$NOW
   while (( probe_depth < 40 )); do
     if ! is_shared_ancestor "$probe_dir"; then
       probe_sentinel=$(sentinel_for "$probe_hash")
@@ -563,7 +774,10 @@ if [[ -n "$PROJECT_HASH" ]]; then
       fi
     fi
     [[ "$probe_dir" == "/" ]] && break
-    probe_dir=$(dirname "$probe_dir")
+    case "$probe_dir" in
+      */*) probe_dir="${probe_dir%/*}"; [[ -n "$probe_dir" ]] || probe_dir="/" ;;
+      *) break ;;
+    esac
     probe_hash=$(project_hash_of "$probe_dir")
     [[ -n "$probe_hash" ]] || break
     probe_depth=$((probe_depth + 1))
@@ -642,8 +856,8 @@ if detect_linked_worktree && [[ -n "$PROJECT_HASH" ]]; then
     if [[ -n "$WT_MAIN_SENTINEL" ]]; then
       if [[ -z "$WT_HELD" ]]; then
         WT_BORROW=1
-      elif (( $(date +%s) - $(file_mtime "$WT_HELD") > STALE_THRESHOLD_SEC )) \
-        && (( $(date +%s) - $(file_mtime "$WT_MAIN_SENTINEL") <= STALE_THRESHOLD_SEC )); then
+      elif (( NOW - $(file_mtime "$WT_HELD") > STALE_THRESHOLD_SEC )) \
+        && (( NOW - $(file_mtime "$WT_MAIN_SENTINEL") <= STALE_THRESHOLD_SEC )); then
         WT_BORROW=1
       fi
     fi
@@ -684,7 +898,8 @@ BYPASS_FILE=$(newest_path "$STATUS_HOME/trace-mcp-bypass-${PROJECT_HASH}" "$TMP_
 # shared location so every reader sees it, whatever their $TMPDIR.
 BYPASS_WRITE_FILE="$STATUS_HOME/trace-mcp-bypass-${PROJECT_HASH}"
 BYPASS_FILE_TMP="$TMP_HOME/trace-mcp-bypass-${PROJECT_HASH}"
-mkdir -p "$STATUS_HOME" 2>/dev/null || true
+# The status home is only created when this hook actually writes a bypass —
+# reading sentinels/markers must not mkdir on every tool call.
 
 # True when a consultation marker for $1 exists in either directory.
 consulted_marker_exists() {
@@ -692,10 +907,14 @@ consulted_marker_exists() {
 }
 
 # True when either consultation directory holds at least one marker.
+# Pure bash glob: no `ls -A` fork on every guarded call.
 any_consultation_markers() {
-  local d
+  local d f
   for d in "$CONSULTED_DIR" "$CONSULTED_DIR_TMP"; do
-    [[ -d "$d" ]] && [[ -n "$(ls -A "$d" 2>/dev/null)" ]] && return 0
+    [[ -d "$d" ]] || continue
+    for f in "$d"/*; do
+      [[ -e "$f" ]] && return 0
+    done
   done
   return 1
 }
@@ -803,7 +1022,7 @@ nav_hit() {
   fi
 
   local now count last
-  now=$(date +%s)
+  now=$NOW
   count=0
   last=0
   if [[ -f "$NAV_STREAK_FILE" ]]; then
@@ -817,7 +1036,7 @@ nav_hit() {
   count=$((count + 1))
   echo "$count $now" > "$NAV_STREAK_FILE" 2>/dev/null || true
   if (( count < NAV_STREAK_MIN )); then
-    exit 0
+    allow_exit
   fi
 }
 
@@ -846,7 +1065,7 @@ iso_to_epoch() {
 #   3. Heartbeat sentinel missing or stale (process not running).
 HEARTBEAT_DEAD=0
 HEARTBEAT_REASON=""
-NOW=$(date +%s)
+# NOW was set once with the project-root walk above.
 
 if (( WORKTREE_BARE == 1 )); then
   HEARTBEAT_DEAD=1
@@ -880,13 +1099,32 @@ if (( HEARTBEAT_DEAD == 0 )); then
   fi
 fi
 
+# Status JSON (stall / no-client / transport) read in ONE jq call; malformed or
+# missing files yield empty values and skip the corresponding checks.
+STATUS_TOTAL=0
+STATUS_LAST=""
+STATUS_SESSIONS=-1
+STATUS_TRANSPORT=""
+if (( HEARTBEAT_DEAD == 0 )) && [[ -f "$STATUS_FILE" ]]; then
+  {
+    IFS= read -r -d '' STATUS_TOTAL || true
+    IFS= read -r -d '' STATUS_LAST || true
+    IFS= read -r -d '' STATUS_SESSIONS || true
+    IFS= read -r -d '' STATUS_TRANSPORT || true
+  } < <(jq -j '
+    [ (.tool_calls_total // 0 | tostring),
+      (.last_successful_tool_call_at // "" | tostring),
+      (.mcp_sessions_active // -1 | tostring),
+      (.transport // "" | tostring) ]
+    | join("\u0000") + "\u0000"
+  ' "$STATUS_FILE" 2>/dev/null || true)
+fi
+
 # Stall detection (v0.8): even with a fresh heartbeat, the MCP channel may be
 # stuck. The status JSON exposes last_successful_tool_call_at; if it has been
 # silent for STALL_THRESHOLD_SEC AND tool_calls_total > 0 (i.e. MCP did work
 # at some point and then went quiet), treat as stalled.
 if (( HEARTBEAT_DEAD == 0 )) && [[ -f "$STATUS_FILE" ]]; then
-  STATUS_TOTAL=$(jq -r '.tool_calls_total // 0' "$STATUS_FILE" 2>/dev/null || echo 0)
-  STATUS_LAST=$(jq -r '.last_successful_tool_call_at // empty' "$STATUS_FILE" 2>/dev/null || echo "")
   if [[ "$STATUS_TOTAL" =~ ^[0-9]+$ ]] && (( STATUS_TOTAL > 0 )) && [[ -n "$STATUS_LAST" ]]; then
     LAST_EPOCH=$(iso_to_epoch "$STATUS_LAST")
     if (( LAST_EPOCH > 0 )); then
@@ -907,7 +1145,6 @@ fi
 # identical to a healthy one and the guard hard-blocks demanding tools the
 # session doesn't have.
 if (( HEARTBEAT_DEAD == 0 )) && [[ -f "$STATUS_FILE" ]]; then
-  STATUS_SESSIONS=$(jq -r '.mcp_sessions_active // -1' "$STATUS_FILE" 2>/dev/null || echo -1)
   if [[ "$STATUS_SESSIONS" =~ ^[0-9]+$ ]] && (( STATUS_SESSIONS == 0 )); then
     HEARTBEAT_DEAD=1
     HEARTBEAT_REASON="trace-mcp process is alive but no MCP client is connected (mcp_sessions_active: 0)"
@@ -922,8 +1159,7 @@ fi
 # configured for stdio `serve`, which never actually started. Only checked
 # when both the status file's transport and an unambiguous client
 # expectation are available; absent either, we can't tell and don't guess.
-if (( HEARTBEAT_DEAD == 0 )) && [[ -f "$STATUS_FILE" ]] && [[ -f "$PROJECT_ROOT/.mcp.json" ]]; then
-  STATUS_TRANSPORT=$(jq -r '.transport // empty' "$STATUS_FILE" 2>/dev/null || echo "")
+if (( HEARTBEAT_DEAD == 0 )) && [[ -n "$STATUS_TRANSPORT" ]] && [[ -f "$PROJECT_ROOT/.mcp.json" ]]; then
   # trace-mcp entries with a "type"/"url" key are HTTP; entries with a
   # "command" key (no type/url) are stdio. Skip silently on missing/malformed
   # config or an entry not named trace/trace-http/trace-mcp/trace-mcp-http
@@ -937,8 +1173,8 @@ if (( HEARTBEAT_DEAD == 0 )) && [[ -f "$STATUS_FILE" ]] && [[ -f "$PROJECT_ROOT/
       elif ($e.type == "http") or ($e.url != null) then "http"
       elif ($e.command != null) then "stdio"
       else empty end
-  ' "$PROJECT_ROOT/.mcp.json" 2>/dev/null || echo "")
-  if [[ -n "$STATUS_TRANSPORT" ]] && [[ -n "$EXPECTED_TRANSPORT" ]] && [[ "$STATUS_TRANSPORT" != "$EXPECTED_TRANSPORT" ]]; then
+  ' "$PROJECT_ROOT/.mcp.json" 2>/dev/null || true)
+  if [[ -n "$EXPECTED_TRANSPORT" ]] && [[ "$STATUS_TRANSPORT" != "$EXPECTED_TRANSPORT" ]]; then
     HEARTBEAT_DEAD=1
     HEARTBEAT_REASON="trace-mcp heartbeat is from a '${STATUS_TRANSPORT}' process but .mcp.json configures trace-mcp as '${EXPECTED_TRANSPORT}' — the transport your client actually connects over is not running"
   fi
@@ -1084,11 +1320,12 @@ maybe_auto_degrade() {
     fi
   fi
   count=$((count + 1))
-  echo "${count}:${first_ts}" > "$DENY_AGGREGATE_FILE"
+  echo "${count}:${first_ts}" > "$DENY_AGGREGATE_FILE" 2>/dev/null || true
 
   if (( count >= AUTO_DEGRADE_DENY_THRESHOLD )); then
     # Trip auto-degradation: write bypass sentinel with mtime in the future.
     local expiry=$((NOW + AUTO_DEGRADE_DURATION_SEC))
+    mkdir -p "$STATUS_HOME" 2>/dev/null || true
     echo "auto-degraded" > "$BYPASS_WRITE_FILE" 2>/dev/null || true
     if command -v gtouch >/dev/null 2>&1; then
       gtouch -d "@$expiry" "$BYPASS_WRITE_FILE" 2>/dev/null || true
@@ -1126,8 +1363,12 @@ STATE_HINT_TURNS=${TRACE_MCP_STATE_HINT_TURNS:-30}
 STATE_HINT_FILE="$READS_DIR/.state-hint-emitted"
 STATE_SESSION_START="$READS_DIR/.session-start"
 STATE_TURN_COUNTER="$READS_DIR/.session-turn-count"
+STATE_HINT_MSG=""
 
-state_hint_if_due() {
+# Count the call and prepare the one-shot hint message, but do NOT exit or
+# bypass tool policy here: a deny/security decision on this turn still wins.
+# allow_exit / allow_with_context emit the pending message on an allowing exit.
+state_hint_prepare() {
   (( STATE_HINT_TURNS <= 0 )) && return 0        # 0 or negative disables the hint
   (( HEARTBEAT_DEAD == 1 )) && return 0          # no live channel to enable it on
   [[ -f "$STATE_HINT_FILE" ]] && return 0        # one shot per session
@@ -1137,8 +1378,7 @@ state_hint_if_due() {
   [[ -f "$STATE_TURN_COUNTER" ]] && count=$(cat "$STATE_TURN_COUNTER" 2>/dev/null || echo 0)
   [[ "$count" =~ ^[0-9]+$ ]] || count=0
   count=$((count + 1))
-  (( count == 1 )) && touch "$STATE_SESSION_START" 2>/dev/null
-  true
+  [[ "$count" == "1" ]] && touch "$STATE_SESSION_START" 2>/dev/null
   echo "$count" > "$STATE_TURN_COUNTER" 2>/dev/null || true
   (( count < STATE_HINT_TURNS )) && return 0
 
@@ -1153,34 +1393,27 @@ state_hint_if_due() {
     return 0
   fi
 
-  touch "$STATE_HINT_FILE" 2>/dev/null || true
-  allow_with_context "[trace-mcp] This session has passed ${count} tool calls. Past ~30 turns the ReAct transcript is the dominant prompt cost; carrying a compact state block instead measured 67% lower billed prompt tokens on real sessions of this length. To switch: load_tools({ tools: [\\\"trace_state_init\\\", \\\"trace_state_patch\\\", \\\"trace_state_get\\\", \\\"trace_state_add_dead_end\\\"] }), then trace_state_init with the goal and plan steps, and patch it per step instead of restating progress. Ignore this if the task is nearly done."
+  STATE_HINT_MSG="[trace-mcp] ${count} tool calls this session. Past ~30 turns carry goal/plan in the state tools instead of restating progress: load_tools({ tools: [\"trace_state_init\", \"trace_state_patch\", \"trace_state_get\", \"trace_state_add_dead_end\"] }), then trace_state_init and patch per step. Skip if nearly done."
 }
 
-state_hint_if_due || true
+state_hint_prepare || true
 
 # ─── Read ──────────────────────────────────────────────────────────
 if [[ "$TOOL_NAME" == "Read" ]]; then
-  FILE_PATH=$(echo "$INPUT" | jq -r '.tool_input.file_path // empty')
-
   # .env files — always block, including narrow reads and fallback mode.
   # Secret leakage risk is independent of trace-mcp availability.
   if is_sensitive_env_file "$FILE_PATH"; then
-    REL_PATH=$(echo "$FILE_PATH" | sed "s|^$(pwd)/||")
+    REL_PATH="${FILE_PATH#"$(pwd)"/}"
     deny \
-      "Use get_env_vars for .env files — it masks sensitive values (passwords, API keys, tokens)." \
-      "trace-mcp alternatives for ${REL_PATH}:\\n- get_env_vars { \\\"file\\\": \\\"${REL_PATH}\\\" } — list keys + types without exposing secrets\\n- get_env_vars { \\\"pattern\\\": \\\"DB_\\\" } — filter by key prefix\\nNever read .env files directly — secrets will leak into AI model context.\\n(Template files like .env.example/.env.sample are allowed.)"
+      "Use get_env_vars for .env files — it masks secrets." \
+      "get_env_vars { \"file\": \"${REL_PATH}\" } lists keys/types without values.\\nFilter: get_env_vars { \"pattern\": \"DB_\" }. Never read .env files directly (templates like .env.example are allowed)."
   fi
 
   # Targeted pre-Edit reads (offset/limit present) — always allow regardless
   # of ENFORCE_TIER. Read-before-Edit is a mandatory workflow step; blocking it
-  # would prevent the agent from safely modifying code files. This exemption
-  # applies even under strict enforcement because the agent is reading a narrow
-  # slice (not doing wholesale exploration).
-  READ_OFFSET=$(echo "$INPUT" | jq -r '.tool_input.offset // empty')
-  READ_LIMIT=$(echo "$INPUT" | jq -r '.tool_input.limit // empty')
+  # would prevent the agent from safely modifying code files.
   if [[ -n "$READ_OFFSET" ]] || [[ -n "$READ_LIMIT" ]]; then
-    exit 0
+    allow_exit
   fi
 
   # Non-code files — allow, but watch for "Second Brain" / per-feature .md
@@ -1190,44 +1423,45 @@ if [[ "$TOOL_NAME" == "Read" ]]; then
   # for .ts files, just under a different extension. Counter is per-session;
   # README/CHANGELOG/LICENSE in repo root are unaffected because they don't
   # live under src/lib/packages/...
-  if echo "$FILE_PATH" | grep -qiE "$NONCODE_EXT_RE"; then
-    if echo "$FILE_PATH" | grep -qiE '\.md$' \
-       && echo "$FILE_PATH" | grep -qE '/(src|lib|packages|apps?|server|client|pkg|internal|modules|services|pipelines|cmd|tests?|specs?|features?)/' \
-       && ! echo "$FILE_PATH" | grep -qE '/(docs?|node_modules|vendor|dist|build|\.git|target|out)/'; then
+  if printf '%s' "$FILE_PATH" | grep -qiE "$NONCODE_EXT_RE"; then
+    if printf '%s' "$FILE_PATH" | grep -qiE '\.mdx?$' \
+       && printf '%s' "$FILE_PATH" | grep -qE '/(src|lib|packages|apps?|server|client|pkg|internal|modules|services|pipelines|cmd|tests?|specs?|features?)/' \
+       && ! printf '%s' "$FILE_PATH" | grep -qE '/(docs?|node_modules|vendor|dist|build|\.git|target|out)/'; then
       MD_TOUR_THRESHOLD=${TRACE_MCP_GUARD_MD_HINT_THRESHOLD:-3}
+      [[ "$MD_TOUR_THRESHOLD" =~ ^[0-9]+$ ]] || MD_TOUR_THRESHOLD=3
       MD_TOUR_FILE="$READS_DIR/.md-tour-count"
       MD_TOUR_COUNT=0
       if [[ -f "$MD_TOUR_FILE" ]]; then
         MD_TOUR_COUNT=$(cat "$MD_TOUR_FILE" 2>/dev/null || echo 0)
-        MD_TOUR_COUNT="${MD_TOUR_COUNT:-0}"
+        [[ "$MD_TOUR_COUNT" =~ ^[0-9]+$ ]] || MD_TOUR_COUNT=0
       fi
       MD_TOUR_COUNT=$((MD_TOUR_COUNT + 1))
       echo "$MD_TOUR_COUNT" > "$MD_TOUR_FILE" 2>/dev/null || true
       if (( MD_TOUR_COUNT >= MD_TOUR_THRESHOLD )); then
-        REL_PATH=$(echo "$FILE_PATH" | sed "s|^${PROJECT_ROOT}/||")
+        REL_PATH="${FILE_PATH#"$PROJECT_ROOT"/}"
         allow_with_context \
-          "trace-mcp guard: ${MD_TOUR_COUNT}x .md reads inside source dirs this session — looks like a doc tour. For per-feature docs co-located with code, get_feature_context / get_task_context is usually faster than reading docs file-by-file. Reading ${REL_PATH} is allowed; this is a hint, not a block.\\nAlternatives:\\n- get_feature_context { \\\"description\\\": \\\"what these docs describe\\\" }\\n- get_task_context { \\\"task\\\": \\\"what you are working on\\\" }\\n- search { \\\"query\\\": \\\"keyword\\\", \\\"file_pattern\\\": \\\"**/*.md\\\" } — find specific doc by name"
+          "trace-mcp guard: ${MD_TOUR_COUNT}x docs inside source dirs — looks like a doc tour (${REL_PATH}). Reading is allowed; for per-feature docs get_feature_context / get_task_context is usually cheaper.\\n- get_feature_context { \"description\": \"...\" }\\n- get_task_context { \"task\": \"...\" }\\n- search { \"query\": \"...\", \"file_pattern\": \"**/*.md\" }"
       fi
     fi
-    exit 0
+    allow_exit
   fi
 
   # Files outside source dirs (e.g. configs without standard extensions).
-  BASENAME=$(basename "$FILE_PATH")
-  if [[ "$BASENAME" != *.* ]] || echo "$FILE_PATH" | grep -qE '(node_modules|vendor|dist|build|\.git)/'; then
-    exit 0
+  BASENAME="${FILE_PATH##*/}"
+  if [[ "$BASENAME" != *.* ]] || printf '%s' "$FILE_PATH" | grep -qE '(^|/)(node_modules|vendor|dist|build|coverage|\.git|target|out)/'; then
+    allow_exit
   fi
 
   # Code files: route through consultation marker / heartbeat.
-  if echo "$FILE_PATH" | grep -qiE "$CODE_EXT_RE"; then
-    REL_PATH=$(echo "$FILE_PATH" | sed "s|^${PROJECT_ROOT}/||")
+  if printf '%s' "$FILE_PATH" | grep -qiE "$CODE_EXT_RE"; then
+    REL_PATH="${FILE_PATH#"$PROJECT_ROOT"/}"
 
     # Out-of-repo paths — trace-mcp cannot index them, so strict must not block.
     # A path is out-of-repo when it is absolute and does not start with PROJECT_ROOT,
     # or when REL_PATH still starts with / (absolute path outside cwd).
     if [[ "$FILE_PATH" == /* ]] && [[ "$REL_PATH" == /* ]]; then
       # Absolute path that doesn't live under PROJECT_ROOT — not indexed.
-      exit 0
+      allow_exit
     fi
 
     # Heartbeat fallback — server is unavailable, allow Read with warning.
@@ -1244,7 +1478,7 @@ if [[ "$TOOL_NAME" == "Read" ]]; then
     PREV_MTIME=""
     if [[ -f "$READ_STATE" ]]; then
       IFS=':' read -r PREV_COUNT PREV_MTIME < "$READ_STATE" || true
-      PREV_COUNT="${PREV_COUNT:-0}"
+      [[ "$PREV_COUNT" =~ ^[0-9]+$ ]] || PREV_COUNT=0
     fi
     CUR_MTIME=$(file_mtime "$FILE_PATH")
     if [[ "$CUR_MTIME" != "$PREV_MTIME" ]]; then
@@ -1311,10 +1545,10 @@ if [[ "$TOOL_NAME" == "Read" ]]; then
       if (( PREV_COUNT >= REPEAT_READ_LIMIT )); then
         deny \
           "Already read ${REL_PATH} ${PREV_COUNT}x this session — use get_symbol/get_outline instead of re-reading." \
-          "trace-mcp alternatives for ${REL_PATH}:\\n- get_symbol { \\\"fqn\\\": \\\"SymbolName\\\" } — read ONE symbol instead of the whole file\\n- get_outline { \\\"path\\\": \\\"${REL_PATH}\\\" } — signatures only (much cheaper than full reads)\\n- get_context_bundle { \\\"symbol_id\\\": \\\"...\\\" } — symbol + its imports in one call\\n- get_feature_context { \\\"description\\\": \\\"what you need\\\" } — NL query over the indexed codebase\\nThe counter resets automatically if you Edit/Write this file."
+          "Read ONE symbol with get_symbol { \"fqn\": \"SymbolName\" }, or get_outline { \"path\": \"${REL_PATH}\" } for signatures; get_context_bundle bundles a symbol with its imports. Counter resets when you Edit/Write the file."
       fi
-      echo "$((PREV_COUNT + 1)):${CUR_MTIME}" > "$READ_STATE"
-      exit 0
+      echo "$((PREV_COUNT + 1)):${CUR_MTIME}" > "$READ_STATE" 2>/dev/null || true
+      allow_exit
     fi
 
     # No marker → first check whether we should auto-degrade based on
@@ -1323,7 +1557,7 @@ if [[ "$TOOL_NAME" == "Read" ]]; then
     maybe_auto_degrade
     if (( HEARTBEAT_DEAD == 1 )); then
       allow_with_context \
-        "trace-mcp guard: ${HEARTBEAT_REASON}. Allowing Read as fallback."
+        "trace-mcp guard: ${HEARTBEAT_REASON}. Allowing Read as fallback — restart trace-mcp to re-enable strict routing."
     fi
 
     # Navigation gate: an isolated read is cheaper natively than through us.
@@ -1332,10 +1566,10 @@ if [[ "$TOOL_NAME" == "Read" ]]; then
     DENY_COUNT=0
     if [[ -f "$DENY_STATE" ]]; then
       DENY_COUNT=$(cat "$DENY_STATE" 2>/dev/null || echo 0)
-      DENY_COUNT="${DENY_COUNT:-0}"
+      [[ "$DENY_COUNT" =~ ^[0-9]+$ ]] || DENY_COUNT=0
     fi
     DENY_COUNT=$((DENY_COUNT + 1))
-    echo "$DENY_COUNT" > "$DENY_STATE"
+    echo "$DENY_COUNT" > "$DENY_STATE" 2>/dev/null || true
 
     if (( DENY_COUNT >= 3 )); then
       backoff_hit "read-escalated"
@@ -1344,8 +1578,8 @@ if [[ "$TOOL_NAME" == "Read" ]]; then
       # an empty index — say so and point at list_projects instead of
       # repeating the call that already failed to record a marker.
       deny \
-        "BLOCKED (attempt #${DENY_COUNT}). Read of ${REL_PATH} requires a prior trace-mcp consultation — none recorded under ${PROJECT_ROOT}." \
-        "Diagnosis: ${DENY_COUNT}x blocked Reads and still no consultation marker for ${REL_PATH}. The get_outline calls so far are landing in a different project root (session CWD vs project-root mismatch) or the index for ${PROJECT_ROOT} is empty — retrying the same call will not help.\\nNext: list_projects to find the project that owns this file, then get_outline { \\\"path\\\": \\\"...\\\" } with the path relative to THAT root (or call_project_tool). After one successful consultation, Read is allowed automatically.\\nIf trace-mcp is unreachable, fall back to native tools (Read/Grep) — the guard will auto-degrade after ${AUTO_DEGRADE_DENY_THRESHOLD} consecutive denies with no consultation marker."
+        "BLOCKED (attempt #${DENY_COUNT}). No trace-mcp consultation for ${REL_PATH} under ${PROJECT_ROOT}." \
+        "Diagnosis: ${DENY_COUNT}x blocked Reads with no marker for ${REL_PATH}. get_outline is hitting another project root or an empty index.\\nNext: list_projects to find the owning project, then get_outline { \"path\": \"...\" } relative to THAT root (or call_project_tool); one consultation unlocks Read.\\nIf trace-mcp is unreachable, fall back to native tools — auto-degrade after ${AUTO_DEGRADE_DENY_THRESHOLD} denies without a marker."
     fi
 
     if (( DENY_COUNT >= 2 )); then
@@ -1353,28 +1587,26 @@ if [[ "$TOOL_NAME" == "Read" ]]; then
       # Escalated: hard imperative, no advisory framing.
       deny \
         "BLOCKED (attempt #${DENY_COUNT}). Read of ${REL_PATH} requires a prior trace-mcp consultation — none recorded." \
-        "Required next call: get_outline { \\\"path\\\": \\\"${REL_PATH}\\\" }\\nAfter that call succeeds, Read of this file will be allowed automatically.\\nIf trace-mcp is unreachable, fall back to native tools (Read/Grep) — the guard will auto-degrade after ${AUTO_DEGRADE_DENY_THRESHOLD} consecutive denies with no consultation marker."
+        "Required next call: get_outline { \"path\": \"${REL_PATH}\" }. Read is allowed once it succeeds.\\nIf trace-mcp is unreachable, fall back to native tools — auto-degrade after ${AUTO_DEGRADE_DENY_THRESHOLD} denies without a marker."
     fi
 
     # First-time deny: standard advisory, no "retry will work" hint.
-    echo "0:${CUR_MTIME}" > "$READ_STATE"
+    echo "0:${CUR_MTIME}" > "$READ_STATE" 2>/dev/null || true
     backoff_hit "read-first"
     deny \
-      "Use trace-mcp for code reading — call get_outline first to record consultation, then Read will be allowed." \
-      "trace-mcp alternatives for ${REL_PATH}:\\n- get_outline { \\\"path\\\": \\\"${REL_PATH}\\\" } — see file structure (signatures only); after this call, Read of this file is allowed\\n- get_symbol { \\\"fqn\\\": \\\"SymbolName\\\" } — read one specific symbol\\n- search { \\\"query\\\": \\\"keyword\\\" } — find symbols by name\\n- get_feature_context { \\\"description\\\": \\\"what you need\\\" } — relevant code for a task"
+      "Use trace-mcp for code reading — call get_outline first, then Read is allowed." \
+      "For ${REL_PATH}: get_outline { \"path\": \"${REL_PATH}\" } records consultation (signatures only).\\nAlso: get_symbol { \"fqn\": \"SymbolName\" } for one symbol; search { \"query\": \"keyword\" } to locate code; get_feature_context { \"description\": \"...\" } for task context."
   fi
 
-  exit 0
+  allow_exit
 fi
 
 # ─── Grep ──────────────────────────────────────────────────────────
 if [[ "$TOOL_NAME" == "Grep" ]]; then
-  GREP_PATH=$(echo "$INPUT" | jq -r '.tool_input.path // empty')
-  GREP_GLOB=$(echo "$INPUT" | jq -r '.tool_input.glob // empty')
-  GREP_TYPE=$(echo "$INPUT" | jq -r '.tool_input.type // empty')
+  # GREP_PATH / GREP_GLOB / GREP_TYPE / PATTERN were parsed above in one jq.
 
   GREP_BLOCK_ENV=0
-  if echo "$GREP_GLOB" | grep -qiE '\.env' && ! echo "$GREP_GLOB" | grep -qiE "$ENV_EXAMPLE_RE"; then
+  if env_pattern_is_sensitive "$GREP_GLOB"; then
     GREP_BLOCK_ENV=1
   fi
   if is_sensitive_env_file "$GREP_PATH"; then
@@ -1383,22 +1615,30 @@ if [[ "$TOOL_NAME" == "Grep" ]]; then
   if (( GREP_BLOCK_ENV == 1 )); then
     deny \
       "Use get_env_vars for .env files — it masks sensitive values." \
-      "trace-mcp alternatives:\\n- get_env_vars { \\\"pattern\\\": \\\"search_term\\\" } — find env vars by key pattern without exposing values\\n(Template files like .env.example/.env.sample are allowed — grep those directly.)"
+      "get_env_vars { \"pattern\": \"KEY_PREFIX\" } — find env vars without exposing values. Template files (.env.example/.env.sample) are allowed."
   fi
 
-  if echo "$GREP_GLOB" | grep -qiE '\.(md|json|ya?ml|toml|txt|html|xml|csv|cfg|ini|lock|log)'; then
-    exit 0
+  if printf '%s' "$GREP_GLOB" | grep -qE "$NONCODE_GLOB_RE"; then
+    allow_exit
   fi
-  if [[ "$GREP_TYPE" == "md" || "$GREP_TYPE" == "json" || "$GREP_TYPE" == "yaml" || "$GREP_TYPE" == "toml" || "$GREP_TYPE" == "xml" || "$GREP_TYPE" == "html" || "$GREP_TYPE" == "csv" ]]; then
-    exit 0
+  case "$GREP_TYPE" in
+    md|mdx|json|jsonc|yaml|yml|toml|xml|html|css|scss|sql|csv|txt) allow_exit ;;
+  esac
+  if [[ -n "$GREP_PATH" ]] && printf '%s' "$GREP_PATH" | grep -qE "$EXCLUDE_PATH_RE"; then
+    allow_exit
   fi
-  if echo "$GREP_PATH" | grep -qE '(node_modules|vendor|dist|build|\.git)'; then
-    exit 0
+  # Grep on a non-code file (e.g. README.md, package.json) is legitimate.
+  if [[ -n "$GREP_PATH" ]] && printf '%s' "$GREP_PATH" | grep -qiE "$NONCODE_EXT_RE"; then
+    allow_exit
+  fi
+  # Out-of-repo path — trace-mcp cannot index it.
+  if [[ "$GREP_PATH" == /* && "$GREP_PATH" != "$PROJECT_ROOT" && "$GREP_PATH" != "$PROJECT_ROOT/"* ]]; then
+    allow_exit
   fi
 
   # Linked worktree: grep on a single file the branch changed (GH #1481).
   if [[ -n "$GREP_PATH" ]] && worktree_delta_has "$GREP_PATH"; then
-    exit 0
+    allow_exit
   fi
 
   # Heartbeat / bypass fallback applies to Grep too. Also try auto-degrade.
@@ -1413,24 +1653,31 @@ if [[ "$TOOL_NAME" == "Grep" ]]; then
   fi
 
   nav_hit
-  PATTERN=$(echo "$INPUT" | jq -r '.tool_input.pattern // empty')
   deny \
     "Use trace-mcp for code search — it understands symbols and relationships." \
-    "trace-mcp alternatives for searching \\\"${PATTERN}\\\":\\n- search { \\\"query\\\": \\\"${PATTERN}\\\" } — find symbols by name (supports kind, language, file_pattern filters)\\n- find_usages { \\\"fqn\\\": \\\"SymbolName\\\" } — find all usages (imports, calls, renders)\\n- get_call_graph { \\\"fqn\\\": \\\"FunctionName\\\" } — who calls it + what it calls\\nUse Grep only for non-code files (.md, .json, .yaml, config)."
+    "For \"${PATTERN}\": search { \"query\": \"${PATTERN}\" } locates symbols; find_usages { \"fqn\": \"...\" } lists usage sites, callers and references. Grep is for non-code files (.md, .json, .yaml, config)."
 fi
 
 # ─── Glob ──────────────────────────────────────────────────────────
 if [[ "$TOOL_NAME" == "Glob" ]]; then
-  GLOB_PATTERN=$(echo "$INPUT" | jq -r '.tool_input.pattern // empty')
+  # GLOB_PATTERN was parsed above in one jq.
 
-  if echo "$GLOB_PATTERN" | grep -qiE '\.env' && ! echo "$GLOB_PATTERN" | grep -qiE "$ENV_EXAMPLE_RE"; then
+  if env_pattern_is_sensitive "$GLOB_PATTERN"; then
     deny \
       "Use get_env_vars for .env files — it masks sensitive values." \
-      "trace-mcp alternatives:\\n- get_env_vars {} — list all env vars across all .env files\\n(Template files like .env.example/.env.sample are allowed — glob those directly.)"
+      "get_env_vars {} lists all env vars across all .env files. Template files (.env.example/.env.sample) are allowed."
   fi
 
-  if echo "$GLOB_PATTERN" | grep -qiE '\.(md|json|ya?ml|toml|txt|html|xml|csv|cfg|ini|lock|log)'; then
-    exit 0
+  if printf '%s' "$GLOB_PATTERN" | grep -qE "$NONCODE_GLOB_RE"; then
+    allow_exit
+  fi
+  # Excluded/vendored dirs — trace-mcp ignores them, glob them directly.
+  if printf '%s' "$GLOB_PATTERN" | grep -qE "$EXCLUDE_PATH_RE"; then
+    allow_exit
+  fi
+  # Outside the project root — trace-mcp cannot index it.
+  if [[ "$GLOB_PATTERN" == /* && "$GLOB_PATTERN" != "$PROJECT_ROOT" && "$GLOB_PATTERN" != "$PROJECT_ROOT/"* ]]; then
+    allow_exit
   fi
 
   if (( HEARTBEAT_DEAD == 1 )); then
@@ -1446,29 +1693,30 @@ if [[ "$TOOL_NAME" == "Glob" ]]; then
   nav_hit
   deny \
     "Use trace-mcp for code file discovery — it knows your project structure." \
-    "trace-mcp alternatives:\\n- get_project_map { \\\"summary_only\\\": true } — project overview (frameworks, languages, structure)\\n- search { \\\"query\\\": \\\"keyword\\\", \\\"file_pattern\\\": \\\"src/tools/*\\\" } — find symbols in specific paths\\n- get_outline { \\\"path\\\": \\\"path/to/file\\\" } — see what is in a file\\nUse Glob only for non-code file patterns."
+    "For \"${GLOB_PATTERN}\": get_project_map { \"summary_only\": true } shows structure; search { \"query\": \"keyword\", \"file_pattern\": \"src/**\" } finds symbols; get_outline { \"path\": \"path/to/file\" } shows a file. Glob is for non-code files."
 fi
 
 # ─── Bash ──────────────────────────────────────────────────────────
 if [[ "$TOOL_NAME" == "Bash" ]]; then
-  COMMAND=$(echo "$INPUT" | jq -r '.tool_input.command // empty')
+  # COMMAND was parsed above in one jq.
 
-  # .env access via shell — block (independent of heartbeat).
-  if echo "$COMMAND" | grep -qiE "$ENV_FILE_RE" && ! echo "$COMMAND" | grep -qiE "$ENV_EXAMPLE_RE"; then
+  # .env access via shell — block (independent of heartbeat). Token-based so
+  # pipes/redirections and trailing template args can't hide `cat .env`.
+  if command_touches_sensitive_env "$COMMAND"; then
     deny \
-      "Use get_env_vars for .env files — it masks sensitive values (passwords, API keys, tokens)." \
-      "trace-mcp alternatives:\\n- get_env_vars {} — list all env vars across all .env files\\n- get_env_vars { \\\"pattern\\\": \\\"DB_\\\" } — filter by key prefix\\nNever access .env files via shell — secrets will leak into AI model context.\\n(Template files like .env.example/.env.sample are allowed.)"
+      "Use get_env_vars for .env files — it masks sensitive values." \
+      "get_env_vars {} lists env vars across .env files; get_env_vars { \"pattern\": \"DB_\" } filters by key prefix. Never cat/grep .env via shell — secrets leak into context. Templates (.env.example/.env.sample) are allowed."
   fi
 
   # Git stash internals: `git stash list/show/pop/push/drop/save/apply`,
   # and `git show stash@{N}[:path]` for stash inspection/extraction. These
   # are workflow ops on git-internal refs, not source-code reading, so
   # they bypass the code-ext deny below.
-  if echo "$COMMAND" | grep -qE '(^|[ |;&])git +stash( |$)'; then
-    exit 0
+  if printf '%s' "$COMMAND" | grep -qE '(^|[ |;&])git +stash( |$)'; then
+    allow_exit
   fi
-  if echo "$COMMAND" | grep -qE '(^|[ |;&])git +show +(--[a-zA-Z=-]+ +)*stash@\{[0-9]+\}(:|$| )'; then
-    exit 0
+  if printf '%s' "$COMMAND" | grep -qE '(^|[ |;&])git +show +(--[a-zA-Z=-]+ +)*stash@\{[0-9]+\}(:|$| )'; then
+    allow_exit
   fi
 
   # ─── Fallback when trace-mcp can't answer (TRA-845) ───────────────
@@ -1492,120 +1740,111 @@ if [[ "$TOOL_NAME" == "Bash" ]]; then
     fi
   }
 
+  # Code extension appearing anywhere in a command (not `$`-anchored): catches
+  # `cat src/App.tsx | wc -l` and git commands with trailing pipes/flags.
+  CODE_EXT_ANYWHERE_RE='\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|py|pyi|go|rs|java|kt|kts|rb|php|cs|cpp|c|h|hpp|swift|scala|vue|svelte|astro|blade\.php)([^a-zA-Z0-9]|$)'
+
   # git show/diff/log -p/blame on code paths — these are de-facto Read.
-  if echo "$COMMAND" | grep -qiE "$CODE_EXT_RE"; then
-    if echo "$COMMAND" | grep -qE '(^|[ |;&])git +(show|blame|cat-file)( |$)'; then
+  if printf '%s' "$COMMAND" | grep -qiE "$CODE_EXT_ANYWHERE_RE"; then
+    if printf '%s' "$COMMAND" | grep -qE '(^|[ |;&])git +(show|blame|cat-file)( |$)'; then
       bash_fallback_if_unavailable
       nav_hit
       backoff_hit "bash-git-show"
       deny \
-        "Use trace-mcp instead of \\\"git show/blame/cat-file\\\" for reading code." \
-        "trace-mcp alternatives:\\n- get_symbol { \\\"fqn\\\": \\\"...\\\" } — current source\\n- get_outline { \\\"path\\\": \\\"...\\\" } — file structure\\n- get_changed_symbols / compare_branches — git-aware diffs\\nUse git show/blame/cat-file only on non-code files."
+        "Use trace-mcp instead of \"git show/blame/cat-file\" for reading code." \
+        "get_symbol { \"fqn\": \"...\" } reads one symbol; get_outline { \"path\": \"...\" } shows structure; get_changed_symbols compares branches. Use git show/blame only on non-code files."
     fi
-    if echo "$COMMAND" | grep -qE '(^|[ |;&])git +log +.*(-p|--patch)( |$)'; then
+    if printf '%s' "$COMMAND" | grep -qE '(^|[ |;&])git +log +.*(-p|--patch)( |$)'; then
       bash_fallback_if_unavailable
       nav_hit
       backoff_hit "bash-git-log-p"
       deny \
-        "Use trace-mcp instead of \\\"git log -p\\\" for reading code." \
-        "trace-mcp alternatives:\\n- compare_branches { \\\"branch\\\": \\\"current\\\" } — symbol-level diff\\n- get_changed_symbols { } — diff-aware symbol list"
+        "Use trace-mcp instead of \"git log -p\" for reading code." \
+        "compare_branches { \"branch\": \"current\" } diffs symbols; get_changed_symbols {} lists changed symbols."
     fi
-    if echo "$COMMAND" | grep -qE '(^|[ |;&])git +diff( |$)'; then
+    if printf '%s' "$COMMAND" | grep -qE '(^|[ |;&])git +diff( |$)'; then
       bash_fallback_if_unavailable
       nav_hit
       backoff_hit "bash-git-diff"
       deny \
-        "Use trace-mcp instead of \\\"git diff\\\" on code files." \
-        "trace-mcp alternatives:\\n- compare_branches { \\\"branch\\\": \\\"current\\\" } — symbol-level diff\\n- get_changed_symbols { } — diff-aware symbol list\\nUse git diff only on non-code files."
+        "Use trace-mcp instead of \"git diff\" on code files." \
+        "compare_branches { \"branch\": \"current\" } diffs symbols; get_changed_symbols {} lists changed symbols. Use git diff only on non-code files."
     fi
   fi
 
   # ─── Shared source-dir heuristic ──────────────────────────────────
-  # Used by both the `ls`/`find` rule below and the grep/cat/etc rule further
-  # down. Matching on known source-tree directory names (rather than
-  # requiring a trailing file extension on the whole command) is what lets
-  # these rules catch pathless/recursive forms like `grep -rn foo src/` or
-  # `find src -type f` where no filename with an extension ever appears.
+  # Matching on known source-tree directory names (rather than requiring a
+  # trailing file extension on the whole command) catches pathless/recursive
+  # forms like `grep -rn foo src/` or `find src -type f` where no filename
+  # with an extension ever appears.
   SOURCE_DIR_RE='(^|[ /])(src|lib|packages|apps?|server|client|pkg|internal|modules|services|pipelines|cmd)([/ ]|$)'
-  EXCLUDE_DIR_RE='(node_modules|vendor|dist|build|coverage|\.git|\.trace-mcp|target|out)/'
   SAFE_ROOT_RE='(^|[ ])(/tmp|/var|/private|/usr|/etc|~/|\$HOME)'
+
+  # Command-position match: `ls`/`find` at the start of a simple command (after
+  # separators, env assignments, `command`, or `xargs`) — not `echo ls src/`.
+  LS_FIND_CMD_RE='(^|[|;&(`])[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*(command[[:space:]]+)?(ls|find)([[:space:]]|$)|xargs[[:space:]]+(ls|find)([[:space:]]|$)'
 
   # `ls` / `find` on source-tree paths — code exploration disguised as listing.
   # Allows: `ls`, `ls .`, `ls -la`, `ls /tmp/...`, `ls dist/`, `find . -name foo`,
-  #         `find /tmp -type f`.
-  # Denies: `ls src/...`, `ls /abs/.../packages/foo/`, `find src -type f`,
-  #         `find packages/ -name '*.json'`.
-  # Pattern: command starts with `ls` or `find` (with the usual command-prefix
-  # delimiters) AND any argument component is a known source-tree directory.
-  # Note: the existing `find` rule below catches `find ... *.ts` via code-ext
-  # match; this rule additionally catches `find src -type f` (no extension).
-  if echo "$COMMAND" | grep -qE '(^|[ |;&]|xargs +)(ls|find)( |$)' \
-     && echo "$COMMAND" | grep -qE "$SOURCE_DIR_RE" \
-     && ! echo "$COMMAND" | grep -qE "$EXCLUDE_DIR_RE" \
-     && ! echo "$COMMAND" | grep -qE "$SAFE_ROOT_RE"; then
+  #         `find /tmp -type f`; denies: `ls src/...`, `find src -type f`.
+  if printf '%s' "$COMMAND" | grep -qE "$LS_FIND_CMD_RE" \
+     && printf '%s' "$COMMAND" | grep -qE "$SOURCE_DIR_RE" \
+     && ! printf '%s' "$COMMAND" | grep -qE "$EXCLUDE_DIR_CMD_RE" \
+     && ! printf '%s' "$COMMAND" | grep -qE "$SAFE_ROOT_RE"; then
     bash_fallback_if_unavailable
     nav_hit
     backoff_hit "bash-ls-find"
     deny \
-      "Use trace-mcp instead of \\\"ls\\\"/\\\"find\\\" on source-tree paths — it knows your project structure." \
-      "trace-mcp alternatives:\\n- get_project_map { \\\"summary_only\\\": true } — frameworks + structure overview\\n- get_outline { \\\"path\\\": \\\"src/foo/bar.ts\\\" } — symbols in a file (cheaper than Read)\\n- search { \\\"query\\\": \\\"keyword\\\", \\\"file_pattern\\\": \\\"src/**\\\" } — find symbols in a tree\\nUse \\\"ls\\\"/\\\"find\\\" only on non-source dirs (dist/, build/, /tmp, ~, node_modules/)."
+      "Use trace-mcp instead of \"ls\"/\"find\" on source-tree paths — it knows your project structure." \
+      "get_project_map { \"summary_only\": true } shows structure; get_outline { \"path\": \"src/foo/bar.ts\" } lists symbols; search { \"query\": \"keyword\", \"file_pattern\": \"src/**\" } finds symbols. Use ls/find on non-source dirs (dist/, build/, /tmp, ~, node_modules/)."
   fi
 
   # Safe Bash whitelist (allows env-prefixed forms like `LC_ALL=C git ...`).
-  if echo "$COMMAND" | grep -qE "$SAFE_BASH_RE"; then
-    exit 0
+  if printf '%s' "$COMMAND" | grep -qE "$SAFE_BASH_RE"; then
+    allow_exit
   fi
 
   # Code exploration via shell on code files — block.
   # Triggers: grep/rg/find/cat/head/tail/less/more/awk/sed/bat/code/subl/view
-  # appearing as a command (start of line or after pipe / && / ; / xargs)
-  # combined with EITHER:
-  #   - a code-file extension anywhere in the command, not just at the very
-  #     end — `$CODE_EXT_RE` is `$`-anchored (correct for whole-path matches
-  #     elsewhere in this script) but was being reused here to test substrings
-  #     of a whole command line, which misses `cat src/App.tsx | wc -l` and
-  #     anything with flags/pipes after the file path, OR
-  #   - a known source-tree directory argument with no extension at all —
-  #     `grep -rn foo src/`, `grep -rln -i avif app/` — the dominant
-  #     real-world shape (recursive/pathless search), which the old
-  #     extension-only check never matched.
-  CODE_EXT_ANYWHERE_RE='\.(ts|tsx|js|jsx|mjs|cjs|py|pyi|go|rs|java|kt|kts|rb|php|cs|cpp|c|h|hpp|swift|scala|vue|svelte|astro|blade\.php)([^a-zA-Z0-9]|$)'
-  if echo "$COMMAND" | grep -qE '(^|[ |;&]|xargs +)(grep|rg|find|cat|head|tail|less|more|awk|sed|bat|view|subl|code)( |$)' \
-     && ! echo "$COMMAND" | grep -qE "$EXCLUDE_DIR_RE" \
-     && ! echo "$COMMAND" | grep -qE "$SAFE_ROOT_RE" \
-     && { echo "$COMMAND" | grep -qiE "$CODE_EXT_ANYWHERE_RE" || echo "$COMMAND" | grep -qE "$SOURCE_DIR_RE"; }; then
+  # in command position combined with EITHER a code-file extension anywhere
+  # OR a known source-tree directory argument with no extension at all.
+  SHELL_READ_CMD_RE='(^|[|;&(`])[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*(command[[:space:]]+)?(grep|rg|find|cat|head|tail|less|more|awk|sed|bat|view|subl|code)([[:space:]]|$)|xargs[[:space:]]+(grep|rg|find|cat|head|tail|less|more|awk|sed|bat)([[:space:]]|$)'
+  if printf '%s' "$COMMAND" | grep -qE "$SHELL_READ_CMD_RE" \
+     && ! printf '%s' "$COMMAND" | grep -qE "$EXCLUDE_DIR_CMD_RE" \
+     && ! printf '%s' "$COMMAND" | grep -qE "$SAFE_ROOT_RE" \
+     && { printf '%s' "$COMMAND" | grep -qiE "$CODE_EXT_ANYWHERE_RE" || printf '%s' "$COMMAND" | grep -qE "$SOURCE_DIR_RE"; }; then
     bash_fallback_if_unavailable
     nav_hit
     backoff_hit "bash-code-shell"
     deny \
       "Use trace-mcp instead of shell commands for code exploration." \
-      "trace-mcp has structured tools for this:\\n- search — find symbols by name\\n- get_symbol — read a specific symbol\\n- get_outline — file structure\\n- find_usages — all usages of a symbol\\nUse Bash only for builds, tests, git, and system commands."
+      "trace-mcp has structured tools: search (symbols by name), get_symbol (one symbol), get_outline (file structure), find_usages (all references). Use Bash for builds, tests, git, and system commands."
   fi
 
   # Input redirection from a code file: `cmd < src/foo.ts`.
-  if echo "$COMMAND" | grep -qE '< +[^ ]+' && echo "$COMMAND" | grep -qiE "$CODE_EXT_RE"; then
+  if printf '%s' "$COMMAND" | grep -qE '< +[^ ]+' && printf '%s' "$COMMAND" | grep -qiE "$CODE_EXT_ANYWHERE_RE"; then
     bash_fallback_if_unavailable
     nav_hit
     backoff_hit "bash-input-redir"
     deny \
       "Use trace-mcp instead of shell input-redirection on code files." \
-      "trace-mcp alternatives:\\n- get_symbol — read a specific symbol\\n- get_outline — file structure"
+      "get_symbol reads one symbol; get_outline shows structure."
   fi
 
-  exit 0
+  allow_exit
 fi
 
 # ─── Agent ─────────────────────────────────────────────────────────
 # Whitelist-based: allow Agent(general-purpose) only when description
 # contains an explicit non-exploration verb. Agent(Explore) is always denied.
 if [[ "$TOOL_NAME" == "Agent" ]]; then
-  SUBAGENT_TYPE=$(echo "$INPUT" | jq -r '.tool_input.subagent_type // "general-purpose"')
-  DESCRIPTION=$(echo "$INPUT" | jq -r '.tool_input.description // ""' | tr '[:upper:]' '[:lower:]')
+  # SUBAGENT_TYPE and DESCRIPTION were parsed above in one jq. The allowlist
+  # match is case-insensitive (grep -qiE), staying bash-3.2 portable.
 
   if [[ "$SUBAGENT_TYPE" == "Explore" ]]; then
     deny \
       "Agent(Explore) wastes ~50K tokens on overhead. Use trace-mcp tools instead (~4K tokens)." \
-      "trace-mcp alternatives:\\n- get_task_context { \\\"task\\\": \\\"your exploration goal\\\" } — focused context in one call\\n- get_feature_context { \\\"description\\\": \\\"what you need\\\" } — NL query → relevant symbols\\n- batch with multiple search/get_outline/get_symbol calls — parallel lookups\\n- get_project_map { \\\"summary_only\\\": true } — project overview"
+      "get_task_context { \"task\": \"your exploration goal\" } gets focused context in one call; get_feature_context { \"description\": \"what you need\" } finds relevant symbols; get_project_map { \"summary_only\": true } shows project structure."
   fi
 
   if [[ "$SUBAGENT_TYPE" == "general-purpose" ]]; then
@@ -1619,15 +1858,15 @@ if [[ "$TOOL_NAME" == "Agent" ]]; then
     # how (does), analyze (alone — typically maps to exploration; pair it
     # with fix/refactor/etc. to opt back in).
     ALLOW_RE='\b(write|writes|writing|wrote|implement|implements|implementing|implemented|build|builds|building|built|create|creates|creating|created|generate|generates|generating|generated|run|runs|running|ran|execute|executes|executing|executed|test|tests|testing|tested|deploy|deploys|deploying|deployed|publish|publishes|publishing|published|fix|fixes|fixing|fixed|refactor|refactors|refactoring|refactored|migrate|migrates|migrating|migrated|upgrade|upgrades|upgrading|upgraded|configure|configures|configuring|configured|install|installs|installing|installed|fetch|fetches|fetching|fetched|web search|search the web|plan|plans|planning|planned|review pr|review the pr|open a pr|open pr|compare|compares|comparing|compared|audit|audits|auditing|audited|benchmark|benchmarks|benchmarking|benchmarked|measure|measures|measuring|measured|verify|verifies|verifying|verified|evaluate|evaluates|evaluating|evaluated|rewrite|rewrites|rewriting|rewrote|rewritten|convert|converts|converting|converted|expand|expands|expanding|expanded|reduce|reduces|reducing|reduced|flip|flips|flipping|flipped|validate|validates|validating|validated|inspect|inspects|inspecting|inspected|add|adds|adding|added|remove|removes|removing|removed|delete|deletes|deleting|deleted|update|updates|updating|updated|enable|enables|enabling|enabled|disable|disables|disabling|disabled|wire|wires|wiring|wired|port|ports|porting|ported|extract|extracts|extracting|extracted|inline|inlines|inlining|inlined|flatten|flattens|flattening|flattened|harden|hardens|hardening|hardened|patch|patches|patching|patched|bump|bumps|bumping|bumped|rename|renames|renaming|renamed|move|moves|moving|moved|split|splits|splitting|merge|merges|merging|merged|drop|drops|dropping|dropped|introduce|introduces|introducing|introduced|replace|replaces|replacing|replaced|annotate|annotates|annotating|annotated|optimize|optimizes|optimizing|optimized|profile|profiles|profiling|profiled|debug|debugs|debugging|debugged)\b'
-    if ! echo "$DESCRIPTION" | grep -qE "$ALLOW_RE"; then
+    if ! printf '%s' "$DESCRIPTION" | grep -qiE "$ALLOW_RE"; then
       backoff_hit "agent-no-verb"
       deny \
         "Agent(general-purpose) without an explicit action verb is treated as exploration. Use trace-mcp tools instead — they cost ~4K tokens vs ~50K per agent." \
-        "trace-mcp alternatives:\\n- get_task_context { \\\"task\\\": \\\"${DESCRIPTION}\\\" } — replaces exploration agents (~4K tokens)\\n- get_feature_context { \\\"description\\\": \\\"...\\\" } — NL query → relevant code\\n- find_usages / get_call_graph / get_change_impact — relationship analysis\\n- batch { \\\"calls\\\": [...] } — multiple lookups in one call\\nIf this is real coding work, rephrase the description with a concrete action verb (add/fix/refactor/compare/audit/benchmark/rewrite/reduce/expand/extract/harden/wire/...)."
+        "get_task_context { \"task\": \"${DESCRIPTION}\" } replaces exploration agents (~4K tokens); get_feature_context { \"description\": \"...\" } finds relevant code; find_usages / get_change_impact analyze relationships; batch { \"calls\": [...] } runs multiple lookups. For real coding work, rephrase with an action verb (add/fix/refactor/compare/audit/benchmark/rewrite/reduce/expand/extract/harden/wire/...)."
     fi
   fi
 
-  exit 0
+  allow_exit
 fi
 
 exit 0

@@ -1044,6 +1044,58 @@ describe.skipIf(process.platform === 'win32')('trace-mcp-guard.sh v0.7', () => {
     expect(runGuard('Glob', { pattern: '**/*.md' }, sessionId, projectDir).allowed).toBe(true);
   });
 
+  it('denies Grep and Glob globs that sweep .env files (wildcards, braces, case)', () => {
+    const patterns = [
+      '.env*',
+      '**/.env*',
+      '*.env*',
+      '*.env.local*',
+      '*.env',
+      '*.env.*',
+      '.env-*',
+      '.env_*',
+      '.env?',
+      '.env[ab]',
+      '.env{,.local}',
+      '*.env{,.prod}',
+      '.ENV',
+      '.ENV*',
+      '.ENV.LOCAL',
+    ];
+    for (const glob of patterns) {
+      const grep = runGuard('Grep', { pattern: 'SECRET=', glob }, sessionId, projectDir);
+      expect(grep.allowed, `Grep glob ${glob}`).toBe(false);
+      expect(grep.reason, `Grep glob ${glob}`).toContain('get_env_vars');
+      const globDecision = runGuard('Glob', { pattern: glob }, sessionId, projectDir);
+      expect(globDecision.allowed, `Glob ${glob}`).toBe(false);
+      expect(globDecision.reason, `Glob ${glob}`).toContain('get_env_vars');
+    }
+  });
+
+  it('keeps .env templates and lookalike patterns out of the .env deny', () => {
+    const safe = [
+      '.env.example',
+      '.env.sample',
+      '.env.template',
+      '.env.dist',
+      '.env.defaults',
+      '.env.docs',
+      '.env.{example,sample}',
+      '*.env.example',
+      '.environment.ts',
+      '*.envrc',
+      '.envrc',
+    ];
+    for (const glob of safe) {
+      // type=md gets past the navigation deny so the assertion is specifically
+      // that the .env rule did not fire.
+      const grep = runGuard('Grep', { pattern: 'hello', glob, type: 'md' }, sessionId, projectDir);
+      expect(grep.allowed, `Grep glob ${glob}`).toBe(true);
+      const globDecision = runGuard('Glob', { pattern: glob }, sessionId, projectDir);
+      expect(globDecision.reason ?? '', `Glob ${glob}`).not.toContain('get_env_vars');
+    }
+  });
+
   // ─── Bash ───────────────────────────────────────────────────────
 
   it('allows safe Bash commands (git, npm)', () => {
@@ -1087,6 +1139,18 @@ describe.skipIf(process.platform === 'win32')('trace-mcp-guard.sh v0.7', () => {
   it('still blocks .env via Bash when heartbeat is dead', () => {
     fs.rmSync(heartbeatFile, { force: true });
     expect(runGuard('Bash', { command: 'cat .env' }, sessionId, projectDir).allowed).toBe(false);
+  });
+
+  it('blocks uppercase .ENV via Bash (case-insensitive filesystems)', () => {
+    for (const command of ['cat .ENV', 'cat .ENV.local', 'grep SECRET .ENV', 'LC_ALL=C cat .ENV']) {
+      const decision = runGuard('Bash', { command }, sessionId, projectDir);
+      expect(decision.allowed, command).toBe(false);
+      expect(decision.reason, command).toContain('get_env_vars');
+    }
+    // Templates stay allowed regardless of case.
+    expect(runGuard('Bash', { command: 'cat .ENV.example' }, sessionId, projectDir).allowed).toBe(
+      true,
+    );
   });
 
   it('stays silent on safe Bash commands when heartbeat is dead', () => {

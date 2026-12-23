@@ -1,5 +1,5 @@
 @echo off
-REM trace-mcp-guard v0.16.0
+REM trace-mcp-guard v0.17.0
 REM trace-mcp PreToolUse guard (Windows)
 REM Blocks Read/Grep/Glob/Bash on source code files + Agent(Explore) subagents - redirects to trace-mcp tools.
 REM Allows: non-code files, Read before Edit, safe Bash commands (git, npm, build, test).
@@ -22,8 +22,8 @@ REM See README.md for setup instructions.
 
 setlocal enabledelayedexpansion
 
-REM ─── Enforcement tier ───────────────────────────────────────────────
-REM Read TRACE_MCP_ENFORCE; default advisory; unknown value → advisory.
+REM --- Enforcement tier ---------------------------------------------------
+REM Read TRACE_MCP_ENFORCE; default advisory; unknown value -> advisory.
 set "ENFORCE_TIER=advisory"
 if defined TRACE_MCP_ENFORCE (
     if /i "%TRACE_MCP_ENFORCE%"=="strict"   set "ENFORCE_TIER=strict"
@@ -40,12 +40,12 @@ REM Get tool name from env or parse from JSON
 if defined CLAUDE_TOOL_NAME (
     set "TOOL_NAME=%CLAUDE_TOOL_NAME%"
 ) else (
-    for /f "usebackq delims=" %%i in (`powershell -NoProfile -Command "(Get-Content '%TMPINPUT%' -Raw | ConvertFrom-Json).tool_name"`) do set "TOOL_NAME=%%i"
+    for /f "usebackq delims=" %%i in (`powershell -NoProfile -Command "try { $v = (Get-Content '%TMPINPUT%' -Raw | ConvertFrom-Json).tool_name; if ($v) { $v } } catch {}" 2^>nul`) do set "TOOL_NAME=%%i"
 )
 
 if "%TOOL_NAME%"=="" goto :allow
 
-REM Extract session id once — needed by .md doc-tour helper and the code-file branch.
+REM Extract session id once - needed by .md doc-tour helper and the code-file branch.
 set "SESSION_ID=default"
 for /f "usebackq delims=" %%i in (`powershell -NoProfile -Command "try { (Get-Content '%TMPINPUT%' -Raw | ConvertFrom-Json).session_id } catch { 'default' }"`) do set "SESSION_ID=%%i"
 
@@ -62,7 +62,7 @@ if /i not "%TOOL_NAME%"=="Read" goto :check_grep
 
 for /f "usebackq delims=" %%i in (`powershell -NoProfile -Command "(Get-Content '%TMPINPUT%' -Raw | ConvertFrom-Json).tool_input.file_path"`) do set "FILE_PATH=%%i"
 
-REM Targeted pre-Edit reads (offset or limit present) — always allow even under strict.
+REM Targeted pre-Edit reads (offset or limit present) - always allow even under strict.
 REM Read-before-Edit is a mandatory workflow step; blocking it breaks safe code edits.
 set "READ_OFFSET="
 set "READ_LIMIT="
@@ -106,7 +106,7 @@ echo "%FILE_PATH%" | findstr /i /r "node_modules\\ vendor\\ dist\\ build\\ \.git
 if %errorlevel%==0 goto :allow
 
 REM Block code file reads - redirect to trace-mcp
-echo "%FILE_PATH%" | findstr /i /r "\.ts$ \.tsx$ \.js$ \.jsx$ \.mjs$ \.cjs$ \.py$ \.pyi$ \.go$ \.rs$ \.java$ \.kt$ \.kts$ \.rb$ \.php$ \.cs$ \.cpp$ \.c$ \.h$ \.hpp$ \.swift$ \.scala$ \.vue$ \.svelte$ \.astro$" >nul 2>&1
+echo "%FILE_PATH%" | findstr /i /r "\.ts$ \.tsx$ \.mts$ \.cts$ \.js$ \.jsx$ \.mjs$ \.cjs$ \.py$ \.pyi$ \.go$ \.rs$ \.java$ \.kt$ \.kts$ \.rb$ \.php$ \.cs$ \.cpp$ \.c$ \.h$ \.hpp$ \.swift$ \.scala$ \.vue$ \.svelte$ \.astro$" >nul 2>&1
 if not %errorlevel%==0 goto :allow
 
 REM Delegate repeat-read dedup + consultation marker + deny-marker cycle to PowerShell helper.
@@ -138,7 +138,7 @@ if /i "%DECISION%"=="DENY_FIRST" (
     goto :cleanup
 )
 
-REM Unknown / empty decision → fall through to legacy path.
+REM Unknown / empty decision -> fall through to legacy path.
 
 :legacy_read_path
 REM Fallback: if the PowerShell helper is missing (corrupted install), use the
@@ -148,10 +148,14 @@ set "REL_FOR_HASH=%FILE_PATH%"
 set "REL_FOR_HASH=!REL_FOR_HASH:%CD%\=!"
 set "REL_FOR_HASH=!REL_FOR_HASH:\=/!"
 for /f "usebackq delims=" %%h in (`powershell -NoProfile -Command "[System.BitConverter]::ToString([System.Security.Cryptography.SHA256]::Create().ComputeHash([System.Text.Encoding]::UTF8.GetBytes('!REL_FOR_HASH!'))).Replace('-','').ToLower()"`) do set "FILE_HASH=%%h"
-REM Markers live under the state home; %TEMP% is the pre-TRA-869 location and is
-REM still checked because the server writes both while old hooks exist.
+REM State home precedence matches src/global.ts:
+REM TRACE_MCP_DATA_DIR -> TRACE_MCP_HOME -> TRACE_HOME -> ~/.trace.
+REM %TEMP% is the pre-TRA-869 location and is still checked because the
+REM server writes both while old hooks exist.
 set "TRACE_STATE_HOME=%TRACE_MCP_DATA_DIR%"
-if "!TRACE_STATE_HOME!"=="" set "TRACE_STATE_HOME=%USERPROFILE%\.trace"
+if not defined TRACE_STATE_HOME set "TRACE_STATE_HOME=!TRACE_MCP_HOME!"
+if not defined TRACE_STATE_HOME set "TRACE_STATE_HOME=!TRACE_HOME!"
+if not defined TRACE_STATE_HOME set "TRACE_STATE_HOME=%USERPROFILE%\.trace"
 if exist "!TRACE_STATE_HOME!\status\trace-mcp-consulted-!PROJ_HASH!\!FILE_HASH!" goto :allow
 if exist "%TEMP%\trace-mcp-consulted-!PROJ_HASH!\!FILE_HASH!" goto :allow
 
@@ -223,7 +227,7 @@ goto :cleanup
 
 :check_glob
 REM --- Glob ---
-if /i not "%TOOL_NAME%"=="Glob" goto :check_bash
+if /i not "%TOOL_NAME%"=="Glob" goto :check_agent
 
 for /f "usebackq delims=" %%i in (`powershell -NoProfile -Command "(Get-Content '%TMPINPUT%' -Raw | ConvertFrom-Json).tool_input.pattern"`) do set "GLOB_PATTERN=%%i"
 
@@ -248,29 +252,29 @@ goto :cleanup
 
 :check_agent
 REM --- Agent ---
-REM Block Agent(Explore) and exploration-style Agent(general-purpose).
-REM Each Agent subprocess costs ~50K tokens overhead (system prompt + CLAUDE.md + memory).
+REM Whitelist-based, parity with trace-mcp-guard.sh v0.21: Agent(Explore) is
+REM always denied; Agent(general-purpose) is allowed only when the description
+REM carries an explicit action verb. A subprocess costs ~50K tokens overhead.
 if /i not "%TOOL_NAME%"=="Agent" goto :check_bash
 
-for /f "usebackq delims=" %%i in (`powershell -NoProfile -Command "try { (Get-Content '%TMPINPUT%' -Raw | ConvertFrom-Json).tool_input.subagent_type } catch { 'general-purpose' }"`) do set "SUBAGENT_TYPE=%%i"
+for /f "usebackq delims=" %%i in (`powershell -NoProfile -Command "try { $v = (Get-Content '%TMPINPUT%' -Raw | ConvertFrom-Json).tool_input.subagent_type; if ($v) { $v } else { 'general-purpose' } } catch { 'general-purpose' }"`) do set "SUBAGENT_TYPE=%%i"
 for /f "usebackq delims=" %%i in (`powershell -NoProfile -Command "(Get-Content '%TMPINPUT%' -Raw | ConvertFrom-Json).tool_input.description"`) do set "DESCRIPTION=%%i"
 
 REM Always block Explore agents
 if /i "%SUBAGENT_TYPE%"=="Explore" (
-    call :deny "Agent(Explore) wastes ~50K tokens on overhead. Use trace-mcp tools instead (~4K tokens)." "trace-mcp alternatives: get_task_context, get_feature_context, batch with multiple search/get_outline/get_symbol calls, get_project_map."
+    call :deny "Agent(Explore) wastes ~50K tokens on overhead. Use trace-mcp tools instead (~4K tokens)." "get_task_context with your exploration goal gets focused context in one call; get_feature_context finds relevant symbols; get_project_map summary_only gets project structure."
     goto :cleanup
 )
 
-REM Block general-purpose agents doing code exploration
-if /i "%SUBAGENT_TYPE%"=="general-purpose" (
-    echo "%DESCRIPTION%" | findstr /i /r "explore investigate understand analyz analys audit review study inspect catalog trace walkthrough summarize summarise identify discover locate document how.*work where.*defined where.*used list.*files list.*symbols list.*classes map.*depend map.*import find.*usage find.*reference find.*caller find.*definition" >nul 2>&1
-    if !errorlevel!==0 (
-        call :deny "Agent(general-purpose) for code exploration wastes ~50K tokens. Use trace-mcp tools instead." "trace-mcp alternatives: get_task_context, get_feature_context, find_usages, get_call_graph, batch. Agent is OK for: writing code, running tests, web research, Plan mode."
-        goto :cleanup
-    )
-)
+if /i not "%SUBAGENT_TYPE%"=="general-purpose" goto :allow
 
-goto :allow
+set "DESC=%DESCRIPTION%"
+set "AGENT_OK="
+for /f "usebackq delims=" %%i in (`powershell -NoProfile -Command "$d = [string]$env:DESC; if ($d -imatch '\b(write|writes|writing|wrote|implement|implements|implementing|implemented|build|builds|building|built|create|creates|creating|created|generate|generates|generating|generated|run|runs|running|ran|execute|executes|executing|executed|test|tests|testing|tested|deploy|deploys|deploying|deployed|publish|publishes|publishing|published|fix|fixes|fixing|fixed|refactor|refactors|refactoring|refactored|migrate|migrates|migrating|migrated|upgrade|upgrades|upgrading|upgraded|configure|configures|configuring|configured|install|installs|installing|installed|fetch|fetches|fetching|fetched|web search|search the web|plan|plans|planning|planned|review pr|review the pr|open a pr|open pr|compare|compares|comparing|compared|audit|audits|auditing|audited|benchmark|benchmarks|benchmarking|benchmarked|measure|measures|measuring|measured|verify|verifies|verifying|verified|evaluate|evaluates|evaluating|evaluated|rewrite|rewrites|rewriting|rewrote|rewritten|convert|converts|converting|converted|expand|expands|expanding|expanded|reduce|reduces|reducing|reduced|flip|flips|flipping|flipped|validate|validates|validating|validated|inspect|inspects|inspecting|inspected|add|adds|adding|added|remove|removes|removing|removed|delete|deletes|deleting|deleted|update|updates|updating|updated|enable|enables|enabling|enabled|disable|disables|disabling|disabled|wire|wires|wiring|wired|port|ports|porting|ported|extract|extracts|extracting|extracted|inline|inlines|inlining|inlined|flatten|flattens|flattening|flattened|harden|hardens|hardening|hardened|patch|patches|patching|patched|bump|bumps|bumping|bumped|rename|renames|renaming|renamed|move|moves|moving|moved|split|splits|splitting|merge|merges|merging|merged|drop|drops|dropping|dropped|introduce|introduces|introducing|introduced|replace|replaces|replacing|replaced|annotate|annotates|annotating|annotated|optimize|optimizes|optimizing|optimized|profile|profiles|profiling|profiled|debug|debugs|debugging|debugged)\b') { 'yes' }"`) do set "AGENT_OK=%%i"
+if "%AGENT_OK%"=="yes" goto :allow
+
+call :deny "Agent(general-purpose) without an explicit action verb is treated as exploration. Use trace-mcp tools instead - they cost ~4K tokens vs ~50K per agent." "get_task_context replaces exploration agents; get_feature_context finds relevant code; find_usages and get_change_impact analyze relationships; batch runs multiple lookups. For real coding work, rephrase with an action verb: add, fix, refactor, test, review, compare."
+goto :cleanup
 
 :check_bash
 REM --- Bash ---

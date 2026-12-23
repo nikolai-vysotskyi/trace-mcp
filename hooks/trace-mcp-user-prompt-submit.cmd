@@ -26,15 +26,14 @@ if "%TRACE_MCP_USER_PROMPT_OFF%"=="1" exit /b 0
 
 REM A missing CLI must not cost us the guard signal (job 1 needs no binary), so
 REM it leaves TRACE_MCP_BIN empty and PowerShell skips job 2 instead of exiting.
-set "TRACE_MCP_BIN=trace-mcp"
+set "TRACE_MCP_BIN="
 where trace-mcp >nul 2>&1
-if errorlevel 1 (
-  if exist "%USERPROFILE%\.trace-mcp\bin\trace-mcp.cmd" (
-    set "TRACE_MCP_BIN=%USERPROFILE%\.trace-mcp\bin\trace-mcp.cmd"
-  ) else (
-    set "TRACE_MCP_BIN="
-  )
-)
+if not errorlevel 1 set "TRACE_MCP_BIN=trace-mcp"
+if not defined TRACE_MCP_BIN if exist "%USERPROFILE%\.trace\bin\trace.cmd" set "TRACE_MCP_BIN=%USERPROFILE%\.trace\bin\trace.cmd"
+if not defined TRACE_MCP_BIN if exist "%USERPROFILE%\.trace\bin\trace.exe" set "TRACE_MCP_BIN=%USERPROFILE%\.trace\bin\trace.exe"
+if not defined TRACE_MCP_BIN if exist "%USERPROFILE%\.trace\bin\trace-mcp.cmd" set "TRACE_MCP_BIN=%USERPROFILE%\.trace\bin\trace-mcp.cmd"
+if not defined TRACE_MCP_BIN if exist "%USERPROFILE%\.trace-mcp\bin\trace-mcp.cmd" set "TRACE_MCP_BIN=%USERPROFILE%\.trace-mcp\bin\trace-mcp.cmd"
+if not defined TRACE_MCP_BIN if exist "%USERPROFILE%\.trace-mcp\bin\trace.cmd" set "TRACE_MCP_BIN=%USERPROFILE%\.trace-mcp\bin\trace.cmd"
 
 set "PROJECT_ROOT=%CD%"
 
@@ -45,12 +44,13 @@ REM run_with_timeout: a stalled CLI degrades to no-context and never hangs the
 REM hook. TRA-1571 saw the unbounded run block the hook for 60s on a loaded
 REM Windows runner, leaving .nav-streak uncleared and failing guard-windows.
 powershell -NoProfile -Command ^
+  "try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch {};" ^
   "$ErrorActionPreference='SilentlyContinue';" ^
   "$stdin = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), [System.Text.Encoding]::UTF8);" ^
   "$input_text = $stdin.ReadToEnd();" ^
   "if (-not $input_text) { exit 0 };" ^
   "try { $env_obj = $input_text | ConvertFrom-Json } catch { exit 0 };" ^
-  "$prompt = $env_obj.prompt; if (-not $prompt) { $prompt = $env_obj.user_prompt };" ^
+  "$prompt = $env_obj.prompt; if (-not $prompt) { $prompt = $env_obj.user_prompt }; if (-not $prompt) { $prompt = $env_obj.input };" ^
   "$sid = $env_obj.session_id; if (-not $sid) { $sid = 'default' };" ^
   "$navDir = Join-Path $env:TEMP ('trace-mcp-reads-' + $sid);" ^
   "New-Item -ItemType Directory -Force -Path $navDir | Out-Null;" ^
@@ -60,9 +60,9 @@ powershell -NoProfile -Command ^
   "$navReRu = '(\u043a\u0442\u043e (\u0432\u044b\u0437\u044b\u0432\u0430\u0435\u0442|\u0438\u0441\u043f\u043e\u043b\u044c\u0437\u0443\u0435\u0442|\u0438\u043c\u043f\u043e\u0440\u0442\u0438\u0440\u0443\u0435\u0442)|\u0447\u0442\u043e \u0441\u043b\u043e\u043c\u0430\u0435\u0442\u0441\u044f|\u0447\u0442\u043e \u0437\u0430\u0442\u0440\u043e\u043d|\u043d\u0430 \u0447\u0442\u043e \u043f\u043e\u0432\u043b\u0438\u044f|\u043a\u0430\u043a\u0438\u0435 \u0442\u0435\u0441\u0442\u044b|\u0433\u0434\u0435 \u0438\u0441\u043f\u043e\u043b\u044c\u0437\u0443\u0435\u0442\u0441\u044f|\u043a\u0442\u043e \u0437\u0430\u0432\u0438\u0441\u0438\u0442|\u0432\u0441\u0435 (\u0432\u044b\u0437\u043e\u0432\u044b|\u0438\u0441\u043f\u043e\u043b\u044c\u0437\u043e\u0432\u0430\u043d\u0438\u044f|\u043c\u0435\u0441\u0442\u0430 \u0438\u0441\u043f\u043e\u043b\u044c\u0437\u043e\u0432\u0430\u043d\u0438\u044f))';" ^
   "if ($prompt -and ($prompt -imatch $navRe -or $prompt -imatch $navReRu)) { New-Item -ItemType File -Force -Path $navForce | Out-Null } else { Remove-Item -Force -ErrorAction SilentlyContinue $navForce };" ^
   "if (-not $prompt) { exit 0 };" ^
-  "if (-not '%TRACE_MCP_BIN%') { exit 0 };" ^
+  "if (-not $env:TRACE_MCP_BIN) { exit 0 };" ^
   "$query = ($prompt -replace \"`n\",' ').Substring(0, [Math]::Min(200, $prompt.Length));" ^
-  "$job = Start-Job -ScriptBlock { param($b,$r,$q) & $b memory decisions --project $r --search $q --limit 3 --json 2>$null } -ArgumentList '%TRACE_MCP_BIN%','%PROJECT_ROOT%',$query;" ^
+  "$job = Start-Job -ScriptBlock { param($b,$r,$q) & $b memory decisions --project $r --search $q --limit 3 --json 2>$null } -ArgumentList $env:TRACE_MCP_BIN,(Get-Location).Path,$query;" ^
   "$json = $null;" ^
   "if (Wait-Job $job -Timeout 10) { $json = Receive-Job $job } else { Stop-Job $job | Out-Null };" ^
   "Remove-Job $job -Force | Out-Null;" ^

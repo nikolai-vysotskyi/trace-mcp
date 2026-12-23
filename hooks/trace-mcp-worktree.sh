@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# trace-mcp-worktree v0.3.0
+# trace-mcp-worktree v0.4.0
 # trace-mcp WorktreeCreate / WorktreeRemove hook
 #
 # WorktreeCreate: ensures the *main* repo's index is ready, then exits.
@@ -15,29 +15,76 @@
 # Install: add to ~/.claude/settings.json or .claude/settings.local.json
 # See README.md for setup instructions.
 
-set -euo pipefail
+set -uo pipefail
 
-INPUT=$(cat)
+INPUT=$(cat 2>/dev/null || true)
 
-# Claude Code passes the event type via CLAUDE_HOOK_EVENT or hook_event_name
+# Claude Code passes the event type via CLAUDE_HOOK_EVENT or hook_event_name.
 EVENT="${CLAUDE_HOOK_EVENT:-}"
+J_EVENT=""; J_PATH=""; J_CWD=""; J_OK=""
+if command -v jq >/dev/null 2>&1 && [[ -n "$INPUT" ]]; then
+  {
+    IFS= read -r -d '' J_EVENT || true
+    IFS= read -r -d '' J_PATH || true
+    IFS= read -r -d '' J_CWD || true
+    IFS= read -r -d '' J_OK || true
+  } < <(printf '%s' "$INPUT" | jq -j '
+    def s: if . == null then "" else tostring end;
+    [ (.hook_event_name // .event | s),
+      (.tool_input.path // .worktree_path // .path | s),
+      (.cwd | s), "ok" ] | join("\u0000") + "\u0000"
+  ' 2>/dev/null || true)
+  [[ "$J_OK" == "ok" ]] || exit 0
+fi
+
 if [[ -z "$EVENT" ]]; then
-  EVENT=$(echo "$INPUT" | jq -r '.hook_event_name // .event // empty' 2>/dev/null)
+  EVENT="$J_EVENT"
 fi
 
-# Extract worktree path from hook input
-WORKTREE_PATH=$(echo "$INPUT" | jq -r '.tool_input.path // .worktree_path // .path // empty' 2>/dev/null)
-
+# Extract worktree path from hook input, falling back to cwd.
+WORKTREE_PATH="$J_PATH"
 if [[ -z "$WORKTREE_PATH" ]]; then
-  WORKTREE_PATH=$(echo "$INPUT" | jq -r '.cwd // empty' 2>/dev/null)
+  WORKTREE_PATH="$J_CWD"
 fi
-
 if [[ -z "$WORKTREE_PATH" ]]; then
   exit 0
 fi
 
 # Resolve to absolute path
 WORKTREE_PATH=$(cd "$WORKTREE_PATH" 2>/dev/null && pwd || echo "$WORKTREE_PATH")
+
+# State home precedence matches src/global.ts:
+# TRACE_MCP_DATA_DIR → TRACE_MCP_HOME → TRACE_HOME → ~/.trace.
+_raw_state_home="${TRACE_MCP_DATA_DIR:-${TRACE_MCP_HOME:-${TRACE_HOME:-}}}"
+if [[ -n "$_raw_state_home" ]]; then
+  case "$_raw_state_home" in
+    "~") STATE_HOME="$HOME" ;;
+    "~"/*) STATE_HOME="$HOME/${_raw_state_home#\~/}" ;;
+    *) STATE_HOME="$_raw_state_home" ;;
+  esac
+else
+  STATE_HOME="$HOME/.trace"
+fi
+
+resolve_cli() {
+  local c
+  command -v trace-mcp >/dev/null 2>&1 && { command -v trace-mcp; return 0; }
+  for c in \
+    "$STATE_HOME/bin/trace" \
+    "$HOME/.trace/bin/trace" \
+    "$HOME/.trace/bin/trace-mcp" \
+    "$HOME/.trace-mcp/bin/trace-mcp" \
+    "$HOME/.trace-mcp/bin/trace"; do
+    [[ -x "$c" ]] && { printf '%s' "$c"; return 0; }
+  done
+  # Bare `trace` on PATH last: macOS ships an unrelated /usr/bin/trace.
+  c=$(command -v trace 2>/dev/null || true)
+  case "$c" in
+    ""|/usr/bin/trace|/bin/trace) ;;
+    *) printf '%s' "$c"; return 0 ;;
+  esac
+  return 1
+}
 
 case "$EVENT" in
   WorktreeCreate|worktree_create|create)
@@ -56,7 +103,7 @@ case "$EVENT" in
         fi
         # commondir points (relative to admin dir) to the main .git dir
         if [[ -f "$ADMIN_DIR/commondir" ]]; then
-          COMMONDIR=$(cat "$ADMIN_DIR/commondir")
+          COMMONDIR=$(cat "$ADMIN_DIR/commondir" 2>/dev/null || true)
           if [[ "$COMMONDIR" != /* ]]; then
             COMMONDIR="$ADMIN_DIR/$COMMONDIR"
           fi
@@ -71,7 +118,7 @@ case "$EVENT" in
 
     # Fallback: try git rev-parse from the worktree dir itself
     if [[ -z "$MAIN_ROOT" ]]; then
-      COMMON=$(cd "$WORKTREE_PATH" && git rev-parse --git-common-dir 2>/dev/null || true)
+      COMMON=$(cd "$WORKTREE_PATH" 2>/dev/null && git rev-parse --git-common-dir 2>/dev/null || true)
       if [[ -n "$COMMON" ]]; then
         if [[ "$COMMON" != /* ]]; then
           COMMON="$WORKTREE_PATH/$COMMON"
@@ -83,25 +130,33 @@ case "$EVENT" in
       fi
     fi
 
+    TRACE_MCP_BIN=$(resolve_cli || true)
+
     if [[ -z "$MAIN_ROOT" ]]; then
       # Can't determine main root — fall back to indexing the worktree itself
-      nohup trace-mcp add "$WORKTREE_PATH" --force --json >/dev/null 2>&1 &
+      if [[ -n "$TRACE_MCP_BIN" ]]; then
+        nohup "$TRACE_MCP_BIN" add "$WORKTREE_PATH" --force --json \
+          </dev/null >/dev/null 2>&1 &
+        disown 2>/dev/null || true
+      fi
       exit 0
     fi
 
-    # Check whether the main repo is already registered and indexed
-    REGISTRY="$HOME/.trace-mcp/registry.json"
+    # Check whether the main repo is already registered and indexed. The
+    # registry lives under the resolved state home (was hard-coded ~/.trace-mcp).
+    REGISTRY="$STATE_HOME/registry.json"
     NEEDS_INDEX=true
-    if [[ -f "$REGISTRY" ]]; then
+    if [[ -f "$REGISTRY" ]] && command -v jq >/dev/null 2>&1; then
       LAST_INDEXED=$(jq -r --arg r "$MAIN_ROOT" '.projects[$r].lastIndexed // empty' "$REGISTRY" 2>/dev/null || true)
       if [[ -n "$LAST_INDEXED" && "$LAST_INDEXED" != "null" ]]; then
         NEEDS_INDEX=false
       fi
     fi
 
-    if [[ "$NEEDS_INDEX" == "true" ]]; then
+    if [[ "$NEEDS_INDEX" == "true" && -n "$TRACE_MCP_BIN" ]]; then
       # Main repo not yet indexed — index it in the background
-      nohup trace-mcp add "$MAIN_ROOT" --json >/dev/null 2>&1 &
+      nohup "$TRACE_MCP_BIN" add "$MAIN_ROOT" --json </dev/null >/dev/null 2>&1 &
+      disown 2>/dev/null || true
     fi
     # else: main repo already indexed; serve will share its DB automatically
     ;;

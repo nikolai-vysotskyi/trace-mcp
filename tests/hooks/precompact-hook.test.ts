@@ -6,7 +6,13 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 const HOOK_SCRIPT = path.resolve('hooks/trace-mcp-precompact.sh');
-const TRACE_MCP_HOME = path.join(os.homedir(), '.trace-mcp');
+// Same precedence as the hook and src/global.ts:
+// TRACE_MCP_DATA_DIR → TRACE_MCP_HOME → TRACE_HOME → ~/.trace.
+const TRACE_MCP_HOME =
+  process.env.TRACE_MCP_DATA_DIR ||
+  process.env.TRACE_MCP_HOME ||
+  process.env.TRACE_HOME ||
+  path.join(os.homedir(), '.trace');
 
 // trace-mcp-precompact.sh is the POSIX implementation. On Windows the equivalent
 // runs via the .cmd variant; this bash test under Git Bash exposes shell-specific
@@ -136,6 +142,59 @@ describe.skipIf(process.platform === 'win32')(
 
       // Should produce no output (stale file)
       expect(result.trim()).toBe('');
+    });
+
+    it('caps an oversized snapshot at the PreCompact context budget', () => {
+      fs.mkdirSync(testProjectDir, { recursive: true });
+      projectHash = getProjectHash(testProjectDir);
+      const sessionsDir = path.join(TRACE_MCP_HOME, 'sessions');
+      fs.mkdirSync(sessionsDir, { recursive: true });
+      snapshotPath = path.join(sessionsDir, `${projectHash}-snapshot.json`);
+
+      fs.writeFileSync(
+        snapshotPath,
+        JSON.stringify({ markdown: `## Snapshot\n${'x'.repeat(20_000)}` }),
+      );
+
+      const result = execSync(`bash ${HOOK_SCRIPT}`, {
+        cwd: testProjectDir,
+        encoding: 'utf-8',
+        timeout: 30_000,
+      });
+
+      const output = JSON.parse(result.trim());
+      expect(output.systemMessage.length).toBeLessThanOrEqual(9000);
+      expect(output.systemMessage.endsWith('...')).toBe(true);
+    });
+
+    it('honours TRACE_MCP_HOME when TRACE_MCP_DATA_DIR is unset (state-home precedence)', () => {
+      fs.mkdirSync(testProjectDir, { recursive: true });
+      const overrideHome = path.join(
+        fs.realpathSync(os.tmpdir()),
+        `trace-mcp-home-override-${Date.now()}`,
+      );
+      const sessionsDir = path.join(overrideHome, 'sessions');
+      fs.mkdirSync(sessionsDir, { recursive: true });
+      projectHash = getProjectHash(testProjectDir);
+      snapshotPath = path.join(sessionsDir, `${projectHash}-snapshot.json`);
+      fs.writeFileSync(snapshotPath, JSON.stringify({ markdown: '## Override snapshot' }));
+
+      try {
+        const result = execSync(`bash ${HOOK_SCRIPT}`, {
+          cwd: testProjectDir,
+          env: {
+            ...process.env,
+            TRACE_MCP_DATA_DIR: '',
+            TRACE_MCP_HOME: overrideHome,
+            TRACE_HOME: '',
+          },
+          encoding: 'utf-8',
+          timeout: 30_000,
+        });
+        expect(JSON.parse(result.trim()).systemMessage).toBe('## Override snapshot');
+      } finally {
+        fs.rmSync(overrideHome, { recursive: true, force: true });
+      }
     });
   },
 );

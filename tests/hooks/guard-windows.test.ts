@@ -161,4 +161,56 @@ describe.skipIf(process.platform !== 'win32')('guard v2 navigation gate on Windo
     prompt('rename the config loader');
     expect(navState()).not.toContain('.nav-force');
   });
+
+  it('denies Agent(Explore) and verb-less Agent(general-purpose)', { retry: WIN_RETRY }, () => {
+    const explore = run(
+      GUARD_CMD,
+      {
+        tool_name: 'Agent',
+        session_id: sessionId,
+        tool_input: { subagent_type: 'Explore', description: 'find the parser' },
+      },
+      { CLAUDE_TOOL_NAME: 'Agent', TRACE_MCP_ENFORCE: 'strict' },
+    ).trim();
+    expect(explore).toContain(DENY);
+
+    const blind = run(
+      GUARD_CMD,
+      {
+        tool_name: 'Agent',
+        session_id: sessionId,
+        tool_input: { subagent_type: 'general-purpose', description: 'explore the codebase' },
+      },
+      { CLAUDE_TOOL_NAME: 'Agent', TRACE_MCP_ENFORCE: 'strict' },
+    ).trim();
+    expect(blind).toContain(DENY);
+  });
+
+  it('allows Agent(general-purpose) with an explicit action verb', { retry: WIN_RETRY }, () => {
+    const out = run(
+      GUARD_CMD,
+      {
+        tool_name: 'Agent',
+        session_id: sessionId,
+        tool_input: {
+          subagent_type: 'general-purpose',
+          description: 'fix the failing parser tests',
+        },
+      },
+      { CLAUDE_TOOL_NAME: 'Agent', TRACE_MCP_ENFORCE: 'strict' },
+    ).trim();
+    expect(out).not.toContain(DENY);
+  });
+
+  it('exits silently on malformed JSON input', { retry: WIN_RETRY }, () => {
+    const r = spawnSync('cmd.exe', ['/d', '/c', GUARD_CMD], {
+      input: '{"tool_name": "Read", "tool_input": {',
+      env: { ...process.env, TEMP: TMP_BASE, TMP: TMP_BASE },
+      cwd: projectDir,
+      encoding: 'utf-8',
+      timeout: 60_000,
+    });
+    expect(r.status).toBe(0);
+    expect((r.stdout ?? '').trim()).toBe('');
+  });
 });
