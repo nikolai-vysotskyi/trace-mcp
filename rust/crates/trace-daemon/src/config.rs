@@ -444,21 +444,15 @@ pub fn resolve_project_idle_unload_minutes(data_dir: &Path) -> u64 {
     resolve_project_idle_unload_minutes_with(data_dir, |key| std::env::var(key).ok())
 }
 
-/// Default `session_idle_ttl` for a data directory (reads global config /
-/// the project idle-unload env override).
+/// Default `session_idle_ttl` for a data directory, derived from the same
+/// validated effective `project_idle_unload_minutes` the sweep uses (global
+/// config, then env override, default 30).
 pub fn resolve_session_idle_ttl_with(
     data_dir: &Path,
     env: impl Fn(&str) -> Option<String>,
 ) -> std::time::Duration {
-    let env_raw = env(PROJECT_IDLE_UNLOAD_MINUTES_ENV);
-    let raw = env_raw
-        .and_then(|raw| raw.trim().parse::<f64>().ok())
-        .or_else(|| {
-            read_global_config_raw(data_dir)
-                .get("project_idle_unload_minutes")
-                .and_then(Value::as_f64)
-        });
-    std::time::Duration::from_millis(resolve_session_idle_ms(raw))
+    let minutes = resolve_project_idle_unload_minutes_with(data_dir, env);
+    std::time::Duration::from_millis(resolve_session_idle_ms(Some(minutes as f64)))
 }
 
 pub fn resolve_session_idle_ttl(data_dir: &Path) -> std::time::Duration {
@@ -512,6 +506,18 @@ mod tests {
             resolve_session_idle_ttl(tmp.path()),
             std::time::Duration::from_millis(10 * 60 * 1000)
         );
+        // 120 min → half = 60 min (clamped at the 1 h ceiling).
+        fs::write(
+            global_config_path(tmp.path()),
+            r#"{"project_idle_unload_minutes": 120}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            resolve_session_idle_ttl(tmp.path()),
+            std::time::Duration::from_millis(60 * 60 * 1000)
+        );
+        // Out-of-schema (>1440) is rejected like the sweep does, so the TTL
+        // falls back to the 30-min default rather than a clamped raw value.
         fs::write(
             global_config_path(tmp.path()),
             r#"{"project_idle_unload_minutes": 10000}"#,
@@ -519,7 +525,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             resolve_session_idle_ttl(tmp.path()),
-            std::time::Duration::from_millis(60 * 60 * 1000)
+            std::time::Duration::from_millis(15 * 60 * 1000)
         );
     }
 
@@ -620,6 +626,40 @@ mod tests {
             resolve_project_idle_unload_minutes_with(tmp.path(), empty),
             30
         );
+    }
+
+    #[test]
+    fn session_idle_ttl_uses_validated_idle_unload_minutes() {
+        let tmp = trace_testkit::TempDir::new("daemon-idle-ttl-validation");
+        fs::write(
+            global_config_path(tmp.path()),
+            r#"{"project_idle_unload_minutes": 20}"#,
+        )
+        .unwrap();
+        // Out-of-range env is ignored by BOTH resolvers: the sweep uses the
+        // config value (20 min) and the session TTL derives from the same 20
+        // (10 min), not from a clamped 2000-minute override (60 min).
+        let huge = |key: &str| (key == PROJECT_IDLE_UNLOAD_MINUTES_ENV).then(|| "2000".to_string());
+        assert_eq!(
+            resolve_project_idle_unload_minutes_with(tmp.path(), huge),
+            20
+        );
+        assert_eq!(
+            resolve_session_idle_ttl_with(tmp.path(), huge),
+            std::time::Duration::from_secs(10 * 60)
+        );
+        for bad in ["-5", "NaN", "inf", "not-a-number"] {
+            let env = |key: &str| (key == PROJECT_IDLE_UNLOAD_MINUTES_ENV).then(|| bad.to_string());
+            assert_eq!(
+                resolve_project_idle_unload_minutes_with(tmp.path(), env),
+                20
+            );
+            assert_eq!(
+                resolve_session_idle_ttl_with(tmp.path(), env),
+                std::time::Duration::from_secs(10 * 60),
+                "bad env {bad} must not diverge from the sweep value"
+            );
+        }
     }
 
     #[test]

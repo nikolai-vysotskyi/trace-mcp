@@ -168,23 +168,28 @@ extern "C" {
     fn malloc_zone_pressure_relief(zone: *mut libc::c_void, goal: libc::size_t) -> libc::size_t;
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
 extern "C" {
     fn malloc_trim(pad: libc::size_t) -> libc::c_int;
 }
 
 /// Return free allocator pages to the OS. macOS releases retained empty
-/// malloc zones via `malloc_zone_pressure_relief(NULL, 0)`; Linux trims the
-/// heap with `malloc_trim(0)`; other platforms are a no-op. Cheap enough to
-/// run after indexing, during the idle sweep and before guard sampling.
+/// malloc zones via `malloc_zone_pressure_relief(NULL, 0)`; glibc Linux trims
+/// the heap with `malloc_trim(0)`; musl Linux and other platforms are a no-op
+/// (musl does not export `malloc_trim`). Cheap enough to run after indexing,
+/// during the idle sweep and before guard sampling.
 pub fn relieve_allocator_pressure() {
     #[cfg(target_os = "macos")]
     unsafe {
         let _ = malloc_zone_pressure_relief(std::ptr::null_mut(), 0);
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
     unsafe {
         let _ = malloc_trim(0);
+    }
+    #[cfg(not(any(target_os = "macos", all(target_os = "linux", target_env = "gnu"))))]
+    {
+        // No-op: musl Linux and other platforms have no heap-trim API.
     }
 }
 

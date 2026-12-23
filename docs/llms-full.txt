@@ -5494,8 +5494,8 @@ The daemon multiplexes projects — one process serves all of them — but each 
 #### Daemon residency and heap guard
 
 Two global config keys bound how many project indexes the daemon holds warm. The
-Rust daemon reads both (plus env overrides) at startup and the sweep re-reads the
-TTL rule each pass:
+Rust daemon reads both (plus env overrides) when it starts; restart to pick up
+a change:
 
 | Key | Rust daemon default | Env override | Effect |
 |---|---|---|---|
