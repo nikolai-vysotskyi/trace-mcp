@@ -142,11 +142,12 @@ Body `{root:string}`.
   (`TRACE_MCP_ALLOW_TEST_ROOTS=1`, `TRACE_MCP_MANAGED_BY=test`, `VITEST` or
   `NODE_ENV=test`).
 - `422 {"error":"Refusing to add oversized project \"<root>\": <limit message>","quarantined":true}`
-  when the bounded preflight walk breaches `security.max_files` /
-  `security.max_total_bytes`: the root is persisted as an `oversized`
-  quarantine entry and no `.config.json` section, registry row, DB or watcher
-  is created. An explicit re-add/reindex clears the quarantine and re-runs the
-  preflight.
+  when the bounded preflight walk breaches `security.max_files` (default
+  10,000), `security.max_file_size_bytes` (default 1 MiB per file) or the
+  built-in 1 GiB total-bytes cap for the root: the root is persisted as an
+  `oversized` quarantine entry and no `.config.json` section, registry row, DB
+  or watcher is created. An explicit re-add/reindex clears the quarantine and
+  re-runs the preflight.
 - `403 {"error":"Auto-registration is disabled (auto_register.mode: \"<mode>\"). Register \"<absRoot>\" deliberately with \`trace-mcp add\` to index it."}`
   when `auto_register.mode` is `never`/`ask` (global `.config.json`, overridden
   by `TRACE_MCP_AUTO_REGISTER_MODE`) and `root` is neither registered nor
@@ -766,16 +767,19 @@ approximations of the TS analyses (`getDeadExports`, `getUntestedSymbols`,
 ### Preflight limits and quarantine
 
 - **Persisted quarantine** `<data_dir>/quarantine.json`:
-  `{entries:{<absRoot>:{reason:"oversized"|"heap_pressure",message,at}}}`,
-  written atomically. Entries survive restarts so a rejected root is not
-  retried on every boot.
+  `{version:1, entries:{"<absRoot>":{root,reason:"oversized"|"heap_pressure",message,quarantinedAt}}}`,
+  written atomically (temp file + rename; corrupt/unknown-version files read empty).
+  Entries survive restarts so a rejected root is not retried on every boot. The
+  TypeScript daemon (`serve-http`) reads and writes the same file format and applies
+  the same preflight/quarantine/cooldown contract.
 - **Bounded preflight** runs before opening a project's index DB / starting a
   watcher on every load, reindex, watch rescan/reconcile and explicit add: a
-  bounded walk (`index.check_repo_limits_with_cancel`) counts files and bytes
-  against `security.max_files` / `security.max_total_bytes` (per-file cap
-  included). On breach the root gets an `oversized` quarantine entry, status
-  `error` (message naming the breached limit), and **no** DB is created or
-  half-indexed and **no** watcher starts, so edits inside an oversized tree
+  bounded walk (`index.check_repo_limits_with_cancel`) counts non-hidden files and
+  bytes the indexer would read against `security.max_files` (default 10,000),
+  `security.max_file_size_bytes` (default 1 MiB per file) and a built-in 1 GiB
+  total-bytes cap for the root. On breach the root gets an `oversized` quarantine
+  entry, status `error` (message naming the breached limit), and **no** DB is created
+  or half-indexed and **no** watcher starts, so edits inside an oversized tree
   cannot trigger a watcher storm. Bootstrap skips quarantined roots entirely;
   `POST /api/projects` returns the 422 above before persisting anything.
   Explicit add/reindex clears the quarantine and re-runs the preflight.

@@ -840,6 +840,9 @@ async function startDaemon(ctx: CaptureContext, cliPath: string): Promise<Spawne
   Object.assign(env, {
     HOME: ctx.homeDir,
     TRACE_MCP_DATA_DIR: ctx.dataDir,
+    // Isolated fixture workspace under the OS temp tree: opt into the
+    // test-root policy so the temp project root may register.
+    TRACE_MCP_ALLOW_TEST_ROOTS: '1',
     TRACE_MCP_ALLOW_EPHEMERAL_DAEMON: '1',
     TRACE_MCP_NO_AUTO_UPDATE: '1',
     NO_COLOR: '1',

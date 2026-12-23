@@ -567,6 +567,10 @@ fn handle_remove_project(state: &Arc<State>, request: &HttpRequest, writer: &mut
     let shared_with_sibling = state.registry.db_shared_with_sibling(&db_path, &effective);
     let held_by_other = has_live_holder_or_unknown(&db_path, Some(&effective));
     state.registry.unregister(&effective);
+    // Removing a quarantined root is one of the documented release paths in
+    // the error message — drop its quarantine entry too, otherwise a later MCP
+    // connect from that directory stays stuck on -32002 indefinitely.
+    state.quarantine.clear(&effective);
     // Removal must stick across restarts: drop the `.config.json` section too
     // (not just registry.json), otherwise the persisted model still claims it.
     if let Err(err) =
@@ -662,6 +666,7 @@ fn cleanup_replacement_runtimes(state: &Arc<State>, effective: &str, db_path: &P
         replacement.release_holder();
         teardown_project_sessions_clients(state, effective);
         state.registry.unregister(effective);
+        state.quarantine.clear(effective);
         let _ = crate::daemon::remove_project_config_for_root(&state.config.data_dir, effective);
         let shared_with_sibling = state.registry.db_shared_with_sibling(db_path, effective);
         let held_by_other = has_live_holder_or_unknown(db_path, Some(effective));

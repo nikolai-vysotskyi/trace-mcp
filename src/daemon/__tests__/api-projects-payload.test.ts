@@ -24,6 +24,38 @@ describe('buildApiProjectsList', () => {
     ]);
   });
 
+  it('reports blocked registered roots as error with resident:false', () => {
+    const out = buildApiProjectsList(
+      [],
+      [{ root: '/quarantined' }, { root: '/healthy' }],
+      (root) => (root === '/quarantined' ? 'file count exceeds limit' : undefined),
+    );
+    expect(out).toEqual([
+      { root: '/quarantined', status: 'error', error: 'file count exceeds limit', resident: false },
+      { root: '/healthy', status: 'ready', resident: false },
+    ]);
+  });
+
+  it('treats a resident root with a quarantine block reason as non-resident error', () => {
+    const out = buildApiProjectsList(
+      [
+        { root: '/quarantined', status: 'error', error: 'Project quarantined: too many files' },
+        { root: '/live', status: 'ready' },
+      ],
+      [{ root: '/quarantined' }, { root: '/live' }],
+      (root) => (root === '/quarantined' ? 'too many files' : undefined),
+    );
+    expect(out).toEqual([
+      {
+        root: '/quarantined',
+        status: 'error',
+        error: 'Project quarantined: too many files',
+        resident: false,
+      },
+      { root: '/live', status: 'ready', error: undefined, resident: true },
+    ]);
+  });
+
   it('mixes resident, unloaded, and ephemeral roots', () => {
     const out = buildApiProjectsList(
       [

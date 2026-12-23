@@ -18,6 +18,7 @@ import { logger } from './logger.js';
 import type { NewRootOverlap, RegistryEntry } from './registry.js';
 import { findOverlapForNewRoot, getProject, registerProject } from './registry.js';
 import { isDangerousProjectRoot, isTestContext, isTestFixturePath } from './dangerous-root.js';
+import { getQuarantineStore } from './daemon/quarantine.js';
 
 // Re-exported so the many existing `from './project-setup.js'` importers keep working.
 export { isDangerousProjectRoot, isTestContext, isTestFixturePath };
@@ -74,6 +75,18 @@ export function setupProject(
         `This usually means an MCP client spawned trace-mcp with an unexpected working directory — ` +
         `configure a "cwd" on the MCP server entry or run trace-mcp from inside your project folder.`,
     );
+  }
+
+  // Explicit add/init is the documented escape hatch from a persisted
+  // quarantine (oversized or heap-pressure cooldown). The caller re-runs the
+  // limit preflight separately where relevant, so a still-oversized root is
+  // quarantined again instead of silently reloaded on every boot.
+  if (opts?.explicit) {
+    try {
+      getQuarantineStore().clear(absRoot);
+    } catch (err) {
+      logger.warn({ err, projectRoot: absRoot }, 'Failed to clear quarantine on explicit add');
+    }
   }
 
   // Already-registered roots resolve without touching any gate below: an

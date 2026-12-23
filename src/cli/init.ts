@@ -53,6 +53,7 @@ import { fixAllConflicts } from '../init/conflict-resolver.js';
 import { PluginRegistry } from '../plugin-api/registry.js';
 import { discoverChildProjects, findProjectRoot, hasRootMarkers } from '../project-root.js';
 import { setupProject } from '../project-setup.js';
+import { getQuarantineStore } from '../daemon/quarantine.js';
 import {
   getProject,
   listProjects,
@@ -915,6 +916,15 @@ async function registerAndIndexProject(
     return { target: projectRoot, action: 'skipped', detail: 'Would register and index project' };
   }
 
+  // Explicit init clears a persisted quarantine for the root; the daemon's
+  // next load re-applies the bounded limit preflight and re-quarantines if
+  // the tree is still oversized.
+  try {
+    getQuarantineStore().clear(projectRoot);
+  } catch {
+    /* best-effort explicit init */
+  }
+
   const existing = getProject(projectRoot);
   if (existing && !opts.force) {
     return {
@@ -987,6 +997,16 @@ async function registerMultiRootProject(
     const config = generateConfig(detection);
     for (const pattern of config.include) allInclude.push(`${relPath}/${pattern}`);
     for (const pattern of config.exclude) allExclude.push(`${relPath}/${pattern}`);
+  }
+
+  // Explicit re-add is the documented escape hatch from a persisted
+  // quarantine for this root and its children.
+  try {
+    const quarantine = getQuarantineStore();
+    quarantine.clear(parentDir);
+    for (const childRoot of childRoots) quarantine.clear(childRoot);
+  } catch {
+    /* best-effort explicit re-add */
   }
 
   // Cleanup existing child indexes

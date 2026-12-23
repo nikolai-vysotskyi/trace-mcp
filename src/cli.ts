@@ -668,6 +668,7 @@ program
       getDroppedEventStats,
       getLaunchdLastExit,
       getProject,
+      getQuarantineStore,
       getTreeCacheStats,
       getWorktreeDelta,
       handleAskSessionsRequest,
@@ -699,7 +700,11 @@ program
       parseProjectCoverageQuery,
       parseProjectSecurityQuery,
       parseProjectSmellsQuery,
+      ProjectLimitExceededError,
+      ProjectQuarantinedError,
       pruneStaleProjects,
+      quarantineHeapPressureRoots,
+      resetHeapPressureQuarantine,
       readDaemonReliabilityCounters,
       readIndexTruncation,
       readRecentOomCrashesWithDiagnostics,
@@ -1010,11 +1015,23 @@ program
       | { ok: true; managed: ManagedProject }
       | {
           ok: false;
-          status: 404 | 503;
-          reason: 'not_registered' | 'folder_missing' | 'loading' | 'indexing';
+          status: 404 | 409 | 503;
+          reason: 'not_registered' | 'folder_missing' | 'loading' | 'indexing' | 'quarantined';
           message: string;
           retryAfterSec?: number;
         };
+
+    /**
+     * Why a registered root must not be loaded automatically: a dangerous
+     * root or a persisted quarantine (oversized / heap-pressure cooldown).
+     * Mirrors the Rust daemon's `auto_load_block_reason` so `/health` and
+     * `/api/projects` report the same `status: "error"` + `error` detail.
+     */
+    function autoLoadBlockReason(root: string): string | undefined {
+      const danger = isDangerousProjectRoot(root);
+      if (danger) return `dangerous project root: ${danger}`;
+      return getQuarantineStore().get(root)?.message;
+    }
 
     /**
      * Resolve a REST request's `?project=` to a resident `ManagedProject`,
@@ -1030,6 +1047,20 @@ program
       root: string,
       opts?: { requireReady?: boolean },
     ): ProjectResolution {
+      // Explicit add/reindex clears the quarantine before resolving; every
+      // other route must refuse a quarantined root with a clear message
+      // rather than kicking off a reload that is guaranteed to bounce.
+      const quarantined = getQuarantineStore().get(root);
+      if (quarantined) {
+        return {
+          ok: false,
+          status: 409,
+          reason: 'quarantined',
+          message:
+            `"${path.basename(root)}" is quarantined: ${quarantined.message}. ` +
+            'Run an explicit reindex or re-add it after fixing the limit, or remove it.',
+        };
+      }
       const managed = projectManager.getProject(root);
       if (managed) {
         if (opts?.requireReady && managed.status !== 'ready') {
@@ -1723,6 +1754,13 @@ program
               // folder had been deleted.
               const folderMissing = !fs.existsSync(projectRoot);
               const dangerReason = folderMissing ? null : isDangerousProjectRoot(projectRoot);
+              // Quarantined roots (oversized or heap-pressure cooldown) must not
+              // be auto-registered/reloaded; answer a clear non-persistent 404
+              // with reason `project_quarantined` instead of polluting state.
+              let quarantineMessage: string | null =
+                !folderMissing && !dangerReason
+                  ? (getQuarantineStore().get(projectRoot)?.message ?? null)
+                  : null;
               // Only auto-register a directory that is ITSELF a project (has its
               // own root markers). A bare parent that merely *contains* projects
               // (e.g. ~/PhpstormProjects, ~/dev) must NOT be auto-registered:
@@ -1749,7 +1787,10 @@ program
               // vetted it at registration time).
               const isRegistered = !folderMissing && !!getProject(projectRoot);
               const canAutoAdd =
-                !folderMissing && !dangerReason && (hasMarkers || asSubproject || isRegistered);
+                !folderMissing &&
+                !dangerReason &&
+                !quarantineMessage &&
+                (hasMarkers || asSubproject || isRegistered);
               if (canAutoAdd && !projectManager.getProject(projectRoot)) {
                 try {
                   await projectManager.addProject(
@@ -1778,8 +1819,13 @@ program
                     )) ?? undefined;
                   createdTransport = transport;
                 } catch (err) {
+                  if (err instanceof ProjectLimitExceededError) {
+                    quarantineMessage = err.breach.message;
+                  } else if (err instanceof ProjectQuarantinedError) {
+                    quarantineMessage = err.entry.message;
+                  }
                   logger.warn(
-                    { err: String(err), projectRoot },
+                    { err: String(err), projectRoot, quarantined: Boolean(quarantineMessage) },
                     'Auto-register on MCP connect failed',
                   );
                 }
@@ -1792,6 +1838,7 @@ program
                       projectRoot,
                       folderMissing,
                       dangerReason,
+                      quarantineMessage,
                       hasMarkers,
                       rpcId: extractRpcId(parsedBody),
                     }),
@@ -1895,9 +1942,27 @@ program
           root: string;
           status: ManagedProject['status'] | 'unloaded' | 'missing';
           resident: boolean;
+          error?: string;
         }> = projectManager.listProjects().map((p) => {
           loadedRoots.add(p.root);
-          return { root: p.root, status: p.status, resident: true };
+          // A root that was just quarantined can still be resident for the
+          // tick before its unload completes; report it as blocked, not
+          // resident, so `/health` and `/api/projects` agree.
+          const blocked = autoLoadBlockReason(p.root);
+          if (blocked) {
+            return {
+              root: p.root,
+              status: 'error' as const,
+              resident: false,
+              error: p.error ?? blocked,
+            };
+          }
+          return {
+            root: p.root,
+            status: p.status,
+            resident: true,
+            ...(p.error ? { error: p.error } : {}),
+          };
         });
         // TRA-1715: a loaded project whose root vanished (deleted task
         // workdir, unmounted volume) must never keep advertising its last
@@ -1907,9 +1972,17 @@ program
         // Registered projects idle-unloaded by the sweep (project_idle_unload_minutes)
         // are absent from listProjects() — surface them as 'unloaded' rather than
         // silently dropping them, so /health still reflects every registered root.
+        // Roots blocked by the root policy or a persisted quarantine (oversized
+        // or heap-pressure cooldown) report `error` + why instead, mirroring the
+        // Rust daemon's auto_load_block_reason surface.
         for (const entry of listProjects()) {
           if (!loadedRoots.has(entry.root)) {
-            projects.push({ root: entry.root, status: 'unloaded', resident: false });
+            const blocked = autoLoadBlockReason(entry.root);
+            projects.push(
+              blocked
+                ? { root: entry.root, status: 'error', resident: false, error: blocked }
+                : { root: entry.root, status: 'unloaded', resident: false },
+            );
           }
         }
         res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -2826,7 +2899,11 @@ program
         // resolveProjectForRest, above) says otherwise over SSE.
         // `resident: false` marks those last-known entries (see
         // buildApiProjectsList) — pair with /health's `unloaded` for them.
-        const projects = buildApiProjectsList(projectManager.listProjects(), listProjects());
+        const projects = buildApiProjectsList(
+          projectManager.listProjects(),
+          listProjects(),
+          autoLoadBlockReason,
+        );
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ projects }));
         return;
@@ -2839,6 +2916,16 @@ program
           res.writeHead(400, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: 'Missing ?project= query param' }));
           return;
+        }
+        // Explicit reindex clears an oversized / heap-pressure quarantine for
+        // the resolved root; run_reindex re-applies the limit preflight below
+        // and re-quarantines if the tree is still oversized.
+        const clearRoot =
+          projectManager.getProject(projectRoot)?.root ??
+          getProject(projectRoot)?.root ??
+          path.resolve(projectRoot);
+        if (!isDangerousProjectRoot(clearRoot)) {
+          getQuarantineStore().clear(clearRoot);
         }
         // A registered-but-idle-unloaded project answers "Reindex" from the
         // app's CTA (its last known status is 'ready') — resolving it here
@@ -2878,17 +2965,38 @@ program
         // beginReindex; this endpoint was the one full-reindex path that did
         // not, which is exactly the race the field log showed.
         const endReindex = beginReindex(projectRoot);
-        managed.pipeline
-          .indexAll(true)
-          .then((result) => {
+        void (async () => {
+          // Bounded preflight before re-walking: a root that grew past the
+          // limits since load must be quarantined instead of half-indexed and
+          // watched on every retry (mirrors the Rust daemon's reindex job).
+          const breach = await projectManager.enforceProjectLimits(managed.root, managed.config);
+          if (breach) {
+            const message = `Project quarantined: ${breach.message}`;
+            managed.status = 'error';
+            managed.error = message;
+            broadcastEvent({ type: 'project_status', project: projectRoot, status: 'error' });
             broadcastEvent({
-              type: 'reindex_completed',
+              type: 'reindex_errored',
               project: projectRoot,
               pipeline: 'index',
-              duration_ms: Date.now() - reindexStartedAt,
-              summary: result as unknown as Record<string, unknown>,
+              message,
             });
-          })
+            setImmediate(() => {
+              void projectManager.unloadProject(managed.root).catch(() => {
+                /* best-effort unload of quarantined project */
+              });
+            });
+            return;
+          }
+          const result = await managed.pipeline.indexAll(true);
+          broadcastEvent({
+            type: 'reindex_completed',
+            project: projectRoot,
+            pipeline: 'index',
+            duration_ms: Date.now() - reindexStartedAt,
+            summary: result as unknown as Record<string, unknown>,
+          });
+        })()
           .catch((err) => {
             logger.error({ error: err, projectRoot }, 'Reindex failed');
             broadcastEvent({
@@ -2965,6 +3073,19 @@ program
             ? effectiveProject
             : undefined;
         if (idleUnloadedRoot) {
+          const quarantined = getQuarantineStore().get(idleUnloadedRoot);
+          if (quarantined) {
+            res.writeHead(409, { 'Content-Type': 'application/json' });
+            res.end(
+              JSON.stringify({
+                error:
+                  `"${path.basename(idleUnloadedRoot)}" is quarantined: ${quarantined.message}. ` +
+                  'Run an explicit reindex or re-add it after fixing the limit, or remove it.',
+                reason: 'quarantined',
+              }),
+            );
+            return;
+          }
           void projectManager
             .addProject(idleUnloadedRoot)
             .then(() => {
@@ -3257,6 +3378,12 @@ program
             return;
           }
 
+          // Explicit add/re-add is the documented escape hatch from a
+          // quarantine (oversized or heap-pressure cooldown); the add below
+          // re-applies the limit preflight and quarantines again if the root
+          // is still too large.
+          getQuarantineStore().clear(absRoot);
+
           // GH#1371 / TRA-1881: `auto_register.mode: "never"` (or `"ask"`)
           // refuses *new* implicit registrations with an honest 403 instead
           // of a cold index. Already-registered roots (and the ancestor path
@@ -3286,6 +3413,27 @@ program
           res.writeHead(201, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ status: 'added', project: absRoot }));
         } catch (e) {
+          if (e instanceof ProjectLimitExceededError) {
+            res.writeHead(422, { 'Content-Type': 'application/json' });
+            res.end(
+              JSON.stringify({
+                error: `Refusing to add oversized project "${e.root}": ${e.breach.message}`,
+                quarantined: true,
+              }),
+            );
+            return;
+          }
+          if (e instanceof ProjectQuarantinedError) {
+            res.writeHead(409, { 'Content-Type': 'application/json' });
+            res.end(
+              JSON.stringify({
+                error: `Project "${e.root}" is quarantined: ${e.entry.message}`,
+                reason: 'quarantined',
+                quarantined: true,
+              }),
+            );
+            return;
+          }
           res.writeHead(500, { 'Content-Type': 'application/json' });
           res.end(
             JSON.stringify({
@@ -3878,6 +4026,38 @@ program
       // by the bounded-exit forcing `process.exit()` would otherwise leave a
       // bare `exitCode` with no reason.
       noteDaemonShutdownReason(reason ?? 'unknown');
+      // Heap-pressure restart: remember which roots were resident so the next
+      // startup does not eagerly reload the same memory offenders into a
+      // restart loop. A normal shutdown resets those cooldowns instead (same
+      // contract as the Rust daemon's QuarantineStore).
+      try {
+        const quarantine = getQuarantineStore();
+        if (reason === 'heap-pressure') {
+          const roots = projectManager
+            .listProjects()
+            .filter(
+              (p) => p.status === 'starting' || p.status === 'indexing' || p.status === 'ready',
+            )
+            .map((p) => p.root);
+          if (roots.length > 0) {
+            logger.warn(
+              { roots: roots.length },
+              'Quarantining resident projects for the next startup after heap-pressure restart',
+            );
+            quarantineHeapPressureRoots(quarantine, roots);
+          }
+        } else {
+          const cleared = resetHeapPressureQuarantine(quarantine);
+          if (cleared > 0) {
+            logger.info(
+              { cleared, reason: reason ?? 'unknown' },
+              'Reset heap-pressure quarantine cooldown(s) on normal shutdown',
+            );
+          }
+        }
+      } catch (err) {
+        logger.warn({ err: String(err) }, 'Quarantine shutdown bookkeeping failed (non-fatal)');
+      }
       lagMonitor?.stop();
       lagMonitor = null;
       // TRA-1957: release the stall-watchdog worker. Awaited best-effort —
@@ -4728,11 +4908,22 @@ program
       PluginRegistry,
       resolveDbPath,
       updateLastIndexed,
+      getQuarantineStore,
+      isDangerousProjectRoot,
     } = await import('./cli/index-runtime.js');
     const resolvedDir = path.resolve(dir ?? '.');
     if (!fs.existsSync(resolvedDir)) {
       logger.error({ dir: resolvedDir }, 'Directory does not exist');
       process.exit(1);
+    }
+    // Explicit reindex is the documented escape hatch from a persisted
+    // quarantine; the daemon re-runs the bounded limit preflight next load.
+    if (!isDangerousProjectRoot(resolvedDir)) {
+      try {
+        getQuarantineStore().clear(resolvedDir);
+      } catch {
+        /* best-effort explicit reindex */
+      }
     }
 
     const configResult = await loadConfig(resolvedDir);

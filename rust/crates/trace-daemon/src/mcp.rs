@@ -761,7 +761,17 @@ fn create_session_response(
         return HttpResponse::json(503, &json!({"error": "project is stopping"}));
     }
     let runtime_existing = state.runtime_by_root(&project_root);
-    if runtime_existing.is_none() {
+    // Answer the structured quarantine error regardless of whether an errored
+    // runtime is still resident from the same daemon run (e.g. a load that
+    // quarantined mid-flight), otherwise the response flips from 404/-32002 to
+    // a generic load failure depending on whether an idle sweep already evicted
+    // that runtime. A resident Ready project is never quarantined in normal
+    // flows, so only skip the branch when the runtime is genuinely ready.
+    let has_ready_runtime = runtime_existing
+        .as_ref()
+        .map(|runtime| runtime.status() == ProjectStatus::Ready)
+        .unwrap_or(false);
+    if !has_ready_runtime {
         if let Some(entry) = &quarantine_entry {
             return HttpResponse::json(
                 404,

@@ -260,7 +260,13 @@ struct ProjectIndexConfig {
 impl Default for ProjectIndexConfig {
     fn default() -> Self {
         Self {
-            ignored_dirs: Vec::new(),
+            // Mirror `IndexOptions::new()` / the real walker so a config-load
+            // fallback still skips dependency and build trees instead of
+            // counting them toward the preflight caps.
+            ignored_dirs: trace_index::DEFAULT_IGNORED_DIRS
+                .iter()
+                .map(|dir| (*dir).to_string())
+                .collect(),
             max_file_bytes: trace_config::config::DEFAULT_MAX_FILE_SIZE_BYTES,
             limits: trace_index::RepoLimits {
                 max_files: trace_config::config::DEFAULT_MAX_FILES,
@@ -268,6 +274,19 @@ impl Default for ProjectIndexConfig {
             },
         }
     }
+}
+
+fn merge_ignored_dirs(config_dirs: Vec<String>) -> Vec<String> {
+    let mut merged: Vec<String> = trace_index::DEFAULT_IGNORED_DIRS
+        .iter()
+        .map(|dir| (*dir).to_string())
+        .collect();
+    for dir in config_dirs {
+        if !merged.contains(&dir) {
+            merged.push(dir);
+        }
+    }
+    merged
 }
 
 // ── Project runtime ──────────────────────────────────────────────────────
@@ -1017,7 +1036,7 @@ impl State {
         let paths = trace_config::paths::Paths::with_home(self.config.data_dir.clone());
         match trace_config::config::load_config(&paths, Some(Path::new(root))) {
             Ok(config) => ProjectIndexConfig {
-                ignored_dirs: config.ignored_directory_names(),
+                ignored_dirs: merge_ignored_dirs(config.ignored_directory_names()),
                 max_file_bytes: config.security_max_file_size_bytes,
                 limits: trace_index::RepoLimits {
                     max_files: config.security_max_files,

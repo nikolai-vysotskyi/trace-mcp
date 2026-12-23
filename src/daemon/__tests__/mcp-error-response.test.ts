@@ -145,6 +145,16 @@ describe('buildProjectNotFoundError', () => {
     expect(body.error.message).toMatch(/package\.json/);
   });
 
+  it('project_quarantined — names the persisted quarantine reason', () => {
+    const body = buildProjectNotFoundError({
+      ...base,
+      quarantineMessage: 'file count exceeds security.max_files limit (at least 3 found, limit 2)',
+    });
+    expect(body.error.data.reason).toBe('project_quarantined');
+    expect(body.error.message).toContain('file count exceeds security.max_files');
+    expect(body.error.message).toMatch(/explicit reindex/);
+  });
+
   it('no_project_markers — suggests explicit `trace-mcp add`', () => {
     const body = buildProjectNotFoundError({ ...base, hasMarkers: false });
     expect(body.error.data.reason).toBe('no_project_markers');

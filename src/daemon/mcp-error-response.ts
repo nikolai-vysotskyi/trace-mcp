@@ -13,6 +13,7 @@
 export type ProjectNotFoundReason =
   | 'folder_missing'
   | 'dangerous_root'
+  | 'project_quarantined'
   | 'no_project_markers'
   | 'auto_register_failed';
 
@@ -22,6 +23,9 @@ export interface ProjectNotFoundInput {
   folderMissing: boolean;
   /** Non-null reason string from `isDangerousProjectRoot`, or null. */
   dangerReason: string | null;
+  /** Non-null message when the root is persisted-quarantined (oversized or
+   *  heap-pressure cooldown); mirrors the Rust daemon's `project_quarantined`. */
+  quarantineMessage?: string | null;
   /** `true` if the path has package.json / pyproject.toml / .git / similar. */
   hasMarkers: boolean;
   /** The JSON-RPC request id, if any, to echo back. */
@@ -40,7 +44,7 @@ export interface JsonRpcErrorBody {
 
 /** Build a JSON-RPC error for the "/mcp project not found" branch. */
 export function buildProjectNotFoundError(input: ProjectNotFoundInput): JsonRpcErrorBody {
-  const { projectRoot, folderMissing, dangerReason, hasMarkers, rpcId } = input;
+  const { projectRoot, folderMissing, dangerReason, quarantineMessage, hasMarkers, rpcId } = input;
 
   let reason: ProjectNotFoundReason;
   let message: string;
@@ -59,6 +63,11 @@ export function buildProjectNotFoundError(input: ProjectNotFoundInput): JsonRpcE
       '(the folder containing package.json / pyproject.toml / go.mod / .git) ' +
       'instead of your home or a system directory, then reconnect the client ' +
       'so it picks up the new root.';
+  } else if (quarantineMessage) {
+    reason = 'project_quarantined';
+    message =
+      `Project ${projectRoot} is quarantined: ${quarantineMessage}. ` +
+      'Run an explicit reindex or re-add it after fixing the limit, or remove it.';
   } else if (!hasMarkers) {
     reason = 'no_project_markers';
     message =

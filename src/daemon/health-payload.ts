@@ -21,6 +21,11 @@ export interface HealthProject {
   root: string;
   status: string;
   /**
+   * Error detail for a registered root that cannot be auto-loaded (dangerous
+   * root or persisted quarantine). Mirrors the Rust daemon's `error` field.
+   */
+  error?: string;
+  /**
    * Whether the project is currently resident in daemon memory (TRA-1996).
    * `GET /health` reports *residency*: idle-unloaded roots show
    * `status: "unloaded", resident: false`. `GET /api/projects` reports
