@@ -17,7 +17,7 @@ pub mod family_memory;
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 /// Fast non-cryptographic string hasher (multiply-xor over 8-byte chunks with
 /// an avalanche finalizer) for in-process tool-name lookup tables. Hash tables
@@ -116,6 +116,10 @@ pub(crate) struct RegisteredTool {
     schema: OnceLock<Value>,
     annotations: OnceLock<Value>,
     entry: OnceLock<Value>,
+    /// Serialized `tools/list` entry so sessions can assemble the list payload
+    /// directly without cloning the `Value` DOM. Builtin metadata is shared
+    /// process-wide, so this is serialized once per process.
+    entry_json: OnceLock<Box<[u8]>>,
 }
 
 impl RegisteredTool {
@@ -131,6 +135,7 @@ impl RegisteredTool {
             schema: OnceLock::new(),
             annotations: OnceLock::new(),
             entry: OnceLock::new(),
+            entry_json: OnceLock::new(),
         }
     }
 
@@ -166,6 +171,17 @@ impl RegisteredTool {
         })
     }
 
+    /// Serialized `tools/list` entry (same bytes/order as `entry().to_string()`).
+    fn entry_json(&self) -> &[u8] {
+        self.entry_json
+            .get_or_init(|| {
+                serde_json::to_vec(self.entry())
+                    .expect("serialize tools/list entry")
+                    .into_boxed_slice()
+            })
+            .as_ref()
+    }
+
     /// Whether `output_format: "toon"` is encoded by the server for this tool.
     pub(crate) fn supports_toon_flag(&self) -> bool {
         self.supports_toon
@@ -192,8 +208,12 @@ impl RegisteredTool {
 }
 
 /// Ordered registry of available tools. `tools/list` preserves this order.
+///
+/// Builtin tool metadata (schemas, annotations, serialized entries) lives in
+/// process-wide `Arc`s so every MCP session shares one parsed copy instead of
+/// allocating its own schema tree; only custom registrations are per-session.
 pub struct ToolRegistry {
-    tools: Vec<RegisteredTool>,
+    tools: Vec<Arc<RegisteredTool>>,
     index: HashMap<&'static str, usize, FastBuildHasher>,
     names: Vec<&'static str>,
     tools_list_cache: OnceLock<Value>,
@@ -218,32 +238,42 @@ impl ToolRegistry {
     /// Registry with the tools ported so far. Order is append-only and
     /// preserved by `tools/list`.
     pub fn with_builtin() -> Self {
+        static BUILTINS: OnceLock<Vec<Arc<RegisteredTool>>> = OnceLock::new();
+        let builtins = BUILTINS.get_or_init(|| {
+            let mut source = ToolRegistry::empty();
+            for tool in [
+                Box::new(GetOutlineTool) as Box<dyn Tool>,
+                Box::new(GetSymbolTool),
+                Box::new(SearchTool),
+                Box::new(GetRelatedSymbolsTool),
+                Box::new(GetChangeImpactTool),
+                Box::new(GetContextBundleTool),
+                Box::new(GetTaskContextTool),
+                Box::new(GetChangedSymbolsTool),
+                Box::new(GetTypeHierarchyTool),
+                Box::new(GetImplementationsTool),
+            ] {
+                source.register(tool);
+            }
+            for tool in family_memory::builtin_tools() {
+                source.register(tool);
+            }
+            crate::tools::family_framework::register(&mut source);
+            family_core::register(&mut source);
+            family_analysis::register(&mut source);
+            source.tools
+        });
         let mut registry = Self::empty();
-        for tool in [
-            Box::new(GetOutlineTool) as Box<dyn Tool>,
-            Box::new(GetSymbolTool),
-            Box::new(SearchTool),
-            Box::new(GetRelatedSymbolsTool),
-            Box::new(GetChangeImpactTool),
-            Box::new(GetContextBundleTool),
-            Box::new(GetTaskContextTool),
-            Box::new(GetChangedSymbolsTool),
-            Box::new(GetTypeHierarchyTool),
-            Box::new(GetImplementationsTool),
-        ] {
-            registry.register(tool);
+        registry.tools.reserve(builtins.len());
+        registry.index.reserve(builtins.len());
+        registry.names.reserve(builtins.len());
+        for registered in builtins {
+            registry.push_shared(Arc::clone(registered));
         }
-        for tool in family_memory::builtin_tools() {
-            registry.register(tool);
-        }
-        crate::tools::family_framework::register(&mut registry);
-        family_core::register(&mut registry);
-        family_analysis::register(&mut registry);
         registry
     }
 
-    pub fn register(&mut self, tool: Box<dyn Tool>) {
-        let registered = RegisteredTool::new(tool);
+    fn push_shared(&mut self, registered: Arc<RegisteredTool>) {
         let index = self.tools.len();
         // Preserve first-registration-wins lookup semantics on duplicate names.
         self.index.entry(registered.name).or_insert(index);
@@ -251,6 +281,10 @@ impl ToolRegistry {
         self.tools.push(registered);
         // Invalidate the cached full list; it is rebuilt lazily on demand.
         self.tools_list_cache = OnceLock::new();
+    }
+
+    pub fn register(&mut self, tool: Box<dyn Tool>) {
+        self.push_shared(Arc::new(RegisteredTool::new(tool)));
     }
 
     pub fn get(&self, name: &str) -> Option<&dyn Tool> {
@@ -261,7 +295,9 @@ impl ToolRegistry {
 
     /// Full registered entry for one lookup (tool handler + metadata flags).
     pub(crate) fn get_registered(&self, name: &str) -> Option<&RegisteredTool> {
-        self.index.get(name).map(|&index| &self.tools[index])
+        self.index
+            .get(name)
+            .map(|&index| self.tools[index].as_ref())
     }
 
     pub fn names(&self) -> Vec<&'static str> {
@@ -319,6 +355,28 @@ impl ToolRegistry {
             .map(|registered| registered.entry().clone())
             .collect();
         tools_payload(tools)
+    }
+
+    /// Write the `tools/list` result payload as JSON bytes directly from each
+    /// tool's cached serialized entry, avoiding a per-session `Value` tree.
+    pub(crate) fn write_tools_list_filtered_json(
+        &self,
+        filter: impl Fn(&str) -> bool,
+        out: &mut Vec<u8>,
+    ) {
+        out.extend_from_slice(b"{\"tools\":[");
+        let mut first = true;
+        for registered in &self.tools {
+            if !filter(registered.name) {
+                continue;
+            }
+            if !first {
+                out.push(b',');
+            }
+            first = false;
+            out.extend_from_slice(registered.entry_json());
+        }
+        out.extend_from_slice(b"]}");
     }
 
     /// `load_tools` entry in its response `tools` array (`input_schema` is

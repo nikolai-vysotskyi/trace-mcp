@@ -99,11 +99,23 @@ impl ServerOptions {
     }
 }
 
-/// Cached `tools/list` result: `Value` for `handle_message` callers plus its
-/// serialized bytes so stdio requests never deep-clone or re-serialize schemas.
+/// Cached `tools/list` result: only the serialized bytes are retained. Wire
+/// responses reuse them directly; `handle_message` callers parse a `Value`
+/// on demand instead of pinning a schema DOM per session.
 struct CachedPayload {
-    value: Value,
     result_json: Box<[u8]>,
+}
+
+impl CachedPayload {
+    fn new(result_json: Vec<u8>) -> Self {
+        Self {
+            result_json: result_json.into_boxed_slice(),
+        }
+    }
+
+    fn value(&self) -> Value {
+        serde_json::from_slice(&self.result_json).expect("cached tools/list JSON")
+    }
 }
 
 struct InitializeBytesCache {
@@ -206,6 +218,10 @@ impl Server {
             instructions_cache: None,
             initialize_bytes_cache: None,
         };
+        // Each MCP session owns a connection; keep the per-connection SQLite
+        // footprint bounded instead of multiplying indexing defaults across
+        // concurrent sessions (see `bound_session_store_memory`).
+        bound_session_store_memory(&store);
         Self {
             registry: ToolRegistry::with_builtin(),
             ctx: ToolContext::new(project_root, store),
@@ -360,6 +376,73 @@ impl Server {
         Some(self.dispatch(id, method, params))
     }
 
+    /// Write the JSON-RPC wire response for a decoded message into `out`
+    /// (empty when `message` is a notification), without building the
+    /// response `Value` tree. Used by the HTTP daemon so `tools/call` and
+    /// `tools/list` responses are serialized once, straight to bytes.
+    ///
+    /// Byte-identical to serializing [`handle_message`]'s `Some` result.
+    pub fn write_message_response(
+        &self,
+        message: &Value,
+        out: &mut Vec<u8>,
+        text_buf: &mut String,
+    ) -> bool {
+        out.clear();
+        let Some(id) = message.get("id") else {
+            // Notification (e.g. notifications/initialized) — never answered.
+            return false;
+        };
+
+        if let Some(object) = message.as_object() {
+            for (key, value) in object {
+                if matches!(key.as_str(), "jsonrpc" | "method")
+                    && !value.is_null()
+                    && !value.is_string()
+                {
+                    let detail = invalid_string_detail(value);
+                    write_error_envelope(
+                        out,
+                        id,
+                        error_codes::INVALID_REQUEST,
+                        "Invalid Request",
+                        ErrorDataRef::Detail(&detail),
+                    );
+                    return true;
+                }
+            }
+        }
+
+        let Some(method) = message.get("method") else {
+            write_error_envelope(
+                out,
+                id,
+                error_codes::INVALID_REQUEST,
+                "Invalid Request: missing method",
+                ErrorDataRef::None,
+            );
+            return true;
+        };
+        let method = match method {
+            Value::String(method) => method.as_str(),
+            Value::Null => {
+                write_error_envelope(
+                    out,
+                    id,
+                    error_codes::INVALID_REQUEST,
+                    "Invalid Request: missing method",
+                    ErrorDataRef::None,
+                );
+                return true;
+            }
+            // Non-string `method` was rejected by the validation loop above.
+            _ => unreachable!("non-string method rejected above"),
+        };
+        let params = message.get("params").unwrap_or(&NULL_VALUE);
+        self.write_dispatch_wire(id, method, params, out, text_buf);
+        true
+    }
+
     fn dispatch(&self, id: &Value, method: &str, params: &Value) -> Value {
         match method {
             "initialize" => self.handle_initialize(id, params),
@@ -383,18 +466,13 @@ impl Server {
     fn handle_tools_list(&self, id: &Value) -> Value {
         let mut session = self.lock_session();
         if let Some(cached) = &session.tools_list_cache {
-            return success(id.clone(), cached.value.clone());
+            return success(id.clone(), cached.value());
         }
         let value = self
             .registry
             .tools_list_filtered(|name| self.is_advertised(&session, name));
-        let result_json = serde_json::to_vec(&value)
-            .expect("serialize tools/list result")
-            .into_boxed_slice();
-        session.tools_list_cache = Some(CachedPayload {
-            value: value.clone(),
-            result_json,
-        });
+        let result_json = serde_json::to_vec(&value).expect("serialize tools/list result");
+        session.tools_list_cache = Some(CachedPayload::new(result_json));
         success(id.clone(), value)
     }
 
@@ -404,15 +482,13 @@ impl Server {
             write_success_raw_result(out, id, &cached.result_json);
             return;
         }
-        let value = self
-            .registry
-            .tools_list_filtered(|name| self.is_advertised(&session, name));
-        let result_json = serde_json::to_vec(&value).expect("serialize tools/list result");
+        let mut result_json = Vec::with_capacity(4096);
+        self.registry.write_tools_list_filtered_json(
+            |name| self.is_advertised(&session, name),
+            &mut result_json,
+        );
         write_success_raw_result(out, id, &result_json);
-        session.tools_list_cache = Some(CachedPayload {
-            value,
-            result_json: result_json.into_boxed_slice(),
-        });
+        session.tools_list_cache = Some(CachedPayload::new(result_json));
     }
 
     /// Shared `initialize` session bookkeeping + instructions cache. Returns
@@ -1214,9 +1290,37 @@ impl Server {
                 writer.write_all(&out)?;
             }
             writer.flush()?;
+            // Keep steady-state buffers small even after one huge payload;
+            // retaining the high-water allocation would pin it per session.
+            if out.capacity() > MAX_RETAINED_IO_BUFFER {
+                out = Vec::with_capacity(4096);
+            }
+            if text_buf.capacity() > MAX_RETAINED_IO_BUFFER {
+                text_buf = String::with_capacity(4096);
+            }
         }
         Ok(())
     }
+}
+
+/// Upper bound on response/encode buffers kept between stdio requests.
+const MAX_RETAINED_IO_BUFFER: usize = 256 * 1024;
+
+/// Per-session SQLite page-cache cap (4 MiB; `trace-store` opens with 16 MiB).
+const SESSION_SQLITE_CACHE_KIB: i64 = 4096;
+
+/// Cap the per-session SQLite page cache and disable per-connection file
+/// mappings. `trace-store` opens with 16 MB cache + 64 MB mmap tuned for
+/// indexing; MCP sessions are long-lived and concurrent (especially daemon
+/// sessions, one connection each), where mapping the database into every
+/// session's RSS dominates memory. These are pure tuning pragmas: query
+/// results are unchanged and the OS page cache still serves hot pages across
+/// sessions.
+fn bound_session_store_memory(store: &Store) {
+    let _ = store.connection().execute_batch(&format!(
+        "PRAGMA cache_size = -{SESSION_SQLITE_CACHE_KIB};\
+         PRAGMA mmap_size = 0;"
+    ));
 }
 
 struct WireToolError {
@@ -1463,6 +1567,7 @@ mod tests {
         let options = options_for("router");
         let wire_server = make_server_with_options(options.clone());
         let value_server = make_server_with_options(options.clone());
+        let message_server = make_server_with_options(options.clone());
         let io_server = make_server_with_options(options);
 
         let lines = vec![
@@ -1539,6 +1644,29 @@ mod tests {
                         .map(Value::to_string)
                         .collect();
                     assert_eq!(wire_notifs, value_notifs, "notifications for line: {line}");
+
+                    let mut msg_out = Vec::new();
+                    let mut msg_text = String::new();
+                    let has_msg_out =
+                        message_server.write_message_response(&parsed, &mut msg_out, &mut msg_text);
+                    let msg_out = if has_msg_out {
+                        Some(String::from_utf8(msg_out).expect("valid UTF-8 response"))
+                    } else {
+                        None
+                    };
+                    assert_eq!(
+                        wire_out, msg_out,
+                        "write_message_response mismatch for line: {line}"
+                    );
+                    let msg_notifs: Vec<String> = message_server
+                        .take_notifications()
+                        .iter()
+                        .map(Value::to_string)
+                        .collect();
+                    assert_eq!(
+                        wire_notifs, msg_notifs,
+                        "write_message_response notifications for line: {line}"
+                    );
                 }
             }
         }
