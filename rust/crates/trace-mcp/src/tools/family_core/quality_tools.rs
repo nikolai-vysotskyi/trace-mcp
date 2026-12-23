@@ -1640,48 +1640,63 @@ fn detect_debug_artifacts(lines: &[&str], file_path: &str, language: &str) -> Ve
     findings
 }
 
-fn call_scan_code_smells(ctx: &ToolContext, args: &Value) -> Result<Value> {
-    let args = require_object(args)?;
-    let category_list = optional_str_array(args, "category")?;
-    let categories: HashSet<String> = match category_list {
-        Some(list) if !list.is_empty() => {
-            for c in &list {
-                if !ALL_SMELL_CATEGORIES.contains(&c.as_str()) {
-                    return Err(TraceError::InvalidInput(format!(
-                        "unknown code smell category: {c}. Allowed values: {}",
-                        ALL_SMELL_CATEGORIES.join(", ")
-                    )));
-                }
-            }
-            list.into_iter().collect()
-        }
-        _ => ALL_SMELL_CATEGORIES.iter().map(|s| s.to_string()).collect(),
-    };
-    let scope = optional_str(args, "scope")?;
-    if let Some(s) = &scope {
-        check_max_len(s, "scope", 512)?;
-        if resolve_contained(&ctx.project_root, s).is_none() {
-            return Err(TraceError::InvalidInput(format!(
-                "path escapes project root: {s}. Pass a path relative to {}",
-                ctx.project_root.display()
-            )));
-        }
-    }
-    let priority_threshold = optional_enum(args, "priority_threshold", &["high", "medium", "low"])?
-        .unwrap_or_else(|| "low".into());
-    let include_tests = optional_bool(args, "include_tests")?.unwrap_or(false);
-    let tags = optional_str_array(args, "tags")?;
-    if let Some(list) = &tags {
-        for t in list {
-            check_max_len(t, "tags", 64)?;
-        }
-    }
-    let tag_filter: Option<HashSet<String>> =
-        tags.map(|list| list.into_iter().map(|t| t.to_ascii_uppercase()).collect());
-    let limit = optional_i64(args, "limit")?.unwrap_or(200);
-    check_range(limit, "limit", 1, 1000)?;
+/// Result of a full code-smell scan before the tool-level limit is applied.
+pub struct SmellScanOutput {
+    pub files_scanned: i64,
+    pub findings: Vec<Value>,
+    pub summary: Map<String, Value>,
+    pub total: i64,
+}
 
-    let conn = ctx.store.connection();
+impl SmellScanOutput {
+    pub fn into_value(self) -> Value {
+        let mut out = Map::new();
+        out.insert("files_scanned".into(), json!(self.files_scanned));
+        out.insert("findings".into(), json!(self.findings));
+        out.insert("summary".into(), Value::Object(self.summary));
+        out.insert("total".into(), json!(self.total));
+        Value::Object(out)
+    }
+}
+
+/// Scan indexed files for code smells and return every finding (sorted) plus
+/// the full summary. Shared by the `scan_code_smells` MCP tool and the REST
+/// `/api/projects/smells` route (which needs offset pagination over the full
+/// finding list instead of the tool's 1..=1000 limit clamp).
+pub fn scan_code_smells_full(
+    project_root: &Path,
+    store: &Store,
+    categories: &HashSet<String>,
+    priority_threshold: &str,
+    include_tests: bool,
+    scope: Option<&str>,
+    tag_filter: Option<&HashSet<String>>,
+) -> Result<SmellScanOutput> {
+    let threshold_rank = priority_rank(priority_threshold);
+    let non_code_ext = [
+        ".md",
+        ".mdx",
+        ".markdown",
+        ".rst",
+        ".adoc",
+        ".asciidoc",
+        ".txt",
+    ];
+    let non_code_lang = [
+        "markdown",
+        "mdx",
+        "rst",
+        "restructuredtext",
+        "asciidoc",
+        "text",
+        "plaintext",
+    ];
+    let test_file_re = Regex::new(r"(?i)\.(?:test|spec)\.|__tests__|/tests?/").unwrap();
+    let mut all_findings: Vec<Value> = Vec::new();
+    let mut scanned = 0i64;
+    let needs_empty_fn = categories.contains("empty_function");
+
+    let conn = store.connection();
     let scope_prefix = scope
         .as_ref()
         .map(|s| format!("{}%", s.trim_end_matches('/')));
@@ -1712,30 +1727,6 @@ fn call_scan_code_smells(ctx: &ToolContext, args: &Value) -> Result<Value> {
         }
     };
 
-    let needs_empty_fn = categories.contains("empty_function");
-    let threshold_rank = priority_rank(&priority_threshold);
-    let non_code_ext = [
-        ".md",
-        ".mdx",
-        ".markdown",
-        ".rst",
-        ".adoc",
-        ".asciidoc",
-        ".txt",
-    ];
-    let non_code_lang = [
-        "markdown",
-        "mdx",
-        "rst",
-        "restructuredtext",
-        "asciidoc",
-        "text",
-        "plaintext",
-    ];
-    let test_file_re = Regex::new(r"(?i)\.(?:test|spec)\.|__tests__|/tests?/").unwrap();
-    let mut all_findings: Vec<Value> = Vec::new();
-    let mut scanned = 0i64;
-
     for (file_id, path, language) in files {
         if !include_tests && test_file_re.is_match(&path) {
             continue;
@@ -1756,7 +1747,7 @@ fn call_scan_code_smells(ctx: &ToolContext, args: &Value) -> Result<Value> {
         if base == ".env" || base.starts_with(".env.") {
             continue;
         }
-        let abs_path = ctx.project_root.join(&path);
+        let abs_path = project_root.join(&path);
         let Ok(meta) = fs::metadata(&abs_path) else {
             continue;
         };
@@ -1775,7 +1766,7 @@ fn call_scan_code_smells(ctx: &ToolContext, args: &Value) -> Result<Value> {
                 if priority_rank(f["priority"].as_str().unwrap_or("low")) > threshold_rank {
                     continue;
                 }
-                if let Some(filter) = &tag_filter {
+                if let Some(filter) = tag_filter {
                     if let Some(tag) = f["tag"].as_str() {
                         if !filter.contains(&tag.to_ascii_uppercase()) {
                             continue;
@@ -1786,8 +1777,7 @@ fn call_scan_code_smells(ctx: &ToolContext, args: &Value) -> Result<Value> {
             }
         }
         if needs_empty_fn {
-            let symbols: Vec<symbol_snapshot::Symbol> = ctx
-                .store
+            let symbols: Vec<symbol_snapshot::Symbol> = store
                 .get_symbols_by_file(file_id)?
                 .into_iter()
                 .map(|s| symbol_snapshot::Symbol {
@@ -1867,15 +1857,75 @@ fn call_scan_code_smells(ctx: &ToolContext, args: &Value) -> Result<Value> {
             }
         }
     }
+    Ok(SmellScanOutput {
+        files_scanned: scanned,
+        findings: all_findings,
+        summary,
+        total,
+    })
+}
+
+fn call_scan_code_smells(ctx: &ToolContext, args: &Value) -> Result<Value> {
+    let args = require_object(args)?;
+    let category_list = optional_str_array(args, "category")?;
+    let categories: HashSet<String> = match category_list {
+        Some(list) if !list.is_empty() => {
+            for c in &list {
+                if !ALL_SMELL_CATEGORIES.contains(&c.as_str()) {
+                    return Err(TraceError::InvalidInput(format!(
+                        "unknown code smell category: {c}. Allowed values: {}",
+                        ALL_SMELL_CATEGORIES.join(", ")
+                    )));
+                }
+            }
+            list.into_iter().collect()
+        }
+        _ => ALL_SMELL_CATEGORIES.iter().map(|s| s.to_string()).collect(),
+    };
+    let scope = optional_str(args, "scope")?;
+    if let Some(s) = &scope {
+        check_max_len(s, "scope", 512)?;
+        if resolve_contained(&ctx.project_root, s).is_none() {
+            return Err(TraceError::InvalidInput(format!(
+                "path escapes project root: {s}. Pass a path relative to {}",
+                ctx.project_root.display()
+            )));
+        }
+    }
+    let priority_threshold = optional_enum(args, "priority_threshold", &["high", "medium", "low"])?
+        .unwrap_or_else(|| "low".into());
+    let include_tests = optional_bool(args, "include_tests")?.unwrap_or(false);
+    let tags = optional_str_array(args, "tags")?;
+    if let Some(list) = &tags {
+        for t in list {
+            check_max_len(t, "tags", 64)?;
+        }
+    }
+    let tag_filter: Option<HashSet<String>> =
+        tags.map(|list| list.into_iter().map(|t| t.to_ascii_uppercase()).collect());
+    let limit = optional_i64(args, "limit")?.unwrap_or(200);
+    check_range(limit, "limit", 1, 1000)?;
+
+    let output = scan_code_smells_full(
+        &ctx.project_root,
+        &ctx.store,
+        &categories,
+        &priority_threshold,
+        include_tests,
+        scope.as_deref(),
+        tag_filter.as_ref(),
+    )?;
+    let total = output.total;
     let truncated = total > limit;
-    let findings: Vec<Value> = all_findings
+    let findings: Vec<Value> = output
+        .findings
         .into_iter()
         .take(limit.max(0) as usize)
         .collect();
     let mut out = Map::new();
-    out.insert("files_scanned".into(), json!(scanned));
+    out.insert("files_scanned".into(), json!(output.files_scanned));
     out.insert("findings".into(), json!(findings));
-    out.insert("summary".into(), json!(summary));
+    out.insert("summary".into(), Value::Object(output.summary));
     out.insert("total".into(), json!(total));
     if truncated {
         out.insert("truncated".into(), json!(true));

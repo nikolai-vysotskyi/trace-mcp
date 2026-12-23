@@ -9,6 +9,7 @@ description = "HTTP daemon + project registry for trace-mcp (Rust rewrite, WP-I)
 trace-core = { path = "../trace-core" }
 trace-index = { path = "../trace-index" }
 trace-mcp = { path = "../trace-mcp" }
+trace-store = { path = "../trace-store" }
 regex.workspace = true
 rusqlite.workspace = true
 serde.workspace = true

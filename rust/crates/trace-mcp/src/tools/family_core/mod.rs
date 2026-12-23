@@ -18,7 +18,7 @@ mod git_tools;
 mod helpers;
 mod project_info;
 mod projects_tools;
-mod quality_tools;
+pub mod quality_tools;
 mod sbom;
 mod schemas;
 
