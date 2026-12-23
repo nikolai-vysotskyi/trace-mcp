@@ -590,7 +590,13 @@ fn handle_remove_project(state: &Arc<State>, request: &HttpRequest, writer: &mut
     // Recheck for any replacement runtime that raced in before unregistering;
     // gate and remove it (or answer 503) before returning `removed`.
     teardown_project_sessions_clients(state, &effective);
-    if !cleanup_replacement_runtimes(state, &effective, &db_path) {
+    let cleanup_ok = cleanup_replacement_runtimes(state, &effective, &db_path);
+    // Analysis responses, observer connections, coverage/full-stats bodies and
+    // dashboard rows outlive a single request; drop the removed root's entries
+    // now that its runtime and store files are gone.
+    crate::api_analysis::clear_project_analysis_caches(&effective, &db_path);
+    crate::api_core::remove_dashboard_project(state, &effective);
+    if !cleanup_ok {
         let resp = retry_response(
             503,
             json!({"error": "project is stopping", "retryAfterSec": 5}),
