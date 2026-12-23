@@ -1,0 +1,15 @@
+[package]
+name = "trace-config"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+description = "Shared global/project config, JSONC edits, state paths and savings report for trace-mcp (Rust rewrite)"
+
+[dependencies]
+trace-core = { path = "../trace-core" }
+serde.workspace = true
+serde_json.workspace = true
+libc = "0.2"
+
+[dev-dependencies]
+trace-testkit = { path = "../trace-testkit" }

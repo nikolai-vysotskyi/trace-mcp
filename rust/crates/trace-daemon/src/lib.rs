@@ -18,6 +18,7 @@
 //! The MVP contract and the explicit list of post-MVP endpoints live in
 //! `docs/rust-daemon.md`.
 
+pub mod api_core;
 pub mod api_projects_extra;
 pub mod config;
 pub mod events;

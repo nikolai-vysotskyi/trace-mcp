@@ -34,6 +34,7 @@ use trace_core::{normalize_abs, project_hash};
 use trace_index::{index_paths, index_repository, IndexOptions};
 use trace_mcp::Server;
 
+use crate::api_core::{AiRequestTracker, DashboardCache, ReindexStats};
 use crate::events::EventBus;
 use crate::http::{self, HttpRequest, HttpResponse};
 use crate::idle::{self, IdleMonitor, OverCapLatch, ReindexQueue, StallWarnLatch, StatusSentinel};
@@ -701,6 +702,12 @@ pub(crate) struct State {
     pub(crate) rate: RateLimiter,
     /// Daemon-global unresolvable-resolution telemetry (`resolution-telemetry.ts`).
     pub(crate) telemetry: crate::telemetry::ResolutionTelemetry,
+    /// In-memory reindex telemetry (`GET /api/stats`).
+    pub(crate) reindex_stats: Mutex<ReindexStats>,
+    /// Recent AI requests (`GET /api/ai/activity`).
+    pub(crate) ai_tracker: Mutex<AiRequestTracker>,
+    /// Dashboard health cache (`GET /api/dashboard/projects`).
+    pub(crate) dashboard: Mutex<DashboardCache>,
     daemon_pid: Mutex<Option<DaemonPidFile>>,
     /// Monotonic milliseconds since `started_at` of the last session sweep.
     sweep_last_ms: AtomicU64,
@@ -902,6 +909,9 @@ impl State {
             active: Arc::new(ActiveCounter::new()),
             rate: RateLimiter::new(),
             telemetry: crate::telemetry::ResolutionTelemetry::new(),
+            reindex_stats: Mutex::new(ReindexStats::new()),
+            ai_tracker: Mutex::new(AiRequestTracker::new()),
+            dashboard: Mutex::new(DashboardCache::new()),
             daemon_pid: Mutex::new(daemon_pid),
             sweep_last_ms: AtomicU64::new(0),
             session_db_sweep_last_ms: AtomicU64::new(now_ms()),
@@ -2338,8 +2348,17 @@ impl State {
             }
             let refs: Vec<&str> = batch.iter().map(|(path, _)| path.as_str()).collect();
             let options = IndexOptions::new(&runtime.root, &runtime.db_path);
+            let started = Instant::now();
             match index_paths(&options, &refs) {
-                Ok(_) => {
+                Ok(report) => {
+                    crate::api_core::record_reindex(
+                        self,
+                        "http",
+                        report.files_indexed as i64,
+                        started.elapsed().as_secs_f64() * 1000.0,
+                        None,
+                        false,
+                    );
                     self.registry
                         .update_last_indexed(&runtime.root, &iso8601_now());
                     runtime.touch_activity();
@@ -2349,6 +2368,14 @@ impl State {
                     }
                 }
                 Err(err) => {
+                    crate::api_core::record_reindex(
+                        self,
+                        "http",
+                        0,
+                        started.elapsed().as_secs_f64() * 1000.0,
+                        None,
+                        true,
+                    );
                     eprintln!(
                         "trace-daemon: queued reindex-file failed for {} ({} paths): {err}",
                         runtime.root,

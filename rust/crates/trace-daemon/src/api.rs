@@ -58,7 +58,8 @@ pub(crate) fn route(state: &Arc<State>, request: HttpRequest, writer: &mut TcpSt
         }
         _ if crate::api_ai::route_if_match(state, &request, writer) => return,
         _ => crate::api_memory::dispatch(state, &request)
-            .or_else(|| crate::api_analysis::dispatch(state, &request)),
+            .or_else(|| crate::api_analysis::dispatch(state, &request))
+            .or_else(|| crate::api_core::route(state, &request)),
     };
     let response = response.unwrap_or_else(|| HttpResponse::empty(404));
     let _ = http::write_response(writer, &response);
@@ -999,6 +1000,7 @@ fn handle_reindex_file(state: &Arc<State>, request: &HttpRequest) -> HttpRespons
     state.poke_activity(Some(&runtime.root));
 
     if wait_for_result {
+        let waiting_since = Instant::now();
         // Own-daemon contention must answer 503 immediately, not block behind
         // the in-flight reindex and then run a redundant second index.
         let _gate = match runtime.reindex_gate.try_lock() {
@@ -1027,14 +1029,37 @@ fn handle_reindex_file(state: &Arc<State>, request: &HttpRequest) -> HttpRespons
             }
         };
         let options = IndexOptions::new(&runtime.root, &runtime.db_path);
+        let started = Instant::now();
         match index_paths(&options, &[rel_str.as_str()]) {
-            Ok(_) => {
+            Ok(report) => {
+                crate::api_core::record_reindex(
+                    state,
+                    "http",
+                    report.files_indexed as i64,
+                    started.elapsed().as_secs_f64() * 1000.0,
+                    Some(
+                        (waiting_since.elapsed().as_secs_f64() * 1000.0
+                            - started.elapsed().as_secs_f64() * 1000.0)
+                            .max(0.0),
+                    ),
+                    false,
+                );
                 state
                     .registry
                     .update_last_indexed(&runtime.root, &iso8601_now());
                 HttpResponse::empty(204)
             }
-            Err(err) => HttpResponse::json(500, &json!({"error": err.to_string()})),
+            Err(err) => {
+                crate::api_core::record_reindex(
+                    state,
+                    "http",
+                    0,
+                    started.elapsed().as_secs_f64() * 1000.0,
+                    None,
+                    true,
+                );
+                HttpResponse::json(500, &json!({"error": err.to_string()}))
+            }
         }
     } else {
         // Queue the path per project (deduped, insertion-ordered) and spawn

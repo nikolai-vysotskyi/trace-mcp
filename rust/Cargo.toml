@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
   "crates/trace-core",
+  "crates/trace-config",
   "crates/trace-store",
   "crates/trace-parse",
   "crates/trace-index",

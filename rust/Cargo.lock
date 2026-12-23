@@ -813,6 +813,7 @@ dependencies = [
  "sha2",
  "toml_edit",
  "trace-ai",
+ "trace-config",
  "trace-core",
  "trace-daemon",
  "trace-index",
@@ -820,6 +821,17 @@ dependencies = [
  "trace-store",
  "trace-testkit",
  "yaml-edit",
+]
+
+[[package]]
+name = "trace-config"
+version = "3.48.1"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "trace-core",
+ "trace-testkit",
 ]
 
 [[package]]
@@ -855,6 +867,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "trace-config",
  "trace-core",
  "trace-index",
  "trace-mcp",
