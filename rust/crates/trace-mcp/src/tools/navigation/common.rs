@@ -60,6 +60,17 @@ pub fn estimate_tokens(text: &str) -> i64 {
     tokens_for_units(utf16_len(text))
 }
 
+/// True for synthetic whole-file module wrappers emitted by the indexer
+/// (`__module__*` for Vue/Astro and `<module>` for Python module-level code).
+pub fn is_synthetic_module_wrapper(name: &str) -> bool {
+    name.starts_with("__module__") || name == "<module>"
+}
+
+/// True when the user's query explicitly asks for synthetic module wrappers.
+pub fn query_wants_module_wrappers(query: &str) -> bool {
+    query.contains("__module__") || query.contains("<module>")
+}
+
 /// True when `text` has more than `max_len` characters. Since UTF-8 bytes are
 /// always >= characters, short byte strings skip the scalar scan entirely.
 pub fn exceeds_char_limit(text: &str, max_len: usize) -> bool {
@@ -775,5 +786,18 @@ mod tests {
         assert!(!is_safe_git_ref("main; rm -rf /"));
         assert!(!is_safe_git_ref("a..b"));
         assert!(!is_safe_git_ref(""));
+    }
+
+    #[test]
+    fn synthetic_module_wrapper_helpers_classify_indexer_wrappers() {
+        assert!(is_synthetic_module_wrapper("__module__orders"));
+        assert!(is_synthetic_module_wrapper("__module___setup"));
+        assert!(is_synthetic_module_wrapper("<module>"));
+        assert!(!is_synthetic_module_wrapper("formatMoney"));
+        assert!(!is_synthetic_module_wrapper("module"));
+
+        assert!(query_wants_module_wrappers("find __module__orders"));
+        assert!(query_wants_module_wrappers("look at <module> calls"));
+        assert!(!query_wants_module_wrappers("fix checkout totals"));
     }
 }

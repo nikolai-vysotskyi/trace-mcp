@@ -885,6 +885,39 @@ pub fn get_incoming_edges_batch(conn: &Connection, node_ids: &[i64]) -> Result<V
     get_edges_directed_batch(conn, node_ids, &[], false)
 }
 
+/// Distinct `test_covers` `(source_node_id, target_node_id)` pairs whose
+/// target is one of `target_node_ids`. Ordered by source then target so test
+/// discovery and ranking are deterministic.
+pub fn get_incoming_test_cover_pairs(
+    conn: &Connection,
+    target_node_ids: &[i64],
+) -> Result<Vec<(i64, i64)>> {
+    let mut out = Vec::new();
+    for chunk in target_node_ids.chunks(CHUNK) {
+        if chunk.is_empty() {
+            continue;
+        }
+        let sql = format!(
+            "SELECT DISTINCT e.source_node_id, e.target_node_id FROM edges e \
+             JOIN edge_types et ON et.id = e.edge_type_id \
+             WHERE et.name = 'test_covers' AND e.target_node_id IN ({}) \
+             ORDER BY e.source_node_id, e.target_node_id",
+            placeholders(chunk.len())
+        );
+        let mut stmt = conn.prepare_cached(&sql).map_err(TraceError::db)?;
+        let values: Vec<SqlValue> = chunk.iter().map(|id| SqlValue::Integer(*id)).collect();
+        let rows = stmt
+            .query_map(params_from_iter(values.iter()), |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
+            })
+            .map_err(TraceError::db)?;
+        out.extend(collect(rows)?);
+    }
+    out.sort_unstable();
+    out.dedup();
+    Ok(out)
+}
+
 /// Source node ids of `test_covers` edges targeting any of `target_node_ids`.
 pub fn get_incoming_test_cover_sources(
     conn: &Connection,

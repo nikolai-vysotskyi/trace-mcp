@@ -182,7 +182,7 @@ impl Tool for GetChangeImpactTool {
                 .unwrap_or_default();
             let dependents_json = serde_json::to_string(&Value::Array(dependents.clone()))
                 .unwrap_or_else(|_| "[]".to_string());
-            if dependents_json.len() > OBSERVATION_THRESHOLD_BYTES {
+            if should_archive_observation(dependents.len(), dependents_json.len()) {
                 let query_key = if let Some(s) = &symbol_id {
                     s.clone()
                 } else if let Some(f) = &fqn_raw {
@@ -218,13 +218,6 @@ impl Tool for GetChangeImpactTool {
                         );
                     }
                 }
-            } else if let Value::Object(map) = &mut payload {
-                let page: Vec<Value> = dependents
-                    .iter()
-                    .take(OBSERVATION_FIRST_PAGE_ITEMS)
-                    .cloned()
-                    .collect();
-                map.insert("dependents".into(), Value::Array(page));
             }
         }
 
@@ -1596,6 +1589,13 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
 
 // ── Observation pack (compact paging + bundle recall) ───────────────────────
 
+/// Archive compact dependents when either the page cap or byte threshold is
+/// exceeded, so small-but-numerous results are recallable instead of silently
+/// truncated.
+fn should_archive_observation(item_count: usize, serialized_bytes: usize) -> bool {
+    item_count > OBSERVATION_FIRST_PAGE_ITEMS || serialized_bytes > OBSERVATION_THRESHOLD_BYTES
+}
+
 struct StoredObservation {
     id: String,
     total_items: usize,
@@ -1759,4 +1759,25 @@ fn recall_observation(id: &str, offset: u64, limit: usize) -> Result<RecallPage>
         eof: end >= dependents.len(),
         total: dependents.len(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compact_archives_when_item_count_or_byte_threshold_exceeded() {
+        assert!(!should_archive_observation(
+            OBSERVATION_FIRST_PAGE_ITEMS,
+            OBSERVATION_THRESHOLD_BYTES
+        ));
+        assert!(should_archive_observation(
+            OBSERVATION_FIRST_PAGE_ITEMS + 1,
+            128
+        ));
+        assert!(should_archive_observation(
+            OBSERVATION_FIRST_PAGE_ITEMS,
+            OBSERVATION_THRESHOLD_BYTES + 1
+        ));
+    }
 }

@@ -144,6 +144,9 @@ impl Tool for GetContextBundleTool {
                 "Provide symbol_id, symbol_ids, or fqn".into(),
             ));
         }
+        // Preserve request order while collapsing duplicate ids so coverage and
+        // body packing never count the same symbol twice.
+        dedupe_ids_preserving_order(&mut ids);
 
         let mut primary_symbols: Vec<(SymbolRow, FileRow)> = Vec::new();
         for id in &ids {
@@ -714,7 +717,24 @@ impl Tool for GetContextBundleTool {
                 .or(symbol_id.clone())
                 .or_else(|| ids.first().cloned())
                 .unwrap_or_default();
-            let scores = vec![1.0; primary_values.len()];
+            // Preserve each primary's positional score (1.0, 0.99, ...) so
+            // multi-symbol bundles report a meaningful top_gap instead of a
+            // synthetic all-ones list.
+            let primary_score_by_id: HashMap<&str, f64> = primary_symbols
+                .iter()
+                .enumerate()
+                .map(|(i, (sym, _))| (sym.symbol_id.as_str(), 1.0 - i as f64 * 0.01))
+                .collect();
+            let scores: Vec<f64> = primary_values
+                .iter()
+                .map(|value| {
+                    value
+                        .get("symbol_id")
+                        .and_then(Value::as_str)
+                        .and_then(|id| primary_score_by_id.get(id).copied())
+                        .unwrap_or(1.0)
+                })
+                .collect();
             let confidence =
                 common::compute_confidence(&scores, top_name, None, Some(&query_string), &summary);
             meta_value = Some(common::meta_block(&summary, confidence.as_ref()));
@@ -1011,31 +1031,37 @@ fn assemble_structured_refs(
             effective[i] = weights[i] + surplus_weight * (weights[i] / active_weight);
         }
     }
-    let budget_for = |idx: usize| -> i64 { (total_budget * effective[idx]).floor() as i64 };
-    let primary_result = assemble_context(
-        primary.iter().collect(),
-        budget_for(0),
-        full_first,
-        include_content,
-    );
-    let deps_result = assemble_context(
-        dependencies.iter().collect(),
-        budget_for(1),
-        full_first,
-        include_content,
-    );
-    let callers_result = assemble_context(
-        callers.iter().collect(),
-        budget_for(2),
-        full_first,
-        include_content,
-    );
-    let type_result = assemble_context(
-        type_context.iter().collect(),
-        budget_for(3),
-        full_first,
-        include_content,
-    );
+    let planned = [
+        (total_budget * effective[0]).floor() as i64,
+        (total_budget * effective[1]).floor() as i64,
+        (total_budget * effective[2]).floor() as i64,
+        (total_budget * effective[3]).floor() as i64,
+    ];
+    // Groups run in priority order; budget a group cannot consume (few items,
+    // tiny or missing bodies) carries forward to the next group instead of
+    // being discarded.
+    let total_tokens_budget = total_budget.max(0.0).floor() as i64;
+    let mut remaining_budget = total_tokens_budget;
+    let mut carry = 0i64;
+    let run_group = |items: &[CtxItem],
+                     index: usize,
+                     carry: &mut i64,
+                     remaining_budget: &mut i64|
+     -> AssembledOutcome {
+        let budget = planned[index]
+            .saturating_add(*carry)
+            .min(*remaining_budget)
+            .max(0);
+        let outcome = assemble_context(items.iter().collect(), budget, full_first, include_content);
+        let unused = (budget - outcome.total_tokens).max(0);
+        *remaining_budget = (*remaining_budget - outcome.total_tokens).max(0);
+        *carry = unused;
+        outcome
+    };
+    let primary_result = run_group(primary, 0, &mut carry, &mut remaining_budget);
+    let deps_result = run_group(dependencies, 1, &mut carry, &mut remaining_budget);
+    let callers_result = run_group(callers, 2, &mut carry, &mut remaining_budget);
+    let type_result = run_group(type_context, 3, &mut carry, &mut remaining_budget);
     StructuredOutcome {
         total_tokens: primary_result.total_tokens
             + deps_result.total_tokens
@@ -1249,6 +1275,11 @@ fn container_index_by_span(entries: &[Span<'_>], i: usize, skip: Option<&HashSet
         }
     }
     best
+}
+
+fn dedupe_ids_preserving_order(ids: &mut Vec<String>) {
+    let mut seen: HashSet<String> = HashSet::with_capacity(ids.len());
+    ids.retain(|id| seen.insert(id.clone()));
 }
 
 fn bundle_item_value(sym: &SymbolRow, file: &FileRow, detail: &str) -> Value {
@@ -1465,11 +1496,33 @@ mod tests {
                 effective[i] = weights[i] + surplus_weight * (weights[i] / active_weight);
             }
         }
-        let budget_for = |idx: usize| -> i64 { (total_budget * effective[idx]).floor() as i64 };
-        let primary_result = ref_assemble_context(primary, budget_for(0), full_first);
-        let deps_result = ref_assemble_context(dependencies, budget_for(1), full_first);
-        let callers_result = ref_assemble_context(callers, budget_for(2), full_first);
-        let type_result = ref_assemble_context(type_context, budget_for(3), full_first);
+        let planned = [
+            (total_budget * effective[0]).floor() as i64,
+            (total_budget * effective[1]).floor() as i64,
+            (total_budget * effective[2]).floor() as i64,
+            (total_budget * effective[3]).floor() as i64,
+        ];
+        let mut remaining_budget = total_budget.max(0.0).floor() as i64;
+        let mut carry = 0i64;
+        let run_group = |items: Vec<CtxItem>,
+                         index: usize,
+                         carry: &mut i64,
+                         remaining_budget: &mut i64|
+         -> AssembledOutcome {
+            let budget = planned[index]
+                .saturating_add(*carry)
+                .min(*remaining_budget)
+                .max(0);
+            let outcome = ref_assemble_context(items, budget, full_first);
+            let unused = (budget - outcome.total_tokens).max(0);
+            *remaining_budget = (*remaining_budget - outcome.total_tokens).max(0);
+            *carry = unused;
+            outcome
+        };
+        let primary_result = run_group(primary, 0, &mut carry, &mut remaining_budget);
+        let deps_result = run_group(dependencies, 1, &mut carry, &mut remaining_budget);
+        let callers_result = run_group(callers, 2, &mut carry, &mut remaining_budget);
+        let type_result = run_group(type_context, 3, &mut carry, &mut remaining_budget);
         StructuredOutcome {
             total_tokens: primary_result.total_tokens
                 + deps_result.total_tokens
@@ -1689,5 +1742,60 @@ mod tests {
             true,
         );
         assert_outcomes_match("equal-score", &reference, &outcome);
+    }
+
+    #[test]
+    fn duplicate_requested_ids_collapse_in_first_seen_order() {
+        let mut ids = vec![
+            "b".to_string(),
+            "a".to_string(),
+            "b".to_string(),
+            "c".to_string(),
+            "a".to_string(),
+        ];
+        dedupe_ids_preserving_order(&mut ids);
+        assert_eq!(ids, vec!["b", "a", "c"]);
+    }
+
+    #[test]
+    fn balanced_packing_carries_unused_group_budget_to_next_group() {
+        let body = "x".repeat(16);
+        let primary = vec![item("p", 1.0, "", Some("xxxx"), None)];
+        let deps = vec![
+            item("d1", 0.8, "", Some(&body), None),
+            item("d2", 0.7, "", Some(&body), None),
+            item("d3", 0.6, "", Some(&body), None),
+        ];
+        let outcome = assemble_structured(
+            primary,
+            deps,
+            Vec::new(),
+            Vec::new(),
+            20.0,
+            None,
+            false,
+            true,
+        );
+        // primary uses ~2 tokens of its ~11-token share; the unused budget
+        // lets all three ~5-token dependencies fit within the same 20 tokens.
+        assert_eq!(outcome.primary.len(), 1);
+        assert_eq!(outcome.dependencies.len(), 3);
+        assert!(outcome.total_tokens <= 20, "{}", outcome.total_tokens);
+        assert!(outcome.total_tokens >= 17, "{}", outcome.total_tokens);
+        let reference = ref_assemble_structured(
+            vec![item("p", 1.0, "", Some("xxxx"), None)],
+            vec![
+                item("d1", 0.8, "", Some(&body), None),
+                item("d2", 0.7, "", Some(&body), None),
+                item("d3", 0.6, "", Some(&body), None),
+            ],
+            Vec::new(),
+            Vec::new(),
+            20.0,
+            None,
+            false,
+            true,
+        );
+        assert_outcomes_match("carry", &reference, &outcome);
     }
 }
