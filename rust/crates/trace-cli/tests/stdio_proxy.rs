@@ -264,7 +264,7 @@ impl StdioProbe {
         }
     }
 
-    fn initialize(&mut self) {
+    fn initialize(&mut self) -> Value {
         self.send(&json!({
             "jsonrpc": "2.0",
             "id": 1,
@@ -278,6 +278,7 @@ impl StdioProbe {
         let init = self.read_id(1, Duration::from_secs(10));
         assert_eq!(init["result"]["serverInfo"]["name"], "trace", "{init}");
         self.send(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
+        init
     }
 
     fn finish(mut self) -> (bool, String) {
@@ -363,7 +364,21 @@ fn proxy_serves_daemon_filters_preset_registers_client_and_escalates() {
     wait_for_health(port, &mut daemon.child);
 
     let mut client = StdioProbe::spawn(&repo, &db, &data_dir, port);
-    client.initialize();
+    let init = client.initialize();
+
+    // Instructions follow the client's preset (minimal), not the daemon's
+    // widened full registration surface (TRA-951).
+    let instructions = init["result"]["instructions"]
+        .as_str()
+        .unwrap_or_else(|| panic!("missing instructions: {init}"));
+    assert!(
+        instructions.contains("get_outline"),
+        "instructions should describe the minimal surface: {instructions}"
+    );
+    assert!(
+        !instructions.contains("get_tests_for"),
+        "instructions must not name tools outside the client preset: {instructions}"
+    );
 
     // Proxy mode with the session preset applied at the boundary (the daemon
     // itself serves the full surface to proxy sessions).
