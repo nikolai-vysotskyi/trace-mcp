@@ -3,7 +3,7 @@ layout: default
 title: "Daemon memory: what it costs and what caps it"
 description: Measured resident-set attribution for the trace-mcp daemon — what each region holds and which config knob bounds it.
 category: concepts
-updated: 2026-10-19
+updated: 2026-12-23
 ---
 
 # Daemon memory: what it costs and what caps it
@@ -79,10 +79,12 @@ of RSS, so it cannot attribute the other 72 %.
 
 ## The ceiling
 
-`daemon_eager_load_projects` (default **8**) is the number of projects the
-daemon keeps resident. 8 × ~100 MB ≈ 800 MB marginal on top of the ~350 MB
-fixed footprint. Raise it on a big machine with few repos; lower it if the
-daemon is competing for memory.
+`daemon_eager_load_projects` (Rust daemon default **4**, `0` = unlimited) is the
+number of projects the daemon keeps resident. 4 × ~100 MB ≈ 400 MB marginal on
+top of the fixed footprint — half the previous default of 8. Raise it on a big
+machine with few repos; lower it if the daemon is competing for memory. The TS
+CLI still defaults the schema value to 8; the Rust daemon reads the same key and
+env override (`TRACE_MCP_EAGER_LOAD_PROJECTS`).
 
 Two rules enforce it, both in the sweep armed by `startIdleUnloadSweep`:
 
@@ -105,6 +107,22 @@ armed.
 Unloading is in-memory only. The project stays in the registry and reloads
 lazily on its next request (503 + `Retry-After` while it warms, the same path a
 cold-start project takes).
+
+## Footprint, not RSS (Rust daemon)
+
+macOS keeps freed allocator pages resident in RSS long after the live heap
+shrinks. On a profiled 8-project workload the daemon measured **971 MB RSS but
+only 171 MB `phys_footprint`**. The Rust daemon therefore:
+
+- **returns empty pages** with `malloc_zone_pressure_relief(NULL, 0)` (macOS)
+  or `malloc_trim(0)` (Linux) after index/reindex completion, during the idle
+  sweep, and right before heap-guard sampling;
+- **measures physical footprint** (`proc_pid_rusage` on macOS, RSS fallback)
+  for the heap guard's warn/restart decisions and `heap.used`, while reporting
+  both `rss` and `footprint` in `GET /debug/memory` and `Daemon vitals`;
+- **gates restarts**: none during the 30 s startup grace, while bootstrap is
+  running, or while any project is `starting`/`indexing`, and only after 3
+  consecutive eligible ticks above the restart threshold.
 
 ## Reproducing the measurement
 

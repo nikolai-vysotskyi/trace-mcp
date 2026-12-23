@@ -405,6 +405,16 @@ fn validate_raw_config(map: &Map<String, Value>) -> Result<(), Vec<String>> {
             errors.push(err_type("idle_timeout_minutes", "number", v));
         }
     }
+    if let Some(v) = map.get("daemon_eager_load_projects") {
+        if !v.is_number() {
+            errors.push(err_type("daemon_eager_load_projects", "number", v));
+        }
+    }
+    if let Some(v) = map.get("project_idle_unload_minutes") {
+        if !v.is_number() {
+            errors.push(err_type("project_idle_unload_minutes", "number", v));
+        }
+    }
     if let Some(logging) = validate_object(map, "logging", &mut errors) {
         validate_bool(&logging, "file", &mut errors);
         validate_string(&logging, "path", &mut errors);
@@ -1690,12 +1700,22 @@ pub fn validate_config_update(incoming: &Map<String, Value>) -> Vec<String> {
             "logLevel",
             Schema::Enum(&["debug", "info", "warn", "error"]),
         ),
+        (
+            "daemon_eager_load_projects",
+            Schema::int(Some((0.0, true)), Some((1000.0, true))),
+        ),
+        (
+            "project_idle_unload_minutes",
+            Schema::int(Some((0.0, true)), Some((1440.0, true))),
+        ),
     ]);
     let mut root_input = Map::new();
     for key in [
         "auto_update",
         "auto_update_check_interval_hours",
         "logLevel",
+        "daemon_eager_load_projects",
+        "project_idle_unload_minutes",
     ] {
         if let Some(value) = incoming.get(key) {
             root_input.insert(key.to_string(), value.clone());

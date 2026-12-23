@@ -147,6 +147,11 @@ const KNOWN_PARTIAL_GAPS: &[KnownPartialGap] = &[
         ],
         note: "Rust indexer lacks member_of edges and symbol cyclomatic metrics (complexity_hotspots empty), and project add does not initialize topology.db subproject rows (same gap as GET /api/projects/subprojects).",
     },
+    KnownPartialGap {
+        route: "GET /debug/memory",
+        allowed_paths: &["/process/footprint"],
+        note: "Rust reports its guard metric as `process.footprint` (phys_footprint on macOS, RSS fallback elsewhere) beside `process.rss`; the TS golden only carries RSS and V8 heap fields. RSS and heap fields match the golden.",
+    },
 ];
 
 // ── Options / report ────────────────────────────────────────────────────

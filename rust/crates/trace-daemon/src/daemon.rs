@@ -182,6 +182,9 @@ pub struct DaemonConfig {
     pub heap_guard_interval: Duration,
     /// Enable the heap-pressure guard (env `TRACE_MCP_HEAP_GUARD=0` disables).
     pub heap_guard_enabled: bool,
+    /// No heap-pressure restart before this much uptime has elapsed (startup
+    /// grace; default 30 s, tests set zero).
+    pub heap_guard_startup_grace: Duration,
     /// Heap ceiling in MB used to resolve default warn/restart thresholds.
     pub heap_limit_mb: u64,
     /// Absolute warn/restart overrides in MB (0 = resolve from env/defaults).
@@ -206,6 +209,9 @@ impl DaemonConfig {
     pub fn new(data_dir: impl Into<PathBuf>) -> Self {
         let data_dir = normalize_abs(&data_dir.into());
         let session_idle_ttl = crate::config::resolve_session_idle_ttl(&data_dir);
+        let eager_load_projects = crate::config::resolve_eager_load_projects(&data_dir);
+        let project_idle_unload_minutes =
+            crate::config::resolve_project_idle_unload_minutes(&data_dir);
         let managed_by_launchd = std::env::var("TRACE_MCP_MANAGED_BY").as_deref() == Ok("launchd");
         Self {
             data_dir,
@@ -226,8 +232,8 @@ impl DaemonConfig {
             watch_enabled: true,
             watch_debounce_ms: watcher::DEFAULT_DEBOUNCE_MS,
             watch_poll_interval_ms: watcher::DEFAULT_POLL_INTERVAL_MS,
-            eager_load_projects: 8,
-            project_idle_unload_minutes: 30,
+            eager_load_projects,
+            project_idle_unload_minutes,
             idle_sweep_interval: Duration::from_secs(5 * 60),
             idle_exit_timeout: if managed_by_launchd {
                 Duration::ZERO
@@ -237,6 +243,7 @@ impl DaemonConfig {
             vitals_interval: Duration::from_secs(60),
             heap_guard_interval: Duration::from_secs(60),
             heap_guard_enabled: true,
+            heap_guard_startup_grace: Duration::from_millis(memory::DEFAULT_HEAP_STARTUP_GRACE_MS),
             heap_limit_mb: memory::DEFAULT_HEAP_LIMIT_MB,
             heap_warn_mb: 0,
             heap_restart_mb: 0,
@@ -1432,6 +1439,9 @@ impl State {
                 self.broadcast_project_status(&runtime.root, "error", Some(&message));
             }
         }
+        // Indexing allocates parse buffers and trees; hand empty allocator
+        // pages back to the OS before the next project loads.
+        memory::relieve_allocator_pressure();
     }
 
     /// Spawn a background job tracked by the active counter (shutdown grace).
@@ -1448,6 +1458,9 @@ impl State {
                 if !state.shutting_down() {
                     job(state);
                 }
+                // Background reindex/load jobs release allocator pages when
+                // they finish, mirroring the inline index paths.
+                memory::relieve_allocator_pressure();
             });
         if let Err(err) = spawned {
             eprintln!("trace-daemon: failed to spawn background job: {err}");
@@ -1830,6 +1843,9 @@ impl State {
         root: &str,
         baseline: Option<HashMap<String, watcher::FileStamp>>,
     ) {
+        // Single completion hook for inline indexing and background reindex
+        // jobs: return empty allocator pages before the watcher starts.
+        memory::relieve_allocator_pressure();
         let Some(runtime) = self.runtime_by_root(root) else {
             return;
         };
@@ -1995,6 +2011,7 @@ impl State {
                 );
             }
         }
+        memory::relieve_allocator_pressure();
     }
 
     /// Full reconcile walk after a dropped-event overflow. If the root has
@@ -2086,6 +2103,7 @@ impl State {
                 );
             }
         }
+        memory::relieve_allocator_pressure();
     }
 
     // ── Status sentinels ─────────────────────────────────────────────────
@@ -2279,6 +2297,8 @@ impl State {
             .saturating_mul(60_000);
         let max_loaded = self.config.eager_load_projects;
         self.last_sweep_tick_ms.store(now, Ordering::SeqCst);
+        // Allocator relief runs on every sweep tick, even when no rule is armed.
+        memory::relieve_allocator_pressure();
         if idle_ms == 0 && max_loaded == 0 {
             return;
         }
@@ -2290,6 +2310,10 @@ impl State {
             .unwrap_or_else(|e| e.into_inner()) = plan.eligibility;
         for root in &plan.roots {
             self.unload_project(root);
+        }
+        if !plan.roots.is_empty() {
+            // Release empty pages retained after the unloaded DBs closed.
+            memory::relieve_allocator_pressure();
         }
         let post_loaded = self.runtime_snapshot().len();
         let still_over = max_loaded > 0 && post_loaded > max_loaded;
@@ -2374,39 +2398,63 @@ impl State {
     }
 
     /// Sample memory and evaluate the heap guard; requests graceful shutdown
-    /// on the restart threshold.
+    /// on the restart threshold. The guard compares physical footprint (RSS
+    /// is a diagnostic), relieves allocator pressure first, and requires a
+    /// settled startup plus consecutive eligible ticks before restarting.
     fn run_heap_tick(self: &Arc<Self>) {
         let now = now_ms();
         self.last_heap_tick_ms.store(now, Ordering::SeqCst);
         if !self.heap_guard_enabled {
             return;
         }
+        // Release retained allocator pages before measuring so lenient
+        // footprint samples do not trigger on stale empty zones.
+        memory::relieve_allocator_pressure();
         let limit_mb = self.heap_limit_mb();
         let sample = memory::read_heap_sample(limit_mb);
+        let projects_indexing = self
+            .runtime_snapshot()
+            .iter()
+            .filter(|runtime| {
+                matches!(
+                    runtime.status(),
+                    ProjectStatus::Starting | ProjectStatus::Indexing
+                )
+            })
+            .count();
+        let context = memory::HeapGuardContext {
+            projects_indexing,
+            uptime_ms: self.started_at.elapsed().as_millis() as u64,
+            startup_grace_ms: self.config.heap_guard_startup_grace.as_millis() as u64,
+            startup_complete: self.startup_complete.load(Ordering::SeqCst),
+        };
         let action = {
             let mut guard = self.heap_guard.lock().unwrap_or_else(|e| e.into_inner());
             let read = || memory::read_heap_sample(limit_mb);
             let mut collect = || false;
-            guard.evaluate(sample, &read, &mut collect)
+            guard.evaluate(sample, context, &read, &mut collect)
         };
         match action {
             HeapGuardAction::None => {}
             HeapGuardAction::GcRelieved { pressure, sample } => {
                 eprintln!(
-                    "trace-daemon: Heap pressure relieved after collection (used {} MB, pressure {:?})",
-                    sample.used_mb, pressure
+                    "trace-daemon: Heap pressure relieved after collection (footprint {} MB, rss {} MB, pressure {:?})",
+                    sample.used_mb, sample.rss_mb, pressure
                 );
             }
             HeapGuardAction::Warn { sample } => {
                 eprintln!(
-                    "trace-daemon: Heap pressure over warn threshold — used {} MB / {} MB (TRA-2056)",
-                    sample.used_mb, sample.limit_mb
+                    "trace-daemon: Heap pressure over warn threshold — footprint {} MB (rss {} MB) / {} MB (TRA-2056)",
+                    sample.used_mb, sample.rss_mb, sample.limit_mb
                 );
             }
             HeapGuardAction::Restart { sample } => {
                 eprintln!(
-                    "trace-daemon: Heap pressure over restart threshold — used {} MB / {} MB, requesting graceful restart (TRA-2056)",
-                    sample.used_mb, sample.limit_mb
+                    "trace-daemon: Heap pressure over restart threshold — footprint {} MB (rss {} MB) / {} MB for {} consecutive ticks, requesting graceful restart (TRA-2056)",
+                    sample.used_mb,
+                    sample.rss_mb,
+                    sample.limit_mb,
+                    memory::HEAP_RESTART_CONSECUTIVE_TICKS
                 );
                 self.shutdown("heap-pressure");
             }
@@ -2594,6 +2642,7 @@ impl State {
                     );
                 }
             }
+            memory::relieve_allocator_pressure();
         }
     }
 
@@ -3149,6 +3198,7 @@ fn bootstrap(state: Arc<State>) {
         }
         let _ = state.load_project(&entry.root);
     }
+    memory::relieve_allocator_pressure();
     state.startup_complete.store(true, Ordering::SeqCst);
 }
 
@@ -3577,6 +3627,16 @@ mod tests {
         assert_eq!(cfg.host, "127.0.0.1");
         assert!(cfg.add_cwd_project);
         assert_eq!(DEFAULT_DAEMON_PORT, 3741);
+        assert_eq!(
+            cfg.eager_load_projects,
+            crate::config::DEFAULT_EAGER_LOAD_PROJECTS
+        );
+        assert_eq!(cfg.eager_load_projects, 4);
+        assert_eq!(cfg.project_idle_unload_minutes, 30);
+        assert_eq!(
+            cfg.heap_guard_startup_grace,
+            Duration::from_millis(memory::DEFAULT_HEAP_STARTUP_GRACE_MS)
+        );
     }
 
     #[test]

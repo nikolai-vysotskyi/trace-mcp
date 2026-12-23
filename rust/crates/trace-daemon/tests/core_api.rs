@@ -333,7 +333,14 @@ fn stats_savings_memory_and_ai_activity_contracts() {
     let memory = daemon.request("GET", "/debug/memory", &[], None);
     assert_eq!(memory.status, 200, "{}", memory.text());
     let memory_body = memory.json();
-    for key in ["rss", "heapUsed", "heapTotal", "external", "arrayBuffers"] {
+    for key in [
+        "rss",
+        "footprint",
+        "heapUsed",
+        "heapTotal",
+        "external",
+        "arrayBuffers",
+    ] {
         assert!(memory_body["process"].get(key).is_some(), "process.{key}");
     }
     for key in [
