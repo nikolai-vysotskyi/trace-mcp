@@ -121,37 +121,38 @@ fn call_get_index_health(ctx: &ToolContext, args: &Value) -> Result<Value> {
         );
     }
 
-    if status == "degraded" {
-        let mut recommendations: Vec<String> = Vec::new();
-        if partial_files > 0 || error_files > 0 {
-            recommendations.push(
-                "Run verify_index to inspect parse/integrity findings, then reindex with force=true if files still fail."
-                    .into(),
-            );
-        }
-        if total_symbols > 0 && total_edges == 0 {
-            recommendations.push(
-                "Symbols were indexed but zero edges were linked; reindex with force=true and check language plugin support for the indexed files."
-                    .into(),
-            );
-        } else if total_symbols > 50
-            && total_edges > 0
-            && total_edges < (total_symbols as f64 * 0.1) as i64
-        {
-            recommendations.push(
-                "Edge density is low; reindex with force=true and verify the language plugins emit import/call edges for these files."
-                    .into(),
-            );
-        }
-        if truncation.is_some() {
-            recommendations.push(
-                "Increase security.max_files in config, then run reindex to include the omitted files."
-                    .into(),
-            );
-        }
-        if !recommendations.is_empty() {
-            out.insert("recommendations".into(), json!(recommendations));
-        }
+    // Recommendations are derived from the same conditions as the warnings so
+    // that warnings which don't change `status` (e.g. low edge density on an
+    // otherwise healthy index) still surface actionable guidance.
+    let mut recommendations: Vec<String> = Vec::new();
+    if partial_files > 0 || error_files > 0 {
+        recommendations.push(
+            "Run verify_index to inspect parse/integrity findings, then reindex with force=true if files still fail."
+                .into(),
+        );
+    }
+    if total_symbols > 0 && total_edges == 0 {
+        recommendations.push(
+            "Symbols were indexed but zero edges were linked; reindex with force=true and check language plugin support for the indexed files."
+                .into(),
+        );
+    } else if total_symbols > 50
+        && total_edges > 0
+        && total_edges < (total_symbols as f64 * 0.1) as i64
+    {
+        recommendations.push(
+            "Edge density is low; reindex with force=true and verify the language plugins emit import/call edges for these files."
+                .into(),
+        );
+    }
+    if truncation.is_some() {
+        recommendations.push(
+            "Increase security.max_files in config, then run reindex to include the omitted files."
+                .into(),
+        );
+    }
+    if !recommendations.is_empty() {
+        out.insert("recommendations".into(), json!(recommendations));
     }
 
     let project_root = ctx.project_root.display().to_string();

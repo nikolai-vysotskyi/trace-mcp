@@ -341,6 +341,45 @@ fn truncation_flags_and_empty_guidance() {
         .is_some_and(|a| !a.is_empty()));
 }
 
+// ── index health recommendations match warning conditions ───────────────────
+
+#[test]
+fn index_health_low_edge_density_emits_recommendation_while_ok() {
+    let (tmp, server) = setup_repo();
+    // Sample repo indexes 42 symbols / 19 edges. Add synthetic symbols so
+    // edge density falls under 10% while status remains "ok" (no partial or
+    // error files, no truncation).
+    exec_sql(
+        &tmp.db_path(),
+        "WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 200) \
+         INSERT INTO symbols (file_id, symbol_id, name, kind, byte_start, byte_end, line_start, line_end) \
+         SELECT (SELECT id FROM files WHERE path = 'src/auth.ts' LIMIT 1), \
+                'synthetic::fn' || n, 'fn' || n, 'function', 0, 0, 1, 1 \
+         FROM seq;",
+    );
+    let (is_error, health) = call_tool_json(&server, "get_index_health", json!({}));
+    assert!(!is_error);
+    assert_eq!(health["status"], "ok");
+    assert!(health["stats"]["totalSymbols"].as_i64().unwrap() > 50);
+    let edges = health["stats"]["totalEdges"].as_i64().unwrap();
+    let symbols = health["stats"]["totalSymbols"].as_i64().unwrap();
+    assert!(edges > 0 && edges * 10 < symbols);
+
+    let warnings = health["warnings"].as_array().unwrap();
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.as_str().unwrap().contains("Low edge density")),
+        "expected low edge density warning: {warnings:?}"
+    );
+    let recs = health["recommendations"].as_array().unwrap();
+    assert!(
+        recs.iter()
+            .any(|r| r.as_str().unwrap().contains("Edge density is low")),
+        "low edge density recommendation must not depend on status=degraded: {recs:?}"
+    );
+}
+
 // ── verify_index non-ok guidance ────────────────────────────────────────────
 
 #[test]
