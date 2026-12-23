@@ -962,16 +962,83 @@ pub fn disable_fts5_triggers(conn: &Connection) -> Result<()> {
     .map_err(TraceError::db)
 }
 
-/// Rebuild both FTS5 index families from `symbols`, then re-arm all triggers.
-pub fn enable_fts5_triggers(conn: &Connection) -> Result<()> {
-    conn.execute_batch("INSERT INTO symbols_fts(symbols_fts) VALUES('rebuild');")
-        .map_err(TraceError::db)?;
-    let (fts, tri, has_tri) = fts_trigger_state(conn)?;
-    if has_tri {
-        conn.execute_batch("INSERT INTO symbols_name_tri(symbols_name_tri) VALUES('rebuild');")
-            .map_err(TraceError::db)?;
+/// SQLite `PRAGMA temp_store` values: `0` default, `1` file, `2` memory.
+const TEMP_STORE_FILE: i64 = 1;
+
+fn read_temp_store(conn: &Connection) -> Result<i64> {
+    conn.query_row("PRAGMA temp_store", [], |row| row.get(0))
+        .map_err(TraceError::db)
+}
+
+fn set_temp_store(conn: &Connection, mode: i64) -> Result<()> {
+    conn.execute_batch(&format!("PRAGMA temp_store = {mode};"))
+        .map_err(TraceError::db)
+}
+
+/// Temporarily route SQLite temporary tables/sorter spill to disk (`FILE`)
+/// for bulk FTS rebuilds and large sorts, restoring the connection's prior
+/// mode when dropped or via [`Self::restore`].
+///
+/// `temp_store = MEMORY` keeps small query sorts off disk, but a bulk FTS
+/// rebuild can materialize a multi-hundred-megabyte transient index; this
+/// guard bounds that spike without changing normal query behavior. Nested
+/// activation is a no-op because the inner guard observes `TEMP_STORE_FILE`.
+pub(crate) struct TempStoreFileGuard<'a> {
+    conn: &'a Connection,
+    previous: i64,
+    restored: bool,
+}
+
+impl<'a> TempStoreFileGuard<'a> {
+    pub(crate) fn activate(conn: &'a Connection) -> Result<Self> {
+        let previous = read_temp_store(conn)?;
+        if previous != TEMP_STORE_FILE {
+            set_temp_store(conn, TEMP_STORE_FILE)?;
+        }
+        Ok(Self {
+            conn,
+            previous,
+            restored: false,
+        })
     }
-    ensure_fts5_triggers_state(conn, fts, tri, has_tri)
+
+    pub(crate) fn restore(mut self) -> Result<()> {
+        self.restored = true;
+        if self.previous != TEMP_STORE_FILE {
+            set_temp_store(self.conn, self.previous)?;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for TempStoreFileGuard<'_> {
+    fn drop(&mut self) {
+        if !self.restored && self.previous != TEMP_STORE_FILE {
+            let _ = set_temp_store(self.conn, self.previous);
+        }
+    }
+}
+
+/// Rebuild both FTS5 index families from `symbols`, then re-arm all triggers.
+///
+/// Runs with `temp_store = FILE` so the FTS5 rebuild's transient sorter does
+/// not pin memory, restoring the connection's prior mode afterwards.
+pub fn enable_fts5_triggers(conn: &Connection) -> Result<()> {
+    let temp_store = TempStoreFileGuard::activate(conn)?;
+    let outcome = (|| -> Result<()> {
+        conn.execute_batch("INSERT INTO symbols_fts(symbols_fts) VALUES('rebuild');")
+            .map_err(TraceError::db)?;
+        let (fts, tri, has_tri) = fts_trigger_state(conn)?;
+        if has_tri {
+            conn.execute_batch("INSERT INTO symbols_name_tri(symbols_name_tri) VALUES('rebuild');")
+                .map_err(TraceError::db)?;
+        }
+        ensure_fts5_triggers_state(conn, fts, tri, has_tri)
+    })();
+    match outcome {
+        Ok(()) => temp_store.restore(),
+        Err(err) => Err(err),
+    }
 }
 
 #[cfg(test)]
@@ -1082,6 +1149,46 @@ mod tests {
     }
 
     #[test]
+    fn temp_store_file_guard_activates_nests_and_restores() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA temp_store = MEMORY;").unwrap();
+        let mode = |conn: &Connection| -> i64 {
+            conn.query_row("PRAGMA temp_store", [], |r| r.get(0))
+                .unwrap()
+        };
+        assert_eq!(mode(&conn), 2);
+        let outer = TempStoreFileGuard::activate(&conn).unwrap();
+        assert_eq!(mode(&conn), TEMP_STORE_FILE);
+        let inner = TempStoreFileGuard::activate(&conn).unwrap();
+        assert_eq!(mode(&conn), TEMP_STORE_FILE);
+        inner.restore().unwrap();
+        assert_eq!(
+            mode(&conn),
+            TEMP_STORE_FILE,
+            "inner restore must not clear outer FILE mode"
+        );
+        outer.restore().unwrap();
+        assert_eq!(mode(&conn), 2);
+
+        let dropped = TempStoreFileGuard::activate(&conn).unwrap();
+        assert_eq!(mode(&conn), TEMP_STORE_FILE);
+        drop(dropped);
+        assert_eq!(mode(&conn), 2);
+    }
+
+    #[test]
+    fn enable_fts5_triggers_restores_temp_store() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        conn.execute_batch("PRAGMA temp_store = MEMORY;").unwrap();
+        enable_fts5_triggers(&conn).unwrap();
+        let mode: i64 = conn
+            .query_row("PRAGMA temp_store", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(mode, 2);
+    }
+
+    #[test]
     fn ensure_open_fts_ready_repairs_pending_and_arms_missing() {
         let conn = Connection::open_in_memory().unwrap();
         init_schema(&conn).unwrap();
@@ -1096,7 +1203,8 @@ mod tests {
 
         // Simulate crashed bulk run: markers set, triggers gone, new row unindexed.
         conn.execute_batch(
-            "INSERT INTO symbols (file_id, symbol_id, name, kind, byte_start, byte_end) \
+            "PRAGMA temp_store = MEMORY;\
+             INSERT INTO symbols (file_id, symbol_id, name, kind, byte_start, byte_end) \
              VALUES (1, 'a.ts::crashed#function', 'crashedfn', 'function', 0, 5);\
              DROP TRIGGER symbols_ai; DROP TRIGGER symbols_ad; DROP TRIGGER symbols_au;\
              DROP TRIGGER symbols_tri_ai; DROP TRIGGER symbols_tri_ad; DROP TRIGGER symbols_tri_au;",
@@ -1109,6 +1217,10 @@ mod tests {
         )
         .unwrap();
         ensure_open_fts_ready(&conn).unwrap();
+        let temp_mode: i64 = conn
+            .query_row("PRAGMA temp_store", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(temp_mode, 2, "open repair restores MEMORY after rebuild");
         let (fts, tri, has_tri) = fts_trigger_state(&conn).unwrap();
         assert_eq!((fts, tri, has_tri), (3, 3, true));
         let pending: Option<String> = conn

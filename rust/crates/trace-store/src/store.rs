@@ -251,62 +251,6 @@ pub struct Store {
     pagerank_cache: RefCell<Option<PageRankCacheEntry>>,
 }
 
-/// SQLite `PRAGMA temp_store` values: `0` default, `1` file, `2` memory.
-const TEMP_STORE_FILE: i64 = 1;
-
-fn read_temp_store(conn: &Connection) -> Result<i64> {
-    conn.query_row("PRAGMA temp_store", [], |row| row.get(0))
-        .map_err(TraceError::db)
-}
-
-fn set_temp_store(conn: &Connection, mode: i64) -> Result<()> {
-    conn.execute_batch(&format!("PRAGMA temp_store = {mode};"))
-        .map_err(TraceError::db)
-}
-
-/// Temporarily route SQLite temporary tables/sorter spill to disk (`FILE`)
-/// for bulk FTS rebuilds and large sorts, restoring the connection's prior
-/// mode when dropped or via [`Self::restore`].
-///
-/// `temp_store = MEMORY` keeps small query sorts off disk, but a bulk FTS
-/// rebuild can materialize a multi-hundred-megabyte transient index; this
-/// guard bounds that spike without changing normal query behavior.
-struct TempStoreFileGuard<'a> {
-    conn: &'a Connection,
-    previous: i64,
-    restored: bool,
-}
-
-impl<'a> TempStoreFileGuard<'a> {
-    fn activate(conn: &'a Connection) -> Result<Self> {
-        let previous = read_temp_store(conn)?;
-        if previous != TEMP_STORE_FILE {
-            set_temp_store(conn, TEMP_STORE_FILE)?;
-        }
-        Ok(Self {
-            conn,
-            previous,
-            restored: false,
-        })
-    }
-
-    fn restore(mut self) -> Result<()> {
-        self.restored = true;
-        if self.previous != TEMP_STORE_FILE {
-            set_temp_store(self.conn, self.previous)?;
-        }
-        Ok(())
-    }
-}
-
-impl Drop for TempStoreFileGuard<'_> {
-    fn drop(&mut self) {
-        if !self.restored && self.previous != TEMP_STORE_FILE {
-            let _ = set_temp_store(self.conn, self.previous);
-        }
-    }
-}
-
 impl Store {
     /// Open (or create) the SQLite database at `path`, applying the TS v37
     /// pragma profile and ensuring the v37 schema exists (upgrading older
@@ -1582,9 +1526,7 @@ impl Store {
 
     /// Rebuild both FTS index families from `symbols` and re-arm triggers.
     pub fn enable_fts5_triggers(&self) -> Result<()> {
-        let temp_store = TempStoreFileGuard::activate(&self.conn)?;
-        schema::enable_fts5_triggers(&self.conn)?;
-        temp_store.restore()
+        schema::enable_fts5_triggers(&self.conn)
     }
 
     /// Idempotently repair triggers without an expensive rebuild.
@@ -1604,8 +1546,7 @@ impl Store {
         if self.get_repo_metadata(FTS_REBUILD_PENDING_KEY)?.as_deref() != Some("1") {
             return Ok(false);
         }
-        let temp_store = TempStoreFileGuard::activate(&self.conn)?;
-        let repaired = run_write_tx(&self.conn, |conn| {
+        run_write_tx(&self.conn, |conn| {
             schema::enable_fts5_triggers(conn)?;
             execute_cached(
                 conn,
@@ -1613,9 +1554,7 @@ impl Store {
                 [FTS_REBUILD_PENDING_KEY],
             )?;
             Ok(())
-        });
-        repaired?;
-        temp_store.restore()?;
+        })?;
         Ok(true)
     }
 
@@ -1631,7 +1570,7 @@ impl Store {
     pub fn with_bulk_fts<T>(&self, f: impl FnOnce(&Store) -> Result<T>) -> Result<T> {
         // FTS rebuild and bulk indexing create large SQLite temporary sorter
         // structures; spill them to disk instead of pinning them in memory.
-        let temp_store = TempStoreFileGuard::activate(&self.conn)?;
+        let temp_store = schema::TempStoreFileGuard::activate(&self.conn)?;
         let owns_transaction = self.conn.is_autocommit();
         let tx = if owns_transaction {
             Some(
