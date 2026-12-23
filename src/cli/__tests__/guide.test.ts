@@ -8,6 +8,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import type Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { initializeDatabase } from '../../db/schema.js';
 import { DecisionStore } from '../../memory/decision-store.js';
@@ -217,6 +218,130 @@ describe('trace guide payload', () => {
     // Recorded for the quality doc / PR: keep the fixture's real measurements visible.
     expect(compactTokens).toBeGreaterThan(0);
     expect(markdownTokens).toBeGreaterThan(0);
+  });
+});
+
+describe('trace guide review regressions', () => {
+  function seedSource(db: Database.Database): void {
+    db.exec(`
+      INSERT INTO files (id, path, language, indexed_at, mtime_ms) VALUES
+        (1, 'src/core.ts', 'typescript', '2026-01-01T00:00:00.000Z', 1000);
+      INSERT INTO symbols (id, file_id, symbol_id, name, kind, byte_start, byte_end, line_start, line_end) VALUES
+        (1, 1, 'function:src/core.ts:core', 'core', 'function', 0, 10, 1, 1);
+    `);
+  }
+
+  it('filters test and excluded files before the 120-row candidate cap', async () => {
+    const crowdedDb = path.join(tmpRoot, 'crowded.db');
+    const db = initializeDatabase(crowdedDb);
+    try {
+      seedSource(db);
+      const insertFile = db.prepare(
+        'INSERT INTO files (id, path, language, indexed_at, mtime_ms) VALUES (?, ?, ?, ?, ?)',
+      );
+      const insertSymbol = db.prepare(
+        "INSERT INTO symbols (id, file_id, symbol_id, name, kind, byte_start, byte_end, line_start, line_end) VALUES (?, ?, ?, ?, 'function', 0, 10, 1, 1)",
+      );
+      db.transaction(() => {
+        for (let i = 0; i < 130; i++) {
+          const id = i + 2;
+          const filePath = i % 3 === 0 ? `node_modules/pkg${i}/index.ts` : `src/recent${i}.test.ts`;
+          insertFile.run(id, filePath, 'typescript', '2026-12-20T00:00:00.000Z', 100000 + i);
+          insertSymbol.run(id, id, `function:${filePath}:run`, 'run');
+        }
+      })();
+    } finally {
+      db.close();
+    }
+
+    const guide = await buildProjectGuide({
+      root: projectRoot,
+      db: crowdedDb,
+      decisionsDb: path.join(tmpRoot, 'none.db'),
+      now: FIXED_NOW,
+    });
+    expect(guide.suggest.task).not.toBeNull();
+    expect(guide.suggest.task?.files).toEqual(['src/core.ts']);
+  });
+
+  it('caps suggested tests at 5 for direct test_covers edges', async () => {
+    const capDb = path.join(tmpRoot, 'cap-edges.db');
+    const db = initializeDatabase(capDb);
+    try {
+      seedSource(db);
+      db.exec("INSERT INTO nodes (id, node_type, ref_id) VALUES (1, 'symbol', 1)");
+      const et = db.prepare("SELECT id FROM edge_types WHERE name = 'test_covers'").get() as {
+        id: number;
+      };
+      const insertFile = db.prepare(
+        'INSERT INTO files (id, path, language, indexed_at, mtime_ms) VALUES (?, ?, ?, ?, ?)',
+      );
+      const insertNode = db.prepare(
+        "INSERT INTO nodes (id, node_type, ref_id) VALUES (?, 'file', ?)",
+      );
+      const insertEdge = db.prepare(
+        'INSERT INTO edges (source_node_id, target_node_id, edge_type_id, resolved) VALUES (?, ?, ?, 1)',
+      );
+      db.transaction(() => {
+        for (let i = 0; i < 10; i++) {
+          const fileId = i + 2;
+          insertFile.run(
+            fileId,
+            `tests/edge_${i}.test.ts`,
+            'typescript',
+            '2026-12-20T00:00:00.000Z',
+            200000 - i,
+          );
+          insertNode.run(fileId, fileId);
+          insertEdge.run(fileId, 1, et.id);
+        }
+      })();
+    } finally {
+      db.close();
+    }
+
+    const guide = await buildProjectGuide({
+      root: projectRoot,
+      db: capDb,
+      decisionsDb: path.join(tmpRoot, 'none.db'),
+      now: FIXED_NOW,
+    });
+    expect(guide.suggest.task?.tests).toHaveLength(5);
+    expect(guide.suggest.files[0]?.tests).toBe(5);
+    expect(guide.suggest.tests.length).toBeLessThanOrEqual(5);
+  });
+
+  it('caps filename-matched suggested tests at 5', async () => {
+    const capDb = path.join(tmpRoot, 'cap-names.db');
+    const db = initializeDatabase(capDb);
+    try {
+      seedSource(db);
+      const insertFile = db.prepare(
+        'INSERT INTO files (id, path, language, indexed_at, mtime_ms) VALUES (?, ?, ?, ?, ?)',
+      );
+      db.transaction(() => {
+        for (let i = 0; i < 7; i++) {
+          insertFile.run(
+            i + 2,
+            `src/core.${i}.test.ts`,
+            'typescript',
+            '2026-12-20T00:00:00.000Z',
+            5000 - i,
+          );
+        }
+      })();
+    } finally {
+      db.close();
+    }
+
+    const guide = await buildProjectGuide({
+      root: projectRoot,
+      db: capDb,
+      decisionsDb: path.join(tmpRoot, 'none.db'),
+      now: FIXED_NOW,
+    });
+    expect(guide.suggest.task?.tests).toHaveLength(5);
+    expect(guide.suggest.files[0]?.tests).toBe(5);
   });
 });
 

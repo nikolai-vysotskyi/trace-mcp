@@ -23,6 +23,34 @@ use super::paths::{format_iso_ms, parse_iso_ms, Paths};
 use super::project_root::find_project_root;
 use super::resolve_helper_db;
 
+const MAX_SUGGESTED_TESTS: usize = 5;
+
+/// SQL predicate excluding test files and generated/vendor directories from
+/// candidate selection *before* the LIMIT, so a run of recently edited test
+/// files cannot crowd source files out of the 120-row window. Mirrors
+/// `CANDIDATE_FILTER_SQL` in the TypeScript fallback.
+const CANDIDATE_FILTER_SQL: &str = "\
+    norm NOT LIKE '%/__tests__/%' \
+    AND norm NOT LIKE '__tests__/%' \
+    AND norm NOT LIKE 'tests/%' \
+    AND norm NOT LIKE '%/tests/%' \
+    AND norm NOT LIKE '%.test.%' \
+    AND norm NOT LIKE '%.spec.%' \
+    AND norm NOT LIKE 'test\\_%' ESCAPE '\\' \
+    AND norm NOT LIKE '%/test\\_%' ESCAPE '\\' \
+    AND norm NOT LIKE '%\\_test.py' ESCAPE '\\' \
+    AND norm NOT LIKE '%\\_spec.rb' ESCAPE '\\' \
+    AND norm NOT IN ('conftest.py') \
+    AND norm NOT LIKE '%/conftest.py' \
+    AND ('/' || norm || '/') NOT LIKE '%/node_modules/%' \
+    AND ('/' || norm || '/') NOT LIKE '%/target/%' \
+    AND ('/' || norm || '/') NOT LIKE '%/vendor/%' \
+    AND ('/' || norm || '/') NOT LIKE '%/dist/%' \
+    AND ('/' || norm || '/') NOT LIKE '%/build/%' \
+    AND ('/' || norm || '/') NOT LIKE '%/.git/%' \
+    AND ('/' || norm || '/') NOT LIKE '%/out/%' \
+    AND ('/' || norm || '/') NOT LIKE '%/coverage/%'";
+
 const JS_FRAMEWORKS: &[(&str, &str)] = &[
     ("next", "Next.js"),
     ("nuxt", "Nuxt"),
@@ -684,7 +712,7 @@ fn direct_tests_for_file(conn: &Connection, file_id: i64) -> Vec<String> {
          LEFT JOIN symbols ts ON tgt.node_type = 'symbol' AND ts.id = tgt.ref_id \
          WHERE (tgt.node_type = 'file' AND tgt.ref_id = ?1) \
             OR (tgt.node_type = 'symbol' AND ts.file_id = ?1) \
-         ORDER BY tf.path ASC LIMIT 10",
+         ORDER BY tf.path ASC LIMIT 5",
     ) else {
         return out;
     };
@@ -707,15 +735,28 @@ struct Candidate {
 
 fn query_candidates(conn: &Connection) -> Vec<Candidate> {
     let mut raw: Vec<(i64, String, String, i64, i64)> = Vec::new();
-    let with_symbols =
-        "SELECT f.id, f.path, COALESCE(f.language, ''), COALESCE(f.mtime_ms, 0), COUNT(s.id) \
-         FROM files f JOIN symbols s ON s.file_id = f.id \
-         GROUP BY f.id, f.path, f.language, f.mtime_ms \
-         ORDER BY COALESCE(f.mtime_ms, 0) DESC, f.indexed_at DESC, f.path ASC LIMIT 120";
-    let without_symbols = "SELECT f.id, f.path, COALESCE(f.language, ''), COALESCE(f.mtime_ms, 0), 0 \
-         FROM files f ORDER BY COALESCE(f.mtime_ms, 0) DESC, f.indexed_at DESC, f.path ASC LIMIT 120";
+    let with_symbols = format!(
+        "SELECT id, path, language, mtime_ms, symbols FROM ( \
+           SELECT f.id AS id, f.path AS path, COALESCE(f.language, '') AS language, \
+                  COALESCE(f.mtime_ms, 0) AS mtime_ms, COUNT(s.id) AS symbols, \
+                  f.indexed_at AS indexed_at, \
+                  replace(lower(f.path), '\\', '/') AS norm \
+             FROM files f JOIN symbols s ON s.file_id = f.id \
+            GROUP BY f.id, f.path, f.language, f.mtime_ms, f.indexed_at \
+         ) WHERE {CANDIDATE_FILTER_SQL} \
+         ORDER BY mtime_ms DESC, indexed_at DESC, path ASC LIMIT 120"
+    );
+    let without_symbols = format!(
+        "SELECT id, path, language, mtime_ms, 0 AS symbols FROM ( \
+           SELECT f.id AS id, f.path AS path, COALESCE(f.language, '') AS language, \
+                  COALESCE(f.mtime_ms, 0) AS mtime_ms, f.indexed_at AS indexed_at, \
+                  replace(lower(f.path), '\\', '/') AS norm \
+             FROM files f \
+         ) WHERE {CANDIDATE_FILTER_SQL} \
+         ORDER BY mtime_ms DESC, indexed_at DESC, path ASC LIMIT 120"
+    );
     for sql in [with_symbols, without_symbols] {
-        let Ok(mut stmt) = conn.prepare(sql) else {
+        let Ok(mut stmt) = conn.prepare(&sql) else {
             continue;
         };
         if let Ok(rows) = stmt.query_map([], |row| {
@@ -760,6 +801,9 @@ fn build_suggestions(conn: Option<&Connection>) -> Value {
         let direct = direct_tests_for_file(conn, candidate.id);
         let mut seen: Vec<String> = Vec::new();
         for path in direct {
+            if candidate.tests.len() >= MAX_SUGGESTED_TESTS {
+                break;
+            }
             if !seen.contains(&path) {
                 seen.push(path.clone());
                 candidate.tests.push((
@@ -769,6 +813,9 @@ fn build_suggestions(conn: Option<&Connection>) -> Value {
             }
         }
         for test_path in &test_files {
+            if candidate.tests.len() >= MAX_SUGGESTED_TESTS {
+                break;
+            }
             if seen.contains(test_path) || test_path == &candidate.path {
                 continue;
             }
@@ -778,9 +825,6 @@ fn build_suggestions(conn: Option<&Connection>) -> Value {
                     test_path.clone(),
                     format!("filename matches {}", candidate.path),
                 ));
-                if candidate.tests.len() >= 6 {
-                    break;
-                }
             }
         }
         candidate.tests.sort_by(|a, b| a.0.cmp(&b.0));
@@ -1594,5 +1638,137 @@ mod tests {
             "src/guide.ts",
             "src/unrelated.test.ts"
         ));
+    }
+
+    fn seed_source_candidate(conn: &Connection) {
+        conn.execute_batch(
+            "INSERT INTO files (id, path, language, indexed_at, mtime_ms) VALUES \
+               (1, 'src/core.ts', 'typescript', '2026-01-01T00:00:00.000Z', 1000); \
+             INSERT INTO symbols (id, file_id, symbol_id, name, kind, byte_start, byte_end, line_start, line_end) VALUES \
+               (1, 1, 'function:src/core.ts:core', 'core', 'function', 0, 10, 1, 1);",
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn guide_filters_test_and_excluded_files_before_candidate_cap() {
+        let tmp = TempDir::new("guide-candidates");
+        let root = tmp.path().to_path_buf();
+        write_file(&root, "package.json", "{}");
+        let db = root.join("crowded.db");
+        let store = Store::open(&db).unwrap();
+        {
+            let conn = store.connection();
+            seed_source_candidate(conn);
+            for i in 0..130i64 {
+                let id = i + 2;
+                let path = if i % 3 == 0 {
+                    format!("node_modules/pkg{i}/index.ts")
+                } else {
+                    format!("src/recent{i}.test.ts")
+                };
+                conn.execute(
+                    "INSERT INTO files (id, path, language, indexed_at, mtime_ms) VALUES \
+                     (?1, ?2, 'typescript', '2026-12-20T00:00:00.000Z', ?3)",
+                    params![id, path, 100_000 + i],
+                )
+                .unwrap();
+                conn.execute(
+                    "INSERT INTO symbols (id, file_id, symbol_id, name, kind, byte_start, byte_end, line_start, line_end) VALUES \
+                     (?1, ?2, ?3, 'run', 'function', 0, 10, 1, 1)",
+                    params![id, id, format!("function:{path}:run")],
+                )
+                .unwrap();
+            }
+        }
+        drop(store);
+
+        let paths = Paths::with_home(tmp.join("home"));
+        let now = parse_iso_ms("2026-12-23T00:00:00.000Z").unwrap();
+        let guide = build_guide(&paths, &root, &db, now);
+        assert_eq!(guide["suggest"]["task"]["files"][0], "src/core.ts");
+    }
+
+    #[test]
+    fn guide_caps_direct_edge_suggested_tests_at_five() {
+        let tmp = TempDir::new("guide-cap-edges");
+        let root = tmp.path().to_path_buf();
+        write_file(&root, "package.json", "{}");
+        let db = root.join("cap-edges.db");
+        let store = Store::open(&db).unwrap();
+        {
+            let conn = store.connection();
+            seed_source_candidate(conn);
+            conn.execute(
+                "INSERT INTO nodes (id, node_type, ref_id) VALUES (1, 'symbol', 1)",
+                [],
+            )
+            .unwrap();
+            let et: i64 = conn
+                .query_row(
+                    "SELECT id FROM edge_types WHERE name = 'test_covers'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            for i in 0..10i64 {
+                let file_id = i + 2;
+                conn.execute(
+                    "INSERT INTO files (id, path, language, indexed_at, mtime_ms) VALUES \
+                     (?1, ?2, 'typescript', '2026-12-20T00:00:00.000Z', ?3)",
+                    params![file_id, format!("tests/edge_{i}.test.ts"), 200_000 - i],
+                )
+                .unwrap();
+                conn.execute(
+                    "INSERT INTO nodes (id, node_type, ref_id) VALUES (?1, 'file', ?2)",
+                    params![file_id, file_id],
+                )
+                .unwrap();
+                conn.execute(
+                    "INSERT INTO edges (source_node_id, target_node_id, edge_type_id, resolved) \
+                     VALUES (?1, 1, ?2, 1)",
+                    params![file_id, et],
+                )
+                .unwrap();
+            }
+        }
+        drop(store);
+
+        let paths = Paths::with_home(tmp.join("home"));
+        let now = parse_iso_ms("2026-12-23T00:00:00.000Z").unwrap();
+        let guide = build_guide(&paths, &root, &db, now);
+        let task_tests = guide["suggest"]["task"]["tests"].as_array().unwrap();
+        assert_eq!(task_tests.len(), MAX_SUGGESTED_TESTS);
+        assert_eq!(guide["suggest"]["files"][0]["tests"], MAX_SUGGESTED_TESTS);
+        assert!(guide["suggest"]["tests"].as_array().unwrap().len() <= MAX_SUGGESTED_TESTS);
+    }
+
+    #[test]
+    fn guide_caps_filename_matched_suggested_tests_at_five() {
+        let tmp = TempDir::new("guide-cap-names");
+        let root = tmp.path().to_path_buf();
+        write_file(&root, "package.json", "{}");
+        let db = root.join("cap-names.db");
+        let store = Store::open(&db).unwrap();
+        {
+            let conn = store.connection();
+            seed_source_candidate(conn);
+            for i in 0..7i64 {
+                conn.execute(
+                    "INSERT INTO files (id, path, language, indexed_at, mtime_ms) VALUES \
+                     (?1, ?2, 'typescript', '2026-12-20T00:00:00.000Z', ?3)",
+                    params![i + 2, format!("src/core.{i}.test.ts"), 5000 - i],
+                )
+                .unwrap();
+            }
+        }
+        drop(store);
+
+        let paths = Paths::with_home(tmp.join("home"));
+        let now = parse_iso_ms("2026-12-23T00:00:00.000Z").unwrap();
+        let guide = build_guide(&paths, &root, &db, now);
+        let task_tests = guide["suggest"]["task"]["tests"].as_array().unwrap();
+        assert_eq!(task_tests.len(), MAX_SUGGESTED_TESTS);
+        assert_eq!(guide["suggest"]["files"][0]["tests"], MAX_SUGGESTED_TESTS);
     }
 }

@@ -92,6 +92,34 @@ export interface GuidePayload {
   };
 }
 
+const MAX_SUGGESTED_TESTS = 5;
+
+// Excludes test files and generated/vendor directories from candidate selection
+// *before* the LIMIT, so a run of recently edited test files cannot crowd
+// source files out of the 120-row window. Mirrors `CANDIDATE_FILTER_SQL` in
+// rust/crates/trace-cli/src/commands/guide.rs.
+const CANDIDATE_FILTER_SQL = `
+      norm NOT LIKE '%/__tests__/%'
+      AND norm NOT LIKE '__tests__/%'
+      AND norm NOT LIKE 'tests/%'
+      AND norm NOT LIKE '%/tests/%'
+      AND norm NOT LIKE '%.test.%'
+      AND norm NOT LIKE '%.spec.%'
+      AND norm NOT LIKE 'test\\_%' ESCAPE '\\'
+      AND norm NOT LIKE '%/test\\_%' ESCAPE '\\'
+      AND norm NOT LIKE '%\\_test.py' ESCAPE '\\'
+      AND norm NOT LIKE '%\\_spec.rb' ESCAPE '\\'
+      AND norm NOT IN ('conftest.py')
+      AND norm NOT LIKE '%/conftest.py'
+      AND ('/' || norm || '/') NOT LIKE '%/node_modules/%'
+      AND ('/' || norm || '/') NOT LIKE '%/target/%'
+      AND ('/' || norm || '/') NOT LIKE '%/vendor/%'
+      AND ('/' || norm || '/') NOT LIKE '%/dist/%'
+      AND ('/' || norm || '/') NOT LIKE '%/build/%'
+      AND ('/' || norm || '/') NOT LIKE '%/.git/%'
+      AND ('/' || norm || '/') NOT LIKE '%/out/%'
+      AND ('/' || norm || '/') NOT LIKE '%/coverage/%'`;
+
 const JS_FRAMEWORKS: ReadonlyArray<readonly [string, string]> = [
   ['next', 'Next.js'],
   ['nuxt', 'Nuxt'],
@@ -670,7 +698,7 @@ function directTestsForFile(db: Database.Database, fileId: number): string[] {
        LEFT JOIN symbols ts ON tgt.node_type = 'symbol' AND ts.id = tgt.ref_id
       WHERE (tgt.node_type = 'file' AND tgt.ref_id = ?)
          OR (tgt.node_type = 'symbol' AND ts.file_id = ?)
-      ORDER BY tf.path ASC LIMIT 10`,
+      ORDER BY tf.path ASC LIMIT 5`,
     fileId,
     fileId,
   ).map((row) => row.path);
@@ -685,15 +713,22 @@ function queryCandidates(db: Database.Database): CandidateFile[] {
     symbols: number;
   }> = [];
   const queries = [
-    `SELECT f.id, f.path, COALESCE(f.language, '') AS language, COALESCE(f.mtime_ms, 0) AS mtime_ms,
-            COUNT(s.id) AS symbols
-       FROM files f JOIN symbols s ON s.file_id = f.id
-      GROUP BY f.id, f.path, f.language, f.mtime_ms
-      ORDER BY COALESCE(f.mtime_ms, 0) DESC, f.indexed_at DESC, f.path ASC LIMIT 120`,
-    `SELECT f.id, f.path, COALESCE(f.language, '') AS language, COALESCE(f.mtime_ms, 0) AS mtime_ms,
-            0 AS symbols
-       FROM files f
-      ORDER BY COALESCE(f.mtime_ms, 0) DESC, f.indexed_at DESC, f.path ASC LIMIT 120`,
+    `SELECT id, path, language, mtime_ms, symbols FROM (
+       SELECT f.id AS id, f.path AS path, COALESCE(f.language, '') AS language,
+              COALESCE(f.mtime_ms, 0) AS mtime_ms, COUNT(s.id) AS symbols,
+              f.indexed_at AS indexed_at,
+              replace(lower(f.path), '\\', '/') AS norm
+         FROM files f JOIN symbols s ON s.file_id = f.id
+        GROUP BY f.id, f.path, f.language, f.mtime_ms, f.indexed_at
+     ) WHERE ${CANDIDATE_FILTER_SQL}
+     ORDER BY mtime_ms DESC, indexed_at DESC, path ASC LIMIT 120`,
+    `SELECT id, path, language, mtime_ms, 0 AS symbols FROM (
+       SELECT f.id AS id, f.path AS path, COALESCE(f.language, '') AS language,
+              COALESCE(f.mtime_ms, 0) AS mtime_ms, f.indexed_at AS indexed_at,
+              replace(lower(f.path), '\\', '/') AS norm
+         FROM files f
+     ) WHERE ${CANDIDATE_FILTER_SQL}
+     ORDER BY mtime_ms DESC, indexed_at DESC, path ASC LIMIT 120`,
   ];
   for (const sql of queries) {
     rows = allRows(db, sql);
@@ -721,6 +756,7 @@ function buildSuggestions(db: Database.Database | null): GuidePayload['suggest']
   for (const candidate of candidates) {
     const seen: string[] = [];
     for (const testPath of directTestsForFile(db, candidate.id)) {
+      if (candidate.tests.length >= MAX_SUGGESTED_TESTS) break;
       if (seen.includes(testPath)) continue;
       seen.push(testPath);
       candidate.tests.push({
@@ -729,6 +765,7 @@ function buildSuggestions(db: Database.Database | null): GuidePayload['suggest']
       });
     }
     for (const testPath of testFiles) {
+      if (candidate.tests.length >= MAX_SUGGESTED_TESTS) break;
       if (seen.includes(testPath) || testPath === candidate.path) continue;
       if (testMatchesSource(candidate.path, testPath)) {
         seen.push(testPath);
@@ -736,7 +773,6 @@ function buildSuggestions(db: Database.Database | null): GuidePayload['suggest']
           path: testPath,
           why: `filename matches ${candidate.path}`,
         });
-        if (candidate.tests.length >= 6) break;
       }
     }
     candidate.tests.sort((a, b) => a.path.localeCompare(b.path));
