@@ -7,7 +7,7 @@ noindex: true
 
 # Codex CLI integration
 
-trace-mcp works with Codex CLI through either the standard MCP config entry (`trace-mcp init`) or the self-contained plugin in [`.codex-plugin/`](../../.codex-plugin/README.md). The plugin adds routing hooks and skills on top of the `trace` MCP server.
+trace-mcp works with Codex CLI through either the standard MCP config entry (`trace-mcp init`) or the self-contained plugin in [`.codex-plugin/`](https://github.com/nikolai-vysotskyi/trace-mcp/blob/master/.codex-plugin/README.md). The plugin adds routing hooks and skills on top of the `trace` MCP server.
 
 Validated against **codex-cli 0.179.0** on macOS (2026-12-23). Codex changes its plugin/hook surface quickly; re-run the checks below after upgrading.
 
@@ -89,7 +89,7 @@ trace-mcp's shipped default is the `minimal` preset: **~29 tools, ~11.6K tokens 
 
 ### AGENTS.md guidance
 
-Codex plugin manifests expose skills, MCP servers, apps, and hooks — not persistent instructions — so Codex 0.179.0 does not auto-load an `AGENTS.md` from a plugin. The plugin's SessionStart hook still injects the compact reminder on every session. For persistent project or global rules, copy the block from [`.codex-plugin/AGENTS.md`](../../.codex-plugin/AGENTS.md) into `<project>/AGENTS.md` or `~/.codex/AGENTS.md`.
+Codex plugin manifests expose skills, MCP servers, apps, and hooks — not persistent instructions — so Codex 0.179.0 does not auto-load an `AGENTS.md` from a plugin. The plugin's SessionStart hook still injects the compact reminder on every session. For persistent project or global rules, copy the block from [`.codex-plugin/AGENTS.md`](https://github.com/nikolai-vysotskyi/trace-mcp/blob/master/.codex-plugin/AGENTS.md) into `<project>/AGENTS.md` or `~/.codex/AGENTS.md`.
 
 ## Codex hook contract (0.179.0)
 
