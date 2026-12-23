@@ -1,0 +1,219 @@
+---
+title: "OpenCode + trace-mcp: Plugin, MCP Setup and Tool Routing"
+description: "Install trace-mcp in OpenCode (v1 and v2): auto-registered MCP server with the minimal preset, native read/grep guard hooks, routing skill and compaction guidance."
+category: clients
+updated: 2026-12-23
+---
+
+# trace-mcp for OpenCode
+
+A real OpenCode integration in [`integrations/opencode/`](https://github.com/nikolai-vysotskyi/trace-mcp/tree/master/integrations/opencode) that:
+
+- **Registers the trace MCP server** as `trace` with the lean preset
+  (`trace-mcp serve --preset minimal`) — no manual config editing.
+- **Routes code exploration to trace tools** through an instructions file, a
+  `trace-mcp` skill, and two commands (`trace-context`, `trace-impact`).
+- **Guards native `read` / `grep` / `glob` / `list` / `bash` exploration** with
+  OpenCode plugin hooks: a short navigation streak (default 3 attempts in
+  5 minutes) or an immediate relationship question resolves to a block whose
+  message names the trace tool to call. `.env` reads are always routed to
+  `trace_get_env_vars`.
+- **Guides compaction** with routing guidance plus the live trace-mcp snapshot
+  when it is fresh (under 10 minutes).
+- **Installs, verifies and uninstalls** with a zero-dependency Node script that
+  supports both OpenCode 1.x and 2.x config formats.
+
+## Install
+
+Requires Node.js >= 22.18 (for type stripping and the installer) and
+`trace-mcp` on `PATH` (or pass `--bin <path>`).
+
+```bash
+# Global (default): ~/.config/opencode/opencode.json
+#                    + ~/.config/opencode/trace-mcp/{plugin,instructions,skills,commands}
+node integrations/opencode/scripts/install.mjs install
+
+# Project-local: <project>/opencode.json + <project>/.opencode/trace-mcp/
+node integrations/opencode/scripts/install.mjs install --project /path/to/repo
+
+# Preview / custom preset / absolute binary
+node integrations/opencode/scripts/install.mjs install --dry-run
+node integrations/opencode/scripts/install.mjs install --preset router --bin /abs/path/to/trace-mcp
+```
+
+The installer copies the integration into a self-contained directory and merges
+the config idempotently (keeping a one-time backup `opencode.json.trace-mcp.bak`).
+Other MCP servers, unrelated keys and an explicit user `--preset` are preserved.
+Re-running is a no-op.
+
+Verify without starting OpenCode:
+
+```bash
+node integrations/opencode/scripts/install.mjs verify
+node integrations/opencode/scripts/install.mjs verify --json
+node integrations/opencode/scripts/install.mjs verify --live   # also runs `opencode mcp/plugin list --standalone` + `debug config --standalone`
+```
+
+Reproduce the live check against a private server in a temp HOME (your config
+and background OpenCode service are never touched):
+
+```bash
+node integrations/opencode/scripts/live-verify.mjs --opencode /path/to/opencode
+```
+
+Uninstall:
+
+```bash
+node integrations/opencode/scripts/install.mjs uninstall
+```
+
+## What the installer writes
+
+Format is auto-detected (`--format auto`): OpenCode 2.x gets the native v2 shape;
+OpenCode 1.x or a config with `plugin` / flat `mcp.<name>` entries keeps the v1
+shape. Force with `--format v1|v2`.
+
+**OpenCode 2.x (`v2`)**
+
+```jsonc
+{
+  "mcp": {
+    "servers": {
+      "trace": {
+        "type": "local",
+        "command": ["trace-mcp", "serve", "--preset", "minimal"],
+        "disabled": false,
+        "codemode": false
+      }
+    }
+  },
+  "instructions": ["/Users/you/.config/opencode/trace-mcp/instructions/trace-mcp.md"],
+  "skills": ["/Users/you/.config/opencode/trace-mcp/skills"],
+  "plugins": [
+    {
+      "package": "/Users/you/.config/opencode/trace-mcp/plugin",
+      "options": { "preset": "minimal", "bin": "trace-mcp" }
+    }
+  ]
+}
+```
+
+**OpenCode 1.x (`v1`)**
+
+```jsonc
+{
+  "mcp": {
+    "trace": {
+      "type": "local",
+      "command": ["trace-mcp", "serve", "--preset", "minimal"],
+      "enabled": true
+    }
+  },
+  "instructions": ["/Users/you/.config/opencode/trace-mcp/instructions/trace-mcp.md"],
+  "skills": { "paths": ["/Users/you/.config/opencode/trace-mcp/skills"] },
+  "plugin": ["/Users/you/.config/opencode/trace-mcp/plugin/trace-mcp.ts"]
+}
+```
+
+Command files land in `~/.config/opencode/commands/` (or
+`<project>/.opencode/commands/`): `trace-context.md` and `trace-impact.md`.
+
+## Plugin behavior
+
+`plugin/trace-mcp.ts` exports a default object with both `server()` (classic v1
+hooks) and `setup(context)` (OpenCode 2.x `context.tool.hook`,
+`context.session.hook`, `context.event.subscribe`). Both adapters share
+`plugin/lib/engine.ts`.
+
+| Behavior | v1 hook | v2 hook |
+|---|---|---|
+| Config merge (v1 only; v2 config comes from the installer) | `config` | — |
+| Prompt analysis + streak reset | `chat.message` | `session.hook('prompt')` |
+| Guard before a tool runs | `tool.execute.before` | `tool.hook('execute.before')` |
+| Advisory warning appended to tool result | `tool.execute.after` | `tool.hook('execute.after')` |
+| System prompt routing hint + queued guidance | `experimental.chat.system.transform` | `session.hook('context')` |
+| Compaction guidance + live snapshot | `experimental.session.compacting` | `session.hook('compaction')` |
+| Session cleanup / post-compaction reminder | `event` | `event.subscribe(...)` |
+
+Trace tools record a consultation (and consulted files). Native
+`read`/`grep`/`glob`/`list`/`bash` stay allowed for non-code files, targeted
+reads (`offset`/`limit`), out-of-repo paths, and builds/tests/git status.
+Code exploration passes a short streak, then is blocked with a message naming
+the trace tool to call. `.env` access is always blocked. After repeated denials
+with no consultation the guard auto-degrades for 5 minutes.
+
+### Guard modes and environment variables
+
+| Variable | Effect |
+|---|---|
+| `TRACE_MCP_OPENCODE_GUARD=strict` (default) | Block native code exploration after the streak; the message returns to the model. |
+| `TRACE_MCP_OPENCODE_GUARD=advisory` (alias `coach`) | Never blocks; guidance is queued to the next system prompt and appended to the tool result. |
+| `TRACE_MCP_OPENCODE_GUARD=off` | Disable the guard entirely. |
+| `TRACE_MCP_PRESET=<name>` | Preset used when registering the MCP server (default `minimal`). |
+| `TRACE_MCP_BIN=<path>` | trace-mcp executable (default `trace-mcp`). |
+| `TRACE_MCP_SERVER_NAME=<name>` | OpenCode MCP server key (default `trace`). |
+| `TRACE_MCP_DATA_DIR=<path>` | trace-mcp state home for consultation markers and snapshots. |
+
+Plugin options can be passed in the v2 `plugins` object (`options`) or the v1
+`[path, options]` tuple: `preset`, `bin`, `serverName`, `guard`,
+`guardOptions` (`navigationMin`, `autoDegradeDenies`, `stateHintTurns`),
+`injectRoutingHint`, `injectFirstPromptHint`, `compactionGuidance`.
+
+## Verified evidence
+
+Measured on 2026-12-23 with `opencode v2.6.7` and `trace-mcp 3.48.1` in a
+throwaway HOME on a random port:
+
+- `opencode debug config --standalone` reads the installed
+  `opencode.json` (`mcp.servers.trace`, `plugins`, `skills`, `instructions`).
+- Server log after startup:
+  - `msg="loading plugin" ... entrypoint=file:///.../trace-mcp/plugin/trace-mcp.ts`
+  - `message="mcp connected" server=trace tools=28` — the `minimal` preset
+    registered 28 tools.
+- `GET /api/config` lists the installed document with `mcp.servers.trace`.
+- `GET /api/skill` lists `trace-mcp` with the copied `SKILL.md` path.
+- `GET /api/command` lists `trace-context` and `trace-impact`.
+- `GET /api/mcp/resource` lists trace-mcp resources (`project-communities`,
+  `project-dead-code`, `project-god-nodes`, ...).
+- Unit suite: **92 tests pass, 0 fail** via `node --test tests/*.test.ts`
+  (7 files: policy, guard, config, context, plugin/v1, v2, installer).
+
+## Known gaps and notes
+
+- **Hook execution against a live model is covered by unit tests only.** The
+  live check proves plugin loading, `setup(context)` registration, MCP
+  connection, skill/command discovery and resources; it does not drive a model
+  turn through OpenCode's provider (no model/provider is configured in the
+  isolated HOME).
+- **`/api/mcp` and `/api/plugin` returned empty `data: []`** in `opencode v2.6.7`
+  even while the log showed `mcp connected server=trace tools=28`, `/api/config`
+  listed the config, and `/api/mcp/resource` returned trace resources. Treat
+  those two list endpoints (and `opencode mcp list --standalone` /
+  `opencode plugin list --standalone`, which also report nothing in the
+  isolated HOME) as listing quirks in this build; verify via the log, config,
+  skill, command and resource endpoints.
+- **OpenCode's HTTP API is marked experimental** (`opencode HttpApi 0.0.1`).
+  Endpoint names and hook surfaces can change between OpenCode versions; the
+  plugin wraps hook registration and callback work in `try/catch` so a missing
+  or renamed hook does not break setup.
+- **v1 live run not repeated here.** The classic surface is unit-tested
+  (`tests/plugin.test.ts`), while the installed CLI available was 2.6.7.
+- **Installing both global and project scopes in the same project loads the
+  plugin twice** (one per config document). Pick one scope per project; the
+  hooks are idempotent.
+- The OpenCode skill references companion skills (`trace-mcp-refactoring`,
+  `trace-mcp-codemod`, `trace-mcp-pre-commit`) that live in the repository's
+  `skills/` directory and are not copied by this installer.
+
+## Files
+
+| Path | Purpose |
+|---|---|
+| `integrations/opencode/plugin/trace-mcp.ts` | Dual v1/v2 plugin entry |
+| `integrations/opencode/plugin/lib/{v1,v2,engine,guard,policy,context,config}.ts` | Hook wiring, guard, routing/compaction context, config merges |
+| `integrations/opencode/instructions/trace-mcp.md` | Routing instructions loaded via `instructions` |
+| `integrations/opencode/skills/trace-mcp/SKILL.md` | OpenCode skill |
+| `integrations/opencode/commands/trace-{context,impact}.md` | Slash commands |
+| `integrations/opencode/scripts/install.mjs` | Install / verify / uninstall |
+| `integrations/opencode/scripts/live-verify.mjs` | Isolated-HOME live verification |
+| `integrations/opencode/tests/*.test.ts` | Zero-dependency `node:test` suite |
