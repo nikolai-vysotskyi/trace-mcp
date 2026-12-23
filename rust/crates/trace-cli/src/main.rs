@@ -83,6 +83,8 @@ enum Commands {
     Consent(ConsentArgs),
     /// Show input tokens trace-mcp gave back to this install
     Savings(JsonOpt),
+    /// Read-only project guide: index health, languages, frameworks, recent edits/decisions, next steps
+    Guide(GuideArgs),
     /// Manage the trace-mcp background daemon (client commands)
     Daemon(DaemonArgs),
     /// Classify a .env-shaped file (template / managed / user-secret)
@@ -155,6 +157,22 @@ struct JsonOpt {
     /// Output as JSON
     #[arg(long)]
     json: bool,
+}
+
+#[derive(Args, Debug)]
+struct GuideArgs {
+    /// Project root (default: $TRACE_PROJECT_ROOT, detected project root, or current directory)
+    #[arg(long)]
+    root: Option<PathBuf>,
+    /// SQLite database path
+    #[arg(long)]
+    db: Option<PathBuf>,
+    /// Output the guide as JSON
+    #[arg(long)]
+    json: bool,
+    /// Output minified JSON (implies --json)
+    #[arg(long, alias = "compact-json")]
+    compact: bool,
 }
 
 #[derive(Args, Debug)]
@@ -742,6 +760,13 @@ fn run(cli: Cli) -> Result<i32> {
         }
         .map_err(trace_core::TraceError::InvalidInput),
         Commands::Savings(args) => Ok(commands::savings::run(&paths, args.json)),
+        Commands::Guide(args) => commands::guide::run(
+            &paths,
+            args.root,
+            args.db,
+            args.json || args.compact,
+            args.compact,
+        ),
         Commands::Daemon(args) => match args.command {
             DaemonCommands::Start { port } => {
                 commands::daemon::run_start(&paths, &port_str(port, &paths))
