@@ -434,3 +434,21 @@ pub fn is_used_intra_file(
     }
     false
 }
+
+/// Structured negative evidence for zero-result audit lookups (mirrors
+/// `buildNegativeEvidence` in `src/tools/shared/evidence.ts`). Keeps the
+/// compact snake_case shape of the index-negative payload so callers know the
+/// scan was exhaustive instead of retrying blindly.
+pub fn negative_evidence(store: &Store, verdict: &str, suggestion: &str) -> Value {
+    let conn = store.connection();
+    let indexed_files = count_query(conn, "SELECT COUNT(*) FROM files").unwrap_or(0);
+    let indexed_symbols = count_query(conn, "SELECT COUNT(*) FROM symbols").unwrap_or(0);
+    json!({
+        "scope": "full_index",
+        "indexed_files": indexed_files,
+        "indexed_symbols": indexed_symbols,
+        "query_expanded": false,
+        "verdict": verdict,
+        "suggestion": suggestion,
+    })
+}

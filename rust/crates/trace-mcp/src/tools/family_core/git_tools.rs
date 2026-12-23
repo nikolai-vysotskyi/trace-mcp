@@ -455,7 +455,7 @@ fn round2(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
 }
 
-const GIT_CHURN_METHODOLOGY: &str = r#"{"algorithm":"git_log_file_stats","signals":["commit count per file from git log --follow","unique author count per file","first-seen and last-modified timestamps"],"confidence_formula":"high — derived directly from git history, which is ground truth for change frequency. Volatility buckets: stable (≤1 commit/week), active (≤3), volatile (>3).","limitations":["requires git history; returns empty on non-git repos","file renames tracked via --follow but may break on complex rename chains","binary files counted but not semantically meaningful"]}"#;
+const GIT_CHURN_METHODOLOGY: &str = r#"{"algorithm":"git_log_file_stats","signals":["commit count per file from git log --name-only","unique author count per file","first-seen and last-modified timestamps"],"confidence_formula":"high — derived directly from git history, which is ground truth for change frequency. Volatility buckets: stable (≤1 commit/week), active (≤3), volatile (>3).","limitations":["requires git history; returns empty on non-git repos","file renames are not followed (git log runs without --follow) and may split history","binary files counted but not semantically meaningful"]}"#;
 
 const HOTSPOT_METHODOLOGY: &str = r#"{"algorithm":"tornhill_complexity_churn_hotspots","signals":["complexity: max cyclomatic complexity among symbols in the file","churn: number of git commits touching the file in the analysis window"],"confidence_formula":"score = max_cyclomatic × log(1 + commits). assessment buckets the score (≤3=low, ≤10=medium, >10=high). confidence_level counts signals that fired strongly (complexity > 10, commits > 5): 0=low, 1=medium, 2=multi_signal.","limitations":["heuristic triage ranking, not a validated risk metric — calibration (scripts/calibrate-health-metrics.mjs) shows churn correlates only moderately (Spearman ~0.3) with where bugs are later fixed","requires git history; falls back to complexity-only ranking when git is unavailable","max-per-file complexity is dominated by the single hottest function","analysis window is fixed by sinceDays — files outside the window are ignored","rename detection follows git defaults; aggressive renames may split history"]}"#;
 
@@ -484,7 +484,12 @@ fn call_get_git_churn(ctx: &ToolContext, args: &Value) -> Result<Value> {
     if !is_git_repo(&ctx.project_root) {
         return Ok(json!({
             "message": "No git history available or no matching files",
+            "results": [],
+            "total": 0,
             "_methodology": methodology_from(GIT_CHURN_METHODOLOGY),
+            "recommendations": [
+                "get_git_churn needs git history — initialise a repository or use get_complexity_report for complexity-only triage."
+            ],
         }));
     }
     let logs = collect_git_logs(&ctx.project_root, since_days);
@@ -520,12 +525,26 @@ fn call_get_git_churn(ctx: &ToolContext, args: &Value) -> Result<Value> {
             .as_i64()
             .unwrap_or(0)
             .cmp(&a["commits"].as_i64().unwrap_or(0))
+            .then_with(|| {
+                a["file"]
+                    .as_str()
+                    .unwrap_or("")
+                    .cmp(b["file"].as_str().unwrap_or(""))
+            })
     });
     results.truncate(limit as usize);
     if results.is_empty() {
+        let hint = if file_pattern.is_some() {
+            "No files matched file_pattern — widen the substring or remove the filter."
+        } else {
+            "No commits matched the since_days window — increase since_days or remove it to scan all history."
+        };
         return Ok(json!({
             "message": "No git history available or no matching files",
+            "results": [],
+            "total": 0,
             "_methodology": methodology_from(GIT_CHURN_METHODOLOGY),
+            "recommendations": [hint],
         }));
     }
     let total = results.len();
@@ -547,6 +566,9 @@ impl Tool for GetGitChurnTool {
     }
     fn call(&self, ctx: &ToolContext, args: &Value) -> Result<Value> {
         call_get_git_churn(ctx, args)
+    }
+    fn supports_toon(&self) -> bool {
+        true
     }
 }
 
@@ -666,6 +688,12 @@ pub(super) fn compute_hotspot_entries(
             .unwrap_or(0.0)
             .partial_cmp(&a["score"].as_f64().unwrap_or(0.0))
             .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| {
+                a["file"]
+                    .as_str()
+                    .unwrap_or("")
+                    .cmp(b["file"].as_str().unwrap_or(""))
+            })
     });
     entries.truncate(limit as usize);
     Ok(entries)
@@ -691,9 +719,13 @@ fn call_get_risk_hotspots(ctx: &ToolContext, args: &Value) -> Result<Value> {
         min_cyclomatic,
     )?;
     let mut warnings: Vec<String> = Vec::new();
+    let mut recommendations: Vec<String> = Vec::new();
     if !is_git_repo(&ctx.project_root) {
         warnings.push(
             "Git history unavailable. Falling back to complexity-only ranking; churn signal cannot fire, so all results are confidence_level=low.".into(),
+        );
+        recommendations.push(
+            "Initialise git history and re-run to add churn to the ranking, or use get_complexity_report for a complexity-only view.".into(),
         );
     }
     if results.is_empty() {
@@ -702,10 +734,16 @@ fn call_get_risk_hotspots(ctx: &ToolContext, args: &Value) -> Result<Value> {
             "message".into(),
             json!("No hotspots found (no complex files with git churn)"),
         );
+        payload.insert("hotspots".into(), json!([]));
+        payload.insert("total".into(), json!(0));
         payload.insert("_methodology".into(), methodology_from(HOTSPOT_METHODOLOGY));
         if !warnings.is_empty() {
             payload.insert("_warnings".into(), json!(warnings));
         }
+        recommendations.push(
+            "Lower min_cyclomatic or increase since_days to widen the hotspot search.".into(),
+        );
+        payload.insert("recommendations".into(), json!(recommendations));
         return Ok(Value::Object(payload));
     }
     let total = results.len();
@@ -714,6 +752,9 @@ fn call_get_risk_hotspots(ctx: &ToolContext, args: &Value) -> Result<Value> {
     out.insert("total".into(), json!(total));
     if !warnings.is_empty() {
         out.insert("_warnings".into(), json!(warnings));
+    }
+    if !recommendations.is_empty() {
+        out.insert("recommendations".into(), json!(recommendations));
     }
     Ok(Value::Object(out))
 }
@@ -733,6 +774,9 @@ impl Tool for GetRiskHotspotsTool {
     }
     fn call(&self, ctx: &ToolContext, args: &Value) -> Result<Value> {
         call_get_risk_hotspots(ctx, args)
+    }
+    fn supports_toon(&self) -> bool {
+        true
     }
 }
 
@@ -786,7 +830,8 @@ fn call_get_artifacts(ctx: &ToolContext, args: &Value) -> Result<Value> {
             "SELECT m.name, m.orm, m.collection_or_table, f.path, s.line_start \
              FROM orm_models m \
              LEFT JOIN files f ON m.file_id = f.id \
-             LEFT JOIN symbols s ON s.file_id = f.id AND s.name = m.name AND s.kind = 'class'",
+             LEFT JOIN symbols s ON s.file_id = f.id AND s.name = m.name AND s.kind = 'class' \
+             ORDER BY f.path, m.name, m.id",
         ) {
             if let Ok(rows) = stmt.query_map([], |row| {
                 Ok((
@@ -798,19 +843,25 @@ fn call_get_artifacts(ctx: &ToolContext, args: &Value) -> Result<Value> {
                 ))
             }) {
                 for row in rows.flatten() {
+                    let mut details = Map::new();
+                    details.insert("orm".into(), json!(row.1));
+                    if let Some(table) = row.2 {
+                        details.insert("table".into(), json!(table));
+                    }
                     artifacts.push(artifact(
                         "database",
                         "orm_model",
                         &row.0,
                         row.3.as_deref().unwrap_or(""),
                         row.4,
-                        Some(json!({ "orm": row.1, "table": row.2 })),
+                        Some(Value::Object(details)),
                     ));
                 }
             }
         }
         if let Ok(mut stmt) = conn.prepare(
-            "SELECT m.table_name, m.operation, f.path FROM migrations m LEFT JOIN files f ON m.file_id = f.id",
+            "SELECT m.table_name, m.operation, f.path FROM migrations m LEFT JOIN files f ON m.file_id = f.id \
+             ORDER BY f.path, m.table_name, m.operation, m.id",
         ) {
             if let Ok(rows) = stmt.query_map([], |row| {
                 Ok((
@@ -820,13 +871,20 @@ fn call_get_artifacts(ctx: &ToolContext, args: &Value) -> Result<Value> {
                 ))
             }) {
                 for row in rows.flatten() {
+                    let mut details = Map::new();
+                    if let Some(table) = &row.0 {
+                        details.insert("table".into(), json!(table));
+                    }
+                    if let Some(operation) = &row.1 {
+                        details.insert("operation".into(), json!(operation));
+                    }
                     artifacts.push(artifact(
                         "database",
                         "migration",
                         row.0.as_deref().unwrap_or("unknown"),
                         row.2.as_deref().unwrap_or(""),
                         None,
-                        Some(json!({ "table": row.0, "operation": row.1 })),
+                        (!details.is_empty()).then_some(Value::Object(details)),
                     ));
                 }
             }
@@ -837,7 +895,8 @@ fn call_get_artifacts(ctx: &ToolContext, args: &Value) -> Result<Value> {
         if let Ok(mut stmt) = conn.prepare(
             "SELECT r.uri, r.method, r.handler, r.middleware, f.path FROM routes r \
              LEFT JOIN files f ON r.file_id = f.id \
-             WHERE r.method NOT IN ('STORE','SLICE','DISPATCH','TASK','SIGNAL','EVENT','LISTENER','SUBSCRIBE')",
+             WHERE r.method NOT IN ('STORE','SLICE','DISPATCH','TASK','SIGNAL','EVENT','LISTENER','SUBSCRIBE') \
+             ORDER BY f.path, r.method, r.uri, r.id",
         ) {
             if let Ok(rows) = stmt.query_map([], |row| {
                 Ok((
@@ -852,7 +911,9 @@ fn call_get_artifacts(ctx: &ToolContext, args: &Value) -> Result<Value> {
                     let mut details = Map::new();
                     details.insert("method".into(), json!(row.1));
                     details.insert("uri".into(), json!(row.0));
-                    details.insert("handler".into(), json!(row.2));
+                    if let Some(handler) = row.2 {
+                        details.insert("handler".into(), json!(handler));
+                    }
                     if let Some(mw) = row.3 {
                         details.insert("middleware".into(), json!(mw));
                     }
@@ -875,7 +936,8 @@ fn call_get_artifacts(ctx: &ToolContext, args: &Value) -> Result<Value> {
             .prepare(
                 "SELECT s.name, s.metadata, f.path, s.line_start \
                  FROM symbols s JOIN files f ON s.file_id = f.id \
-                 WHERE s.metadata LIKE '%\"yamlKind\"%'",
+                 WHERE s.metadata LIKE '%\"yamlKind\"%' \
+                 ORDER BY f.path, s.line_start, s.name",
             )
             .map_err(TraceError::db)?;
         let rows: Vec<(String, Option<String>, String, Option<i64>)> = stmt
@@ -897,16 +959,20 @@ fn call_get_artifacts(ctx: &ToolContext, args: &Value) -> Result<Value> {
                 continue;
             }
             if include("api") && yaml_kind == "endpoint" {
+                let mut details = Map::new();
+                if let Some(method) = meta.get("method").filter(|v| !v.is_null()) {
+                    details.insert("method".into(), method.clone());
+                }
+                if let Some(path) = meta.get("path").filter(|v| !v.is_null()) {
+                    details.insert("path".into(), path.clone());
+                }
                 artifacts.push(artifact(
                     "api",
                     "openapi_endpoint",
                     &name,
                     &file,
                     line,
-                    Some(json!({
-                        "method": meta.get("method").cloned().unwrap_or(Value::Null),
-                        "path": meta.get("path").cloned().unwrap_or(Value::Null),
-                    })),
+                    (!details.is_empty()).then_some(Value::Object(details)),
                 ));
             }
             if include("api") && yaml_kind == "schema" {
@@ -932,24 +998,32 @@ fn call_get_artifacts(ctx: &ToolContext, args: &Value) -> Result<Value> {
                     "chartName",
                 ];
                 if infra_kinds.contains(&yaml_kind) {
+                    let details = meta.as_object().cloned().map(|mut map| {
+                        map.remove("yamlKind");
+                        Value::Object(map)
+                    });
                     artifacts.push(artifact(
                         "infra",
                         yaml_kind,
                         &name,
                         &file,
                         line,
-                        Some(meta.clone()),
+                        details.filter(|v| v.as_object().is_some_and(|m| !m.is_empty())),
                     ));
                 }
             }
             if include("ci") && matches!(yaml_kind, "job" | "step" | "stage") {
+                let details = meta.as_object().cloned().map(|mut map| {
+                    map.remove("yamlKind");
+                    Value::Object(map)
+                });
                 artifacts.push(artifact(
                     "ci",
                     yaml_kind,
                     &name,
                     &file,
                     line,
-                    Some(meta.clone()),
+                    details.filter(|v| v.as_object().is_some_and(|m| !m.is_empty())),
                 ));
             }
             if include("config") && yaml_kind == "envVar" {
@@ -958,13 +1032,17 @@ fn call_get_artifacts(ctx: &ToolContext, args: &Value) -> Result<Value> {
                     .and_then(Value::as_str)
                     .map(String::from)
                     .unwrap_or_else(|| name.clone());
+                let mut details = Map::new();
+                if let Some(service) = meta.get("service").filter(|v| !v.is_null()) {
+                    details.insert("service".into(), service.clone());
+                }
                 artifacts.push(artifact(
                     "config",
                     "compose_env",
                     &env_name,
                     &file,
                     line,
-                    Some(json!({ "service": meta.get("service").cloned().unwrap_or(Value::Null) })),
+                    (!details.is_empty()).then_some(Value::Object(details)),
                 ));
             }
         }
@@ -973,7 +1051,8 @@ fn call_get_artifacts(ctx: &ToolContext, args: &Value) -> Result<Value> {
     if include("config") {
         if let Ok(mut stmt) = conn.prepare(
             "SELECT ev.key, ev.value_type, ev.value_format, f.path \
-             FROM env_vars ev JOIN files f ON ev.file_id = f.id",
+             FROM env_vars ev JOIN files f ON ev.file_id = f.id \
+             ORDER BY f.path, ev.line, ev.key",
         ) {
             if let Ok(rows) = stmt.query_map([], |row| {
                 Ok((
@@ -984,13 +1063,18 @@ fn call_get_artifacts(ctx: &ToolContext, args: &Value) -> Result<Value> {
                 ))
             }) {
                 for row in rows.flatten() {
+                    let mut details = Map::new();
+                    details.insert("type".into(), json!(row.1));
+                    if let Some(format) = row.2 {
+                        details.insert("format".into(), json!(format));
+                    }
                     artifacts.push(artifact(
                         "config",
                         "env_var",
                         &row.0,
                         &row.3,
                         None,
-                        Some(json!({ "type": row.1, "format": row.2 })),
+                        Some(Value::Object(details)),
                     ));
                 }
             }
@@ -1006,7 +1090,9 @@ fn call_get_artifacts(ctx: &ToolContext, args: &Value) -> Result<Value> {
             name.contains(&q) || kind.contains(&q) || file.contains(&q)
         });
     }
+    let total_matched = artifacts.len();
     artifacts.truncate(limit as usize);
+    let truncated = artifacts.len() < total_matched;
 
     let mut summary: Map<String, Value> = Map::new();
     for a in &artifacts {
@@ -1017,7 +1103,16 @@ fn call_get_artifacts(ctx: &ToolContext, args: &Value) -> Result<Value> {
             }
         }
     }
-    Ok(json!({ "artifacts": artifacts, "summary": summary }))
+    if truncated {
+        Ok(json!({
+            "artifacts": artifacts,
+            "summary": summary,
+            "truncated": true,
+            "total_matching": total_matched,
+        }))
+    } else {
+        Ok(json!({ "artifacts": artifacts, "summary": summary }))
+    }
 }
 
 impl Tool for GetArtifactsTool {
@@ -1253,6 +1348,12 @@ fn call_plan_batch_change(ctx: &ToolContext, args: &Value) -> Result<Value> {
         }));
     }
 
+    affected_files.sort_by(|a, b| {
+        a["file"]
+            .as_str()
+            .unwrap_or("")
+            .cmp(b["file"].as_str().unwrap_or(""))
+    });
     let risk = if affected_files.len() > 20 {
         "high"
     } else if affected_files.len() > 5 {
@@ -1276,11 +1377,20 @@ fn call_plan_batch_change(ctx: &ToolContext, args: &Value) -> Result<Value> {
     if let Some(v) = to_version {
         out.insert("to_version".into(), json!(v));
     }
+    let affected_count = affected_files.len();
     out.insert("affected_files".into(), json!(affected_files));
-    out.insert("affected_count".into(), json!(affected_files.len()));
+    out.insert("affected_count".into(), json!(affected_count));
     out.insert("breaking_changes".into(), json!(breaking_changes));
     out.insert("pr_template".into(), json!(pr_template));
     out.insert("risk_level".into(), json!(risk));
+    if affected_count == 0 {
+        out.insert(
+            "recommendations".into(),
+            json!([
+                "No indexed files reference this package — confirm the package name, or run reindex after installing it so imports are indexed."
+            ]),
+        );
+    }
     Ok(Value::Object(out))
 }
 
@@ -1308,15 +1418,19 @@ pub struct GetComplexityReportTool;
 
 fn call_get_complexity_report(ctx: &ToolContext, args: &Value) -> Result<Value> {
     let args = require_object(args)?;
-    let file_path = optional_str(args, "file_path")?;
-    if let Some(p) = &file_path {
-        check_max_len(p, "file_path", 512)?;
-        if resolve_contained(&ctx.project_root, p).is_none() {
-            return Err(TraceError::InvalidInput(format!(
-                "path escapes project root: {p}"
-            )));
+    let file_path = match optional_str(args, "file_path")? {
+        Some(p) => {
+            check_max_len(&p, "file_path", 512)?;
+            let Some(abs) = resolve_contained(&ctx.project_root, &p) else {
+                return Err(TraceError::InvalidInput(format!(
+                    "path escapes project root: {p}. Pass a path relative to {} instead.",
+                    ctx.project_root.display()
+                )));
+            };
+            Some(relative_path(&ctx.project_root, &abs))
         }
-    }
+        None => None,
+    };
     let min_cyclomatic = optional_i64(args, "min_cyclomatic")?;
     if let Some(v) = min_cyclomatic {
         check_range(v, "min_cyclomatic", 1, 9_007_199_254_740_991)?;
@@ -1340,7 +1454,8 @@ fn call_get_complexity_report(ctx: &ToolContext, args: &Value) -> Result<Value> 
          s.cyclomatic, s.max_nesting, s.param_count \
          FROM symbols s JOIN files f ON s.file_id = f.id \
          WHERE s.cyclomatic IS NOT NULL AND s.cyclomatic >= ?1{} \
-         ORDER BY {sort_col} DESC LIMIT ?{}",
+         ORDER BY {sort_col} DESC, s.cyclomatic DESC, f.path ASC, s.line_start ASC, s.symbol_id ASC \
+         LIMIT ?{}",
         if file_path.is_some() {
             " AND f.path = ?2"
         } else {
@@ -1376,7 +1491,46 @@ fn call_get_complexity_report(ctx: &ToolContext, args: &Value) -> Result<Value> 
         }
     };
     let total = symbols.len();
-    Ok(json!({ "symbols": symbols, "total": total }))
+    let mut out = Map::new();
+    out.insert("symbols".into(), json!(symbols));
+    out.insert("total".into(), json!(total));
+    if total as i64 >= limit {
+        let count_sql = format!(
+            "SELECT COUNT(*) FROM symbols s JOIN files f ON s.file_id = f.id \
+             WHERE s.cyclomatic IS NOT NULL AND s.cyclomatic >= ?1{}",
+            if file_path.is_some() {
+                " AND f.path = ?2"
+            } else {
+                ""
+            }
+        );
+        let total_matching: i64 = match &file_path {
+            Some(path) => conn
+                .query_row(&count_sql, rusqlite::params![threshold, path], |row| {
+                    row.get(0)
+                })
+                .unwrap_or(total as i64),
+            None => conn
+                .query_row(&count_sql, rusqlite::params![threshold], |row| row.get(0))
+                .unwrap_or(total as i64),
+        };
+        if total_matching > total as i64 {
+            out.insert("truncated".into(), json!(true));
+            out.insert("total_matching".into(), json!(total_matching));
+        }
+    }
+    if total == 0 {
+        out.insert(
+            "recommendations".into(),
+            json!([
+                format!(
+                    "No symbols met the complexity threshold (min_cyclomatic={threshold}{}). Lower min_cyclomatic or omit it to widen the report.",
+                    if file_path.is_some() { ", file-scoped default=1" } else { ", project default=5" }
+                )
+            ]),
+        );
+    }
+    Ok(Value::Object(out))
 }
 
 impl Tool for GetComplexityReportTool {
@@ -1394,6 +1548,9 @@ impl Tool for GetComplexityReportTool {
     }
     fn call(&self, ctx: &ToolContext, args: &Value) -> Result<Value> {
         call_get_complexity_report(ctx, args)
+    }
+    fn supports_toon(&self) -> bool {
+        true
     }
 }
 
@@ -1417,6 +1574,10 @@ fn call_check_rename(ctx: &ToolContext, args: &Value) -> Result<Value> {
             "target_name": target_name,
             "safe": false,
             "conflicts": [],
+            "reason": "symbol_not_found",
+            "recommendations": [
+                "No indexed symbol matches symbol_id. Use search to resolve the correct symbol_id (format path/to/file.ts::Name#kind), then retry check_rename."
+            ],
         }));
     };
     let target_lower = target_name.to_ascii_lowercase();
@@ -1519,12 +1680,67 @@ fn call_check_rename(ctx: &ToolContext, args: &Value) -> Result<Value> {
     }
 
     let safe = conflicts.is_empty();
+    if safe {
+        return Ok(json!({
+            "symbol_id": symbol_id,
+            "current_name": symbol.name,
+            "target_name": target_name,
+            "safe": true,
+            "conflicts": conflicts,
+        }));
+    }
+    conflicts.sort_by(|a, b| {
+        let reason_rank = |r: &Value| match r.as_str().unwrap_or("") {
+            "same_file" => 0,
+            "importing_file" => 1,
+            _ => 2,
+        };
+        reason_rank(&a["reason"])
+            .cmp(&reason_rank(&b["reason"]))
+            .then_with(|| {
+                a["file"]
+                    .as_str()
+                    .unwrap_or("")
+                    .cmp(b["file"].as_str().unwrap_or(""))
+            })
+            .then_with(|| {
+                a["line"]
+                    .as_i64()
+                    .unwrap_or(i64::MAX)
+                    .cmp(&b["line"].as_i64().unwrap_or(i64::MAX))
+            })
+            .then_with(|| {
+                a["existing_symbol_id"]
+                    .as_str()
+                    .unwrap_or("")
+                    .cmp(b["existing_symbol_id"].as_str().unwrap_or(""))
+            })
+    });
+    let same_file = conflicts
+        .iter()
+        .filter(|c| c["reason"] == "same_file")
+        .count();
+    let importing_file = conflicts
+        .iter()
+        .filter(|c| c["reason"] == "importing_file")
+        .count();
     Ok(json!({
         "symbol_id": symbol_id,
         "current_name": symbol.name,
         "target_name": target_name,
-        "safe": safe,
+        "safe": false,
         "conflicts": conflicts,
+        "summary": {
+            "total": same_file + importing_file,
+            "same_file": same_file,
+            "importing_file": importing_file,
+        },
+        "recommendations": [
+            format!(
+                "Rename target collides with {} existing symbol(s) — pick a different target_name or resolve the listed conflicts first.",
+                same_file + importing_file
+            )
+        ],
     }))
 }
 

@@ -49,7 +49,7 @@ impl Tool for ScanSecurityTool {
     }
     fn call(&self, _ctx: &ToolContext, _args: &Value) -> Result<Value> {
         Err(TraceError::Unsupported(
-            "scan_security is not ported yet: the OWASP/CWE rule engine (src/tools/quality/security-scan.ts) is deferred to a follow-up work package".into(),
+            "scan_security is not ported yet: the OWASP/CWE rule engine (src/tools/quality/security-scan.ts) is deferred to a follow-up work package. Partial alternative: scan_code_smells (hardcoded_value category) flags hardcoded credentials and secrets.".into(),
         ))
     }
 }
@@ -71,7 +71,7 @@ impl Tool for DetectAstClonesTool {
     }
     fn call(&self, _ctx: &ToolContext, _args: &Value) -> Result<Value> {
         Err(TraceError::Unsupported(
-            "detect_ast_clones is not ported yet: AST subtree hashing over tree-sitter grammars is deferred to a follow-up work package".into(),
+            "detect_ast_clones is not ported yet: AST subtree hashing over tree-sitter grammars is deferred to a follow-up work package. Alternative: check_duplication (requires symbol_id or name) finds name/signature duplication.".into(),
         ))
     }
 }
@@ -93,7 +93,7 @@ impl Tool for TaintAnalysisTool {
     }
     fn call(&self, _ctx: &ToolContext, _args: &Value) -> Result<Value> {
         Err(TraceError::Unsupported(
-            "taint_analysis is not ported yet: intra-procedural source→sink data-flow analysis (src/tools/quality/taint-analysis.ts) is deferred to a follow-up work package".into(),
+            "taint_analysis is not ported yet: intra-procedural source→sink data-flow analysis (src/tools/quality/taint-analysis.ts) is deferred to a follow-up work package. Alternative: use get_call_graph / find_usages to trace data flow manually.".into(),
         ))
     }
 }
@@ -112,6 +112,15 @@ const ALL_ANTIPATTERN_CATEGORIES: &[&str] = &[
     "circular_dependency",
     "missing_index",
     "memory_leak",
+    "god_class",
+    "long_method",
+    "long_parameter_list",
+    "deep_nesting",
+];
+
+/// Categories advertised in the schema/methodology that have no detector in
+/// this Rust build yet (they need ORM association metadata or callSites).
+const IMPLEMENTED_ANTIPATTERN_CATEGORIES: &[&str] = &[
     "god_class",
     "long_method",
     "long_parameter_list",
@@ -263,7 +272,8 @@ fn detect_god_class(store: &Store, file_pattern: Option<&str>) -> Result<Vec<Val
             .prepare(
                 "SELECT s.id, s.name, s.kind, s.symbol_id, s.line_start, s.line_end, f.path \
                  FROM symbols s JOIN files f ON s.file_id = f.id \
-                 WHERE s.kind IN ('class','interface','struct','trait','module') AND f.gitignored = 0",
+                 WHERE s.kind IN ('class','interface','struct','trait','module') AND f.gitignored = 0 \
+                 ORDER BY f.path, s.line_start, s.id",
             )
             .map_err(TraceError::db)?;
         let rows: Vec<_> = stmt
@@ -356,7 +366,8 @@ fn detect_long_method(store: &Store, file_pattern: Option<&str>) -> Result<Vec<V
              FROM symbols s JOIN files f ON s.file_id = f.id \
              WHERE s.kind IN ('method','function','constructor') \
                AND s.line_start IS NOT NULL AND s.line_end IS NOT NULL \
-               AND (s.line_end - s.line_start) >= 60 AND f.gitignored = 0",
+               AND (s.line_end - s.line_start) >= 60 AND f.gitignored = 0 \
+             ORDER BY f.path, s.line_start, s.id",
         )
         .map_err(TraceError::db)?;
     let rows: Vec<(String, String, String, i64, i64, String)> = stmt
@@ -412,7 +423,8 @@ fn detect_long_parameter_list(store: &Store, file_pattern: Option<&str>) -> Resu
             "SELECT s.name, s.kind, s.symbol_id, s.line_start, s.signature, f.path \
              FROM symbols s JOIN files f ON s.file_id = f.id \
              WHERE s.kind IN ('method','function','constructor','arrow_function') \
-               AND s.signature IS NOT NULL AND f.gitignored = 0",
+               AND s.signature IS NOT NULL AND f.gitignored = 0 \
+             ORDER BY f.path, s.line_start, s.id",
         )
         .map_err(TraceError::db)?;
     let rows: Vec<(String, String, String, Option<i64>, String, String)> = stmt
@@ -471,7 +483,8 @@ fn detect_deep_nesting(
              FROM symbols s JOIN files f ON s.file_id = f.id \
              WHERE s.kind IN ('method','function') \
                AND s.line_start IS NOT NULL AND s.line_end IS NOT NULL \
-               AND (s.line_end - s.line_start) >= 10 AND f.gitignored = 0",
+               AND (s.line_end - s.line_start) >= 10 AND f.gitignored = 0 \
+             ORDER BY f.path, s.line_start, s.id",
         )
         .map_err(TraceError::db)?;
     let rows: Vec<(String, String, String, i64, i64, i64, i64, String, i64)> = stmt
@@ -545,13 +558,15 @@ fn detect_deep_nesting(
 fn call_detect_antipatterns(ctx: &ToolContext, args: &Value) -> Result<Value> {
     let args = require_object(args)?;
     let category_list = optional_str_array(args, "category")?;
+    let explicit_categories = category_list.as_ref().is_some_and(|l| !l.is_empty());
     let categories: Vec<String> = match category_list {
         Some(list) if !list.is_empty() => {
             let mut seen = HashSet::new();
             for c in &list {
                 if !ALL_ANTIPATTERN_CATEGORIES.contains(&c.as_str()) {
                     return Err(TraceError::InvalidInput(format!(
-                        "unknown antipattern category: {c}"
+                        "unknown antipattern category: {c}. Allowed values: {}",
+                        ALL_ANTIPATTERN_CATEGORIES.join(", ")
                     )));
                 }
                 seen.insert(c.clone());
@@ -578,7 +593,7 @@ fn call_detect_antipatterns(ctx: &ToolContext, args: &Value) -> Result<Value> {
     if let Some(fmt) = optional_enum(args, "output_format", &["json", "sarif"])? {
         if fmt == "sarif" {
             return Err(TraceError::Unsupported(
-                "detect_antipatterns output_format=\"sarif\" is not ported yet".into(),
+                "detect_antipatterns output_format=\"sarif\" is not ported yet; use output_format=\"json\" (default)".into(),
             ));
         }
     }
@@ -600,9 +615,14 @@ fn call_detect_antipatterns(ctx: &ToolContext, args: &Value) -> Result<Value> {
     let has = |name: &str| categories.iter().any(|c| c == name);
     let mut findings: Vec<Value> = Vec::new();
     let mut scope: Map<String, Value> = Map::new();
+    let unimplemented_requested: Vec<String> = categories
+        .iter()
+        .filter(|c| !IMPLEMENTED_ANTIPATTERN_CATEGORIES.contains(&c.as_str()))
+        .cloned()
+        .collect();
 
     for cat in &categories {
-        let scope_entry = match cat.as_str() {
+        let mut scope_entry = match cat.as_str() {
             "n_plus_one_risk"
             | "missing_eager_load"
             | "unbounded_query"
@@ -618,6 +638,11 @@ fn call_detect_antipatterns(ctx: &ToolContext, args: &Value) -> Result<Value> {
                 "files_scanned": symbol_file_count,
             }),
         };
+        if explicit_categories && !IMPLEMENTED_ANTIPATTERN_CATEGORIES.contains(&cat.as_str()) {
+            if let Some(obj) = scope_entry.as_object_mut() {
+                obj.insert("status".into(), json!("not_implemented"));
+            }
+        }
         scope.insert(cat.clone(), scope_entry);
     }
 
@@ -646,15 +671,35 @@ fn call_detect_antipatterns(ctx: &ToolContext, args: &Value) -> Result<Value> {
     findings.sort_by(|a, b| {
         let sa = severity_rank(a["severity"].as_str().unwrap_or("low"));
         let sb = severity_rank(b["severity"].as_str().unwrap_or("low"));
-        sa.cmp(&sb).then_with(|| {
-            b["confidence"]
-                .as_f64()
-                .unwrap_or(0.0)
-                .partial_cmp(&a["confidence"].as_f64().unwrap_or(0.0))
-                .unwrap_or(std::cmp::Ordering::Equal)
-        })
+        sa.cmp(&sb)
+            .then_with(|| {
+                b["confidence"]
+                    .as_f64()
+                    .unwrap_or(0.0)
+                    .partial_cmp(&a["confidence"].as_f64().unwrap_or(0.0))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .then_with(|| {
+                a["file"]
+                    .as_str()
+                    .unwrap_or("")
+                    .cmp(b["file"].as_str().unwrap_or(""))
+            })
+            .then_with(|| {
+                a["line"]
+                    .as_i64()
+                    .unwrap_or(0)
+                    .cmp(&b["line"].as_i64().unwrap_or(0))
+            })
+            .then_with(|| {
+                a["id"]
+                    .as_str()
+                    .unwrap_or("")
+                    .cmp(b["id"].as_str().unwrap_or(""))
+            })
     });
-    findings.truncate(limit.max(0) as usize);
+    let total_findings = findings.len() as i64;
+    let truncated = total_findings > limit.max(0);
 
     let mut summary = Map::new();
     for key in ["critical", "high", "medium", "low"] {
@@ -668,11 +713,17 @@ fn call_detect_antipatterns(ctx: &ToolContext, args: &Value) -> Result<Value> {
             }
         }
     }
+    findings.truncate(limit.max(0) as usize);
 
     let used_call_site_scope = has("event_listener_leak") || has("memory_leak");
     let used_symbol_scope =
         has("god_class") || has("long_method") || has("long_parameter_list") || has("deep_nesting");
-    let files_analyzed = if used_symbol_scope {
+    let any_implemented_requested = categories
+        .iter()
+        .any(|c| IMPLEMENTED_ANTIPATTERN_CATEGORIES.contains(&c.as_str()));
+    let files_analyzed = if explicit_categories && !any_implemented_requested {
+        0
+    } else if used_symbol_scope {
         symbol_file_count
     } else {
         orm_file_count
@@ -683,7 +734,7 @@ fn call_detect_antipatterns(ctx: &ToolContext, args: &Value) -> Result<Value> {
             }
     };
 
-    let methodology = json!({
+    let mut methodology = json!({
         "algorithm": "rule_based_static_graph_analysis",
         "signals": [
             "n_plus_one_risk: to-many associations (hasMany/belongsToMany/OneToMany) without eager-load hints, with evidence that the model is accessed from at least one handler/controller/resolver",
@@ -708,16 +759,61 @@ fn call_detect_antipatterns(ctx: &ToolContext, args: &Value) -> Result<Value> {
             "requires the relevant ORM/framework plugin to be active for that file"
         ]
     });
+    if explicit_categories {
+        if let Some(obj) = methodology.as_object_mut() {
+            if let Some(Value::Array(sigs)) = obj.get_mut("signals") {
+                sigs.retain(|s| {
+                    let text = s.as_str().unwrap_or("");
+                    let cat = text.split(':').next().unwrap_or("");
+                    categories.iter().any(|c| c == cat)
+                        && IMPLEMENTED_ANTIPATTERN_CATEGORIES.contains(&cat)
+                });
+            }
+            if let Some(Value::Array(lims)) = obj.get_mut("limitations") {
+                let mut new_lims: Vec<Value> = Vec::new();
+                if !unimplemented_requested.is_empty() {
+                    new_lims.push(json!(format!(
+                        "requested categories not implemented in this Rust build: {}",
+                        unimplemented_requested.join(", ")
+                    )));
+                }
+                new_lims.push(json!(
+                    "rules are static heuristics — runtime behavior may differ (cached queries, lazy proxies)"
+                ));
+                *lims = new_lims;
+            }
+        }
+    }
 
-    Ok(json!({
-        "findings": findings,
-        "summary": summary,
-        "models_analyzed": orm_model_count,
-        "files_analyzed": files_analyzed,
-        "scope_by_category": scope,
-        "categories_checked": categories,
-        "_methodology": methodology,
-    }))
+    let mut out = Map::new();
+    out.insert("findings".into(), json!(findings));
+    out.insert("summary".into(), json!(summary));
+    out.insert("models_analyzed".into(), json!(orm_model_count));
+    out.insert("files_analyzed".into(), json!(files_analyzed));
+    out.insert("scope_by_category".into(), json!(scope));
+    out.insert("categories_checked".into(), json!(categories));
+    out.insert("_methodology".into(), methodology);
+    if total_findings > 0 {
+        out.insert("total".into(), json!(total_findings));
+        if truncated {
+            out.insert("truncated".into(), json!(true));
+        }
+    }
+    if explicit_categories && !unimplemented_requested.is_empty() {
+        out.insert(
+            "unimplemented_categories".into(),
+            json!(unimplemented_requested),
+        );
+        out.insert(
+            "_warnings".into(),
+            json!([format!(
+                "Requested categories are not implemented in this build (no detector executed): {}. Implemented categories: {}.",
+                unimplemented_requested.join(", "),
+                IMPLEMENTED_ANTIPATTERN_CATEGORIES.join(", ")
+            )]),
+        );
+    }
+    Ok(Value::Object(out))
 }
 
 impl Tool for DetectAntipatternsTool {
@@ -1552,7 +1648,8 @@ fn call_scan_code_smells(ctx: &ToolContext, args: &Value) -> Result<Value> {
             for c in &list {
                 if !ALL_SMELL_CATEGORIES.contains(&c.as_str()) {
                     return Err(TraceError::InvalidInput(format!(
-                        "unknown code smell category: {c}"
+                        "unknown code smell category: {c}. Allowed values: {}",
+                        ALL_SMELL_CATEGORIES.join(", ")
                     )));
                 }
             }
@@ -1565,7 +1662,8 @@ fn call_scan_code_smells(ctx: &ToolContext, args: &Value) -> Result<Value> {
         check_max_len(s, "scope", 512)?;
         if resolve_contained(&ctx.project_root, s).is_none() {
             return Err(TraceError::InvalidInput(format!(
-                "path escapes project root: {s}"
+                "path escapes project root: {s}. Pass a path relative to {}",
+                ctx.project_root.display()
             )));
         }
     }
@@ -1589,9 +1687,9 @@ fn call_scan_code_smells(ctx: &ToolContext, args: &Value) -> Result<Value> {
         .map(|s| format!("{}%", s.trim_end_matches('/')));
     let files: Vec<(i64, String, Option<String>)> = {
         let sql = if scope_prefix.is_some() {
-            "SELECT id, path, language FROM files WHERE (status = 'ok' OR status IS NULL) AND path LIKE ?1"
+            "SELECT id, path, language FROM files WHERE (status = 'ok' OR status IS NULL) AND path LIKE ?1 ORDER BY path"
         } else {
-            "SELECT id, path, language FROM files WHERE status = 'ok' OR status IS NULL"
+            "SELECT id, path, language FROM files WHERE status = 'ok' OR status IS NULL ORDER BY path"
         };
         let mut stmt = conn.prepare(sql).map_err(TraceError::db)?;
         let map_row = |row: &rusqlite::Row<'_>| {
@@ -1722,13 +1820,6 @@ fn call_scan_code_smells(ctx: &ToolContext, args: &Value) -> Result<Value> {
                 if priority_rank(f["priority"].as_str().unwrap_or("low")) > threshold_rank {
                     continue;
                 }
-                if let Some(filter) = &tag_filter {
-                    if let Some(tag) = f["tag"].as_str() {
-                        if !filter.contains(&tag.to_ascii_uppercase()) {
-                            continue;
-                        }
-                    }
-                }
                 all_findings.push(f);
             }
         }
@@ -1750,6 +1841,18 @@ fn call_scan_code_smells(ctx: &ToolContext, args: &Value) -> Result<Value> {
                     .unwrap_or(0)
                     .cmp(&b["line"].as_i64().unwrap_or(0))
             })
+            .then_with(|| {
+                a["category"]
+                    .as_str()
+                    .unwrap_or("")
+                    .cmp(b["category"].as_str().unwrap_or(""))
+            })
+            .then_with(|| {
+                a["tag"]
+                    .as_str()
+                    .unwrap_or("")
+                    .cmp(b["tag"].as_str().unwrap_or(""))
+            })
     });
     let total = all_findings.len() as i64;
     let mut summary = Map::new();
@@ -1764,16 +1867,42 @@ fn call_scan_code_smells(ctx: &ToolContext, args: &Value) -> Result<Value> {
             }
         }
     }
+    let truncated = total > limit;
     let findings: Vec<Value> = all_findings
         .into_iter()
         .take(limit.max(0) as usize)
         .collect();
-    Ok(json!({
-        "files_scanned": scanned,
-        "findings": findings,
-        "summary": summary,
-        "total": total,
-    }))
+    let mut out = Map::new();
+    out.insert("files_scanned".into(), json!(scanned));
+    out.insert("findings".into(), json!(findings));
+    out.insert("summary".into(), json!(summary));
+    out.insert("total".into(), json!(total));
+    if truncated {
+        out.insert("truncated".into(), json!(true));
+    }
+    if total == 0 {
+        let mut cats: Vec<&str> = categories.iter().map(String::as_str).collect();
+        cats.sort_unstable();
+        let mut filters = vec![
+            format!("priority_threshold={priority_threshold}"),
+            format!("categories={}", cats.join(",")),
+            format!("include_tests={include_tests}"),
+        ];
+        if let Some(s) = &scope {
+            filters.push(format!("scope={s}"));
+        }
+        if tag_filter.is_some() {
+            filters.push("tags=<active>".into());
+        }
+        out.insert(
+            "hint".into(),
+            json!(format!(
+                "No code smells matched the active filters ({}). Widen priority_threshold, clear category/tags filters, or set include_tests=true.",
+                filters.join(", ")
+            )),
+        );
+    }
+    Ok(Value::Object(out))
 }
 
 impl Tool for ScanCodeSmellsTool {

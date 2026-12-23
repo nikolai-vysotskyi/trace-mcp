@@ -623,6 +623,7 @@ fn unsupported_languages(store: &Store) -> Result<Vec<String>> {
             }
         }
     }
+    out.sort();
     Ok(out)
 }
 
@@ -741,6 +742,16 @@ fn dead_exports(
     if truncated {
         out.insert("truncated".into(), json!(true));
     }
+    if total_dead == 0 {
+        out.insert(
+            "evidence".into(),
+            negative_evidence(
+                store,
+                "not_found",
+                "No dead exports detected — every exported symbol is imported, an entry point, or used intra-file.",
+            ),
+        );
+    }
     if !unsupported.is_empty() {
         out.insert("unsupported_languages".into(), json!(unsupported));
     }
@@ -854,6 +865,18 @@ fn multi_signal_dead_code(
                     .unwrap_or("")
                     .cmp(b["name"].as_str().unwrap_or(""))
             })
+            .then_with(|| {
+                a["file"]
+                    .as_str()
+                    .unwrap_or("")
+                    .cmp(b["file"].as_str().unwrap_or(""))
+            })
+            .then_with(|| {
+                a["symbol_id"]
+                    .as_str()
+                    .unwrap_or("")
+                    .cmp(b["symbol_id"].as_str().unwrap_or(""))
+            })
     });
 
     let mut warnings: Vec<String> = Vec::new();
@@ -886,7 +909,7 @@ fn multi_signal_dead_code(
     }
     if framework_skipped > 0 {
         warnings.push(format!(
-            "Framework-aware filter skipped {framework_skipped} symbol(s) carrying entry-point decorators/annotations (Spring stereotypes, NestJS @Injectable/@Controller, Laravel/Django route handlers, etc.). These are invoked by the framework runtime, not via import — counting them as dead is a known false-positive pattern. Pass detail_level metadata or expand FRAMEWORK_ENTRY_POINT_DECORATORS if a real entry point is being missed."
+            "Framework-aware filter skipped {framework_skipped} symbol(s) carrying entry-point decorators/annotations (Spring stereotypes, NestJS @Injectable/@Controller, Laravel/Django route handlers, etc.). These are invoked by the framework runtime, not via import — counting them as dead is a known false-positive pattern. See _methodology.limitations and FRAMEWORK_ENTRY_POINT_DECORATORS in src/tools/refactoring/dead-code.ts if a real entry point is being missed."
         ));
     }
     if entry_point_downgraded > 0 {
@@ -935,6 +958,25 @@ fn multi_signal_dead_code(
     out.insert("total_exports".into(), json!(exported.len()));
     out.insert("total_dead".into(), json!(total_dead));
     out.insert("threshold".into(), json!(threshold));
+    if total_dead > limit.max(0) as usize {
+        out.insert("truncated".into(), json!(true));
+    }
+    if total_dead == 0 {
+        out.insert(
+            "hint".into(),
+            json!(format!(
+                "No symbols met threshold={threshold}. Lower `threshold` (e.g. 0.5) to surface lower-confidence candidates, or try mode=\"reachability\"."
+            )),
+        );
+        out.insert(
+            "evidence".into(),
+            negative_evidence(
+                store,
+                "not_found",
+                "No exported symbols crossed the dead-code confidence threshold — they are imported, referenced, used intra-file, or downgraded entry points.",
+            ),
+        );
+    }
     out.insert("_methodology".into(), methodology);
     if !warnings.is_empty() {
         out.insert("_warnings".into(), json!(warnings));
@@ -1083,6 +1125,7 @@ fn reachability_dead_code(
             }
         }
     }
+    let mut unmatched_entry_points: Vec<String> = Vec::new();
     if let Some(manual) = entry_points {
         for ep in manual {
             let norm = ep.replace('\\', "/");
@@ -1094,6 +1137,8 @@ fn reachability_dead_code(
                 if matched_file_ids.insert(*id) {
                     bump("manual");
                 }
+            } else {
+                unmatched_entry_points.push(ep.clone());
             }
         }
     }
@@ -1174,6 +1219,7 @@ fn reachability_dead_code(
             worklist.push(file_node_id);
         }
     }
+    worklist.sort_unstable();
 
     let mut iterations = 0usize;
     while let Some(node_id) = worklist.pop() {
@@ -1183,7 +1229,8 @@ fn reachability_dead_code(
         }
         let mut stmt = match conn.prepare(
             "SELECT e.target_node_id, et.name FROM edges e \
-             JOIN edge_types et ON e.edge_type_id = et.id WHERE e.source_node_id = ?1",
+             JOIN edge_types et ON e.edge_type_id = et.id WHERE e.source_node_id = ?1 \
+             ORDER BY e.target_node_id, et.name",
         ) {
             Ok(s) => s,
             Err(_) => continue,
@@ -1242,12 +1289,19 @@ fn reachability_dead_code(
     dead.sort_by(|a, b| {
         let fa = a["file"].as_str().unwrap_or("");
         let fb = b["file"].as_str().unwrap_or("");
-        fa.cmp(fb).then_with(|| {
-            a["name"]
-                .as_str()
-                .unwrap_or("")
-                .cmp(b["name"].as_str().unwrap_or(""))
-        })
+        fa.cmp(fb)
+            .then_with(|| {
+                a["name"]
+                    .as_str()
+                    .unwrap_or("")
+                    .cmp(b["name"].as_str().unwrap_or(""))
+            })
+            .then_with(|| {
+                a["symbol_id"]
+                    .as_str()
+                    .unwrap_or("")
+                    .cmp(b["symbol_id"].as_str().unwrap_or(""))
+            })
     });
 
     let mut warnings: Vec<String> = Vec::new();
@@ -1255,6 +1309,23 @@ fn reachability_dead_code(
         warnings.push(
             "No entry points were detected. Reachability analysis is meaningless without entry points — every exported symbol will be reported as dead. Pass `entryPoints` explicitly or ensure tests/main/bin/routes exist.".into(),
         );
+    }
+    if !unmatched_entry_points.is_empty() {
+        let shown = unmatched_entry_points
+            .iter()
+            .take(5)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ");
+        let suffix = if unmatched_entry_points.len() > 5 {
+            format!(" (+{} more)", unmatched_entry_points.len() - 5)
+        } else {
+            String::new()
+        };
+        warnings.push(format!(
+            "{} entry_points value(s) did not match any indexed file: {shown}{suffix}. Use repo-relative paths as listed by get_project_map/search.",
+            unmatched_entry_points.len()
+        ));
     }
     if framework_skipped > 0 {
         warnings.push(format!(
@@ -1320,6 +1391,19 @@ fn reachability_dead_code(
         json!({ "total": total_entry_nodes, "sources": sources }),
     );
     out.insert("reached_symbols".into(), json!(reached_exported));
+    if total_dead > limit.max(0) as usize {
+        out.insert("truncated".into(), json!(true));
+    }
+    if total_dead == 0 {
+        out.insert(
+            "evidence".into(),
+            negative_evidence(
+                store,
+                "not_found",
+                "No dead code detected — every exported symbol is reachable from an entry point.",
+            ),
+        );
+    }
     out.insert("_methodology".into(), methodology);
     if !warnings.is_empty() {
         out.insert("_warnings".into(), json!(warnings));
@@ -1360,7 +1444,7 @@ fn call_get_dead_code(ctx: &ToolContext, args: &Value) -> Result<Value> {
         }
     }
 
-    match mode.as_str() {
+    let mut result = match mode.as_str() {
         "exports_only" => dead_exports(
             &ctx.store,
             &ctx.project_root,
@@ -1389,7 +1473,19 @@ fn call_get_dead_code(ctx: &ToolContext, args: &Value) -> Result<Value> {
                 &info.frameworks,
             )
         }
+    }?;
+    if entry_points.is_some() && mode != "reachability" {
+        if let Value::Object(ref mut map) = result {
+            let warning = "`entry_points` is only used in mode=\"reachability\"; it was ignored for this mode.".to_string();
+            match map.get_mut("_warnings") {
+                Some(Value::Array(arr)) => arr.push(json!(warning)),
+                _ => {
+                    map.insert("_warnings".into(), json!([warning]));
+                }
+            }
+        }
     }
+    Ok(result)
 }
 
 impl Tool for GetDeadCodeTool {

@@ -98,23 +98,31 @@ fn scan_dirs(root: &Path) -> Vec<PathBuf> {
     let Ok(entries) = fs::read_dir(root) else {
         return dirs;
     };
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
+    let mut top: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    top.sort();
+    for path in top {
+        let name = path
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
         if name.starts_with('.') || SKIP_DIRS.contains(&name.as_str()) {
             continue;
         }
-        let path = entry.path();
         if !path.is_dir() || path.is_symlink() {
             continue;
         }
         dirs.push(path.clone());
         if let Ok(children) = fs::read_dir(&path) {
-            for child in children.flatten() {
-                let cname = child.file_name().to_string_lossy().into_owned();
+            let mut kids: Vec<PathBuf> = children.flatten().map(|c| c.path()).collect();
+            kids.sort();
+            for cpath in kids {
+                let cname = cpath
+                    .file_name()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_default();
                 if cname.starts_with('.') || SKIP_DIRS.contains(&cname.as_str()) {
                     continue;
                 }
-                let cpath = child.path();
                 if cpath.is_dir() && !cpath.is_symlink() {
                     dirs.push(cpath);
                 }
