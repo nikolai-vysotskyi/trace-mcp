@@ -107,12 +107,28 @@ const SYMBOL_PATTERNS: Array<{ reason: RouteMatchReason; re: RegExp }> = [
   { reason: 'dotted_fqn', re: /^[a-zA-Z_$][\w$]*(\.[a-zA-Z_$][\w$]*)+$/ },
 ];
 
+const TRAILING_SYMBOL_KIND = /^[a-z][a-z0-9_]{0,31}$/;
+
 /**
- * Full symbol id shape (`lang:path:line:col:name`), checked without a regex so
- * hostile colon/slash runs cannot backtrack. Requires at least five segments,
- * a language token first and numeric line/column segments before the name.
+ * Recognize the two symbol-id shapes trace-mcp accepts, using linear string
+ * scans rather than backtracking regexes:
+ *
+ *  - native ids `<path>::<Name>#<kind>` (and nested `path::Parent::Name#kind`),
+ *    as built by `makeSymbolId` — e.g. `index.ts::App#class` at the repo root
+ *    has no slash or trailing extension once `#kind` is attached.
+ *  - external `lang:path:line:col:name` ids (at least five segments, a language
+ *    token first and numeric line/column segments before the name).
  */
 function looksLikeSymbolId(token: string): boolean {
+  const hash = token.lastIndexOf('#');
+  if (hash > 1 && hash < token.length - 1) {
+    const doubleColon = token.indexOf('::');
+    if (doubleColon > 0 && doubleColon + 2 < hash) {
+      const kind = token.slice(hash + 1);
+      const symbolPart = token.slice(doubleColon + 2, hash);
+      if (symbolPart.length > 0 && TRAILING_SYMBOL_KIND.test(kind)) return true;
+    }
+  }
   const parts = token.split(':');
   if (parts.length < 5) return false;
   const lang = parts[0] ?? '';

@@ -74,4 +74,13 @@ describe('routing quality — feeling-lucky lexical shapes', () => {
       reason: 'symbol_id',
     });
   });
+
+  it.each([
+    'index.ts::App#class',
+    'README.md::Overview#heading',
+    'src/auth/provider.ts::AuthProvider#class',
+    'src/a.ts::Foo::bar#method',
+  ])('recognizes native trace-mcp symbol id %s as lexical', (id) => {
+    expect(classifyQueryDetailed(id)).toEqual({ route: 'lexical', reason: 'symbol_id' });
+  });
 });
