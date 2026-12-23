@@ -30,10 +30,10 @@ function fullPayload(overrides: Partial<ProjectQualityPayload> = {}): ProjectQua
     activity: {
       total_calls: 42,
       task_runs: 10,
-      context_runs: 12,
+      context_runs: 22,
       error_calls: 2,
       error_rate: 0.05,
-      context_share_pct: 28.6,
+      context_share_pct: 52.4,
     },
     recent_runs: [
       {

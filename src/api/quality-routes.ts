@@ -355,20 +355,24 @@ function readQualityDb(
       }
     };
 
-    // last_indexed: registry value wins when non-empty, else SQL MAX(indexed_at).
-    const registryLastIndexed = entry?.lastIndexed;
-    if (typeof registryLastIndexed === 'string' && registryLastIndexed.trim().length > 0) {
-      lastIndexed = sqliteUtcToIso(registryLastIndexed) ?? registryLastIndexed;
-    } else {
-      try {
-        const row = database.prepare('SELECT MAX(indexed_at) AS t FROM files').get() as
-          | { t: string | null }
-          | undefined;
-        lastIndexed = sqliteUtcToIso(row?.t);
-      } catch {
-        lastIndexed = null;
-      }
+    // last_indexed: SQL MAX(indexed_at) wins — incremental indexFiles() paths
+    // (watcher, reindex-file) stamp files.indexed_at without updating the
+    // registry. Registry lastIndexed is only a fallback when SQL is null.
+    let sqlLastIndexed: string | null = null;
+    try {
+      const row = database.prepare('SELECT MAX(indexed_at) AS t FROM files').get() as
+        | { t: string | null }
+        | undefined;
+      sqlLastIndexed = sqliteUtcToIso(row?.t);
+    } catch {
+      sqlLastIndexed = null;
     }
+    const registryLastIndexed = entry?.lastIndexed;
+    const registryIso =
+      typeof registryLastIndexed === 'string' && registryLastIndexed.trim().length > 0
+        ? (sqliteUtcToIso(registryLastIndexed) ?? registryLastIndexed)
+        : null;
+    lastIndexed = sqlLastIndexed ?? registryIso;
 
     // files: status='ok' first, fall back to counting all rows.
     let files = 0;

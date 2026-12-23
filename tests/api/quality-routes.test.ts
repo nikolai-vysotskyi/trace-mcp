@@ -123,12 +123,12 @@ function seedProject(opts: SeedOpts = {}): SeededProject {
   return { projectRoot, dbPath, cleanup };
 }
 
-function seedMinimalDb(db: Db): void {
+function seedMinimalDb(db: Db, indexedAt = '2026-01-01 00:00:00'): void {
   db.pragma('foreign_keys = OFF');
   db.prepare(
     `INSERT INTO files (path, language, status, indexed_at, byte_length)
      VALUES (?, 'typescript', 'ok', ?, 100)`,
-  ).run('src/a.ts', '2026-01-01 00:00:00');
+  ).run('src/a.ts', indexedAt);
 }
 
 function seedQualityDb(db: Db): void {
@@ -639,8 +639,12 @@ describe('quality-routes — aggregation', () => {
 // ────────────────────────────────────────────────────────────────────────
 
 describe('quality-routes — quality metrics', () => {
-  it('files/symbols/edges/confidence/tiers/hotspots/truncated + SQL last_indexed fallback', () => {
-    seeded = seedProject({ withDb: true, lastIndexed: null, seedDb: seedQualityDb });
+  it('files/symbols/edges/confidence/tiers/hotspots/truncated + SQL last_indexed wins over registry', () => {
+    seeded = seedProject({
+      withDb: true,
+      lastIndexed: '2026-07-01T00:00:00.000Z',
+      seedDb: seedQualityDb,
+    });
     const nowQ = Date.parse('2026-06-01T13:34:56.000Z');
     const payload = buildProjectQuality(seeded.projectRoot, makeCtx().ctx, {
       now: nowQ,
@@ -729,10 +733,37 @@ describe('quality-routes — quality metrics', () => {
 // ────────────────────────────────────────────────────────────────────────
 
 describe('quality-routes — freshness', () => {
-  it('index_old when registry last_indexed is older than STALE_AFTER_MS', () => {
+  it('index_old when SQL MAX(indexed_at) is older than STALE_AFTER_MS even if registry is fresh', () => {
     const oldIso = '2025-01-01T00:00:00.000Z';
-    seeded = seedProject({ withDb: true, lastIndexed: oldIso, seedDb: seedMinimalDb });
     const nowF = Date.parse(oldIso) + 2 * STALE_AFTER_MS;
+    // Registry was stamped recently, but incremental indexing only touched
+    // files.indexed_at — SQL must win and still flag the index as old.
+    seeded = seedProject({
+      withDb: true,
+      lastIndexed: new Date(nowF - 1000).toISOString(),
+      seedDb: (db) => seedMinimalDb(db, '2025-01-01 00:00:00'),
+    });
+    const payload = buildProjectQuality(seeded.projectRoot, makeCtx().ctx, {
+      now: nowF,
+      savings: goodSavings(),
+      currentHeadSha: null,
+    });
+
+    expect(payload.quality?.last_indexed).toBe(oldIso);
+    expect(payload.freshness.last_indexed).toBe(oldIso);
+    expect(payload.freshness.age_ms).toBe(2 * STALE_AFTER_MS);
+    expect(payload.freshness.index_age_stale).toBe(true);
+    expect(payload.alerts.find((a) => a.code === 'index_old')).toMatchObject({
+      severity: 'warning',
+      value: 2 * STALE_AFTER_MS,
+      threshold: STALE_AFTER_MS,
+    });
+  });
+
+  it('falls back to registry last_indexed when SQL MAX(indexed_at) is null', () => {
+    const oldIso = '2025-01-01T00:00:00.000Z';
+    const nowF = Date.parse(oldIso) + 2 * STALE_AFTER_MS;
+    seeded = seedProject({ withDb: true, lastIndexed: oldIso });
     const payload = buildProjectQuality(seeded.projectRoot, makeCtx().ctx, {
       now: nowF,
       savings: goodSavings(),

@@ -762,9 +762,9 @@ function SavingsBlock({ payload }: { payload: ProjectQualityPayload }) {
 function EvidenceSection({ payload }: { payload: ProjectQualityPayload }) {
   const { t } = useTranslation('quality');
   const ev = payload.evidence;
-  // The evidence block carries no run total of its own: context/task runs
-  // are the task plus context families from the activity block.
-  const totalRuns = payload.activity.task_runs + payload.activity.context_runs;
+  // The evidence block carries no run total of its own: activity.context_runs
+  // is already the combined task + context run count from the daemon.
+  const totalRuns = payload.activity.context_runs;
   const q = payload.quality;
   const evidenceRate = percentFromRate(ev.evidence_rate);
   return (
