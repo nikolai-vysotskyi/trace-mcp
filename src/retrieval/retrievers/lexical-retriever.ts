@@ -12,8 +12,8 @@
  *   - getAnswer    → trim to top-K (default 20)
  */
 import type { FtsFilters, FtsResult } from '../../db/fts.js';
-import { searchFts } from '../../db/fts.js';
 import type { Store } from '../../db/store.js';
+import { searchFtsExpanded } from '../expanded-fts.js';
 import type { BaseRetriever, RetrievedItem, RetrieverContext } from '../types.js';
 
 /** Input shape for the lexical retriever. */
@@ -26,6 +26,12 @@ export interface LexicalQuery {
   limit?: number;
   /** Pagination offset for FTS. Default 0. */
   offset?: number;
+  /**
+   * Recall-oriented fallback: when the exact FTS query returns zero rows,
+   * probe per-term prefix expansions and fuse them. Default true; set false
+   * for strict exact-only matching. Never affects queries that already match.
+   */
+  expand?: boolean;
 }
 
 /** Output: scored FTS hit. */
@@ -37,6 +43,7 @@ interface LexicalCtx {
   filters?: FtsFilters;
   limit: number;
   offset: number;
+  expand: boolean;
 }
 
 /** Default top-K. Mirrors `searchFts`'s own default. */
@@ -45,17 +52,24 @@ const DEFAULT_LIMIT = 20;
 export class LexicalRetriever implements BaseRetriever<LexicalQuery, LexicalResult> {
   readonly name = 'lexical';
 
+  // Captured by `getContext`, consumed by `getAnswer` (protocol getAnswer has
+  // no context parameter). Mirrors SemanticRetriever's pattern.
+  private lastLimit = DEFAULT_LIMIT;
+
   constructor(private readonly store: Store) {}
 
   async getContext(query: LexicalQuery): Promise<RetrieverContext<LexicalCtx>> {
     const text = (query.text ?? '').trim();
+    const limit = query.limit ?? DEFAULT_LIMIT;
+    this.lastLimit = limit;
     return {
       query,
       data: {
         text,
         filters: query.filters,
-        limit: query.limit ?? DEFAULT_LIMIT,
+        limit,
         offset: query.offset ?? 0,
+        expand: query.expand ?? true,
       },
     };
   }
@@ -65,8 +79,19 @@ export class LexicalRetriever implements BaseRetriever<LexicalQuery, LexicalResu
     if (!ctx.text) return [];
 
     // Delegate to the existing FTS path. We fetch `limit + offset` rows so
-    // `getAnswer` can slice without re-querying.
-    const rows = searchFts(this.store.db, ctx.text, ctx.limit + ctx.offset, 0, ctx.filters);
+    // `getAnswer` can slice without re-querying. When the exact query finds
+    // nothing, `searchFtsExpanded` runs bounded per-term prefix probes and
+    // fuses them; matching queries are returned byte-identically.
+    const rows = searchFtsExpanded(
+      this.store.db,
+      ctx.text,
+      ctx.limit + ctx.offset,
+      0,
+      ctx.filters,
+      {
+        expand: ctx.expand,
+      },
+    );
 
     // FTS5 bm25() returns negative scores (lower = better). Flip the sign
     // so callers get the trace-mcp convention "higher is better".
@@ -82,7 +107,7 @@ export class LexicalRetriever implements BaseRetriever<LexicalQuery, LexicalResu
     // Already sorted by bm25 (ascending rank == descending score). Just
     // cap to the requested top-K. Mirrors what every caller of searchFts
     // does today.
-    return results.slice(0, DEFAULT_LIMIT);
+    return results.slice(0, this.lastLimit);
   }
 }
 

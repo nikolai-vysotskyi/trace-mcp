@@ -22,6 +22,63 @@ export const RERANK_TOKENS_OVERHEAD = 32;
 /** Default cap on documents sent to the LLM per rerank call (GH#1442). */
 export const DEFAULT_RERANK_MAX_CANDIDATES = 100;
 
+/** Character budget for one rerank document — matches the reranker's own clip. */
+export const RERANK_DOCUMENT_MAX_CHARS = 200;
+
+export interface RerankDocumentInput {
+  kind?: string | null;
+  name?: string | null;
+  fqn?: string | null;
+  /** Symbol signature — the strongest evidence of what a symbol accepts/returns. */
+  signature?: string | null;
+  /** Stored summary text (natural-language evidence), if available. */
+  summary?: string | null;
+}
+
+/**
+ * Compose a compact, single-line evidence document for reranking.
+ *
+ * The old format was `[kind, fqn ?? name, name]`, which omitted the signature
+ * and summary entirely (so the reranker could not distinguish two same-named
+ * overloads with different parameter types) and repeated the name when `fqn`
+ * was null. New order: kind → fqn/name (name only when it adds information) →
+ * signature → summary, whitespace-collapsed and clipped to
+ * {@link RERANK_DOCUMENT_MAX_CHARS} so the prompt budget never grows.
+ */
+export function buildRerankDocumentText(
+  doc: RerankDocumentInput,
+  maxChars: number = RERANK_DOCUMENT_MAX_CHARS,
+): string {
+  const parts: string[] = [];
+  const kind = doc.kind?.trim();
+  if (kind) parts.push(kind);
+  const fqn = doc.fqn?.trim();
+  const name = doc.name?.trim();
+  if (fqn) {
+    parts.push(fqn);
+    // Only append the short name when the FQN doesn't already end with it.
+    if (
+      name &&
+      fqn !== name &&
+      !fqn.endsWith(`::${name}`) &&
+      !fqn.endsWith(`#${name}`) &&
+      !fqn.endsWith(`.${name}`) &&
+      !fqn.endsWith(`/${name}`)
+    ) {
+      parts.push(name);
+    }
+  } else if (name) {
+    parts.push(name);
+  }
+  const signature = doc.signature?.replace(/\s+/g, ' ').trim();
+  if (signature) parts.push(signature);
+  const summary = doc.summary?.replace(/\s+/g, ' ').trim();
+  if (summary) parts.push(summary);
+
+  const text = parts.join(' ').replace(/\s+/g, ' ').trim();
+  return text.length > maxChars ? text.slice(0, maxChars) : text;
+}
+
 /**
  * Effective output-token budget for `docCount` documents: the configured
  * floor, scaled up when the candidate list needs more room. Pure —

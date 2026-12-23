@@ -409,10 +409,28 @@ export class EmbeddingPipeline {
     if (signal?.aborted) return 0;
 
     const texts = unembedded.map((s) => buildEmbeddingText(s));
+    // Deduplicate identical texts inside the batch: overrides/re-exports and
+    // generated symbols often produce byte-identical embedding inputs, and
+    // paying the provider for the same text twice is pure token waste. Each
+    // symbol still maps back to its own vector slot and still goes through the
+    // stale-row check below with its original `texts[i]`.
+    const uniqueTexts: string[] = [];
+    const uniqueIndex = new Map<string, number>();
+    const slotForSymbol = new Array<number>(unembedded.length);
+    for (let i = 0; i < texts.length; i++) {
+      const text = texts[i]!;
+      let slot = uniqueIndex.get(text);
+      if (slot === undefined) {
+        slot = uniqueTexts.length;
+        uniqueTexts.push(text);
+        uniqueIndex.set(text, slot);
+      }
+      slotForSymbol[i] = slot;
+    }
     let indexed = 0;
 
     try {
-      const embeddings = await this.embeddingService.embedBatch(texts, undefined, signal);
+      const embeddings = await this.embeddingService.embedBatch(uniqueTexts, undefined, signal);
       // The provider answered — reachable, regardless of how many vectors came back.
       this.succeededThisProcess = true;
       // The provider round trip is async, so a reindex of the same file can
@@ -427,8 +445,9 @@ export class EmbeddingPipeline {
         'SELECT name, fqn, kind, signature, summary FROM symbols WHERE id = ?',
       );
       let skippedStale = 0;
-      for (let i = 0; i < embeddings.length; i++) {
-        if (embeddings[i].length === 0) continue;
+      for (let i = 0; i < unembedded.length; i++) {
+        const vector = embeddings[slotForSymbol[i]!];
+        if (!vector || vector.length === 0) continue;
         const row = current.get(unembedded[i].id) as
           | Parameters<typeof buildEmbeddingText>[0]
           | undefined;
@@ -437,7 +456,7 @@ export class EmbeddingPipeline {
           continue;
         }
         try {
-          this.vectorStore.insert(unembedded[i].id, embeddings[i]);
+          this.vectorStore.insert(unembedded[i].id, vector);
         } catch (e) {
           // Another connection (CLI, second pipeline on the same DB) can still
           // delete the row between the check and the INSERT.

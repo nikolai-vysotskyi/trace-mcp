@@ -3,8 +3,10 @@
  * Falls back to FTS5-only when AI is unavailable.
  */
 import type Database from 'better-sqlite3';
-import { type FtsResult, searchFts } from '../db/fts.js';
+import { type FtsResult } from '../db/fts.js';
+import { searchFtsExpanded } from '../retrieval/expanded-fts.js';
 import type { EmbeddingService, RerankerService, VectorStore } from './interfaces.js';
+import { buildRerankDocumentText } from './reranker.js';
 
 interface HybridSearchResult {
   symbolId: number;
@@ -58,7 +60,7 @@ export async function hybridSearch(
   // the caller will never see starves the real ones (TRA-985).
   const ftsResults = skipFts
     ? []
-    : searchFts(db, query, limit * 3, 0, { excludeModuleBodies: true });
+    : searchFtsExpanded(db, query, limit * 3, 0, { excludeModuleBodies: true });
 
   // Build FTS rank map: symbolId -> rank position (0-based)
   const ftsRanked = new Map<number, { rank: number; result: FtsResult }>();
@@ -86,6 +88,13 @@ export async function hybridSearch(
   // 3. Weighted RRF fusion. Each ranker contributes (weight × 1 / (k + rank)).
   // weight=0.5 for both reproduces the historical balanced fusion exactly (up to a constant).
   const allIds = new Set([...ftsRanked.keys(), ...vectorRanked.keys()]);
+
+  // Symbols that only the vector channel returned need their metadata. Fetch
+  // them in chunked IN queries instead of one SELECT per candidate (the
+  // previous N+1 query scaled with result count on every hybrid search).
+  const vectorOnlyIds = [...allIds].filter((id) => !ftsRanked.has(id));
+  const vectorOnlyRows = fetchSymbolRows(db, vectorOnlyIds);
+
   const fused: HybridSearchResult[] = [];
 
   for (const id of allIds) {
@@ -113,20 +122,8 @@ export async function hybridSearch(
         score,
       });
     } else {
-      // Symbol only in vector results — look up from DB
-      const row = db
-        .prepare('SELECT id, name, fqn, kind, file_id, symbol_id FROM symbols WHERE id = ?')
-        .get(id) as
-        | {
-            id: number;
-            name: string;
-            fqn: string | null;
-            kind: string;
-            file_id: number;
-            symbol_id: string;
-          }
-        | undefined;
-
+      // Symbol only in vector results — look up from the batch map
+      const row = vectorOnlyRows.get(id);
       if (row) {
         fused.push({
           symbolId: id,
@@ -148,15 +145,30 @@ export async function hybridSearch(
   if (reranker && fused.length > 1) {
     try {
       const candidates = fused.slice(0, limit * 2);
-      const docs = candidates.map((c) => ({
-        id: c.symbolId,
-        text: [c.kind, c.fqn ?? c.name, c.name].join(' '),
-      }));
+      // Evidence for the reranker: signature + summary let the model tell
+      // overloads apart and see return types; bounded to RERANK_DOCUMENT_MAX_CHARS.
+      const evidence = fetchRerankEvidence(
+        db,
+        candidates.map((c) => c.symbolId),
+      );
+      const docs = candidates.map((c) => {
+        const ev = evidence.get(c.symbolId);
+        return {
+          id: c.symbolId,
+          text: buildRerankDocumentText({
+            kind: c.kind,
+            name: c.name,
+            fqn: c.fqn,
+            signature: ev?.signature ?? null,
+            summary: ev?.summary ?? null,
+          }),
+        };
+      });
       const reranked = await reranker.rerank(query, docs, limit);
-      const _rerankedIds = new Map(reranked.map((r) => [r.id, r.score]));
+      const candidateById = new Map(candidates.map((c) => [c.symbolId, c]));
       const result: HybridSearchResult[] = [];
       for (const r of reranked) {
-        const original = candidates.find((c) => c.symbolId === r.id);
+        const original = candidateById.get(r.id);
         if (original) {
           result.push({ ...original, score: r.score });
         }
@@ -168,4 +180,63 @@ export async function hybridSearch(
   }
 
   return fused.slice(0, limit);
+}
+
+interface SymbolLookupRow {
+  id: number;
+  name: string;
+  fqn: string | null;
+  kind: string;
+  file_id: number;
+  symbol_id: string;
+}
+
+/** Batch symbol lookup by numeric id, chunked to SQLite's variable limit. */
+function fetchSymbolRows(
+  db: Database.Database,
+  ids: readonly number[],
+): Map<number, SymbolLookupRow> {
+  const out = new Map<number, SymbolLookupRow>();
+  const CHUNK = 900;
+  for (let i = 0; i < ids.length; i += CHUNK) {
+    const chunk = ids.slice(i, i + CHUNK);
+    if (chunk.length === 0) continue;
+    const placeholders = chunk.map(() => '?').join(',');
+    const rows = db
+      .prepare(
+        `SELECT id, name, fqn, kind, file_id, symbol_id FROM symbols WHERE id IN (${placeholders})`,
+      )
+      .all(...chunk) as SymbolLookupRow[];
+    for (const row of rows) out.set(row.id, row);
+  }
+  return out;
+}
+
+/** Fetch signature/summary evidence for reranker candidates in one batched query. */
+function fetchRerankEvidence(
+  db: Database.Database,
+  ids: readonly number[],
+): Map<number, { signature: string | null; summary: string | null }> {
+  const out = new Map<number, { signature: string | null; summary: string | null }>();
+  const CHUNK = 900;
+  for (let i = 0; i < ids.length; i += CHUNK) {
+    const chunk = ids.slice(i, i + CHUNK);
+    if (chunk.length === 0) continue;
+    const placeholders = chunk.map(() => '?').join(',');
+    try {
+      const rows = db
+        .prepare(`SELECT id, signature, summary FROM symbols WHERE id IN (${placeholders})`)
+        .all(...chunk) as Array<{
+        id: number;
+        signature: string | null;
+        summary: string | null;
+      }>;
+      for (const row of rows) {
+        out.set(row.id, { signature: row.signature, summary: row.summary });
+      }
+    } catch {
+      // Evidence enrichment is best-effort — reranking still runs on base fields.
+    }
+  }
+  return out;
 }
