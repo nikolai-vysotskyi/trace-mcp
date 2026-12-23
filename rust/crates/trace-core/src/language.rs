@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Nikolai Vysotskyi. MIT licensed; see LICENSE.
+
 use std::path::Path;
 
 /// Source language handled by a parser plugin.
@@ -46,15 +48,27 @@ impl Language {
     /// Detect a language from a file extension.
     pub fn from_path(path: &Path) -> Option<Self> {
         // Two-part extension wins over the final suffix (`.blade.php` must not
-        // be swallowed by the PHP plugin). Mirrors the intended longest-suffix
-        // lookup; note the TS registry's last-dot lookup resolves it to PHP.
+        // be swallowed by the PHP plugin). Compared as bytes so the common
+        // lowercase case never allocates a lowercased filename.
         if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-            if name.to_ascii_lowercase().ends_with(".blade.php") {
+            const BLADE_PHP: &[u8] = b".blade.php";
+            let bytes = name.as_bytes();
+            if bytes.len() >= BLADE_PHP.len()
+                && bytes[bytes.len() - BLADE_PHP.len()..].eq_ignore_ascii_case(BLADE_PHP)
+            {
                 return Some(Language::Blade);
             }
         }
-        let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-        match ext.as_str() {
+        let ext = path.extension()?.to_str()?;
+        if ext.bytes().any(|b| b.is_ascii_uppercase()) {
+            Self::from_extension_lower(&ext.to_ascii_lowercase())
+        } else {
+            Self::from_extension_lower(ext)
+        }
+    }
+
+    fn from_extension_lower(ext: &str) -> Option<Self> {
+        match ext {
             "ts" | "mts" | "cts" => Some(Language::TypeScript),
             "tsx" => Some(Language::Tsx),
             "js" | "mjs" | "cjs" => Some(Language::JavaScript),
@@ -94,7 +108,15 @@ impl Language {
 
     /// Parse a language name as stored in the DB or passed to tools.
     pub fn from_name(name: &str) -> Option<Self> {
-        match name.to_ascii_lowercase().as_str() {
+        if name.bytes().any(|b| b.is_ascii_uppercase()) {
+            Self::from_name_lower(&name.to_ascii_lowercase())
+        } else {
+            Self::from_name_lower(name)
+        }
+    }
+
+    fn from_name_lower(name: &str) -> Option<Self> {
+        match name {
             "typescript" | "ts" => Some(Language::TypeScript),
             "javascript" | "js" => Some(Language::JavaScript),
             "tsx" => Some(Language::Tsx),
@@ -248,6 +270,24 @@ impl std::fmt::Display for Language {
     }
 }
 
+impl std::str::FromStr for Language {
+    type Err = crate::TraceError;
+
+    /// Case-insensitive parse with an actionable error listing accepted names.
+    fn from_str(value: &str) -> crate::Result<Self> {
+        Self::from_name(value).ok_or_else(|| {
+            let accepted = Self::all()
+                .iter()
+                .map(|language| language.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            crate::TraceError::invalid_input(format!(
+                "unknown language '{value}' (expected one of: {accepted})"
+            ))
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -296,5 +336,74 @@ mod tests {
         assert_eq!(Language::from_name("c++"), Some(Language::Cpp));
         assert_eq!(Language::Rust.as_str(), "rust");
         assert_eq!(Language::from_name("rust"), Some(Language::Rust));
+        // Case-insensitive aliases, no allocation for already-lowercase input.
+        assert_eq!(
+            Language::from_name("TypeScript"),
+            Some(Language::TypeScript)
+        );
+        assert_eq!(Language::from_name("C#"), Some(Language::CSharp));
+        assert_eq!(Language::from_name("unknown"), None);
+    }
+
+    #[test]
+    fn every_language_round_trips_name_and_extension_registry() {
+        use std::collections::HashSet;
+
+        let mut seen_extensions = HashSet::new();
+        for &language in Language::all() {
+            let name = language.as_str();
+            assert_eq!(Language::from_name(name), Some(language), "name {name}");
+            assert_eq!(
+                name.parse::<Language>().unwrap(),
+                language,
+                "FromStr {name}"
+            );
+            assert_eq!(language.to_string(), name);
+            for ext in language.extensions() {
+                assert!(
+                    seen_extensions.insert(ext.to_ascii_lowercase()),
+                    "extension {ext} registered for more than one language"
+                );
+                let path = Path::new("dir/file").with_extension(ext);
+                assert_eq!(
+                    Language::from_path(&path),
+                    Some(language),
+                    "extension {ext} of {name} ({})",
+                    path.display()
+                );
+                // Uppercase/mixed-case paths follow the same registry.
+                let upper = Path::new("dir/file").with_extension(ext.to_ascii_uppercase());
+                assert_eq!(
+                    Language::from_path(&upper),
+                    Some(language),
+                    "uppercase extension {ext} of {name}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn blade_php_suffix_wins_and_parses_from_str_error_is_actionable() {
+        assert_eq!(
+            Language::from_path(Path::new("resources/views/home.blade.php")),
+            Some(Language::Blade)
+        );
+        assert_eq!(
+            Language::from_path(Path::new("resources/views/HOME.BLADE.PHP")),
+            Some(Language::Blade)
+        );
+        assert_eq!(
+            Language::from_path(Path::new("app/Models/User.php")),
+            Some(Language::Php)
+        );
+
+        let err = "nope".parse::<Language>().expect_err("unknown language");
+        assert_eq!(err.code(), "invalid_input");
+        let message = err.to_string();
+        assert!(message.contains("unknown language 'nope'"), "{message}");
+        assert!(
+            message.contains("rust"),
+            "error should list accepted names: {message}"
+        );
     }
 }
