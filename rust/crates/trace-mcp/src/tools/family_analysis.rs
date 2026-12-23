@@ -56,6 +56,20 @@ impl Tool for FamilyTool {
         serde_json::from_str(self.schema).expect("valid F3 input schema JSON")
     }
 
+    /// Tools whose input schema advertises `output_format: "toon"` get the
+    /// server-side tabular encoding (30-60% token savings) instead of paying
+    /// for JSON punctuation on every row.
+    fn supports_toon(&self) -> bool {
+        matches!(
+            self.name,
+            "get_untested_symbols"
+                | "get_coupling"
+                | "get_pagerank"
+                | "get_refactor_candidates"
+                | "get_changed_symbols"
+        )
+    }
+
     fn call(&self, ctx: &ToolContext, args: &Value) -> Result<Value> {
         let empty = Map::new();
         let map = match args {
@@ -293,6 +307,123 @@ fn strip_nulls(value: &mut Value) {
 fn round_to(value: f64, decimals: u32) -> f64 {
     let factor = 10f64.powi(decimals as i32);
     (value * factor).round() / factor
+}
+
+// ── Content-quality helpers ───────────────────────────────────────────────
+
+/// Rough token estimate used by compact-mode tests and budget decisions
+/// (≈ 4 characters per token, mirroring the audit_config heuristic).
+fn estimate_tokens(text: &str) -> usize {
+    (text.chars().count() + 3) / 4
+}
+
+/// Stable `file:line` citation with a graceful file-only fallback.
+fn evidence_at(file: &str, line: Option<i64>) -> String {
+    match line {
+        Some(line) if line > 0 => format!("{file}:{line}"),
+        _ => file.to_string(),
+    }
+}
+
+fn compact_requested(args: &Map<String, Value>) -> Result<bool> {
+    Ok(opt_bool(args, "compact")?.unwrap_or(false))
+}
+
+fn severity_rank(severity: &str) -> u8 {
+    match severity {
+        "critical" => 0,
+        "high" => 1,
+        "medium" => 2,
+        "low" => 3,
+        _ => 4,
+    }
+}
+
+#[derive(Debug, Clone)]
+struct CompactFinding {
+    evidence: String,
+    severity: &'static str,
+    confidence: f64,
+    finding: String,
+    recommendation: String,
+}
+
+impl CompactFinding {
+    fn into_value(self) -> Value {
+        json!({
+            "evidence": self.evidence,
+            "severity": self.severity,
+            "confidence": round_to(self.confidence, 2),
+            "finding": self.finding,
+            "recommendation": self.recommendation,
+        })
+    }
+}
+
+/// Sort, dedupe (by evidence+finding) and cap a list of findings. Returns the
+/// kept findings plus how many were dropped so callers can report truncation.
+fn finalize_findings(
+    mut findings: Vec<CompactFinding>,
+    max_items: usize,
+) -> (Vec<Value>, usize, usize) {
+    findings.sort_by(|a, b| {
+        severity_rank(a.severity)
+            .cmp(&severity_rank(b.severity))
+            .then_with(|| b.confidence.partial_cmp(&a.confidence).unwrap_or(std::cmp::Ordering::Equal))
+            .then_with(|| a.evidence.cmp(&b.evidence))
+            .then_with(|| a.finding.cmp(&b.finding))
+    });
+    let before_dedupe = findings.len();
+    let mut seen: HashSet<(String, String)> = HashSet::new();
+    findings.retain(|f| seen.insert((f.evidence.clone(), f.finding.clone())));
+    let deduped = before_dedupe - findings.len();
+    let total_after_dedupe = findings.len();
+    let kept: Vec<Value> = findings
+        .into_iter()
+        .take(max_items)
+        .map(CompactFinding::into_value)
+        .collect();
+    let truncated = total_after_dedupe.saturating_sub(kept.len());
+    (kept, deduped, truncated)
+}
+
+fn render_findings_markdown(title: &str, findings: &[Value], truncated: usize) -> String {
+    let mut out = format!("# {title}\n");
+    if findings.is_empty() {
+        out.push_str("\nNo findings.\n");
+        return out;
+    }
+    out.push('\n');
+    for f in findings {
+        out.push_str(&format!(
+            "- **{}** `{}` (confidence {}) — {}\n  - Next: {}\n",
+            f["severity"].as_str().unwrap_or("info"),
+            f["evidence"].as_str().unwrap_or(""),
+            f["confidence"],
+            f["finding"].as_str().unwrap_or(""),
+            f["recommendation"].as_str().unwrap_or("")
+        ));
+    }
+    if truncated > 0 {
+        out.push_str(&format!("\n_{truncated} more finding(s) omitted._\n"));
+    }
+    out
+}
+
+/// Compact pipe table for markdown output modes (one header line + one row per item).
+fn markdown_table(headers: &[&str], rows: &[Vec<String>]) -> String {
+    let mut out = String::new();
+    out.push_str("| ");
+    out.push_str(&headers.join(" | "));
+    out.push_str(" |\n| ");
+    out.push_str(&headers.iter().map(|_| "---").collect::<Vec<_>>().join(" | "));
+    out.push_str(" |\n");
+    for row in rows {
+        out.push_str("| ");
+        out.push_str(&row.join(" | "));
+        out.push_str(" |\n");
+    }
+    out
 }
 
 // ── Store data helpers ────────────────────────────────────────────────────
@@ -2091,9 +2222,9 @@ fn h_get_untested_symbols(
         .unwrap_or_else(|| "all_symbols".to_string());
     let level = optional_enum(args, "level", &["unreached", "imported_not_called", "all"])?
         .unwrap_or_else(|| "unreached".to_string());
-    if let Some(fmt) = optional_enum(args, "output_format", &["json", "markdown", "toon"])? {
-        let _ = fmt;
-    }
+    let output_format = optional_enum(args, "output_format", &["json", "markdown", "toon"])?
+        .unwrap_or_else(|| "json".to_string());
+    let compact = compact_requested(args)?;
 
     let symbols = load_symbols(&ctx.store)?;
     let like = file_pattern.as_deref().map(glob_to_sql_like);
@@ -2157,13 +2288,95 @@ fn h_get_untested_symbols(
             }
         }
         let total_untested = untested.len();
+        let limited: Vec<Value> = match max_results {
+            Some(max) => untested.into_iter().take(max).collect(),
+            None => untested,
+        };
+        let returned = limited.len();
+        if output_format == "markdown" {
+            let rows: Vec<Vec<String>> = limited
+                .iter()
+                .map(|u| {
+                    vec![
+                        evidence_at(
+                            u["file"].as_str().unwrap_or(""),
+                            u["line"].as_i64(),
+                        ),
+                        format!(
+                            "`{}` ({})",
+                            u["name"].as_str().unwrap_or(""),
+                            u["kind"].as_str().unwrap_or("")
+                        ),
+                        evidence_at(u["symbol_id"].as_str().unwrap_or(""), None),
+                    ]
+                })
+                .collect();
+            let mut md = format!(
+                "# Untested exports ({scope})\n\n{total_untested} of {} exported symbols have no obvious test file partner.\n\n",
+                exported.len()
+            );
+            md.push_str(&markdown_table(&["at", "symbol", "next (get_tests_for)"], &rows));
+            if returned < total_untested {
+                md.push_str(&format!(
+                    "\n_{} more omitted; pass `max_results` or a narrower `file_pattern`._\n",
+                    total_untested - returned
+                ));
+            }
+            return Ok(json!({
+                "format": "markdown",
+                "content": md,
+                "total_exports": exported.len(),
+                "total_untested": total_untested,
+                "returned": returned
+            }));
+        }
         let mut payload = Map::new();
         if let Some(pattern) = file_pattern {
             payload.insert("file_pattern".into(), json!(pattern));
         }
-        payload.insert("untested".into(), Value::Array(untested));
+        if compact {
+            let findings: Vec<Value> = limited
+                .iter()
+                .map(|u| {
+                    json!({
+                        "evidence": evidence_at(u["file"].as_str().unwrap_or(""), u["line"].as_i64()),
+                        "symbol_id": u["symbol_id"],
+                        "name": u["name"],
+                        "kind": u["kind"],
+                        "severity": "medium",
+                        "confidence": 0.7,
+                        "recommendation": "Add or extend the test file for this export (get_tests_for)."
+                    })
+                })
+                .collect();
+            let total = findings.len();
+            payload.insert("untested".into(), Value::Array(findings));
+            payload.insert("total_exports".into(), json!(exported.len()));
+            payload.insert("total_untested".into(), json!(total_untested));
+            payload.insert("returned".into(), json!(returned));
+            if total_untested > returned {
+                payload.insert("truncated".into(), json!(true));
+                payload.insert("omitted".into(), json!(total_untested - returned));
+            }
+            payload.insert(
+                "summary".into(),
+                json!(format!(
+                    "{total_untested} untested export(s) across {} exported symbols",
+                    exported.len()
+                )),
+            );
+            let _ = total;
+            return Ok(Value::Object(payload));
+        }
+        payload.insert("untested".into(), Value::Array(limited));
         payload.insert("total_exports".into(), json!(exported.len()));
         payload.insert("total_untested".into(), json!(total_untested));
+        if max_results.is_some() {
+            payload.insert("returned".into(), json!(returned));
+            if total_untested > returned {
+                payload.insert("truncated".into(), json!(true));
+            }
+        }
         return Ok(Value::Object(payload));
     }
 
@@ -2364,6 +2577,118 @@ fn h_get_untested_symbols(
             .collect()
     };
     let total_untested = selected.len();
+    if output_format == "markdown" {
+        let cap = max_results.unwrap_or(50);
+        let rows: Vec<Vec<String>> = selected
+            .iter()
+            .take(cap)
+            .map(|u| {
+                vec![
+                    evidence_at(u["file"].as_str().unwrap_or(""), u["line"].as_i64()),
+                    format!(
+                        "`{}` ({})",
+                        u["name"].as_str().unwrap_or(""),
+                        u["kind"].as_str().unwrap_or("")
+                    ),
+                    u["level"].as_str().unwrap_or("").to_string(),
+                    "Add a test (get_tests_for)".to_string(),
+                ]
+            })
+            .collect();
+        let mut md = format!(
+            "# Untested symbols (level: {level})\n\n{total_untested} symbol(s) without relevant test coverage.\n\n"
+        );
+        md.push_str(&markdown_table(
+            &["at", "symbol", "tier", "next"],
+            &rows,
+        ));
+        if total_untested > rows.len() {
+            md.push_str(&format!(
+                "\n_{} more omitted; narrow with `file_pattern` or raise `max_results`._\n",
+                total_untested - rows.len()
+            ));
+        }
+        return Ok(json!({
+            "format": "markdown",
+            "content": md,
+            "level": level,
+            "total_symbols": candidates.len(),
+            "total_untested": total_untested,
+            "returned": rows.len(),
+            "by_level": { "unreached": unreached_count, "imported_not_called": imported_count }
+        }));
+    }
+    if compact {
+        let cap = max_results.unwrap_or(50);
+        let mut rows: Vec<(&str, Value)> = selected
+            .iter()
+            .take(cap)
+            .map(|u| {
+                let level_value = u["level"].as_str().unwrap_or("unreached");
+                let (severity, confidence) = if level_value == "unreached" {
+                    ("medium", 0.75)
+                } else {
+                    ("low", 0.5)
+                };
+                (
+                    u["file"].as_str().unwrap_or(""),
+                    json!({
+                        "evidence": evidence_at(u["file"].as_str().unwrap_or(""), u["line"].as_i64()),
+                        "symbol_id": u["symbol_id"],
+                        "name": u["name"],
+                        "kind": u["kind"],
+                        "level": level_value,
+                        "severity": severity,
+                        "confidence": confidence,
+                        "recommendation": "Add a focused test covering this symbol (get_tests_for), then re-run get_untested_symbols."
+                    }),
+                )
+            })
+            .collect();
+        rows.sort_by(|a, b| {
+            a.1["evidence"]
+                .as_str()
+                .unwrap_or("")
+                .cmp(b.1["evidence"].as_str().unwrap_or(""))
+                .then_with(|| a.1["symbol_id"].as_str().cmp(&b.1["symbol_id"].as_str()))
+        });
+        let rows: Vec<Value> = rows.into_iter().map(|(_, v)| v).collect();
+        let mut payload = Map::new();
+        if let Some(pattern) = file_pattern {
+            payload.insert("file_pattern".into(), json!(pattern));
+        }
+        payload.insert("level".into(), json!(level));
+        payload.insert("untested".into(), Value::Array(rows));
+        payload.insert("total_symbols".into(), json!(candidates.len()));
+        payload.insert("total_untested".into(), json!(total_untested));
+        payload.insert(
+            "by_level".into(),
+            json!({ "unreached": unreached_count, "imported_not_called": imported_count }),
+        );
+        payload.insert(
+            "summary".into(),
+            json!(format!(
+                "{total_untested} untested symbol(s) ({} unreached, {} imported-not-called) out of {} candidates",
+                unreached_count,
+                imported_count,
+                candidates.len()
+            )),
+        );
+        payload.insert("next_steps".into(), json!([
+            { "tool": "get_tests_for", "args": {}, "why": "Locate or add tests for the highest-severity rows first" }
+        ]));
+        let returned = payload
+            .get("untested")
+            .and_then(Value::as_array)
+            .map(Vec::len)
+            .unwrap_or(0);
+        payload.insert("returned".into(), json!(returned));
+        if total_untested > returned {
+            payload.insert("truncated".into(), json!(true));
+            payload.insert("omitted".into(), json!(total_untested - returned));
+        }
+        return Ok(Value::Object(payload));
+    }
     let limited: Vec<Value> = match max_results {
         Some(max) => selected.into_iter().take(max).collect(),
         None => selected,
@@ -2383,6 +2708,17 @@ fn h_get_untested_symbols(
             "imported_not_called": imported_count
         }),
     );
+    if let Some(max) = max_results {
+        let returned = payload
+            .get("untested")
+            .and_then(Value::as_array)
+            .map(Vec::len)
+            .unwrap_or(0);
+        payload.insert("returned".into(), json!(returned));
+        if total_untested > max {
+            payload.insert("truncated".into(), json!(true));
+        }
+    }
     Ok(Value::Object(payload))
 }
 
@@ -2553,7 +2889,8 @@ fn compute_untested_exports(
     Ok((untested, exported.len()))
 }
 
-fn h_self_audit(ctx: &ToolContext, _args: &Map<String, Value>, _name: &str) -> Result<Value> {
+fn h_self_audit(ctx: &ToolContext, args: &Map<String, Value>, _name: &str) -> Result<Value> {
+    let compact = compact_requested(args)?;
     let stats = ctx.store.stats()?;
     let (dead, total_exports) = compute_dead_exports(&ctx.store, None, None)?;
     let (untested, total_untested) = compute_untested_exports(&ctx.store, None)?;
@@ -2732,6 +3069,99 @@ fn h_self_audit(ctx: &ToolContext, _args: &Map<String, Value>, _name: &str) -> R
             })
         })
         .collect();
+
+    if compact {
+        let mut findings: Vec<CompactFinding> = Vec::new();
+        for d in dead.iter().take(10) {
+            findings.push(CompactFinding {
+                evidence: evidence_at(d["file"].as_str().unwrap_or(""), d["line"].as_i64()),
+                severity: "medium",
+                confidence: 0.7,
+                finding: format!(
+                    "Dead export `{}` is not imported anywhere",
+                    d["name"].as_str().unwrap_or("")
+                ),
+                recommendation: "Preview removal with remove_dead_code (dry_run) or use the export."
+                    .to_string(),
+            });
+        }
+        for u in untested.iter().take(10) {
+            findings.push(CompactFinding {
+                evidence: evidence_at(u["file"].as_str().unwrap_or(""), u["line"].as_i64()),
+                severity: "medium",
+                confidence: 0.65,
+                finding: format!(
+                    "Untested export `{}`",
+                    u["name"].as_str().unwrap_or("")
+                ),
+                recommendation: "Add a focused test (get_tests_for).".to_string(),
+            });
+        }
+        for cyc in cycles.iter().take(10) {
+            findings.push(CompactFinding {
+                evidence: evidence_at(cyc.first().map(String::as_str).unwrap_or(""), None),
+                severity: "high",
+                confidence: 0.85,
+                finding: format!("Circular import chain: {}", cyc.join(" → ")),
+                recommendation: "Break the cycle with an extracted interface/shared module."
+                    .to_string(),
+            });
+        }
+        for c in unstable.iter().take(10) {
+            findings.push(CompactFinding {
+                evidence: c.file.clone(),
+                severity: "medium",
+                confidence: 0.75,
+                finding: format!(
+                    "Unstable module (instability {}, {} afferent / {} efferent)",
+                    c.instability, c.ca, c.ce
+                ),
+                recommendation: "Reduce efferent imports or invert dependencies.".to_string(),
+            });
+        }
+        for (cc, sym) in complexities.iter().take(10) {
+            if *cc < 5 {
+                continue;
+            }
+            findings.push(CompactFinding {
+                evidence: evidence_at(&sym.file_path, sym.line_start),
+                severity: if *cc >= 15 { "high" } else { "medium" },
+                confidence: 0.8,
+                finding: format!("High cyclomatic complexity ({cc}) in `{}`", sym.name),
+                recommendation: "Split branches or extract helpers; run check_edit_safe first."
+                    .to_string(),
+            });
+        }
+        let (finding_values, deduped, truncated) = finalize_findings(findings, 20);
+        let mut compact_payload = Map::new();
+        compact_payload.insert("summary".into(), Value::Object(summary));
+        compact_payload.insert("findings".into(), Value::Array(finding_values));
+        compact_payload.insert(
+            "summary_text".into(),
+            json!(format!(
+                "{} finding(s) prioritized ({} duplicate(s) collapsed, {} omitted)",
+                compact_payload["findings"]
+                    .as_array()
+                    .map(Vec::len)
+                    .unwrap_or(0),
+                deduped,
+                truncated
+            )),
+        );
+        compact_payload.insert(
+            "next_steps".into(),
+            json!([
+                { "tool": "get_circular_imports", "why": "Break cycle chains first" },
+                { "tool": "remove_dead_code", "why": "Preview safe deletion for dead exports" },
+                { "tool": "get_untested_symbols", "why": "Plan tests for unreached exports" }
+            ]),
+        );
+        if truncated > 0 {
+            compact_payload.insert("truncated".into(), json!(true));
+            compact_payload.insert("omitted".into(), json!(truncated));
+        }
+        return Ok(Value::Object(compact_payload));
+    }
 
     Ok(json!({
         "summary": Value::Object(summary),
@@ -2967,24 +3397,141 @@ fn h_generate_insights_report(
         })
         .collect();
     let hotspots = compute_hotspots(ctx, top_n)?;
-    let (dead, _) = compute_dead_exports(&ctx.store, None, None)?;
+    let (dead, _) = compute_dead_exports(&ctx.store, Some(&ctx.project_root), None)?;
     let (untested, _) = compute_untested_exports(&ctx.store, None)?;
     let cycles = dependency_cycles(&ctx.store, false)?;
     let coupling = coupling_metrics(&ctx.store, &graph)?;
-    let unstable = coupling
+    let unstable_entries: Vec<&CouplingEntry> = coupling
         .iter()
         .filter(|c| c.assessment == "unstable")
-        .count();
+        .collect();
+    let unstable = unstable_entries.len();
     let dead_examples: Vec<Value> = dead
         .iter()
         .take(top_n)
-        .map(|d| json!({ "name": d["name"], "file": d["file"] }))
+        .map(|d| {
+            json!({
+                "name": d["name"],
+                "file": d["file"],
+                "line": d["line"],
+                "evidence": evidence_at(
+                    d["file"].as_str().unwrap_or(""),
+                    d["line"].as_i64()
+                )
+            })
+        })
         .collect();
     let untested_examples: Vec<Value> = untested
         .iter()
         .take(top_n)
-        .map(|u| json!({ "name": u["name"], "file": u["file"] }))
+        .map(|u| {
+            json!({
+                "name": u["name"],
+                "file": u["file"],
+                "line": u["line"],
+                "evidence": evidence_at(
+                    u["file"].as_str().unwrap_or(""),
+                    u["line"].as_i64()
+                )
+            })
+        })
         .collect();
+
+    // Prioritized, deduplicated, citation-backed findings (severity + confidence + next step).
+    let mut findings: Vec<CompactFinding> = Vec::new();
+    for d in dead.iter().take(top_n) {
+        findings.push(CompactFinding {
+            evidence: evidence_at(d["file"].as_str().unwrap_or(""), d["line"].as_i64()),
+            severity: "medium",
+            confidence: 0.7,
+            finding: format!(
+                "Dead export `{}` is not imported by any indexed module",
+                d["name"].as_str().unwrap_or("")
+            ),
+            recommendation: "Preview removal with remove_dead_code (dry_run) or wire the export into a real consumer."
+                .to_string(),
+        });
+    }
+    for u in untested.iter().take(top_n) {
+        findings.push(CompactFinding {
+            evidence: evidence_at(u["file"].as_str().unwrap_or(""), u["line"].as_i64()),
+            severity: "medium",
+            confidence: 0.65,
+            finding: format!("Untested export `{}`", u["name"].as_str().unwrap_or("")),
+            recommendation: "Add a focused test covering this export (get_tests_for).".to_string(),
+        });
+    }
+    for cyc in cycles.iter().take(top_n) {
+        let chain = cyc.join(" → ");
+        findings.push(CompactFinding {
+            evidence: evidence_at(cyc.first().map(String::as_str).unwrap_or(""), None),
+            severity: "high",
+            confidence: 0.85,
+            finding: format!("Circular import chain: {chain}"),
+            recommendation: "Break the cycle by extracting a shared interface/module; inspect full chains with get_circular_imports."
+                .to_string(),
+        });
+    }
+    for c in unstable_entries.iter().take(top_n) {
+        findings.push(CompactFinding {
+            evidence: c.file.clone(),
+            severity: "medium",
+            confidence: 0.75,
+            finding: format!(
+                "Unstable module (instability {}, {} afferent / {} efferent)",
+                c.instability, c.ca, c.ce
+            ),
+            recommendation: "Reduce efferent imports or invert dependencies; check get_coupling_trend to see if it is degrading."
+                .to_string(),
+        });
+    }
+    for h in hotspots.iter().take(top_n) {
+        let assessment = h["assessment"].as_str().unwrap_or("low");
+        let severity = match assessment {
+            "high" => "high",
+            "medium" => "medium",
+            _ => "low",
+        };
+        findings.push(CompactFinding {
+            evidence: h["file"].as_str().unwrap_or("").to_string(),
+            severity,
+            confidence: 0.65,
+            finding: format!(
+                "Risk hotspot score {} (max cyclomatic {}, {} commits)",
+                h["score"], h["max_cyclomatic"], h["commits"]
+            ),
+            recommendation: "Review before editing with check_edit_safe; consider extracting helpers from the most complex function."
+                .to_string(),
+        });
+    }
+    for b in bridges.iter().filter(|b| b["is_bridge"].as_bool().unwrap_or(false)) {
+        findings.push(CompactFinding {
+            evidence: format!(
+                "{} → {}",
+                b["source"].as_str().unwrap_or(""),
+                b["target"].as_str().unwrap_or("")
+            ),
+            severity: "high",
+            confidence: 0.7,
+            finding: format!(
+                "Architectural bridge edge (bottleneck score {})",
+                b["bottleneck_score"]
+            ),
+            recommendation: "Decouple the bridge via an interface or shared module before it becomes a single point of failure."
+                .to_string(),
+        });
+    }
+    let (finding_values, deduped, truncated) = finalize_findings(findings, (top_n * 4).min(20));
+    let recommendations: Vec<String> = finding_values
+        .iter()
+        .take(5)
+        .filter_map(|f| f["recommendation"].as_str().map(String::from))
+        .collect();
+    let next_steps = json!([
+        { "tool": "get_circular_imports", "why": "Break dependency cycles first — they amplify every other risk" },
+        { "tool": "check_edit_safe", "args": { "file_path": god_files.first().and_then(|g| g["file"].as_str()).unwrap_or("") }, "why": "Score edit safety on the most central file" },
+        { "tool": "get_untested_symbols", "why": "Prioritize tests for unreached exports" }
+    ]);
 
     let mut report = Map::new();
     report.insert("generated_at".into(), json!(display_timestamp(&ctx.store)));
@@ -3007,8 +3554,42 @@ fn h_generate_insights_report(
             "untested_examples": untested_examples
         }),
     );
+    report.insert("findings".into(), Value::Array(finding_values.clone()));
+    report.insert("recommendations".into(), json!(recommendations));
+    report.insert("next_steps".into(), next_steps.clone());
+    report.insert(
+        "summary".into(),
+        json!(format!(
+            "{} finding(s) prioritized ({} duplicate(s) collapsed{}): {} dead export(s), {} untested export(s), {} cycle(s), {} unstable module(s)",
+            finding_values.len(),
+            deduped,
+            if truncated > 0 {
+                format!(", {truncated} omitted")
+            } else {
+                String::new()
+            },
+            dead.len(),
+            untested.len(),
+            cycles.len(),
+            unstable
+        )),
+    );
     let mut value = Value::Object(report);
-    let markdown = render_insights_markdown(&value);
+    let mut markdown = render_insights_markdown(&value);
+    markdown.push_str("\n\n");
+    markdown.push_str(&render_findings_markdown(
+        "Prioritized findings",
+        &finding_values,
+        truncated,
+    ));
+    markdown.push_str("\n## Next steps\n");
+    for step in next_steps.as_array().cloned().unwrap_or_default() {
+        markdown.push_str(&format!(
+            "- `{}` — {}\n",
+            step["tool"].as_str().unwrap_or(""),
+            step["why"].as_str().unwrap_or("")
+        ));
+    }
     value
         .as_object_mut()
         .expect("object")
@@ -3026,16 +3607,107 @@ fn h_get_coupling(ctx: &ToolContext, args: &Map<String, Value>, _name: &str) -> 
         "assessment",
         &["stable", "neutral", "unstable", "isolated"],
     )?;
-    if let Some(fmt) = optional_enum(args, "output_format", &["json", "markdown", "toon"])? {
-        let _ = fmt;
-    }
+    let output_format = optional_enum(args, "output_format", &["json", "markdown", "toon"])?
+        .unwrap_or_else(|| "json".to_string());
+    let compact = compact_requested(args)?;
     let graph = build_file_graph(&ctx.store, true)?;
     let mut results = coupling_metrics(&ctx.store, &graph)?;
     if let Some(assessment) = assessment {
         results.retain(|r| r.assessment == assessment);
     }
+    let total_matching = results.len();
     if let Some(limit) = limit {
         results.truncate(limit);
+    }
+    if output_format == "markdown" {
+        let unstable = results.iter().filter(|c| c.assessment == "unstable").count();
+        let rows: Vec<Vec<String>> = results
+            .iter()
+            .map(|c| {
+                vec![
+                    format!("`{}`", c.file),
+                    c.assessment.clone(),
+                    format!("{}", c.instability),
+                    c.ca.to_string(),
+                    c.ce.to_string(),
+                    coupling_recommendation(&c.assessment).to_string(),
+                ]
+            })
+            .collect();
+        let mut md = format!(
+            "# Coupling: {} file(s) ({unstable} unstable)\n\n",
+            results.len()
+        );
+        md.push_str(&markdown_table(
+            &["file", "assessment", "instability", "ca", "ce", "next"],
+            &rows,
+        ));
+        if total_matching > results.len() {
+            md.push_str(&format!(
+                "\n_{} more file(s) omitted; pass `limit` or `assessment` to narrow._\n",
+                total_matching - results.len()
+            ));
+        }
+        return Ok(json!({
+            "format": "markdown",
+            "content": md,
+            "total": total_matching,
+            "returned": results.len(),
+            "truncated": total_matching > results.len()
+        }));
+    }
+    if compact {
+        let returned = results.len();
+        let mut items: Vec<Value> = results
+            .into_iter()
+            .map(|c| {
+                let (severity, confidence) = match c.assessment.as_str() {
+                    "unstable" => ("high", 0.85),
+                    "neutral" => ("low", 0.6),
+                    "isolated" => ("low", 0.5),
+                    _ => ("low", 0.9),
+                };
+                json!({
+                    "file": c.file,
+                    "assessment": c.assessment,
+                    "instability": c.instability,
+                    "ca": c.ca,
+                    "ce": c.ce,
+                    "severity": severity,
+                    "confidence": confidence,
+                    "recommendation": coupling_recommendation(&c.assessment)
+                })
+            })
+            .collect();
+        items.sort_by(|a, b| {
+            severity_rank(a["severity"].as_str().unwrap_or("low"))
+                .cmp(&severity_rank(b["severity"].as_str().unwrap_or("low")))
+                .then_with(|| {
+                    b["instability"]
+                        .as_f64()
+                        .unwrap_or(0.0)
+                        .partial_cmp(&a["instability"].as_f64().unwrap_or(0.0))
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+                .then_with(|| a["file"].as_str().cmp(&b["file"].as_str()))
+        });
+        let mut payload = Map::new();
+        payload.insert("total".into(), json!(total_matching));
+        payload.insert("returned".into(), json!(returned));
+        if total_matching > returned {
+            payload.insert("truncated".into(), json!(true));
+            payload.insert("omitted".into(), json!(total_matching - returned));
+        }
+        payload.insert("items".into(), Value::Array(items));
+        payload.insert(
+            "summary".into(),
+            json!(format!(
+                "{} file(s) analyzed; {} matching filter",
+                total_matching,
+                returned
+            )),
+        );
+        return Ok(Value::Object(payload));
     }
     let items: Vec<Value> = results
         .into_iter()
@@ -3053,13 +3725,70 @@ fn h_get_coupling(ctx: &ToolContext, args: &Map<String, Value>, _name: &str) -> 
     Ok(Value::Array(items))
 }
 
+fn coupling_recommendation(assessment: &str) -> &'static str {
+    match assessment {
+        "unstable" => "Reduce efferent imports (ce) or invert dependencies; this module changes frequently and is easy to break.",
+        "neutral" => "Monitor changes; keep new dependencies out unless clearly justified.",
+        "stable" => "Stable and heavily depended on — changes here have wide blast radius (get_change_impact).",
+        _ => "Isolated module; confirm it is still reachable or consider wiring/removing it.",
+    }
+}
+
 fn h_get_circular_imports(
     ctx: &ToolContext,
     args: &Map<String, Value>,
     _name: &str,
 ) -> Result<Value> {
     let include_tests = opt_bool(args, "include_tests")?.unwrap_or(false);
+    let compact = compact_requested(args)?;
     let cycles = dependency_cycles(&ctx.store, include_tests)?;
+    if compact {
+        let mut findings: Vec<CompactFinding> = cycles
+            .iter()
+            .map(|files| {
+                let chain = files.join(" → ");
+                CompactFinding {
+                    evidence: evidence_at(files.first().map(String::as_str).unwrap_or(""), None),
+                    severity: if files.len() >= 5 { "high" } else { "medium" },
+                    confidence: 0.85,
+                    finding: format!("Circular import chain ({} files): {chain}", files.len()),
+                    recommendation: "Break the cycle by extracting a shared interface/module, then verify with get_circular_imports."
+                        .to_string(),
+                }
+            })
+            .collect();
+        findings.sort_by(|a, b| a.evidence.cmp(&b.evidence).then_with(|| a.finding.cmp(&b.finding)));
+        let (finding_values, deduped, truncated) = finalize_findings(findings, 50);
+        let mut payload = Map::new();
+        payload.insert("total_cycles".into(), json!(cycles.len()));
+        payload.insert("findings".into(), Value::Array(finding_values));
+        payload.insert(
+            "summary".into(),
+            json!(format!(
+                "{} circular import chain(s) ({} duplicate(s) collapsed, {} omitted)",
+                cycles.len(),
+                deduped,
+                truncated
+            )),
+        );
+        payload.insert(
+            "next_steps".into(),
+            json!([
+                { "tool": "get_import_graph", "why": "Confirm which edge closes a cycle before refactoring" }
+            ]),
+        );
+        if truncated > 0 {
+            payload.insert("truncated".into(), json!(true));
+            payload.insert("omitted".into(), json!(truncated));
+        }
+        if cycles.is_empty() {
+            payload.insert(
+                "evidence".into(),
+                negative_evidence(&ctx.store, "get_circular_imports", "", "not_found")?,
+            );
+        }
+        return Ok(Value::Object(payload));
+    }
     let items: Vec<Value> = cycles
         .iter()
         .map(|files| {
@@ -3087,14 +3816,78 @@ fn h_get_pagerank(ctx: &ToolContext, args: &Map<String, Value>, _name: &str) -> 
         None => 50,
     };
     let include_markdown = opt_bool(args, "include_markdown")?.unwrap_or(false);
-    if let Some(fmt) = optional_enum(args, "output_format", &["json", "markdown", "toon"])? {
-        let _ = fmt;
-    }
+    let output_format = optional_enum(args, "output_format", &["json", "markdown", "toon"])?
+        .unwrap_or_else(|| "json".to_string());
+    let compact = compact_requested(args)?;
     let graph = build_file_graph(&ctx.store, true)?;
     let results = pagerank_results(&ctx.store, &graph, include_markdown)?;
+    let total = results.len();
+    let results: Vec<_> = results.into_iter().take(limit).collect();
+    if output_format == "markdown" {
+        let rows: Vec<Vec<String>> = results
+            .iter()
+            .enumerate()
+            .map(|(i, (file, _id, score, in_degree, out_degree))| {
+                vec![
+                    (i + 1).to_string(),
+                    format!("`{file}`"),
+                    format!("{score}"),
+                    in_degree.to_string(),
+                    out_degree.to_string(),
+                    "Central — check get_change_impact before changing".to_string(),
+                ]
+            })
+            .collect();
+        let mut md = format!("# PageRank: top {} of {total} file(s)\n\n", results.len());
+        md.push_str(&markdown_table(
+            &["#", "file", "score", "in", "out", "note"],
+            &rows,
+        ));
+        if total > results.len() {
+            md.push_str(&format!(
+                "\n_{} more file(s) omitted; raise `limit` or filter with include_markdown._\n",
+                total - results.len()
+            ));
+        }
+        return Ok(json!({
+            "format": "markdown",
+            "content": md,
+            "total": total,
+            "returned": results.len(),
+            "truncated": total > results.len()
+        }));
+    }
+    if compact {
+        let items: Vec<Value> = results
+            .iter()
+            .map(|(file, _id, score, in_degree, out_degree)| {
+                json!({
+                    "file": file,
+                    "score": score,
+                    "in_degree": in_degree,
+                    "out_degree": out_degree,
+                    "severity": "medium",
+                    "confidence": 0.8,
+                    "recommendation": "Architecturally central — review with get_change_impact before editing; keep its public surface small."
+                })
+            })
+            .collect();
+        let mut payload = Map::new();
+        payload.insert("total".into(), json!(total));
+        payload.insert("returned".into(), json!(results.len()));
+        if total > results.len() {
+            payload.insert("truncated".into(), json!(true));
+            payload.insert("omitted".into(), json!(total - results.len()));
+        }
+        payload.insert("items".into(), Value::Array(items));
+        payload.insert(
+            "summary".into(),
+            json!(format!("{} of {total} file(s) ranked by PageRank centrality", results.len())),
+        );
+        return Ok(Value::Object(payload));
+    }
     let items: Vec<Value> = results
         .into_iter()
-        .take(limit)
         .map(|(file, file_id, score, in_degree, out_degree)| {
             json!({
                 "file": file,
@@ -3206,9 +3999,9 @@ fn h_get_refactor_candidates(
         Some(v) => check_int_range("limit", v, 1, 100)? as usize,
         None => 20,
     };
-    if let Some(fmt) = optional_enum(args, "output_format", &["json", "markdown", "toon"])? {
-        let _ = fmt;
-    }
+    let output_format = optional_enum(args, "output_format", &["json", "markdown", "toon"])?
+        .unwrap_or_else(|| "json".to_string());
+    let compact = compact_requested(args)?;
     let symbols = load_symbols(&ctx.store)?;
     let callers = caller_file_counts(&ctx.store)?;
     let mut candidates: Vec<(i64, &Sym, i64)> = Vec::new();
@@ -3230,6 +4023,94 @@ fn h_get_refactor_candidates(
         b.0.cmp(&a.0)
             .then_with(|| a.1.symbol_id.cmp(&b.1.symbol_id))
     });
+    let total_matching = candidates.len();
+    if output_format == "markdown" {
+        let rows: Vec<Vec<String>> = candidates
+            .iter()
+            .take(limit)
+            .map(|(score, sym, caller_count)| {
+                vec![
+                    evidence_at(&sym.file_path, sym.line_start),
+                    format!("`{}`", sym.name),
+                    effective_complexity(&ctx.project_root, sym).to_string(),
+                    caller_count.to_string(),
+                    score.to_string(),
+                    "Extract shared helper / split branches".to_string(),
+                ]
+            })
+            .collect();
+        let mut md = format!(
+            "# Refactor candidates: {} of {total_matching} function(s)\n\n",
+            rows.len()
+        );
+        md.push_str(&markdown_table(
+            &["at", "symbol", "cyclomatic", "callerFiles", "score", "next"],
+            &rows,
+        ));
+        if total_matching > rows.len() {
+            md.push_str(&format!(
+                "\n_{} more omitted; raise `limit` or lower thresholds._\n",
+                total_matching - rows.len()
+            ));
+        }
+        return Ok(json!({
+            "format": "markdown",
+            "content": md,
+            "total": total_matching,
+            "returned": rows.len(),
+            "truncated": total_matching > rows.len()
+        }));
+    }
+    if compact {
+        let mut findings: Vec<Value> = candidates
+            .iter()
+            .take(limit)
+            .map(|(score, sym, caller_count)| {
+                let cc = effective_complexity(&ctx.project_root, sym);
+                let severity = if *score >= 40 {
+                    "high"
+                } else if *score >= 15 {
+                    "medium"
+                } else {
+                    "low"
+                };
+                json!({
+                    "evidence": evidence_at(&sym.file_path, sym.line_start),
+                    "symbol_id": sym.symbol_id,
+                    "name": sym.name,
+                    "cyclomatic": cc,
+                    "caller_file_count": caller_count,
+                    "score": score,
+                    "severity": severity,
+                    "confidence": 0.8,
+                    "recommendation": "Extract a helper or split branches; run check_edit_safe before editing."
+                })
+            })
+            .collect();
+        findings.sort_by(|a, b| {
+            severity_rank(a["severity"].as_str().unwrap_or("low"))
+                .cmp(&severity_rank(b["severity"].as_str().unwrap_or("low")))
+                .then_with(|| b["score"].as_i64().cmp(&a["score"].as_i64()))
+                .then_with(|| a["evidence"].as_str().cmp(&b["evidence"].as_str()))
+        });
+        let returned = findings.len();
+        let mut payload = Map::new();
+        payload.insert("total".into(), json!(total_matching));
+        payload.insert("returned".into(), json!(returned));
+        if total_matching > returned {
+            payload.insert("truncated".into(), json!(true));
+            payload.insert("omitted".into(), json!(total_matching - returned));
+        }
+        payload.insert("items".into(), Value::Array(findings));
+        payload.insert(
+            "summary".into(),
+            json!(format!(
+                "{} candidate(s) matching thresholds ({total_matching} total)",
+                returned
+            )),
+        );
+        return Ok(Value::Object(payload));
+    }
     let items: Vec<Value> = candidates
         .into_iter()
         .take(limit)
@@ -3250,9 +4131,10 @@ fn h_get_refactor_candidates(
 
 fn h_get_project_health(
     ctx: &ToolContext,
-    _args: &Map<String, Value>,
+    args: &Map<String, Value>,
     _name: &str,
 ) -> Result<Value> {
+    let compact = compact_requested(args)?;
     let stats = ctx.store.stats()?;
     let graph = build_file_graph(&ctx.store, true)?;
     let coupling = coupling_metrics(&ctx.store, &graph)?;
@@ -3334,15 +4216,100 @@ fn h_get_project_health(
         .filter(|c| c.assessment == "unstable")
         .count();
     let hotspots = compute_hotspots(ctx, 10)?;
+    let summary_value = json!({
+        "total_files": stats.files,
+        "total_symbols": stats.symbols,
+        "files_in_graph": coupling.len(),
+        "dependency_cycles": cycles.len(),
+        "unstable_modules": unstable_count,
+        "avg_instability": avg_instability
+    });
+    if compact {
+        let mut findings: Vec<CompactFinding> = Vec::new();
+        for cyc in cycles.iter().take(10) {
+            findings.push(CompactFinding {
+                evidence: evidence_at(cyc.first().map(String::as_str).unwrap_or(""), None),
+                severity: "high",
+                confidence: 0.85,
+                finding: format!("Circular import chain: {}", cyc.join(" → ")),
+                recommendation: "Break the cycle by extracting a shared interface/module."
+                    .to_string(),
+            });
+        }
+        for c in coupling.iter().filter(|c| c.assessment == "unstable").take(10) {
+            findings.push(CompactFinding {
+                evidence: c.file.clone(),
+                severity: "medium",
+                confidence: 0.75,
+                finding: format!(
+                    "Unstable module (instability {}, {} afferent / {} efferent)",
+                    c.instability, c.ca, c.ce
+                ),
+                recommendation: "Reduce efferent imports or invert dependencies (get_coupling_trend)."
+                    .to_string(),
+            });
+        }
+        for (score, sym, caller_count) in candidates.iter().take(5) {
+            let cc = effective_complexity(&ctx.project_root, sym);
+            findings.push(CompactFinding {
+                evidence: evidence_at(&sym.file_path, sym.line_start),
+                severity: "medium",
+                confidence: 0.75,
+                finding: format!(
+                    "Refactor candidate `{}` (cyclomatic {cc}, {caller_count} caller file(s), score {score})",
+                    sym.name
+                ),
+                recommendation: "Extract helpers for the highest-complexity branches; run check_edit_safe first."
+                    .to_string(),
+            });
+        }
+        for h in hotspots.iter().take(10) {
+            let assessment = h["assessment"].as_str().unwrap_or("low");
+            if assessment == "low" {
+                continue;
+            }
+            findings.push(CompactFinding {
+                evidence: h["file"].as_str().unwrap_or("").to_string(),
+                severity: assessment,
+                confidence: 0.7,
+                finding: format!(
+                    "Risk hotspot score {} (max cyclomatic {}, {} commits)",
+                    h["score"], h["max_cyclomatic"], h["commits"]
+                ),
+                recommendation: "Review before editing with check_edit_safe.".to_string(),
+            });
+        }
+        let (finding_values, deduped, truncated) = finalize_findings(findings, 20);
+        let mut payload = Map::new();
+        payload.insert("summary".into(), summary_value);
+        payload.insert("findings".into(), Value::Array(finding_values));
+        payload.insert(
+            "summary_text".into(),
+            json!(format!(
+                "{} finding(s) prioritized ({} duplicate(s) collapsed, {} omitted)",
+                payload["findings"]
+                    .as_array()
+                    .map(Vec::len)
+                    .unwrap_or(0),
+                deduped,
+                truncated
+            )),
+        );
+        payload.insert(
+            "next_steps".into(),
+            json!([
+                { "tool": "get_circular_imports", "why": "Resolve dependency cycles first" },
+                { "tool": "check_edit_safe", "why": "Score edit safety on hotspot files before touching them" }
+            ]),
+        );
+        if truncated > 0 {
+            payload.insert("truncated".into(), json!(true));
+            payload.insert("omitted".into(), json!(truncated));
+        }
+        return Ok(Value::Object(payload));
+    }
     Ok(json!({
-        "summary": {
-            "total_files": stats.files,
-            "total_symbols": stats.symbols,
-            "files_in_graph": coupling.len(),
-            "dependency_cycles": cycles.len(),
-            "unstable_modules": unstable_count,
-            "avg_instability": avg_instability
-        },
+        "summary": summary_value,
         "top_pagerank": top_pagerank,
         "cycles": cycle_values,
         "most_unstable": unstable,
@@ -3498,6 +4465,7 @@ fn h_check_architecture(
     _name: &str,
 ) -> Result<Value> {
     let preset = optional_enum(args, "preset", &["clean-architecture", "hexagonal"])?;
+    let compact = compact_requested(args)?;
     let mut layers = parse_layer_defs(args)?;
     if layers.is_none() {
         if let Some(preset) = preset {
@@ -3505,7 +4473,11 @@ fn h_check_architecture(
         } else {
             let files = ctx.store.list_files()?;
             let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
-            for (_, defs) in layer_presets() {
+            let presets = layer_presets();
+            for key in ["clean-architecture", "hexagonal"] {
+                let Some(defs) = presets.get(key) else {
+                    continue;
+                };
                 let matched = defs
                     .iter()
                     .filter(|l| {
@@ -3515,7 +4487,7 @@ fn h_check_architecture(
                     })
                     .count();
                 if matched >= 2 {
-                    layers = Some(defs);
+                    layers = Some(defs.clone());
                     break;
                 }
             }
@@ -3573,6 +4545,63 @@ fn h_check_architecture(
             })
     });
     let layers_checked: Vec<String> = layers.iter().map(|l| l.name.clone()).collect();
+    if compact {
+        let mut findings: Vec<CompactFinding> = violations
+            .iter()
+            .map(|v| {
+                let source = v["source_file"].as_str().unwrap_or("");
+                let target = v["target_file"].as_str().unwrap_or("");
+                CompactFinding {
+                    evidence: evidence_at(source, Some(1)),
+                    severity: "high",
+                    confidence: 0.85,
+                    finding: format!(
+                        "{} imports {} (forbidden: {} → {})",
+                        source,
+                        target,
+                        v["source_layer"].as_str().unwrap_or(""),
+                        v["target_layer"].as_str().unwrap_or("")
+                    ),
+                    recommendation: format!(
+                        "Invert the dependency: move the shared abstraction into {} or inject it via an interface.",
+                        v["source_layer"].as_str().unwrap_or("the source layer")
+                    ),
+                }
+            })
+            .collect();
+        // Keep a stable order regardless of HashMap graph iteration.
+        findings.sort_by(|a, b| {
+            a.evidence
+                .cmp(&b.evidence)
+                .then_with(|| a.finding.cmp(&b.finding))
+        });
+        let (finding_values, deduped, truncated) = finalize_findings(findings, 50);
+        let mut payload = Map::new();
+        payload.insert("total_violations".into(), json!(violations.len()));
+        payload.insert("layers_checked".into(), json!(layers_checked));
+        payload.insert("findings".into(), Value::Array(finding_values));
+        payload.insert(
+            "summary".into(),
+            json!(format!(
+                "{} layer violation(s) across {} layer(s) ({} duplicate(s) collapsed, {} omitted)",
+                violations.len(),
+                layers_checked.len(),
+                deduped,
+                truncated
+            )),
+        );
+        payload.insert(
+            "next_steps".into(),
+            json!([
+                { "tool": "get_import_graph", "why": "Inspect the offending import statement before refactoring" }
+            ]),
+        );
+        if truncated > 0 {
+            payload.insert("truncated".into(), json!(true));
+            payload.insert("omitted".into(), json!(truncated));
+        }
+        return Ok(Value::Object(payload));
+    }
     Ok(json!({
         "total_violations": violations.len(),
         "violations": violations,
@@ -5520,6 +6549,7 @@ fn h_get_surprises(ctx: &ToolContext, args: &Map<String, Value>, _name: &str) ->
         Some(v) => check_int_range("top_n", v, 1, 200)? as usize,
         None => 20,
     };
+    let compact = compact_requested(args)?;
     let mut comm_labels: HashMap<i64, String> = HashMap::new();
     {
         let mut stmt = ctx
@@ -5596,6 +6626,66 @@ fn h_get_surprises(ctx: &ToolContext, args: &Map<String, Value>, _name: &str) ->
             .unwrap_or(std::cmp::Ordering::Equal)
             .then_with(|| a.1["sourceFile"].as_str().cmp(&b.1["sourceFile"].as_str()))
     });
+    if compact {
+        let selected: Vec<&Value> = surprises
+            .iter()
+            .take(top_n)
+            .map(|(_, v)| v)
+            .collect();
+        let mut findings: Vec<CompactFinding> = selected
+            .iter()
+            .map(|v| {
+                let src = v["sourceFile"].as_str().unwrap_or("");
+                let tgt = v["targetFile"].as_str().unwrap_or("");
+                let score = v["surpriseScore"].as_f64().unwrap_or(0.0);
+                CompactFinding {
+                    evidence: format!("{src} → {tgt}"),
+                    severity: if score >= 2.0 { "high" } else { "medium" },
+                    confidence: 0.6,
+                    finding: format!(
+                        "Hidden cross-module coupling (score {score}, {} edge(s), path distance {}, {} communities)",
+                        v["edgeCount"], v["pathDistance"],
+                        v["sourceCommunity"].as_str().unwrap_or(""),
+                        v["targetCommunity"].as_str().unwrap_or("")
+                    ),
+                    recommendation: "Confirm the coupling is intentional; otherwise decouple via a shared module/interface before changing either file."
+                        .to_string(),
+                }
+            })
+            .collect();
+        findings.sort_by(|a, b| {
+            severity_rank(a.severity)
+                .cmp(&severity_rank(b.severity))
+                .then_with(|| a.evidence.cmp(&b.evidence))
+        });
+        let (finding_values, deduped, truncated) = finalize_findings(findings, top_n);
+        let mut payload = Map::new();
+        payload.insert("totalCommunities".into(), json!(comm_labels.len()));
+        payload.insert("inspectedEdgePairs".into(), json!(inspected));
+        payload.insert("findings".into(), Value::Array(finding_values));
+        payload.insert(
+            "summary".into(),
+            json!(format!(
+                "{} surprising cross-community edge(s) inspected, {} returned ({} duplicate(s) collapsed, {} omitted)",
+                inspected,
+                payload["findings"].as_array().map(Vec::len).unwrap_or(0),
+                deduped,
+                truncated
+            )),
+        );
+        payload.insert(
+            "next_steps".into(),
+            json!([
+                { "tool": "get_co_changes", "why": "Check whether the two files change together in git history" },
+                { "tool": "get_import_graph", "why": "Confirm the actual import path between the files" }
+            ]),
+        );
+        if truncated > 0 {
+            payload.insert("truncated".into(), json!(true));
+            payload.insert("omitted".into(), json!(truncated));
+        }
+        return Ok(Value::Object(payload));
+    }
     let edges: Vec<Value> = surprises.into_iter().take(top_n).map(|(_, v)| v).collect();
     Ok(json!({
         "edges": edges,
