@@ -286,6 +286,7 @@ fn debug_memory_sentinel_and_project_delete_cleanup() {
     // /debug/memory contract shape.
     let report = daemon.request("GET", "/debug/memory", &[], None).json();
     assert!(report["process"]["rss"].is_u64());
+    assert!(report["process"]["footprint"].is_u64());
     assert!(report["process"]["heapUsed"].is_u64());
     assert!(report["heap"]["used"].is_u64());
     assert_eq!(report["heap"]["limit"], 4096u64 * 1024 * 1024);
@@ -552,6 +553,7 @@ fn heap_guard_requests_restart_above_override_threshold() {
     cfg.vitals_interval = Duration::ZERO;
     cfg.heap_guard_enabled = true;
     cfg.heap_guard_interval = Duration::from_millis(25);
+    cfg.heap_guard_startup_grace = Duration::ZERO;
     cfg.heap_warn_mb = 1;
     cfg.heap_restart_mb = 2;
     cfg.maintenance_tick = Duration::from_millis(10);

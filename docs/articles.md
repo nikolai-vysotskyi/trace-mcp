@@ -806,7 +806,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">CONCEPTS</span>
-<time class="article-card-date">2026-10-19</time>
+<time class="article-card-date">2026-12-23</time>
 </div>
 <h3 class="article-card-title"><a href="/daemon-memory.html">Daemon memory: what it costs and what caps it</a></h3>
 <p class="article-card-desc">Measured resident-set attribution for the trace-mcp daemon — what each region holds and which config knob bounds it.</p>

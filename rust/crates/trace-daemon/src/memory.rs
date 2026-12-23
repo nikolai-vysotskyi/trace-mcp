@@ -5,9 +5,15 @@
 //!
 //! Mirrors `src/daemon/vitals-log.ts`, `src/daemon/heap-guard.ts` and
 //! `src/daemon/memory-report.ts`. The native build has no V8 heap, so the
-//! process RSS is the single measurement path: `build_vitals` and the heap
-//! guard both read through [`read_rss_bytes`], and the report's `heap.used`
-//! tracks RSS against the configured ceiling.
+//! guard samples the process's physical footprint (`phys_footprint` on macOS)
+//! and falls back to RSS where that probe is unavailable; RSS stays a
+//! reported diagnostic. `heap.used` tracks the guard metric (footprint).
+//!
+//! On macOS empty allocator pages stay resident long after the live heap
+//! shrinks (RSS 971 MB vs phys_footprint 171 MB on the profiled workload), so
+//! [`relieve_allocator_pressure`] calls `malloc_zone_pressure_relief(NULL, 0)`
+//! after indexing, during the idle sweep and right before guard sampling.
+//! Linux uses `malloc_trim(0)`; other platforms are a no-op.
 
 use serde::Serialize;
 use std::process::Command;
@@ -24,6 +30,12 @@ pub const HEAP_GUARD_INTERVAL_MS: u64 = 60_000;
 pub const VITALS_INTERVAL_MS: u64 = 60_000;
 /// Cap for the per-session journal pressure list in `/debug/memory`.
 pub const SESSION_JOURNAL_TOP_N: usize = 10;
+/// Consecutive eligible samples at/above the restart threshold required
+/// before the guard requests a restart (filters transient index peaks).
+pub const HEAP_RESTART_CONSECUTIVE_TICKS: u32 = 3;
+/// Default grace period after daemon start during which the guard never
+/// requests a restart, so startup indexing and first loads settle.
+pub const DEFAULT_HEAP_STARTUP_GRACE_MS: u64 = 30_000;
 
 // ── RSS measurement ──────────────────────────────────────────────────────
 
@@ -82,6 +94,100 @@ pub fn read_rss_mb() -> u64 {
     (read_rss_bytes() as f64 / 1024.0 / 1024.0).round() as u64
 }
 
+/// One process memory measurement: RSS (resident) plus physical footprint
+/// (`phys_footprint` on macOS; RSS fallback where unavailable).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ProcessMemory {
+    pub rss_bytes: u64,
+    pub footprint_bytes: u64,
+}
+
+#[cfg(target_os = "macos")]
+fn rusage_memory_macos() -> Option<(u64, u64)> {
+    let mut info: libc::rusage_info_v4 = unsafe { std::mem::zeroed() };
+    let rc = unsafe {
+        libc::proc_pid_rusage(
+            std::process::id() as libc::c_int,
+            libc::RUSAGE_INFO_V4,
+            (&mut info as *mut libc::rusage_info_v4).cast::<libc::rusage_info_t>(),
+        )
+    };
+    if rc == 0 {
+        Some((info.ri_resident_size, info.ri_phys_footprint))
+    } else {
+        None
+    }
+}
+
+/// Physical footprint in bytes (macOS `phys_footprint`); `None` on platforms
+/// without a footprint probe.
+pub fn read_footprint_bytes() -> Option<u64> {
+    #[cfg(target_os = "macos")]
+    {
+        rusage_memory_macos()
+            .map(|(_, footprint)| footprint)
+            .filter(|bytes| *bytes > 0)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
+}
+
+/// Read RSS and physical footprint together. macOS uses one
+/// `proc_pid_rusage` call (no `ps` fork); other platforms fall back to RSS for
+/// both readings.
+pub fn read_process_memory() -> ProcessMemory {
+    #[cfg(target_os = "macos")]
+    {
+        if let Some((rss, footprint)) = rusage_memory_macos() {
+            if footprint > 0 {
+                return ProcessMemory {
+                    rss_bytes: if rss > 0 { rss } else { footprint },
+                    footprint_bytes: footprint,
+                };
+            }
+        }
+    }
+    let rss = read_rss_bytes();
+    ProcessMemory {
+        rss_bytes: rss,
+        footprint_bytes: rss,
+    }
+}
+
+/// Physical footprint in MB (RSS fallback off macOS).
+pub fn read_footprint_mb() -> u64 {
+    to_mb(read_process_memory().footprint_bytes)
+}
+
+// ── Allocator pressure relief ────────────────────────────────────────────
+
+#[cfg(target_os = "macos")]
+extern "C" {
+    fn malloc_zone_pressure_relief(zone: *mut libc::c_void, goal: libc::size_t) -> libc::size_t;
+}
+
+#[cfg(target_os = "linux")]
+extern "C" {
+    fn malloc_trim(pad: libc::size_t) -> libc::c_int;
+}
+
+/// Return free allocator pages to the OS. macOS releases retained empty
+/// malloc zones via `malloc_zone_pressure_relief(NULL, 0)`; Linux trims the
+/// heap with `malloc_trim(0)`; other platforms are a no-op. Cheap enough to
+/// run after indexing, during the idle sweep and before guard sampling.
+pub fn relieve_allocator_pressure() {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        let _ = malloc_zone_pressure_relief(std::ptr::null_mut(), 0);
+    }
+    #[cfg(target_os = "linux")]
+    unsafe {
+        let _ = malloc_trim(0);
+    }
+}
+
 // ── Vitals (TRA-267 / TRA-1625 / TRA-1665) ───────────────────────────────
 
 /// Idle-sweep eligibility breakdown supplied by the caller.
@@ -114,6 +220,8 @@ pub struct ProjectCounts {
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct DaemonVitals {
     pub rss_mb: u64,
+    /// Physical footprint in MB (`phys_footprint` on macOS, RSS fallback).
+    pub footprint_mb: u64,
     pub heap_used_mb: u64,
     pub heap_total_mb: u64,
     pub external_mb: u64,
@@ -144,6 +252,7 @@ fn to_mb(bytes: u64) -> u64 {
 pub fn build_vitals_at(
     counts: &ProjectCounts,
     rss_bytes: u64,
+    footprint_bytes: u64,
     heap_used_bytes: u64,
     heap_total_bytes: u64,
     external_bytes: u64,
@@ -151,6 +260,7 @@ pub fn build_vitals_at(
 ) -> DaemonVitals {
     let mut vitals = DaemonVitals {
         rss_mb: to_mb(rss_bytes),
+        footprint_mb: to_mb(footprint_bytes),
         heap_used_mb: to_mb(heap_used_bytes),
         heap_total_mb: to_mb(heap_total_bytes),
         external_mb: to_mb(external_bytes),
@@ -179,10 +289,18 @@ pub fn build_vitals_at(
     vitals
 }
 
-/// Build vitals using the live RSS probe (native build: RSS is the heap proxy).
+/// Build vitals using the live process probes (heap proxy tracks footprint).
 pub fn build_vitals(counts: &ProjectCounts, uptime_s: u64) -> DaemonVitals {
-    let rss = read_rss_bytes();
-    build_vitals_at(counts, rss, rss, rss, 0, uptime_s)
+    let mem = read_process_memory();
+    build_vitals_at(
+        counts,
+        mem.rss_bytes,
+        mem.footprint_bytes,
+        mem.footprint_bytes,
+        mem.footprint_bytes,
+        0,
+        uptime_s,
+    )
 }
 
 pub fn vitals_to_json(vitals: &DaemonVitals) -> String {
@@ -264,17 +382,25 @@ pub fn evaluate_heap_pressure(used_mb: u64, thresholds: &HeapThresholds) -> Heap
     }
 }
 
-/// One heap measurement.
+/// One heap measurement. `used_mb` is the guard metric: physical footprint
+/// in MB (`phys_footprint` on macOS, RSS fallback elsewhere). `rss_mb` is
+/// carried alongside as a diagnostic only.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct HeapSample {
     pub used_mb: u64,
     pub total_mb: u64,
     pub limit_mb: u64,
+    pub rss_mb: u64,
 }
 
-/// Measure the process heap proxy (RSS) against `limit_mb`.
-pub fn read_heap_sample(limit_mb: u64) -> HeapSample {
-    let used_mb = read_rss_mb();
+/// Build a sample from raw probe readings. Kept pure so tests can prove the
+/// guard compares footprint, not RSS.
+pub fn heap_sample_from_measurements(
+    rss_bytes: u64,
+    footprint_bytes: u64,
+    limit_mb: u64,
+) -> HeapSample {
+    let used_mb = to_mb(footprint_bytes);
     let limit_mb = if limit_mb == 0 {
         DEFAULT_HEAP_LIMIT_MB
     } else {
@@ -284,6 +410,45 @@ pub fn read_heap_sample(limit_mb: u64) -> HeapSample {
         used_mb,
         total_mb: used_mb,
         limit_mb,
+        rss_mb: to_mb(rss_bytes),
+    }
+}
+
+/// Measure the process heap proxy (physical footprint) against `limit_mb`.
+pub fn read_heap_sample(limit_mb: u64) -> HeapSample {
+    let mem = read_process_memory();
+    heap_sample_from_measurements(mem.rss_bytes, mem.footprint_bytes, limit_mb)
+}
+
+/// Runtime context that gates restart requests. Warn logging is unaffected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HeapGuardContext {
+    /// Projects currently `starting`/`indexing` (must not be restarted out).
+    pub projects_indexing: usize,
+    /// Milliseconds since daemon start.
+    pub uptime_ms: u64,
+    /// Startup grace after launch (no restarts before this elapses).
+    pub startup_grace_ms: u64,
+    /// Bootstrap finished (false while eager loading / first index runs).
+    pub startup_complete: bool,
+}
+
+impl HeapGuardContext {
+    /// Context with every restart gate open (unit tests / steady state).
+    pub fn ready() -> Self {
+        Self {
+            projects_indexing: 0,
+            uptime_ms: 0,
+            startup_grace_ms: 0,
+            startup_complete: true,
+        }
+    }
+
+    /// Whether a restart may be requested on this tick.
+    pub fn restart_eligible(&self) -> bool {
+        self.startup_complete
+            && self.projects_indexing == 0
+            && self.uptime_ms >= self.startup_grace_ms
     }
 }
 
@@ -303,13 +468,15 @@ pub enum HeapGuardAction {
     Restart { sample: HeapSample },
 }
 
-/// Heap guard state: warns once per warn episode and requests restart once.
-/// `collect` is the native stand-in for V8 `tryCollectGarbage` (no-op false
-/// here, injectable for tests).
+/// Heap guard state: warns once per warn episode and requests restart once,
+/// only after [`HEAP_RESTART_CONSECUTIVE_TICKS`] consecutive eligible ticks at
+/// the restart threshold. `collect` is the native stand-in for V8
+/// `tryCollectGarbage` (no-op false here, injectable for tests).
 pub struct HeapGuard {
     thresholds: HeapThresholds,
     warned: bool,
     restarted: bool,
+    restart_streak: u32,
 }
 
 impl HeapGuard {
@@ -318,6 +485,7 @@ impl HeapGuard {
             thresholds,
             warned: false,
             restarted: false,
+            restart_streak: 0,
         }
     }
 
@@ -326,21 +494,24 @@ impl HeapGuard {
     }
 
     /// Evaluate one sample, mirroring `startHeapGuard`'s tick body:
-    /// - `ok` clears the warn latch;
+    /// - `ok` clears the warn latch and the restart streak;
     /// - `restart` attempts GC first; if relieved it logs info and avoids
     ///   restart (warning instead when still in the warn band), else requests
-    ///   restart exactly once;
+    ///   restart once after [`HEAP_RESTART_CONSECUTIVE_TICKS`] consecutive
+    ///   ticks where [`HeapGuardContext::restart_eligible`] holds;
     /// - `warn` (once per episode) attempts GC; a relieved `ok` avoids the
     ///   warning, otherwise warns with the fresh sample.
     pub fn evaluate(
         &mut self,
         mut sample: HeapSample,
+        ctx: HeapGuardContext,
         read_heap: &dyn Fn() -> HeapSample,
         collect_garbage: &mut dyn FnMut() -> bool,
     ) -> HeapGuardAction {
         let mut pressure = evaluate_heap_pressure(sample.used_mb, &self.thresholds);
         if pressure == HeapPressure::Ok {
             self.warned = false;
+            self.restart_streak = 0;
             return HeapGuardAction::None;
         }
         if pressure == HeapPressure::Restart {
@@ -350,6 +521,7 @@ impl HeapGuard {
                 if fresh_pressure != HeapPressure::Restart {
                     sample = fresh;
                     pressure = fresh_pressure;
+                    self.restart_streak = 0;
                     if pressure == HeapPressure::Ok {
                         self.warned = false;
                         return HeapGuardAction::GcRelieved { pressure, sample };
@@ -360,6 +532,16 @@ impl HeapGuard {
                     return HeapGuardAction::GcRelieved { pressure, sample };
                 }
             }
+            if !ctx.restart_eligible() {
+                // Never restart out from under startup or in-flight indexing;
+                // the consecutive-tick window only counts eligible ticks.
+                self.restart_streak = 0;
+                return HeapGuardAction::None;
+            }
+            self.restart_streak = self.restart_streak.saturating_add(1);
+            if self.restart_streak < HEAP_RESTART_CONSECUTIVE_TICKS {
+                return HeapGuardAction::None;
+            }
             if self.restarted {
                 return HeapGuardAction::None;
             }
@@ -367,6 +549,7 @@ impl HeapGuard {
             return HeapGuardAction::Restart { sample };
         }
         // Warn band, not yet warned in this episode.
+        self.restart_streak = 0;
         if !self.warned {
             if collect_garbage() {
                 let fresh = read_heap();
@@ -392,6 +575,10 @@ impl HeapGuard {
     pub fn restarted(&self) -> bool {
         self.restarted
     }
+
+    pub fn restart_streak(&self) -> u32 {
+        self.restart_streak
+    }
 }
 
 // ── Memory report (`GET /debug/memory`) ──────────────────────────────────
@@ -400,6 +587,8 @@ impl HeapGuard {
 #[serde(rename_all = "camelCase")]
 pub struct MemoryReportProcess {
     pub rss: u64,
+    /// Physical footprint in bytes (`phys_footprint` on macOS, RSS fallback).
+    pub footprint: u64,
     pub heap_used: u64,
     pub heap_total: u64,
     pub external: u64,
@@ -568,14 +757,15 @@ pub fn build_memory_report_at(
     }
 }
 
-/// Live process memory sample (native build: RSS is the heap proxy).
+/// Live process memory sample (heap proxy tracks physical footprint).
 pub fn read_memory_process(limit_mb: u64) -> MemoryReportProcess {
-    let rss = read_rss_bytes();
+    let mem = read_process_memory();
     let _ = limit_mb;
     MemoryReportProcess {
-        rss,
-        heap_used: rss,
-        heap_total: rss,
+        rss: mem.rss_bytes,
+        footprint: mem.footprint_bytes,
+        heap_used: mem.footprint_bytes,
+        heap_total: mem.footprint_bytes,
         external: 0,
         array_buffers: 0,
     }
@@ -625,6 +815,15 @@ mod tests {
         assert_eq!(evaluate_heap_pressure(3564, &t), HeapPressure::Restart);
     }
 
+    fn sample(used: u64) -> HeapSample {
+        HeapSample {
+            used_mb: used,
+            total_mb: used,
+            limit_mb: 4096,
+            rss_mb: used,
+        }
+    }
+
     #[test]
     fn heap_guard_warns_once_persists_across_ok_and_restarts_once() {
         let t = HeapThresholds {
@@ -632,51 +831,51 @@ mod tests {
             restart_mb: 200,
         };
         let mut guard = HeapGuard::new(t);
+        let ctx = HeapGuardContext::ready();
         let mut no_gc = || false;
-        let fresh = || HeapSample {
-            used_mb: 0,
-            total_mb: 0,
-            limit_mb: 4096,
-        };
-        let sample = |used: u64| HeapSample {
-            used_mb: used,
-            total_mb: used,
-            limit_mb: 4096,
-        };
+        let fresh = || sample(0);
         // Ok clears nothing yet; warn once.
         assert_eq!(
-            guard.evaluate(sample(10), &fresh, &mut no_gc),
+            guard.evaluate(sample(10), ctx, &fresh, &mut no_gc),
             HeapGuardAction::None
         );
         assert_eq!(
-            guard.evaluate(sample(150), &fresh, &mut no_gc),
+            guard.evaluate(sample(150), ctx, &fresh, &mut no_gc),
             HeapGuardAction::Warn {
                 sample: sample(150)
             }
         );
         assert_eq!(
-            guard.evaluate(sample(150), &fresh, &mut no_gc),
+            guard.evaluate(sample(150), ctx, &fresh, &mut no_gc),
             HeapGuardAction::None,
             "latched warn"
         );
-        // Restart threshold fires once.
+        // Restart threshold needs 3 consecutive ticks, then fires once.
         assert_eq!(
-            guard.evaluate(sample(250), &fresh, &mut no_gc),
+            guard.evaluate(sample(250), ctx, &fresh, &mut no_gc),
+            HeapGuardAction::None
+        );
+        assert_eq!(
+            guard.evaluate(sample(250), ctx, &fresh, &mut no_gc),
+            HeapGuardAction::None
+        );
+        assert_eq!(
+            guard.evaluate(sample(250), ctx, &fresh, &mut no_gc),
             HeapGuardAction::Restart {
                 sample: sample(250)
             }
         );
         assert_eq!(
-            guard.evaluate(sample(260), &fresh, &mut no_gc),
+            guard.evaluate(sample(260), ctx, &fresh, &mut no_gc),
             HeapGuardAction::None
         );
         // Back to ok clears the warn latch: a new warn episode logs again.
         assert_eq!(
-            guard.evaluate(sample(10), &fresh, &mut no_gc),
+            guard.evaluate(sample(10), ctx, &fresh, &mut no_gc),
             HeapGuardAction::None
         );
         assert_eq!(
-            guard.evaluate(sample(150), &fresh, &mut no_gc),
+            guard.evaluate(sample(150), ctx, &fresh, &mut no_gc),
             HeapGuardAction::Warn {
                 sample: sample(150)
             }
@@ -690,22 +889,11 @@ mod tests {
             restart_mb: 200,
         };
         let mut guard = HeapGuard::new(t);
-        let relieved = || HeapSample {
-            used_mb: 50,
-            total_mb: 50,
-            limit_mb: 4096,
-        };
+        let ctx = HeapGuardContext::ready();
+        let relieved = || sample(50);
         let mut gc = || true;
         assert_eq!(
-            guard.evaluate(
-                HeapSample {
-                    used_mb: 250,
-                    total_mb: 250,
-                    limit_mb: 4096
-                },
-                &relieved,
-                &mut gc
-            ),
+            guard.evaluate(sample(250), ctx, &relieved, &mut gc),
             HeapGuardAction::GcRelieved {
                 pressure: HeapPressure::Ok,
                 sample: relieved()
@@ -717,21 +905,179 @@ mod tests {
         // Warn-band sample relieved to ok by GC → no warn logged.
         let mut guard = HeapGuard::new(t);
         assert_eq!(
-            guard.evaluate(
-                HeapSample {
-                    used_mb: 150,
-                    total_mb: 150,
-                    limit_mb: 4096
-                },
-                &relieved,
-                &mut gc
-            ),
+            guard.evaluate(sample(150), ctx, &relieved, &mut gc),
             HeapGuardAction::GcRelieved {
                 pressure: HeapPressure::Ok,
                 sample: relieved()
             }
         );
         assert!(!guard.warned());
+    }
+
+    #[test]
+    fn heap_guard_blocks_restart_while_projects_are_indexing() {
+        let t = HeapThresholds {
+            warn_mb: 100,
+            restart_mb: 200,
+        };
+        let mut guard = HeapGuard::new(t);
+        let mut no_gc = || false;
+        let fresh = || sample(0);
+        let indexing = HeapGuardContext {
+            projects_indexing: 2,
+            ..HeapGuardContext::ready()
+        };
+        for _ in 0..(HEAP_RESTART_CONSECUTIVE_TICKS + 2) {
+            assert_eq!(
+                guard.evaluate(sample(250), indexing, &fresh, &mut no_gc),
+                HeapGuardAction::None
+            );
+            assert_eq!(guard.restart_streak(), 0, "blocked ticks do not count");
+        }
+        assert!(!guard.restarted());
+        // Once indexing settles the streak starts fresh and still needs 3 ticks.
+        let ctx = HeapGuardContext::ready();
+        for _ in 0..HEAP_RESTART_CONSECUTIVE_TICKS - 1 {
+            assert_eq!(
+                guard.evaluate(sample(250), ctx, &fresh, &mut no_gc),
+                HeapGuardAction::None
+            );
+        }
+        assert_eq!(
+            guard.evaluate(sample(250), ctx, &fresh, &mut no_gc),
+            HeapGuardAction::Restart {
+                sample: sample(250)
+            }
+        );
+    }
+
+    #[test]
+    fn heap_guard_requires_consecutive_restart_ticks_and_resets_on_gap() {
+        let t = HeapThresholds {
+            warn_mb: 100,
+            restart_mb: 200,
+        };
+        let mut guard = HeapGuard::new(t);
+        let mut no_gc = || false;
+        let fresh = || sample(0);
+        let ctx = HeapGuardContext::ready();
+        assert_eq!(
+            guard.evaluate(sample(250), ctx, &fresh, &mut no_gc),
+            HeapGuardAction::None
+        );
+        assert_eq!(guard.restart_streak(), 1);
+        // A healthy sample resets the window.
+        assert_eq!(
+            guard.evaluate(sample(10), ctx, &fresh, &mut no_gc),
+            HeapGuardAction::None
+        );
+        assert_eq!(guard.restart_streak(), 0);
+        for _ in 0..HEAP_RESTART_CONSECUTIVE_TICKS {
+            let action = guard.evaluate(sample(250), ctx, &fresh, &mut no_gc);
+            if guard.restart_streak() < HEAP_RESTART_CONSECUTIVE_TICKS {
+                assert_eq!(action, HeapGuardAction::None);
+            } else {
+                assert_eq!(
+                    action,
+                    HeapGuardAction::Restart {
+                        sample: sample(250)
+                    }
+                );
+            }
+        }
+        assert!(guard.restarted());
+    }
+
+    #[test]
+    fn heap_guard_startup_grace_blocks_restart() {
+        let t = HeapThresholds {
+            warn_mb: 100,
+            restart_mb: 200,
+        };
+        let mut guard = HeapGuard::new(t);
+        let mut no_gc = || false;
+        let fresh = || sample(0);
+        let grace = HeapGuardContext {
+            uptime_ms: 5_000,
+            startup_grace_ms: 30_000,
+            ..HeapGuardContext::ready()
+        };
+        for _ in 0..(HEAP_RESTART_CONSECUTIVE_TICKS + 1) {
+            assert_eq!(
+                guard.evaluate(sample(250), grace, &fresh, &mut no_gc),
+                HeapGuardAction::None
+            );
+        }
+        let not_started = HeapGuardContext {
+            startup_complete: false,
+            uptime_ms: 60_000,
+            startup_grace_ms: 30_000,
+            ..HeapGuardContext::ready()
+        };
+        for _ in 0..(HEAP_RESTART_CONSECUTIVE_TICKS + 1) {
+            assert_eq!(
+                guard.evaluate(sample(250), not_started, &fresh, &mut no_gc),
+                HeapGuardAction::None
+            );
+        }
+        assert!(!guard.restarted());
+        let ready = HeapGuardContext {
+            uptime_ms: 30_000,
+            startup_grace_ms: 30_000,
+            ..HeapGuardContext::ready()
+        };
+        for _ in 0..HEAP_RESTART_CONSECUTIVE_TICKS - 1 {
+            assert_eq!(
+                guard.evaluate(sample(250), ready, &fresh, &mut no_gc),
+                HeapGuardAction::None
+            );
+        }
+        assert_eq!(
+            guard.evaluate(sample(250), ready, &fresh, &mut no_gc),
+            HeapGuardAction::Restart {
+                sample: sample(250)
+            }
+        );
+    }
+
+    #[test]
+    fn footprint_drives_guard_while_rss_is_reported() {
+        let mib = 1024 * 1024;
+        // Profiled workload shape: RSS 971 MB, phys_footprint 171 MB.
+        let s = heap_sample_from_measurements(971 * mib, 171 * mib, 4096);
+        assert_eq!(s.used_mb, 171, "guard metric is footprint");
+        assert_eq!(s.rss_mb, 971, "RSS stays diagnostic");
+        let t = HeapThresholds {
+            warn_mb: 500,
+            restart_mb: 900,
+        };
+        // RSS alone would be over the restart threshold, footprint is Ok.
+        assert_eq!(evaluate_heap_pressure(s.rss_mb, &t), HeapPressure::Restart);
+        assert_eq!(evaluate_heap_pressure(s.used_mb, &t), HeapPressure::Ok);
+        let mut guard = HeapGuard::new(t);
+        let mut no_gc = || false;
+        let fresh = || sample(0);
+        for _ in 0..(HEAP_RESTART_CONSECUTIVE_TICKS + 2) {
+            assert_eq!(
+                guard.evaluate(s, HeapGuardContext::ready(), &fresh, &mut no_gc),
+                HeapGuardAction::None
+            );
+        }
+        assert!(!guard.warned());
+        assert!(!guard.restarted());
+        // A footprint over the threshold still trips the absolute ceiling.
+        let high = heap_sample_from_measurements(1000 * mib, 950 * mib, 4096);
+        assert_eq!(high.used_mb, 950);
+        for _ in 0..HEAP_RESTART_CONSECUTIVE_TICKS - 1 {
+            assert_eq!(
+                guard.evaluate(high, HeapGuardContext::ready(), &fresh, &mut no_gc),
+                HeapGuardAction::None
+            );
+        }
+        assert_eq!(
+            guard.evaluate(high, HeapGuardContext::ready(), &fresh, &mut no_gc),
+            HeapGuardAction::Restart { sample: high }
+        );
     }
 
     #[test]
@@ -751,8 +1097,17 @@ mod tests {
                 suppressed: 1,
             }),
         };
-        let vitals = build_vitals_at(&counts, 2 * 1024 * 1024 * 1024, 0, 0, 0, 90);
+        let vitals = build_vitals_at(
+            &counts,
+            2 * 1024 * 1024 * 1024,
+            512 * 1024 * 1024,
+            512 * 1024 * 1024,
+            512 * 1024 * 1024,
+            0,
+            90,
+        );
         assert_eq!(vitals.rss_mb, 2048);
+        assert_eq!(vitals.footprint_mb, 512);
         assert_eq!(vitals.projects_loaded, 4);
         assert_eq!(vitals.projects_indexing, 1);
         assert_eq!(vitals.sweep_busy, Some(1));
@@ -765,6 +1120,7 @@ mod tests {
         let json = serde_json::to_value(&vitals).unwrap();
         for key in [
             "rss_mb",
+            "footprint_mb",
             "heap_used_mb",
             "heap_total_mb",
             "external_mb",
@@ -790,6 +1146,7 @@ mod tests {
                 sweep: None,
                 reconcile: None,
             },
+            0,
             0,
             0,
             0,
@@ -839,6 +1196,7 @@ mod tests {
         };
         let sample = MemoryReportProcess {
             rss: 500 * 1024 * 1024,
+            footprint: 300 * 1024 * 1024,
             heap_used: 250 * 1024 * 1024,
             heap_total: 300 * 1024 * 1024,
             external: 10,
@@ -852,6 +1210,8 @@ mod tests {
         assert_eq!(report.loaded_projects[0].status, "ready");
 
         let json = serde_json::to_value(&report).unwrap();
+        assert_eq!(json["process"]["rss"], 500 * 1024 * 1024);
+        assert_eq!(json["process"]["footprint"], 300 * 1024 * 1024);
         assert_eq!(json["process"]["heapUsed"], 250 * 1024 * 1024);
         assert_eq!(json["process"]["arrayBuffers"], 20);
         assert_eq!(json["heap"]["usedRatio"], 0.244);

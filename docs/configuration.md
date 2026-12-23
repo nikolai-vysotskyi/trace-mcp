@@ -1174,6 +1174,33 @@ The daemon multiplexes projects — one process serves all of them — but each 
 
 > **Why daemon-backed is the default.** stdio sessions prefer a running daemon (`auto_spawn_daemon`, on by default) because the trade that once argued against it no longer holds: proxied sessions stay thin, the first answer is served from the on-disk index snapshot without waiting for the daemon, and write work (reindexing) happens once in the daemon instead of once per session. A session on its own is fine for one-shot or sandboxed use (`TRACE_MCP_NO_DAEMON=1`); past a couple of concurrent sessions the shared daemon is cheaper on both memory and CPU. The resident-set breakdown behind this is in [daemon memory](daemon-memory.md).
 
+#### Daemon residency and heap guard
+
+Two global config keys bound how many project indexes the daemon holds warm. The
+Rust daemon reads both (plus env overrides) at startup and the sweep re-reads the
+TTL rule each pass:
+
+| Key | Rust daemon default | Env override | Effect |
+|---|---|---|---|
+| `daemon_eager_load_projects` | **4** (`0` = unlimited) | `TRACE_MCP_EAGER_LOAD_PROJECTS` | Startup eager-load cap and steady-state LRU ceiling. Projects above the cap stay registered and lazy-load on first request. |
+| `project_idle_unload_minutes` | **30** (`0` disables the TTL rule) | `TRACE_MCP_PROJECT_IDLE_UNLOAD_MINUTES` | Unloads a resident project idle past the TTL. Also derives `session_idle_ttl` as half the value, clamped to 5–60 min. |
+
+The ceiling ignores projects that are `starting`/`indexing` or pinned by a live
+session, so it stays best-effort while work is in flight. See [daemon
+memory](daemon-memory.md) for the measured cost per resident project (~100 MB).
+
+The heap guard samples **physical footprint** (`phys_footprint` on macOS via
+`proc_pid_rusage`; RSS fallback elsewhere) every 60 s against the configured
+ceiling (`heap_limit_mb`, default 4096 MB). Warn fires once at 75 % and restart
+requires 3 consecutive eligible ticks at 87 %; overrides are
+`TRACE_MCP_HEAP_WARN_MB`, `TRACE_MCP_HEAP_RESTART_MB`, and
+`TRACE_MCP_HEAP_GUARD=0` disables the guard. Restarts are blocked during the
+30 s startup grace, while bootstrap runs, and while any project is indexing.
+RSS is still reported alongside footprint in vitals logs and
+`GET /debug/memory`. After index/reindex completion, during the idle sweep and
+before each guard sample, empty allocator pages are returned to the OS
+(`malloc_zone_pressure_relief` on macOS, `malloc_trim` on Linux).
+
 ---
 
 ## Hermes Agent sessions
@@ -1209,6 +1236,10 @@ With `enabled: "auto"` the provider is registered at boot; discovery returns an 
 | `TRACE_MCP_COMPUTE_RSS_MB` | Resident-memory ceiling checked during a traversal (default `3000`). |
 | `TRACE_MCP_COMPUTE_MAX_ITERATIONS` | Iteration ceiling for one traversal (default `2000000`). |
 | `TRACE_MCP_NO_COMPUTE_GUARD` | Set to `1` to disable all compute ceilings (debugging). |
+| `TRACE_MCP_EAGER_LOAD_PROJECTS` | Override `daemon_eager_load_projects` for the Rust daemon (default `4`; `0` = unlimited). |
+| `TRACE_MCP_PROJECT_IDLE_UNLOAD_MINUTES` | Override `project_idle_unload_minutes` for the Rust daemon (default `30`; `0` disables the TTL rule). |
+| `TRACE_MCP_HEAP_WARN_MB` / `TRACE_MCP_HEAP_RESTART_MB` | Override the heap guard's warn/restart thresholds (default 75 % / 87 % of `heap_limit_mb`). |
+| `TRACE_MCP_HEAP_GUARD` | Set to `0` to disable the daemon heap guard. |
 
 ### Compute ceilings
 

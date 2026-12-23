@@ -53,7 +53,8 @@ TRACE_MCP_DATA_DIR=/tmp/trace-data trace serve-http -p 3741
   `{status:"starting", phase:"startup_index", progress:{...}}` until bootstrap
   (auto-register cwd when it has root markers, sweep orphan status sentinels
   past TTL, then eager-load registered projects up to
-  `daemon_eager_load_projects` — default `8`, most-recently-indexed first,
+  `daemon_eager_load_projects` — Rust daemon default `4`, env
+  `TRACE_MCP_EAGER_LOAD_PROJECTS`, `0` = unlimited, most-recently-indexed first,
   with multi-root children pulled in with their parent) completes, then
   `status:"ok"`. Projects beyond the cap stay registered (`/health` reports
   `unloaded`, `resident:false`) and load lazily on first request.
@@ -111,13 +112,14 @@ projects:[{root,status,resident,error?}]}`, plus while starting
 ### `GET /debug/memory`
 
 `200` process/cache diagnostics mirroring `memory-report.ts`: `{process:{rss,
-heapUsed,heapTotal,external,arrayBuffers}, heap:{used,total,limit,malloced,
+footprint,heapUsed,heapTotal,external,arrayBuffers}, heap:{used,total,limit,malloced,
 peakMalloced,usedRatio}, uptime_seconds, caches:{clients,sseConnections,
 rateBuckets,lastProgressEmittedAt,progressUnsubscribers,sessionTransports,
 ...,registered_projects,stall_warned_roots,...}, sessions_top:[{sessionId,
-entries,compactBytes}] (top 10), loaded_projects:[{root,status}]}`. In the
-native build RSS is the single process measurement (`heap.used`/`heap.total`
-track RSS) and the ceiling is `heap_limit_mb`/default 4096 MB.
+entries,compactBytes}] (top 10), loaded_projects:[{root,status}]}`. `process.rss`
+is resident size; `process.footprint` is `phys_footprint` on macOS (RSS fallback
+elsewhere). The guard/heap proxy (`heap.used`/`heap.total`/`process.heapUsed`)
+tracks footprint against the ceiling `heap_limit_mb`/default 4096 MB.
 
 ### `GET /api/projects`
 
@@ -521,18 +523,24 @@ Body `{repoPath, project}`.
   on disk (`walk_repo_report` → `NotFound`) is never treated as an empty tick:
   the watcher triggers the reconcile/unload path once per missing episode.
 - **Eager-load cap**: bootstrap loads at most `daemon_eager_load_projects`
-  (default `8`) by recency (`lastIndexed ?? addedAt`); registered projects
+  (Rust daemon default `4`, env `TRACE_MCP_EAGER_LOAD_PROJECTS`, `0` =
+  unlimited) by recency (`lastIndexed ?? addedAt`); registered projects
   beyond the cap stay `unloaded` (`resident:false`) and lazy-load on first
-  request.
+  request. Four keeps the resident set bounded while warming the projects a
+  user is most likely to open.
 - **Idle-unload / LRU sweep** (`idle.rs`): every `idle_sweep_interval`
   (default 5 min) resident projects idle past `project_idle_unload_minutes`
-  (default 30; `0` disables the TTL rule) are unloaded, then LRU-first
-  evictables fill any over-cap remainder. Busy (`starting`/`indexing`) and
+  (default `30`, env `TRACE_MCP_PROJECT_IDLE_UNLOAD_MINUTES`; `0` disables
+  the TTL rule) are unloaded, then LRU-first evictables fill any over-cap
+  remainder. Thirty minutes stays the default because it matches the config
+  schema and gives an active working set room to breathe; lower it to 15–20
+  for a tighter footprint. Busy (`starting`/`indexing`) and
   pinned (live MCP sessions bound to the root) projects are exempt; an
   over-cap remainder that cannot be evicted logs one warning per episode.
   Unload stops the watcher, releases the DB holder/sentinel/throttle state,
   broadcasts `project_status {"status":"unloaded"}`, and keeps the registry
   row; the next request answers `503` + `Retry-After: 5` while reloading.
+  Each sweep also returns retained allocator pages to the OS.
 - **Session idle bookkeeping**: `resolve_session_idle_ms` (half the project TTL
   clamped to 5 min…1 h) and `collect_idle_sessions` expose the TS session reap
   threshold contract; the daemon's configurable session TTL sweep reaps stale
@@ -547,15 +555,28 @@ Body `{repoPath, project}`.
   sweep at startup/daily removes sentinels for unregistered hashes older than
   1 day.
 - **Vitals / heap guard / idle exit** (`memory.rs`): periodic single-line
-  `Daemon vitals` JSON (RSS, heap proxy, uptime, loaded/indexing counts,
-  sweep eligibility breakdown, watcher drop/reconcile tally). The heap guard
-  samples RSS every 60 s against warn=75 % / restart=87 % of the ceiling
-  (default 4096 MB, `TRACE_MCP_HEAP_WARN_MB`/`TRACE_MCP_HEAP_RESTART_MB`
-  overrides, `TRACE_MCP_HEAP_GUARD=0` disables); the warn fires once per
-  episode and crossing restart requests graceful shutdown
-  (`heap-pressure`). With no clients, sessions, SSE subscribers or in-flight
-  requests for `daemon_idle_exit_minutes` (default 15, `0` disables, disabled
-  under `TRACE_MCP_MANAGED_BY=launchd`), the daemon self-exits (`idle-exit`).
+  `Daemon vitals` JSON (RSS, physical footprint, heap proxy, uptime,
+  loaded/indexing counts, sweep eligibility breakdown, watcher
+  drop/reconcile tally). The heap guard samples physical footprint
+  (`phys_footprint` via `proc_pid_rusage` on macOS; RSS fallback elsewhere)
+  every 60 s against an absolute ceiling: warn=75 % / restart=87 % of the
+  ceiling (default 4096 MB, `TRACE_MCP_HEAP_WARN_MB` /
+  `TRACE_MCP_HEAP_RESTART_MB` overrides, `TRACE_MCP_HEAP_GUARD=0` disables).
+  Restart requests are gated: none during the 30 s startup grace, while
+  bootstrap is running, while any project is `starting`/`indexing`, and only
+  after 3 consecutive eligible ticks at the restart threshold; the warn
+  fires once per episode. Per-tick RSS is kept as a diagnostic and reported
+  alongside footprint in vitals and `/debug/memory`. Before each guard
+  sample, after index/reindex completion and during the idle sweep, the
+  daemon returns empty allocator pages to the OS
+  (`malloc_zone_pressure_relief(NULL, 0)` on macOS, `malloc_trim(0)` on
+  Linux; no-op elsewhere) — on the profiled 8-project workload RSS was
+  971 MB while live malloc was 61 MB and `phys_footprint` 171 MB. Crossing
+  restart requests graceful shutdown (`heap-pressure`), which records
+  resident roots as `heap_pressure` quarantine cooldowns. With no clients,
+  sessions, SSE subscribers or in-flight requests for
+  `daemon_idle_exit_minutes` (default 15, `0` disables, disabled under
+  `TRACE_MCP_MANAGED_BY=launchd`), the daemon self-exits (`idle-exit`).
 
 ### Memory REST API (`api_memory.rs`)
 
@@ -1242,9 +1263,10 @@ stdio proxy in `serve_session/` routes to it).
   reader (per-session wake pipe) so the standalone stream emits them.
 - **Idle session sweep** (`project-bookkeeping.ts`): `session_idle_ttl` is
   derived at startup from `project_idle_unload_minutes` (default 30 → half =
-  15 min), clamped to `[5 min, 1 h]`; sessions are reaped when
-  `now - lastSeen >= idleMs` (a non-positive TTL disables the sweep), waking
-  any `GET /mcp` stream and closing it.
+  15 min; env `TRACE_MCP_PROJECT_IDLE_UNLOAD_MINUTES` overrides), clamped to
+  `[5 min, 1 h]`; sessions are reaped when `now - lastSeen >= idleMs` (a
+  non-positive TTL disables the sweep), waking any `GET /mcp` stream and
+  closing it.
 - **Stale clients**: the periodic sweep reaps `/api/clients` rows whose
   `lastSeen` is older than 1 h and broadcasts `client_disconnect`. `/mcp`
   traffic does not touch client `lastSeen` (only client PATCH does), matching

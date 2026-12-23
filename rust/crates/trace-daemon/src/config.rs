@@ -39,6 +39,19 @@ pub const SESSION_IDLE_MIN_MS: u64 = 5 * 60 * 1000;
 pub const SESSION_IDLE_MAX_MS: u64 = 60 * 60 * 1000;
 /// Default `project_idle_unload_minutes` in the config schema.
 pub const DEFAULT_PROJECT_IDLE_UNLOAD_MINUTES: f64 = 30.0;
+/// Default eager-load cap / steady-state resident ceiling for the Rust daemon.
+/// Four resident projects keeps the marginal index cache bounded (~4 × 100 MB)
+/// while still warming the projects a user is most likely to open; override
+/// with `daemon_eager_load_projects` or `TRACE_MCP_EAGER_LOAD_PROJECTS`
+/// (0 = unlimited).
+pub const DEFAULT_EAGER_LOAD_PROJECTS: usize = 4;
+/// Schema ceiling for `daemon_eager_load_projects` (TS `max(1000)`).
+pub const MAX_EAGER_LOAD_PROJECTS: usize = 1000;
+/// Schema ceiling for `project_idle_unload_minutes` (TS `max(1440)`).
+pub const MAX_PROJECT_IDLE_UNLOAD_MINUTES: f64 = 1440.0;
+/// Environment overrides read by the Rust daemon for the two residency knobs.
+pub const EAGER_LOAD_PROJECTS_ENV: &str = "TRACE_MCP_EAGER_LOAD_PROJECTS";
+pub const PROJECT_IDLE_UNLOAD_MINUTES_ENV: &str = "TRACE_MCP_PROJECT_IDLE_UNLOAD_MINUTES";
 
 /// `auto_register.mode` values from `src/global.ts`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -362,13 +375,94 @@ pub fn resolve_session_idle_ms(project_idle_unload_minutes: Option<f64>) -> u64 
     half.clamp(SESSION_IDLE_MIN_MS, SESSION_IDLE_MAX_MS)
 }
 
-/// Default `session_idle_ttl` for a data directory (reads global config).
-pub fn resolve_session_idle_ttl(data_dir: &Path) -> std::time::Duration {
+/// Resolve `daemon_eager_load_projects` (0 = unlimited): global config, then
+/// `TRACE_MCP_EAGER_LOAD_PROJECTS`, default [`DEFAULT_EAGER_LOAD_PROJECTS`].
+/// Out-of-range or non-integer values are ignored.
+pub fn resolve_eager_load_projects_with(
+    data_dir: &Path,
+    env: impl Fn(&str) -> Option<String>,
+) -> usize {
+    let parse_usize = |raw: &str| -> Option<usize> {
+        let value = raw.trim().parse::<usize>().ok()?;
+        (value <= MAX_EAGER_LOAD_PROJECTS).then_some(value)
+    };
+    let env_value = env(EAGER_LOAD_PROJECTS_ENV).and_then(|raw| parse_usize(&raw));
+    if let Some(value) = env_value {
+        return value;
+    }
     let global = read_global_config_raw(data_dir);
-    let raw = global
+    let config_value = global
+        .get("daemon_eager_load_projects")
+        .and_then(Value::as_f64)
+        .and_then(|value| {
+            if value.is_finite()
+                && value >= 0.0
+                && value.fract() == 0.0
+                && value <= MAX_EAGER_LOAD_PROJECTS as f64
+            {
+                Some(value as usize)
+            } else {
+                None
+            }
+        });
+    config_value.unwrap_or(DEFAULT_EAGER_LOAD_PROJECTS)
+}
+
+pub fn resolve_eager_load_projects(data_dir: &Path) -> usize {
+    resolve_eager_load_projects_with(data_dir, |key| std::env::var(key).ok())
+}
+
+fn parse_idle_unload_minutes_number(value: f64) -> Option<u64> {
+    if value.is_finite() && (0.0..=MAX_PROJECT_IDLE_UNLOAD_MINUTES).contains(&value) {
+        Some(value.round() as u64)
+    } else {
+        None
+    }
+}
+
+/// Resolve `project_idle_unload_minutes` (0 = TTL rule disabled): global
+/// config, then `TRACE_MCP_PROJECT_IDLE_UNLOAD_MINUTES`, default 30 minutes.
+pub fn resolve_project_idle_unload_minutes_with(
+    data_dir: &Path,
+    env: impl Fn(&str) -> Option<String>,
+) -> u64 {
+    let env_value = env(PROJECT_IDLE_UNLOAD_MINUTES_ENV)
+        .and_then(|raw| raw.trim().parse::<f64>().ok())
+        .and_then(parse_idle_unload_minutes_number);
+    if let Some(value) = env_value {
+        return value;
+    }
+    let global = read_global_config_raw(data_dir);
+    let config_value = global
         .get("project_idle_unload_minutes")
-        .and_then(Value::as_f64);
+        .and_then(Value::as_f64)
+        .and_then(parse_idle_unload_minutes_number);
+    config_value.unwrap_or(DEFAULT_PROJECT_IDLE_UNLOAD_MINUTES as u64)
+}
+
+pub fn resolve_project_idle_unload_minutes(data_dir: &Path) -> u64 {
+    resolve_project_idle_unload_minutes_with(data_dir, |key| std::env::var(key).ok())
+}
+
+/// Default `session_idle_ttl` for a data directory (reads global config /
+/// the project idle-unload env override).
+pub fn resolve_session_idle_ttl_with(
+    data_dir: &Path,
+    env: impl Fn(&str) -> Option<String>,
+) -> std::time::Duration {
+    let env_raw = env(PROJECT_IDLE_UNLOAD_MINUTES_ENV);
+    let raw = env_raw
+        .and_then(|raw| raw.trim().parse::<f64>().ok())
+        .or_else(|| {
+            read_global_config_raw(data_dir)
+                .get("project_idle_unload_minutes")
+                .and_then(Value::as_f64)
+        });
     std::time::Duration::from_millis(resolve_session_idle_ms(raw))
+}
+
+pub fn resolve_session_idle_ttl(data_dir: &Path) -> std::time::Duration {
+    resolve_session_idle_ttl_with(data_dir, |key| std::env::var(key).ok())
 }
 
 #[cfg(test)]
@@ -426,6 +520,105 @@ mod tests {
         assert_eq!(
             resolve_session_idle_ttl(tmp.path()),
             std::time::Duration::from_millis(60 * 60 * 1000)
+        );
+    }
+
+    #[test]
+    fn eager_load_projects_defaults_to_four_and_reads_config_and_env() {
+        let tmp = trace_testkit::TempDir::new("daemon-eager-load");
+        let empty = |_key: &str| None;
+        assert_eq!(
+            resolve_eager_load_projects_with(tmp.path(), empty),
+            DEFAULT_EAGER_LOAD_PROJECTS
+        );
+        assert_eq!(DEFAULT_EAGER_LOAD_PROJECTS, 4);
+
+        fs::write(
+            global_config_path(tmp.path()),
+            r#"{"daemon_eager_load_projects": 2}"#,
+        )
+        .unwrap();
+        assert_eq!(resolve_eager_load_projects_with(tmp.path(), empty), 2);
+
+        let env = |key: &str| (key == EAGER_LOAD_PROJECTS_ENV).then(|| "1".to_string());
+        assert_eq!(resolve_eager_load_projects_with(tmp.path(), env), 1);
+
+        // 0 means unlimited and is preserved; out-of-range values are ignored.
+        fs::write(
+            global_config_path(tmp.path()),
+            r#"{"daemon_eager_load_projects": 0}"#,
+        )
+        .unwrap();
+        assert_eq!(resolve_eager_load_projects_with(tmp.path(), empty), 0);
+        fs::write(
+            global_config_path(tmp.path()),
+            r#"{"daemon_eager_load_projects": -3}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            resolve_eager_load_projects_with(tmp.path(), empty),
+            DEFAULT_EAGER_LOAD_PROJECTS
+        );
+        fs::write(
+            global_config_path(tmp.path()),
+            r#"{"daemon_eager_load_projects": 5000}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            resolve_eager_load_projects_with(tmp.path(), empty),
+            DEFAULT_EAGER_LOAD_PROJECTS
+        );
+        let bad_env = |key: &str| (key == EAGER_LOAD_PROJECTS_ENV).then(|| "nope".to_string());
+        assert_eq!(
+            resolve_eager_load_projects_with(tmp.path(), bad_env),
+            DEFAULT_EAGER_LOAD_PROJECTS
+        );
+    }
+
+    #[test]
+    fn project_idle_unload_minutes_defaults_to_thirty_and_reads_config_and_env() {
+        let tmp = trace_testkit::TempDir::new("daemon-idle-unload");
+        let empty = |_key: &str| None;
+        assert_eq!(
+            resolve_project_idle_unload_minutes_with(tmp.path(), empty),
+            30
+        );
+
+        fs::write(
+            global_config_path(tmp.path()),
+            r#"{"project_idle_unload_minutes": 15}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            resolve_project_idle_unload_minutes_with(tmp.path(), empty),
+            15
+        );
+
+        let env = |key: &str| (key == PROJECT_IDLE_UNLOAD_MINUTES_ENV).then(|| "20".to_string());
+        assert_eq!(
+            resolve_project_idle_unload_minutes_with(tmp.path(), env),
+            20
+        );
+        assert_eq!(
+            resolve_session_idle_ttl_with(tmp.path(), env),
+            std::time::Duration::from_secs(10 * 60)
+        );
+
+        // 0 disables the TTL rule; >1440 is out of schema range and ignored.
+        let zero_env =
+            |key: &str| (key == PROJECT_IDLE_UNLOAD_MINUTES_ENV).then(|| "0".to_string());
+        assert_eq!(
+            resolve_project_idle_unload_minutes_with(tmp.path(), zero_env),
+            0
+        );
+        fs::write(
+            global_config_path(tmp.path()),
+            r#"{"project_idle_unload_minutes": 9999}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            resolve_project_idle_unload_minutes_with(tmp.path(), empty),
+            30
         );
     }
 
