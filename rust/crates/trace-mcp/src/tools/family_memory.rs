@@ -491,6 +491,12 @@ fn compact_decision(d: &Value) -> Value {
     {
         m.insert("dup_ids".into(), dup_ids.clone());
     }
+    if d.get("stale").and_then(Value::as_bool) == Some(true) {
+        m.insert("stale".into(), json!(true));
+        if let Some(verification) = d.get("verification").and_then(Value::as_str) {
+            m.insert("verification".into(), json!(verification));
+        }
+    }
     Value::Object(m)
 }
 
@@ -604,10 +610,16 @@ fn decision_index_entry(row: &Value) -> Value {
 
 type TokenSet = std::collections::HashSet<String>;
 
-/// Lowercased alphanumeric tokens of length ≥ 2 (single digits kept).
+/// Token separator: anything that is not alphanumeric, except `+`/`#`,
+/// which are kept inside tokens so `C++` and `C#` stay distinct.
+fn is_token_separator(c: char) -> bool {
+    !(c.is_alphanumeric() || c == '+' || c == '#')
+}
+
+/// Lowercased tokens of length ≥ 2 (single digits kept) — content overlap.
 fn token_set(s: &str) -> TokenSet {
     s.to_lowercase()
-        .split(|c: char| !c.is_alphanumeric())
+        .split(is_token_separator)
         .filter(|t| {
             t.chars().count() >= 2
                 || t.chars()
@@ -615,6 +627,16 @@ fn token_set(s: &str) -> TokenSet {
                     .map(|c| c.is_ascii_digit())
                     .unwrap_or(false)
         })
+        .map(str::to_string)
+        .collect()
+}
+
+/// Title tokens keep single characters: dropping them would collide
+/// distinct titles (`Plan A …` ≡ `Plan B …`, `Use C++` ≡ `Use C#`).
+fn title_token_set(s: &str) -> TokenSet {
+    s.to_lowercase()
+        .split(is_token_separator)
+        .filter(|t| !t.is_empty())
         .map(str::to_string)
         .collect()
 }
@@ -638,12 +660,21 @@ fn str_field<'a>(row: &'a Value, key: &str) -> &'a str {
 
 /// Case/punctuation-insensitive title identity (token multiset as a key).
 fn normalized_title_key(s: &str) -> String {
-    let mut tokens: Vec<String> = token_set(s).into_iter().collect();
+    let mut tokens: Vec<String> = title_token_set(s).into_iter().collect();
     tokens.sort();
     tokens.join(" ")
 }
 
+/// Active rows (`valid_until` unset) never merge with invalidated ones:
+/// a superseded historical row must not hide or replace its successor.
+fn decision_is_active(row: &Value) -> bool {
+    str_field(row, "valid_until").is_empty()
+}
+
 fn near_duplicate(a: &Value, b: &Value) -> bool {
+    if decision_is_active(a) != decision_is_active(b) {
+        return false;
+    }
     let type_a = str_field(a, "type");
     let type_b = str_field(b, "type");
     if !type_a.is_empty() && !type_b.is_empty() && type_a != type_b {
@@ -666,10 +697,14 @@ fn near_duplicate(a: &Value, b: &Value) -> bool {
     }
     let title_a = str_field(a, "title");
     let title_b = str_field(b, "title");
-    if normalized_title_key(title_a) == normalized_title_key(title_b) {
+    let key_a = normalized_title_key(title_a);
+    let key_b = normalized_title_key(title_b);
+    // Empty keys (titles without any token characters) must not shortcut
+    // to equality — fall through to the content-overlap requirement.
+    if !key_a.is_empty() && key_a == key_b {
         return true;
     }
-    if jaccard(&token_set(title_a), &token_set(title_b)) < 0.85 {
+    if jaccard(&title_token_set(title_a), &title_token_set(title_b)) < 0.85 {
         return false;
     }
     let content_head =
@@ -686,8 +721,15 @@ fn rep_tier(row: &Value) -> u8 {
 }
 
 /// True when `candidate` is a stronger representative than `current`:
-/// manual/approved provenance, then confidence, then recency, then lowest id.
+/// active before invalidated, then manual/approved provenance, then
+/// confidence, then recency, then lowest id.
 fn is_better_rep(candidate: &Value, current: &Value) -> bool {
+    // bool cmp: true (active) sorts Greater and wins.
+    match decision_is_active(candidate).cmp(&decision_is_active(current)) {
+        std::cmp::Ordering::Greater => return true,
+        std::cmp::Ordering::Less => return false,
+        std::cmp::Ordering::Equal => {}
+    }
     match rep_tier(candidate).cmp(&rep_tier(current)) {
         std::cmp::Ordering::Less => return true,
         std::cmp::Ordering::Greater => return false,
@@ -1286,7 +1328,14 @@ fn tool_query_decisions(ctx: &ToolContext, args: &Args) -> Result<Value> {
             }
         });
     }
-    let (merged_rows, duplicates_merged) = merge_near_duplicates(verified);
+    // Callers asking for invalidated rows get the full history unmerged:
+    // collapsing a superseded row into its successor would hide exactly
+    // the rows they requested.
+    let (merged_rows, duplicates_merged) = if include_invalidated {
+        (verified, 0)
+    } else {
+        merge_near_duplicates(verified)
+    };
     let quality = analyze_quality(&merged_rows, duplicates_merged);
     let hit_ids: Vec<i64> = merged_rows
         .iter()
@@ -2051,6 +2100,61 @@ fn session_resume(root: &str, max_sessions: usize) -> Value {
     })
 }
 
+/// Fetch decision pages until `needed` distinct representatives survive
+/// `keep` + near-duplicate merging (or the store is exhausted). A single
+/// capped page would starve callers when duplicates cluster at the head
+/// of the pool: merging shrinks the page, and rows beyond it never load.
+fn fetch_distinct_decisions<F>(
+    db: &DecisionDb,
+    root: &str,
+    page_size: i64,
+    needed: usize,
+    keep: F,
+) -> Result<Vec<Value>>
+where
+    F: Fn(&Value) -> bool,
+{
+    let page_size = page_size.max(1);
+    let mut raw: Vec<Value> = Vec::new();
+    let mut offset: i64 = 0;
+    loop {
+        let page = db.query_decisions(&DecisionQuery {
+            project_root: Some(root.to_string()),
+            limit: Some(page_size),
+            offset: Some(offset),
+            ..Default::default()
+        })?;
+        if page.is_empty() {
+            break;
+        }
+        let exhausted = (page.len() as i64) < page_size;
+        raw.extend(page.into_iter().filter(|r| keep(r)));
+        let (reps, _) = merge_near_duplicates(raw.clone());
+        if reps.len() >= needed || exhausted {
+            return Ok(reps);
+        }
+        offset += page_size;
+        if offset >= 5000 {
+            break;
+        }
+    }
+    Ok(merge_near_duplicates(raw).0)
+}
+
+/// Merged-row count actually visible on a rendered set: the sum of
+/// surviving representatives' `dup_ids` lengths. Counts merges whose
+/// representative was trimmed away are (correctly) not reported.
+fn rendered_dup_count(rows: &[Value]) -> usize {
+    rows.iter()
+        .map(|r| {
+            r.get("dup_ids")
+                .and_then(Value::as_array)
+                .map(|a| a.len())
+                .unwrap_or(0)
+        })
+        .sum()
+}
+
 fn tool_get_wake_up(ctx: &ToolContext, args: &Args) -> Result<Value> {
     let max_decisions = opt_i64(args, "max_decisions")?;
     if let Some(v) = max_decisions {
@@ -2112,9 +2216,18 @@ fn tool_get_wake_up(ctx: &ToolContext, args: &Args) -> Result<Value> {
             limit: Some(5),
             ..Default::default()
         })?;
-        let (conventions, conv_merged) = merge_near_duplicates(conventions);
-        let (architecture, arch_merged) = merge_near_duplicates(architecture);
-        let mut wake_merged = conv_merged + arch_merged;
+        let (conventions, _) = merge_near_duplicates(conventions);
+        let (architecture, _) = merge_near_duplicates(architecture);
+        // Decorate before projecting so stale (symbol_missing) stable rows
+        // are flagged in the entries and counted by analyze_quality.
+        let conventions: Vec<Value> = conventions
+            .into_iter()
+            .map(|r| decorate_verify(ctx, r))
+            .collect();
+        let architecture: Vec<Value> = architecture
+            .into_iter()
+            .map(|r| decorate_verify(ctx, r))
+            .collect();
         let mut stable_ids: std::collections::HashSet<i64> = std::collections::HashSet::new();
         for d in conventions.iter().chain(architecture.iter()) {
             if let Some(id) = d.get("id").and_then(Value::as_i64) {
@@ -2242,9 +2355,12 @@ fn tool_get_wake_up(ctx: &ToolContext, args: &Args) -> Result<Value> {
             let bv = b.get("valid_from").and_then(Value::as_str).unwrap_or("");
             bv.cmp(av)
         });
-        let (in_progress_rows, inprog_merged) = merge_near_duplicates(in_progress_rows);
-        wake_merged += inprog_merged;
-        let in_progress_rows: Vec<Value> = in_progress_rows.into_iter().take(5).collect();
+        let (in_progress_rows, _) = merge_near_duplicates(in_progress_rows);
+        let in_progress_rows: Vec<Value> = in_progress_rows
+            .into_iter()
+            .take(5)
+            .map(|r| decorate_verify(ctx, r))
+            .collect();
         let mut dynamic_seen = stable_ids.clone();
         for row in &in_progress_rows {
             if let Some(id) = row.get("id").and_then(Value::as_i64) {
@@ -2259,36 +2375,32 @@ fn tool_get_wake_up(ctx: &ToolContext, args: &Args) -> Result<Value> {
         let in_progress: Vec<Value> = in_progress_rows.iter().map(compact_decision).collect();
         let recent_limit = max_decisions.unwrap_or(5) as usize;
         let pool_limit = (recent_limit + dynamic_seen.len()).max(recent_limit) as i64;
-        let recent_pool = db.query_decisions(&DecisionQuery {
-            project_root: Some(root.clone()),
-            limit: Some(pool_limit),
-            ..Default::default()
-        })?;
-        let recent_pool_filtered: Vec<Value> = recent_pool
-            .into_iter()
-            .filter(|d| {
-                d.get("id")
+        let recent_merged_rows =
+            fetch_distinct_decisions(&db, &root, pool_limit, recent_limit, |d| {
+                let not_seen = d
+                    .get("id")
                     .and_then(Value::as_i64)
                     .map(|id| !dynamic_seen.contains(&id))
-                    .unwrap_or(true)
-            })
-            .filter(|d| verify_decision(ctx, d).is_none())
-            .collect();
-        let (recent_merged_rows, recent_merged) = merge_near_duplicates(recent_pool_filtered);
-        wake_merged += recent_merged;
+                    .unwrap_or(true);
+                not_seen && verify_decision(ctx, d).is_none()
+            })?;
         let recent_candidates: Vec<Value> =
             recent_merged_rows.into_iter().take(recent_limit).collect();
         let recent_decisions: Vec<Value> = recent_candidates.iter().map(compact_decision).collect();
         // Signals live in `dynamic` (per-turn volatile); `stable` stays
         // byte-stable for prompt caching. Clean sets emit nothing.
+        // Rows and the merged count come strictly from what is rendered:
+        // post-trim conventions (memo clears them), rendered architecture
+        // (suppressed by a memo), and the truncated dynamic lists.
         let mut displayed: Vec<Value> = Vec::new();
+        displayed.extend(conventions.iter().take(conventions_entries.len()).cloned());
         if memo.is_none() {
-            displayed.extend(conventions.iter().cloned());
             displayed.extend(architecture.iter().cloned());
         }
         displayed.extend(in_progress_rows.iter().cloned());
         displayed.extend(recent_candidates.iter().cloned());
-        let wake_quality = analyze_quality(&displayed, wake_merged);
+        let rendered_merged = rendered_dup_count(&displayed);
+        let wake_quality = analyze_quality(&displayed, rendered_merged);
         let mut result = Map::new();
         result.insert("stable".into(), stable);
         let mut dynamic = json!({
@@ -2323,16 +2435,10 @@ fn tool_get_wake_up(ctx: &ToolContext, args: &Args) -> Result<Value> {
 
     // Legacy flat shape.
     let max_dec = max_decisions.unwrap_or(10) as usize;
-    let recent_pool = db.query_decisions(&DecisionQuery {
-        project_root: Some(root.clone()),
-        limit: Some((max_dec * 2) as i64),
-        ..Default::default()
-    })?;
-    let recent_pool_filtered: Vec<Value> = recent_pool
-        .into_iter()
-        .filter(|d| verify_decision(ctx, d).is_none())
-        .collect();
-    let (recent_merged_rows, flat_merged) = merge_near_duplicates(recent_pool_filtered);
+    let recent_merged_rows =
+        fetch_distinct_decisions(&db, &root, (max_dec * 2) as i64, max_dec, |d| {
+            verify_decision(ctx, d).is_none()
+        })?;
     let recent_rows: Vec<Value> = recent_merged_rows.into_iter().take(max_dec).collect();
     let recent: Vec<Value> = recent_rows.iter().map(compact_decision).collect();
     let stats = db.get_stats(Some(&root))?;
@@ -2357,7 +2463,9 @@ fn tool_get_wake_up(ctx: &ToolContext, args: &Args) -> Result<Value> {
             "by_type": stats.get("by_type"),
         }),
     );
-    if let Some((signals, recommendations)) = analyze_quality(&recent_rows, flat_merged) {
+    if let Some((signals, recommendations)) =
+        analyze_quality(&recent_rows, rendered_dup_count(&recent_rows))
+    {
         result.insert("signals".into(), signals);
         result.insert(
             "recommendations".into(),

@@ -501,3 +501,344 @@ fn export_markdown_carries_confidence_for_low_confidence_rows() {
         "full timestamp leaked into markdown:\n{content}"
     );
 }
+
+#[test]
+fn include_invalidated_never_merges_active_with_invalidated() {
+    let ctx = setup();
+    let _ = ok(&ctx, "get_decision_stats", json!({}));
+    let root = root_string(&ctx);
+    let conn = open_decisions(&ctx);
+    // Manual row superseded by an auto row with the same title/type/file:
+    // the invalidated original must not swallow its active successor.
+    let manual_id = insert_decision(
+        &conn,
+        &root,
+        "Adopt structured logging fields",
+        "Structured log lines carry request and actor identifiers on every line.",
+        "tech_choice",
+        None,
+        Some("src/log.ts"),
+        "manual",
+        1.0,
+        "2026-01-01T00:00:00.000Z",
+    );
+    let auto_id = insert_decision(
+        &conn,
+        &root,
+        "Adopt structured logging fields",
+        "Structured log lines carry request and actor identifiers on every line.",
+        "tech_choice",
+        None,
+        Some("src/log.ts"),
+        "auto",
+        0.85,
+        "2026-01-02T00:00:00.000Z",
+    );
+    conn.execute(
+        "UPDATE decisions SET valid_until = '2026-01-02T00:00:00.000Z' WHERE id = ?1",
+        params![manual_id],
+    )
+    .unwrap();
+
+    let history = ok(
+        &ctx,
+        "query_decisions",
+        json!({"include_invalidated": true, "index_only": true, "limit": 10}),
+    );
+    let decisions = history["decisions"].as_array().unwrap();
+    assert_eq!(decisions.len(), 2, "history: {decisions:?}");
+    assert!(decisions.iter().any(|d| d["id"] == json!(manual_id)));
+    assert!(decisions.iter().any(|d| d["id"] == json!(auto_id)));
+    for row in decisions {
+        assert!(
+            row.get("dup_ids").is_none(),
+            "invalidated history must stay unmerged: {row}"
+        );
+    }
+    assert!(
+        history.get("signals").is_none(),
+        "no duplicate signals for unmerged history: {history}"
+    );
+
+    // Default query still shows only the active successor.
+    let active = ok(
+        &ctx,
+        "query_decisions",
+        json!({"index_only": true, "limit": 10, "verify": false}),
+    );
+    assert_eq!(active["total_results"], json!(1));
+    assert_eq!(active["decisions"][0]["id"], json!(auto_id));
+}
+
+#[test]
+fn single_char_title_tokens_do_not_collide() {
+    let ctx = setup();
+    let _ = ok(&ctx, "get_decision_stats", json!({}));
+    let root = root_string(&ctx);
+    let conn = open_decisions(&ctx);
+    let cpp = insert_decision(
+        &conn,
+        &root,
+        "Use C++ for systems programming",
+        "Use C++ for systems programming where manual memory control keeps latency deterministic.",
+        "tech_choice",
+        None,
+        Some("src/runtime.ts"),
+        "manual",
+        1.0,
+        "2026-01-04T00:00:00.000Z",
+    );
+    let csharp = insert_decision(
+        &conn,
+        &root,
+        "Use C# for systems programming",
+        "Use C# for services programming where managed runtimes simplify delivery for teams.",
+        "tech_choice",
+        None,
+        Some("src/runtime.ts"),
+        "manual",
+        1.0,
+        "2026-01-03T00:00:00.000Z",
+    );
+    let plan_a = insert_decision(
+        &conn,
+        &root,
+        "Plan A for rollout sequencing",
+        "Plan A for rollout sequencing starts with the read path behind a feature flag.",
+        "tech_choice",
+        None,
+        Some("src/runtime.ts"),
+        "manual",
+        1.0,
+        "2026-01-02T00:00:00.000Z",
+    );
+    let plan_b = insert_decision(
+        &conn,
+        &root,
+        "Plan B for rollout sequencing",
+        "Plan B for rollout sequencing starts with the write path and a dual write bridge.",
+        "tech_choice",
+        None,
+        Some("src/runtime.ts"),
+        "manual",
+        1.0,
+        "2026-01-01T00:00:00.000Z",
+    );
+
+    let queried = ok(
+        &ctx,
+        "query_decisions",
+        json!({"index_only": true, "limit": 10, "verify": false}),
+    );
+    let decisions = queried["decisions"].as_array().unwrap();
+    assert_eq!(
+        decisions.len(),
+        4,
+        "distinct titles must not merge: {decisions:?}"
+    );
+    for id in [cpp, csharp, plan_a, plan_b] {
+        assert!(
+            decisions.iter().any(|d| d["id"] == json!(id)),
+            "id {id} missing: {decisions:?}"
+        );
+    }
+    for row in decisions {
+        assert!(row.get("dup_ids").is_none(), "no merging expected: {row}");
+    }
+}
+
+#[test]
+fn wake_up_recent_pool_backfills_past_duplicate_pages() {
+    let ctx = setup();
+    let _ = ok(&ctx, "get_decision_stats", json!({}));
+    let root = root_string(&ctx);
+    let conn = open_decisions(&ctx);
+    // Newest three rows are one near-duplicate family; the next distinct
+    // rows sit beyond the first pool page of 5.
+    for (title, content, source, confidence, valid) in [
+        (
+            "Bound the workers queue depth",
+            "Bound the workers queue depth so ingest sheds load instead of growing memory.",
+            "manual",
+            1.0,
+            "2026-02-07T00:00:00.000Z",
+        ),
+        (
+            "Bound the workers queue depth!",
+            "Bound the workers queue depth so ingest sheds load instead of growing memory.",
+            "auto",
+            0.85,
+            "2026-02-06T00:00:00.000Z",
+        ),
+        (
+            "bound the workers queue depth",
+            "Bound the workers queue depth so ingest sheds load instead of growing memory.",
+            "mined",
+            0.7,
+            "2026-02-05T00:00:00.000Z",
+        ),
+        (
+            "Queue worker scaling notes",
+            "Queue workers scale horizontally when the broker reports sustained lag.",
+            "manual",
+            0.9,
+            "2026-02-04T00:00:00.000Z",
+        ),
+        (
+            "Deploy cache warmup steps",
+            "Deploy cache warmup steps run before traffic shifts to the new version.",
+            "manual",
+            0.9,
+            "2026-02-03T00:00:00.000Z",
+        ),
+        (
+            "Audit logging retention policy",
+            "Audit logging retention policy keeps security events for one year in cold storage.",
+            "manual",
+            0.9,
+            "2026-02-02T00:00:00.000Z",
+        ),
+        (
+            "Feature flag cleanup cadence",
+            "Feature flag cleanup cadence removes stale flags every sprint review.",
+            "manual",
+            0.9,
+            "2026-02-01T00:00:00.000Z",
+        ),
+    ] {
+        insert_decision(
+            &conn,
+            &root,
+            title,
+            content,
+            "tech_choice",
+            None,
+            Some("src/ingest.ts"),
+            source,
+            confidence,
+            valid,
+        );
+    }
+
+    let wake_up = ok(&ctx, "get_wake_up", json!({}));
+    let recent = wake_up["dynamic"]["recent_decisions"].as_array().unwrap();
+    assert_eq!(
+        recent.len(),
+        5,
+        "recent must backfill to max_decisions distinct rows: {recent:?}"
+    );
+    let titles: Vec<&str> = recent.iter().filter_map(|d| d["title"].as_str()).collect();
+    assert!(
+        titles.contains(&"Audit logging retention policy"),
+        "titles: {titles:?}"
+    );
+    assert!(
+        titles.contains(&"Feature flag cleanup cadence"),
+        "titles: {titles:?}"
+    );
+}
+
+#[test]
+fn wake_up_stale_convention_is_flagged_and_counted() {
+    let ctx = setup();
+    let _ = ok(&ctx, "get_decision_stats", json!({}));
+    let root = root_string(&ctx);
+    let conn = open_decisions(&ctx);
+    insert_decision(
+        &conn,
+        &root,
+        "Legacy session handling stays in AuthService",
+        "Legacy session handling stays in AuthService until the cookie migration ships.",
+        "convention",
+        Some("src/auth.ts::Nope::gone#method"),
+        Some("src/legacy.ts"),
+        "manual",
+        0.9,
+        "2026-01-03T00:00:00.000Z",
+    );
+
+    let wake_up = ok(&ctx, "get_wake_up", json!({}));
+    let conventions = wake_up["stable"]["conventions"].as_array().unwrap();
+    assert_eq!(conventions.len(), 1, "wake_up: {wake_up}");
+    assert_eq!(
+        conventions[0]["stale"],
+        json!(true),
+        "entry: {conventions:?}"
+    );
+    assert_eq!(
+        conventions[0]["verification"],
+        json!("symbol_missing"),
+        "entry: {conventions:?}"
+    );
+    let signals = &wake_up["dynamic"]["signals"];
+    assert_eq!(signals["stale"], json!(1), "signals: {signals}");
+    let recs = wake_up["dynamic"]["recommendations"]
+        .as_array()
+        .unwrap_or_else(|| panic!("recommendations expected: {wake_up}"));
+    let rec_text = recs
+        .iter()
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>()
+        .join("\n")
+        .to_lowercase();
+    assert!(rec_text.contains("stale"), "recs: {rec_text}");
+}
+
+#[test]
+fn wake_up_memo_suppresses_invisible_duplicate_signal() {
+    let ctx = setup();
+    let _ = ok(&ctx, "get_decision_stats", json!({}));
+    let root = root_string(&ctx);
+    let conn = open_decisions(&ctx);
+    insert_decision(
+        &conn,
+        &root,
+        "Prefer small modules with explicit interfaces",
+        "Prefer small modules with explicit interfaces so ownership stays obvious.",
+        "convention",
+        None,
+        Some("src/mod.ts"),
+        "manual",
+        0.9,
+        "2026-01-03T00:00:00.000Z",
+    );
+    insert_decision(
+        &conn,
+        &root,
+        "Prefer small modules with explicit interfaces!",
+        "Prefer small modules with explicit interfaces so ownership stays obvious.",
+        "convention",
+        None,
+        Some("src/mod.ts"),
+        "auto",
+        0.85,
+        "2026-01-02T00:00:00.000Z",
+    );
+    conn.execute(
+        "INSERT INTO project_memos (project_root, service_name, memo_md, version, model, \
+         created_at, updated_at, last_decision_id, decisions_at_generation, \
+         clusters_at_generation, estimated_tokens) \
+         VALUES (?, NULL, '# Memo\nProject synthesis.', 1, 'test-model', \
+         '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', 3, 3, 0, 30)",
+        params![root],
+    )
+    .unwrap();
+
+    let wake_up = ok(&ctx, "get_wake_up", json!({}));
+    assert!(
+        wake_up["stable"]["memo"]["memo_md"].is_string(),
+        "memo expected: {wake_up}"
+    );
+    // The convention duplicate pair is rendered nowhere (memo replaces
+    // conventions), so no duplicate signal may be reported for it.
+    let dynamic = &wake_up["dynamic"];
+    assert!(
+        dynamic.get("signals").is_none(),
+        "invisible merges must not be signalled: {dynamic}"
+    );
+    let rendered = serde_json::to_string(&wake_up).unwrap();
+    assert!(
+        !rendered.contains("merged []"),
+        "empty-id recommendation leaked: {rendered}"
+    );
+}
