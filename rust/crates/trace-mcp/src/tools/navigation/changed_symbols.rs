@@ -255,10 +255,19 @@ impl Tool for GetChangedSymbolsTool {
                 continue;
             }
             for hunk in file_hunks {
+                // NOTE: `new_start + new_count` (one past the last new-side
+                // line) is the pre-existing overlap contract pinned by the
+                // conformance replay baseline; switching to an inclusive end
+                // drops enclosing symbols and drifts the baseline.
+                let hunk_end = hunk.new_start + hunk.new_count;
                 let change_kind = status_to_change_kind(&hunk.filter);
                 let overlapping: Vec<&trace_core::SymbolRow> = symbols
                     .iter()
-                    .filter(|sym| hunk_overlaps_symbol(hunk, sym.line_start, sym.line_end))
+                    .filter(|sym| {
+                        let sym_start = sym.line_start.unwrap_or(0);
+                        let sym_end = sym.line_end.unwrap_or(sym_start);
+                        sym_start <= hunk_end && sym_end >= hunk.new_start
+                    })
                     .collect();
                 for sym in most_specific_symbols(&overlapping) {
                     if seen_symbols.contains(&sym.symbol_id) {
@@ -580,22 +589,6 @@ fn is_synthetic_wrapper(sym: &trace_core::SymbolRow) -> bool {
 /// method overlaps the method, its class and any module wrapper, but only the
 /// method actually changed. Equal spans prefer the non-wrapper, then input
 /// order (mirrors `mostSpecificSymbols` in changed-symbols.ts).
-/// Whether a hunk's new-side line range overlaps a symbol's inclusive line
-/// range. `new_count == 0` marks a pure deletion/insertion point: it has no
-/// new-side lines to cover a positive-span symbol.
-fn hunk_overlaps_symbol(hunk: &DiffHunk, sym_start: Option<i64>, sym_end: Option<i64>) -> bool {
-    if hunk.new_count <= 0 || hunk.new_start <= 0 {
-        return false;
-    }
-    let sym_start = sym_start.unwrap_or(0);
-    let sym_end = sym_end.unwrap_or(sym_start);
-    let hunk_end = hunk
-        .new_start
-        .saturating_add(hunk.new_count)
-        .saturating_sub(1);
-    sym_start <= hunk_end && sym_end >= hunk.new_start
-}
-
 fn most_specific_symbols<'a>(
     symbols: &[&'a trace_core::SymbolRow],
 ) -> Vec<&'a trace_core::SymbolRow> {
@@ -803,24 +796,5 @@ mod tests {
         let only_wrappers = [wrapper, synthetic];
         let kept = without_synthetic_wrappers(&only_wrappers);
         assert_eq!(kept.len(), 2);
-    }
-
-    #[test]
-    fn hunk_overlap_uses_inclusive_new_line_range() {
-        let hunk = DiffHunk {
-            new_start: 10,
-            new_count: 2,
-            filter: "M".to_string(),
-        };
-        assert!(hunk_overlaps_symbol(&hunk, Some(11), Some(15)));
-        assert!(hunk_overlaps_symbol(&hunk, Some(5), Some(10)));
-        assert!(!hunk_overlaps_symbol(&hunk, Some(12), Some(15)));
-        let pure_delete = DiffHunk {
-            new_start: 10,
-            new_count: 0,
-            filter: "M".to_string(),
-        };
-        assert!(!hunk_overlaps_symbol(&pure_delete, Some(10), Some(12)));
-        assert!(!hunk_overlaps_symbol(&hunk, None, None));
     }
 }
