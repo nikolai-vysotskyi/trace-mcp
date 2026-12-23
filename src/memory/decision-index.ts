@@ -7,6 +7,7 @@
  * `get_decision`. Pure token-saving: same rows, far fewer tokens per row.
  */
 import type { DecisionRow } from './decision-types.js';
+import { summarizeDecisionContent } from './decision-curation.js';
 
 /** Max length of the derived one-line summary (chars). */
 const SUMMARY_MAX = 160;
@@ -45,16 +46,7 @@ function parseTags(raw: string | null | undefined): string[] {
  * whitespace, and truncates to SUMMARY_MAX with an ellipsis.
  */
 export function summarizeContent(content: string | null | undefined): string {
-  if (!content) return '';
-  const flat = content.replace(/\s+/g, ' ').trim();
-  if (flat.length === 0) return '';
-  // First sentence — split on sentence-ending punctuation followed by space/EOL.
-  const match = flat.match(/^.*?[.!?](\s|$)/);
-  let summary = (match ? match[0] : flat).trim();
-  if (summary.length > SUMMARY_MAX) {
-    summary = `${summary.slice(0, SUMMARY_MAX - 1).trimEnd()}…`;
-  }
-  return summary;
+  return summarizeDecisionContent(content, SUMMARY_MAX);
 }
 
 /**

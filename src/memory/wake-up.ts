@@ -15,6 +15,7 @@ import * as path from 'node:path';
 import { listAllSessions } from '../analytics/log-parser.js';
 import type { Store } from '../db/store.js';
 import type { DecisionRow, DecisionStore, DecisionType } from './decision-store.js';
+import { curateDecisionRows } from './decision-curation.js';
 import { verifyDecisions } from './decision-verification.js';
 import { computeHeat } from './heat.js';
 
@@ -103,18 +104,31 @@ export function assembleWakeUp(
 ): WakeUpContext {
   const maxDecisions = opts.maxDecisions ?? 10;
 
-  // L1: Recent active decisions. Over-fetch a little when verifying so that
-  // withheld stale rows don't shrink the surface below maxDecisions.
+  // L1: Recent active decisions. Over-fetch so withheld stale rows and
+  // near-duplicates don't shrink the surface below maxDecisions. Curation
+  // filters noisy/duplicate/stale rows and ranks by confidence/freshness.
   const verifying = !!opts.store;
-  const recentDecisions = verifyDecisions(
+  const recentPoolLimit = verifying ? maxDecisions * 4 : maxDecisions * 3;
+  const verifiedRecent = verifyDecisions(
     decisionStore.queryDecisions({
       project_root: projectRoot,
-      limit: verifying ? maxDecisions * 2 : maxDecisions,
+      limit: recentPoolLimit,
     }),
     opts.store ?? null,
     projectRoot,
     { withhold: true },
-  ).slice(0, maxDecisions);
+  );
+  const recentDecisions = curateDecisionRows(verifiedRecent, {
+    now: new Date(),
+    projectRoot,
+    maxItems: maxDecisions,
+    dropDuplicates: true,
+    dropStale: true,
+    resolveContradictions: true,
+    useHeat: true,
+    rankByProvenance: true,
+    checkLinks: true,
+  }).rows;
 
   // L2: Memory stats. `getStats` runs four aggregate queries over the whole
   // `decisions` table (2 COUNTs + 2 GROUP BYs); compute it ONCE and reuse
@@ -320,7 +334,10 @@ export function assembleWakeUpSplit(
     halfLifeDays: opts.heatHalfLifeDays,
     freshnessDays: opts.heatFreshnessDays,
   };
-  const byHeatDesc = (a: DecisionRow, b: DecisionRow) => {
+  // Explicit heat ordering for dynamic regions when heat is enabled. Uses the
+  // caller's configured half-life / freshness via `computeHeat`, so a heavily
+  // recalled row can outrank a fresh row and time decay is actually applied.
+  const byHeatDesc = (a: DecisionRow, b: DecisionRow): number => {
     const ha = computeHeat(
       { hit_count: a.hit_count ?? 0, last_hit_at: a.last_hit_at, created_at: a.created_at },
       heatParams,
@@ -344,11 +361,35 @@ export function assembleWakeUpSplit(
     type: 'architecture_decision',
     limit: SPLIT_LIMITS.architecture,
   });
+  // Dedupe/filter stable sections without heat reordering (stable is meant to
+  // stay cache-friendly and valid_from-ordered).
+  const stableConventionRows = curateDecisionRows(conventionRows, {
+    now: heatNow,
+    projectRoot,
+    maxItems: SPLIT_LIMITS.conventions,
+    dropDuplicates: true,
+    dropStale: true,
+    resolveContradictions: true,
+    useHeat: false,
+    checkLinks: true,
+  }).rows;
+  const stableArchitectureRows = curateDecisionRows(architectureRows, {
+    now: heatNow,
+    projectRoot,
+    maxItems: SPLIT_LIMITS.architecture,
+    dropDuplicates: true,
+    dropStale: true,
+    resolveContradictions: true,
+    useHeat: false,
+    checkLinks: true,
+  }).rows;
 
-  const conventions = conventionRows.map(compactDecision);
-  const architecture = architectureRows.map(compactDecision);
+  const conventions = stableConventionRows.map(compactDecision);
+  const architecture = stableArchitectureRows.map(compactDecision);
 
-  // Track IDs already surfaced in stable to avoid duplication in dynamic.
+  // Track IDs fetched for stable to avoid duplication in dynamic. Build from
+  // the PRE-curation rows: rows withheld by stable curation (duplicates,
+  // contradiction losers, stale) must not reappear in the dynamic regions.
   const stableIds = new Set<number>();
   for (const d of conventionRows) stableIds.add(d.id);
   for (const d of architectureRows) stableIds.add(d.id);
@@ -371,42 +412,61 @@ export function assembleWakeUpSplit(
       inProgressRows.push(r);
     }
   }
-  // When heat is enabled, dynamic regions surface by recall heat (DESC).
-  // Otherwise keep the existing valid_from-DESC behaviour so older clients
-  // see no change.
-  if (heatEnabled) {
-    inProgressRows.sort(byHeatDesc);
-  } else {
-    inProgressRows.sort((a, b) =>
-      a.valid_from < b.valid_from ? 1 : a.valid_from > b.valid_from ? -1 : 0,
-    );
-  }
-  const inProgressCapped = inProgressRows.slice(0, SPLIT_LIMITS.in_progress);
+  // Curation (dedupe/stale/contradiction/noise) first, then dynamic ordering
+  // and cap. When heat is enabled, dynamic regions surface by computed recall
+  // heat (DESC, honouring half-life/freshness) so a hot recalled row is not
+  // buried by provenance; otherwise composite confidence/freshness ordering
+  // with recency tie-break (preserves prior ordering for manual rows).
+  const inProgressCurated = curateDecisionRows(inProgressRows, {
+    now: heatNow,
+    projectRoot,
+    maxItems: inProgressRows.length,
+    dropDuplicates: true,
+    dropStale: true,
+    resolveContradictions: true,
+    useHeat: heatEnabled,
+    checkLinks: true,
+  }).rows;
+  const inProgressOrdered = heatEnabled
+    ? [...inProgressCurated].sort(byHeatDesc)
+    : inProgressCurated;
+  const inProgressCapped = inProgressOrdered.slice(0, SPLIT_LIMITS.in_progress);
   const in_progress = inProgressCapped.map(compactDecision);
 
   // Recent now excludes both stable and in_progress IDs so each decision
-  // surfaces in exactly one place.
+  // surfaces in exactly one place. Include every fetched in-progress row
+  // (not only the capped survivors): rows withheld by in-progress curation
+  // (duplicates, stale, contradiction losers) must not leak into recent.
   const dynamicSeen = new Set<number>(stableIds);
   for (const r of inProgressCapped) dynamicSeen.add(r.id);
+  for (const r of inProgressRows) dynamicSeen.add(r.id);
 
-  // Fetch a generous pool so the heat re-sort has room to reorder, then
-  // filter + cap. When heat is enabled we pull a bigger pool because the
-  // valid_from-ordered DB rows may not be the heat-ordered ones.
-  const poolMultiplier = heatEnabled ? 5 : 1;
+  // Fetch a generous pool so heat re-sort / dedupe / stale filtering has room
+  // to reorder, then filter + cap.
+  const poolMultiplier = heatEnabled ? 5 : 2;
   const recentPool = decisionStore.queryDecisions({
     project_root: projectRoot,
     limit: Math.max(recentLimit + dynamicSeen.size, recentLimit * poolMultiplier),
   });
-  let recentCandidates = recentPool.filter((d) => !dynamicSeen.has(d.id));
-  if (heatEnabled) recentCandidates.sort(byHeatDesc);
+  const recentCandidates = recentPool.filter((d) => !dynamicSeen.has(d.id));
   // Task 3 — withhold stale rows from the rotating recent surface when a code
   // index is supplied. No-op when opts.store is omitted.
-  if (opts.store) {
-    recentCandidates = verifyDecisions(recentCandidates, opts.store, projectRoot, {
-      withhold: true,
-    });
-  }
-  const recent_decisions: WakeUpDecisionEntry[] = recentCandidates
+  const verifiedRecentCandidates = opts.store
+    ? verifyDecisions(recentCandidates, opts.store, projectRoot, { withhold: true })
+    : recentCandidates;
+  const recentCurated = curateDecisionRows(verifiedRecentCandidates, {
+    now: heatNow,
+    projectRoot,
+    maxItems: verifiedRecentCandidates.length,
+    dropDuplicates: true,
+    dropStale: true,
+    resolveContradictions: true,
+    useHeat: heatEnabled,
+    rankByProvenance: true,
+    checkLinks: true,
+  }).rows;
+  const recentOrdered = heatEnabled ? [...recentCurated].sort(byHeatDesc) : recentCurated;
+  const recent_decisions: WakeUpDecisionEntry[] = recentOrdered
     .slice(0, recentLimit)
     .map(compactDecision);
 

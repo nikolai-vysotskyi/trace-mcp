@@ -170,6 +170,14 @@ export interface DecisionQuery {
    * (config flag), callers can pass this flag to opt-out of the graceful
    * fallback and surface an explicit error. Reserved for future use.
    */
+  /**
+   * Opt-in read-side curation (Wave 5). When true, the result set is passed
+   * through `curateDecisionRows`: near-duplicates collapse to their canonical
+   * row, hard-stale/noisy rows are withheld, contradictory losers are dropped,
+   * and ranking blends confidence/freshness/relevance before pagination.
+   * Default false preserves the legacy query contract byte-for-byte.
+   */
+  curate?: boolean;
   limit?: number;
   offset?: number;
 }

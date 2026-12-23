@@ -476,6 +476,120 @@ describe('assembleWakeUpSplit', () => {
       const out = assembleWakeUpSplit(store, projectRoot, { heatEnabled: true });
       expect(out.stable.conventions.map((d) => d.id)).toEqual([conv2.id, conv1.id]);
     });
+
+    it('lets a hot recalled mined row outrank a fresh manual row when heat is enabled', () => {
+      const manual = store.addDecision({
+        title: 'Use PostgreSQL for JSONB support',
+        content:
+          'We chose PostgreSQL for the users database because JSONB indexing lets us store flexible profile documents alongside relational accounts.',
+        type: 'tech_choice',
+        project_root: projectRoot,
+        source: 'manual',
+        valid_from: '2026-04-01T00:00:00.000Z',
+      });
+      const mined = store.addDecision({
+        title: 'Use Redis for the session cache layer',
+        content:
+          'We decided to use Redis as the shared session cache because TTL expiry and pub/sub invalidation keep every application node consistent. TTL expiry keeps sessions bounded.',
+        type: 'tech_choice',
+        project_root: projectRoot,
+        source: 'mined',
+        confidence: 0.82,
+        valid_from: '2026-03-01T00:00:00.000Z',
+      });
+      for (let i = 0; i < 20; i++) store.recordHits([mined.id]);
+
+      const heated = assembleWakeUpSplit(store, projectRoot, { heatEnabled: true });
+      expect(heated.dynamic.recent_decisions[0].id).toBe(mined.id);
+
+      // Without heat, provenance/confidence puts the fresh manual row first.
+      const plain = assembleWakeUpSplit(store, projectRoot, { heatEnabled: false });
+      expect(plain.dynamic.recent_decisions[0].id).toBe(manual.id);
+    });
+
+    it('honours heatHalfLifeDays when ordering dynamic regions', () => {
+      const isoAgo = (days: number): string =>
+        new Date(Date.now() - days * 86_400_000).toISOString();
+      const old = store.addDecision({
+        title: 'Use ESLint for linting',
+        content: 'We use ESLint for linting because shared configs keep packages consistent.',
+        type: 'tech_choice',
+        project_root: projectRoot,
+        source: 'manual',
+      });
+      const recent = store.addDecision({
+        title: 'Use Prettier for formatting',
+        content: 'We use Prettier for formatting so every package shares one code style.',
+        type: 'tech_choice',
+        project_root: projectRoot,
+        source: 'manual',
+      });
+      store.db
+        .prepare('UPDATE decisions SET hit_count = ?, last_hit_at = ?, created_at = ? WHERE id = ?')
+        .run(10, isoAgo(180), isoAgo(180), old.id);
+      store.db
+        .prepare('UPDATE decisions SET hit_count = ?, last_hit_at = ?, created_at = ? WHERE id = ?')
+        .run(2, isoAgo(0), isoAgo(0), recent.id);
+
+      // 1-day half-life decays the 180-day-old hits to ~0 → recent hits win.
+      const shortHalfLife = assembleWakeUpSplit(store, projectRoot, {
+        heatEnabled: true,
+        heatHalfLifeDays: 1,
+        heatFreshnessDays: 365,
+      });
+      expect(shortHalfLife.dynamic.recent_decisions[0].id).toBe(recent.id);
+
+      // 1000-day half-life keeps the old row's 10 hits hot → it wins.
+      const longHalfLife = assembleWakeUpSplit(store, projectRoot, {
+        heatEnabled: true,
+        heatHalfLifeDays: 1000,
+        heatFreshnessDays: 365,
+      });
+      expect(longHalfLife.dynamic.recent_decisions[0].id).toBe(old.id);
+    });
+
+    it('honours heatFreshnessDays when ordering dynamic regions', () => {
+      const isoAgo = (days: number): string =>
+        new Date(Date.now() - days * 86_400_000).toISOString();
+      const recentCreated = store.addDecision({
+        title: 'Adopt commitlint for commit messages',
+        content: 'We adopt commitlint so commit messages follow the shared convention.',
+        type: 'tech_choice',
+        project_root: projectRoot,
+        source: 'manual',
+      });
+      const oldHit = store.addDecision({
+        title: 'Use semantic-release for versioning',
+        content: 'We use semantic-release so version bumps follow the commit history.',
+        type: 'tech_choice',
+        project_root: projectRoot,
+        source: 'manual',
+      });
+      store.db
+        .prepare('UPDATE decisions SET hit_count = ?, last_hit_at = ?, created_at = ? WHERE id = ?')
+        .run(0, null, isoAgo(30), recentCreated.id);
+      store.db
+        .prepare('UPDATE decisions SET hit_count = ?, last_hit_at = ?, created_at = ? WHERE id = ?')
+        .run(1, isoAgo(1200), isoAgo(1200), oldHit.id);
+
+      // Short freshness window → the 30-day-old row has ~0 recency floor, so
+      // the single (very old) hit still outranks it.
+      const shortFreshness = assembleWakeUpSplit(store, projectRoot, {
+        heatEnabled: true,
+        heatHalfLifeDays: 3650,
+        heatFreshnessDays: 7,
+      });
+      expect(shortFreshness.dynamic.recent_decisions[0].id).toBe(oldHit.id);
+
+      // Long freshness window → the 30-day-old row's recency floor keeps it
+      // ahead of the old hit (which has decayed slightly over 1200 days).
+      const longFreshness = assembleWakeUpSplit(store, projectRoot, {
+        heatEnabled: true,
+        heatHalfLifeDays: 3650,
+        heatFreshnessDays: 365,
+      });
+      expect(longFreshness.dynamic.recent_decisions[0].id).toBe(recentCreated.id);
+    });
   });
 
   describe('stable.topics (P1.1 cluster overlay)', () => {

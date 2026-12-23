@@ -10,6 +10,7 @@
 
 import type { Store } from '../db/store.js';
 import type { DecisionRow, DecisionStore } from './decision-store.js';
+import { curateDecisionRows } from './decision-curation.js';
 import { type VerificationStatus, verifyDecision } from './decision-verification.js';
 
 // ════════════════════════════════════════════════════════════════════════
@@ -81,6 +82,25 @@ function matchesBranch(row: { git_branch: string | null }, filter: BranchFilter)
  * Find decisions relevant to a change impact analysis.
  * Looks up by: target symbol, target file, affected files.
  */
+function curateCompact(
+  rows: DecisionRow[],
+  projectRoot: string,
+  limit: number,
+  verifyCtx?: { store: Store | null; projectRoot: string },
+): CompactDecision[] {
+  const curated = curateDecisionRows(rows, {
+    now: new Date(),
+    projectRoot,
+    maxItems: Math.max(1, limit),
+    dropDuplicates: true,
+    dropStale: true,
+    resolveContradictions: true,
+    useHeat: true,
+    checkLinks: true,
+  });
+  return curated.rows.map((d) => compact(d, verifyCtx));
+}
+
 export function decisionsForImpact(
   decisionStore: DecisionStore,
   projectRoot: string,
@@ -91,17 +111,25 @@ export function decisionsForImpact(
   store?: Store | null,
 ): CompactDecision[] {
   const seen = new Set<number>();
-  const results: CompactDecision[] = [];
+  const rows: DecisionRow[] = [];
   const verifyCtx = store ? { store, projectRoot } : undefined;
+  const gatherLimit = Math.max(limit * 3, limit);
+
+  // Returns false only when the gather limit is reached. Duplicate rows are
+  // skipped by the caller (not treated as "full") so an already-seen row never
+  // cuts short the remaining candidates for that anchor.
+  const add = (d: DecisionRow): boolean => {
+    seen.add(d.id);
+    rows.push(d);
+    return rows.length < gatherLimit;
+  };
 
   // 1. Decisions linked to the target symbol
   if (target.symbolId) {
     for (const d of decisionStore.getDecisionsForSymbol(target.symbolId)) {
       if (!matchesBranch(d, gitBranch)) continue;
-      if (!seen.has(d.id)) {
-        seen.add(d.id);
-        results.push(compact(d, verifyCtx));
-      }
+      if (seen.has(d.id)) continue;
+      if (!add(d)) break;
     }
   }
 
@@ -109,10 +137,8 @@ export function decisionsForImpact(
   if (target.filePath) {
     for (const d of decisionStore.getDecisionsForFile(target.filePath)) {
       if (!matchesBranch(d, gitBranch)) continue;
-      if (!seen.has(d.id)) {
-        seen.add(d.id);
-        results.push(compact(d, verifyCtx));
-      }
+      if (seen.has(d.id)) continue;
+      if (!add(d)) break;
     }
   }
 
@@ -121,17 +147,14 @@ export function decisionsForImpact(
     for (const file of affectedFiles.slice(0, 5)) {
       for (const d of decisionStore.getDecisionsForFile(file)) {
         if (!matchesBranch(d, gitBranch)) continue;
-        if (!seen.has(d.id)) {
-          seen.add(d.id);
-          results.push(compact(d, verifyCtx));
-        }
-        if (results.length >= limit) break;
+        if (seen.has(d.id)) continue;
+        if (!add(d)) break;
       }
-      if (results.length >= limit) break;
+      if (rows.length >= gatherLimit) break;
     }
   }
 
-  return results.slice(0, limit);
+  return curateCompact(rows, projectRoot, limit, verifyCtx);
 }
 
 /**
@@ -147,8 +170,9 @@ export function decisionsForTask(
   store?: Store | null,
 ): CompactDecision[] {
   const seen = new Set<number>();
-  const results: CompactDecision[] = [];
+  const rows: DecisionRow[] = [];
   const verifyCtx = store ? { store, projectRoot } : undefined;
+  const gatherLimit = Math.max(limit * 3, limit);
 
   // 1. FTS search on task description (top keywords). One escaped query per
   // keyword, merged with dedup — the union preserves the old OR-query recall
@@ -156,24 +180,23 @@ export function decisionsForTask(
   // (TRA-1619A) instead of raw FTS5 syntax.
   const keywords = extractKeywordList(taskDescription);
   for (const keyword of keywords) {
-    if (results.length >= limit) break;
+    if (rows.length >= gatherLimit) break;
     let ftsResults: DecisionRow[];
     try {
       ftsResults = decisionStore.queryDecisions({
         project_root: projectRoot,
         search: keyword,
-        limit: limit,
+        limit: gatherLimit,
       });
     } catch {
       // FTS match syntax errors are non-fatal
       continue;
     }
     for (const d of ftsResults) {
-      if (!seen.has(d.id)) {
-        seen.add(d.id);
-        results.push(compact(d, verifyCtx));
-      }
-      if (results.length >= limit) break;
+      if (seen.has(d.id)) continue;
+      seen.add(d.id);
+      rows.push(d);
+      if (rows.length >= gatherLimit) break;
     }
   }
 
@@ -181,17 +204,29 @@ export function decisionsForTask(
   if (targetFiles) {
     for (const file of targetFiles.slice(0, 3)) {
       for (const d of decisionStore.getDecisionsForFile(file)) {
-        if (!seen.has(d.id)) {
-          seen.add(d.id);
-          results.push(compact(d, verifyCtx));
-        }
-        if (results.length >= limit) break;
+        if (seen.has(d.id)) continue;
+        seen.add(d.id);
+        rows.push(d);
+        if (rows.length >= gatherLimit) break;
       }
-      if (results.length >= limit) break;
+      if (rows.length >= gatherLimit) break;
     }
   }
 
-  return results.slice(0, limit);
+  // Relevance-weighted quality ranking: task description is the query so
+  // decisions matching more task terms rise above loose target-file matches.
+  const curated = curateDecisionRows(rows, {
+    now: new Date(),
+    projectRoot,
+    queryText: taskDescription,
+    maxItems: Math.max(1, limit),
+    dropDuplicates: true,
+    dropStale: true,
+    resolveContradictions: true,
+    useHeat: true,
+    checkLinks: true,
+  });
+  return curated.rows.map((d) => compact(d, verifyCtx));
 }
 
 /**
@@ -204,9 +239,9 @@ export function decisionsForResume(
 ): CompactDecision[] {
   const decisions = decisionStore.queryDecisions({
     project_root: projectRoot,
-    limit,
+    limit: Math.max(limit * 2, limit),
   });
-  return decisions.map((d) => compact(d));
+  return curateCompact(decisions, projectRoot, limit);
 }
 
 /**
