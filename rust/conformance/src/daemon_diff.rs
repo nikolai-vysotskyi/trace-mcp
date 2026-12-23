@@ -70,6 +70,14 @@ pub const IMPLEMENTED_ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/projects/coverage"),
     ("GET", "/api/projects/files"),
     ("GET", "/api/projects/full-stats"),
+    // `api_core::route` (WAVE D settings/stats/savings/dashboard/AI).
+    ("GET", "/api/settings"),
+    ("PUT", "/api/settings"),
+    ("GET", "/api/stats"),
+    ("GET", "/api/savings"),
+    ("GET", "/api/dashboard/projects"),
+    ("POST", "/api/dashboard/refresh"),
+    ("GET", "/api/ai/activity"),
     // `api_projects_extra::route` (projects extras)
     ("GET", "/api/projects/journal"),
     ("GET", "/api/projects/journal/stats"),
@@ -1099,6 +1107,63 @@ fn simple_health(port: u16, timeout: Duration) -> Result<Value, String> {
         .map_err(|e| format!("invalid /health JSON: {e}"))
 }
 
+/// Mirror the TS capture's pre-replay dashboard wait: GET
+/// `/api/dashboard/projects` until the computed cache settles (no in-flight
+/// `computing` flag or placeholder row) so the committed golden request sees
+/// the same steady-state snapshot instead of the first computing transient.
+fn wait_for_dashboard_settled(
+    port: u16,
+    daemon: &mut DaemonGuard,
+    timeout: Duration,
+) -> Result<(), String> {
+    let deadline = Instant::now() + timeout;
+    let mut last = "not polled".to_string();
+    while Instant::now() < deadline {
+        if let Ok(Some(status)) = daemon.child.try_wait() {
+            return Err(format!(
+                "Rust daemon exited while waiting for dashboard ({status}):\n{}",
+                daemon.logs()
+            ));
+        }
+        let request = format!(
+            "GET /api/dashboard/projects HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+        );
+        match http_roundtrip(port, request.as_bytes(), Duration::from_secs(3), false, 0).and_then(
+            |response| {
+                serde_json::from_slice::<Value>(&response.body)
+                    .map_err(|e| format!("invalid dashboard JSON: {e}"))
+            },
+        ) {
+            Ok(body) => {
+                let computing = body
+                    .get("computing")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let any_computing = body
+                    .get("projects")
+                    .and_then(Value::as_array)
+                    .map(|projects| {
+                        projects.iter().any(|project| {
+                            project.get("status").and_then(Value::as_str) == Some("computing")
+                        })
+                    })
+                    .unwrap_or(false);
+                if !computing && !any_computing {
+                    return Ok(());
+                }
+                last = format!("computing={computing} any_computing={any_computing}");
+            }
+            Err(err) => last = err,
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    Err(format!(
+        "Rust daemon dashboard cache did not settle within {} ms ({last}):\n{}",
+        timeout.as_millis(),
+        daemon.logs()
+    ))
+}
+
 fn wait_for_ready(
     port: u16,
     repo_dir: &Path,
@@ -1655,6 +1720,7 @@ pub fn execute_daemon_rest(options: &DaemonRestOptions) -> Result<DaemonRestRepo
         &mut daemon,
         options.startup_timeout,
     )?;
+    wait_for_dashboard_settled(port, &mut daemon, Duration::from_secs(30))?;
 
     let normalizer = DaemonNormalizer::new(&workspace);
     let mut routes = Vec::with_capacity(entries.len());

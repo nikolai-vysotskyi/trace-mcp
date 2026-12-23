@@ -34,6 +34,7 @@ use trace_core::{normalize_abs, project_hash};
 use trace_index::{index_paths, index_repository, IndexOptions};
 use trace_mcp::Server;
 
+use crate::api_core::{AiRequestTracker, DashboardCache, ReindexStats};
 use crate::events::EventBus;
 use crate::http::{self, HttpRequest, HttpResponse};
 use crate::idle::{self, IdleMonitor, OverCapLatch, ReindexQueue, StallWarnLatch, StatusSentinel};
@@ -701,6 +702,12 @@ pub(crate) struct State {
     pub(crate) rate: RateLimiter,
     /// Daemon-global unresolvable-resolution telemetry (`resolution-telemetry.ts`).
     pub(crate) telemetry: crate::telemetry::ResolutionTelemetry,
+    /// In-memory reindex telemetry (`GET /api/stats`).
+    pub(crate) reindex_stats: Mutex<ReindexStats>,
+    /// Recent AI requests (`GET /api/ai/activity`).
+    pub(crate) ai_tracker: Mutex<AiRequestTracker>,
+    /// Dashboard health cache (`GET /api/dashboard/projects`).
+    pub(crate) dashboard: Mutex<DashboardCache>,
     daemon_pid: Mutex<Option<DaemonPidFile>>,
     /// Monotonic milliseconds since `started_at` of the last session sweep.
     sweep_last_ms: AtomicU64,
@@ -902,6 +909,9 @@ impl State {
             active: Arc::new(ActiveCounter::new()),
             rate: RateLimiter::new(),
             telemetry: crate::telemetry::ResolutionTelemetry::new(),
+            reindex_stats: Mutex::new(ReindexStats::new()),
+            ai_tracker: Mutex::new(AiRequestTracker::new()),
+            dashboard: Mutex::new(DashboardCache::new()),
             daemon_pid: Mutex::new(daemon_pid),
             sweep_last_ms: AtomicU64::new(0),
             session_db_sweep_last_ms: AtomicU64::new(now_ms()),
@@ -2338,8 +2348,17 @@ impl State {
             }
             let refs: Vec<&str> = batch.iter().map(|(path, _)| path.as_str()).collect();
             let options = IndexOptions::new(&runtime.root, &runtime.db_path);
+            let started = Instant::now();
             match index_paths(&options, &refs) {
-                Ok(_) => {
+                Ok(report) => {
+                    crate::api_core::record_reindex(
+                        self,
+                        "http",
+                        report.files_indexed as i64,
+                        started.elapsed().as_secs_f64() * 1000.0,
+                        None,
+                        false,
+                    );
                     self.registry
                         .update_last_indexed(&runtime.root, &iso8601_now());
                     runtime.touch_activity();
@@ -2349,6 +2368,14 @@ impl State {
                     }
                 }
                 Err(err) => {
+                    crate::api_core::record_reindex(
+                        self,
+                        "http",
+                        0,
+                        started.elapsed().as_secs_f64() * 1000.0,
+                        None,
+                        true,
+                    );
                     eprintln!(
                         "trace-daemon: queued reindex-file failed for {} ({} paths): {err}",
                         runtime.root,
@@ -2464,6 +2491,11 @@ impl Daemon {
             return Err(DaemonError::BindRefused(refusal));
         }
         fs::create_dir_all(&config.data_dir)?;
+        // Match TS `ensureGlobalDirs()` on daemon/server boot: create the
+        // state/index dirs and seed the global `.config.json` template before
+        // any request can read it.
+        let state_paths = trace_config::paths::Paths::with_home(config.data_dir.clone());
+        trace_config::paths::ensure_global_dirs(&state_paths)?;
         let listener = bind_listener(&config.host, config.port)?;
         listener.set_nonblocking(true)?;
         let local_addr = listener.local_addr()?;
@@ -2696,6 +2728,14 @@ fn bind_listener(host: &str, port: u16) -> Result<TcpListener, DaemonError> {
     })
 }
 
+/// Generate and persist the per-project `.config.json` section
+/// (`projects[<root>]`) the way TS `setupProject()` does before registration.
+pub(crate) fn save_project_config_for_root(data_dir: &Path, root: &str) -> Result<(), String> {
+    let paths = trace_config::paths::Paths::with_home(data_dir.to_path_buf());
+    let section = trace_config::project_config::project_config_section(Path::new(root));
+    trace_config::config::save_project_config(&paths, root, &section)
+}
+
 fn sleep_interruptible(state: &State, duration: Duration) {
     let deadline = Instant::now() + duration;
     while Instant::now() < deadline {
@@ -2740,13 +2780,20 @@ fn bootstrap(state: Arc<State>) {
                 && !state.registry.contains(&abs_str)
             {
                 let db = state.default_db_path(&abs_str);
-                match state
-                    .registry
-                    .register(&abs_str, db.to_string_lossy().as_ref())
-                {
-                    Ok(_) => eprintln!("trace-daemon: auto-registered cwd project {abs_str}"),
+                match save_project_config_for_root(&state.config.data_dir, &abs_str) {
+                    Ok(()) => match state
+                        .registry
+                        .register(&abs_str, db.to_string_lossy().as_ref())
+                    {
+                        Ok(_) => eprintln!("trace-daemon: auto-registered cwd project {abs_str}"),
+                        Err(err) => {
+                            eprintln!("trace-daemon: auto-register cwd failed for {abs_str}: {err}")
+                        }
+                    },
                     Err(err) => {
-                        eprintln!("trace-daemon: auto-register cwd failed for {abs_str}: {err}")
+                        eprintln!(
+                            "trace-daemon: auto-register cwd config failed for {abs_str}: {err}"
+                        )
                     }
                 }
             }

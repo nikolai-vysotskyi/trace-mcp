@@ -634,6 +634,59 @@ Shared behavior:
 - **`full-stats` quality section on unreadable schemas**: queries are run
   best-effort and return `null` for a section query failure, matching TS.
 
+### Core/config/dashboard REST
+
+Mostly in `trace-daemon/src/api_core.rs` (`/debug/memory` lives in `api.rs`)
+atop the shared `trace-config` crate (also used by `trace-cli` for JSONC,
+state paths and PID-lock helpers):
+
+- `GET /api/settings` → `200 {settings, path, staleProjectPaths, daemon:{port,
+  host, log_path, uptime, pid}}`. `settings` is the raw JSONC config at
+  `<data_dir>/.config.json` (default template when absent); `staleProjectPaths`
+  lists `settings.projects` roots whose folder no longer exists.
+- `PUT /api/settings` → validates known sections and root keys with
+  Zod-compatible errors: `422 {error:"Validation failed", details:[...]}`
+  (`<section>.<path>: <message>` and `<path>: <message>` for
+  `auto_update`/`auto_update_check_interval_hours`/`logLevel`; unknown keys
+  pass through). Success → `200 {status:"updated", settings}`; malformed or
+  non-object JSON → `400 {error}`. Writes a comment-preserving leaf deep merge
+  under the `global-config` named lock with an atomic `0o600` write; explicit
+  `null` removes a key, arrays/primitives replace wholesale, nested siblings
+  survive.
+- `GET /api/stats[?since=]` → in-memory reindex ring summary `{total,
+  fast_skipped_recent, fast_skipped_hash, fast_skipped_churn, indexed, errors,
+  p50_ms, p95_ms, p95_queued_ms}` plus `session_fallbacks:{total, byReason,
+  excludedFromTotal, perMin, windowMs}` read from
+  `<data_dir>/session-fallbacks.jsonl` (`proxy-send-transient` is excluded from
+  `total`). HTTP `reindex-file` calls record ring events. `?since=` accepts
+  `s`/`m`/`h`/`d` (bare number = hours); bad values → `400 {"error":"invalid
+  'since' duration: <v>. Use s/m/h/d suffix (e.g. 1h, 24h, 7d)."}`.
+- `GET /api/savings` → `buildSavingsReport(undefined, {includeDaily:true})`
+  shape: measured totals, periods, `daily` array `{date, calls,
+  baseline_tokens, response_tokens, tokens_saved, reduction_pct}` and
+  `daily_since`, read from `<data_dir>/savings.json`.
+- `GET /debug/memory` → `{process, heap, uptime_seconds, caches,
+  sessions_top, loaded_projects}` with the TS cache key names
+  (`registered_projects`, `clients`, `rateBuckets`, ...).
+- `GET /api/dashboard/projects` → `{projects, computing, computedAt}` served
+  from a version-2 in-memory cache mirrored to
+  `<data_dir>/dashboard-cache.json`; never computes inline. Stale (>5 min),
+  cold or version-mismatched caches trigger a background pass; only rows
+  present in the registry are returned (placeholder `computing` until filled).
+  `POST /api/dashboard/refresh` → `200 {ok:true}` starts a forced background
+  pass. Rows carry real SQLite COUNTs plus dead-export/untested-symbol/
+  tech-debt approximations; missing registry roots report `status:"missing"`
+  and do not carry forward stale grades or findings. `/api/dashboard/history`
+  does not exist in the TS contract and stays an empty `404`.
+- `GET /api/ai/activity[?limit=]` → `{entries, stats}` from the 200-entry
+  newest-first AI request ring; `limit` parses as JS `parseInt` and clamps to
+  `1..200` (default 50).
+
+Known WAVE-D gaps: security findings remain `0` (security scanner not ported);
+dead-export, untested-symbol and tech-debt grade queries are Rust-side SQL
+approximations of the TS analyses (`getDeadExports`, `getUntestedSymbols`,
+`getTechDebt`) rather than shared tool calls.
+
 ## Registry, paths and locks
 
 - **Data dir**: `$TRACE_MCP_DATA_DIR` → `$TRACE_MCP_HOME` → `$TRACE_HOME`
@@ -1059,6 +1112,15 @@ checkbox here and run the harness with `--fail-on-gaps` in review.
   pagination/review/invalidate/stats/timeline, corpora list/query/delete
   (including `project` vs `project_root`), status config merge, incremental
   mining, and sessions ownership filtering.
+- Integrations (`trace-daemon/tests/core_api.rs`): settings GET/PUT
+  (deep merge, comment preservation, section `null` removal, Zod-shaped 422s,
+  400s, stale project paths), `/api/stats` ring + fallback summaries and bad
+  `?since=`, `/api/savings` populated `daily`, `/debug/memory`,
+  `/api/ai/activity` clamping, dashboard disk-cache version 2 / refresh /
+  missing-root stale-grade removal, and `/api/dashboard/history` 404.
+- `trace-config` unit tests cover JSONC parsing/comment-preserving edits,
+  named locks, duration parsing, reindex/fallback/AI-tracker summaries and
+  settings validation formatting.
 - CLI e2e (`trace-cli/tests/serve_http.rs`): spawns the real `trace` binary —
   bind-host refusal, EADDRINUSE exit `2`, cwd auto-registration + MCP over
   HTTP + SIGTERM exit `0`, `$TRACE_MCP_DAEMON_PORT` and `serve --http` alias.
