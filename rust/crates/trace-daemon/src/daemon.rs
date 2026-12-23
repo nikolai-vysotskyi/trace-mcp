@@ -1785,23 +1785,11 @@ impl State {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(&runtime.root);
-        runtime.release_holder();
-        let removed = self.remove_runtime_if_current(&runtime.root, &runtime);
-        if !removed {
-            // Lost a race with a replacement; put the watcher back untouched.
-            if let Some(watcher) = watcher {
-                self.watchers
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .insert(runtime.root.clone(), watcher);
-            }
-            return false;
-        }
-        drop(gate);
-        if let Some(watcher) = watcher {
-            watcher.request_stop();
-            watcher.wait_with_budget(Duration::from_millis(500));
-        }
+        // Clean up bookkeeping and announce the unload while this runtime is
+        // still current under the gate, BEFORE removing it from the runtimes
+        // map: a lazy request for the registered root can only create a
+        // replacement runtime after the removal, so this unload can never
+        // clobber the replacement's sentinel, throttle or reindex queue.
         self.remove_sentinel(&runtime.root);
         self.events.clear_project_throttle(&runtime.root);
         self.reindex_queues
@@ -1809,6 +1797,19 @@ impl State {
             .unwrap_or_else(|e| e.into_inner())
             .remove(&runtime.root);
         self.broadcast_project_status(&runtime.root, "unloaded", None);
+        runtime.release_holder();
+        let removed = self.remove_runtime_if_current(&runtime.root, &runtime);
+        drop(gate);
+        if let Some(watcher) = watcher {
+            watcher.request_stop();
+            watcher.wait_with_budget(Duration::from_millis(500));
+        }
+        if !removed {
+            // Lost a race with another removal of this exact runtime; its
+            // bookkeeping was already cleaned above and any replacement keeps
+            // its own watcher (detached one stops above, never reinserted).
+            return false;
+        }
         eprintln!(
             "trace-daemon: unloaded idle project {} (stays registered)",
             runtime.root
