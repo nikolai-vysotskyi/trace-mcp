@@ -329,7 +329,7 @@ export function detectTruncationMarker(
     return { reason: 'more_pages', ...computed };
   }
 
-  if (obj.eof === false || typeof obj.next_offset === 'number') {
+  if (obj.eof === false || (obj.eof === undefined && typeof obj.next_offset === 'number')) {
     // `get_change_impact` observation packs: `dependents` page + `total_dependents`.
     const deps = obj.dependents;
     let omitted: number | undefined;
@@ -716,9 +716,18 @@ export function enforceResponseBudget(
   };
 
   if (trimmed) {
-    // Only mark `truncated` when the tool did not already report it (an
-    // existing object like `{returned, of}` carries richer information).
-    if (obj.truncated === undefined) obj.truncated = true;
+    // A complete payload has `truncated: false` (get_feature_context,
+    // get_task_context, get_context_bundle, ...); budget trimming makes it
+    // true. Object-form markers like find_usages' `{ returned, of }` stay
+    // objects, but a stale `returned` count must reflect the trimmed array.
+    if (obj.truncated === undefined || obj.truncated === false) {
+      obj.truncated = true;
+    } else if (isPlainObject(obj.truncated) && typeof obj.truncated.returned === 'number') {
+      const references = obj.references;
+      obj.truncated.returned = Array.isArray(references)
+        ? references.length
+        : Math.max(0, obj.truncated.returned - omittedItems);
+    }
     const existing = obj.continuation;
     if (existing === undefined) {
       obj.continuation = continuation;

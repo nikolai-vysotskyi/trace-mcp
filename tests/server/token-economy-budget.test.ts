@@ -201,10 +201,28 @@ describe('detectTruncationMarker / continuation hints', () => {
     expect(buildContinuationInfo('get_change_impact', { eof: true })?.reason).toBeUndefined();
   });
 
-  it('maps next_offset to more_pages', () => {
-    expect(buildContinuationInfo('get_change_impact', { next_offset: 25, eof: true })?.reason).toBe(
+  it('maps next_offset to more_pages only while paging is not at eof', () => {
+    expect(buildContinuationInfo('get_change_impact', { next_offset: 25 })?.reason).toBe(
       'more_pages',
     );
+    // Final page of an observation-pack recall: eof true + numeric next_offset
+    // is the end of a complete recall, not a promise of more pages.
+    expect(
+      buildContinuationInfo('get_change_impact', {
+        dependents: makeItems(5),
+        total_dependents: 5,
+        next_offset: 5,
+        eof: true,
+      }),
+    ).toBeNull();
+    const finalPage: Record<string, unknown> = {
+      dependents: makeItems(5),
+      total_dependents: 30,
+      next_offset: 25,
+      eof: true,
+    };
+    expect(attachMarkerContinuation('get_change_impact', finalPage)).toBe(false);
+    expect(finalPage.continuation).toBeUndefined();
   });
 
   it('maps traverse_graph truncated_by_* flags to truncated with safe params', () => {
@@ -363,7 +381,7 @@ describe('enforceResponseBudget', () => {
     expect(estimateJsonTokens(obj, 'conservative')).toBeLessThanOrEqual(1200);
   });
 
-  it('preserves an existing truncated object and merges continuation', () => {
+  it('refreshes the returned count of an existing truncated object and merges continuation', () => {
     const obj: Record<string, unknown> = {
       references: makeItems(60),
       truncated: { returned: 60, of: 100 },
@@ -371,11 +389,30 @@ describe('enforceResponseBudget', () => {
     };
     const result = enforceResponseBudget(obj, { tool: 'find_usages', budget: 900 });
     expect(result.trimmed).toBe(true);
-    expect(obj.truncated).toEqual({ returned: 60, of: 100 });
+    const kept = obj.references as unknown[];
+    expect((obj.truncated as { returned: number; of: number }).returned).toBe(kept.length);
+    expect((obj.truncated as { returned: number; of: number }).of).toBe(100);
     expect(obj.continuation).toMatchObject({
       reason: 'truncated',
       hint: 'captured hint',
       token_budget: 900,
+    });
+  });
+
+  it('sets truncated: true when budget trimming a complete payload that reported false', () => {
+    const obj: Record<string, unknown> = {
+      items: makeItems(60),
+      totalTokens: 12_000,
+      truncated: false,
+    };
+    const result = enforceResponseBudget(obj, { tool: 'get_feature_context', budget: 900 });
+    expect(result.trimmed).toBe(true);
+    expect(obj.truncated).toBe(true);
+    expect((obj.items as unknown[]).length).toBeLessThan(60);
+    expect(obj.continuation).toMatchObject({
+      reason: 'response_token_budget',
+      token_budget: 900,
+      omitted: 60 - (obj.items as unknown[]).length,
     });
   });
 
