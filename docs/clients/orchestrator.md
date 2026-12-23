@@ -3,13 +3,14 @@ title: "trace-mcp on Orchestrator (AO) — Connector Setup, Lean Presets & Verif
 description: "Register trace-mcp once as an Orchestrator connector with ao connector add, verify with ao connector test, choose a lean preset, install the AO skill, and fall back between the TypeScript and Rust engines."
 category: guides
 updated: 2026-12-23
+noindex: true
 ---
 
 # trace-mcp on Orchestrator (AO)
 
 Orchestrator (Orchestrator.inc / AO) is a local desktop app, mobile app, and `ao` CLI for running parallel coding-agent sessions. Its long-running local daemon supervises sessions and gives each new session the MCP servers registered as **connectors**. This page covers registering trace-mcp once as the `trace` connector, verifying it, keeping its context lean, and handling TypeScript/Rust engine fallback.
 
-The integration metadata lives in [`integrations/orchestrator/`](../../integrations/orchestrator/README.md), with scripts under `scripts/orchestrator-*.mjs`.
+The integration metadata lives in [`integrations/orchestrator/`](https://github.com/nikolai-vysotskyi/trace-mcp/blob/master/integrations/orchestrator/README.md), with scripts under `scripts/orchestrator-*.mjs`.
 
 ## How the integration works
 
@@ -323,9 +324,9 @@ Engine API caveat: the connector itself is unchanged, so reconnect is not requir
 
 ## Reference
 
-- Integrations package: [`integrations/orchestrator/`](../../integrations/orchestrator/README.md)
+- Integrations package: [`integrations/orchestrator/`](https://github.com/nikolai-vysotskyi/trace-mcp/blob/master/integrations/orchestrator/README.md)
 - Scripts: `scripts/orchestrator-connect.mjs`, `scripts/orchestrator-verify.mjs`, `scripts/orchestrator-skill.mjs`
 - Launcher engine selection and packaging: [`docs/rust-wp-k-clients-launcher.md`](../rust-wp-k-clients-launcher.md)
 - trace-mcp client configuration: [`docs/configuration.md`](../configuration.md#supported-mcp-clients)
 - Orchestrator docs: [docs.orchestrator.inc](https://docs.orchestrator.inc/), [CLI commands](https://docs.orchestrator.inc/cli/commands/), [Configuration / project instructions](https://docs.orchestrator.inc/configuration/), [OrchestratorInc/agent-orchestrator](https://github.com/OrchestratorInc/agent-orchestrator)
-- Orchestrator connector guide (`ao` built-in skill): [`.opencode/skills/using-ao/commands/connector.md`](../../.opencode/skills/using-ao/commands/connector.md), also installed at `~/.ao/data/skills/using-ao/commands/connector.md`; [upstream copy](https://github.com/OrchestratorInc/agent-orchestrator/blob/main/backend/internal/skillassets/using-ao/commands/connector.md)
+- Orchestrator connector guide (`ao` built-in skill): [`.opencode/skills/using-ao/commands/connector.md`](https://github.com/nikolai-vysotskyi/trace-mcp/blob/master/.opencode/skills/using-ao/commands/connector.md), also installed at `~/.ao/data/skills/using-ao/commands/connector.md`; [upstream copy](https://github.com/OrchestratorInc/agent-orchestrator/blob/main/backend/internal/skillassets/using-ao/commands/connector.md)
