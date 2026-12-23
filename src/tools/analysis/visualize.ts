@@ -1924,6 +1924,10 @@ resize();
 
 // --- postMessage API for parent iframe communication ---
 window.addEventListener('message', (evt) => {
+  // Only accept commands from the embedding parent window. The parent may be
+  // cross-origin (Electron loads the renderer from file:// with origin "null"),
+  // so trust is anchored to evt.source rather than comparing origins.
+  if (evt.source !== window.parent) return;
   if (!evt.data) return;
   if (evt.data.type === 'setHighlightDepth') {
     highlightDepth = evt.data.depth || 1;

@@ -131,6 +131,14 @@ fn daemon_rest_contract_gate_passes_on_committed_goldens() {
         "subprojects.add.validation",
         // /debug/memory (needs the SSE teardown wait so sseConnections is 0).
         "debug.memory",
+        // Project analysis routes at golden parity.
+        "graph.default",
+        "graph.project_merged",
+        "graph.html.dark",
+        "smells.list",
+        "security.scan",
+        "coverage.gaps",
+        "files.list.by_symbols",
     ] {
         let route = outcome(&report.routes, id);
         assert_eq!(route.status, "matched", "{id}: {:?}", route.reasons);
@@ -142,8 +150,8 @@ fn daemon_rest_contract_gate_passes_on_committed_goldens() {
     // and routes whose TS golden is a validation error. As routes land in
     // Rust their entries may move from expected_missing to matched/expected_gap;
     // golden statuses stay fixed.
-    assert!(report.counts.matched >= 23);
-    assert!(report.counts.expected_gap <= 5);
+    assert!(report.counts.matched >= 30);
+    assert!(report.counts.expected_gap <= 11);
     for (id, golden_status) in [
         ("config.settings.get", 200),
         ("stats.reindex.summary", 200),

@@ -58,6 +58,18 @@ pub const IMPLEMENTED_ROUTES: &[(&str, &str)] = &[
     ("GET", "/mcp"),
     ("POST", "/mcp"),
     ("DELETE", "/mcp"),
+    // `api_analysis::dispatch` (project analysis)
+    ("GET", "/api/projects/symbols"),
+    ("GET", "/api/projects/symbol/edges"),
+    ("GET", "/api/projects/graph"),
+    ("GET", "/api/projects/graph/html"),
+    ("GET", "/api/projects/graph-stats"),
+    ("GET", "/api/projects/stats"),
+    ("GET", "/api/projects/smells"),
+    ("GET", "/api/projects/security"),
+    ("GET", "/api/projects/coverage"),
+    ("GET", "/api/projects/files"),
+    ("GET", "/api/projects/full-stats"),
     // `api_projects_extra::route` (projects extras)
     ("GET", "/api/projects/journal"),
     ("GET", "/api/projects/journal/stats"),
@@ -96,6 +108,36 @@ const KNOWN_PARTIAL_GAPS: &[KnownPartialGap] = &[
         route: "DELETE /api/projects/subprojects",
         allowed_paths: &["/error"],
         note: "With no topology.db yet (TS auto-creates subproject/service rows on project add), Rust answers 404 {\"error\":\"No subproject data\"} where TS answers \"Subproject '<name>' not found\".",
+    },
+    KnownPartialGap {
+        route: "GET /api/projects/symbols",
+        allowed_paths: &["/symbols/0/fqn", "/symbols/1/fqn", "/symbols/2/fqn", "/symbols/3/fqn"],
+        note: "Rust's TS parser populates symbols.fqn (Greeter, Greeter.greet, ...); the TS indexer leaves fqn NULL for the fixture, so the golden's fqn fields are null.",
+    },
+    KnownPartialGap {
+        route: "GET /api/projects/symbol/edges",
+        allowed_paths: &["/nodeId", "/symbol/fqn", "/incoming", "/outgoing"],
+        note: "Indexer data differs: Rust node ids follow its own insertion order (nodeId 5 vs 2), it does not emit TS member_of symbol edges, and calls edge metadata omits the callee object.",
+    },
+    KnownPartialGap {
+        route: "GET /api/projects/graph-stats",
+        allowed_paths: &["/totalEdges", "/edgeBreakdown"],
+        note: "Rust indexer does not emit member_of symbol edges yet, so totalEdges/edgeBreakdown omit the TS member_of entry.",
+    },
+    KnownPartialGap {
+        route: "GET /api/projects/stats",
+        allowed_paths: &["/edges"],
+        note: "Rust indexer does not emit member_of symbol edges yet, so the edge count is 3 vs TS's 4.",
+    },
+    KnownPartialGap {
+        route: "GET /api/projects/full-stats",
+        allowed_paths: &[
+            "/index/edges",
+            "/index/resolution_tiers/ast_resolved",
+            "/quality/complexity_hotspots",
+            "/subprojects",
+        ],
+        note: "Rust indexer lacks member_of edges and symbol cyclomatic metrics (complexity_hotspots empty), and project add does not initialize topology.db subproject rows (same gap as GET /api/projects/subprojects).",
     },
 ];
 

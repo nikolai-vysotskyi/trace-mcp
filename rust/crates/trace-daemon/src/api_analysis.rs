@@ -1,0 +1,2666 @@
+// Copyright (c) 2026 Nikolai Vysotskyi. MIT licensed; see LICENSE.
+
+//! Project-analysis REST routes for the daemon HTTP server.
+//!
+//! Wire-compatible Rust port of the TypeScript handlers:
+//! - `GET /api/projects/symbols`          (inline in `src/cli.ts`)
+//! - `GET /api/projects/symbol/edges`     (inline in `src/cli.ts`)
+//! - `GET /api/projects/graph`            (`src/daemon/rest/graph-smells-routes.ts`)
+//! - `GET /api/projects/graph/html`       (`src/daemon/rest/graph-smells-routes.ts`)
+//! - `GET /api/projects/graph-stats`      (inline in `src/cli.ts`)
+//! - `GET /api/projects/stats`            (inline in `src/cli.ts`)
+//! - `GET /api/projects/smells`           (`src/daemon/rest/graph-smells-routes.ts`)
+//! - `GET /api/projects/security`         (inline in `src/cli.ts`)
+//! - `GET /api/projects/coverage`         (inline in `src/cli.ts`)
+//! - `GET /api/projects/files`            (inline in `src/cli.ts`)
+//! - `GET /api/projects/full-stats`       (`src/api/project-stats-routes.ts`)
+//!
+//! Graph, graph/html and smells responses share the bounded response cache,
+//! ETag/If-None-Match handling, cache headers and pagination semantics of
+//! `src/daemon/rest/response-cache.ts`.
+
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
+
+use rusqlite::types::Value as SqlValue;
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
+use serde::{Serialize, Serializer};
+use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+
+use trace_mcp::tools::family_core::quality_tools::scan_code_smells_full;
+use trace_store::Store;
+
+use crate::analysis_coverage::{
+    detect_coverage_recursive, CoverageGap, CoverageSummary, MergedCoverage, UnknownPackage,
+};
+use crate::analysis_graph::{
+    build_graph_data, generate_html, GraphOptions, GraphResult, VizCommunity, VizEdge, VizNode,
+};
+use crate::analysis_security::scan_security;
+use crate::api::{resolve_project_for_rest, RestResolutionError};
+use crate::daemon::{ProjectRuntime, State};
+use crate::http::{HttpRequest, HttpResponse};
+use crate::time::{iso8601_from_ms, now_ms, parse_iso8601_ms};
+
+// ── Entry point ──────────────────────────────────────────────────────────
+
+/// Dispatch a project-analysis route. Returns `None` for any other path or
+/// method so the caller falls through to the shared 404.
+pub(crate) fn dispatch(state: &Arc<State>, request: &HttpRequest) -> Option<HttpResponse> {
+    if request.method != "GET" {
+        return None;
+    }
+    match request.path.as_str() {
+        "/api/projects/symbols" => Some(handle_symbols(state, request)),
+        "/api/projects/symbol/edges" => Some(handle_symbol_edges(state, request)),
+        "/api/projects/graph" => Some(handle_graph(state, request)),
+        "/api/projects/graph/html" => Some(handle_graph_html(state, request)),
+        "/api/projects/graph-stats" => Some(handle_graph_stats(state, request)),
+        "/api/projects/stats" => Some(handle_stats(state, request)),
+        "/api/projects/smells" => Some(handle_smells(state, request)),
+        "/api/projects/security" => Some(handle_security(state, request)),
+        "/api/projects/coverage" => Some(handle_coverage(request)),
+        "/api/projects/files" => Some(handle_files(state, request)),
+        "/api/projects/full-stats" => Some(handle_full_stats(state, request)),
+        _ => None,
+    }
+}
+
+// ── Shared helpers ───────────────────────────────────────────────────────
+
+fn json_error(status: u16, message: &str) -> HttpResponse {
+    HttpResponse::json(status, &json!({ "error": message }))
+}
+
+fn non_empty_param<'a>(request: &'a HttpRequest, name: &str) -> Option<&'a str> {
+    request.query_param(name).filter(|value| !value.is_empty())
+}
+
+fn err_message(message: String, fallback: &str) -> String {
+    if message.is_empty() {
+        fallback.to_string()
+    } else {
+        message
+    }
+}
+
+fn basename(root: &str) -> String {
+    Path::new(root)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| root.to_string())
+}
+
+/// Response for a project-resolution failure; JSON by default, `text/plain`
+/// for `/graph/html` (matching `writeProjectResolutionError`).
+fn resolution_response(error: RestResolutionError, text_plain: bool) -> HttpResponse {
+    if text_plain {
+        let mut response = HttpResponse::text(error.status, "text/plain", error.message);
+        if let Some(seconds) = error.retry_after {
+            response.set_header("Retry-After", seconds.to_string());
+        }
+        response
+    } else {
+        crate::api::resolution_error_response(error)
+    }
+}
+
+struct ResolvedProject {
+    runtime: Arc<ProjectRuntime>,
+    store: Store,
+}
+
+enum ResolveFailure {
+    Resolution(RestResolutionError),
+    Internal(String),
+}
+
+fn open_project(state: &Arc<State>, project: &str) -> Result<ResolvedProject, ResolveFailure> {
+    let runtime = match resolve_project_for_rest(state, project) {
+        Ok(runtime) => runtime,
+        Err(error) => return Err(ResolveFailure::Resolution(error)),
+    };
+    if !runtime.db_path.exists() {
+        return Err(ResolveFailure::Resolution(RestResolutionError {
+            status: 503,
+            reason: "loading",
+            message: format!("Loading \"{}\"…", basename(&runtime.root)),
+            retry_after: Some(5),
+        }));
+    }
+    match Store::open(&runtime.db_path) {
+        Ok(store) => Ok(ResolvedProject { runtime, store }),
+        Err(error) => Err(ResolveFailure::Internal(error.to_string())),
+    }
+}
+
+fn resolve_failure_response(
+    failure: ResolveFailure,
+    fallback: &str,
+    text_plain: bool,
+) -> HttpResponse {
+    match failure {
+        ResolveFailure::Resolution(error) => resolution_response(error, text_plain),
+        ResolveFailure::Internal(message) => {
+            let message = err_message(message, fallback);
+            if text_plain {
+                HttpResponse::text(500, "text/plain", message)
+            } else {
+                json_error(500, &message)
+            }
+        }
+    }
+}
+
+// ── JS-compatible parsing / number helpers ───────────────────────────────
+
+/// JavaScript `parseInt(raw, 10)`: optional leading whitespace, optional sign,
+/// leading decimal digits. Returns `None` for NaN.
+fn js_parse_int(raw: &str) -> Option<f64> {
+    let trimmed = raw.trim_start();
+    let bytes = trimmed.as_bytes();
+    let mut i = 0usize;
+    let mut negative = false;
+    if i < bytes.len() && (bytes[i] == b'+' || bytes[i] == b'-') {
+        negative = bytes[i] == b'-';
+        i += 1;
+    }
+    let start = i;
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        i += 1;
+    }
+    if i == start {
+        return None;
+    }
+    let mut acc = 0.0f64;
+    for byte in bytes[start..i].iter() {
+        acc = acc * 10.0 + f64::from(byte - b'0');
+    }
+    Some(if negative { -acc } else { acc })
+}
+
+/// `Math.min(parseInt(raw ?? default, 10), cap)` for routes that bind the
+/// result straight into `LIMIT ?`. `None` models a NaN bind (SQLite NULL).
+fn parse_limit_or_null(raw: Option<&str>, default: &str, cap: i64) -> Option<i64> {
+    let value = js_parse_int(raw.unwrap_or(default))?;
+    let clamped = value.min(cap as f64);
+    if clamped.is_nan() {
+        None
+    } else if clamped >= i64::MAX as f64 {
+        Some(i64::MAX)
+    } else if clamped <= i64::MIN as f64 {
+        Some(i64::MIN)
+    } else {
+        Some(clamped as i64)
+    }
+}
+
+/// `parseInt(raw ?? default, 10)` clamped to `0..=max`; non-finite → default.
+fn parse_clamped_limit(raw: Option<&str>, default: i64, max: i64) -> i64 {
+    let value = js_parse_int(raw.unwrap_or(&default.to_string()));
+    match value {
+        Some(v) if v.is_finite() => v.clamp(0.0, max as f64) as i64,
+        _ => default,
+    }
+}
+
+/// Strict optional integer param (`/^[+-]?\d+$/` + safe integer); malformed
+/// values fall back to "omitted", matching `parseOptionalInt`.
+fn parse_optional_int(request: &HttpRequest, name: &str) -> Option<i64> {
+    let raw = request.query_param(name)?;
+    if raw.is_empty() {
+        return None;
+    }
+    let bytes = raw.as_bytes();
+    let mut i = 0usize;
+    if i < bytes.len() && (bytes[i] == b'+' || bytes[i] == b'-') {
+        i += 1;
+    }
+    let digits_start = i;
+    while i < bytes.len() {
+        if !bytes[i].is_ascii_digit() {
+            return None;
+        }
+        i += 1;
+    }
+    if i == digits_start {
+        return None;
+    }
+    let value = js_parse_int(raw)?;
+    if !value.is_finite() || value.abs() > 9_007_199_254_740_991.0 {
+        return None;
+    }
+    Some(value as i64)
+}
+
+/// Strict non-negative integer param used for pagination (`offset`, `limit`).
+fn parse_strict_int(
+    request: &HttpRequest,
+    name: &str,
+    max: Option<i64>,
+) -> Result<Option<i64>, String> {
+    let Some(raw) = request.query_param(name) else {
+        return Ok(None);
+    };
+    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(format!("Invalid {name} (non-negative integer)"));
+    }
+    let value = js_parse_int(raw).unwrap_or(f64::INFINITY);
+    if !value.is_finite() || value < 0.0 || value > 9_007_199_254_740_991.0 {
+        return Err(format!("Invalid {name} (non-negative integer)"));
+    }
+    let value = value as i64;
+    if let Some(max) = max {
+        if value > max {
+            return Err(format!("Invalid {name} (maximum {max})"));
+        }
+    }
+    Ok(Some(value))
+}
+
+fn serialize_f64_js<S>(value: &f64, serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: Serializer,
+{
+    if value.is_finite() && value.fract() == 0.0 && value.abs() <= 9_007_199_254_740_991.0 {
+        serializer.serialize_i64(*value as i64)
+    } else if value.is_finite() {
+        serializer.serialize_f64(*value)
+    } else {
+        serializer.serialize_none()
+    }
+}
+
+fn serialize_opt_f64_js<S>(value: &Option<f64>, serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: Serializer,
+{
+    match value {
+        Some(v) => serialize_f64_js(v, serializer),
+        None => serializer.serialize_none(),
+    }
+}
+
+fn js_round(x: f64) -> f64 {
+    if x >= 0.0 {
+        (x + 0.5).floor()
+    } else {
+        (x - 0.5).ceil()
+    }
+}
+
+fn round_10(x: f64) -> f64 {
+    js_round(x) / 10.0
+}
+
+// ── Timestamp conversion (`sqliteUtcToIso`) ─────────────────────────────
+
+/// SQLite `datetime('now')` strings lack a zone marker; treat them as UTC and
+/// return an ISO-8601 UTC string like `new Date(ms).toISOString()`.
+fn sqlite_utc_to_iso(value: Option<&str>) -> Option<String> {
+    let value = value?;
+    if value.is_empty() {
+        return None;
+    }
+    let ms = parse_zoned_ms(value)?;
+    Some(iso8601_from_ms(ms))
+}
+
+fn has_zone_suffix(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.last() == Some(&b'Z') {
+        return true;
+    }
+    let n = bytes.len();
+    if n >= 6 && (bytes[n - 6] == b'+' || bytes[n - 6] == b'-') && bytes[n - 3] == b':' {
+        return value[n - 5..n - 3].bytes().all(|b| b.is_ascii_digit())
+            && value[n - 2..].bytes().all(|b| b.is_ascii_digit());
+    }
+    if n >= 5 && (bytes[n - 5] == b'+' || bytes[n - 5] == b'-') {
+        return value[n - 4..].bytes().all(|b| b.is_ascii_digit());
+    }
+    false
+}
+
+fn parse_zoned_ms(value: &str) -> Option<u64> {
+    let normalized = value.replacen(' ', "T", 1);
+    let zoned = if has_zone_suffix(&normalized) {
+        normalized
+    } else {
+        format!("{normalized}Z")
+    };
+    if zoned.ends_with('Z') {
+        return parse_iso8601_ms(&zoned);
+    }
+    let bytes = zoned.as_bytes();
+    let n = bytes.len();
+    let (offset_start, sign) =
+        if n >= 6 && (bytes[n - 6] == b'+' || bytes[n - 6] == b'-') && bytes[n - 3] == b':' {
+            (n - 6, bytes[n - 6])
+        } else if n >= 5 && (bytes[n - 5] == b'+' || bytes[n - 5] == b'-') {
+            (n - 5, bytes[n - 5])
+        } else {
+            return None;
+        };
+    let digits: String = zoned[offset_start + 1..]
+        .chars()
+        .filter(|ch| *ch != ':')
+        .collect();
+    if digits.len() != 4 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let hours: i64 = digits[0..2].parse().ok()?;
+    let minutes: i64 = digits[2..4].parse().ok()?;
+    let base = parse_iso8601_ms(&format!("{}Z", &zoned[..offset_start]))? as i64;
+    let sign_val: i64 = if sign == b'+' { 1 } else { -1 };
+    let offset_ms = sign_val * (hours * 3600 + minutes * 60) * 1000;
+    let utc = base - offset_ms;
+    if utc < 0 {
+        None
+    } else {
+        Some(utc as u64)
+    }
+}
+
+// ── Bounded response cache (graph, graph/html, smells) ──────────────────
+
+const REST_CACHE_MAX_BYTES: usize = 24 * 1024 * 1024;
+const REST_CACHE_MAX_ENTRY_BYTES: usize = 4 * 1024 * 1024;
+const REST_CACHE_MAX_ENTRIES: usize = 64;
+const GRAPH_CACHE_TTL_MS: u64 = 30_000;
+const SMELLS_CACHE_TTL_MS: u64 = 10_000;
+const MAX_PAGINATION_OFFSET: i64 = 1_000_000;
+const EXPOSE_CACHED_HEADERS: &str =
+    "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities, X-Cache, ETag, X-Total-Count";
+
+#[derive(Debug, Clone)]
+struct CacheEntry {
+    body: Vec<u8>,
+    etag: String,
+    content_type: String,
+    status: u16,
+    headers: Vec<(String, String)>,
+    expires_at: u64,
+    ttl_ms: u64,
+    bytes: usize,
+    scope: String,
+    version: String,
+}
+
+struct ResponseCache {
+    /// Insertion order == LRU order (oldest first); hits move to the tail.
+    entries: Vec<(String, CacheEntry)>,
+}
+
+impl ResponseCache {
+    fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+        }
+    }
+
+    fn total_bytes(&self) -> usize {
+        self.entries.iter().map(|(_, entry)| entry.bytes).sum()
+    }
+
+    fn purge_expired(&mut self, now: u64) {
+        self.entries.retain(|(_, entry)| now < entry.expires_at);
+    }
+
+    fn get(&mut self, key: &str, now: u64) -> Option<CacheEntry> {
+        let pos = self.entries.iter().position(|(k, _)| k == key)?;
+        if now >= self.entries[pos].1.expires_at {
+            self.entries.remove(pos);
+            return None;
+        }
+        let (k, entry) = self.entries.remove(pos);
+        let entry_clone = entry.clone();
+        self.entries.push((k, entry));
+        Some(entry_clone)
+    }
+
+    fn set(&mut self, key: String, mut entry: CacheEntry, now: u64) {
+        if entry.bytes > REST_CACHE_MAX_ENTRY_BYTES || entry.bytes > REST_CACHE_MAX_BYTES {
+            return;
+        }
+        entry.expires_at = now + entry.ttl_ms;
+        self.purge_expired(now);
+        self.entries.retain(|(_, existing)| {
+            !(existing.scope == entry.scope && existing.version != entry.version)
+        });
+        if let Some(pos) = self.entries.iter().position(|(k, _)| *k == key) {
+            self.entries.remove(pos);
+        }
+        while !self.entries.is_empty()
+            && (self.total_bytes() + entry.bytes > REST_CACHE_MAX_BYTES
+                || self.entries.len() + 1 > REST_CACHE_MAX_ENTRIES)
+        {
+            self.entries.remove(0);
+        }
+        if entry.bytes > REST_CACHE_MAX_BYTES {
+            return;
+        }
+        self.entries.push((key, entry));
+    }
+}
+
+fn rest_cache() -> &'static Mutex<ResponseCache> {
+    static CACHE: OnceLock<Mutex<ResponseCache>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(ResponseCache::new()))
+}
+
+fn build_response_etag(body: &[u8]) -> String {
+    let digest = Sha256::digest(body);
+    let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    format!("\"{:x}-{}\"", body.len(), &hex[..16])
+}
+
+fn create_response_entry(
+    body: Vec<u8>,
+    content_type: &str,
+    headers: Vec<(String, String)>,
+    scope: &str,
+    version: &str,
+    ttl_ms: u64,
+    now: u64,
+) -> CacheEntry {
+    let etag = build_response_etag(&body);
+    let bytes = body.len();
+    CacheEntry {
+        body,
+        etag,
+        content_type: content_type.to_string(),
+        status: 200,
+        headers,
+        expires_at: now + ttl_ms,
+        ttl_ms,
+        bytes,
+        scope: scope.to_string(),
+        version: version.to_string(),
+    }
+}
+
+fn if_none_match_matches(header: Option<&str>, etag: &str) -> bool {
+    let Some(header) = header else {
+        return false;
+    };
+    if header.is_empty() {
+        return false;
+    }
+    let target = etag.strip_prefix("W/").unwrap_or(etag);
+    for part in header.split(',') {
+        let token = part.trim();
+        if token.is_empty() {
+            continue;
+        }
+        if token == "*" {
+            return true;
+        }
+        let candidate = token.strip_prefix("W/").unwrap_or(token);
+        if candidate == target {
+            return true;
+        }
+    }
+    false
+}
+
+fn send_cached_entry(request: &HttpRequest, entry: &CacheEntry, hit: bool) -> HttpResponse {
+    let mut response = if if_none_match_matches(request.header("if-none-match"), &entry.etag) {
+        HttpResponse::new(304)
+    } else {
+        let mut r = HttpResponse::new(entry.status);
+        r.set_header("Content-Type", &entry.content_type);
+        r.body = entry.body.clone();
+        r
+    };
+    response.set_header("Cache-Control", "private, max-age=0, must-revalidate");
+    response.set_header("ETag", &entry.etag);
+    response.set_header("X-Cache", if hit { "HIT" } else { "MISS" });
+    for (key, value) in &entry.headers {
+        response.set_header(key, value);
+    }
+    response.set_header("Access-Control-Expose-Headers", EXPOSE_CACHED_HEADERS);
+    response
+}
+
+// ── Store change detector ────────────────────────────────────────────────
+
+struct VersionObserver {
+    ino: u64,
+    conn: Connection,
+}
+
+fn file_inode(path: &Path) -> u64 {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        fs::metadata(path).map(|meta| meta.ino()).unwrap_or(0)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        0
+    }
+}
+
+/// Cheap change detector for the managed store, mirroring the TS
+/// `computeStoreCacheVersion`: `total_changes()` (this connection's writes)
+/// plus `PRAGMA data_version` (commits made by any other connection). The
+/// Rust daemon opens the store per request, so `data_version` is read from a
+/// long-lived observer connection per DB path (otherwise a fresh connection
+/// always reports the same value and cached responses would never expire).
+fn compute_store_cache_version(db_path: &Path, store: &Store) -> Option<String> {
+    let conn = store.connection();
+    let total: i64 = conn
+        .query_row("SELECT total_changes() AS c", [], |row| row.get(0))
+        .ok()?;
+    let fresh_data_version: i64 = conn
+        .query_row("PRAGMA data_version", [], |row| row.get(0))
+        .unwrap_or(0);
+
+    static OBSERVERS: OnceLock<Mutex<HashMap<PathBuf, VersionObserver>>> = OnceLock::new();
+    let observers = OBSERVERS.get_or_init(|| Mutex::new(HashMap::new()));
+    let ino = file_inode(db_path);
+    let mut guard = observers.lock().unwrap_or_else(|e| e.into_inner());
+    let observer_dv = match guard.get(db_path) {
+        Some(observer) if observer.ino == ino => observer
+            .conn
+            .query_row("PRAGMA data_version", [], |row| row.get::<_, i64>(0))
+            .unwrap_or(0),
+        _ => match Connection::open(db_path) {
+            Ok(observer) => {
+                let dv = observer
+                    .query_row("PRAGMA data_version", [], |row| row.get::<_, i64>(0))
+                    .unwrap_or(0);
+                guard.insert(
+                    db_path.to_path_buf(),
+                    VersionObserver {
+                        ino,
+                        conn: observer,
+                    },
+                );
+                dv
+            }
+            Err(_) => 0,
+        },
+    };
+    Some(format!("{total}:{fresh_data_version}:{observer_dv}"))
+}
+
+// ── /api/projects/symbols ────────────────────────────────────────────────
+
+#[derive(Serialize)]
+struct SymbolSearchRow {
+    id: i64,
+    name: Option<String>,
+    fqn: Option<String>,
+    kind: Option<String>,
+    file_path: Option<String>,
+    line_start: Option<i64>,
+    line_end: Option<i64>,
+}
+
+#[derive(Serialize)]
+struct SymbolsPayload {
+    symbols: Vec<SymbolSearchRow>,
+    count: usize,
+}
+
+fn handle_symbols(state: &Arc<State>, request: &HttpRequest) -> HttpResponse {
+    let Some(project) = non_empty_param(request, "project") else {
+        return json_error(400, "Missing ?project= query param");
+    };
+    let query = request.query_param("q").unwrap_or("");
+    let kind = request.query_param("kind").unwrap_or("");
+    let limit = parse_limit_or_null(request.query_param("limit"), "50", 200);
+    let isolated = request.query_param("isolated") == Some("true");
+
+    let resolved = match open_project(state, project) {
+        Ok(resolved) => resolved,
+        Err(failure) => return resolve_failure_response(failure, "Query failed", false),
+    };
+
+    let mut sql = if isolated {
+        "SELECT s.id, s.name, s.fqn, s.kind, f.path as file_path, s.line_start, s.line_end \
+         FROM symbols s \
+         JOIN files f ON f.id = s.file_id \
+         LEFT JOIN nodes n ON n.ref_id = s.id AND n.node_type = 'symbol' \
+         LEFT JOIN edges e_out ON e_out.source_node_id = n.id \
+         LEFT JOIN edges e_in ON e_in.target_node_id = n.id \
+         WHERE e_out.id IS NULL AND e_in.id IS NULL"
+            .to_string()
+    } else {
+        "SELECT s.id, s.name, s.fqn, s.kind, f.path as file_path, s.line_start, s.line_end \
+         FROM symbols s JOIN files f ON f.id = s.file_id WHERE 1=1"
+            .to_string()
+    };
+    let mut bindings: Vec<SqlValue> = Vec::new();
+    if !query.is_empty() {
+        sql.push_str(" AND (s.name LIKE ? OR s.fqn LIKE ?)");
+        let pattern = format!("%{query}%");
+        bindings.push(SqlValue::Text(pattern.clone()));
+        bindings.push(SqlValue::Text(pattern));
+    }
+    if !kind.is_empty() {
+        sql.push_str(" AND s.kind = ?");
+        bindings.push(SqlValue::Text(kind.to_string()));
+    }
+    sql.push_str(" ORDER BY s.name LIMIT ?");
+    bindings.push(match limit {
+        Some(value) => SqlValue::Integer(value),
+        None => SqlValue::Null,
+    });
+
+    let conn = resolved.store.connection();
+    let result = (|| -> Result<Vec<SymbolSearchRow>, rusqlite::Error> {
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(bindings.iter()), |row| {
+            Ok(SymbolSearchRow {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                fqn: row.get(2)?,
+                kind: row.get(3)?,
+                file_path: row.get(4)?,
+                line_start: row.get(5)?,
+                line_end: row.get(6)?,
+            })
+        })?;
+        rows.collect()
+    })();
+
+    match result {
+        Ok(symbols) => {
+            let count = symbols.len();
+            HttpResponse::json_serialize(200, &SymbolsPayload { symbols, count })
+        }
+        Err(error) => json_error(500, &err_message(error.to_string(), "Query failed")),
+    }
+}
+
+// ── /api/projects/symbol/edges ───────────────────────────────────────────
+
+#[derive(Serialize)]
+struct SymbolEdgeSymbol {
+    id: i64,
+    fqn: Option<String>,
+    kind: Option<String>,
+    file_path: Option<String>,
+    line_start: Option<i64>,
+    line_end: Option<i64>,
+}
+
+#[derive(Serialize)]
+struct SymbolEdgeRow {
+    #[serde(rename = "type")]
+    edge_type: String,
+    metadata: Option<String>,
+    id: Option<i64>,
+    fqn: Option<String>,
+    kind: Option<String>,
+    file_path: Option<String>,
+}
+
+#[derive(Serialize)]
+struct SymbolEdgesPayload {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    symbol: Option<SymbolEdgeSymbol>,
+    #[serde(rename = "nodeId")]
+    node_id: Option<i64>,
+    outgoing: Vec<SymbolEdgeRow>,
+    incoming: Vec<SymbolEdgeRow>,
+}
+
+fn handle_symbol_edges(state: &Arc<State>, request: &HttpRequest) -> HttpResponse {
+    let project = non_empty_param(request, "project");
+    let symbol_id = non_empty_param(request, "id");
+    let (Some(project), Some(symbol_id)) = (project, symbol_id) else {
+        return json_error(400, "Missing ?project= or ?id= query param");
+    };
+    let resolved = match open_project(state, project) {
+        Ok(resolved) => resolved,
+        Err(failure) => return resolve_failure_response(failure, "Query failed", false),
+    };
+
+    let conn = resolved.store.connection();
+    let result = (|| -> Result<SymbolEdgesPayload, rusqlite::Error> {
+        let symbol = conn
+            .query_row(
+                "SELECT s.id, s.fqn, s.kind, f.path as file_path, s.line_start, s.line_end \
+                 FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.id = ?",
+                [symbol_id],
+                |row| {
+                    Ok(SymbolEdgeSymbol {
+                        id: row.get(0)?,
+                        fqn: row.get(1)?,
+                        kind: row.get(2)?,
+                        file_path: row.get(3)?,
+                        line_start: row.get(4)?,
+                        line_end: row.get(5)?,
+                    })
+                },
+            )
+            .optional()?;
+        let node_id: Option<i64> = conn
+            .query_row(
+                "SELECT id FROM nodes WHERE node_type = 'symbol' AND ref_id = ?",
+                [symbol_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let mut outgoing: Vec<SymbolEdgeRow> = Vec::new();
+        let mut incoming: Vec<SymbolEdgeRow> = Vec::new();
+        if let Some(node_id) = node_id {
+            let mut stmt = conn.prepare(
+                "SELECT et.name as type, e.metadata, ts.id, ts.fqn, ts.kind, tf.path as file_path \
+                 FROM edges e \
+                 JOIN edge_types et ON et.id = e.edge_type_id \
+                 JOIN nodes tn ON tn.id = e.target_node_id \
+                 LEFT JOIN symbols ts ON tn.node_type = 'symbol' AND tn.ref_id = ts.id \
+                 LEFT JOIN files tf ON tf.id = ts.file_id \
+                 WHERE e.source_node_id = ?",
+            )?;
+            let rows = stmt.query_map([node_id], |row| {
+                Ok(SymbolEdgeRow {
+                    edge_type: row.get(0)?,
+                    metadata: row.get(1)?,
+                    id: row.get(2)?,
+                    fqn: row.get(3)?,
+                    kind: row.get(4)?,
+                    file_path: row.get(5)?,
+                })
+            })?;
+            for row in rows {
+                outgoing.push(row?);
+            }
+            let mut stmt = conn.prepare(
+                "SELECT et.name as type, e.metadata, ss.id, ss.fqn, ss.kind, sf.path as file_path \
+                 FROM edges e \
+                 JOIN edge_types et ON et.id = e.edge_type_id \
+                 JOIN nodes sn ON sn.id = e.source_node_id \
+                 LEFT JOIN symbols ss ON sn.node_type = 'symbol' AND sn.ref_id = ss.id \
+                 LEFT JOIN files sf ON sf.id = ss.file_id \
+                 WHERE e.target_node_id = ?",
+            )?;
+            let rows = stmt.query_map([node_id], |row| {
+                Ok(SymbolEdgeRow {
+                    edge_type: row.get(0)?,
+                    metadata: row.get(1)?,
+                    id: row.get(2)?,
+                    fqn: row.get(3)?,
+                    kind: row.get(4)?,
+                    file_path: row.get(5)?,
+                })
+            })?;
+            for row in rows {
+                incoming.push(row?);
+            }
+        }
+        Ok(SymbolEdgesPayload {
+            symbol,
+            node_id,
+            outgoing,
+            incoming,
+        })
+    })();
+
+    match result {
+        Ok(payload) => HttpResponse::json_serialize(200, &payload),
+        Err(error) => json_error(500, &err_message(error.to_string(), "Query failed")),
+    }
+}
+
+// ── /api/projects/graph + /graph/html + /smells helpers ─────────────────
+
+#[derive(Debug, Clone)]
+struct GraphParams {
+    scope: String,
+    depth: i64,
+    granularity: String,
+    layout: String,
+    hide_isolated: bool,
+    symbol_kinds: Option<Vec<String>>,
+    max_files: Option<i64>,
+    max_nodes: Option<i64>,
+    include_bottlenecks: bool,
+    highlight_depth: Option<i64>,
+    offset: Option<i64>,
+    limit: Option<i64>,
+}
+
+fn parse_graph_params(request: &HttpRequest) -> Result<GraphParams, String> {
+    let offset = parse_strict_int(request, "offset", Some(MAX_PAGINATION_OFFSET))?;
+    let limit = parse_strict_int(request, "limit", Some(MAX_PAGINATION_OFFSET))?;
+    Ok(GraphParams {
+        scope: request
+            .query_param("scope")
+            .unwrap_or("project")
+            .to_string(),
+        depth: parse_optional_int(request, "depth").unwrap_or(2),
+        granularity: request
+            .query_param("granularity")
+            .unwrap_or("file")
+            .to_string(),
+        layout: request.query_param("layout").unwrap_or("force").to_string(),
+        hide_isolated: request.query_param("hideIsolated") != Some("false"),
+        symbol_kinds: request.query_param("symbolKinds").map(|raw| {
+            raw.split(',')
+                .filter(|part| !part.is_empty())
+                .map(str::to_string)
+                .collect()
+        }),
+        max_files: parse_optional_int(request, "maxFiles"),
+        max_nodes: parse_optional_int(request, "maxNodes"),
+        include_bottlenecks: request.query_param("includeBottlenecks") == Some("true"),
+        highlight_depth: parse_optional_int(request, "highlightDepth"),
+        offset,
+        limit,
+    })
+}
+
+fn graph_cache_key(
+    route: &str,
+    project_root: &str,
+    version: &str,
+    params: &GraphParams,
+    extra: &[Value],
+) -> String {
+    let mut values: Vec<Value> = vec![
+        json!(params.scope),
+        json!(params.depth),
+        json!(params.granularity),
+        json!(params.layout),
+        json!(params.hide_isolated),
+        match &params.symbol_kinds {
+            Some(kinds) => json!(kinds),
+            None => Value::Null,
+        },
+        json!(params.max_files),
+        json!(params.max_nodes),
+        json!(params.include_bottlenecks),
+        json!(params.highlight_depth),
+        json!(params.offset),
+        json!(params.limit),
+    ];
+    values.extend_from_slice(extra);
+    format!("{route}|{project_root}|{version}|{}", Value::Array(values))
+}
+
+fn graph_options(params: &GraphParams, include_bottlenecks: bool) -> GraphOptions {
+    GraphOptions {
+        scope: params.scope.clone(),
+        depth: params.depth,
+        granularity: params.granularity.clone(),
+        hide_isolated: params.hide_isolated,
+        symbol_kinds: params.symbol_kinds.clone(),
+        max_files: params.max_files,
+        max_nodes: params.max_nodes,
+        include_bottlenecks,
+    }
+}
+
+#[derive(Serialize)]
+struct GraphPage {
+    offset: i64,
+    limit: Option<i64>,
+    total_nodes: usize,
+    total_edges: usize,
+    has_more: bool,
+}
+
+#[derive(Serialize)]
+struct GraphPayload<'a> {
+    nodes: &'a [VizNode],
+    edges: &'a [VizEdge],
+    communities: &'a [VizCommunity],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    page: Option<GraphPage>,
+}
+
+fn js_slice_bounds(len: usize, start: i64, end: Option<i64>) -> (usize, usize) {
+    let len_i = len as i64;
+    let norm = |v: i64| -> i64 {
+        if v < 0 {
+            (len_i + v).max(0)
+        } else {
+            v.min(len_i)
+        }
+    };
+    let s = norm(start);
+    let e = end.map(norm).unwrap_or(len_i);
+    if e <= s {
+        (s as usize, s as usize)
+    } else {
+        (s as usize, e as usize)
+    }
+}
+
+fn build_graph_json_body(graph: &GraphResult, params: &GraphParams) -> Vec<u8> {
+    let paginate = params.offset.is_some() || params.limit.is_some();
+    if !paginate {
+        let payload = GraphPayload {
+            nodes: &graph.nodes,
+            edges: &graph.edges,
+            communities: &graph.communities,
+            page: None,
+        };
+        return serde_json::to_vec(&payload).unwrap_or_else(|_| b"{}".to_vec());
+    }
+    let offset = params.offset.unwrap_or(0);
+    let end = params.limit.map(|limit| offset + limit);
+    let (start_idx, end_idx) = js_slice_bounds(graph.nodes.len(), offset, end);
+    let page_nodes = &graph.nodes[start_idx..end_idx];
+    let page_ids: HashSet<&str> = page_nodes.iter().map(|node| node.id.as_str()).collect();
+    let page_edges: Vec<VizEdge> = graph
+        .edges
+        .iter()
+        .filter(|edge| {
+            page_ids.contains(edge.source.as_str()) && page_ids.contains(edge.target.as_str())
+        })
+        .cloned()
+        .collect();
+    let page = GraphPage {
+        offset,
+        limit: params.limit,
+        total_nodes: graph.nodes.len(),
+        total_edges: graph.edges.len(),
+        has_more: offset + (page_nodes.len() as i64) < graph.nodes.len() as i64,
+    };
+    let payload = GraphPayload {
+        nodes: page_nodes,
+        edges: &page_edges,
+        communities: &graph.communities,
+        page: Some(page),
+    };
+    serde_json::to_vec(&payload).unwrap_or_else(|_| b"{}".to_vec())
+}
+
+// ── /api/projects/graph ──────────────────────────────────────────────────
+
+fn handle_graph(state: &Arc<State>, request: &HttpRequest) -> HttpResponse {
+    let Some(project) = non_empty_param(request, "project") else {
+        return json_error(400, "Missing ?project= query param");
+    };
+    let params = match parse_graph_params(request) {
+        Ok(params) => params,
+        Err(error) => return json_error(400, &error),
+    };
+    let resolved = match open_project(state, project) {
+        Ok(resolved) => resolved,
+        Err(failure) => return resolve_failure_response(failure, "Graph build failed", false),
+    };
+    let version = compute_store_cache_version(&resolved.runtime.db_path, &resolved.store);
+    let scope = format!("graph|{project}");
+    let key = version
+        .as_deref()
+        .map(|version| graph_cache_key("graph", project, version, &params, &[]));
+    let now = now_ms();
+    if let Some(key) = &key {
+        let cached = rest_cache()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(key, now);
+        if let Some(entry) = cached {
+            return send_cached_entry(request, &entry, true);
+        }
+    }
+
+    let built = build_graph_data(
+        &resolved.store,
+        &graph_options(&params, params.include_bottlenecks),
+    );
+    let graph = match built {
+        Ok(graph) => graph,
+        Err(message) => {
+            return json_error(500, &err_message(message, "Graph build failed"));
+        }
+    };
+    let body = build_graph_json_body(&graph, &params);
+    let entry = create_response_entry(
+        body,
+        "application/json",
+        Vec::new(),
+        &scope,
+        version.as_deref().unwrap_or("bypass"),
+        GRAPH_CACHE_TTL_MS,
+        now,
+    );
+    if let Some(key) = key {
+        rest_cache()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .set(key, entry.clone(), now);
+    }
+    send_cached_entry(request, &entry, false)
+}
+
+// ── /api/projects/graph/html ─────────────────────────────────────────────
+
+fn handle_graph_html(state: &Arc<State>, request: &HttpRequest) -> HttpResponse {
+    let Some(project) = non_empty_param(request, "project") else {
+        return HttpResponse::text(400, "text/plain", "Missing ?project= query param");
+    };
+    let params = match parse_graph_params(request) {
+        Ok(params) => params,
+        Err(error) => return HttpResponse::text(400, "text/plain", error),
+    };
+    let resolved = match open_project(state, project) {
+        Ok(resolved) => resolved,
+        Err(failure) => return resolve_failure_response(failure, "Graph build failed", true),
+    };
+    let embedded = request.query_param("embedded") == Some("true");
+    let theme = request.query_param("theme").unwrap_or("dark");
+    let version = compute_store_cache_version(&resolved.runtime.db_path, &resolved.store);
+    let scope = format!("graph-html|{project}");
+    let key = version.as_deref().map(|version| {
+        graph_cache_key(
+            "graph-html",
+            project,
+            version,
+            &params,
+            &[json!(embedded), json!(theme)],
+        )
+    });
+    let now = now_ms();
+    if let Some(key) = &key {
+        let cached = rest_cache()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(key, now);
+        if let Some(entry) = cached {
+            return send_cached_entry(request, &entry, true);
+        }
+    }
+
+    let built = build_graph_data(&resolved.store, &graph_options(&params, false));
+    let graph = match built {
+        Ok(graph) => graph,
+        Err(message) => {
+            return HttpResponse::text(
+                500,
+                "text/plain",
+                err_message(message, "Graph build failed"),
+            );
+        }
+    };
+    let mut html = generate_html(&graph, &params.layout, params.highlight_depth);
+    if embedded {
+        let (bg, text_color) = if theme == "light" {
+            ("#f0f0f0", "#333")
+        } else {
+            ("#1c1c1e", "#ccc")
+        };
+        let embedded_css = format!(
+            "<style>\n                body {{ background: {bg} !important; }}\n                #controls {{ display: none !important; }}\n                #stats {{ display: none !important; }}\n                .node text {{ fill: {text_color} !important; }}\n              </style>"
+        );
+        html = html.replacen("</head>", &format!("{embedded_css}</head>"), 1);
+    }
+    let headers = vec![
+        ("X-Graph-Nodes".to_string(), graph.nodes.len().to_string()),
+        ("X-Graph-Edges".to_string(), graph.edges.len().to_string()),
+        (
+            "X-Graph-Communities".to_string(),
+            graph.communities.len().to_string(),
+        ),
+    ];
+    let entry = create_response_entry(
+        html.into_bytes(),
+        "text/html",
+        headers,
+        &scope,
+        version.as_deref().unwrap_or("bypass"),
+        GRAPH_CACHE_TTL_MS,
+        now,
+    );
+    if let Some(key) = key {
+        rest_cache()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .set(key, entry.clone(), now);
+    }
+    send_cached_entry(request, &entry, false)
+}
+
+// ── /api/projects/smells ─────────────────────────────────────────────────
+
+struct SmellsQuery {
+    category: Option<Vec<String>>,
+    priority_threshold: Option<String>,
+    limit: i64,
+}
+
+fn parse_smells_query(request: &HttpRequest) -> Result<SmellsQuery, String> {
+    let priority_threshold = request
+        .query_param("priority_threshold")
+        .map(str::to_string);
+    if let Some(priority) = &priority_threshold {
+        if !matches!(priority.as_str(), "high" | "medium" | "low") {
+            return Err("Invalid priority_threshold (high|medium|low)".to_string());
+        }
+    }
+    let category = request
+        .query_param("category")
+        .filter(|raw| !raw.is_empty())
+        .map(|raw| {
+            raw.split(',')
+                .map(str::trim)
+                .filter(|part| !part.is_empty())
+                .map(str::to_string)
+                .collect::<Vec<String>>()
+        });
+    let limit = parse_clamped_limit(request.query_param("limit"), 500, 2000);
+    Ok(SmellsQuery {
+        category,
+        priority_threshold,
+        limit,
+    })
+}
+
+#[derive(Serialize)]
+struct SmellsPayload<'a> {
+    files_scanned: i64,
+    findings: &'a [Value],
+    summary: &'a Map<String, Value>,
+    total: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    offset: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    limit: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    has_more: Option<bool>,
+}
+
+fn handle_smells(state: &Arc<State>, request: &HttpRequest) -> HttpResponse {
+    let Some(project) = non_empty_param(request, "project") else {
+        return json_error(400, "Missing ?project= query param");
+    };
+    let query = match parse_smells_query(request) {
+        Ok(query) => query,
+        Err(error) => return json_error(400, &error),
+    };
+    let offset = match parse_strict_int(request, "offset", Some(MAX_PAGINATION_OFFSET)) {
+        Ok(value) => value.unwrap_or(0),
+        Err(error) => return json_error(400, &error),
+    };
+    let resolved = match open_project(state, project) {
+        Ok(resolved) => resolved,
+        Err(failure) => {
+            return resolve_failure_response(failure, "Failed to scan code smells", false)
+        }
+    };
+    let version = compute_store_cache_version(&resolved.runtime.db_path, &resolved.store);
+    let scope = format!("smells|{project}");
+    let key = version.as_deref().map(|version| {
+        let key_params = json!([
+            match &query.category {
+                Some(list) => json!(list),
+                None => Value::Null,
+            },
+            match &query.priority_threshold {
+                Some(value) => json!(value),
+                None => Value::Null,
+            },
+            query.limit,
+            offset,
+        ]);
+        format!("smells|{project}|{version}|{key_params}")
+    });
+    let now = now_ms();
+    if let Some(key) = &key {
+        let cached = rest_cache()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(key, now);
+        if let Some(entry) = cached {
+            return send_cached_entry(request, &entry, true);
+        }
+    }
+
+    let categories: HashSet<String> = match &query.category {
+        Some(list) => list.iter().cloned().collect(),
+        None => [
+            "todo_comment",
+            "empty_function",
+            "hardcoded_value",
+            "debug_artifact",
+        ]
+        .iter()
+        .map(|item| (*item).to_string())
+        .collect(),
+    };
+    let threshold = query.priority_threshold.as_deref().unwrap_or("low");
+    let scan = match scan_code_smells_full(
+        Path::new(project),
+        &resolved.store,
+        &categories,
+        threshold,
+        false,
+        None,
+        None,
+    ) {
+        Ok(scan) => scan,
+        Err(error) => {
+            let message = error.to_string();
+            let status = if message.contains("Invalid priority_threshold") {
+                400
+            } else {
+                500
+            };
+            return json_error(status, &err_message(message, "Failed to scan code smells"));
+        }
+    };
+
+    let total = scan.total;
+    let scanner_limit = offset
+        .saturating_add(query.limit)
+        .min(MAX_PAGINATION_OFFSET) as usize;
+    let limited_end = scanner_limit.min(scan.findings.len());
+    let limited = &scan.findings[..limited_end];
+    let findings: Vec<Value> = if offset > 0 {
+        let start = (offset as usize).min(limited.len());
+        let end = (offset as usize)
+            .saturating_add(query.limit as usize)
+            .min(limited.len());
+        let end = end.max(start);
+        limited[start..end].to_vec()
+    } else {
+        limited.to_vec()
+    };
+    let has_more = offset > 0;
+    let payload = SmellsPayload {
+        files_scanned: scan.files_scanned,
+        findings: &findings,
+        summary: &scan.summary,
+        total,
+        offset: if has_more { Some(offset) } else { None },
+        limit: if has_more { Some(query.limit) } else { None },
+        has_more: if has_more {
+            Some(offset + (findings.len() as i64) < total)
+        } else {
+            None
+        },
+    };
+    let body = match serde_json::to_vec(&payload) {
+        Ok(body) => body,
+        Err(error) => {
+            return json_error(
+                500,
+                &err_message(error.to_string(), "Failed to scan code smells"),
+            )
+        }
+    };
+    let entry = create_response_entry(
+        body,
+        "application/json",
+        vec![("X-Total-Count".to_string(), total.to_string())],
+        &scope,
+        version.as_deref().unwrap_or("bypass"),
+        SMELLS_CACHE_TTL_MS,
+        now,
+    );
+    if let Some(key) = key {
+        rest_cache()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .set(key, entry.clone(), now);
+    }
+    send_cached_entry(request, &entry, false)
+}
+
+// ── /api/projects/graph-stats ────────────────────────────────────────────
+
+#[derive(Serialize)]
+struct KindCount {
+    kind: Option<String>,
+    count: i64,
+}
+
+#[derive(Serialize)]
+struct EdgeTypeCount {
+    #[serde(rename = "type")]
+    edge_type: String,
+    count: i64,
+}
+
+#[derive(Serialize)]
+struct GraphStatsPayload {
+    #[serde(rename = "totalSymbols")]
+    total_symbols: i64,
+    #[serde(rename = "totalEdges")]
+    total_edges: i64,
+    #[serde(rename = "isolatedCount")]
+    isolated_count: i64,
+    #[serde(rename = "kindBreakdown")]
+    kind_breakdown: Vec<KindCount>,
+    #[serde(rename = "edgeBreakdown")]
+    edge_breakdown: Vec<EdgeTypeCount>,
+}
+
+fn handle_graph_stats(state: &Arc<State>, request: &HttpRequest) -> HttpResponse {
+    let Some(project) = non_empty_param(request, "project") else {
+        return json_error(400, "Missing ?project= query param");
+    };
+    let resolved = match open_project(state, project) {
+        Ok(resolved) => resolved,
+        Err(failure) => return resolve_failure_response(failure, "Query failed", false),
+    };
+    let conn = resolved.store.connection();
+    let result = (|| -> Result<GraphStatsPayload, rusqlite::Error> {
+        let total_symbols: i64 =
+            conn.query_row("SELECT COUNT(*) as c FROM symbols", [], |row| row.get(0))?;
+        let total_edges: i64 =
+            conn.query_row("SELECT COUNT(*) as c FROM edges", [], |row| row.get(0))?;
+        let isolated_count: i64 = conn.query_row(
+            "SELECT COUNT(*) as c FROM symbols s \
+             WHERE NOT EXISTS ( \
+               SELECT 1 FROM nodes n \
+               JOIN edges e ON e.source_node_id = n.id OR e.target_node_id = n.id \
+               WHERE n.node_type = 'symbol' AND n.ref_id = s.id \
+             )",
+            [],
+            |row| row.get(0),
+        )?;
+        let kind_breakdown = {
+            let mut stmt = conn.prepare(
+                "SELECT kind, COUNT(*) as count FROM symbols GROUP BY kind ORDER BY count DESC",
+            )?;
+            let rows = stmt.query_map([], |row| {
+                Ok(KindCount {
+                    kind: row.get(0)?,
+                    count: row.get(1)?,
+                })
+            })?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+        let edge_breakdown = {
+            let mut stmt = conn.prepare(
+                "SELECT et.name as type, COUNT(*) as count \
+                 FROM edges e JOIN edge_types et ON et.id = e.edge_type_id \
+                 GROUP BY et.name ORDER BY count DESC",
+            )?;
+            let rows = stmt.query_map([], |row| {
+                Ok(EdgeTypeCount {
+                    edge_type: row.get(0)?,
+                    count: row.get(1)?,
+                })
+            })?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+        Ok(GraphStatsPayload {
+            total_symbols,
+            total_edges,
+            isolated_count,
+            kind_breakdown,
+            edge_breakdown,
+        })
+    })();
+    match result {
+        Ok(payload) => HttpResponse::json_serialize(200, &payload),
+        Err(error) => json_error(500, &err_message(error.to_string(), "Query failed")),
+    }
+}
+
+// ── /api/projects/stats ──────────────────────────────────────────────────
+
+#[derive(Serialize)]
+struct TruncationInfo {
+    found: i64,
+    limit: i64,
+}
+
+#[derive(Serialize)]
+struct StatsPayload {
+    files: i64,
+    symbols: i64,
+    edges: i64,
+    #[serde(rename = "lastIndexed")]
+    last_indexed: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    truncated: Option<TruncationInfo>,
+}
+
+fn read_index_truncation(store: &Store) -> Option<TruncationInfo> {
+    let flag = store.get_repo_metadata("index_truncated").ok()??;
+    let found = store
+        .get_repo_metadata("index_truncated_found")
+        .ok()
+        .flatten()
+        .and_then(|raw| js_parse_int(&raw));
+    let limit = store
+        .get_repo_metadata("index_truncated_limit")
+        .ok()
+        .flatten()
+        .and_then(|raw| js_parse_int(&raw));
+    let (Some(found), Some(limit)) = (found, limit) else {
+        return None;
+    };
+    if !found.is_finite() || !limit.is_finite() || limit <= 0.0 || found <= limit {
+        return None;
+    }
+    if flag != "1" && flag != "0" {
+        return None;
+    }
+    Some(TruncationInfo {
+        found: found as i64,
+        limit: limit as i64,
+    })
+}
+
+fn handle_stats(state: &Arc<State>, request: &HttpRequest) -> HttpResponse {
+    let Some(project) = non_empty_param(request, "project") else {
+        return json_error(400, "Missing ?project= query param");
+    };
+    let resolved = match open_project(state, project) {
+        Ok(resolved) => resolved,
+        Err(failure) => return resolve_failure_response(failure, "Failed to get stats", false),
+    };
+    let conn = resolved.store.connection();
+    let result = (|| -> Result<StatsPayload, rusqlite::Error> {
+        let files: i64 = conn.query_row("SELECT COUNT(*) as c FROM files", [], |row| row.get(0))?;
+        let symbols: i64 =
+            conn.query_row("SELECT COUNT(*) as c FROM symbols", [], |row| row.get(0))?;
+        let edges: i64 = conn.query_row("SELECT COUNT(*) as c FROM edges", [], |row| row.get(0))?;
+        let last_row: Option<Option<String>> = conn
+            .query_row("SELECT MAX(indexed_at) as t FROM files", [], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        let last_indexed = sqlite_utc_to_iso(last_row.flatten().as_deref());
+        let truncated = read_index_truncation(&resolved.store);
+        Ok(StatsPayload {
+            files,
+            symbols,
+            edges,
+            last_indexed,
+            truncated,
+        })
+    })();
+    match result {
+        Ok(payload) => HttpResponse::json_serialize(200, &payload),
+        Err(error) => json_error(500, &err_message(error.to_string(), "Failed to get stats")),
+    }
+}
+
+// ── /api/projects/files ──────────────────────────────────────────────────
+
+const CODE_FILTER: &str = "\
+    AND f.path NOT LIKE '%.md'
+    AND f.path NOT LIKE '%.json'
+    AND f.path NOT LIKE '%.yaml'
+    AND f.path NOT LIKE '%.yml'
+    AND f.path NOT LIKE '%.toml'
+    AND f.path NOT LIKE '%.txt'
+    AND f.path NOT LIKE '%.css'
+    AND f.path NOT LIKE '%.html'
+    AND f.path NOT LIKE '%.svg'
+    AND f.path NOT LIKE '%.lock'
+    AND f.path NOT LIKE '%.env%'
+    AND f.path NOT LIKE '%package.json'
+    AND f.path NOT LIKE '%tsconfig%'
+";
+
+#[derive(Serialize)]
+struct ProjectFileRow {
+    path: String,
+    symbols: i64,
+    edges: i64,
+}
+
+#[derive(Serialize)]
+struct ProjectFilesPayload {
+    files: Vec<ProjectFileRow>,
+    sort: String,
+}
+
+fn handle_files(state: &Arc<State>, request: &HttpRequest) -> HttpResponse {
+    let Some(project) = non_empty_param(request, "project") else {
+        return json_error(400, "Missing ?project= query param");
+    };
+    let sort_by = request.query_param("sort").unwrap_or("symbols").to_string();
+    let limit = parse_limit_or_null(request.query_param("limit"), "30", 100);
+    let scope = request
+        .query_param("scope")
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("");
+    let resolved = match open_project(state, project) {
+        Ok(resolved) => resolved,
+        Err(failure) => return resolve_failure_response(failure, "Query failed", false),
+    };
+
+    let mut scope_filter = String::new();
+    let mut scope_params: Vec<SqlValue> = Vec::new();
+    if !scope.is_empty() {
+        if scope.contains('*') {
+            scope_filter = "AND f.path LIKE ?".to_string();
+            scope_params.push(SqlValue::Text(scope.replace('*', "%")));
+        } else if scope.ends_with('/') {
+            scope_filter = "AND f.path LIKE ?".to_string();
+            scope_params.push(SqlValue::Text(format!("%{scope}%")));
+        } else {
+            scope_filter = "AND (f.path LIKE ? OR f.path LIKE ?)".to_string();
+            scope_params.push(SqlValue::Text(format!("%/{scope}%")));
+            scope_params.push(SqlValue::Text(format!("%{scope}/%")));
+        }
+    }
+
+    let sql = if sort_by == "isolated" {
+        format!(
+            "SELECT f.path, COUNT(DISTINCT s.id) as symbols, 0 as edges \
+             FROM files f \
+             JOIN symbols s ON s.file_id = f.id \
+             LEFT JOIN nodes n ON n.ref_id = s.id AND n.node_type = 'symbol' \
+             LEFT JOIN edges e_out ON e_out.source_node_id = n.id \
+             LEFT JOIN edges e_in ON e_in.target_node_id = n.id \
+             WHERE e_out.id IS NULL AND e_in.id IS NULL \
+             {CODE_FILTER} {scope_filter} \
+             GROUP BY f.id \
+             HAVING symbols > 0 \
+             ORDER BY symbols DESC \
+             LIMIT ?"
+        )
+    } else if sort_by == "edges" {
+        format!(
+            "SELECT f.path, COUNT(DISTINCT s.id) as symbols, COUNT(DISTINCT e.id) as edges \
+             FROM files f \
+             JOIN symbols s ON s.file_id = f.id \
+             LEFT JOIN nodes n ON n.ref_id = s.id AND n.node_type = 'symbol' \
+             LEFT JOIN edges e ON e.source_node_id = n.id OR e.target_node_id = n.id \
+             WHERE 1=1 {CODE_FILTER} {scope_filter} \
+             GROUP BY f.id \
+             ORDER BY edges DESC \
+             LIMIT ?"
+        )
+    } else if sort_by == "recent" {
+        format!(
+            "SELECT f.path, COUNT(DISTINCT s.id) as symbols, 0 as edges \
+             FROM files f \
+             LEFT JOIN symbols s ON s.file_id = f.id \
+             WHERE 1=1 {CODE_FILTER} {scope_filter} \
+             GROUP BY f.id \
+             ORDER BY f.mtime_ms DESC NULLS LAST \
+             LIMIT ?"
+        )
+    } else {
+        format!(
+            "SELECT f.path, COUNT(DISTINCT s.id) as symbols, 0 as edges \
+             FROM files f \
+             LEFT JOIN symbols s ON s.file_id = f.id \
+             WHERE 1=1 {CODE_FILTER} {scope_filter} \
+             GROUP BY f.id \
+             ORDER BY symbols DESC \
+             LIMIT ?"
+        )
+    };
+    scope_params.push(match limit {
+        Some(value) => SqlValue::Integer(value),
+        None => SqlValue::Null,
+    });
+
+    let conn = resolved.store.connection();
+    let result = (|| -> Result<Vec<ProjectFileRow>, rusqlite::Error> {
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(scope_params.iter()), |row| {
+            Ok(ProjectFileRow {
+                path: row.get(0)?,
+                symbols: row.get(1)?,
+                edges: row.get(2)?,
+            })
+        })?;
+        rows.collect()
+    })();
+    match result {
+        Ok(files) => HttpResponse::json_serialize(
+            200,
+            &ProjectFilesPayload {
+                files,
+                sort: sort_by,
+            },
+        ),
+        Err(error) => json_error(500, &err_message(error.to_string(), "Query failed")),
+    }
+}
+
+// ── /api/projects/security ───────────────────────────────────────────────
+
+struct SecurityQuery {
+    rules: Vec<String>,
+    severity_threshold: Option<String>,
+    include_low_confidence: bool,
+    limit: i64,
+}
+
+fn parse_security_query(request: &HttpRequest) -> Result<SecurityQuery, String> {
+    let severity_threshold = request
+        .query_param("severity_threshold")
+        .map(str::to_string);
+    if let Some(severity) = &severity_threshold {
+        if !matches!(severity.as_str(), "critical" | "high" | "medium" | "low") {
+            return Err("Invalid severity_threshold (critical|high|medium|low)".to_string());
+        }
+    }
+    let flag = request.query_param("include_low_confidence");
+    let include_low_confidence = flag == Some("1") || flag == Some("true");
+    let rules_param = request.query_param("rules").unwrap_or("all").trim();
+    let rules: Vec<String> = if rules_param == "all" || rules_param.is_empty() {
+        vec!["all".to_string()]
+    } else {
+        rules_param
+            .split(',')
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+            .map(str::to_string)
+            .collect()
+    };
+    if rules.is_empty() {
+        return Err("No valid rules specified".to_string());
+    }
+    let limit = parse_clamped_limit(request.query_param("limit"), 500, 2000);
+    Ok(SecurityQuery {
+        rules,
+        severity_threshold,
+        include_low_confidence,
+        limit,
+    })
+}
+
+#[derive(Serialize)]
+struct SecurityPayload {
+    files_scanned: usize,
+    findings: Vec<crate::analysis_security::SecurityFinding>,
+    summary: crate::analysis_security::SeveritySummary,
+    suppressed_low_confidence: usize,
+}
+
+fn handle_security(state: &Arc<State>, request: &HttpRequest) -> HttpResponse {
+    let Some(project) = non_empty_param(request, "project") else {
+        return json_error(400, "Missing ?project= query param");
+    };
+    let resolved = match open_project(state, project) {
+        Ok(resolved) => resolved,
+        Err(failure) => return resolve_failure_response(failure, "Failed to scan security", false),
+    };
+    let query = match parse_security_query(request) {
+        Ok(query) => query,
+        Err(error) => return json_error(400, &error),
+    };
+    let result = scan_security(
+        &resolved.store,
+        Path::new(project),
+        &query.rules,
+        query.severity_threshold.as_deref(),
+        query.include_low_confidence,
+    );
+    match result {
+        Ok(mut scan) => {
+            let keep = (query.limit as usize).min(scan.findings.len());
+            scan.findings.truncate(keep);
+            HttpResponse::json_serialize(
+                200,
+                &SecurityPayload {
+                    files_scanned: scan.files_scanned,
+                    findings: scan.findings,
+                    summary: scan.summary,
+                    suppressed_low_confidence: scan.suppressed_low_confidence,
+                },
+            )
+        }
+        Err(message) => json_error(500, &err_message(message, "Failed to scan security")),
+    }
+}
+
+// ── /api/projects/coverage ───────────────────────────────────────────────
+
+const COVERAGE_CACHE_TTL_MS: u64 = 60_000;
+
+struct CoverageCacheEntry {
+    cached_at: u64,
+    data: MergedCoverage,
+}
+
+fn coverage_cache() -> &'static Mutex<HashMap<String, CoverageCacheEntry>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, CoverageCacheEntry>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn get_cached_coverage(project_root: &str, now: u64) -> Option<MergedCoverage> {
+    let mut guard = coverage_cache().lock().unwrap_or_else(|e| e.into_inner());
+    let entry = guard.get(project_root)?;
+    if now.saturating_sub(entry.cached_at) > COVERAGE_CACHE_TTL_MS {
+        guard.remove(project_root);
+        return None;
+    }
+    Some(entry.data.clone())
+}
+
+fn set_cached_coverage(project_root: &str, data: &MergedCoverage, now: u64) {
+    coverage_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(
+            project_root.to_string(),
+            CoverageCacheEntry {
+                cached_at: now,
+                data: data.clone(),
+            },
+        );
+}
+
+#[derive(Serialize)]
+struct CoveragePayload<'a> {
+    coverage: &'a CoverageSummary,
+    gaps: &'a [CoverageGap],
+    unknown: &'a [UnknownPackage],
+}
+
+fn handle_coverage(request: &HttpRequest) -> HttpResponse {
+    let Some(project) = non_empty_param(request, "project") else {
+        return json_error(400, "Missing ?project= query param");
+    };
+    let limit: Option<i64> = request
+        .query_param("limit")
+        .map(|raw| match js_parse_int(raw) {
+            Some(value) if value.is_finite() => value.clamp(0.0, 2000.0) as i64,
+            _ => 500,
+        });
+    let now = now_ms();
+    let merged = match get_cached_coverage(project, now) {
+        Some(cached) => cached,
+        None => {
+            let computed = detect_coverage_recursive(Path::new(project));
+            set_cached_coverage(project, &computed, now);
+            computed
+        }
+    };
+    let cap = limit.map(|value| value.max(0) as usize);
+    let gaps: &[CoverageGap] = match cap {
+        Some(cap) => &merged.gaps[..cap.min(merged.gaps.len())],
+        None => &merged.gaps,
+    };
+    let unknown: &[UnknownPackage] = match cap {
+        Some(cap) => &merged.unknown[..cap.min(merged.unknown.len())],
+        None => &merged.unknown,
+    };
+    HttpResponse::json_serialize(
+        200,
+        &CoveragePayload {
+            coverage: &merged.coverage,
+            gaps,
+            unknown,
+        },
+    )
+}
+
+// ── /api/projects/full-stats ─────────────────────────────────────────────
+
+const FULL_STATS_CACHE_TTL_MS: u64 = 30_000;
+const FULL_STATS_MAX_ENTRIES: usize = 32;
+const TOOLS_WINDOW_MS: i64 = 86_400_000;
+
+#[derive(Serialize)]
+struct IndexSection {
+    files: i64,
+    symbols: i64,
+    edges: i64,
+    resolution_tiers: Map<String, Value>,
+    last_indexed: Option<String>,
+    #[serde(serialize_with = "serialize_opt_f64_js")]
+    dependency_coverage_pct: Option<f64>,
+}
+
+#[derive(Serialize)]
+struct ToolStat {
+    tool: String,
+    count: usize,
+    median_ms: i64,
+    p95_ms: i64,
+}
+
+#[derive(Serialize)]
+struct ToolsSection {
+    window_ms: i64,
+    total_calls: usize,
+    per_tool: Vec<ToolStat>,
+}
+
+#[derive(Serialize)]
+struct TopLinkedDecision {
+    id: i64,
+    title: Option<String>,
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    references: i64,
+}
+
+#[derive(Serialize)]
+struct DecisionsSection {
+    total: i64,
+    by_type: Map<String, Value>,
+    confidence_histogram: Option<Map<String, Value>>,
+    top_linked: Vec<TopLinkedDecision>,
+}
+
+#[derive(Serialize)]
+struct PerformanceSection {
+    #[serde(serialize_with = "serialize_opt_f64_js")]
+    embedding_cache_hit_rate: Option<f64>,
+    search_latency_p50_ms: Option<i64>,
+    search_latency_p95_ms: Option<i64>,
+    #[serde(serialize_with = "serialize_opt_f64_js")]
+    indexer_throughput_files_per_sec: Option<f64>,
+    notes: Vec<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SubprojectInfo {
+    name: String,
+    repo_root: String,
+    service_count: i64,
+    endpoint_count: i64,
+    link_health: String,
+}
+
+#[derive(Serialize)]
+struct SubprojectsSection {
+    count: usize,
+    items: Vec<SubprojectInfo>,
+}
+
+#[derive(Serialize)]
+struct ComplexityHotspot {
+    name: Option<String>,
+    file: Option<String>,
+    line: i64,
+    cyclomatic: i64,
+}
+
+#[derive(Serialize)]
+struct QualitySection {
+    dead_exports: Option<i64>,
+    untested_symbols: Option<i64>,
+    complexity_hotspots: Vec<ComplexityHotspot>,
+}
+
+#[derive(Serialize)]
+struct LanguageCount {
+    language: String,
+    files: i64,
+}
+
+#[derive(Serialize)]
+struct LargestFile {
+    path: String,
+    symbols: i64,
+}
+
+#[derive(Serialize)]
+struct FrameworkCount {
+    framework: String,
+    files: i64,
+}
+
+#[derive(Serialize)]
+struct ContentSection {
+    languages: Vec<LanguageCount>,
+    largest_files: Vec<LargestFile>,
+    frameworks: Vec<FrameworkCount>,
+}
+
+#[derive(Serialize)]
+struct ProjectStatsPayload<'a> {
+    project: &'a str,
+    generated_at: String,
+    index: Option<IndexSection>,
+    tools: Option<ToolsSection>,
+    decisions: Option<DecisionsSection>,
+    performance: Option<PerformanceSection>,
+    subprojects: Option<SubprojectsSection>,
+    quality: Option<QualitySection>,
+    content: Option<ContentSection>,
+}
+
+struct FullStatsCacheEntry {
+    expires_at: u64,
+    body: Vec<u8>,
+}
+
+fn full_stats_cache() -> &'static Mutex<Vec<(String, FullStatsCacheEntry)>> {
+    static CACHE: OnceLock<Mutex<Vec<(String, FullStatsCacheEntry)>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn get_cached_full_stats(project: &str, now: u64) -> Option<Vec<u8>> {
+    let mut guard = full_stats_cache().lock().unwrap_or_else(|e| e.into_inner());
+    let pos = guard.iter().position(|(key, _)| key == project)?;
+    if guard[pos].1.expires_at <= now {
+        return None;
+    }
+    let (key, entry) = guard.remove(pos);
+    let body = entry.body.clone();
+    guard.push((key, entry));
+    Some(body)
+}
+
+fn set_cached_full_stats(project: &str, body: &[u8], now: u64) {
+    let mut guard = full_stats_cache().lock().unwrap_or_else(|e| e.into_inner());
+    guard.retain(|(_, entry)| entry.expires_at > now);
+    while guard.len() >= FULL_STATS_MAX_ENTRIES {
+        guard.remove(0);
+    }
+    guard.push((
+        project.to_string(),
+        FullStatsCacheEntry {
+            expires_at: now + FULL_STATS_CACHE_TTL_MS,
+            body: body.to_vec(),
+        },
+    ));
+}
+
+struct RegistryEntryLite {
+    db_path: String,
+}
+
+fn find_registry_entry(data_dir: &Path, project_root: &str) -> Option<RegistryEntryLite> {
+    let raw = fs::read_to_string(data_dir.join("registry.json")).ok()?;
+    let value: Value = serde_json::from_str(&raw).ok()?;
+    if value.get("version").and_then(Value::as_i64) != Some(1) {
+        return None;
+    }
+    let projects = value.get("projects")?.as_object()?;
+    for entry in projects.values() {
+        if entry.get("root").and_then(Value::as_str) == Some(project_root) {
+            let db_path = entry.get("dbPath").and_then(Value::as_str)?;
+            return Some(RegistryEntryLite {
+                db_path: db_path.to_string(),
+            });
+        }
+    }
+    None
+}
+
+fn compute_index(conn: &Connection) -> Result<IndexSection, rusqlite::Error> {
+    let files: i64 = conn.query_row(
+        "SELECT COUNT(*) AS c FROM files WHERE status = 'ok'",
+        [],
+        |row| row.get(0),
+    )?;
+    let symbols: i64 = conn.query_row("SELECT COUNT(*) AS c FROM symbols", [], |row| row.get(0))?;
+    let edges: i64 = conn.query_row("SELECT COUNT(*) AS c FROM edges", [], |row| row.get(0))?;
+
+    let mut resolution_tiers: Map<String, Value> = Map::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT resolution_tier AS tier, COUNT(*) AS c FROM edges GROUP BY resolution_tier",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        })?;
+        for row in rows {
+            let (tier, count) = row?;
+            resolution_tiers.insert(tier, json!(count));
+        }
+    }
+
+    let last: Option<String> = conn
+        .query_row("SELECT MAX(indexed_at) AS t FROM files", [], |row| {
+            row.get(0)
+        })
+        .optional()?
+        .flatten();
+    let last_indexed = sqlite_utc_to_iso(last.as_deref());
+
+    let dependency_coverage_pct = if edges > 0 {
+        let unresolved = resolution_tiers
+            .get("text_matched")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
+        let resolved = edges as f64 - unresolved;
+        Some(round_10((resolved / edges as f64) * 1000.0))
+    } else {
+        None
+    };
+
+    Ok(IndexSection {
+        files,
+        symbols,
+        edges,
+        resolution_tiers,
+        last_indexed,
+        dependency_coverage_pct,
+    })
+}
+
+struct ActivityEntry {
+    ts: i64,
+    tool: String,
+    latency_ms: Option<i64>,
+}
+
+fn read_activity_entries(
+    data_dir: &Path,
+    project_root: &str,
+    start_ms: i64,
+    end_ms: i64,
+) -> Vec<ActivityEntry> {
+    let path = data_dir.join("activity.db");
+    if !path.exists() {
+        return Vec::new();
+    }
+    let Ok(conn) = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY) else {
+        return Vec::new();
+    };
+    let Ok(mut stmt) = conn.prepare(
+        "SELECT ts, tool, latency_ms FROM journal_entries \
+         WHERE project = ?1 AND ts >= ?2 AND ts <= ?3 ORDER BY ts ASC",
+    ) else {
+        return Vec::new();
+    };
+    let Ok(rows) = stmt.query_map(params![project_root, start_ms, end_ms], |row| {
+        Ok(ActivityEntry {
+            ts: row.get(0)?,
+            tool: row.get(1)?,
+            latency_ms: row.get(2)?,
+        })
+    }) else {
+        return Vec::new();
+    };
+    rows.filter_map(Result::ok).collect()
+}
+
+fn quantile(sorted: &[f64], q: f64) -> i64 {
+    if sorted.is_empty() {
+        return 0;
+    }
+    if sorted.len() == 1 {
+        return js_round(sorted[0]) as i64;
+    }
+    let pos = (sorted.len() - 1) as f64 * q;
+    let base = pos.floor() as usize;
+    let rest = pos - base as f64;
+    if base + 1 < sorted.len() {
+        js_round(sorted[base] + rest * (sorted[base + 1] - sorted[base])) as i64
+    } else {
+        js_round(sorted[base]) as i64
+    }
+}
+
+fn compute_tools(entries: &[ActivityEntry], window_ms: i64) -> ToolsSection {
+    let now = now_ms() as i64;
+    let cutoff = now - window_ms;
+    let windowed: Vec<&ActivityEntry> = entries.iter().filter(|entry| entry.ts >= cutoff).collect();
+    let mut per_tool: Vec<(String, Vec<f64>)> = Vec::new();
+    for entry in &windowed {
+        let latency = match entry.latency_ms {
+            Some(value) if value >= 0 => value as f64,
+            _ => 0.0,
+        };
+        if let Some((_, list)) = per_tool.iter_mut().find(|(tool, _)| *tool == entry.tool) {
+            list.push(latency);
+        } else {
+            per_tool.push((entry.tool.clone(), vec![latency]));
+        }
+    }
+    let mut stats: Vec<ToolStat> = per_tool
+        .into_iter()
+        .map(|(tool, latencies)| {
+            let mut sorted = latencies.clone();
+            sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            ToolStat {
+                tool,
+                count: latencies.len(),
+                median_ms: quantile(&sorted, 0.5),
+                p95_ms: quantile(&sorted, 0.95),
+            }
+        })
+        .collect();
+    stats.sort_by_key(|a| std::cmp::Reverse(a.count));
+    ToolsSection {
+        window_ms,
+        total_calls: windowed.len(),
+        per_tool: stats,
+    }
+}
+
+fn compute_performance(
+    conn: &Connection,
+    entries: &[ActivityEntry],
+) -> Result<PerformanceSection, rusqlite::Error> {
+    let notes = vec!["embedding_cache_hit_rate is not recorded yet (TODO)".to_string()];
+    let mut search_latencies: Vec<f64> = entries
+        .iter()
+        .filter(|entry| entry.tool == "search")
+        .filter_map(|entry| entry.latency_ms)
+        .filter(|value| *value >= 0)
+        .map(|value| value as f64)
+        .collect();
+    search_latencies.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let (search_latency_p50_ms, search_latency_p95_ms) = if search_latencies.is_empty() {
+        (None, None)
+    } else {
+        (
+            Some(quantile(&search_latencies, 0.5)),
+            Some(quantile(&search_latencies, 0.95)),
+        )
+    };
+
+    let mut indexer_throughput_files_per_sec: Option<f64> = None;
+    let row: Result<(Option<String>, Option<String>, i64), rusqlite::Error> = conn.query_row(
+        "SELECT MIN(indexed_at) AS lo, MAX(indexed_at) AS hi, COUNT(*) AS c \
+         FROM files WHERE indexed_at IS NOT NULL",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    );
+    if let Ok((Some(lo), Some(hi), count)) = row {
+        if count > 0 {
+            if let (Some(lo_ms), Some(hi_ms)) = (parse_zoned_ms(&lo), parse_zoned_ms(&hi)) {
+                let diff = (hi_ms as f64 - lo_ms as f64) / 1000.0;
+                let rounded = js_round(diff);
+                if rounded.is_finite() {
+                    let seconds = rounded.max(1.0);
+                    if seconds > 0.0 {
+                        indexer_throughput_files_per_sec =
+                            Some(js_round((count as f64 / seconds) * 100.0) / 100.0);
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(PerformanceSection {
+        embedding_cache_hit_rate: None,
+        search_latency_p50_ms,
+        search_latency_p95_ms,
+        indexer_throughput_files_per_sec,
+        notes,
+    })
+}
+
+fn compute_decisions(data_dir: &Path, project_root: &str) -> Result<DecisionsSection, String> {
+    let path = data_dir.join("decisions.db");
+    if !path.exists() {
+        return Ok(DecisionsSection {
+            total: 0,
+            by_type: Map::new(),
+            confidence_histogram: None,
+            top_linked: Vec::new(),
+        });
+    }
+    let conn = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|e| e.to_string())?;
+
+    let total: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) AS c FROM decisions WHERE project_root = ?1",
+            [project_root],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+
+    let mut by_type: Map<String, Value> = Map::new();
+    if let Ok(mut stmt) = conn
+        .prepare("SELECT type, COUNT(*) AS c FROM decisions WHERE project_root = ?1 GROUP BY type")
+    {
+        if let Ok(rows) = stmt.query_map([project_root], |row| {
+            Ok((row.get::<_, Option<String>>(0)?, row.get::<_, i64>(1)?))
+        }) {
+            for row in rows.flatten() {
+                by_type.insert(row.0.unwrap_or_default(), json!(row.1));
+            }
+        }
+    }
+
+    let mut confidence_histogram: Option<Map<String, Value>> = None;
+    let has_confidence = (|| -> Option<bool> {
+        let mut stmt = conn.prepare("PRAGMA table_info('decisions')").ok()?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(1)).ok()?;
+        let names: Vec<String> = rows.flatten().collect();
+        Some(names.iter().any(|name| name == "confidence"))
+    })()
+    .unwrap_or(false);
+    if has_confidence {
+        let hist: Result<Map<String, Value>, rusqlite::Error> = (|| {
+            let mut stmt = conn.prepare(
+                "SELECT \
+                   CASE \
+                     WHEN confidence IS NULL THEN 'unknown' \
+                     WHEN confidence < 0.25 THEN '0-25' \
+                     WHEN confidence < 0.5  THEN '25-50' \
+                     WHEN confidence < 0.75 THEN '50-75' \
+                     ELSE '75-100' \
+                   END AS bucket, \
+                   COUNT(*) AS c \
+                 FROM decisions \
+                 WHERE project_root = ?1 \
+                 GROUP BY bucket",
+            )?;
+            let rows = stmt.query_map([project_root], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            })?;
+            let mut map = Map::new();
+            for row in rows {
+                let (bucket, count) = row?;
+                map.insert(bucket, json!(count));
+            }
+            Ok(map)
+        })();
+        confidence_histogram = hist.ok();
+    }
+
+    let top_linked: Vec<TopLinkedDecision> =
+        (|| -> Result<Vec<TopLinkedDecision>, rusqlite::Error> {
+            let mut stmt = conn.prepare(
+                "SELECT d.id AS id, d.title AS title, d.type AS type, \
+                    (SELECT COUNT(*) FROM decisions x \
+                     WHERE x.project_root = d.project_root \
+                       AND x.symbol_id = d.symbol_id \
+                       AND x.symbol_id IS NOT NULL) AS references \
+             FROM decisions d \
+             WHERE d.project_root = ?1 \
+               AND d.symbol_id IS NOT NULL \
+             ORDER BY references DESC, d.valid_from DESC \
+             LIMIT 5",
+            )?;
+            let rows = stmt.query_map([project_root], |row| {
+                Ok(TopLinkedDecision {
+                    id: row.get(0)?,
+                    title: row.get(1)?,
+                    kind: row.get(2)?,
+                    references: row.get(3)?,
+                })
+            })?;
+            rows.collect()
+        })()
+        .unwrap_or_default();
+
+    Ok(DecisionsSection {
+        total,
+        by_type,
+        confidence_histogram,
+        top_linked,
+    })
+}
+
+fn compute_subprojects(data_dir: &Path, project_root: &str) -> Result<SubprojectsSection, String> {
+    let path = data_dir.join("topology.db");
+    if !path.exists() {
+        return Ok(SubprojectsSection {
+            count: 0,
+            items: Vec::new(),
+        });
+    }
+    let conn = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|e| e.to_string())?;
+    let mut table_names: Vec<String> = Vec::new();
+    {
+        let mut stmt = conn
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(|e| e.to_string())?;
+        for row in rows {
+            table_names.push(row.map_err(|e| e.to_string())?);
+        }
+    }
+    let mut items: Vec<SubprojectInfo> = Vec::new();
+    if table_names.iter().any(|name| name == "subprojects") {
+        struct Row {
+            name: String,
+            repo_root: String,
+            service_count: i64,
+            endpoint_count: i64,
+        }
+        let primary = (|| -> Result<Vec<Row>, rusqlite::Error> {
+            let mut stmt = conn.prepare(
+                "SELECT name, repo_root, \
+                        COALESCE((SELECT COUNT(*) FROM services s WHERE s.subproject_id = sp.id), 0) AS service_count, \
+                        COALESCE((SELECT COUNT(*) FROM endpoints e WHERE e.subproject_id = sp.id), 0) AS endpoint_count \
+                 FROM subprojects sp \
+                 WHERE project_root = ?1",
+            )?;
+            let rows = stmt.query_map([project_root], |row| {
+                Ok(Row {
+                    name: row.get::<_, Option<String>>(0)?.unwrap_or_default(),
+                    repo_root: row.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                    service_count: row.get(2)?,
+                    endpoint_count: row.get(3)?,
+                })
+            })?;
+            rows.collect()
+        })();
+        let rows = match primary {
+            Ok(rows) => rows,
+            Err(_) => (|| -> Result<Vec<Row>, rusqlite::Error> {
+                let mut stmt = conn
+                    .prepare("SELECT name, repo_root FROM subprojects WHERE project_root = ?1")?;
+                let rows = stmt.query_map([project_root], |row| {
+                    Ok(Row {
+                        name: row.get::<_, Option<String>>(0)?.unwrap_or_default(),
+                        repo_root: row.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                        service_count: 0,
+                        endpoint_count: 0,
+                    })
+                })?;
+                rows.collect()
+            })()
+            .unwrap_or_default(),
+        };
+        for row in rows {
+            let link_health = if Path::new(&row.repo_root).exists() {
+                "ok"
+            } else {
+                "missing"
+            };
+            items.push(SubprojectInfo {
+                name: row.name,
+                repo_root: row.repo_root,
+                service_count: row.service_count,
+                endpoint_count: row.endpoint_count,
+                link_health: link_health.to_string(),
+            });
+        }
+    }
+    let count = items.len();
+    Ok(SubprojectsSection { count, items })
+}
+
+fn compute_quality(conn: &Connection) -> Result<QualitySection, rusqlite::Error> {
+    let dead_exports: Option<i64> = conn
+        .query_row(
+            "SELECT COUNT(*) AS c FROM symbols \
+             WHERE json_extract(metadata, '$.is_exported') = 1 \
+               AND name NOT IN ( \
+                 SELECT DISTINCT json_each.value \
+                 FROM edges, json_each(json_extract(metadata, '$.specifiers')) \
+                 WHERE json_extract(metadata, '$.specifiers') IS NOT NULL \
+               )",
+            [],
+            |row| row.get(0),
+        )
+        .ok();
+
+    let untested_symbols: Option<i64> = conn
+        .query_row(
+            "SELECT COUNT(*) AS c FROM symbols s \
+             WHERE s.kind IN ('function', 'method', 'class') \
+               AND s.id NOT IN ( \
+                 SELECT DISTINCT n.ref_id FROM nodes n \
+                 JOIN edges e ON e.target_node_id = n.id \
+                 JOIN nodes ns ON ns.id = e.source_node_id \
+                 JOIN symbols src ON src.id = ns.ref_id AND ns.node_type = 'symbol' \
+                 JOIN files f ON f.id = src.file_id \
+                 WHERE n.node_type = 'symbol' \
+                   AND (f.path LIKE '%.test.%' \
+                     OR f.path LIKE '%.spec.%' \
+                     OR f.path LIKE '%/tests/%' \
+                     OR f.path LIKE '%/__tests__/%') \
+               )",
+            [],
+            |row| row.get(0),
+        )
+        .ok();
+
+    let complexity_hotspots: Vec<ComplexityHotspot> =
+        (|| -> Result<Vec<ComplexityHotspot>, rusqlite::Error> {
+            let mut stmt = conn.prepare(
+                "SELECT s.name AS name, f.path AS file, COALESCE(s.line_start, 0) AS line, \
+                    COALESCE(s.cyclomatic, 0) AS cyclomatic \
+             FROM symbols s \
+             JOIN files f ON f.id = s.file_id \
+             WHERE s.cyclomatic IS NOT NULL AND s.cyclomatic > 0 \
+             ORDER BY s.cyclomatic DESC \
+             LIMIT 10",
+            )?;
+            let rows = stmt.query_map([], |row| {
+                Ok(ComplexityHotspot {
+                    name: row.get(0)?,
+                    file: row.get(1)?,
+                    line: row.get(2)?,
+                    cyclomatic: row.get(3)?,
+                })
+            })?;
+            rows.collect()
+        })()
+        .unwrap_or_default();
+
+    Ok(QualitySection {
+        dead_exports,
+        untested_symbols,
+        complexity_hotspots,
+    })
+}
+
+fn compute_content(conn: &Connection) -> Result<ContentSection, rusqlite::Error> {
+    let languages: Vec<LanguageCount> = {
+        let mut stmt = conn.prepare(
+            "SELECT COALESCE(language, 'unknown') AS language, COUNT(*) AS files \
+             FROM files WHERE status = 'ok' \
+             GROUP BY language ORDER BY files DESC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(LanguageCount {
+                language: row.get(0)?,
+                files: row.get(1)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+    let largest_files: Vec<LargestFile> = {
+        let mut stmt = conn.prepare(
+            "SELECT f.path AS path, COUNT(s.id) AS symbols \
+             FROM files f \
+             LEFT JOIN symbols s ON s.file_id = f.id \
+             WHERE f.status = 'ok' \
+             GROUP BY f.id \
+             ORDER BY symbols DESC \
+             LIMIT 10",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(LargestFile {
+                path: row.get(0)?,
+                symbols: row.get(1)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+    let frameworks: Vec<FrameworkCount> = {
+        let mut stmt = conn.prepare(
+            "SELECT COALESCE(framework_role, 'none') AS framework, COUNT(*) AS files \
+             FROM files WHERE status = 'ok' \
+             GROUP BY framework_role ORDER BY files DESC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(FrameworkCount {
+                framework: row.get(0)?,
+                files: row.get(1)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+    Ok(ContentSection {
+        languages,
+        largest_files,
+        frameworks,
+    })
+}
+
+fn build_project_stats(state: &Arc<State>, project: &str) -> Result<Vec<u8>, String> {
+    let now = now_ms();
+    if let Some(body) = get_cached_full_stats(project, now) {
+        return Ok(body);
+    }
+    let data_dir = state.config.data_dir.clone();
+
+    let db_path = find_registry_entry(&data_dir, project).map(|entry| PathBuf::from(entry.db_path));
+    let db: Option<Connection> = db_path.and_then(|path| {
+        if !path.exists() {
+            return None;
+        }
+        Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()
+    });
+
+    let now_ms_i64 = now as i64;
+    let entries =
+        read_activity_entries(&data_dir, project, now_ms_i64 - TOOLS_WINDOW_MS, now_ms_i64);
+
+    let index = db.as_ref().and_then(|conn| compute_index(conn).ok());
+    let performance = db
+        .as_ref()
+        .and_then(|conn| compute_performance(conn, &entries).ok());
+    let quality = db.as_ref().and_then(|conn| compute_quality(conn).ok());
+    let content = db.as_ref().and_then(|conn| compute_content(conn).ok());
+    drop(db);
+
+    let tools = Some(compute_tools(&entries, TOOLS_WINDOW_MS));
+    let decisions = compute_decisions(&data_dir, project).ok();
+    let subprojects = compute_subprojects(&data_dir, project).ok();
+
+    let payload = ProjectStatsPayload {
+        project,
+        generated_at: iso8601_from_ms(now),
+        index,
+        tools,
+        decisions,
+        performance,
+        subprojects,
+        quality,
+        content,
+    };
+    let body = serde_json::to_vec(&payload).map_err(|e| e.to_string())?;
+    set_cached_full_stats(project, &body, now);
+    Ok(body)
+}
+
+fn handle_full_stats(state: &Arc<State>, request: &HttpRequest) -> HttpResponse {
+    let Some(project) = non_empty_param(request, "project") else {
+        return json_error(400, "project query param is required");
+    };
+    match build_project_stats(state, project) {
+        Ok(body) => {
+            let mut response = HttpResponse::json_bytes(200, body);
+            response.set_header("Cache-Control", "no-store");
+            response
+        }
+        Err(message) => json_error(500, &err_message(message, "Failed to build project stats")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn js_parse_int_matches_parse_int_semantics() {
+        assert_eq!(js_parse_int("42"), Some(42.0));
+        assert_eq!(js_parse_int("  12abc"), Some(12.0));
+        assert_eq!(js_parse_int("-7"), Some(-7.0));
+        assert_eq!(js_parse_int("+8"), Some(8.0));
+        assert_eq!(js_parse_int("abc"), None);
+        assert_eq!(js_parse_int(""), None);
+    }
+
+    #[test]
+    fn strict_int_validation_reports_ts_messages() {
+        let make = |query: &str| HttpRequest {
+            method: "GET".to_string(),
+            target: "/api/projects/graph".to_string(),
+            path: "/api/projects/graph".to_string(),
+            query: crate::http::parse_query(query),
+            headers: HashMap::new(),
+            body: Vec::new(),
+        };
+        let req = make("offset=-1");
+        assert_eq!(
+            parse_strict_int(&req, "offset", Some(MAX_PAGINATION_OFFSET)),
+            Err("Invalid offset (non-negative integer)".to_string())
+        );
+        let req = make("offset=9999999");
+        assert_eq!(
+            parse_strict_int(&req, "offset", Some(MAX_PAGINATION_OFFSET)),
+            Err("Invalid offset (maximum 1000000)".to_string())
+        );
+        let req = make("depth=abc&maxFiles=7");
+        assert_eq!(parse_optional_int(&req, "depth"), None);
+        assert_eq!(parse_optional_int(&req, "maxFiles"), Some(7));
+        let req = make("limit=1");
+        assert_eq!(
+            parse_strict_int(&req, "limit", Some(MAX_PAGINATION_OFFSET)),
+            Ok(Some(1))
+        );
+    }
+
+    #[test]
+    fn sqlite_timestamps_convert_to_iso_utc() {
+        assert_eq!(
+            sqlite_utc_to_iso(Some("2026-08-29 09:23:45")).as_deref(),
+            Some("2026-08-29T09:23:45.000Z")
+        );
+        assert_eq!(
+            sqlite_utc_to_iso(Some("2026-08-29T09:23:45.000Z")).as_deref(),
+            Some("2026-08-29T09:23:45.000Z")
+        );
+        assert_eq!(
+            sqlite_utc_to_iso(Some("2026-08-29 09:23:45+02:00")).as_deref(),
+            Some("2026-08-29T07:23:45.000Z")
+        );
+        assert_eq!(sqlite_utc_to_iso(None), None);
+        assert_eq!(sqlite_utc_to_iso(Some("")), None);
+    }
+
+    #[test]
+    fn etag_and_if_none_match_follow_rfc9110() {
+        let body = b"{\"nodes\":[]}".to_vec();
+        let etag = build_response_etag(&body);
+        assert!(etag.starts_with('"'));
+        assert!(if_none_match_matches(Some(&etag), &etag));
+        assert!(if_none_match_matches(Some("*"), &etag));
+        assert!(if_none_match_matches(Some(&format!("W/{etag}")), &etag));
+        assert!(if_none_match_matches(
+            Some(&format!("  \"other\", {etag} ")),
+            &etag
+        ));
+        assert!(!if_none_match_matches(Some("\"other\""), &etag));
+        assert!(!if_none_match_matches(None, &etag));
+    }
+
+    #[test]
+    fn response_cache_respects_entry_budget_and_scope_version() {
+        let mut cache = ResponseCache::new();
+        let now = 1_000u64;
+        let make = |scope: &str, version: &str, byte: u8| {
+            create_response_entry(
+                vec![byte; 4],
+                "application/json",
+                Vec::new(),
+                scope,
+                version,
+                1_000,
+                now,
+            )
+        };
+        cache.set("a".into(), make("s", "v1", b'a'), now);
+        cache.set("b".into(), make("s", "v1", b'b'), now);
+        assert!(cache.get("a", now + 10).is_some());
+        // New store version for the same scope drops older variants.
+        cache.set("c".into(), make("s", "v2", b'c'), now + 20);
+        assert!(cache.get("a", now + 20).is_none());
+        assert!(cache.get("b", now + 20).is_none());
+        assert!(cache.get("c", now + 20).is_some());
+        // TTL expiry.
+        assert!(cache.get("c", now + 5_000).is_none());
+    }
+
+    #[test]
+    fn coverage_limit_parsing_matches_route_contract() {
+        assert_eq!(parse_clamped_limit(None, 500, 2000), 500);
+        assert_eq!(parse_clamped_limit(Some("10"), 500, 2000), 10);
+        assert_eq!(parse_clamped_limit(Some("abc"), 500, 2000), 500);
+        assert_eq!(parse_clamped_limit(Some("-5"), 500, 2000), 0);
+        assert_eq!(parse_clamped_limit(Some("99999"), 500, 2000), 2000);
+    }
+}

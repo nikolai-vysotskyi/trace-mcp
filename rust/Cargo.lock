@@ -858,6 +858,7 @@ dependencies = [
  "trace-core",
  "trace-index",
  "trace-mcp",
+ "trace-store",
  "trace-testkit",
 ]
 

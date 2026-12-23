@@ -529,6 +529,71 @@ Body `{repoPath, project}`.
   requests for `daemon_idle_exit_minutes` (default 15, `0` disables, disabled
   under `TRACE_MCP_MANAGED_BY=launchd`), the daemon self-exits (`idle-exit`).
 
+## Project analysis REST routes (GET)
+
+`rust/crates/trace-daemon/src/api_analysis.rs` ports the TS daemon's
+project-analysis REST family (`src/cli.ts`, `src/daemon/rest/graph-smells-routes.ts`,
+`src/api/project-stats-routes.ts`). All are `GET` only; other methods fall
+through to the shared `404`.
+
+| Route | Behavior |
+| --- | --- |
+| `/api/projects/symbols` | `?project=&q=&kind=&limit=&isolated=`; `{symbols,count}`; `LIKE` on `name`/`fqn`; `limit` = `min(parseInt(limit ?? 50), 200)`; `isolated=true` keeps ruleless symbols. |
+| `/api/projects/symbol/edges` | `?project=&id=`; `{symbol,nodeId,outgoing,incoming}`; `symbol` is omitted when not found, `nodeId` is `null`; missing `id` → 400 `Missing ?project= or ?id= query param`. |
+| `/api/projects/graph` | `?project=&scope=&depth=&granularity=&layout=&hideIsolated=&symbolKinds=&maxFiles=&maxNodes=&includeBottlenecks=&highlightDepth=&offset=&limit=`. Cached 30 s with ETag/304 (`X-Cache: HIT\|MISS`). Legacy shape `{nodes,edges,communities}`; opt-in `offset`/`limit` adds `page` (`offset,limit,total_nodes,total_edges,has_more`) and keeps only edges whose endpoints are on the page. |
+| `/api/projects/graph/html` | Same graph params + `embedded=true` + `theme=dark\|light`; self-contained D3 HTML (`graph_template.html`). Headers `X-Graph-Nodes/Edges/Communities`; errors and resolution failures are `text/plain`. |
+| `/api/projects/graph-stats` | `{totalSymbols,totalEdges,isolatedCount,kindBreakdown,edgeBreakdown}`. |
+| `/api/projects/stats` | `{files,symbols,edges,lastIndexed}` (`lastIndexed` ISO-8601 UTC, `null` when empty) plus `truncated:{found,limit}` only when `repo_metadata` proves a capped walk. |
+| `/api/projects/smells` | `?priority_threshold=high\|medium\|low`, `category` (comma list), `limit` clamped 0..=2000 (default 500), `offset` strict 0..=1_000_000. Cached 10 s with ETag/304, `X-Total-Count`; `offset>0` adds `offset`/`limit`/`has_more`. `summary`/`total` always describe the full scan. |
+| `/api/projects/security` | `?rules=all\|comma-list`, `severity_threshold=critical\|high\|medium\|low`, `include_low_confidence=1\|true`, `limit` clamped 0..=2000. Project resolution runs before query validation (TS order). Unknown rules → 500 `{"error":"[object Object]"}`. Findings are sliced by `limit`. |
+| `/api/projects/coverage` | `?project=&limit=`; no registry resolution (any root accepted), 60 s in-process cache, deduplicated gaps/unknown across recursively discovered child projects; invalid `limit` falls back to 500. |
+| `/api/projects/files` | `?project=&sort=symbols\|edges\|isolated\|recent&scope=&limit=`; `{files,sort}`; code-file filter + scope matching (`*` glob → `LIKE`, trailing `/`, path fragment); `limit` = `min(parseInt(limit ?? 30), 100)`. |
+| `/api/projects/full-stats` | `?project=`; `{project,generated_at,index,tools,decisions,performance,subprojects,quality,content}`, 30 s per-project cache (max 32 entries), `Cache-Control: no-store`, per-section failures degrade to `null`. Registry lookup uses exact `entry.root` match. |
+
+Shared behavior:
+
+- Project resolution reuses `resolve_project_for_rest` (404 `not_registered` /
+  `folder_missing`, 503 `loading` + `Retry-After: 5`); a missing index DB for a
+  resolved runtime answers 503 `loading`. JSON errors are `{error,reason}`;
+  `/graph/html` writes the message as `text/plain`.
+- The bounded response cache mirrors `src/daemon/rest/response-cache.ts`:
+  24 MiB total, 4 MiB per entry, 64 entries, LRU eviction, scope+version
+  pruning, strong ETag `"<hex-len>-<sha256[:16]>"`, `If-None-Match` (weak
+  validators and comma lists) → `304`, `Cache-Control: private, max-age=0,
+  must-revalidate`, and `Access-Control-Expose-Headers` appended with
+  `X-Cache, ETag, X-Total-Count`.
+- Cache version uses `total_changes()` plus `PRAGMA data_version` observed on a
+  long-lived per-DB connection, so reindexes from another connection invalidate
+  entries.
+
+### Known parity gaps
+
+- **Subproject graph merge** (`buildSubprojectGraph` / `topology.db`): the
+  graph routes build the single-project graph only; `?scope=project` does not
+  merge connected subproject repos.
+- **Journal/activity tools + performance latency**: the Rust daemon does not
+  write session journals yet. `/api/projects/full-stats` reads
+  `<data_dir>/activity.db` (`journal_entries`) when present, but never falls
+  back to in-memory per-session journals, so `tools` is an empty window and
+  `performance.search_latency_*` is `null` on a Rust-only daemon.
+  `embedding_cache_hit_rate` stays `null` (matches TS).
+- **`quality.dead_exports` / `untested_symbols`** use the TS route's cheap SQL
+  proxies, not the full `get_dead_code` / `untested_symbols` pipelines.
+- **`decisions` / `subprojects` sections** read `<data_dir>/decisions.db` /
+  `<data_dir>/topology.db` directly when those files exist; absent DBs yield
+  empty sections (`total: 0`, `count: 0`).
+- **Bottleneck sampling**: for graphs over 500 nodes TS picks random source
+  nodes; the Rust port uses a deterministic LCG, so scores are stable across
+  calls but may differ from a TS run's sampled approximation (full Brandes runs
+  are identical).
+- **Graph security/real-ES regex differences**: the Rust rule engine in
+  `analysis_security.rs` ports `security-scan.ts` with explicit alternatives
+  for the constructs the `regex` crate cannot express (lookahead, PHP `<?=`
+  guard, backreferences) and post-filters in code; malformed or exotic inputs
+  could classify differently from the JS engine.
+- **`full-stats` quality section on unreadable schemas**: queries are run
+  best-effort and return `null` for a section query failure, matching TS.
+
 ## Registry, paths and locks
 
 - **Data dir**: `$TRACE_MCP_DATA_DIR` → `$TRACE_MCP_HOME` → `$TRACE_HOME`
@@ -688,16 +753,26 @@ cargo run -p trace-conformance -- daemon-rest --fail-on-gaps   # strict: fails w
 ### Graph / quality / stats / symbols / smells / security / coverage / files
 
 - [ ] `GET /api/projects/symbols`, `GET /api/projects/symbol/edges` — golden
-  `symbols.json`.
-- [ ] `GET /api/projects/graph`, `GET /api/projects/graph/html`,
-  `GET /api/projects/graph-stats` — golden `graph.json`.
+  `symbols.json` (expected-gap: Rust's TS parser fills `fqn`, its node ids
+  differ, and it lacks TS `member_of` edges / `calls` metadata).
+- [x] `GET /api/projects/graph`, `GET /api/projects/graph/html` — golden
+  `graph.json`.
+- [ ] `GET /api/projects/graph-stats` — golden `graph.json` (expected-gap:
+  Rust indexer lacks `member_of` edges).
 - [ ] `GET /api/projects/stats`, `GET /api/projects/full-stats` — golden
-  `project-stats.json`.
+  `project-stats.json` (expected-gap: missing `member_of` edges, no symbol
+  cyclomatic metrics, topology.db subproject rows not auto-created).
 - [ ] `GET /api/projects/quality` — golden `quality.json`.
-- [ ] `GET /api/projects/smells` — golden `smells.json`.
-- [ ] `GET /api/projects/security` — golden `security.json`.
-- [ ] `GET /api/projects/coverage` — golden `coverage.json`.
-- [ ] `GET /api/projects/files` — golden `files.json`.
+- [x] `GET /api/projects/smells` — golden `smells.json`.
+- [x] `GET /api/projects/security` — golden `security.json`.
+- [x] `GET /api/projects/coverage` — golden `coverage.json`.
+- [x] `GET /api/projects/files` — golden `files.json`.
+
+Analysis routes are implemented in `api_analysis.rs`; see
+"Project analysis REST routes (GET)" above for contract details. The
+`daemon-rest` gate reports `matched` for the checked routes and
+`expected_gap` for the remaining indexer/topology differences documented
+in `KNOWN_PARTIAL_GAPS` (`rust/conformance/src/daemon_diff.rs`).
 
 ### Journal / subprojects / services
 
@@ -793,6 +868,14 @@ checkbox here and run the harness with `--fail-on-gaps` in review.
   main repo + linked worktree — worktree REST GET/DELETE, branch-index serving
   of index-scope tools, `get_index_health` worktree summary, reindex-file
   routing, canonical fallback `stale_on_branch` warnings, delta-limit refusal.
+- Analysis REST (`trace-daemon/tests/analysis_rest.rs`): all 11 analysis
+  routes against an indexed fixture — resolution errors (400/404/503),
+  `stats`/`graph-stats`/`symbols`/`symbol/edges`/`files` shapes, graph JSON
+  cache HIT/304, pagination + edge filtering, malformed numeric params,
+  graph HTML + embedded CSS + `X-Graph-*` headers, smells pagination and
+  `X-Total-Count`, security findings/rule filters/error mapping, coverage
+  dedup + limit fallback + unregistered-root behavior, and full-stats
+  sections with `Cache-Control: no-store`.
 - CLI e2e (`trace-cli/tests/serve_http.rs`): spawns the real `trace` binary —
   bind-host refusal, EADDRINUSE exit `2`, cwd auto-registration + MCP over
   HTTP + SIGTERM exit `0`, `$TRACE_MCP_DAEMON_PORT` and `serve --http` alias.

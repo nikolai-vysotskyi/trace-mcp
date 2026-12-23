@@ -56,7 +56,7 @@ pub(crate) fn route(state: &Arc<State>, request: HttpRequest, writer: &mut TcpSt
             handle_events(state, writer);
             return;
         }
-        _ => None,
+        _ => crate::api_analysis::dispatch(state, &request),
     };
     let response = response.unwrap_or_else(|| HttpResponse::empty(404));
     let _ = http::write_response(writer, &response);
@@ -683,14 +683,14 @@ fn remove_project_artifacts(
 
 // ── reindex / reindex-file ───────────────────────────────────────────────
 
-struct RestResolutionError {
-    status: u16,
-    reason: &'static str,
-    message: String,
-    retry_after: Option<u32>,
+pub(crate) struct RestResolutionError {
+    pub(crate) status: u16,
+    pub(crate) reason: &'static str,
+    pub(crate) message: String,
+    pub(crate) retry_after: Option<u32>,
 }
 
-fn resolution_error_response(error: RestResolutionError) -> HttpResponse {
+pub(crate) fn resolution_error_response(error: RestResolutionError) -> HttpResponse {
     let mut response = HttpResponse::json(
         error.status,
         &json!({"error": error.message, "reason": error.reason}),
@@ -707,7 +707,7 @@ fn retry_response(status: u16, payload: Value, retry_after_secs: u32) -> HttpRes
     response
 }
 
-fn resolve_project_for_rest(
+pub(crate) fn resolve_project_for_rest(
     state: &Arc<State>,
     root: &str,
 ) -> Result<Arc<ProjectRuntime>, RestResolutionError> {

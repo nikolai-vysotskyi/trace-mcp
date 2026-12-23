@@ -31,7 +31,12 @@ pub mod watcher;
 pub mod worktree_delta;
 pub mod worktree_index;
 
+mod analysis_coverage;
+mod analysis_graph;
+mod analysis_packages;
+mod analysis_security;
 mod api;
+mod api_analysis;
 mod daemon;
 mod signals;
 
