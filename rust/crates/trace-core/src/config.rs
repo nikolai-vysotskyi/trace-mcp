@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Nikolai Vysotskyi. MIT licensed; see LICENSE.
+
 use std::path::{Component, Path, PathBuf};
 
 /// Resolve the canonical user home directory (`HOME`, then `USERPROFILE`).
@@ -86,12 +88,16 @@ pub fn normalize_abs(path: &Path) -> PathBuf {
 /// First 12 hex chars of SHA-256(absPath), matching `projectHash()` in `src/global.ts`.
 pub fn project_hash(abs_path: &str) -> String {
     use sha2::{Digest, Sha256};
+    const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut hasher = Sha256::new();
     hasher.update(abs_path.as_bytes());
     let digest = hasher.finalize();
     let mut out = String::with_capacity(12);
+    // Lowercase hex without the intermediate `format!("{byte:02x}")`
+    // allocation per byte.
     for byte in digest.iter().take(6) {
-        out.push_str(&format!("{byte:02x}"));
+        out.push(HEX[(byte >> 4) as usize] as char);
+        out.push(HEX[(byte & 0x0f) as usize] as char);
     }
     out
 }
@@ -101,29 +107,36 @@ pub fn project_name(abs_path: &str) -> String {
     Path::new(abs_path)
         .file_name()
         .and_then(|s| s.to_str())
-        .map(|s| {
-            s.chars()
-                .map(|c| {
-                    if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
-                        c
-                    } else {
-                        '_'
-                    }
-                })
-                .collect::<String>()
-        })
         .filter(|s| !s.is_empty())
+        .map(|s| {
+            // One allocation sized for the filename instead of letting
+            // `chars().map(..).collect()` grow from a lower-bound hint.
+            let mut out = String::with_capacity(s.len());
+            for c in s.chars() {
+                if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                    out.push(c);
+                } else {
+                    out.push('_');
+                }
+            }
+            out
+        })
         .unwrap_or_else(|| "project".to_string())
+}
+
+/// Default DB path for an already-normalised absolute project root.
+fn default_db_path_for(abs: &Path) -> PathBuf {
+    let abs_str = abs.to_string_lossy();
+    let name = project_name(&abs_str);
+    let hash = project_hash(&abs_str);
+    index_dir().join(format!("{name}-{hash}.db"))
 }
 
 /// Default per-project SQLite path:
 /// `<data_dir>/index/<projectName>-<projectHash>.db`.
 pub fn default_db_path(project_root: &Path) -> PathBuf {
     let abs = normalize_abs(project_root);
-    let abs_str = abs.to_string_lossy();
-    let name = project_name(&abs_str);
-    let hash = project_hash(&abs_str);
-    index_dir().join(format!("{name}-{hash}.db"))
+    default_db_path_for(&abs)
 }
 
 /// Resolved workspace configuration for one indexed project.
@@ -137,7 +150,8 @@ impl TraceConfig {
     /// Build a config for `project_root` using the default DB location.
     pub fn for_project(project_root: impl Into<PathBuf>) -> Self {
         let project_root = normalize_abs(&project_root.into());
-        let db_path = default_db_path(&project_root);
+        // `project_root` is already absolute; avoid a second component walk.
+        let db_path = default_db_path_for(&project_root);
         Self {
             project_root,
             db_path,
@@ -157,11 +171,55 @@ mod tests {
 
     #[test]
     fn project_hash_and_name_match_ts_rules() {
+        assert_eq!(project_hash("/tmp/my-app"), "1bcbc5ebe844");
         assert_eq!(project_hash("/tmp/my-app").len(), 12);
+        assert!(project_hash("/tmp/my-app")
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()));
         assert_eq!(project_name("/tmp/my app!"), "my_app_");
+        // Basename sanitisation keeps `.`, `_` and `-`; replaces others.
+        assert_eq!(project_name("/work/café.v2"), "caf_.v2");
+        // Missing/empty basename falls back to the stable default.
+        assert_eq!(project_name("/"), "project");
+        assert_eq!(project_name(""), "project");
         let p = default_db_path(Path::new("/tmp/my-app"));
-        assert!(p.to_string_lossy().contains("my-app-"));
-        assert!(p.extension().and_then(|e| e.to_str()) == Some("db"));
+        let rendered = p.to_string_lossy();
+        assert!(rendered.contains("my-app-1bcbc5ebe844.db"), "{rendered}");
+        assert_eq!(p.extension().and_then(|e| e.to_str()), Some("db"));
+        // `for_project` normalises once and produces the same DB filename.
+        let config = TraceConfig::for_project("/tmp/my-app/");
+        assert_eq!(config.project_root, PathBuf::from("/tmp/my-app"));
+        assert_eq!(config.db_path, p);
+    }
+
+    #[test]
+    fn expand_tilde_handles_unix_and_windows_separators() {
+        let home = Path::new("/Users/tester");
+        assert_eq!(
+            expand_tilde("~/trace-dev", home),
+            PathBuf::from("/Users/tester/trace-dev")
+        );
+        assert_eq!(
+            expand_tilde("~\\trace-dev", home),
+            PathBuf::from("/Users/tester/trace-dev")
+        );
+        assert_eq!(expand_tilde("~", home), PathBuf::from("/Users/tester"));
+        assert_eq!(
+            expand_tilde("~user/x", home),
+            PathBuf::from("/Users/tester/user/x")
+        );
+        assert_eq!(expand_tilde("/abs/path", home), PathBuf::from("/abs/path"));
+        assert_eq!(
+            expand_tilde("relative/path", home),
+            PathBuf::from("relative/path")
+        );
+    }
+
+    #[test]
+    fn with_db_normalises_override_path() {
+        let config =
+            TraceConfig::for_project("/tmp/my-app").with_db("/tmp/other/./nested/../index.db");
+        assert_eq!(config.db_path, PathBuf::from("/tmp/other/index.db"));
     }
 
     #[test]
@@ -220,8 +278,13 @@ mod tests {
     }
 
     #[test]
-    fn normalize_removes_dot_segments() {
+    fn normalize_removes_dot_segments_and_trailing_slashes() {
         let p = normalize_abs(Path::new("/tmp/a/./b/../c"));
         assert_eq!(p, PathBuf::from("/tmp/a/c"));
+        assert_eq!(
+            normalize_abs(Path::new("/tmp/a/../../etc")),
+            PathBuf::from("/etc")
+        );
+        assert_eq!(normalize_abs(Path::new("/tmp/x/")), PathBuf::from("/tmp/x"));
     }
 }

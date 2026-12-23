@@ -12,7 +12,7 @@ use crate::language::Language;
 pub const SCHEMA_VERSION: i64 = 37;
 
 /// A symbol as produced by a language parser, before DB row ids exist.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ExtractedSymbol {
     /// Canonical id, e.g. `src/auth.ts::AuthService::login#method`.
     pub symbol_id: String,
@@ -105,7 +105,7 @@ pub struct ExtractedFile {
 }
 
 /// Row from the `files` table (schema v37).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FileRow {
     pub id: i64,
     pub path: String,
@@ -122,7 +122,7 @@ pub struct FileRow {
 }
 
 /// Row from the `symbols` table (schema v37).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SymbolRow {
     pub id: i64,
     pub file_id: i64,
@@ -194,7 +194,7 @@ pub struct SearchHit {
 /// One row of `get_outline` output. Field names are camelCase to match the TS
 /// MCP contract: `{ path, language, symbols: [{ symbolId, name, kind, fqn,
 /// signature, lineStart, lineEnd }] }`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OutlineSymbol {
     #[serde(rename = "symbolId")]
     pub symbol_id: String,
@@ -209,7 +209,7 @@ pub struct OutlineSymbol {
 }
 
 /// `get_outline` payload.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FileOutline {
     pub path: String,
     pub language: Option<String>,
@@ -281,5 +281,72 @@ mod tests {
         assert_eq!(json["symbols"][0]["symbolId"], "a.ts::x#function");
         assert_eq!(json["symbols"][0]["lineStart"], 1);
         assert!(json["symbols"][0].get("line_start").is_none());
+        // Round-trips through serde using the same camelCase wire shape.
+        let round_tripped: FileOutline = serde_json::from_value(json).unwrap();
+        assert_eq!(round_tripped, outline);
+    }
+
+    #[test]
+    fn build_file_outline_preserves_row_order_and_omits_unset_fields() {
+        let file = FileRow {
+            id: 7,
+            path: "src/a.ts".into(),
+            language: Some("typescript".into()),
+            framework_role: None,
+            status: None,
+            content_hash: None,
+            byte_length: None,
+            indexed_at: "2026-01-01T00:00:00Z".into(),
+            metadata: None,
+            workspace: None,
+            gitignored: 0,
+            mtime_ms: None,
+        };
+        let row = |id: i64, symbol_id: &str, name: &str, line: i64| SymbolRow {
+            id,
+            file_id: 7,
+            symbol_id: symbol_id.into(),
+            name: name.into(),
+            kind: "function".into(),
+            fqn: Some(name.into()),
+            parent_id: None,
+            signature: Some(format!("function {name}()")),
+            summary: None,
+            byte_start: 0,
+            byte_end: 1,
+            line_start: Some(line),
+            line_end: Some(line + 1),
+            metadata: None,
+            cyclomatic: None,
+            max_nesting: None,
+            param_count: None,
+        };
+        let rows = vec![
+            row(1, "src/a.ts::b#function", "b", 20),
+            row(2, "src/a.ts::a#function", "a", 1),
+        ];
+        let outline = build_file_outline(&file, &rows);
+        assert_eq!(outline.path, "src/a.ts");
+        assert_eq!(outline.language.as_deref(), Some("typescript"));
+        let names: Vec<&str> = outline.symbols.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["b", "a"], "input row order is preserved verbatim");
+        let json = serde_json::to_value(&outline).unwrap();
+        assert!(json["symbols"][0].get("summary").is_none());
+        assert_eq!(json["symbols"][1]["lineEnd"], 2);
+    }
+
+    #[test]
+    fn edge_spec_defaults_and_language_lookup() {
+        let edge = EdgeSpec::new(
+            NodeRef::Symbol("a.ts::f#function".into()),
+            NodeRef::File("a.ts".into()),
+            "calls",
+        );
+        assert_eq!(edge.resolution_tier, "ast_resolved");
+        assert!(edge.confidence.is_none());
+        let edge = edge.with_tier("ast_inferred");
+        assert_eq!(edge.resolution_tier, "ast_inferred");
+        assert_eq!(language_str_for_path("src/a.ts"), Some("typescript"));
+        assert_eq!(language_str_for_path("src/a.unknown"), None);
     }
 }
