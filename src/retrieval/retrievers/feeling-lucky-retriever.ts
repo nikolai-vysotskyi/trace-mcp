@@ -95,11 +95,10 @@ const KNOWN_PATH_EXTENSIONS =
   /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs|py|php|rb|go|rs|java|kt|kts|cs|c|cc|cpp|h|hpp|vue|svelte|astro|json|jsonc|ya?ml|toml|md|mdx|sql|html|css|scss|sh|bash|zsh|lua|dart|swift|scala|ex|exs|erl|hs|tf|proto|graphql|gql|xml|ini|cfg|env|lock)$/i;
 
 const SYMBOL_PATTERNS: Array<{ reason: RouteMatchReason; re: RegExp }> = [
-  // Full symbol id (`lang:path:line:col:name`) and file paths are direct
-  // lookups — FTS (lexical) is the right, cheaper channel; no embedding call.
-  { reason: 'symbol_id', re: /^[A-Za-z0-9_+-]+:\S+:\d+:\d+:\S+$/ },
-  { reason: 'path_shaped', re: /^[^\s]+(?:[\\/][^\s]*)+$/ },
-  { reason: 'path_shaped', re: KNOWN_PATH_EXTENSIONS },
+  // Remaining single-token shapes. Full symbol ids and path-shaped tokens are
+  // handled below with linear string checks — the previous path regex
+  // (`^[^\s]+(?:[\\/][^\s]*)+$`) had nested quantifiers over overlapping
+  // classes and backtracked exponentially on inputs like `!/` + many `/`.
   { reason: 'camelcase', re: /^[a-z][a-zA-Z0-9]*$/ },
   { reason: 'pascalcase', re: /^[A-Z][a-zA-Z0-9]*$/ },
   { reason: 'snake_case', re: /^[a-z][a-z0-9_]*$/ },
@@ -107,6 +106,23 @@ const SYMBOL_PATTERNS: Array<{ reason: RouteMatchReason; re: RegExp }> = [
   { reason: 'kebab_case', re: /^[a-z][a-z0-9]*(?:-[a-z0-9]+)+$/ },
   { reason: 'dotted_fqn', re: /^[a-zA-Z_$][\w$]*(\.[a-zA-Z_$][\w$]*)+$/ },
 ];
+
+/**
+ * Full symbol id shape (`lang:path:line:col:name`), checked without a regex so
+ * hostile colon/slash runs cannot backtrack. Requires at least five segments,
+ * a language token first and numeric line/column segments before the name.
+ */
+function looksLikeSymbolId(token: string): boolean {
+  const parts = token.split(':');
+  if (parts.length < 5) return false;
+  const lang = parts[0] ?? '';
+  if (!/^[A-Za-z0-9_+-]+$/.test(lang)) return false;
+  const line = parts[parts.length - 3] ?? '';
+  const col = parts[parts.length - 2] ?? '';
+  const name = parts[parts.length - 1] ?? '';
+  const path = parts.slice(1, parts.length - 3).join(':');
+  return /^\d+$/.test(line) && /^\d+$/.test(col) && path.length > 0 && name.length > 0;
+}
 
 /**
  * Detailed classifier — returns the route plus the rule that fired. Used
@@ -120,7 +136,14 @@ export function classifyQueryDetailed(
   if (!trimmed) return { route: 'empty', reason: 'empty' };
   // Anything with whitespace is a phrase / question → hybrid.
   if (/\s/.test(trimmed)) return { route: 'hybrid', reason: 'phrase_fallback' };
-  // Match against the symbol-shape allow-list.
+  // Full symbol ids and file paths are direct lookups — FTS (lexical) is the
+  // right, cheaper channel; no embedding call. Both checks are O(n) string
+  // scans (no nested-quantifier regexes).
+  if (looksLikeSymbolId(trimmed)) return { route: 'lexical', reason: 'symbol_id' };
+  if (trimmed.includes('/') || trimmed.includes('\\') || KNOWN_PATH_EXTENSIONS.test(trimmed)) {
+    return { route: 'lexical', reason: 'path_shaped' };
+  }
+  // Match against the remaining symbol-shape allow-list.
   for (const { reason, re } of SYMBOL_PATTERNS) {
     if (re.test(trimmed)) return { route: 'lexical', reason };
   }

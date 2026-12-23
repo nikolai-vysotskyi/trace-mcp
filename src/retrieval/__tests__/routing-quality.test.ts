@@ -57,4 +57,21 @@ describe('routing quality — feeling-lucky lexical shapes', () => {
     expect(classifyQuery('where does auth fail')).toBe('hybrid');
     expect(classifyQuery('how to validate input')).toBe('hybrid');
   });
+
+  it('classifies adversarial slash runs in linear time (ReDoS regression)', () => {
+    const hostile = `!/${'/'.repeat(20_000)}`;
+    const started = Date.now();
+    expect(classifyQueryDetailed(hostile)).toEqual({
+      route: 'lexical',
+      reason: 'path_shaped',
+    });
+    expect(Date.now() - started).toBeLessThan(1_000);
+  });
+
+  it('still recognizes symbol ids with path and line/column segments', () => {
+    expect(classifyQueryDetailed('ts:src/foo.ts:10:0:bar')).toEqual({
+      route: 'lexical',
+      reason: 'symbol_id',
+    });
+  });
 });
