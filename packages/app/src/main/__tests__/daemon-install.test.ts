@@ -286,7 +286,10 @@ describe('ensureDaemonInstalled', () => {
     fs.mkdirSync(path.join(resources, 'server', 'dist'), { recursive: true });
     fs.mkdirSync(path.join(resources, 'server', 'hooks'), { recursive: true });
     fs.writeFileSync(path.join(resources, 'server', 'dist', 'cli.js'), '');
-    fs.writeFileSync(path.join(resources, 'server', 'hooks', 'trace-mcp-launcher.sh'), '#!/bin/bash\n');
+    fs.writeFileSync(
+      path.join(resources, 'server', 'hooks', 'trace-mcp-launcher.sh'),
+      '#!/bin/bash\n# trace-mcp-launcher v0.6.16\n',
+    );
     process.env.TRACE_MCP_HOME = home;
     calls = [];
     bootstrapped = false;
@@ -386,6 +389,43 @@ describe('ensureDaemonInstalled', () => {
       );
       expect(raw).toMatch(/^TRACE_MCP_RUST_VERSION="3\.7\.0"$/m);
       expect(raw).toMatch(/^TRACE_MCP_LAUNCHER_VERSION="0\.7\.0"$/m);
+    },
+  );
+
+  it.runIf(process.platform === 'darwin')(
+    'leaves a foreign launcher untouched and skips legacy/launchd setup on refusal',
+    async () => {
+      const payloadLauncher = Buffer.from('native-launcher-from-app-payload');
+      const launcherBin = path.join(resources, 'server', 'bin', 'trace-mcp-launcher');
+      fs.mkdirSync(path.dirname(launcherBin), { recursive: true });
+      fs.writeFileSync(launcherBin, payloadLauncher);
+      fs.chmodSync(launcherBin, 0o755);
+
+      const dest = path.join(home, 'bin', 'trace');
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      const foreignBody = '#!/bin/sh\nexec my-own-thing "$@"\n';
+      fs.writeFileSync(dest, foreignBody, { mode: 0o755 });
+      // An owned legacy shim would normally be repointed at `trace`; on
+      // refusal it must be left alone rather than linked to a foreign file.
+      const legacy = path.join(home, 'bin', 'trace-mcp');
+      fs.writeFileSync(legacy, '#!/bin/sh\n# trace-mcp-launcher v0.1.0\nexit 0\n', { mode: 0o755 });
+      calls.length = 0;
+      const logs: string[] = [];
+
+      const result = await run('3.7.0', { log: (m: string) => logs.push(m) });
+
+      expect(result.state.phase).toBe('ready');
+      expect(fs.readFileSync(dest, 'utf-8')).toBe(foreignBody);
+      expect(logs.join('\n')).toMatch(/refusing to replace unowned launcher/);
+      expect(logs.join('\n')).toMatch(/skipping launchd setup/);
+      expect(fs.lstatSync(legacy).isSymbolicLink()).toBe(false);
+      expect(fs.readFileSync(legacy, 'utf-8')).toContain('v0.1.0');
+      expect(calls).toEqual([]);
+      expect(fs.existsSync(launchAgent)).toBe(false);
+      expect(fs.existsSync(path.join(home, 'bin', '.trace-mcp-launcher.json'))).toBe(false);
+      const raw = fs.readFileSync(path.join(home, 'launcher.env'), 'utf-8');
+      expect(raw).not.toContain('TRACE_MCP_LAUNCHER_VERSION');
+      expect(raw).not.toContain('TRACE_MCP_ENGINE');
     },
   );
 
@@ -532,7 +572,10 @@ describe('a live but unanswering daemon', () => {
     fs.mkdirSync(path.join(resources, 'server', 'dist'), { recursive: true });
     fs.mkdirSync(path.join(resources, 'server', 'hooks'), { recursive: true });
     fs.writeFileSync(path.join(resources, 'server', 'dist', 'cli.js'), '');
-    fs.writeFileSync(path.join(resources, 'server', 'hooks', 'trace-mcp-launcher.sh'), '#!/bin/bash\n');
+    fs.writeFileSync(
+      path.join(resources, 'server', 'hooks', 'trace-mcp-launcher.sh'),
+      '#!/bin/bash\n# trace-mcp-launcher v0.6.16\n',
+    );
     process.env.TRACE_MCP_HOME = home;
   });
 
@@ -645,7 +688,10 @@ describe.runIf(process.platform === 'darwin')('control-plane tmp files are sweep
     fs.mkdirSync(path.join(resources, 'server', 'dist'), { recursive: true });
     fs.mkdirSync(path.join(resources, 'server', 'hooks'), { recursive: true });
     fs.writeFileSync(path.join(resources, 'server', 'dist', 'cli.js'), '');
-    fs.writeFileSync(path.join(resources, 'server', 'hooks', 'trace-mcp-launcher.sh'), '#!/bin/bash\n');
+    fs.writeFileSync(
+      path.join(resources, 'server', 'hooks', 'trace-mcp-launcher.sh'),
+      '#!/bin/bash\n# trace-mcp-launcher v0.6.16\n',
+    );
     process.env.TRACE_MCP_HOME = home;
   });
 

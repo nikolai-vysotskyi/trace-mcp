@@ -932,7 +932,11 @@ export async function ensureDaemonInstalled(opts: EnsureOptions): Promise<Ensure
           changed = writeIfChanged(path.join(binDir, dest), fs.readFileSync(from, 'utf-8'), 0o755) || changed;
         }
       }
-      changed = delegateLegacyShim(binDir) || changed;
+      // Never repoint the legacy path at a canonical launcher we refused to
+      // replace; the user's foreign file must stay untouched end to end.
+      if (nativeResult !== 'refused') {
+        changed = delegateLegacyShim(binDir) || changed;
+      }
 
       const extras: LauncherEnvExtras =
         nativeResult === 'installed' || nativeResult === 'current'
@@ -985,6 +989,13 @@ export async function ensureDaemonInstalled(opts: EnsureOptions): Promise<Ensure
   // that exists, and after the TRA-610 rename that is `trace` on a machine the
   // CLI has migrated and `trace-mcp` on one it has not.
   const shimPath = getLauncherShimPath(home);
+  // A refusal — or any other foreign/unowned file where the shim belongs —
+  // means we have nothing of ours to supervise. Never point launchd at a
+  // user's file (or bootstrap/kickstart it as `serve-http`).
+  if (!isOwnedShim(shimPath)) {
+    log(`daemon install: ${shimPath} is not our launcher — skipping launchd setup`);
+    return { state: { phase: 'ready' }, changed, reason: decision.reason };
+  }
 
   /* Was a daemon already answering for this port before we touched launchd?
      Asked here, not after the restart: a daemon we just kickstarted binds its
