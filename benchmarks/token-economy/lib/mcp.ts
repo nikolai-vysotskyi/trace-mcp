@@ -7,6 +7,7 @@
  * visible (and testable) in one place.
  */
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { StringDecoder } from 'node:string_decoder';
 import type { Arm } from './fixture.js';
 import { LOCAL_ONLY_BLOCKER, REPO_ROOT, RUST_BINARY, TS_CLI } from './fixture.js';
 import type { Engine } from './types.js';
@@ -58,10 +59,16 @@ export class McpSession {
   private constructor(child: ChildProcessWithoutNullStreams, timeoutMs: number) {
     this.child = child;
     this.timeoutMs = timeoutMs;
+    // Persistent decoders keep multibyte UTF-8 characters split across pipe
+    // chunks intact; `chunk.toString()` per chunk would emit U+FFFD.
+    const stdoutDecoder = new StringDecoder('utf8');
+    const stderrDecoder = new StringDecoder('utf8');
     child.stderr.on('data', (chunk: Buffer) => {
-      this.stderr = `${this.stderr}${chunk.toString()}`.slice(-4000);
+      this.stderr = `${this.stderr}${stderrDecoder.write(chunk)}`.slice(-4000);
     });
-    child.stdout.on('data', (chunk: Buffer) => this.onData(chunk.toString()));
+    child.stdout.on('data', (chunk: Buffer) => {
+      this.onData(stdoutDecoder.write(chunk));
+    });
     child.on('error', (err) => this.failAll(err));
     child.on('exit', (code, signal) => {
       if (!this.closed) {
