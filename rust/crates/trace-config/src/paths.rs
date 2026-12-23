@@ -14,52 +14,158 @@ use serde_json::Value;
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Default config template seeded into a fresh `<data_dir>/.config.json`.
-pub const DEFAULT_CONFIG_JSONC: &str = r#"{
-  // trace-mcp global config — edit values here, comments are preserved.
+/// Mirrors `DEFAULT_CONFIG_JSONC` in `src/global.ts` byte-for-byte for the
+/// parsed JSON values (comments are kept too so users see the same guidance).
+pub const DEFAULT_CONFIG_JSONC: &str = r##"{
+  // ── AI / Embeddings ──────────────────────────────────────────────
   "ai": {
     "enabled": false,
-    "provider": "onnx",
+    "provider": "onnx",                          // "onnx" (local, zero-config) | "ollama" | "openai"
+    // "base_url": "http://localhost:11434",     // custom endpoint (ollama/openai)
+    // "api_key": "",                            // required for openai; or set OPENAI_API_KEY env
+    // "inference_model": "gemma4:e4b",          // ollama: "gemma4:e4b", openai: "gpt-4o-mini"
+    // "fast_model": "gemma4:e4b",               // ollama: "gemma4:e4b", openai: "gpt-4o-mini"
+    // "embedding_model": "",                    // onnx: "Xenova/all-MiniLM-L6-v2", ollama: "qwen3-embedding:0.6b", openai: "text-embedding-3-small"
+    // "embedding_dimensions": 384,              // onnx: 384, openai: 1536
     "summarize_on_index": false,
     "summarize_batch_size": 20,
     "summarize_kinds": ["class", "function", "method", "interface", "trait", "enum", "type"],
-    "concurrency": 1
+    "concurrency": 1                            // match OLLAMA_NUM_PARALLEL for ollama
+    // "reranker_model": ""                      // optional: e.g. "bge-reranker-v2-m3"
   },
+
+  // ── Security ─────────────────────────────────────────────────────
   "security": {
-    // "max_file_size_bytes": 1048576,
-    // "max_files": 10000
+    // "secret_patterns": [],                    // extra regex patterns to detect secrets
+    // "max_file_size_bytes": 1048576,           // skip files larger than this (1 MB)
+    // "max_files": 10000                        // max files per project
   },
+
+  // ── Predictive analysis ──────────────────────────────────────────
+  "predictive": {
+    "enabled": true,
+    "weights": {
+      "bug":         { "churn": 0.20, "fix_ratio": 0.20, "complexity": 0.20, "coupling": 0.15, "pagerank": 0.10, "authors": 0.15 },
+      "tech_debt":   { "complexity": 0.30, "coupling": 0.25, "test_gap": 0.25, "churn": 0.20 },
+      "change_risk": { "blast_radius": 0.25, "complexity": 0.20, "churn": 0.20, "test_gap": 0.20, "coupling": 0.15 }
+    },
+    "cache_ttl_minutes": 60,
+    "git_since_days": 180,
+    "module_depth": 2
+  },
+
+  // ── Intent / domain classification ───────────────────────────────
+  "intent": {
+    "enabled": false,
+    // "domain_hints": {},                       // { "domain_name": ["path/pattern/**"] }
+    // "custom_domains": [],                     // [{ "name": "...", "path_patterns": ["..."] }]
+    "auto_classify_on_index": true,
+    "classify_batch_size": 100
+  },
+
+  // ── Runtime tracing (OpenTelemetry) ──────────────────────────────
+  "runtime": {
+    "enabled": false,
+    "otlp": {
+      "port": 4318,
+      "host": "127.0.0.1",
+      "max_body_bytes": 4194304
+    },
+    "retention": {
+      "max_span_age_days": 7,
+      "max_aggregate_age_days": 90,
+      "prune_interval": 100
+    },
+    "mapping": {
+      "fqn_attributes": ["code.function", "code.namespace", "code.filepath"],
+      "route_patterns": ["^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\\s+(.+)$"]
+    }
+  },
+
+  // ── Cross-repo topology ──────────────────────────────────────────
+  "topology": {
+    "enabled": true,
+    // "repos": [],                              // extra repo paths for subprojects
+    "auto_detect": true,
+    "auto_discover": true
+    // "contract_globs": []                      // globs for API contract files
+  },
+
+  // ── Quality gates ────────────────────────────────────────────────
+  "quality_gates": {
+    "enabled": true,
+    "fail_on": "error",                          // "error" | "warning" | "none"
+    "rules": {
+      // "max_cyclomatic_complexity":       { "threshold": 20, "severity": "error" },
+      // "max_coupling_instability":        { "threshold": 0.8, "severity": "warning" },
+      // "max_circular_import_chains":      { "threshold": 0, "severity": "error" },
+      // "max_dead_exports_percent":        { "threshold": 10, "severity": "warning" },
+      // "max_tech_debt_grade":             { "threshold": "C", "severity": "warning" },
+      // "max_security_critical_findings":  { "threshold": 0, "severity": "error" },
+      // "max_antipattern_count":           { "threshold": 5, "severity": "warning" },
+      // "max_code_smell_count":            { "threshold": 10, "severity": "warning" }
+    }
+  },
+
+  // ── Tool exposure ────────────────────────────────────────────────
+  "tools": {
+    "preset": "minimal",                         // "minimal" | "standard" | "full" | custom preset name — anything outside the preset is one load_tools call away
+    // "include": [],                            // whitelist specific tools
+    // "exclude": [],                            // blacklist specific tools
+    // "descriptions": {},                       // override tool descriptions
+    "description_verbosity": "full",             // "full" | "minimal" | "none"
+    "instructions_verbosity": "full",            // "full" | "minimal" | "none"
+    "agent_behavior": "off",                     // "strict" | "minimal" | "off" — behavior rules (anti-sycophancy, goal-driven, etc.). Max-tier init sets to "strict".
+    "meta_fields": true                          // true | false | ["_hints", "_budget_warning", ...]
+  },
+
+  // ── Indexing ignore rules ────────────────────────────────────────
   "ignore": {
-    "directories": [],
-    "patterns": [],
-    "gitignore": true
+    "directories": [],                           // extra directory names to skip
+    "patterns": []                               // extra gitignore-style patterns
   },
+
+  // ── Auto-registration (throwaway checkouts) ──────────────────────
   "auto_register": {
-    "mode": "always",
-    "exclude": []
+    "mode": "always",                            // "always" | "never" | "ask" ("ask" currently behaves as "never"; no interactive prompt exists in the daemon path yet)
+    "exclude": []                                // extra globs for throwaway checkouts, e.g. ["~/.gate/worktrees/**", "/tmp/**", "/private/tmp/**", "$TMPDIR/**"]
   },
+
+  // ── Framework-specific ───────────────────────────────────────────
+  "frameworks": {
+    "laravel": {
+      "artisan": { "enabled": true, "timeout": 10000 },
+      "graceful_degradation": true
+    }
+  },
+
+  // ── Logging ───────────────────────────────────────────────────────
   "logging": {
-    "file": false,
-    "path": "~/.trace/run.log",
-    "level": "info",
-    "max_size_mb": 10
+    "file": false,                                 // enable file logging
+    "path": "~/.trace/run.log",                    // log file location
+    "level": "info",                               // "trace" | "debug" | "info" | "warn" | "error" | "fatal"
+    "max_size_mb": 10                              // rotate when log exceeds this size
   },
+
+  // ── File watcher ─────────────────────────────────────────────────
   "watch": {
     "enabled": true,
     "debounceMs": 2000
   },
-  "tools": {
-    "preset": "minimal",
-    "description_verbosity": "full",
-    "instructions_verbosity": "full",
-    "client_profile": "auto",
-    "agent_behavior": "off",
-    "meta_fields": true,
-    "compact_schemas": false,
-    "default_format": "json"
-  },
+
+  // ── Per-project overrides ────────────────────────────────────────
+  // Keys are absolute paths; values override any top-level setting for that project.
+  // Example:
+  // "projects": {
+  //   "/path/to/project": {
+  //     "ai": { "enabled": true, "concurrency": 4 },
+  //     "include": ["src/**/*.ts"],
+  //     "exclude": ["dist/**"]
+  //   }
+  // }
   "projects": {}
 }
-"#;
+"##;
 
 /// Raw home directory (`HOME`, then `USERPROFILE`).
 pub fn raw_home_dir() -> PathBuf {

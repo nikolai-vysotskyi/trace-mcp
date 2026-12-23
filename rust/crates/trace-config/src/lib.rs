@@ -13,4 +13,5 @@ pub mod config;
 pub mod jsonc;
 pub mod lock;
 pub mod paths;
+pub mod project_config;
 pub mod savings;

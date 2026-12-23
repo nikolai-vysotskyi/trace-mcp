@@ -517,7 +517,7 @@ fn add_list_status_remove_lifecycle() {
 
     // Config section was merged into `.config.json` preserving comments.
     let config_text = fs::read_to_string(home.join(".trace/.config.json")).unwrap();
-    assert!(config_text.contains("// trace-mcp global config"));
+    assert!(config_text.contains("// ── AI / Embeddings"));
     assert!(config_text.contains(&phys_root));
     assert!(config_text.contains("\"root\": \".\""));
 
@@ -554,7 +554,7 @@ fn add_list_status_remove_lifecycle() {
     assert_eq!(stdout_json(&out), json!([]));
     let config_text = fs::read_to_string(home.join(".trace/.config.json")).unwrap();
     assert!(!config_text.contains(&phys_root));
-    assert!(config_text.contains("// trace-mcp global config"));
+    assert!(config_text.contains("// ── AI / Embeddings"));
 
     // remove again -> not_registered (exit 0).
     let out = run_in(&home, &repo, &["remove", ".", "--json"]);

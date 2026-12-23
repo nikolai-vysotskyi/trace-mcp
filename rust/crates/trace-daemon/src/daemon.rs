@@ -2491,6 +2491,11 @@ impl Daemon {
             return Err(DaemonError::BindRefused(refusal));
         }
         fs::create_dir_all(&config.data_dir)?;
+        // Match TS `ensureGlobalDirs()` on daemon/server boot: create the
+        // state/index dirs and seed the global `.config.json` template before
+        // any request can read it.
+        let state_paths = trace_config::paths::Paths::with_home(config.data_dir.clone());
+        trace_config::paths::ensure_global_dirs(&state_paths)?;
         let listener = bind_listener(&config.host, config.port)?;
         listener.set_nonblocking(true)?;
         let local_addr = listener.local_addr()?;
@@ -2723,6 +2728,14 @@ fn bind_listener(host: &str, port: u16) -> Result<TcpListener, DaemonError> {
     })
 }
 
+/// Generate and persist the per-project `.config.json` section
+/// (`projects[<root>]`) the way TS `setupProject()` does before registration.
+pub(crate) fn save_project_config_for_root(data_dir: &Path, root: &str) -> Result<(), String> {
+    let paths = trace_config::paths::Paths::with_home(data_dir.to_path_buf());
+    let section = trace_config::project_config::project_config_section(Path::new(root));
+    trace_config::config::save_project_config(&paths, root, &section)
+}
+
 fn sleep_interruptible(state: &State, duration: Duration) {
     let deadline = Instant::now() + duration;
     while Instant::now() < deadline {
@@ -2767,13 +2780,20 @@ fn bootstrap(state: Arc<State>) {
                 && !state.registry.contains(&abs_str)
             {
                 let db = state.default_db_path(&abs_str);
-                match state
-                    .registry
-                    .register(&abs_str, db.to_string_lossy().as_ref())
-                {
-                    Ok(_) => eprintln!("trace-daemon: auto-registered cwd project {abs_str}"),
+                match save_project_config_for_root(&state.config.data_dir, &abs_str) {
+                    Ok(()) => match state
+                        .registry
+                        .register(&abs_str, db.to_string_lossy().as_ref())
+                    {
+                        Ok(_) => eprintln!("trace-daemon: auto-registered cwd project {abs_str}"),
+                        Err(err) => {
+                            eprintln!("trace-daemon: auto-register cwd failed for {abs_str}: {err}")
+                        }
+                    },
                     Err(err) => {
-                        eprintln!("trace-daemon: auto-register cwd failed for {abs_str}: {err}")
+                        eprintln!(
+                            "trace-daemon: auto-register cwd config failed for {abs_str}: {err}"
+                        )
                     }
                 }
             }

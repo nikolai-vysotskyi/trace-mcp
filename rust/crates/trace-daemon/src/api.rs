@@ -358,11 +358,12 @@ fn handle_add_project(state: &Arc<State>, request: &HttpRequest) -> HttpResponse
         }
     }
 
-    // GH#1371 / TRA-1881: `auto_register.mode: "never"` (or `"ask"`)
-    // refuses *new* implicit registrations with an honest 403 instead of a
-    // cold index. Already-registered roots (and the ancestor path above)
-    // still resolve — this only blocks creating fresh rows.
-    if !state.registry.contains(&abs_root) {
+    let was_registered = state.registry.contains(&abs_root);
+    if !was_registered {
+        // GH#1371 / TRA-1881: `auto_register.mode: "never"` (or `"ask"`)
+        // refuses *new* implicit registrations with an honest 403 instead of a
+        // cold index. Already-registered roots (and the ancestor path above)
+        // still resolve — this only blocks creating fresh rows.
         let auto_mode = crate::config::auto_register_mode(&state.config.data_dir);
         if auto_mode.disables_implicit() {
             return HttpResponse::json(
@@ -377,8 +378,17 @@ fn handle_add_project(state: &Arc<State>, request: &HttpRequest) -> HttpResponse
                 }),
             );
         }
+        // TS `manager.addProject()` -> `setupProject()` detects the stack and
+        // writes `projects[<abs>]` before registering a fresh root.
+        if let Err(err) =
+            crate::daemon::save_project_config_for_root(&state.config.data_dir, &abs_root)
+        {
+            return HttpResponse::json(
+                500,
+                &json!({"error": format!("Failed to add project: {err}")}),
+            );
+        }
     }
-
     let db_path = state.default_db_path(&abs_root);
     let entry = match state
         .registry
