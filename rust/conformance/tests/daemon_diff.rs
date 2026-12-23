@@ -310,8 +310,8 @@ fn synthetic_goldens_match_missing_and_fail_as_documented() {
                 }),
             ),
             (
-                "synth.settings.missing",
-                json!({"method": "GET", "path": "/api/settings"}),
+                "synth.dashboard_history.missing",
+                json!({"method": "GET", "path": "/api/dashboard/history"}),
                 json!({
                     "status": 200,
                     "contentType": "application/json",
@@ -349,7 +349,7 @@ fn synthetic_goldens_match_missing_and_fail_as_documented() {
     assert_eq!(mismatched.status, "failed");
     assert!(!mismatched.diffs.is_empty());
 
-    let missing = outcome(&report.routes, "synth.settings.missing");
+    let missing = outcome(&report.routes, "synth.dashboard_history.missing");
     assert_eq!(missing.status, "expected_missing");
     assert_eq!(missing.rust_status, Some(404));
 
@@ -367,8 +367,8 @@ fn fail_on_gaps_fails_only_when_gaps_remain() {
     write_synthetic_goldens(
         goldens.path(),
         vec![(
-            "synth.settings.missing",
-            json!({"method": "GET", "path": "/api/settings"}),
+            "synth.dashboard_history.missing",
+            json!({"method": "GET", "path": "/api/dashboard/history"}),
             json!({
                 "status": 200,
                 "contentType": "application/json",

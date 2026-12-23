@@ -858,6 +858,35 @@ fn open_readonly(db_path: &Path) -> rusqlite::Result<Connection> {
     )
 }
 
+/// Edge count as exposed by TS `GET /api/dashboard/projects`.
+///
+/// Rust stores symbol containment as `symbols.parent_id` instead of
+/// materializing a `member_of` edge for each child→parent pair, while TS's
+/// dashboard reports `SELECT COUNT(*) FROM edges` (which includes those
+/// structural edges). Count only structural edges that are not already in the
+/// graph so the wire value stays aligned and the helper remains safe once the
+/// indexer starts writing `member_of` edges itself.
+fn count_dashboard_edges(conn: &Connection) -> rusqlite::Result<i64> {
+    let stored: i64 = conn.query_row("SELECT COUNT(*) FROM edges", [], |r| r.get(0))?;
+    let missing_member_of: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM symbols s \
+         JOIN symbols p ON p.id = s.parent_id \
+         JOIN nodes sn ON sn.node_type = 'symbol' AND sn.ref_id = s.id \
+         JOIN nodes pn ON pn.node_type = 'symbol' AND pn.ref_id = p.id \
+         WHERE s.parent_id IS NOT NULL \
+           AND NOT EXISTS ( \
+             SELECT 1 FROM edges e \
+             JOIN edge_types et ON et.id = e.edge_type_id \
+             WHERE et.name = 'member_of' \
+               AND e.source_node_id = sn.id \
+               AND e.target_node_id = pn.id \
+           )",
+        [],
+        |r| r.get(0),
+    )?;
+    Ok(stored + missing_member_of)
+}
+
 fn query_basics(entry: &RegistryEntry) -> ProjectHealth {
     let mut base = zero_health(entry);
     if !Path::new(&entry.root).exists() {
@@ -884,7 +913,7 @@ fn query_basics(entry: &RegistryEntry) -> ProjectHealth {
             })?;
         let total_symbols: i64 =
             conn.query_row("SELECT COUNT(*) FROM symbols", [], |r| r.get(0))?;
-        let total_edges: i64 = conn.query_row("SELECT COUNT(*) FROM edges", [], |r| r.get(0))?;
+        let total_edges = count_dashboard_edges(&conn)?;
         Ok((total_files, total_symbols, total_edges))
     })();
     match counts {
@@ -997,9 +1026,7 @@ fn query_tech_debt_grade(conn: &Connection) -> rusqlite::Result<Option<String>> 
         )
         .unwrap_or(0.0);
     let s_complexity = (avg_complexity / 15.0).clamp(0.0, 1.0);
-    let total_edges: f64 = conn
-        .query_row("SELECT COUNT(*) FROM edges", [], |r| r.get::<_, i64>(0))
-        .unwrap_or(0) as f64;
+    let total_edges = count_dashboard_edges(conn).unwrap_or(0) as f64;
     let s_coupling = (total_edges / (total_symbols.max(1) as f64 * 5.0)).clamp(0.0, 1.0);
     let test_files: i64 = conn
         .query_row(
@@ -1220,6 +1247,33 @@ fn handle_dashboard_refresh(state: &Arc<State>) -> HttpResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dashboard_edge_count_includes_missing_member_of_edges() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE symbols (id INTEGER PRIMARY KEY, parent_id INTEGER);
+             CREATE TABLE nodes (id INTEGER PRIMARY KEY, node_type TEXT NOT NULL, ref_id INTEGER NOT NULL);
+             CREATE TABLE edge_types (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+             CREATE TABLE edges (
+                 id INTEGER PRIMARY KEY,
+                 source_node_id INTEGER NOT NULL,
+                 target_node_id INTEGER NOT NULL,
+                 edge_type_id INTEGER NOT NULL
+             );
+             INSERT INTO symbols (id, parent_id) VALUES (1, NULL), (2, 1), (3, 1);
+             INSERT INTO nodes (id, node_type, ref_id) VALUES
+                 (10, 'symbol', 1), (11, 'symbol', 2), (12, 'symbol', 3);
+             INSERT INTO edge_types (id, name) VALUES (1, 'calls'), (2, 'member_of');
+             INSERT INTO edges (id, source_node_id, target_node_id, edge_type_id) VALUES
+                 (1, 11, 12, 1),
+                 (2, 11, 10, 2);",
+        )
+        .unwrap();
+        // Stored edges (1 calls + 1 already-present member_of) plus the one
+        // missing structural edge for symbol 3 -> class 1.
+        assert_eq!(count_dashboard_edges(&conn).unwrap(), 3);
+    }
 
     fn event(ts: i64, indexed: i64, elapsed_ms: f64) -> ReindexEvent {
         ReindexEvent {
