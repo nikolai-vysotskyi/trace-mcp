@@ -124,6 +124,13 @@ fn daemon_rest_contract_gate_passes_on_committed_goldens() {
         "core.projects.list.after_remove",
         "core.reindex_file.queued",
         "core.reindex.started",
+        // Projects extras: journal reads, services PATCH, subprojects validation.
+        "journal.snapshot.recent",
+        "journal.stats.fixed_window",
+        "services.update.group",
+        "subprojects.add.validation",
+        // /debug/memory (needs the SSE teardown wait so sseConnections is 0).
+        "debug.memory",
     ] {
         let route = outcome(&report.routes, id);
         assert_eq!(route.status, "matched", "{id}: {:?}", route.reasons);
@@ -135,8 +142,8 @@ fn daemon_rest_contract_gate_passes_on_committed_goldens() {
     // and routes whose TS golden is a validation error. As routes land in
     // Rust their entries may move from expected_missing to matched/expected_gap;
     // golden statuses stay fixed.
-    assert!(report.counts.matched >= 18);
-    assert!(report.counts.expected_gap <= 2);
+    assert!(report.counts.matched >= 23);
+    assert!(report.counts.expected_gap <= 5);
     for (id, golden_status) in [
         ("config.settings.get", 200),
         ("stats.reindex.summary", 200),
@@ -167,9 +174,9 @@ fn daemon_rest_contract_gate_passes_on_committed_goldens() {
         }
     }
 
-    // Two implemented MVP routes may diverge from the TS contract only in the
+    // Implemented routes may diverge from the TS contract only in the
     // documented post-MVP fields, recorded as expected-gap rather than hidden.
-    // Once either route reaches full parity it becomes `matched`.
+    // Once a route reaches full parity it becomes `matched`.
     let events = outcome(&report.routes, "core.events.initial_snapshot");
     match events.status.as_str() {
         "expected_gap" => {
@@ -203,6 +210,55 @@ fn daemon_rest_contract_gate_passes_on_committed_goldens() {
         }
         "matched" => {}
         other => panic!("unexpected core.projects.remove.second status {other}"),
+    }
+
+    // Projects extras topology gap: Rust reads topology.db but does not create
+    // the TS per-project subproject/monolith-service rows on project add, so
+    // GET /api/projects/subprojects lists empty lists until a write creates
+    // them, and DELETE answers the missing-store 404. Allowed diffs are the
+    // repos/services lists and the error text; once store initialization lands
+    // these become `matched`.
+    for id in [
+        "subprojects.list.initial",
+        "subprojects.list.after_store_init",
+    ] {
+        let route = outcome(&report.routes, id);
+        match route.status.as_str() {
+            "expected_gap" => {
+                assert!(
+                    route
+                        .diffs
+                        .iter()
+                        .all(|diff| diff.path.starts_with("/repos")
+                            || diff.path.starts_with("/services")),
+                    "{id}: {:?}",
+                    route.diffs
+                );
+                assert!(
+                    route
+                        .gap_note
+                        .as_deref()
+                        .unwrap_or_default()
+                        .contains("topology"),
+                    "{id}: {:?}",
+                    route.gap_note
+                );
+            }
+            "matched" => {}
+            other => panic!("unexpected {id} status {other}: {:?}", route.reasons),
+        }
+    }
+
+    let delete_subproject = outcome(&report.routes, "subprojects.remove.missing");
+    match delete_subproject.status.as_str() {
+        "expected_gap" => {
+            assert!(delete_subproject
+                .diffs
+                .iter()
+                .all(|diff| diff.path.starts_with("/error")));
+        }
+        "matched" => {}
+        other => panic!("unexpected subprojects.remove.missing status {other}"),
     }
 
     // Goldens/seed are machine independent: no temp workspace path may leak

@@ -23,7 +23,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::OnceLock;
@@ -44,6 +44,7 @@ pub const DAEMON_REST_SCHEMA: &str = "trace-mcp.daemon-rest-diff.v1";
 /// as an expected-missing gap instead of a failure.
 pub const IMPLEMENTED_ROUTES: &[(&str, &str)] = &[
     ("GET", "/health"),
+    ("GET", "/debug/memory"),
     ("GET", "/api/projects"),
     ("POST", "/api/projects"),
     ("DELETE", "/api/projects"),
@@ -57,6 +58,13 @@ pub const IMPLEMENTED_ROUTES: &[(&str, &str)] = &[
     ("GET", "/mcp"),
     ("POST", "/mcp"),
     ("DELETE", "/mcp"),
+    // `api_projects_extra::route` (projects extras)
+    ("GET", "/api/projects/journal"),
+    ("GET", "/api/projects/journal/stats"),
+    ("GET", "/api/projects/subprojects"),
+    ("POST", "/api/projects/subprojects"),
+    ("DELETE", "/api/projects/subprojects"),
+    ("PATCH", "/api/projects/services"),
 ];
 
 /// Implemented routes whose response intentionally diverges from the TS
@@ -78,6 +86,16 @@ const KNOWN_PARTIAL_GAPS: &[KnownPartialGap] = &[
         route: "DELETE /api/projects",
         allowed_paths: &["/deletedFiles", "/topology", "/decisions"],
         note: "Rust MVP reports zero topology/decision store counts and deletes only the main DB file; the TS daemon reports topology/decision store counts and deletes the DB + WAL sidecar.",
+    },
+    KnownPartialGap {
+        route: "GET /api/projects/subprojects",
+        allowed_paths: &["/repos", "/services"],
+        note: "Rust reads topology.db but does not run the TS store initialization on project add/index (per-project subproject row + monolith service detection), so a fresh store lists no repos/services until POST /api/projects/subprojects or PATCH /api/projects/services writes to it.",
+    },
+    KnownPartialGap {
+        route: "DELETE /api/projects/subprojects",
+        allowed_paths: &["/error"],
+        note: "With no topology.db yet (TS auto-creates subproject/service rows on project add), Rust answers 404 {\"error\":\"No subproject data\"} where TS answers \"Subproject '<name>' not found\".",
     },
 ];
 
@@ -892,6 +910,37 @@ fn http_roundtrip(
             }
             Err(err) if err.kind() == ErrorKind::Interrupted => continue,
             Err(err) => return Err(format!("read response failed: {err}")),
+        }
+    }
+
+    // SSE teardown parity: the TS capture aborts the stream (`AbortController`)
+    // and the Node daemon unsubscribes on the socket `close` event before the
+    // next captured request runs. The Rust SSE handler polls `peer_closed()`
+    // on its ≤1 s loop tick, so send FIN and wait (bounded) for the daemon to
+    // end the chunked response (which happens after it unsubscribes) before
+    // returning. This keeps later reads such as `/debug/memory`
+    // `caches.sseConnections` deterministic at 0.
+    if is_sse && header_end.is_some() {
+        let _ = stream.shutdown(Shutdown::Write);
+        let drain_deadline = Instant::now() + timeout.min(Duration::from_secs(3));
+        loop {
+            let now = Instant::now();
+            if now >= drain_deadline {
+                break;
+            }
+            let wait = drain_deadline
+                .saturating_duration_since(now)
+                .min(Duration::from_millis(250));
+            let _ = stream.set_read_timeout(Some(wait));
+            match stream.read(&mut buf) {
+                Ok(0) => break,
+                Ok(_) => {}
+                Err(err)
+                    if err.kind() == ErrorKind::WouldBlock
+                        || err.kind() == ErrorKind::TimedOut
+                        || err.kind() == ErrorKind::Interrupted => {}
+                Err(_) => break,
+            }
         }
     }
 

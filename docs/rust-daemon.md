@@ -597,7 +597,9 @@ cargo run -p trace-conformance -- daemon-rest --fail-on-gaps   # strict: fails w
   `dashboard.json`.
 - [ ] `GET /api/stats` — golden `stats.json`.
 - [ ] `GET /api/savings` — golden `savings.json`.
-- [ ] `GET /debug/memory` — golden `debug.json`.
+- [x] `GET /debug/memory` — golden `debug.json` (harness sends FIN after
+  reading the earlier `/api/events` snapshot and waits for the daemon to end
+  the stream, so `caches.sseConnections` is captured at 0 like TS).
 - [ ] `GET /api/ai/activity` — golden `ai-activity.json`.
 
 ### Graph / quality / stats / symbols / smells / security / coverage / files
@@ -616,10 +618,17 @@ cargo run -p trace-conformance -- daemon-rest --fail-on-gaps   # strict: fails w
 
 ### Journal / subprojects / services
 
-- [ ] `GET /api/projects/journal`, `GET /api/projects/journal/stats` — golden
-  `journal.json` (session journals / `activity.db`).
-- [ ] `GET/POST/DELETE /api/projects/subprojects`, `PATCH /api/projects/services`
-  — golden `subprojects-services.json`.
+- [x] `GET /api/projects/journal`, `GET /api/projects/journal/stats` — golden
+  `journal.json` (`activity.db`).
+- [x] `POST /api/projects/subprojects` validation, `PATCH /api/projects/services`
+  persistence — golden `subprojects-services.json` (validation probe + write).
+- [ ] `GET/DELETE /api/projects/subprojects` on a fresh store — golden
+  `subprojects-services.json`. Rust reads `topology.db` but does not run the TS
+  store initialization on project add/index (`detectServices`/subproject row),
+  so a fresh store lists `repos:[]`/`services:[]` and DELETE answers
+  `404 {"error":"No subproject data"}` where TS reports the repo/monolith
+  service and `Subproject '<name>' not found` (allowed diff paths: `/repos`,
+  `/services`, `/error`).
 
 ### Memory / decisions / corpora / sessions
 
@@ -661,9 +670,9 @@ cargo run -p trace-conformance -- daemon-rest --fail-on-gaps   # strict: fails w
   manager, `call_project_tool` relay, background memory scheduler.
 
 The harness gate fails on any divergence from the golden on an implemented
-route; the two `expected_gap` allowances above are the only documented
-partials. When a route reaches golden parity, tick its checkbox here and run
-the harness with `--fail-on-gaps` in review.
+route; the `expected_gap` allowances listed above (and in `KNOWN_PARTIAL_GAPS`)
+are the only documented partials. When a route reaches golden parity, tick its
+checkbox here and run the harness with `--fail-on-gaps` in review.
 
 ## Contract tests
 

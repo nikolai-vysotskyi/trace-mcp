@@ -110,9 +110,10 @@ Per route outcome:
   known-gaps report; not a failure. This includes TS routes whose own golden is
   a `404` (e.g. `GET /api/benchmark-lab/export`) or a validation `400`.
 - **expected_gap** — the route is implemented but diverges only in explicitly
-  documented post-MVP fields (`KNOWN_PARTIAL_GAPS`, currently `/api/events`
-  snapshot progress shape and `DELETE /api/projects` topology/deleted-file
-  counts). Any diff outside those allowance paths fails the gate.
+  documented post-MVP fields (`KNOWN_PARTIAL_GAPS`: `/api/events` snapshot
+  progress shape, `DELETE /api/projects` topology/deleted-file counts, and
+  `GET`/`DELETE /api/projects/subprojects` topology store initialization).
+  Any diff outside those allowance paths fails the gate.
 - **failed** — any other status/header/body mismatch on an implemented route,
   including an implemented route answering the empty `404` fallthrough.
 
@@ -722,14 +723,17 @@ The exact key lists and rule strings are recorded in `manifest.json`
 ## Current Rust parity (reference slice 3.48.1)
 
 `cargo run -p trace-conformance -- daemon-rest` reports: **PASS — 81
-requests: 18 matched, 61 expected-missing, 2 expected-gap, 0 failed.**
+requests: 23 matched, 53 expected-missing, 5 expected-gap, 0 failed.**
 
-- **Matched (13 route patterns, 18 requests):** `OPTIONS *`, `GET /health`,
-  `GET/POST /api/projects`, `DELETE /api/projects` (partial fields only),
-  `POST /api/projects/reindex`, `POST /api/projects/reindex-file`,
-  `GET/POST/PATCH/DELETE /api/clients`, `GET /api/events` (partial fields
-  only), `GET/POST/DELETE /mcp` probe payloads.
-- **Known partial gaps (2 route patterns, 2 requests):**
+- **Matched (18 route patterns, 23 requests):** `OPTIONS *`, `GET /health`,
+  `GET /debug/memory`, `GET/POST /api/projects`, `DELETE /api/projects`
+  (partial fields only), `POST /api/projects/reindex`,
+  `POST /api/projects/reindex-file`, `GET/POST/PATCH/DELETE /api/clients`,
+  `GET /api/events` (partial fields only), `GET/POST/DELETE /mcp` probe
+  payloads, `GET /api/projects/journal`, `GET /api/projects/journal/stats`,
+  `POST /api/projects/subprojects` (validation probe),
+  `PATCH /api/projects/services`.
+- **Known partial gaps (4 route patterns, 5 requests):**
   - `GET /api/events` — Rust MVP emits `progress:{phase,processed,total}` while
     the TS contract emits `progress:{indexing,summarization,embedding}`
     snapshots. Allowed diff path: `/0/progress`.
@@ -738,11 +742,23 @@ requests: 18 matched, 61 expected-missing, 2 expected-gap, 0 failed.**
     `docs/rust-daemon.md`); TS reports `deletedFiles:2` and
     `topology:{subprojects:1,services:1}`. Allowed diff paths:
     `/deletedFiles`, `/topology`, `/decisions`.
-- **Expected-missing (54 route patterns, 61 requests):** every remaining route
-  in the catalog above (config, dashboard, stats/savings/debug/ai-activity,
-  symbols/graph/quality/smells/security/coverage/files, worktree, journal,
-  subprojects/services, memory, ask, benchmark-lab). They answer the
-  documented empty `404` fallthrough.
+  - `GET /api/projects/subprojects` (two requests) — Rust reads `topology.db`
+    but does not run the TS store initialization on project add/index
+    (per-project subproject row + monolith service detection), so a fresh store
+    lists no `repos`/`services` until a write creates them. Allowed diff paths:
+    `/repos`, `/services`.
+  - `DELETE /api/projects/subprojects` — with no topology store yet, Rust
+    answers `404 {"error":"No subproject data"}` where TS answers
+    `"Subproject '<name>' not found"`. Allowed diff path: `/error`.
+- **Expected-missing (50 route patterns, 53 requests):** every remaining route
+  in the catalog above (config, dashboard, stats/savings/ai-activity,
+  symbols/graph/quality/smells/security/coverage/files, worktree, memory, ask,
+  benchmark-lab). They answer the documented empty `404` fallthrough.
+
+The harness closes the `/api/events` SSE stream after the expected snapshot
+events and waits (bounded) for the daemon to end the response, mirroring the
+TS capture's `AbortController` teardown; that keeps the later `/debug/memory`
+`caches.sseConnections` at 0.
 
 The post-MVP parity checklist lives in
 [`docs/rust-daemon.md`](rust-daemon.md); the gate fails on any divergence of

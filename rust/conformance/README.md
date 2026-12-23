@@ -9,7 +9,7 @@ production code**: only fixtures, a replay/differential driver and perf gates.
 | Golden wire replay | `src/replay.rs`, `src/wire.rs` | Feeds every recorded TS MCP request from `rust/fixtures/wp-l/golden-mcp-wire.jsonl` to the Rust `trace serve --stdio` binary on the extracted golden fixture project, normalizes responses and compares them to the recorded TS responses and `tools/list` schemas. |
 | Differential runner | `src/differential.rs` | Runs the same MCP session (`initialize` → `tools/list` → 8-call matrix) against the TS reference server and the Rust binary on `rust/fixtures/wp-l/shared-repo`, or compares Rust to the recorded TS responses offline. Strips volatile fields/absolute paths and reports outcome/schema/value divergence. |
 | Perf gate | `src/perf.rs` | Generates a corpus from `shared-repo` copies and measures cold index, incremental index (1 changed file), query p50/p95, peak RSS via `getrusage` `ru_maxrss` for index/server runs, and post-query server RSS for Rust vs the TS baseline, evaluating thresholds in `rust/fixtures/contracts/conformance_perf_gate.json`. |
-| Daemon REST/SSE differential | `src/daemon_diff.rs` | Boots the Rust `trace serve-http` binary in a temp workspace seeded from `rust/fixtures/contracts/daemon_rest/manifest.json` (seed SQL via `rusqlite` + corpus files), replays the 81 captured TS REST/SSE requests over raw HTTP/1.1, normalizes volatile fields and gates implemented routes against the goldens. Unimplemented routes returning the empty `404` fallthrough are reported as `expected_missing` gaps (not failures); two documented MVP partials (`GET /api/events`, `DELETE /api/projects`) are `expected_gap` with explicit diff-path allowances. `--fail-on-gaps` makes gaps fail the gate. |
+| Daemon REST/SSE differential | `src/daemon_diff.rs` | Boots the Rust `trace serve-http` binary in a temp workspace seeded from `rust/fixtures/contracts/daemon_rest/manifest.json` (seed SQL via `rusqlite` + corpus files), replays the 81 captured TS REST/SSE requests over raw HTTP/1.1, normalizes volatile fields and gates implemented routes against the goldens. Unimplemented routes returning the empty `404` fallthrough are reported as `expected_missing` gaps (not failures); documented post-MVP partials (events progress shape, `DELETE /api/projects` counts, subprojects topology store init) are `expected_gap` with explicit diff-path allowances. `--fail-on-gaps` makes gaps fail the gate. |
 | Baselines/contracts | `rust/fixtures/contracts/conformance_*.json` | Reviewable snapshots of the current gap surface (unsupported tools, per-exchange classifications, diff paths, Rust response hashes) and perf thresholds. |
 | CI | `.github/workflows/rust.yml` → `cargo test --workspace` | The Rust CI job runs the conformance tests (replay, recorded differential, perf smoke, daemon REST contract); the commands below produce JSON reports on demand. |
 
@@ -120,7 +120,10 @@ are substituted with the harness temp paths and replayed via `rusqlite`
 before the Rust daemon boots. Every request in `manifest.sequence` is sent
 over raw `std::net::TcpStream` HTTP/1.1 (`Connection: close`, chunked SSE read
 until the expected number of `data:` events) and compared with the golden
-status, contract headers, content type and normalized body.
+status, contract headers, content type and normalized body. After reading the
+expected SSE events the client sends FIN and waits (bounded) for the daemon to
+end the stream — mirroring the capture's `AbortController` teardown so later
+reads such as `/debug/memory` `caches.sseConnections` stay deterministic.
 
 Gate outcomes per request:
 
@@ -130,7 +133,8 @@ Gate outcomes per request:
   failure (TS routes whose own golden is `404`/`400` are included).
 - `expected_gap` — implemented route diverging only inside the documented
   `KNOWN_PARTIAL_GAPS` diff-path allowances (`GET /api/events` progress shape;
-  `DELETE /api/projects` topology/deleted-file counts).
+  `DELETE /api/projects` topology/deleted-file counts;
+  `GET`/`DELETE /api/projects/subprojects` topology store initialization).
 - `failed` — any other divergence on an implemented route; fails the gate.
 
 The normalization rules mirror the capture script: temp path tokens (raw and
@@ -141,8 +145,8 @@ there is no committed baseline snapshot: the TS goldens are the contract.
 `--fail-on-gaps` turns the remaining `expected_missing`/`expected_gap`
 requests into a gate failure.
 
-Current status (reference slice 3.48.1): **PASS — 81 requests: 18 matched,
-61 expected-missing, 2 expected-gap, 0 failed.**
+Current status (reference slice 3.48.1, after the projects-extras API): **PASS
+— 81 requests: 23 matched, 53 expected-missing, 5 expected-gap, 0 failed.**
 
 ## What is normalized
 
