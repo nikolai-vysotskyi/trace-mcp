@@ -1029,6 +1029,9 @@ impl DaemonGuard {
         cmd.current_dir(&ws.repo_dir);
         cmd.env("TRACE_MCP_DATA_DIR", &ws.data_dir)
             .env("HOME", &ws.home_dir)
+            // Isolated fixture workspace under the OS temp tree: opt into the
+            // test-root policy so the temp project root may register.
+            .env("TRACE_MCP_ALLOW_TEST_ROOTS", "1")
             .env("NO_COLOR", "1");
         cmd.env_remove("TRACE_MCP_HOME")
             .env_remove("TRACE_HOME")

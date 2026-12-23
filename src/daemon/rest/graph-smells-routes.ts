@@ -51,8 +51,8 @@ const CACHE_EXPOSED_HEADERS = ['X-Cache', 'ETag', 'X-Total-Count'] as const;
 /** Shape expected from cli.ts's `resolveProjectForRest` error branch. */
 export interface GraphProjectResolutionFailure {
   ok: false;
-  status: 404 | 503;
-  reason: 'not_registered' | 'folder_missing' | 'loading' | 'indexing';
+  status: 404 | 409 | 503;
+  reason: 'not_registered' | 'folder_missing' | 'loading' | 'indexing' | 'quarantined';
   message: string;
   retryAfterSec?: number;
 }

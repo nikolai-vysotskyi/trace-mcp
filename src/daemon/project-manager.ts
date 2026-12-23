@@ -11,7 +11,7 @@ import {
 } from '../ai/index.js';
 import { SummarizationPipeline } from '../ai/summarization-pipeline.js';
 import type { TraceMcpConfig } from '../config.js';
-import { loadConfig, loadGlobalConfigRaw } from '../config.js';
+import { loadConfig, loadGlobalConfigRaw, removeProjectConfig } from '../config.js';
 import { initializeDatabase } from '../db/schema.js';
 import { isCorruptDbError, isSqliteBusyError, repairIndex } from '../db/repair.js';
 import { Store } from '../db/store.js';
@@ -62,6 +62,12 @@ import { SubprojectManager } from '../subproject/manager.js';
 import { TopologyStore } from '../topology/topology-db.js';
 import { trailingDebounce } from '../util/debounce.js';
 import { selectEagerLoadRoots } from './eager-load.js';
+import {
+  ProjectLimitExceededError,
+  checkProjectLimits,
+  type LimitBreach,
+} from './project-limits.js';
+import { ProjectQuarantinedError, getQuarantineStore } from './quarantine.js';
 import { yieldToEventLoopFair } from '../utils/event-loop.js';
 import { serializeError } from './log-error.js';
 import {
@@ -393,6 +399,48 @@ export class ProjectManager {
     this.resourcePool = pool;
   }
 
+  /**
+   * Bounded preflight for `root`: persists an `oversized` quarantine entry
+   * and returns the breach when the tree exceeds `security.max_files` or the
+   * built-in total-bytes cap; returns null when it passes. Callers decide
+   * whether to throw (add/reindex) or mark the project errored (rescan).
+   */
+  async enforceProjectLimits(
+    root: string,
+    config: TraceMcpConfig | null | undefined,
+  ): Promise<LimitBreach | null> {
+    // Re-read the current config rather than trusting a snapshot: the watcher
+    // rescan and explicit reindex pass `managed.config` loaded at add time, so
+    // a user who raised `security.max_files` in `.config.json` to recover from
+    // a quarantine would otherwise still be judged against the old limit.
+    // Fall back to the caller's config if the reload fails.
+    let effective = config;
+    try {
+      const fresh = await loadConfig(root);
+      if (fresh.isOk()) effective = fresh.value;
+    } catch {
+      /* keep the caller's config */
+    }
+    const check = await checkProjectLimits(root, effective);
+    if (!check.breach) return null;
+    logger.warn(
+      {
+        projectRoot: root,
+        limit: check.breach.kind,
+        found: check.breach.found,
+        cap: check.breach.limit,
+      },
+      'Project exceeds indexing limits — quarantining before any index or watcher work',
+    );
+    getQuarantineStore().quarantine(root, 'oversized', check.breach.message);
+    return check.breach;
+  }
+
+  /** Unload one resident project while keeping it registered (quarantine path). */
+  async unloadProject(root: string): Promise<void> {
+    await this.stopProject(root);
+  }
+
   private ensureShared(config: TraceMcpConfig): void {
     if (!this.sharedPool) {
       this.sharedPool = new ExtractPool({
@@ -449,6 +497,38 @@ export class ProjectManager {
   ): Promise<ManagedProject> {
     if (!fs.existsSync(projectRoot)) {
       throw new Error(`Project directory does not exist: ${projectRoot}`);
+    }
+    // The shared root guard must run before the preflight walk: walking a
+    // dangerous root (/, $HOME, a temp tree) would itself be the harm.
+    const dangerReason = isDangerousProjectRoot(projectRoot);
+    if (dangerReason) {
+      throw new Error(
+        `Refusing to register "${projectRoot}" as a trace-mcp project: ${dangerReason}. ` +
+          `Projects must point to a specific source directory, not a system or root path.`,
+      );
+    }
+    // Quarantined roots (oversized or heap-pressure cooldown) are never
+    // auto-loaded; explicit add/reindex clears the entry first.
+    const quarantineStore = getQuarantineStore();
+    const quarantined = quarantineStore.get(projectRoot);
+    if (quarantined) {
+      throw new ProjectQuarantinedError(projectRoot, quarantined);
+    }
+    // Bounded preflight BEFORE `setupProject()` writes `.config.json` / creates
+    // the DB and before any watcher starts: an oversized root is quarantined
+    // deterministically instead of half-indexed and retried on every boot.
+    // Config errors still surface on the normal load below; preflight falls
+    // back to the schema defaults in that case (same as the Rust daemon).
+    let preflightConfig: TraceMcpConfig | null = null;
+    try {
+      const preflightConfigResult = await loadConfig(projectRoot);
+      if (preflightConfigResult.isOk()) preflightConfig = preflightConfigResult.value;
+    } catch {
+      /* fall through to default limits; real config errors surface below */
+    }
+    const limitBreach = await this.enforceProjectLimits(projectRoot, preflightConfig);
+    if (limitBreach) {
+      throw new ProjectLimitExceededError(projectRoot, limitBreach);
     }
     // Read-mostly mode (a registered subproject served on-demand): index once,
     // no fs watcher, no registry.json / config-file writes. Stays in-memory for
@@ -1192,6 +1272,35 @@ export class ProjectManager {
             // TRA-1576: force the full walk. The watcher since-query shares
             // the FSEvents backend that just reported dropped events, so its
             // historical answer is suspect for exactly this window.
+            // Bounded preflight before re-walking: a root that grew past the
+            // limits since load must be quarantined instead of half-indexed
+            // and watched on every dropped-event batch (mirrors the Rust
+            // daemon's watch rescan/quarantine path).
+            try {
+              const rescanBreach = await this.enforceProjectLimits(projectRoot, managed.config);
+              if (rescanBreach) {
+                const message = `Project quarantined: ${rescanBreach.message}`;
+                managed.status = 'error';
+                managed.error = message;
+                // Deferred: this callback IS the watcher's activeRescan, so
+                // awaiting stopProject() here would deadlock its drain.
+                setImmediate(() => {
+                  this.stopProject(projectRoot).catch((err) => {
+                    logger.warn(
+                      { error: serializeError(err), projectRoot },
+                      'Unload of oversized quarantined project failed (non-fatal)',
+                    );
+                  });
+                });
+                throw new ProjectLimitExceededError(projectRoot, rescanBreach);
+              }
+            } catch (err) {
+              if (err instanceof ProjectLimitExceededError) throw err;
+              const message = `Project preflight failed: ${String(err)}`;
+              managed.status = 'error';
+              managed.error = message;
+              throw err;
+            }
             // TRA-1017: same stop signal as the initial index — a rescan
             // racing a shutdown must not start an uncancellable run.
             const run = (force = false) => {
@@ -2016,6 +2125,26 @@ export class ProjectManager {
     if (effective !== root) {
       unregisterProject(root);
     }
+    // Removal must stick across restarts: drop the `.config.json` section as
+    // well as the registry row. `setupProject()` writes `projects[<root>]`
+    // unconditionally, so a section left behind keeps the removed root in the
+    // persisted model (69 config entries vs 38 registry rows in the field).
+    try {
+      removeProjectConfig(effective);
+      if (effective !== root) removeProjectConfig(root);
+    } catch (err) {
+      logger.warn({ err, projectRoot: effective }, 'removeProjectConfig threw (non-fatal)');
+    }
+    // Removing a quarantined project is a documented release path — drop its
+    // quarantine entry too so a later connect/add from that directory is not
+    // stuck on "project_quarantined" indefinitely.
+    try {
+      const quarantineStore = getQuarantineStore();
+      quarantineStore.clear(effective);
+      if (effective !== root) quarantineStore.clear(root);
+    } catch (err) {
+      logger.warn({ err, projectRoot: effective }, 'quarantine clear threw (non-fatal)');
+    }
     // Mirror addProject(): a managed ancestor's watcher ignore list may have
     // been scoped around this now-unregistered root and would otherwise stay
     // stale (harmlessly over-excluding) until the next daemon restart.
@@ -2462,12 +2591,33 @@ export class ProjectManager {
     //    the signature of a user deletion vs. a transient mount.
     const evicted = new Set(await this.evictDeletedProjects());
     const entries = listProjects().filter((e) => !evicted.has(e.root));
+    // Quarantined roots (oversized or heap-pressure cooldown) are skipped
+    // entirely: no runtime, no watcher, no eager-load slot consumed. They stay
+    // registered and `/health` + `/api/projects` surface the quarantine error
+    // until an explicit reindex/add clears the entry or a normal restart
+    // resets heap-pressure cooldowns.
+    const quarantineStore = getQuarantineStore();
+    const eligible: typeof entries = [];
+    for (const entry of entries) {
+      const blocked = quarantineStore.get(entry.root);
+      if (blocked) {
+        logger.warn(
+          { projectRoot: entry.root, reason: blocked.reason, message: blocked.message },
+          'Skipping automatic load of quarantined project',
+        );
+        continue;
+      }
+      eligible.push(entry);
+    }
     // Overlapping roots (a container folder registered alongside projects
     // inside it) double-index and double-watch the same files — observed in
     // the field as a 2-3× multiplier on every watcher-driven reindex. The
     // daemon still loads them (user's choice), but says so loudly; doctor
     // reports the same pairs with a fix hint.
     for (const o of findOverlappingProjects()) {
+      if (!eligible.some((e) => e.root === o.ancestor.root || e.root === o.descendant.root)) {
+        continue;
+      }
       logger.warn(
         { ancestor: o.ancestor.root, descendant: o.descendant.root },
         'Registered project roots overlap — same files are indexed and watched twice. ' +
@@ -2479,7 +2629,7 @@ export class ProjectManager {
     // multi-GB RSS at every daemon start. Load only the most recently indexed
     // ones; the rest load lazily on first request (same path as idle-unload).
     const cap = loadGlobalConfigRaw().daemon_eager_load_projects;
-    const { eager, deferred } = selectEagerLoadRoots(entries, typeof cap === 'number' ? cap : 8);
+    const { eager, deferred } = selectEagerLoadRoots(eligible, typeof cap === 'number' ? cap : 8);
     if (deferred.length > 0) {
       logger.info(
         { eager: eager.length, deferred: deferred.length },

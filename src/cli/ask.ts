@@ -25,11 +25,12 @@ import type { ChatMessage } from '../ai/interfaces.js';
 import { loadConfig, type TraceMcpConfig } from '../config.js';
 import { initializeDatabase } from '../db/schema.js';
 import { Store } from '../db/store.js';
+import { ensureGlobalDirs, getDbPath } from '../global.js';
 import { IndexingPipeline } from '../indexer/pipeline.js';
 import { PluginRegistry } from '../plugin-api/registry.js';
 import { findProjectRoot, hasRootMarkers } from '../project-root.js';
-import { setupProject } from '../project-setup.js';
 import { getProject, resolveRegisteredAncestor } from '../registry.js';
+import { deleteDbFamily } from '../utils/db-family.js';
 
 // ---------------------------------------------------------------------------
 // Project resolution (local dir or --repo clone)
@@ -102,13 +103,17 @@ export async function resolveRemoteRepo(repo: string): Promise<ProjectContext> {
     { stdio: ['ignore', 'pipe', 'pipe'] },
   );
 
-  const { entry } = setupProject(tmpDir, { force: true });
-
+  // The clone lives in OS temp and is intentionally ephemeral: never register
+  // it as a persistent project or write a `.config.json` section for it (and
+  // the built-in root guard rejects temp roots anyway). Give the one-off
+  // index an ephemeral-dir DB and delete it in cleanup.
+  ensureGlobalDirs();
+  const dbPath = getDbPath(tmpDir, { ephemeral: true });
   const configResult = await loadConfig(tmpDir);
   if (configResult.isErr()) throw new Error(`Config error: ${configResult.error}`);
   const config = configResult.value;
 
-  const db = initializeDatabase(entry.dbPath);
+  const db = initializeDatabase(dbPath);
   const store = new Store(db);
   const pluginRegistry = PluginRegistry.createWithDefaults();
 
@@ -125,6 +130,11 @@ export async function resolveRemoteRepo(repo: string): Promise<ProjectContext> {
     }
     try {
       fs.rmSync(tmpDir, { recursive: true, force: true });
+    } catch {
+      /* best-effort */
+    }
+    try {
+      deleteDbFamily(dbPath);
     } catch {
       /* best-effort */
     }

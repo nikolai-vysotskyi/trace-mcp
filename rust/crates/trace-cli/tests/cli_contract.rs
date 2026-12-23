@@ -38,6 +38,7 @@ fn clean_env(home: &Path) -> Command {
     }
     cmd.env("HOME", home);
     cmd.env("TRACE_MCP_DAEMON_PORT", "39990");
+    cmd.env("TRACE_MCP_ALLOW_TEST_ROOTS", "1");
     cmd
 }
 

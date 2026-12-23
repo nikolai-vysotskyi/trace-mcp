@@ -136,8 +136,18 @@ Body `{root:string}`.
   when `root` is a subdirectory of a registered project.
 - `400 {"error":"Invalid or missing root path"}` for missing/non-existent root.
 - `400 {"error":"Refusing to register \"<root>\" as a project: <reason>. ..."}`
-  for dangerous roots (filesystem root, home, OS temp root, system dirs, trace
-  state tree).
+  for dangerous roots (filesystem root, home, OS temp trees at every depth,
+  system dirs, trace state tree, and ancestors containing a state tree).
+  Isolated test daemons opt temp fixtures back in via `allow_test_roots`
+  (`TRACE_MCP_ALLOW_TEST_ROOTS=1`, `TRACE_MCP_MANAGED_BY=test`, `VITEST` or
+  `NODE_ENV=test`).
+- `422 {"error":"Refusing to add oversized project \"<root>\": <limit message>","quarantined":true}`
+  when the bounded preflight walk breaches `security.max_files` (default
+  10,000), `security.max_file_size_bytes` (default 1 MiB per file) or the
+  built-in 1 GiB total-bytes cap for the root: the root is persisted as an
+  `oversized` quarantine entry and no `.config.json` section, registry row, DB
+  or watcher is created. An explicit re-add/reindex clears the quarantine and
+  re-runs the preflight.
 - `403 {"error":"Auto-registration is disabled (auto_register.mode: \"<mode>\"). Register \"<absRoot>\" deliberately with \`trace-mcp add\` to index it."}`
   when `auto_register.mode` is `never`/`ask` (global `.config.json`, overridden
   by `TRACE_MCP_AUTO_REGISTER_MODE`) and `root` is neither registered nor
@@ -156,11 +166,19 @@ Body `{root:string}`.
   DB family (`<db>`, `-wal`, `-shm`, `-journal`, `.watcher-snapshot`) and
   per-connection/session/task-cache DBs (`<name>-<hash>-session-*.db`,
   `daemon-task-cache-*-<hash>.db`), then broadcasts `project_status` `removed`.
-- **Busy gate**: deletion takes the project's reindex/load gate first (bounded
-  by 2 s). If an in-flight load/reindex still holds it when the drain times
-  out, the endpoint answers `503 {"error":"project is busy — reindex in
-  progress","retryAfterSec":5}` with `Retry-After: 5` and leaves the project,
-  registry row and DB artifacts untouched for a later retry.
+- **Busy gate**: deletion cancels the project runtime's `CancelToken` first,
+  so any in-flight walk/preflight/extract/edge-resolve/reindex aborts
+  cooperatively (error `index cancelled for <root>: project is being removed`)
+  and releases the gate promptly, then waits on the per-project
+  reindex/load gate (bounded by 2 s). If a non-cooperative holder still holds
+  it when the drain times out, the endpoint answers `503 {"error":"project is
+  busy — reindex in progress","retryAfterSec":5}` with `Retry-After: 5` and
+  leaves the project, registry row and DB artifacts untouched for a later
+  retry.
+- **Persisted removal sticks**: removal deletes the `.config.json`
+  `projects[<root>]` section (and strips the root from any multi-root parent's
+  `children` list) as well as the registry row, so a restart does not resurrect
+  it from persisted config.
 - **Deletion tombstone**: for the whole handler (including writing the
   response) the root is marked deleting. Concurrent `POST /api/projects` and
   MCP initialize for it answer `503 {"error":"project is stopping"}` (with
@@ -706,12 +724,17 @@ approximations of the TS analyses (`getDeadExports`, `getUntestedSymbols`,
   is idempotent (keeps original `dbPath`/`addedAt`/`lastIndexed`).
 - **Per-project DB path**: `<data_dir>/index/<projectName>-<projectHash12>.db`
   (same naming as TS `getDbPath`; existing registry `dbPath` wins).
-- **Dangerous roots** (rejected for registration/auto-register/hints): filesystem
-  root, user home, OS temp dir itself, top-level system dirs (`/tmp`, `/etc`,
-  `/usr`, `/Users`, ...), configured data dir/`.trace`/`.trace-mcp` tree and any
-  path containing a `.trace`/`.trace-mcp` component. Subdirectories of the OS
-  temp dir stay allowed. TS test-fixture-path rejection (TRA-2946) is not
-  ported.
+- **Dangerous roots** (rejected at every registration path — registry, daemon
+  HTTP/MCP auto-register, explicit add/init, parent synthesis, and config
+  pruning): filesystem root, user home, top-level system dirs (`/tmp`, `/etc`,
+  `/usr`, `/Users`, ...), **every descendant of an OS temp tree** (`/tmp`,
+  `/var/tmp`, `/var/folders/**`, `$TMPDIR`, `/var/db`, ...), the configured
+  data dir/`~/.trace`/`~/.trace-mcp` tree, any path containing a
+  `.trace`/`.trace-mcp` component, and any ancestor that contains a trace
+  state directory. Isolated test/QA daemons opt temp fixtures back in via
+  `DaemonConfig.allow_test_roots` (`TRACE_MCP_ALLOW_TEST_ROOTS=1`,
+  `TRACE_MCP_MANAGED_BY=test`, `VITEST`, `NODE_ENV=test`); a live daemon never
+  sets any of these, so temp trees stay refused.
 - **Root markers** (auto-register/cwd): `.git`, `package.json`, `go.mod`,
   `Cargo.toml`, `composer.json`, `pyproject.toml`, `setup.py`, `setup.cfg`,
   `Gemfile`, `pom.xml`, `build.gradle(.kts)`, `CMakeLists.txt`, `meson.build`,
@@ -740,6 +763,36 @@ approximations of the TS analyses (`getDeadExports`, `getUntestedSymbols`,
   gate is acquired so queued work cannot touch a removed project's DB or
   recreate it after deletion. Different projects load/index on independent
   request/bootstrap threads (SQLite WAL, 5 s busy timeout).
+
+### Preflight limits and quarantine
+
+- **Persisted quarantine** `<data_dir>/quarantine.json`:
+  `{version:1, entries:{"<absRoot>":{root,reason:"oversized"|"heap_pressure",message,quarantinedAt}}}`,
+  written atomically (temp file + rename; corrupt/unknown-version files read empty).
+  Entries survive restarts so a rejected root is not retried on every boot. The
+  TypeScript daemon (`serve-http`) reads and writes the same file format and applies
+  the same preflight/quarantine/cooldown contract.
+- **Bounded preflight** runs before opening a project's index DB / starting a
+  watcher on every load, reindex, watch rescan/reconcile and explicit add: a
+  bounded walk (`index.check_repo_limits_with_cancel`) counts non-hidden files and
+  bytes the indexer would read against `security.max_files` (default 10,000),
+  `security.max_file_size_bytes` (default 1 MiB per file) and a built-in 1 GiB
+  total-bytes cap for the root. On breach the root gets an `oversized` quarantine
+  entry, status `error` (message naming the breached limit), and **no** DB is created
+  or half-indexed and **no** watcher starts, so edits inside an oversized tree
+  cannot trigger a watcher storm. Bootstrap skips quarantined roots entirely;
+  `POST /api/projects` returns the 422 above before persisting anything.
+  Explicit add/reindex clears the quarantine and re-runs the preflight.
+- **Heap-restart loop prevention**: a shutdown triggered by heap pressure
+  snapshots the resident roots into `heap_pressure` quarantine entries; the
+  next startup skips them instead of re-residenting the same heavy projects
+  into a restart loop. A normal shutdown/restart clears `heap_pressure`
+  entries; explicit add/reindex clears any quarantine for that root.
+- **Bootstrap config hygiene**: startup prunes stale `.config.json`
+  `projects[<root>]` sections whose key is a dangerous root (with a log), so
+  temp fixture bloat in the persisted model is cleaned automatically; removal
+  deletes the section and registration preflights before writing either the
+  registry or the config.
 
 ## Session / proxy modes (MVP)
 

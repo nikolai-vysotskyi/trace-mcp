@@ -1744,6 +1744,7 @@ fn bind_errors_and_exit_codes() {
 
     // Non-loopback host refused without --allow-remote.
     let mut refused_cfg = DaemonConfig::new(&data_dir);
+    refused_cfg.allow_test_roots = true;
     refused_cfg.host = "0.0.0.0".to_string();
     refused_cfg.port = 0;
     refused_cfg.add_cwd_project = false;
@@ -1759,6 +1760,7 @@ fn bind_errors_and_exit_codes() {
     let occupied = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = occupied.local_addr().unwrap().port();
     let mut busy_cfg = DaemonConfig::new(&data_dir);
+    busy_cfg.allow_test_roots = true;
     busy_cfg.port = port;
     busy_cfg.add_cwd_project = false;
     let err = match Daemon::start(busy_cfg) {

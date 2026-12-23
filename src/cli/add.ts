@@ -8,6 +8,7 @@ import path from 'node:path';
 import * as p from '@clack/prompts';
 import { Command } from 'commander';
 import { loadConfig, removeProjectConfig, saveProjectConfig } from '../config.js';
+import { isDangerousProjectRoot } from '../dangerous-root.js';
 import { initializeDatabase } from '../db/schema.js';
 import { Store } from '../db/store.js';
 import { ensureGlobalDirs, getDbPath } from '../global.js';
@@ -19,6 +20,7 @@ import { PluginRegistry } from '../plugin-api/registry.js';
 import { discoverChildProjects, findProjectRoot, hasRootMarkers } from '../project-root.js';
 import { setupProject } from '../project-setup.js';
 import { deleteDbFamily } from '../utils/db-family.js';
+import { getQuarantineStore } from '../daemon/quarantine.js';
 import {
   findOverlapForNewRoot,
   findParentProject,
@@ -83,6 +85,23 @@ async function handleMultiRoot(
   childRoots: string[],
   opts: { force?: boolean; index?: boolean; json?: boolean },
 ): Promise<void> {
+  const parentAbs = path.resolve(parentDir);
+  // Guard the synthesized container root BEFORE any config/DB/registry work:
+  // a temp/system/state parent must never be persisted just because its
+  // children were discovered.
+  const parentDanger = isDangerousProjectRoot(parentAbs);
+  if (parentDanger) {
+    const message =
+      `Refusing to register "${parentDir}" as a trace-mcp project: ${parentDanger}. ` +
+      `Projects must point to a specific source directory, not a system or root path.`;
+    if (opts.json) {
+      console.log(JSON.stringify({ status: 'error', error: message }));
+    } else {
+      console.error(message);
+    }
+    process.exit(1);
+  }
+
   const isInteractive = !opts.json;
 
   if (isInteractive) {
@@ -155,12 +174,27 @@ async function handleMultiRoot(
       }
       unregisterProject(proj.root);
       removeProjectConfig(proj.root);
+      try {
+        getQuarantineStore().clear(proj.root);
+      } catch {
+        /* best-effort explicit re-add */
+      }
       cleaned.push(path.basename(proj.root));
     }
   }
 
   if (isInteractive && cleaned.length > 0) {
     p.note(`Removed individual indexes: ${cleaned.join(', ')}`, 'Cleanup');
+  }
+
+  // Explicit re-add is the documented escape hatch from a persisted
+  // quarantine for the container root as well as its children.
+  try {
+    const quarantine = getQuarantineStore();
+    quarantine.clear(parentAbs);
+    for (const childRoot of childRoots) quarantine.clear(childRoot);
+  } catch {
+    /* best-effort explicit re-add */
   }
 
   // Save unified config
@@ -309,6 +343,29 @@ export const addCommand = new Command('add')
       }
 
       const isInteractive = !opts.json;
+
+      const dangerReason = isDangerousProjectRoot(projectRoot);
+      if (dangerReason) {
+        const message =
+          `Refusing to register "${projectRoot}" as a trace-mcp project: ${dangerReason}. ` +
+          `Projects must point to a specific source directory, not a system or root path.`;
+        if (opts.json) {
+          console.log(JSON.stringify({ status: 'error', error: message }));
+        } else {
+          console.error(message);
+        }
+        process.exit(1);
+      }
+
+      // Explicit add is the documented escape hatch from a persisted
+      // quarantine (even when the project is already registered and this
+      // takes the "already_registered" branch); the daemon re-runs the limit
+      // preflight on the next load and quarantines again if still oversized.
+      try {
+        getQuarantineStore().clear(projectRoot);
+      } catch {
+        /* best-effort explicit add */
+      }
 
       if (isInteractive) {
         p.intro('trace-mcp add');

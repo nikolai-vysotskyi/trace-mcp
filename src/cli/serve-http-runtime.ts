@@ -147,3 +147,13 @@ export { sqliteUtcToIso } from '../utils/sqlite-time.js';
 export { ProjectResourcePool } from '../daemon/resource-pool.js';
 export { ActivityStore } from '../session/activity-store.js';
 export { isDangerousProjectRoot } from '../dangerous-root.js';
+export {
+  getQuarantineStore,
+  ProjectQuarantinedError,
+  QuarantineStore,
+  quarantineHeapPressureRoots,
+  resetHeapPressureQuarantine,
+  type QuarantineEntry,
+  type QuarantineReason,
+} from '../daemon/quarantine.js';
+export { ProjectLimitExceededError } from '../daemon/project-limits.js';

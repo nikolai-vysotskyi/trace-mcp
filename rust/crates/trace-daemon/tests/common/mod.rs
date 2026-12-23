@@ -228,6 +228,7 @@ impl RunningDaemon {
         let data_dir = base.join("data");
         prepare(&data_dir, &root, &base);
         let mut config = DaemonConfig::new(&data_dir);
+        config.allow_test_roots = true;
         config.port = 0;
         config.add_cwd_project = false;
         config.sse_ping_interval = Duration::from_millis(40);

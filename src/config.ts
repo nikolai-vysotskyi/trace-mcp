@@ -416,6 +416,8 @@ const IgnoreConfigSchema = z
  * extends the built-in ephemeral patterns with user globs (matched against
  * the resolved root after `~`/`$VAR` expansion) — excluded roots are never
  * persisted to registry.json and their DBs live in the ephemeral index dir.
+ * Temp/system/state roots are already refused outright by the built-in root
+ * guard (`dangerous-root.ts` / `registry.rs`), so the default list is empty;
  * `mode: "never"` disables every implicit registration (`"ask"` is accepted
  * but currently behaves as `"never"` — no interactive prompt exists yet).
  */

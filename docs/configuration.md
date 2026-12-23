@@ -2,7 +2,7 @@
 title: "trace-mcp Configuration Guide — .trace.json Reference"
 description: "Configure trace-mcp in .trace.json: indexing, presets for 10 workflows, LSP servers, quality gates. Copy a working example — every key stays optional."
 category: guides
-updated: 2026-12-20
+updated: 2026-12-23
 ---
 
 # trace-mcp Configuration
@@ -80,6 +80,35 @@ caps and are only removed by `trace remove` / `trace-mcp doctor --fix`. Eviction
 deregisters — your directory and its index database are left alone, so an evicted
 project is re-registered the next time you open it.
 
+### Oversized roots and quarantine
+
+Before the daemon opens a project's index DB, starts its watcher or registers a new
+root, it runs a bounded preflight walk counting the non-hidden, non-ignored files and
+bytes the indexer would read. The limits are `security.max_files` (default **10,000**),
+`security.max_file_size_bytes` (default **1 MiB**) and a built-in **1 GiB** total-bytes
+cap for a root; files above the per-file cap still count toward the file cap but not
+toward total bytes.
+
+A root that breaches a cap is quarantined deterministically instead of being
+half-indexed and watched: it gets an entry in `<data dir>/quarantine.json`
+(`{version:1, entries:{<absRoot>:{root, reason, message, quarantinedAt}}}` written
+atomically; `reason` is `oversized` or `heap_pressure`), no DB/watcher/registry/config
+write is made, `POST /api/projects` answers `422 {"error":...,"quarantined":true}`, and
+both `/health` and `/api/projects` report the registered root as `status:"error"`,
+`resident:false` with the limit message in `error`. MCP clients that connect with cwd
+inside a quarantined root get a JSON-RPC `-32002` `project_quarantined` error instead
+of an auto-register attempt.
+
+- **Clearing:** an explicit `POST /api/projects`, `POST /api/projects/reindex`,
+  `trace-mcp add`, or `trace-mcp index` clears the entry and re-runs the preflight (a
+  still-oversized root is quarantined again). `DELETE /api/projects` / `trace-mcp
+  remove` clears it too.
+- **Heap-pressure cooldown:** a shutdown triggered by the heap guard records the
+  resident roots as `heap_pressure` entries so the next startup skips them rather than
+  re-loading the same memory offenders into a restart loop. A normal shutdown clears
+  those `heap_pressure` entries; explicit add/reindex clears any quarantine for that
+  root.
+
 ### Excluding throwaway checkouts from auto-registration
 
 Short-lived checkouts — CI gates, git worktrees off a bare mirror, `/tmp` clones —
@@ -105,6 +134,22 @@ otherwise auto-register as persistent projects, cold-index from scratch, and lin
   age. When the checkout shares a git remote with an already-indexed project (including
   bare-mirror worktrees, which share no common dir), read-only lookups route to that
   canonical index instead of building a redundant one.
+- **Temp and system roots are refused by the built-in root guard regardless of
+  `exclude`**: filesystem root, user home, top-level system directories, the trace
+  state tree (and any ancestor that *contains* it), and **any descendant of an OS temp
+  tree** (`/tmp`, `/private/tmp`, `/var/tmp`, `/var/folders/**`, `$TMPDIR/**`,
+  `/var/db/**`, Windows temp). This is what stops an MCP client spawned in a scratch
+  directory (e.g. an agent probe under `/private/var/folders/.../T/probe-*`) from
+  auto-registering its temp parent and indexing thousands of scratch files. Isolated
+  test/QA daemons opt back in with `TRACE_MCP_ALLOW_TEST_ROOTS=1` (or
+  `TRACE_MCP_MANAGED_BY=test`, `VITEST`, `NODE_ENV=test`). Because the guard already
+  covers temp trees, `exclude` defaults to `[]` — list only additional scratch globs
+  that are not temp/system paths (the `/tmp/**` entries in the example above are
+  redundant on a live daemon and exist only as explicit reminders).
+- Removed projects are deleted from both registry and persisted config: `DELETE
+  /api/projects` / `trace-mcp remove` removes the `projects[<root>]` `.config.json`
+  section and strips the root from any multi-root parent's `children`, so removal
+  sticks across restarts.
 - Supported glob dialect is `*`, `**`, `?`, and `[...]` character classes (including
   `[!...]` negation). `{a,b}` brace expansion is **not** supported — a pattern using
   braces never matches. Write patterns as absolute paths (after `~` / `$VAR` expansion):
@@ -372,7 +417,8 @@ Two different things can leave a folder out of the index — check which one app
 | `ignore.patterns` | `string[]` | `[]` | Extra gitignore-style patterns to exclude from indexing |
 | `plugins` | `string[]` | `[]` | Paths to custom plugins — see [development](development.md#adding-a-new-integration-plugin) for the plugin interface |
 | `security.secret_patterns` | `string[]` | Common patterns | Regex patterns for secret filtering |
-| `security.max_file_size_bytes` | `number` | `524288` | Max file size to index (bytes) |
+| `security.max_file_size_bytes` | `number` | `1048576` | Max file size to index (bytes); files above it are skipped |
+| `security.max_files` | `number` | `10000` | Max files counted by the bounded preflight walk (and index cap); a root above it or the built-in 1 GiB total-bytes cap is quarantined — see [Oversized roots and quarantine](#oversized-roots-and-quarantine) |
 
 ### Framework-specific options
 

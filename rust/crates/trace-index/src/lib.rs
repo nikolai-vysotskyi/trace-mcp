@@ -16,6 +16,7 @@ pub use pipeline::{
     PendingFile, ResolveOutcome,
 };
 pub use walk::{
-    walk_repo, walk_repo_report, WalkOptions, WalkReport, WalkedFile, DEFAULT_IGNORED_DIRS,
-    DEFAULT_MAX_FILE_BYTES,
+    check_repo_limits, check_repo_limits_with_cancel, walk_repo, walk_repo_report, CancelToken,
+    LimitBreach, LimitKind, RepoLimitCheck, RepoLimits, WalkOptions, WalkReport, WalkedFile,
+    DEFAULT_IGNORED_DIRS, DEFAULT_MAX_FILE_BYTES, DEFAULT_MAX_TOTAL_BYTES,
 };

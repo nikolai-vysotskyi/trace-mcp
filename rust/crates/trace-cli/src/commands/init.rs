@@ -216,6 +216,16 @@ fn upgrade_existing_projects(paths: &Paths, dry_run: bool, steps: &mut Vec<Value
             }));
             continue;
         }
+        // A stale registry row on a temp/system/state root must never be
+        // cold-indexed by init's upgrade pass; the daemon evicts it on boot.
+        if let Some(reason) = super::project_root::dangerous_root_reason(&project.root) {
+            steps.push(json!({
+                "target": project.root,
+                "action": "skipped",
+                "detail": format!("Refusing to upgrade dangerous project root: {reason}"),
+            }));
+            continue;
+        }
         if dry_run {
             steps.push(json!({
                 "target": project.root,

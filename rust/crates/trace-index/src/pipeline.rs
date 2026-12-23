@@ -30,7 +30,10 @@ use crate::integrations::persist;
 use crate::integrations::resolve::{node_key, EdgeIndexes};
 use crate::integrations::ProjectIntegrations;
 use crate::resolvers;
-use crate::walk::{walk_repo_report, WalkOptions, WalkReport, WalkedFile};
+use crate::walk::{
+    cancelled_error, check_cancel, walk_repo_report, CancelToken, WalkOptions, WalkReport,
+    WalkedFile,
+};
 
 /// Options for `index_repository`.
 #[derive(Debug, Clone)]
@@ -46,6 +49,9 @@ pub struct IndexOptions {
     /// `RAYON_NUM_THREADS`) and finally `min(available_parallelism, 8)`.
     /// `Some(0)` or env `0` keeps extraction single-threaded.
     pub threads: Option<usize>,
+    /// Cooperative cancellation: when set and cancelled, the walk, extraction
+    /// and persistence phases stop promptly with a cancellation error.
+    pub cancel: Option<CancelToken>,
 }
 
 impl IndexOptions {
@@ -58,6 +64,7 @@ impl IndexOptions {
             max_file_bytes: defaults.max_file_bytes,
             force: false,
             threads: None,
+            cancel: None,
         }
     }
 
@@ -78,6 +85,19 @@ impl IndexOptions {
 
     pub fn with_threads(self, threads: usize) -> Self {
         self.threads(threads)
+    }
+
+    /// Attach a cooperative [`CancelToken`] (daemon removal while indexing).
+    pub fn with_cancel(mut self, cancel: CancelToken) -> Self {
+        self.cancel = Some(cancel);
+        self
+    }
+}
+
+fn ensure_not_cancelled(options: &IndexOptions, root: &Path) -> Result<()> {
+    match options.cancel.as_ref() {
+        Some(token) if token.is_cancelled() => Err(cancelled_error(root)),
+        _ => Ok(()),
     }
 }
 
@@ -123,12 +143,14 @@ pub fn index_repository(options: &IndexOptions) -> Result<IndexReport> {
     let started = Instant::now();
     let root = trace_core::normalize_abs(&options.root);
     let db_path = trace_core::normalize_abs(&options.db_path);
+    ensure_not_cancelled(options, &root)?;
 
     let store = Store::open(&db_path)?;
     let registry = ParserRegistry::new();
     let walk_options = WalkOptions {
         ignored_dirs: options.ignored_dirs.clone(),
         max_file_bytes: options.max_file_bytes,
+        cancel: options.cancel.clone(),
     };
     let WalkReport {
         files: walked,
@@ -136,6 +158,7 @@ pub fn index_repository(options: &IndexOptions) -> Result<IndexReport> {
         errors: walk_errors,
         oversized: _,
     } = walk_repo_report(&root, &walk_options)?;
+    ensure_not_cancelled(options, &root)?;
 
     let mut report = new_report(&root, &db_path);
     report.errors.extend(walk_errors);
@@ -150,6 +173,7 @@ pub fn index_repository(options: &IndexOptions) -> Result<IndexReport> {
             .map(|file| file.relative_path.as_str())
             .collect();
         for indexed in store.list_files()? {
+            ensure_not_cancelled(options, &root)?;
             if !walked_paths.contains(indexed.path.as_str()) && store.delete_file(&indexed.path)? {
                 report.files_removed += 1;
             }
@@ -176,7 +200,9 @@ pub fn index_repository(options: &IndexOptions) -> Result<IndexReport> {
             &mut report,
         )?;
     }
+    ensure_not_cancelled(options, &root)?;
     run_web_integrations_if_needed(&store, &root, &mut report, !had_pending, None)?;
+    ensure_not_cancelled(options, &root)?;
     stamp_git_freshness(&store, &root);
 
     report.duration_ms = started.elapsed().as_millis() as u64;
@@ -237,11 +263,13 @@ pub fn index_paths<P: AsRef<str>>(options: &IndexOptions, paths: &[P]) -> Result
         )));
     }
 
+    ensure_not_cancelled(options, &root)?;
     let store = Store::open(&db_path)?;
     let registry = ParserRegistry::new();
     let walk_options = WalkOptions {
         ignored_dirs: options.ignored_dirs.clone(),
         max_file_bytes: options.max_file_bytes,
+        cancel: options.cancel.clone(),
     };
     let mut report = new_report(&root, &db_path);
 
@@ -256,6 +284,7 @@ pub fn index_paths<P: AsRef<str>>(options: &IndexOptions, paths: &[P]) -> Result
     let mut candidates: Vec<WalkedFile> = Vec::new();
     let mut removed: HashSet<String> = HashSet::new();
     for rel in &requested {
+        ensure_not_cancelled(options, &root)?;
         match resolve_dirty_file(&root, rel, &walk_options) {
             DirtyResolution::Candidate(file) => candidates.push(file),
             DirtyResolution::Excluded => {
@@ -298,6 +327,7 @@ pub fn index_paths<P: AsRef<str>>(options: &IndexOptions, paths: &[P]) -> Result
             &mut report,
         )?;
     }
+    ensure_not_cancelled(options, &root)?;
     run_web_integrations_if_needed(
         &store,
         &root,
@@ -305,6 +335,7 @@ pub fn index_paths<P: AsRef<str>>(options: &IndexOptions, paths: &[P]) -> Result
         !had_pending,
         Some(requested.as_slice()),
     )?;
+    ensure_not_cancelled(options, &root)?;
     stamp_git_freshness(&store, &root);
 
     report.duration_ms = started.elapsed().as_millis() as u64;
@@ -809,6 +840,7 @@ fn persist_planned(
     existing: &HashMap<String, FileRow>,
     options: &IndexOptions,
     planned: &[PlannedTask],
+    root: &Path,
     report: &mut IndexReport,
     pending: &mut Vec<PendingFile>,
 ) -> Result<()> {
@@ -817,6 +849,7 @@ fn persist_planned(
         Vec::with_capacity(PERSIST_WRITE_CHUNK.min(planned.len()));
     if threads <= 1 || planned.len() <= 1 {
         for task in planned {
+            ensure_not_cancelled(options, root)?;
             let file = &files[task.index];
             let outcome = extract_file_outcome(
                 file,
@@ -841,12 +874,14 @@ fn persist_planned(
             existing,
             options,
             planned,
+            root,
             report,
             pending,
             &mut buffered,
             threads,
         )?;
     }
+    ensure_not_cancelled(options, root)?;
     flush_outcomes(store, files, &mut buffered, report, pending)
 }
 
@@ -880,11 +915,13 @@ fn extract_all_planned(
     existing: &HashMap<String, FileRow>,
     options: &IndexOptions,
     planned: &[PlannedTask],
+    root: &Path,
 ) -> Result<Vec<(usize, FileOutcome)>> {
     let threads = resolve_thread_count(options);
     let mut outcomes: Vec<(usize, FileOutcome)> = Vec::with_capacity(planned.len());
     if threads <= 1 || planned.len() <= 1 {
         for task in planned {
+            ensure_not_cancelled(options, root)?;
             let file = &files[task.index];
             let outcome = extract_file_outcome(
                 file,
@@ -902,6 +939,7 @@ fn extract_all_planned(
         let force = options.force;
         let pool = shared_thread_pool(threads)?;
         for batch in planned.chunks(batch_size) {
+            ensure_not_cancelled(options, root)?;
             let batch_outcomes: Vec<_> = pool.install(|| {
                 batch
                     .par_iter()
@@ -930,6 +968,7 @@ fn extract_all_planned(
             }
         }
     }
+    ensure_not_cancelled(options, root)?;
     Ok(outcomes)
 }
 
@@ -944,6 +983,7 @@ fn index_candidates(
     options: &IndexOptions,
     report: &mut IndexReport,
 ) -> Result<bool> {
+    ensure_not_cancelled(options, root)?;
     let mut planned = Vec::with_capacity(files.len());
     for (index, file) in files.iter().enumerate() {
         let parse_supported = registry.supports(&file.relative_path);
@@ -958,6 +998,7 @@ fn index_candidates(
             integration_only_lang,
         });
     }
+    ensure_not_cancelled(options, root)?;
 
     let mut pending: Vec<PendingFile> = Vec::new();
     let use_bulk_fts = Store::should_use_bulk_fts(candidate_count(files, existing, options.force));
@@ -967,8 +1008,16 @@ fn index_candidates(
         // behind a long bulk-index lock. Only persistence + FTS rebuild run
         // inside `with_bulk_fts`; parsed offsets are already UTF-16 and source
         // text is dropped, keeping buffered outcomes memory-bounded.
-        let mut outcomes =
-            extract_all_planned(registry, integrations, files, existing, options, &planned)?;
+        let mut outcomes = extract_all_planned(
+            registry,
+            integrations,
+            files,
+            existing,
+            options,
+            &planned,
+            root,
+        )?;
+        ensure_not_cancelled(options, root)?;
         #[cfg(test)]
         run_after_bulk_extraction_hook();
         let has_persistable = outcomes.iter().any(|(_, outcome)| {
@@ -992,13 +1041,22 @@ fn index_candidates(
             existing,
             options,
             &planned,
+            root,
             report,
             &mut pending,
         )?;
     }
 
+    ensure_not_cancelled(options, root)?;
     let had_pending = !pending.is_empty();
-    finish_edges(store, pending, root, report, resolve_thread_count(options))?;
+    finish_edges(
+        store,
+        pending,
+        root,
+        report,
+        resolve_thread_count(options),
+        options.cancel.as_ref(),
+    )?;
     Ok(had_pending)
 }
 
@@ -1041,6 +1099,7 @@ fn run_parallel_extraction(
     existing: &HashMap<String, FileRow>,
     options: &IndexOptions,
     planned: &[PlannedTask],
+    root: &Path,
     report: &mut IndexReport,
     pending: &mut Vec<PendingFile>,
     buffered: &mut Vec<(usize, FileOutcome)>,
@@ -1051,6 +1110,7 @@ fn run_parallel_extraction(
     let pool = shared_thread_pool(threads)?;
 
     for batch in planned.chunks(batch_size) {
+        ensure_not_cancelled(options, root)?;
         let outcomes: Vec<_> = pool.install(|| {
             batch
                 .par_iter()
@@ -1072,6 +1132,7 @@ fn run_parallel_extraction(
                 .collect()
         });
         for (task, outcome) in batch.iter().zip(outcomes) {
+            ensure_not_cancelled(options, root)?;
             match outcome {
                 Ok(outcome) => {
                     buffered.push((task.index, outcome));
@@ -1098,11 +1159,13 @@ fn finish_edges(
     root: &Path,
     report: &mut IndexReport,
     threads: usize,
+    cancel: Option<&CancelToken>,
 ) -> Result<()> {
     if pending.is_empty() {
         return Ok(());
     }
-    let resolve = resolve_edges_with_threads(store, &pending, root, threads)?;
+    check_cancel(cancel, root)?;
+    let resolve = resolve_edges_with_threads_cancel(store, &pending, root, threads, cancel)?;
     // Only clear the per-file pending-resolution marker after the edge
     // transaction succeeded, so an interrupted run is retried next time.
     let resolved_paths: Vec<String> = pending.iter().map(|p| p.path.clone()).collect();
@@ -1219,8 +1282,20 @@ fn resolve_edges_with_threads(
     root: &Path,
     threads: usize,
 ) -> Result<ResolveOutcome> {
+    resolve_edges_with_threads_cancel(store, pending, root, threads, None)
+}
+
+fn resolve_edges_with_threads_cancel(
+    store: &Store,
+    pending: &[PendingFile],
+    root: &Path,
+    threads: usize,
+    cancel: Option<&CancelToken>,
+) -> Result<ResolveOutcome> {
     RESOLVE_SCRATCH.with(|cell| match cell.try_borrow_mut() {
-        Ok(mut scratch) => resolve_edges_with_scratch(store, pending, root, threads, &mut scratch),
+        Ok(mut scratch) => {
+            resolve_edges_with_scratch(store, pending, root, threads, &mut scratch, cancel)
+        }
         // Fallback to fresh local buffers if ever re-entered on this thread.
         Err(_) => resolve_edges_with_scratch(
             store,
@@ -1228,6 +1303,7 @@ fn resolve_edges_with_threads(
             root,
             threads,
             &mut ResolveScratch::default(),
+            cancel,
         ),
     })
 }
@@ -1885,7 +1961,9 @@ fn resolve_edges_with_scratch(
     root: &Path,
     threads: usize,
     scratch: &mut ResolveScratch,
+    cancel: Option<&CancelToken>,
 ) -> Result<ResolveOutcome> {
+    check_cancel(cancel, root)?;
     if pending.is_empty() {
         return Ok(ResolveOutcome::default());
     }
@@ -2031,12 +2109,14 @@ fn resolve_edges_with_scratch(
             .collect()
     };
 
+    check_cancel(cancel, root)?;
     let mut calls_attempted = 0usize;
     let mut imports_attempted = 0usize;
     let mut integrations_attempted = 0usize;
     let mut seen_calls: HashSet<(&str, &str)> = HashSet::new();
     let mut import_targets: HashMap<&str, HashSet<String>> = HashMap::new();
     for (file, resolved) in pending.iter().zip(results) {
+        check_cancel(cancel, root)?;
         for (caller, target, tier) in resolved.calls {
             if !seen_calls.insert((caller, target)) {
                 continue;
@@ -2149,6 +2229,7 @@ fn resolve_edges_with_scratch(
         }
     }
 
+    check_cancel(cancel, root)?;
     let inserted = insert_edges_batched(
         store,
         &scratch.edges,

@@ -86,4 +86,14 @@ describe('withMissingRoots (TRA-1715)', () => {
       { root: '/evicted', status: 'unloaded', resident: false },
     ]);
   });
+
+  it('carries quarantine error detail through the missing overlay', () => {
+    const out = withMissingRoots(
+      [{ root: '/blocked', status: 'error', resident: false, error: 'too many files' }],
+      () => true,
+    );
+    expect(out).toEqual([
+      { root: '/blocked', status: 'error', resident: false, error: 'too many files' },
+    ]);
+  });
 });

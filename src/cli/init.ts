@@ -41,6 +41,7 @@ import {
 import { deleteDbFamily } from '../utils/db-family.js';
 import { parse as parseJsonc } from 'jsonc-parser';
 import { loadConfig, removeProjectConfig, saveProjectConfig } from '../config.js';
+import { isDangerousProjectRoot } from '../dangerous-root.js';
 import { initializeDatabase } from '../db/schema.js';
 import { Store } from '../db/store.js';
 import { IndexingPipeline } from '../indexer/pipeline.js';
@@ -52,6 +53,7 @@ import { fixAllConflicts } from '../init/conflict-resolver.js';
 import { PluginRegistry } from '../plugin-api/registry.js';
 import { discoverChildProjects, findProjectRoot, hasRootMarkers } from '../project-root.js';
 import { setupProject } from '../project-setup.js';
+import { getQuarantineStore } from '../daemon/quarantine.js';
 import {
   getProject,
   listProjects,
@@ -504,6 +506,19 @@ export const initCommand = new Command('init')
               continue;
             }
 
+            // A stale registry row on a temp/system/state root must never be
+            // cold-indexed by init's upgrade pass; the daemon's startup sweep
+            // evicts it and config pruning drops its section.
+            const upgradeDanger = isDangerousProjectRoot(proj.root);
+            if (upgradeDanger) {
+              steps.push({
+                target: proj.root,
+                action: 'skipped',
+                detail: `Refusing to upgrade dangerous project root: ${upgradeDanger}`,
+              });
+              continue;
+            }
+
             if (opts.dryRun) {
               steps.push({
                 target: proj.root,
@@ -884,8 +899,30 @@ async function registerAndIndexProject(
     return await registerMultiRootProject(dir, childRoots, opts);
   }
 
+  // Refuse a dangerous root before the existing-entry early-return: a stale
+  // temp/system row on disk must not come back by being "already configured".
+  const dangerReason = isDangerousProjectRoot(projectRoot);
+  if (dangerReason) {
+    return {
+      target: projectRoot,
+      action: 'skipped',
+      detail:
+        `Refusing to register "${projectRoot}" as a trace-mcp project: ${dangerReason}. ` +
+        `Projects must point to a specific source directory, not a system or root path.`,
+    };
+  }
+
   if (opts.dryRun) {
     return { target: projectRoot, action: 'skipped', detail: 'Would register and index project' };
+  }
+
+  // Explicit init clears a persisted quarantine for the root; the daemon's
+  // next load re-applies the bounded limit preflight and re-quarantines if
+  // the tree is still oversized.
+  try {
+    getQuarantineStore().clear(projectRoot);
+  } catch {
+    /* best-effort explicit init */
   }
 
   const existing = getProject(projectRoot);
@@ -921,6 +958,19 @@ async function registerMultiRootProject(
   childRoots: string[],
   opts: { dryRun?: boolean; force?: boolean },
 ): Promise<InitStepResult> {
+  // Refuse a dangerous synthesized container root before persisting anything
+  // (config section, DB, registry row) for it.
+  const parentDanger = isDangerousProjectRoot(path.resolve(parentDir));
+  if (parentDanger) {
+    return {
+      target: parentDir,
+      action: 'skipped',
+      detail:
+        `Refusing to register "${parentDir}" as a trace-mcp project: ${parentDanger}. ` +
+        `Projects must point to a specific source directory, not a system or root path.`,
+    };
+  }
+
   if (opts.dryRun) {
     return {
       target: parentDir,
@@ -947,6 +997,16 @@ async function registerMultiRootProject(
     const config = generateConfig(detection);
     for (const pattern of config.include) allInclude.push(`${relPath}/${pattern}`);
     for (const pattern of config.exclude) allExclude.push(`${relPath}/${pattern}`);
+  }
+
+  // Explicit re-add is the documented escape hatch from a persisted
+  // quarantine for this root and its children.
+  try {
+    const quarantine = getQuarantineStore();
+    quarantine.clear(parentDir);
+    for (const childRoot of childRoots) quarantine.clear(childRoot);
+  } catch {
+    /* best-effort explicit re-add */
   }
 
   // Cleanup existing child indexes

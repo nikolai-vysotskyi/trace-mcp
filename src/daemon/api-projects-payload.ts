@@ -56,13 +56,34 @@ export interface ApiProjectsEntry {
 export function buildApiProjectsList(
   resident: ApiProjectsResident[],
   registered: ApiProjectsRegistryEntry[],
+  /** Why a registered non-resident root must not load (dangerous/quarantine),
+   *  mirroring the Rust daemon's `auto_load_block_reason`. */
+  getBlockReason?: (root: string) => string | undefined,
 ): ApiProjectsEntry[] {
   const residentByRoot = new Map(resident.map((p) => [p.root, p]));
   const projects: ApiProjectsEntry[] = registered.map((entry) => {
     const managed = residentByRoot.get(entry.root);
-    return managed
-      ? { root: managed.root, status: managed.status, error: managed.error, resident: true }
-      : { root: entry.root, status: 'ready', resident: false };
+    if (managed) {
+      // A root that was just quarantined can still be in the resident set for
+      // the tick before its unload completes. It is not a usable resident
+      // project: report the quarantine error and `resident: false` so both
+      // surfaces agree on the blocked root.
+      const blockReason = getBlockReason?.(entry.root);
+      if (blockReason) {
+        return {
+          root: managed.root,
+          status: 'error',
+          error: managed.error ?? blockReason,
+          resident: false,
+        };
+      }
+      return { root: managed.root, status: managed.status, error: managed.error, resident: true };
+    }
+    const blockReason = getBlockReason?.(entry.root);
+    if (blockReason) {
+      return { root: entry.root, status: 'error', error: blockReason, resident: false };
+    }
+    return { root: entry.root, status: 'ready', resident: false };
   });
   // Resident projects the registry doesn't know about (read-mostly
   // subprojects served with `persist: false` — see addProject()) still

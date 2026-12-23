@@ -862,7 +862,7 @@ export const DEFAULT_CONFIG_JSONC = `{
   // ── Auto-registration (throwaway checkouts) ──────────────────────
   "auto_register": {
     "mode": "always",                            // "always" | "never" | "ask" ("ask" currently behaves as "never"; no interactive prompt exists in the daemon path yet)
-    "exclude": []                                // extra globs for throwaway checkouts, e.g. ["~/.gate/worktrees/**", "/tmp/**", "/private/tmp/**", "$TMPDIR/**"]
+    "exclude": []                                // extra user globs for throwaway checkouts, e.g. ["~/.gate/worktrees/**"]; temp/system roots are already refused by the built-in root guard
   },
 
   // ── Framework-specific ───────────────────────────────────────────

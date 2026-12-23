@@ -21,7 +21,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use trace_core::{normalize_abs, project_hash, project_name};
-use trace_index::{index_paths, index_repository, IndexOptions};
+use trace_index::{index_paths, index_repository};
 
 use crate::daemon::{project_status_event, ClientEntry, ProjectRuntime, ProjectStatus, State};
 use crate::http::{self, HttpRequest, HttpResponse, SseStream};
@@ -187,12 +187,21 @@ fn handle_health(state: &Arc<State>) -> HttpResponse {
     }
     for entry_root in &registry_roots {
         if !loaded_roots.contains(entry_root.as_str()) {
-            projects.push(HealthProject {
-                root: entry_root.as_str(),
-                status: "unloaded",
-                resident: false,
-                error: None,
-            });
+            if let Some(reason) = state.auto_load_block_reason(entry_root) {
+                projects.push(HealthProject {
+                    root: entry_root.as_str(),
+                    status: "error",
+                    resident: false,
+                    error: Some(reason),
+                });
+            } else {
+                projects.push(HealthProject {
+                    root: entry_root.as_str(),
+                    status: "unloaded",
+                    resident: false,
+                    error: None,
+                });
+            }
         }
     }
     let startup_complete = state
@@ -268,6 +277,13 @@ fn handle_list_projects(state: &Arc<State>) -> HttpResponse {
                 resident: true,
                 error: error.clone(),
             });
+        } else if let Some(reason) = state.auto_load_block_reason(root) {
+            projects.push(ProjectEntry {
+                root,
+                status: "error",
+                resident: false,
+                error: Some(reason),
+            });
         } else {
             // TRA-1052: registered-but-unloaded reports index-readiness (`ready`).
             projects.push(ProjectEntry {
@@ -315,7 +331,7 @@ fn handle_add_project(state: &Arc<State>, request: &HttpRequest) -> HttpResponse
         return HttpResponse::json(400, &json!({"error": "Invalid or missing root path"}));
     }
     let abs_root = abs.to_string_lossy().into_owned();
-    if let Some(reason) = crate::registry::is_dangerous_root(&abs_root, &state.config.data_dir) {
+    if let Some(reason) = state.dangerous_root_reason(&abs_root) {
         return HttpResponse::json(
             400,
             &json!({
@@ -359,6 +375,10 @@ fn handle_add_project(state: &Arc<State>, request: &HttpRequest) -> HttpResponse
     }
 
     let was_registered = state.registry.contains(&abs_root);
+    // Explicit add/re-add is the documented escape hatch from a quarantine
+    // (oversized or heap-pressure cooldown); the load below re-applies the
+    // limit preflight and quarantines again if the root is still too large.
+    state.quarantine.clear(&abs_root);
     if !was_registered {
         // GH#1371 / TRA-1881: `auto_register.mode: "never"` (or `"ask"`)
         // refuses *new* implicit registrations with an honest 403 instead of a
@@ -377,6 +397,34 @@ fn handle_add_project(state: &Arc<State>, request: &HttpRequest) -> HttpResponse
                     )
                 }),
             );
+        }
+        // Preflight BEFORE persisting anything: an oversized root must never
+        // get a `.config.json` section or registry row that would re-seed it on
+        // every boot. Deterministically quarantine and return an error instead.
+        match state.preflight_limit_breach(&abs_root, None) {
+            Ok(Some(breach)) => {
+                let message = breach.message();
+                eprintln!("trace-daemon: refusing to add oversized project {abs_root}: {message}");
+                state.quarantine.quarantine(
+                    &abs_root,
+                    crate::quarantine::QuarantineReason::Oversized,
+                    &message,
+                );
+                return HttpResponse::json(
+                    422,
+                    &json!({
+                        "error": format!("Refusing to add oversized project \"{abs_root}\": {message}"),
+                        "quarantined": true,
+                    }),
+                );
+            }
+            Ok(None) => {}
+            Err(err) => {
+                return HttpResponse::json(
+                    400,
+                    &json!({"error": format!("Failed to add project: {err}")}),
+                );
+            }
         }
         // TS `manager.addProject()` -> `setupProject()` detects the stack and
         // writes `projects[<abs>]` before registering a fresh root.
@@ -451,6 +499,13 @@ fn handle_remove_project(state: &Arc<State>, request: &HttpRequest, writer: &mut
     // new registrations/loads for it answer 503 instead of racing cleanup.
     let _deleting = state.begin_project_delete(&effective);
 
+    // Cooperatively abort any in-flight walk/index/reindex for this root so it
+    // releases the reindex gate promptly instead of waiting out the drain
+    // timeout (removal must work while the project is busy indexing).
+    if let Some(rt) = &runtime {
+        rt.cancel.cancel();
+    }
+
     // Drain in-flight load/reindex (bounded by config) before touching
     // artifacts. A timeout means a writer may still be using the DB: answer
     // 503 and leave the project/DB untouched rather than deleting underneath it.
@@ -476,6 +531,11 @@ fn handle_remove_project(state: &Arc<State>, request: &HttpRequest, writer: &mut
             }
         }
         let Some(guard) = guard else {
+            // Deletion was abandoned (503); the project keeps running, so
+            // restore its runtime for later reindex/watch work.
+            if let Some(rt) = &runtime {
+                rt.cancel.reset();
+            }
             let resp = retry_response(
                 503,
                 json!({
@@ -507,6 +567,17 @@ fn handle_remove_project(state: &Arc<State>, request: &HttpRequest, writer: &mut
     let shared_with_sibling = state.registry.db_shared_with_sibling(&db_path, &effective);
     let held_by_other = has_live_holder_or_unknown(&db_path, Some(&effective));
     state.registry.unregister(&effective);
+    // Removing a quarantined root is one of the documented release paths in
+    // the error message — drop its quarantine entry too, otherwise a later MCP
+    // connect from that directory stays stuck on -32002 indefinitely.
+    state.quarantine.clear(&effective);
+    // Removal must stick across restarts: drop the `.config.json` section too
+    // (not just registry.json), otherwise the persisted model still claims it.
+    if let Err(err) =
+        crate::daemon::remove_project_config_for_root(&state.config.data_dir, &effective)
+    {
+        eprintln!("trace-daemon: failed to remove project config section for {effective}: {err}");
+    }
     let artifacts = remove_project_artifacts(
         &state.config.data_dir,
         &effective,
@@ -585,6 +656,7 @@ fn cleanup_replacement_runtimes(state: &Arc<State>, effective: &str, db_path: &P
         let Some(replacement) = state.runtime_by_root(effective) else {
             return true;
         };
+        replacement.cancel.cancel();
         let _guard = match replacement.reindex_gate.try_lock() {
             Ok(guard) => guard,
             Err(std::sync::TryLockError::Poisoned(poison)) => poison.into_inner(),
@@ -594,6 +666,8 @@ fn cleanup_replacement_runtimes(state: &Arc<State>, effective: &str, db_path: &P
         replacement.release_holder();
         teardown_project_sessions_clients(state, effective);
         state.registry.unregister(effective);
+        state.quarantine.clear(effective);
+        let _ = crate::daemon::remove_project_config_for_root(&state.config.data_dir, effective);
         let shared_with_sibling = state.registry.db_shared_with_sibling(db_path, effective);
         let held_by_other = has_live_holder_or_unknown(db_path, Some(effective));
         let _ = remove_project_artifacts(
@@ -790,6 +864,21 @@ fn handle_reindex(state: &Arc<State>, request: &HttpRequest) -> HttpResponse {
     else {
         return HttpResponse::json(400, &json!({"error": "Missing ?project= query param"}));
     };
+    // Explicit reindex clears an oversized / heap-pressure quarantine for the
+    // resolved root; run_reindex_job re-applies the limit preflight and
+    // re-quarantines if the tree is still oversized.
+    let clear_root = state
+        .runtime_by_root(project)
+        .map(|runtime| runtime.root.clone())
+        .or_else(|| state.registry.root_for(project))
+        .unwrap_or_else(|| {
+            normalize_abs(Path::new(project))
+                .to_string_lossy()
+                .into_owned()
+        });
+    if state.dangerous_root_reason(&clear_root).is_none() {
+        state.quarantine.clear(&clear_root);
+    }
     let runtime = match resolve_project_for_rest(state, project) {
         Ok(runtime) => runtime,
         Err(error) => return resolution_error_response(error),
@@ -843,6 +932,10 @@ fn run_reindex_job(state: Arc<State>, root: String, db_path: PathBuf) {
         }));
         return;
     }
+    // An explicit reindex is a fresh run: clear any cancellation left over
+    // from an abandoned removal attempt (the tombstone check above lets a
+    // live delete keep its cancellation).
+    runtime.cancel.reset();
     let lock_dir = state.config.data_dir.join("locks");
     let lock_name = format!("{}-reindex", project_hash(&root));
     let _lock = match acquire_lock(&lock_dir, &lock_name, "reindex") {
@@ -857,8 +950,44 @@ fn run_reindex_job(state: Arc<State>, root: String, db_path: PathBuf) {
             return;
         }
     };
+    match state.preflight_limit_breach(&root, Some(&runtime.cancel)) {
+        Ok(Some(breach)) => {
+            let message = breach.message();
+            eprintln!("trace-daemon: quarantining oversized project {root} on reindex: {message}");
+            state.quarantine.quarantine(
+                &root,
+                crate::quarantine::QuarantineReason::Oversized,
+                &message,
+            );
+            state.stop_project_watch(&root);
+            let status = format!("Project quarantined: {message}");
+            runtime.set_status(ProjectStatus::Error(status.clone()));
+            state.broadcast_project_status(&root, "error", Some(&status));
+            state.events.broadcast(&json!({
+                "type": "reindex_errored",
+                "project": root,
+                "pipeline": "index",
+                "message": status,
+            }));
+            return;
+        }
+        Ok(None) => {}
+        Err(err) => {
+            let message = err.to_string();
+            runtime.set_status(ProjectStatus::Error(message.clone()));
+            state.broadcast_project_status(&root, "error", Some(&message));
+            state.events.broadcast(&json!({
+                "type": "reindex_errored",
+                "project": root,
+                "pipeline": "index",
+                "message": message,
+            }));
+            return;
+        }
+    }
     let baseline = state.capture_watch_baseline(&root);
-    let options = IndexOptions::new(&root, &db_path).force(true);
+    let (mut options, _limits) = state.index_options_for(&root, &db_path, true);
+    options.cancel = Some(runtime.cancel.clone());
     match index_repository(&options) {
         Ok(report) => {
             state.registry.update_last_indexed(&root, &iso8601_now());
@@ -1038,7 +1167,9 @@ fn handle_reindex_file(state: &Arc<State>, request: &HttpRequest) -> HttpRespons
                 )
             }
         };
-        let options = IndexOptions::new(&runtime.root, &runtime.db_path);
+        let (mut options, _limits) =
+            state.index_options_for(&runtime.root, &runtime.db_path, false);
+        options.cancel = Some(runtime.cancel.clone());
         let started = Instant::now();
         match index_paths(&options, &[rel_str.as_str()]) {
             Ok(report) => {
