@@ -51,8 +51,8 @@ On Windows only `ao.exe` is resolved — not `.cmd` shims, because Node's `execF
 Both the desktop app's **MCP Clients** tab and the `trace-mcp init` CLI detect Orchestrator when the `ao` CLI is present and inspect `ao connector list --json`:
 
 - no `trace` connector → adds `trace` with `[launcher] serve`;
-- a matching enabled `trace` connector → reports up to date;
-- a disabled `trace` connector → reports stale/drift at `enabled` and repairs it;
+- a matching `trace` connector (enabled or disabled) → reports up to date (a disabled connector is never destructively replaced);
+- `node scripts/orchestrator-connect.mjs connect` re-enables a disabled connector in place, and `node scripts/orchestrator-verify.mjs` fails its `connector-enabled` check;
 - a drifted `trace` connector or lingering `trace-mcp` key → removes/replaces and re-adds `trace`.
 
 The desktop status row's `configPath` is the resolved `ao` binary; the connector list is the configuration. Why the reported pickup is `restart-session`: Orchestrator only gives connectors to sessions that start after the change.
@@ -101,9 +101,9 @@ node scripts/orchestrator-connect.mjs connect --engine ts
 node scripts/orchestrator-connect.mjs disconnect
 ```
 
-`connect` resolves `ao` and the trace launcher, adds the `trace` connector with the stable launcher and `serve`, migrates/removes legacy `trace-mcp`, re-enables a disabled connector in place (preserving project scope and env), and by default runs `ao connector test trace` before exiting. Re-running without `--preset`/`--engine` reports `already_configured` for a matching connector; passing those flags re-adds it so the connector env carries the requested values (and refuses to drop unexposed stored env values without `--force`).
+`connect` resolves `ao` and the trace launcher, adds the `trace` connector with the stable launcher and `serve`, migrates/removes legacy `trace-mcp`, re-enables a disabled connector in place (preserving project scope and env), and by default runs `ao connector test trace` before exiting. Re-running without `--preset`/`--engine` reports `already_configured` for a matching connector; passing those flags (on an enabled or disabled connector) re-adds it so the connector env carries the requested values. Every re-add (preset/engine change, drift repair, legacy migration) carries over the existing connector's display `name`, `projectId`/`projectIds`, and `excludedProjectIds` unless `--name`/`--project`/`--exclude-project` overrides them.
 
-Safety behavior: `ao connector list --json` exposes only env **names** (`envKeys`), never values. If replacing a drifted connector would drop stored env values that the desired command does not set, `connect` refuses and asks for `--force` instead of silently discarding them. Use `--dry-run` to see the planned `ao connector` actions.
+Safety behavior: `ao connector list --json` exposes only env **names** (`envKeys`), never values. If replacing a connector would drop stored env values that the desired command does not set, `connect` refuses and asks for `--force` instead of silently discarding them; `--force` performs the remove/re-add (so `--preset`/`--engine` is actually applied) and drops those unexposed values. Use `--dry-run` to see the planned `ao connector` actions.
 
 `disconnect` removes both `trace` and legacy `trace-mcp` connectors and is idempotent. All three commands accept `--json` and exit `0` on success, `1` on failure, `2` on usage errors.
 
@@ -225,7 +225,7 @@ node scripts/orchestrator-skill.mjs status
 node scripts/orchestrator-skill.mjs uninstall
 ```
 
-The installer writes a `.trace-mcp-managed` marker inside the skill folder. It refuses to overwrite a foreign `trace-mcp` skill folder unless `--force` is passed, and `uninstall` removes only folders carrying the marker. The job does not replace any existing `~/.agents/skills/trace-mcp` you installed from the `trace-mcp` skills repository unless you pass `--force`.
+The installer writes a `.trace-mcp-managed` marker inside the skill folder. It refuses to overwrite a foreign `trace-mcp` skill folder unless `--force` is passed, and `uninstall` removes only folders carrying the marker. Installing or updating replaces the skill folder's contents rather than merging, so stale files from a previous or foreign folder are removed and repeated installs converge. The job does not replace any existing `~/.agents/skills/trace-mcp` you installed from the `trace-mcp` skills repository unless you pass `--force`.
 
 The skill teaches agents to route symbol search, outlines, symbol reads, call graphs, change impact, tests, env keys, and project health through the trace connector instead of `Read`/`Grep`/`Glob`/shell search; it explains `router` (`load_tools`/`batch`) and `minimal`, `register_edit` after edits, and `remember_decision`/`query_decisions`.
 
@@ -301,7 +301,7 @@ Engine API caveat: the connector itself is unchanged, so reconnect is not requir
 | `ao connector test trace` fails at `initialize` with `EOF` / connection closed | Wrong command (often bare `trace` = macOS `/usr/bin/trace`), or `--json` stored after `--` in `args` | `ao connector list --json` and check `command`/`args`. Re-add with `"$HOME/.trace/bin/trace" serve`; `node scripts/orchestrator-connect.mjs connect` repairs drift when no stored env values would be lost. |
 | `CONNECTOR_KEY_EXISTS` | A connector with key `trace` already exists (possibly disabled) | `node scripts/orchestrator-connect.mjs connect` (enables/replaces in place), or `ao connector remove trace` then re-add. Keys cannot be renamed. |
 | Connector status is `stale` with `legacy-key` | Old `trace-mcp` connector still present | Run `trace-mcp init` or `node scripts/orchestrator-connect.mjs connect`; it removes `trace-mcp` and keeps `trace`. |
-| Connector list says `status: connected` but new sessions don't get trace | Connector is disabled (`enabled: false`, shown as `off`), project-scoped out, or a native `trace`/`trace-mcp` MCP entry shadows it | `ao connector enable trace` or the connect script; check `projectIds`/`excludedProjectIds`; remove/rename the native harness MCP server; start a new/restarted session. The app reports drift field `enabled` for a disabled connector. |
+| Connector list says `status: connected` but new sessions don't get trace | Connector is disabled (`enabled: false`, shown as `off`), project-scoped out, or a native `trace`/`trace-mcp` MCP entry shadows it | `ao connector enable trace` or the connect script; check `projectIds`/`excludedProjectIds`; remove/rename the native harness MCP server; start a new/restarted session. `orchestrator-verify` reports a failed `connector-enabled` check for a disabled connector. |
 | Current session lacks trace tools after adding the connector | Orchestrator only gives connectors to sessions that start after the change | Start a new session or restart the agent session. In a Chat session, `connector_list` shows which connectors this session started with (`inThisSession`). |
 | Connector test fails at `start` | Launcher missing, not executable, or daemon environment can't spawn it | Check `ls -l "$HOME/.trace/bin/trace"`, run `"$HOME/.trace/bin/trace" --version`, `tail ~/.trace/launcher.log`, re-run `trace-mcp init`. |
 | Connector test fails at `list tools` | Server starts but `serve` errors before MCP response | Run the command manually with `TRACE_MCP_NO_DAEMON=1` and watch stderr; check Node version ≥ 22, `launcher.env` paths, recent `~/.trace` logs; try `node scripts/orchestrator-verify.mjs --json`. |

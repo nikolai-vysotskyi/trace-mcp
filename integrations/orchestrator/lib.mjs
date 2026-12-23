@@ -780,6 +780,9 @@ export function installSkillTarget(targetDir, { force = false } = {}) {
     } else if (!force && filesEqual(SKILL_SOURCE_DIR, targetDir)) {
       return { target: targetDir, action: 'already_installed', owned: true };
     }
+    // Replace, don't merge: stale files from a previous/foreign folder would
+    // otherwise survive and keep skillTargetStatus reporting "outdated".
+    fs.rmSync(targetDir, { recursive: true, force: true });
   }
   copySkillTree(SKILL_SOURCE_DIR, targetDir);
   fs.writeFileSync(

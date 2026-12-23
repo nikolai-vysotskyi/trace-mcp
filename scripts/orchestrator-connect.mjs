@@ -178,6 +178,31 @@ function envKeySet(connector) {
   return new Set(Array.isArray(connector?.envKeys) ? connector.envKeys : []);
 }
 
+/**
+ * Display name and project scoping to carry over when an existing connector
+ * is removed and re-added: `ao connector list` exposes them, and dropping
+ * them would silently widen a project-scoped connector to every project.
+ */
+function preservedConnectorSettings(connector) {
+  if (!connector) return { name: null, projects: [], excludeProjects: [] };
+  const projects = [];
+  const addProject = (value) => {
+    if (typeof value === 'string' && value && !projects.includes(value)) projects.push(value);
+  };
+  addProject(connector.projectId);
+  if (Array.isArray(connector.projectIds)) {
+    for (const id of connector.projectIds) addProject(id);
+  }
+  const excludeProjects = Array.isArray(connector.excludedProjectIds)
+    ? connector.excludedProjectIds.filter((id) => typeof id === 'string' && id)
+    : [];
+  // A name equal to the key (either trace or legacy trace-mcp) is just the
+  // default; only carry an explicitly customized display name.
+  const rawName = typeof connector.name === 'string' ? connector.name.trim() : '';
+  const name = rawName && rawName !== connector.key && rawName !== CONNECTOR_KEY ? rawName : null;
+  return { name, projects, excludeProjects };
+}
+
 function desiredEnvEntries(opts) {
   const entries = [];
   if (opts.preset != null) {
@@ -408,12 +433,21 @@ function connect(opts, env) {
   const expectedCommand = desired.command;
   const expectedArgs = CONNECTOR_ARGS;
 
+  const preserved = preservedConnectorSettings(trace ?? legacy[0] ?? null);
   const addArgs = (key) => {
     const args = ['connector', 'add', key];
-    if (opts.name) args.push('--name', opts.name);
+    const displayName = opts.name ?? preserved.name;
+    if (displayName) args.push('--name', displayName);
     for (const entry of desiredEnv) args.push('--env', `${entry.name}=${entry.value}`);
-    for (const project of opts.projects) args.push('--project', project);
-    for (const excluded of opts.excludeProjects) args.push('--exclude-project', excluded);
+    let projects = opts.projects;
+    let excludeProjects = opts.excludeProjects;
+    if (!projects.length && !excludeProjects.length) {
+      // No explicit scoping flags: keep the replaced connector's project scope.
+      projects = preserved.projects;
+      excludeProjects = preserved.projects.length ? [] : preserved.excludeProjects;
+    }
+    for (const project of projects) args.push('--project', project);
+    for (const excluded of excludeProjects) args.push('--exclude-project', excluded);
     args.push('--json', '--', expectedCommand, ...expectedArgs);
     return args;
   };
@@ -433,7 +467,7 @@ function connect(opts, env) {
   let needAdd = false;
 
   if (trace && shapeMatchesIgnoringEnabled(trace, expectedCommand, expectedArgs)) {
-    if (!orchestratorConnectorEnabled(trace)) {
+    if (!orchestratorConnectorEnabled(trace) && !explicitEnvRequested) {
       // Re-enable in place so project scope and stored env values survive.
       if (opts.dryRun) {
         actions.push({
@@ -455,45 +489,53 @@ function connect(opts, env) {
         actions.push({ action: 'enabled', key: CONNECTOR_KEY, detail: 'connector was disabled' });
       }
     } else if (explicitEnvRequested) {
+      // Explicit --preset/--engine: re-add with the desired env. A disabled
+      // connector reaches this branch too (the re-add enables it), and addArgs
+      // carries over its project scope and display name unless overridden.
       const existingNames = envKeySet(trace);
       const desiredNames = desiredEnv.map((entry) => entry.name);
       const allCovered = [...existingNames].every((name) => desiredNames.includes(name));
       if (!allCovered) {
+        // Sets `refused` only when --force is absent; --force falls through
+        // to the remove/re-add below instead of reporting success unchanged.
         refused = checkEnvLoss(trace, `${CONNECTOR_KEY}`);
-      } else if (opts.dryRun) {
-        actions.push({
-          action: 'would-update',
-          key: CONNECTOR_KEY,
-          detail: `re-add with env ${desiredNames.join(', ') || '(none)'}`,
-        });
-      } else {
-        const removed = runAo(context.aoCli, ['connector', 'remove', CONNECTOR_KEY, '--json'], {
-          timeoutMs: opts.timeoutMs,
-        });
-        if (!removed.ok) {
-          return {
-            ok: false,
-            exitCode: 1,
-            result: { ...resultBase, ok: false, error: removed.error },
-          };
-        }
-        const added = runAo(context.aoCli, addArgs(CONNECTOR_KEY), { timeoutMs: opts.timeoutMs });
-        if (!added.ok) {
-          return {
-            ok: false,
-            exitCode: 1,
-            result: {
-              ...resultBase,
+      }
+      if (!refused) {
+        if (opts.dryRun) {
+          actions.push({
+            action: 'would-update',
+            key: CONNECTOR_KEY,
+            detail: `re-add with env ${desiredNames.join(', ') || '(none)'}`,
+          });
+        } else {
+          const removed = runAo(context.aoCli, ['connector', 'remove', CONNECTOR_KEY, '--json'], {
+            timeoutMs: opts.timeoutMs,
+          });
+          if (!removed.ok) {
+            return {
               ok: false,
-              error: `${added.error} (connector had been removed; re-run connect with --force or check ao connector list)`,
-            },
-          };
+              exitCode: 1,
+              result: { ...resultBase, ok: false, error: removed.error },
+            };
+          }
+          const added = runAo(context.aoCli, addArgs(CONNECTOR_KEY), { timeoutMs: opts.timeoutMs });
+          if (!added.ok) {
+            return {
+              ok: false,
+              exitCode: 1,
+              result: {
+                ...resultBase,
+                ok: false,
+                error: `${added.error} (connector had been removed; re-run connect with --force or check ao connector list)`,
+              },
+            };
+          }
+          actions.push({
+            action: 'updated',
+            key: CONNECTOR_KEY,
+            detail: `re-added with env ${desiredNames.join(', ') || '(none)'}`,
+          });
         }
-        actions.push({
-          action: 'updated',
-          key: CONNECTOR_KEY,
-          detail: `re-added with env ${desiredNames.join(', ') || '(none)'}`,
-        });
       }
     } else {
       // Canonical entry already present; keep user-configured extra env/project scope.

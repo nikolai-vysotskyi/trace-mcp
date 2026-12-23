@@ -200,18 +200,10 @@ export function orchestratorConnectorMatches(
   launcherPath: string,
   args: string[],
 ): boolean {
-  if (!orchestratorConnectorEnabled(connector)) return false;
   if (connector.transport != null && connector.transport !== 'stdio') return false;
   if (connector.command !== launcherPath) return false;
   const currentArgs = Array.isArray(connector.args) ? connector.args : [];
   return JSON.stringify(currentArgs) === JSON.stringify(args);
-}
-
-/** Whether a connector is enabled for new sessions (omitted means enabled). */
-export function orchestratorConnectorEnabled(
-  connector: OrchestratorConnector | null | undefined,
-): boolean {
-  return connector?.enabled !== false;
 }
 
 /** Pinpoint the drifted field for the UI tooltip, mirroring other clients. */
@@ -220,7 +212,6 @@ export function pinpointOrchestratorConnectorDrift(
   launcherPath: string,
   args: string[],
 ): string {
-  if (!orchestratorConnectorEnabled(connector)) return 'enabled';
   if (connector.command !== launcherPath) return 'command';
   const currentArgs = Array.isArray(connector.args) ? connector.args : [];
   if (JSON.stringify(currentArgs) !== JSON.stringify(args)) return 'args';

@@ -390,6 +390,248 @@ describe('orchestrator-connect script', { skip: SKIP_ON_WIN }, () => {
     assert.deepEqual(repaired.secrets.trace.env, { TRACE_MCP_PRESET: 'router' });
   });
 
+  it('--force updates preset/engine on a canonical enabled connector even with extra stored env', () => {
+    const seed = () =>
+      sandbox.writeState({
+        connectors: [
+          {
+            key: 'trace',
+            name: 'trace',
+            transport: 'stdio',
+            command: sandbox.tracePath,
+            args: ['serve'],
+            envKeys: ['TRACE_MCP_PRESET', 'TRACE_MCP_DATA_DIR'],
+            enabled: true,
+            status: 'connected',
+            tools: ['search'],
+          },
+        ],
+        calls: [],
+        secrets: {
+          trace: { env: { TRACE_MCP_PRESET: 'standard', TRACE_MCP_DATA_DIR: '/tmp/data' } },
+        },
+      });
+
+    // Without --force the extra stored env still blocks the update.
+    seed();
+    const refused = run(CONNECT, ['connect', '--preset', 'router', '--no-test', '--json'], sandbox);
+    assert.equal(refused.status, 1);
+    assert.match(refused.json.error, /refusing to replace/);
+    assert.deepEqual(sandbox.readState().secrets.trace.env, {
+      TRACE_MCP_PRESET: 'standard',
+      TRACE_MCP_DATA_DIR: '/tmp/data',
+    });
+
+    // With --force it actually replaces the connector and applies the preset.
+    seed();
+    const preset = run(
+      CONNECT,
+      ['connect', '--preset', 'router', '--no-test', '--force', '--json'],
+      sandbox,
+    );
+    assert.equal(preset.status, 0, preset.stderr);
+    assert.ok(preset.json.actions.some((a) => a.action === 'updated'));
+    let state = sandbox.readState();
+    assert.deepEqual(state.connectors[0].envKeys, ['TRACE_MCP_PRESET']);
+    assert.deepEqual(state.secrets.trace.env, { TRACE_MCP_PRESET: 'router' });
+    assert.equal(state.connectors[0].enabled, true);
+    assert.deepEqual(state.connectors[0].args, ['serve']);
+
+    seed();
+    const engine = run(
+      CONNECT,
+      ['connect', '--engine', 'ts', '--no-test', '--force', '--json'],
+      sandbox,
+    );
+    assert.equal(engine.status, 0, engine.stderr);
+    assert.ok(engine.json.actions.some((a) => a.action === 'updated'));
+    state = sandbox.readState();
+    assert.deepEqual(state.connectors[0].envKeys, ['TRACE_MCP_NO_RUST']);
+    assert.deepEqual(state.secrets.trace.env, { TRACE_MCP_NO_RUST: '1' });
+
+    // Dry-run --force plans the update instead of reporting success unchanged.
+    seed();
+    const dry = run(
+      CONNECT,
+      ['connect', '--preset', 'router', '--dry-run', '--force', '--json'],
+      sandbox,
+    );
+    assert.equal(dry.status, 0, dry.stderr);
+    assert.ok(dry.json.actions.some((a) => a.action === 'would-update'));
+    assert.deepEqual(sandbox.readState().secrets.trace.env, {
+      TRACE_MCP_PRESET: 'standard',
+      TRACE_MCP_DATA_DIR: '/tmp/data',
+    });
+  });
+
+  it('preserves project scope and custom display name when re-adding the connector', () => {
+    const seed = (connectors) => sandbox.writeState({ connectors, calls: [], secrets: {} });
+
+    // Explicit --preset update on a project-scoped, custom-named connector.
+    seed([
+      {
+        key: 'trace',
+        name: 'My Trace',
+        transport: 'stdio',
+        command: sandbox.tracePath,
+        args: ['serve'],
+        envKeys: ['TRACE_MCP_PRESET'],
+        enabled: true,
+        status: 'connected',
+        tools: ['search'],
+        projectId: 'proj-a',
+        projectIds: ['proj-a', 'proj-b'],
+      },
+    ]);
+    const updated = run(CONNECT, ['connect', '--preset', 'router', '--no-test', '--json'], sandbox);
+    assert.equal(updated.status, 0, updated.stderr);
+    let connector = sandbox.readState().connectors[0];
+    assert.equal(connector.name, 'My Trace');
+    assert.deepEqual(connector.projectIds, ['proj-a', 'proj-b']);
+    assert.equal(connector.command, sandbox.tracePath);
+    assert.deepEqual(connector.args, ['serve']);
+
+    // Explicit scope/name flags still override the preserved values.
+    seed([
+      {
+        key: 'trace',
+        name: 'My Trace',
+        transport: 'stdio',
+        command: sandbox.tracePath,
+        args: ['serve'],
+        envKeys: [],
+        enabled: true,
+        status: 'connected',
+        tools: ['search'],
+        excludedProjectIds: ['proj-x'],
+      },
+    ]);
+    const overridden = run(
+      CONNECT,
+      [
+        'connect',
+        '--preset',
+        'router',
+        '--project',
+        'proj-override',
+        '--name',
+        'Renamed',
+        '--no-test',
+        '--json',
+      ],
+      sandbox,
+    );
+    assert.equal(overridden.status, 0, overridden.stderr);
+    connector = sandbox.readState().connectors[0];
+    assert.equal(connector.name, 'Renamed');
+    assert.deepEqual(connector.projectIds, ['proj-override']);
+    assert.equal(connector.excludedProjectIds, undefined);
+
+    // Exclude-project scope survives a preset re-add.
+    seed([
+      {
+        key: 'trace',
+        name: 'trace',
+        transport: 'stdio',
+        command: sandbox.tracePath,
+        args: ['serve'],
+        envKeys: [],
+        enabled: true,
+        status: 'connected',
+        tools: ['search'],
+        excludedProjectIds: ['proj-skip'],
+      },
+    ]);
+    const excluded = run(
+      CONNECT,
+      ['connect', '--preset', 'router', '--no-test', '--json'],
+      sandbox,
+    );
+    assert.equal(excluded.status, 0, excluded.stderr);
+    assert.deepEqual(sandbox.readState().connectors[0].excludedProjectIds, ['proj-skip']);
+
+    // Drift repair (needAdd path) preserves scope/name too.
+    seed([
+      {
+        key: 'trace',
+        name: 'Scoped Trace',
+        transport: 'stdio',
+        command: '/drifted',
+        args: ['serve'],
+        envKeys: [],
+        enabled: true,
+        status: 'unreachable',
+        tools: [],
+        projectId: 'proj-drift',
+      },
+    ]);
+    const repaired = run(CONNECT, ['connect', '--no-test', '--json'], sandbox);
+    assert.equal(repaired.status, 0, repaired.stderr);
+    connector = sandbox.readState().connectors[0];
+    assert.equal(connector.command, sandbox.tracePath);
+    assert.equal(connector.name, 'Scoped Trace');
+    assert.deepEqual(connector.projectIds, ['proj-drift']);
+
+    // Legacy migration preserves the legacy connector's scope/name.
+    seed([
+      {
+        key: 'trace-mcp',
+        name: 'Legacy Trace',
+        transport: 'stdio',
+        command: '/old',
+        args: ['serve'],
+        envKeys: [],
+        enabled: true,
+        status: 'unreachable',
+        tools: [],
+        projectIds: ['proj-legacy'],
+      },
+    ]);
+    const migrated = run(CONNECT, ['connect', '--no-test', '--json'], sandbox);
+    assert.equal(migrated.status, 0, migrated.stderr);
+    const migratedConnector = sandbox.readState().connectors.find((c) => c.key === 'trace');
+    assert.equal(migratedConnector.name, 'Legacy Trace');
+    assert.deepEqual(migratedConnector.projectIds, ['proj-legacy']);
+  });
+
+  it('applies --preset/--engine when the connector is disabled', () => {
+    const seed = (envKeys, env) =>
+      sandbox.writeState({
+        connectors: [
+          {
+            key: 'trace',
+            name: 'trace',
+            transport: 'stdio',
+            command: sandbox.tracePath,
+            args: ['serve'],
+            envKeys,
+            enabled: false,
+            status: 'connected',
+            tools: ['search'],
+          },
+        ],
+        calls: [],
+        secrets: { trace: { env } },
+      });
+
+    seed(['TRACE_MCP_PRESET'], { TRACE_MCP_PRESET: 'standard' });
+    const preset = run(CONNECT, ['connect', '--preset', 'router', '--no-test', '--json'], sandbox);
+    assert.equal(preset.status, 0, preset.stderr);
+    assert.ok(preset.json.actions.some((a) => a.action === 'updated'));
+    let state = sandbox.readState();
+    assert.equal(state.connectors[0].enabled, true);
+    assert.deepEqual(state.connectors[0].envKeys, ['TRACE_MCP_PRESET']);
+    assert.deepEqual(state.secrets.trace.env, { TRACE_MCP_PRESET: 'router' });
+
+    seed([], {});
+    const engine = run(CONNECT, ['connect', '--engine', 'ts', '--no-test', '--json'], sandbox);
+    assert.equal(engine.status, 0, engine.stderr);
+    state = sandbox.readState();
+    assert.equal(state.connectors[0].enabled, true);
+    assert.deepEqual(state.connectors[0].envKeys, ['TRACE_MCP_NO_RUST']);
+    assert.deepEqual(state.secrets.trace.env, { TRACE_MCP_NO_RUST: '1' });
+  });
+
   it('migrates legacy trace-mcp and disconnects idempotently', () => {
     sandbox.writeState({
       connectors: [
@@ -522,15 +764,37 @@ describe('orchestrator-skill script', { skip: SKIP_ON_WIN }, () => {
 
     // A foreign folder with different content is skipped unless --force.
     fs.writeFileSync(path.join(target, 'SKILL.md'), 'foreign content');
+    fs.writeFileSync(path.join(target, 'stale-notes.md'), 'leftover');
+    fs.mkdirSync(path.join(target, 'references'), { recursive: true });
+    fs.writeFileSync(path.join(target, 'references', 'old.md'), 'old reference');
     fs.rmSync(path.join(target, '.trace-mcp-managed'));
     const foreign = run(SKILL, ['install', '--json'], sandbox);
     assert.equal(foreign.status, 1);
     assert.equal(foreign.json.targets[0].action, 'skipped-foreign');
     assert.equal(fs.readFileSync(path.join(target, 'SKILL.md'), 'utf8'), 'foreign content');
 
+    // --force replaces the whole folder (no merge), so stale files are gone
+    // and a second --force converges to already_installed.
     const restored = run(SKILL, ['install', '--force', '--json'], sandbox);
     assert.equal(restored.status, 0, restored.stderr);
     assert.equal(restored.json.targets[0].action, 'updated');
+    assert.equal(fs.existsSync(path.join(target, 'stale-notes.md')), false);
+    assert.equal(fs.existsSync(path.join(target, 'references', 'old.md')), false);
+    assert.match(fs.readFileSync(path.join(target, 'SKILL.md'), 'utf8'), /trace/);
+    const converged = run(SKILL, ['install', '--json'], sandbox);
+    assert.equal(converged.status, 0, converged.stderr);
+    assert.equal(converged.json.targets[0].action, 'already_installed');
+    assert.equal(run(SKILL, ['status', '--json'], sandbox).json.summary.allInstalled, true);
+
+    // An owned folder that gained an extra file is repaired by a plain install.
+    fs.writeFileSync(path.join(target, 'stray.txt'), 'extra');
+    const outdated = run(SKILL, ['status', '--json'], sandbox);
+    assert.equal(outdated.json.statuses[0].status, 'outdated');
+    const repaired = run(SKILL, ['install', '--json'], sandbox);
+    assert.equal(repaired.status, 0, repaired.stderr);
+    assert.equal(repaired.json.targets[0].action, 'updated');
+    assert.equal(fs.existsSync(path.join(target, 'stray.txt')), false);
+    assert.equal(run(SKILL, ['status', '--json'], sandbox).json.summary.allInstalled, true);
 
     const uninstalled = run(SKILL, ['uninstall', '--json'], sandbox);
     assert.equal(uninstalled.status, 0, uninstalled.stderr);
