@@ -129,8 +129,6 @@ fn daemon_rest_contract_gate_passes_on_committed_goldens() {
         "journal.stats.fixed_window",
         "services.update.group",
         "subprojects.add.validation",
-        // /debug/memory (needs the SSE teardown wait so sseConnections is 0).
-        "debug.memory",
         // Project analysis routes at golden parity.
         "graph.default",
         "graph.project_merged",
@@ -151,7 +149,7 @@ fn daemon_rest_contract_gate_passes_on_committed_goldens() {
     // Rust their entries may move from expected_missing to matched/expected_gap;
     // golden statuses stay fixed.
     assert!(report.counts.matched >= 30);
-    assert!(report.counts.expected_gap <= 11);
+    assert!(report.counts.expected_gap <= 12);
     for (id, golden_status) in [
         ("config.settings.get", 200),
         ("stats.reindex.summary", 200),
@@ -218,6 +216,33 @@ fn daemon_rest_contract_gate_passes_on_committed_goldens() {
         }
         "matched" => {}
         other => panic!("unexpected core.projects.remove.second status {other}"),
+    }
+
+    // /debug/memory stays at golden parity on RSS/heap/caches; the Rust
+    // daemon's additive `process.footprint` diagnostic is the documented gap.
+    // (needs the SSE teardown wait so sseConnections is 0).
+    let memory = outcome(&report.routes, "debug.memory");
+    match memory.status.as_str() {
+        "expected_gap" => {
+            assert!(memory
+                .diffs
+                .iter()
+                .all(|diff| diff.path == "/process/footprint"));
+            assert!(
+                memory
+                    .gap_note
+                    .as_deref()
+                    .unwrap_or_default()
+                    .contains("footprint"),
+                "{:?}",
+                memory.gap_note
+            );
+        }
+        "matched" => {}
+        other => panic!(
+            "unexpected debug.memory status {other}: {:?}",
+            memory.reasons
+        ),
     }
 
     // Projects extras topology gap: Rust reads topology.db but does not create
