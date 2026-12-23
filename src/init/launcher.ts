@@ -107,6 +107,32 @@ function sha256FileHex(file: string): string {
   return createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 }
 
+/** Header line every shim (and native Windows delegator) we ship carries. */
+const LAUNCHER_HEADER_RE = /trace-mcp-launcher v[0-9]+\.[0-9]+\.[0-9]+/;
+
+/** Bounded read of the first 256 bytes for our launcher header marker. */
+function hasLauncherHeader(file: string): boolean {
+  try {
+    const fd = fs.openSync(file, 'r');
+    try {
+      const buf = Buffer.alloc(256);
+      fs.readSync(fd, buf, 0, 256, 0);
+      return LAUNCHER_HEADER_RE.test(buf.toString('utf-8'));
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return false;
+  }
+}
+
+/** Normalized path compare, case-insensitive on Windows. */
+function samePath(a: string, b: string): boolean {
+  const na = path.resolve(a);
+  const nb = path.resolve(b);
+  return IS_WINDOWS ? na.toLowerCase() === nb.toLowerCase() : na === nb;
+}
+
 export function readLauncherOwnership(): LauncherOwnership | null {
   try {
     const parsed = JSON.parse(fs.readFileSync(getLauncherSidecarPath(), 'utf-8'));
@@ -146,17 +172,26 @@ export function nativeTargetLabel(): string {
 export function isNativeLauncherFile(file: string): boolean {
   const sidecar = readLauncherOwnership();
   if (!sidecar) return false;
-  const candidates = [file];
-  if (IS_WINDOWS) {
-    candidates.unshift(path.join(path.dirname(file), 'trace-mcp-launcher.exe'));
+  try {
+    if (sha256FileHex(file) === sidecar.sha256) return true;
+  } catch {
+    /* unreadable/missing — not the native binary */
   }
-  return candidates.some((candidate) => {
+  if (IS_WINDOWS) {
+    // The sidecar hashes `trace-mcp-launcher.exe`; only the canonical
+    // `trace.cmd` delegator beside it may borrow that hash. A foreign file
+    // elsewhere (including a legacy path) is not native-owned.
+    const canonical = getLauncherPath();
+    if (!samePath(file, canonical)) return false;
+    if (!hasLauncherHeader(file)) return false;
     try {
-      return sha256FileHex(candidate) === sidecar.sha256;
+      const exe = path.join(path.dirname(canonical), 'trace-mcp-launcher.exe');
+      return sha256FileHex(exe) === sidecar.sha256;
     } catch {
       return false;
     }
-  });
+  }
+  return false;
 }
 
 function isUsableNativeSource(file: string): boolean {
@@ -659,24 +694,9 @@ export interface InstallLauncherOpts {
   force?: boolean;
 }
 
-/** Header line every shim we ship carries — `# trace-mcp-launcher v0.4.0`. */
-const LAUNCHER_HEADER_RE = /trace-mcp-launcher v[0-9]+\.[0-9]+\.[0-9]+/;
-
 /** True only for a shim this project wrote, so we never clobber a user's file. */
 export function isOwnedShim(file: string): boolean {
-  if (isNativeLauncherFile(file)) return true;
-  try {
-    const fd = fs.openSync(file, 'r');
-    try {
-      const buf = Buffer.alloc(256);
-      fs.readSync(fd, buf, 0, 256, 0);
-      return LAUNCHER_HEADER_RE.test(buf.toString('utf-8'));
-    } finally {
-      fs.closeSync(fd);
-    }
-  } catch {
-    return false;
-  }
+  return isNativeLauncherFile(file) || hasLauncherHeader(file);
 }
 
 /**

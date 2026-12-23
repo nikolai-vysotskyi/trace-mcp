@@ -365,6 +365,8 @@ describe.skipIf(!LABEL)('postinstall Rust engine selection', () => {
 
     const { raw, log } = run();
     expect(log).toMatch(/refusing to replace unowned launcher/);
+    expect(log).toMatch(/left foreign launcher untouched/);
+    expect(log).not.toMatch(/installed .*bin[\\/]trace/);
     expect(fs.readFileSync(dest, 'utf-8')).toBe(foreignBody);
     expect(fs.existsSync(path.join(binDir, '.trace-mcp-launcher.json'))).toBe(false);
     expect(fs.existsSync(path.join(binDir, 'trace-mcp-launcher.ps1'))).toBe(false);

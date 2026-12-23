@@ -126,6 +126,50 @@ describe('native trace-mcp-launcher install', () => {
     expect(readLauncherOwnership()?.version).toBe(NATIVE_LAUNCHER_VERSION);
   });
 
+  it.runIf(IS_WIN)(
+    'does not let foreign files borrow the canonical exe sidecar hash, and accepts the canonical delegator',
+    () => {
+      const dest = getLauncherPath();
+      const binDir = path.dirname(dest);
+      fs.mkdirSync(binDir, { recursive: true });
+      const exe = path.join(binDir, 'trace-mcp-launcher.exe');
+      fs.writeFileSync(exe, FAKE_BINARY);
+      fs.writeFileSync(
+        getLauncherSidecarPath(),
+        JSON.stringify({
+          schema: 1,
+          kind: 'trace-mcp-launcher',
+          version: NATIVE_LAUNCHER_VERSION,
+          target: 'win32-x64',
+          sha256: sha256(FAKE_BINARY),
+          installedAt: '2026-12-23T00:00:00Z',
+        }),
+      );
+
+      const foreignBody = '@echo off\r\necho user wrapper\r\n';
+      fs.writeFileSync(dest, foreignBody);
+      expect(isOwnedShim(dest)).toBe(false);
+      expect(checkLauncherFile(dest).status).toBe('foreign');
+      process.env.TRACE_MCP_LAUNCHER_BIN = source;
+      const refused = installLauncher({});
+      expect(refused.action).toBe('skipped');
+      expect(fs.readFileSync(dest, 'utf-8')).toBe(foreignBody);
+
+      // A foreign file elsewhere in the same directory is not native-owned.
+      const foreignOther = path.join(binDir, 'user-wrapper.cmd');
+      fs.writeFileSync(foreignOther, foreignBody);
+      expect(isOwnedShim(foreignOther)).toBe(false);
+      expect(checkLauncherFile(foreignOther).status).toBe('foreign');
+
+      // Our canonical delegating `trace.cmd` beside the matching exe is.
+      fs.writeFileSync(
+        dest,
+        `@echo off\r\nREM trace-mcp-launcher v${NATIVE_LAUNCHER_VERSION} compatibility shim\r\n"${exe}" %*\r\n`,
+      );
+      expect(isOwnedShim(dest)).toBe(true);
+    },
+  );
+
   it.skipIf(IS_WIN)('refuses to replace a foreign file at the canonical path', () => {
     const dest = getLauncherPath();
     fs.mkdirSync(path.dirname(dest), { recursive: true });

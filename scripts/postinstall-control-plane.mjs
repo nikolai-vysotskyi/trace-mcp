@@ -512,17 +512,39 @@ function resolveEngineSelection(raw = readLauncherEnvRaw(), version = readPackag
   };
 }
 
+/** Header line every shim we ship carries. Mirrors src/init/launcher.ts. */
+const LAUNCHER_HEADER_RE = /trace-mcp-launcher v[0-9]+\.[0-9]+\.[0-9]+/;
+
+/** Bounded read of the first 256 bytes for our launcher header marker. */
+function hasLauncherHeader(file) {
+  try {
+    const fd = fs.openSync(file, 'r');
+    try {
+      const buf = Buffer.alloc(256);
+      fs.readSync(fd, buf, 0, 256, 0);
+      return LAUNCHER_HEADER_RE.test(buf.toString('utf-8'));
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return false;
+  }
+}
+
+/** Normalized path compare, case-insensitive on Windows. */
+function samePath(a, b) {
+  const na = path.resolve(a);
+  const nb = path.resolve(b);
+  return IS_WINDOWS ? na.toLowerCase() === nb.toLowerCase() : na === nb;
+}
+
 function isNativeOwnedLauncher(destPath) {
   try {
     const dir = path.dirname(destPath);
     const sidecarPath = path.join(dir, '.trace-mcp-launcher.json');
     const sidecar = JSON.parse(fs.readFileSync(sidecarPath, 'utf-8'));
     if (sidecar?.kind !== 'trace-mcp-launcher' || typeof sidecar.sha256 !== 'string') return false;
-    // On Windows the sidecar hashes `trace-mcp-launcher.exe` while the
-    // canonical file is the delegating `trace.cmd` beside it.
-    const candidates = [destPath];
-    if (IS_WINDOWS) candidates.unshift(path.join(dir, 'trace-mcp-launcher.exe'));
-    return candidates.some((candidate) => {
+    const matches = (candidate) => {
       try {
         return (
           createHash('sha256').update(fs.readFileSync(candidate)).digest('hex') === sidecar.sha256
@@ -530,7 +552,17 @@ function isNativeOwnedLauncher(destPath) {
       } catch {
         return false;
       }
-    });
+    };
+    if (matches(destPath)) return true;
+    if (IS_WINDOWS) {
+      // The sidecar hashes `trace-mcp-launcher.exe`; only the canonical
+      // `trace.cmd` delegator beside it may borrow that hash. A foreign file
+      // elsewhere (including a legacy path) is not native-owned.
+      const canonical = path.join(LAUNCHER_DIR, 'trace.cmd');
+      if (!samePath(destPath, canonical) || !hasLauncherHeader(destPath)) return false;
+      return matches(path.join(dir, 'trace-mcp-launcher.exe'));
+    }
+    return false;
   } catch {
     return false;
   }
@@ -712,13 +744,13 @@ function installLauncherShim(selection = resolveEngineSelection(readLauncherEnvR
     if (selection.launcher) {
       // Whether it installed or refused a foreign file, never fall through to
       // the shell-shim artifact loop — that would clobber the user's file.
-      installNativeLauncher(selection.launcher, primaryDest);
-      return;
+      // The boolean tells main whether a launcher we own is in place.
+      return installNativeLauncher(selection.launcher, primaryDest);
     } else if (isNativeOwnedLauncher(primaryDest)) {
       // No native binary in this package (e.g. an older platform package):
       // keep the verified native launcher already installed while active.
       log('shim', `preserving native launcher at ${primaryDest}`);
-      return;
+      return true;
     }
   }
   for (const a of artifacts) {
@@ -740,10 +772,8 @@ function installLauncherShim(selection = resolveEngineSelection(readLauncherEnvR
     fs.renameSync(tmp, destPath);
     if (!IS_WINDOWS) fs.chmodSync(destPath, 0o755);
   }
+  return true;
 }
-
-/** Header line every shim we ship carries. Mirrors src/init/launcher.ts. */
-const LAUNCHER_HEADER_RE = /trace-mcp-launcher v[0-9]+\.[0-9]+\.[0-9]+/;
 
 /**
  * True only for a shim this project wrote, so we never clobber a user's file.
@@ -751,19 +781,7 @@ const LAUNCHER_HEADER_RE = /trace-mcp-launcher v[0-9]+\.[0-9]+\.[0-9]+/;
  * this path is not ours to load into memory whole.
  */
 function isOwnedShim(file) {
-  if (isNativeOwnedLauncher(file)) return true;
-  try {
-    const fd = fs.openSync(file, 'r');
-    try {
-      const buf = Buffer.alloc(256);
-      fs.readSync(fd, buf, 0, 256, 0);
-      return LAUNCHER_HEADER_RE.test(buf.toString('utf-8'));
-    } finally {
-      fs.closeSync(fd);
-    }
-  } catch {
-    return false;
-  }
+  return isNativeOwnedLauncher(file) || hasLauncherHeader(file);
 }
 
 /**
@@ -1209,10 +1227,15 @@ function main() {
 
   let shimPath = '';
   try {
-    installLauncherShim(engineSelection);
-    shimPath = path.join(LAUNCHER_DIR, IS_WINDOWS ? 'trace.cmd' : 'trace');
-    log('shim', `installed ${shimPath}`);
-    installLegacyBinCompat(shimPath);
+    if (installLauncherShim(engineSelection)) {
+      shimPath = path.join(LAUNCHER_DIR, IS_WINDOWS ? 'trace.cmd' : 'trace');
+      log('shim', `installed ${shimPath}`);
+      installLegacyBinCompat(shimPath);
+    } else {
+      // A foreign file sits at the canonical path and was left untouched:
+      // don't point the legacy delegator or launchd at it.
+      log('shim', 'left foreign launcher untouched; skipping legacy/launchd setup');
+    }
   } catch (err) {
     log('shim', `failed: ${err.message || err}`);
   }

@@ -241,10 +241,33 @@ function sha256HexFile(file: string): string {
   return createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 }
 
+/** Bounded read of the first 256 bytes for our launcher header marker. */
+function hasLauncherHeader(file: string): boolean {
+  try {
+    const fd = fs.openSync(file, 'r');
+    try {
+      const buf = Buffer.alloc(256);
+      fs.readSync(fd, buf, 0, 256, 0);
+      return LAUNCHER_HEADER_RE.test(buf.toString('utf-8'));
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return false;
+  }
+}
+
+/** Normalized path compare, case-insensitive on Windows. */
+function samePath(a: string, b: string): boolean {
+  const na = path.resolve(a);
+  const nb = path.resolve(b);
+  return IS_WINDOWS ? na.toLowerCase() === nb.toLowerCase() : na === nb;
+}
+
 /**
- * True when `file` is the native launcher (or, on Windows, the delegating
- * `trace.cmd` beside `trace-mcp-launcher.exe`) whose bytes match the
- * ownership sidecar in the same directory.
+ * True when `file` is the native launcher binary, or (on Windows) the
+ * canonical `trace.cmd` delegator beside a `trace-mcp-launcher.exe` matching
+ * the ownership sidecar. Other files never borrow the exe's hash.
  */
 function isNativeLauncherFile(file: string): boolean {
   try {
@@ -255,15 +278,17 @@ function isNativeLauncherFile(file: string): boolean {
     if (sidecar?.kind !== 'trace-mcp-launcher' || typeof sidecar.sha256 !== 'string') {
       return false;
     }
-    const candidates = [file];
-    if (IS_WINDOWS) candidates.unshift(path.join(dir, 'trace-mcp-launcher.exe'));
-    return candidates.some((candidate) => {
-      try {
-        return sha256HexFile(candidate) === sidecar.sha256;
-      } catch {
-        return false;
-      }
-    });
+    try {
+      if (sha256HexFile(file) === sidecar.sha256) return true;
+    } catch {
+      /* unreadable/missing — not the native binary */
+    }
+    if (IS_WINDOWS) {
+      const canonical = path.join(getLauncherDir(), 'bin', SHIM_NAMES[0]);
+      if (!samePath(file, canonical) || !hasLauncherHeader(file)) return false;
+      return sha256HexFile(path.join(dir, 'trace-mcp-launcher.exe')) === sidecar.sha256;
+    }
+    return false;
   } catch {
     return false;
   }
