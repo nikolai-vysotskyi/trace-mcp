@@ -30,7 +30,18 @@ import { resolvePreset } from '../tools/project/presets.js';
 export function toJsonSchemaOrUndefined(schema: unknown): unknown {
   if (!schema) return undefined;
   try {
-    return z.toJSONSchema(schema as z.ZodType);
+    const json = z.toJSONSchema(schema as z.ZodType) as unknown;
+    // The daemon schema shim strips `$schema` from `tools/list` frames; strip
+    // it here too so a schema returned inline by `load_tools` is byte-for-byte
+    // the same document the client gets from `tools/list`. `$schema` is purely
+    // informational and costs tokens on every load. Never mutate the source
+    // output's prototype — a shallow copy keeps this safe for any shape.
+    if (json !== null && typeof json === 'object' && !Array.isArray(json)) {
+      const copy = { ...(json as Record<string, unknown>) };
+      delete copy.$schema;
+      return copy;
+    }
+    return json;
   } catch {
     return undefined;
   }
@@ -73,7 +84,11 @@ export function expandLoadRequest(
       names.add(`preset:${request.preset}`);
     }
   }
-  return [...names];
+  // Sorted so the same request produces the same order on both the local
+  // server and the daemon proxy path (and the prefix stays stable across
+  // repeated calls). Discovery `deferred_tools` order is left untouched — it
+  // mirrors the registration order the Rust contract pins.
+  return [...names].sort();
 }
 
 /**
@@ -97,6 +112,11 @@ export function planToolLoad(
     else if (known.isDeferred(name)) plan.load.push(name);
     else plan.unknown.push(name);
   }
+  // Deterministic bucket order regardless of request order.
+  plan.load.sort();
+  plan.alreadyLoaded.sort();
+  plan.unknown.sort();
+  plan.blocked.sort();
   return plan;
 }
 
