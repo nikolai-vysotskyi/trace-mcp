@@ -553,6 +553,56 @@ mod tests {
     }
 
     #[test]
+    fn resolver_context_parallel_batches_match_sequential() {
+        use rayon::prelude::*;
+
+        let set = files(&[
+            "web/src/util.ts",
+            "web/src/spec.test.ts",
+            "app/Models/User.php",
+            "app/views.py",
+            "internal/handler/users.go",
+        ]);
+        let ts = TsConfig {
+            base_url: Some("web/src".into()),
+            paths: vec![("@/*".into(), vec!["web/src/*".into()])],
+        };
+        let php = PhpResolver {
+            psr4: vec![Psr4Prefix {
+                prefix: "App\\".into(),
+                dirs: vec!["app".into()],
+            }],
+            classmap: Default::default(),
+        };
+        let go = GoResolver {
+            module_path: Some("example.com/app".into()),
+        };
+        let context = ResolverContext::new(&set, &ts, &php, &go);
+        let cases = [
+            ("web/src/main.ts", Some("typescript"), "@/util"),
+            ("web/src/main.ts", Some("typescript"), "./util"),
+            ("app/Models/User.php", Some("php"), "App\\Models\\User"),
+            ("app/views.py", Some("python"), "app.views"),
+            (
+                "cmd/main.go",
+                Some("go"),
+                "example.com/app/internal/handler",
+            ),
+            ("web/src/main.ts", Some("typescript"), "react"),
+        ];
+        let queries: Vec<_> = (0..64).flat_map(|_| cases.iter().copied()).collect();
+        let sequential: Vec<Option<String>> = queries
+            .iter()
+            .map(|(from, language, specifier)| context.resolve_import(from, *language, specifier))
+            .collect();
+        let parallel: Vec<Option<String>> = queries
+            .par_iter()
+            .map(|(from, language, specifier)| context.resolve_import(from, *language, specifier))
+            .collect();
+        assert_eq!(parallel, sequential);
+    }
+
+    #[test]
     fn resolver_context_is_send_sync_and_shared_across_threads() {
         fn assert_send_sync<T: Send + Sync>() {}
         assert_send_sync::<ResolverContext<'static>>();
