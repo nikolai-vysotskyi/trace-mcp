@@ -17,6 +17,7 @@ import type { Store } from '../db/store.js';
 import type { DecisionRow, DecisionStore, DecisionType } from './decision-store.js';
 import { curateDecisionRows } from './decision-curation.js';
 import { verifyDecisions } from './decision-verification.js';
+import { computeHeat } from './heat.js';
 
 // ════════════════════════════════════════════════════════════════════════
 // TYPES
@@ -328,6 +329,26 @@ export function assembleWakeUpSplit(
   const recentLimit = Math.min(opts.maxRecent ?? SPLIT_LIMITS.recent, 30);
   const heatEnabled = opts.heatEnabled === true;
   const heatNow = new Date();
+  const heatParams = {
+    now: heatNow,
+    halfLifeDays: opts.heatHalfLifeDays,
+    freshnessDays: opts.heatFreshnessDays,
+  };
+  // Explicit heat ordering for dynamic regions when heat is enabled. Uses the
+  // caller's configured half-life / freshness via `computeHeat`, so a heavily
+  // recalled row can outrank a fresh row and time decay is actually applied.
+  const byHeatDesc = (a: DecisionRow, b: DecisionRow): number => {
+    const ha = computeHeat(
+      { hit_count: a.hit_count ?? 0, last_hit_at: a.last_hit_at, created_at: a.created_at },
+      heatParams,
+    );
+    const hb = computeHeat(
+      { hit_count: b.hit_count ?? 0, last_hit_at: b.last_hit_at, created_at: b.created_at },
+      heatParams,
+    );
+    if (hb !== ha) return hb - ha;
+    return a.valid_from < b.valid_from ? 1 : a.valid_from > b.valid_from ? -1 : 0;
+  };
 
   // Stable: conventions + architecture (high-signal, slow-moving).
   const conventionRows = decisionStore.queryDecisions({
@@ -391,21 +412,25 @@ export function assembleWakeUpSplit(
       inProgressRows.push(r);
     }
   }
-  // Curation (dedupe/stale/contradiction/noise) before capping. When heat is
-  // enabled, dynamic regions surface by recall heat (DESC); otherwise
-  // confidence/freshness with recency tie-break (preserves prior ordering for
-  // same-quality manual rows).
+  // Curation (dedupe/stale/contradiction/noise) first, then dynamic ordering
+  // and cap. When heat is enabled, dynamic regions surface by computed recall
+  // heat (DESC, honouring half-life/freshness) so a hot recalled row is not
+  // buried by provenance; otherwise composite confidence/freshness ordering
+  // with recency tie-break (preserves prior ordering for manual rows).
   const inProgressCurated = curateDecisionRows(inProgressRows, {
     now: heatNow,
     projectRoot,
-    maxItems: SPLIT_LIMITS.in_progress,
+    maxItems: inProgressRows.length,
     dropDuplicates: true,
     dropStale: true,
     resolveContradictions: true,
     useHeat: heatEnabled,
     checkLinks: true,
   }).rows;
-  const inProgressCapped = inProgressCurated.slice(0, SPLIT_LIMITS.in_progress);
+  const inProgressOrdered = heatEnabled
+    ? [...inProgressCurated].sort(byHeatDesc)
+    : inProgressCurated;
+  const inProgressCapped = inProgressOrdered.slice(0, SPLIT_LIMITS.in_progress);
   const in_progress = inProgressCapped.map(compactDecision);
 
   // Recent now excludes both stable and in_progress IDs so each decision
@@ -432,7 +457,7 @@ export function assembleWakeUpSplit(
   const recentCurated = curateDecisionRows(verifiedRecentCandidates, {
     now: heatNow,
     projectRoot,
-    maxItems: recentLimit,
+    maxItems: verifiedRecentCandidates.length,
     dropDuplicates: true,
     dropStale: true,
     resolveContradictions: true,
@@ -440,7 +465,8 @@ export function assembleWakeUpSplit(
     rankByProvenance: true,
     checkLinks: true,
   }).rows;
-  const recent_decisions: WakeUpDecisionEntry[] = recentCurated
+  const recentOrdered = heatEnabled ? [...recentCurated].sort(byHeatDesc) : recentCurated;
+  const recent_decisions: WakeUpDecisionEntry[] = recentOrdered
     .slice(0, recentLimit)
     .map(compactDecision);
 
