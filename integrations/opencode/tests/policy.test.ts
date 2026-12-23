@@ -1,0 +1,215 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import {
+  canonicalMarkerKey,
+  classifyBash,
+  extractConsultedFiles,
+  extractPromptText,
+  isCodePath,
+  isNonCodePath,
+  isSensitiveEnvPath,
+  isSensitiveEnvToken,
+  looksLikeRelationshipQuestion,
+  matchTraceTool,
+  mentionsSensitiveEnv,
+  normalizeToolName,
+  splitShellTokens,
+  toProjectRelative,
+} from '../plugin/lib/policy.ts';
+
+describe('matchTraceTool', () => {
+  it('matches bare, server-prefixed and mcp-prefixed trace tool names', () => {
+    for (const name of [
+      'search',
+      'get_outline',
+      'trace_search',
+      'trace_get_outline',
+      'trace-mcp_search',
+      'trace-mcp:get_symbol',
+      'mcp__trace__find_usages',
+      'TRACE_GET_OUTLINE',
+    ]) {
+      const res = matchTraceTool(name);
+      assert.equal(res.matched, true, `${name} should match`);
+      assert.ok(res.bare);
+    }
+  });
+
+  it('does not match native tools or unrelated MCP tools', () => {
+    for (const name of [
+      'read',
+      'grep',
+      'glob',
+      'bash',
+      'edit',
+      'write',
+      'other_search',
+      'github_search',
+    ]) {
+      assert.equal(matchTraceTool(name).matched, false, `${name} should not match`);
+    }
+  });
+
+  it('respects custom server names', () => {
+    assert.equal(matchTraceTool('trace-mcp_search').matched, true);
+    assert.equal(matchTraceTool('codesearch_search', ['codesearch']).matched, true);
+    assert.equal(matchTraceTool('trace_search', ['codesearch']).matched, false);
+  });
+
+  it('normalizes names', () => {
+    assert.equal(normalizeToolName('  Read_FILE '), 'read_file');
+  });
+});
+
+describe('path classification', () => {
+  it('detects sensitive env files but allows templates', () => {
+    assert.equal(isSensitiveEnvPath('.env'), true);
+    assert.equal(isSensitiveEnvPath('apps/api/.env.local'), true);
+    assert.equal(isSensitiveEnvPath('.env.production'), true);
+    assert.equal(isSensitiveEnvPath('.env.example'), false);
+    assert.equal(isSensitiveEnvPath('.env.sample'), false);
+    assert.equal(isSensitiveEnvPath('config/env.ts'), false);
+  });
+
+  it('classifies code and non-code extensions', () => {
+    assert.equal(isCodePath('src/a.ts'), true);
+    assert.equal(isCodePath('app/Http/Controllers/UserController.php'), true);
+    assert.equal(isCodePath('resources/js/App.vue'), true);
+    assert.equal(isCodePath('README.md'), false);
+    assert.equal(isNonCodePath('README.md'), true);
+    assert.equal(isNonCodePath('config.yaml'), true);
+    assert.equal(isNonCodePath('src/a.ts'), false);
+  });
+
+  it('computes project-relative paths and canonical marker keys', () => {
+    assert.equal(toProjectRelative('/repo/src/a.ts', '/repo'), 'src/a.ts');
+    assert.equal(toProjectRelative('./src/a.ts', '/repo'), 'src/a.ts');
+    assert.equal(canonicalMarkerKey('/repo/src/a.ts', '/repo'), 'src/a.ts');
+    assert.equal(canonicalMarkerKey('./src/a.ts', '/repo'), 'src/a.ts');
+    assert.equal(canonicalMarkerKey('repo/src/a.ts', '/repo'), 'src/a.ts');
+  });
+});
+
+describe('looksLikeRelationshipQuestion', () => {
+  it('matches relationship shapes in EN and RU', () => {
+    assert.equal(looksLikeRelationshipQuestion('who calls parseConfig?'), true);
+    assert.equal(looksLikeRelationshipQuestion('what breaks if I change parseConfig'), true);
+    assert.equal(looksLikeRelationshipQuestion('which tests cover the auth flow'), true);
+    assert.equal(looksLikeRelationshipQuestion('all usages of getSymbol'), true);
+    assert.equal(looksLikeRelationshipQuestion('кто вызывает parseConfig'), true);
+    assert.equal(looksLikeRelationshipQuestion('какие тесты покрывают auth'), true);
+  });
+
+  it('does not match ordinary prompts', () => {
+    assert.equal(looksLikeRelationshipQuestion('add a button to the settings page'), false);
+    assert.equal(looksLikeRelationshipQuestion('fix the failing build'), false);
+  });
+});
+
+describe('classifyBash', () => {
+  it('flags code exploration commands', () => {
+    assert.equal(classifyBash('grep -rn foo src/').violation, 'grep-cat');
+    assert.equal(classifyBash('cat src/app.ts').violation, 'grep-cat');
+    assert.equal(classifyBash('rg "handler" src').violation, 'grep-cat');
+    assert.equal(classifyBash('ls src').violation, 'ls-find');
+    assert.equal(classifyBash('find src -name "*.ts"').violation, 'ls-find');
+    assert.equal(classifyBash('git show HEAD:src/app.ts').violation, 'git-show');
+    assert.equal(classifyBash('git blame src/app.ts').violation, 'git-show');
+    assert.equal(classifyBash('git log -p -- src/app.ts').violation, 'git-log-p');
+    assert.equal(classifyBash('git diff src/app.ts').violation, 'git-diff');
+    assert.equal(classifyBash('cat .env').violation, 'env');
+    assert.equal(classifyBash('sed -n 1,20p src/app.ts').violation, 'grep-cat');
+    assert.equal(classifyBash('ast-grep --pattern "foo" src').violation, 'ast-grep');
+  });
+
+  it('allows builds, tests, git status, non-code files and safe roots', () => {
+    for (const cmd of [
+      'npm test',
+      'pnpm build',
+      'git status',
+      'git log --oneline -5',
+      'git diff --stat',
+      'cat README.md',
+      'cat .env.example',
+      'grep -rn foo README.md',
+      'ls',
+      'ls .',
+      'ls /tmp',
+      'cat package.json',
+      'node --test tests/a.test.ts',
+      'rg foo node_modules/',
+    ]) {
+      assert.equal(classifyBash(cmd).violation, null, `${cmd} should be allowed`);
+    }
+  });
+
+  it('extracts path-looking tokens', () => {
+    assert.deepEqual(classifyBash('cat src/a.ts src/b.ts').files, ['src/a.ts', 'src/b.ts']);
+  });
+
+  it('detects .env access per shell token with trailing args, pipes and redirects', () => {
+    assert.deepEqual(splitShellTokens('cat .env && echo done'), ['cat', '.env', 'echo', 'done']);
+    assert.equal(isSensitiveEnvToken('.env.local'), true);
+    assert.equal(isSensitiveEnvToken('process.env.HOME'), false);
+    for (const cmd of [
+      'cat .env.local | grep DB',
+      'cat .env && echo done',
+      'diff .env .env.example',
+      'cat ".env"',
+      'node --env-file=.env run',
+      'cat .env*',
+      'cat config/.env.production',
+      'cat > /tmp/x < .env',
+    ]) {
+      assert.equal(classifyBash(cmd).violation, 'env', `${cmd} should be env`);
+    }
+  });
+
+  it('allows template-only commands and non-path env mentions', () => {
+    for (const cmd of [
+      'cat .env.example',
+      'cat .env.sample',
+      'diff .env.example .env.sample',
+      'node -e "console.log(process.env.HOME)"',
+    ]) {
+      assert.equal(classifyBash(cmd).violation, null, `${cmd} should be allowed`);
+    }
+  });
+
+  it('flags globs that mention .env but not template globs', () => {
+    assert.equal(mentionsSensitiveEnv('.env*'), true);
+    assert.equal(mentionsSensitiveEnv('**/.env.*'), true);
+    assert.equal(mentionsSensitiveEnv('**/.env'), true);
+    assert.equal(mentionsSensitiveEnv('**/.env.example'), false);
+    assert.equal(mentionsSensitiveEnv('*.ts'), false);
+  });
+});
+
+describe('extractConsultedFiles', () => {
+  it('extracts paths, file_path and symbol ids', () => {
+    assert.deepEqual(extractConsultedFiles('get_outline', { path: 'src/a.ts' }), ['src/a.ts']);
+    assert.deepEqual(extractConsultedFiles('get_symbol', { fqn: 'src/a.ts::Foo#function' }), [
+      'src/a.ts',
+    ]);
+    assert.deepEqual(
+      extractConsultedFiles('get_context_bundle', { symbol_ids: ['src/a.ts::A', 'src/b.ts::B'] }),
+      ['src/a.ts', 'src/b.ts'],
+    );
+    assert.deepEqual(extractConsultedFiles('register_edit', { file_path: 'src/a.ts' }), [
+      'src/a.ts',
+    ]);
+  });
+});
+
+describe('extractPromptText', () => {
+  it('joins text parts and ignores non-text parts', () => {
+    const text = extractPromptText([
+      { type: 'text', text: 'who calls parseConfig' },
+      { type: 'file', url: 'file:///x' },
+      { type: 'text', text: 'and get_change_impact' },
+    ]);
+    assert.equal(text, 'who calls parseConfig\nand get_change_impact');
+    assert.equal(extractPromptText('plain'), 'plain');
+    assert.equal(extractPromptText(null), '');
+  });
+});
