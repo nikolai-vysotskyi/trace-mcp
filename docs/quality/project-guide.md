@@ -1,3 +1,7 @@
+---
+noindex: true
+---
+
 # Project guide (`trace guide`)
 
 A lightweight, read-only project guide inspired by Zodchi's `project guide`
