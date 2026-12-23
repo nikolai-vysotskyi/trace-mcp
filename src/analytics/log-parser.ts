@@ -4,6 +4,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { logger } from '../logger.js';
 import { safeGitEnv } from '../utils/git-env.js';
+import {
+  analyzeResultOutcome,
+  type ConfidenceOutcome,
+  type EvidenceOutcome,
+  type FreshnessOutcome,
+} from './quality-ledger.js';
 
 // --- Interfaces ---
 
@@ -40,6 +46,10 @@ export interface ToolResultEvent {
    * the already-serialized warning text out of the session log).
    */
   semanticDegraded: boolean;
+  /** Optional compact quality outcomes derived from the result text (never stored). */
+  evidence?: EvidenceOutcome;
+  confidence?: ConfidenceOutcome;
+  freshness?: FreshnessOutcome;
 }
 
 interface SessionSummary {
@@ -50,6 +60,8 @@ interface SessionSummary {
   model: string;
   usage: TokenUsage;
   toolCallCount: number;
+  /** Client that produced the log, when discovery knew it (e.g. claude-code, codex). */
+  client?: string;
 }
 
 export interface ParsedSession {
@@ -252,19 +264,32 @@ function processToolResult(
 ): void {
   const resultContent = item.content || item.output || '';
   const isString = typeof resultContent === 'string';
-  const outputSize = isString ? resultContent.length : JSON.stringify(resultContent).length;
-  const toolId = item.tool_use_id || '';
   const haystack = isString ? resultContent : JSON.stringify(resultContent);
+  const outputSize = haystack.length;
+  const toolId = item.tool_use_id || '';
+  const isError = !!item.is_error;
+  const semanticDegraded = haystack.includes(SEMANTIC_DEGRADED_MARKER);
+  const outcomes = analyzeResultOutcome({
+    text: haystack,
+    outputSizeChars: outputSize,
+    isError,
+    semanticDegraded,
+  });
   toolResults.set(toolId, {
     toolId,
     outputSizeChars: outputSize,
-    isError: !!item.is_error,
-    semanticDegraded: haystack.includes(SEMANTIC_DEGRADED_MARKER),
+    isError,
+    semanticDegraded,
+    ...outcomes,
   });
 }
 
 /** Parse a single JSONL session file (supports both Claude Code and Claw Code formats) */
-export function parseSessionFile(filePath: string, projectPath: string): ParsedSession | null {
+export function parseSessionFile(
+  filePath: string,
+  projectPath: string,
+  client?: string,
+): ParsedSession | null {
   try {
     const content = fs.readFileSync(filePath, 'utf-8');
     const lines = content.split('\n').filter((l) => l.trim());
@@ -374,6 +399,7 @@ export function parseSessionFile(filePath: string, projectPath: string): ParsedS
         model,
         usage,
         toolCallCount,
+        ...(client ? { client } : {}),
       },
       toolCalls,
       toolResults,
