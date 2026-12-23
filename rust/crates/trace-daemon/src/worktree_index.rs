@@ -629,7 +629,7 @@ pub enum BranchCallResult {
     UnknownTool,
     /// Copy answered (Ok payload or error from the tool itself).
     Served {
-        result: Result<Value, String>,
+        result: Result<Value, trace_core::TraceError>,
         pending_after: Option<Box<WorktreeDelta>>,
         delta: Option<Box<WorktreeDelta>>,
         info: BranchIndexInfo,
@@ -1196,9 +1196,7 @@ impl WorktreeIndexManager {
             return BranchCallResult::UnknownTool;
         }
         index.last_used_at = now_ms();
-        let result = server
-            .call_tool(tool, args.clone())
-            .map_err(|e| e.to_string());
+        let result = server.call_tool(tool, args.clone());
         let pending_after = index.pending_delta();
         let delta = index.last_delta.clone();
         let info = BranchIndexInfo {

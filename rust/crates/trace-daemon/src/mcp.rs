@@ -559,17 +559,24 @@ fn handle_mcp_post(state: &Arc<State>, request: &HttpRequest) -> HttpResponse {
             return invalid_request_response();
         }
         let mut response_json = Vec::new();
-        let has_response = with_text_buf(|text_buf| {
-            let server = session.server.lock().unwrap_or_else(|e| e.into_inner());
-            server.write_message_response(&parsed, &mut response_json, text_buf)
-        });
-        if !has_response {
-            return HttpResponse::empty(202);
-        }
+        let mut branch_answered = false;
         if let Some(route) = &session.worktree_route {
-            if let Some(routed) = try_worktree_call(state, &parsed, route, &session.canonical_db) {
+            if let Some(routed) =
+                try_worktree_call(state, &session, &parsed, route, &session.canonical_db)
+            {
                 response_json = routed;
-            } else {
+                branch_answered = true;
+            }
+        }
+        if !branch_answered {
+            let has_response = with_text_buf(|text_buf| {
+                let server = session.server.lock().unwrap_or_else(|e| e.into_inner());
+                server.write_message_response(&parsed, &mut response_json, text_buf)
+            });
+            if !has_response {
+                return HttpResponse::empty(202);
+            }
+            if let Some(route) = &session.worktree_route {
                 enrich_canonical_response(state, &parsed, route, &mut response_json);
             }
         }
@@ -843,24 +850,40 @@ fn is_index_scope_tool(name: &str) -> bool {
     WORKTREE_INDEX_SCOPE.contains(&name)
 }
 
-fn tool_response_bytes(id: &Value, payload: &Value) -> Vec<u8> {
+fn tool_response_bytes(id: &Value, payload: &Value, is_error: bool) -> Vec<u8> {
     let text = serde_json::to_string(payload).unwrap_or_else(|_| "{}".to_string());
     serde_json::to_vec(&json!({
         "jsonrpc": "2.0",
         "id": id,
         "result": {
             "content": [{"type": "text", "text": text}],
-            "isError": false
+            "isError": is_error
         }
     }))
     .unwrap_or_default()
 }
 
+fn tool_error_response_bytes(id: &Value, err: &trace_core::TraceError) -> Vec<u8> {
+    tool_response_bytes(
+        id,
+        &json!({"error": {"code": err.code(), "message": err.to_string()}}),
+        true,
+    )
+}
+
+fn session_can_call(session: &Session, name: &str) -> bool {
+    let server = session.server.lock().unwrap_or_else(|e| e.into_inner());
+    server.is_tool_callable(name)
+}
+
 /// Try to answer a `tools/call` from the linked worktree's branch index.
-/// Returns None when the canonical server must answer instead (not ready,
-/// unknown tool on the copy, tool error, or non-index-scope request).
+/// Runs before the canonical server so routed requests never execute twice
+/// (and write tools touch only the branch copy). Returns None when the
+/// canonical server must answer instead: not ready, unknown tool on the copy,
+/// or a session-gated/non-index-scope request.
 fn try_worktree_call(
     state: &Arc<State>,
+    session: &Session,
     parsed: &Value,
     route: &crate::worktree_delta::WorktreeLink,
     canonical_db: &Path,
@@ -879,17 +902,9 @@ fn try_worktree_call(
         return None;
     }
     if name == "batch" {
-        let calls = args.get("calls").and_then(Value::as_array)?;
-        if calls.is_empty()
-            || !calls.iter().all(|call| {
-                call.get("tool")
-                    .and_then(Value::as_str)
-                    .is_some_and(is_index_scope_tool)
-            })
-        {
-            return None;
-        }
-    } else if !is_index_scope_tool(name) {
+        return try_worktree_batch(state, session, id, &args, route, canonical_db);
+    }
+    if !is_index_scope_tool(name) || !session_can_call(session, name) {
         return None;
     }
     match state
@@ -903,44 +918,96 @@ fn try_worktree_call(
             info,
             ..
         } => {
-            if name == "batch" {
-                if let Some(items) = payload
-                    .get_mut("batch_results")
-                    .and_then(Value::as_array_mut)
-                {
-                    for item in items {
-                        let tool = item
-                            .get("tool")
-                            .and_then(Value::as_str)
-                            .unwrap_or("")
-                            .to_string();
-                        let Some(result) = item.get_mut("result") else {
-                            continue;
-                        };
-                        if tool == "get_index_health" {
-                            if let (Some(delta), Some(obj)) =
-                                (delta.as_ref(), result.as_object_mut())
-                            {
-                                obj.insert(
-                                    "worktree".into(),
-                                    crate::worktree_delta::summarize_worktree_delta(
-                                        delta,
-                                        crate::worktree_delta::WORKTREE_DELTA_SUMMARY_LIMIT,
-                                        Some(&info),
-                                    ),
-                                );
-                            }
-                        }
-                        if let Some(pd) = &pending_after {
-                            crate::worktree_delta::flag_stale_payload(result, pd, true);
-                        }
-                    }
+            if let Some(pd) = &pending_after {
+                crate::worktree_delta::flag_stale_payload(&mut payload, pd, true);
+            }
+            if name == "get_index_health" {
+                if let (Some(delta), Some(obj)) = (delta.as_ref(), payload.as_object_mut()) {
+                    obj.insert(
+                        "worktree".into(),
+                        crate::worktree_delta::summarize_worktree_delta(
+                            delta,
+                            crate::worktree_delta::WORKTREE_DELTA_SUMMARY_LIMIT,
+                            Some(&info),
+                        ),
+                    );
                 }
-            } else {
+            }
+            Some(tool_response_bytes(id, &payload, false))
+        }
+        crate::worktree_index::BranchCallResult::Served {
+            result: Err(err), ..
+        } => Some(tool_error_response_bytes(id, &err)),
+        _ => None,
+    }
+}
+
+/// Serve an all-index-scope `batch` from the branch copy, one gated sub-call
+/// at a time (exactly like the canonical batch surface: preset-deferred tools
+/// are dispatchable, `tools.exclude` stays a hard restriction).
+fn try_worktree_batch(
+    state: &Arc<State>,
+    session: &Session,
+    id: &Value,
+    args: &Value,
+    route: &crate::worktree_delta::WorktreeLink,
+    canonical_db: &Path,
+) -> Option<Vec<u8>> {
+    let calls = args.get("calls").and_then(Value::as_array)?;
+    if calls.is_empty() || calls.len() > 10 {
+        return None;
+    }
+    for call in calls {
+        let obj = call.as_object()?;
+        let tool = obj.get("tool").and_then(Value::as_str)?;
+        if tool.is_empty() || !is_index_scope_tool(tool) {
+            return None;
+        }
+        match obj.get("args") {
+            None | Some(Value::Null) | Some(Value::Object(_)) => {}
+            Some(_) => return None,
+        }
+    }
+    let excluded_flags: Vec<bool> = {
+        let server = session.server.lock().unwrap_or_else(|e| e.into_inner());
+        calls
+            .iter()
+            .map(|call| {
+                call.get("tool")
+                    .and_then(Value::as_str)
+                    .is_some_and(|tool| server.is_tool_excluded(tool))
+            })
+            .collect()
+    };
+    let mut results: Vec<Value> = Vec::with_capacity(calls.len());
+    for (call, excluded) in calls.iter().zip(excluded_flags) {
+        let tool = call.get("tool").and_then(Value::as_str).unwrap_or("");
+        if excluded {
+            results.push(json!({
+                "tool": tool,
+                "error": format!("Tool \"{tool}\" is excluded by config")
+            }));
+            continue;
+        }
+        let call_args = match call.get("args") {
+            Some(value @ Value::Object(_)) => value.clone(),
+            _ => json!({}),
+        };
+        match state
+            .worktree_index
+            .run_tool(route, canonical_db, tool, &call_args)
+        {
+            crate::worktree_index::BranchCallResult::Served {
+                result: Ok(mut payload),
+                pending_after,
+                delta,
+                info,
+                ..
+            } => {
                 if let Some(pd) = &pending_after {
                     crate::worktree_delta::flag_stale_payload(&mut payload, pd, true);
                 }
-                if name == "get_index_health" {
+                if tool == "get_index_health" {
                     if let (Some(delta), Some(obj)) = (delta.as_ref(), payload.as_object_mut()) {
                         obj.insert(
                             "worktree".into(),
@@ -952,11 +1019,22 @@ fn try_worktree_call(
                         );
                     }
                 }
+                results.push(json!({"tool": tool, "result": payload}));
             }
-            Some(tool_response_bytes(id, &payload))
+            crate::worktree_index::BranchCallResult::Served {
+                result: Err(err), ..
+            } => {
+                results.push(json!({"tool": tool, "error": err.to_string()}));
+            }
+            crate::worktree_index::BranchCallResult::UnknownTool => {
+                results.push(json!({"tool": tool, "error": format!("Unknown tool: {tool}")}));
+            }
+            crate::worktree_index::BranchCallResult::NotReady => return None,
         }
-        _ => None,
     }
+    let total = results.len();
+    let payload = json!({"batch_results": results, "total": total});
+    Some(tool_response_bytes(id, &payload, false))
 }
 
 /// Enrich a canonical-server tool response for a worktree session: mark delta

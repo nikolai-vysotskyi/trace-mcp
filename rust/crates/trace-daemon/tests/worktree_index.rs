@@ -176,6 +176,129 @@ fn worktree_api_and_branch_index_serving() {
         "{health}"
     );
 
+    // Batch calls index-scope tools on the branch copy, with per-subcall
+    // worktree enrichment.
+    let batch = tool_call(
+        &daemon,
+        &session,
+        "batch",
+        json!({"calls": [
+            {"tool": "get_outline", "args": {"path": "src/app.ts"}},
+            {"tool": "get_index_health", "args": {}}
+        ]}),
+    );
+    let batch_outline = batch["batch_results"][0]["result"].to_string();
+    assert!(
+        batch_outline.contains("branchOnly"),
+        "batch should serve the branch copy: {batch}"
+    );
+    assert_eq!(
+        batch["batch_results"][1]["result"]["worktree"]["served_from"], "branch_index",
+        "{batch}"
+    );
+
+    // Preset-deferred tools stay gated on the branch route (canonical
+    // `tools/call` gating semantics), so the branch copy cannot bypass it.
+    let disabled = daemon.request_json_with_headers(
+        "POST",
+        "/mcp",
+        &[("mcp-session-id", &session)],
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 8,
+            "method": "tools/call",
+            "params": {"name": "get_implementations", "arguments": {"name": "x"}}
+        }),
+    );
+    assert_eq!(disabled.status, 200, "{}", disabled.text());
+    let disabled = disabled.json();
+    assert_eq!(disabled["result"]["isError"], true, "{disabled}");
+    let disabled_text = disabled["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        disabled_text.contains("get_implementations") && disabled_text.contains("disabled"),
+        "deferred tool must stay disabled: {disabled}"
+    );
+
+    // Routed write tools run only against the branch copy: the canonical DB's
+    // last-index timestamp must not move.
+    let canonical_db = trace_daemon::registry::db_path_for(&daemon.data_dir, &canonical);
+    let canonical_indexed_at = |db: &Path| -> String {
+        let conn =
+            rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .expect("open canonical db");
+        conn.query_row(
+            "SELECT value FROM repo_metadata WHERE key = 'indexed_at_ms'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap_or_default()
+    };
+    let before_write = canonical_indexed_at(&canonical_db);
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let mut app_text = fs::read_to_string(worktree.join("src/app.ts")).expect("read app.ts");
+    app_text.push_str("\nexport function routedWrite(): number {\n  return 9;\n}\n");
+    fs::write(worktree.join("src/app.ts"), app_text).expect("write app.ts");
+    let edited = tool_call(
+        &daemon,
+        &session,
+        "register_edit",
+        json!({"file_path": "src/app.ts"}),
+    );
+    assert_eq!(edited["status"], "reindexed", "{edited}");
+    assert_eq!(
+        canonical_indexed_at(&canonical_db),
+        before_write,
+        "register_edit must not index the canonical project"
+    );
+    let routed_outline = tool_call(
+        &daemon,
+        &session,
+        "get_outline",
+        json!({"path": "src/app.ts"}),
+    );
+    assert!(
+        routed_outline.to_string().contains("routedWrite"),
+        "branch copy should see the routed edit: {routed_outline}"
+    );
+
+    // Deferred write tools such as `reindex` are gated on direct tools/call
+    // but remain dispatchable from batch, where they must also hit only the
+    // branch copy.
+    let reindex_disabled = daemon.request_json_with_headers(
+        "POST",
+        "/mcp",
+        &[("mcp-session-id", &session)],
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "tools/call",
+            "params": {"name": "reindex", "arguments": {}}
+        }),
+    );
+    assert_eq!(reindex_disabled.status, 200, "{}", reindex_disabled.text());
+    let reindex_disabled = reindex_disabled.json();
+    assert_eq!(
+        reindex_disabled["result"]["isError"], true,
+        "{reindex_disabled}"
+    );
+    let batch_reindex = tool_call(
+        &daemon,
+        &session,
+        "batch",
+        json!({"calls": [{"tool": "reindex", "args": {}}]}),
+    );
+    assert_eq!(
+        batch_reindex["batch_results"][0]["result"]["status"], "completed",
+        "{batch_reindex}"
+    );
+    assert_eq!(
+        canonical_indexed_at(&canonical_db),
+        before_write,
+        "batch reindex must not index the canonical project"
+    );
+
     // REST GET now reports the branch index summary.
     let ready = daemon
         .request(
@@ -213,7 +336,6 @@ fn worktree_api_and_branch_index_serving() {
     assert_eq!(reindex.status, 204, "reindex-file: {}", reindex.text());
 
     // Canonical DB never gains the worktree-only file.
-    let canonical_db = trace_daemon::registry::db_path_for(&daemon.data_dir, &canonical);
     let conn = rusqlite::Connection::open_with_flags(
         &canonical_db,
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
