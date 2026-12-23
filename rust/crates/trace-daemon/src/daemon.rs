@@ -137,6 +137,11 @@ impl From<std::io::Error> for DaemonError {
 #[derive(Debug, Clone)]
 pub struct DaemonConfig {
     pub data_dir: PathBuf,
+    /// User home directory used to locate assistant session logs
+    /// (`<home>/.claude/projects`, `<project>/.claw/sessions`) and local
+    /// project config. Defaults to `$HOME` / `$USERPROFILE`; tests pin a temp
+    /// directory so the host's real home is never read.
+    pub home_dir: PathBuf,
     pub host: String,
     pub port: u16,
     pub allow_remote: bool,
@@ -186,6 +191,13 @@ pub struct DaemonConfig {
     pub worktree_index: crate::worktree_index::WorktreeIndexSettings,
 }
 
+fn default_home_dir() -> PathBuf {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
 impl DaemonConfig {
     pub fn new(data_dir: impl Into<PathBuf>) -> Self {
         let data_dir = normalize_abs(&data_dir.into());
@@ -193,6 +205,7 @@ impl DaemonConfig {
         let managed_by_launchd = std::env::var("TRACE_MCP_MANAGED_BY").as_deref() == Ok("launchd");
         Self {
             data_dir,
+            home_dir: default_home_dir(),
             host: "127.0.0.1".to_string(),
             port: default_daemon_port(),
             allow_remote: false,

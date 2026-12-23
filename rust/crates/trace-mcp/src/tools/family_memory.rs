@@ -25,9 +25,9 @@ use trace_core::{project_hash, Result, TraceError};
 use crate::tools::{Tool, ToolContext};
 
 #[path = "family_memory_analytics.rs"]
-mod analytics;
+pub mod analytics;
 #[path = "family_memory_db.rs"]
-mod db;
+pub mod db;
 #[path = "family_memory_state.rs"]
 mod state;
 

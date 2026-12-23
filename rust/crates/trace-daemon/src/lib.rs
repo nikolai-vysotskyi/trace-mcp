@@ -42,6 +42,7 @@ mod analysis_security;
 mod api;
 mod api_ai;
 mod api_analysis;
+mod api_memory;
 mod daemon;
 mod signals;
 

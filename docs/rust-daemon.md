@@ -539,6 +539,36 @@ Body `{repoPath, project}`.
   requests for `daemon_idle_exit_minutes` (default 15, `0` disables, disabled
   under `TRACE_MCP_MANAGED_BY=launchd`), the daemon self-exits (`idle-exit`).
 
+### Memory REST API (`api_memory.rs`)
+
+Mirrors the TS `memory-routes.ts` / `memory-routes-handlers.ts` contract:
+
+- Decisions: `GET/POST /api/projects/decisions`,
+  `PATCH /api/projects/decisions/:id`, `POST /api/projects/decisions/:id/invalidate`
+  (optional JSON body `{valid_until}`; absent → now),
+  `POST /api/projects/decisions/:id/review`, `GET /api/projects/decisions/timeline`,
+  `GET /api/projects/decisions/stats`. List filters: `project` (required),
+  `type`, `source`, `symbol_id`, `file_path`, `branch=current|all|<name>`
+  (NULL branches included), `q` (FTS, escaped), `review_status`, `include_pending`,
+  `limit`/`offset`. Decision `tags` write as a JSON array string; PATCH accepts
+  a comma-separated string or array.
+- Corpora: `GET /api/projects/corpora?project=`,
+  `POST /api/projects/corpora/:name/query` (relevance-ranked excerpt with
+  `max_tokens` cap), `DELETE /api/projects/corpora/:name?project_root=` (also
+  removes the companion `.pack.md`).
+- Sessions: `GET /api/projects/sessions?project=&limit=` lists mined sessions
+  attributed to the project (Claude/Claw JSONL discovery plus mined-history
+  cursor rows, ownership checked via project path/cwd/config).
+- Memory status/mine: `GET /api/projects/memory/status?project=` resolves
+  global + per-project + local `.trace-mcp.json` config for
+  `memory.background.enabled`; `POST /api/projects/memory/mine` incrementally
+  mines conversation JSONL into decisions (regex extractor with the TS quality
+  gate, cursor offsets, worktree root adoption, tags, confidence, review state).
+- Wire/error behavior follows TS: missing DB reads as empty on GET; writes
+  return `503 decisions.db not initialised — run trace-mcp serve first` or
+  `404 decisions.db not found`; validation errors use the TS strings/statuses.
+  Provider-session mining is not ported (no provider session logs are read).
+
 ## Project analysis REST routes (GET)
 
 `rust/crates/trace-daemon/src/api_analysis.rs` ports the TS daemon's
@@ -925,12 +955,12 @@ in `KNOWN_PARTIAL_GAPS` (`rust/conformance/src/daemon_diff.rs`).
 
 ### Memory / decisions / corpora / sessions
 
-- [ ] `GET/POST /api/projects/decisions`, `PATCH /api/projects/decisions/:id`,
+- [x] `GET/POST /api/projects/decisions`, `PATCH /api/projects/decisions/:id`,
   `POST .../invalidate`, `POST .../review`, `GET .../timeline`,
   `GET .../stats` — golden `memory.json`.
-- [ ] `GET /api/projects/corpora`, `POST /api/projects/corpora/:name/query`,
+- [x] `GET /api/projects/corpora`, `POST /api/projects/corpora/:name/query`,
   `DELETE /api/projects/corpora/:name` — golden `memory.json`.
-- [ ] `GET /api/projects/sessions`, `GET /api/projects/memory/status`,
+- [x] `GET /api/projects/sessions`, `GET /api/projects/memory/status`,
   `POST /api/projects/memory/mine` — golden `memory.json`.
 
 ### Ask / AI / benchmark-lab
@@ -1024,6 +1054,11 @@ checkbox here and run the harness with `--fail-on-gaps` in review.
   auto-title persistence, slash `/find` + `/impact` + `/scan` markdown, and
   Benchmark Lab arms/fixtures/runs/export plus a full run against a
   temp-indexed fixture repo.
+- Memory REST (`trace-daemon/tests/memory_api.rs`): isolated temp `HOME` and
+  data dir covering validation/error envelopes, decision CRUD/filter/FTS/
+  pagination/review/invalidate/stats/timeline, corpora list/query/delete
+  (including `project` vs `project_root`), status config merge, incremental
+  mining, and sessions ownership filtering.
 - CLI e2e (`trace-cli/tests/serve_http.rs`): spawns the real `trace` binary —
   bind-host refusal, EADDRINUSE exit `2`, cwd auto-registration + MCP over
   HTTP + SIGTERM exit `0`, `$TRACE_MCP_DAEMON_PORT` and `serve --http` alias.
