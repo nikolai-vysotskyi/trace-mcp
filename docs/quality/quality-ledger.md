@@ -1,3 +1,7 @@
+---
+noindex: true
+---
+
 # Quality-economy ledger
 
 A per-session, per-client, per-tool record of what trace-mcp actually did for an
