@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use sha2::{Digest, Sha256};
 use tree_sitter::{Language as TsLanguage, Node, Parser, Tree, TreeCursor};
 
-use trace_core::{CallSite, ExtractedSymbol, ParsedFile};
+use trace_core::{CallSite, ExtractedSymbol, Language, ParsedFile};
 
 thread_local! {
     /// Per-thread tree-sitter parser; `Parser` is not thread-safe, so each
@@ -141,6 +141,139 @@ fn walk_named_inner<'tree, F>(
         }
         cursor.goto_parent();
         ancestors.pop();
+    }
+}
+
+/// Like [`walk_named`], but without ancestor bookkeeping (no stack Vec and no
+/// per-node push/pop). Every named node in `root`'s subtree is visited in
+/// pre-order; callers that need an ancestor chain can walk `node.parent()` for
+/// the rare nodes that require it.
+pub fn walk_named_plain<'tree, F>(root: Node<'tree>, cursor: &mut TreeCursor<'tree>, mut visit: F)
+where
+    F: FnMut(Node<'tree>),
+{
+    cursor.reset(root);
+    walk_named_plain_inner(cursor, &mut visit);
+}
+
+fn walk_named_plain_inner<'tree, F>(cursor: &mut TreeCursor<'tree>, visit: &mut F)
+where
+    F: FnMut(Node<'tree>),
+{
+    visit(cursor.node());
+    if cursor.goto_first_child() {
+        loop {
+            let child = cursor.node();
+            if child.is_named() {
+                walk_named_plain_inner(cursor, visit);
+            }
+            if !cursor.goto_next_sibling() {
+                break;
+            }
+        }
+        cursor.goto_parent();
+    }
+}
+
+/// Allocation-free equivalent of `Language::from_path`.
+///
+/// Matches the same extension rules (including the `.blade.php` two-part
+/// suffix) without allocating a lowercased filename/extension on every parse.
+pub fn language_from_path(path: &str) -> Option<Language> {
+    let path_ref = std::path::Path::new(path);
+    let name = path_ref.file_name()?.to_str()?;
+    let name_bytes = name.as_bytes();
+    if name_bytes.len() >= 10
+        && name_bytes[name_bytes.len() - 10..].eq_ignore_ascii_case(b".blade.php")
+    {
+        return Some(Language::Blade);
+    }
+    let ext = path_ref.extension()?.to_str()?;
+    let ext_bytes = ext.as_bytes();
+    if ext_bytes.is_empty() || ext_bytes.len() > 16 || !ext_bytes.is_ascii() {
+        return Language::from_path(path_ref);
+    }
+    let mut lower = [0u8; 16];
+    for (i, byte) in ext_bytes.iter().enumerate() {
+        lower[i] = byte.to_ascii_lowercase();
+    }
+    let ext = std::str::from_utf8(&lower[..ext_bytes.len()]).expect("ASCII extension");
+    match ext {
+        "ts" | "mts" | "cts" => Some(Language::TypeScript),
+        "tsx" => Some(Language::Tsx),
+        "js" | "mjs" | "cjs" => Some(Language::JavaScript),
+        "jsx" => Some(Language::Jsx),
+        "php" | "phtml" => Some(Language::Php),
+        "java" => Some(Language::Java),
+        "kt" | "kts" => Some(Language::Kotlin),
+        "cs" => Some(Language::CSharp),
+        "py" | "pyi" => Some(Language::Python),
+        "go" => Some(Language::Go),
+        "rb" | "rake" => Some(Language::Ruby),
+        "vue" => Some(Language::Vue),
+        "svelte" => Some(Language::Svelte),
+        "html" | "htm" => Some(Language::Html),
+        "md" | "mdx" | "markdown" | "qmd" => Some(Language::Markdown),
+        "ejs" => Some(Language::Ejs),
+        "astro" => Some(Language::Astro),
+        "sql" => Some(Language::Sql),
+        "swift" => Some(Language::Swift),
+        "dart" => Some(Language::Dart),
+        "scala" | "sc" => Some(Language::Scala),
+        "lua" | "luau" => Some(Language::Lua),
+        "ex" | "exs" => Some(Language::Elixir),
+        "pl" | "pm" | "t" => Some(Language::Perl),
+        "hs" | "lhs" => Some(Language::Haskell),
+        "c" | "h" => Some(Language::C),
+        "cpp" | "cxx" | "cc" | "hpp" | "hxx" | "hh" | "h++" | "ino" | "pde" => Some(Language::Cpp),
+        "rs" => Some(Language::Rust),
+        "graphql" | "gql" => Some(Language::GraphQL),
+        "prisma" => Some(Language::Prisma),
+        _ => None,
+    }
+}
+
+/// Canonical symbol id built with one exact-capacity allocation (identical to
+/// `trace_core::make_symbol_id`, avoiding `format!` growth reallocations).
+#[inline]
+pub fn symbol_id(path: &str, name: &str, kind: &str) -> String {
+    let mut out = String::with_capacity(path.len() + name.len() + kind.len() + 3);
+    out.push_str(path);
+    out.push_str("::");
+    out.push_str(name);
+    out.push('#');
+    out.push_str(kind);
+    out
+}
+
+/// Member symbol id built with one exact-capacity allocation (identical to
+/// `trace_core::make_member_symbol_id`).
+#[inline]
+pub fn member_symbol_id(path: &str, parent_name: &str, name: &str, kind: &str) -> String {
+    let mut out =
+        String::with_capacity(path.len() + parent_name.len() + name.len() + kind.len() + 5);
+    out.push_str(path);
+    out.push_str("::");
+    out.push_str(parent_name);
+    out.push_str("::");
+    out.push_str(name);
+    out.push('#');
+    out.push_str(kind);
+    out
+}
+
+/// Join an optional parent FQN and child name with `sep` in one allocation.
+#[inline]
+pub fn join_fqn(parent: Option<&str>, name: &str, sep: &str) -> String {
+    match parent {
+        Some(parent) if !parent.is_empty() => {
+            let mut out = String::with_capacity(parent.len() + sep.len() + name.len());
+            out.push_str(parent);
+            out.push_str(sep);
+            out.push_str(name);
+            out
+        }
+        _ => name.to_string(),
     }
 }
 
@@ -555,6 +688,32 @@ pub fn push_call_indexed(
     if callee.is_empty() || !is_identifier_like(callee) {
         return;
     }
+    calls.push(CallSite {
+        caller_index: index.enclosing(caller_byte),
+        callee: callee.to_string(),
+        line,
+    });
+}
+
+/// Like [`push_call_indexed`], but builds the enclosing-symbol index lazily on
+/// the first accepted call. Files with no valid calls (JSX-only components,
+/// declarations) skip the symbol scan/sort entirely.
+pub fn push_call_lazy(
+    calls: &mut Vec<CallSite>,
+    symbol_index: &mut Option<EnclosingSymbolIndex>,
+    symbols: &[ExtractedSymbol],
+    function_kinds: &[&str],
+    caller_byte: usize,
+    line: i64,
+    callee: Option<&str>,
+) {
+    let Some(callee) = callee else { return };
+    let callee = callee.trim();
+    if callee.is_empty() || !is_identifier_like(callee) {
+        return;
+    }
+    let index =
+        symbol_index.get_or_insert_with(|| EnclosingSymbolIndex::new(symbols, function_kinds));
     calls.push(CallSite {
         caller_index: index.enclosing(caller_byte),
         callee: callee.to_string(),
