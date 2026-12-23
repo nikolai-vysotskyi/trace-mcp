@@ -18,11 +18,22 @@ import { MemoOperations } from './decision-store-memo-ops.js';
 import { ClusterOperations } from './decision-store-cluster-ops.js';
 import { SchedulerStateOperations } from './decision-store-scheduler-ops.js';
 import { ConsolidationOperations } from './decision-store-consolidation-ops.js';
+import { CurationOperations } from './decision-store-curation-ops.js';
 import { SessionOperations } from './decision-store-session-ops.js';
 import { QueryOperations } from './decision-store-query-ops.js';
 import { ReviewOperations, extractSignalsForReview } from './decision-store-review-ops.js';
 import { MutationOperations } from './decision-store-mutation-ops.js';
 import type { ConsolidationVerdict } from './decision-consolidator.js';
+import type {
+  CurationScopeOptions,
+  FindStaleOptions,
+  MergeNearDuplicatesOptions,
+  MergeNearDuplicatesResult,
+  ResolveContradictionsOptions,
+  ResolveContradictionsResult,
+  StaleDecisionFinding,
+} from './decision-store-curation-ops.js';
+import type { ContradictionPair, NearDuplicateGroup } from './decision-curation.js';
 
 // Re-export for back-compat: the tuner + tests import extractSignalsForReview
 // from this module. It now lives in decision-store-review-ops.ts.
@@ -397,6 +408,8 @@ export class DecisionStore {
   private schedulerOps: SchedulerStateOperations;
   /** Semantic-dedup / consolidation logic, extracted from this class (god-class decomposition). */
   private consolidationOps: ConsolidationOperations;
+  /** Read-side/maintenance curation (near-dedupe, contradictions, staleness). */
+  private curationOps: CurationOperations;
   /** Session-tracking persistence (mining cursors, LLM cache, session chunks), extracted from this class. */
   private sessionOps: SessionOperations;
   /** Decision read-path (query / heat / timeline / stats), extracted from this class. */
@@ -434,6 +447,15 @@ export class DecisionStore {
         },
         invalidateDecision: (id) => {
           this.invalidateDecision(id);
+        },
+      });
+      this.curationOps = new CurationOperations(this.db, {
+        getDecision: (id) => this.getDecision(id),
+        updateDecision: (id, patch) => {
+          this.updateDecision(id, patch);
+        },
+        invalidateDecision: (id) => {
+          return this.invalidateDecision(id);
         },
       });
       this.sessionOps = new SessionOperations(this.db);
@@ -1242,6 +1264,56 @@ export class DecisionStore {
     merged_content?: string;
   }): { applied: boolean; affected_ids: number[] } {
     return this.consolidationOps.applyConsolidationVerdict(opts);
+  }
+
+  // ── CURATION / QUALITY MAINTENANCE (Wave 5) ────────────────────────
+  //
+  // Deterministic, schema-free quality operations over existing decision
+  // columns. See `decision-curation.ts` for heuristics and
+  // `decision-store-curation-ops.ts` for persistence semantics.
+
+  /**
+   * Find active near-duplicate decision groups (same project + type, titles/
+   * contents similar, not contradictory). Read-only; returns canonical keep +
+   * duplicate members sorted deterministically.
+   */
+  findNearDuplicateDecisions(opts: MergeNearDuplicatesOptions = {}): NearDuplicateGroup[] {
+    return this.curationOps.findNearDuplicateDecisions(opts);
+  }
+
+  /**
+   * Merge near-duplicate groups into their canonical row (unique content
+   * merge + tag union) and invalidate duplicates. Pass `dry_run: true` for a
+   * preview. Atomic per group within one transaction; history is preserved
+   * via `valid_until` (never hard-deleted).
+   */
+  mergeNearDuplicateDecisions(opts: MergeNearDuplicatesOptions = {}): MergeNearDuplicatesResult {
+    return this.curationOps.mergeNearDuplicateDecisions(opts);
+  }
+
+  /** Read-only deterministic contradiction pairs among active decisions. */
+  findContradictions(
+    opts: CurationScopeOptions & { min_confidence?: number; now?: Date } = {},
+  ): ContradictionPair[] {
+    return this.curationOps.findContradictions(opts);
+  }
+
+  /**
+   * Optionally invalidate the lower-quality row of each contradiction pair.
+   * Safe by default: `dry_run` defaults to true and manual/approved rows are
+   * protected unless `include_manual: true`.
+   */
+  resolveContradictions(opts: ResolveContradictionsOptions = {}): ResolveContradictionsResult {
+    return this.curationOps.resolveContradictions(opts);
+  }
+
+  /**
+   * Report stale active decisions (expired, low-confidence, low-quality
+   * mined/auto, broken/stale code links, or contradicted by a stronger row).
+   * Read-only diagnostic — no rows are modified.
+   */
+  findStaleDecisions(opts: FindStaleOptions = {}): StaleDecisionFinding[] {
+    return this.curationOps.findStaleDecisions(opts);
   }
 
   // ── STALE ROOT PRUNING / HYGIENE ───────────────────────────────────
