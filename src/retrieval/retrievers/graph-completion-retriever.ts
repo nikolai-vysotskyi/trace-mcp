@@ -65,6 +65,8 @@
  *   already supports (it's edge-type agnostic).
  */
 import type { Store } from '../../db/store.js';
+import type { SymbolRow } from '../../db/types.js';
+import { diversifyRanked } from '../../scoring/diversity.js';
 import type { TraverseNode } from '../../tools/analysis/traverse-graph.js';
 import { traverseGraph } from '../../tools/analysis/traverse-graph.js';
 import { LexicalRetriever } from './lexical-retriever.js';
@@ -96,6 +98,8 @@ export interface GraphCompletionQuery {
    * shape predictable when a single seed has many outgoing edges.
    */
   expand_per_seed?: number;
+  /** Top-K cap applied by `getAnswer`. Default 20. */
+  limit?: number;
 }
 
 /** Payload describing a single graph-completion hit. */
@@ -107,6 +111,8 @@ export interface GraphCompletionPayload {
   provenance: 'seed' | 'expanded';
   /** Set on expanded items — which seed produced the hop. */
   seed_id?: string;
+  /** Signature snippet — compact evidence so callers can judge a hit without a follow-up read. */
+  signature?: string | null;
 }
 
 export type GraphCompletionResult = RetrievedItem<GraphCompletionPayload>;
@@ -117,6 +123,7 @@ interface GraphCompletionCtx {
   seed_k: number;
   hop_limit: number;
   expand_per_seed: number;
+  limit: number;
 }
 
 /** Per-hop score multiplier — see "Score-blend math" in the file header. */
@@ -127,6 +134,75 @@ const DEFAULT_SEED_K = 5;
 const DEFAULT_EXPAND_PER_SEED = 5;
 /** Default hop limit — 1 hop in the dependency graph. */
 const DEFAULT_HOP_LIMIT = 1;
+/** Default total result cap (consistent with the other named retrievers). */
+const DEFAULT_LIMIT = 20;
+
+/**
+ * Edge-type relevance multiplier applied on top of the generic 0.5 hop
+ * penalty. A `calls`/`extends` neighbour is a stronger completion of a seed
+ * than a generic `imports` neighbour. Values only alter multi-edge-type
+ * graphs: the historical calls-only 0.5 blend is preserved exactly (weight 1).
+ */
+const EDGE_TYPE_WEIGHTS: Record<string, number> = {
+  calls: 1.0,
+  called_by: 1.0,
+  invokes: 1.0,
+  instantiates: 1.0,
+  overrides: 0.95,
+  overridden_by: 0.95,
+  extends: 0.9,
+  implements: 0.9,
+  ts_extends: 0.9,
+  inherits: 0.9,
+  uses_trait: 0.85,
+  mixins: 0.85,
+  belongs_to: 0.85,
+  has_many: 0.8,
+  has_one: 0.8,
+  routes_to: 0.9,
+  api_calls: 0.9,
+  dispatches: 0.85,
+  listens_to: 0.85,
+  middleware_guards: 0.85,
+  validates_with: 0.8,
+  references: 0.8,
+  accesses_property: 0.75,
+  reads: 0.75,
+  writes: 0.75,
+  uses: 0.8,
+  imports: 0.7,
+  esm_imports: 0.7,
+  nuxt_auto_imports: 0.75,
+  requires: 0.7,
+  includes: 0.7,
+  exports: 0.6,
+  test_covers: 0.6,
+  tests: 0.6,
+};
+const DEFAULT_EDGE_WEIGHT = 0.75;
+
+/**
+ * Per-hop decay beyond the first hop: depth 1 keeps the historical 0.5
+ * penalty, depth 2 multiplies by 0.6, depth 3 by 0.36, etc.
+ */
+const DEPTH_DECAY_PER_HOP = 0.6;
+
+/** Max signature characters surfaced as evidence on each graph hit. */
+const MAX_SIGNATURE_CHARS = 160;
+
+function edgeWeight(edgeType: string | null): number {
+  if (!edgeType) return DEFAULT_EDGE_WEIGHT;
+  return EDGE_TYPE_WEIGHTS[edgeType] ?? DEFAULT_EDGE_WEIGHT;
+}
+
+function compactSignature(signature: string | null | undefined): string | null {
+  if (!signature) return null;
+  const singleLine = signature.replace(/\s+/g, ' ').trim();
+  if (!singleLine) return null;
+  return singleLine.length > MAX_SIGNATURE_CHARS
+    ? `${singleLine.slice(0, MAX_SIGNATURE_CHARS - 1)}…`
+    : singleLine;
+}
 
 export class GraphCompletionRetriever
   implements BaseRetriever<GraphCompletionQuery, GraphCompletionResult>
@@ -134,6 +210,7 @@ export class GraphCompletionRetriever
   readonly name = 'graph_completion';
 
   private readonly lexical: LexicalRetriever;
+  private lastLimit = DEFAULT_LIMIT;
 
   constructor(private readonly store: Store) {
     this.lexical = new LexicalRetriever(store);
@@ -141,6 +218,11 @@ export class GraphCompletionRetriever
 
   async getContext(query: GraphCompletionQuery): Promise<RetrieverContext<GraphCompletionCtx>> {
     const text = (query.query ?? '').trim();
+    const limit =
+      typeof query.limit === 'number' && Number.isFinite(query.limit) && query.limit > 0
+        ? Math.floor(query.limit)
+        : DEFAULT_LIMIT;
+    this.lastLimit = limit;
     return {
       query,
       data: {
@@ -148,6 +230,7 @@ export class GraphCompletionRetriever
         seed_k: query.seed_k ?? DEFAULT_SEED_K,
         hop_limit: query.hop_limit ?? DEFAULT_HOP_LIMIT,
         expand_per_seed: query.expand_per_seed ?? DEFAULT_EXPAND_PER_SEED,
+        limit,
       },
     };
   }
@@ -156,33 +239,63 @@ export class GraphCompletionRetriever
     const ctx = context.data as GraphCompletionCtx;
     if (!ctx.query) return [];
 
-    // Step A — Seed discovery via the existing lexical adapter.
+    // Step A — Seed discovery via the existing lexical adapter (which now
+    // includes recall fallback for natural-language / partial-identifier
+    // queries that exact FTS misses).
     const seedItems = await runRetriever(this.lexical, {
       text: ctx.query,
       limit: ctx.seed_k,
     });
     if (seedItems.length === 0) return [];
 
+    // Local symbol cache: a shared neighbour reached from several seeds is
+    // resolved once instead of re-queried per hop.
+    const symbolCache = new Map<string, SymbolRow | null>();
+    const lookupSymbol = (symbolId: string): SymbolRow | null => {
+      if (symbolCache.has(symbolId)) return symbolCache.get(symbolId) ?? null;
+      const row = this.store.getSymbolBySymbolId(symbolId) ?? null;
+      symbolCache.set(symbolId, row);
+      return row;
+    };
+    const filePathCache = new Map<number, string>();
+    const lookupFilePath = (fileId: number): string => {
+      const cached = filePathCache.get(fileId);
+      if (cached !== undefined) return cached;
+      const path = this.store.getFileById(fileId)?.path ?? '';
+      filePathCache.set(fileId, path);
+      return path;
+    };
+    const symbolFile = (symbolId: string, fallbackFileId?: number): string => {
+      const sym = lookupSymbol(symbolId);
+      if (sym) return lookupFilePath(sym.file_id);
+      return fallbackFileId != null ? lookupFilePath(fallbackFileId) : '';
+    };
+
     // Build the seed payload up front so we can look up enrichment data
-    // (file path, line number) without re-querying for each expansion.
-    const seedResults: GraphCompletionResult[] = seedItems.map((item) => ({
-      id: item.id,
-      score: item.score,
-      source: 'graph_completion:seed',
-      payload: {
-        symbol_id: item.id,
-        name: item.payload.name,
-        file: this.lookupFilePath(item.payload.fileId),
-        line: this.lookupLineStart(item.id),
-        provenance: 'seed',
-      },
-    }));
+    // (file path, line number, signature evidence) without re-querying.
+    const seedResults: GraphCompletionResult[] = seedItems.map((item) => {
+      const sym = lookupSymbol(item.id);
+      return {
+        id: item.id,
+        score: item.score,
+        source: 'graph_completion:seed',
+        payload: {
+          symbol_id: item.id,
+          name: item.payload.name,
+          file: symbolFile(item.id, item.payload.fileId),
+          line: sym?.line_start ?? null,
+          provenance: 'seed',
+          signature: compactSignature(sym?.signature),
+        },
+      };
+    });
 
     // Hop-limit zero — degenerate to LexicalRetriever output.
     if (ctx.hop_limit <= 0) return seedResults;
 
-    // Step B — For each seed, walk 1 hop outgoing in the dependency graph
-    // and collect up to `expand_per_seed` neighbours.
+    // Step B — For each seed, walk outgoing in the dependency graph and
+    // collect up to `expand_per_seed` neighbours. Higher-value edge types are
+    // preferred when a node has more neighbours than the cap.
     const expansions: GraphCompletionResult[] = [];
     for (const seed of seedResults) {
       const walk = traverseGraph(this.store, {
@@ -198,20 +311,24 @@ export class GraphCompletionRetriever
 
       const neighbours = walk.nodes
         .filter((n: TraverseNode) => n.depth > 0 && n.kind === 'symbol')
+        .sort((a, b) => edgeWeight(b.edge_type) - edgeWeight(a.edge_type))
         .slice(0, ctx.expand_per_seed);
 
       for (const n of neighbours) {
+        const sym = lookupSymbol(n.id);
+        const depthFactor = Math.pow(DEPTH_DECAY_PER_HOP, Math.max(0, n.depth - 1));
         expansions.push({
           id: n.id,
-          score: seed.score * EXPANSION_PENALTY,
+          score: seed.score * EXPANSION_PENALTY * edgeWeight(n.edge_type) * depthFactor,
           source: 'graph_completion:expanded',
           payload: {
             symbol_id: n.id,
             name: n.name,
-            file: this.lookupFilePathForSymbolId(n.id),
-            line: this.lookupLineStart(n.id),
+            file: sym ? lookupFilePath(sym.file_id) : '',
+            line: sym?.line_start ?? null,
             provenance: 'expanded',
             seed_id: seed.payload.symbol_id,
+            signature: compactSignature(sym?.signature),
           },
         });
       }
@@ -230,25 +347,18 @@ export class GraphCompletionRetriever
         best.set(r.id, r);
       }
     }
-    return [...best.values()].sort((a, b) => b.score - a.score);
-  }
-
-  // ---- enrichment helpers --------------------------------------------------
-
-  private lookupFilePath(fileId: number): string {
-    const row = this.store.getFileById(fileId);
-    return row?.path ?? '';
-  }
-
-  private lookupFilePathForSymbolId(symbolId: string): string {
-    const sym = this.store.getSymbolBySymbolId(symbolId);
-    if (!sym) return '';
-    return this.lookupFilePath(sym.file_id);
-  }
-
-  private lookupLineStart(symbolId: string): number | null {
-    const sym = this.store.getSymbolBySymbolId(symbolId);
-    return sym?.line_start ?? null;
+    const sorted = [...best.values()].sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
+    // Spread expansions across seeds: once a seed has contributed a hit, its
+    // next neighbour is discounted so other seeds surface earlier. Scores are
+    // not mutated — only ordering and the final top-K cut are affected.
+    return diversifyRanked(sorted, {
+      groupOf: (r) =>
+        r.payload.provenance === 'expanded'
+          ? `expanded:${r.payload.seed_id ?? 'unknown'}`
+          : `seed:${r.id}`,
+      scoreOf: (r) => r.score,
+      limit: this.lastLimit,
+    });
   }
 }
 

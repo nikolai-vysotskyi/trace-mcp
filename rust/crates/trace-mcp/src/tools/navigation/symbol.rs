@@ -103,10 +103,9 @@ impl Tool for GetSymbolTool {
                 }
             }
             if let Some(cut) = cut {
-                const SUFFIX: &str = "\n// ... truncated";
-                let mut next = String::with_capacity(cut + SUFFIX.len());
+                let mut next = String::with_capacity(cut + TRUNCATION_SUFFIX.len());
                 next.push_str(&source[..cut]);
-                next.push_str(SUFFIX);
+                next.push_str(TRUNCATION_SUFFIX);
                 source = next;
                 truncated = true;
             }
@@ -120,14 +119,7 @@ impl Tool for GetSymbolTool {
                 symbol.byte_start,
                 symbol.byte_end,
             ) {
-                let indexed_raw = if truncated {
-                    source.strip_suffix("\n// ... truncated").unwrap_or(&source)
-                } else {
-                    source.as_str()
-                };
-                if head_slice.as_str() != indexed_raw {
-                    git_mismatch = true;
-                }
+                git_mismatch = !source_matches_head(&source, truncated, &head_slice);
             }
         }
 
@@ -169,8 +161,50 @@ impl Tool for GetSymbolTool {
     }
 }
 
+const TRUNCATION_SUFFIX: &str = "\n// ... truncated";
+
+/// Compare the returned (possibly `max_lines`-truncated) source against the
+/// current git HEAD slice. Only the returned prefix is evidence: changes past
+/// a caller-requested truncation point must not report `git_mismatch`.
+fn source_matches_head(source: &str, truncated: bool, head_slice: &str) -> bool {
+    if !truncated {
+        return source == head_slice;
+    }
+    let prefix = source.strip_suffix(TRUNCATION_SUFFIX).unwrap_or(source);
+    head_slice
+        .get(..prefix.len())
+        .is_some_and(|candidate| candidate == prefix)
+}
+
 /// Error helper used by other navigation tools that validate symbol lookups.
 #[allow(dead_code)]
 pub fn require_symbol_input(input: Option<&str>) -> Result<&str> {
     input.ok_or_else(|| TraceError::InvalidInput("symbol_id is required".into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn git_verification_compares_only_the_returned_truncated_prefix() {
+        let full = "line one\nline two\nline three\n";
+        let truncated = format!("line one\nline two{TRUNCATION_SUFFIX}");
+        assert!(source_matches_head(&truncated, true, full));
+        // A change beyond the requested max_lines is not part of the returned
+        // source and must not flag mismatch.
+        assert!(source_matches_head(
+            &truncated,
+            true,
+            "line one\nline two\nchanged later\n"
+        ));
+        assert!(!source_matches_head(
+            &truncated,
+            true,
+            "line one\nchanged\nline three\n"
+        ));
+        assert!(!source_matches_head(&truncated, true, "line one\n"));
+        assert!(source_matches_head(full, false, full));
+        assert!(!source_matches_head(full, false, "line one\n"));
+    }
 }

@@ -122,7 +122,7 @@ impl ParserRegistry {
 
     /// True when a plugin can parse `path`'s language.
     pub fn supports(&self, path: &str) -> bool {
-        Language::from_path(std::path::Path::new(path))
+        util::language_from_path(path)
             .and_then(|lang| self.plugin_for(lang))
             .is_some()
     }
@@ -147,7 +147,7 @@ impl ParserRegistry {
         content_hash: String,
         byte_length: usize,
     ) -> Result<Option<ExtractedFile>> {
-        let Some(language) = Language::from_path(std::path::Path::new(path)) else {
+        let Some(language) = util::language_from_path(path) else {
             return Ok(None);
         };
         let Some(plugin) = self.plugin_for(language) else {

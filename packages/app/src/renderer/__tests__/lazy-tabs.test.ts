@@ -42,6 +42,11 @@ describe('lazily loaded tabs', () => {
     expect(typeof mod.Savings).toBe('function');
   });
 
+  it('Quality is still a named export', async () => {
+    const mod = await import('../tabs/Quality');
+    expect(typeof mod.Quality).toBe('function');
+  });
+
   it('BenchmarkLab is still a named export', async () => {
     const mod = await import('../tabs/BenchmarkLab');
     expect(typeof mod.BenchmarkLab).toBe('function');

@@ -110,6 +110,13 @@ export function buildSearchCacheKey(parts: {
   offset: number;
   mode: string;
 }): string {
+  // Keep the raw query in the key. Although FTS5's default unicode61
+  // tokenizer folds ASCII case and runs of whitespace, downstream ranking
+  // depends on the exact string: `computeIdentityScore` lowercases but does
+  // not trim/collapse whitespace, and `queryWantsModuleBodies` is
+  // case-sensitive (`__module__`). Normalising here would let `AuthService`
+  // serve cached scores computed for ` AuthService ` (or share module-body
+  // results across case variants), diverging from a fresh run.
   // Stable JSON: sort filter keys so {a:1,b:2} == {b:2,a:1}
   const sortedFilters: Record<string, unknown> = {};
   if (parts.filters) {

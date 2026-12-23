@@ -65,6 +65,7 @@ const MemoryExplorer = lazy(() =>
 );
 const Notebook = lazy(() => import('./tabs/Notebook').then((m) => ({ default: m.Notebook })));
 const Savings = lazy(() => import('./tabs/Savings').then((m) => ({ default: m.Savings })));
+const Quality = lazy(() => import('./tabs/Quality').then((m) => ({ default: m.Quality })));
 
 // ── URL params determine window type ──────────────────────────
 // ?view=menu&tab=workspace → Menu window (sidebar + Workspace/Clients/Settings)
@@ -102,7 +103,15 @@ function normalizeGlobalTab(value: string | null | undefined): GlobalTab {
   return 'workspace';
 }
 
-type ProjectTab = 'overview' | 'ask' | 'graph' | 'activity' | 'memory' | 'notebook' | 'insights';
+type ProjectTab =
+  | 'overview'
+  | 'ask'
+  | 'graph'
+  | 'activity'
+  | 'memory'
+  | 'notebook'
+  | 'insights'
+  | 'quality';
 const projectTabs = (): { id: ProjectTab; label: string; icon: string }[] => [
   { id: 'overview', label: t('shell:navOverview'), icon: 'grid_view' },
   /* Not a speech bubble (DESIGN.md §5): Ask queries the indexed graph and hands
@@ -116,6 +125,8 @@ const projectTabs = (): { id: ProjectTab; label: string; icon: string }[] => [
   { id: 'memory', label: t('shell:navMemory'), icon: 'neurology' },
   { id: 'notebook', label: t('shell:navNotebook'), icon: 'add_note' },
   { id: 'insights', label: t('shell:navInsights'), icon: 'monitoring' },
+  /* Quality & context visibility for this project: runs, routing, evidence, freshness. */
+  { id: 'quality', label: t('shell:navQuality'), icon: 'done_all' },
 ];
 
 /** Does this window have inset traffic lights to leave room for?
@@ -753,6 +764,8 @@ function ProjectContent({
       {tab === 'notebook' && <Notebook root={root} />}
       {/* Insights — high-signal project reports (drift, pagerank, hotspots) */}
       {tab === 'insights' && <Insights root={root} />}
+      {/* Quality — context/task runs, routing, evidence and freshness for this project */}
+      {tab === 'quality' && <Quality root={root} />}
       {/* Graph — GPU-accelerated (cosmos.gl), edge-to-edge */}
       {tab === 'graph' && (
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden">

@@ -149,6 +149,10 @@ impl Tool for GetChangedSymbolsTool {
                 }
             } else if let Some(rest) = line.strip_prefix("+++ b/") {
                 current_file = rest.to_string();
+            } else if line.starts_with("+++ /dev/null") {
+                // Deleted-file hunks have no new-side file; never attribute
+                // them to the previous file in the diff stream.
+                current_file.clear();
             } else if line.starts_with("@@ ") && !current_file.is_empty() {
                 if let Some((new_start, new_count)) = parse_hunk_header(line) {
                     let filter = file_status_index
@@ -251,15 +255,10 @@ impl Tool for GetChangedSymbolsTool {
                 continue;
             }
             for hunk in file_hunks {
-                let hunk_end = hunk.new_start + hunk.new_count;
                 let change_kind = status_to_change_kind(&hunk.filter);
                 let overlapping: Vec<&trace_core::SymbolRow> = symbols
                     .iter()
-                    .filter(|sym| {
-                        let sym_start = sym.line_start.unwrap_or(0);
-                        let sym_end = sym.line_end.unwrap_or(sym_start);
-                        sym_start <= hunk_end && sym_end >= hunk.new_start
-                    })
+                    .filter(|sym| hunk_overlaps_symbol(hunk, sym.line_start, sym.line_end))
                     .collect();
                 for sym in most_specific_symbols(&overlapping) {
                     if seen_symbols.contains(&sym.symbol_id) {
@@ -577,6 +576,19 @@ fn is_synthetic_wrapper(sym: &trace_core::SymbolRow) -> bool {
         == Some(true)
 }
 
+/// Overlap between a hunk's new-side range and a symbol's inclusive lines.
+///
+/// The endpoint is `new_start + new_count` (one past the last new-side line),
+/// matching the TS reference and the conformance replay baseline. For pure
+/// deletions (`new_count == 0`) this reduces to a point overlap at
+/// `new_start`, so deleting lines inside a symbol still reports that symbol.
+fn hunk_overlaps_symbol(hunk: &DiffHunk, sym_start: Option<i64>, sym_end: Option<i64>) -> bool {
+    let sym_start = sym_start.unwrap_or(0);
+    let sym_end = sym_end.unwrap_or(sym_start);
+    let hunk_end = hunk.new_start + hunk.new_count;
+    sym_start <= hunk_end && sym_end >= hunk.new_start
+}
+
 /// Drop symbols that enclose another overlapping symbol: a hunk inside a
 /// method overlaps the method, its class and any module wrapper, but only the
 /// method actually changed. Equal spans prefer the non-wrapper, then input
@@ -788,5 +800,29 @@ mod tests {
         let only_wrappers = [wrapper, synthetic];
         let kept = without_synthetic_wrappers(&only_wrappers);
         assert_eq!(kept.len(), 2);
+    }
+
+    #[test]
+    fn hunk_overlap_keeps_point_overlap_for_pure_deletions_and_legacy_endpoint() {
+        // Pure deletion: `@@ -10 +9,0 @@` marks a point at new line 9.
+        let pure_delete = DiffHunk {
+            new_start: 9,
+            new_count: 0,
+            filter: "M".to_string(),
+        };
+        assert!(hunk_overlaps_symbol(&pure_delete, Some(5), Some(19)));
+        assert!(hunk_overlaps_symbol(&pure_delete, Some(9), Some(9)));
+        assert!(!hunk_overlaps_symbol(&pure_delete, Some(10), Some(19)));
+
+        // Positive count keeps the TS/replay-pinned endpoint `new_start + new_count`.
+        let hunk = DiffHunk {
+            new_start: 10,
+            new_count: 2,
+            filter: "M".to_string(),
+        };
+        assert!(hunk_overlaps_symbol(&hunk, Some(5), Some(10)));
+        assert!(hunk_overlaps_symbol(&hunk, Some(11), Some(15)));
+        assert!(hunk_overlaps_symbol(&hunk, Some(12), Some(15)));
+        assert!(!hunk_overlaps_symbol(&hunk, Some(13), Some(15)));
     }
 }

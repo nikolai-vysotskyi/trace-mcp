@@ -50,6 +50,11 @@ const KIND_BONUS: Record<string, number> = {
   variable: 0.2,
   enum_case: 0.3,
   namespace: 0.1,
+  // Remaining indexed SymbolKind values (plugin-api/types.ts) — `module`
+  // blocks (Dockerfile/CMake/Pascal/SQL…) and Java decorators previously
+  // fell through to the 0.1 unknown floor alongside markdown headings.
+  module: 0.2,
+  decorator: 0.25,
   // Markdown kinds — kept at the floor so a heading/tag never out-scores
   // a real code symbol on the typeBonus channel.
   heading: 0.05,
@@ -68,7 +73,14 @@ export function getTypeBonus(kind: string): number {
 export function computeRecency(indexedAt: string, now?: Date, maxAgeDays = 30): number {
   const d = new Date(indexedAt);
   const ref = now ?? new Date();
-  const ageMs = ref.getTime() - d.getTime();
-  const ageDays = ageMs / (1000 * 60 * 60 * 24);
-  return Math.max(0, 1 - ageDays / maxAgeDays);
+  const refMs = ref.getTime();
+  const timeMs = d.getTime();
+  // Malformed timestamps (older index formats, user-supplied strings) used to
+  // propagate NaN into hybridScore / sort comparators. Treat them as neutral
+  // (0 recency bonus) rather than poisoning the whole ranking.
+  if (!Number.isFinite(timeMs) || !Number.isFinite(refMs) || maxAgeDays <= 0) return 0;
+  const ageDays = (refMs - timeMs) / (1000 * 60 * 60 * 24);
+  // Clamp to [0, 1]: clock skew making indexed_at "in the future" must not
+  // grant a bonus above the maximum recency score.
+  return Math.min(1, Math.max(0, 1 - ageDays / maxAgeDays));
 }

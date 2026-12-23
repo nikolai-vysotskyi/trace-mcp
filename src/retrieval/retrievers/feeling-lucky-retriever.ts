@@ -83,18 +83,62 @@ export type RouteMatchReason =
   | 'pascalcase'
   | 'snake_case'
   | 'screaming'
+  | 'kebab_case'
   | 'dotted_fqn'
+  | 'symbol_id'
+  | 'path_shaped'
   | 'phrase_fallback'
   | 'unmatched_token'
   | 'empty';
 
+const KNOWN_PATH_EXTENSIONS =
+  /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs|py|php|rb|go|rs|java|kt|kts|cs|c|cc|cpp|h|hpp|vue|svelte|astro|json|jsonc|ya?ml|toml|md|mdx|sql|html|css|scss|sh|bash|zsh|lua|dart|swift|scala|ex|exs|erl|hs|tf|proto|graphql|gql|xml|ini|cfg|env|lock)$/i;
+
 const SYMBOL_PATTERNS: Array<{ reason: RouteMatchReason; re: RegExp }> = [
+  // Remaining single-token shapes. Full symbol ids and path-shaped tokens are
+  // handled below with linear string checks — the previous path regex
+  // (`^[^\s]+(?:[\\/][^\s]*)+$`) had nested quantifiers over overlapping
+  // classes and backtracked exponentially on inputs like `!/` + many `/`.
   { reason: 'camelcase', re: /^[a-z][a-zA-Z0-9]*$/ },
   { reason: 'pascalcase', re: /^[A-Z][a-zA-Z0-9]*$/ },
   { reason: 'snake_case', re: /^[a-z][a-z0-9_]*$/ },
   { reason: 'screaming', re: /^[A-Z][A-Z0-9_]*$/ },
+  { reason: 'kebab_case', re: /^[a-z][a-z0-9]*(?:-[a-z0-9]+)+$/ },
   { reason: 'dotted_fqn', re: /^[a-zA-Z_$][\w$]*(\.[a-zA-Z_$][\w$]*)+$/ },
 ];
+
+const TRAILING_SYMBOL_KIND = /^[a-z][a-z0-9_]{0,31}$/;
+
+/**
+ * Recognize the two symbol-id shapes trace-mcp accepts, using linear string
+ * scans rather than backtracking regexes:
+ *
+ *  - native ids `<path>::<Name>#<kind>` (and nested `path::Parent::Name#kind`),
+ *    as built by `makeSymbolId` — e.g. `index.ts::App#class` at the repo root
+ *    has no slash or trailing extension once `#kind` is attached.
+ *  - external `lang:path:line:col:name` ids (at least five segments, a language
+ *    token first and numeric line/column segments before the name).
+ */
+function looksLikeSymbolId(token: string): boolean {
+  const hash = token.lastIndexOf('#');
+  if (hash > 1 && hash < token.length - 1) {
+    const doubleColon = token.indexOf('::');
+    if (doubleColon > 0 && doubleColon + 2 < hash) {
+      const kind = token.slice(hash + 1);
+      const symbolPart = token.slice(doubleColon + 2, hash);
+      if (symbolPart.length > 0 && TRAILING_SYMBOL_KIND.test(kind)) return true;
+    }
+  }
+  const parts = token.split(':');
+  if (parts.length < 5) return false;
+  const lang = parts[0] ?? '';
+  if (!/^[A-Za-z0-9_+-]+$/.test(lang)) return false;
+  const line = parts[parts.length - 3] ?? '';
+  const col = parts[parts.length - 2] ?? '';
+  const name = parts[parts.length - 1] ?? '';
+  const path = parts.slice(1, parts.length - 3).join(':');
+  return /^\d+$/.test(line) && /^\d+$/.test(col) && path.length > 0 && name.length > 0;
+}
 
 /**
  * Detailed classifier — returns the route plus the rule that fired. Used
@@ -108,7 +152,14 @@ export function classifyQueryDetailed(
   if (!trimmed) return { route: 'empty', reason: 'empty' };
   // Anything with whitespace is a phrase / question → hybrid.
   if (/\s/.test(trimmed)) return { route: 'hybrid', reason: 'phrase_fallback' };
-  // Match against the symbol-shape allow-list.
+  // Full symbol ids and file paths are direct lookups — FTS (lexical) is the
+  // right, cheaper channel; no embedding call. Both checks are O(n) string
+  // scans (no nested-quantifier regexes).
+  if (looksLikeSymbolId(trimmed)) return { route: 'lexical', reason: 'symbol_id' };
+  if (trimmed.includes('/') || trimmed.includes('\\') || KNOWN_PATH_EXTENSIONS.test(trimmed)) {
+    return { route: 'lexical', reason: 'path_shaped' };
+  }
+  // Match against the remaining symbol-shape allow-list.
   for (const { reason, re } of SYMBOL_PATTERNS) {
     if (re.test(trimmed)) return { route: 'lexical', reason };
   }
@@ -125,6 +176,8 @@ export function classifyQuery(text: string): 'lexical' | 'hybrid' | 'empty' {
 
 export class FeelingLuckyRetriever implements BaseRetriever<FeelingLuckyQuery, FeelingLuckyResult> {
   readonly name = 'feeling_lucky';
+  /** Requested top-K, captured in getContext and applied in getAnswer. */
+  private lastLimit: number | null = null;
 
   constructor(
     private readonly lexical: BaseRetriever<LexicalQuery, LexicalResult>,
@@ -140,6 +193,10 @@ export class FeelingLuckyRetriever implements BaseRetriever<FeelingLuckyQuery, F
     const text = (query.text ?? '').trim();
     const detail = classifyQueryDetailed(text);
     const route = detail.route === 'lexical' ? 'lexical' : 'hybrid';
+    this.lastLimit =
+      typeof query.limit === 'number' && Number.isFinite(query.limit) && query.limit > 0
+        ? Math.floor(query.limit)
+        : null;
 
     // Emit a one-shot routing event so production traffic feeds back
     // which heuristic branch fires for each shape. We intentionally
@@ -196,8 +253,9 @@ export class FeelingLuckyRetriever implements BaseRetriever<FeelingLuckyQuery, F
   }
 
   async getAnswer(results: FeelingLuckyResult[]): Promise<FeelingLuckyResult[]> {
-    // Delegate already capped; this is a pass-through.
-    return results.slice(0, DEFAULT_LIMIT);
+    // Delegate already capped to its own limit; this still enforces an
+    // explicit caller limit when the delegate is a stub or returns more.
+    return results.slice(0, this.lastLimit ?? DEFAULT_LIMIT);
   }
 }
 

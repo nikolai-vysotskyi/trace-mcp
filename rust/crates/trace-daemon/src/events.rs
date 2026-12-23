@@ -9,7 +9,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::Mutex;
 
 use serde_json::Value;
@@ -22,6 +22,10 @@ pub const PROGRESS_THROTTLE_MS: u64 = 200;
 pub const PROGRESS_MAP_SOFT_CAP: usize = 1024;
 /// Buckets older than this are dropped during a passive sweep.
 pub const PROGRESS_STALE_MS: u64 = 60 * 60 * 1000;
+/// Per-subscriber queued-event bound. A stalled SSE reader drops new events
+/// instead of growing an unbounded in-process queue; live readers drain far
+/// faster than this.
+pub const SUBSCRIBER_QUEUE_CAPACITY: usize = 1024;
 
 /// Bucket key for a throttle-eligible event (`None` = bypass throttle).
 pub fn throttle_key_for(event: &Value) -> Option<String> {
@@ -90,9 +94,9 @@ fn prune_stale(map: &mut HashMap<String, u64>, now: u64, max_age_ms: u64) {
     map.retain(|_, ts| *ts >= cutoff);
 }
 
-/// Broadcast bus with per-subscriber unbounded channels.
+/// Broadcast bus with per-subscriber bounded channels.
 pub struct EventBus {
-    subscribers: Mutex<Vec<(u64, Sender<Value>)>>,
+    subscribers: Mutex<Vec<(u64, SyncSender<Value>)>>,
     throttle: Mutex<HashMap<String, u64>>,
     next_id: AtomicU64,
 }
@@ -114,7 +118,7 @@ impl EventBus {
 
     /// Register a subscriber; returns its id and receiver.
     pub fn subscribe(&self) -> (u64, Receiver<Value>) {
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(SUBSCRIBER_QUEUE_CAPACITY);
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let mut guard = self.subscribers.lock().unwrap_or_else(|e| e.into_inner());
         guard.push((id, tx));
@@ -159,7 +163,13 @@ impl EventBus {
             clear_key_for_terminal_event(&mut throttle, event);
         }
         let mut guard = self.subscribers.lock().unwrap_or_else(|e| e.into_inner());
-        guard.retain(|(_, tx)| tx.send(event.clone()).is_ok());
+        guard.retain(|(_, tx)| match tx.try_send(event.clone()) {
+            Ok(()) => true,
+            // Bounded queue: a lagging client misses this event rather than
+            // pinning unbounded memory; a dropped client disconnects.
+            Err(TrySendError::Full(_)) => true,
+            Err(TrySendError::Disconnected(_)) => false,
+        });
         true
     }
 
@@ -242,5 +252,23 @@ mod tests {
         drop(rx2);
         bus.broadcast(&json!({"type":"project_status","project":"/p","status":"removed"}));
         assert_eq!(bus.subscriber_count(), 0);
+    }
+
+    #[test]
+    fn subscriber_queue_is_bounded() {
+        let bus = EventBus::new();
+        let (_id, rx) = bus.subscribe();
+        let event = json!({"type":"project_status","project":"/p","status":"ready"});
+        for _ in 0..(SUBSCRIBER_QUEUE_CAPACITY + 25) {
+            bus.broadcast(&event);
+        }
+        // Queue is capped; the slow subscriber stays connected and receives
+        // exactly the bounded backlog instead of pinning unbounded memory.
+        assert_eq!(bus.subscriber_count(), 1);
+        let mut received = 0usize;
+        while rx.try_recv().is_ok() {
+            received += 1;
+        }
+        assert_eq!(received, SUBSCRIBER_QUEUE_CAPACITY);
     }
 }

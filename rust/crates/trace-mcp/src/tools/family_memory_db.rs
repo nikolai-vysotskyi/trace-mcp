@@ -1621,15 +1621,23 @@ impl DecisionDb {
         } else {
             conditions.push("(d.review_status IS NULL OR d.review_status = 'approved')".into());
         }
+        // Search relevance: on the non-heat path the FTS5 query is applied
+        // via a JOIN so results can be ordered by bm25 `rank` (see below);
+        // the heat path keeps the plain IN filter and its own scoring.
+        let mut search_safe: Option<String> = None;
         if let Some(search) = &q.search {
             let safe = escape_fts_query(search);
             if safe.is_empty() {
                 return Ok(Vec::new());
             }
-            conditions.push(
-                "d.id IN (SELECT rowid FROM decisions_fts WHERE decisions_fts MATCH ?)".into(),
-            );
-            params_vec.push(SqlValue::Text(safe));
+            if q.order_by.as_deref() == Some("heat") {
+                conditions.push(
+                    "d.id IN (SELECT rowid FROM decisions_fts WHERE decisions_fts MATCH ?)".into(),
+                );
+                params_vec.push(SqlValue::Text(safe));
+            } else {
+                search_safe = Some(safe);
+            }
         }
         let where_clause = if conditions.is_empty() {
             String::new()
@@ -1699,15 +1707,31 @@ impl DecisionDb {
         } else {
             "d.valid_from DESC"
         };
-        let sql = format!(
-            "SELECT {DECISION_COLS} FROM decisions d {where_clause} \
-             ORDER BY {provenance}{recency} LIMIT ? OFFSET ?"
-        );
-        params_vec.push(SqlValue::Integer(limit));
-        params_vec.push(SqlValue::Integer(offset));
+        // With a search term, FTS5 bm25 rank is the primary relevance key
+        // (lower is better), then the provenance tier, then recency.
+        let (sql, mut final_params) = if let Some(safe) = &search_safe {
+            let sql = format!(
+                "SELECT {DECISION_COLS} FROM decisions d \
+                 JOIN (SELECT rowid AS rid, rank AS fts_rank FROM decisions_fts \
+                       WHERE decisions_fts MATCH ?) fr ON fr.rid = d.id \
+                 {where_clause} \
+                 ORDER BY fr.fts_rank ASC, {provenance}{recency} LIMIT ? OFFSET ?"
+            );
+            let mut merged = vec![SqlValue::Text(safe.clone())];
+            merged.extend(params_vec.iter().cloned());
+            (sql, merged)
+        } else {
+            let sql = format!(
+                "SELECT {DECISION_COLS} FROM decisions d {where_clause} \
+                 ORDER BY {provenance}{recency} LIMIT ? OFFSET ?"
+            );
+            (sql, std::mem::take(&mut params_vec))
+        };
+        final_params.push(SqlValue::Integer(limit));
+        final_params.push(SqlValue::Integer(offset));
         let mut stmt = self.conn.prepare(&sql).map_err(TraceError::db)?;
         let rows = stmt
-            .query_map(params_from_iter(params_vec.iter()), row_to_decision)
+            .query_map(params_from_iter(final_params.iter()), row_to_decision)
             .map_err(TraceError::db)?;
         let mut out = Vec::new();
         for r in rows {

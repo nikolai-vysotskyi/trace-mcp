@@ -3,10 +3,11 @@
    architecture into a bundle for another — that produces a DMG that looks fine
    and whose daemon dies with ERR_DLOPEN_FAILED on first launch. */
 
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs, { existsSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 /* Dynamic, not a static import: the main process compiles as CommonJS
    (tsconfig.main.json, `module: Node16`) and cannot `require` an ES module. */
@@ -43,20 +44,26 @@ describe('assertStagedArch', () => {
 });
 
 describe('PAYLOAD_ROOTS', () => {
-  it('covers every dependency tsup leaves external', async () => {
+  it('covers every dependency tsup leaves external except bundled grammars', async () => {
     const { PAYLOAD_ROOTS } = await stageServer();
     // vitest runs with packages/app as its root.
     const tsup = readFileSync(path.resolve(process.cwd(), '../../tsup.config.ts'), 'utf-8');
-    const block = tsup.match(/const NATIVE_EXTERNALS = \[([\s\S]*?)\];/)?.[1] ?? '';
+    const block = (tsup.match(/const NATIVE_EXTERNALS = \[([\s\S]*?)\];/)?.[1] ?? '')
+      // Comments inside the array explain why each entry is external and may
+      // contain apostrophes; strip them so only real entries are matched.
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/\/\/.*$/gm, '');
     const externals = [...block.matchAll(/'([^']+)'/g)].map((m) => m[1]);
     expect(externals.length).toBeGreaterThan(0);
     for (const name of externals) {
       // @huggingface/transformers is excluded on purpose — see the header of
-      // scripts/stage-server.mjs. Everything else must ship, or the daemon
-      // cannot resolve it at runtime.
-      if (name === '@huggingface/transformers') continue;
+      // scripts/stage-server.mjs. tree-sitter-wasm is no longer staged as a
+      // package: its grammars live in dist/grammars and resolve via the
+      // bundled tsup shim, so copying it was a second 53 MB copy.
+      if (name === '@huggingface/transformers' || name === 'tree-sitter-wasm') continue;
       expect(PAYLOAD_ROOTS).toContain(name);
     }
+    expect(PAYLOAD_ROOTS).not.toContain('tree-sitter-wasm');
   });
 });
 
@@ -116,6 +123,11 @@ describe('stageRustBinary', () => {
       expect(readFileSync(packaged, 'utf8')).toBe('rust-engine-bytes');
       if (process.platform !== 'win32') {
         expect(fs.statSync(direct).mode & 0o111).not.toBe(0);
+        // The second WP-K layout links to the one staged binary instead of
+        // storing a second ~61 MB copy.
+        expect(result.packageLayout).toBe('symlink');
+        expect(fs.lstatSync(packaged).isSymbolicLink()).toBe(true);
+        expect(fs.realpathSync(packaged)).toBe(fs.realpathSync(direct));
       }
       const manifest = JSON.parse(
         readFileSync(
@@ -244,4 +256,377 @@ describe('collectClosure', () => {
     expect(arm64.found.has('@ast-grep/napi-darwin-arm64')).toBe(true);
     expect(arm64.found.has('@ast-grep/napi-darwin-x64')).toBe(false);
   });
+});
+
+describe('stageServer payload modes', () => {
+  const tempDirs: string[] = [];
+  afterEach(() => {
+    for (const dir of tempDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  function addPackage(
+    root: string,
+    name: string,
+    manifest: Record<string, unknown> = {},
+    files: Record<string, string> = {},
+  ) {
+    const dir = path.join(root, 'node_modules', name);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, 'package.json'),
+      JSON.stringify({ name, version: '1.0.0', ...manifest }),
+    );
+    for (const [rel, content] of Object.entries(files)) {
+      const file = path.join(dir, rel);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, content);
+    }
+  }
+
+  function write(root: string, rel: string, content: string) {
+    const file = path.join(root, rel);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, content);
+  }
+
+  function fixture(grammars: string[]) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tm-stage-fixture-'));
+    tempDirs.push(root);
+
+    write(root, 'package.json', JSON.stringify({
+      name: 'trace-mcp',
+      version: '9.9.9-test',
+      type: 'module',
+      bin: { trace: 'dist/cli.js' },
+      engines: { node: '>=22.0.0' },
+    }));
+    write(root, 'LICENSE', 'MIT\n');
+    write(root, 'hooks/trace-mcp-launcher.sh', '#!/bin/bash\n');
+    write(root, 'tests/recall-harness/fixtures/01.json', '{}');
+    write(root, 'dist/cli.js', "console.log('TS_CLI:' + process.argv.slice(2).join(' '));\n");
+    write(root, 'dist/index.js', '// duplicate library entry\n');
+    write(root, 'dist/cli.js.map', '{}');
+    write(root, 'dist/cli.d.ts', 'export {};');
+    write(root, 'dist/local-backend.js', '// full-ts-only server fallback\n');
+    for (const grammar of grammars) {
+      write(root, `dist/grammars/${grammar}/tree-sitter-${grammar}.wasm`, 'wasm');
+    }
+    write(root, 'dist/grammars/bash/highlights.scm', '(identifier) @id');
+    write(root, 'dist/grammars/bash/tree-sitter-bash.wasm.sigstore.json', '{}');
+
+    addPackage(root, 'better-sqlite3', { dependencies: { 'node-addon-api': '^1' } }, {
+      'lib/index.js': 'module.exports = 1;',
+      'prebuilds/darwin-arm64.node': 'native',
+      'prebuilds/linux-x64.node': 'native',
+      'deps/sqlite3.c': 'big',
+      'src/binding.cpp': 'big',
+      'test/basic.js': 'test',
+      'README.md': 'docs',
+      'types.d.ts': 'types',
+    });
+    addPackage(root, 'node-addon-api', {}, {
+      'napi.h': 'header',
+      'tools/tool.js': 'tool',
+      'index.js': 'module.exports = 1;',
+    });
+    addPackage(root, 'web-tree-sitter', {}, {
+      'web-tree-sitter.cjs': 'module.exports = 1;',
+      'web-tree-sitter.wasm': 'runtime',
+      'debug/web-tree-sitter.wasm': 'debug',
+      'README.md': 'docs',
+      'web-tree-sitter.d.ts': 'types',
+    });
+    addPackage(root, 'oxc-resolver', {
+      optionalDependencies: {
+        '@oxc-resolver/binding-darwin-arm64': '1',
+        '@oxc-resolver/binding-linux-x64-gnu': '1',
+      },
+    }, { 'index.js': 'module.exports = 1;', 'README.md': 'docs' });
+    addPackage(root, '@oxc-resolver/binding-darwin-arm64', { os: ['darwin'], cpu: ['arm64'] }, {
+      'resolver.darwin-arm64.node': 'native',
+      'README.md': 'docs',
+    });
+    addPackage(root, '@oxc-resolver/binding-linux-x64-gnu', { os: ['linux'], cpu: ['x64'] }, {
+      'resolver.linux-x64.node': 'native',
+    });
+    addPackage(root, '@parcel/watcher', {
+      optionalDependencies: { '@parcel/watcher-darwin-arm64': '1' },
+    }, { 'index.js': 'module.exports = 1;' });
+    addPackage(root, '@parcel/watcher-darwin-arm64', { os: ['darwin'], cpu: ['arm64'] }, {
+      'watcher.node': 'native',
+    });
+    addPackage(root, '@ast-grep/napi', {
+      optionalDependencies: { '@ast-grep/napi-darwin-arm64': '1' },
+    }, { 'index.js': 'module.exports = 1;' });
+    addPackage(root, '@ast-grep/napi-darwin-arm64', { os: ['darwin'], cpu: ['arm64'] }, {
+      'ast-grep.napi.node': 'native',
+    });
+    addPackage(root, '@vue/compiler-sfc', {}, {
+      'dist/compiler-sfc.cjs.js': 'module.exports = 1;',
+      'dist/compiler-sfc.esm-browser.js': 'browser bundle',
+      'README.md': 'docs',
+    });
+    addPackage(root, 'sqlite-vec', {
+      optionalDependencies: { 'sqlite-vec-darwin-arm64': '1' },
+    }, { 'index.js': 'module.exports = 1;' });
+    addPackage(root, 'sqlite-vec-darwin-arm64', { os: ['darwin'], cpu: ['arm64'] }, {
+      'vec0.dylib': 'native',
+    });
+
+    const rustBin = path.join(root, 'fake-rust-engine');
+    write(root, 'fake-rust-engine', "#!/bin/sh\nprintf 'RUST:%s\\n' \"$*\"\nexit 0\n");
+    if (process.platform !== 'win32') fs.chmodSync(rustBin, 0o755);
+
+    const out = fs.mkdtempSync(path.join(os.tmpdir(), 'tm-stage-out-'));
+    tempDirs.push(out);
+    return { root, rustBin, out };
+  }
+
+  it('stages the full trimmed TS payload when no Rust engine is available', async () => {
+    const { stageServer: stage, PAYLOAD_GRAMMARS } = await stageServer();
+    const { root, out } = fixture(PAYLOAD_GRAMMARS);
+    const result = stage({
+      repoRoot: root,
+      payloadDir: out,
+      targetOs: 'darwin',
+      targetArch: 'arm64',
+    });
+    expect(result.mode).toBe('ts');
+    expect(result.rust.staged).toBe(false);
+
+    // Full TS server stays intact, minus duplicated/dev inputs.
+    expect(existsSync(path.join(out, 'dist', 'cli.js'))).toBe(true);
+    expect(readFileSync(path.join(out, 'dist', 'cli.js'), 'utf8')).toContain('TS_CLI:');
+    expect(existsSync(path.join(out, 'dist', 'local-backend.js'))).toBe(true);
+    expect(existsSync(path.join(out, 'dist', 'index.js'))).toBe(false);
+    expect(existsSync(path.join(out, 'dist', 'cli.js.map'))).toBe(false);
+    expect(existsSync(path.join(out, 'dist', 'cli.d.ts'))).toBe(false);
+    expect(existsSync(path.join(out, 'dist', 'grammars', 'bash', 'tree-sitter-bash.wasm'))).toBe(true);
+    expect(existsSync(path.join(out, 'dist', 'grammars', 'bash', 'highlights.scm'))).toBe(false);
+    expect(
+      existsSync(path.join(out, 'dist', 'grammars', 'bash', 'tree-sitter-bash.wasm.sigstore.json')),
+    ).toBe(false);
+    expect(existsSync(path.join(out, 'node_modules', 'tree-sitter-wasm'))).toBe(false);
+    expect(existsSync(path.join(out, 'node_modules', 'better-sqlite3', 'deps'))).toBe(false);
+    expect(existsSync(path.join(out, 'node_modules', 'better-sqlite3', 'src'))).toBe(false);
+    expect(
+      existsSync(path.join(out, 'node_modules', 'better-sqlite3', 'prebuilds', 'linux-x64.node')),
+    ).toBe(false);
+    expect(
+      existsSync(path.join(out, 'node_modules', 'better-sqlite3', 'prebuilds', 'darwin-arm64.node')),
+    ).toBe(true);
+    expect(existsSync(path.join(out, 'node_modules', 'web-tree-sitter', 'debug'))).toBe(false);
+    expect(existsSync(path.join(out, 'node_modules', 'node-addon-api', 'napi.h'))).toBe(false);
+    expect(
+      existsSync(
+        path.join(out, 'node_modules', '@vue', 'compiler-sfc', 'dist', 'compiler-sfc.esm-browser.js'),
+      ),
+    ).toBe(false);
+    expect(existsSync(path.join(out, 'node_modules', '@ast-grep', 'napi'))).toBe(true);
+    expect(existsSync(path.join(out, 'hooks', 'trace-mcp-launcher.sh'))).toBe(true);
+    expect(existsSync(path.join(out, 'bundled-in-app'))).toBe(true);
+  });
+
+  it('keeps the full TS payload by default even when a Rust engine is available', async () => {
+    const { stageServer: stage, PAYLOAD_GRAMMARS } = await stageServer();
+    const { root, rustBin, out } = fixture(PAYLOAD_GRAMMARS);
+    const result = stage({
+      repoRoot: root,
+      payloadDir: out,
+      targetOs: 'darwin',
+      targetArch: 'arm64',
+      rustBin,
+    });
+    expect(result.mode).toBe('ts');
+    expect(result.rust.staged).toBe(true);
+    expect(readFileSync(path.join(out, 'dist', 'cli.js'), 'utf8')).toContain('TS_CLI:');
+    expect(existsSync(path.join(out, 'dist', 'cli-ts.js'))).toBe(false);
+    expect(existsSync(path.join(out, 'dist', 'local-backend.js'))).toBe(true);
+    expect(existsSync(path.join(out, 'node_modules', '@ast-grep', 'napi'))).toBe(true);
+    expect(existsSync(path.join(out, 'bin', 'trace-mcp'))).toBe(true);
+  });
+
+  it('stages the slim Rust payload when opted in with one binary and only the CLI fallback closure', async () => {
+    const { stageServer: stage, PAYLOAD_GRAMMARS } = await stageServer();
+    const { root, rustBin, out } = fixture(PAYLOAD_GRAMMARS);
+    const result = stage({
+      repoRoot: root,
+      payloadDir: out,
+      targetOs: 'darwin',
+      targetArch: 'arm64',
+      rustBin,
+      slimRustPayload: true,
+    });
+    expect(result.mode).toBe('rust');
+    expect(result.rust.staged).toBe(true);
+
+    expect(existsSync(path.join(out, 'bin', 'trace-mcp'))).toBe(true);
+    const nested = path.join(out, 'node_modules', '@trace-mcp', 'cli-darwin-arm64', 'bin', 'trace-mcp');
+    expect(existsSync(nested)).toBe(true);
+    if (process.platform !== 'win32') {
+      expect(fs.lstatSync(nested).isSymbolicLink()).toBe(true);
+      expect(fs.realpathSync(nested)).toBe(fs.realpathSync(path.join(out, 'bin', 'trace-mcp')));
+    }
+
+    // The slim payload replaces the full TS server with the bridge + TS CLI
+    // for config/daemon-control commands, and only stages the three eager
+    // native roots.
+    const bridge = readFileSync(path.join(out, 'dist', 'cli.js'), 'utf8');
+    expect(bridge).toContain("import('./cli-ts.js')");
+    expect(readFileSync(path.join(out, 'dist', 'cli-ts.js'), 'utf8')).toContain('TS_CLI:');
+    expect(existsSync(path.join(out, 'dist', 'local-backend.js'))).toBe(false);
+    expect(existsSync(path.join(out, 'dist', 'index.js'))).toBe(false);
+    expect(existsSync(path.join(out, 'dist', 'grammars'))).toBe(false);
+    expect(existsSync(path.join(out, 'dist', 'benchmark-lab', 'fixtures', '01.json'))).toBe(true);
+    expect(existsSync(path.join(out, 'node_modules', 'better-sqlite3'))).toBe(true);
+    expect(existsSync(path.join(out, 'node_modules', 'web-tree-sitter'))).toBe(true);
+    expect(existsSync(path.join(out, 'node_modules', 'oxc-resolver'))).toBe(true);
+    expect(existsSync(path.join(out, 'node_modules', '@ast-grep'))).toBe(false);
+    expect(existsSync(path.join(out, 'node_modules', '@vue'))).toBe(false);
+    expect(existsSync(path.join(out, 'node_modules', '@parcel'))).toBe(false);
+    expect(existsSync(path.join(out, 'node_modules', 'sqlite-vec'))).toBe(false);
+    expect(existsSync(path.join(out, 'hooks', 'trace-mcp-launcher.sh'))).toBe(true);
+  });
+
+  it('keeps the full TS payload when fullTsPayload overrides slimRustPayload', async () => {
+    const { stageServer: stage, PAYLOAD_GRAMMARS } = await stageServer();
+    const { root, rustBin, out } = fixture(PAYLOAD_GRAMMARS);
+    const result = stage({
+      repoRoot: root,
+      payloadDir: out,
+      targetOs: 'darwin',
+      targetArch: 'arm64',
+      rustBin,
+      slimRustPayload: true,
+      fullTsPayload: true,
+    });
+    expect(result.mode).toBe('ts');
+    expect(result.rust.staged).toBe(true);
+    expect(readFileSync(path.join(out, 'dist', 'cli.js'), 'utf8')).toContain('TS_CLI:');
+    expect(existsSync(path.join(out, 'dist', 'local-backend.js'))).toBe(true);
+    expect(existsSync(path.join(out, 'node_modules', '@ast-grep', 'napi'))).toBe(true);
+    expect(existsSync(path.join(out, 'bin', 'trace-mcp'))).toBe(true);
+  });
+
+  it('fails closed when Rust is required but missing', async () => {
+    const { stageServer: stage, PAYLOAD_GRAMMARS } = await stageServer();
+    const { root, out } = fixture(PAYLOAD_GRAMMARS);
+    expect(() =>
+      stage({
+        repoRoot: root,
+        payloadDir: out,
+        targetOs: 'darwin',
+        targetArch: 'arm64',
+        requireRust: true,
+      }),
+    ).toThrow(/no Rust binary for darwin-arm64/);
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'bridge routes serve/preset/index commands to Rust and config commands to TS',
+    async () => {
+      const { stageServer: stage, PAYLOAD_GRAMMARS } = await stageServer();
+      const { root, rustBin, out } = fixture(PAYLOAD_GRAMMARS);
+      stage({
+        repoRoot: root,
+        payloadDir: out,
+        targetOs: 'darwin',
+        targetArch: 'arm64',
+        rustBin,
+        slimRustPayload: true,
+      });
+      const env = { ...process.env };
+      delete env.TRACE_MCP_NO_RUST;
+      delete env.TRACE_MCP_ENGINE;
+      delete env.TRACE_ENGINE;
+      const bridge = path.join(out, 'dist', 'cli.js');
+      const run = (args: string[]) =>
+        execFileSync(process.execPath, [bridge, ...args], { encoding: 'utf8', env }).trim();
+
+      for (const [args, expected] of [
+        [['serve', '--preset', 'core'], 'RUST:serve --preset core'],
+        [['--preset', 'core'], 'RUST:serve --preset core'],
+        [['--preset=core'], 'RUST:serve --preset=core'],
+        [['index', '.', '--force'], 'RUST:index . --force'],
+        [['index-file', '/tmp/a.ts'], 'RUST:index-file /tmp/a.ts'],
+        [['add', '.', '--json'], 'RUST:add . --json'],
+        [['init', '--index'], 'RUST:init --index'],
+        [['--version'], 'TS_CLI:--version'],
+        [['init', '--yes'], 'TS_CLI:init --yes'],
+        [['clients', 'status', '--json'], 'TS_CLI:clients status --json'],
+        [['setup-hooks', '--global'], 'TS_CLI:setup-hooks --global'],
+        [['daemon', 'start'], 'TS_CLI:daemon start'],
+        [['daemon', 'restart'], 'TS_CLI:daemon restart'],
+        [['daemon', 'stop'], 'TS_CLI:daemon stop'],
+      ] as const) {
+        expect(run([...args])).toBe(expected);
+      }
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'bridge marks the trimmed TS CLI as a slim payload so init skips reindexing',
+    async () => {
+      const { stageServer: stage, PAYLOAD_GRAMMARS } = await stageServer();
+      const { root, rustBin, out } = fixture(PAYLOAD_GRAMMARS);
+      stage({
+        repoRoot: root,
+        payloadDir: out,
+        targetOs: 'darwin',
+        targetArch: 'arm64',
+        rustBin,
+        slimRustPayload: true,
+      });
+      // Replace the staged fallback with one that echoes the marker env.
+      write(
+        out,
+        'dist/cli-ts.js',
+        "console.log('SLIM:' + (process.env.TRACE_MCP_SLIM_PAYLOAD ?? ''));\n",
+      );
+      const env = { ...process.env };
+      delete env.TRACE_MCP_NO_RUST;
+      delete env.TRACE_MCP_ENGINE;
+      delete env.TRACE_ENGINE;
+      delete env.TRACE_MCP_SLIM_PAYLOAD;
+      const bridge = path.join(out, 'dist', 'cli.js');
+      const output = execFileSync(process.execPath, [bridge, 'init', '--yes'], {
+        encoding: 'utf8',
+        env,
+      }).trim();
+      expect(output).toBe('SLIM:1');
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'bridge exits with numeric signal status when the supervised child dies by signal',
+    async () => {
+      const { stageServer: stage, PAYLOAD_GRAMMARS } = await stageServer();
+      const { root, rustBin, out } = fixture(PAYLOAD_GRAMMARS);
+      fs.writeFileSync(rustBin, '#!/bin/sh\nkill -TERM $$\nsleep 1\n');
+      fs.chmodSync(rustBin, 0o755);
+      stage({
+        repoRoot: root,
+        payloadDir: out,
+        targetOs: 'darwin',
+        targetArch: 'arm64',
+        rustBin,
+        slimRustPayload: true,
+      });
+      // Force the supervised-spawn fallback instead of process.execve.
+      write(root, 'no-execve.cjs', 'process.execve = undefined;\n');
+      const env = { ...process.env };
+      delete env.TRACE_MCP_NO_RUST;
+      delete env.TRACE_MCP_ENGINE;
+      delete env.TRACE_ENGINE;
+      const bridge = path.join(out, 'dist', 'cli.js');
+      const result = spawnSync(
+        process.execPath,
+        ['-r', path.join(root, 'no-execve.cjs'), bridge, 'serve'],
+        { encoding: 'utf8', env, timeout: 5000 },
+      );
+      expect(result.error).toBeUndefined();
+      expect(result.signal).toBeNull();
+      expect(result.status).toBe(128 + os.constants.signals.SIGTERM);
+    },
+  );
 });

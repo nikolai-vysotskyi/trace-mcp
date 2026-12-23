@@ -108,7 +108,13 @@ export function compactOutlineSymbols(
 export interface UsageRefFull {
   edge_type?: string;
   resolution_tier?: string;
-  symbol?: { name?: string; kind?: string; signature?: string; line_start?: number | null };
+  symbol?: {
+    name?: string;
+    kind?: string;
+    signature?: string;
+    line_start?: number | null;
+    symbol_id?: string;
+  };
   file: string;
   [key: string]: unknown;
 }
@@ -154,6 +160,89 @@ export function compactContextItems(items: ReadonlyArray<ContextItemFull>): Cont
     name: it.name,
     file: it.filePath ?? it.file ?? '',
     content: it.content ?? '',
+    tokens: it.tokens,
+  }));
+}
+
+// ─── Brief shapes (identity-preserving) ───────────────────────────────────
+// The `minimal` projections above are the legacy contract and deliberately
+// drop symbol identifiers. That makes the first hop cheap but forces an extra
+// search to recover the id when the agent wants to escalate. The `brief`
+// helpers keep the identifier (`symbol_id` / `symbolId`) while still dropping
+// heavy fields (fqn/signature/summary/score/content), so follow-up calls like
+// `get_symbol(symbol_id)` work directly without a second lookup.
+
+export interface BriefSearchItem {
+  symbol_id: string;
+  name: string;
+  kind: string;
+  file: string;
+  line: number | null | undefined;
+}
+
+export function toBriefSearchItems(items: ReadonlyArray<SearchItemFull>): BriefSearchItem[] {
+  return items.map((it) => ({
+    symbol_id: it.symbol_id,
+    name: it.name,
+    kind: it.kind,
+    file: it.file,
+    line: it.line,
+  }));
+}
+
+export interface BriefOutlineSymbol {
+  symbolId: string;
+  name: string;
+  kind: string;
+  lineStart: number | null | undefined;
+}
+
+export function toBriefOutlineSymbols(
+  symbols: ReadonlyArray<{
+    symbolId?: string;
+    name: string;
+    kind: string;
+    lineStart?: number | null;
+  }>,
+): BriefOutlineSymbol[] {
+  return symbols.map((s) => ({
+    symbolId: s.symbolId ?? '',
+    name: s.name,
+    kind: s.kind,
+    lineStart: s.lineStart ?? null,
+  }));
+}
+
+export interface BriefUsageRef {
+  file: string;
+  line: number | null | undefined;
+  name: string | undefined;
+  symbol_id: string | undefined;
+}
+
+export function toBriefUsageRefs(refs: ReadonlyArray<UsageRefFull>): BriefUsageRef[] {
+  return refs.map((r) => ({
+    file: r.file,
+    line: r.symbol?.line_start ?? null,
+    name: r.symbol?.name,
+    symbol_id: r.symbol?.symbol_id,
+  }));
+}
+
+export interface BriefContextItem {
+  symbolId: string | undefined;
+  name: string;
+  file: string;
+  tokens: number | undefined;
+}
+
+export function toBriefContextItems(
+  items: ReadonlyArray<ContextItemFull & { symbolId?: string; symbol_id?: string }>,
+): BriefContextItem[] {
+  return items.map((it) => ({
+    symbolId: it.symbolId ?? it.symbol_id,
+    name: it.name,
+    file: it.filePath ?? it.file ?? '',
     tokens: it.tokens,
   }));
 }

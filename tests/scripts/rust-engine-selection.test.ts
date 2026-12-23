@@ -233,6 +233,30 @@ describe.skipIf(!LABEL)('postinstall Rust engine selection', () => {
     expect(raw).toContain(`TRACE_MCP_RUST_CLI="${fs.realpathSync(binPath).replaceAll('\\', '/')}"`);
   });
 
+  it.skipIf(process.platform === 'win32')(
+    'follows a symlinked package-layout binary in a deduped payload',
+    () => {
+      const realDir = path.join(fakePkg, 'bin');
+      fs.mkdirSync(realDir, { recursive: true });
+      const realBin = path.join(realDir, 'trace-mcp');
+      fs.writeFileSync(realBin, 'rust-binary');
+      fs.chmodSync(realBin, 0o755);
+      const binDir = path.join(optionalDir, 'bin');
+      fs.mkdirSync(binDir, { recursive: true });
+      fs.symlinkSync(path.relative(binDir, realBin), path.join(binDir, 'trace-mcp'), 'file');
+      fs.writeFileSync(
+        path.join(optionalDir, 'package.json'),
+        JSON.stringify({ name: `@trace-mcp/cli-${LABEL}`, version: '9.9.9-test' }),
+      );
+      const { raw } = run();
+      expect(raw).toMatch(/^TRACE_MCP_ENGINE="auto"$/m);
+      const expected = path
+        .join(fs.realpathSync(optionalDir), 'bin', 'trace-mcp')
+        .replaceAll('\\', '/');
+      expect(raw).toContain(`TRACE_MCP_RUST_CLI="${expected}"`);
+    },
+  );
+
   it('falls back to ts when explicit rust/auto has no binary', () => {
     for (const engine of ['rust', 'auto']) {
       const { raw } = run(fakePkg, { TRACE_MCP_ENGINE: engine });

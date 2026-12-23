@@ -38,49 +38,46 @@ pub fn parse_block(
 
     // Keep top-level symbols only; nested members would need parent remapping
     // and the TS Vue/Astro plugins only extract top-level declarations.
-    let mut kept: Vec<usize> = Vec::new();
-    let mut symbols = Vec::new();
-    for (old_idx, sym) in parsed.symbols.iter().enumerate() {
+    let mut old_to_new: Vec<Option<usize>> = vec![None; parsed.symbols.len()];
+    let mut symbols = Vec::with_capacity(parsed.symbols.len());
+    for (old_idx, mut sym) in parsed.symbols.into_iter().enumerate() {
         if sym.parent_index.is_some() {
             continue;
         }
-        kept.push(old_idx);
-        let mut next = sym.clone();
         if let Some(rest) = sym.symbol_id.strip_prefix(fake_path) {
-            next.symbol_id = format!("{file_path}{rest}");
+            let mut symbol_id = String::with_capacity(file_path.len() + rest.len());
+            symbol_id.push_str(file_path);
+            symbol_id.push_str(rest);
+            sym.symbol_id = symbol_id;
         }
-        next.byte_start += byte_offset;
-        next.byte_end += byte_offset;
-        next.line_start += line_offset;
-        next.line_end += line_offset;
-        next.parent_index = None;
-        symbols.push(next);
+        sym.byte_start += byte_offset;
+        sym.byte_end += byte_offset;
+        sym.line_start += line_offset;
+        sym.line_end += line_offset;
+        sym.parent_index = None;
+        old_to_new[old_idx] = Some(symbols.len());
+        symbols.push(sym);
     }
 
-    let old_to_new = |old: usize| -> Option<usize> { kept.iter().position(|&i| i == old) };
-    let mut calls = Vec::new();
+    let mut calls = Vec::with_capacity(parsed.calls.len());
     let mut module_calls = Vec::new();
-    for call in &parsed.calls {
-        let mut next = call.clone();
-        next.line += line_offset;
+    for mut call in parsed.calls {
+        call.line += line_offset;
         match call.caller_index {
-            None => module_calls.push(next),
+            None => module_calls.push(call),
             Some(old) => {
-                if let Some(new_idx) = old_to_new(old) {
-                    next.caller_index = Some(new_idx);
-                    calls.push(next);
+                if let Some(new_idx) = old_to_new.get(old).copied().flatten() {
+                    call.caller_index = Some(new_idx);
+                    calls.push(call);
                 }
             }
         }
     }
-    let imports = parsed
-        .imports
-        .into_iter()
-        .map(|mut import| {
-            import.line += line_offset;
-            import
-        })
-        .collect();
+    let mut imports = Vec::with_capacity(parsed.imports.len());
+    for mut import in parsed.imports {
+        import.line += line_offset;
+        imports.push(import);
+    }
 
     Ok(BlockParse {
         symbols,

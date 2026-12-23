@@ -1,0 +1,17 @@
+{
+  "name": "trace-mcp-opencode-plugin",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "OpenCode plugin, skill, instructions and installer for trace-mcp (auto-registers the trace MCP server with the minimal preset, routes code exploration to trace tools, guards native read/search, and guides compaction).",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.ts",
+    "install:plugin": "node scripts/install.mjs install",
+    "verify": "node scripts/install.mjs verify",
+    "live": "node scripts/live-verify.mjs"
+  }
+}

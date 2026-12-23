@@ -1,13 +1,26 @@
 import path from 'node:path';
 import Database from 'better-sqlite3';
-import { ensureGlobalDirs, TRACE_MCP_HOME } from '../global.js';
+import { ensureGlobalDirs, projectHash, TRACE_MCP_HOME } from '../global.js';
+import { normalizeClient, type QualityClient } from '../session/client-attribution.js';
 import { restrictDbPerms } from '../shared/db-perms.js';
+import {
+  aggregateQualityEvents,
+  QUALITY_LEDGER_RETENTION_DAYS,
+  type ConfidenceCounts,
+  type EvidenceCounts,
+  type FreshnessCounts,
+  type QualityLedgerEntry,
+} from './quality-ledger.js';
+import { parsedSessionToQualityEvents } from './quality-ingest.js';
+import { isTraceToolServer, TRACE_TOOL_SERVERS } from './quality-baseline.js';
 import type { ParsedSession, ToolCallEvent } from './log-parser.js';
 import {
   type CacheHitRateBreakdown,
   classifyCacheProviderFamily,
   computeCacheHitRate,
 } from './cache-hit-rate.js';
+
+export { TRACE_TOOL_SERVERS, isTraceToolServer };
 
 const ANALYTICS_DB_PATH = path.join(TRACE_MCP_HOME, 'analytics.db');
 
@@ -37,20 +50,9 @@ function buildInputSnippet(tc: ToolCallEvent): string | null {
 
 /**
  * All known `tool_server` spellings that identify a call as trace-mcp's own
- * MCP tool, keyed from `mcp__<server>__<tool>` (see parseToolName in
- * log-parser.ts). `trace` is the current key after the trace-mcp -> trace
- * rename (TRA-611); `trace-mcp` / `trace_mcp` are the pre-rename legacy
- * keys. Historical session logs recorded before the rename -- and clients
- * that haven't migrated yet -- still carry the legacy spellings, so all
- * three must keep resolving to "ours" for analytics (get_optimization_report,
- * get_real_savings) to stay correct across the migration. See TRA-641.
+ * MCP tool are shared with the quality ledger via `quality-baseline.ts` and
+ * re-exported above so existing analytics imports stay unchanged (TRA-641).
  */
-export const TRACE_TOOL_SERVERS: ReadonlySet<string> = new Set(['trace', 'trace-mcp', 'trace_mcp']);
-
-/** True when `server` (a ToolCallRow.tool_server value) identifies a trace-mcp tool call. */
-export function isTraceToolServer(server: string): boolean {
-  return TRACE_TOOL_SERVERS.has(server);
-}
 
 export interface ToolCallRow {
   tool_name: string;
@@ -113,7 +115,234 @@ CREATE TABLE IF NOT EXISTS sync_state (
   mtime_ms REAL NOT NULL,
   parsed_at TEXT NOT NULL
 );
+
+-- Per-session / per-tool quality-economy ledger (Wave 5). Additive table:
+-- CREATE IF NOT EXISTS is migration-safe against existing analytics.db files
+-- and leaves the sessions/tool_calls schema and user_version untouched.
+-- Privacy: hashed project id, opaque session id, normalized client, tool and
+-- model names, aggregate counts/token estimates/categorical outcomes only.
+CREATE TABLE IF NOT EXISTS quality_ledger (
+  session_id TEXT NOT NULL,
+  project_id TEXT NOT NULL,
+  client TEXT NOT NULL DEFAULT 'unknown',
+  tool TEXT NOT NULL,
+  model TEXT,
+  started_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  calls INTEGER NOT NULL DEFAULT 0,
+  failures INTEGER NOT NULL DEFAULT 0,
+  retries INTEGER NOT NULL DEFAULT 0,
+  tokens_served INTEGER NOT NULL DEFAULT 0,
+  baseline_tokens INTEGER NOT NULL DEFAULT 0,
+  tokens_saved INTEGER NOT NULL DEFAULT 0,
+  evidence_strong INTEGER NOT NULL DEFAULT 0,
+  evidence_weak INTEGER NOT NULL DEFAULT 0,
+  evidence_empty INTEGER NOT NULL DEFAULT 0,
+  evidence_none INTEGER NOT NULL DEFAULT 0,
+  confidence_high INTEGER NOT NULL DEFAULT 0,
+  confidence_medium INTEGER NOT NULL DEFAULT 0,
+  confidence_low INTEGER NOT NULL DEFAULT 0,
+  confidence_unknown INTEGER NOT NULL DEFAULT 0,
+  freshness_fresh INTEGER NOT NULL DEFAULT 0,
+  freshness_stale INTEGER NOT NULL DEFAULT 0,
+  freshness_unknown INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (session_id, tool)
+);
+
+CREATE INDEX IF NOT EXISTS idx_ql_client ON quality_ledger(client);
+CREATE INDEX IF NOT EXISTS idx_ql_project ON quality_ledger(project_id);
+CREATE INDEX IF NOT EXISTS idx_ql_updated ON quality_ledger(updated_at);
+CREATE INDEX IF NOT EXISTS idx_ql_started ON quality_ledger(started_at);
 `;
+
+export interface QualityLedgerQuery {
+  sessionId?: string;
+  client?: string;
+  projectId?: string;
+  /** Inclusive lower bound on `updated_at` (ISO-8601). */
+  since?: string;
+  /** Inclusive upper bound on `updated_at` (ISO-8601). */
+  until?: string;
+  /** Default 10 000; clamped to [1, 100 000]. */
+  limit?: number;
+}
+
+interface QualityLedgerRow {
+  session_id: string;
+  project_id: string;
+  client: string;
+  tool: string;
+  model: string | null;
+  started_at: string;
+  updated_at: string;
+  calls: number;
+  failures: number;
+  retries: number;
+  tokens_served: number;
+  baseline_tokens: number;
+  tokens_saved: number;
+  evidence_strong: number;
+  evidence_weak: number;
+  evidence_empty: number;
+  evidence_none: number;
+  confidence_high: number;
+  confidence_medium: number;
+  confidence_low: number;
+  confidence_unknown: number;
+  freshness_fresh: number;
+  freshness_stale: number;
+  freshness_unknown: number;
+}
+
+const QUALITY_INSERT_SQL = `
+  INSERT OR REPLACE INTO quality_ledger (
+    session_id, project_id, client, tool, model, started_at, updated_at,
+    calls, failures, retries, tokens_served, baseline_tokens, tokens_saved,
+    evidence_strong, evidence_weak, evidence_empty, evidence_none,
+    confidence_high, confidence_medium, confidence_low, confidence_unknown,
+    freshness_fresh, freshness_stale, freshness_unknown
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+`;
+
+const QUALITY_SELECT_COLUMNS = `
+  session_id, project_id, client, tool, model, started_at, updated_at,
+  calls, failures, retries, tokens_served, baseline_tokens, tokens_saved,
+  evidence_strong, evidence_weak, evidence_empty, evidence_none,
+  confidence_high, confidence_medium, confidence_low, confidence_unknown,
+  freshness_fresh, freshness_stale, freshness_unknown
+`;
+
+function qualityCount(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
+}
+
+function qualityLabel(value: unknown, max: number, fallback: string): string {
+  if (typeof value !== 'string') return fallback;
+  const trimmed = value.trim();
+  return trimmed ? trimmed.slice(0, max) : fallback;
+}
+
+/**
+ * Never write a raw filesystem path as the project key. Callers should pass a
+ * `projectHash()` already; if a path slips through, hash it here.
+ */
+function privacySafeProjectId(value: unknown): string {
+  const label = qualityLabel(value, 128, 'unknown');
+  if (label === 'unknown') return label;
+  if (/[/\\~]/.test(label)) {
+    try {
+      return projectHash(path.resolve(label));
+    } catch {
+      return 'unknown';
+    }
+  }
+  return label.slice(0, 64);
+}
+
+function sanitizeQualityEntry(entry: QualityLedgerEntry): QualityLedgerEntry {
+  return {
+    session_id: qualityLabel(entry.session_id, 128, 'unknown'),
+    project_id: privacySafeProjectId(entry.project_id),
+    client: normalizeClient(entry.client),
+    tool: qualityLabel(entry.tool, 80, 'unknown'),
+    model:
+      typeof entry.model === 'string' && entry.model.trim()
+        ? entry.model.trim().slice(0, 80)
+        : null,
+    started_at: qualityLabel(entry.started_at, 64, ''),
+    updated_at: qualityLabel(entry.updated_at, 64, ''),
+    calls: qualityCount(entry.calls),
+    failures: qualityCount(entry.failures),
+    retries: qualityCount(entry.retries),
+    tokens_served: qualityCount(entry.tokens_served),
+    baseline_tokens: qualityCount(entry.baseline_tokens),
+    tokens_saved: qualityCount(entry.tokens_saved),
+    evidence: {
+      strong: qualityCount(entry.evidence?.strong),
+      weak: qualityCount(entry.evidence?.weak),
+      empty: qualityCount(entry.evidence?.empty),
+      none: qualityCount(entry.evidence?.none),
+    },
+    confidence: {
+      high: qualityCount(entry.confidence?.high),
+      medium: qualityCount(entry.confidence?.medium),
+      low: qualityCount(entry.confidence?.low),
+      unknown: qualityCount(entry.confidence?.unknown),
+    },
+    freshness: {
+      fresh: qualityCount(entry.freshness?.fresh),
+      stale: qualityCount(entry.freshness?.stale),
+      unknown: qualityCount(entry.freshness?.unknown),
+    },
+  };
+}
+
+function qualityEntryValues(entry: QualityLedgerEntry): Array<string | number | null> {
+  return [
+    entry.session_id,
+    entry.project_id,
+    entry.client,
+    entry.tool,
+    entry.model ?? null,
+    entry.started_at,
+    entry.updated_at,
+    entry.calls,
+    entry.failures,
+    entry.retries,
+    entry.tokens_served,
+    entry.baseline_tokens,
+    entry.tokens_saved,
+    entry.evidence.strong,
+    entry.evidence.weak,
+    entry.evidence.empty,
+    entry.evidence.none,
+    entry.confidence.high,
+    entry.confidence.medium,
+    entry.confidence.low,
+    entry.confidence.unknown,
+    entry.freshness.fresh,
+    entry.freshness.stale,
+    entry.freshness.unknown,
+  ];
+}
+
+function qualityRowToEntry(row: QualityLedgerRow): QualityLedgerEntry {
+  const evidence: EvidenceCounts = {
+    strong: qualityCount(row.evidence_strong),
+    weak: qualityCount(row.evidence_weak),
+    empty: qualityCount(row.evidence_empty),
+    none: qualityCount(row.evidence_none),
+  };
+  const confidence: ConfidenceCounts = {
+    high: qualityCount(row.confidence_high),
+    medium: qualityCount(row.confidence_medium),
+    low: qualityCount(row.confidence_low),
+    unknown: qualityCount(row.confidence_unknown),
+  };
+  const freshness: FreshnessCounts = {
+    fresh: qualityCount(row.freshness_fresh),
+    stale: qualityCount(row.freshness_stale),
+    unknown: qualityCount(row.freshness_unknown),
+  };
+  return {
+    session_id: row.session_id,
+    project_id: row.project_id,
+    client: normalizeClient(row.client) as QualityClient,
+    tool: row.tool,
+    model: row.model ?? null,
+    started_at: row.started_at,
+    updated_at: row.updated_at,
+    calls: qualityCount(row.calls),
+    failures: qualityCount(row.failures),
+    retries: qualityCount(row.retries),
+    tokens_served: qualityCount(row.tokens_served),
+    baseline_tokens: qualityCount(row.baseline_tokens),
+    tokens_saved: qualityCount(row.tokens_saved),
+    evidence,
+    confidence,
+    freshness,
+  };
+}
 
 export class AnalyticsStore {
   private db: Database.Database;
@@ -231,6 +460,12 @@ export class AnalyticsStore {
           result?.semanticDegraded ? 1 : 0,
         );
       }
+
+      // Quality-economy ledger rows for this session: derive from the parsed
+      // calls, hash the project id, and replace idempotently alongside the
+      // session upsert so re-syncing a log cannot double-count.
+      this.deleteQualityRows(s.sessionId);
+      this.insertQualityRows(aggregateQualityEvents(parsedSessionToQualityEvents(parsed)));
     });
     tx();
   }
@@ -243,6 +478,99 @@ export class AnalyticsStore {
       VALUES (?, ?, ?)
     `)
       .run(filePath, mtime, new Date().toISOString());
+  }
+
+  // --- Quality-economy ledger ---
+
+  /** Delete every quality row for one session (caller wraps in a transaction when atomicity is needed). */
+  private deleteQualityRows(sessionId: string): void {
+    this.db.prepare('DELETE FROM quality_ledger WHERE session_id = ?').run(sessionId);
+  }
+
+  /** Insert/replace already-sanitized quality rows. */
+  private insertQualityRows(entries: readonly QualityLedgerEntry[]): void {
+    if (entries.length === 0) return;
+    const stmt = this.db.prepare(QUALITY_INSERT_SQL);
+    for (const entry of entries) {
+      stmt.run(...qualityEntryValues(sanitizeQualityEntry(entry)));
+    }
+  }
+
+  /**
+   * Replace the quality rows for one session atomically. Entries are sanitized
+   * on write: raw project paths are hashed, client names normalized, counts
+   * clamped to non-negative integers.
+   */
+  replaceQualityLedgerForSession(sessionId: string, entries: readonly QualityLedgerEntry[]): void {
+    const tx = this.db.transaction(() => {
+      this.deleteQualityRows(qualityLabel(sessionId, 128, 'unknown'));
+      this.insertQualityRows(entries.map((e) => ({ ...e, session_id: sessionId })));
+    });
+    tx();
+  }
+
+  /**
+   * Insert or replace complete (session, tool) quality rows. Callers pass
+   * aggregate rows; an existing row for the same key is replaced, not summed.
+   */
+  recordQualityLedger(entries: readonly QualityLedgerEntry[]): void {
+    if (entries.length === 0) return;
+    const tx = this.db.transaction(() => this.insertQualityRows(entries));
+    tx();
+  }
+
+  /** Query quality-ledger rows, newest-updated first. Read-only. */
+  getQualityLedger(opts: QualityLedgerQuery = {}): QualityLedgerEntry[] {
+    const clauses: string[] = [];
+    const params: Array<string | number> = [];
+    if (opts.sessionId) {
+      clauses.push('session_id = ?');
+      params.push(qualityLabel(opts.sessionId, 128, 'unknown'));
+    }
+    if (opts.client) {
+      clauses.push('client = ?');
+      params.push(normalizeClient(opts.client));
+    }
+    if (opts.projectId) {
+      clauses.push('project_id = ?');
+      params.push(privacySafeProjectId(opts.projectId));
+    }
+    if (opts.since) {
+      clauses.push('updated_at >= ?');
+      params.push(opts.since);
+    }
+    if (opts.until) {
+      clauses.push('updated_at <= ?');
+      params.push(opts.until);
+    }
+    const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+    const rawLimit = opts.limit;
+    const limit =
+      typeof rawLimit === 'number' && Number.isFinite(rawLimit) && rawLimit > 0
+        ? Math.min(Math.floor(rawLimit), 100_000)
+        : 10_000;
+    const rows = this.db
+      .prepare(
+        `SELECT ${QUALITY_SELECT_COLUMNS} FROM quality_ledger ${where}
+         ORDER BY updated_at DESC, session_id ASC, tool ASC LIMIT ?`,
+      )
+      .all(...params, limit) as QualityLedgerRow[];
+    return rows.map(qualityRowToEntry);
+  }
+
+  /**
+   * Delete quality rows whose `updated_at` predates the retention horizon.
+   * Defaults to {@link QUALITY_LEDGER_RETENTION_DAYS}. Returns rows removed.
+   */
+  pruneQualityLedger(opts: { now?: Date; retentionDays?: number } = {}): number {
+    const now = opts.now ?? new Date();
+    const days =
+      typeof opts.retentionDays === 'number' && Number.isFinite(opts.retentionDays)
+        ? Math.max(0, opts.retentionDays)
+        : QUALITY_LEDGER_RETENTION_DAYS;
+    const cutoff = new Date(now.getTime() - days * 86_400_000).toISOString();
+    const info = this.db.prepare('DELETE FROM quality_ledger WHERE updated_at < ?').run(cutoff);
+    return Number(info.changes ?? 0);
   }
 
   // --- Query methods ---

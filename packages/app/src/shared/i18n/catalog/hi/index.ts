@@ -10,6 +10,7 @@ import { memory } from './memory.js';
 import { menu } from './menu.js';
 import { notebook } from './notebook.js';
 import { overview } from './overview.js';
+import { quality } from './quality.js';
 import { savings } from './savings.js';
 import { settings } from './settings.js';
 import { shell } from './shell.js';
@@ -32,6 +33,7 @@ export const hi = {
   menu,
   notebook,
   overview,
+  quality,
   savings,
   settings,
   shell,

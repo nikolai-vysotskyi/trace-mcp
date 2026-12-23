@@ -37,6 +37,13 @@ export interface SummaryHit {
   fqn: string | null;
   /** The summary text from the symbols table, `null` if not yet computed. */
   summary: string | null;
+  /**
+   * Compact evidence snippet for display: the stored summary when present,
+   * otherwise the symbol signature clipped to 160 chars. `null` when neither
+   * exists. Kept separate from `summary` so existing consumers can still tell
+   * "no summary stored".
+   */
+  snippet?: string | null;
   /** Original lexical score (BM25-derived, higher is better). */
   lexicalScore: number;
 }
@@ -49,9 +56,24 @@ interface SummaryCtx {
 }
 
 const DEFAULT_LIMIT = 20;
+const MAX_SNIPPET_CHARS = 160;
+
+function buildEvidenceSnippet(
+  summary: string | null | undefined,
+  signature: string | null | undefined,
+): string | null {
+  const source = summary && summary.trim().length > 0 ? summary : signature;
+  if (!source) return null;
+  const singleLine = source.replace(/\s+/g, ' ').trim();
+  if (!singleLine) return null;
+  return singleLine.length > MAX_SNIPPET_CHARS
+    ? `${singleLine.slice(0, MAX_SNIPPET_CHARS - 1)}…`
+    : singleLine;
+}
 
 export class SummaryRetriever implements BaseRetriever<SummaryQuery, SummaryResult> {
   readonly name = 'summary';
+  private lastLimit = DEFAULT_LIMIT;
 
   constructor(
     private readonly lexical: BaseRetriever<LexicalQuery, LexicalResult>,
@@ -60,11 +82,16 @@ export class SummaryRetriever implements BaseRetriever<SummaryQuery, SummaryResu
 
   async getContext(query: SummaryQuery): Promise<RetrieverContext<SummaryCtx>> {
     const text = (query.text ?? '').trim();
+    const limit =
+      typeof query.limit === 'number' && Number.isFinite(query.limit) && query.limit > 0
+        ? Math.floor(query.limit)
+        : DEFAULT_LIMIT;
+    this.lastLimit = limit;
     return {
       query,
       data: {
         text,
-        limit: query.limit ?? DEFAULT_LIMIT,
+        limit,
       },
     };
   }
@@ -80,6 +107,7 @@ export class SummaryRetriever implements BaseRetriever<SummaryQuery, SummaryResu
 
     return lexicalResults.map((hit) => {
       const row = this.store.getSymbolBySymbolId(hit.id);
+      const summary = row?.summary ?? null;
       return {
         id: hit.id,
         score: hit.score,
@@ -89,7 +117,8 @@ export class SummaryRetriever implements BaseRetriever<SummaryQuery, SummaryResu
           name: hit.payload.name,
           kind: hit.payload.kind,
           fqn: hit.payload.fqn,
-          summary: row?.summary ?? null,
+          summary,
+          snippet: buildEvidenceSnippet(summary, row?.signature),
           lexicalScore: hit.score,
         },
       };
@@ -97,7 +126,7 @@ export class SummaryRetriever implements BaseRetriever<SummaryQuery, SummaryResu
   }
 
   async getAnswer(results: SummaryResult[]): Promise<SummaryResult[]> {
-    return results.slice(0, DEFAULT_LIMIT);
+    return results.slice(0, this.lastLimit);
   }
 }
 

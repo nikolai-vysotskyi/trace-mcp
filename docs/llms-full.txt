@@ -1162,7 +1162,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">GUIDES</span>
-<time class="article-card-date">2026-10-19</time>
+<time class="article-card-date">2026-12-22</time>
 </div>
 <h3 class="article-card-title"><a href="/development.html">Contributing to trace-mcp — local setup, build, and test</a></h3>
 <p class="article-card-desc">How to set up trace-mcp for local development: install, build, run the test suite, and the conventions to follow before opening a PR.</p>
@@ -8749,6 +8749,60 @@ Consequences worth knowing before touching this:
 - `electron-updater` is the app's only production `dependency`. Everything the
   renderer imports is bundled by Vite and therefore belongs in
   `devDependencies` — that is what keeps the packaged `node_modules` small.
+
+### App server payload: full TS default, opt-in slim Rust payload
+
+`packages/app/scripts/stage-server.mjs` runs from electron-builder's
+`beforePack` hook and writes the app's staged server-payload directory (shipped
+as `Contents/Resources/server`). What lands there depends on whether a
+target-architecture Rust engine binary was found and whether slim mode was
+requested:
+
+- **Rust staged (default; release builds set `TRACE_MCP_REQUIRE_RUST=1`):**
+  the full TS server payload still ships by default, with the Rust binary
+  staged once and the WP-K
+  `node_modules/@trace-mcp/cli-<label>/bin/trace-mcp` layout symlinked to it
+  instead of duplicating the 61 MB copy. Full TS stays the default because
+  Rust `serve-http` and stdio do not yet implement the desktop app's full
+  HTTP API/daemon surface.
+- **Slim Rust staged (opt-in via `TRACE_MCP_SLIM_RUST_PAYLOAD=1` or
+  `slimRustPayload: true`):** experimental payload (~80 MB unpacked with the
+  61 MB `trace` binary): `bin/trace-mcp` once, the symlinked WP-K package
+  layout, a generated `dist/cli.js` bridge, the original TS CLI as
+  `dist/cli-ts.js`, and only the three eager native packages that CLI needs
+  (`better-sqlite3`, `web-tree-sitter`, `oxc-resolver`). No grammars, TS
+  server backends, or duplicate maps/declarations.
+- **No Rust binary (dev/unsigned fallback):** the full TS server payload
+  ships unchanged in behaviour, with duplicated `tree-sitter-wasm` grammars
+  removed (`dist/grammars` already owns the kept set from `tsup.config.ts`),
+  maps/declarations/docs/debug/other-platform files filtered, and the Rust
+  package layout deduped when Rust is present.
+- **Rollback:** set `TRACE_MCP_FULL_TS_PAYLOAD=1` (or pass
+  `fullTsPayload: true`) to keep the full TS server payload even when slim was
+  requested. A slim payload has no TS server fallback: at runtime
+  `TRACE_MCP_NO_RUST=1` / `TRACE_MCP_ENGINE=ts` exits with a clear diagnostic,
+  and the build-time `TRACE_MCP_REQUIRE_RUST=1` check is what prevents a
+  Rust-staged release from omitting the engine.
+- **Slim bridge routing:** the bridge sends serve invocations (`serve`,
+  `serve-http`, bare `--preset NAME` / `--preset=NAME`, or no args) and
+  indexing/CLI commands (`index`, `index-file`, `add`, and other non-config
+  commands) to the staged Rust engine; bare `--preset` forms are normalized by
+  prepending `serve` for Rust's clap parser. Only config and daemon-control
+  commands (`init`, `clients`, `setup-hooks`, `daemon`; `init --index` is
+  routed to Rust) and help/version stay on `dist/cli-ts.js`, so the
+  grammar-less slim payload never runs a TS indexing path. The TS `daemon`
+  subcommands (`start`/`restart`/`stop`) own launchd bootout/kickstart and
+  spawn the daemon through this bridge, whose `serve-http` lands on Rust. When
+  the bridge hands `init` to the TS CLI it sets `TRACE_MCP_SLIM_PAYLOAD=1`;
+  `init` then applies database migrations but skips its upgrade reindex
+  (`pipeline.indexAll`) and its `--index`/interactive project indexing instead
+  of indexing every project to zero symbols. The
+  Rust CLI still marks some commands unported; those fail explicitly rather
+  than silently writing empty indexes.
+
+`electron-builder.yml` also keeps Electron's Chromium locale packs only for
+the ten app locales (`electronLanguages`), dropping ~40 MB of unused `.lproj`
+/ `.pak` files, and excludes icon vector sources from `files`.
 
 ### The staged-zip updater, and the bridge off it (TRA-437)
 

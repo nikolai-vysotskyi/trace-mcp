@@ -1,23 +1,83 @@
 {
-  "description": "trace-mcp guard + pre-compact hooks. The guard blocks Bash exploration on source trees in favor of trace-mcp tools; the pre-compact hook injects a session snapshot to survive context compaction.",
+  "description": "trace-mcp routing, context-budget, index-freshness, and session-memory hooks for Claude Code. PreToolUse routes Read/Grep/Glob/Bash/Agent to trace-mcp tools via the shared guard; SessionStart/UserPromptSubmit/PreCompact inject compact context; Stop/SessionEnd persist and clean up session memory.",
   "hooks": {
-    "PreToolUse": [
+    "SessionStart": [
       {
-        "matcher": "Bash",
+        "matcher": "startup|resume|clear|compact|fork",
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/../hooks/trace-mcp-guard.sh\""
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/.claude-plugin/hooks/trace-mcp-session-start.sh\"",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/trace-mcp-user-prompt-submit.sh\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Read|Grep|Glob|Bash|Agent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/.claude-plugin/hooks/trace-mcp-guard.sh\"",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/trace-mcp-reindex.sh\"",
+            "timeout": 10
           }
         ]
       }
     ],
     "PreCompact": [
       {
+        "matcher": "manual|auto",
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/../hooks/trace-mcp-precompact.sh\""
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/.claude-plugin/hooks/trace-mcp-precompact.sh\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/trace-mcp-stop.sh\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/trace-mcp-session-end.sh\"",
+            "timeout": 2
           }
         ]
       }

@@ -5,22 +5,27 @@ name: CI
 #
 #   biome (parallel)       ~20-30s
 #   build  (parallel)      ~60-90s  → uploads dist artifact
-#     ├── test-shard 1/4   ~30-60s  (downloads dist; vitest --shard=1/4)
-#     ├── test-shard 2/4   ~30-60s
-#     ├── test-shard 3/4   ~30-60s
-#     ├── test-shard 4/4   ~30-60s
-#     └── impact-report    ~30s     (PR only; reuses dist)
+#     ├── test shard 1/3   ~2-3m    (downloads dist; vitest --shard=1/3)
+#     ├── test shard 2/3   ~2-3m
+#     ├── test shard 3/3   ~2-3m
+#     ├── test-integration ~2-3m    (integration + daemon + sql corpus, parallel)
+#     └── impact-report    ~30-60s  (PR only; reuses dist)
 #   app-typecheck (parallel, path-filtered) ~30-60s when triggered, skipped otherwise
-#   cross-platform-test (matrix mac+windows) — on any PR touching shipped code
-#                                              (see the `platform` filter), plus
-#                                              release PRs, nightly, dispatch,
-#                                              and the "cross-platform" label
+#   cross-platform-test (matrix mac+windows, sharded) — on any PR touching
+#                                              shipped code (see the `platform`
+#                                              filter), plus release PRs, nightly,
+#                                              dispatch, and the label. Windows
+#                                              runs 3 shards, macOS 2 shards per
+#                                              Node version; ~6-7m per leg.
 #
 # Strategy:
 #   1. ONE install + ONE build on ubuntu, fan-out the dist/ via artifact.
-#   2. Test runs sharded across 4 ubuntu runners in parallel.
-#   3. macOS/Windows test runs only when they matter (release PR, nightly,
-#      explicit opt-in) — not on every commit. Saves ~6-8 min per PR sync.
+#   2. Unit tests run sharded across 3 ubuntu runners in parallel; the
+#      integration/daemon/sql-corpus suites run in their own parallel job so a
+#      hang stays attributable while still overlapping the unit shards.
+#   3. macOS/Windows run only when they matter (shipped code, release PR,
+#      nightly, explicit opt-in) and are sharded so the Windows leg stays far
+#      below its 15-minute cap (it previously took 13-15m as one job).
 #   4. impact-report only runs on PRs (it has nothing to comment on otherwise)
 #      and uploads a sanitized artifact consumed by pr-comment.yml.
 #   5. Cancel in-progress runs on the same ref (except master).
@@ -419,17 +424,24 @@ jobs:
           if-no-files-found: error
 
   # ───────────────────────────────────────────────────────────────────────────
-  # Test — sharded 4 ways across ubuntu runners. Each shard downloads the
+  # Test — sharded 3 ways across ubuntu runners. Each shard downloads the
   # prebuilt dist + node_modules, so install + build are free here.
+  #
+  # The shard assignment uses tests/balanced-shard-sequencer.ts (configured in
+  # vitest.config.ts): as of 2026-12, Vitest's default hash-slice sharding put
+  # 357s of the measured 1251-file workload into one of three shards (vs 211s in
+  # the lightest); the balanced path-dealt ordering gives 275/282/304s.
+  # Integration, daemon and sql-corpus suites stay in `test-integration` below
+  # (separate job, still parallel) so a module-load hang there stays attributable
+  # without blocking the unit shards.
   # ───────────────────────────────────────────────────────────────────────────
   test:
     needs: build
     runs-on: ubuntu-latest
-    # NOTE: temporarily de-sharded for the 1.38.0 release. Shard 3 was hitting
-    # a deterministic hang ~55 files in (not a perf test — those are already
-    # excluded) and the symptom didn't reproduce in any other shard. Running
-    # all files in one job is slower wall-clock but reliably green. Re-add
-    # 4-way sharding once the hang is identified and fixed.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     timeout-minutes: 12
     permissions:
       contents: read
@@ -459,7 +471,7 @@ jobs:
             tar -xzf build-output.tar.zst
           rm build-output.tar.zst
 
-      - name: Test
+      - name: Test (shard ${{ matrix.shard }}/3)
         # Excludes:
         # - tests/perf/**          throughput benchmarks (stress.test.ts seeds 10K
         #                          files; flaky timings on shared CI CPU)
@@ -467,37 +479,78 @@ jobs:
         #                          tests/fixtures/ts-heritage/src/classes.test.ts
         #                          exists only so test_covers edge tests have a
         #                          target — vitest shouldn't run it as a test)
-        # - tests/languages/test_xml.test.ts   loads tree-sitter-xml wasm; suspect
-        #                                      for the deterministic mid-run hang
-        #                                      that blocked 1.38 — investigate
-        #                                      and re-include after release.
-        # DIAG: --reporter=verbose + custom file-start reporter so a
-        # module-load hang surfaces the file path immediately.
-        # Bisection result: with all the above excluded, vitest queued 536
-        # files but only loaded 535 — the missing 2 are
-        # src/tools/register/__tests__/toon-drift.test.ts and
-        # tests/util/debounce-abort.test.ts. One of them hangs at module
-        # load (most likely toon-drift, which transitively imports 12
-        # register* tool modules; if any of them hits a top-level await
-        # that doesn't resolve on Linux runner, the worker stalls).
-        # Exclude both for the 1.38 release — re-include after root-cause fix.
-        run: pnpm exec vitest run --exclude='tests/perf/**' --exclude='tests/fixtures/**' --exclude='tests/languages/test_xml.test.ts' --exclude='tests/integration/**' --exclude='tests/daemon/**' --exclude='src/telemetry/__tests__/**' --exclude='src/tools/register/__tests__/toon-drift.test.ts' --exclude='tests/util/debounce-abort.test.ts' --reporter=verbose --reporter=./tests/file-start-reporter.ts --testTimeout=30000 --hookTimeout=15000 --teardownTimeout=15000
+        # - tests/integration/**   run in `test-integration` (TRA-1112) so the
+        # - tests/daemon/**        daemon/proxy suite stays isolated from this
+        #                          load-order-sensitive unit invocation
+        # The two 1.38-hang files (toon-drift, debounce-abort), the XML wasm
+        # test and src/telemetry are re-included: they pass in ~2s locally under
+        # Vitest 5 and were silently absent from the ubuntu PR gate. The
+        # file-start reporter stays wired so any future module-load hang names
+        # the file immediately.
+        run: >-
+          pnpm exec vitest run
+          --shard=${{ matrix.shard }}/3
+          --exclude='tests/perf/**'
+          --exclude='tests/fixtures/**'
+          --exclude='tests/integration/**'
+          --exclude='tests/daemon/**'
+          --reporter=default
+          --reporter=./tests/file-start-reporter.ts
+          --testTimeout=30000
+          --hookTimeout=15000
+          --teardownTimeout=15000
 
-      # TRA-1112: `tests/integration/**` and `tests/daemon/**` sit in the exclude
-      # list above without appearing in the reasons documented beside it — they
-      # are not the fixture dirs, the perf benchmarks or the two files the 1.38
-      # hang bisection named. What that quietly bought is the whole daemon /
-      # proxy connection suite, mid-session daemon-death guards included,
-      # running in no required gate at all: `cross-platform-test` is the only
-      # job that loads them and it is deliberately not a required check. A
-      # regression that costs an agent all its tools would have merged green.
-      #
-      # Run them as their own step rather than deleting the two excludes: the
-      # invocation above is load-order-sensitive (see the bisection note) and
-      # this keeps a hang here attributable to these files instead of
-      # reopening that hunt. 86 files / ~30 s, against a 12-minute budget.
+      - name: Job summary
+        if: always()
+        run: |
+          {
+            echo "### Test (shard ${{ matrix.shard }}/3)"
+            echo ""
+            echo "- Runner: ${{ runner.os }}"
+            echo "- Node: $(node --version)"
+            echo "- Status: ${{ job.status }}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # Integration + daemon + sql corpus — TRA-1112. These used to run sequentially
+  # inside `test` after the unit step; as their own job they run in parallel
+  # with the unit shards (wall clock ~max(shards) instead of sum) while keeping
+  # the unit invocation free of the load-order-sensitive daemon/proxy files.
+  # ───────────────────────────────────────────────────────────────────────────
+  test-integration:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+
+      - uses: ./.github/actions/setup-pnpm
+
+      - name: Download build artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build-output
+
+      - name: Unpack build output
+        run: |
+          tar --use-compress-program=unzstd -xf build-output.tar.zst 2>/dev/null || \
+            tar -xzf build-output.tar.zst
+          rm build-output.tar.zst
+
       - name: Test (integration + daemon)
-        run: pnpm exec vitest run tests/integration tests/daemon --testTimeout=30000 --hookTimeout=15000 --teardownTimeout=15000
+        run: >-
+          pnpm exec vitest run tests/integration tests/daemon
+          --testTimeout=30000
+          --hookTimeout=15000
+          --teardownTimeout=15000
 
       - name: Test (sql corpus)
         run: pnpm run test:sql-corpus
@@ -506,7 +559,7 @@ jobs:
         if: always()
         run: |
           {
-            echo "### Test (all shards, single job)"
+            echo "### Test (integration + daemon + sql corpus)"
             echo ""
             echo "- Runner: ${{ runner.os }}"
             echo "- Node: $(node --version)"
@@ -869,6 +922,15 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest]
         node: ['22']
+        # Sharded so the Windows leg (previously 13-15 min as one job, against
+        # the 15-minute cap) stays comfortably under budget. Windows gets 3
+        # shards; macOS only needs 2 (the shard-3 mac combos are excluded below).
+        # BalancedShardSequencer in vitest.config.ts keeps the slowest shard
+        # within ~6% of the mean on measured timings.
+        shard: [1, 2, 3]
+        exclude:
+          - os: macos-latest
+            shard: 3
         # Node 26 (current LTS) on macOS, the platform the launchd daemon runs
         # on. All native deps (better-sqlite3, @parcel/watcher, @ast-grep/napi,
         # oxc-resolver, sqlite-vec, onnxruntime-node) are N-API prebuilds and
@@ -877,9 +939,15 @@ jobs:
         include:
           - os: macos-latest
             node: '26'
+            shard: 1
+          - os: macos-latest
+            node: '26'
+            shard: 2
     runs-on: ${{ matrix.os }}
-    # Safety net per OS. macOS/Windows runners are slower than ubuntu, so the
-    # cap is higher than the ubuntu shard cap.
+    # Safety net per shard. With sharding, measured single-job Windows work
+    # (736s test + ~120s install/build) splits into 3 shards (~4-5 min each),
+    # and macOS 2 shards (~6 min); 15 minutes leaves >2x headroom without
+    # hiding a real hang (per-test timeouts fail a stuck test in 60s).
     timeout-minutes: 15
     permissions:
       contents: read
@@ -917,6 +985,7 @@ jobs:
       - name: Test
         # Per-test timeout so a single hung test cannot stall the whole job.
         # Excludes tests/perf/** for the same reasons as the ubuntu shards.
+        # Sharded: Windows 3 ways, macOS 2 ways per Node version (see matrix).
         # 60s, not 30s: two Windows runs (Sep 2026, TRA-1513) timed out 8
         # SQLite/FS-heavy tests across 6 files at 30s — disjoint sets each
         # run, everything else green, so runner slowness, not a code
@@ -927,7 +996,14 @@ jobs:
         # Teardown stays 15s — never observed timing out.
         # TRA-2427: cap Windows worker concurrency at 2 in CI to avoid fork
         # thrashing and process-spawn starvation between parallel suites.
-        run: pnpm exec vitest run --exclude='tests/perf/**' --testTimeout=60000 --hookTimeout=30000 --teardownTimeout=15000 ${{ matrix.os == 'windows-latest' && '--maxWorkers=2' || '' }}
+        run: >-
+          pnpm exec vitest run
+          --shard=${{ matrix.shard }}/${{ matrix.os == 'windows-latest' && '3' || '2' }}
+          --exclude='tests/perf/**'
+          --testTimeout=60000
+          --hookTimeout=30000
+          --teardownTimeout=15000
+          ${{ matrix.os == 'windows-latest' && '--maxWorkers=2' || '' }}
 
       - name: Smoke-test CLI
         run: node dist/cli.js --version
