@@ -62,11 +62,25 @@ export function setupProject(
     throw new Error(`Project directory does not exist: "${absRoot}"`);
   }
 
+  // Refuse dangerous roots before the existing-entry early-return: a legacy
+  // persisted row (e.g. a temp parent root auto-registered by an older
+  // version) must not get a free pass just because it is already registered.
+  // `evictDeletedProjects`/`softGcSweep` clean such rows out of disk state.
+  const dangerReason = isDangerousProjectRoot(absRoot);
+  if (dangerReason) {
+    throw new Error(
+      `Refusing to register "${absRoot}" as a trace-mcp project: ${dangerReason}. ` +
+        `Projects must point to a specific source directory, not a system or root path. ` +
+        `This usually means an MCP client spawned trace-mcp with an unexpected working directory — ` +
+        `configure a "cwd" on the MCP server entry or run trace-mcp from inside your project folder.`,
+    );
+  }
+
   // Already-registered roots resolve without touching any gate below: an
   // implicit `setupProject` during daemon boot (`loadAllRegistered`), lazy
   // reload, or a `POST /api/projects` re-add must keep working under
   // `auto_register.mode: "never"` (GH#1371 / TRA-1881 review). Only fresh
-  // roots are subject to the mode/danger gates.
+  // roots are subject to the mode gate.
   const existing = getProject(absRoot);
   if (existing && !opts?.force) {
     // TRA-706: a deliberate `add`/`init` on an already auto-registered project
@@ -112,16 +126,6 @@ export function setupProject(
           `Register "${absRoot}" deliberately with \`trace-mcp add\` to index it.`,
       );
     }
-  }
-
-  const dangerReason = isDangerousProjectRoot(absRoot);
-  if (dangerReason) {
-    throw new Error(
-      `Refusing to register "${absRoot}" as a trace-mcp project: ${dangerReason}. ` +
-        `Projects must point to a specific source directory, not a system or root path. ` +
-        `This usually means an MCP client spawned trace-mcp with an unexpected working directory — ` +
-        `configure a "cwd" on the MCP server entry or run trace-mcp from inside your project folder.`,
-    );
   }
 
   // Prevention gap (TRA-95): findOverlapForNewRoot() existed with full test

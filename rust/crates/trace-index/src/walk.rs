@@ -8,9 +8,58 @@
 //! without changing this signature.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
 use trace_core::{Result, TraceError};
+
+/// Cooperative cancellation handle shared by the daemon and the indexer.
+///
+/// Clones share one flag. Setting it ([`CancelToken::cancel`]) makes a running
+/// walk or extraction pass stop at its next checkpoint with an error, so a
+/// project can be removed while it is still indexing. Reuse a token across
+/// runs only after [`CancelToken::reset`].
+#[derive(Debug, Clone, Default)]
+pub struct CancelToken {
+    cancelled: Arc<AtomicBool>,
+}
+
+impl CancelToken {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Request cancellation of every in-flight pass holding a clone.
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Release);
+    }
+
+    /// Clear a previous cancellation (explicit reindex on a reused runtime).
+    pub fn reset(&self) {
+        self.cancelled.store(false, Ordering::Release);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Acquire)
+    }
+}
+
+/// Error returned when a walk/index pass stops because its [`CancelToken`]
+/// was set (e.g. the project was removed while indexing).
+pub(crate) fn cancelled_error(root: &Path) -> TraceError {
+    TraceError::InvalidInput(format!(
+        "index cancelled for {}: project is being removed",
+        root.display()
+    ))
+}
+
+pub(crate) fn check_cancel(token: Option<&CancelToken>, root: &Path) -> Result<()> {
+    match token {
+        Some(token) if token.is_cancelled() => Err(cancelled_error(root)),
+        _ => Ok(()),
+    }
+}
 
 /// Directories skipped by default (dependency/VCS/build output).
 pub const DEFAULT_IGNORED_DIRS: &[&str] = &[
@@ -114,6 +163,9 @@ pub struct RepoLimitCheck {
 pub struct WalkOptions {
     pub ignored_dirs: Vec<String>,
     pub max_file_bytes: u64,
+    /// When set, the walk stops promptly with [`cancelled_error`] once the
+    /// token is cancelled (project removed while indexing).
+    pub cancel: Option<CancelToken>,
 }
 
 impl Default for WalkOptions {
@@ -121,6 +173,7 @@ impl Default for WalkOptions {
         Self {
             ignored_dirs: DEFAULT_IGNORED_DIRS.iter().map(|s| s.to_string()).collect(),
             max_file_bytes: DEFAULT_MAX_FILE_BYTES,
+            cancel: None,
         }
     }
 }
@@ -162,6 +215,7 @@ pub fn walk_repo(root: &Path, options: &WalkOptions) -> Result<Vec<WalkedFile>> 
 /// was not, so the indexer can avoid pruning files when the filesystem could
 /// not be read reliably.
 pub fn walk_repo_report(root: &Path, options: &WalkOptions) -> Result<WalkReport> {
+    check_cancel(options.cancel.as_ref(), root)?;
     if !root.exists() {
         return Err(TraceError::NotFound(format!(
             "project root does not exist: {}",
@@ -193,6 +247,7 @@ fn record_walk_error(report: &mut WalkReport, message: String) {
 }
 
 fn walk_dir(root: &Path, dir: &Path, options: &WalkOptions, report: &mut WalkReport) -> Result<()> {
+    check_cancel(options.cancel.as_ref(), root)?;
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(err) => {
@@ -224,6 +279,7 @@ fn walk_dir(root: &Path, dir: &Path, options: &WalkOptions, report: &mut WalkRep
     children.sort_by_key(|entry| entry.file_name());
 
     for entry in children {
+        check_cancel(options.cancel.as_ref(), root)?;
         let name = entry.file_name().to_string_lossy().to_string();
         if name.starts_with('.') {
             continue;
@@ -304,6 +360,19 @@ pub fn check_repo_limits(
     max_file_bytes: u64,
     limits: RepoLimits,
 ) -> Result<RepoLimitCheck> {
+    check_repo_limits_with_cancel(root, ignored_dirs, max_file_bytes, limits, None)
+}
+
+/// Like [`check_repo_limits`] with a cooperative [`CancelToken`] so a removal
+/// can abort a preflight walk over a huge root promptly.
+pub fn check_repo_limits_with_cancel(
+    root: &Path,
+    ignored_dirs: &[String],
+    max_file_bytes: u64,
+    limits: RepoLimits,
+    cancel: Option<&CancelToken>,
+) -> Result<RepoLimitCheck> {
+    check_cancel(cancel, root)?;
     if !root.exists() {
         return Err(TraceError::NotFound(format!(
             "project root does not exist: {}",
@@ -320,7 +389,15 @@ pub fn check_repo_limits(
         complete: true,
         ..Default::default()
     };
-    measure_dir(root, root, ignored_dirs, max_file_bytes, limits, &mut check)?;
+    measure_dir(
+        root,
+        root,
+        ignored_dirs,
+        max_file_bytes,
+        limits,
+        cancel,
+        &mut check,
+    )?;
     Ok(check)
 }
 
@@ -330,14 +407,17 @@ fn record_limit(check: &mut RepoLimitCheck, kind: LimitKind, found: u64, limit: 
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn measure_dir(
     root: &Path,
     dir: &Path,
     ignored_dirs: &[String],
     max_file_bytes: u64,
     limits: RepoLimits,
+    cancel: Option<&CancelToken>,
     check: &mut RepoLimitCheck,
 ) -> Result<()> {
+    check_cancel(cancel, root)?;
     if check.breach.is_some() {
         return Ok(());
     }
@@ -361,6 +441,7 @@ fn measure_dir(
     children.sort_by_key(|entry| entry.file_name());
 
     for entry in children {
+        check_cancel(cancel, root)?;
         if check.breach.is_some() {
             break;
         }
@@ -383,7 +464,15 @@ fn measure_dir(
             if ignored_dirs.iter().any(|ignored| ignored == &name) {
                 continue;
             }
-            measure_dir(root, &path, ignored_dirs, max_file_bytes, limits, check)?;
+            measure_dir(
+                root,
+                &path,
+                ignored_dirs,
+                max_file_bytes,
+                limits,
+                cancel,
+                check,
+            )?;
             continue;
         }
         if !file_type.is_file() {

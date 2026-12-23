@@ -168,7 +168,7 @@ fn temp_roots_are_rejected_on_register_and_auto_project_load() {
 }
 
 #[test]
-fn oversized_root_is_quarantined_without_indexing_or_watcher_retry() {
+fn oversized_root_is_quarantined_without_persisting_registration_or_config() {
     let tmp = TempDir::new("quarantine-oversized");
     let base = tmp.root().to_path_buf();
     let root = base.join("huge");
@@ -192,14 +192,14 @@ fn oversized_root_is_quarantined_without_indexing_or_watcher_retry() {
         "/api/projects",
         Some(&json!({ "root": root_str })),
     );
-    assert_eq!(added.status, 201, "{}", added.text());
-    let entry = wait_project_status(addr, &root_str, "error");
+    assert_eq!(added.status, 422, "{}", added.text());
     assert!(
-        entry["error"].as_str().unwrap().contains("max_files"),
-        "{entry}"
+        added.text().contains("max_files"),
+        "error must name the breached limit: {}",
+        added.text()
     );
 
-    // Persisted quarantine, no DB created and no watcher reacting to edits.
+    // Deterministically quarantined BEFORE any persisted registration/config.
     let quarantine = quarantine_json(&data_dir);
     assert_eq!(
         quarantine["entries"][&root_str]["reason"], "oversized",
@@ -210,6 +210,20 @@ fn oversized_root_is_quarantined_without_indexing_or_watcher_retry() {
         .unwrap()
         .contains("max_files"));
     assert!(!db_path.exists(), "oversized root must not be half-indexed");
+    assert!(
+        project_entry(addr, &root_str).is_none(),
+        "oversized add must not write a registry entry"
+    );
+    let registry_text = fs::read_to_string(data_dir.join("registry.json")).unwrap_or_default();
+    assert!(
+        !registry_text.contains(&root_str),
+        "registry.json must not mention the rejected root: {registry_text}"
+    );
+    let config_text = fs::read_to_string(data_dir.join(".config.json")).unwrap_or_default();
+    assert!(
+        !config_text.contains(&root_str),
+        ".config.json must not gain a section for the rejected root: {config_text}"
+    );
     fs::write(root.join("later.txt"), b"").unwrap();
     std::thread::sleep(Duration::from_millis(300));
     assert!(
@@ -219,16 +233,18 @@ fn oversized_root_is_quarantined_without_indexing_or_watcher_retry() {
     daemon.shutdown("test-restart");
     drop(daemon);
 
-    // Restart: the quarantined root is skipped before any preflight/index and
-    // stays errored (no automatic retry per boot).
+    // Restart: nothing was registered, so the root is not restored, loaded or
+    // retried; the persisted quarantine remains until an explicit add.
     let daemon2 = Daemon::start(config_for(&data_dir, true)).expect("restart daemon");
     let addr2 = daemon2.local_addr();
     wait_health_ok(addr2);
-    let entry2 = wait_project_status(addr2, &root_str, "error");
-    assert_eq!(entry2["resident"], false, "{entry2}");
     assert!(
-        entry2["error"].as_str().unwrap().contains("max_files"),
-        "{entry2}"
+        project_entry(addr2, &root_str).is_none(),
+        "rejected oversized root must not come back on restart"
+    );
+    assert_eq!(
+        quarantine_json(&data_dir)["entries"][&root_str]["reason"],
+        "oversized"
     );
     assert!(!db_path.exists());
 
@@ -255,6 +271,161 @@ fn oversized_root_is_quarantined_without_indexing_or_watcher_retry() {
         "explicit add must clear the oversized quarantine"
     );
     daemon2.shutdown("test-cleanup");
+}
+
+#[test]
+fn registered_oversized_root_is_quarantined_on_boot_without_db() {
+    // A root already in registry.json from before the preflight existed must
+    // still be quarantined on load instead of half-indexed.
+    let tmp = TempDir::new("quarantine-oversized-registered");
+    let base = tmp.root().to_path_buf();
+    let root = base.join("huge");
+    fs::create_dir_all(&root).unwrap();
+    for index in 0..10_050 {
+        fs::write(root.join(format!("f{index:05}.txt")), b"").unwrap();
+    }
+    let root_str = root.to_string_lossy().into_owned();
+    let data_dir = base.join("data");
+    let db_path = db_path_for(&data_dir, &root_str);
+    write_registry(&data_dir, &[root.as_path()]);
+
+    let daemon = Daemon::start(config_for(&data_dir, true)).expect("start daemon");
+    let addr = daemon.local_addr();
+    wait_health_ok(addr);
+    let entry = wait_project_status(addr, &root_str, "error");
+    assert!(
+        entry["error"].as_str().unwrap().contains("max_files"),
+        "{entry}"
+    );
+    assert_eq!(
+        quarantine_json(&data_dir)["entries"][&root_str]["reason"],
+        "oversized"
+    );
+    assert!(
+        !db_path.exists(),
+        "preflight must stop before opening the DB"
+    );
+    daemon.shutdown("test-cleanup");
+}
+
+#[test]
+fn remove_while_indexing_clears_registry_config_and_db_across_restart() {
+    let tmp = TempDir::from_fixture("quarantine-remove-busy", "daemon/repo");
+    let base = tmp.db_path().parent().expect("temp base").to_path_buf();
+    let root = tmp.path().to_path_buf();
+    let root_str = root.to_string_lossy().into_owned();
+    let data_dir = base.join("data");
+    let db_path = db_path_for(&data_dir, &root_str);
+
+    let daemon = Daemon::start(config_for(&data_dir, true)).expect("start daemon");
+    let addr = daemon.local_addr();
+    wait_health_ok(addr);
+    let added = http_json(
+        addr,
+        "POST",
+        "/api/projects",
+        Some(&json!({ "root": root_str })),
+    );
+    assert_eq!(added.status, 201, "{}", added.text());
+    wait_project_status(addr, &root_str, "ready");
+    assert!(
+        fs::read_to_string(data_dir.join(".config.json"))
+            .unwrap_or_default()
+            .contains(&root_str),
+        "registration writes a .config.json section"
+    );
+
+    // Kick off a background reindex and remove immediately while it runs.
+    let reindex_target = project_query("/api/projects/reindex", &root_str);
+    let reindex = http_json(addr, "POST", &reindex_target, None);
+    assert!(
+        reindex.status == 202 || reindex.status == 503,
+        "unexpected reindex status {}: {}",
+        reindex.status,
+        reindex.text()
+    );
+    let removed_target = project_query("/api/projects", &root_str);
+    let removed = http_json(addr, "DELETE", &removed_target, None);
+    assert_eq!(
+        removed.status,
+        200,
+        "removal must make progress while indexing: {}",
+        removed.text()
+    );
+
+    // Every persistent store forgets the root.
+    assert!(
+        project_entry(addr, &root_str).is_none(),
+        "removed root must not be listed"
+    );
+    let registry_text = fs::read_to_string(data_dir.join("registry.json")).unwrap_or_default();
+    assert!(
+        !registry_text.contains(&root_str),
+        "registry.json must not keep the removed root: {registry_text}"
+    );
+    let config_text = fs::read_to_string(data_dir.join(".config.json")).unwrap_or_default();
+    assert!(
+        !config_text.contains(&root_str),
+        ".config.json must not keep the removed root section: {config_text}"
+    );
+    assert!(!db_path.exists(), "removal must delete the index DB");
+    daemon.shutdown("test-restart");
+    drop(daemon);
+
+    let daemon2 = Daemon::start(config_for(&data_dir, true)).expect("restart daemon");
+    let addr2 = daemon2.local_addr();
+    wait_health_ok(addr2);
+    assert!(
+        project_entry(addr2, &root_str).is_none(),
+        "removal must stick across restarts"
+    );
+    assert!(!db_path.exists(), "restart must not recreate the DB");
+    daemon2.shutdown("test-cleanup");
+}
+
+#[test]
+fn bootstrap_prunes_dangerous_project_config_sections() {
+    let tmp = TempDir::new("quarantine-config-prune");
+    let base = tmp.root().to_path_buf();
+    let data_dir = base.join("data");
+    fs::create_dir_all(&data_dir).unwrap();
+    let temp_key = std::env::temp_dir()
+        .join("trace-mcp-prune-evil")
+        .to_string_lossy()
+        .into_owned();
+    let keep_key = "/Users/someone/real-project".to_string();
+    let mut projects = serde_json::Map::new();
+    projects.insert(
+        temp_key.clone(),
+        json!({ "root": ".", "include": [], "exclude": [] }),
+    );
+    projects.insert(
+        keep_key.clone(),
+        json!({ "root": ".", "include": [], "exclude": [] }),
+    );
+    let mut root_doc = serde_json::Map::new();
+    root_doc.insert("projects".into(), Value::Object(projects));
+    fs::write(
+        data_dir.join(".config.json"),
+        serde_json::to_string_pretty(&Value::Object(root_doc)).unwrap(),
+    )
+    .unwrap();
+
+    // A live daemon policy (allow_test_roots=false) treats the temp key as
+    // dangerous and must prune its stale section on startup while leaving
+    // legitimate project sections alone.
+    let daemon = Daemon::start(config_for(&data_dir, false)).expect("start daemon");
+    wait_health_ok(daemon.local_addr());
+    let text = fs::read_to_string(data_dir.join(".config.json")).unwrap();
+    assert!(
+        !text.contains(&temp_key),
+        "dangerous section must be pruned on boot: {text}"
+    );
+    assert!(
+        text.contains(&keep_key),
+        "legitimate section must be preserved: {text}"
+    );
+    daemon.shutdown("test-cleanup");
 }
 
 #[test]

@@ -653,6 +653,7 @@ pub fn snapshot_root(root: &Path, opts: &WatchOptions) -> Option<HashMap<String,
     let walk_opts = WalkOptions {
         ignored_dirs: opts.ignored_dirs.clone(),
         max_file_bytes: opts.max_file_bytes,
+        cancel: None,
     };
     let report = walk_repo_report(root, &walk_opts).ok()?;
     if !report.complete {

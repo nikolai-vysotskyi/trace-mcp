@@ -105,6 +105,22 @@ otherwise auto-register as persistent projects, cold-index from scratch, and lin
   age. When the checkout shares a git remote with an already-indexed project (including
   bare-mirror worktrees, which share no common dir), read-only lookups route to that
   canonical index instead of building a redundant one.
+- **Temp and system roots are refused by the built-in root guard regardless of
+  `exclude`**: filesystem root, user home, top-level system directories, the trace
+  state tree (and any ancestor that *contains* it), and **any descendant of an OS temp
+  tree** (`/tmp`, `/private/tmp`, `/var/tmp`, `/var/folders/**`, `$TMPDIR/**`,
+  `/var/db/**`, Windows temp). This is what stops an MCP client spawned in a scratch
+  directory (e.g. an agent probe under `/private/var/folders/.../T/probe-*`) from
+  auto-registering its temp parent and indexing thousands of scratch files. Isolated
+  test/QA daemons opt back in with `TRACE_MCP_ALLOW_TEST_ROOTS=1` (or
+  `TRACE_MCP_MANAGED_BY=test`, `VITEST`, `NODE_ENV=test`). Because the guard already
+  covers temp trees, `exclude` defaults to `[]` — list only additional scratch globs
+  that are not temp/system paths (the `/tmp/**` entries in the example above are
+  redundant on a live daemon and exist only as explicit reminders).
+- Removed projects are deleted from both registry and persisted config: `DELETE
+  /api/projects` / `trace-mcp remove` removes the `projects[<root>]` `.config.json`
+  section and strips the root from any multi-root parent's `children`, so removal
+  sticks across restarts.
 - Supported glob dialect is `*`, `**`, `?`, and `[...]` character classes (including
   `[!...]` negation). `{a,b}` brace expansion is **not** supported — a pattern using
   braces never matches. Write patterns as absolute paths (after `~` / `$VAR` expansion):

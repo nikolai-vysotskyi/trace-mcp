@@ -6,7 +6,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::paths::{raw_home_dir, resolve_state_home, resolve_user_home, Paths};
+use super::paths::{raw_home_dir, resolve_state_home, Paths};
 use super::registry;
 
 pub const ROOT_MARKERS: &[&str] = &[
@@ -265,108 +265,12 @@ pub fn resolve_serve_roots(paths: &Paths, from: Option<&Path>) -> ServeRoots {
     }
 }
 
-const SYSTEM_DIRS: &[&str] = &[
-    "/Users",
-    "/home",
-    "/root",
-    "/System",
-    "/Library",
-    "/private",
-    "/tmp",
-    "/private/tmp",
-    "/var",
-    "/etc",
-    "/bin",
-    "/sbin",
-    "/usr",
-    "/opt",
-    "/dev",
-    "/Volumes",
-    "/Applications",
-    "/Network",
-    "/cores",
-    "/proc",
-    "/sys",
-];
-
-fn strip_private(path: &Path) -> PathBuf {
-    let s = path.to_string_lossy();
-    if let Some(rest) = s.strip_prefix("/private/") {
-        PathBuf::from(format!("/{rest}"))
-    } else {
-        path.to_path_buf()
-    }
-}
-
-fn same_path_or_alias(a: &Path, b: &Path) -> bool {
-    let ca = trace_core::normalize_abs(a);
-    let cb = trace_core::normalize_abs(b);
-    ca == cb
-        || strip_private(&ca) == cb
-        || ca == strip_private(&cb)
-        || strip_private(&ca) == strip_private(&cb)
-}
-
-fn is_inside_or_equal(candidate: &Path, root: &Path) -> bool {
-    let variants = |p: &Path| {
-        let norm = trace_core::normalize_abs(p);
-        let alt = strip_private(&norm);
-        if alt != norm {
-            vec![norm, alt]
-        } else {
-            vec![norm]
-        }
-    };
-    let cs = variants(candidate);
-    let rs = variants(root);
-    cs.iter()
-        .any(|c| rs.iter().any(|r| c == r || c.starts_with(r)))
-}
-
 /// Reason a root must not be indexed, or `None` when acceptable.
+///
+/// Delegates to the daemon's single root-policy implementation so CLI `add`,
+/// `remove`, `doctor` and the HTTP/MCP registration paths all enforce the same
+/// built-in deny list (filesystem root, home, OS/system dirs, all temp-tree
+/// descendants, trace state dirs and their ancestors).
 pub fn dangerous_root_reason(root: &str) -> Option<String> {
-    let abs = trace_core::normalize_abs(Path::new(root));
-    let abs_str = abs.to_string_lossy().into_owned();
-    if abs.parent().is_none() {
-        return Some("filesystem root".to_string());
-    }
-    let user_home = trace_core::normalize_abs(&resolve_user_home());
-    if same_path_or_alias(&abs, &user_home) {
-        return Some("home directory".to_string());
-    }
-    let sys_tmp = trace_core::normalize_abs(&std::env::temp_dir());
-    if same_path_or_alias(&abs, &sys_tmp) {
-        return Some("system directory".to_string());
-    }
-    if SYSTEM_DIRS.contains(&abs_str.as_str()) {
-        return Some("system directory".to_string());
-    }
-    // Trace state directory itself / state subdirs.
-    let homes = [
-        resolve_state_home(),
-        user_home.join(".trace"),
-        user_home.join(".trace-mcp"),
-    ];
-    for h in homes {
-        if is_inside_or_equal(&abs, &h) {
-            return Some("trace state directory".to_string());
-        }
-    }
-    for var in ["TRACE_MCP_DATA_DIR", "TRACE_MCP_HOME", "TRACE_HOME"] {
-        if let Ok(raw) = std::env::var(var) {
-            if !raw.is_empty() {
-                let norm = expand_env_root(&raw);
-                if is_inside_or_equal(&abs, &norm) {
-                    return Some("trace state directory".to_string());
-                }
-            }
-        }
-    }
-    if abs
-        .components()
-        .any(|c| matches!(c.as_os_str().to_str(), Some(".trace") | Some(".trace-mcp")))
-    {
-        return Some("trace state directory".to_string());
-    }
-    None
+    trace_daemon::registry::is_dangerous_root(root, &resolve_state_home()).map(str::to_string)
 }

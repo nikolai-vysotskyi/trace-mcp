@@ -30,7 +30,8 @@ export function isDangerousProjectRoot(absRoot: string): string | null {
 
   // The OS scratch dir itself (%TEMP% / %LOCALAPPDATA%\Temp on Windows,
   // /var/folders/... on macOS). Covers the per-user temp roots we cannot
-  // enumerate as literals. Subdirectories under it stay allowed.
+  // enumerate as literals. Descendants are rejected below (unless this is an
+  // isolated test context), see `isUnderTempDirectory`.
   if (absRoot === os.tmpdir()) return 'system directory';
 
   // Top-level system/user-container directories (POSIX + macOS).
@@ -70,6 +71,15 @@ export function isDangerousProjectRoot(absRoot: string): string | null {
   // Indexing internal state creates recursive watcher churn and corruption risk.
   if (isTraceStateDirectory(absRoot)) return 'trace state directory';
 
+  // Overbroad ancestors that *contain* a trace state directory are refused
+  // too: registering e.g. the parent of a custom TRACE_MCP_DATA_DIR would
+  // index the state tree and everything beside it. Mirrors the Rust daemon's
+  // `contains trace state directory` rule; isolated test contexts are exempt
+  // because their fixture HOME lives inside the temp root.
+  if (!isTestContext() && containsTraceStateDirectory(absRoot)) {
+    return 'contains trace state directory';
+  }
+
   // Reject test fixture paths on a live daemon (TRA-2946).
   // Ad-hoc QA and test scripts targeting temporary fixture paths like /tmp/trace-mcp-tra2941-isolated
   // must never be indexed by a live daemon. Doing so starts file watchers on temporary trees,
@@ -78,6 +88,14 @@ export function isDangerousProjectRoot(absRoot: string): string | null {
   // (TRACE_MCP_MANAGED_BY === 'test') or under an active test runner.
   if (!isTestContext() && isTestFixturePath(absRoot)) {
     return 'test fixture path on live daemon';
+  }
+
+  // Every descendant of an OS temp tree is rejected on a live daemon. MCP
+  // clients spawned with a scratch `cwd` (e.g. an agent probe in
+  // `/private/var/folders/.../T/multica-probe-*`) must not auto-register that
+  // parent temp root; isolated test daemons opt back in via `isTestContext()`.
+  if (!isTestContext() && isUnderTempDirectory(absRoot)) {
+    return 'system directory';
   }
 
   // Windows system directories. Matched on the path *below* the drive root so
@@ -170,6 +188,27 @@ function isTraceStateDirectory(absRoot: string): boolean {
   return false;
 }
 
+function containsTraceStateDirectory(absRoot: string): boolean {
+  const homedir = os.homedir();
+  const stateRoots = new Set<string>();
+  if (homedir) {
+    stateRoots.add(path.resolve(homedir, '.trace'));
+    stateRoots.add(path.resolve(homedir, '.trace-mcp'));
+  }
+  const override =
+    process.env.TRACE_MCP_DATA_DIR || process.env.TRACE_MCP_HOME || process.env.TRACE_HOME;
+  if (override && override.length > 0) {
+    const expanded = override.startsWith('~')
+      ? path.join(homedir || '', override.slice(1))
+      : override;
+    stateRoots.add(path.resolve(expanded));
+  }
+  for (const stateRoot of stateRoots) {
+    if (isInsideOrEqual(stateRoot, absRoot)) return true;
+  }
+  return false;
+}
+
 function isSamePath(a: string, b: string): boolean {
   const normA = path.resolve(a);
   const normB = path.resolve(b);
@@ -238,6 +277,10 @@ export function isUnderTempDirectory(absPath: string): boolean {
   tempCandidates.add('/private/tmp');
   tempCandidates.add('/var/tmp');
   tempCandidates.add('/private/var/tmp');
+  tempCandidates.add('/var/folders');
+  tempCandidates.add('/private/var/folders');
+  tempCandidates.add('/var/db');
+  tempCandidates.add('/private/var/db');
 
   const osTmp = os.tmpdir();
   if (osTmp) {

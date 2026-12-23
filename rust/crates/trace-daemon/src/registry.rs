@@ -80,8 +80,14 @@ pub(crate) fn same_path(a: &str, b: &str) -> bool {
     if a == b {
         return true;
     }
-    // macOS `/tmp` -> `/private/tmp`, `/var` -> `/private/var` aliases.
-    let strip_private = |p: &str| p.strip_prefix("/private/").map(str::to_string);
+    // macOS `/tmp` -> `/private/tmp`, `/var` -> `/private/var` aliases. Strip
+    // the `/private` component while keeping the leading slash so the result
+    // still compares equal to a `/tmp/...` (or `/var/...`) spelling.
+    let strip_private = |p: &str| {
+        p.strip_prefix("/private")
+            .filter(|rest| rest.starts_with('/'))
+            .map(str::to_string)
+    };
     match (strip_private(a), strip_private(b)) {
         (Some(ua), _) if ua == b => true,
         (_, Some(ub)) if a == ub => true,
@@ -219,6 +225,16 @@ pub fn is_dangerous_root_for(
         return Some("system directory");
     }
 
+    // Overbroad ancestors that *contain* the trace state directory are refused
+    // too: registering e.g. the parent of a custom TRACE_MCP_DATA_DIR would
+    // index the state tree and everything beside it. Home and `/` are already
+    // rejected above; this catches a data dir nested below another directory
+    // the user might accidentally point an MCP client at. Skipped in an
+    // isolated test context, whose temp HOME lives inside the fixture root.
+    if !allow_test_roots && state_roots.iter().any(|dir| is_inside_or_equal(dir, &abs)) {
+        return Some("contains trace state directory");
+    }
+
     None
 }
 
@@ -284,8 +300,13 @@ fn trace_state_roots(data_dir: &Path) -> Vec<PathBuf> {
 fn is_inside_or_equal(candidate: &Path, target: &Path) -> bool {
     let variants = |path: &Path| {
         let mut out = vec![path.to_path_buf()];
-        if let Ok(stripped) = path.strip_prefix("/private") {
-            out.push(stripped.to_path_buf());
+        let text = path.to_string_lossy();
+        if let Some(rest) = text.strip_prefix("/private") {
+            if rest.starts_with('/') {
+                // Rebuild the absolute `/tmp/...` spelling from
+                // `/private/tmp/...` (Path::strip_prefix drops the leading `/`).
+                out.push(PathBuf::from(rest.to_string()));
+            }
         }
         out
     };
@@ -482,6 +503,10 @@ const MTIME_GRANULARITY_MS: u128 = 50;
 /// cross-process reload (mtime + size invalidation) before reads and saves.
 pub struct RegistryStore {
     path: PathBuf,
+    /// Mirrors the owning daemon's test-root policy so the single registration
+    /// choke point rejects OS temp trees on a live daemon but keeps isolated
+    /// test fixtures working.
+    allow_test_roots: bool,
     inner: Mutex<RegistryCache>,
 }
 
@@ -489,10 +514,17 @@ impl RegistryStore {
     /// Load the registry from `<data_dir>/registry.json` (missing/corrupt
     /// files read as an empty v1 registry, matching `loadRegistry`).
     pub fn load(data_dir: &Path) -> Self {
+        Self::load_with_policy(data_dir, is_test_context())
+    }
+
+    /// Like [`RegistryStore::load`] with an explicit test-root policy for the
+    /// registration guard (daemons pass `DaemonConfig.allow_test_roots`).
+    pub fn load_with_policy(data_dir: &Path, allow_test_roots: bool) -> Self {
         let path = normalize_abs(data_dir).join("registry.json");
         let (file, meta) = read_registry_file_with_meta(&path);
         Self {
             path,
+            allow_test_roots,
             inner: Mutex::new(RegistryCache { file, meta }),
         }
     }
@@ -592,6 +624,16 @@ impl RegistryStore {
     pub fn register(&self, root: &str, db_path: &str) -> Result<RegistryEntry, TraceError> {
         let abs = normalize_abs(Path::new(root));
         let root_str = abs.to_string_lossy().into_owned();
+        let data_dir = self
+            .path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+        if let Some(reason) = is_dangerous_root_for(&root_str, &data_dir, self.allow_test_roots) {
+            return Err(TraceError::InvalidInput(format!(
+                "refusing to register \"{root_str}\" as a project: {reason}"
+            )));
+        }
         let mut guard = self.lock();
         self.sync_locked(&mut guard);
         if let Some(existing) = map_get_alias(&guard.file.projects, &root_str) {
@@ -622,15 +664,39 @@ impl RegistryStore {
     }
 
     /// Remove `root` from the registry, returning the removed row if present.
+    ///
+    /// Also strips the removed root from every multi-root entry's `children`
+    /// list (the TS schema stores that list in `extra`) so a stale child path
+    /// can never resurface from the parent row across restarts.
     pub fn unregister(&self, root: &str) -> Option<RegistryEntry> {
         let mut guard = self.lock();
         self.sync_locked(&mut guard);
         let key = map_key_alias(&guard.file.projects, root)?;
         let removed = guard.file.projects.remove(&key)?;
+        let mut stripped = false;
+        for entry in guard.file.projects.values_mut() {
+            let Some(Value::Array(children)) = entry.extra.get_mut("children") else {
+                continue;
+            };
+            let before = children.len();
+            children.retain(|child| match child.as_str() {
+                Some(child) => !same_path(child, &removed.root),
+                None => true,
+            });
+            if children.len() != before {
+                stripped = true;
+            }
+        }
         if let Err(err) = self.save_locked(&mut guard) {
             eprintln!("trace-daemon: failed to persist registry after unregister: {err}");
             guard.file.projects.insert(key, removed);
             return None;
+        }
+        if stripped {
+            eprintln!(
+                "trace-daemon: removed {} from parent children list(s)",
+                removed.root
+            );
         }
         Some(removed)
     }
@@ -809,6 +875,12 @@ mod tests {
     use super::*;
     use trace_testkit::TempDir;
 
+    /// Unit tests create their fixtures under the OS temp tree; opt into the
+    /// same isolated-test policy the daemon uses for `allow_test_roots`.
+    fn test_store(data: &Path) -> RegistryStore {
+        RegistryStore::load_with_policy(data, true)
+    }
+
     #[test]
     fn db_path_matches_ts_naming() {
         let data = Path::new("/data/trace");
@@ -895,6 +967,95 @@ mod tests {
             is_dangerous_root_for(std::env::temp_dir().to_string_lossy().as_ref(), &data, true),
             Some("system directory")
         );
+
+        // An overbroad ancestor that contains the configured state dir is
+        // refused on a live daemon, and exempt in an isolated test context.
+        let custom_root = Path::new("/Users/someone/workspace");
+        let nested_data = custom_root.join("app/.trace-state");
+        assert_eq!(
+            is_dangerous_root_for(custom_root.to_string_lossy().as_ref(), &nested_data, false),
+            Some("contains trace state directory")
+        );
+        assert_eq!(
+            is_dangerous_root_for(custom_root.to_string_lossy().as_ref(), &nested_data, true),
+            None
+        );
+    }
+
+    #[test]
+    fn unregister_strips_removed_root_from_parent_children() {
+        let tmp = TempDir::new("unregister-children");
+        let data = tmp.db_path().parent().unwrap().join("data");
+        let repo = tmp.path().join("monorepo");
+        let child = repo.join("packages/app");
+        fs::create_dir_all(&child).unwrap();
+        fs::create_dir_all(&data).unwrap();
+        let repo_root = normalize_abs(&repo).to_string_lossy().into_owned();
+        let child_root = normalize_abs(&child).to_string_lossy().into_owned();
+
+        // Seed a multi-root parent entry carrying the child (plus the child's
+        // own row) before loading the store.
+        let mut projects = serde_json::Map::new();
+        projects.insert(
+            repo_root.clone(),
+            serde_json::json!({
+                "name": "monorepo",
+                "root": repo_root,
+                "dbPath": db_path_for(&data, &repo_root).to_string_lossy(),
+                "addedAt": "2026-01-01T00:00:00.000Z",
+                "type": "multi-root",
+                "children": [child_root.clone()],
+            }),
+        );
+        projects.insert(
+            child_root.clone(),
+            serde_json::json!({
+                "name": "app",
+                "root": child_root,
+                "dbPath": db_path_for(&data, &child_root).to_string_lossy(),
+                "addedAt": "2026-01-01T00:00:00.000Z",
+            }),
+        );
+        let seeded = serde_json::json!({ "version": 1, "projects": projects });
+        fs::write(
+            data.join("registry.json"),
+            serde_json::to_string(&seeded).unwrap(),
+        )
+        .unwrap();
+
+        let store = test_store(&data);
+        assert!(store.unregister(&child_root).is_some());
+
+        let raw = fs::read_to_string(store.path()).unwrap();
+        let value: Value = serde_json::from_str(&raw).unwrap();
+        assert!(value["projects"][&child_root].is_null());
+        let children = value["projects"][&repo_root]["children"]
+            .as_array()
+            .unwrap_or_else(|| panic!("parent children array survives: {value}"));
+        assert!(
+            children.is_empty(),
+            "removed child must be stripped from parent children: {value}"
+        );
+    }
+
+    #[test]
+    fn same_path_handles_macos_private_aliases() {
+        assert!(same_path("/private/tmp/foo", "/tmp/foo"));
+        assert!(same_path("/tmp/foo", "/private/tmp/foo"));
+        assert!(same_path(
+            "/private/var/folders/a/T/x",
+            "/var/folders/a/T/x"
+        ));
+        assert!(same_path("/private", "/private"));
+        assert!(!same_path("/private/tmp/foo", "/tmp/bar"));
+        assert!(is_inside_or_equal(
+            Path::new("/private/tmp/foo/bar"),
+            Path::new("/tmp/foo")
+        ));
+        assert!(is_inside_or_equal(
+            Path::new("/tmp/foo/bar"),
+            Path::new("/private/tmp/foo")
+        ));
     }
 
     #[test]
@@ -906,7 +1067,7 @@ mod tests {
         fs::create_dir_all(&nested).unwrap();
         let root = normalize_abs(&repo).to_string_lossy().into_owned();
         let nested_root = normalize_abs(&nested).to_string_lossy().into_owned();
-        let store = RegistryStore::load(&data);
+        let store = test_store(&data);
         store
             .register(&root, db_path_for(&data, &root).to_string_lossy().as_ref())
             .unwrap();
@@ -932,7 +1093,7 @@ mod tests {
         fs::create_dir_all(&repo).unwrap();
         let root = normalize_abs(&repo).to_string_lossy().into_owned();
         let db_path = db_path_for(&data, &root);
-        let store = RegistryStore::load(&data);
+        let store = test_store(&data);
         assert!(store.list().is_empty());
 
         let entry = store
@@ -961,7 +1122,7 @@ mod tests {
             value["projects"][&root]["remoteIdentity"] = Value::String("github.com/a/b".into());
             fs::write(store.path(), serde_json::to_string(&value).unwrap()).unwrap();
         }
-        let reloaded = RegistryStore::load(&data);
+        let reloaded = test_store(&data);
         let got = reloaded.get(&root).unwrap();
         assert_eq!(got.extra.get("explicit"), Some(&Value::Bool(true)));
         assert_eq!(
@@ -993,7 +1154,7 @@ mod tests {
         let repo = tmp.path().join("repo");
         fs::create_dir_all(&repo).unwrap();
         let root = normalize_abs(&repo).to_string_lossy().into_owned();
-        let store = RegistryStore::load(&data);
+        let store = test_store(&data);
         // Unregistered root: nothing claimed.
         assert!(!store.claim_auto_register_notice(&root));
         store
@@ -1006,7 +1167,7 @@ mod tests {
             .as_str()
             .is_some_and(|value| !value.is_empty()));
         // Second claim (even after a reload) is refused.
-        let reloaded = RegistryStore::load(&data);
+        let reloaded = test_store(&data);
         assert!(!reloaded.claim_auto_register_notice(&root));
 
         // A deliberately registered (`explicit`) entry is never owed a notice.
@@ -1037,7 +1198,7 @@ mod tests {
         let root_a = normalize_abs(&repo_a).to_string_lossy().into_owned();
         let root_b = normalize_abs(&repo_b).to_string_lossy().into_owned();
         let shared_db = db_path_for(&data, &root_a);
-        let store = RegistryStore::load(&data);
+        let store = test_store(&data);
         store
             .register(&root_a, shared_db.to_string_lossy().as_ref())
             .unwrap();
@@ -1068,13 +1229,13 @@ mod tests {
         let data = tmp.db_path().parent().unwrap().join("data");
         fs::create_dir_all(&data).unwrap();
         fs::write(data.join("registry.json"), "{ not json").unwrap();
-        assert!(RegistryStore::load(&data).list().is_empty());
+        assert!(test_store(&data).list().is_empty());
         fs::write(
             data.join("registry.json"),
             r#"{"version":2,"projects":{"x":{"name":"x","root":"x","dbPath":"x","addedAt":"t"}}}"#,
         )
         .unwrap();
-        assert!(RegistryStore::load(&data).list().is_empty());
+        assert!(test_store(&data).list().is_empty());
     }
 
     #[test]
@@ -1085,7 +1246,7 @@ mod tests {
         fs::create_dir_all(&repo).unwrap();
         let root = normalize_abs(&repo).to_string_lossy().into_owned();
         let db_path = db_path_for(&data, &root);
-        let store = RegistryStore::load(&data);
+        let store = test_store(&data);
 
         // A directory at registry.json makes the atomic rename fail.
         fs::create_dir_all(store.path()).unwrap();
@@ -1121,7 +1282,7 @@ mod tests {
         let root_b = normalize_abs(&repo_b).to_string_lossy().into_owned();
         let db_a = db_path_for(&data, &root_a);
         let db_b = db_path_for(&data, &root_b);
-        let store = RegistryStore::load(&data);
+        let store = test_store(&data);
         store
             .register(&root_a, db_a.to_string_lossy().as_ref())
             .unwrap();

@@ -264,6 +264,17 @@ export function registerProject(
   opts?: { type?: 'single' | 'multi-root'; children?: string[]; explicit?: boolean },
 ): RegistryEntry {
   const absRoot = path.resolve(root);
+  // Enforce the shared root policy at the one persistence choke point every
+  // registration path reaches (auto-register, HTTP API, MCP connect, explicit
+  // add/init, parent synthesis). `setupProject` also refuses earlier with a
+  // user-facing hint; this keeps a direct `registerProject` caller honest.
+  const dangerReason = isDangerousProjectRoot(absRoot);
+  if (dangerReason) {
+    throw new Error(
+      `Refusing to register "${absRoot}" as a trace-mcp project: ${dangerReason}. ` +
+        `Projects must point to a specific source directory, not a system or root path.`,
+    );
+  }
   const reg = loadRegistry();
 
   // TRA-396: a one-shot agent-run checkout is scratch — index it for this
@@ -563,9 +574,33 @@ export function unregisterProject(root: string): void {
   const absRoot = path.resolve(root);
   _ephemeralEntries.delete(absRoot);
   const reg = loadRegistry();
-  if (absRoot in reg.projects) {
-    delete reg.projects[absRoot];
+
+  // Remove a row plus strip it from any multi-root parent's `children` list:
+  // a removed child must not linger in the persisted parent entry (otherwise
+  // it re-seeds coverage/overlap decisions after a restart).
+  const deleteKey = (key: string, spellings: string[]): boolean => {
+    if (!(key in reg.projects)) return false;
+    delete reg.projects[key];
+    const removed = new Set(spellings.map((s) => path.resolve(s)));
+    for (const entry of Object.values(reg.projects)) {
+      if (!entry.children || entry.children.length === 0) continue;
+      const next = entry.children.filter((child) => {
+        const resolved = path.resolve(child);
+        if (removed.has(resolved)) return false;
+        try {
+          return !removed.has(fs.realpathSync(resolved));
+        } catch {
+          return true;
+        }
+      });
+      if (next.length !== entry.children.length) entry.children = next;
+    }
     saveRegistry(reg);
+    return true;
+  };
+
+  if (absRoot in reg.projects) {
+    deleteKey(absRoot, [absRoot]);
     return;
   }
   // TRA-2032: symlink aliases (`/tmp/x` vs `/private/tmp/x` on macOS) resolve
@@ -579,8 +614,7 @@ export function unregisterProject(root: string): void {
   if (real !== absRoot) {
     _ephemeralEntries.delete(real);
     if (real in reg.projects) {
-      delete reg.projects[real];
-      saveRegistry(reg);
+      deleteKey(real, [absRoot, real]);
       return;
     }
   }
@@ -588,8 +622,7 @@ export function unregisterProject(root: string): void {
     if (key === absRoot || key === real) continue;
     try {
       if (fs.realpathSync(key) === real) {
-        delete reg.projects[key];
-        saveRegistry(reg);
+        deleteKey(key, [absRoot, real, key]);
         return;
       }
     } catch {

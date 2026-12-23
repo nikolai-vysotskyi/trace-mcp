@@ -8,6 +8,7 @@ import path from 'node:path';
 import * as p from '@clack/prompts';
 import { Command } from 'commander';
 import { loadConfig, removeProjectConfig, saveProjectConfig } from '../config.js';
+import { isDangerousProjectRoot } from '../dangerous-root.js';
 import { initializeDatabase } from '../db/schema.js';
 import { Store } from '../db/store.js';
 import { ensureGlobalDirs, getDbPath } from '../global.js';
@@ -83,6 +84,22 @@ async function handleMultiRoot(
   childRoots: string[],
   opts: { force?: boolean; index?: boolean; json?: boolean },
 ): Promise<void> {
+  // Guard the synthesized container root BEFORE any config/DB/registry work:
+  // a temp/system/state parent must never be persisted just because its
+  // children were discovered.
+  const parentDanger = isDangerousProjectRoot(path.resolve(parentDir));
+  if (parentDanger) {
+    const message =
+      `Refusing to register "${parentDir}" as a trace-mcp project: ${parentDanger}. ` +
+      `Projects must point to a specific source directory, not a system or root path.`;
+    if (opts.json) {
+      console.log(JSON.stringify({ status: 'error', error: message }));
+    } else {
+      console.error(message);
+    }
+    process.exit(1);
+  }
+
   const isInteractive = !opts.json;
 
   if (isInteractive) {
@@ -309,6 +326,19 @@ export const addCommand = new Command('add')
       }
 
       const isInteractive = !opts.json;
+
+      const dangerReason = isDangerousProjectRoot(projectRoot);
+      if (dangerReason) {
+        const message =
+          `Refusing to register "${projectRoot}" as a trace-mcp project: ${dangerReason}. ` +
+          `Projects must point to a specific source directory, not a system or root path.`;
+        if (opts.json) {
+          console.log(JSON.stringify({ status: 'error', error: message }));
+        } else {
+          console.error(message);
+        }
+        process.exit(1);
+      }
 
       if (isInteractive) {
         p.intro('trace-mcp add');

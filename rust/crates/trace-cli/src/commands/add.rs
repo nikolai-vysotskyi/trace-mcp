@@ -328,6 +328,14 @@ fn handle_multi_root(
 ) -> Result<i32> {
     let abs_parent = normalize_abs(parent_dir);
     let parent_str = abs_parent.to_string_lossy().into_owned();
+    // Guard the synthesized container root before anything is persisted: a
+    // dangerous parent (temp/system/state ancestor) must never get a config
+    // section or registry row just because its children were discovered.
+    if let Some(reason) = super::project_root::dangerous_root_reason(&parent_str) {
+        return Err(TraceError::InvalidInput(format!(
+            "Refusing to register \"{parent_str}\" as a multi-root project: {reason}"
+        )));
+    }
     let existed = get_project(paths, &abs_parent).is_some();
     if let Some(existing) = get_project(paths, &abs_parent) {
         if !force {
@@ -563,6 +571,16 @@ pub fn run(
         return Ok(1);
     };
 
+    // Refuse before the existing-entry early-return: a dangerous root that is
+    // already on disk gets no free pass.
+    let project_root_str = project_root.to_string_lossy().into_owned();
+    if let Some(reason) = dangerous_root_reason(&project_root_str) {
+        eprintln!(
+            "Refusing to register \"{project_root_str}\" as a trace-mcp project: {reason}. Projects must point to a specific source directory, not a system or root path."
+        );
+        return Ok(1);
+    }
+
     if let Some(parent) = find_parent_project(paths, &project_root) {
         if !force {
             if json_output {
@@ -648,13 +666,6 @@ pub fn run(
             }
             return Ok(0);
         }
-    }
-
-    if let Some(reason) = dangerous_root_reason(&project_root_str) {
-        eprintln!(
-            "Refusing to register \"{project_root_str}\" as a trace-mcp project: {reason}. Projects must point to a specific source directory, not a system or root path."
-        );
-        return Ok(1);
     }
 
     ensure_global_dirs(paths)?;

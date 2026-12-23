@@ -11,7 +11,7 @@ import {
 } from '../ai/index.js';
 import { SummarizationPipeline } from '../ai/summarization-pipeline.js';
 import type { TraceMcpConfig } from '../config.js';
-import { loadConfig, loadGlobalConfigRaw } from '../config.js';
+import { loadConfig, loadGlobalConfigRaw, removeProjectConfig } from '../config.js';
 import { initializeDatabase } from '../db/schema.js';
 import { isCorruptDbError, isSqliteBusyError, repairIndex } from '../db/repair.js';
 import { Store } from '../db/store.js';
@@ -2015,6 +2015,16 @@ export class ProjectManager {
     unregisterProject(effective);
     if (effective !== root) {
       unregisterProject(root);
+    }
+    // Removal must stick across restarts: drop the `.config.json` section as
+    // well as the registry row. `setupProject()` writes `projects[<root>]`
+    // unconditionally, so a section left behind keeps the removed root in the
+    // persisted model (69 config entries vs 38 registry rows in the field).
+    try {
+      removeProjectConfig(effective);
+      if (effective !== root) removeProjectConfig(root);
+    } catch (err) {
+      logger.warn({ err, projectRoot: effective }, 'removeProjectConfig threw (non-fatal)');
     }
     // Mirror addProject(): a managed ancestor's watcher ignore list may have
     // been scoped around this now-unregistered root and would otherwise stay

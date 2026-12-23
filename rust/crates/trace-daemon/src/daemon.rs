@@ -312,6 +312,10 @@ pub struct ProjectRuntime {
     status: Mutex<ProjectStatus>,
     status_cv: Condvar,
     pub reindex_gate: Mutex<()>,
+    /// Cooperative cancellation for in-flight walks/index passes (removal
+    /// while busy). A fresh runtime starts un-cancelled; `DELETE` sets it so
+    /// the gate holder exits promptly instead of blocking deletion.
+    pub cancel: trace_index::CancelToken,
     holder: Mutex<Option<DbHolderGuard>>,
     /// Bumped on every status transition so retry callers can tell whether
     /// another caller already performed the load attempt.
@@ -337,6 +341,7 @@ impl ProjectRuntime {
             status: Mutex::new(ProjectStatus::Starting),
             status_cv: Condvar::new(),
             reindex_gate: Mutex::new(()),
+            cancel: trace_index::CancelToken::new(),
             holder: Mutex::new(None),
             revision: AtomicU64::new(0),
             last_accessed_ms: AtomicU64::new(now_ms()),
@@ -1049,17 +1054,20 @@ impl State {
     }
 
     /// Bounded preflight walk: returns the first limit breach (`max_files` /
-    /// total bytes) before any DB is opened or a watcher is started.
+    /// total bytes) before any DB is opened or a watcher is started. `cancel`
+    /// lets a project removal abort the walk over a huge root promptly.
     pub(crate) fn preflight_limit_breach(
         &self,
         root: &str,
+        cancel: Option<&trace_index::CancelToken>,
     ) -> Result<Option<trace_index::LimitBreach>, trace_core::TraceError> {
         let cfg = self.index_config_for(root);
-        let check = trace_index::check_repo_limits(
+        let check = trace_index::check_repo_limits_with_cancel(
             Path::new(root),
             &cfg.ignored_dirs,
             cfg.max_file_bytes,
             cfg.limits,
+            cancel,
         )?;
         Ok(check.breach)
     }
@@ -1321,7 +1329,7 @@ impl State {
         // Bounded preflight: quarantine oversized roots before opening their
         // DB or starting a watcher, so a 10k+ file tree is never half-indexed
         // and never retried on every boot.
-        match self.preflight_limit_breach(&runtime.root) {
+        match self.preflight_limit_breach(&runtime.root, Some(&runtime.cancel)) {
             Ok(Some(breach)) => {
                 let message = breach.message();
                 eprintln!(
@@ -1378,7 +1386,8 @@ impl State {
             }
         };
         let baseline = self.capture_watch_baseline(&runtime.root);
-        let (options, _limits) = self.index_options_for(&runtime.root, &runtime.db_path, false);
+        let (mut options, _limits) = self.index_options_for(&runtime.root, &runtime.db_path, false);
+        options.cancel = Some(runtime.cancel.clone());
         match index_repository(&options) {
             Ok(report) => {
                 self.registry
@@ -1938,7 +1947,8 @@ impl State {
         {
             return;
         }
-        let (options, _limits) = self.index_options_for(&runtime.root, &runtime.db_path, false);
+        let (mut options, _limits) = self.index_options_for(&runtime.root, &runtime.db_path, false);
+        options.cancel = Some(runtime.cancel.clone());
         let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
         match index_paths(&options, &refs) {
             Ok(report) => {
@@ -2008,7 +2018,7 @@ impl State {
         else {
             return;
         };
-        match self.preflight_limit_breach(&runtime.root) {
+        match self.preflight_limit_breach(&runtime.root, Some(&runtime.cancel)) {
             Ok(Some(breach)) => {
                 let message = breach.message();
                 eprintln!(
@@ -2034,7 +2044,8 @@ impl State {
                 return;
             }
         }
-        let (options, _limits) = self.index_options_for(&runtime.root, &runtime.db_path, false);
+        let (mut options, _limits) = self.index_options_for(&runtime.root, &runtime.db_path, false);
+        options.cancel = Some(runtime.cancel.clone());
         match index_repository(&options) {
             Ok(report) => {
                 self.registry
@@ -2526,7 +2537,9 @@ impl State {
                 continue;
             }
             let refs: Vec<&str> = batch.iter().map(|(path, _)| path.as_str()).collect();
-            let (options, _limits) = self.index_options_for(&runtime.root, &runtime.db_path, false);
+            let (mut options, _limits) =
+                self.index_options_for(&runtime.root, &runtime.db_path, false);
+            options.cancel = Some(runtime.cancel.clone());
             let started = Instant::now();
             match index_paths(&options, &refs) {
                 Ok(report) => {
@@ -2685,7 +2698,7 @@ impl Daemon {
                 config.host
             );
         }
-        let registry = RegistryStore::load(&config.data_dir);
+        let registry = RegistryStore::load_with_policy(&config.data_dir, config.allow_test_roots);
         let daemon_pid = match write_daemon_pid_file(&config.data_dir) {
             Ok(guard) => Some(guard),
             Err(err) => {
@@ -2953,6 +2966,16 @@ pub(crate) fn save_project_config_for_root(data_dir: &Path, root: &str) -> Resul
     trace_config::config::save_project_config(&paths, root, &section)
 }
 
+/// Remove the per-project `.config.json` section (`projects[<root>]`).
+///
+/// Mirrors TS `removeProjectConfig()`: an explicit removal must delete the
+/// config section as well as the registry row, or the persisted model keeps a
+/// stale entry that re-seeds it after a restart.
+pub(crate) fn remove_project_config_for_root(data_dir: &Path, root: &str) -> Result<bool, String> {
+    let paths = trace_config::paths::Paths::with_home(data_dir.to_path_buf());
+    trace_config::config::remove_project_config(&paths, root)
+}
+
 fn sleep_interruptible(state: &State, duration: Duration) {
     let deadline = Instant::now() + duration;
     while Instant::now() < deadline {
@@ -2965,6 +2988,40 @@ fn sleep_interruptible(state: &State, duration: Duration) {
     }
 }
 
+/// Remove stale `.config.json` `projects[<root>]` sections whose key is a
+/// dangerous root (OS temp tree, home, state ancestor). Mirrors TS
+/// `pruneProjectConfigSections()`'s dangerous-root rule so a live daemon does
+/// not keep stale sections for temp probe roots in the persisted model.
+fn prune_dangerous_project_config_sections(state: &State) -> usize {
+    let paths = trace_config::paths::Paths::with_home(state.config.data_dir.clone());
+    let raw = trace_config::config::load_global_config_raw(&paths);
+    let Some(projects) = raw.get("projects").and_then(Value::as_object) else {
+        return 0;
+    };
+    let mut removed = 0usize;
+    for root in projects.keys() {
+        if crate::registry::is_dangerous_root_for(
+            root,
+            &state.config.data_dir,
+            state.config.allow_test_roots,
+        )
+        .is_none()
+        {
+            continue;
+        }
+        match trace_config::config::remove_project_config(&paths, root) {
+            Ok(true) => removed += 1,
+            Ok(false) => {}
+            Err(err) => {
+                eprintln!(
+                    "trace-daemon: failed to prune dangerous project config section {root}: {err}"
+                );
+            }
+        }
+    }
+    removed
+}
+
 fn bootstrap(state: Arc<State>) {
     // Tracked by the active counter so shutdown's grace covers startup work.
     let _active = state.active.enter();
@@ -2974,6 +3031,12 @@ fn bootstrap(state: Arc<State>) {
     if state.shutting_down() {
         state.startup_complete.store(true, Ordering::SeqCst);
         return;
+    }
+    let pruned_sections = prune_dangerous_project_config_sections(&state);
+    if pruned_sections > 0 {
+        eprintln!(
+            "trace-daemon: pruned {pruned_sections} dangerous project config section(s) from .config.json"
+        );
     }
     // Janitor: reclaim session DBs leaked by SIGKILLed stdio sessions
     // (TRA-2993 / `src/daemon/router/session-db.ts`). Best-effort, runs in the

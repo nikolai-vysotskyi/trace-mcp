@@ -167,6 +167,13 @@ pub fn register_project(
     ensure_global_dirs(paths).map_err(|e| e.to_string())?;
     let abs = trace_core::normalize_abs(root);
     let key = abs.to_string_lossy().into_owned();
+    // Defense in depth: every registration path (add, init, multi-root parent
+    // synthesis, REST/MCP, restore) must reject the shared dangerous-root set.
+    if let Some(reason) = super::project_root::dangerous_root_reason(&key) {
+        return Err(format!(
+            "Refusing to register \"{key}\" as a project: {reason}"
+        ));
+    }
     let mut map = load_registry(paths);
 
     if let Some(existing) = map.get_mut(&key) {
@@ -208,33 +215,42 @@ pub fn register_project(
 }
 
 /// Remove a registry entry (exact key, then realpath alias). Returns whether
-/// a row was removed.
+/// a row was removed. Also strips the root from any multi-root entry's
+/// `children` list so a stale child path cannot survive in the persisted model.
 pub fn unregister_project(paths: &Paths, root: &Path) -> bool {
     let abs = trace_core::normalize_abs(root);
     let key = abs.to_string_lossy().into_owned();
     let mut map = load_registry(paths);
-    if map.remove(&key).is_some() {
-        let _ = save_registry(paths, &map);
-        return true;
-    }
-    let Ok(real) = fs::canonicalize(&abs) else {
+    let removed_key = match map.remove(&key) {
+        Some(entry) => Some((key, entry.root)),
+        None => {
+            let Ok(real) = fs::canonicalize(&abs) else {
+                return false;
+            };
+            let mut target: Option<String> = None;
+            for k in map.keys() {
+                if let Ok(ck) = fs::canonicalize(k) {
+                    if ck == real {
+                        target = Some(k.clone());
+                        break;
+                    }
+                }
+            }
+            target.and_then(|k| map.remove(&k).map(|entry| (k, entry.root)))
+        }
+    };
+    let Some((_, removed_root)) = removed_key else {
         return false;
     };
-    let mut target: Option<String> = None;
-    for k in map.keys() {
-        if let Ok(ck) = fs::canonicalize(k) {
-            if ck == real {
-                target = Some(k.clone());
-                break;
-            }
-        }
+    let removed_norm = trace_core::normalize_abs(Path::new(&removed_root));
+    for entry in map.values_mut() {
+        let Some(children) = entry.children.as_mut() else {
+            continue;
+        };
+        children.retain(|child| trace_core::normalize_abs(Path::new(child)) != removed_norm);
     }
-    if let Some(k) = target {
-        map.remove(&k);
-        let _ = save_registry(paths, &map);
-        return true;
-    }
-    false
+    let _ = save_registry(paths, &map);
+    true
 }
 
 pub fn update_last_indexed(paths: &Paths, root: &Path) {
