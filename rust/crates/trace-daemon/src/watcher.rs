@@ -26,7 +26,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use trace_index::{walk_repo_report, CancelToken, WalkOptions};
 
@@ -1085,7 +1085,9 @@ fn watch_loop(
         // per watcher, and the next tick is scheduled from walk completion
         // (below), so a slow walk can never overlap or queue missed ticks.
         if now >= next_scan {
-            let walk_started = now;
+            // Measure walk cost with a monotonic clock: wall-clock steps or
+            // sleep/resume must not turn into a multi-second poll backoff.
+            let walk_started = Instant::now();
             let scanned = refresh_snapshot(
                 &root_path,
                 &opts,
@@ -1098,7 +1100,7 @@ fn watch_loop(
                 break;
             }
             let scan_finished = now_ms();
-            let walk_ms = scan_finished.saturating_sub(walk_started);
+            let walk_ms = u64::try_from(walk_started.elapsed().as_millis()).unwrap_or(u64::MAX);
             if scanned {
                 root_missing = false;
                 let overflow_paths = diff.changed.len() + diff.deleted.len();
