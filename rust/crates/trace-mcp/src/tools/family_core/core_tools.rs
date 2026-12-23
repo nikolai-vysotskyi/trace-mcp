@@ -121,6 +121,39 @@ fn call_get_index_health(ctx: &ToolContext, args: &Value) -> Result<Value> {
         );
     }
 
+    if status == "degraded" {
+        let mut recommendations: Vec<String> = Vec::new();
+        if partial_files > 0 || error_files > 0 {
+            recommendations.push(
+                "Run verify_index to inspect parse/integrity findings, then reindex with force=true if files still fail."
+                    .into(),
+            );
+        }
+        if total_symbols > 0 && total_edges == 0 {
+            recommendations.push(
+                "Symbols were indexed but zero edges were linked; reindex with force=true and check language plugin support for the indexed files."
+                    .into(),
+            );
+        } else if total_symbols > 50
+            && total_edges > 0
+            && total_edges < (total_symbols as f64 * 0.1) as i64
+        {
+            recommendations.push(
+                "Edge density is low; reindex with force=true and verify the language plugins emit import/call edges for these files."
+                    .into(),
+            );
+        }
+        if truncation.is_some() {
+            recommendations.push(
+                "Increase security.max_files in config, then run reindex to include the omitted files."
+                    .into(),
+            );
+        }
+        if !recommendations.is_empty() {
+            out.insert("recommendations".into(), json!(recommendations));
+        }
+    }
+
     let project_root = ctx.project_root.display().to_string();
     out.insert("projectRoot".into(), json!(project_root));
     if status == "empty" {
@@ -180,12 +213,13 @@ fn call_reindex(ctx: &ToolContext, args: &Value) -> Result<Value> {
     if let Some(p) = &path {
         check_max_len(p, "path", 512)?;
         return Err(TraceError::Unsupported(format!(
-            "reindex path=\"{p}\" (single-subdirectory reindex) is not ported yet; omit `path` to reindex the project root"
+            "reindex path=\"{p}\" (single-subdirectory reindex) is not ported yet; omit `path` to reindex the project root, or use register_edit for one changed file"
         )));
     }
     if postprocess == "none" {
         return Err(TraceError::Unsupported(
-            "reindex postprocess=\"none\" (skip edge resolution) is not ported yet".into(),
+            "reindex postprocess=\"none\" (skip edge resolution) is not ported yet; use \"full\" (default) or \"minimal\", or omit `postprocess`"
+                .into(),
         ));
     }
     let db_path = database_path(&ctx.store).ok_or_else(|| {
@@ -195,15 +229,29 @@ fn call_reindex(ctx: &ToolContext, args: &Value) -> Result<Value> {
     let report = index_repository(&options);
     ctx.store.invalidate_pagerank_cache();
     let report = report?;
-    Ok(json!({
-        "status": "completed",
-        "totalFiles": report.files_scanned,
-        "indexed": report.files_indexed,
-        "skipped": report.files_skipped + report.files_unsupported,
-        "errors": report.files_failed,
-        "durationMs": report.duration_ms,
-        "postprocess": postprocess,
-    }))
+    let mut out = Map::new();
+    out.insert("status".into(), json!("completed"));
+    out.insert("totalFiles".into(), json!(report.files_scanned));
+    out.insert("indexed".into(), json!(report.files_indexed));
+    out.insert(
+        "skipped".into(),
+        json!(report.files_skipped + report.files_unsupported),
+    );
+    out.insert("errors".into(), json!(report.files_failed));
+    out.insert("durationMs".into(), json!(report.duration_ms));
+    out.insert("postprocess".into(), json!(postprocess));
+    if report.files_failed > 0 {
+        out.insert(
+            "recommendations".into(),
+            json!([
+                format!(
+                    "{} file(s) failed to parse; run verify_index to inspect the index and check language plugin support before retrying with force=true.",
+                    report.files_failed
+                )
+            ]),
+        );
+    }
+    Ok(Value::Object(out))
 }
 
 impl Tool for ReindexTool {
@@ -243,7 +291,8 @@ impl Tool for EmbedRepoTool {
     }
     fn call(&self, _ctx: &ToolContext, _args: &Value) -> Result<Value> {
         Err(TraceError::Unsupported(
-            "embed_repo is not ported yet: the Rust rewrite has no AI/embedding pipeline or vector store (work package: trace-ai)".into(),
+            "embed_repo is not ported yet: the Rust rewrite has no AI/embedding pipeline or vector store (work package: trace-ai). Search and get_outline run on FTS/BM25 without embeddings."
+                .into(),
         ))
     }
 }
