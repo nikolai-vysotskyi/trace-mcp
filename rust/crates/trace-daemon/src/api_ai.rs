@@ -35,7 +35,6 @@ use std::io::Read;
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -2471,8 +2470,6 @@ fn escape_fts_query(query: &str) -> String {
     terms.join(" ")
 }
 
-static DECISION_TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
-
 const DECISIONS_DDL: &str = r#"
 CREATE TABLE IF NOT EXISTS decisions (
     id              INTEGER PRIMARY KEY,
@@ -2511,13 +2508,7 @@ END;
 "#;
 
 fn run_decision_query(fixture: &LabFixture, limit: i64) -> Result<Vec<(String, String)>, String> {
-    let counter = DECISION_TMP_COUNTER.fetch_add(1, Ordering::SeqCst);
-    let tmp_root = std::env::temp_dir().join(format!(
-        "trace-lab-decision-{}-{counter}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&tmp_root);
-    fs::create_dir_all(&tmp_root).map_err(|e| e.to_string())?;
+    let tmp_root = create_private_temp_dir("trace-lab-decision-")?;
     let result = (|| -> Result<Vec<(String, String)>, String> {
         let db_path = tmp_root.join("decisions.db");
         let conn = Connection::open(&db_path).map_err(|e| e.to_string())?;
@@ -2915,24 +2906,85 @@ fn measured_build_info() -> Value {
     Value::Object(obj)
 }
 
-fn rand_hex6() -> String {
-    let mut bytes = [0u8; 3];
+/// Random lowercase hex string from `/dev/urandom` (with a time/PID/address
+/// mixed xorshift fallback when the device cannot be read).
+fn rand_hex(byte_count: usize) -> String {
+    let mut bytes = vec![0u8; byte_count];
     if let Ok(mut file) = fs::File::open("/dev/urandom") {
         if file.read_exact(&mut bytes).is_ok() {
             return bytes.iter().map(|b| format!("{b:02x}")).collect();
         }
     }
-    let nanos = SystemTime::now()
+    let mut state = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.subsec_nanos())
-        .unwrap_or(0);
-    format!("{:06x}", nanos & 0x00ff_ffff)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0)
+        ^ ((std::process::id() as u64) << 32)
+        ^ (&bytes as *const Vec<u8> as u64);
+    let mut out = String::with_capacity(byte_count * 2);
+    for _ in 0..byte_count {
+        state ^= state >> 12;
+        state ^= state << 25;
+        state ^= state >> 27;
+        let value = state.wrapping_mul(0x2545_f491_4f6c_dd1d);
+        out.push_str(&format!("{:02x}", (value >> 56) as u8));
+    }
+    out
+}
+
+/// Create a fresh owner-only scratch directory under the system temp dir.
+///
+/// Mirrors TS `fs.mkdtempSync(path.join(os.tmpdir(), prefix))`: the name has a
+/// random suffix (never a predictable PID/counter path), creation is a single
+/// `mkdir` that fails atomically with `AlreadyExists` and retries a new suffix
+/// (nothing is pre-removed or reused), and the directory mode is 0700 so no
+/// other local user can enter it or plant files/symlinks inside.
+fn create_private_temp_dir(prefix: &str) -> Result<PathBuf, String> {
+    let base = std::env::temp_dir();
+    for _ in 0..32 {
+        let candidate = base.join(format!("{prefix}{}", rand_hex(8)));
+        let created = {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                let mut builder = fs::DirBuilder::new();
+                builder.mode(0o700);
+                builder.create(&candidate)
+            }
+            #[cfg(not(unix))]
+            {
+                fs::create_dir(&candidate)
+            }
+        };
+        match created {
+            Ok(()) => {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    // Normalize after mkdir too, so a restrictive/adverse umask
+                    // cannot leave the scratch dir unenterable.
+                    if let Err(error) =
+                        fs::set_permissions(&candidate, fs::Permissions::from_mode(0o700))
+                    {
+                        let _ = fs::remove_dir(&candidate);
+                        return Err(error.to_string());
+                    }
+                }
+                return Ok(candidate);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    Err(format!(
+        "could not create a unique private temp directory with prefix {prefix:?}"
+    ))
 }
 
 fn make_run_id(started_at_iso: &str) -> String {
     let before_fraction = started_at_iso.split('.').next().unwrap_or(started_at_iso);
     let stamp = before_fraction.replace(['-', ':'], "").replace('T', "-");
-    format!("lab-{stamp}-{}", rand_hex6())
+    format!("lab-{stamp}-{}", rand_hex(3))
 }
 
 fn run_lab(
@@ -3338,6 +3390,22 @@ mod tests {
         let parsed: Value = serde_json::from_str(&stripped).unwrap();
         assert_eq!(parsed["ai"]["provider"], "openai");
         assert_eq!(parsed["url"], "http://example.com//not-a-comment");
+    }
+
+    #[test]
+    fn private_temp_dir_is_unique_and_owner_only() {
+        let first = create_private_temp_dir("trace-lab-test-").expect("first scratch dir");
+        let second = create_private_temp_dir("trace-lab-test-").expect("second scratch dir");
+        assert_ne!(first, second);
+        assert!(first.is_dir() && second.is_dir());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&first).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700, "scratch dir mode {mode:o}");
+        }
+        let _ = fs::remove_dir_all(&first);
+        let _ = fs::remove_dir_all(&second);
     }
 
     #[test]
