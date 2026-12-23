@@ -1379,8 +1379,7 @@ fn deferred_tools_return_explicit_unsupported() {
         ),
         ("rollback_startup_recommendations", json!({})),
         ("get_coverage_report", json!({})),
-        // load_tools is implemented by the WP-G session surface now.
-        ("get_preset_info", json!({})),
+        // load_tools / get_preset_info are implemented by the session surface.
         ("plan_turn", json!({"task": "add webhook"})),
         ("get_session_journal", json!({})),
         ("get_session_snapshot", json!({})),

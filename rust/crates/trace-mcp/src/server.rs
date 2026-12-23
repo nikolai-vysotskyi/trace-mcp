@@ -681,6 +681,9 @@ impl Server {
         if name == "batch" {
             return Ok(self.tool_payload_reply(self.handle_batch(args), text_out));
         }
+        if name == "get_preset_info" {
+            return Ok(self.tool_payload_reply(Ok(self.handle_preset_info()), text_out));
+        }
 
         let callable = {
             let session = self.lock_session();
@@ -835,6 +838,37 @@ impl Server {
         response.insert("batch_results".into(), Value::Array(results));
         response.insert("total".into(), Value::from(total));
         Ok(Value::Object(response))
+    }
+
+    /// `get_preset_info`: active preset, this session's advertised tools and
+    /// the deferred catalog (mirrors `src/tools/register/session.ts`).
+    fn handle_preset_info(&self) -> Value {
+        let session = self.lock_session();
+        let registered: Vec<&'static str> = self
+            .registry
+            .names_slice()
+            .iter()
+            .copied()
+            .filter(|name| self.is_advertised(&session, name))
+            .collect();
+        let deferred = self.deferred_names(&session);
+        let available: Vec<Value> = presets::list_presets()
+            .into_iter()
+            .map(|(name, count)| {
+                let tool_count = match count {
+                    Some(count) => Value::from(count),
+                    None => Value::String("all".to_string()),
+                };
+                json!({ "name": name, "toolCount": tool_count })
+            })
+            .collect();
+        json!({
+            "active_preset": session.preset_name.as_str(),
+            "registered_tools": registered.len(),
+            "tool_names": registered,
+            "available_presets": available,
+            "deferred_tools": deferred,
+        })
     }
 
     fn handle_load_tools(&self, args: &Value) -> Result<Value> {
@@ -1592,6 +1626,55 @@ mod tests {
             exclude: Vec::new(),
             detected_frameworks: "none".to_string(),
         }
+    }
+
+    #[test]
+    fn get_preset_info_reports_session_preset() {
+        let server = make_server_with_options(options_for("minimal"));
+        let response = server
+            .handle_message(&json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": { "name": "get_preset_info", "arguments": {} }
+            }))
+            .expect("get_preset_info response");
+        assert!(response.get("error").is_none(), "{response}");
+        let text = response["result"]["content"][0]["text"]
+            .as_str()
+            .expect("text payload");
+        let payload: Value = serde_json::from_str(text).expect("json payload");
+        assert_eq!(payload["active_preset"], "minimal");
+        let names: Vec<&str> = payload["tool_names"]
+            .as_array()
+            .expect("tool_names")
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert_eq!(payload["registered_tools"], names.len());
+        assert!(names.contains(&"search"));
+        assert!(names.contains(&"get_outline"));
+        assert!(names.contains(&"load_tools"));
+        assert!(names.contains(&"get_preset_info"));
+        assert!(!names.contains(&"get_related_symbols"));
+        let deferred: Vec<&str> = payload["deferred_tools"]
+            .as_array()
+            .expect("deferred_tools")
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert!(deferred.contains(&"get_related_symbols"));
+        let presets = payload["available_presets"]
+            .as_array()
+            .expect("available_presets");
+        let full = presets
+            .iter()
+            .find(|preset| preset["name"] == "full")
+            .expect("full preset");
+        assert_eq!(full["toolCount"], "all");
+        assert!(presets
+            .iter()
+            .any(|preset| preset["name"] == "minimal" && preset["toolCount"].is_number()));
     }
 
     #[test]

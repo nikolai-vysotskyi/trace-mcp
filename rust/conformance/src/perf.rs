@@ -360,6 +360,11 @@ fn measure_rust(
     let mut cold_peak_rss: Vec<u64> = Vec::new();
     let mut incremental_peak_rss: Vec<u64> = Vec::new();
     let changed_file = changed_file_path(corpus)?;
+    // Keep the Rust perf run hermetic: empty data dir + dead daemon port so
+    // `serve --stdio` measures the local backend instead of a live proxy.
+    let home = temp.join("rust-home");
+    std::fs::create_dir_all(&home)
+        .map_err(|e| format!("failed to create {}: {e}", home.display()))?;
 
     for run in 0..thresholds.runs {
         let db = temp.join(format!("rust-run-{run}.db"));
@@ -369,7 +374,11 @@ fn measure_rust(
         let db_str = db.to_string_lossy().to_string();
 
         let mut cold = Command::new(&options.rust_bin);
-        cold.args(["index", &corpus_str, "--db", &db_str, "--json"]);
+        cold.args(["index", &corpus_str, "--db", &db_str, "--json"])
+            .env("TRACE_MCP_DATA_DIR", &home)
+            .env("TRACE_MCP_NO_DAEMON", "1")
+            .env("TRACE_MCP_DAEMON_PORT", "3796")
+            .env("NO_COLOR", "1");
         let output = run_command(&mut cold, options.timeout)?;
         if !output.status.success() {
             return Err(format!(
@@ -385,7 +394,11 @@ fn measure_rust(
 
         append_incremental_marker(&changed_file, &format!("rust run {run}"))?;
         let mut inc = Command::new(&options.rust_bin);
-        inc.args(["index", &corpus_str, "--db", &db_str, "--json"]);
+        inc.args(["index", &corpus_str, "--db", &db_str, "--json"])
+            .env("TRACE_MCP_DATA_DIR", &home)
+            .env("TRACE_MCP_NO_DAEMON", "1")
+            .env("TRACE_MCP_DAEMON_PORT", "3796")
+            .env("NO_COLOR", "1");
         let output = run_command(&mut inc, options.timeout)?;
         if !output.status.success() {
             return Err(format!(
@@ -418,7 +431,11 @@ fn measure_rust(
     let db_str = last_db.to_string_lossy().to_string();
     let mut cmd = Command::new(&options.rust_bin);
     cmd.args(["serve", "--stdio", "--root", &corpus_str, "--db", &db_str])
-        .current_dir(corpus);
+        .current_dir(corpus)
+        .env("TRACE_MCP_DATA_DIR", &home)
+        .env("TRACE_MCP_NO_DAEMON", "1")
+        .env("TRACE_MCP_DAEMON_PORT", "3796")
+        .env("NO_COLOR", "1");
     let query_metrics = measure_queries(cmd, thresholds, "rust[perf]", options.timeout)?;
     metrics.query_samples_ms = query_metrics.samples_ms;
     metrics.server_rss_bytes = query_metrics.server_rss_bytes;
