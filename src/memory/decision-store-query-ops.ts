@@ -71,14 +71,11 @@ export class QueryOperations {
     // Opt-in read-side curation (Wave 5): over-fetch a bounded pool, then
     // collapse near-duplicates, withhold hard-stale/noisy rows, resolve
     // contradictory losers and rank by quality/relevance before pagination.
+    // With a `search`, the pool is bm25-ordered so the curated relevance
+    // ranking sees the best lexical candidates even on large stores.
     if (query.curate) {
       const poolLimit = Math.min(Math.max((limit + offset) * 4, 50), 1000);
-      const pool = this.queryDecisions({
-        ...query,
-        curate: false,
-        limit: poolLimit,
-        offset: 0,
-      });
+      const pool = this.queryBase({ ...query, limit: poolLimit, offset: 0 }, Boolean(query.search));
       const curated = curateDecisionRows(pool, {
         now: new Date(),
         queryText: query.search,
@@ -95,6 +92,22 @@ export class QueryOperations {
       });
       return curated.rows.slice(offset, offset + limit);
     }
+
+    return this.queryBase(query, false);
+  }
+
+  /**
+   * Non-curated query. Default ordering is the documented contract:
+   * provenance (manual/approved first) then `valid_from DESC` (or
+   * `created_at DESC`), or computed heat when `order_by: 'heat'`.
+   * `relevancePool` is only set by the curated path: for a search it
+   * bm25-orders a bounded candidate pool and applies the lexical+quality
+   * relevance ranking. Never exposed on the public default path.
+   */
+  private queryBase(query: DecisionQuery, relevancePool: boolean): DecisionRow[] {
+    const limit = query.limit ?? 50;
+    const offset = query.offset ?? 0;
+    const orderBy = query.order_by ?? 'recency';
 
     const conditions: string[] = [];
     const params: unknown[] = [];
@@ -163,22 +176,62 @@ export class QueryOperations {
     // (`trace-mcp`, `"quoted"`, `title:x`) can't throw. Input with no
     // searchable terms matches nothing instead of throwing.
     //
-    // Wave 5 relevance: a multi-term query is matched with the relaxed OR
-    // form so one absent/synonymous word no longer zeroes recall (the old
-    // implicit-AND behaviour). Matches are then ranked in JS by lexical
-    // coverage + quality (confidence/freshness/provenance/link health).
+    // Wave 5 recall: a multi-term query is matched with the relaxed OR form
+    // (safe 4+ char prefix matching) so one absent/synonymous word no longer
+    // zeroes recall. The predicate is a FILTER only — default ordering stays
+    // the documented provenance + valid_from/created_at contract below.
+    // Relevance/quality reranking is opt-in via `curate: true`.
     let searchInfo: ParsedPlainSearch | null = null;
     if (query.search) {
       searchInfo = parsePlainSearch(query.search);
       if (!searchInfo) return [];
-      // Heat ordering keeps its existing path; push the FTS predicate here.
-      if (orderBy === 'heat') {
-        conditions.push('d.id IN (SELECT rowid FROM decisions_fts WHERE decisions_fts MATCH ?)');
-        params.push(searchInfo.orQuery);
-      }
+      conditions.push('d.id IN (SELECT rowid FROM decisions_fts WHERE decisions_fts MATCH ?)');
+      params.push(searchInfo.orQuery);
     }
 
     const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+
+    // Curated search pool: bm25-prefilter a bounded candidate set, then rank
+    // in JS by lexical relevance + confidence/freshness/provenance quality.
+    // Only reachable through `queryDecisions({ search, curate: true })`.
+    if (relevancePool && searchInfo) {
+      const poolLimit = Math.min(Math.max((limit + offset) * 5, 100), 1000);
+      const searchWhere =
+        conditions.length > 0
+          ? `${where} AND decisions_fts MATCH ?`
+          : 'WHERE decisions_fts MATCH ?';
+      const sql = `SELECT d.* FROM decisions d
+        JOIN decisions_fts ON decisions_fts.rowid = d.id
+        ${searchWhere}
+        ORDER BY bm25(decisions_fts, 10.0, 4.0, 2.0) ASC, d.valid_from DESC
+        LIMIT ?`;
+      let rows: DecisionRow[];
+      try {
+        rows = this.db.prepare(sql).all(...params, searchInfo.orQuery, poolLimit) as DecisionRow[];
+      } catch {
+        // Fail-safe fallback (older SQLite / unusual schema): plain
+        // subquery match preserving the same filters.
+        const fallbackWhere =
+          conditions.length > 0
+            ? `${where} AND d.id IN (SELECT rowid FROM decisions_fts WHERE decisions_fts MATCH ?)`
+            : 'WHERE d.id IN (SELECT rowid FROM decisions_fts WHERE decisions_fts MATCH ?)';
+        rows = this.db
+          .prepare(
+            `SELECT d.* FROM decisions d ${fallbackWhere} ORDER BY d.valid_from DESC LIMIT ?`,
+          )
+          .all(...params, searchInfo.orQuery, poolLimit) as DecisionRow[];
+      }
+      const ranked = rankDecisions(rows, {
+        now: new Date(),
+        queryText: query.search,
+        projectRoot: query.project_root,
+        useHeat: true,
+        rankByProvenance: query.rank_by_provenance !== false,
+        checkLinks: true,
+        checkFilesystem: true,
+      });
+      return ranked.slice(offset, offset + limit);
+    }
 
     // Heat ordering is computed in JS because SQLite has no portable exp().
     // Fetch up to limit*3 rows (capped at 500) under the same WHERE,
@@ -222,48 +275,6 @@ export class QueryOperations {
             : 0;
       });
       return scored.slice(offset, offset + limit).map((s) => s.row);
-    }
-
-    // Search relevance path (non-heat): bm25-prefilter a bounded pool using
-    // the relaxed OR query, then rerank in JS with lexical relevance +
-    // confidence/freshness/provenance/link-health quality score.
-    if (searchInfo) {
-      const poolLimit = Math.min(Math.max((limit + offset) * 5, 100), 1000);
-      const searchWhere =
-        conditions.length > 0
-          ? `${where} AND decisions_fts MATCH ?`
-          : 'WHERE decisions_fts MATCH ?';
-      const sql = `SELECT d.* FROM decisions d
-        JOIN decisions_fts ON decisions_fts.rowid = d.id
-        ${searchWhere}
-        ORDER BY bm25(decisions_fts, 10.0, 4.0, 2.0) ASC, d.valid_from DESC
-        LIMIT ?`;
-      let rows: DecisionRow[];
-      try {
-        rows = this.db.prepare(sql).all(...params, searchInfo.orQuery, poolLimit) as DecisionRow[];
-      } catch {
-        // Fail-safe fallback (older SQLite / unusual schema): plain
-        // subquery match preserving the same filters.
-        const fallbackWhere =
-          conditions.length > 0
-            ? `${where} AND d.id IN (SELECT rowid FROM decisions_fts WHERE decisions_fts MATCH ?)`
-            : 'WHERE d.id IN (SELECT rowid FROM decisions_fts WHERE decisions_fts MATCH ?)';
-        rows = this.db
-          .prepare(
-            `SELECT d.* FROM decisions d ${fallbackWhere} ORDER BY d.valid_from DESC LIMIT ?`,
-          )
-          .all(...params, searchInfo.orQuery, poolLimit) as DecisionRow[];
-      }
-      const ranked = rankDecisions(rows, {
-        now: new Date(),
-        queryText: query.search,
-        projectRoot: query.project_root,
-        useHeat: true,
-        rankByProvenance: query.rank_by_provenance !== false,
-        checkLinks: true,
-        checkFilesystem: true,
-      });
-      return ranked.slice(offset, offset + limit);
     }
 
     // Provenance ranking: manually authored / explicitly approved decisions

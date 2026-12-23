@@ -105,24 +105,27 @@ describe('decision retrieval benchmark', () => {
     fs.rmSync(path.dirname(dbPath), { recursive: true, force: true });
   });
 
-  /** FTS5-only ranker: feed the query through queryDecisions search verbatim,
-   *  exactly like the `query_decisions` tool does. `search` is plain user
-   *  text (TRA-1619A), not raw FTS5 syntax — no hand-built OR. */
+  /** FTS5-only ranker: feed the query through the curated relevance path
+   *  (`curate: true`) over plain user text (TRA-1619A), not raw FTS5 syntax.
+   *  Without `curate`, `queryDecisions({ search })` keeps the documented
+   *  provenance + valid_from DESC ordering contract. */
   function ftsRank(q: BenchQuery): number[] {
     return store
-      .queryDecisions({ project_root: PROJECT_ROOT, search: q.query, limit: 50 })
+      .queryDecisions({ project_root: PROJECT_ROOT, search: q.query, limit: 50, curate: true })
       .map((d) => d.id);
   }
 
   it('FTS5-only clears the recall floor', () => {
     const summary = evaluate(ftsRank);
-    // Wave 5 re-baseline (decision-memory quality): `queryDecisions({search})`
-    // now matches with a relaxed OR form plus safe prefix matching (terms of
-    // 4+ alphanumerics become `"term"*`), bm25-prefilters a bounded pool, and
-    // reranks in JS by lexical relevance + confidence/freshness/provenance.
+    // Wave 5 re-baseline (decision-memory quality): search matches with a
+    // relaxed OR form plus safe prefix matching (4+ alphanumeric terms become
+    // `"term"*`) and the curated path (`curate: true`) reranks by lexical
+    // relevance + confidence/freshness/provenance. The default (uncrated)
+    // `queryDecisions({ search })` keeps the documented provenance +
+    // valid_from DESC ordering contract.
     // Measured verbatim on this corpus:
-    //   before (TRA-1619A escaped-AND): recall@1 .656, recall@3/5 .656, MRR .750
-    //   after  (Wave 5):                recall@1 .875, recall@3/5 1.000, MRR 1.000
+    //   before (TRA-1619A escaped-AND):            recall@1 .656, recall@3/5 .656, MRR .750
+    //   after  (Wave 5 curated relevance path):    recall@1 .875, recall@3/5 1.000, MRR 1.000
     // Floors stay conservative (below measured) — they catch regressions, not
     // overfit to the exact corpus.
     expect(summary.recallAt1).toBeGreaterThanOrEqual(0.85);
@@ -139,10 +142,13 @@ describe('decision retrieval benchmark', () => {
     // Precompute hybrid rankings (async) into a map, then evaluate synchronously.
     const hybridRanks = new Map<string, number[]>();
     for (const q of QUERIES) {
+      // Same candidate pool + relevance ordering as the FTS5 baseline above
+      // (the curated path); fusion can only reorder within it.
       const pool = store.queryDecisions({
         project_root: PROJECT_ROOT,
         search: q.query,
         limit: 50,
+        curate: true,
       });
       const ranked = await hybridRankDecisions({
         query: q.query,

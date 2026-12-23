@@ -8,8 +8,10 @@ Wave 5 adds a deterministic quality layer over the existing `decisions` table.
 It collapses near-duplicates, detects contradictions and staleness, ranks by a
 confidence/freshness/relevance composite, validates code links, and formats
 decisions as compact prompt lines. There is no LLM call, no new table, no
-schema migration, and no change to the legacy query contract unless a caller
-opts in (`queryDecisions({ curate: true })`).
+schema migration, and no change to the legacy query ordering contract unless a
+caller opts in (`queryDecisions({ curate: true })`). The one default-path
+change is search *matching*: plain-text search uses relaxed OR + safe prefix
+matching (it still returns results in the documented order).
 
 Everything is implemented in `src/memory/**` and tested in `tests/memory/**`.
 
@@ -20,7 +22,7 @@ Everything is implemented in `src/memory/**` and tested in `tests/memory/**`.
 | Pure curation heuristics | `src/memory/decision-curation.ts` (new) | similarity, contradiction claims, staleness, ranking, curation, prompt formatting, `buildDecisionPromptContext` |
 | Code-link validation | `src/memory/decision-link-validation.ts` (new) | path containment, on-disk existence, symbol-id sanity, fail-open |
 | Persistence ops | `src/memory/decision-store-curation-ops.ts` (new) | merge / resolve / stale census; additive methods on `DecisionStore` |
-| Search relevance + curated query | `src/memory/decision-store-query-ops.ts` | plain-text search uses relaxed OR + safe prefix matching, bm25 pool, JS rerank |
+| Search relevance + curated query | `src/memory/decision-store-query-ops.ts` | plain-text search matches with relaxed OR + safe prefix; `curate: true` adds a bm25 pool + JS relevance/quality rerank; default ordering contract unchanged |
 | Query opt-in flag | `src/memory/decision-types.ts` | `DecisionQuery.curate?: boolean` (default `false`) |
 | Read-path curation | `src/memory/wake-up.ts`, `src/memory/enrichment.ts` | wake-up (flat + split), impact/task/resume surfaces dedupe, drop stale/noise, rank |
 | Summary compaction | `src/memory/decision-index.ts` | `summarizeContent` now shares the word-boundary compactor |
@@ -59,11 +61,14 @@ Everything is implemented in `src/memory/**` and tested in `tests/memory/**`.
   provenance × confidence × freshness (180-day half-life, floored at 0.45) ×
   optional recall heat × lexical relevance × link health × staleness penalty;
   deterministic tie-breakers (provenance, confidence, recency, id).
-- **Query relevance.** `queryDecisions({ search })` now matches terms with a
-  relaxed OR form and prefix-matches safe alphanumeric terms of 4+ chars
-  (`"argon2"*`), pre-filters a bounded bm25 pool, then reranks in JS with
-  lexical coverage + quality. The default (non-`curate`) path keeps the same
-  no-search, provenance/heat ordering contract.
+- **Query relevance.** Search terms are matched with a relaxed OR form and
+  safe alphanumeric terms of 4+ chars are prefix-matched (`"argon2"*`).
+  `queryDecisions({ search })` (default, no `curate`) keeps the documented
+  ordering contract — provenance, then `valid_from DESC` / `created_at DESC`,
+  or computed heat for `order_by: 'heat'`. `queryDecisions({ search, curate:
+  true })` bm25-prefilters a bounded pool and reranks in JS by lexical
+  coverage + confidence/freshness/provenance/link-health quality. The same
+  relevance ranking drives the curated wake-up and enrichment surfaces.
 - **Concise prompt formatting.** `formatDecisionLine` /
   `buildDecisionPromptContext` emit `#id [type] title — summary
   (link; conf)` lines with a token budget and word-boundary truncation;
@@ -80,7 +85,7 @@ Everything is implemented in `src/memory/**` and tested in `tests/memory/**`.
 | Freshness half-life | `180` days | `computeDecisionQualityScore` |
 | Analysis scan cap | `2000` rows, hard cap `5000` | `CurationScopeOptions.limit` |
 | Curated query pool | `max((limit+offset)×4, 50)` capped `1000` | `queryDecisions({ curate: true })` |
-| Search rerank pool | `max((limit+offset)×5, 100)` capped `1000` | `queryDecisions({ search })` |
+| Curated search rerank pool | `max((limit+offset)×5, 100)` capped `1000` (bm25-ordered) | `queryDecisions({ search, curate: true })` |
 
 ## Measurements
 
@@ -88,10 +93,12 @@ All numbers are deterministic and reproducible from the committed fixtures.
 
 ### 1. Retrieval benchmark (16 labelled queries, FTS5-only path)
 
-Run: `pnpm exec tsx scripts/decision-retrieval-bench.mjs` and
-`tests/memory/decision-retrieval-benchmark.test.ts`.
+Run: `tests/memory/decision-retrieval-benchmark.test.ts` (the `ftsRank` ranker
+calls `queryDecisions({ search, curate: true })`, the same curated relevance
+path the curated surfaces use). The tracked benchmark fixture is shared with
+`scripts/decision-retrieval-bench.mjs`, which reports the uncrated default.
 
-| Metric | Before (escaped-AND) | After (Wave 5) |
+| Metric | Before (escaped-AND) | After (Wave 5 curated relevance path) |
 |---|---:|---:|
 | recall@1 | 0.656 | **0.875** |
 | recall@3 | 0.656 | **1.000** |
@@ -100,9 +107,11 @@ Run: `pnpm exec tsx scripts/decision-retrieval-bench.mjs` and
 
 The before numbers were the `TRA-1619A` baseline where a multi-term query used
 implicit AND and one absent word zeroed recall. Relaxed OR + prefix matching +
-quality rerank close that gap on the tracked corpus. The benchmark test floors
-were re-baselined in the same change (`recall@1 ≥ 0.85`, `recall@3/5 ≥ 0.95`,
-`MRR ≥ 0.95`), deliberately below the measured values so they catch
+quality rerank close that gap on the tracked corpus. The default uncrated
+`queryDecisions({ search })` keeps the documented provenance/recency ordering,
+so its recall is lower than the curated numbers above. The benchmark test
+floors were re-baselined in the same change (`recall@1 ≥ 0.85`, `recall@3/5 ≥
+0.95`, `MRR ≥ 0.95`), deliberately below the measured values so they catch
 regressions rather than overfit.
 
 ### 2. Quality fixture (21 rows, 9 relevance queries, fixed `QUALITY_NOW`)
@@ -145,14 +154,14 @@ contradiction losers.
   `updateDecision` / `invalidateDecision` surface; invalidation sets
   `valid_until` and keeps history.
 - **Opt-in read-side curation.** `queryDecisions({ curate: true })` is new;
-  omitting `curate` keeps the previous result set and ordering semantics for
-  non-search queries.
-- **Search contract change (intentional, measured above).** `queryDecisions({
-  search })` uses relaxed OR + safe prefix matching and quality reranking for
-  every caller, not only `curate: true`; once a search is supplied the
-  relevance ranking replaces the requested `order_by` (including `'heat'`,
-  which is still used in the composite score). This is the retrieval
-  improvement measured in the benchmark table.
+  omitting `curate` keeps the previous ordering semantics — including for
+  search (`provenance, valid_from DESC` / `created_at DESC`, or heat). Only
+  `curate: true` replaces the order with relevance/quality ranking, and only
+  the curated search path uses the bm25 prefilter pool.
+- **Search matching change (intentional, measured above).** Every plain-text
+  `search` matches with the relaxed OR form and safe prefix matching instead
+  of implicit AND, so one absent word no longer zeroes recall. This changes
+  *which* rows match for the default path; it does not change their order.
 - **Additive store API.** The five curation methods are new; existing method
   signatures are unchanged.
 - **Fail-open link checks.** Missing roots, missing indexes, and FS errors
@@ -166,7 +175,8 @@ contradiction losers.
 | Aggressive auto-invalidation | `mergeNearDuplicateDecisions` is an explicit maintenance call; `resolveContradictions` defaults to `dry_run: true` and protects manual/approved rows; duplicates are invalidated, not deleted. |
 | Prefix broadening returns looser matches | Prefix only for 4+ alphanumeric terms; bounded bm25 pool; lexical-coverage rerank; benchmark floors guard recall/MRR. |
 | O(n²) duplicate/contradiction scans on large stores | Analysis loads at most 2000 rows (cap 5000) scoped by project/type; query pools are bounded before curation. The scan is `id ASC`, so on stores above the cap the oldest rows are analysed and newer rows wait for a narrower scope — callers should pass `project_root`/`type`. |
-| Search ignores `order_by` | Relevance ranking is the point of the search path; callers that need a fixed order should omit `search`. |
+| Curated search outranks on quality rather than recency | Only `curate: true` replaces the order; the default path keeps the documented provenance/recency/heat ordering. |
+| Relaxed OR search returns extra rows | Matches only within the requested filters; default results keep their documented order, and `curate: true` ranks relevance first. |
 | Freshness demoting old-but-correct decisions | Freshness floored at 0.45; age alone is soft (never dropped); provenance/confidence dominate. |
 | Code-link checks on non-local / fixture stores | Validation is fail-open and only stats when the project root exists. |
 
