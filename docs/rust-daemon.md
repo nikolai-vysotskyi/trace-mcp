@@ -331,8 +331,12 @@ Storage (same files the TS daemon uses):
 - `<data_dir>/topology.db` — `services`, `api_contracts`, `api_endpoints`,
   `subprojects`, `client_calls`, ... (`TOPOLOGY_DDL` subset plus the
   `services.project_group` migration). `GET`/`DELETE` open an existing file
-  only; `POST`/`PATCH` create it if missing. The TS one-time data migrations
-  (dangerous-root pruning, edge rebuilds, snapshot cleanups) are not run.
+  only; `POST`/`PATCH` create it if missing. The TS `preMigrate()` step runs
+  before the DDL: a legacy `federated_repos` table is cleared/dropped (along
+  with a legacy `client_calls` FK to it) and a legacy `subprojects` table
+  without `project_root` is cleared/dropped so the DDL recreates the current
+  schema. The remaining `runOnce` data migrations (dangerous-root pruning,
+  duplicate-contract cleanup, snapshot cleanups) are not run.
 
 #### `GET /api/projects/journal?project=<root>&limit=<n>`
 
@@ -618,8 +622,9 @@ implemented yet; unmatched routes currently answer `404` with an empty body:
   with seeded `activity.db`/`topology.db` — journal list/limit/omissions,
   stats window/`before`/error contract + `Cache-Control`/`recording_since`,
   subproject list filters/counts/ordering, service group updates, subproject
-  add validation/upsert, delete cascade/FK detach/symlink alias and the
-  manager.remove scope parity case.
+  add validation/upsert, delete cascade/FK detach/symlink alias, legacy
+  topology pre-migration (`federated_repos`, `subprojects` without
+  `project_root`) and the manager.remove scope parity case.
 - CLI e2e (`trace-cli/tests/serve_http.rs`): spawns the real `trace` binary —
   bind-host refusal, EADDRINUSE exit `2`, cwd auto-registration + MCP over
   HTTP + SIGTERM exit `0`, `$TRACE_MCP_DAEMON_PORT` and `serve --http` alias.

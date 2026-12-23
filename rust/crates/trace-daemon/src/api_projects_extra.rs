@@ -875,6 +875,60 @@ fn table_has_column(conn: &Connection, table: &str, column: &str) -> rusqlite::R
     Ok(false)
 }
 
+fn table_exists(conn: &Connection, table: &str) -> rusqlite::Result<bool> {
+    let count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+        [table],
+        |row| row.get(0),
+    )?;
+    Ok(count > 0)
+}
+
+fn clear_client_calls_if_present(conn: &Connection) -> rusqlite::Result<()> {
+    if table_exists(conn, "client_calls")? {
+        conn.execute_batch("DELETE FROM client_calls;")?;
+    }
+    Ok(())
+}
+
+fn table_sql_contains(conn: &Connection, table: &str, needle: &str) -> rusqlite::Result<bool> {
+    let sql: Option<String> = conn
+        .query_row(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?1",
+            [table],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(sql.is_some_and(|s| s.contains(needle)))
+}
+
+/// Mirrors `preMigrate()` in `src/topology/topology-db.ts`: fix legacy schemas
+/// BEFORE `TOPOLOGY_DDL` runs so `CREATE INDEX` never references a column an
+/// old table lacks (notably `idx_subprojects_project` on a `subprojects` table
+/// without `project_root`).
+fn pre_migrate_topology(conn: &Connection) -> rusqlite::Result<()> {
+    // Migrate legacy federated_repos → subprojects.
+    if table_exists(conn, "federated_repos")? {
+        clear_client_calls_if_present(conn)?;
+        // Legacy `client_calls` carries an FK to `federated_repos`; dropping
+        // the parent would leave that FK dangling. Drop the child too so
+        // `TOPOLOGY_DDL` recreates it with the `subprojects` FK (TS does the
+        // same rebuild in `migrate()` → `fix_client_calls_fk_v1`).
+        if table_sql_contains(conn, "client_calls", "federated_repos")? {
+            conn.execute_batch("DROP TABLE IF EXISTS client_calls;")?;
+        }
+        conn.execute_batch("DROP TABLE IF EXISTS federated_repos;")?;
+    }
+    // Legacy subprojects predate `project_root`; clear client calls and drop
+    // the table so the DDL recreates the current shape.
+    if table_exists(conn, "subprojects")? && !table_has_column(conn, "subprojects", "project_root")?
+    {
+        clear_client_calls_if_present(conn)?;
+        conn.execute_batch("DROP TABLE IF EXISTS subprojects;")?;
+    }
+    Ok(())
+}
+
 fn init_topology(conn: &Connection) -> rusqlite::Result<()> {
     conn.busy_timeout(Duration::from_millis(5000))?;
     let _: String = conn.query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))?;
@@ -882,6 +936,7 @@ fn init_topology(conn: &Connection) -> rusqlite::Result<()> {
         "PRAGMA foreign_keys=ON;\
          PRAGMA journal_size_limit=104857600;",
     )?;
+    pre_migrate_topology(conn)?;
     conn.execute_batch(TOPOLOGY_DDL)?;
     // Mirrors `migrate()` in `topology-db.ts` for legacy services tables.
     if !table_has_column(conn, "services", "project_group")? {

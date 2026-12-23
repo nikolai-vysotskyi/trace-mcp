@@ -103,6 +103,51 @@ CREATE INDEX IF NOT EXISTS idx_client_calls_target ON client_calls(target_repo_i
 CREATE INDEX IF NOT EXISTS idx_client_calls_endpoint ON client_calls(matched_endpoint_id);
 ";
 
+/// Legacy topology schema still seen in the wild: `subprojects` without
+/// `project_root` and `client_calls` referencing the removed `federated_repos`
+/// table (mirrors the TS `preMigrate()` inputs).
+const LEGACY_TOPOLOGY_SEED_DDL: &str = "
+CREATE TABLE services (
+    id              INTEGER PRIMARY KEY,
+    name            TEXT NOT NULL UNIQUE,
+    repo_root       TEXT NOT NULL,
+    db_path         TEXT NOT NULL,
+    service_type    TEXT,
+    detection_source TEXT,
+    project_group   TEXT,
+    metadata        TEXT,
+    indexed_at      TEXT NOT NULL
+);
+CREATE TABLE federated_repos (
+    id              INTEGER PRIMARY KEY,
+    name            TEXT NOT NULL,
+    repo_root       TEXT NOT NULL,
+    added_at        TEXT NOT NULL
+);
+CREATE TABLE subprojects (
+    id              INTEGER PRIMARY KEY,
+    name            TEXT NOT NULL,
+    repo_root       TEXT NOT NULL,
+    db_path         TEXT,
+    added_at        TEXT NOT NULL,
+    last_synced     TEXT,
+    metadata        TEXT
+);
+CREATE TABLE client_calls (
+    id              INTEGER PRIMARY KEY,
+    source_repo_id  INTEGER NOT NULL REFERENCES federated_repos(id) ON DELETE CASCADE,
+    target_repo_id  INTEGER REFERENCES federated_repos(id),
+    file_path       TEXT NOT NULL,
+    line            INTEGER,
+    call_type       TEXT NOT NULL,
+    method          TEXT,
+    url_pattern     TEXT NOT NULL,
+    matched_endpoint_id INTEGER,
+    confidence      REAL NOT NULL DEFAULT 0.5,
+    metadata        TEXT
+);
+";
+
 struct ActivitySeed<'a> {
     ts: i64,
     project: &'a str,
@@ -156,6 +201,42 @@ fn seed_topology_db(data_dir: &Path) -> Connection {
     conn.execute_batch(TOPOLOGY_SEED_DDL)
         .expect("create topology seed schema");
     conn
+}
+
+fn seed_legacy_topology_db(data_dir: &Path) -> Connection {
+    fs::create_dir_all(data_dir).expect("create data dir");
+    let conn =
+        Connection::open(data_dir.join("topology.db")).expect("open legacy topology seed db");
+    conn.execute_batch("PRAGMA foreign_keys=ON;")
+        .expect("enable foreign keys");
+    conn.execute_batch(LEGACY_TOPOLOGY_SEED_DDL)
+        .expect("create legacy topology schema");
+    conn
+}
+
+fn table_present(conn: &Connection, table: &str) -> bool {
+    let n: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+            [table],
+            |row| row.get(0),
+        )
+        .expect("sqlite_master query");
+    n > 0
+}
+
+fn has_column(conn: &Connection, table: &str, column: &str) -> bool {
+    let mut stmt = conn
+        .prepare(&format!("PRAGMA table_info({table})"))
+        .expect("table_info");
+    let mut rows = stmt.query([]).expect("table_info rows");
+    while let Some(row) = rows.next().expect("table_info next") {
+        let name: String = row.get(1).expect("column name");
+        if name == column {
+            return true;
+        }
+    }
+    false
 }
 
 fn insert_subproject(
@@ -1564,4 +1645,148 @@ fn delete_subproject_resolves_symlink_alias() {
     assert_eq!(count(&conn, "SELECT COUNT(*) FROM subprojects"), 0);
     assert_eq!(count(&conn, "SELECT COUNT(*) FROM services"), 0);
     assert_eq!(count(&conn, "SELECT COUNT(*) FROM api_endpoints"), 0);
+}
+
+// ── Legacy topology schema (preMigrate) ──────────────────────────────────
+
+/// Port-faithfulness note: TS `TopologyStore` runs `preMigrate()` before
+/// `TOPOLOGY_DDL` so legacy schemas cannot break the DDL (e.g. `CREATE INDEX
+/// idx_subprojects_project` on a `subprojects` table without `project_root`).
+/// Without the pre-migration step every route would treat the DB as
+/// unopenable: GET reports empty, DELETE says "No subproject data", and
+/// POST/PATCH return 500.
+#[test]
+fn legacy_topology_without_project_root_is_premigrated() {
+    let daemon = RunningDaemon::start_with(
+        |_| {},
+        |data_dir, _root, base| {
+            fs::create_dir_all(base.join("new-repo")).expect("create new repo dir");
+            fs::create_dir_all(base.join("new-project")).expect("create new project dir");
+            let conn = seed_legacy_topology_db(data_dir);
+            conn.execute(
+                "INSERT INTO federated_repos (id, name, repo_root, added_at)
+                 VALUES (1, 'legacy', '/fake/legacy', '2025-01-01 00:00:00')",
+                [],
+            )
+            .expect("seed federated repo");
+            conn.execute(
+                "INSERT INTO subprojects (id, name, repo_root, db_path, added_at)
+                 VALUES (1, 'legacy', '/fake/legacy', '/fake/index.db', '2025-01-01 00:00:00')",
+                [],
+            )
+            .expect("seed legacy subproject");
+            conn.execute(
+                "INSERT INTO client_calls (source_repo_id, file_path, call_type, url_pattern)
+                 VALUES (1, '/fake/call.ts', 'fetch', '/x')",
+                [],
+            )
+            .expect("seed legacy client call");
+            insert_service(
+                &conn,
+                "legacy-svc",
+                "/fake/legacy",
+                Some("http"),
+                Some("old"),
+            );
+        },
+    );
+    daemon.wait_startup();
+
+    // GET opens the legacy DB and reports the preserved service instead of an
+    // empty fallback.
+    let listed = daemon.request("GET", "/api/projects/subprojects", &[], None);
+    assert_eq!(listed.status, 200, "{}", listed.text());
+    let body = listed.json();
+    assert_eq!(body["repos"], json!([]), "{body}");
+    assert_eq!(body["services"].as_array().unwrap().len(), 1, "{body}");
+    assert_eq!(body["services"][0]["name"], "legacy-svc");
+    assert_eq!(body["services"][0]["projectGroup"], "old");
+
+    let conn = Connection::open(daemon.data_dir.join("topology.db")).unwrap();
+    assert!(!table_present(&conn, "federated_repos"));
+    assert!(has_column(&conn, "subprojects", "project_root"));
+    assert_eq!(count(&conn, "SELECT COUNT(*) FROM subprojects"), 0);
+    assert_eq!(count(&conn, "SELECT COUNT(*) FROM client_calls"), 0);
+    assert_eq!(count(&conn, "SELECT COUNT(*) FROM services"), 1);
+
+    // DELETE resolves against the rebuilt table → not-found (not the
+    // "No subproject data" fallback for an unopenable DB).
+    let deleted = daemon.request("DELETE", "/api/projects/subprojects?name=legacy", &[], None);
+    assert_eq!(deleted.status, 404);
+    assert_eq!(
+        deleted.json(),
+        json!({"error": "Subproject 'legacy' not found"})
+    );
+
+    // PATCH works on the legacy-derived DB and persists the group.
+    let patched = daemon.request_json(
+        "PATCH",
+        "/api/projects/services",
+        &json!({"serviceId": 1, "projectGroup": "core"}),
+    );
+    assert_eq!(patched.status, 200, "{}", patched.text());
+    assert_eq!(patched.text(), r#"{"ok":true}"#);
+    let group: Option<String> = conn
+        .query_row(
+            "SELECT project_group FROM services WHERE id = 1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(group.as_deref(), Some("core"));
+
+    // POST persists a row into the rebuilt subprojects table.
+    let repo = daemon.base.join("new-repo");
+    let proj = daemon.base.join("new-project");
+    let created = daemon.request_json(
+        "POST",
+        "/api/projects/subprojects",
+        &json!({
+            "repoPath": repo.to_string_lossy(),
+            "project": proj.to_string_lossy(),
+        }),
+    );
+    assert_eq!(created.status, 200, "{}", created.text());
+    assert_eq!(created.json()["name"], "new-repo");
+    assert_eq!(count(&conn, "SELECT COUNT(*) FROM subprojects"), 1);
+}
+
+/// A legacy `federated_repos` table is dropped and `client_calls` cleared even
+/// when `subprojects` is already modern (kept intact).
+#[test]
+fn legacy_federated_repos_dropped_and_client_calls_cleared_keeping_subprojects() {
+    let daemon = RunningDaemon::start_with(
+        |_| {},
+        |data_dir, _root, _base| {
+            let conn = seed_topology_db(data_dir);
+            conn.execute_batch(
+                "CREATE TABLE federated_repos (
+                    id INTEGER PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    repo_root TEXT NOT NULL,
+                    added_at TEXT NOT NULL
+                 );
+                 INSERT INTO federated_repos (id, name, repo_root, added_at)
+                 VALUES (1, 'old', '/fake/old', '2025-01-01 00:00:00');",
+            )
+            .expect("seed legacy federated_repos");
+            let sub = insert_subproject(&conn, "modern", "/fake/modern", "/fake/modern", None);
+            let svc = insert_service(&conn, "modern-svc", "/fake/modern", Some("http"), None);
+            insert_contract_with_endpoints(&conn, svc, &[("GET", "/m")]);
+            insert_client_call(&conn, sub, None, "/calls/modern.ts", None);
+        },
+    );
+    daemon.wait_startup();
+
+    let listed = daemon.request("GET", "/api/projects/subprojects", &[], None);
+    assert_eq!(listed.status, 200, "{}", listed.text());
+    let body = listed.json();
+    assert_eq!(body["repos"][0]["name"], "modern", "{body}");
+    assert_eq!(body["repos"][0]["clientCalls"], 0);
+    assert_eq!(body["services"][0]["name"], "modern-svc");
+
+    let conn = Connection::open(daemon.data_dir.join("topology.db")).unwrap();
+    assert!(!table_present(&conn, "federated_repos"));
+    assert_eq!(count(&conn, "SELECT COUNT(*) FROM client_calls"), 0);
+    assert_eq!(count(&conn, "SELECT COUNT(*) FROM subprojects"), 1);
 }
