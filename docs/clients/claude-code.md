@@ -39,9 +39,9 @@ for measured comparison numbers see the
 - **`project-guide` skill** — orients in a project with `get_project_map` →
   `get_task_context` → `get_outline` → `get_symbol`, batching independent
   queries and avoiding repeated reads.
-- **`/trace-mcp:quality [project|changed]` command** — runs
+- **`/trace-mcp:quality` command** — runs the whole-project
   `check_quality_gates`, `scan_security`, `detect_antipatterns`,
-  `scan_code_smells`, and `get_dead_code` before commit or PR.
+  `scan_code_smells`, and `get_dead_code` flow before commit or PR.
 - **Existing repository skills** — `trace-mcp`, `trace-mcp-codemod`,
   `trace-mcp-pre-commit`, and `trace-mcp-refactoring` also load because the
   repository root is the official plugin root.

@@ -15,7 +15,7 @@ skill, and a quality command for Claude Code.
 - **`project-guide` skill** — starts work from the cheapest context path
   (`get_project_map` → `get_task_context` → `get_outline` → `get_symbol`) instead
   of reading files one by one.
-- **`quality` command** — `/trace-mcp:quality [project|changed]` runs the quality
+- **`quality` command** — `/trace-mcp:quality` runs the whole-project quality
   gate, security, antipattern, and dead-code flow before commit or PR.
 - **Plugin-local hook wrappers** under `.claude-plugin/hooks/` add a routing /
   context-budget hint at session start, convert the PreCompact snapshot to the
