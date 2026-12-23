@@ -1822,9 +1822,9 @@ fn route_uri_regex(uri: &str) -> Option<regex::Regex> {
     regex::Regex::new(&format!("^{pattern}$")).ok()
 }
 
-/// Normalize a request URL for route matching: drop query/fragment and a
+/// Normalize a requested URL for route matching: drop query/fragment and a
 /// trailing slash (except for the root path).
-fn normalize_route_url(url: &str) -> String {
+fn normalize_request_url(url: &str) -> String {
     let path = url.split(['?', '#']).next().unwrap_or(url);
     let path = path.trim_end_matches('/');
     if path.is_empty() {
@@ -1834,12 +1834,48 @@ fn normalize_route_url(url: &str) -> String {
     }
 }
 
+/// Normalize a route pattern by trimming a trailing slash only. A `?` inside a
+/// path pattern (e.g. Express `/ab?cd`) is part of the pattern, not a query
+/// separator.
+fn normalize_route_pattern(pattern: &str) -> String {
+    let trimmed = pattern.trim_end_matches('/');
+    if trimmed.is_empty() {
+        "/".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// Count literal (non-parameter) characters in a route pattern. Parameter
+/// tokens are replaced with a placeholder and excluded, so long parameter
+/// names can't make a generic route outrank a more literal one.
+fn route_literal_chars(route: &str) -> usize {
+    const PARAM: &str = "\u{0}PARAM\u{0}";
+    let angle = regex::Regex::new(r"<[^>]+>").ok();
+    let brace = regex::Regex::new(r"\{[^}]+\}").ok();
+    let colon = regex::Regex::new(r":[^/]+").ok();
+    let mut normalized = route.to_string();
+    if let Some(re) = angle {
+        normalized = re.replace_all(&normalized, PARAM).to_string();
+    }
+    if let Some(re) = brace {
+        normalized = re.replace_all(&normalized, PARAM).to_string();
+    }
+    if let Some(re) = colon {
+        normalized = re.replace_all(&normalized, PARAM).to_string();
+    }
+    normalized
+        .split(PARAM)
+        .map(|part| part.chars().count())
+        .sum()
+}
+
 /// Specificity of a route pattern against a request URL. `None` = no match.
 /// Exact matches outrank parameterized ones; among parameterized patterns the
-/// one with more static characters wins.
+/// one with more literal characters wins.
 fn route_match_specificity(route_uri: &str, url: &str) -> Option<usize> {
-    let norm_route = normalize_route_url(route_uri);
-    let norm_url = normalize_route_url(url);
+    let norm_route = normalize_route_pattern(route_uri);
+    let norm_url = normalize_request_url(url);
     if norm_route == norm_url {
         return Some(1000 + norm_route.len());
     }
@@ -1847,11 +1883,7 @@ fn route_match_specificity(route_uri: &str, url: &str) -> Option<usize> {
     if !re.is_match(&norm_url) {
         return None;
     }
-    let static_chars = norm_route
-        .chars()
-        .filter(|c| !matches!(c, ':' | '{' | '}' | '<' | '>'))
-        .count();
-    Some(static_chars)
+    Some(route_literal_chars(&norm_route))
 }
 
 fn select_route(routes: &[RouteRow], url: &str) -> Option<RouteRow> {
@@ -2027,8 +2059,8 @@ fn read_project_source(ctx: &ToolContext, rel: &str) -> Option<String> {
 /// Whether an Express mount path applies to a request URL, respecting path
 /// segment boundaries and treating `/` and `*` as app-wide mounts.
 fn express_path_matches(mount: &str, url: &str) -> bool {
-    let mount = normalize_route_url(mount);
-    let url = normalize_route_url(url);
+    let mount = normalize_route_pattern(mount);
+    let url = normalize_request_url(url);
     if mount == "/" || mount == "*" || mount == "/*" {
         return true;
     }
@@ -2398,6 +2430,23 @@ fn symbol_by_name_kind(
     .map_err(TraceError::db)
 }
 
+/// Resolve the class name decorated by `@Module`: search from the decorator
+/// onward, preferring an exported declaration and falling back to the first
+/// class declaration in that scope.
+fn nest_module_class_name(source: &str) -> Option<String> {
+    let scope = match source.find("@Module") {
+        Some(idx) => &source[idx..],
+        None => source,
+    };
+    let exported =
+        regex::Regex::new(r"export\s+(?:default\s+)?(?:abstract\s+)?class\s+(\w+)").ok()?;
+    if let Some(cap) = exported.captures(scope) {
+        return Some(cap[1].to_string());
+    }
+    let any = regex::Regex::new(r"(?:abstract\s+)?class\s+(\w+)").ok()?;
+    any.captures(scope).map(|c| c[1].to_string())
+}
+
 fn get_module_graph(ctx: &ToolContext, args: &Map<String, Value>) -> Result<Value> {
     let module_name = req_str(args, "module_name")?.to_string();
     let conn = ctx.store.connection();
@@ -2419,22 +2468,17 @@ fn get_module_graph(ctx: &ToolContext, args: &Map<String, Value>) -> Result<Valu
         )));
     }
     let mut modules: HashMap<String, Value> = HashMap::new();
-    let class_re =
-        regex::Regex::new(r"(?:export\s+)?(?:default\s+)?(?:abstract\s+)?class\s+(\w+)").ok();
     for (file_id, path) in &files {
         let Some(source) = read_project_source(ctx, path) else {
             continue;
         };
-        let name = class_re
-            .as_ref()
-            .and_then(|re| re.captures(&source).map(|c| c[1].to_string()))
-            .unwrap_or_else(|| {
-                Path::new(path)
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or(path)
-                    .to_string()
-            });
+        let name = nest_module_class_name(&source).unwrap_or_else(|| {
+            Path::new(path)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or(path)
+                .to_string()
+        });
         let body = nest_module_body(&source).unwrap_or(source.as_str());
         let imports = dedup_preserve(extract_nest_array(body, "imports"));
         let controllers = dedup_preserve(extract_nest_array(body, "controllers"));
@@ -2563,17 +2607,25 @@ fn extract_nest_array(source: &str, key: &str) -> Vec<String> {
 }
 
 fn simplify_nest_entry(entry: &str) -> String {
-    let mut trimmed = entry.trim();
-    // `forwardRef(() => AuthModule)` → `AuthModule`.
-    if let Some(pos) = trimmed.rfind("=>") {
-        trimmed = trimmed[pos + 2..].trim();
-    }
-    trimmed = trimmed.trim_start_matches('(');
-    let trimmed = trimmed.trim_end_matches(')').trim();
-    // Drop call arguments: `ConfigModule.forRoot({...})` → `ConfigModule.forRoot`.
-    let base = match trimmed.find('(') {
-        Some(paren) => trimmed[..paren].trim(),
-        None => trimmed,
+    let trimmed = entry.trim();
+    let base = if trimmed.starts_with("forwardRef") {
+        // `forwardRef(() => AuthModule)` → `AuthModule`.
+        match trimmed.rfind("=>") {
+            Some(pos) => trimmed[pos + 2..]
+                .trim()
+                .trim_start_matches('(')
+                .trim_end_matches(')')
+                .trim(),
+            None => trimmed,
+        }
+    } else {
+        // Drop call arguments: `ConfigModule.forRoot({...})` → `ConfigModule.forRoot`.
+        // Only the first `(` matters, so arrow functions inside arguments
+        // (`useFactory: () => createConfig()`) cannot hijack the result.
+        match trimmed.find('(') {
+            Some(paren) => trimmed[..paren].trim(),
+            None => trimmed,
+        }
     };
     base.trim_matches(|c| c == '\'' || c == '"' || c == '`' || c == ',')
         .trim()

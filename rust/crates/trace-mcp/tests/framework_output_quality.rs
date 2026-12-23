@@ -1081,3 +1081,117 @@ fn framework_outputs_are_deterministic() {
         assert_eq!(first, second, "{name} output must be stable across calls");
     }
 }
+
+#[test]
+fn module_graph_only_unwraps_forward_ref_arrows() {
+    let (_tmp, server) = setup_single_file(
+        "nest-arrow-entry",
+        "src/factory.module.ts",
+        r#"import { Module } from '@nestjs/common';
+
+@Module({
+  imports: [
+    TypeOrmModule.forRootAsync({ useFactory: () => createConfig() }),
+    forwardRef(() => AuthModule),
+  ],
+  controllers: [],
+  providers: [],
+})
+export class FactoryModule {}
+"#,
+        "nest_module",
+        None,
+    );
+    let payload = ok(
+        &server,
+        "get_module_graph",
+        json!({"module_name": "FactoryModule"}),
+    );
+    assert_eq!(
+        payload["modules"][0]["imports"],
+        json!(["TypeOrmModule.forRootAsync", "AuthModule"]),
+        "arrow functions inside call args must not hijack the simplified entry"
+    );
+}
+
+#[test]
+fn route_specificity_ignores_parameter_name_length() {
+    let (_tmp, server) = setup_single_file(
+        "route-specificity",
+        "src/routes.ts",
+        "export const routes = [];\n",
+        "express_router",
+        Some((
+            "GET",
+            "/api/:organization/users/:identifier",
+            "src/routes.ts",
+        )),
+    );
+    {
+        let conn = server.context().store.connection();
+        let fid = file_id(conn, "src/routes.ts");
+        conn.execute(
+            "INSERT INTO routes (method, uri, name, file_id, line) \
+             VALUES ('GET', '/api/acme/users/:id', 'users.acme', ?1, 11)",
+            [fid],
+        )
+        .unwrap();
+    }
+    let payload = ok(
+        &server,
+        "get_request_flow",
+        json!({"url": "/api/acme/users/42", "method": "GET"}),
+    );
+    assert_eq!(
+        payload["steps"][0]["details"]["uri"], "/api/acme/users/:id",
+        "more literal path text must beat long parameter names"
+    );
+}
+
+#[test]
+fn route_pattern_question_mark_is_not_treated_as_query() {
+    let (_tmp, server) = setup_single_file(
+        "route-question-mark",
+        "src/routes.ts",
+        "export const routes = [];\n",
+        "express_router",
+        Some(("GET", "/ab?cd", "src/routes.ts")),
+    );
+    let (is_error, payload) = call(
+        &server,
+        "get_request_flow",
+        json!({"url": "/ab", "method": "GET"}),
+    );
+    assert!(
+        is_error,
+        "request /ab must not falsely match indexed pattern /ab?cd: {payload}"
+    );
+}
+
+#[test]
+fn module_graph_picks_class_after_module_decorator() {
+    let (_tmp, server) = setup_single_file(
+        "nest-helper-class",
+        "src/helper.module.ts",
+        r#"import { Module } from '@nestjs/common';
+
+class Helper {}
+
+@Module({
+  imports: [],
+  controllers: [],
+  providers: [],
+})
+export class HelperModule {}
+"#,
+        "nest_module",
+        None,
+    );
+    let payload = ok(
+        &server,
+        "get_module_graph",
+        json!({"module_name": "HelperModule"}),
+    );
+    assert_eq!(payload["modules"][0]["name"], "HelperModule");
+    assert_eq!(payload["modules"][0]["file"], "src/helper.module.ts");
+}
