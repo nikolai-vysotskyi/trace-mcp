@@ -1044,6 +1044,53 @@ describe.skipIf(process.platform === 'win32')('trace-mcp-guard.sh v0.7', () => {
     expect(runGuard('Glob', { pattern: '**/*.md' }, sessionId, projectDir).allowed).toBe(true);
   });
 
+  it('denies Grep and Glob globs that wildcard-sweep .env files', () => {
+    const patterns = [
+      '.env*',
+      '**/.env*',
+      '*.env*',
+      '*.env.local*',
+      '*.env',
+      '*.env.*',
+      '.env-*',
+      '.env_*',
+      '.env?',
+      '.env[ab]',
+    ];
+    for (const glob of patterns) {
+      const grep = runGuard('Grep', { pattern: 'SECRET=', glob }, sessionId, projectDir);
+      expect(grep.allowed, `Grep glob ${glob}`).toBe(false);
+      expect(grep.reason, `Grep glob ${glob}`).toContain('get_env_vars');
+      const globDecision = runGuard('Glob', { pattern: glob }, sessionId, projectDir);
+      expect(globDecision.allowed, `Glob ${glob}`).toBe(false);
+      expect(globDecision.reason, `Glob ${glob}`).toContain('get_env_vars');
+    }
+  });
+
+  it('keeps .env templates and lookalike patterns out of the .env deny', () => {
+    const safe = [
+      '.env.example',
+      '.env.sample',
+      '.env.template',
+      '.env.dist',
+      '.env.defaults',
+      '.env.docs',
+      '.env.{example,sample}',
+      '*.env.example',
+      '.environment.ts',
+      '*.envrc',
+      '.envrc',
+    ];
+    for (const glob of safe) {
+      // type=md gets past the navigation deny so the assertion is specifically
+      // that the .env rule did not fire.
+      const grep = runGuard('Grep', { pattern: 'hello', glob, type: 'md' }, sessionId, projectDir);
+      expect(grep.allowed, `Grep glob ${glob}`).toBe(true);
+      const globDecision = runGuard('Glob', { pattern: glob }, sessionId, projectDir);
+      expect(globDecision.reason ?? '', `Glob ${glob}`).not.toContain('get_env_vars');
+    }
+  });
+
   // ─── Bash ───────────────────────────────────────────────────────
 
   it('allows safe Bash commands (git, npm)', () => {

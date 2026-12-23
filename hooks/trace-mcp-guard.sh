@@ -456,7 +456,17 @@ env_pattern_is_sensitive() {
         return 1
       fi
       return 0 ;;
-    '*.env'|'*.env.*') return 0 ;;
+    # Template-only globs with a leading wildcard stay allowed.
+    '*.env.example'|'*.env.examples'|'*.env.sample'|'*.env.samples'|'*.env.template'|'*.env.templates'|'*.env.dist'|'*.env.default'|'*.env.defaults'|'*.env.doc'|'*.env.docs') return 1 ;;
+  esac
+  # Any other glob that can name a dotenv file is sensitive — wildcard forms
+  # like `**/.env*`, `*.env*`, `.env?`, `.env-*` and `*.env.local*` would
+  # otherwise slip past the literal cases above and reach native Grep/Glob
+  # before the navigation gate fires. Lookalikes such as `.environment.ts`
+  # and `*.envrc` have a plain letter after `.env` and stay ordinary patterns.
+  case "$base" in
+    *'.env'|*'.env.'*|*'.env-'*|*'.env_'*|*'.env''*'*|*'.env''?'*|*'.env''['*)
+      return 0 ;;
   esac
   return 1
 }
