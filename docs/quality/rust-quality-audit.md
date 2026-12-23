@@ -1,3 +1,7 @@
+---
+noindex: true
+---
+
 # Rust quality audit — wave 5
 
 Date: 2026-12-23
