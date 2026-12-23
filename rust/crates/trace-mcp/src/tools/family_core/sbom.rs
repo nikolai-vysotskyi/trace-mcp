@@ -120,7 +120,7 @@ fn parse_npm(root: &Path, include_dev: bool, include_transitive: bool) -> Vec<Co
                 if key.is_empty() {
                     continue;
                 }
-                let name = key.strip_prefix("node_modules/").unwrap_or(key).to_string();
+                let name = key.rsplit("node_modules/").next().unwrap_or(key).to_string();
                 if name.is_empty() {
                     continue;
                 }
@@ -192,7 +192,9 @@ fn parse_composer(root: &Path, include_dev: bool, include_transitive: bool) -> V
         }
     }
     let Some(lock) = read_json(&root.join("composer.lock")) else {
-        return direct_names
+        let mut names: Vec<String> = direct_names.into_iter().collect();
+        names.sort();
+        return names
             .into_iter()
             .map(|name| Component {
                 name,
@@ -594,18 +596,30 @@ fn call_generate_sbom(ctx: &ToolContext, args: &Value) -> Result<Value> {
     all.extend(parse_maven(root, include_dev, include_transitive));
 
     if all.is_empty() {
-        return Err(TraceError::InvalidInput(
-            "No package manifests found (package.json, composer.json, requirements.txt, go.mod, Cargo.toml, Gemfile.lock, pom.xml)".into(),
-        ));
+        return Err(TraceError::InvalidInput(format!(
+            "No package manifests found under {} (checked package.json, composer.json, requirements.txt, go.mod, Cargo.toml, Gemfile.lock, pom.xml)",
+            root.display()
+        )));
     }
-    let mut seen: HashSet<String> = HashSet::new();
+    let mut by_key: HashMap<String, usize> = HashMap::new();
     let mut deduped: Vec<Component> = Vec::new();
     for c in all {
         let key = format!("{}:{}", c.ecosystem, c.name);
-        if seen.insert(key) {
+        if let Some(&idx) = by_key.get(&key) {
+            if c.direct && !deduped[idx].direct {
+                deduped[idx] = c;
+            }
+        } else {
+            by_key.insert(key, deduped.len());
             deduped.push(c);
         }
     }
+    deduped.sort_by(|a, b| {
+        a.ecosystem
+            .cmp(b.ecosystem)
+            .then_with(|| a.name.cmp(&b.name))
+            .then_with(|| a.version.cmp(&b.version))
+    });
     let direct_count = deduped.iter().filter(|c| c.direct).count();
     let transitive_count = deduped.len() - direct_count;
     let mut license_summary: HashMap<String, i64> = HashMap::new();
@@ -631,19 +645,18 @@ fn call_generate_sbom(ctx: &ToolContext, args: &Value) -> Result<Value> {
         let comps: Vec<Value> = deduped
             .iter()
             .map(|c| {
+                let purl = format!(
+                    "pkg:{}/{}@{}",
+                    c.ecosystem,
+                    encode_uri_component(&c.name),
+                    c.version
+                );
                 let mut map = Map::new();
                 map.insert("type".into(), json!("library"));
+                map.insert("bom-ref".into(), json!(purl));
                 map.insert("name".into(), json!(c.name));
                 map.insert("version".into(), json!(c.version));
-                map.insert(
-                    "purl".into(),
-                    json!(format!(
-                        "pkg:{}/{}@{}",
-                        c.ecosystem,
-                        encode_uri_component(&c.name),
-                        c.version
-                    )),
-                );
+                map.insert("purl".into(), json!(purl));
                 if let Some(license) = &c.license {
                     map.insert("licenses".into(), json!([{ "license": { "id": license } }]));
                 }
@@ -656,6 +669,13 @@ fn call_generate_sbom(ctx: &ToolContext, args: &Value) -> Result<Value> {
                 "bomFormat": "CycloneDX",
                 "specVersion": "1.5",
                 "version": 1,
+                "metadata": {
+                    "tools": [{
+                        "vendor": "trace-mcp",
+                        "name": "trace-mcp",
+                        "version": env!("CARGO_PKG_VERSION"),
+                    }],
+                },
                 "components": comps,
             }),
         );
@@ -671,6 +691,19 @@ fn call_generate_sbom(ctx: &ToolContext, args: &Value) -> Result<Value> {
                 map.insert(
                     "downloadLocation".into(),
                     json!(c.resolved.clone().unwrap_or_else(|| "NOASSERTION".into())),
+                );
+                map.insert(
+                    "externalRefs".into(),
+                    json!([{
+                        "referenceCategory": "PACKAGE-MANAGER",
+                        "referenceType": "purl",
+                        "referenceLocator": format!(
+                            "pkg:{}/{}@{}",
+                            c.ecosystem,
+                            encode_uri_component(&c.name),
+                            c.version
+                        ),
+                    }]),
                 );
                 if let Some(license) = &c.license {
                     map.insert("licenseConcluded".into(), json!(license));
@@ -688,6 +721,8 @@ fn call_generate_sbom(ctx: &ToolContext, args: &Value) -> Result<Value> {
                 "spdxVersion": "SPDX-2.3",
                 "dataLicense": "CC0-1.0",
                 "SPDXID": "SPDXRef-DOCUMENT",
+                "name": "trace-mcp-sbom",
+                "documentNamespace": "https://trace-mcp.local/spdx/trace-mcp-sbom",
                 "packages": packages,
             }),
         );

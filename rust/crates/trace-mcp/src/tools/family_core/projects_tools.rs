@@ -85,7 +85,7 @@ pub struct ListProjectsTool;
 
 fn call_list_projects(_ctx: &ToolContext, args: &Value) -> Result<Value> {
     let args = require_object(args)?;
-    let _include_subprojects = optional_bool(args, "include_subprojects")?.unwrap_or(false);
+    let include_subprojects = optional_bool(args, "include_subprojects")?.unwrap_or(false);
     let projects: Vec<Value> = read_registry()
         .into_iter()
         .map(|p| {
@@ -100,10 +100,28 @@ fn call_list_projects(_ctx: &ToolContext, args: &Value) -> Result<Value> {
         })
         .collect();
     let total = projects.len();
-    // Note: subproject topology is not indexed yet (no topo store in the Rust
-    // slice), so `subprojects` is only emitted when data exists — currently
-    // never.
-    Ok(json!({ "projects": projects, "total": total }))
+    let mut out = Map::new();
+    out.insert("projects".into(), json!(projects));
+    out.insert("total".into(), json!(total));
+    if total == 0 {
+        out.insert(
+            "hint".into(),
+            json!(format!(
+                "No projects are registered in {}. Register a project first (e.g. via the trace-mcp CLI) to make it available to call_project_tool.",
+                registry_path().display()
+            )),
+        );
+    }
+    if include_subprojects {
+        out.insert("subprojects".into(), json!([]));
+        out.insert(
+            "_warnings".into(),
+            json!([
+                "Subproject topology is not indexed in this build; only registered projects are returned."
+            ]),
+        );
+    }
+    Ok(Value::Object(out))
 }
 
 impl Tool for ListProjectsTool {
@@ -161,7 +179,7 @@ fn call_call_project_tool(_ctx: &ToolContext, args: &Value) -> Result<Value> {
         .find(|e| trace_core::normalize_abs(std::path::Path::new(&e.root)) == resolved_root)
     else {
         let list = if registered_roots.is_empty() {
-            "(none)".to_string()
+            "(none — run list_projects to inspect the registry, then register the project)".to_string()
         } else {
             registered_roots.join(", ")
         };
@@ -177,18 +195,40 @@ fn call_call_project_tool(_ctx: &ToolContext, args: &Value) -> Result<Value> {
         .unwrap_or_else(|| trace_core::default_db_path(&resolved_root));
     if !db_path.is_file() {
         return Err(TraceError::NotFound(format!(
-            "Project is registered but could not be opened (never indexed?): {resolved_str}"
+            "Project {resolved_str} is registered but has never been indexed (no database at {}). Run reindex for this project first.",
+            db_path.display()
         )));
     }
-    let store = Store::open(&db_path).map_err(|_| {
+    let store = Store::open(&db_path).map_err(|err| {
         TraceError::NotFound(format!(
-            "Project is registered but could not be opened (never indexed?): {resolved_str}"
+            "Project {resolved_str} is registered but its index database {} could not be opened: {err}. The file may be corrupt or from an older schema — run reindex for this project to rebuild it.",
+            db_path.display()
         ))
     })?;
     let registry = ToolRegistry::with_builtin();
     if registry.get(tool).is_none() {
+        let mut close: Vec<(usize, &str)> = registry
+            .names()
+            .into_iter()
+            .map(|n| (edit_distance(n, tool), n))
+            .filter(|(d, _)| *d <= 4)
+            .collect();
+        close.sort();
+        close.truncate(3);
+        let suggestion = if close.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " Closest registered tools: {}.",
+                close
+                    .iter()
+                    .map(|(_, n)| *n)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        };
         return Err(TraceError::NotFound(format!(
-            "Tool \"{tool}\" is not registered on project {resolved_str}."
+            "Tool \"{tool}\" is not registered on project {resolved_str}.{suggestion}"
         )));
     }
     let target_ctx = ToolContext::new(resolved_root, store);
@@ -211,4 +251,22 @@ impl Tool for CallProjectTool {
     fn call(&self, ctx: &ToolContext, args: &Value) -> Result<Value> {
         call_call_project_tool(ctx, args)
     }
+}
+
+fn edit_distance(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    let mut cur = vec![0usize; b.len() + 1];
+    for (i, ca) in a.iter().enumerate() {
+        cur[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let cost = usize::from(ca != cb);
+            cur[j + 1] = (prev[j + 1] + 1)
+                .min(cur[j] + 1)
+                .min(prev[j] + cost);
+        }
+        std::mem::swap(&mut prev, &mut cur);
+    }
+    prev[b.len()]
 }

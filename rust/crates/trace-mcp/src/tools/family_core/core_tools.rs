@@ -1916,7 +1916,11 @@ fn call_get_env_vars(ctx: &ToolContext, args: &Value) -> Result<Value> {
             }
         }
         if let Some(f) = &file {
-            if !(file_path == *f || file_path.ends_with(f.as_str())) {
+            let norm = f.trim_start_matches("./").trim_start_matches('/');
+            let matches = file_path == *f
+                || file_path == norm
+                || file_path.ends_with(&format!("/{norm}"));
+            if !matches {
                 continue;
             }
         }
