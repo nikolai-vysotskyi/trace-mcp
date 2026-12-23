@@ -819,8 +819,11 @@ fn analyze_quality(rows: &[Value], duplicates_merged: usize) -> Option<QualitySi
         let mut stale_ids: Vec<i64> = Vec::new();
         let mut low_conf_ids: Vec<i64> = Vec::new();
         let mut dup_ids: Vec<i64> = Vec::new();
-        // (type, anchor) → normalized title → ids
-        let mut by_anchor: HashMap<(String, String), HashMap<String, Vec<i64>>> = HashMap::new();
+        // (type, symbol_id) → normalized title → ids. Only symbol-anchored
+        // rows can contradict: a file-level anchor is shared by unrelated
+        // same-type decisions (logging policy + retry budget in one file),
+        // so it must never be reported as a conflict.
+        let mut by_symbol: HashMap<(String, String), HashMap<String, Vec<i64>>> = HashMap::new();
         for row in rows {
             let id = row.get("id").and_then(Value::as_i64);
             if row.get("stale").and_then(Value::as_bool) == Some(true) {
@@ -838,29 +841,19 @@ fn analyze_quality(rows: &[Value], duplicates_merged: usize) -> Option<QualitySi
             if let Some(dups) = row.get("dup_ids").and_then(Value::as_array) {
                 dup_ids.extend(dups.iter().filter_map(Value::as_i64));
             }
-            let anchor = {
-                // compact_decision projections use `symbol`/`file` keys.
-                let symbol = str_field(row, "symbol_id");
-                let symbol = if symbol.is_empty() {
+            // compact_decision projections use the `symbol` key.
+            let symbol = {
+                let explicit = str_field(row, "symbol_id");
+                if explicit.is_empty() {
                     str_field(row, "symbol")
                 } else {
-                    symbol
-                };
-                if !symbol.is_empty() {
-                    symbol.to_string()
-                } else {
-                    let file = str_field(row, "file_path");
-                    if file.is_empty() {
-                        str_field(row, "file").to_string()
-                    } else {
-                        file.to_string()
-                    }
+                    explicit
                 }
             };
-            if !anchor.is_empty() {
+            if !symbol.is_empty() {
                 if let Some(id) = id {
-                    by_anchor
-                        .entry((str_field(row, "type").to_string(), anchor))
+                    by_symbol
+                        .entry((str_field(row, "type").to_string(), symbol.to_string()))
                         .or_default()
                         .entry(normalized_title_key(str_field(row, "title")))
                         .or_default()
@@ -868,7 +861,7 @@ fn analyze_quality(rows: &[Value], duplicates_merged: usize) -> Option<QualitySi
                 }
             }
         }
-        let mut contradiction_groups: Vec<Vec<i64>> = by_anchor
+        let mut contradiction_groups: Vec<Vec<i64>> = by_symbol
             .values()
             .filter(|titles| titles.len() > 1)
             .map(|titles| {
@@ -901,7 +894,7 @@ fn analyze_quality(rows: &[Value], duplicates_merged: usize) -> Option<QualitySi
     if !contradiction_groups.is_empty() {
         signals.insert("contradictions".into(), json!(contradiction_groups.len()));
         recommendations.push(format!(
-            "Conflicting [{}] share type+anchor: invalidate all but the newest.",
+            "Conflicting [{}] on same type+symbol: review, then invalidate superseded.",
             format_id_list(&contradiction_groups[0])
         ));
     }
@@ -1273,9 +1266,39 @@ fn tool_query_decisions(ctx: &ToolContext, args: &Args) -> Result<Value> {
         heat_half_life_days: None,
         heat_freshness_days: None,
     };
-    let mut rows = db.query_decisions(&query)?;
-    // Cluster membership annotations.
-    let ids: Vec<i64> = rows
+    let verify_requested = verify != Some(false) || verification.is_some();
+    let prepare = |row: Value| -> Option<Value> {
+        let decorated = if verify_requested {
+            decorate_verify(ctx, row)
+        } else {
+            row
+        };
+        if let Some(filter) = &verification {
+            let is_stale = decorated.get("stale").and_then(Value::as_bool) == Some(true);
+            let keep = match filter.as_str() {
+                "stale" => is_stale,
+                "ok" => !is_stale,
+                other => decorated.get("verification").and_then(Value::as_str) == Some(other),
+            };
+            if !keep {
+                return None;
+            }
+        }
+        Some(decorated)
+    };
+    // Callers asking for invalidated rows get the full history unmerged:
+    // collapsing a superseded row into its successor would hide exactly
+    // the rows they requested. Otherwise page until `limit` distinct
+    // representatives survive merging so duplicates never under-fill.
+    let (mut merged_rows, duplicates_merged) = if include_invalidated {
+        let rows = db.query_decisions(&query)?;
+        let prepared: Vec<Value> = rows.into_iter().filter_map(&prepare).collect();
+        (prepared, 0)
+    } else {
+        query_decisions_paged(&db, &query, limit, prepare)?
+    };
+    // Cluster membership annotations on the rendered representatives.
+    let ids: Vec<i64> = merged_rows
         .iter()
         .filter_map(|r| r.get("id").and_then(Value::as_i64))
         .collect();
@@ -1291,7 +1314,7 @@ fn tool_query_decisions(ctx: &ToolContext, args: &Args) -> Result<Value> {
             cluster_ids.push(cluster_id);
         }
     }
-    for row in &mut rows {
+    for row in &mut merged_rows {
         if let Some(id) = row.get("id").and_then(Value::as_i64) {
             if let Some(list) = cluster_by_decision.get_mut(&id) {
                 list.sort_unstable();
@@ -1312,30 +1335,6 @@ fn tool_query_decisions(ctx: &ToolContext, args: &Args) -> Result<Value> {
             clusters_summary.insert(cid, json!({"id": cid, "title": title}));
         }
     }
-    let verify_requested = verify != Some(false) || verification.is_some();
-    let mut verified: Vec<Value> = if verify_requested {
-        rows.into_iter().map(|r| decorate_verify(ctx, r)).collect()
-    } else {
-        rows
-    };
-    if let Some(filter) = &verification {
-        verified.retain(|r| {
-            let is_stale = r.get("stale").and_then(Value::as_bool) == Some(true);
-            match filter.as_str() {
-                "stale" => is_stale,
-                "ok" => !is_stale,
-                other => r.get("verification").and_then(Value::as_str) == Some(other),
-            }
-        });
-    }
-    // Callers asking for invalidated rows get the full history unmerged:
-    // collapsing a superseded row into its successor would hide exactly
-    // the rows they requested.
-    let (merged_rows, duplicates_merged) = if include_invalidated {
-        (verified, 0)
-    } else {
-        merge_near_duplicates(verified)
-    };
     let quality = analyze_quality(&merged_rows, duplicates_merged);
     let hit_ids: Vec<i64> = merged_rows
         .iter()
@@ -2106,7 +2105,7 @@ fn session_resume(root: &str, max_sessions: usize) -> Value {
 /// of the pool: merging shrinks the page, and rows beyond it never load.
 fn fetch_distinct_decisions<F>(
     db: &DecisionDb,
-    root: &str,
+    base: &DecisionQuery,
     page_size: i64,
     needed: usize,
     keep: F,
@@ -2118,19 +2117,18 @@ where
     let mut raw: Vec<Value> = Vec::new();
     let mut offset: i64 = 0;
     loop {
-        let page = db.query_decisions(&DecisionQuery {
-            project_root: Some(root.to_string()),
-            limit: Some(page_size),
-            offset: Some(offset),
-            ..Default::default()
-        })?;
+        let mut page_query = base.clone();
+        page_query.limit = Some(page_size);
+        page_query.offset = Some(offset);
+        let page = db.query_decisions(&page_query)?;
         if page.is_empty() {
             break;
         }
         let exhausted = (page.len() as i64) < page_size;
         raw.extend(page.into_iter().filter(|r| keep(r)));
-        let (reps, _) = merge_near_duplicates(raw.clone());
+        let (mut reps, _) = merge_near_duplicates(raw.clone());
         if reps.len() >= needed || exhausted {
+            reps.truncate(needed);
             return Ok(reps);
         }
         offset += page_size;
@@ -2138,7 +2136,53 @@ where
             break;
         }
     }
-    Ok(merge_near_duplicates(raw).0)
+    let (mut reps, _) = merge_near_duplicates(raw);
+    reps.truncate(needed);
+    Ok(reps)
+}
+
+/// Run `query_decisions` in pages until `limit` rows survive `prepare`
+/// (verification decoration + optional verification filter) and
+/// near-duplicate merging, or the store is exhausted. Merging after a single
+/// SQL LIMIT would under-fill whenever duplicates cluster in the first page.
+fn query_decisions_paged<F>(
+    db: &DecisionDb,
+    base: &DecisionQuery,
+    limit: i64,
+    prepare: F,
+) -> Result<(Vec<Value>, usize)>
+where
+    F: Fn(Value) -> Option<Value>,
+{
+    let page_size = limit.max(1);
+    let cap = limit.max(1) as usize;
+    let mut raw: Vec<Value> = Vec::new();
+    let mut offset: i64 = 0;
+    loop {
+        let mut page_query = base.clone();
+        page_query.limit = Some(page_size);
+        page_query.offset = Some(offset);
+        let page = db.query_decisions(&page_query)?;
+        if page.is_empty() {
+            break;
+        }
+        let exhausted = (page.len() as i64) < page_size;
+        raw.extend(page.into_iter().filter_map(&prepare));
+        let (mut merged, _) = merge_near_duplicates(raw.clone());
+        if merged.len() >= cap || exhausted {
+            merged.truncate(cap);
+            let visible = rendered_dup_count(&merged);
+            return Ok((merged, visible));
+        }
+        offset += page_size;
+        if offset >= 5000 {
+            break;
+        }
+    }
+    let (mut merged, _) = merge_near_duplicates(raw);
+    merged.truncate(cap);
+    let visible = rendered_dup_count(&merged);
+    Ok((merged, visible))
 }
 
 /// Merged-row count actually visible on a rendered set: the sum of
@@ -2204,20 +2248,28 @@ fn tool_get_wake_up(ctx: &ToolContext, args: &Args) -> Result<Value> {
     let mined_count = db.mined_session_count()?;
     let indexed_count = db.indexed_session_ids(Some(&root))?.len();
     if cache_split {
-        let conventions = db.query_decisions(&DecisionQuery {
-            project_root: Some(root.clone()),
-            r#type: Some("convention".into()),
-            limit: Some(5),
-            ..Default::default()
-        })?;
-        let architecture = db.query_decisions(&DecisionQuery {
-            project_root: Some(root.clone()),
-            r#type: Some("architecture_decision".into()),
-            limit: Some(5),
-            ..Default::default()
-        })?;
-        let (conventions, _) = merge_near_duplicates(conventions);
-        let (architecture, _) = merge_near_duplicates(architecture);
+        let conventions = fetch_distinct_decisions(
+            &db,
+            &DecisionQuery {
+                project_root: Some(root.clone()),
+                r#type: Some("convention".into()),
+                ..Default::default()
+            },
+            5,
+            5,
+            |_| true,
+        )?;
+        let architecture = fetch_distinct_decisions(
+            &db,
+            &DecisionQuery {
+                project_root: Some(root.clone()),
+                r#type: Some("architecture_decision".into()),
+                ..Default::default()
+            },
+            5,
+            5,
+            |_| true,
+        )?;
         // Decorate before projecting so stale (symbol_missing) stable rows
         // are flagged in the entries and counted by analyze_quality.
         let conventions: Vec<Value> = conventions
@@ -2331,24 +2383,27 @@ fn tool_get_wake_up(ctx: &ToolContext, args: &Args) -> Result<Value> {
         let since_iso = db::iso_from_ms(now_ms() - 7 * 86_400_000);
         let mut in_progress_rows: Vec<Value> = Vec::new();
         for t in ["discovery", "tradeoff", "bug_root_cause"] {
-            let rows = db.query_decisions(&DecisionQuery {
-                project_root: Some(root.clone()),
-                r#type: Some(t.into()),
-                limit: Some(10),
-                ..Default::default()
-            })?;
-            for row in rows {
-                let valid_from = row.get("valid_from").and_then(Value::as_str).unwrap_or("");
-                if valid_from < since_iso.as_str() {
-                    continue;
-                }
-                if let Some(id) = row.get("id").and_then(Value::as_i64) {
-                    if stable_ids.contains(&id) {
-                        continue;
+            let rows = fetch_distinct_decisions(
+                &db,
+                &DecisionQuery {
+                    project_root: Some(root.clone()),
+                    r#type: Some(t.into()),
+                    ..Default::default()
+                },
+                10,
+                10,
+                |row| {
+                    let valid_from = row.get("valid_from").and_then(Value::as_str).unwrap_or("");
+                    if valid_from < since_iso.as_str() {
+                        return false;
                     }
-                    in_progress_rows.push(row);
-                }
-            }
+                    row.get("id")
+                        .and_then(Value::as_i64)
+                        .map(|id| !stable_ids.contains(&id))
+                        .unwrap_or(false)
+                },
+            )?;
+            in_progress_rows.extend(rows);
         }
         in_progress_rows.sort_by(|a, b| {
             let av = a.get("valid_from").and_then(Value::as_str).unwrap_or("");
@@ -2375,15 +2430,23 @@ fn tool_get_wake_up(ctx: &ToolContext, args: &Args) -> Result<Value> {
         let in_progress: Vec<Value> = in_progress_rows.iter().map(compact_decision).collect();
         let recent_limit = max_decisions.unwrap_or(5) as usize;
         let pool_limit = (recent_limit + dynamic_seen.len()).max(recent_limit) as i64;
-        let recent_merged_rows =
-            fetch_distinct_decisions(&db, &root, pool_limit, recent_limit, |d| {
+        let recent_merged_rows = fetch_distinct_decisions(
+            &db,
+            &DecisionQuery {
+                project_root: Some(root.clone()),
+                ..Default::default()
+            },
+            pool_limit,
+            recent_limit,
+            |d| {
                 let not_seen = d
                     .get("id")
                     .and_then(Value::as_i64)
                     .map(|id| !dynamic_seen.contains(&id))
                     .unwrap_or(true);
                 not_seen && verify_decision(ctx, d).is_none()
-            })?;
+            },
+        )?;
         let recent_candidates: Vec<Value> =
             recent_merged_rows.into_iter().take(recent_limit).collect();
         let recent_decisions: Vec<Value> = recent_candidates.iter().map(compact_decision).collect();
@@ -2435,10 +2498,16 @@ fn tool_get_wake_up(ctx: &ToolContext, args: &Args) -> Result<Value> {
 
     // Legacy flat shape.
     let max_dec = max_decisions.unwrap_or(10) as usize;
-    let recent_merged_rows =
-        fetch_distinct_decisions(&db, &root, (max_dec * 2) as i64, max_dec, |d| {
-            verify_decision(ctx, d).is_none()
-        })?;
+    let recent_merged_rows = fetch_distinct_decisions(
+        &db,
+        &DecisionQuery {
+            project_root: Some(root.clone()),
+            ..Default::default()
+        },
+        (max_dec * 2) as i64,
+        max_dec,
+        |d| verify_decision(ctx, d).is_none(),
+    )?;
     let recent_rows: Vec<Value> = recent_merged_rows.into_iter().take(max_dec).collect();
     let recent: Vec<Value> = recent_rows.iter().map(compact_decision).collect();
     let stats = db.get_stats(Some(&root))?;

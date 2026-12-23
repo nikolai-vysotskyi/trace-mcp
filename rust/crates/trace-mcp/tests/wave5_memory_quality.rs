@@ -10,6 +10,7 @@
 //! markdown export. Also prints before/after payload sizes (bytes and
 //! ceil(bytes/4) tokens) for the seeded fixture.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
@@ -841,4 +842,339 @@ fn wake_up_memo_suppresses_invisible_duplicate_signal() {
         !rendered.contains("merged []"),
         "empty-id recommendation leaked: {rendered}"
     );
+}
+
+#[test]
+fn file_level_same_type_rows_do_not_emit_contradictions() {
+    let ctx = setup();
+    let _ = ok(&ctx, "get_decision_stats", json!({}));
+    let root = root_string(&ctx);
+    let conn = open_decisions(&ctx);
+    // Two unrelated conventions anchored only by the same file: shared
+    // file-level anchors are not conflicts.
+    insert_decision(
+        &conn,
+        &root,
+        "Log auth failures at warn level",
+        "Auth failures are logged at warn level so alerting pages on spikes.",
+        "convention",
+        None,
+        Some("src/auth.ts"),
+        "manual",
+        0.9,
+        "2026-01-03T00:00:00.000Z",
+    );
+    insert_decision(
+        &conn,
+        &root,
+        "Retry auth calls with capped backoff",
+        "Auth calls retry with capped exponential backoff and jitter.",
+        "convention",
+        None,
+        Some("src/auth.ts"),
+        "manual",
+        0.95,
+        "2026-01-04T00:00:00.000Z",
+    );
+
+    let queried = ok(&ctx, "query_decisions", json!({"limit": 50}));
+    let decisions = queried["decisions"].as_array().unwrap();
+    assert_eq!(decisions.len(), 2, "queried: {queried}");
+    let signals = &queried["signals"];
+    assert!(
+        signals.get("contradictions").is_none(),
+        "file-level same-type rows must not signal contradictions: {queried}"
+    );
+    let rendered = queried.to_string().to_lowercase();
+    assert!(
+        !rendered.contains("conflicting"),
+        "conflict recommendation leaked: {queried}"
+    );
+}
+
+#[test]
+fn query_limit_backfills_distinct_rows_past_duplicate_pages() {
+    let ctx = setup();
+    let _ = ok(&ctx, "get_decision_stats", json!({}));
+    let root = root_string(&ctx);
+    let conn = open_decisions(&ctx);
+    // Newest rows are a 3-way near-duplicate family; all share the first
+    // SQL page with only two distinct rows.
+    let dup_ids = [
+        insert_decision(
+            &conn,
+            &root,
+            "Use trigram search for typo tolerance",
+            "Trigram search recovers typo tolerant recall when FTS5 misses a query badly.",
+            "discovery",
+            None,
+            Some("src/search.ts"),
+            "manual",
+            1.0,
+            "2026-03-03T00:00:00.000Z",
+        ),
+        insert_decision(
+            &conn,
+            &root,
+            "Use trigram search for typo tolerance!",
+            "Trigram search recovers typo tolerant recall when FTS5 misses queries badly.",
+            "discovery",
+            None,
+            Some("src/search.ts"),
+            "manual",
+            0.8,
+            "2026-03-02T00:00:00.000Z",
+        ),
+        insert_decision(
+            &conn,
+            &root,
+            "use trigram search for typo tolerance",
+            "Trigram search recovers typo-tolerant recall when FTS5 misses a query badly!",
+            "discovery",
+            None,
+            Some("src/search.ts"),
+            "manual",
+            0.7,
+            "2026-03-01T00:00:00.000Z",
+        ),
+    ];
+    let distinct_specs = [
+        (
+            "Cap retry budget at three attempts",
+            "Retries stop after three attempts so failures surface early.",
+        ),
+        (
+            "Cache theme tokens in memory",
+            "Theme tokens are cached in memory to avoid repeat parsing.",
+        ),
+        (
+            "Stream large exports to disk",
+            "Large exports stream to a temp file instead of buffering.",
+        ),
+        (
+            "Document queue backpressure",
+            "Queue backpressure is documented for ingest operators.",
+        ),
+        (
+            "Separate read and write pools",
+            "Read and write traffic use separate connection pools.",
+        ),
+    ];
+    for (idx, (title, content)) in distinct_specs.iter().enumerate() {
+        insert_decision(
+            &conn,
+            &root,
+            title,
+            content,
+            "discovery",
+            None,
+            Some(&format!("src/mod{idx}.ts")),
+            "manual",
+            0.9,
+            &format!("2026-02-0{}T00:00:00.000Z", idx + 1),
+        );
+    }
+
+    let limited = ok(&ctx, "query_decisions", json!({"limit": 5}));
+    let decisions = limited["decisions"].as_array().unwrap();
+    assert_eq!(
+        decisions.len(),
+        5,
+        "paging must backfill past merged duplicates: {limited}"
+    );
+    let unique_ids: HashSet<i64> = decisions.iter().filter_map(|d| d["id"].as_i64()).collect();
+    assert_eq!(unique_ids.len(), 5, "decisions: {decisions:?}");
+    let rep = decisions
+        .iter()
+        .find(|d| d["id"] == json!(dup_ids[0]))
+        .unwrap_or_else(|| panic!("duplicate representative missing: {decisions:?}"));
+    assert_eq!(
+        rep["dup_ids"]
+            .as_array()
+            .unwrap_or_else(|| panic!("rep has no dup_ids: {limited}"))
+            .len(),
+        2
+    );
+    assert_eq!(limited["signals"]["duplicates_merged"], json!(2));
+    assert_eq!(limited["total_results"], json!(5));
+
+    let all = ok(&ctx, "query_decisions", json!({"limit": 10}));
+    assert_eq!(
+        all["decisions"].as_array().unwrap().len(),
+        6,
+        "exhausted store returns all distinct representatives: {all}"
+    );
+    assert_eq!(all["total_results"], json!(6));
+    assert_eq!(all["signals"]["duplicates_merged"], json!(2));
+}
+
+#[test]
+fn wake_up_conventions_backfill_past_duplicate_page() {
+    let ctx = setup();
+    let _ = ok(&ctx, "get_decision_stats", json!({}));
+    let root = root_string(&ctx);
+    let conn = open_decisions(&ctx);
+    // Three duplicate conventions (newest) + five distinct conventions:
+    // the first five-row page holds only three representatives.
+    insert_decision(
+        &conn,
+        &root,
+        "Prefer explicit config objects",
+        "Prefer explicit config objects over ambient globals for testability.",
+        "convention",
+        None,
+        Some("src/config.ts"),
+        "manual",
+        0.95,
+        "2026-03-04T00:00:00.000Z",
+    );
+    insert_decision(
+        &conn,
+        &root,
+        "Prefer explicit config objects!",
+        "Prefer explicit config objects over ambient globals for testability.",
+        "convention",
+        None,
+        Some("src/config.ts"),
+        "manual",
+        0.85,
+        "2026-03-03T00:00:00.000Z",
+    );
+    insert_decision(
+        &conn,
+        &root,
+        "prefer explicit config objects",
+        "Prefer explicit config objects over ambient globals for testability!",
+        "convention",
+        None,
+        Some("src/config.ts"),
+        "manual",
+        0.75,
+        "2026-03-02T00:00:00.000Z",
+    );
+    let distinct = [
+        (
+            "Name handlers as verbs",
+            "Handler functions are named as verbs describing the action.",
+        ),
+        (
+            "Keep migrations forward-only",
+            "Migrations stay forward-only; rollback uses a new migration.",
+        ),
+        (
+            "Bound worker concurrency",
+            "Worker pools bound concurrency to the CPU count.",
+        ),
+        (
+            "Trim logs before shipping",
+            "Logs are trimmed and redacted before shipping to the collector.",
+        ),
+        (
+            "Fail fast on startup drift",
+            "Startup fails fast when the schema version drifts from expected.",
+        ),
+    ];
+    for (idx, (title, content)) in distinct.iter().enumerate() {
+        insert_decision(
+            &conn,
+            &root,
+            title,
+            content,
+            "convention",
+            None,
+            Some(&format!("src/guide{idx}.ts")),
+            "manual",
+            0.9,
+            &format!("2026-02-0{}T00:00:00.000Z", idx + 1),
+        );
+    }
+
+    let wake_up = ok(&ctx, "get_wake_up", json!({}));
+    let conventions = wake_up["stable"]["conventions"].as_array().unwrap();
+    assert!(
+        (4..=5).contains(&conventions.len()),
+        "wake-up conventions must backfill past merged duplicates (got {}): {wake_up}",
+        conventions.len()
+    );
+    let rep = conventions
+        .iter()
+        .find(|c| c["dup_ids"].as_array().is_some())
+        .unwrap_or_else(|| panic!("duplicate representative missing: {conventions:?}"));
+    assert_eq!(rep["dup_ids"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        wake_up["dynamic"]["signals"]["duplicates_merged"],
+        json!(2),
+        "wake_up: {wake_up}"
+    );
+}
+
+fn set_recent(conn: &Connection, ids: &[i64], modifiers: &[String]) {
+    assert_eq!(ids.len(), modifiers.len());
+    for (id, modifier) in ids.iter().zip(modifiers) {
+        conn.execute(
+            "UPDATE decisions SET \
+             valid_from = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?), \
+             created_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?) \
+             WHERE id = ?",
+            params![modifier, modifier, id],
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn wake_up_in_progress_backfills_past_duplicate_page() {
+    let ctx = setup();
+    let _ = ok(&ctx, "get_decision_stats", json!({}));
+    let root = root_string(&ctx);
+    let conn = open_decisions(&ctx);
+    // Seven duplicate discovery rows fill most of the ten-row in-progress
+    // page; five distinct rows must still survive the merged take(5).
+    let mut dup_ids = Vec::new();
+    for _ in 0..7 {
+        dup_ids.push(insert_decision(
+            &conn,
+            &root,
+            "Recent discovery duplicate",
+            "Recent discovery duplicate content kept identical across copies.",
+            "discovery",
+            None,
+            Some("src/recent.ts"),
+            "manual",
+            0.9,
+            "2026-01-01T00:00:00.000Z",
+        ));
+    }
+    let dup_modifiers: Vec<String> = (0..7).map(|i| format!("-{} seconds", i * 10)).collect();
+    set_recent(&conn, &dup_ids, &dup_modifiers);
+    let mut distinct_ids = Vec::new();
+    for idx in 0..5 {
+        distinct_ids.push(insert_decision(
+            &conn,
+            &root,
+            &format!("Recent distinct discovery {}", idx),
+            &format!("Recent distinct discovery content number {idx} for paging."),
+            "discovery",
+            None,
+            Some(&format!("src/recent-{idx}.ts")),
+            "manual",
+            0.9,
+            "2026-01-01T00:00:00.000Z",
+        ));
+    }
+    let distinct_modifiers: Vec<String> = (0..5).map(|i| format!("-{} minutes", i + 5)).collect();
+    set_recent(&conn, &distinct_ids, &distinct_modifiers);
+
+    let wake_up = ok(&ctx, "get_wake_up", json!({}));
+    let in_progress = wake_up["dynamic"]["in_progress"].as_array().unwrap();
+    assert_eq!(
+        in_progress.len(),
+        5,
+        "in-progress pool must backfill past merged duplicates: {wake_up}"
+    );
+    let rep = in_progress
+        .iter()
+        .find(|d| d["id"] == json!(dup_ids[0]))
+        .unwrap_or_else(|| panic!("duplicate representative missing: {in_progress:?}"));
+    assert_eq!(rep["dup_ids"].as_array().unwrap().len(), 6, "rep: {rep}");
 }
