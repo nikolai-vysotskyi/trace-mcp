@@ -16,7 +16,7 @@ The integration metadata lives in [`integrations/orchestrator/`](https://github.
 
 - **Connectors are daemon-owned.** Trace-mcp never edits `~/.claude.json`, Codex config, `.mcp.json`, or Orchestrator's daemon store directly. Every change goes through `ao connector add|list|test|remove|enable|disable|import`.
 - **One key, every new session.** Registering the connector with key `trace` gives it to every new Orchestrator session (by default, all projects). Existing sessions keep the connectors they started with — start or restart a session after adding/changing a connector.
-- **Stable stdio command.** The connector runs `serve` through the version-independent trace-mcp launcher shim:
+- **Stable stdio command.** The connector runs `serve` through the version-independent trace-mcp launcher (the native `trace-mcp-launcher` binary when the install ships one, otherwise the shell/PowerShell shim):
 
   ```text
   ao connector add trace -- "$HOME/.trace/bin/trace" serve
@@ -259,7 +259,14 @@ Orchestrator uses the connector key (`trace`) as the MCP server name and documen
 
 ## TypeScript and Rust engines
 
-The connector command is always the stable launcher (`$TRACE_MCP_HOME/bin/trace`, default `~/.trace/bin/trace`) with argument `serve` — for both engines. The launcher shim resolves the engine at runtime, so there is no separate connector or argument change when switching engines. The Rust CLI accepts `serve` (its `--stdio` flag is optional for stdio).
+The connector command is always the stable launcher (`$TRACE_MCP_HOME/bin/trace`, default `~/.trace/bin/trace`) with argument `serve` — for both engines. The launcher (installed native `trace-mcp-launcher` binary, or the shell/PowerShell shim fallback) resolves the engine at runtime, so there is no separate connector or argument change when switching engines. The Rust CLI accepts `serve` (its `--stdio` flag is optional for stdio).
+
+What the launcher routes:
+
+- **Server invocations** — `serve`, `serve-http`, `--preset` forms (`--preset <name>`, `--preset=<name>`, `serve --preset …`) and no arguments — exec the Rust engine when the resolved engine is `rust`, or `auto` with a usable Rust binary; otherwise they exec `node dist/cli.js` exactly as the shim did. Plain `serve`/`--preset` invocations use the thin `dist/proxy.js` fast path when the daemon port (`TRACE_MCP_DAEMON_PORT`, default 3741) is already open.
+- **Non-server invocations** (`init`, `clients`, `daemon`, `status`, `upgrade`, `index`, …) always delegate to the TypeScript CLI.
+- **`launcher status` / `launcher path`** are handled inside the native launcher (the TypeScript CLI has no `launcher` command), so they work even when Node is missing or broken.
+- **Fallback** — `engine=rust` with no usable Rust binary falls back to the TypeScript engine and records the fallback in `~/.trace/launcher.log`; every routing decision is logged there. `trace launcher status --json` reports `native`/`kind` (native binary vs shell shim vs missing/foreign), the configured `engine`, and `effectiveEngine` (what a `serve` invocation would actually exec); `trace launcher path --json` prints the canonical paths.
 
 Engine selection precedence (mirrors `scripts/postinstall-control-plane.mjs` and the Rust launcher):
 
@@ -268,11 +275,12 @@ Engine selection precedence (mirrors `scripts/postinstall-control-plane.mjs` and
 3. persisted `TRACE_MCP_ENGINE` in `~/.trace/launcher.env` (default `auto` in packaging; launcher resolver defaults to `ts` when unset)
 4. default `ts`
 
-Rust binary resolution:
+Rust binary resolution (first usable executable wins):
 
 - `TRACE_MCP_RUST_BIN` — diagnostic/execution override, never persisted, wins when set.
-- `TRACE_MCP_RUST_CLI` (or `TRACE_RUST_CLI`) in `launcher.env`, written by packaging when the optional `@trace-mcp/cli-<target>/bin/trace-mcp` package (or bundled `bin/trace-mcp`) is present.
-- `trace-mcp verify`-style diagnostics in the Rust CLI report the resolved engine with `trace launcher status --json` when the installed build supports that command. Older TypeScript-only installs do not have `launcher status --json`; `scripts/orchestrator-verify.mjs` reads env + `launcher.env` and checks `TRACE_MCP_RUST_BIN`/`TRACE_MCP_RUST_CLI` itself.
+- `TRACE_MCP_RUST_CLI` (or `TRACE_RUST_CLI`) from the environment, then persisted in `launcher.env` — written by packaging when the optional `@trace-mcp/cli-<target>/bin/trace-mcp` package (or bundled `bin/trace-mcp`) is present.
+- Sibling of the running launcher (`bin/trace-mcp` next to `bin/trace`) and the optional-package / bundled payload layouts rooted at `launcher.env`'s CLI path. A candidate resolving to the launcher binary itself is ignored (no self-exec recursion).
+- `trace launcher status --json` reports the resolved `rustBin`, `native` (ownership sidecar match), `kind`, `installedVersion`, `engine` and `effectiveEngine`; `scripts/orchestrator-verify.mjs` also reads env + `launcher.env` and checks `TRACE_MCP_RUST_BIN`/`TRACE_MCP_RUST_CLI` itself for older TS-only installs that lack `launcher status`.
 
 ### Forcing or falling back engines in the connector
 
@@ -287,7 +295,7 @@ Rust binary resolution:
 
 Fallback cases:
 
-- **Rust requested but binary missing:** the connector still starts on TypeScript (launcher/verify reports `fallback: true`). Install the optional Rust package, point `TRACE_MCP_RUST_BIN`/`TRACE_MCP_RUST_CLI` at a binary, or run `connect --engine ts` to make the choice explicit.
+- **Rust requested but binary missing:** the connector still starts on TypeScript (launcher/verify reports `fallback: true`, and the native launcher logs the missing-binary fallback to `launcher.log`). Install the optional Rust package, point `TRACE_MCP_RUST_BIN`/`TRACE_MCP_RUST_CLI` at a binary, or run `connect --engine ts` to make the choice explicit.
 - **No stable launcher:** `scripts/orchestrator-connect.mjs` falls back to `TRACE_MCP_RUST_BIN`, a `launcher.env` Rust binary, or a `trace-mcp` executable on `PATH` (reported as `rust-fallback`/PATH). The desktop app compares against the launcher shim path, so it may report command drift until `trace-mcp init` restores the launcher; `verify` still tests the working command.
 - **Broken Node/TS runtime:** restore `trace-mcp init` or force the Rust engine (`--engine rust`, or `TRACE_MCP_ENGINE=rust`); the verify script checks the Rust binary exists before claiming the Rust engine is effective.
 

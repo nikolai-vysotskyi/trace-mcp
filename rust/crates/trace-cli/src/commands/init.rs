@@ -256,6 +256,81 @@ fn upgrade_existing_projects(paths: &Paths, dry_run: bool, steps: &mut Vec<Value
     }
 }
 
+fn launcher_install_step(paths: &Paths, dry_run: bool) -> Value {
+    use crate::clients::ClientEnv;
+    use crate::launcher::{self, Engine, SetupLauncherOpts};
+    use crate::launcher_route::{discover_node, discover_ts_cli, resolve_launcher_home};
+
+    let target = paths.launcher_bin_path.to_string_lossy().to_string();
+    if dry_run {
+        return json!({
+            "target": target,
+            "action": "skipped",
+            "detail": "Would install the stable launcher (native trace-mcp-launcher when available)",
+        });
+    }
+    let env = ClientEnv::from_process();
+    let exe = std::env::current_exe().ok();
+    let home = resolve_launcher_home(&env, exe.as_deref());
+    let env = env.with_var("TRACE_MCP_HOME", home.to_string_lossy().into_owned());
+    let node = discover_node(&env);
+    let cli = discover_ts_cli(&env, &home, node.as_deref());
+    let (Some(node), Some(cli)) = (node, cli) else {
+        return json!({
+            "target": target,
+            "action": "skipped",
+            "detail": "Launcher setup skipped: Node.js and the TypeScript CLI are needed for the TS fallback",
+        });
+    };
+    let existing = launcher::read_launcher_config(&env);
+    let native_available = launcher::find_native_launcher_binary(&env).is_some();
+    // Preserve a persisted engine choice (`ts` opt-out stays `ts`). A fresh
+    // install with the native launcher and a usable Rust binary defaults to
+    // `auto`, mirroring the npm postinstall selection.
+    let engine = existing
+        .parsed_engine()
+        .or_else(|| native_available.then_some(Engine::Auto));
+    let active = engine.is_some();
+    let rust_cli = existing
+        .rust_cli
+        .as_deref()
+        .map(PathBuf::from)
+        .or_else(|| exe.filter(|p| launcher::is_usable_binary(p)));
+    let rust_version = existing
+        .rust_version
+        .clone()
+        .or_else(|| active.then(|| env!("CARGO_PKG_VERSION").to_string()));
+    let opts = SetupLauncherOpts {
+        cli_path: cli,
+        node_path: node,
+        pkg_version: env!("CARGO_PKG_VERSION").to_string(),
+        dry_run: false,
+        force: false,
+        engine,
+        rust_cli: active.then_some(rust_cli).flatten(),
+        rust_version: active.then_some(rust_version).flatten(),
+        launcher_version: None,
+    };
+    match launcher::setup_launcher(&env, &opts) {
+        Ok(steps) => steps
+            .into_iter()
+            .next()
+            .and_then(|step| serde_json::to_value(step).ok())
+            .unwrap_or_else(|| {
+                json!({
+                    "target": target,
+                    "action": "skipped",
+                    "detail": "Launcher setup produced no steps",
+                })
+            }),
+        Err(err) => json!({
+            "target": target,
+            "action": "skipped",
+            "detail": format!("Launcher setup skipped: {err}"),
+        }),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn run(
     paths: &Paths,
@@ -291,12 +366,8 @@ pub fn run(
         }
     }
 
-    // 0. Stable launcher shim — packaging is WP-K.
-    steps.push(json!({
-        "target": paths.launcher_bin_path.to_string_lossy(),
-        "action": "skipped",
-        "detail": "Launcher packaging is not ported yet (WP-K)",
-    }));
+    // 0. Stable launcher — native when shipped, shell shim otherwise.
+    steps.push(launcher_install_step(paths, dry_run));
 
     // 1. MCP clients
     let selected_clients: Vec<String> = if skip_mcp_client {

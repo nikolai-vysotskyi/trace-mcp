@@ -177,6 +177,8 @@ const TRACE_MCP_HOME = (() => {
 const LOG_PATH = path.join(TRACE_MCP_HOME, 'postinstall.log');
 const LAUNCHER_DIR = path.join(TRACE_MCP_HOME, 'bin');
 const LAUNCHER_ENV_PATH = path.join(TRACE_MCP_HOME, 'launcher.env');
+/** Native launcher version (ownership sidecar `version`). Mirrors src/init/types.ts. */
+const NATIVE_LAUNCHER_VERSION = '0.7.0';
 const PKG_ROOTS_PATH = path.join(TRACE_MCP_HOME, 'pkg-roots');
 /** Keep in sync with src/init/launcher.ts::MAX_PKG_ROOTS. */
 const MAX_PKG_ROOTS = 10;
@@ -438,6 +440,38 @@ function resolveOptionalRustBinary(fallbackVersion, opts = {}) {
   return null;
 }
 
+function resolveOptionalLauncherBinary(opts = {}) {
+  const requireExecutable = opts.requireExecutable === true;
+  const override = (process.env.TRACE_MCP_LAUNCHER_BIN || '').trim();
+  if (override && usableRustBinary(override, requireExecutable)) return override;
+  const label = detectRustTargetLabel();
+  if (!label) return null;
+  const name = IS_WINDOWS ? 'trace-mcp-launcher.exe' : 'trace-mcp-launcher';
+  const candidates = [
+    path.join(path.dirname(PKG_ROOT), '@trace-mcp', `cli-${label}`, 'bin', name),
+    path.join(PKG_ROOT, 'node_modules', '@trace-mcp', `cli-${label}`, 'bin', name),
+    path.join(PKG_ROOT, 'bin', name),
+  ];
+  for (const candidate of candidates) {
+    if (usableRustBinary(candidate, requireExecutable)) return candidate;
+  }
+  return null;
+}
+
+/** `os-arch` label matching Rust `target_label` (no libc suffix). */
+function nativeTargetLabel() {
+  const arch = process.arch === 'arm64' ? 'arm64' : process.arch === 'x64' ? 'x64' : 'unknown';
+  const os =
+    process.platform === 'darwin'
+      ? 'darwin'
+      : process.platform === 'win32'
+        ? 'win32'
+        : process.platform === 'linux'
+          ? 'linux'
+          : 'other';
+  return `${os}-${arch}`;
+}
+
 function resolveEngineSelection(raw = readLauncherEnvRaw(), version = readPackageVersion()) {
   const configured = resolveConfiguredEngine(raw);
   if (configured.engine === 'ts') {
@@ -446,6 +480,7 @@ function resolveEngineSelection(raw = readLauncherEnvRaw(), version = readPackag
       engine: 'ts',
       source: configured.source,
       rust: null,
+      launcher: null,
       fallback: false,
     };
   }
@@ -462,25 +497,40 @@ function resolveEngineSelection(raw = readLauncherEnvRaw(), version = readPackag
       engine: 'ts',
       source: configured.source,
       rust: null,
+      launcher: null,
       fallback: true,
     };
   }
+  const launcher = resolveOptionalLauncherBinary({ requireExecutable });
   return {
     configured: configured.engine,
     engine: configured.engine,
     source: configured.source,
     rust,
+    launcher,
     fallback: false,
   };
 }
 
 function isNativeOwnedLauncher(destPath) {
   try {
-    const sidecarPath = path.join(path.dirname(destPath), '.trace-mcp-launcher.json');
+    const dir = path.dirname(destPath);
+    const sidecarPath = path.join(dir, '.trace-mcp-launcher.json');
     const sidecar = JSON.parse(fs.readFileSync(sidecarPath, 'utf-8'));
     if (sidecar?.kind !== 'trace-mcp-launcher' || typeof sidecar.sha256 !== 'string') return false;
-    const digest = createHash('sha256').update(fs.readFileSync(destPath)).digest('hex');
-    return digest === sidecar.sha256;
+    // On Windows the sidecar hashes `trace-mcp-launcher.exe` while the
+    // canonical file is the delegating `trace.cmd` beside it.
+    const candidates = [destPath];
+    if (IS_WINDOWS) candidates.unshift(path.join(dir, 'trace-mcp-launcher.exe'));
+    return candidates.some((candidate) => {
+      try {
+        return (
+          createHash('sha256').update(fs.readFileSync(candidate)).digest('hex') === sidecar.sha256
+        );
+      } catch {
+        return false;
+      }
+    });
   } catch {
     return false;
   }
@@ -505,6 +555,9 @@ function writeLauncherEnv(nodePath, cliPath, version, selection) {
     lines.push(`TRACE_MCP_ENGINE=${quoteEnvValue(resolved.engine)}`);
     lines.push(`TRACE_MCP_RUST_CLI=${quoteEnvValue(rustPath)}`);
     lines.push(`TRACE_MCP_RUST_VERSION=${quoteEnvValue(resolved.rust.version)}`);
+    if (resolved.launcher) {
+      lines.push(`TRACE_MCP_LAUNCHER_VERSION=${quoteEnvValue(NATIVE_LAUNCHER_VERSION)}`);
+    }
     log(
       'engine',
       `${resolved.engine} selected (source=${resolved.source}) rust_cli=${rustPath} version=${resolved.rust.version}`,
@@ -553,6 +606,92 @@ function recordPkgRoot(cliPath) {
 // `~/.trace-mcp/bin/`-legacy compat symlink, mirrors src/init/launcher.ts.
 const LEGACY_PRIMARY_DEST = IS_WINDOWS ? 'trace-mcp.cmd' : 'trace-mcp';
 
+function sha256HexFile(file) {
+  return createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+}
+
+function atomicCopyExecutable(src, dest) {
+  const rand = randomBytes(6).toString('hex');
+  const tmp = `${dest}.tmp.${process.pid}.${rand}`;
+  try {
+    fs.copyFileSync(src, tmp);
+    if (!IS_WINDOWS) fs.chmodSync(tmp, 0o755);
+    fs.renameSync(tmp, dest);
+  } catch (err) {
+    try {
+      fs.unlinkSync(tmp);
+    } catch {
+      /* nothing to clean up */
+    }
+    throw err;
+  }
+}
+
+function writeLauncherSidecar(binaryPath) {
+  const sidecar = {
+    schema: 1,
+    kind: 'trace-mcp-launcher',
+    version: NATIVE_LAUNCHER_VERSION,
+    target: nativeTargetLabel(),
+    sha256: sha256HexFile(binaryPath),
+    installedAt: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
+  };
+  const sidecarPath = path.join(LAUNCHER_DIR, '.trace-mcp-launcher.json');
+  const rand = randomBytes(6).toString('hex');
+  const tmp = `${sidecarPath}.tmp.${process.pid}.${rand}`;
+  try {
+    fs.writeFileSync(tmp, `${JSON.stringify(sidecar, null, 2)}\n`, { mode: 0o600 });
+    fs.renameSync(tmp, sidecarPath);
+  } catch (err) {
+    try {
+      fs.unlinkSync(tmp);
+    } catch {
+      /* nothing to clean up */
+    }
+    throw err;
+  }
+}
+
+/**
+ * Install the native `trace-mcp-launcher` binary at the canonical path and
+ * record its ownership sidecar. Upgrades over any launcher we own (shell
+ * shim or older native build); refuses to clobber a foreign file.
+ */
+function installNativeLauncher(src, destPath) {
+  const binaryDest = IS_WINDOWS ? path.join(LAUNCHER_DIR, 'trace-mcp-launcher.exe') : destPath;
+  if (fs.existsSync(destPath) && !isOwnedShim(destPath)) {
+    log('shim', `refusing to replace unowned launcher at ${destPath}`);
+    return false;
+  }
+  ensureDir(LAUNCHER_DIR);
+  atomicCopyExecutable(src, binaryDest);
+  if (IS_WINDOWS) {
+    const body = [
+      '@echo off',
+      `REM trace-mcp-launcher v${NATIVE_LAUNCHER_VERSION} compatibility shim — do not edit by hand.`,
+      'REM Delegates to the native trace-mcp-launcher.exe beside this file.',
+      `"${binaryDest}" %*`,
+      '',
+    ].join('\r\n');
+    const rand = randomBytes(6).toString('hex');
+    const tmp = `${destPath}.tmp.${process.pid}.${rand}`;
+    try {
+      fs.writeFileSync(tmp, body, { mode: 0o755 });
+      fs.renameSync(tmp, destPath);
+    } catch (err) {
+      try {
+        fs.unlinkSync(tmp);
+      } catch {
+        /* nothing to clean up */
+      }
+      throw err;
+    }
+  }
+  writeLauncherSidecar(binaryDest);
+  log('shim', `installed native launcher v${NATIVE_LAUNCHER_VERSION} at ${destPath}`);
+  return true;
+}
+
 function installLauncherShim(selection = resolveEngineSelection(readLauncherEnvRaw())) {
   // Windows ships .cmd + .ps1; POSIX a single bash script.
   const artifacts = IS_WINDOWS
@@ -563,6 +702,17 @@ function installLauncherShim(selection = resolveEngineSelection(readLauncherEnvR
     : [{ src: 'trace-mcp-launcher.sh', dest: 'trace' }];
 
   ensureDir(LAUNCHER_DIR);
+  const primaryDest = path.join(LAUNCHER_DIR, IS_WINDOWS ? 'trace.cmd' : 'trace');
+  if (selection.engine !== 'ts' && selection.rust) {
+    if (selection.launcher) {
+      if (installNativeLauncher(selection.launcher, primaryDest)) return;
+    } else if (isNativeOwnedLauncher(primaryDest)) {
+      // No native binary in this package (e.g. an older platform package):
+      // keep the verified native launcher already installed while active.
+      log('shim', `preserving native launcher at ${primaryDest}`);
+      return;
+    }
+  }
   for (const a of artifacts) {
     const srcPath = path.join(PKG_ROOT, 'hooks', a.src);
     if (!fs.existsSync(srcPath)) {
@@ -593,6 +743,7 @@ const LAUNCHER_HEADER_RE = /trace-mcp-launcher v[0-9]+\.[0-9]+\.[0-9]+/;
  * this path is not ours to load into memory whole.
  */
 function isOwnedShim(file) {
+  if (isNativeOwnedLauncher(file)) return true;
   try {
     const fd = fs.openSync(file, 'r');
     try {

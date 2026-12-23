@@ -144,6 +144,76 @@ describe('stageRustBinary', () => {
     }
   });
 
+  it('stages the native trace-mcp-launcher beside the engine when the binary is present', async () => {
+    const { stageRustBinary } = await stageServer();
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tm-rust-'));
+    try {
+      const src = path.join(root, 'trace-mcp-darwin-arm64');
+      const launcherSrc = path.join(root, 'trace-mcp-launcher');
+      fs.writeFileSync(src, 'rust-engine-bytes');
+      fs.writeFileSync(launcherSrc, 'native-launcher-bytes');
+      if (process.platform !== 'win32') {
+        fs.chmodSync(src, 0o755);
+        fs.chmodSync(launcherSrc, 0o755);
+      }
+      const payload = path.join(root, 'payload');
+      fs.mkdirSync(payload, { recursive: true });
+      const result = stageRustBinary(payload, {
+        targetOs: 'darwin',
+        targetArch: 'arm64',
+        version: '9.9.9-test',
+        rustBin: src,
+        rustBinariesDir: root,
+        repoRoot: root,
+      });
+      expect(result.staged).toBe(true);
+      const directLauncher = path.join(payload, 'bin', 'trace-mcp-launcher');
+      const pkgDir = path.join(payload, 'node_modules', '@trace-mcp', 'cli-darwin-arm64');
+      const pkgLauncher = path.join(pkgDir, 'bin', 'trace-mcp-launcher');
+      expect(readFileSync(directLauncher, 'utf8')).toBe('native-launcher-bytes');
+      expect(readFileSync(pkgLauncher, 'utf8')).toBe('native-launcher-bytes');
+      if (process.platform !== 'win32') {
+        expect(fs.statSync(directLauncher).mode & 0o111).not.toBe(0);
+        expect(fs.lstatSync(pkgLauncher).isSymbolicLink()).toBe(true);
+      }
+      const manifest = JSON.parse(readFileSync(path.join(pkgDir, 'package.json'), 'utf8'));
+      expect(manifest.files).toEqual(['bin/trace-mcp', 'bin/trace-mcp-launcher']);
+
+      // Without a launcher build, the package manifest lists only the engine.
+      const noLauncherRoot = path.join(root, 'no-launcher');
+      fs.mkdirSync(noLauncherRoot, { recursive: true });
+      const engineOnly = path.join(noLauncherRoot, 'trace-mcp');
+      fs.writeFileSync(engineOnly, 'rust-engine-bytes');
+      if (process.platform !== 'win32') fs.chmodSync(engineOnly, 0o755);
+      const noLauncherPayload = path.join(root, 'payload-no-launcher');
+      fs.mkdirSync(noLauncherPayload, { recursive: true });
+      stageRustBinary(noLauncherPayload, {
+        targetOs: 'darwin',
+        targetArch: 'arm64',
+        version: '9.9.9-test',
+        rustBin: engineOnly,
+        rustBinariesDir: path.join(root, 'absent'),
+        repoRoot: noLauncherRoot,
+      });
+      const manifestNoLauncher = JSON.parse(
+        readFileSync(
+          path.join(
+            noLauncherPayload,
+            'node_modules',
+            '@trace-mcp',
+            'cli-darwin-arm64',
+            'package.json',
+          ),
+          'utf8',
+        ),
+      );
+      expect(manifestNoLauncher.files).toEqual(['bin/trace-mcp']);
+      expect(fs.existsSync(path.join(noLauncherPayload, 'bin', 'trace-mcp-launcher'))).toBe(false);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('finds staged binaries under a rustBinariesDir and falls back safely when absent', async () => {
     const { stageRustBinary } = await stageServer();
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tm-rust-'));

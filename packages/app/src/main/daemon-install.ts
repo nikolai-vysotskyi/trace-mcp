@@ -29,7 +29,7 @@ import {
   type ExecFileException,
   type ExecFileOptions,
 } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
@@ -54,6 +54,11 @@ export { getLauncherDir };
 
 /** The wrapper that turns our own binary back into a Node runtime. */
 const RUNTIME_SHIM_NAME = IS_WINDOWS ? 'node-runtime.cmd' : 'node-runtime';
+
+/** Native launcher version recorded in the ownership sidecar. Mirrors src/init/types.ts. */
+const NATIVE_LAUNCHER_VERSION = '0.7.0';
+/** Native launcher binary name staged under `server/bin/`. */
+const NATIVE_LAUNCHER_NAME = IS_WINDOWS ? 'trace-mcp-launcher.exe' : 'trace-mcp-launcher';
 
 // ── pure decision layer ──────────────────────────────────────────────
 
@@ -225,12 +230,125 @@ function delegateLegacyShim(binDir: string): boolean {
 /** Header line every shim we ship carries. Mirrors src/init/launcher.ts. */
 const LAUNCHER_HEADER_RE = /trace-mcp-launcher v[0-9]+\.[0-9]+\.[0-9]+/;
 
+/** `os-arch` label recorded in the sidecar (matches Rust `target_label`). */
+function nativeTargetLabel(): string {
+  const arch = process.arch === 'arm64' ? 'arm64' : process.arch === 'x64' ? 'x64' : 'unknown';
+  const os = IS_WINDOWS ? 'win32' : IS_MAC ? 'darwin' : process.platform === 'linux' ? 'linux' : 'other';
+  return `${os}-${arch}`;
+}
+
+function sha256HexFile(file: string): string {
+  return createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+}
+
+/**
+ * True when `file` is the native launcher (or, on Windows, the delegating
+ * `trace.cmd` beside `trace-mcp-launcher.exe`) whose bytes match the
+ * ownership sidecar in the same directory.
+ */
+function isNativeLauncherFile(file: string): boolean {
+  try {
+    const dir = path.dirname(file);
+    const sidecar = JSON.parse(
+      fs.readFileSync(path.join(dir, '.trace-mcp-launcher.json'), 'utf-8'),
+    );
+    if (sidecar?.kind !== 'trace-mcp-launcher' || typeof sidecar.sha256 !== 'string') {
+      return false;
+    }
+    const candidates = [file];
+    if (IS_WINDOWS) candidates.unshift(path.join(dir, 'trace-mcp-launcher.exe'));
+    return candidates.some((candidate) => {
+      try {
+        return sha256HexFile(candidate) === sidecar.sha256;
+      } catch {
+        return false;
+      }
+    });
+  } catch {
+    return false;
+  }
+}
+
+function writeIfChangedBinary(dest: string, src: string, mode: number): boolean {
+  const next = fs.readFileSync(src);
+  try {
+    if (fs.readFileSync(dest).equals(next)) {
+      if (!IS_WINDOWS) fs.chmodSync(dest, mode);
+      return false;
+    }
+  } catch {
+    /* missing or unreadable — write it */
+  }
+  ensureDir(path.dirname(dest));
+  const tmp = `${dest}.tmp.${process.pid}.${randomBytes(6).toString('hex')}`;
+  fs.writeFileSync(tmp, next);
+  if (!IS_WINDOWS) fs.chmodSync(tmp, mode);
+  fs.renameSync(tmp, dest);
+  return true;
+}
+
+/**
+ * Install the native `trace-mcp-launcher` from the app payload at the
+ * canonical path, plus its ownership sidecar. Returns `'refused'` when a
+ * foreign (unowned) file already sits at the canonical path.
+ */
+function installNativePayloadLauncher(
+  src: string,
+  binDir: string,
+): 'installed' | 'current' | 'refused' {
+  const dest = path.join(binDir, SHIM_NAMES[0]);
+  const binaryDest = IS_WINDOWS ? path.join(binDir, 'trace-mcp-launcher.exe') : dest;
+  if (fs.existsSync(dest) && !isOwnedShim(dest)) {
+    return 'refused';
+  }
+  let changed = writeIfChangedBinary(binaryDest, src, 0o755);
+  if (IS_WINDOWS) {
+    const body = [
+      '@echo off',
+      `REM trace-mcp-launcher v${NATIVE_LAUNCHER_VERSION} compatibility shim — do not edit by hand.`,
+      'REM Delegates to the native trace-mcp-launcher.exe beside this file.',
+      `"${binaryDest}" %*`,
+      '',
+    ].join('\r\n');
+    changed = writeIfChanged(dest, body, 0o755) || changed;
+  }
+  const digest = sha256HexFile(binaryDest);
+  const sidecarPath = path.join(binDir, '.trace-mcp-launcher.json');
+  let currentSidecar: { sha256?: string; version?: string; target?: string } | null = null;
+  try {
+    currentSidecar = JSON.parse(fs.readFileSync(sidecarPath, 'utf-8'));
+  } catch {
+    /* missing or malformed — rewrite */
+  }
+  if (
+    currentSidecar?.sha256 !== digest ||
+    currentSidecar?.version !== NATIVE_LAUNCHER_VERSION ||
+    currentSidecar?.target !== nativeTargetLabel()
+  ) {
+    const sidecar = {
+      schema: 1,
+      kind: 'trace-mcp-launcher',
+      version: NATIVE_LAUNCHER_VERSION,
+      target: nativeTargetLabel(),
+      sha256: digest,
+      installedAt: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
+    };
+    ensureDir(binDir);
+    const tmp = `${sidecarPath}.tmp.${process.pid}.${randomBytes(6).toString('hex')}`;
+    fs.writeFileSync(tmp, `${JSON.stringify(sidecar, null, 2)}\n`, { mode: 0o600 });
+    fs.renameSync(tmp, sidecarPath);
+    changed = true;
+  }
+  return changed ? 'installed' : 'current';
+}
+
 /**
  * Bounded read, like the original in src/init/launcher.ts. `ensureDaemonInstalled`
  * runs on every app launch, so whatever a user has parked at this path must not
  * be loaded whole to answer a question about its first line.
  */
 function isOwnedShim(file: string): boolean {
+  if (isNativeLauncherFile(file)) return true;
   try {
     const fd = fs.openSync(file, 'r');
     try {
@@ -429,13 +547,25 @@ export function runtimeShimContent(execPath: string): string {
   ].join('\n');
 }
 
-export function launcherEnvContent(nodePath: string, cliPath: string, version: string): string {
+export interface LauncherEnvExtras {
+  engine?: string;
+  rustCli?: string;
+  rustVersion?: string;
+  launcherVersion?: string;
+}
+
+export function launcherEnvContent(
+  nodePath: string,
+  cliPath: string,
+  version: string,
+  extras: LauncherEnvExtras = {},
+): string {
   const quote = (v: string) => {
     if (v.includes('"')) throw new Error(`launcher config value contains a double quote: ${v}`);
     return `"${v}"`;
   };
   const cli = cliPath.replaceAll('\\', '/');
-  return [
+  const lines = [
     '# Managed by the trace-mcp app — do not edit by hand.',
     '# Rewritten whenever the app installs or repairs its bundled daemon.',
     '#',
@@ -453,8 +583,18 @@ export function launcherEnvContent(nodePath: string, cliPath: string, version: s
     `TRACE_MCP_NODE=${quote(nodePath)}`,
     `TRACE_MCP_CLI=${quote(cli)}`,
     `TRACE_MCP_VERSION=${quote(version)}`,
-    '',
-  ].join('\n');
+  ];
+  // Additive engine keys are written only when the payload actually shipped
+  // the native launcher (and its Rust engine); a payload without them keeps
+  // the legacy TS-only file byte-for-byte.
+  if (extras.engine) lines.push(`TRACE_MCP_ENGINE=${quote(extras.engine)}`);
+  if (extras.rustCli) lines.push(`TRACE_MCP_RUST_CLI=${quote(extras.rustCli.replaceAll('\\', '/'))}`);
+  if (extras.rustVersion) lines.push(`TRACE_MCP_RUST_VERSION=${quote(extras.rustVersion)}`);
+  if (extras.launcherVersion) {
+    lines.push(`TRACE_MCP_LAUNCHER_VERSION=${quote(extras.launcherVersion)}`);
+  }
+  lines.push('');
+  return lines.join('\n');
 }
 
 // ── cross-surface spawn lock (TRA-1607) ──────────────────────────────
@@ -739,25 +879,49 @@ export async function ensureDaemonInstalled(opts: EnsureOptions): Promise<Ensure
       const runtimeShim = path.join(binDir, RUNTIME_SHIM_NAME);
       changed = writeIfChanged(runtimeShim, runtimeShimContent(execPath), 0o755) || changed;
 
-      // The launcher shim itself ships in the payload's hooks/, so a DMG-only
-      // machine gets the same shim an npm install would have written — under
-      // the same name, SHIM_NAMES[0]. Writing the pre-TRA-611 name here instead
-      // gave the machine two real shim files fed by two installers: npm wrote
-      // `trace`, the app wrote `trace-mcp`, and the path MCP clients spawn
-      // advanced only when the app did. A launcher fix shipped through npm
-      // never reached it (TRA-1156).
-      const shimSources = IS_WINDOWS
-        ? [
-            ['trace-mcp-launcher.cmd', SHIM_NAMES[0]],
-            ['trace-mcp-launcher.ps1', 'trace-mcp-launcher.ps1'],
-          ]
-        : [['trace-mcp-launcher.sh', SHIM_NAMES[0]]];
-      for (const [src, dest] of shimSources) {
-        const from = path.join(serverDir, 'hooks', src);
-        changed = writeIfChanged(path.join(binDir, dest), fs.readFileSync(from, 'utf-8'), 0o755) || changed;
+      // Prefer the native launcher staged in the payload's bin/; the shell
+      // shim is only the fallback when this build did not ship one. The
+      // canonical name stays SHIM_NAMES[0] in both cases so npm, `init` and
+      // the app all feed one file instead of two that drift apart (TRA-1156).
+      const payloadLauncher = path.join(serverDir, 'bin', NATIVE_LAUNCHER_NAME);
+      const payloadRustBin = path.join(serverDir, 'bin', IS_WINDOWS ? 'trace-mcp.exe' : 'trace-mcp');
+      const hasPayloadLauncher =
+        isFile(payloadLauncher) && fs.statSync(payloadLauncher).size > 0;
+      let nativeResult: 'installed' | 'current' | 'refused' | null = null;
+      if (hasPayloadLauncher) {
+        nativeResult = installNativePayloadLauncher(payloadLauncher, binDir);
+        if (nativeResult === 'installed') changed = true;
+        if (nativeResult === 'refused') {
+          log(`launcher: refusing to replace unowned launcher at ${path.join(binDir, SHIM_NAMES[0])}`);
+        }
+      }
+      if (nativeResult === null) {
+        const shimSources = IS_WINDOWS
+          ? [
+              ['trace-mcp-launcher.cmd', SHIM_NAMES[0]],
+              ['trace-mcp-launcher.ps1', 'trace-mcp-launcher.ps1'],
+            ]
+          : [['trace-mcp-launcher.sh', SHIM_NAMES[0]]];
+        for (const [src, dest] of shimSources) {
+          const from = path.join(serverDir, 'hooks', src);
+          changed = writeIfChanged(path.join(binDir, dest), fs.readFileSync(from, 'utf-8'), 0o755) || changed;
+        }
       }
       changed = delegateLegacyShim(binDir) || changed;
 
+      const extras: LauncherEnvExtras =
+        nativeResult === 'installed' || nativeResult === 'current'
+          ? {
+              ...(isFile(payloadRustBin) && fs.statSync(payloadRustBin).size > 0
+                ? {
+                    engine: 'auto',
+                    rustCli: payloadRustBin,
+                    rustVersion: opts.appVersion,
+                  }
+                : {}),
+              launcherVersion: NATIVE_LAUNCHER_VERSION,
+            }
+          : {};
       changed =
         writeIfChanged(
           path.join(home, 'launcher.env'),
@@ -765,6 +929,7 @@ export async function ensureDaemonInstalled(opts: EnsureOptions): Promise<Ensure
             runtimeShim,
             path.join(serverDir, 'dist', 'cli.js'),
             opts.appVersion,
+            extras,
           ),
           0o600,
         ) || changed;

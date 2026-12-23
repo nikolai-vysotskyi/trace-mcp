@@ -663,22 +663,214 @@ pub fn write_launcher_ownership(
     Ok(ownership)
 }
 
+/// True for a binary whose SHA-256 matches our ownership sidecar (the native
+/// `trace-mcp-launcher`, or on Windows its companion `.exe` behind `trace.cmd`).
+pub fn is_native_owned_file(env: &ClientEnv, file: &Path) -> bool {
+    let Some(sidecar) = read_launcher_ownership(env) else {
+        return false;
+    };
+    if sidecar.kind != "trace-mcp-launcher" {
+        return false;
+    }
+    let mismatches = |path: &Path| {
+        sha256_file_hex(path)
+            .map(|digest| digest != sidecar.sha256)
+            .unwrap_or(true)
+    };
+    if !mismatches(file) {
+        return true;
+    }
+    if env.platform == Platform::Win32 {
+        let exe = launcher_dir(env).join("bin").join("trace-mcp-launcher.exe");
+        if !mismatches(&exe) {
+            return true;
+        }
+    }
+    false
+}
+
 /// True for a shim we wrote (header marker in first 256 bytes) OR a native
 /// launcher binary whose SHA-256 matches our ownership sidecar.
 pub fn is_owned_shim(env: &ClientEnv, file: &Path) -> bool {
+    if is_native_owned_file(env, file) {
+        return true;
+    }
     if let Ok(head) = read_head(file, 256) {
         if parse_launcher_header_version(&head).is_some() {
             return true;
         }
     }
-    if let Some(sidecar) = read_launcher_ownership(env) {
-        if sidecar.kind == "trace-mcp-launcher" {
-            if let Ok(digest) = sha256_file_hex(file) {
-                return digest == sidecar.sha256;
+    false
+}
+
+/// Filesystem-executable check for a candidate Rust binary or launcher.
+pub fn is_usable_binary(path: &Path) -> bool {
+    let Ok(meta) = fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() || meta.len() == 0 {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if meta.permissions().mode() & 0o111 == 0 {
+            return false;
+        }
+    }
+    true
+}
+
+/// Candidate Rust CLI binaries in engine-resolution precedence order:
+/// `TRACE_MCP_RUST_BIN` override, environment `TRACE_MCP_RUST_CLI`/`TRACE_RUST_CLI`,
+/// persisted `launcher.env` `rust_cli`, a sibling of the running launcher, and
+/// the npm optional-package / bundled payload layouts rooted at `launcher.env`'s
+/// TS CLI path (mirrors `resolveOptionalRustBinary` in postinstall).
+pub fn rust_bin_candidates(
+    env: &ClientEnv,
+    cfg: &LauncherConfig,
+    launcher_exe: Option<&Path>,
+) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    let mut push = |p: PathBuf| {
+        if !p.as_os_str().is_empty() && !out.iter().any(|existing| existing == &p) {
+            out.push(p);
+        }
+    };
+    for key in ["TRACE_MCP_RUST_BIN", "TRACE_MCP_RUST_CLI", "TRACE_RUST_CLI"] {
+        if let Some(value) = env.var(key).map(str::trim).filter(|v| !v.is_empty()) {
+            push(PathBuf::from(value));
+        }
+    }
+    if let Some(value) = cfg
+        .rust_cli
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
+        push(PathBuf::from(value));
+    }
+    let exe_name = if env.platform == Platform::Win32 {
+        "trace-mcp.exe"
+    } else {
+        "trace-mcp"
+    };
+    if let Some(exe) = launcher_exe {
+        if let Some(dir) = exe.parent() {
+            push(dir.join(exe_name));
+            if let Some(parent) = dir.parent() {
+                push(parent.join("bin").join(exe_name));
             }
         }
     }
-    false
+    let label = target_label(env.platform);
+    let pkg = format!("cli-{label}");
+    let mut push_layout = |root: &Path| {
+        push(root.join("bin").join(exe_name));
+        push(
+            root.join("node_modules")
+                .join("@trace-mcp")
+                .join(&pkg)
+                .join("bin")
+                .join(exe_name),
+        );
+        if let Some(parent) = root.parent() {
+            push(
+                parent
+                    .join("@trace-mcp")
+                    .join(&pkg)
+                    .join("bin")
+                    .join(exe_name),
+            );
+        }
+    };
+    let cli = cfg.cli();
+    if !cli.trim().is_empty() {
+        let cli_path = Path::new(cli.trim());
+        if let Some(pkg_root) = cli_path.parent().and_then(Path::parent) {
+            push_layout(pkg_root);
+        }
+    }
+    let home = launcher_dir(env);
+    push_layout(&home);
+    out
+}
+
+/// First usable Rust binary from [`rust_bin_candidates`].
+pub fn resolve_usable_rust_bin(
+    env: &ClientEnv,
+    cfg: &LauncherConfig,
+    launcher_exe: Option<&Path>,
+) -> Option<PathBuf> {
+    rust_bin_candidates(env, cfg, launcher_exe)
+        .into_iter()
+        .find(|candidate| is_usable_binary(candidate))
+}
+
+/// Locate a native launcher binary shipped next to the running CLI (or named
+/// by `TRACE_MCP_LAUNCHER_BIN`). `None` keeps the shell shim fallback.
+pub fn find_native_launcher_binary(env: &ClientEnv) -> Option<PathBuf> {
+    if let Some(value) = env
+        .var("TRACE_MCP_LAUNCHER_BIN")
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
+        let path = PathBuf::from(value);
+        return is_usable_binary(&path).then_some(path);
+    }
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    let name = if env.platform == Platform::Win32 {
+        "trace-mcp-launcher.exe"
+    } else {
+        "trace-mcp-launcher"
+    };
+    let sibling = dir.join(name);
+    if is_usable_binary(&sibling) && !same_file(&sibling, &exe) {
+        return Some(sibling);
+    }
+    let up = dir.parent()?.join("bin").join(name);
+    if is_usable_binary(&up) && !same_file(&up, &exe) {
+        return Some(up);
+    }
+    None
+}
+
+pub fn same_file(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    match (fs::canonicalize(a), fs::canonicalize(b)) {
+        (Ok(x), Ok(y)) => x == y,
+        _ => false,
+    }
+}
+
+/// UTC timestamp in `YYYY-MM-DDTHH:MM:SSZ` form without pulling in a date crate.
+pub fn now_iso8601() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    format_iso8601(secs)
+}
+
+pub fn format_iso8601(secs: u64) -> String {
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    let (hour, minute, second) = (rem / 3600, (rem % 3600) / 60, rem % 60);
+    // Howard Hinnant's civil-from-days algorithm (days since 1970-01-01).
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if month <= 2 { y + 1 } else { y };
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
 }
 
 // ---------------------------------------------------------------------------
@@ -1034,9 +1226,205 @@ pub fn install_legacy_bin_compat(env: &ClientEnv) {
     }
 }
 
-/// Install the shim at the canonical path (plus legacy compat). Skips when the
+/// Binary destination that backs the canonical launcher path.
+fn native_launcher_dest(env: &ClientEnv) -> PathBuf {
+    if env.platform == Platform::Win32 {
+        launcher_dir(env).join("bin").join("trace-mcp-launcher.exe")
+    } else {
+        launcher_path(env)
+    }
+}
+
+fn native_cmd_delegator(exe: &Path) -> String {
+    [
+        "@echo off".to_string(),
+        format!("REM trace-mcp-launcher v{NATIVE_LAUNCHER_VERSION} compatibility shim — do not edit by hand."),
+        "REM Delegates to the native trace-mcp-launcher.exe beside this file.".to_string(),
+        format!("\"{}\" %*", exe.to_string_lossy()),
+        String::new(),
+    ]
+    .join("\r\n")
+}
+
+fn atomic_copy_binary(dest: &Path, src: &Path) -> std::io::Result<()> {
+    use std::io::Write;
+    let bytes = fs::read(src)?;
+    if bytes.is_empty() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "empty launcher binary",
+        ));
+    }
+    let parent = dest.parent().unwrap_or_else(|| Path::new("."));
+    ensure_dir(parent, Some(0o700))?;
+    let tmp = dest.with_file_name(format!(
+        "{}.tmp.{}.{:x}",
+        dest.file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("trace-mcp-launcher"),
+        std::process::id(),
+        rand_suffix()
+    ));
+    let result = (|| -> std::io::Result<()> {
+        let mut opts = fs::OpenOptions::new();
+        opts.create_new(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o755);
+        }
+        let mut file = opts.open(&tmp)?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755));
+        }
+        fs::rename(&tmp, dest)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
+}
+
+/// Install the native `trace-mcp-launcher` at the canonical path and record
+/// its ownership sidecar (`schema: 1`, `kind: trace-mcp-launcher`, version
+/// `NATIVE_LAUNCHER_VERSION`, target, sha256, installedAt).
+///
+/// Replaces a launcher we own (including the v0.6.16 shell shim) and leaves
+/// foreign files untouched.
+pub fn install_native_launcher(
+    env: &ClientEnv,
+    src: &Path,
+    dry_run: bool,
+    force: bool,
+) -> InitStepResult {
+    let launcher = launcher_path(env);
+    let binary_dest = native_launcher_dest(env);
+    let display_target = launcher.to_string_lossy().to_string();
+    let installed_sidecar = read_launcher_ownership(env);
+    let installed_shim = read_installed_launcher_version(env);
+    let installed = installed_sidecar
+        .as_ref()
+        .map(|s| s.version.clone())
+        .or(installed_shim.clone());
+    let already_native = installed_sidecar
+        .as_ref()
+        .is_some_and(|s| s.kind == "trace-mcp-launcher" && s.version == NATIVE_LAUNCHER_VERSION)
+        && is_native_owned_file(env, &launcher)
+        && check_launcher_file(env, &launcher).status == LauncherPathStatus::Ok;
+    if already_native && !force {
+        if !dry_run {
+            install_legacy_bin_compat(env);
+        }
+        return InitStepResult::new(
+            display_target,
+            "already_configured",
+            Some(format!("launcher v{NATIVE_LAUNCHER_VERSION} (native)")),
+        );
+    }
+    if launcher.exists() && !is_owned_shim(env, &launcher) {
+        return InitStepResult::new(
+            display_target.clone(),
+            "skipped",
+            Some(format!(
+                "Refusing to replace unowned launcher at {display_target}"
+            )),
+        );
+    }
+    if dry_run {
+        return InitStepResult::new(
+            display_target,
+            if installed.is_some() {
+                "updated"
+            } else {
+                "created"
+            },
+            Some(match &installed {
+                Some(version) if version != NATIVE_LAUNCHER_VERSION => format!(
+                    "Would upgrade launcher v{version} → v{NATIVE_LAUNCHER_VERSION} (native)"
+                ),
+                Some(_) => format!("Would reinstall native launcher v{NATIVE_LAUNCHER_VERSION}"),
+                None => format!("Would install native launcher v{NATIVE_LAUNCHER_VERSION}"),
+            }),
+        );
+    }
+    let bin_dir = launcher.parent().unwrap_or_else(|| Path::new("."));
+    if let Err(err) = ensure_dir(bin_dir, Some(0o700)) {
+        return InitStepResult::new(display_target, "skipped", Some(format!("Error: {err}")));
+    }
+    if let Err(err) = atomic_copy_binary(&binary_dest, src) {
+        return InitStepResult::new(display_target, "skipped", Some(format!("Error: {err}")));
+    }
+    if env.platform == Platform::Win32 {
+        if let Err(err) = atomic_write_string(
+            &launcher,
+            &native_cmd_delegator(&binary_dest),
+            Some(0o755),
+            true,
+        ) {
+            return InitStepResult::new(display_target, "skipped", Some(format!("Error: {err}")));
+        }
+    }
+    let target = target_label(env.platform);
+    if let Err(err) = write_launcher_ownership(
+        env,
+        &binary_dest,
+        NATIVE_LAUNCHER_VERSION,
+        &target,
+        &now_iso8601(),
+    ) {
+        return InitStepResult::new(display_target, "skipped", Some(format!("Error: {err}")));
+    }
+    install_legacy_bin_compat(env);
+    InitStepResult::new(
+        display_target,
+        if installed.is_some() {
+            "updated"
+        } else {
+            "created"
+        },
+        Some(match &installed {
+            Some(version) if version != NATIVE_LAUNCHER_VERSION => {
+                format!("Upgraded launcher v{version} → v{NATIVE_LAUNCHER_VERSION} (native)")
+            }
+            Some(_) => format!("Reinstalled native launcher v{NATIVE_LAUNCHER_VERSION}"),
+            None => format!("Installed native launcher v{NATIVE_LAUNCHER_VERSION}"),
+        }),
+    )
+}
+
+/// Install the launcher at the canonical path (plus legacy compat). Uses the
+/// native `trace-mcp-launcher` when it ships beside the CLI / under
+/// `TRACE_MCP_LAUNCHER_BIN`; otherwise installs the shell shim. Skips when the
 /// installed version matches and the file is healthy.
 pub fn install_launcher(env: &ClientEnv, dry_run: bool, force: bool) -> InitStepResult {
+    if let Some(src) = find_native_launcher_binary(env) {
+        if !same_file(&src, &native_launcher_dest(env)) {
+            return install_native_launcher(env, &src, dry_run, force);
+        }
+    }
+    let launcher = launcher_path(env);
+    let native_current = read_launcher_ownership(env)
+        .is_some_and(|s| s.kind == "trace-mcp-launcher" && s.version == NATIVE_LAUNCHER_VERSION)
+        && is_native_owned_file(env, &launcher)
+        && check_launcher_file(env, &launcher).status == LauncherPathStatus::Ok;
+    if native_current {
+        if !dry_run {
+            install_legacy_bin_compat(env);
+        }
+        return InitStepResult::new(
+            launcher.to_string_lossy().to_string(),
+            "already_configured",
+            Some(format!("launcher v{NATIVE_LAUNCHER_VERSION} (native)")),
+        );
+    }
+    install_shim_launcher(env, dry_run, force)
+}
+
+fn install_shim_launcher(env: &ClientEnv, dry_run: bool, force: bool) -> InitStepResult {
     let dest = launcher_path(env);
     let dest_str = dest.to_string_lossy().to_string();
     let installed = read_installed_launcher_version(env);
@@ -1207,6 +1595,7 @@ pub fn setup_launcher(
             );
         }
     }
+    let native_available = find_native_launcher_binary(env).is_some();
     let mut steps = vec![install_launcher(env, opts.dry_run, opts.force)];
     let config_path = launcher_config_path(env);
     let target = config_path.to_string_lossy().to_string();
@@ -1266,6 +1655,7 @@ pub fn setup_launcher(
         launcher_version: opts
             .launcher_version
             .clone()
+            .or_else(|| native_available.then(|| NATIVE_LAUNCHER_VERSION.to_string()))
             .or_else(|| existing.launcher_version.clone()),
     };
 
@@ -1414,6 +1804,11 @@ pub struct LauncherHealth {
     pub installed_version: Option<String>,
     pub config: LauncherConfig,
     pub engine: Engine,
+    /// What a `serve` invocation would actually exec right now.
+    pub effective_engine: Engine,
+    /// `native`, `shim`, `missing`, `foreign`, or the broken check status.
+    pub kind: String,
+    pub native: bool,
     pub rust_bin: Option<String>,
     pub legacy_path: String,
     pub legacy_exists: bool,
@@ -1422,6 +1817,51 @@ pub struct LauncherHealth {
     pub stamp: Option<String>,
     pub version_drift: bool,
     pub version_drift_message: String,
+}
+
+/// Effective engine for a server invocation: `rust` when requested/auto with a
+/// usable Rust binary, otherwise `ts`.
+pub fn effective_engine_for_serve(
+    env: &ClientEnv,
+    cfg: &LauncherConfig,
+    launcher_exe: Option<&Path>,
+) -> Engine {
+    let requested = resolve_engine(env, cfg);
+    if requested == Engine::Ts {
+        return Engine::Ts;
+    }
+    let Some(bin) = resolve_usable_rust_bin(env, cfg, launcher_exe) else {
+        return Engine::Ts;
+    };
+    if launcher_exe.is_some_and(|exe| same_file(exe, &bin)) {
+        return Engine::Ts;
+    }
+    Engine::Rust
+}
+
+fn launcher_kind(
+    native: bool,
+    check: &LauncherPathCheck,
+    installed_shim: &Option<String>,
+) -> String {
+    if native {
+        return "native".to_string();
+    }
+    match check.status {
+        LauncherPathStatus::Missing => "missing".to_string(),
+        LauncherPathStatus::Foreign | LauncherPathStatus::UnmanagedBinary => "foreign".to_string(),
+        LauncherPathStatus::Ok => "shim".to_string(),
+        _ => {
+            if installed_shim.is_some() {
+                "shim".to_string()
+            } else {
+                serde_json::to_value(check.status)
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_string))
+                    .unwrap_or_else(|| "unknown".to_string())
+            }
+        }
+    }
 }
 
 pub fn launcher_health(env: &ClientEnv, installed_version: &str) -> LauncherHealth {
@@ -1438,23 +1878,111 @@ pub fn launcher_health(env: &ClientEnv, installed_version: &str) -> LauncherHeal
             .unwrap_or(false);
     let stamp = read_stamped_version(env);
     let drift = compute_version_drift(installed_version, stamp.clone());
+    let sidecar = read_launcher_ownership(env);
+    let native = is_native_owned_file(env, &launcher_path);
+    let installed_shim = read_installed_launcher_version(env);
+    let reported_installed = if native {
+        sidecar.as_ref().map(|s| s.version.clone())
+    } else {
+        installed_shim.clone()
+    };
+    let kind = launcher_kind(native, &check, &installed_shim);
+    let effective_engine = effective_engine_for_serve(env, &config, None);
     LauncherHealth {
         launcher_dir: path_string(&launcher_dir(env)),
         launcher_path: path_string(&launcher_path),
         config_path: path_string(&launcher_config_path(env)),
         check,
-        installed_version: read_installed_launcher_version(env),
+        installed_version: reported_installed,
         config: config.clone(),
         engine: resolve_engine(env, &config),
+        effective_engine,
+        kind,
+        native,
         rust_bin: resolve_rust_bin(env, &config).map(|p| p.to_string_lossy().to_string()),
         legacy_path: legacy_path.to_string_lossy().to_string(),
         legacy_exists,
         legacy_delegates,
-        sidecar: read_launcher_ownership(env),
+        sidecar,
         stamp,
         version_drift: drift.drift,
         version_drift_message: drift_message_without_newline(&drift),
     }
+}
+
+/// Render `trace launcher status` output (JSON or human text). Shared by the
+/// Rust CLI command and the native launcher's own `launcher status`.
+pub fn launcher_status_output(env: &ClientEnv, json: bool) -> String {
+    let health = launcher_health(env, env!("CARGO_PKG_VERSION"));
+    if json {
+        return serde_json::to_string_pretty(&health).unwrap_or_else(|_| "{}".to_string());
+    }
+    let mut out = String::new();
+    out.push_str(&format!("Launcher: {}\n", health.launcher_path));
+    out.push_str(&format!("Config:   {}\n", health.config_path));
+    out.push_str(&format!(
+        "Shim:     {:?} — {}\n",
+        health.check.status, health.check.detail
+    ));
+    out.push_str(&format!(
+        "Kind:     {} ({})\n",
+        health.kind,
+        if health.native { "native" } else { "shim" }
+    ));
+    out.push_str(&format!(
+        "Version:  {}\n",
+        health
+            .installed_version
+            .as_deref()
+            .unwrap_or("(not installed)")
+    ));
+    out.push_str(&format!("Engine:   {}\n", health.engine.as_str()));
+    out.push_str(&format!(
+        "Effective: {}\n",
+        health.effective_engine.as_str()
+    ));
+    if let Some(rust_bin) = &health.rust_bin {
+        out.push_str(&format!("Rust bin: {rust_bin}\n"));
+    }
+    out.push_str(&format!(
+        "Legacy:   {} ({})\n",
+        health.legacy_path,
+        if health.legacy_delegates {
+            "delegating"
+        } else if health.legacy_exists {
+            "present, not delegating"
+        } else {
+            "absent"
+        }
+    ));
+    out.push_str(&format!(
+        "Stamp:    {}\n",
+        health.stamp.as_deref().unwrap_or("(none)")
+    ));
+    if health.version_drift {
+        out.push_str(&format!("Drift:    {}\n", health.version_drift_message));
+    }
+    out
+}
+
+/// Render `trace launcher path` output (JSON or human text).
+pub fn launcher_path_output(env: &ClientEnv, json: bool) -> String {
+    let path = launcher_path(env);
+    let config = read_launcher_config(env);
+    if json {
+        let payload = serde_json::json!({
+            "launcherDir": env.launcher_dir().to_string_lossy(),
+            "launcherPath": path.to_string_lossy(),
+            "configPath": env.launcher_config_path().to_string_lossy(),
+            "config": config,
+        });
+        return serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".to_string());
+    }
+    format!(
+        "launcher: {}\nconfig:   {}\n",
+        path.to_string_lossy(),
+        env.launcher_config_path().to_string_lossy()
+    )
 }
 
 fn drift_message_without_newline(report: &VersionDriftReport) -> String {
@@ -2033,5 +2561,187 @@ mod tests {
             check_launcher_file(&env, &native).status,
             LauncherPathStatus::Ok
         );
+    }
+
+    #[cfg(unix)]
+    fn write_stub(path: &Path, body: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        fs::write(path, body).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn native_install_writes_binary_sidecar_and_upgrades_from_v0616_shim() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = trace_testkit::TempDir::new("launcher-native-install");
+        let env = ClientEnv::new(tmp.path(), tmp.path(), Platform::current());
+        // Start from the real shipped shim (v0.6.16).
+        let first = install_launcher(&env, false, false);
+        assert_eq!(first.action, "created");
+        let launcher = launcher_path(&env);
+        assert!(fs::read_to_string(&launcher)
+            .unwrap()
+            .contains(&format!("trace-mcp-launcher v{LAUNCHER_VERSION}")));
+        assert!(read_launcher_ownership(&env).is_none());
+
+        let stub = tmp.path().join("trace-mcp-launcher");
+        let bytes = b"\x7fELF-native-launcher-payload";
+        write_stub(&stub, "#!/bin/sh\nexit 0\n");
+        fs::write(&stub, bytes).unwrap();
+        fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+        let env_native = env
+            .clone()
+            .with_var("TRACE_MCP_LAUNCHER_BIN", stub.to_string_lossy().as_ref());
+
+        let upgraded = install_launcher(&env_native, false, false);
+        assert_eq!(upgraded.action, "updated", "detail={:?}", upgraded.detail);
+        assert!(upgraded.detail.unwrap().contains("0.7.0"));
+        assert_eq!(fs::read(&launcher).unwrap(), bytes);
+        assert_ne!(
+            fs::metadata(&launcher).unwrap().permissions().mode() & 0o777,
+            0
+        );
+        assert_eq!(
+            check_launcher_file(&env_native, &launcher).status,
+            LauncherPathStatus::Ok
+        );
+        assert!(is_owned_shim(&env_native, &launcher));
+        assert!(is_native_owned_file(&env_native, &launcher));
+
+        let sidecar = read_launcher_ownership(&env_native).expect("ownership sidecar written");
+        assert_eq!(sidecar.schema, 1);
+        assert_eq!(sidecar.kind, "trace-mcp-launcher");
+        assert_eq!(sidecar.version, NATIVE_LAUNCHER_VERSION);
+        assert_eq!(sidecar.target, target_label(Platform::current()));
+        assert_eq!(sidecar.sha256, sha256_file_hex(&launcher).unwrap());
+        assert!(sidecar.installed_at.ends_with('Z'));
+        let sidecar_path = sidecar_path(&env_native);
+        assert_eq!(
+            fs::metadata(&sidecar_path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+
+        let health = launcher_health(&env_native, "3.48.1");
+        assert!(health.native);
+        assert_eq!(health.kind, "native");
+        assert_eq!(
+            health.installed_version.as_deref(),
+            Some(NATIVE_LAUNCHER_VERSION)
+        );
+        assert_eq!(health.check.status, LauncherPathStatus::Ok);
+
+        let again = install_launcher(&env_native, false, false);
+        assert_eq!(again.action, "already_configured");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn native_install_refuses_to_replace_foreign_launcher() {
+        let tmp = trace_testkit::TempDir::new("launcher-native-foreign");
+        let env = ClientEnv::new(tmp.path(), tmp.path(), Platform::current());
+        let launcher = launcher_path(&env);
+        fs::create_dir_all(launcher.parent().unwrap()).unwrap();
+        fs::write(&launcher, "#!/bin/sh\necho user wrapper\n").unwrap();
+        let stub = tmp.path().join("trace-mcp-launcher");
+        write_stub(&stub, "#!/bin/sh\nexit 0\n");
+        let step = install_native_launcher(&env, &stub, false, false);
+        assert_eq!(step.action, "skipped");
+        assert!(step
+            .detail
+            .unwrap()
+            .contains("Refusing to replace unowned launcher"));
+        assert_eq!(
+            fs::read_to_string(&launcher).unwrap(),
+            "#!/bin/sh\necho user wrapper\n"
+        );
+        assert!(read_launcher_ownership(&env).is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn usable_rust_bin_precedence_and_layouts() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = trace_testkit::TempDir::new("launcher-rust-bin");
+        let env = ClientEnv::new(tmp.path(), tmp.path(), Platform::current());
+        let label = target_label(Platform::current());
+        // Bundled payload layout: <pkgroot>/bin/trace-mcp next to dist/cli.js.
+        let payload = tmp.path().join("payload");
+        let bundled = payload.join("bin").join("trace-mcp");
+        write_stub(&bundled, "#!/bin/sh\nexit 0\n");
+        let cfg = LauncherConfig {
+            cli: Some(
+                payload
+                    .join("dist")
+                    .join("cli.js")
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_usable_rust_bin(&env, &cfg, None),
+            Some(bundled.clone())
+        );
+
+        // Optional package layout beside the trace-mcp package.
+        let pkg_bin = tmp
+            .path()
+            .join("node_modules")
+            .join("@trace-mcp")
+            .join(format!("cli-{label}"))
+            .join("bin")
+            .join("trace-mcp");
+        write_stub(&pkg_bin, "#!/bin/sh\nexit 0\n");
+        let cfg_core = LauncherConfig {
+            cli: Some(
+                tmp.path()
+                    .join("node_modules")
+                    .join("trace-mcp")
+                    .join("dist")
+                    .join("cli.js")
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
+            ..Default::default()
+        };
+        // First candidate is the explicit cfg.rust_cli, then the package layout.
+        let explicit = tmp.path().join("explicit-rust");
+        write_stub(&explicit, "#!/bin/sh\nexit 0\n");
+        let cfg_explicit = LauncherConfig {
+            rust_cli: Some(explicit.to_string_lossy().into_owned()),
+            ..cfg_core.clone()
+        };
+        assert_eq!(
+            resolve_usable_rust_bin(&env, &cfg_explicit, None),
+            Some(explicit.clone())
+        );
+        assert_eq!(
+            resolve_usable_rust_bin(&env, &cfg_core, None),
+            Some(pkg_bin)
+        );
+        // TRACE_MCP_RUST_BIN override wins over cfg.rust_cli.
+        let override_bin = tmp.path().join("env-rust");
+        write_stub(&override_bin, "#!/bin/sh\nexit 0\n");
+        let env_override = env.clone().with_var(
+            "TRACE_MCP_RUST_BIN",
+            override_bin.to_string_lossy().as_ref(),
+        );
+        assert_eq!(
+            resolve_usable_rust_bin(&env_override, &cfg_explicit, None),
+            Some(override_bin)
+        );
+        // Non-executable binary is ignored.
+        let nonexec = tmp.path().join("noexec-rust");
+        fs::write(&nonexec, "#!/bin/sh\n").unwrap();
+        fs::set_permissions(&nonexec, fs::Permissions::from_mode(0o644)).unwrap();
+        let cfg_nonexec = LauncherConfig {
+            rust_cli: Some(nonexec.to_string_lossy().into_owned()),
+            ..Default::default()
+        };
+        assert_eq!(resolve_usable_rust_bin(&env, &cfg_nonexec, None), None);
     }
 }
