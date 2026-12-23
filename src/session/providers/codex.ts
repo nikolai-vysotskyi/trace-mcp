@@ -293,6 +293,7 @@ export class CodexSessionProvider implements SessionProvider {
           cacheCreateTokens: 0,
         },
         toolCallCount,
+        client: PROVIDER_ID,
       },
       toolCalls: [],
       toolResults: new Map(),
