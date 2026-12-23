@@ -166,6 +166,22 @@ fn worktree_api_and_branch_index_serving() {
         "up-to-date branch copy is not stale: {outline}"
     );
 
+    let text_hits = tool_call(
+        &daemon,
+        &session,
+        "search_text",
+        json!({"query": "branchOnly"}),
+    );
+    let text_hits_text = text_hits.to_string();
+    assert!(
+        text_hits_text.contains("src/app.ts"),
+        "search_text should be served from the branch copy: {text_hits_text}"
+    );
+    assert!(
+        text_hits.get("stale_on_branch").is_none(),
+        "up-to-date branch copy search is not stale: {text_hits}"
+    );
+
     let health = tool_call(&daemon, &session, "get_index_health", json!({}));
     assert_eq!(
         health["worktree"]["served_from"], "branch_index",
@@ -428,6 +444,24 @@ fn worktree_canonical_fallback_marks_stale_when_delta_too_large() {
             .as_str()
             .is_some_and(|s| s.contains("changed on this branch"))),
         "expected stale warning: {outline}"
+    );
+
+    // Canonical fallback enrichment covers every index-scope tool (search_text
+    // is not in the original 34-tool subset).
+    let search = tool_call(
+        &daemon,
+        &session,
+        "search_text",
+        json!({"query": "Greeter"}),
+    );
+    let search_text = search.to_string();
+    assert!(
+        search_text.contains("stale_on_branch"),
+        "fallback search_text must be flagged stale: {search}"
+    );
+    assert!(
+        search_text.contains("changed on this branch"),
+        "fallback search_text must carry the stale warning: {search}"
     );
 
     // No branch copy was built; REST reports canonical serving.
