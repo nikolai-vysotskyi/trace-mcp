@@ -47,6 +47,7 @@ pub(crate) fn route(state: &Arc<State>, request: HttpRequest, writer: &mut TcpSt
         }
         ("POST", "/api/projects/reindex") => Some(handle_reindex(state, &request)),
         ("POST", "/api/projects/reindex-file") => Some(handle_reindex_file(state, &request)),
+        ("GET" | "DELETE", "/api/projects/worktree") => Some(handle_worktree(state, &request)),
         ("GET", "/api/clients") => Some(handle_list_clients(state)),
         ("POST", "/api/clients") => Some(handle_register_client(state, &request)),
         ("PATCH", "/api/clients") => Some(handle_update_client(state, &request)),
@@ -59,6 +60,60 @@ pub(crate) fn route(state: &Arc<State>, request: HttpRequest, writer: &mut TcpSt
     };
     let response = response.unwrap_or_else(|| HttpResponse::empty(404));
     let _ = http::write_response(writer, &response);
+}
+
+// ── /api/projects/worktree ───────────────────────────────────────────────
+
+fn handle_worktree(state: &Arc<State>, request: &HttpRequest) -> HttpResponse {
+    use crate::worktree_delta::{resolve_worktree_link, summarize_worktree_delta, worktree_delta};
+    let project = request
+        .query_param("project")
+        .filter(|value| !value.is_empty());
+    if request.method == "DELETE" {
+        let Some(worktree_root) = project.filter(|value| Path::new(value).is_absolute()) else {
+            return HttpResponse::json(
+                400,
+                &json!({"error": "Missing or relative ?project= query param"}),
+            );
+        };
+        let dropped = state.worktree_index.drop_worktree(worktree_root);
+        return HttpResponse::json(200, &json!({"dropped": dropped}));
+    }
+    let Some(worktree_root) = project else {
+        return HttpResponse::json(400, &json!({"error": "Missing ?project= query param"}));
+    };
+    let Some(link) = resolve_worktree_link(worktree_root, None) else {
+        return HttpResponse::json(200, &json!({"is_linked_worktree": false}));
+    };
+    let registered = state.runtime_by_root(&link.canonical_root).is_some()
+        || state.registry.root_for(&link.canonical_root).is_some()
+        || state.registry.contains(&link.canonical_root);
+    if !registered {
+        let name = basename(&link.canonical_root);
+        return HttpResponse::json(
+            404,
+            &json!({
+                "error": format!(
+                    "Canonical checkout \"{name}\" isn't registered with this daemon."
+                )
+            }),
+        );
+    }
+    let Some(delta) = worktree_delta(&link) else {
+        return HttpResponse::json(
+            503,
+            &json!({"error": "git could not compute the worktree delta"}),
+        );
+    };
+    let info = state.worktree_index.describe(&link);
+    HttpResponse::json(
+        200,
+        &summarize_worktree_delta(
+            &delta,
+            crate::worktree_delta::WORKTREE_DELTA_SUMMARY_LIMIT,
+            info.as_ref(),
+        ),
+    )
 }
 
 fn basename(root: &str) -> String {
@@ -827,6 +882,39 @@ fn handle_reindex_file(state: &Arc<State>, request: &HttpRequest) -> HttpRespons
             json!({"error": "project is stopping", "retryAfterSec": 5}),
             5,
         );
+    }
+
+    // A linked worktree that is not a project of its own: the edit belongs in
+    // that worktree's branch index, never in the canonical DB (TRA-2032).
+    if state.runtime_by_root(project).is_none() && state.registry.root_for(project).is_none() {
+        if let Some(found) = crate::worktree_delta::find_linked_worktree(Path::new(project)) {
+            let canonical_db = state
+                .registry
+                .db_path_for(&found.main_root)
+                .unwrap_or_else(|| state.default_db_path(&found.main_root));
+            match state
+                .worktree_index
+                .reindex_file(project, raw_path, &canonical_db)
+            {
+                crate::worktree_index::ReindexResult::NotOurs => {}
+                crate::worktree_index::ReindexResult::Bad { status, error } => {
+                    return HttpResponse::json(status, &json!({"error": error}));
+                }
+                crate::worktree_index::ReindexResult::Ok { no_copy: None, .. } => {
+                    return HttpResponse::empty(204)
+                }
+                crate::worktree_index::ReindexResult::Ok {
+                    rel_path,
+                    no_copy: Some(reason),
+                    ..
+                } => {
+                    return HttpResponse::json(
+                        202,
+                        &json!({"status": "no_copy", "reason": reason, "path": rel_path}),
+                    )
+                }
+            }
+        }
     }
 
     let Some(runtime) = state.runtime_by_root(project) else {

@@ -177,9 +177,43 @@ pub fn index_repository(options: &IndexOptions) -> Result<IndexReport> {
         )?;
     }
     run_web_integrations_if_needed(&store, &root, &mut report, !had_pending, None)?;
+    stamp_git_freshness(&store, &root);
 
     report.duration_ms = started.elapsed().as_millis() as u64;
     Ok(report)
+}
+
+/// Best-effort `index_head_sha` / `indexed_at_ms` stamp (mirrors TS
+/// `readGitHeadSha`: safe env, 40-hex validation, silently skipped off-git).
+fn stamp_git_freshness(store: &Store, root: &Path) {
+    let sha = std::process::Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .current_dir(root)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env(
+            "GIT_CONFIG_GLOBAL",
+            if cfg!(windows) { "NUL" } else { "/dev/null" },
+        )
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+        .filter(|sha| {
+            sha.len() == 40
+                && sha
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        });
+    if let Some(sha) = sha {
+        let _ = store.set_repo_metadata("index_head_sha", &sha);
+    }
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let _ = store.set_repo_metadata("indexed_at_ms", &now_ms.to_string());
 }
 
 /// Incremental dirty-set indexing: process only the supplied paths (absolute
@@ -271,6 +305,7 @@ pub fn index_paths<P: AsRef<str>>(options: &IndexOptions, paths: &[P]) -> Result
         !had_pending,
         Some(requested.as_slice()),
     )?;
+    stamp_git_freshness(&store, &root);
 
     report.duration_ms = started.elapsed().as_millis() as u64;
     Ok(report)

@@ -882,6 +882,12 @@ pub fn run_serve_http(
     lifecycle::log_previous_exit(&paths);
 
     let mut config = trace_daemon::DaemonConfig::new(paths.home.clone());
+    let raw_config = super::config::load_global_config_raw(&paths);
+    let env_worktree = std::env::var("TRACE_MCP_WORKTREE_INDEX").ok();
+    config.worktree_index = trace_daemon::worktree_index::resolve_worktree_index_settings(
+        raw_config.get("worktree_index"),
+        env_worktree.as_deref(),
+    );
     config.host = host.to_string();
     config.port = port;
     config.allow_remote = allow_remote;

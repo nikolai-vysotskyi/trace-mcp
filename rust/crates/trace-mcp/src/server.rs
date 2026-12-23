@@ -259,6 +259,20 @@ impl Server {
         self.registry.call(&self.ctx, name, &args)
     }
 
+    /// Whether `name` is callable on this session's `tools/call` surface
+    /// (preset/include gating, loaded via `load_tools`, never excluded).
+    pub fn is_tool_callable(&self, name: &str) -> bool {
+        let session = self.lock_session();
+        self.is_callable(&session, name)
+    }
+
+    /// Whether `name` is explicitly excluded by `tools.exclude` config
+    /// (the hard restriction batch dispatch also honors).
+    pub fn is_tool_excluded(&self, name: &str) -> bool {
+        let session = self.lock_session();
+        session.options.exclude.iter().any(|tool| tool == name)
+    }
+
     /// Drain server-initiated notifications queued since the last call
     /// (e.g. `notifications/tools/list_changed` after `load_tools`).
     pub fn take_notifications(&self) -> Vec<Value> {

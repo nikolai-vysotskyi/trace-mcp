@@ -559,11 +559,28 @@ fn handle_mcp_post(state: &Arc<State>, request: &HttpRequest) -> HttpResponse {
             return invalid_request_response();
         }
         let mut response_json = Vec::new();
-        let has_response = with_text_buf(|text_buf| {
-            let server = session.server.lock().unwrap_or_else(|e| e.into_inner());
-            server.write_message_response(&parsed, &mut response_json, text_buf)
-        });
-        if has_response && parsed.get("method").and_then(Value::as_str) == Some("tools/call") {
+        let mut branch_answered = false;
+        if let Some(route) = &session.worktree_route {
+            if let Some(routed) =
+                try_worktree_call(state, &session, &parsed, route, &session.canonical_db)
+            {
+                response_json = routed;
+                branch_answered = true;
+            }
+        }
+        if !branch_answered {
+            let has_response = with_text_buf(|text_buf| {
+                let server = session.server.lock().unwrap_or_else(|e| e.into_inner());
+                server.write_message_response(&parsed, &mut response_json, text_buf)
+            });
+            if !has_response {
+                return HttpResponse::empty(202);
+            }
+            if let Some(route) = &session.worktree_route {
+                enrich_canonical_response(state, &parsed, route, &mut response_json);
+            }
+        }
+        if parsed.get("method").and_then(Value::as_str) == Some("tools/call") {
             let success = serde_json::from_slice::<Value>(&response_json)
                 .map(|value| {
                     value.get("error").is_none()
@@ -576,11 +593,7 @@ fn handle_mcp_post(state: &Arc<State>, request: &HttpRequest) -> HttpResponse {
                 .unwrap_or(false);
             state.record_tool_call(&session.project_root, success);
         }
-        return if has_response {
-            mcp_success_response_wire(response_json, request, None)
-        } else {
-            HttpResponse::empty(202)
-        };
+        return mcp_success_response_wire(response_json, request, None);
     }
 
     // No session id: only POST initialize opens a new session; everything else
@@ -740,19 +753,29 @@ fn create_session_response(
         return HttpResponse::json(503, &json!({"error": "project is stopping"}));
     }
     let modes = parse_session_modes(&request.query);
-    let session = create_session(state, runtime.root.clone(), server, modes);
+    let session = create_session(
+        state,
+        runtime.root.clone(),
+        runtime.db_path.clone(),
+        server,
+        modes,
+    );
     mcp_success_response_wire(initialize_response_json, request, Some(&session.id))
 }
 
 fn create_session(
     state: &Arc<State>,
     project_root: String,
+    canonical_db: std::path::PathBuf,
     server: Server,
     modes: SessionModeHints,
 ) -> Arc<Session> {
     let session_id = uuid_v4();
     let client_id = uuid_v4();
     let created_ms = now_ms();
+    let worktree_route = state
+        .worktree_index
+        .route_for(&project_root, modes.worktree.as_deref());
     let session = Arc::new(Session {
         id: session_id,
         project_root: project_root.clone(),
@@ -761,6 +784,8 @@ fn create_session(
         full_surface: modes.full_surface,
         preset: modes.preset,
         worktree: modes.worktree,
+        worktree_route,
+        canonical_db,
         last_seen_ms: AtomicU64::new(created_ms),
     });
     state.session_insert(Arc::clone(&session));
@@ -781,6 +806,423 @@ fn create_session(
     state.poke_activity(Some(&project_root));
     state.sync_sentinel_sessions(&project_root);
     session
+}
+
+/// Index-scope tools served from the branch-index copy (TS `INDEX_SCOPE`).
+const WORKTREE_INDEX_SCOPE: &[&str] = &[
+    "apply_codemod",
+    "apply_move",
+    "apply_rename",
+    "assess_change_risk",
+    "audit_config",
+    "change_signature",
+    "check_architecture",
+    "check_claudemd_drift",
+    "check_duplication",
+    "check_edit_safe",
+    "check_quality_gates",
+    "check_rename",
+    "compare_branches",
+    "detect_antipatterns",
+    "detect_ast_clones",
+    "detect_communities",
+    "detect_drift",
+    "diff_graph_snapshots",
+    "embed_repo",
+    "export_graph",
+    "export_security_context",
+    "extract_function",
+    "find_usages",
+    "generate_docs",
+    "generate_insights_report",
+    "generate_sbom",
+    "get_api_surface",
+    "get_artifacts",
+    "get_call_graph",
+    "get_change_impact",
+    "get_changed_symbols",
+    "get_circular_imports",
+    "get_co_changes",
+    "get_code_owners",
+    "get_communities",
+    "get_community",
+    "get_complexity_report",
+    "get_complexity_trend",
+    "get_context_bundle",
+    "get_control_flow",
+    "get_coupling",
+    "get_coupling_trend",
+    "get_cross_domain_deps",
+    "get_cross_workspace_impact",
+    "get_dataflow",
+    "get_dead_code",
+    "get_dependency_diagram",
+    "get_diagnostics",
+    "get_domain_context",
+    "get_domain_map",
+    "get_edge_bottlenecks",
+    "get_env_vars",
+    "get_file_health_timeline",
+    "get_git_churn",
+    "get_graph_timeline",
+    "get_health_trends",
+    "get_implementations",
+    "get_import_graph",
+    "get_index_health",
+    "get_minimal_context",
+    "get_outline",
+    "get_package_deps",
+    "get_pagerank",
+    "get_plugin_registry",
+    "get_project_health",
+    "get_project_map",
+    "get_refactor_candidates",
+    "get_related_symbols",
+    "get_risk_hotspots",
+    "get_suggested_questions",
+    "get_surprises",
+    "get_symbol",
+    "get_symbol_complexity_trend",
+    "get_symbol_owners",
+    "get_task_context",
+    "get_tech_debt",
+    "get_tests_for",
+    "get_type_hierarchy",
+    "get_untested_symbols",
+    "get_workspace_map",
+    "graph_query",
+    "list_graph_snapshots",
+    "pack_context",
+    "plan_batch_change",
+    "plan_refactoring",
+    "predict_bugs",
+    "query_by_intent",
+    "refresh_co_changes",
+    "register_edit",
+    "reindex",
+    "remove_dead_code",
+    "repair_index",
+    "scan_code_smells",
+    "scan_security",
+    "search",
+    "search_text",
+    "self_audit",
+    "snapshot_graph",
+    "taint_analysis",
+    "traverse_graph",
+    "verify_docs",
+    "verify_index",
+    "visualize_graph",
+];
+
+fn is_index_scope_tool(name: &str) -> bool {
+    WORKTREE_INDEX_SCOPE.contains(&name)
+}
+
+fn tool_response_bytes(id: &Value, payload: &Value, is_error: bool) -> Vec<u8> {
+    let text = serde_json::to_string(payload).unwrap_or_else(|_| "{}".to_string());
+    serde_json::to_vec(&json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "result": {
+            "content": [{"type": "text", "text": text}],
+            "isError": is_error
+        }
+    }))
+    .unwrap_or_default()
+}
+
+fn tool_error_response_bytes(id: &Value, err: &trace_core::TraceError) -> Vec<u8> {
+    tool_response_bytes(
+        id,
+        &json!({"error": {"code": err.code(), "message": err.to_string()}}),
+        true,
+    )
+}
+
+fn session_can_call(session: &Session, name: &str) -> bool {
+    let server = session.server.lock().unwrap_or_else(|e| e.into_inner());
+    server.is_tool_callable(name)
+}
+
+/// Try to answer a `tools/call` from the linked worktree's branch index.
+/// Runs before the canonical server so routed requests never execute twice
+/// (and write tools touch only the branch copy). Returns None when the
+/// canonical server must answer instead: not ready, unknown tool on the copy,
+/// or a session-gated/non-index-scope request.
+fn try_worktree_call(
+    state: &Arc<State>,
+    session: &Session,
+    parsed: &Value,
+    route: &crate::worktree_delta::WorktreeLink,
+    canonical_db: &Path,
+) -> Option<Vec<u8>> {
+    if parsed.get("method").and_then(Value::as_str) != Some("tools/call") {
+        return None;
+    }
+    let id = parsed.get("id")?;
+    let params = parsed.get("params")?;
+    let name = params.get("name").and_then(Value::as_str)?;
+    let args = params
+        .get("arguments")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    if !args.is_object() && !args.is_null() {
+        return None;
+    }
+    if name == "batch" {
+        return try_worktree_batch(state, session, id, &args, route, canonical_db);
+    }
+    if !is_index_scope_tool(name) || !session_can_call(session, name) {
+        return None;
+    }
+    match state
+        .worktree_index
+        .run_tool(route, canonical_db, name, &args)
+    {
+        crate::worktree_index::BranchCallResult::Served {
+            result: Ok(mut payload),
+            pending_after,
+            delta,
+            info,
+            ..
+        } => {
+            if let Some(pd) = &pending_after {
+                crate::worktree_delta::flag_stale_payload(&mut payload, pd, true);
+            }
+            if name == "get_index_health" {
+                if let (Some(delta), Some(obj)) = (delta.as_ref(), payload.as_object_mut()) {
+                    obj.insert(
+                        "worktree".into(),
+                        crate::worktree_delta::summarize_worktree_delta(
+                            delta,
+                            crate::worktree_delta::WORKTREE_DELTA_SUMMARY_LIMIT,
+                            Some(&info),
+                        ),
+                    );
+                }
+            }
+            Some(tool_response_bytes(id, &payload, false))
+        }
+        crate::worktree_index::BranchCallResult::Served {
+            result: Err(err), ..
+        } => Some(tool_error_response_bytes(id, &err)),
+        _ => None,
+    }
+}
+
+/// Serve an all-index-scope `batch` from the branch copy, one gated sub-call
+/// at a time (exactly like the canonical batch surface: preset-deferred tools
+/// are dispatchable, `tools.exclude` stays a hard restriction).
+fn try_worktree_batch(
+    state: &Arc<State>,
+    session: &Session,
+    id: &Value,
+    args: &Value,
+    route: &crate::worktree_delta::WorktreeLink,
+    canonical_db: &Path,
+) -> Option<Vec<u8>> {
+    let calls = args.get("calls").and_then(Value::as_array)?;
+    if calls.is_empty() || calls.len() > 10 {
+        return None;
+    }
+    for call in calls {
+        let obj = call.as_object()?;
+        let tool = obj.get("tool").and_then(Value::as_str)?;
+        if tool.is_empty() || !is_index_scope_tool(tool) {
+            return None;
+        }
+        match obj.get("args") {
+            None | Some(Value::Null) | Some(Value::Object(_)) => {}
+            Some(_) => return None,
+        }
+    }
+    let excluded_flags: Vec<bool> = {
+        let server = session.server.lock().unwrap_or_else(|e| e.into_inner());
+        calls
+            .iter()
+            .map(|call| {
+                call.get("tool")
+                    .and_then(Value::as_str)
+                    .is_some_and(|tool| server.is_tool_excluded(tool))
+            })
+            .collect()
+    };
+    let mut results: Vec<Value> = Vec::with_capacity(calls.len());
+    for (call, excluded) in calls.iter().zip(excluded_flags) {
+        let tool = call.get("tool").and_then(Value::as_str).unwrap_or("");
+        if excluded {
+            results.push(json!({
+                "tool": tool,
+                "error": format!("Tool \"{tool}\" is excluded by config")
+            }));
+            continue;
+        }
+        let call_args = match call.get("args") {
+            Some(value @ Value::Object(_)) => value.clone(),
+            _ => json!({}),
+        };
+        match state
+            .worktree_index
+            .run_tool(route, canonical_db, tool, &call_args)
+        {
+            crate::worktree_index::BranchCallResult::Served {
+                result: Ok(mut payload),
+                pending_after,
+                delta,
+                info,
+                ..
+            } => {
+                if let Some(pd) = &pending_after {
+                    crate::worktree_delta::flag_stale_payload(&mut payload, pd, true);
+                }
+                if tool == "get_index_health" {
+                    if let (Some(delta), Some(obj)) = (delta.as_ref(), payload.as_object_mut()) {
+                        obj.insert(
+                            "worktree".into(),
+                            crate::worktree_delta::summarize_worktree_delta(
+                                delta,
+                                crate::worktree_delta::WORKTREE_DELTA_SUMMARY_LIMIT,
+                                Some(&info),
+                            ),
+                        );
+                    }
+                }
+                results.push(json!({"tool": tool, "result": payload}));
+            }
+            crate::worktree_index::BranchCallResult::Served {
+                result: Err(err), ..
+            } => {
+                results.push(json!({"tool": tool, "error": err.to_string()}));
+            }
+            crate::worktree_index::BranchCallResult::UnknownTool => {
+                results.push(json!({"tool": tool, "error": format!("Unknown tool: {tool}")}));
+            }
+            crate::worktree_index::BranchCallResult::NotReady => return None,
+        }
+    }
+    let total = results.len();
+    let payload = json!({"batch_results": results, "total": total});
+    Some(tool_response_bytes(id, &payload, false))
+}
+
+/// Enrich a canonical-server tool response for a worktree session: mark delta
+/// files `stale_on_branch` (+ `_warnings`) and describe the delta on
+/// `get_index_health`.
+fn enrich_canonical_response(
+    state: &Arc<State>,
+    parsed: &Value,
+    route: &crate::worktree_delta::WorktreeLink,
+    response_json: &mut Vec<u8>,
+) {
+    if parsed.get("method").and_then(Value::as_str) != Some("tools/call") {
+        return;
+    }
+    let Some(params) = parsed.get("params") else {
+        return;
+    };
+    let Some(name) = params.get("name").and_then(Value::as_str) else {
+        return;
+    };
+    let is_batch = name == "batch";
+    if is_batch {
+        let Some(calls) = params.pointer("/arguments/calls").and_then(Value::as_array) else {
+            return;
+        };
+        if !calls.iter().any(|call| {
+            call.get("tool")
+                .and_then(Value::as_str)
+                .is_some_and(is_index_scope_tool)
+        }) {
+            return;
+        }
+    } else if !is_index_scope_tool(name) {
+        return;
+    }
+    let Ok(mut resp) = serde_json::from_slice::<Value>(response_json) else {
+        return;
+    };
+    if resp
+        .pointer("/result/isError")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        return;
+    }
+    let Some(text) = resp
+        .pointer("/result/content/0/text")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+    else {
+        return;
+    };
+    let Ok(mut payload) = serde_json::from_str::<Value>(&text) else {
+        return;
+    };
+    if !payload.is_object() {
+        return;
+    }
+    let Some(delta) = crate::worktree_delta::worktree_delta(route)
+        .or_else(|| state.worktree_index.last_delta(route))
+    else {
+        return;
+    };
+    if is_batch {
+        if let Some(items) = payload
+            .get_mut("batch_results")
+            .and_then(Value::as_array_mut)
+        {
+            for item in items {
+                let tool = item
+                    .get("tool")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let Some(result) = item.get_mut("result") else {
+                    continue;
+                };
+                if !is_index_scope_tool(&tool) || !result.is_object() {
+                    continue;
+                }
+                if tool == "get_index_health" {
+                    if let Some(obj) = result.as_object_mut() {
+                        obj.insert(
+                            "worktree".into(),
+                            crate::worktree_delta::summarize_worktree_delta(
+                                &delta,
+                                crate::worktree_delta::WORKTREE_DELTA_SUMMARY_LIMIT,
+                                None,
+                            ),
+                        );
+                    }
+                }
+                crate::worktree_delta::flag_stale_payload(result, &delta, false);
+            }
+        }
+    } else {
+        if name == "get_index_health" {
+            if let Some(obj) = payload.as_object_mut() {
+                obj.insert(
+                    "worktree".into(),
+                    crate::worktree_delta::summarize_worktree_delta(
+                        &delta,
+                        crate::worktree_delta::WORKTREE_DELTA_SUMMARY_LIMIT,
+                        None,
+                    ),
+                );
+            }
+        }
+        crate::worktree_delta::flag_stale_payload(&mut payload, &delta, false);
+    }
+    let Ok(text) = serde_json::to_string(&payload) else {
+        return;
+    };
+    if let Some(slot) = resp.pointer_mut("/result/content/0/text") {
+        *slot = Value::String(text);
+    }
+    if let Ok(bytes) = serde_json::to_vec(&resp) {
+        *response_json = bytes;
+    }
 }
 
 fn handle_mcp_get(state: &Arc<State>, request: &HttpRequest, writer: &mut TcpStream) {
