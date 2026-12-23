@@ -179,7 +179,8 @@ fn call_call_project_tool(_ctx: &ToolContext, args: &Value) -> Result<Value> {
         .find(|e| trace_core::normalize_abs(std::path::Path::new(&e.root)) == resolved_root)
     else {
         let list = if registered_roots.is_empty() {
-            "(none — run list_projects to inspect the registry, then register the project)".to_string()
+            "(none — run list_projects to inspect the registry, then register the project)"
+                .to_string()
         } else {
             registered_roots.join(", ")
         };
@@ -220,11 +221,7 @@ fn call_call_project_tool(_ctx: &ToolContext, args: &Value) -> Result<Value> {
         } else {
             format!(
                 " Closest registered tools: {}.",
-                close
-                    .iter()
-                    .map(|(_, n)| *n)
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                close.iter().map(|(_, n)| *n).collect::<Vec<_>>().join(", ")
             )
         };
         return Err(TraceError::NotFound(format!(
@@ -262,9 +259,7 @@ fn edit_distance(a: &str, b: &str) -> usize {
         cur[0] = i + 1;
         for (j, cb) in b.iter().enumerate() {
             let cost = usize::from(ca != cb);
-            cur[j + 1] = (prev[j + 1] + 1)
-                .min(cur[j] + 1)
-                .min(prev[j] + cost);
+            cur[j + 1] = (prev[j + 1] + 1).min(cur[j] + 1).min(prev[j] + cost);
         }
         std::mem::swap(&mut prev, &mut cur);
     }

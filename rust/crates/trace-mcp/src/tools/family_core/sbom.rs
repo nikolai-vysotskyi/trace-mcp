@@ -120,7 +120,11 @@ fn parse_npm(root: &Path, include_dev: bool, include_transitive: bool) -> Vec<Co
                 if key.is_empty() {
                     continue;
                 }
-                let name = key.rsplit("node_modules/").next().unwrap_or(key).to_string();
+                let name = key
+                    .rsplit("node_modules/")
+                    .next()
+                    .unwrap_or(key)
+                    .to_string();
                 if name.is_empty() {
                     continue;
                 }

@@ -455,7 +455,7 @@ fn round2(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
 }
 
-const GIT_CHURN_METHODOLOGY: &str = r#"{"algorithm":"git_log_file_stats","signals":["commit count per file from git log --follow","unique author count per file","first-seen and last-modified timestamps"],"confidence_formula":"high — derived directly from git history, which is ground truth for change frequency. Volatility buckets: stable (≤1 commit/week), active (≤3), volatile (>3).","limitations":["requires git history; returns empty on non-git repos","file renames tracked via --follow but may break on complex rename chains","binary files counted but not semantically meaningful"]}"#;
+const GIT_CHURN_METHODOLOGY: &str = r#"{"algorithm":"git_log_file_stats","signals":["commit count per file from git log --name-only","unique author count per file","first-seen and last-modified timestamps"],"confidence_formula":"high — derived directly from git history, which is ground truth for change frequency. Volatility buckets: stable (≤1 commit/week), active (≤3), volatile (>3).","limitations":["requires git history; returns empty on non-git repos","file renames are not followed (git log runs without --follow) and may split history","binary files counted but not semantically meaningful"]}"#;
 
 const HOTSPOT_METHODOLOGY: &str = r#"{"algorithm":"tornhill_complexity_churn_hotspots","signals":["complexity: max cyclomatic complexity among symbols in the file","churn: number of git commits touching the file in the analysis window"],"confidence_formula":"score = max_cyclomatic × log(1 + commits). assessment buckets the score (≤3=low, ≤10=medium, >10=high). confidence_level counts signals that fired strongly (complexity > 10, commits > 5): 0=low, 1=medium, 2=multi_signal.","limitations":["heuristic triage ranking, not a validated risk metric — calibration (scripts/calibrate-health-metrics.mjs) shows churn correlates only moderately (Spearman ~0.3) with where bugs are later fixed","requires git history; falls back to complexity-only ranking when git is unavailable","max-per-file complexity is dominated by the single hottest function","analysis window is fixed by sinceDays — files outside the window are ignored","rename detection follows git defaults; aggressive renames may split history"]}"#;
 
@@ -484,6 +484,8 @@ fn call_get_git_churn(ctx: &ToolContext, args: &Value) -> Result<Value> {
     if !is_git_repo(&ctx.project_root) {
         return Ok(json!({
             "message": "No git history available or no matching files",
+            "results": [],
+            "total": 0,
             "_methodology": methodology_from(GIT_CHURN_METHODOLOGY),
             "recommendations": [
                 "get_git_churn needs git history — initialise a repository or use get_complexity_report for complexity-only triage."
@@ -539,6 +541,8 @@ fn call_get_git_churn(ctx: &ToolContext, args: &Value) -> Result<Value> {
         };
         return Ok(json!({
             "message": "No git history available or no matching files",
+            "results": [],
+            "total": 0,
             "_methodology": methodology_from(GIT_CHURN_METHODOLOGY),
             "recommendations": [hint],
         }));
@@ -730,6 +734,8 @@ fn call_get_risk_hotspots(ctx: &ToolContext, args: &Value) -> Result<Value> {
             "message".into(),
             json!("No hotspots found (no complex files with git churn)"),
         );
+        payload.insert("hotspots".into(), json!([]));
+        payload.insert("total".into(), json!(0));
         payload.insert("_methodology".into(), methodology_from(HOTSPOT_METHODOLOGY));
         if !warnings.is_empty() {
             payload.insert("_warnings".into(), json!(warnings));
@@ -1098,7 +1104,12 @@ fn call_get_artifacts(ctx: &ToolContext, args: &Value) -> Result<Value> {
         }
     }
     if truncated {
-        Ok(json!({ "artifacts": artifacts, "summary": summary, "truncated": true }))
+        Ok(json!({
+            "artifacts": artifacts,
+            "summary": summary,
+            "truncated": true,
+            "total_matching": total_matched,
+        }))
     } else {
         Ok(json!({ "artifacts": artifacts, "summary": summary }))
     }
@@ -1495,7 +1506,9 @@ fn call_get_complexity_report(ctx: &ToolContext, args: &Value) -> Result<Value> 
         );
         let total_matching: i64 = match &file_path {
             Some(path) => conn
-                .query_row(&count_sql, rusqlite::params![threshold, path], |row| row.get(0))
+                .query_row(&count_sql, rusqlite::params![threshold, path], |row| {
+                    row.get(0)
+                })
                 .unwrap_or(total as i64),
             None => conn
                 .query_row(&count_sql, rusqlite::params![threshold], |row| row.get(0))

@@ -954,7 +954,8 @@ fn call_repair_index(ctx: &ToolContext, args: &Value) -> Result<Value> {
                     "Dropped vector store ({affected} embeddings discarded). Semantic embeddings are unavailable in this build; search/get_outline continue on FTS/BM25."
                 )
             } else {
-                "No vector store tables present — nothing to drop (FTS/BM25 search is unaffected).".to_string()
+                "No vector store tables present — nothing to drop (FTS/BM25 search is unaffected)."
+                    .to_string()
             };
             Ok(json!({
                 "mode": "drop-vec",
@@ -1497,9 +1498,9 @@ fn call_get_minimal_context(ctx: &ToolContext, args: &Value) -> Result<Value> {
 
     let mut community_total = 0usize;
     let mut community_top: Vec<Value> = Vec::new();
-    if let Ok(mut stmt) =
-        conn.prepare("SELECT label, file_count, cohesion FROM communities ORDER BY file_count DESC, label ASC")
-    {
+    if let Ok(mut stmt) = conn.prepare(
+        "SELECT label, file_count, cohesion FROM communities ORDER BY file_count DESC, label ASC",
+    ) {
         if let Ok(rows) = stmt.query_map([], |row| {
             Ok((
                 row.get::<_, Option<String>>(0)?,
@@ -1917,9 +1918,8 @@ fn call_get_env_vars(ctx: &ToolContext, args: &Value) -> Result<Value> {
         }
         if let Some(f) = &file {
             let norm = f.trim_start_matches("./").trim_start_matches('/');
-            let matches = file_path == *f
-                || file_path == norm
-                || file_path.ends_with(&format!("/{norm}"));
+            let matches =
+                file_path == *f || file_path == norm || file_path.ends_with(&format!("/{norm}"));
             if !matches {
                 continue;
             }
