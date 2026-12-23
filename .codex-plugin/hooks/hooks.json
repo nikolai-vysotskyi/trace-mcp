@@ -1,5 +1,5 @@
 {
-  "description": "trace-mcp guard hook: blocks Bash exploration on source trees in favor of trace-mcp tools. Codex has no PreCompact-equivalent event, so the Claude Code plugin's pre-compact snapshot hook is not ported here (see .claude-plugin/hooks/hooks.json).",
+  "description": "trace-mcp Codex hooks: the PreToolUse Bash guard routes source-tree shell exploration to trace-mcp tools; SessionStart injects a compact routing/lean-context contract; UserPromptSubmit injects matching decision memory and resets the guard navigation gates; SessionEnd removes per-session guard state. Codex 0.179.0 also has PreCompact/PostCompact events, but their command output schema has no additionalContext channel, so the Claude Code plugin's snapshot hook is not ported.",
   "hooks": {
     "PreToolUse": [
       {
@@ -7,7 +7,37 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${PLUGIN_ROOT}/../hooks/trace-mcp-guard.sh\""
+            "command": "bash \"${PLUGIN_ROOT}/hooks/trace-mcp-guard.sh\""
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${PLUGIN_ROOT}/hooks/trace-mcp-session-start.sh\""
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${PLUGIN_ROOT}/hooks/trace-mcp-user-prompt-submit.sh\""
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${PLUGIN_ROOT}/hooks/trace-mcp-session-end.sh\""
           }
         ]
       }
