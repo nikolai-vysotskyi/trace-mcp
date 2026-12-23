@@ -1933,10 +1933,10 @@ function realPathLoose(p: string): string {
   return missing.length > 0 ? path.join(base, ...missing) : base;
 }
 
-/** True when `child` equals `parent` or lies below it. */
+/** True when `child` lies strictly below `parent` (equality does not count). */
 function isWithin(child: string, parent: string): boolean {
   const rel = path.relative(parent, child);
-  return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+  return rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
 }
 
 /** True when `dir` holds a manifest.json written by this capture script. */
@@ -1957,24 +1957,26 @@ function hasCaptureManifest(dir: string): boolean {
 
 /**
  * Refuse `--out` targets that the write step would destructively replace
- * (rmSync recursive) unless they are recognisably ours. Allowed targets:
- * anything inside the committed fixtures output dir, anything inside the OS
- * temp dir, a path that does not exist yet (nothing to delete), or an existing
- * directory carrying this script's `manifest.json` sentinel. A mistyped
- * `--out .`, `--out ~` or `--out /` aborts before anything is captured or
- * removed.
+ * (rmSync recursive) unless they are recognisably ours. Allowed targets: the
+ * committed fixtures output dir itself or anything strictly below it, anything
+ * strictly below the OS temp dir (never the temp dir itself — that would wipe
+ * every temp file), a path that does not exist yet (nothing to delete), or an
+ * existing directory carrying this script's `manifest.json` sentinel. A
+ * mistyped `--out .`, `--out ~`, `--out /` or `--out $TMPDIR` aborts before
+ * anything is captured or removed.
  */
 function assertSafeOutDir(out: string): void {
   const target = realPathLoose(out);
-  if (isWithin(target, realPathLoose(DEFAULT_OUT))) return;
+  const defaultOut = realPathLoose(DEFAULT_OUT);
+  if (target === defaultOut || isWithin(target, defaultOut)) return;
   if (isWithin(target, realPathLoose(os.tmpdir()))) return;
   if (!fs.existsSync(target)) return;
   if (fs.statSync(target).isDirectory() && hasCaptureManifest(target)) return;
   throw new Error(
-    `Refusing to replace --out ${out}: only a directory inside ${DEFAULT_OUT}, under the OS ` +
-      `temp dir (${os.tmpdir()}), a path that does not exist yet, or a previous capture ` +
-      `directory identified by its "${SCHEMA}" manifest.json may be replaced. Choose a ` +
-      'dedicated output directory.',
+    `Refusing to replace --out ${out}: only ${DEFAULT_OUT} (or a directory inside it), a ` +
+      `directory strictly inside the OS temp dir (${os.tmpdir()}), a path that does not exist ` +
+      `yet, or a previous capture directory identified by its "${SCHEMA}" manifest.json may ` +
+      'be replaced. Choose a dedicated output directory.',
   );
 }
 
