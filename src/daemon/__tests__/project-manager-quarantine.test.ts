@@ -7,6 +7,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { removeTmpDir, tmpRootOutsideTaskDir } from '../../../tests/test-utils.js';
 import { PROJECT_LOCAL_DIRNAME } from '../../shared/paths.js';
+import type { TraceMcpConfig } from '../../config.js';
 
 vi.mock('../../indexer/pipeline.js', () => {
   class FakeIndexingPipeline {
@@ -162,6 +163,38 @@ describe('ProjectManager quarantine wiring', () => {
     await pm.removeProject(root, { keepDbFiles: false });
     expect(getProject(root)).toBeNull();
     expect(getQuarantineStore().contains(root)).toBe(false);
+  });
+
+  it('enforceProjectLimits reads the current config instead of a stale snapshot', async () => {
+    const { ProjectManager } = await import('../project-manager.js');
+    const { getQuarantineStore } = await import('../quarantine.js');
+    const { loadConfig } = await import('../../config.js');
+
+    // package.json + 3 source files = 4 visible files.
+    const root = makeProject(tmpProjects, 'limit-reload', ['a.ts', 'b.ts', 'c.ts']);
+    const projectConfigPath = path.join(root, PROJECT_LOCAL_DIRNAME, '.config.json');
+    fs.mkdirSync(path.dirname(projectConfigPath), { recursive: true });
+
+    // A stale add-time snapshot under an old, lower limit (would breach).
+    const loaded = await loadConfig(root);
+    const stale = {
+      ...(loaded.isOk() ? loaded.value : {}),
+      security: { ...(loaded.isOk() ? loaded.value.security : {}), max_files: 1 },
+    } as unknown as TraceMcpConfig;
+
+    // Raising the limit in the project config is picked up even though the
+    // caller still passes the stale snapshot.
+    fs.writeFileSync(projectConfigPath, JSON.stringify({ security: { max_files: 6 } }));
+    const pm = new ProjectManager();
+    pmRef = pm;
+    expect(await pm.enforceProjectLimits(root, stale)).toBeNull();
+    expect(getQuarantineStore().get(root)).toBeUndefined();
+
+    // A lowered limit in the current config is used too (3 vs the stale 1).
+    fs.writeFileSync(projectConfigPath, JSON.stringify({ security: { max_files: 2 } }));
+    const breach = await pm.enforceProjectLimits(root, stale);
+    expect(breach).toMatchObject({ kind: 'files', limit: 2 });
+    expect(getQuarantineStore().get(root)?.reason).toBe('oversized');
   });
 
   it('explicit setupProject() clears a persisted quarantine entry', async () => {

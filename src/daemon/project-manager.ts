@@ -409,7 +409,19 @@ export class ProjectManager {
     root: string,
     config: TraceMcpConfig | null | undefined,
   ): Promise<LimitBreach | null> {
-    const check = await checkProjectLimits(root, config);
+    // Re-read the current config rather than trusting a snapshot: the watcher
+    // rescan and explicit reindex pass `managed.config` loaded at add time, so
+    // a user who raised `security.max_files` in `.config.json` to recover from
+    // a quarantine would otherwise still be judged against the old limit.
+    // Fall back to the caller's config if the reload fails.
+    let effective = config;
+    try {
+      const fresh = await loadConfig(root);
+      if (fresh.isOk()) effective = fresh.value;
+    } catch {
+      /* keep the caller's config */
+    }
+    const check = await checkProjectLimits(root, effective);
     if (!check.breach) return null;
     logger.warn(
       {
