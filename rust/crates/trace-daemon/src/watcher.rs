@@ -656,8 +656,8 @@ impl StormBreaker {
 
 // ── Adaptive poll cadence ────────────────────────────────────────────────
 
-/// Scale the configured poll cadence by the scanned file count and the last
-/// walk duration.
+/// Scale the configured poll cadence by the scanned file count and the
+/// representative walk duration.
 ///
 /// Small trees keep the configured base interval (1 s by default). Larger
 /// trees scale by [`POLL_INTERVAL_TIERS`] (`5x` around 25k files, `20x` above
@@ -678,6 +678,38 @@ pub fn adaptive_poll_interval_ms(
     let by_duration = last_walk_ms.saturating_mul(WALK_DURATION_POLL_FACTOR);
     let cap = MAX_ADAPTIVE_POLL_INTERVAL_MS.max(base_interval_ms);
     by_count.max(by_duration).min(cap).max(base_interval_ms)
+}
+
+/// Number of recent monotonic walk-duration samples used by the adaptive
+/// cadence.
+const WALK_DURATION_SAMPLES: usize = 3;
+
+/// Recent monotonic walk-duration samples used by the adaptive cadence.
+///
+/// The median of three zero-padded samples ignores a single stall (scheduler
+/// preemption, sleep/resume, slow stat) so one outlier cannot push a small
+/// tree into a multi-second backoff, while repeated slow walks still ramp the
+/// interval up. The zero padding means the first one or two samples after a
+/// watcher starts never impose a duration floor on their own.
+#[derive(Debug, Default)]
+struct WalkDurationWindow {
+    samples: [u64; WALK_DURATION_SAMPLES],
+    next: usize,
+}
+
+impl WalkDurationWindow {
+    fn record(&mut self, walk_ms: u64) {
+        self.samples[self.next] = walk_ms;
+        self.next = (self.next + 1) % WALK_DURATION_SAMPLES;
+    }
+
+    /// Median of the last three samples (with zero padding before the window
+    /// fills), robust to a single outlier.
+    fn median_ms(&self) -> u64 {
+        let mut sorted = self.samples;
+        sorted.sort_unstable();
+        sorted[WALK_DURATION_SAMPLES / 2]
+    }
 }
 
 // ── Snapshot diffing ─────────────────────────────────────────────────────
@@ -1058,6 +1090,7 @@ fn watch_loop(
     }
     let mut scratch: HashMap<String, FileStamp> = HashMap::new();
     let mut diff = SnapshotDiff::default();
+    let mut walk_samples = WalkDurationWindow::default();
     let mut queue = DebounceQueue::new(opts.debounce_ms);
     let mut breaker = StormBreaker::from_options(&opts);
     let mut next_scan = now_ms().saturating_add(opts.poll_interval_ms);
@@ -1101,6 +1134,7 @@ fn watch_loop(
             }
             let scan_finished = now_ms();
             let walk_ms = u64::try_from(walk_started.elapsed().as_millis()).unwrap_or(u64::MAX);
+            walk_samples.record(walk_ms);
             if scanned {
                 root_missing = false;
                 let overflow_paths = diff.changed.len() + diff.deleted.len();
@@ -1127,6 +1161,10 @@ fn watch_loop(
                             );
                         }
                     }
+                    // Drop the overflow batch (it is reconciled, not queued)
+                    // and release oversized diff buffers only after clearing.
+                    diff.changed.clear();
+                    diff.deleted.clear();
                     shrink_vec_if_oversized(&mut diff.changed);
                     shrink_vec_if_oversized(&mut diff.deleted);
                 } else {
@@ -1159,12 +1197,13 @@ fn watch_loop(
                 }
             }
             // Schedule the next poll after the walk and its callbacks finish:
-            // large trees back off via file count and measured walk duration,
-            // and missed ticks are skipped rather than queued.
+            // large trees back off via file count and a stall-resistant
+            // median walk duration, and missed ticks are skipped rather than
+            // queued.
             next_scan = now_ms().saturating_add(adaptive_poll_interval_ms(
                 opts.poll_interval_ms,
                 snapshot.len(),
-                walk_ms,
+                walk_samples.median_ms(),
             ));
         }
 
@@ -1573,6 +1612,37 @@ mod tests {
         assert_eq!(adaptive_poll_interval_ms(1_000, 100, 5_000), 30_000);
         // The configured base is always a floor (even above the 30 s cap).
         assert_eq!(adaptive_poll_interval_ms(60_000, 100, 0), 60_000);
+    }
+
+    #[test]
+    fn walk_duration_stall_outlier_does_not_back_off_small_tree() {
+        let mut window = WalkDurationWindow::default();
+        // A huge first sample is zero-padded out and cannot trigger backoff.
+        window.record(5_000);
+        assert_eq!(window.median_ms(), 0);
+        assert_eq!(
+            adaptive_poll_interval_ms(1_000, 100, window.median_ms()),
+            1_000
+        );
+
+        // A single stalled scan inside a fast window is ignored.
+        window.record(5);
+        window.record(5);
+        assert_eq!(window.median_ms(), 5);
+        window.record(5_000);
+        assert_eq!(window.median_ms(), 5);
+        assert_eq!(
+            adaptive_poll_interval_ms(1_000, 100, window.median_ms()),
+            1_000
+        );
+
+        // Repeated slow walks are real; the median rises and backs off.
+        window.record(5_000);
+        assert_eq!(window.median_ms(), 5_000);
+        assert_eq!(
+            adaptive_poll_interval_ms(1_000, 100, window.median_ms()),
+            30_000
+        );
     }
 
     #[test]
