@@ -26,6 +26,7 @@ use trace_testkit::{assert_contract_matches, read_contract_json, TempDir};
 fn base_options() -> ServerOptions {
     ServerOptions {
         preset: Some("minimal".to_string()),
+        serve_full_surface: false,
         instructions_verbosity: Verbosity::Full,
         agent_behavior: AgentBehavior::Off,
         client_profile: None,

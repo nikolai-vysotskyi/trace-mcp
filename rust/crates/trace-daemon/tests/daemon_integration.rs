@@ -2261,12 +2261,32 @@ fn mcp_session_options_follow_config_query_preset_and_surface() {
     assert!(preset_tools.contains(&"trace_state_init".to_string()));
     assert!(!preset_tools.contains(&"mine_sessions".to_string()));
 
-    // `?surface=full` serves the full surface (Rust maps it to preset `full`).
+    // `?surface=full` serves the full tool surface while the initialize
+    // instructions stay shaped by the client/daemon/config preset (minimal
+    // here), like TS `serveFullSurface`.
     let surface_full = format!("{second_target}&surface=full");
-    let (_, surface_sid) = new_session(&surface_full, "surface-full");
+    let (surface_init, surface_sid) = new_session(&surface_full, "surface-full");
+    assert_eq!(
+        surface_init.json()["result"]["instructions"],
+        second_init.json()["result"]["instructions"]
+    );
     let surface_tools = list_tools(&surface_full, &surface_sid);
     assert!(surface_tools.contains(&"trace_state_init".to_string()));
+    assert!(surface_tools.contains(&"get_tests_for".to_string()));
     assert!(!surface_tools.contains(&"mine_sessions".to_string()));
+
+    // An explicit client preset shapes the instructions under `surface=full`
+    // too, while tools/list still serves the full surface.
+    let surface_client_full = format!("{second_target}&surface=full&preset=standard");
+    let (surface_client_init, surface_client_sid) =
+        new_session(&surface_client_full, "surface-client-full");
+    assert_ne!(
+        surface_client_init.json()["result"]["instructions"],
+        second_init.json()["result"]["instructions"]
+    );
+    let surface_client_tools = list_tools(&surface_client_full, &surface_client_sid);
+    assert!(surface_client_tools.contains(&"trace_state_init".to_string()));
+    assert!(!surface_client_tools.contains(&"mine_sessions".to_string()));
 
     // Local cosmiconfig file overrides the global section (replace `tools`).
     fs::write(

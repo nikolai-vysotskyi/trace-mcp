@@ -29,6 +29,7 @@ fn indexed_server_with(options: ServerOptions) -> (TempDir, Server) {
 fn base_options(preset: &str) -> ServerOptions {
     ServerOptions {
         preset: Some(preset.to_string()),
+        serve_full_surface: false,
         instructions_verbosity: trace_mcp::Verbosity::Full,
         agent_behavior: trace_mcp::AgentBehavior::Off,
         client_profile: None,

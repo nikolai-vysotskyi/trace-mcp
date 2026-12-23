@@ -31,7 +31,12 @@ static NULL_VALUE: Value = Value::Null;
 #[derive(Debug, Clone)]
 pub struct ServerOptions {
     /// Preset name (`None` falls back to `TRACE_MCP_PRESET` / `minimal`).
+    /// Also drives the `initialize` instructions surface.
     pub preset: Option<String>,
+    /// Serve the full tool surface (`?surface=full` from the stdio proxy)
+    /// for `tools/list`/`tools/call` while keeping the instructions surface
+    /// derived from `preset` (TS `serveFullSurface`).
+    pub serve_full_surface: bool,
     pub instructions_verbosity: Verbosity,
     pub agent_behavior: AgentBehavior,
     /// `auto` / `off` / a profile name; `None` uses the env override or `auto`.
@@ -59,6 +64,7 @@ impl ServerOptions {
             .filter(|value| !value.is_empty());
         Self {
             preset,
+            serve_full_surface: false,
             instructions_verbosity: Verbosity::Full,
             agent_behavior: AgentBehavior::Off,
             client_profile,
@@ -128,6 +134,11 @@ struct SessionState {
     options: ServerOptions,
     preset_name: String,
     preset: ResolvedPreset,
+    /// Preset used to shape the `initialize` instructions surface. Equals the
+    /// serving preset except with `serve_full_surface`, where tools/list and
+    /// tools/call serve the full surface while instructions stay derived from
+    /// the client/daemon preset (TS `serveFullSurface`).
+    instructions_preset: ResolvedPreset,
     /// Tools deferred by the preset and enabled mid-session via `load_tools`.
     loaded: HashSet<String, FastBuildHasher>,
     /// Profile-suppressed tools reinstated via `load_tools`.
@@ -198,18 +209,24 @@ impl Server {
         options: ServerOptions,
         db_path: String,
     ) -> Self {
-        let (preset_name, preset, unknown_name) =
+        let (requested_preset_name, requested_preset, unknown_name) =
             presets::resolve_session_preset(options.preset.as_deref());
         if let Some(unknown) = unknown_name {
             eprintln!(
-                "warning: unknown tool preset \"{unknown}\" — using \"{}\" instead",
-                preset_name
+                "warning: unknown tool preset \"{unknown}\" — using \"{requested_preset_name}\" instead"
             );
         }
+        let (preset_name, preset) = if options.serve_full_surface {
+            let (full_name, full_preset, _) = presets::resolve_session_preset(Some("full"));
+            (full_name, full_preset)
+        } else {
+            (requested_preset_name, requested_preset.clone())
+        };
         let state = SessionState {
             options,
             preset_name,
             preset,
+            instructions_preset: requested_preset,
             loaded: HashSet::default(),
             reinstated: HashSet::new(),
             profile: None,
@@ -538,7 +555,7 @@ impl Server {
         if !cache_hit {
             let mut text = {
                 let options = &session.options;
-                let preset = &session.preset;
+                let preset = &session.instructions_preset;
                 let preset_filter = |name: &str| {
                     presets::tool_allowed(name, preset, &options.include, &options.exclude)
                 };
@@ -1567,6 +1584,7 @@ mod tests {
     fn options_for(preset: &str) -> ServerOptions {
         ServerOptions {
             preset: Some(preset.to_string()),
+            serve_full_surface: false,
             instructions_verbosity: Verbosity::Full,
             agent_behavior: AgentBehavior::Off,
             client_profile: Some("off".to_string()),
@@ -1754,5 +1772,47 @@ mod tests {
         );
         assert_eq!(serde_json::from_str::<Value>(lines[3]).unwrap()["id"], 3);
         assert!(server.handle_line("").is_none());
+    }
+
+    #[test]
+    fn serve_full_surface_serves_all_tools_but_keeps_instructions_preset() {
+        let init = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":"test-client"}}}"#;
+        let list = r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#;
+
+        let minimal = options_for("minimal");
+        let minimal_server = make_server_with_options(minimal.clone());
+        let minimal_init: Value =
+            serde_json::from_str(&minimal_server.handle_line(init).unwrap()).unwrap();
+        let minimal_tools: Value =
+            serde_json::from_str(&minimal_server.handle_line(list).unwrap()).unwrap();
+        let minimal_names: Vec<&str> = minimal_tools["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|tool| tool["name"].as_str())
+            .collect();
+        assert!(!minimal_names.contains(&"get_tests_for"));
+
+        let mut full_options = minimal;
+        full_options.serve_full_surface = true;
+        let full_server = make_server_with_options(full_options);
+        let full_init: Value =
+            serde_json::from_str(&full_server.handle_line(init).unwrap()).unwrap();
+        let full_tools: Value =
+            serde_json::from_str(&full_server.handle_line(list).unwrap()).unwrap();
+        let full_names: Vec<&str> = full_tools["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|tool| tool["name"].as_str())
+            .collect();
+        // tools/list serves the full surface…
+        assert!(full_names.len() > minimal_names.len());
+        assert!(full_names.contains(&"get_tests_for"));
+        // …while initialize instructions stay shaped by the minimal preset.
+        assert_eq!(
+            full_init["result"]["instructions"],
+            minimal_init["result"]["instructions"]
+        );
     }
 }

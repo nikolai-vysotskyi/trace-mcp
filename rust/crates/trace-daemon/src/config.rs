@@ -272,8 +272,10 @@ fn tools_string(merged: &Map<String, Value>, key: &str) -> Option<String> {
 
 /// Resolve the per-session [`ServerOptions`] mirroring `loadConfig` +
 /// `resolveSessionPreset`:
-/// `?surface=full` → `full`, else `?preset=` client hint, else the daemon
-/// `--preset`, else `TRACE_MCP_PRESET`, else `tools.preset`, else `minimal`.
+/// `?preset=` client hint > daemon `--preset` > `TRACE_MCP_PRESET` >
+/// `tools.preset` > `minimal`. `?surface=full` serves the full tool surface
+/// via `serve_full_surface` while the `initialize` instructions stay shaped
+/// by the resolved (client/daemon/config) preset, like TS `serveFullSurface`.
 pub fn resolve_session_server_options(
     data_dir: &Path,
     project_root: &Path,
@@ -292,9 +294,7 @@ pub fn resolve_session_server_options(
     let config_preset = env_preset
         .or_else(|| tools_string(&merged, "preset"))
         .unwrap_or_else(|| "minimal".to_string());
-    let preset = if full_surface {
-        "full".to_string()
-    } else if let Some(client) = client_preset.filter(|value| !value.is_empty()) {
+    let preset = if let Some(client) = client_preset.filter(|value| !value.is_empty()) {
         client.to_string()
     } else if let Some(daemon) = daemon_preset.filter(|value| !value.is_empty()) {
         daemon.to_string()
@@ -310,6 +310,7 @@ pub fn resolve_session_server_options(
     let client_profile = env_profile.or_else(|| tools_string(&merged, "client_profile"));
     ServerOptions {
         preset: Some(preset),
+        serve_full_surface: full_surface,
         instructions_verbosity,
         agent_behavior,
         client_profile,
@@ -466,8 +467,15 @@ mod tests {
 
         let client = resolve_session_server_options(&data_dir, &project, false, Some("dev"), None);
         assert_eq!(client.preset.as_deref(), Some("dev"));
+        assert!(!client.serve_full_surface);
+        // `?surface=full` keeps the client preset for instructions and only
+        // flips the serving surface flag (TS `serveFullSurface`).
         let full = resolve_session_server_options(&data_dir, &project, true, Some("dev"), None);
-        assert_eq!(full.preset.as_deref(), Some("full"));
+        assert_eq!(full.preset.as_deref(), Some("dev"));
+        assert!(full.serve_full_surface);
+        let full_no_client = resolve_session_server_options(&data_dir, &project, true, None, None);
+        assert_eq!(full_no_client.preset.as_deref(), Some("review"));
+        assert!(full_no_client.serve_full_surface);
 
         // Local config overrides global project section.
         fs::write(

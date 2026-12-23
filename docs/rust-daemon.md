@@ -898,15 +898,16 @@ directly).
   `.trace-mcp.json`, `.trace-mcp`, `.config/trace.json`,
   `.config/trace-mcp.json`, `package.json` (`trace-mcp` key), stopping at
   `$HOME`). Top-level merge is shallow; local `null` values are skipped.
-- Preset precedence: `?surface=full` → preset `full`; else `?preset=<name>`;
-  else daemon `--preset`; else `TRACE_MCP_PRESET`; else `tools.preset`; else
-  `minimal`. `tools.instructions_verbosity`, `tools.agent_behavior`,
-  `tools.include`, `tools.exclude` and `tools.client_profile` (env
-  `TRACE_MCP_CLIENT_PROFILE` first) feed `trace_mcp::ServerOptions`.
-- Deliberate deviations: TS keeps the resolved preset name while serving the
-  full surface for `?surface=full`; Rust maps it to preset `full`. The
-  `client_profile` value is passed through as a profile name; the TS
-  profile-retargeting layer is post-MVP.
+- Preset precedence: `?preset=<name>`; else daemon `--preset`; else
+  `TRACE_MCP_PRESET`; else `tools.preset`; else `minimal`. `?surface=full`
+  sets `ServerOptions.serve_full_surface`: `tools/list`/`tools/call` serve the
+  full surface while the `initialize` instructions stay shaped by the resolved
+  preset (matching TS `serveFullSurface`). `tools.instructions_verbosity`,
+  `tools.agent_behavior`, `tools.include`, `tools.exclude` and
+  `tools.client_profile` (env `TRACE_MCP_CLIENT_PROFILE` first) feed
+  `trace_mcp::ServerOptions`.
+- Deliberate deviation: the `client_profile` value is passed through as a
+  profile name; the TS profile-retargeting layer is post-MVP.
 
 ### Deliberate gaps (out of scope)
 
