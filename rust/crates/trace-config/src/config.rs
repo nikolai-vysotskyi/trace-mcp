@@ -1706,7 +1706,7 @@ pub fn validate_config_update(incoming: &Map<String, Value>) -> Vec<String> {
         ),
         (
             "project_idle_unload_minutes",
-            Schema::int(Some((0.0, true)), Some((1440.0, true))),
+            Schema::bounded(Some((0.0, true)), Some((1440.0, true))),
         ),
     ]);
     let mut root_input = Map::new();
@@ -1791,4 +1791,26 @@ fn apply_settings_diff(
         text = jsonc::set_path_value(&text, &keys, value)?;
     }
     Ok(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn errors(payload: Value) -> Vec<String> {
+        validate_config_update(payload.as_object().expect("object payload"))
+    }
+
+    #[test]
+    fn root_residency_keys_match_ts_number_bounds() {
+        // TS: project_idle_unload_minutes is z.number().min(0).max(1440)
+        // (fractions accepted); daemon_eager_load_projects is .int().
+        assert!(errors(json!({"project_idle_unload_minutes": 15.5})).is_empty());
+        assert!(!errors(json!({"daemon_eager_load_projects": 2.5})).is_empty());
+        assert!(!errors(json!({"project_idle_unload_minutes": 1441})).is_empty());
+        assert!(!errors(json!({"project_idle_unload_minutes": -1})).is_empty());
+        assert!(!errors(json!({"daemon_eager_load_projects": 1001})).is_empty());
+        assert!(errors(json!({"daemon_eager_load_projects": 4})).is_empty());
+    }
 }
