@@ -160,14 +160,14 @@ export function syncAnalytics(store: AnalyticsStore, opts: { full?: boolean } = 
   let toolCallsCount = 0;
   let errors = 0;
 
-  for (const { filePath, projectPath, mtime } of sessions) {
+  for (const { filePath, projectPath, client, mtime } of sessions) {
     if (!opts.full && !store.needsSync(filePath, mtime)) {
       skipped++;
       continue;
     }
 
     try {
-      const result = parseSessionFile(filePath, projectPath);
+      const result = parseSessionFile(filePath, projectPath, client);
       if (result) {
         store.storeSession(result);
         toolCallsCount += result.toolCalls.length;
@@ -179,6 +179,13 @@ export function syncAnalytics(store: AnalyticsStore, opts: { full?: boolean } = 
       logger.warn({ error: e, file: filePath }, 'Failed to sync session');
       errors++;
     }
+  }
+
+  // Retention is best-effort: a prune failure must not fail the sync.
+  try {
+    store.pruneQualityLedger();
+  } catch (e) {
+    logger.warn({ error: e }, 'Failed to prune quality ledger');
   }
 
   return {
@@ -210,14 +217,14 @@ export function syncProjectAnalytics(
   let toolCallsCount = 0;
   let errors = 0;
 
-  for (const { filePath, projectPath: pp, mtime } of sessions) {
+  for (const { filePath, projectPath: pp, client, mtime } of sessions) {
     if (!opts.full && !store.needsSync(filePath, mtime)) {
       skipped++;
       continue;
     }
 
     try {
-      const result = parseSessionFile(filePath, pp);
+      const result = parseSessionFile(filePath, pp, client);
       if (result) {
         store.storeSession(result);
         toolCallsCount += result.toolCalls.length;
@@ -229,6 +236,13 @@ export function syncProjectAnalytics(
       logger.warn({ error: e, file: filePath }, 'Failed to sync session');
       errors++;
     }
+  }
+
+  // Retention is best-effort: a prune failure must not fail the sync.
+  try {
+    store.pruneQualityLedger();
+  } catch (e) {
+    logger.warn({ error: e }, 'Failed to prune quality ledger');
   }
 
   return {

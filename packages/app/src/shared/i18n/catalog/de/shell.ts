@@ -11,6 +11,7 @@ export const shell = {
   navMemory: 'Wissen',
   navNotebook: 'Notebook',
   navInsights: 'Insights',
+  navQuality: 'Qualität',
 
   // ── Sidebar chrome ──────────────────────────────────────────────────────
   sidebar: 'Seitenleiste',

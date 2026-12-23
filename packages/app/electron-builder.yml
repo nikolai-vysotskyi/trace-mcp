@@ -17,7 +17,29 @@ files:
   # (`files` is an allow-list once it contains any inclusion pattern, so
   # node_modules has to be named explicitly to be packaged at all.)
   - node_modules/**
+  # Exclusions must follow every inclusion pattern: electron-builder's matcher
+  # only applies a `!` rule once a prior inclusion matched the file.
+  - '!assets/icon/**' # icon vector masters: build/test inputs, not runtime
   - '!dist/main/__tests__/**'
+  - '!**/*.map'
+  - '!**/*.d.ts'
+  - '!node_modules/**/*.md'
+
+# Electron ships Chromium's UI locale .pak files for ~50 languages (48 MB
+# unpacked on macOS). The app's own strings are the ten locales in
+# src/shared/i18n/locales.ts, bundled by Vite; keep those native packs so
+# Electron's own strings still localize where the app does, and drop the rest.
+electronLanguages:
+  - en
+  - de
+  - es
+  - fr
+  - hi
+  - ja
+  - ko
+  - pt-BR
+  - ru
+  - zh
 # Stages the server into `server-payload/` right before packaging (TRA-438).
 # A hook rather than a CI step on purpose: `pnpm exec electron-builder` is
 # invoked directly by .github/workflows/release.yml, and a build that forgot

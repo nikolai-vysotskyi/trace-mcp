@@ -61,6 +61,8 @@ const DEFAULT_RRF_K = 60;
 
 export class HybridRetriever implements BaseRetriever<HybridQuery, HybridResult> {
   readonly name = 'hybrid';
+  /** Requested top-K, captured in getContext and applied in getAnswer. */
+  private lastLimit = DEFAULT_LIMIT;
 
   constructor(
     private readonly lexical: BaseRetriever<LexicalQuery, LexicalResult>,
@@ -73,11 +75,16 @@ export class HybridRetriever implements BaseRetriever<HybridQuery, HybridResult>
 
   async getContext(query: HybridQuery): Promise<RetrieverContext<HybridCtx>> {
     const text = (query.text ?? '').trim();
+    const limit =
+      typeof query.limit === 'number' && Number.isFinite(query.limit) && query.limit > 0
+        ? Math.floor(query.limit)
+        : DEFAULT_LIMIT;
+    this.lastLimit = limit;
     return {
       query,
       data: {
         text,
-        limit: query.limit ?? DEFAULT_LIMIT,
+        limit,
         rrfK: query.rrfK ?? DEFAULT_RRF_K,
       },
     };
@@ -101,8 +108,9 @@ export class HybridRetriever implements BaseRetriever<HybridQuery, HybridResult>
   }
 
   async getAnswer(results: HybridResult[]): Promise<HybridResult[]> {
-    // Already sorted by RRF score in `fuseRrf`. Just trim.
-    return results.slice(0, DEFAULT_LIMIT);
+    // Already sorted by RRF score in `fuseRrf`. Trim to the requested limit
+    // (previously hard-coded to 20, silently capping larger `limit` callers).
+    return results.slice(0, this.lastLimit);
   }
 }
 

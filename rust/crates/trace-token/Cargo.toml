@@ -1,0 +1,19 @@
+[package]
+name = "trace-token"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+description = "Deterministic token estimation, budgeted packing, near-duplicate collapse and cache-friendly context receipts"
+
+[dependencies]
+
+[dev-dependencies]
+criterion.workspace = true
+
+[[bench]]
+name = "economy"
+harness = false
+
+[[bench]]
+name = "alloc_profile"
+harness = false

@@ -95,11 +95,35 @@ export function computeRetrievalConfidence(input: ConfidenceInput): ConfidenceBr
     input.scores.length,
   );
 
+  // Competitive-tie damping: a pile-up at the top score is evidence that the
+  // ranker is not discriminating between candidates. Scale gently (max 0.2)
+  // so a 4-way tie still lands in the medium bucket rather than flipping to
+  // low, while a large tie pile-up does fall below the 0.4 gate.
+  //
+  // Only damp when scores actually vary. Non-ranked callers (find_usages,
+  // get_context_bundle, get_task_context) pass a synthetic constant 1 for
+  // every item; damping those would make confidence shrink purely as the
+  // list grows even though there is no ranker to be non-discriminating.
+  let tieCount = 1;
+  for (let i = 1; i < input.scores.length; i++) {
+    const s = input.scores[i];
+    if (typeof s === 'number' && Number.isFinite(s) && Math.abs(s - top1) <= 1e-9) {
+      tieCount += 1;
+    } else {
+      break;
+    }
+  }
+  const hasScoreVariation = input.scores.some(
+    (s) => typeof s === 'number' && Number.isFinite(s) && Math.abs(s - top1) > 1e-9,
+  );
+  const tiePenalty = hasScoreVariation ? Math.min(0.2, 0.025 * (tieCount - 1)) : 0;
+
   const confidence = clamp01(
     w.top1_strength * top1Strength +
       w.top_gap * topGap +
       w.identity_match * identityMatch +
-      w.freshness * freshnessScore,
+      w.freshness * freshnessScore -
+      tiePenalty,
   );
 
   return {
@@ -114,14 +138,70 @@ export function computeRetrievalConfidence(input: ConfidenceInput): ConfidenceBr
   };
 }
 
+/** Lowercase alphanumeric-only form used for identifier comparison. */
+function normalizeIdentifier(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+/** Query tokens normalized for natural-language symbol mention detection. */
+function normalizedQueryTokens(query: string): string[] {
+  return query
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((t) => t.length > 0);
+}
+
+/**
+ * True when a normalized symbol name appears as one query token or as the
+ * concatenation of 2-3 adjacent query tokens (e.g. "get user profile" →
+ * `getuserprofile` matching `getUserProfile`).
+ */
+function queryMentionsName(query: string, normalizedName: string): boolean {
+  if (normalizedName.length < 3) return false;
+  const tokens = normalizedQueryTokens(query);
+  if (tokens.length === 0) return false;
+  for (let i = 0; i < tokens.length; i++) {
+    let joined = '';
+    for (let j = i; j < tokens.length && j < i + 3; j++) {
+      joined += tokens[j];
+      if (joined.length > normalizedName.length) break;
+      if (joined === normalizedName) return true;
+    }
+  }
+  return false;
+}
+
 function identityScore(query: string, name: string | null, fqn: string | null): number {
   const q = query.trim().toLowerCase();
   if (q.length === 0) return 0;
   const n = (name ?? '').trim().toLowerCase();
   const f = (fqn ?? '').trim().toLowerCase();
   if (n === q || f === q) return 1;
-  // Partial credit when the query exactly matches the trailing FQN segment (e.g. "Foo" vs "pkg.Foo").
+
+  // Separator-insensitive exact match: `auth_service` vs `AuthService`
+  // (camelCase vs snake_case) is an exact identity signal even though raw
+  // string equality misses it.
+  const qNorm = normalizeIdentifier(q);
+  const nNorm = normalizeIdentifier(n);
+  const fNorm = normalizeIdentifier(f);
+  if (qNorm.length > 0 && (qNorm === nNorm || qNorm === fNorm)) return 1;
+
+  // Partial credit when the query exactly matches the trailing FQN segment
+  // (e.g. "Foo" vs "pkg.sub.Foo"). Kept at 0.7 — pinned by tests and the
+  // recorded wire fixtures.
   if (f.endsWith(`.${q}`) || f.endsWith(`/${q}`) || f.endsWith(`::${q}`)) return 0.7;
+  if (f.length > 0 && qNorm.length > 0) {
+    const lastSegment = f
+      .split(/(?:::|[#./\\])+/)
+      .filter(Boolean)
+      .pop();
+    if (lastSegment && normalizeIdentifier(lastSegment) === qNorm) return 0.7;
+  }
+
+  // Natural-language query that names the symbol ("how does getUserProfile
+  // work" or "how does get user profile work") — still strong evidence,
+  // slightly below an exact lookup.
+  if (nNorm.length > 0 && queryMentionsName(query, nNorm)) return 0.85;
   return 0;
 }
 

@@ -1,0 +1,12 @@
+{
+  "name": "opencode-trace-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "trace-mcp OpenCode plugin (auto-registers the trace MCP server with the minimal preset and routes code exploration to trace tools)",
+  "main": "./trace-mcp.ts",
+  "exports": {
+    ".": "./trace-mcp.ts",
+    "./server": "./trace-mcp.ts"
+  }
+}

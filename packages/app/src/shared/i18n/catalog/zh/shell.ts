@@ -10,6 +10,7 @@ export const shell = {
   navMemory: '记忆',
   navNotebook: '笔记本',
   navInsights: '洞察',
+  navQuality: '质量',
 
   sidebar: '边栏',
   sections: '分区',

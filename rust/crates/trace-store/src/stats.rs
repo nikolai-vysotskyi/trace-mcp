@@ -2,7 +2,7 @@
 
 //! Index statistics helpers mirroring TS `AnalyticsRepository.getStats()`.
 
-use rusqlite::Connection;
+use rusqlite::{params_from_iter, Connection};
 use serde::{Deserialize, Serialize};
 
 use trace_core::{Result, TraceError};
@@ -34,8 +34,8 @@ pub struct IndexStats {
 const HTTP_METHODS: [&str; 7] = ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD"];
 
 fn count(conn: &Connection, sql: &str) -> Result<i64> {
-    conn.query_row(sql, [], |row| row.get(0))
-        .map_err(TraceError::db)
+    let mut stmt = conn.prepare_cached(sql).map_err(TraceError::db)?;
+    stmt.query_row([], |row| row.get(0)).map_err(TraceError::db)
 }
 
 pub fn index_stats(conn: &Connection) -> Result<IndexStats> {
@@ -45,13 +45,15 @@ pub fn index_stats(conn: &Connection) -> Result<IndexStats> {
     let total_nodes = count(conn, "SELECT COUNT(*) FROM nodes")?;
 
     let placeholders = vec!["?"; HTTP_METHODS.len()].join(",");
-    let http_route_count: i64 = conn
-        .query_row(
-            &format!("SELECT COUNT(*) FROM routes WHERE method IN ({placeholders})"),
-            rusqlite::params_from_iter(HTTP_METHODS.iter()),
-            |row| row.get(0),
-        )
+    let mut http_stmt = conn
+        .prepare_cached(&format!(
+            "SELECT COUNT(*) FROM routes WHERE method IN ({placeholders})"
+        ))
         .map_err(TraceError::db)?;
+    let http_route_count: i64 = http_stmt
+        .query_row(params_from_iter(HTTP_METHODS.iter()), |row| row.get(0))
+        .map_err(TraceError::db)?;
+    drop(http_stmt);
     let test_fixture_route_count = count(
         conn,
         "SELECT COUNT(*) FROM routes WHERE method LIKE 'TEST%'",

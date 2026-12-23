@@ -15,6 +15,7 @@ export const shell = {
   navMemory: 'Память',
   navNotebook: 'Блокнот',
   navInsights: 'Аналитика',
+  navQuality: 'Качество',
 
   sidebar: 'Боковая панель',
   sections: 'Разделы',

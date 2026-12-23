@@ -18,6 +18,7 @@
 //! (filesystem root, home, system dirs, trace state) are dropped and logged;
 //! if resolution then fails, the 404 names the rejected root.
 
+use std::cell::RefCell;
 use std::net::TcpStream;
 use std::path::Path;
 use std::sync::atomic::AtomicU64;
@@ -33,6 +34,27 @@ use crate::daemon::{ClientEntry, ProjectStatus, Session, State};
 use crate::http::{self, HttpRequest, HttpResponse, SseStream};
 use crate::registry::{has_root_markers, is_dangerous_root};
 use crate::time::{iso8601_now, now_ms, uuid_v4};
+
+/// Reused per connection-worker thread for `tools/call` payload encoding, so
+/// each request does not allocate/free a fresh text buffer. Bounded after
+/// large payloads so one mega-response cannot pin memory on a warm worker.
+const MAX_RETAINED_TEXT_BUF: usize = 256 * 1024;
+
+thread_local! {
+    static TEXT_BUF: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
+fn with_text_buf<R>(f: impl FnOnce(&mut String) -> R) -> R {
+    TEXT_BUF.with(|cell| {
+        let mut buf = cell.borrow_mut();
+        buf.clear();
+        let result = f(&mut buf);
+        if buf.capacity() > MAX_RETAINED_TEXT_BUF {
+            *buf = String::new();
+        }
+        result
+    })
+}
 
 // ── Pure resolution chain ────────────────────────────────────────────────
 
@@ -490,8 +512,8 @@ pub(crate) fn handle_mcp(state: &Arc<State>, request: HttpRequest, writer: &mut 
     }
 }
 
-fn mcp_success_response(
-    response: Value,
+fn mcp_success_response_wire(
+    response_json: Vec<u8>,
     request: &HttpRequest,
     session_id: Option<&str>,
 ) -> HttpResponse {
@@ -499,12 +521,12 @@ fn mcp_success_response(
         let mut resp = HttpResponse::text(
             200,
             "text/event-stream",
-            http::sse_message_body(&[response]),
+            http::sse_message_frame(&response_json),
         );
         resp.set_header("Cache-Control", "no-cache");
         resp
     } else {
-        HttpResponse::json(200, &response)
+        HttpResponse::json_bytes(200, response_json)
     };
     if let Some(session_id) = session_id {
         response.set_header("mcp-session-id", session_id);
@@ -536,13 +558,15 @@ fn handle_mcp_post(state: &Arc<State>, request: &HttpRequest) -> HttpResponse {
         if !parsed.is_object() {
             return invalid_request_response();
         }
-        let response = {
+        let mut response_json = Vec::new();
+        let has_response = with_text_buf(|text_buf| {
             let server = session.server.lock().unwrap_or_else(|e| e.into_inner());
-            server.handle_message(&parsed)
-        };
-        return match response {
-            None => HttpResponse::empty(202),
-            Some(response) => mcp_success_response(response, request, None),
+            server.write_message_response(&parsed, &mut response_json, text_buf)
+        });
+        return if has_response {
+            mcp_success_response_wire(response_json, request, None)
+        } else {
+            HttpResponse::empty(202)
         };
     }
 
@@ -692,16 +716,19 @@ fn create_session_response(
     if state.is_project_deleting(&runtime.root) {
         return HttpResponse::json(503, &json!({"error": "project is stopping"}));
     }
-    let initialize_response = match server.handle_message(body) {
-        Some(response) => response,
-        None => return session_expired_response(),
-    };
+    let mut initialize_response_json = Vec::new();
+    let has_initialize_response = with_text_buf(|text_buf| {
+        server.write_message_response(body, &mut initialize_response_json, text_buf)
+    });
+    if !has_initialize_response {
+        return session_expired_response();
+    }
     if state.is_project_deleting(&runtime.root) {
         return HttpResponse::json(503, &json!({"error": "project is stopping"}));
     }
     let modes = parse_session_modes(&request.query);
     let session = create_session(state, runtime.root.clone(), server, modes);
-    mcp_success_response(initialize_response, request, Some(&session.id))
+    mcp_success_response_wire(initialize_response_json, request, Some(&session.id))
 }
 
 fn create_session(
@@ -755,6 +782,10 @@ fn handle_mcp_get(state: &Arc<State>, request: &HttpRequest, writer: &mut TcpStr
         return;
     };
     session.touch();
+    // Don't keep the session (and its Server/Store) pinned for the lifetime of
+    // the SSE stream: a DELETE/sweep should be able to reclaim it while the
+    // stream drains and observes shutdown.
+    drop(session);
     if !request.accepts_event_stream() {
         let mut response = HttpResponse::json(
             406,
@@ -780,7 +811,7 @@ fn handle_mcp_get(state: &Arc<State>, request: &HttpRequest, writer: &mut TcpStr
         Err(_) => return,
     };
     if sse
-        .send_comment(&format!("trace-mcp streamable-http session {}", session.id))
+        .send_comment(&format!("trace-mcp streamable-http session {session_id}"))
         .is_err()
     {
         sse.finish();

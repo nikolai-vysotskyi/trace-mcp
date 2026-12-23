@@ -948,6 +948,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "trace-token"
+version = "3.48.1"
+dependencies = [
+ "criterion",
+]
+
+[[package]]
 name = "tree-sitter"
 version = "0.27.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

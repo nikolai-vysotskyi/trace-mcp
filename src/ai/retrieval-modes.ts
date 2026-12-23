@@ -39,14 +39,112 @@ export interface RetrievalModeHint {
 }
 
 /**
+ * Extensions that unambiguously denote a file path. Deliberately explicit:
+ * the previous `/\.<alnum>{1,6}$/` check routed dotted identifiers such as
+ * `User.profile` or `App.Models.User` to exact-lookup `get` mode, where they
+ * almost always miss and return empty instead of running search.
+ */
+const PATH_EXTENSIONS = new Set([
+  'ts',
+  'tsx',
+  'mts',
+  'cts',
+  'js',
+  'jsx',
+  'mjs',
+  'cjs',
+  'py',
+  'pyi',
+  'php',
+  'rb',
+  'go',
+  'rs',
+  'java',
+  'kt',
+  'kts',
+  'scala',
+  'cs',
+  'fs',
+  'c',
+  'h',
+  'cc',
+  'cpp',
+  'cxx',
+  'hpp',
+  'hh',
+  'vue',
+  'svelte',
+  'astro',
+  'json',
+  'jsonc',
+  'yaml',
+  'yml',
+  'toml',
+  'md',
+  'mdx',
+  'markdown',
+  'txt',
+  'sql',
+  'html',
+  'htm',
+  'css',
+  'scss',
+  'sass',
+  'less',
+  'sh',
+  'bash',
+  'zsh',
+  'fish',
+  'ps1',
+  'bat',
+  'cmd',
+  'lua',
+  'dart',
+  'swift',
+  'ex',
+  'exs',
+  'erl',
+  'hs',
+  'ml',
+  'clj',
+  'tf',
+  'proto',
+  'graphql',
+  'gql',
+  'xml',
+  'ini',
+  'cfg',
+  'conf',
+  'env',
+  'lock',
+  'gradle',
+  'groovy',
+  'pl',
+  'pm',
+  'r',
+  'jl',
+  'zig',
+  'nim',
+  'v',
+]);
+
+function hasKnownPathExtension(token: string): boolean {
+  const match = /\.([A-Za-z0-9]+)$/.exec(token);
+  if (!match) return false;
+  return PATH_EXTENSIONS.has(match[1]!.toLowerCase());
+}
+
+/**
  * Heuristic check: does `query` look like a file path or a symbol_id?
  * - Symbol IDs in trace-mcp are typically `<lang>:<path>:<line>:<col>:<name>`
  *   — they contain colons and forward slashes and rarely whitespace.
- * - File paths contain `/` or end with a known code extension and have no
+ * - File paths contain `/` or end with a known code/doc extension and have no
  *   spaces (`src/foo/bar.ts`, `app/Http/Controllers/UserController.php`).
  *
  * The heuristic is conservative — when in doubt it returns `false` so that
- * the query falls back to a normal search.
+ * the query falls back to a normal search. Dotted identifiers (`User.profile`,
+ * `App.Models.User`) are NOT paths unless the trailing segment is a known
+ * file extension.
  */
 export function isPathShapedQuery(query: string): boolean {
   const trimmed = query.trim();
@@ -58,8 +156,7 @@ export function isPathShapedQuery(query: string): boolean {
   // Path-shaped: contains slash AND no exotic characters.
   if (trimmed.includes('/')) return true;
   // File extension on a single token (e.g. "store.ts" — leaf-only path).
-  if (/\.[a-zA-Z][a-zA-Z0-9]{0,5}$/.test(trimmed) && !trimmed.endsWith('.')) return true;
-  return false;
+  return hasKnownPathExtension(trimmed);
 }
 
 /**

@@ -2,9 +2,13 @@
  * Core parameters per tool for compact_schemas mode.
  *
  * When compact_schemas is enabled, only parameters listed here are kept
- * in the tool schema exposed to clients. Advanced/optional parameters
- * are stripped from the schema but still accepted at runtime (the handler
- * receives them as normal — only the JSON Schema definition is trimmed).
+ * in the tool schema exposed to clients. Advanced/optional parameters are
+ * stripped from the schema AND are no longer accepted by handlers at runtime:
+ * the SDK validates arguments against the pruned Zod shape, and Zod strips
+ * undeclared keys. So an entry that omits a budget/limit knob removes the
+ * agent's ability to tune response size in compact mode. Keep budget knobs
+ * (`detail_level`, `token_budget`, `limit`, `max_results`, `max_nodes`,
+ * `compact`/`bundle`, ...) listed where the tool declares them.
  *
  * Tools NOT listed here keep all their parameters unchanged — which is why
  * `tool-schema-budget.test.ts` fails when an always-on tool with 3+ params has
@@ -18,24 +22,24 @@
  */
 export const COMPACT_CORE_PARAMS: Record<string, string[]> = {
   // Navigation
-  search: ['query', 'kind', 'file_pattern', 'limit', 'fuzzy', 'fusion'],
-  get_symbol: ['symbol_id', 'fqn'],
-  get_change_impact: ['file_path', 'symbol_id', 'symbol_ids', 'depth'],
-  get_context_bundle: ['symbol_id', 'symbol_ids', 'fqn', 'token_budget'],
-  get_task_context: ['task', 'focus'],
-  find_usages: ['symbol_id', 'fqn', 'file_path'],
+  search: ['query', 'kind', 'file_pattern', 'limit', 'fuzzy', 'fusion', 'detail_level'],
+  get_symbol: ['symbol_id', 'fqn', 'max_lines'],
+  get_change_impact: ['file_path', 'symbol_id', 'symbol_ids', 'depth', 'compact', 'bundle'],
+  get_context_bundle: ['symbol_id', 'symbol_ids', 'fqn', 'token_budget', 'max_tokens'],
+  get_task_context: ['task', 'focus', 'token_budget', 'detail_level'],
+  find_usages: ['symbol_id', 'fqn', 'file_path', 'limit', 'detail_level'],
   get_call_graph: ['symbol_id', 'fqn', 'depth'],
-  get_feature_context: ['description', 'token_budget'],
+  get_feature_context: ['description', 'token_budget', 'detail_level'],
 
   // Analysis
   get_complexity_report: ['file_path', 'limit'],
   get_coupling: ['limit'],
-  get_dead_code: ['file_pattern'],
+  get_dead_code: ['file_pattern', 'limit'],
   detect_antipatterns: ['file_pattern'],
   scan_code_smells: ['scope', 'category', 'limit'],
   get_dataflow: ['symbol_id', 'fqn'],
   get_control_flow: ['symbol_id', 'fqn'],
-  graph_query: ['query', 'depth'],
+  graph_query: ['query', 'depth', 'max_nodes'],
   check_duplication: ['name', 'kind', 'symbol_id'],
   get_untested_symbols: ['file_pattern', 'scope', 'level', 'max_results'],
   get_complexity_trend: ['file_path'],
@@ -73,7 +77,7 @@ export const COMPACT_CORE_PARAMS: Record<string, string[]> = {
 
   // Framework
   get_request_flow: ['url', 'method'],
-  get_component_tree: ['component_path', 'depth'],
+  get_component_tree: ['component_path', 'depth', 'token_budget'],
   get_tests_for: ['symbol_id', 'fqn', 'file_path'],
 
   // Advanced / Topology
@@ -87,11 +91,18 @@ export const COMPACT_CORE_PARAMS: Record<string, string[]> = {
 
   // Session / Memory
   add_decision: ['title', 'content', 'type', 'symbol_id', 'file_path', 'tags'],
-  query_decisions: ['search', 'type', 'symbol_id', 'file_path', 'limit'],
+  query_decisions: ['search', 'type', 'symbol_id', 'file_path', 'limit', 'index_only'],
 
   // Graph / topology
   visualize_graph: ['scope', 'granularity', 'output'],
-  traverse_graph: ['start_symbol_id', 'start_file_path', 'direction', 'max_depth'],
+  traverse_graph: [
+    'start_symbol_id',
+    'start_file_path',
+    'direction',
+    'max_depth',
+    'max_nodes',
+    'token_budget',
+  ],
   get_dependency_diagram: ['scope', 'depth'],
   get_graph_timeline: ['since_days', 'granularity'],
   get_edge_bottlenecks: ['top_n'],
@@ -103,7 +114,7 @@ export const COMPACT_CORE_PARAMS: Record<string, string[]> = {
 
   // Navigation / inspection
   get_outline: ['path', 'detail_level', 'nested'],
-  search_text: ['query', 'file_pattern', 'is_regex', 'grouping'],
+  search_text: ['query', 'file_pattern', 'is_regex', 'grouping', 'max_results'],
   get_pagerank: ['limit'],
   get_refactor_candidates: ['limit', 'min_cyclomatic'],
   detect_ast_clones: ['file_pattern', 'min_loc'],

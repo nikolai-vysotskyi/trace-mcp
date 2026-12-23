@@ -231,12 +231,44 @@ export function inferTaxonomyHeuristic(
 // HELPERS
 // ════════════════════════════════════════════════════════════════════════
 
+/**
+ * Match a project-relative path against a glob pattern.
+ *
+ * Handles `**` (any number of path segments, including zero), `*` (within one
+ * segment) and `?` (one non-slash character). The previous implementation
+ * failed to escape `*` before replacing it (`\\*\\*` never matched), so any
+ * custom hint containing `**` produced a `RegExp` syntax error ("Nothing to
+ * repeat") instead of a classification.
+ */
 function matchGlob(filePath: string, pattern: string): boolean {
-  // Escape regex metacharacters, then convert glob wildcards
-  const escaped = pattern
-    .replace(/[.+?^${}()|[\]\\]/g, '\\$&') // escape regex special chars
-    .replace(/\\\*\\\*/g, '.*') // ** → .*
-    .replace(/\\\*/g, '[^/]*'); // * → [^/]*
-  const regex = new RegExp(`^${escaped}$`);
-  return regex.test(filePath);
+  let source = '^';
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i]!;
+    if (ch === '*') {
+      if (pattern[i + 1] === '*') {
+        i++;
+        if (pattern[i + 1] === '/') {
+          i++;
+          // `**/` also matches zero directories (`src/**/*.ts` → `src/a.ts`).
+          source += '(?:.*/)?';
+        } else {
+          source += '.*';
+        }
+      } else {
+        source += '[^/]*';
+      }
+    } else if (ch === '?') {
+      source += '[^/]';
+    } else if ('\\^$.|+()[]{}'.includes(ch)) {
+      source += `\\${ch}`;
+    } else {
+      source += ch;
+    }
+  }
+  source += '$';
+  try {
+    return new RegExp(source, 'i').test(filePath);
+  } catch {
+    return false;
+  }
 }

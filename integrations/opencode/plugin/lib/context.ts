@@ -1,0 +1,175 @@
+/**
+ * Context injection builders: compact routing hints, relationship-question
+ * nudges, and pre-compaction guidance (with the live trace-mcp snapshot when
+ * the server wrote one).
+ */
+
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { looksLikeRelationshipQuestion } from './policy.ts';
+
+/** Compact system-level routing reminder (~80 tokens). */
+export const ROUTING_HINT = [
+  'trace-mcp is connected (MCP server `trace`). Prefer its tools for ANY code exploration:',
+  'search → get_outline → get_symbol; get_call_graph / find_usages / get_change_impact for relationships;',
+  'get_task_context / get_feature_context for broad context; batch for parallel lookups; register_edit after editing.',
+  'Use native read/grep/glob only for non-code files (.md, .json, .yaml, config), a targeted pre-edit slice (offset/limit),',
+  'or when trace-mcp is unavailable. Never read .env files — use get_env_vars.',
+].join(' ');
+
+/** Hint shown on the first user message of a session. */
+export function buildFirstPromptHint(prompt: string): string | null {
+  const base =
+    '[trace-mcp] Route code exploration through trace-mcp: get_project_map (summary_only=true) to orient, then search / get_outline / get_symbol / find_usages / get_change_impact / get_task_context instead of Read/Grep/Glob. Native read/grep are for non-code files or a targeted pre-edit slice only.';
+  if (looksLikeRelationshipQuestion(prompt)) {
+    return (
+      base +
+      ' This is a relationship question: call find_usages, get_call_graph, get_change_impact, or get_tests_for directly.'
+    );
+  }
+  return base;
+}
+
+/** Relationship-question specific nudge, used when the prompt is reclassified. */
+export const RELATIONSHIP_HINT =
+  '[trace-mcp] Relationship question detected. Use find_usages / get_call_graph / get_change_impact / get_tests_for instead of reading or grepping files.';
+
+const SNAPSHOT_MAX_AGE_MS = 10 * 60 * 1000;
+const SNAPSHOT_MAX_CHARS = 6000;
+
+export function projectHash(root: string): string {
+  return crypto.createHash('sha256').update(path.resolve(root)).digest('hex').slice(0, 12);
+}
+
+export interface SnapshotSearchOptions {
+  home?: string;
+  env?: NodeJS.ProcessEnv;
+}
+
+/** Candidate snapshot paths written by the trace-mcp server for a project. */
+export function snapshotCandidates(
+  projectRoot: string,
+  opts: SnapshotSearchOptions = {},
+): string[] {
+  const env = opts.env ?? process.env;
+  const home = opts.home ?? env.HOME ?? '';
+  const hash = projectHash(projectRoot);
+  const homes = new Set<string>();
+  const override = env.TRACE_MCP_DATA_DIR || env.TRACE_MCP_HOME || env.TRACE_HOME;
+  if (override) {
+    homes.add(path.resolve(override.replace(/^~(?=$|\/)/, home)));
+  } else if (home) {
+    homes.add(path.join(home, '.trace-mcp'));
+    homes.add(path.join(home, '.trace'));
+  }
+  if (home) homes.add(path.join(home, '.trace-mcp'));
+  return [...homes].map((h) => path.join(h, 'sessions', `${hash}-snapshot.json`));
+}
+
+export interface SnapshotReadResult {
+  markdown: string;
+  path: string;
+  ageMs: number;
+  truncated: boolean;
+}
+
+/** Read the freshest live snapshot for a project; null when none is fresh. */
+export function readFreshSnapshot(
+  projectRoot: string,
+  opts: SnapshotSearchOptions & { maxAgeMs?: number; now?: () => number } = {},
+): SnapshotReadResult | null {
+  const now = opts.now ?? (() => Date.now());
+  const maxAge = opts.maxAgeMs ?? SNAPSHOT_MAX_AGE_MS;
+  let best: { path: string; mtime: number; raw: string } | null = null;
+
+  for (const candidate of snapshotCandidates(projectRoot, opts)) {
+    try {
+      const stat = fs.statSync(candidate);
+      if (now() - stat.mtimeMs > maxAge) continue;
+      if (!best || stat.mtimeMs > best.mtime) {
+        best = { path: candidate, mtime: stat.mtimeMs, raw: fs.readFileSync(candidate, 'utf-8') };
+      }
+    } catch {
+      /* missing/unreadable — try next */
+    }
+  }
+  if (!best) return null;
+
+  let markdown = '';
+  try {
+    const parsed = JSON.parse(best.raw) as Record<string, unknown>;
+    if (typeof parsed.markdown === 'string') markdown = parsed.markdown;
+  } catch {
+    /* malformed snapshot — fall back to raw text */
+    markdown = best.raw;
+  }
+  markdown = markdown.trim();
+  if (!markdown) return null;
+
+  const truncated = markdown.length > SNAPSHOT_MAX_CHARS;
+  return {
+    markdown: truncated
+      ? `${markdown.slice(0, SNAPSHOT_MAX_CHARS)}\n…(snapshot truncated)`
+      : markdown,
+    path: best.path,
+    ageMs: Math.max(0, now() - best.mtime),
+    truncated,
+  };
+}
+
+export interface CompactionContextOptions extends SnapshotSearchOptions {
+  projectRoot: string;
+  consultedFiles?: string[];
+  now?: () => number;
+  maxAgeMs?: number;
+  includeSnapshot?: boolean;
+}
+
+/**
+ * Context strings appended to OpenCode's compaction prompt
+ * (`experimental.session.compacting` → `output.context`). Preserves the
+ * session's trace-mcp findings so the next turn does not restart exploration.
+ */
+export function buildCompactionContext(opts: CompactionContextOptions): string[] {
+  const context: string[] = [
+    [
+      'trace-mcp was used in this session. In the summary, preserve:',
+      '- findings from trace-mcp tools (symbols, files, call paths, impact analysis, decisions);',
+      '- files already consulted via get_outline/get_symbol and files edited via register_edit;',
+      '- any trace_state goal/plan/dead ends (trace_state_get recovers them).',
+      'After compaction, do NOT restart exploration with native Read/Grep: call get_project_map (summary_only=true) or get_task_context, and keep routing code exploration through trace-mcp.',
+    ].join('\n'),
+  ];
+
+  const files = [...new Set((opts.consultedFiles ?? []).filter(Boolean))];
+  if (files.length > 0) {
+    context.push(
+      `[trace-mcp consulted files]\n${files
+        .slice(0, 40)
+        .map((f) => `- ${f}`)
+        .join('\n')}${files.length > 40 ? '\n- …' : ''}`,
+    );
+  }
+
+  if (opts.includeSnapshot !== false) {
+    const snap = readFreshSnapshot(opts.projectRoot, {
+      home: opts.home,
+      env: opts.env,
+      now: opts.now,
+      maxAgeMs: opts.maxAgeMs,
+    });
+    if (snap) {
+      context.push(`[trace-mcp session snapshot]\n${snap.markdown}`);
+    }
+  }
+  return context;
+}
+
+/** Prompt replacement for `experimental.session.compacting` (optional). */
+export function buildCompactionPromptAppend(): string {
+  return [
+    'Preserve all trace-mcp findings verbatim where concise: consulted symbols and files, call-graph / impact results,',
+    'decisions, and any trace_state goal/plan/dead ends. Do not discard tool outputs that established code behavior.',
+  ].join(' ');
+}

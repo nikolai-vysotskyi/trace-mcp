@@ -15,12 +15,30 @@ use trace_core::{FileRow, Result, SymbolRow, TraceError};
 
 use crate::tools::{Tool, ToolContext};
 
-use super::common::{self, estimate_tokens, strip_nulls, tokens_for_units, utf16_len};
+use super::common::{
+    self, compute_file_freshness, estimate_tokens, is_synthetic_module_wrapper,
+    query_wants_module_wrappers, strip_nulls, tokens_for_units, utf16_len,
+};
 use super::context_bundle::AssembledItem;
 use super::store::{self, EdgeWithPivot};
 
 const PAGERANK_ITERATIONS: usize = 20;
 const PAGERANK_DAMPING: f64 = 0.85;
+
+/// Small ranking boost for symbols reached by a `test_covers` edge. Golden and
+/// fixture graphs without test edges are unaffected.
+const TEST_COVERAGE_BOOST: f64 = 0.08;
+/// Discovered test symbols inherit a fraction of the score of the strongest
+/// symbol they cover, so tests for core targets rank ahead of tangential ones.
+const TEST_LINK_WEIGHT: f64 = 0.4;
+
+fn freshness_multiplier(level: &str) -> f64 {
+    match level {
+        "edited_uncommitted" => 0.94,
+        "stale_index" => 0.82,
+        _ => 1.0,
+    }
+}
 
 pub const GET_TASK_CONTEXT_DESCRIPTION: &str = "All-in-one context for starting a dev task: execution paths, tests, entry points, adapted by task type. Use as your FIRST call when beginning any new task — replaces manual chaining of search → get_symbol → Read. For narrower feature-code lookup use get_feature_context instead. Read-only. Returns JSON (default) or Markdown.";
 
@@ -286,7 +304,7 @@ fn compute_recency(indexed_at: &str, now_secs: f64) -> f64 {
         return 0.0;
     };
     let age_days = (now_secs - then) / 86_400.0;
-    (1.0 - age_days / 30.0).max(0.0)
+    (1.0 - age_days / 30.0).clamp(0.0, 1.0)
 }
 
 struct WalkInfo {
@@ -499,29 +517,38 @@ fn compute_task_context(
         .map(|t| format!("\"{}\"", t.replace('"', "\"\"")))
         .collect::<Vec<_>>()
         .join(" OR ");
-    let fts_rows: Vec<(i64, f64)> = {
-        let sql = "SELECT s.id AS symbolId, rank FROM symbols_fts fts \
+    let drop_module_wrappers = !query_wants_module_wrappers(task);
+    let fts_rows: Vec<(i64, String, f64)> = {
+        let sql = "SELECT s.id AS symbolId, s.name AS name, rank FROM symbols_fts fts \
             JOIN symbols s ON s.id = fts.rowid \
             WHERE symbols_fts MATCH ? ORDER BY rank LIMIT ?";
         let mut stmt = conn.prepare(sql).map_err(TraceError::db)?;
         let mapped = stmt
             .query_map(rusqlite::params![fts_query, (seed_limit * 3) as i64], |r| {
-                Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?))
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, f64>(2)?,
+                ))
             })
             .map_err(TraceError::db)?;
         let mut out = Vec::new();
         for row in mapped {
-            out.push(row.map_err(TraceError::db)?);
+            let row = row.map_err(TraceError::db)?;
+            if drop_module_wrappers && is_synthetic_module_wrapper(&row.1) {
+                continue;
+            }
+            out.push(row);
         }
         out
     };
     if fts_rows.is_empty() {
         return Ok(empty_result(task, intent));
     }
-    let min_rank = fts_rows.iter().map(|r| r.1).fold(f64::INFINITY, f64::min);
+    let min_rank = fts_rows.iter().map(|r| r.2).fold(f64::INFINITY, f64::min);
     let max_rank = fts_rows
         .iter()
-        .map(|r| r.1)
+        .map(|r| r.2)
         .fold(f64::NEG_INFINITY, f64::max);
     let spread = if max_rank - min_rank == 0.0 {
         1.0
@@ -531,7 +558,7 @@ fn compute_task_context(
     let seeds: Vec<Seed> = fts_rows
         .into_iter()
         .take(seed_limit)
-        .map(|(symbol_id, rank)| Seed {
+        .map(|(symbol_id, _name, rank)| Seed {
             symbol_id,
             score: 1.0 - (rank - min_rank) / spread,
         })
@@ -613,6 +640,9 @@ fn compute_task_context(
         let Some(sym) = symbol_map.get(ref_id) else {
             continue;
         };
+        if drop_module_wrappers && is_synthetic_module_wrapper(&sym.name) {
+            continue;
+        }
         if !seen_sym_ids.insert(sym.id) {
             continue;
         }
@@ -651,63 +681,113 @@ fn compute_task_context(
         });
     }
 
-    // Step 7: test coverage discovery.
+    // Freshness signal: stale/edited indexed sources rank slightly below
+    // fresh ones. Files are stat'ed at most once per unique file id.
+    let mut freshness_by_file: HashMap<i64, &'static str> = HashMap::new();
+    for entry in &mut entries {
+        let level = *freshness_by_file
+            .entry(entry.file.id)
+            .or_insert_with(|| compute_file_freshness(root, &entry.file));
+        entry.score *= freshness_multiplier(level);
+    }
+
+    // Step 7: test coverage discovery and signals. Only incoming test_covers
+    // edges targeting primary/dependency nodes are queried, so call/import
+    // edge volume does not affect this step.
     if include_tests {
-        let primary_and_dep: Vec<&ScoredEntry> = entries
+        let node_ids: Vec<i64> = entries
             .iter()
             .filter(|e| e.section == "primary" || e.section == "dependencies")
-            .collect();
-        let node_ids: Vec<i64> = primary_and_dep
-            .iter()
             .filter_map(|e| symbol_node_ids.get(&e.symbol.id).copied())
+            .collect::<HashSet<_>>()
+            .into_iter()
             .collect();
         if !node_ids.is_empty() {
-            let test_edges = store::get_edges_for_nodes_batch(conn, &node_ids)?;
-            let mut test_node_ids: Vec<i64> = Vec::new();
-            let mut test_node_seen: HashSet<i64> = HashSet::new();
-            for ewp in &test_edges {
-                if ewp.edge.edge_type_name != "test_covers" {
-                    continue;
-                }
-                let test_node_id = ewp.edge.source_node_id;
-                if !seen_sym_ids.contains(&test_node_id) && test_node_seen.insert(test_node_id) {
-                    test_node_ids.push(test_node_id);
-                }
-            }
-            if !test_node_ids.is_empty() {
-                let test_refs_rows = store::get_node_refs_rows(conn, &test_node_ids)?;
-                let test_sym_ids: Vec<i64> = test_refs_rows
-                    .iter()
-                    .filter(|r| r.node_type == "symbol")
-                    .map(|r| r.ref_id)
-                    .collect();
-                let test_syms_rows = store::get_symbols_by_ids(conn, &test_sym_ids)?;
-                let test_file_ids: Vec<i64> = test_syms_rows
-                    .iter()
-                    .map(|s| s.file_id)
-                    .collect::<HashSet<_>>()
-                    .into_iter()
-                    .collect();
-                let test_files: HashMap<i64, FileRow> =
-                    store::get_files_by_ids(conn, &test_file_ids)?
-                        .into_iter()
-                        .map(|f| (f.id, f))
-                        .collect();
-                for sym in test_syms_rows {
-                    if !seen_sym_ids.insert(sym.id) {
-                        continue;
+            let mut test_pairs = store::get_incoming_test_cover_pairs(conn, &node_ids)?;
+            if !test_pairs.is_empty() {
+                test_pairs.sort_unstable();
+                let covered_targets: HashSet<i64> =
+                    test_pairs.iter().map(|(_, target)| *target).collect();
+
+                // Covered symbols get a modest relevance boost.
+                let boost = 1.0 + TEST_COVERAGE_BOOST;
+                for entry in &mut entries {
+                    if entry.section != "tests"
+                        && symbol_node_ids
+                            .get(&entry.symbol.id)
+                            .is_some_and(|node| covered_targets.contains(node))
+                    {
+                        entry.score *= boost;
                     }
-                    let Some(file) = test_files.get(&sym.file_id) else {
-                        continue;
-                    };
-                    let recency = compute_recency(&file.indexed_at, now_secs);
-                    let score = hybrid_score(0.2, 0.0, recency, 0.5) * 0.8;
-                    entries.push(ScoredEntry {
-                        symbol: sym,
-                        file: file.clone(),
-                        score,
-                        section: "tests",
-                    });
+                }
+
+                let mut best_target_by_node: HashMap<i64, f64> = HashMap::new();
+                for entry in &entries {
+                    if let Some(node) = symbol_node_ids.get(&entry.symbol.id) {
+                        if covered_targets.contains(node) {
+                            best_target_by_node
+                                .entry(*node)
+                                .and_modify(|best| *best = best.max(entry.score))
+                                .or_insert(entry.score);
+                        }
+                    }
+                }
+                let mut source_best_by_node: HashMap<i64, f64> = HashMap::new();
+                for (source, target) in &test_pairs {
+                    if let Some(target_score) = best_target_by_node.get(target) {
+                        source_best_by_node
+                            .entry(*source)
+                            .and_modify(|best| *best = best.max(*target_score))
+                            .or_insert(*target_score);
+                    }
+                }
+                let mut test_node_ids: Vec<i64> = source_best_by_node.keys().copied().collect();
+                test_node_ids.sort_unstable();
+                if !test_node_ids.is_empty() {
+                    let test_refs_rows = store::get_node_refs_rows(conn, &test_node_ids)?;
+                    let mut source_node_by_symbol: HashMap<i64, i64> = HashMap::new();
+                    for row in &test_refs_rows {
+                        if row.node_type == "symbol" {
+                            source_node_by_symbol.entry(row.ref_id).or_insert(row.id);
+                        }
+                    }
+                    let test_sym_ids: Vec<i64> = source_node_by_symbol.keys().copied().collect();
+                    let mut test_syms_rows = store::get_symbols_by_ids(conn, &test_sym_ids)?;
+                    test_syms_rows.sort_by(|a, b| a.symbol_id.cmp(&b.symbol_id));
+                    let test_file_ids: Vec<i64> = test_syms_rows
+                        .iter()
+                        .map(|s| s.file_id)
+                        .collect::<HashSet<_>>()
+                        .into_iter()
+                        .collect();
+                    let test_files: HashMap<i64, FileRow> =
+                        store::get_files_by_ids(conn, &test_file_ids)?
+                            .into_iter()
+                            .map(|f| (f.id, f))
+                            .collect();
+                    for sym in test_syms_rows {
+                        if !seen_sym_ids.insert(sym.id) {
+                            continue;
+                        }
+                        let Some(file) = test_files.get(&sym.file_id) else {
+                            continue;
+                        };
+                        let recency = compute_recency(&file.indexed_at, now_secs);
+                        let base_score = hybrid_score(0.2, 0.0, recency, 0.5) * 0.8;
+                        let linked_score = source_node_by_symbol
+                            .get(&sym.id)
+                            .and_then(|node| source_best_by_node.get(node))
+                            .map(|best| best * TEST_LINK_WEIGHT)
+                            .unwrap_or(0.0);
+                        let score = base_score.max(linked_score)
+                            * freshness_multiplier(compute_file_freshness(root, file));
+                        entries.push(ScoredEntry {
+                            symbol: sym,
+                            file: file.clone(),
+                            score,
+                            section: "tests",
+                        });
+                    }
                 }
             }
         }
@@ -1425,5 +1505,48 @@ mod tests {
         assert!(lazy.truncated);
         // Every remaining entry belongs to a file that must not have been opened.
         assert_eq!(reader.files.len(), 1, "opened {:?}", reader.files.keys());
+    }
+
+    #[test]
+    fn recency_is_unit_clamped_and_freshness_penalizes_stale_files() {
+        let now = 1_800_000_000.0f64;
+        assert_eq!(compute_recency("2999-01-01 00:00:00", now), 1.0);
+        assert_eq!(compute_recency("2000-01-01 00:00:00", now), 0.0);
+        assert_eq!(freshness_multiplier("fresh"), 1.0);
+        assert!(freshness_multiplier("edited_uncommitted") < 1.0);
+        assert!(freshness_multiplier("stale_index") < freshness_multiplier("edited_uncommitted"));
+    }
+
+    #[test]
+    fn synthetic_module_wrapper_is_filtered_but_contained_symbol_kept() {
+        let tmp = TempDir::from_fixture("task-context-py-module", "wp-c");
+        trace_testkit::write_file(
+            tmp.path(),
+            "src/checkout_flow.py",
+            "from orders import apply_discount\n\ndef checkout_total(cents):\n    return apply_discount(cents, 10)\n\ncheckout_total(100)\n",
+        );
+        trace_index::index_repository(&trace_index::IndexOptions::new(tmp.path(), tmp.db_path()))
+            .unwrap();
+        let mut options = crate::ServerOptions::from_env();
+        options.preset = Some("full".to_string());
+        let server = crate::Server::with_options(tmp.path(), tmp.db_path(), options).unwrap();
+        let payload = server
+            .call_tool(
+                "get_task_context",
+                serde_json::json!({
+                    "task": "fix checkout discount total flow",
+                    "token_budget": 1500
+                }),
+            )
+            .unwrap();
+        let rendered = payload.to_string();
+        assert!(
+            !rendered.contains("<module>"),
+            "synthetic module wrapper leaked into context: {rendered}"
+        );
+        assert!(
+            rendered.contains("checkout_total"),
+            "contained function missing: {rendered}"
+        );
     }
 }

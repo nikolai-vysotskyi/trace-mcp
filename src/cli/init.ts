@@ -101,6 +101,8 @@ export const initCommand = new Command('init')
       }
       const scope = opts.scope;
       const nonInteractive = opts.yes || opts.json || opts.dryRun;
+      // Set by the slim app bridge; no dist/grammars exist for TS indexing.
+      const slimPayload = process.env.TRACE_MCP_SLIM_PAYLOAD === '1';
 
       // Ensure global directory structure + migrate config
       let migrationStep: InitStepResult | undefined;
@@ -253,8 +255,9 @@ export const initCommand = new Command('init')
           agentBehavior = 'off';
         }
 
-        // Q4: Index current project
-        if (!opts.index) {
+        // Q4: Index current project. Slim Rust payloads have no TS grammars,
+        // so TS indexing would write zero-symbol results; skip the prompt.
+        if (!opts.index && !slimPayload) {
           const indexResult = await p.confirm({
             message: 'Register and index current project?',
             initialValue: false,
@@ -440,20 +443,31 @@ export const initCommand = new Command('init')
 
       // --- Optional project indexing ---
       if (indexProject) {
-        const spin = !nonInteractive ? p.spinner() : null;
-        spin?.start('Registering and indexing current project...');
-        const indexStep = await registerAndIndexProject(process.cwd(), {
-          dryRun: opts.dryRun,
-          force: opts.force,
-        });
-        if (spin) {
-          if (indexStep.detail?.includes('Indexed')) {
-            spin.stop(indexStep.detail);
-          } else {
-            spin.stop(indexStep.detail ?? indexStep.action);
+        if (slimPayload) {
+          // `init --index` is routed to Rust by the slim bridge; this guards
+          // any direct TS invocation from indexing without grammars.
+          steps.push({
+            target: process.cwd(),
+            action: 'skipped',
+            detail:
+              'Skipped indexing: slim Rust payload has no TS grammars — use `trace-mcp add` or `trace-mcp index` (Rust engine)',
+          });
+        } else {
+          const spin = !nonInteractive ? p.spinner() : null;
+          spin?.start('Registering and indexing current project...');
+          const indexStep = await registerAndIndexProject(process.cwd(), {
+            dryRun: opts.dryRun,
+            force: opts.force,
+          });
+          if (spin) {
+            if (indexStep.detail?.includes('Indexed')) {
+              spin.stop(indexStep.detail);
+            } else {
+              spin.stop(indexStep.detail ?? indexStep.action);
+            }
           }
+          steps.push(indexStep);
         }
-        steps.push(indexStep);
       }
 
       // --- Upgrade existing projects if previous installation detected ---
@@ -508,6 +522,17 @@ export const initCommand = new Command('init')
             try {
               const dbPath = getDbPath(proj.root);
               const db = initializeDatabase(dbPath);
+              // Migrate the DB but leave reindexing to the Rust engine,
+              // otherwise TS indexes every file to zero symbols.
+              if (slimPayload) {
+                db.close();
+                steps.push({
+                  target: proj.root,
+                  action: 'updated',
+                  detail: 'Upgraded: migrations applied (reindex skipped in slim Rust payload)',
+                });
+                continue;
+              }
               const store = new Store(db);
 
               const registry = PluginRegistry.createWithDefaults();

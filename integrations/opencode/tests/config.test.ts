@@ -1,0 +1,259 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import {
+  DEFAULT_PLUGIN_OPTIONS,
+  buildTraceMcpEntry,
+  buildTraceMcpEntryV2,
+  mergeInstructions,
+  mergeMcpEntry,
+  mergeMcpV2Entry,
+  mergePluginEntry,
+  mergePluginsV2,
+  mergeSkillsPath,
+  mergeSkillsV2,
+  resolvePluginOptions,
+} from '../plugin/lib/config.ts';
+
+describe('buildTraceMcpEntry', () => {
+  it('builds a local stdio entry with the lean preset', () => {
+    const entry = buildTraceMcpEntry();
+    assert.deepEqual(entry, {
+      type: 'local',
+      command: ['trace-mcp', 'serve', '--preset', 'minimal'],
+      enabled: true,
+    });
+  });
+
+  it('honors custom bin, preset and environment', () => {
+    const entry = buildTraceMcpEntry({
+      bin: '/opt/trace/trace-mcp',
+      preset: 'router',
+      environment: { TRACE_MCP_DATA_DIR: '/tmp/trace' },
+    });
+    assert.deepEqual(entry.command, ['/opt/trace/trace-mcp', 'serve', '--preset', 'router']);
+    assert.deepEqual(entry.environment, { TRACE_MCP_DATA_DIR: '/tmp/trace' });
+  });
+});
+
+describe('mergeMcpEntry', () => {
+  it('creates the mcp section and entry without touching other config', () => {
+    const { config, changed } = mergeMcpEntry({ theme: 'dark', model: 'x/y' });
+    assert.deepEqual(changed, ['mcp.trace']);
+    assert.equal(config.theme, 'dark');
+    assert.equal(config.model, 'x/y');
+    assert.deepEqual((config.mcp as Record<string, unknown>).trace, {
+      type: 'local',
+      command: ['trace-mcp', 'serve', '--preset', 'minimal'],
+      enabled: true,
+    });
+  });
+
+  it('is idempotent on a second run', () => {
+    const first = mergeMcpEntry({});
+    const second = mergeMcpEntry(first.config);
+    assert.deepEqual(second.changed, []);
+    assert.deepEqual(second.config, first.config);
+  });
+
+  it('appends the preset to an existing default trace entry without one', () => {
+    const existing = {
+      mcp: { trace: { type: 'local', command: ['trace-mcp', 'serve'], enabled: true } },
+    };
+    const { config, changed } = mergeMcpEntry(existing);
+    assert.deepEqual(changed, ['mcp.trace.command']);
+    assert.deepEqual((config.mcp as any).trace.command, [
+      'trace-mcp',
+      'serve',
+      '--preset',
+      'minimal',
+    ]);
+  });
+
+  it('preserves an explicit user preset or env preset', () => {
+    const explicit = {
+      mcp: { trace: { type: 'local', command: ['trace-mcp', 'serve', '--preset', 'router'] } },
+    };
+    assert.deepEqual(mergeMcpEntry(explicit).changed, []);
+
+    const withEnv = {
+      mcp: {
+        trace: {
+          type: 'local',
+          command: ['trace-mcp', 'serve'],
+          environment: { TRACE_MCP_PRESET: 'standard' },
+        },
+      },
+    };
+    assert.deepEqual(mergeMcpEntry(withEnv).changed, []);
+
+    const equalsForm = {
+      mcp: { trace: { type: 'local', command: ['trace-mcp', 'serve', '--preset=dev'] } },
+    };
+    assert.deepEqual(mergeMcpEntry(equalsForm).changed, []);
+  });
+
+  it('leaves an unrecognised custom entry untouched', () => {
+    const custom = {
+      mcp: { trace: { type: 'local', command: ['custom-wrapper.sh'] } },
+    };
+    const { config, changed } = mergeMcpEntry(custom);
+    assert.deepEqual(changed, []);
+    assert.deepEqual((config.mcp as any).trace.command, ['custom-wrapper.sh']);
+  });
+
+  it('supports a custom server name', () => {
+    const { config, changed } = mergeMcpEntry({}, { serverName: 'code' });
+    assert.deepEqual(changed, ['mcp.code']);
+    const entry = (config.mcp as any).code;
+    assert.deepEqual(entry.command, ['trace-mcp', 'serve', '--preset', 'minimal']);
+  });
+});
+
+describe('mergeInstructions / mergeSkillsPath / mergePluginEntry', () => {
+  it('adds instructions once', () => {
+    const a = mergeInstructions({}, '/repo/integrations/opencode/instructions/trace-mcp.md');
+    assert.deepEqual(a.changed, ['instructions']);
+    assert.deepEqual(a.config.instructions, [
+      '/repo/integrations/opencode/instructions/trace-mcp.md',
+    ]);
+    const b = mergeInstructions(a.config, '/repo/integrations/opencode/instructions/trace-mcp.md');
+    assert.deepEqual(b.changed, []);
+  });
+
+  it('adds skills.paths once and keeps existing skill config', () => {
+    const a = mergeSkillsPath({ skills: { urls: ['https://x'] } }, '/repo/skills');
+    assert.deepEqual(a.changed, ['skills.paths']);
+    assert.deepEqual(a.config.skills, { urls: ['https://x'], paths: ['/repo/skills'] });
+    assert.deepEqual(mergeSkillsPath(a.config, '/repo/skills').changed, []);
+  });
+
+  it('adds local and tuple plugin entries once', () => {
+    const a = mergePluginEntry({}, '/repo/plugin/trace-mcp.ts');
+    assert.deepEqual(a.changed, ['plugin']);
+    assert.deepEqual(a.config.plugin, ['/repo/plugin/trace-mcp.ts']);
+    const b = mergePluginEntry(
+      { plugin: [['/repo/plugin/trace-mcp.ts', { preset: 'minimal' }]] },
+      '/repo/plugin/trace-mcp.ts',
+    );
+    assert.deepEqual(b.changed, []);
+    const c = mergePluginEntry({ plugin: ['other-plugin'] }, '/repo/plugin/trace-mcp.ts');
+    assert.deepEqual(c.config.plugin, ['other-plugin', '/repo/plugin/trace-mcp.ts']);
+  });
+});
+
+describe('OpenCode v2 native config helpers', () => {
+  it('builds a v2 local MCP entry with codemode disabled and the lean preset', () => {
+    const entry = buildTraceMcpEntryV2();
+    assert.deepEqual(entry, {
+      type: 'local',
+      command: ['trace-mcp', 'serve', '--preset', 'minimal'],
+      disabled: false,
+      codemode: false,
+    });
+  });
+
+  it('merges mcp.servers.<name> idempotently and handles existing entries', () => {
+    const a = mergeMcpV2Entry({ theme: 'x' });
+    assert.deepEqual(a.changed, ['mcp.servers.trace']);
+    assert.equal(a.config.theme, 'x');
+    assert.deepEqual((a.config.mcp as any).servers.trace, {
+      type: 'local',
+      command: ['trace-mcp', 'serve', '--preset', 'minimal'],
+      disabled: false,
+      codemode: false,
+    });
+    const b = mergeMcpV2Entry(a.config);
+    assert.deepEqual(b.changed, []);
+    assert.deepEqual(b.config, a.config);
+
+    const explicit = {
+      mcp: {
+        servers: {
+          trace: { type: 'local', command: ['trace-mcp', 'serve', '--preset', 'router'] },
+        },
+      },
+    };
+    assert.deepEqual(mergeMcpV2Entry(explicit).changed, []);
+
+    const noPreset = {
+      mcp: { servers: { trace: { type: 'local', command: ['trace-mcp', 'serve'] } } },
+    };
+    const fixed = mergeMcpV2Entry(noPreset);
+    assert.deepEqual(fixed.changed, ['mcp.servers.trace.command']);
+    assert.deepEqual((fixed.config.mcp as any).servers.trace.command, [
+      'trace-mcp',
+      'serve',
+      '--preset',
+      'minimal',
+    ]);
+
+    const legacy = {
+      mcp: { trace: { type: 'local', command: ['trace-mcp', 'serve'], enabled: true } },
+    };
+    const migrated = mergeMcpV2Entry(legacy);
+    assert.deepEqual(migrated.changed, ['mcp.trace.command']);
+    assert.deepEqual((migrated.config.mcp as any).trace.command, [
+      'trace-mcp',
+      'serve',
+      '--preset',
+      'minimal',
+    ]);
+  });
+
+  it('merges plugins as directory entries with options once', () => {
+    const a = mergePluginsV2({}, '/opt/trace/plugin', { preset: 'minimal', bin: 'trace-mcp' });
+    assert.deepEqual(a.changed, ['plugins']);
+    assert.deepEqual(a.config.plugins, [
+      { package: '/opt/trace/plugin', options: { preset: 'minimal', bin: 'trace-mcp' } },
+    ]);
+    const b = mergePluginsV2(a.config, '/opt/trace/plugin', { preset: 'minimal' });
+    assert.deepEqual(b.changed, []);
+    const c = mergePluginsV2({ plugins: ['/opt/trace/plugin'] }, '/opt/trace/plugin');
+    assert.deepEqual(c.changed, []);
+    const d = mergePluginsV2({ plugins: ['other'] }, '/opt/trace/plugin');
+    assert.deepEqual(d.config.plugins, ['other', '/opt/trace/plugin']);
+  });
+
+  it('merges skills into a native array, legacy object or fresh config', () => {
+    assert.deepEqual(mergeSkillsV2({}, '/s').config.skills, ['/s']);
+    assert.deepEqual(mergeSkillsV2({ skills: ['/a'] }, '/s').config.skills, ['/a', '/s']);
+    assert.deepEqual(mergeSkillsV2({ skills: ['/s'] }, '/s').changed, []);
+    assert.deepEqual(mergeSkillsV2({ skills: { paths: ['/a'], urls: [] } }, '/s').config.skills, {
+      paths: ['/a', '/s'],
+      urls: [],
+    });
+  });
+});
+
+describe('resolvePluginOptions', () => {
+  it('uses defaults with no options or env', () => {
+    const opts = resolvePluginOptions({}, {});
+    assert.equal(opts.serverName, DEFAULT_PLUGIN_OPTIONS.serverName);
+    assert.equal(opts.bin, 'trace-mcp');
+    assert.equal(opts.preset, 'minimal');
+    assert.equal(opts.guard, 'strict');
+    assert.equal(opts.registerMcp, true);
+  });
+
+  it('lets env override defaults and explicit options win over env', () => {
+    const env = {
+      TRACE_MCP_PRESET: 'router',
+      TRACE_MCP_SERVER_NAME: 'code',
+      TRACE_MCP_BIN: '/bin/trace-mcp',
+      TRACE_MCP_OPENCODE_GUARD: 'coach',
+    };
+    const fromEnv = resolvePluginOptions({}, env);
+    assert.equal(fromEnv.preset, 'router');
+    assert.equal(fromEnv.serverName, 'code');
+    assert.equal(fromEnv.bin, '/bin/trace-mcp');
+    assert.equal(fromEnv.guard, 'advisory');
+
+    const explicit = resolvePluginOptions({ preset: 'standard', guard: 'off' }, env);
+    assert.equal(explicit.preset, 'standard');
+    assert.equal(explicit.guard, 'off');
+  });
+
+  it('ignores unknown guard strings and falls back to default', () => {
+    assert.equal(resolvePluginOptions({}, { TRACE_MCP_OPENCODE_GUARD: 'bogus' }).guard, 'strict');
+  });
+});

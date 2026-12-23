@@ -38,6 +38,7 @@ import Database from 'better-sqlite3';
 import { DECISIONS_DB_PATH, REGISTRY_PATH, TOPOLOGY_DB_PATH } from '../global.js';
 import { sqliteUtcToIso } from '../utils/sqlite-time.js';
 import type { JournalEntryForStats, JournalStatsContext } from './journal-stats-routes.js';
+import { handleProjectQualityRequest, PROJECT_QUALITY_ROUTE_PATH } from './quality-routes.js';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -758,6 +759,10 @@ export function handleProjectStatsRequest(
   url: URL,
   ctx: ProjectStatsContext,
 ): boolean {
+  // Quality & Context panel route lives in quality-routes.ts; delegate first.
+  if (url.pathname === PROJECT_QUALITY_ROUTE_PATH) {
+    return handleProjectQualityRequest(req, res, url, ctx);
+  }
   if (req.method !== 'GET' || url.pathname !== '/api/projects/full-stats') {
     return false;
   }

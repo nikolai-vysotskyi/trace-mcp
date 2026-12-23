@@ -509,6 +509,15 @@ impl HttpResponse {
         }
     }
 
+    /// JSON response built from already-serialized JSON bytes.
+    pub fn json_bytes(status: u16, body: Vec<u8>) -> Self {
+        Self {
+            status,
+            headers: vec![("Content-Type".into(), "application/json".into())],
+            body,
+        }
+    }
+
     /// Response with an explicit content type.
     pub fn text(status: u16, content_type: &str, body: impl Into<Vec<u8>>) -> Self {
         Self {
@@ -913,6 +922,17 @@ pub fn sse_message_body(messages: &[Value]) -> String {
     String::from_utf8(out).unwrap_or_default()
 }
 
+/// Frame one already-serialized JSON-RPC response as an SSE
+/// `event: message` batch body (byte-identical to [`sse_message_body`] for a
+/// single message, without re-serializing through `Value`).
+pub fn sse_message_frame(json: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(15 + json.len() + 2);
+    out.extend_from_slice(b"event: message\ndata: ");
+    out.extend_from_slice(json);
+    out.extend_from_slice(b"\n\n");
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1108,6 +1128,12 @@ mod tests {
             serde_json::json!({"jsonrpc": "2.0", "id": 2}),
         ]);
         assert_eq!(multiple.matches("event: message\ndata: ").count(), 2);
+        // Pre-serialized frame helper is byte-identical for one message.
+        let one = serde_json::json!({"jsonrpc": "2.0", "id": 1, "result": {"ok": "ü"}});
+        assert_eq!(
+            String::from_utf8(sse_message_frame(one.to_string().as_bytes())).unwrap(),
+            sse_message_body(&[one])
+        );
     }
 
     #[test]
