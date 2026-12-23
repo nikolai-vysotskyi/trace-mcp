@@ -384,6 +384,46 @@ echo "mined ok"
       expect(elapsed).toBeLessThan(1500);
     });
 
+    it('records the child PID in the single-flight lock and skips a concurrent mine', () => {
+      const stubBody = `#!/usr/bin/env bash
+sleep 2
+echo "mined ok"
+`;
+      fs.mkdirSync(stubDir, { recursive: true });
+      fs.writeFileSync(path.join(stubDir, 'trace-mcp'), stubBody);
+      fs.chmodSync(path.join(stubDir, 'trace-mcp'), 0o755);
+
+      const stopTmp = path.join(tmpRoot, 'stop-tmp');
+      fs.mkdirSync(stopTmp, { recursive: true });
+
+      const first = runHook(STOP_HOOK, '{}', {
+        stubDir,
+        cwd: projectDir,
+        env: { TMPDIR: stopTmp },
+      });
+      expect(first.status).toBe(0);
+      expect(first.stdout.trim()).toBe('');
+
+      // The parent writes `$!` before returning; under bash 3.2 the old
+      // BASHPID-based code left this file empty so the lock was never held.
+      const lockFiles = fs
+        .readdirSync(stopTmp)
+        .filter((f) => f.startsWith('trace-mcp-stop-mining-') && f.endsWith('.pid'));
+      expect(lockFiles.length).toBe(1);
+      const lockPath = path.join(stopTmp, lockFiles[0]);
+      const pid = fs.readFileSync(lockPath, 'utf8').trim();
+      expect(pid).toMatch(/^[0-9]+$/);
+      expect(Number(pid)).toBeGreaterThan(0);
+
+      const second = runHook(STOP_HOOK, '{}', {
+        stubDir,
+        cwd: projectDir,
+        env: { TMPDIR: stopTmp },
+      });
+      expect(second.status).toBe(0);
+      expect(fs.readFileSync(lockPath, 'utf8').trim()).toBe(pid);
+    });
+
     it('respects TRACE_MCP_STOP_OFF=1 opt-out', () => {
       makeStub(stubDir, '', 0);
       const { stdout, status } = runHook(STOP_HOOK, '{}', {
