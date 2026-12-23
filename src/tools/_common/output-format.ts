@@ -12,6 +12,7 @@
  */
 import { z } from 'zod';
 import { encode as toonEncode } from '@toon-format/toon';
+import { canonicalJson, sortKeysDeep } from './canonical-json.js';
 
 export type OutputFormat = 'json' | 'markdown' | 'toon';
 
@@ -26,28 +27,37 @@ export function isToonRequested(format: unknown): format is 'toon' {
   return format === 'toon';
 }
 
-export function encodeResponse(payload: unknown, format: OutputFormat | undefined): string {
+export function encodeResponse(
+  payload: unknown,
+  format: OutputFormat | undefined,
+  options?: { deterministic?: boolean },
+): string {
   if (format === 'markdown') {
     throw new Error(
       'encodeResponse: markdown is tool-specific; callers must build markdown themselves before reaching this helper',
     );
   }
 
+  const deterministic = options?.deterministic === true;
+
   if (format === 'toon') {
     if (payload === null || payload === undefined || typeof payload !== 'object') {
       return JSON.stringify(payload);
     }
     try {
-      return toonEncode(payload as Parameters<typeof toonEncode>[0]);
+      const toEncode = deterministic ? sortKeysDeep(payload) : payload;
+      return toonEncode(toEncode as Parameters<typeof toonEncode>[0]);
     } catch (err) {
       process.stderr.write(
         `[output-format] TOON encode failed, falling back to JSON: ${
           err instanceof Error ? err.message : String(err)
         }\n`,
       );
-      return JSON.stringify(payload);
+      return deterministic ? canonicalJson(payload) : JSON.stringify(payload);
     }
   }
 
-  return JSON.stringify(payload);
+  // Deterministic mode only changes key order; default (2-arg) output stays
+  // byte-identical to JSON.stringify.
+  return deterministic ? canonicalJson(payload) : JSON.stringify(payload);
 }

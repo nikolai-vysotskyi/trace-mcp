@@ -15,6 +15,12 @@
  *    get_context_bundle) already have `computeAdaptiveBudget` — don't double-cap.
  */
 
+import {
+  attachMarkerContinuation,
+  enforceResponseBudget,
+  resolveResponseTokenBudget,
+} from '../tools/_common/response-budget.js';
+
 export type BudgetLevel = 'none' | 'info' | 'warning' | 'critical';
 
 interface AutoDefaultRule {
@@ -167,7 +173,11 @@ export function applyBudgetDefaults(
  *     the forced cap.
  *   - `appliedDefaults` is the list returned by `applyBudgetDefaults`.
  *   - `parsedResponse` is the JSON-parsed response body; we read
- *     `truncated_by_*` flags off it for traverse_graph.
+ *     `truncated_by_*` flags off it for traverse_graph. The same object is
+ *     handed to the response-budget layer: explicit truncation markers get a
+ *     `continuation` object (additive; no warning text changes), and when
+ *     `TRACE_MCP_RESPONSE_TOKEN_BUDGET` is active the payload is trimmed to
+ *     budget in place with a warning appended here.
  */
 export function buildClampWarnings(
   toolName: string,
@@ -218,5 +228,28 @@ export function buildClampWarnings(
     }
   }
 
+  // (c) Opt-in per-tool response budget enforcement. Unset env var = no-op,
+  // so default behavior and every pinned `_warnings` array stay identical.
+  if (isPlainObject(parsedResponse)) {
+    const budget = resolveResponseTokenBudget(toolName);
+    if (budget !== null) {
+      const result = enforceResponseBudget(parsedResponse, {
+        tool: toolName,
+        budget,
+        originalParams,
+      });
+      if (result.warning) warnings.push(result.warning);
+    }
+    // (d) Continuation guidance for responses that already carry an explicit
+    // truncation marker. Purely additive (`parsedResponse.continuation`);
+    // never changes the warnings emitted above and never overwrites an
+    // existing continuation.
+    attachMarkerContinuation(toolName, parsedResponse);
+  }
+
   return warnings;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
