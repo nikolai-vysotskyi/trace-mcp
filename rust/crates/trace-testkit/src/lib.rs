@@ -15,9 +15,14 @@ static COUNTER: AtomicU64 = AtomicU64::new(0);
 /// Absolute path to the Cargo workspace root (`rust/`).
 pub fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .and_then(|p| p.parent())
-        .expect("crates/<name> should live two levels below the workspace root")
+        .ancestors()
+        .nth(2)
+        .unwrap_or_else(|| {
+            panic!(
+                "cargo manifest dir {} should live two levels below the workspace root",
+                env!("CARGO_MANIFEST_DIR")
+            )
+        })
         .to_path_buf()
 }
 
@@ -95,7 +100,7 @@ impl TempDir {
                 }
             })
             .collect();
-        let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
@@ -105,7 +110,8 @@ impl TempDir {
             std::process::id(),
             sanitized
         ));
-        fs::create_dir_all(&root).expect("create temp dir");
+        fs::create_dir_all(&root)
+            .unwrap_or_else(|e| panic!("failed to create temp dir {}: {e}", root.display()));
         Self {
             repo: root.clone(),
             root,
@@ -123,8 +129,19 @@ impl TempDir {
             src.display()
         );
         dir.repo = dir.root.join("repo");
-        copy_dir_recursive(&src, &dir.repo).expect("copy fixture");
+        copy_dir_recursive(&src, &dir.repo).unwrap_or_else(|e| {
+            panic!(
+                "failed to copy fixture {} to {}: {e}",
+                src.display(),
+                dir.repo.display()
+            )
+        });
         dir
+    }
+
+    /// Temp workspace root that holds the copied repo and DB file.
+    pub fn root(&self) -> &Path {
+        &self.root
     }
 
     /// Project root path (the copied fixture repo for `from_fixture`).
@@ -149,18 +166,31 @@ impl Drop for TempDir {
     }
 }
 
-/// Recursively copy `src` into `dst` (creating `dst`).
+/// Recursively copy `src` into `dst` (creating `dst`). Errors include both
+/// paths so a failing test names the fixture entry that could not be copied.
 pub fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
-    fs::create_dir_all(dst)?;
-    for entry in fs::read_dir(src)? {
-        let entry = entry?;
+    fs::create_dir_all(dst).map_err(|e| {
+        std::io::Error::new(e.kind(), format!("create directory {}: {e}", dst.display()))
+    })?;
+    let entries = fs::read_dir(src).map_err(|e| {
+        std::io::Error::new(e.kind(), format!("read directory {}: {e}", src.display()))
+    })?;
+    for entry in entries {
+        let entry = entry.map_err(|e| {
+            std::io::Error::new(e.kind(), format!("read entry in {}: {e}", src.display()))
+        })?;
         let file_type = entry.file_type()?;
         let from = entry.path();
         let to = dst.join(entry.file_name());
         if file_type.is_dir() {
             copy_dir_recursive(&from, &to)?;
         } else if file_type.is_file() {
-            fs::copy(&from, &to)?;
+            fs::copy(&from, &to).map_err(|e| {
+                std::io::Error::new(
+                    e.kind(),
+                    format!("copy {} -> {}: {e}", from.display(), to.display()),
+                )
+            })?;
         }
     }
     Ok(())
@@ -170,9 +200,11 @@ pub fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
 pub fn write_file(root: &Path, rel: &str, contents: &str) -> PathBuf {
     let path = root.join(rel);
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).expect("create parent dirs");
+        fs::create_dir_all(parent)
+            .unwrap_or_else(|e| panic!("failed to create parent dirs for {}: {e}", path.display()));
     }
-    fs::write(&path, contents).expect("write fixture file");
+    fs::write(&path, contents)
+        .unwrap_or_else(|e| panic!("failed to write fixture file {}: {e}", path.display()));
     path
 }
 
@@ -198,8 +230,43 @@ mod tests {
     fn temp_dir_copies_fixture_and_cleans_up() {
         let tmp = TempDir::from_fixture("copy-test", "sample-repo");
         assert!(tmp.join("src/auth.ts").is_file());
+        assert!(tmp.join("src/ui/Button.tsx").is_file(), "nested dir copied");
+        assert!(tmp.root().join("repo").is_dir());
+        assert_eq!(tmp.db_path(), tmp.root().join("trace-index.db"));
         let path = tmp.path().to_path_buf();
         drop(tmp);
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn temp_dirs_are_unique_and_write_file_creates_parents() {
+        let a = TempDir::new("same/tag with spaces");
+        let b = TempDir::new("same/tag with spaces");
+        assert_ne!(a.root(), b.root());
+        assert!(a
+            .root()
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .contains("same_tag_with_spaces"));
+        let written = write_file(a.path(), "deep/nested/note.txt", "hello");
+        assert_eq!(written, a.join("deep/nested/note.txt"));
+        assert_eq!(fs::read_to_string(&written).unwrap(), "hello");
+        // Overwrites cleanly when a test rewrites the same fixture file.
+        write_file(a.path(), "deep/nested/note.txt", "world");
+        assert_eq!(fs::read_to_string(&written).unwrap(), "world");
+        // TempDir::new starts with repo == root (no copied fixture).
+        assert_eq!(a.path(), a.root());
+    }
+
+    #[test]
+    fn contract_paths_live_under_fixtures() {
+        assert!(contracts_dir().is_dir());
+        assert_eq!(
+            contract_path("tools_list.json"),
+            contracts_dir().join("tools_list.json")
+        );
+        let contract = read_contract_json("tools_list.json");
+        assert!(contract.is_object());
     }
 }
