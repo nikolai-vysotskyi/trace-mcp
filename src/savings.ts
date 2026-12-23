@@ -10,142 +10,62 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { ensureGlobalDirs, TRACE_MCP_HOME } from './global.js';
+import {
+  DEFAULT_RAW_COST,
+  NO_BASELINE_TOOLS,
+  RAW_COST_ESTIMATES,
+  rawCostFor,
+} from './analytics/quality-baseline.js';
+import {
+  CONFIDENCE_OUTCOMES,
+  EVIDENCE_OUTCOMES,
+  FRESHNESS_OUTCOMES,
+  aggregateQualityEvents,
+  buildQualityLedgerReport,
+  buildQualityReceipt,
+  makeQualityCallEvent,
+  type ConfidenceOutcome,
+  type EvidenceOutcome,
+  type FreshnessOutcome,
+  type QualityCallEvent,
+  type QualityLedgerEntry,
+  type QualityLedgerReport,
+  type QualityReceipt,
+  type QualityReceiptOptions,
+  type QualityReportOptions,
+} from './analytics/quality-ledger.js';
+import { ensureGlobalDirs, TRACE_MCP_HOME, projectHash } from './global.js';
 import { logger } from './logger.js';
+import { resolveClientAttribution, type QualityClient } from './session/client-attribution.js';
 import { atomicWriteJson } from './utils/atomic-write.js';
+
+export { DEFAULT_RAW_COST, NO_BASELINE_TOOLS, RAW_COST_ESTIMATES, rawCostFor };
+export type {
+  ConfidenceOutcome,
+  EvidenceOutcome,
+  FreshnessOutcome,
+  QualityCallEvent,
+  QualityLedgerEntry,
+  QualityLedgerReport,
+  QualityReceipt,
+  QualityReceiptOptions,
+  QualityReportOptions,
+} from './analytics/quality-ledger.js';
+export type { QualityClient } from './session/client-attribution.js';
 
 export const SAVINGS_PATH = path.join(TRACE_MCP_HOME, 'savings.json');
 
-/**
- * Estimated raw-token cost for common operations (what you'd pay without trace-mcp).
- *
- * Exported because it is the *baseline* half of every savings figure we publish:
- * `scripts/gen-response-tokens-data.ts` weights it by real call volume to
- * generate `docs/_data/response_tokens.json`. It is still hand-written and
- * unvalidated (TRA-880), which is exactly why the published figure has to name
- * it rather than hide it.
- */
-export const RAW_COST_ESTIMATES: Record<string, number> = {
-  get_symbol: 800,
-  search: 600,
-  search_text: 3000,
-  get_outline: 1200,
-  get_change_impact: 2000,
-  get_feature_context: 4000,
-  get_task_context: 8000,
-  get_context_bundle: 6000,
-  get_call_graph: 1500,
-  find_usages: 1000,
-  get_tests_for: 800,
-  get_request_flow: 1200,
-  get_component_tree: 2000,
-  get_model_context: 1000,
-  get_event_graph: 800,
-  get_project_map: 1500,
-  suggest_queries: 400,
-  get_related_symbols: 600,
-  get_dead_code: 1200,
-  get_complexity_report: 800,
-  get_coupling: 600,
-  get_circular_imports: 500,
-  graph_query: 2000,
-  predict_bugs: 1000,
-  get_tech_debt: 1200,
-  assess_change_risk: 800,
-  get_project_health: 3000,
-  self_audit: 2000,
-};
-
-/** Default raw cost for tools not in the map */
-export const DEFAULT_RAW_COST = 500;
-
-/**
- * Tools with no counterfactual: nothing an agent could have run instead.
- *
- * Every savings figure is "what a Read/Grep would have cost minus what we
- * returned". For a mutation or a notification that subtraction has no left-hand
- * side — there is no Read that reindexes a file, records a decision or renames a
- * symbol — so {@link DEFAULT_RAW_COST} was crediting a baseline that never
- * existed. On the measurement machine that was 1 734 calls (`register_edit`
- * alone is the 4th busiest tool there) booking ~736k invented tokens (TRA-945).
- *
- * These still cost the agent real response tokens; they are counted on the
- * spend side and credited zero on the savings side.
- */
-export const NO_BASELINE_TOOLS: ReadonlySet<string> = new Set([
-  // Index and cache mutations
-  'register_edit',
-  'reindex',
-  'embed_repo',
-  'repair_index',
-  'refresh_co_changes',
-  'index_sessions',
-  'mine_sessions',
-  'build_corpus',
-  'delete_corpus',
-  'build_decision_clusters',
-  'snapshot_graph',
-  'detect_communities',
-  'subproject_add_repo',
-  'subproject_sync',
-  // Source mutations
-  'apply_move',
-  'apply_rename',
-  'apply_codemod',
-  'change_signature',
-  'remove_dead_code',
-  'extract_function',
-  'generate_docs',
-  // Decision-store and ranking writes
-  'add_decision',
-  'remember_decision',
-  'invalidate_decision',
-  'consolidate_decisions',
-  'tune_decision_weights',
-  'tune_weights',
-  'approve_decision',
-  'reject_decision',
-  'pin',
-  'unpin',
-  // Session-state writes
-  'trace_state_init',
-  'trace_state_patch',
-  'trace_state_add_dead_end',
-  'trace_state_checkpoint',
-  'trace_state_rollback',
-  // Startup-audit writes: disable MCP servers, move skill directories, restore
-  // backups. Nothing a Read could have done.
-  'apply_startup_recommendations',
-  'rollback_startup_recommendations',
-  // Session meta-tools (TRA-1162). They report on the session itself or change
-  // its tool surface; there is no file an agent could have read instead, so the
-  // subtraction has no left-hand side — same reasoning as the mutations above.
-  // They started being counted when the gate stopped skipping them, and without
-  // this each one would have booked DEFAULT_RAW_COST per call on first sight.
-  // `batch` is deliberately absent: it is never scored as itself, only through
-  // the sub-calls it dispatches.
-  'load_tools',
-  'plan_turn',
-  'get_preset_info',
-  'get_session_stats',
-  'get_session_analytics',
-  'get_optimization_report',
-  'get_coverage_report',
-  'get_real_savings',
-  'get_usage_trends',
-]);
-
-/**
- * The raw baseline a call is scored against: what the same question would have
- * cost without trace-mcp. Zero when there was no such question.
- */
-export function rawCostFor(toolName: string): number {
-  if (NO_BASELINE_TOOLS.has(toolName)) return 0;
-  return RAW_COST_ESTIMATES[toolName] ?? DEFAULT_RAW_COST;
-}
-
 /** Estimated compression ratio (trace-mcp response tokens / raw tokens) */
 const COMPRESSION_RATIO = 0.15;
+
+/** Max retained finalized quality events per tracker; oldest are dropped. */
+export const MAX_QUALITY_EVENTS = 5000;
+
+/** Per-tool cap on retained pending (not yet corrected) quality calls. */
+const MAX_PENDING_PER_TOOL = 5000;
+
+/** Cap on remembered call fingerprints used only for retry detection. */
+const MAX_FINGERPRINTS = 5000;
 
 export interface ToolCallRecord {
   calls: number;
@@ -304,6 +224,93 @@ export interface LatencySink {
   recordCall(toolName: string, durationMs: number, isError: boolean, ts?: number): void;
 }
 
+/**
+ * Optional per-call quality metadata. Every field is optional and additive:
+ * omitting `meta` entirely keeps the pre-ledger behaviour and stats intact.
+ *
+ * `fingerprint` must be an opaque hash of the call parameters if supplied at
+ * all — raw params are never accepted or stored. It is used only to detect a
+ * repeated call (a retry) and is not carried into ledger entries, reports or
+ * receipts.
+ */
+export interface SavingsQualityMeta {
+  sessionId?: string;
+  projectId?: string;
+  client?: string;
+  model?: string;
+  /** Opaque hash only, never raw params. */
+  fingerprint?: string;
+  evidence?: EvidenceOutcome;
+  confidence?: ConfidenceOutcome;
+  freshness?: FreshnessOutcome;
+  retry?: boolean;
+}
+
+/** Tracker-level quality defaults, supplied as the third constructor argument. */
+export interface SavingsQualityDefaults {
+  client?: string;
+  sessionId?: string;
+  model?: string;
+  projectId?: string;
+  /** Defaults to `process.env`; pass `{}` to disable env-based attribution. */
+  env?: NodeJS.ProcessEnv;
+}
+
+export type SavingsQualityOptions = SavingsQualityDefaults;
+export type SavingsTrackerQualityOptions = SavingsQualityDefaults;
+
+/** A `recordCall` whose actual token count has not been corrected yet. */
+interface PendingQualityCall {
+  /** Tool name as passed to `recordCall`. */
+  tool: string;
+  /** ISO timestamp captured at `recordCall` time. */
+  timestamp: string;
+  /** Sanitized meta captured at `recordCall` time. */
+  meta: SavingsQualityMeta;
+  /**
+   * Retry inferred at record time (explicit flag, repeated fingerprint, or
+   * the last finalized call for the tool failed), snapshotted before this
+   * call's own fingerprint was remembered.
+   */
+  retryHint: boolean;
+}
+
+/** Tool label as the ledger core cleans it — used to key per-tool quality state. */
+function cleanQualityTool(toolName: string): string {
+  const trimmed = typeof toolName === 'string' ? toolName.trim().slice(0, 80) : '';
+  return trimmed || 'unknown';
+}
+
+function nonBlank(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+/**
+ * Copy only the known meta fields, dropping anything else. Meta is untrusted
+ * input at this boundary: unknown keys (which could carry raw params) are
+ * never retained, and outcome labels are validated against the ledger vocab.
+ */
+function sanitizeQualityMeta(meta?: SavingsQualityMeta | null): SavingsQualityMeta {
+  if (!meta || typeof meta !== 'object') return {};
+  const out: SavingsQualityMeta = {};
+  if (nonBlank(meta.sessionId)) out.sessionId = meta.sessionId;
+  if (nonBlank(meta.projectId)) out.projectId = meta.projectId;
+  if (nonBlank(meta.client)) out.client = meta.client;
+  if (nonBlank(meta.model)) out.model = meta.model;
+  if (nonBlank(meta.fingerprint)) out.fingerprint = meta.fingerprint;
+  if (meta.evidence && (EVIDENCE_OUTCOMES as readonly string[]).includes(meta.evidence)) {
+    out.evidence = meta.evidence;
+  }
+  if (meta.confidence && (CONFIDENCE_OUTCOMES as readonly string[]).includes(meta.confidence)) {
+    out.confidence = meta.confidence;
+  }
+  if (meta.freshness && (FRESHNESS_OUTCOMES as readonly string[]).includes(meta.freshness)) {
+    out.freshness = meta.freshness;
+  }
+  if (typeof meta.retry === 'boolean') out.retry = meta.retry;
+  return out;
+}
+
 export class SavingsTracker {
   private session: SessionStats;
   private projectRoot: string;
@@ -330,9 +337,43 @@ export class SavingsTracker {
   /** Per-tool counterpart of {@link flushed}. */
   private flushedPerTool: Record<string, { calls: number; tokens_saved: number }> = {};
 
-  constructor(projectRoot: string, sink: LatencySink | null = null) {
+  /** Quality-ledger session id for this tracker: supplied, or `live-<projectHash>-<time>`. */
+  readonly sessionId: string;
+  /** Hashed project id (never the raw path) stamped on quality events. */
+  readonly projectId: string;
+  /** Normalized client attribution for quality events. */
+  readonly client: QualityClient;
+  /** Default model stamped on quality events, or null when unknown. */
+  readonly model: string | null;
+
+  /** Finalized quality events, oldest first, capped at {@link MAX_QUALITY_EVENTS}. */
+  private qualityEvents: QualityCallEvent[] = [];
+  /** Per-tool FIFO queues of calls recorded before their actual tokens are known. */
+  private pendingQualityCalls = new Map<string, PendingQualityCall[]>();
+  /** Fingerprints remembered for retry detection. Opaque hashes only. */
+  private seenFingerprints = new Set<string>();
+  /** Whether the last finalized call for a tool failed — the next call is a retry. */
+  private lastFinalizedFailedByTool = new Map<string, boolean>();
+  /** Finalized quality events per tool, ever (including ones later dropped by the cap). */
+  private finalizedQualityCountByTool = new Map<string, number>();
+
+  constructor(
+    projectRoot: string,
+    sink: LatencySink | null = null,
+    quality?: SavingsQualityDefaults,
+  ) {
     this.projectRoot = projectRoot;
     this.sink = sink;
+    const resolvedRoot = path.resolve(projectRoot);
+    const hash = projectHash(resolvedRoot);
+    this.sessionId = quality?.sessionId ?? `live-${hash}-${Date.now().toString(36)}`;
+    this.projectId = quality?.projectId ?? hash;
+    this.client = resolveClientAttribution({
+      clientName: quality?.client,
+      projectPath: projectRoot,
+      env: quality?.env,
+    });
+    this.model = quality?.model ?? null;
     this.session = {
       started_at: new Date().toISOString(),
       total_calls: 0,
@@ -356,8 +397,8 @@ export class SavingsTracker {
    * is 2.5-10x off on the tools that dominate real call volume, and four of the
    * twelve busiest return MORE tokens than their assumed raw baseline).
    */
-  recordActualTokens(toolName: string, actualTokens: number): void {
-    this.correctCall(toolName, actualTokens, false);
+  recordActualTokens(toolName: string, actualTokens: number, meta?: SavingsQualityMeta): void {
+    this.correctCall(toolName, actualTokens, false, meta);
   }
 
   /**
@@ -367,11 +408,16 @@ export class SavingsTracker {
    * message and books near-100% savings, which is more than a successful call
    * gets.
    */
-  recordFailedCall(toolName: string, actualTokens = 0): void {
-    this.correctCall(toolName, actualTokens, true);
+  recordFailedCall(toolName: string, actualTokens = 0, meta?: SavingsQualityMeta): void {
+    this.correctCall(toolName, actualTokens, true, meta);
   }
 
-  private correctCall(toolName: string, actualTokens: number, failed: boolean): void {
+  private correctCall(
+    toolName: string,
+    actualTokens: number,
+    failed: boolean,
+    meta?: SavingsQualityMeta,
+  ): void {
     const rec = this.session.per_tool[toolName];
     if (!rec || !Number.isFinite(actualTokens) || actualTokens < 0) return;
     const rawCost = rawCostFor(toolName);
@@ -393,10 +439,12 @@ export class SavingsTracker {
     day.raw_tokens += rawCost;
     day.tokens_saved += saved;
     day.actual_tokens += actualTokens;
+
+    this.finalizeCorrectedQualityCall(toolName, actualTokens, failed, meta);
   }
 
   /** Record a tool call with an optional actual response token count */
-  recordCall(toolName: string, actualTokens?: number): void {
+  recordCall(toolName: string, actualTokens?: number, meta?: SavingsQualityMeta): void {
     const rawCost = rawCostFor(toolName);
     const actual = actualTokens ?? Math.round(rawCost * COMPRESSION_RATIO);
     const saved = Math.max(0, rawCost - actual);
@@ -410,6 +458,214 @@ export class SavingsTracker {
     rec.calls++;
     rec.tokens_saved += saved;
     rec.raw_tokens += rawCost;
+
+    this.recordQualityCall(toolName, actualTokens, meta);
+  }
+
+  /**
+   * Remember a call fingerprint for retry detection. Returns whether it had
+   * been seen before. Bounded FIFO: the oldest fingerprints are forgotten
+   * once the cap is passed.
+   */
+  private noteFingerprint(fingerprint?: string): boolean {
+    if (!fingerprint) return false;
+    if (this.seenFingerprints.has(fingerprint)) return true;
+    this.seenFingerprints.add(fingerprint);
+    while (this.seenFingerprints.size > MAX_FINGERPRINTS) {
+      const oldest = this.seenFingerprints.values().next().value;
+      if (oldest === undefined) break;
+      this.seenFingerprints.delete(oldest);
+    }
+    return false;
+  }
+
+  /**
+   * Build one sanitized quality event. Meta fields win over the tracker
+   * defaults; outcome labels fall back to the inferred defaults (failed →
+   * none/low, empty success → empty/low, otherwise strong/unknown).
+   */
+  private buildQualityEvent(input: {
+    tool: string;
+    servedTokens: number;
+    failed: boolean;
+    timestamp: string;
+    meta: SavingsQualityMeta;
+    retry: boolean;
+  }): QualityCallEvent {
+    const rawCost = rawCostFor(input.tool);
+    const served =
+      Number.isFinite(input.servedTokens) && input.servedTokens > 0
+        ? Math.round(input.servedTokens)
+        : 0;
+    return makeQualityCallEvent({
+      tool: input.tool,
+      session_id: input.meta.sessionId ?? this.sessionId,
+      project_id: input.meta.projectId ?? this.projectId,
+      client: input.meta.client ?? this.client,
+      timestamp: input.timestamp,
+      model: input.meta.model ?? this.model,
+      served_tokens: served,
+      baseline_tokens: rawCost,
+      tokens_saved: input.failed ? 0 : Math.max(0, rawCost - served),
+      failed: input.failed,
+      retry: input.retry,
+      evidence: input.meta.evidence ?? (input.failed ? 'none' : served <= 0 ? 'empty' : 'strong'),
+      confidence: input.meta.confidence ?? (input.failed || served <= 0 ? 'low' : 'unknown'),
+      freshness: input.meta.freshness ?? 'unknown',
+    });
+  }
+
+  private pushFinalizedQualityEvent(event: QualityCallEvent): void {
+    this.qualityEvents.push(event);
+    while (this.qualityEvents.length > MAX_QUALITY_EVENTS) {
+      this.qualityEvents.shift();
+    }
+    this.lastFinalizedFailedByTool.set(event.tool, event.failed);
+    this.finalizedQualityCountByTool.set(
+      event.tool,
+      (this.finalizedQualityCountByTool.get(event.tool) ?? 0) + 1,
+    );
+  }
+
+  /**
+   * Quality side of `recordCall`: a call without an actual token count waits
+   * in the per-tool FIFO as pending; a call with one finalizes immediately.
+   */
+  private recordQualityCall(
+    toolName: string,
+    actualTokens: number | undefined,
+    meta?: SavingsQualityMeta,
+  ): void {
+    const cleanMeta = sanitizeQualityMeta(meta);
+    const key = cleanQualityTool(toolName);
+    const fingerprintSeen = this.noteFingerprint(cleanMeta.fingerprint);
+    const lastFailed = this.lastFinalizedFailedByTool.get(key) ?? false;
+    const retry = cleanMeta.retry === true || fingerprintSeen || lastFailed;
+
+    if (actualTokens === undefined) {
+      const queue = this.pendingQualityCalls.get(key) ?? [];
+      queue.push({
+        tool: toolName,
+        timestamp: new Date().toISOString(),
+        meta: cleanMeta,
+        retryHint: retry,
+      });
+      while (queue.length > MAX_PENDING_PER_TOOL) queue.shift();
+      this.pendingQualityCalls.set(key, queue);
+      return;
+    }
+
+    this.pushFinalizedQualityEvent(
+      this.buildQualityEvent({
+        tool: toolName,
+        servedTokens: actualTokens,
+        failed: false,
+        timestamp: new Date().toISOString(),
+        meta: cleanMeta,
+        retry,
+      }),
+    );
+  }
+
+  /**
+   * Finalize the oldest pending call for a tool from a correction. The
+   * correction's meta wins over the pending call's meta. With no pending
+   * call, an event is synthesized only when a recorded call for the tool has
+   * no finalized quality event yet — a duplicate correction for an already
+   * finalized call invents nothing, so quality calls never double-count the
+   * session's calls. (No recorded call at all never reaches here: the stats
+   * guard in `correctCall` already returned.)
+   */
+  private finalizeCorrectedQualityCall(
+    toolName: string,
+    actualTokens: number,
+    failed: boolean,
+    meta?: SavingsQualityMeta,
+  ): void {
+    const cleanMeta = sanitizeQualityMeta(meta);
+    const key = cleanQualityTool(toolName);
+    const queue = this.pendingQualityCalls.get(key);
+    const pending = queue && queue.length > 0 ? queue.shift() : undefined;
+    if (queue && queue.length === 0) this.pendingQualityCalls.delete(key);
+    const lastFailed = this.lastFinalizedFailedByTool.get(key) ?? false;
+
+    if (pending) {
+      // A correction fingerprint equal to the pending call's own was already
+      // noted at record time (and counted then only if seen even earlier),
+      // so only a *different* fingerprint can make this correction a retry.
+      let correctionFingerprintSeen = false;
+      if (cleanMeta.fingerprint && cleanMeta.fingerprint !== pending.meta.fingerprint) {
+        correctionFingerprintSeen = this.noteFingerprint(cleanMeta.fingerprint);
+      }
+      const merged: SavingsQualityMeta = { ...pending.meta, ...cleanMeta };
+      this.pushFinalizedQualityEvent(
+        this.buildQualityEvent({
+          tool: pending.tool,
+          servedTokens: actualTokens,
+          failed,
+          timestamp: pending.timestamp,
+          meta: merged,
+          retry:
+            pending.retryHint ||
+            cleanMeta.retry === true ||
+            correctionFingerprintSeen ||
+            lastFailed,
+        }),
+      );
+      return;
+    }
+
+    const finalizedCount = this.finalizedQualityCountByTool.get(key) ?? 0;
+    const recordedCalls = this.session.per_tool[toolName]?.calls ?? 0;
+    if (finalizedCount >= recordedCalls) {
+      if (cleanMeta.fingerprint) this.noteFingerprint(cleanMeta.fingerprint);
+      return;
+    }
+
+    const fingerprintSeen = this.noteFingerprint(cleanMeta.fingerprint);
+    this.pushFinalizedQualityEvent(
+      this.buildQualityEvent({
+        tool: toolName,
+        servedTokens: actualTokens,
+        failed,
+        timestamp: new Date().toISOString(),
+        meta: cleanMeta,
+        retry: cleanMeta.retry === true || fingerprintSeen || lastFailed,
+      }),
+    );
+  }
+
+  /**
+   * Provisional event for a pending call that was never corrected: scored
+   * with the same assumed actual tokens the session stats booked for it.
+   */
+  private materializePendingQualityCall(pending: PendingQualityCall): QualityCallEvent {
+    const assumed = Math.round(rawCostFor(pending.tool) * COMPRESSION_RATIO);
+    return this.buildQualityEvent({
+      tool: pending.tool,
+      servedTokens: assumed,
+      failed: false,
+      timestamp: pending.timestamp,
+      meta: pending.meta,
+      retry: pending.retryHint,
+    });
+  }
+
+  /** Finalized events plus, unless excluded, provisional pending events. */
+  private materializedQualityEvents(includePending: boolean): QualityCallEvent[] {
+    const events = [...this.qualityEvents];
+    if (includePending) {
+      for (const queue of this.pendingQualityCalls.values()) {
+        for (const pending of queue) {
+          events.push(this.materializePendingQualityCall(pending));
+        }
+      }
+    }
+    // Chronological order, so the aggregated row for a (session, tool) pair
+    // takes its client/project/model from the earliest call. ISO timestamps
+    // sort lexicographically; the sort is stable for equal timestamps.
+    events.sort((a, b) => (a.timestamp < b.timestamp ? -1 : a.timestamp > b.timestamp ? 1 : 0));
+    return events;
   }
 
   /**
@@ -487,6 +743,36 @@ export class SavingsTracker {
         })(loaded)
       : null;
     return { session, cumulative };
+  }
+
+  /**
+   * Aggregate the live quality events into (session, tool) ledger entries.
+   * Pending calls are folded in as provisional events by default, scored
+   * with the same assumed tokens the session stats booked for them; pass
+   * `{ includePending: false }` for finalized calls only. In-memory only —
+   * `flush()` and the `savings.json` schema are unchanged.
+   */
+  getQualityLedgerEntries(opts?: { includePending?: boolean }): QualityLedgerEntry[] {
+    return aggregateQualityEvents(this.materializedQualityEvents(opts?.includePending !== false));
+  }
+
+  /** Quality-economy report over the live entries (pending folded in). */
+  getQualityReport(opts?: QualityReportOptions): QualityLedgerReport {
+    return buildQualityLedgerReport(this.getQualityLedgerEntries(), {
+      includeSessions: true,
+      ...opts,
+    });
+  }
+
+  /**
+   * Compact receipt for this tracker. Defaults to this tracker's session;
+   * pass `sessionId`/`client`/`scope` to widen or re-scope it.
+   */
+  getQualityReceipt(opts?: QualityReceiptOptions): QualityReceipt {
+    return buildQualityReceipt(this.getQualityLedgerEntries(), {
+      ...opts,
+      sessionId: opts?.sessionId ?? this.sessionId,
+    });
   }
 
   /**
