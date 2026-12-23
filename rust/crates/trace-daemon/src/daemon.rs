@@ -43,7 +43,7 @@ use crate::locks::{
 };
 use crate::mcp;
 use crate::memory::{self, HeapGuard, HeapGuardAction};
-use crate::registry::{db_path_for, has_root_markers, is_dangerous_root, RegistryStore};
+use crate::registry::{db_path_for, has_root_markers, RegistryStore};
 use crate::time::{iso8601_now, now_ms};
 use crate::watcher::{self, FileWatcher, WatchOptions};
 
@@ -150,6 +150,9 @@ pub struct DaemonConfig {
     /// Auto-register `current_dir()` at bootstrap when it has root markers.
     /// `true` for the CLI; tests disable it to stay isolated from cwd.
     pub add_cwd_project: bool,
+    /// Allow project roots under OS temp/system trees. False for a live
+    /// daemon; isolated test harnesses set true so temp fixtures can index.
+    pub allow_test_roots: bool,
     /// Test hook: hold `status: "starting"` for this long before bootstrap.
     pub bootstrap_delay: Option<Duration>,
     pub sse_ping_interval: Duration,
@@ -212,6 +215,7 @@ impl DaemonConfig {
             allow_remote: false,
             preset: None,
             add_cwd_project: true,
+            allow_test_roots: crate::registry::is_test_context(),
             bootstrap_delay: None,
             sse_ping_interval: Duration::from_secs(30),
             // TS `resolveSessionIdleMs`: half of `project_idle_unload_minutes`
@@ -242,6 +246,26 @@ impl DaemonConfig {
                 None,
                 std::env::var("TRACE_MCP_WORKTREE_INDEX").ok().as_deref(),
             ),
+        }
+    }
+}
+
+/// Merge result for one project's index/limit settings.
+struct ProjectIndexConfig {
+    ignored_dirs: Vec<String>,
+    max_file_bytes: u64,
+    limits: trace_index::RepoLimits,
+}
+
+impl Default for ProjectIndexConfig {
+    fn default() -> Self {
+        Self {
+            ignored_dirs: Vec::new(),
+            max_file_bytes: trace_config::config::DEFAULT_MAX_FILE_SIZE_BYTES,
+            limits: trace_index::RepoLimits {
+                max_files: trace_config::config::DEFAULT_MAX_FILES,
+                max_total_bytes: trace_index::DEFAULT_MAX_TOTAL_BYTES,
+            },
         }
     }
 }
@@ -690,6 +714,9 @@ fn is_localhost_ip(ip: &str) -> bool {
 pub(crate) struct State {
     pub(crate) config: DaemonConfig,
     pub(crate) registry: RegistryStore,
+    /// Persisted quarantine (`<data_dir>/quarantine.json`): oversized roots
+    /// and heap-pressure cooldowns excluded from automatic loads.
+    pub(crate) quarantine: crate::quarantine::QuarantineStore,
     pub(crate) runtimes: RwLock<HashMap<String, Arc<ProjectRuntime>>>,
     pub(crate) sessions: RwLock<HashMap<String, Arc<Session>>>,
     pub(crate) clients: Mutex<Vec<ClientEntry>>,
@@ -895,9 +922,11 @@ impl State {
             config.data_dir.join("index").join("worktrees"),
             env!("CARGO_PKG_VERSION"),
         ));
+        let quarantine = crate::quarantine::QuarantineStore::load(&config.data_dir);
         Self {
             config,
             registry,
+            quarantine,
             runtimes: RwLock::new(HashMap::new()),
             sessions: RwLock::new(HashMap::new()),
             clients: Mutex::new(Vec::new()),
@@ -960,6 +989,79 @@ impl State {
             Some(db_path) => db_path,
             None => self.default_db_path(root),
         }
+    }
+
+    /// Dangerous-root guard bound to this daemon's test-context setting.
+    pub(crate) fn dangerous_root_reason(&self, root: &str) -> Option<&'static str> {
+        crate::registry::is_dangerous_root_for(
+            root,
+            &self.config.data_dir,
+            self.config.allow_test_roots,
+        )
+    }
+
+    /// Why `root` must not be auto-selected / auto-loaded, if anything.
+    pub(crate) fn auto_load_block_reason(&self, root: &str) -> Option<String> {
+        if let Some(reason) = self.dangerous_root_reason(root) {
+            return Some(format!("dangerous project root: {reason}"));
+        }
+        self.quarantine.get(root).map(|entry| entry.message)
+    }
+
+    fn index_config_for(&self, root: &str) -> ProjectIndexConfig {
+        let paths = trace_config::paths::Paths::with_home(self.config.data_dir.clone());
+        match trace_config::config::load_config(&paths, Some(Path::new(root))) {
+            Ok(config) => ProjectIndexConfig {
+                ignored_dirs: config.ignored_directory_names(),
+                max_file_bytes: config.security_max_file_size_bytes,
+                limits: trace_index::RepoLimits {
+                    max_files: config.security_max_files,
+                    max_total_bytes: trace_index::DEFAULT_MAX_TOTAL_BYTES,
+                },
+            },
+            Err(err) => {
+                eprintln!(
+                    "trace-daemon: config load failed for {root}: {err}; using security defaults"
+                );
+                ProjectIndexConfig::default()
+            }
+        }
+    }
+
+    /// Index options configured from the merged trace config (`ignore` /
+    /// `exclude`, `security.max_file_size_bytes`) plus the root limits the
+    /// preflight walk enforces before any index pass starts.
+    pub(crate) fn index_options_for(
+        &self,
+        root: &str,
+        db_path: &Path,
+        force: bool,
+    ) -> (IndexOptions, trace_index::RepoLimits) {
+        let cfg = self.index_config_for(root);
+        let mut options = IndexOptions::new(root, db_path).force(force);
+        for dir in cfg.ignored_dirs {
+            if !options.ignored_dirs.contains(&dir) {
+                options.ignored_dirs.push(dir);
+            }
+        }
+        options.max_file_bytes = cfg.max_file_bytes;
+        (options, cfg.limits)
+    }
+
+    /// Bounded preflight walk: returns the first limit breach (`max_files` /
+    /// total bytes) before any DB is opened or a watcher is started.
+    pub(crate) fn preflight_limit_breach(
+        &self,
+        root: &str,
+    ) -> Result<Option<trace_index::LimitBreach>, trace_core::TraceError> {
+        let cfg = self.index_config_for(root);
+        let check = trace_index::check_repo_limits(
+            Path::new(root),
+            &cfg.ignored_dirs,
+            cfg.max_file_bytes,
+            cfg.limits,
+        )?;
+        Ok(check.breach)
     }
 
     /// Normalised runtime key for `root`, resolving registry aliases.
@@ -1206,6 +1308,49 @@ impl State {
             runtime.set_status(ProjectStatus::Error("project was removed".into()));
             return;
         }
+        // Quarantined (oversized / heap-pressure cooldown) or dangerous roots
+        // are never loaded automatically. Only an explicit add/reindex clears
+        // the quarantine first; dangerous roots are never loadable.
+        if let Some(reason) = self.auto_load_block_reason(&runtime.root) {
+            let message = format!("Project is quarantined: {reason}");
+            eprintln!("trace-daemon: refusing to load {}: {reason}", runtime.root);
+            runtime.set_status(ProjectStatus::Error(message.clone()));
+            self.broadcast_project_status(&runtime.root, "error", Some(&message));
+            return;
+        }
+        // Bounded preflight: quarantine oversized roots before opening their
+        // DB or starting a watcher, so a 10k+ file tree is never half-indexed
+        // and never retried on every boot.
+        match self.preflight_limit_breach(&runtime.root) {
+            Ok(Some(breach)) => {
+                let message = breach.message();
+                eprintln!(
+                    "trace-daemon: quarantining oversized project {}: {message}",
+                    runtime.root
+                );
+                self.quarantine.quarantine(
+                    &runtime.root,
+                    crate::quarantine::QuarantineReason::Oversized,
+                    &message,
+                );
+                self.stop_project_watch(&runtime.root);
+                let status = format!("Project quarantined: {message}");
+                runtime.set_status(ProjectStatus::Error(status.clone()));
+                self.broadcast_project_status(&runtime.root, "error", Some(&status));
+                return;
+            }
+            Ok(None) => {}
+            Err(err) => {
+                let message = err.to_string();
+                eprintln!(
+                    "trace-daemon: project preflight failed {}: {message}",
+                    runtime.root
+                );
+                runtime.set_status(ProjectStatus::Error(message.clone()));
+                self.broadcast_project_status(&runtime.root, "error", Some(&message));
+                return;
+            }
+        }
         runtime.set_status(ProjectStatus::Indexing);
         self.broadcast_project_status(&runtime.root, "indexing", None);
         // Drop any marker from a failed attempt before writing the new one.
@@ -1233,7 +1378,7 @@ impl State {
             }
         };
         let baseline = self.capture_watch_baseline(&runtime.root);
-        let options = IndexOptions::new(&runtime.root, &runtime.db_path);
+        let (options, _limits) = self.index_options_for(&runtime.root, &runtime.db_path, false);
         match index_repository(&options) {
             Ok(report) => {
                 self.registry
@@ -1778,6 +1923,7 @@ impl State {
             || !self.runtime_is_current(&runtime.root, &runtime)
             || self.is_project_deleting(&runtime.root)
             || !self.registry.contains(&runtime.root)
+            || self.quarantine.contains(&runtime.root)
         {
             return;
         }
@@ -1792,7 +1938,7 @@ impl State {
         {
             return;
         }
-        let options = IndexOptions::new(&runtime.root, &runtime.db_path);
+        let (options, _limits) = self.index_options_for(&runtime.root, &runtime.db_path, false);
         let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
         match index_paths(&options, &refs) {
             Ok(report) => {
@@ -1833,6 +1979,9 @@ impl State {
         let Some(runtime) = self.runtime_by_root(root) else {
             return;
         };
+        if self.quarantine.contains(&runtime.root) {
+            return;
+        }
         if !Path::new(&runtime.root).exists() {
             let message = format!("Project root no longer exists: {}", runtime.root);
             runtime.set_status(ProjectStatus::Error(message.clone()));
@@ -1859,7 +2008,33 @@ impl State {
         else {
             return;
         };
-        let options = IndexOptions::new(&runtime.root, &runtime.db_path);
+        match self.preflight_limit_breach(&runtime.root) {
+            Ok(Some(breach)) => {
+                let message = breach.message();
+                eprintln!(
+                    "trace-daemon: quarantining oversized project {} on reconcile: {message}",
+                    runtime.root
+                );
+                self.quarantine.quarantine(
+                    &runtime.root,
+                    crate::quarantine::QuarantineReason::Oversized,
+                    &message,
+                );
+                self.stop_project_watch(&runtime.root);
+                let status = format!("Project quarantined: {message}");
+                runtime.set_status(ProjectStatus::Error(status.clone()));
+                self.broadcast_project_status(&runtime.root, "error", Some(&status));
+                return;
+            }
+            Ok(None) => {}
+            Err(err) => {
+                let message = err.to_string();
+                runtime.set_status(ProjectStatus::Error(message.clone()));
+                self.broadcast_project_status(&runtime.root, "error", Some(&message));
+                return;
+            }
+        }
+        let (options, _limits) = self.index_options_for(&runtime.root, &runtime.db_path, false);
         match index_repository(&options) {
             Ok(report) => {
                 self.registry
@@ -2301,6 +2476,10 @@ impl State {
             {
                 continue;
             }
+            if self.quarantine.contains(&runtime.root) {
+                self.finish_reindex_drain(&root, true);
+                return;
+            }
             // Acquire the reindex gate, polling so shutdown/project removal
             // are observed while waiting behind a load or full reindex.
             let gate = loop {
@@ -2347,7 +2526,7 @@ impl State {
                 continue;
             }
             let refs: Vec<&str> = batch.iter().map(|(path, _)| path.as_str()).collect();
-            let options = IndexOptions::new(&runtime.root, &runtime.db_path);
+            let (options, _limits) = self.index_options_for(&runtime.root, &runtime.db_path, false);
             let started = Instant::now();
             match index_paths(&options, &refs) {
                 Ok(report) => {
@@ -2610,6 +2789,44 @@ impl State {
             return;
         }
         eprintln!("trace-daemon: shutting down ({reason})");
+        // Heap-pressure restart: remember which roots were resident/indexing so
+        // the next startup does not eagerly reload the same memory offenders
+        // and loop. A normal shutdown resets those cooldowns instead.
+        if reason == "heap-pressure" {
+            let roots: Vec<String> = self
+                .runtime_snapshot()
+                .into_iter()
+                .filter(|runtime| {
+                    matches!(
+                        runtime.status(),
+                        ProjectStatus::Starting | ProjectStatus::Indexing | ProjectStatus::Ready
+                    )
+                })
+                .map(|runtime| runtime.root.clone())
+                .collect();
+            if !roots.is_empty() {
+                eprintln!(
+                    "trace-daemon: quarantining {} resident project(s) for the next startup after heap-pressure restart",
+                    roots.len()
+                );
+                for root in &roots {
+                    self.quarantine.quarantine(
+                        root,
+                        crate::quarantine::QuarantineReason::HeapPressure,
+                        "resident at heap-pressure restart; excluded from eager load until explicit reindex/add or a normal restart",
+                    );
+                }
+            }
+        } else {
+            let cleared = self
+                .quarantine
+                .clear_reason(crate::quarantine::QuarantineReason::HeapPressure);
+            if cleared > 0 {
+                eprintln!(
+                    "trace-daemon: reset {cleared} heap-pressure quarantine cooldown(s) on normal shutdown ({reason})"
+                );
+            }
+        }
         // Stop resident-project watchers before anything else: callbacks must
         // not start new reindex work once shutdown begin.
         self.stop_all_watches();
@@ -2775,7 +2992,9 @@ fn bootstrap(state: Arc<State>) {
             let abs = normalize_abs(&cwd);
             let abs_str = abs.to_string_lossy().into_owned();
             if abs.is_dir()
-                && is_dangerous_root(&abs_str, &state.config.data_dir).is_none()
+                && state.dangerous_root_reason(&abs_str).is_none()
+                && !state.quarantine.contains(&abs_str)
+                && state.registry.resolve_ancestor_root(&abs_str).is_none()
                 && has_root_markers(&abs)
                 && !state.registry.contains(&abs_str)
             {
@@ -2818,9 +3037,23 @@ fn bootstrap(state: Arc<State>) {
             );
         }
     }
-    // Eager-load only the most-recently-used projects up to the cap; the rest
-    // stay registered (`/health` reports `unloaded`) and load on first request.
-    let selection = idle::select_eager_load_roots(&entries, state.config.eager_load_projects);
+    // Eager-load only the most-recently-used eligible projects up to the cap;
+    // the rest stay registered (`/health` reports `unloaded`) and load on
+    // first request. Dangerous roots and quarantined roots (oversized or
+    // heap-pressure cooldown) are never auto-selected, and they do not consume
+    // the eager cap.
+    let mut eligible = Vec::with_capacity(entries.len());
+    for entry in entries {
+        if let Some(reason) = state.auto_load_block_reason(&entry.root) {
+            eprintln!(
+                "trace-daemon: skipping automatic load of {} ({reason})",
+                entry.root
+            );
+        } else {
+            eligible.push(entry);
+        }
+    }
+    let selection = idle::select_eager_load_roots(&eligible, state.config.eager_load_projects);
     if !selection.deferred.is_empty() {
         eprintln!(
             "trace-daemon: deferring {} project(s) beyond eager-load cap {} (lazy load on first request)",

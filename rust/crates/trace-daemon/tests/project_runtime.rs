@@ -410,6 +410,7 @@ fn idle_exit_waits_for_clients_then_shuts_down() {
     let data_dir = base.join("data");
     let root = tmp.path().to_string_lossy().into_owned();
     let mut cfg = DaemonConfig::new(&data_dir);
+    cfg.allow_test_roots = true;
     cfg.port = 0;
     cfg.add_cwd_project = false;
     cfg.watch_enabled = false;
@@ -498,6 +499,7 @@ fn idle_exit_rearms_after_unpoked_sse_subscriber_disconnects() {
     let base = tmp.db_path().parent().expect("temp base").to_path_buf();
     let data_dir = base.join("data");
     let mut cfg = DaemonConfig::new(&data_dir);
+    cfg.allow_test_roots = true;
     cfg.port = 0;
     cfg.add_cwd_project = false;
     cfg.watch_enabled = false;
@@ -540,6 +542,7 @@ fn heap_guard_requests_restart_above_override_threshold() {
     let base = tmp.db_path().parent().expect("temp base").to_path_buf();
     let data_dir = base.join("data");
     let mut cfg = DaemonConfig::new(&data_dir);
+    cfg.allow_test_roots = true;
     cfg.port = 0;
     cfg.add_cwd_project = false;
     cfg.watch_enabled = false;

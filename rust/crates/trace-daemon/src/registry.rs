@@ -76,7 +76,7 @@ fn normalised_str(path: &Path) -> String {
     normalize_abs(path).to_string_lossy().into_owned()
 }
 
-fn same_path(a: &str, b: &str) -> bool {
+pub(crate) fn same_path(a: &str, b: &str) -> bool {
     if a == b {
         return true;
     }
@@ -90,13 +90,38 @@ fn same_path(a: &str, b: &str) -> bool {
     }
 }
 
-/// Reject obviously-wrong project roots: filesystem root, user home, the OS
-/// scratch directory, top-level system dirs, and trace-mcp's own state tree.
-///
-/// Mirrors `isDangerousProjectRoot` (`src/dangerous-root.ts`) for the POSIX
-/// paths this workspace targets. Test-fixture path rejection (TRA-2946) is
-/// intentionally not ported so isolated test daemons can index temp fixtures.
+fn env_nonempty(key: &str) -> Option<String> {
+    std::env::var(key).ok().filter(|value| !value.is_empty())
+}
+
+/// True when this process is an isolated test/QA context where temporary
+/// fixture roots are allowed (`TRACE_MCP_ALLOW_TEST_ROOTS=1`,
+/// `TRACE_MCP_MANAGED_BY=test`, `VITEST` or `NODE_ENV=test`; mirrors
+/// `isTestContext` in `src/dangerous-root.ts`). A live daemon never sets any
+/// of these, so OS temp trees stay rejected in production.
+pub fn is_test_context() -> bool {
+    env_nonempty("TRACE_MCP_ALLOW_TEST_ROOTS").as_deref() == Some("1")
+        || env_nonempty("TRACE_MCP_MANAGED_BY").as_deref() == Some("test")
+        || env_nonempty("VITEST").is_some()
+        || env_nonempty("NODE_ENV").as_deref() == Some("test")
+}
+
+/// Reject obviously-wrong project roots: filesystem root, user home, OS
+/// scratch/system trees (`$TMPDIR`, `/tmp`, `/var/tmp`, `/var/folders/**`,
+/// `/private/var/db`, ...), top-level system dirs, and trace-mcp's own state
+/// tree. Temp trees are allowed only in an isolated test context (see
+/// [`is_test_context`]) or when the caller explicitly sets `allow_test_roots`.
 pub fn is_dangerous_root(abs_root: &str, data_dir: &Path) -> Option<&'static str> {
+    is_dangerous_root_for(abs_root, data_dir, is_test_context())
+}
+
+/// Like [`is_dangerous_root`], with an explicit test-context switch so the
+/// daemon config can be deterministic instead of reading process environment.
+pub fn is_dangerous_root_for(
+    abs_root: &str,
+    data_dir: &Path,
+    allow_test_roots: bool,
+) -> Option<&'static str> {
     let abs = normalize_abs(Path::new(abs_root));
     let root_str = abs.to_string_lossy();
 
@@ -185,7 +210,46 @@ pub fn is_dangerous_root(abs_root: &str, data_dir: &Path) -> Option<&'static str
         return Some("trace state directory");
     }
 
+    // OS temp trees (`$TMPDIR`, `/tmp`, `/var/tmp`, macOS per-user
+    // `/var/folders/**` and `/private/var/db`). Unlike the exact-root checks
+    // above, every descendant is refused: an MCP client spawned in a scratch
+    // subdirectory must not auto-register that tree as a project. Isolated
+    // test daemons opt back in via `allow_test_roots`.
+    if !allow_test_roots && is_under_temp_directory(&abs) {
+        return Some("system directory");
+    }
+
     None
+}
+
+/// True when `abs` is inside an OS temporary/system scratch tree. Boundary
+/// checked on path components (and `/private` symlink aliases).
+fn is_under_temp_directory(abs: &Path) -> bool {
+    const TEMP_TREES: &[&str] = &[
+        "/tmp",
+        "/private/tmp",
+        "/var/tmp",
+        "/private/var/tmp",
+        "/var/folders",
+        "/private/var/folders",
+        "/var/db",
+        "/private/var/db",
+    ];
+    if TEMP_TREES
+        .iter()
+        .any(|base| is_inside_or_equal(abs, Path::new(base)))
+    {
+        return true;
+    }
+    let mut candidates: Vec<PathBuf> = vec![normalize_abs(&std::env::temp_dir())];
+    for key in ["TMPDIR", "TEMP", "TMP"] {
+        if let Some(raw) = env_nonempty(key) {
+            candidates.push(normalize_abs(Path::new(&raw)));
+        }
+    }
+    candidates
+        .iter()
+        .any(|candidate| candidate.as_os_str().len() > 1 && is_inside_or_equal(abs, candidate))
 }
 
 fn trace_state_roots(data_dir: &Path) -> Vec<PathBuf> {
@@ -218,18 +282,18 @@ fn trace_state_roots(data_dir: &Path) -> Vec<PathBuf> {
 }
 
 fn is_inside_or_equal(candidate: &Path, target: &Path) -> bool {
-    if candidate == target || candidate.starts_with(target) {
-        return true;
-    }
-    let unpriv = |p: &Path| -> Option<PathBuf> {
-        p.strip_prefix("/private")
-            .ok()
-            .map(|rest| rest.to_path_buf())
+    let variants = |path: &Path| {
+        let mut out = vec![path.to_path_buf()];
+        if let Ok(stripped) = path.strip_prefix("/private") {
+            out.push(stripped.to_path_buf());
+        }
+        out
     };
-    match (unpriv(candidate), unpriv(target)) {
-        (Some(c), Some(t)) => c == t || c.starts_with(&t),
-        _ => false,
-    }
+    let candidates = variants(candidate);
+    let targets = variants(target);
+    candidates
+        .iter()
+        .any(|c| targets.iter().any(|t| c == t || c.starts_with(t)))
 }
 
 fn is_windows_drive_root(path: &str) -> bool {
@@ -381,6 +445,21 @@ fn map_key_alias(map: &BTreeMap<String, RegistryEntry>, root: &str) -> Option<St
     None
 }
 
+/// First registered strict ancestor of `root` (never `root` itself).
+fn registered_strict_ancestor(
+    projects: &BTreeMap<String, RegistryEntry>,
+    root: &Path,
+) -> Option<String> {
+    let mut dir = root.parent();
+    while let Some(current) = dir {
+        if let Some(entry) = map_get_alias_ref(projects, current.to_string_lossy().as_ref()) {
+            return Some(entry.root.clone());
+        }
+        dir = current.parent();
+    }
+    None
+}
+
 type FileMeta = (SystemTime, u64);
 
 fn file_meta(path: &Path) -> Option<FileMeta> {
@@ -517,6 +596,12 @@ impl RegistryStore {
         self.sync_locked(&mut guard);
         if let Some(existing) = map_get_alias(&guard.file.projects, &root_str) {
             return Ok(existing);
+        }
+        if let Some(ancestor) = registered_strict_ancestor(&guard.file.projects, &abs) {
+            return Err(TraceError::InvalidInput(format!(
+                "root \"{root_str}\" is inside already-registered project \"{ancestor}\"; \
+                 use the registered parent instead"
+            )));
         }
         let entry = RegistryEntry {
             name: project_name(&root_str),
@@ -750,39 +835,93 @@ mod tests {
     }
 
     #[test]
-    fn dangerous_roots_are_rejected_but_temp_subdirs_allowed() {
+    fn dangerous_roots_reject_os_temp_trees_but_allow_isolated_test_roots() {
         let tmp = TempDir::new("danger");
         let data = tmp.db_path().parent().unwrap().join("data");
-        assert_eq!(is_dangerous_root("/", &data), Some("filesystem root"));
+        // Production context: OS temp/system trees are rejected at every depth.
+        assert_eq!(
+            is_dangerous_root_for("/", &data, false),
+            Some("filesystem root")
+        );
         if let Some(home) = home_dir() {
             assert_eq!(
-                is_dangerous_root(home.to_string_lossy().as_ref(), &data),
+                is_dangerous_root_for(home.to_string_lossy().as_ref(), &data, false),
                 Some("home directory")
             );
         }
         let temp = std::env::temp_dir();
         assert_eq!(
-            is_dangerous_root(temp.to_string_lossy().as_ref(), &data),
+            is_dangerous_root_for(temp.to_string_lossy().as_ref(), &data, false),
             Some("system directory")
         );
-        assert_eq!(is_dangerous_root("/tmp", &data), Some("system directory"));
-        assert_eq!(is_dangerous_root("/etc", &data), Some("system directory"));
+        for path in [
+            "/tmp",
+            "/tmp/some-project",
+            "/private/tmp/some-project",
+            "/var/tmp/some-project",
+            "/private/var/tmp/some-project",
+            "/var/folders/ab/cd/T/some-project",
+            "/private/var/folders/ab/cd/T/some-project",
+            "/private/var/db/anything",
+            "/etc",
+        ] {
+            assert_eq!(
+                is_dangerous_root_for(path, &data, false),
+                Some("system directory"),
+                "expected {path} to be rejected"
+            );
+        }
         // The configured data dir and subpaths are internal state.
         assert_eq!(
-            is_dangerous_root(data.to_string_lossy().as_ref(), &data),
+            is_dangerous_root_for(data.to_string_lossy().as_ref(), &data, false),
             Some("trace state directory")
         );
         assert_eq!(
-            is_dangerous_root(data.join("index").to_string_lossy().as_ref(), &data),
+            is_dangerous_root_for(data.join("index").to_string_lossy().as_ref(), &data, false),
             Some("trace state directory")
         );
-        // A real temp project directory is fine.
+        // An isolated test daemon may index temp fixtures, but never state dirs.
         let repo = tmp.path().join("repo");
         fs::create_dir_all(&repo).unwrap();
         assert_eq!(
-            is_dangerous_root(repo.to_string_lossy().as_ref(), &data),
+            is_dangerous_root_for(repo.to_string_lossy().as_ref(), &data, true),
             None
         );
+        assert_eq!(
+            is_dangerous_root_for(data.to_string_lossy().as_ref(), &data, true),
+            Some("trace state directory")
+        );
+        assert_eq!(
+            is_dangerous_root_for(std::env::temp_dir().to_string_lossy().as_ref(), &data, true),
+            Some("system directory")
+        );
+    }
+
+    #[test]
+    fn registering_under_an_existing_ancestor_is_rejected() {
+        let tmp = TempDir::new("nested-register");
+        let data = tmp.db_path().parent().unwrap().join("data");
+        let repo = tmp.path().join("repo");
+        let nested = repo.join("packages").join("app");
+        fs::create_dir_all(&nested).unwrap();
+        let root = normalize_abs(&repo).to_string_lossy().into_owned();
+        let nested_root = normalize_abs(&nested).to_string_lossy().into_owned();
+        let store = RegistryStore::load(&data);
+        store
+            .register(&root, db_path_for(&data, &root).to_string_lossy().as_ref())
+            .unwrap();
+        let err = store
+            .register(
+                &nested_root,
+                db_path_for(&data, &nested_root).to_string_lossy().as_ref(),
+            )
+            .expect_err("nested registration must be rejected");
+        assert!(err.to_string().contains("already-registered"), "{err}");
+        assert_eq!(store.list().len(), 1);
+        // Idempotent re-register of the ancestor itself still succeeds.
+        assert!(store
+            .register(&root, db_path_for(&data, &root).to_string_lossy().as_ref())
+            .is_ok());
     }
 
     #[test]

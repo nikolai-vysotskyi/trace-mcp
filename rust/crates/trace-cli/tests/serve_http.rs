@@ -253,6 +253,7 @@ fn refuses_non_loopback_host_without_allow_remote() {
         ])
         .current_dir(&cwd)
         .env("TRACE_MCP_DATA_DIR", &data_dir)
+        .env("TRACE_MCP_ALLOW_TEST_ROOTS", "1")
         .output()
         .expect("run trace serve-http");
     assert_eq!(
@@ -282,6 +283,7 @@ fn addr_in_use_exits_with_code_2() {
         .args(["serve-http", "--port", &port.to_string()])
         .current_dir(&cwd)
         .env("TRACE_MCP_DATA_DIR", &data_dir)
+        .env("TRACE_MCP_ALLOW_TEST_ROOTS", "1")
         .output()
         .expect("run trace serve-http");
     assert_eq!(
@@ -321,6 +323,7 @@ fn serve_http_autoregisters_cwd_serves_mcp_and_exits_zero_on_sigterm() {
         ])
         .current_dir(&repo)
         .env("TRACE_MCP_DATA_DIR", &data_dir)
+        .env("TRACE_MCP_ALLOW_TEST_ROOTS", "1")
         .env_remove("TRACE_MCP_DAEMON_PORT")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -434,6 +437,7 @@ fn serve_http_uses_daemon_port_env_and_serve_http_alias() {
         .args(["serve", "--http"])
         .current_dir(&cwd)
         .env("TRACE_MCP_DATA_DIR", &data_dir)
+        .env("TRACE_MCP_ALLOW_TEST_ROOTS", "1")
         .env("TRACE_MCP_DAEMON_PORT", port.to_string())
         .stdin(Stdio::null())
         .stdout(Stdio::null())

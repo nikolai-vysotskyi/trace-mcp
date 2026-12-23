@@ -41,6 +41,74 @@ pub const DEFAULT_IGNORED_DIRS: &[&str] = &[
 /// Default maximum indexed file size (2 MiB).
 pub const DEFAULT_MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 
+/// Default total bytes of indexable source files accepted for one root before
+/// the daemon quarantines it. Guards against roots that stay under the file
+/// count cap yet hold enough text to exhaust the heap while indexing.
+pub const DEFAULT_MAX_TOTAL_BYTES: u64 = 1024 * 1024 * 1024;
+
+/// Root-level limits checked before a daemon starts indexing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RepoLimits {
+    /// Maximum number of non-hidden regular files (0 disables the check).
+    pub max_files: usize,
+    /// Maximum sum of bytes for files within `max_file_bytes`
+    /// (0 disables the check).
+    pub max_total_bytes: u64,
+}
+
+impl Default for RepoLimits {
+    fn default() -> Self {
+        Self {
+            max_files: 10_000,
+            max_total_bytes: DEFAULT_MAX_TOTAL_BYTES,
+        }
+    }
+}
+
+/// Which limit a bounded walk tripped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LimitKind {
+    Files,
+    TotalBytes,
+}
+
+/// First limit tripped by a bounded preflight walk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LimitBreach {
+    pub kind: LimitKind,
+    /// Lower-bound count observed when the walk stopped (exceeds `limit`).
+    pub found: u64,
+    pub limit: u64,
+}
+
+impl LimitBreach {
+    /// Human-readable reason stored on the quarantined project.
+    pub fn message(&self) -> String {
+        match self.kind {
+            LimitKind::Files => format!(
+                "file count exceeds security.max_files limit (at least {} found, limit {})",
+                self.found, self.limit
+            ),
+            LimitKind::TotalBytes => format!(
+                "repository size exceeds the total-bytes cap (at least {} bytes, limit {})",
+                self.found, self.limit
+            ),
+        }
+    }
+}
+
+/// Result of a bounded preflight walk: stops as soon as a limit is exceeded.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RepoLimitCheck {
+    pub files: u64,
+    pub total_bytes: u64,
+    pub oversized_files: u64,
+    pub breach: Option<LimitBreach>,
+    /// False when a directory/entry could not be inspected.
+    pub complete: bool,
+}
+
 /// Options for `walk_repo`.
 #[derive(Debug, Clone)]
 pub struct WalkOptions {
@@ -222,9 +290,144 @@ fn walk_dir(root: &Path, dir: &Path, options: &WalkOptions, report: &mut WalkRep
     Ok(())
 }
 
+/// Bounded preflight walk: count regular non-hidden, non-ignored files and the
+/// bytes the indexer would read, stopping as soon as `limits` is exceeded.
+///
+/// Mirrors the walker's skip rules (hidden entries, symlinks, ignored dirs,
+/// files larger than `max_file_bytes`). Oversized files count toward
+/// `max_files` but not toward `max_total_bytes` because the indexer skips
+/// them. The daemon uses this before opening/indexing a root so an oversized
+/// tree is quarantined instead of half-indexed.
+pub fn check_repo_limits(
+    root: &Path,
+    ignored_dirs: &[String],
+    max_file_bytes: u64,
+    limits: RepoLimits,
+) -> Result<RepoLimitCheck> {
+    if !root.exists() {
+        return Err(TraceError::NotFound(format!(
+            "project root does not exist: {}",
+            root.display()
+        )));
+    }
+    if !root.is_dir() {
+        return Err(TraceError::InvalidInput(format!(
+            "project root is not a directory: {}",
+            root.display()
+        )));
+    }
+    let mut check = RepoLimitCheck {
+        complete: true,
+        ..Default::default()
+    };
+    measure_dir(root, root, ignored_dirs, max_file_bytes, limits, &mut check)?;
+    Ok(check)
+}
+
+fn record_limit(check: &mut RepoLimitCheck, kind: LimitKind, found: u64, limit: u64) {
+    if check.breach.is_none() {
+        check.breach = Some(LimitBreach { kind, found, limit });
+    }
+}
+
+fn measure_dir(
+    root: &Path,
+    dir: &Path,
+    ignored_dirs: &[String],
+    max_file_bytes: u64,
+    limits: RepoLimits,
+    check: &mut RepoLimitCheck,
+) -> Result<()> {
+    if check.breach.is_some() {
+        return Ok(());
+    }
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(err) => {
+            if dir == root {
+                return Err(TraceError::Io(err));
+            }
+            check.complete = false;
+            return Ok(());
+        }
+    };
+    let mut children = Vec::new();
+    for entry in entries {
+        match entry {
+            Ok(entry) => children.push(entry),
+            Err(_) => check.complete = false,
+        }
+    }
+    children.sort_by_key(|entry| entry.file_name());
+
+    for entry in children {
+        if check.breach.is_some() {
+            break;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') {
+            continue;
+        }
+        let file_type = match entry.file_type() {
+            Ok(file_type) => file_type,
+            Err(_) => {
+                check.complete = false;
+                continue;
+            }
+        };
+        if file_type.is_symlink() {
+            continue;
+        }
+        let path = entry.path();
+        if file_type.is_dir() {
+            if ignored_dirs.iter().any(|ignored| ignored == &name) {
+                continue;
+            }
+            measure_dir(root, &path, ignored_dirs, max_file_bytes, limits, check)?;
+            continue;
+        }
+        if !file_type.is_file() {
+            continue;
+        }
+        let metadata = match entry.metadata() {
+            Ok(metadata) => metadata,
+            Err(_) => {
+                check.complete = false;
+                continue;
+            }
+        };
+        check.files = check.files.saturating_add(1);
+        if limits.max_files > 0 && check.files > limits.max_files as u64 {
+            record_limit(
+                check,
+                LimitKind::Files,
+                check.files,
+                limits.max_files as u64,
+            );
+            break;
+        }
+        if metadata.len() > max_file_bytes {
+            check.oversized_files = check.oversized_files.saturating_add(1);
+            continue;
+        }
+        check.total_bytes = check.total_bytes.saturating_add(metadata.len());
+        if limits.max_total_bytes > 0 && check.total_bytes > limits.max_total_bytes {
+            record_limit(
+                check,
+                LimitKind::TotalBytes,
+                check.total_bytes,
+                limits.max_total_bytes,
+            );
+            break;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn walks_only_regular_non_hidden_files() {
@@ -241,5 +444,81 @@ mod tests {
         // hidden dirs excluded
         assert!(!rels.iter().any(|p| p.starts_with(".git/")));
         assert!(!rels.iter().any(|p| p.starts_with("node_modules/")));
+    }
+
+    #[test]
+    fn check_repo_limits_breaches_file_count_and_total_bytes() {
+        let tmp = trace_testkit::TempDir::new("walk-limits");
+        let root = tmp.path();
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::create_dir_all(root.join("node_modules")).unwrap();
+        fs::create_dir_all(root.join(".git")).unwrap();
+        for i in 0..4 {
+            fs::write(root.join("src").join(format!("f{i}.ts")), "x").unwrap();
+        }
+        fs::write(root.join("node_modules").join("ignored.ts"), "x").unwrap();
+        fs::write(root.join(".git").join("hidden.ts"), "x").unwrap();
+        fs::write(root.join("big.bin"), vec![b'x'; 64]).unwrap();
+
+        // Everything within limits: 4 source files, big.bin skipped as oversized.
+        let check = check_repo_limits(
+            root,
+            &DEFAULT_IGNORED_DIRS
+                .iter()
+                .map(|s| s.to_string())
+                .collect::<Vec<_>>(),
+            32,
+            RepoLimits {
+                max_files: 10,
+                max_total_bytes: 1024,
+            },
+        )
+        .unwrap();
+        assert_eq!(check.files, 5);
+        assert_eq!(check.oversized_files, 1);
+        assert_eq!(check.total_bytes, 4);
+        assert!(check.breach.is_none());
+        assert!(check.complete);
+
+        // File-count cap: stops right after exceeding the limit.
+        let check = check_repo_limits(
+            root,
+            &DEFAULT_IGNORED_DIRS
+                .iter()
+                .map(|s| s.to_string())
+                .collect::<Vec<_>>(),
+            32,
+            RepoLimits {
+                max_files: 2,
+                max_total_bytes: 0,
+            },
+        )
+        .unwrap();
+        assert_eq!(check.files, 3);
+        let breach = check.breach.expect("file-count breach");
+        assert_eq!(breach.kind, LimitKind::Files);
+        assert_eq!(breach.found, 3);
+        assert_eq!(breach.limit, 2);
+        assert!(breach.message().contains("max_files"));
+
+        // Total-bytes cap: oversized files do not contribute to total bytes.
+        let check = check_repo_limits(
+            root,
+            &DEFAULT_IGNORED_DIRS
+                .iter()
+                .map(|s| s.to_string())
+                .collect::<Vec<_>>(),
+            32,
+            RepoLimits {
+                max_files: 0,
+                max_total_bytes: 2,
+            },
+        )
+        .unwrap();
+        let breach = check.breach.expect("total-bytes breach");
+        assert_eq!(breach.kind, LimitKind::TotalBytes);
+        assert_eq!(breach.found, 3);
+        assert_eq!(breach.limit, 2);
+        assert!(breach.message().contains("total-bytes"));
     }
 }

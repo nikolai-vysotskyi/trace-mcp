@@ -21,7 +21,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use trace_core::{normalize_abs, project_hash, project_name};
-use trace_index::{index_paths, index_repository, IndexOptions};
+use trace_index::{index_paths, index_repository};
 
 use crate::daemon::{project_status_event, ClientEntry, ProjectRuntime, ProjectStatus, State};
 use crate::http::{self, HttpRequest, HttpResponse, SseStream};
@@ -187,12 +187,21 @@ fn handle_health(state: &Arc<State>) -> HttpResponse {
     }
     for entry_root in &registry_roots {
         if !loaded_roots.contains(entry_root.as_str()) {
-            projects.push(HealthProject {
-                root: entry_root.as_str(),
-                status: "unloaded",
-                resident: false,
-                error: None,
-            });
+            if let Some(reason) = state.auto_load_block_reason(entry_root) {
+                projects.push(HealthProject {
+                    root: entry_root.as_str(),
+                    status: "error",
+                    resident: false,
+                    error: Some(reason),
+                });
+            } else {
+                projects.push(HealthProject {
+                    root: entry_root.as_str(),
+                    status: "unloaded",
+                    resident: false,
+                    error: None,
+                });
+            }
         }
     }
     let startup_complete = state
@@ -268,6 +277,13 @@ fn handle_list_projects(state: &Arc<State>) -> HttpResponse {
                 resident: true,
                 error: error.clone(),
             });
+        } else if let Some(reason) = state.auto_load_block_reason(root) {
+            projects.push(ProjectEntry {
+                root,
+                status: "error",
+                resident: false,
+                error: Some(reason),
+            });
         } else {
             // TRA-1052: registered-but-unloaded reports index-readiness (`ready`).
             projects.push(ProjectEntry {
@@ -315,7 +331,7 @@ fn handle_add_project(state: &Arc<State>, request: &HttpRequest) -> HttpResponse
         return HttpResponse::json(400, &json!({"error": "Invalid or missing root path"}));
     }
     let abs_root = abs.to_string_lossy().into_owned();
-    if let Some(reason) = crate::registry::is_dangerous_root(&abs_root, &state.config.data_dir) {
+    if let Some(reason) = state.dangerous_root_reason(&abs_root) {
         return HttpResponse::json(
             400,
             &json!({
@@ -359,6 +375,10 @@ fn handle_add_project(state: &Arc<State>, request: &HttpRequest) -> HttpResponse
     }
 
     let was_registered = state.registry.contains(&abs_root);
+    // Explicit add/re-add is the documented escape hatch from a quarantine
+    // (oversized or heap-pressure cooldown); the load below re-applies the
+    // limit preflight and quarantines again if the root is still too large.
+    state.quarantine.clear(&abs_root);
     if !was_registered {
         // GH#1371 / TRA-1881: `auto_register.mode: "never"` (or `"ask"`)
         // refuses *new* implicit registrations with an honest 403 instead of a
@@ -790,6 +810,21 @@ fn handle_reindex(state: &Arc<State>, request: &HttpRequest) -> HttpResponse {
     else {
         return HttpResponse::json(400, &json!({"error": "Missing ?project= query param"}));
     };
+    // Explicit reindex clears an oversized / heap-pressure quarantine for the
+    // resolved root; run_reindex_job re-applies the limit preflight and
+    // re-quarantines if the tree is still oversized.
+    let clear_root = state
+        .runtime_by_root(project)
+        .map(|runtime| runtime.root.clone())
+        .or_else(|| state.registry.root_for(project))
+        .unwrap_or_else(|| {
+            normalize_abs(Path::new(project))
+                .to_string_lossy()
+                .into_owned()
+        });
+    if state.dangerous_root_reason(&clear_root).is_none() {
+        state.quarantine.clear(&clear_root);
+    }
     let runtime = match resolve_project_for_rest(state, project) {
         Ok(runtime) => runtime,
         Err(error) => return resolution_error_response(error),
@@ -857,8 +892,43 @@ fn run_reindex_job(state: Arc<State>, root: String, db_path: PathBuf) {
             return;
         }
     };
+    match state.preflight_limit_breach(&root) {
+        Ok(Some(breach)) => {
+            let message = breach.message();
+            eprintln!("trace-daemon: quarantining oversized project {root} on reindex: {message}");
+            state.quarantine.quarantine(
+                &root,
+                crate::quarantine::QuarantineReason::Oversized,
+                &message,
+            );
+            state.stop_project_watch(&root);
+            let status = format!("Project quarantined: {message}");
+            runtime.set_status(ProjectStatus::Error(status.clone()));
+            state.broadcast_project_status(&root, "error", Some(&status));
+            state.events.broadcast(&json!({
+                "type": "reindex_errored",
+                "project": root,
+                "pipeline": "index",
+                "message": status,
+            }));
+            return;
+        }
+        Ok(None) => {}
+        Err(err) => {
+            let message = err.to_string();
+            runtime.set_status(ProjectStatus::Error(message.clone()));
+            state.broadcast_project_status(&root, "error", Some(&message));
+            state.events.broadcast(&json!({
+                "type": "reindex_errored",
+                "project": root,
+                "pipeline": "index",
+                "message": message,
+            }));
+            return;
+        }
+    }
     let baseline = state.capture_watch_baseline(&root);
-    let options = IndexOptions::new(&root, &db_path).force(true);
+    let (options, _limits) = state.index_options_for(&root, &db_path, true);
     match index_repository(&options) {
         Ok(report) => {
             state.registry.update_last_indexed(&root, &iso8601_now());
@@ -1038,7 +1108,7 @@ fn handle_reindex_file(state: &Arc<State>, request: &HttpRequest) -> HttpRespons
                 )
             }
         };
-        let options = IndexOptions::new(&runtime.root, &runtime.db_path);
+        let (options, _limits) = state.index_options_for(&runtime.root, &runtime.db_path, false);
         let started = Instant::now();
         match index_paths(&options, &[rel_str.as_str()]) {
             Ok(report) => {

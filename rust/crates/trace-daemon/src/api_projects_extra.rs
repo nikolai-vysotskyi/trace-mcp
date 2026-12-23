@@ -43,7 +43,7 @@ use trace_core::normalize_abs;
 
 use crate::daemon::State;
 use crate::http::{HttpRequest, HttpResponse};
-use crate::registry::{db_path_for, is_dangerous_root};
+use crate::registry::db_path_for;
 use crate::time::now_ms;
 
 // ── Constants ────────────────────────────────────────────────────────────
@@ -1175,13 +1175,13 @@ fn add_subproject(
     if !abs_root.exists() {
         return Err(format!("Repository path does not exist: {abs_root_str}"));
     }
-    if let Some(reason) = is_dangerous_root(&abs_root_str, data_dir) {
+    if let Some(reason) = state.dangerous_root_reason(&abs_root_str) {
         return Err(format!(
             "Refusing to use \"{abs_root_str}\" as a subproject repo root: {reason}. \
              Point it at a specific source directory, not a system or root path."
         ));
     }
-    if let Some(reason) = is_dangerous_root(&abs_project_str, data_dir) {
+    if let Some(reason) = state.dangerous_root_reason(&abs_project_str) {
         return Err(format!(
             "Refusing to use \"{abs_project_str}\" as a subproject project root: {reason}. \
              Point it at a specific source directory, not a system or root path."

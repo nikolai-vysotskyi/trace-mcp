@@ -33,7 +33,7 @@ use trace_mcp::Server;
 
 use crate::daemon::{ClientEntry, ProjectStatus, Session, SessionNotifier, State};
 use crate::http::{self, HttpRequest, HttpResponse, SseStream};
-use crate::registry::{has_root_markers, is_dangerous_root};
+use crate::registry::has_root_markers;
 use crate::subproject;
 use crate::time::{iso8601_now, now_ms, uuid_v4};
 
@@ -123,6 +123,8 @@ pub struct ResolveProjectArgs<'a> {
     pub projects: &'a [String],
     pub tracked_clients: &'a [TrackedClient],
     pub data_dir: &'a Path,
+    /// Daemon test-context switch: allow temp fixture roots.
+    pub allow_test_roots: bool,
 }
 
 /// Read `params._meta["traceMcp/projectRoot"]` from any JSON-RPC body.
@@ -169,12 +171,14 @@ fn check_hint(
     via: ResolutionSource,
     ignored: &mut Option<IgnoredDangerousHint>,
     data_dir: &Path,
+    allow_test_roots: bool,
 ) -> Option<String> {
     let value = value?;
     if value.is_empty() {
         return None;
     }
-    if let Some(reason) = is_dangerous_root(value, data_dir) {
+    if let Some(reason) = crate::registry::is_dangerous_root_for(value, data_dir, allow_test_roots)
+    {
         if ignored.is_none() {
             *ignored = Some(IgnoredDangerousHint {
                 project_root: value.to_string(),
@@ -196,6 +200,7 @@ pub fn resolve_project_for_mcp_request(args: ResolveProjectArgs<'_>) -> ProjectR
         ResolutionSource::Query,
         &mut ignored,
         args.data_dir,
+        args.allow_test_roots,
     ) {
         return ProjectResolution {
             kind: ResolutionKind::Resolved {
@@ -210,6 +215,7 @@ pub fn resolve_project_for_mcp_request(args: ResolveProjectArgs<'_>) -> ProjectR
         ResolutionSource::Header,
         &mut ignored,
         args.data_dir,
+        args.allow_test_roots,
     ) {
         return ProjectResolution {
             kind: ResolutionKind::Resolved {
@@ -226,6 +232,7 @@ pub fn resolve_project_for_mcp_request(args: ResolveProjectArgs<'_>) -> ProjectR
             ResolutionSource::Meta,
             &mut ignored,
             args.data_dir,
+            args.allow_test_roots,
         ) {
             return ProjectResolution {
                 kind: ResolutionKind::Resolved {
@@ -665,6 +672,7 @@ fn create_session_response(
         projects: &projects,
         tracked_clients: &tracked_clients,
         data_dir: &state.config.data_dir,
+        allow_test_roots: state.config.allow_test_roots,
     });
     if let Some(ignored) = &resolution.ignored_dangerous_hint {
         eprintln!(
@@ -719,7 +727,12 @@ fn create_session_response(
     let danger_reason = if folder_missing {
         None
     } else {
-        is_dangerous_root(&project_root, &state.config.data_dir)
+        state.dangerous_root_reason(&project_root)
+    };
+    let quarantine_entry = if folder_missing {
+        None
+    } else {
+        state.quarantine.get(&project_root)
     };
     let has_markers = !folder_missing && has_root_markers(Path::new(&project_root));
     let is_registered = state.registry.contains(&project_root);
@@ -740,6 +753,7 @@ fn create_session_response(
     let auto_register_disabled = !is_registered && !as_subproject && auto_mode.disables_implicit();
     let can_auto_add = !folder_missing
         && danger_reason.is_none()
+        && quarantine_entry.is_none()
         && (has_markers || as_subproject || is_registered)
         && !auto_register_disabled;
 
@@ -747,6 +761,28 @@ fn create_session_response(
         return HttpResponse::json(503, &json!({"error": "project is stopping"}));
     }
     let runtime_existing = state.runtime_by_root(&project_root);
+    if runtime_existing.is_none() {
+        if let Some(entry) = &quarantine_entry {
+            return HttpResponse::json(
+                404,
+                &json!({
+                    "jsonrpc": "2.0",
+                    "id": rpc_id,
+                    "error": {
+                        "code": -32002,
+                        "message": format!(
+                            "Project {} is quarantined: {}. Run an explicit reindex or re-add it after fixing the limit, or remove it.",
+                            entry.root, entry.message
+                        ),
+                        "data": {
+                            "reason": "project_quarantined",
+                            "projectRoot": entry.root,
+                        },
+                    },
+                }),
+            );
+        }
+    }
     if runtime_existing.is_none() && !can_auto_add {
         let body = build_project_not_found_error(
             &project_root,
@@ -1509,6 +1545,7 @@ mod tests {
             projects,
             tracked_clients: clients,
             data_dir,
+            allow_test_roots: false,
         }
     }
 
