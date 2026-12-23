@@ -1,0 +1,11 @@
+{
+  "quality_gates": {
+    "enabled": true,
+    "fail_on": "error",
+    "rules": {
+      "max_cyclomatic_complexity": { "threshold": 4, "severity": "error" },
+      "max_circular_import_chains": { "threshold": 0, "severity": "error" },
+      "max_tech_debt_grade": { "threshold": "C", "severity": "warning" }
+    }
+  }
+}

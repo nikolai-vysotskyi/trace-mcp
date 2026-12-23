@@ -1,0 +1,103 @@
+{
+  "schema": "token-economy-thresholds/v1",
+  "regression": {
+    "surfacePct": 2,
+    "basketPct": 5,
+    "formatPct": 5
+  },
+  "hardCaps": {
+    "surfaces": {
+      "surface:ts:router:generic:totalTokens": 1958,
+      "surface:ts:minimal:generic:totalTokens": 9067,
+      "surface:ts:standard:generic:totalTokens": 16253,
+      "surface:ts:state:generic:totalTokens": 4255,
+      "surface:ts:full:generic:totalTokens": 39604,
+      "surface:ts:review:generic:totalTokens": 9967,
+      "surface:ts:dev:generic:totalTokens": 13715,
+      "surface:ts:security:generic:totalTokens": 10927,
+      "surface:ts:design:generic:totalTokens": 6106,
+      "surface:ts:perf:generic:totalTokens": 9496,
+      "surface:ts:architecture:generic:totalTokens": 11322,
+      "surface:ts:minimal:claude-code:totalTokens": 8652,
+      "surface:ts:minimal:codex:totalTokens": 8662,
+      "surface:ts:minimal:cursor:totalTokens": 8654,
+      "surface:ts:minimal:generic:compact:totalTokens": 7109,
+      "surface:ts:full:generic:compact:totalTokens": 31678,
+      "surface:rust:router:generic:totalTokens": 1958,
+      "surface:rust:minimal:generic:totalTokens": 8588,
+      "surface:rust:standard:generic:totalTokens": 16546,
+      "surface:rust:state:generic:totalTokens": 4272,
+      "surface:rust:full:generic:totalTokens": 44627,
+      "surface:rust:review:generic:totalTokens": 9984,
+      "surface:rust:dev:generic:totalTokens": 13236,
+      "surface:rust:security:generic:totalTokens": 10944,
+      "surface:rust:design:generic:totalTokens": 6436,
+      "surface:rust:perf:generic:totalTokens": 9513,
+      "surface:rust:architecture:generic:totalTokens": 11339,
+      "surface:rust:minimal:claude-code:totalTokens": 8173,
+      "surface:rust:minimal:codex:totalTokens": 8183,
+      "surface:rust:minimal:cursor:totalTokens": 8175
+    },
+    "basketTotals": {
+      "ts": 30881,
+      "rust": 26363
+    },
+    "keyBasketTools": {
+      "basket:ts:search:signToken:tokens": 204,
+      "basket:ts:nav:get_outline:tokens": 654,
+      "basket:ts:nav:find_usages:tokens": 2757,
+      "basket:ts:quality:get_untested_symbols:tokens": 3448,
+      "basket:ts:analysis:get_pagerank:tokens": 1326,
+      "basket:rust:search:signToken:tokens": 219,
+      "basket:rust:nav:get_outline:tokens": 731,
+      "basket:rust:nav:find_usages:tokens": 2813,
+      "basket:rust:quality:get_untested_symbols:tokens": 3556,
+      "basket:rust:analysis:get_pagerank:tokens": 1293
+    }
+  },
+  "assertions": {
+    "expectedStatuses": true,
+    "determinism": true,
+    "volatileTools": [
+      "get_feature_context",
+      "get_index_health",
+      "get_task_context",
+      "query_decisions"
+    ],
+    "maxRawTokenDelta": 8,
+    "allowedDroppedKeys": ["_hints", "data"],
+    "toon": {
+      "ts": {
+        "minReducedTools": 9,
+        "maxWorseTools": 2,
+        "maxErrorTools": 0,
+        "maxNoEffectTools": 0,
+        "maxSchemaNoToon": 0,
+        "maxMissingTools": 0,
+        "minNetReducedTools": 7,
+        "maxInflationAdjusted": 2
+      },
+      "rust": {
+        "minReducedTools": 2,
+        "maxWorseTools": 0,
+        "maxErrorTools": 0,
+        "maxNoEffectTools": 8,
+        "maxSchemaNoToon": 0,
+        "maxMissingTools": 1,
+        "minNetReducedTools": 1,
+        "maxInflationAdjusted": 1
+      }
+    },
+    "compact": {
+      "requireSupported": true,
+      "maxWorseTools": 6,
+      "requireAutoNotWorse": true
+    },
+    "budget": {
+      "envBudget": 900,
+      "maxOverPctWithWarning": 10,
+      "requireRustEnvBudgetUnsupported": true,
+      "requireTruncationCases": true
+    }
+  }
+}

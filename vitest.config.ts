@@ -19,7 +19,15 @@ export default defineConfig({
     // Vitest configs. The core runner must not collect their tests.
     // The Rust workspace and its fixture repositories are tested by cargo,
     // not Vitest; fixture files named *.test.ts under rust/ are not TS tests.
-    exclude: [...configDefaults.exclude, 'packages/app/**', 'integrations/**', 'rust/**'],
+    // The token-economy benchmark fixture is measured by its own harness; its
+    // auth.test.ts is test-to-source mapping input, not a Vitest test.
+    exclude: [
+      ...configDefaults.exclude,
+      'packages/app/**',
+      'integrations/**',
+      'rust/**',
+      'benchmarks/token-economy/fixtures/**',
+    ],
     // Redirect the trace-mcp global home (~/.trace-mcp) to a per-worker temp dir
     // BEFORE any project module resolves it at import time, so the suite never
     // reads or writes the developer's real topology.db / decisions.db / registry.
