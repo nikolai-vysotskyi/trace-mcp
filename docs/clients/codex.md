@@ -120,7 +120,7 @@ It validates shell syntax, JSON manifests, that every hook command resolves insi
 Manual validation on an isolated `CODEX_HOME` (temp path, without touching `~/.codex`) on 2026-12-23:
 
 1. `codex plugin marketplace add` + `codex plugin add` succeeded; the installed cache contained the self-contained `plugin.json`, `.mcp.json`, `hooks/*.sh`, and `skills/*/SKILL.md`.
-2. App-server `hooks/list` returned four registered plugin hooks with `${PLUGIN_ROOT}` resolved to the installed cache root; `mcpServerStatus/list` and `codex mcp list` showed `trace` → `trace-mcp`.
+2. The app-server hook listing (hooks/list) returned four registered plugin hooks with `${PLUGIN_ROOT}` resolved to the installed cache root; `mcpServerStatus/list` and `codex mcp list` showed `trace` → `trace-mcp`.
 3. `codex exec` invoked the real `SessionStart` and `UserPromptSubmit` hooks with the expected JSON fields and `PLUGIN_ROOT`/`CLAUDE_PLUGIN_ROOT`/`PLUGIN_DATA`/`CLAUDE_PLUGIN_DATA` env vars.
 4. One earlier install of `./.claude-plugin` cached under Codex resolved `${PLUGIN_ROOT}/../hooks/trace-mcp-guard.sh` to a path outside the cache, proving plugin-local scripts are required; this plugin now uses `${PLUGIN_ROOT}/hooks/...`.
 
