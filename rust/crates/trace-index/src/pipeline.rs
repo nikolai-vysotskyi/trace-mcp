@@ -280,9 +280,8 @@ pub fn index_paths<P: AsRef<str>>(options: &IndexOptions, paths: &[P]) -> Result
     requested.sort();
     requested.dedup();
 
-    let existing = load_existing_files(&store)?;
+    let requested_rows = store.get_files_by_paths(&requested)?;
     let mut candidates: Vec<WalkedFile> = Vec::new();
-    let mut removed: HashSet<String> = HashSet::new();
     for rel in &requested {
         ensure_not_cancelled(options, &root)?;
         match resolve_dirty_file(&root, rel, &walk_options) {
@@ -291,9 +290,8 @@ pub fn index_paths<P: AsRef<str>>(options: &IndexOptions, paths: &[P]) -> Result
                 // Absent, non-regular, symlinked ancestor/file, hidden/ignored
                 // or oversize: a full walk would omit (and prune) exactly this
                 // path; never prune others.
-                if existing.contains_key(rel) && store.delete_file(rel)? {
+                if requested_rows.contains_key(rel) && store.delete_file(rel)? {
                     report.files_removed += 1;
-                    removed.insert(rel.clone());
                 }
             }
             DirtyResolution::StatFailed(message) => {
@@ -305,14 +303,39 @@ pub fn index_paths<P: AsRef<str>>(options: &IndexOptions, paths: &[P]) -> Result
         }
     }
 
-    let known_paths: Vec<String> = existing
-        .keys()
-        .filter(|path| !removed.contains(*path))
-        .cloned()
-        .chain(candidates.iter().map(|file| file.relative_path.clone()))
+    // Only the dirty candidate rows are needed by the candidate gate and
+    // extraction's content-hash check; never materialize the whole files table.
+    let candidate_paths: Vec<String> = candidates
+        .iter()
+        .map(|file| file.relative_path.clone())
         .collect();
-    let integrations =
-        ProjectIntegrations::detect_from_paths(&root, known_paths.iter().map(String::as_str));
+    let existing = store.get_files_by_paths(&candidate_paths)?;
+
+    // Detection flags from the indexed rows (after any pruning above) plus the
+    // dirty candidates that are not persisted yet. Avoids cloning every known
+    // path just to scan for `.vue` / `.blade.php` / Prisma markers.
+    let mut has_vue_file = store.has_file_with_suffix(".vue")?;
+    let mut has_blade_file = store.has_file_with_suffix(".blade.php")?;
+    let mut has_prisma_schema =
+        store.has_file_path("prisma/schema.prisma")? || store.has_file_path("schema.prisma")?;
+    for file in &candidates {
+        let rel = file.relative_path.as_str();
+        if rel.ends_with(".vue") {
+            has_vue_file = true;
+        }
+        if rel.ends_with(".blade.php") {
+            has_blade_file = true;
+        }
+        if rel == "prisma/schema.prisma" || rel == "schema.prisma" {
+            has_prisma_schema = true;
+        }
+    }
+    let integrations = ProjectIntegrations::detect_from_flags(
+        &root,
+        has_vue_file,
+        has_blade_file,
+        has_prisma_schema,
+    );
 
     let mut had_pending = false;
     if !candidates.is_empty() {
@@ -350,7 +373,15 @@ fn new_report(root: &Path, db_path: &Path) -> IndexReport {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static EXISTING_FILES_LOADS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
 fn load_existing_files(store: &Store) -> Result<HashMap<String, FileRow>> {
+    #[cfg(test)]
+    EXISTING_FILES_LOADS.with(|loads| loads.set(loads.get() + 1));
     Ok(store
         .list_files()?
         .into_iter()
@@ -771,12 +802,16 @@ fn apply_outcome(
                     let ExtractedFile {
                         path,
                         language,
-                        symbols,
+                        mut symbols,
                         calls,
                         imports,
                         ..
                     } = *extracted;
                     report.symbols_indexed += symbols.len();
+                    // Edge resolution only needs each caller symbol's id (valid
+                    // `caller_index` probes and `symbol_id`). Drop names, kinds,
+                    // signatures and metadata now so pending files stay small.
+                    strip_symbol_payload(&mut symbols);
                     pending.push(PendingFile {
                         path,
                         language: Some(language),
@@ -792,6 +827,20 @@ fn apply_outcome(
                 }
             }
         }
+    }
+}
+
+/// Clear the parsed metadata of symbols already persisted to SQLite while
+/// keeping each symbol's `symbol_id` and the vector's index alignment with
+/// `CallSite::caller_index` for edge resolution.
+fn strip_symbol_payload(symbols: &mut [ExtractedSymbol]) {
+    for symbol in symbols {
+        symbol.name = String::new();
+        symbol.kind = String::new();
+        symbol.fqn = None;
+        symbol.parent_index = None;
+        symbol.signature = None;
+        symbol.metadata = None;
     }
 }
 
@@ -885,11 +934,13 @@ fn persist_planned(
     flush_outcomes(store, files, &mut buffered, report, pending)
 }
 
+type PanicPayload = Box<dyn std::any::Any + Send + 'static>;
+
 #[cfg(test)]
 thread_local! {
-    /// Test hook fired after bulk-path extraction and before the write
-    /// transaction opens (used to prove the write lock is not held while
-    /// files are read/parsed).
+    /// Test hook fired after the first bulk-path extraction batch and before
+    /// the write transaction opens (used to prove the write lock is not held
+    /// while files are read/parsed).
     static AFTER_BULK_EXTRACTION_HOOK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
         const { std::cell::RefCell::new(None) };
 }
@@ -903,24 +954,23 @@ fn run_after_bulk_extraction_hook() {
     });
 }
 
-/// Extract all planned files upfront (parallel reads/hashing/parsing) without
-/// holding any write transaction. Used by the bulk-FTS path so the write lock
-/// is acquired only for persistence + FTS rebuild, never across extraction.
-/// Parsed outcomes keep UTF-16 offsets and drop full source text, bounding the
-/// memory retained between extraction and persistence.
-fn extract_all_planned(
+/// Extract one bounded batch of planned files (parallel reads/hashing/parsing
+/// when `threads > 1`) without touching the database. Parsed outcomes keep
+/// UTF-16 offsets and drop full source text, bounding retained memory.
+#[allow(clippy::too_many_arguments)]
+fn extract_batch(
     registry: &ParserRegistry,
     integrations: &ProjectIntegrations,
     files: &[WalkedFile],
     existing: &HashMap<String, FileRow>,
     options: &IndexOptions,
-    planned: &[PlannedTask],
+    tasks: &[PlannedTask],
     root: &Path,
-) -> Result<Vec<(usize, FileOutcome)>> {
-    let threads = resolve_thread_count(options);
-    let mut outcomes: Vec<(usize, FileOutcome)> = Vec::with_capacity(planned.len());
-    if threads <= 1 || planned.len() <= 1 {
-        for task in planned {
+    threads: usize,
+) -> Result<Vec<(usize, std::result::Result<FileOutcome, PanicPayload>)>> {
+    let mut outcomes = Vec::with_capacity(tasks.len());
+    if threads <= 1 || tasks.len() <= 1 {
+        for task in tasks {
             ensure_not_cancelled(options, root)?;
             let file = &files[task.index];
             let outcome = extract_file_outcome(
@@ -932,44 +982,178 @@ fn extract_all_planned(
                 registry,
                 integrations,
             );
-            outcomes.push((task.index, outcome));
+            outcomes.push((task.index, Ok(outcome)));
         }
-    } else {
-        let batch_size = threads.saturating_mul(4).max(1);
-        let force = options.force;
-        let pool = shared_thread_pool(threads)?;
-        for batch in planned.chunks(batch_size) {
-            ensure_not_cancelled(options, root)?;
-            let batch_outcomes: Vec<_> = pool.install(|| {
-                batch
-                    .par_iter()
-                    .map(|task| {
-                        let file = &files[task.index];
-                        let existing_row = existing.get(&file.relative_path);
-                        catch_unwind(AssertUnwindSafe(|| {
-                            extract_file_outcome(
-                                file,
-                                task.parse_supported,
-                                task.integration_only_lang,
-                                existing_row,
-                                force,
-                                registry,
-                                integrations,
-                            )
-                        }))
-                    })
-                    .collect()
-            });
-            for (task, outcome) in batch.iter().zip(batch_outcomes) {
-                match outcome {
-                    Ok(outcome) => outcomes.push((task.index, outcome)),
-                    Err(payload) => std::panic::resume_unwind(payload),
+        return Ok(outcomes);
+    }
+    let force = options.force;
+    let pool = shared_thread_pool(threads)?;
+    let raw: Vec<_> = pool.install(|| {
+        tasks
+            .par_iter()
+            .map(|task| {
+                let file = &files[task.index];
+                let existing_row = existing.get(&file.relative_path);
+                catch_unwind(AssertUnwindSafe(|| {
+                    extract_file_outcome(
+                        file,
+                        task.parse_supported,
+                        task.integration_only_lang,
+                        existing_row,
+                        force,
+                        registry,
+                        integrations,
+                    )
+                }))
+            })
+            .collect()
+    });
+    for (task, outcome) in tasks.iter().zip(raw) {
+        outcomes.push((task.index, outcome));
+    }
+    Ok(outcomes)
+}
+
+/// Apply one extracted batch in input order, buffering up to
+/// `PERSIST_WRITE_CHUNK` outcomes before persisting them.
+#[allow(clippy::too_many_arguments)]
+fn apply_extracted_batch(
+    store: &Store,
+    files: &[WalkedFile],
+    options: &IndexOptions,
+    root: &Path,
+    outcomes: Vec<(usize, std::result::Result<FileOutcome, PanicPayload>)>,
+    buffered: &mut Vec<(usize, FileOutcome)>,
+    report: &mut IndexReport,
+    pending: &mut Vec<PendingFile>,
+) -> Result<()> {
+    for (index, outcome) in outcomes {
+        ensure_not_cancelled(options, root)?;
+        match outcome {
+            Ok(outcome) => {
+                buffered.push((index, outcome));
+                if buffered.len() >= PERSIST_WRITE_CHUNK {
+                    flush_outcomes(store, files, buffered, report, pending)?;
                 }
+            }
+            Err(payload) => {
+                // Persist outcomes that completed before the panic (same
+                // progress as the prior per-outcome apply loop), then resume
+                // unwinding.
+                flush_outcomes(store, files, buffered, report, pending)?;
+                std::panic::resume_unwind(payload);
             }
         }
     }
-    ensure_not_cancelled(options, root)?;
-    Ok(outcomes)
+    Ok(())
+}
+
+/// Chunked bulk-FTS indexing: extract and persist one bounded batch at a time
+/// inside a single `with_bulk_fts` transaction. The first batch is extracted
+/// before the transaction opens (so the common lock-free extraction contract
+/// holds for read/parse work); subsequent batches stream through the same
+/// transaction so outcomes and pending payloads never accumulate for the whole
+/// tree before persistence.
+#[allow(clippy::too_many_arguments)]
+fn index_bulk_candidates(
+    store: &Store,
+    registry: &ParserRegistry,
+    integrations: &ProjectIntegrations,
+    files: &[WalkedFile],
+    existing: &HashMap<String, FileRow>,
+    options: &IndexOptions,
+    planned: &[PlannedTask],
+    root: &Path,
+    report: &mut IndexReport,
+    pending: &mut Vec<PendingFile>,
+) -> Result<()> {
+    let threads = resolve_thread_count(options);
+    let batch_size = threads.saturating_mul(4).max(1);
+    let mut buffered: Vec<(usize, FileOutcome)> =
+        Vec::with_capacity(PERSIST_WRITE_CHUNK.min(planned.len()));
+    let mut batches = planned.chunks(batch_size);
+    let mut first_batch = true;
+    while let Some(batch) = batches.next() {
+        ensure_not_cancelled(options, root)?;
+        let outcomes = extract_batch(
+            registry,
+            integrations,
+            files,
+            existing,
+            options,
+            batch,
+            root,
+            threads,
+        )?;
+        if first_batch {
+            #[cfg(test)]
+            run_after_bulk_extraction_hook();
+            first_batch = false;
+        }
+        let has_persistable = outcomes.iter().any(|(_, outcome)| {
+            matches!(
+                outcome,
+                Ok(FileOutcome::Parsed { .. } | FileOutcome::IntegrationOnly { .. })
+            )
+        });
+        if !has_persistable {
+            // Report-only outcomes (skip/failure/unsupported) need no write
+            // transaction; preserving input order keeps error ordering exact.
+            apply_extracted_batch(
+                store,
+                files,
+                options,
+                root,
+                outcomes,
+                &mut buffered,
+                report,
+                pending,
+            )?;
+            // Report-only outcomes never enter `with_bulk_fts`; flush them
+            // now so skipped/failed entries cannot accumulate across batches.
+            flush_outcomes(store, files, &mut buffered, report, pending)?;
+            continue;
+        }
+        store.with_bulk_fts(|s| {
+            apply_extracted_batch(
+                s,
+                files,
+                options,
+                root,
+                outcomes,
+                &mut buffered,
+                report,
+                pending,
+            )?;
+            for batch in batches {
+                ensure_not_cancelled(options, root)?;
+                let outcomes = extract_batch(
+                    registry,
+                    integrations,
+                    files,
+                    existing,
+                    options,
+                    batch,
+                    root,
+                    threads,
+                )?;
+                apply_extracted_batch(
+                    s,
+                    files,
+                    options,
+                    root,
+                    outcomes,
+                    &mut buffered,
+                    report,
+                    pending,
+                )?;
+            }
+            ensure_not_cancelled(options, root)?;
+            flush_outcomes(s, files, &mut buffered, report, pending)
+        })?;
+        return Ok(());
+    }
+    flush_outcomes(store, files, &mut buffered, report, pending)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1003,12 +1187,8 @@ fn index_candidates(
     let mut pending: Vec<PendingFile> = Vec::new();
     let use_bulk_fts = Store::should_use_bulk_fts(candidate_count(files, existing, options.force));
     if use_bulk_fts {
-        // Extraction (file I/O, hashing, parsing, integration extraction) runs
-        // BEFORE any write transaction so concurrent writers are not blocked
-        // behind a long bulk-index lock. Only persistence + FTS rebuild run
-        // inside `with_bulk_fts`; parsed offsets are already UTF-16 and source
-        // text is dropped, keeping buffered outcomes memory-bounded.
-        let mut outcomes = extract_all_planned(
+        index_bulk_candidates(
+            store,
             registry,
             integrations,
             files,
@@ -1016,22 +1196,9 @@ fn index_candidates(
             options,
             &planned,
             root,
+            report,
+            &mut pending,
         )?;
-        ensure_not_cancelled(options, root)?;
-        #[cfg(test)]
-        run_after_bulk_extraction_hook();
-        let has_persistable = outcomes.iter().any(|(_, outcome)| {
-            matches!(
-                outcome,
-                FileOutcome::Parsed { .. } | FileOutcome::IntegrationOnly { .. }
-            )
-        });
-        if has_persistable {
-            store
-                .with_bulk_fts(|s| flush_outcomes(s, files, &mut outcomes, report, &mut pending))?;
-        } else {
-            flush_outcomes(store, files, &mut outcomes, report, &mut pending)?;
-        }
     } else {
         persist_planned(
             store,
@@ -1060,24 +1227,29 @@ fn index_candidates(
     Ok(had_pending)
 }
 
-/// Long-lived rayon pool reused across index runs for a given worker count
-/// (one shared pool per distinct resolved thread count).
+/// Long-lived rayon pool reused across index runs. At most one pool is kept
+/// resident (rebuilt only when a different worker count is requested) so
+/// changing thread counts cannot accumulate idle worker stacks.
 fn shared_thread_pool(threads: usize) -> Result<Arc<rayon::ThreadPool>> {
-    static POOLS: OnceLock<Mutex<HashMap<usize, Arc<rayon::ThreadPool>>>> = OnceLock::new();
-    let pools = POOLS.get_or_init(|| Mutex::new(HashMap::new()));
-    let mut pools = pools
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some(pool) = pools.get(&threads) {
-        return Ok(Arc::clone(pool));
+    type CachedPool = (usize, Arc<rayon::ThreadPool>);
+    static POOL: OnceLock<Mutex<Option<CachedPool>>> = OnceLock::new();
+    let slot = POOL.get_or_init(|| Mutex::new(None));
+    let mut slot = slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some((cached_threads, pool)) = slot.as_ref() {
+        if *cached_threads == threads {
+            return Ok(Arc::clone(pool));
+        }
     }
-    let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(threads)
-        .thread_name(|index| format!("trace-index-{index}"))
-        .build()
-        .map_err(|err| TraceError::Io(std::io::Error::other(err.to_string())))?;
-    let pool = Arc::new(pool);
-    pools.insert(threads, Arc::clone(&pool));
+    let pool = Arc::new(
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .thread_name(|index| format!("trace-index-{index}"))
+            .build()
+            .map_err(|err| TraceError::Io(std::io::Error::other(err.to_string())))?,
+    );
+    let previous = slot.replace((threads, Arc::clone(&pool)));
+    drop(slot);
+    drop(previous);
     Ok(pool)
 }
 
@@ -1225,18 +1397,55 @@ pub struct ResolveOutcome {
     pub inserted: usize,
 }
 
+/// Cap retained ResolveScratch capacities after each resolve pass.
+/// Normal incremental edits reuse small buffers; one huge project must not pin
+/// its whole symbol/file index capacities on a worker thread forever.
+const RESOLVE_RETAIN_BUCKETS: usize = 256;
+const RESOLVE_RETAIN_BUCKET_ENTRIES: usize = 256;
+const RESOLVE_RETAIN_EDGES: usize = 1024;
+const RESOLVE_RETAIN_FILE_PATHS: usize = 1024;
+
 /// Per-thread reusable buffers for [`resolve_edges`].
 ///
 /// Every collection is cleared before use, and string-bearing buffers are
 /// cleared again before returning so no project data survives across calls.
-/// Heap/table capacities are retained to avoid repeated allocations in
-/// incremental indexing and repeated `resolve_edges` calls on one thread.
+/// Capacities are capped by [`ResolveScratch::trim_retained`] after every pass
+/// so a single large project cannot retain unbounded heap on this thread.
 #[derive(Default)]
 struct ResolveScratch {
     /// Pooled candidate buckets holding indices into the symbol table snapshot.
     buckets: Vec<Vec<usize>>,
     file_paths: HashSet<String>,
     edges: Vec<EdgeSpec>,
+}
+
+impl ResolveScratch {
+    /// Clear contents and bound retained capacities after a resolve pass
+    /// (including early errors/panics caught by the caller).
+    fn trim_retained(&mut self) {
+        for bucket in &mut self.buckets {
+            bucket.clear();
+            if bucket.capacity() > RESOLVE_RETAIN_BUCKET_ENTRIES {
+                bucket.shrink_to(RESOLVE_RETAIN_BUCKET_ENTRIES);
+            }
+        }
+        if self.buckets.len() > RESOLVE_RETAIN_BUCKETS {
+            self.buckets.truncate(RESOLVE_RETAIN_BUCKETS);
+        }
+        if self.buckets.capacity() > RESOLVE_RETAIN_BUCKETS {
+            self.buckets.shrink_to(RESOLVE_RETAIN_BUCKETS);
+        }
+        self.file_paths.clear();
+        if self.file_paths.capacity() > RESOLVE_RETAIN_FILE_PATHS {
+            // `HashSet::shrink_to` rounds up to a bucket count; once empty,
+            // releasing is the deterministic way to honor the retention cap.
+            self.file_paths.shrink_to_fit();
+        }
+        self.edges.clear();
+        if self.edges.capacity() > RESOLVE_RETAIN_EDGES {
+            self.edges.shrink_to(RESOLVE_RETAIN_EDGES);
+        }
+    }
 }
 
 thread_local! {
@@ -1294,7 +1503,10 @@ fn resolve_edges_with_threads_cancel(
 ) -> Result<ResolveOutcome> {
     RESOLVE_SCRATCH.with(|cell| match cell.try_borrow_mut() {
         Ok(mut scratch) => {
-            resolve_edges_with_scratch(store, pending, root, threads, &mut scratch, cancel)
+            let result =
+                resolve_edges_with_scratch(store, pending, root, threads, &mut scratch, cancel);
+            scratch.trim_retained();
+            result
         }
         // Fallback to fresh local buffers if ever re-entered on this thread.
         Err(_) => resolve_edges_with_scratch(
@@ -3409,5 +3621,225 @@ mod tests {
             .unwrap();
         assert_eq!(hits.total, 1);
         assert_eq!(hits.hits[0].symbol.name, "renamed_504");
+    }
+
+    #[test]
+    fn bulk_chunked_index_matches_non_bulk_graph_over_500_candidates() {
+        let files = 505usize;
+        let tmp = trace_testkit::TempDir::new("pipeline-bulk-parity");
+        let root = tmp.path();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        let mut rel_paths = Vec::with_capacity(files);
+        for i in 0..files {
+            let rel = format!("src/f_{i:03}.ts");
+            let mut src = String::new();
+            if i > 0 {
+                src.push_str(&format!(
+                    "import {{ fn_{prev} }} from \"./f_{prev:03}\";\n",
+                    prev = i - 1
+                ));
+            }
+            src.push_str(&format!(
+                "export function helper_{i}() {{ return {i}; }}\n\
+                 export function fn_{i}() {{ return helper_{i}(); }}\n",
+            ));
+            if i > 0 {
+                src.push_str(&format!(
+                    "export function call_prev_{i}() {{ return fn_{prev}(); }}\n",
+                    prev = i - 1
+                ));
+            }
+            std::fs::write(root.join(&rel), src).unwrap();
+            rel_paths.push(rel);
+        }
+
+        // Bulk path: >500 candidates, single bulk FTS rebuild.
+        let bulk_options = IndexOptions::new(root, tmp.db_path()).threads(4);
+        assert!(Store::should_use_bulk_fts(files));
+        let bulk_report = index_repository(&bulk_options).unwrap();
+        assert_eq!(bulk_report.files_indexed, files);
+        assert_eq!(bulk_report.files_failed, 0, "{:?}", bulk_report.errors);
+        assert_eq!(bulk_report.edges_calls, files + (files - 1));
+        assert_eq!(bulk_report.edges_imports, files - 1);
+        let bulk_store = Store::open(&bulk_options.db_path).unwrap();
+        let markers: i64 = bulk_store
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM files WHERE metadata LIKE '%needsEdgeResolution%'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(markers, 0, "all pending markers cleared after resolution");
+
+        // Non-bulk path: two dirty batches <=500 candidates. Every import/call
+        // points to an earlier or same-batch file, so final graph must match.
+        let inc_db = tmp.path().join("incremental.db");
+        let inc_options = IndexOptions::new(root, &inc_db).threads(4);
+        let mut inc_calls = 0usize;
+        let mut inc_imports = 0usize;
+        for batch in [&rel_paths[..250], &rel_paths[250..]] {
+            let report = index_paths(&inc_options, batch).unwrap();
+            assert_eq!(report.files_failed, 0, "{:?}", report.errors);
+            inc_calls += report.edges_calls;
+            inc_imports += report.edges_imports;
+        }
+        assert_eq!(inc_calls, bulk_report.edges_calls);
+        assert_eq!(inc_imports, bulk_report.edges_imports);
+
+        let inc_store = Store::open(&inc_db).unwrap();
+        let bulk_state = dump_state(&bulk_store);
+        let inc_state = dump_state(&inc_store);
+        // Node/edge row ids depend on batch interleaving (bulk creates every
+        // file node before resolving edges; incremental creates symbol nodes
+        // during each batch's resolve), so those two tables are compared by
+        // their logical identity below. The remaining tables keep exact ids.
+        for (name, bulk_rows, inc_rows) in [
+            ("edge_types", &bulk_state[0], &inc_state[0]),
+            ("routes", &bulk_state[3], &inc_state[3]),
+            ("components", &bulk_state[4], &inc_state[4]),
+            ("orm_models", &bulk_state[5], &inc_state[5]),
+            ("orm_associations", &bulk_state[6], &inc_state[6]),
+            ("files", &bulk_state[7], &inc_state[7]),
+        ] {
+            assert_eq!(bulk_rows, inc_rows, "table {name} differs");
+        }
+        let nodes_sql = "SELECT node_type, ref_id FROM nodes ORDER BY node_type, ref_id";
+        assert_eq!(
+            dump_sql(bulk_store.connection(), nodes_sql),
+            dump_sql(inc_store.connection(), nodes_sql),
+            "node identity sets differ"
+        );
+        let edges_sql = "SELECT sn.node_type, sn.ref_id, tn.node_type, tn.ref_id, \
+                                et.name, e.resolved, COALESCE(e.metadata, ''), \
+                                e.is_cross_ws, e.resolution_tier, e.confidence \
+                         FROM edges e \
+                         JOIN nodes sn ON sn.id = e.source_node_id \
+                         JOIN nodes tn ON tn.id = e.target_node_id \
+                         JOIN edge_types et ON et.id = e.edge_type_id \
+                         ORDER BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10";
+        assert_eq!(
+            dump_sql(bulk_store.connection(), edges_sql),
+            dump_sql(inc_store.connection(), edges_sql),
+            "logical edge sets differ"
+        );
+        let symbols_sql = "SELECT id, file_id, symbol_id, name, kind, COALESCE(fqn, ''), \
+                           COALESCE(signature, ''), byte_start, byte_end, line_start, line_end \
+                           FROM symbols ORDER BY id";
+        assert_eq!(
+            dump_sql(bulk_store.connection(), symbols_sql),
+            dump_sql(inc_store.connection(), symbols_sql)
+        );
+        assert_eq!(bulk_store.stats().unwrap().files, files as i64);
+        assert_eq!(bulk_store.stats().unwrap().edges, 1513);
+    }
+
+    #[test]
+    fn strip_symbol_payload_keeps_ids_and_drops_names() {
+        let mut symbols = vec![sym("src/a.ts", "kept", "function")];
+        symbols[0].fqn = Some("A.kept".to_string());
+        symbols[0].signature = Some("function kept()".to_string());
+        symbols[0].metadata = Some(serde_json::json!({"cyclomatic": 3}));
+        let id = symbols[0].symbol_id.clone();
+        strip_symbol_payload(&mut symbols);
+        assert_eq!(symbols.len(), 1);
+        assert_eq!(symbols[0].symbol_id, id);
+        assert!(symbols[0].name.is_empty());
+        assert!(symbols[0].kind.is_empty());
+        assert!(symbols[0].fqn.is_none());
+        assert!(symbols[0].signature.is_none());
+        assert!(symbols[0].metadata.is_none());
+    }
+
+    #[test]
+    fn resolve_scratch_trim_caps_retained_capacities() {
+        let mut scratch = ResolveScratch {
+            buckets: (0..(RESOLVE_RETAIN_BUCKETS * 2))
+                .map(|i| vec![i; RESOLVE_RETAIN_BUCKET_ENTRIES * 2])
+                .collect(),
+            file_paths: (0..(RESOLVE_RETAIN_FILE_PATHS * 2))
+                .map(|i| format!("src/f_{i}.ts"))
+                .collect(),
+            edges: (0..(RESOLVE_RETAIN_EDGES * 2))
+                .map(|i| {
+                    EdgeSpec::new(
+                        NodeRef::Symbol(format!("src/a.ts::a{i}#function")),
+                        NodeRef::Symbol(format!("src/b.ts::b{i}#function")),
+                        "calls",
+                    )
+                })
+                .collect(),
+        };
+        let before_edges = scratch.edges.capacity();
+        let before_files = scratch.file_paths.capacity();
+        assert!(scratch.buckets.len() > RESOLVE_RETAIN_BUCKETS);
+        assert!(before_edges > RESOLVE_RETAIN_EDGES);
+        assert!(before_files > RESOLVE_RETAIN_FILE_PATHS);
+
+        scratch.trim_retained();
+        assert!(scratch.buckets.len() <= RESOLVE_RETAIN_BUCKETS);
+        assert!(scratch.buckets.capacity() <= RESOLVE_RETAIN_BUCKETS);
+        assert!(scratch
+            .buckets
+            .iter()
+            .all(|bucket| bucket.is_empty() && bucket.capacity() <= RESOLVE_RETAIN_BUCKET_ENTRIES));
+        assert!(scratch.file_paths.is_empty());
+        assert!(scratch.file_paths.capacity() <= RESOLVE_RETAIN_FILE_PATHS);
+        assert!(scratch.file_paths.capacity() < before_files);
+        assert!(scratch.edges.is_empty());
+        assert!(scratch.edges.capacity() <= RESOLVE_RETAIN_EDGES);
+        assert!(scratch.edges.capacity() < before_edges);
+    }
+
+    #[test]
+    fn index_paths_scoped_queries_skip_full_file_load_and_path_scan() {
+        let tmp = trace_testkit::TempDir::new("pipeline-scoped-index");
+        let root = tmp.path();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(
+            root.join("package.json"),
+            r#"{"devDependencies":{"vue":"^3"}}"#,
+        )
+        .unwrap();
+        std::fs::write(root.join("src/App.vue"), "<template><div/></template>\n").unwrap();
+        std::fs::write(root.join("src/app.ts"), "export const app = 1;\n").unwrap();
+        let options = IndexOptions::new(root, tmp.db_path());
+        index_repository(&options).unwrap();
+
+        EXISTING_FILES_LOADS.with(|loads| loads.set(0));
+        crate::integrations::DETECT_FROM_PATHS_CALLS.with(|calls| calls.set(0));
+        std::fs::write(root.join("src/app.ts"), "export const app = 2;\n").unwrap();
+        let report = index_paths(&options, &["src/app.ts".to_string()]).unwrap();
+        assert_eq!(report.files_indexed, 1);
+        assert_eq!(report.files_removed, 0);
+        assert_eq!(
+            EXISTING_FILES_LOADS.with(std::cell::Cell::get),
+            0,
+            "index_paths must not load the whole files table"
+        );
+        assert_eq!(
+            crate::integrations::DETECT_FROM_PATHS_CALLS.with(std::cell::Cell::get),
+            0,
+            "index_paths must not scan all known paths for detection"
+        );
+
+        let store = Store::open(&options.db_path).unwrap();
+        assert!(store.get_file_by_path("src/App.vue").unwrap().is_some());
+        assert!(store.get_file_by_path("src/app.ts").unwrap().is_some());
+
+        // Prune only the deleted dirty .vue path (and detection then sees the
+        // remaining DB flags through the scoped EXISTS probes).
+        std::fs::remove_file(root.join("src/App.vue")).unwrap();
+        let report = index_paths(&options, &["src/App.vue".to_string()]).unwrap();
+        assert_eq!(report.files_removed, 1);
+        assert_eq!(report.files_scanned, 0);
+        let store = Store::open(&options.db_path).unwrap();
+        assert!(store.get_file_by_path("src/App.vue").unwrap().is_none());
+        assert!(store.get_file_by_path("src/app.ts").unwrap().is_some());
+        assert_eq!(EXISTING_FILES_LOADS.with(std::cell::Cell::get), 0);
+        assert_eq!(
+            crate::integrations::DETECT_FROM_PATHS_CALLS.with(std::cell::Cell::get),
+            0
+        );
     }
 }

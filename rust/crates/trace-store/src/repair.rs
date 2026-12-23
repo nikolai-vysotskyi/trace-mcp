@@ -152,6 +152,7 @@ fn rebuild_fts(conn: &Connection) -> Result<RepairResult> {
             affected: 0,
         });
     }
+    let temp_store = schema::TempStoreFileGuard::activate(conn)?;
     let affected = run_in_tx(conn, |conn| {
         if table_exists(conn, "symbols_fts")? {
             conn.execute_batch("DROP TABLE symbols_fts")
@@ -176,6 +177,7 @@ fn rebuild_fts(conn: &Connection) -> Result<RepairResult> {
         schema::ensure_fts5_triggers(conn)?;
         Ok(info)
     })?;
+    temp_store.restore()?;
     Ok(RepairResult {
         mode: RepairMode::RebuildFts,
         ok: true,
@@ -246,5 +248,41 @@ impl Store {
                 .map_err(TraceError::db)?;
         }
         Ok(pages)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rebuild_fts_restores_temp_store_mode() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .connection()
+            .execute_batch(
+                "PRAGMA temp_store = MEMORY;\
+                 INSERT INTO files (path, indexed_at) VALUES ('a.ts', 'now');\
+                 INSERT INTO symbols (file_id, symbol_id, name, kind, byte_start, byte_end) \
+                 VALUES (1, 'a.ts::f#function', 'f', 'function', 0, 1);",
+            )
+            .unwrap();
+        let rebuilt = repair_index(store.connection(), RepairMode::RebuildFts).unwrap();
+        assert!(rebuilt.ok);
+        assert_eq!(rebuilt.affected, 1);
+        let mode: i64 = store
+            .connection()
+            .query_row("PRAGMA temp_store", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(mode, 2, "repair rebuild restores the connection mode");
+        let hits: i64 = store
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM symbols_fts WHERE symbols_fts MATCH 'f'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(hits, 1);
     }
 }

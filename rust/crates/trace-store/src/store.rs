@@ -341,6 +341,33 @@ impl Store {
         Ok(())
     }
 
+    /// Whether any indexed file path ends with `suffix` (SQLite `EXISTS`
+    /// probe used by scoped integration detection).
+    pub fn has_file_with_suffix(&self, suffix: &str) -> Result<bool> {
+        let exists: bool = query_row_cached(
+            &self.conn,
+            "SELECT EXISTS(SELECT 1 FROM files \
+             WHERE length(path) >= length(?1) \
+               AND substr(path, length(path) - length(?1) + 1) = ?1)",
+            [suffix],
+            |row| row.get(0),
+        )
+        .map_err(TraceError::db)?;
+        Ok(exists)
+    }
+
+    /// Whether an exact repo-relative path is indexed (SQLite `EXISTS` probe).
+    pub fn has_file_path(&self, path: &str) -> Result<bool> {
+        let exists: bool = query_row_cached(
+            &self.conn,
+            "SELECT EXISTS(SELECT 1 FROM files WHERE path = ?1)",
+            [path],
+            |row| row.get(0),
+        )
+        .map_err(TraceError::db)?;
+        Ok(exists)
+    }
+
     /// Escape hatch for advanced queries in other crates/tests.
     pub fn connection(&self) -> &Connection {
         &self.conn
@@ -1541,6 +1568,9 @@ impl Store {
     /// FTS indexes/triggers and clears the marker before the panic resumes
     /// (rolling back instead if finalization failed).
     pub fn with_bulk_fts<T>(&self, f: impl FnOnce(&Store) -> Result<T>) -> Result<T> {
+        // FTS rebuild and bulk indexing create large SQLite temporary sorter
+        // structures; spill them to disk instead of pinning them in memory.
+        let temp_store = schema::TempStoreFileGuard::activate(&self.conn)?;
         let owns_transaction = self.conn.is_autocommit();
         let tx = if owns_transaction {
             Some(
@@ -1571,6 +1601,7 @@ impl Store {
                 if let Some(tx) = tx {
                     tx.commit().map_err(TraceError::db)?;
                 }
+                temp_store.restore()?;
                 Ok(value)
             }
             Ok(Err(err)) => {
@@ -1578,9 +1609,13 @@ impl Store {
                     Some(tx) => tx.commit().map_err(TraceError::db),
                     None => Ok(()),
                 };
+                let restore = temp_store.restore();
                 match (committed, finalize) {
                     (Err(commit_err), _) => Err(commit_err),
-                    (Ok(()), Ok(())) => Err(err),
+                    (Ok(()), Ok(())) => {
+                        restore?;
+                        Err(err)
+                    }
                     (Ok(()), Err(finalize_err)) => Err(TraceError::Db(format!(
                         "{err}; additionally failed to restore FTS triggers: {finalize_err}"
                     ))),
@@ -1594,6 +1629,7 @@ impl Store {
                         drop(tx);
                     }
                 }
+                let _ = temp_store.restore();
                 resume_unwind(payload);
             }
         }
@@ -1922,7 +1958,7 @@ impl Store {
     /// Rebuild both FTS5 index families from the `symbols` content table and
     /// re-arm sync triggers.
     pub fn rebuild_fts(&self) -> Result<()> {
-        schema::enable_fts5_triggers(&self.conn)
+        self.enable_fts5_triggers()
     }
 
     /// `ANALYZE` the core relational tables (post-bulk maintenance).
@@ -2980,6 +3016,78 @@ mod tests {
                 .total,
             0
         );
+    }
+
+    #[test]
+    fn bulk_fts_uses_file_temp_store_and_restores_it() {
+        let store = Store::open_in_memory().unwrap();
+        let read_mode = || -> i64 {
+            store
+                .connection()
+                .query_row("PRAGMA temp_store", [], |row| row.get(0))
+                .unwrap()
+        };
+        assert_eq!(
+            read_mode(),
+            2,
+            "default profile keeps small sorts in memory"
+        );
+        let mut inside = 0i64;
+        store
+            .with_bulk_fts(|s| {
+                inside = s
+                    .connection()
+                    .query_row("PRAGMA temp_store", [], |row| row.get(0))
+                    .map_err(TraceError::db)?;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(inside, 1, "bulk FTS rebuild spills temporary files to disk");
+        assert_eq!(read_mode(), 2);
+
+        // Error path still restores the connection profile.
+        let err =
+            store.with_bulk_fts(|_| -> Result<()> { Err(TraceError::InvalidInput("boom".into())) });
+        assert!(err.is_err());
+        assert_eq!(read_mode(), 2);
+
+        // Panic path still restores the connection profile.
+        let panic = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            let _ = store.with_bulk_fts(|_| -> Result<()> {
+                panic!("boom");
+            });
+        }));
+        assert!(panic.is_err());
+        assert_eq!(read_mode(), 2);
+
+        // Explicit rebuild path also restores.
+        store.rebuild_fts().unwrap();
+        assert_eq!(read_mode(), 2);
+    }
+
+    #[test]
+    fn has_file_path_probes_match_exact_and_suffix_semantics() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .insert_file("src/App.vue", Some("vue"), None, None, None, None)
+            .unwrap();
+        store
+            .insert_file(
+                "prisma/schema.prisma",
+                Some("prisma"),
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+        assert!(store.has_file_with_suffix(".vue").unwrap());
+        assert!(store.has_file_with_suffix("App.vue").unwrap());
+        assert!(!store.has_file_with_suffix("xApp.vue").unwrap());
+        assert!(!store.has_file_with_suffix(".blade.php").unwrap());
+        assert!(store.has_file_path("prisma/schema.prisma").unwrap());
+        assert!(!store.has_file_path("schema.prisma").unwrap());
+        assert!(!store.has_file_path("src/Missing.vue").unwrap());
     }
 
     #[test]
