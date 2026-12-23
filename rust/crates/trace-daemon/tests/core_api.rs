@@ -128,6 +128,42 @@ fn settings_get_put_merge_null_removal_validation_and_stale_paths() {
         .iter()
         .any(|d| d.as_str().unwrap().starts_with("watch.enabled: ")));
 
+    // Missing Zod-required fields are rejected instead of persisting partial
+    // entries (record values and array items are validated recursively).
+    let required_cases = [
+        (
+            json!({ "lsp": { "servers": { "ts": {} } } }),
+            "lsp.servers.ts.command: Invalid input: expected string, received undefined",
+        ),
+        (
+            json!({ "scip": { "indexers": { "ts": {} } } }),
+            "scip.indexers.ts.command: Invalid input: expected string, received undefined",
+        ),
+        (
+            json!({ "intent": { "custom_domains": [{}] } }),
+            "intent.custom_domains.0.name: Invalid input: expected string, received undefined",
+        ),
+        (
+            json!({ "intent": { "custom_domains": [{}] } }),
+            "intent.custom_domains.0.path_patterns: Invalid input: expected array, received undefined",
+        ),
+        (
+            json!({ "quality_gates": { "rules": { "max_cyclomatic_complexity": {} } } }),
+            "quality_gates.rules.max_cyclomatic_complexity.threshold: Invalid input",
+        ),
+    ];
+    for (payload, expected_detail) in required_cases {
+        let missing = daemon.request_json("PUT", "/api/settings", &payload);
+        assert_eq!(missing.status, 422, "{}", missing.text());
+        let details = missing.json()["details"].as_array().unwrap().clone();
+        assert!(
+            details
+                .iter()
+                .any(|detail| detail.as_str() == Some(expected_detail)),
+            "missing {expected_detail:?} in {details:?}"
+        );
+    }
+
     // Zod-shaped 422 validation errors, section and root key formatting.
     let invalid = daemon.request_json(
         "PUT",

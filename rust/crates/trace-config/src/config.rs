@@ -829,7 +829,12 @@ pub enum Schema {
     Obj(Vec<(&'static str, Schema)>),
     Record(Box<Schema>),
     Union(Vec<Schema>),
+    Required(Box<Schema>),
     Unknown,
+}
+
+fn req(schema: Schema) -> Schema {
+    Schema::Required(Box::new(schema))
 }
 
 impl Schema {
@@ -874,6 +879,7 @@ fn validate_schema(
 ) {
     match schema {
         Schema::Unknown => {}
+        Schema::Required(inner) => validate_schema(inner, value, path, issues),
         Schema::Bool => {
             if !value.is_boolean() {
                 issues.push((
@@ -976,11 +982,17 @@ fn validate_schema(
         Schema::Obj(fields) => match value {
             Value::Object(map) => {
                 for (key, field_schema) in fields {
-                    if let Some(field_value) = map.get(*key) {
-                        path.push((*key).to_string());
-                        validate_schema(field_schema, field_value, path, issues);
-                        path.pop();
+                    path.push((*key).to_string());
+                    match map.get(*key) {
+                        Some(field_value) => {
+                            validate_schema(field_schema, field_value, path, issues)
+                        }
+                        None if matches!(field_schema, Schema::Required(_)) => {
+                            issues.push((path.clone(), missing_required_message(field_schema)));
+                        }
+                        None => {}
                     }
+                    path.pop();
                 }
             }
             other => issues.push((
@@ -1018,6 +1030,48 @@ fn validate_schema(
                 issues.push((path.clone(), "Invalid input".to_string()));
             }
         }
+    }
+}
+
+fn expected_type_name(schema: &Schema) -> String {
+    match schema {
+        Schema::Required(inner) => expected_type_name(inner),
+        Schema::Bool => "boolean".to_string(),
+        Schema::Str => "string".to_string(),
+        Schema::Num { .. } => "number".to_string(),
+        Schema::Enum(options) => options
+            .iter()
+            .map(|o| format!("\"{o}\""))
+            .collect::<Vec<_>>()
+            .join("|"),
+        Schema::Arr(_) => "array".to_string(),
+        Schema::Obj(_) => "object".to_string(),
+        Schema::Record(_) => "record".to_string(),
+        Schema::Union(variants) => variants
+            .iter()
+            .map(expected_type_name)
+            .collect::<Vec<_>>()
+            .join(" or "),
+        Schema::Unknown => "unknown".to_string(),
+    }
+}
+
+fn missing_required_message(schema: &Schema) -> String {
+    match schema {
+        Schema::Required(inner) => missing_required_message(inner),
+        Schema::Enum(options) => {
+            let rendered = options
+                .iter()
+                .map(|o| format!("\"{o}\""))
+                .collect::<Vec<_>>()
+                .join("|");
+            format!("Invalid option: expected one of {rendered}")
+        }
+        Schema::Union(_) => "Invalid input".to_string(),
+        other => format!(
+            "Invalid input: expected {}, received undefined",
+            expected_type_name(other)
+        ),
     }
 }
 
@@ -1133,10 +1187,10 @@ fn section_schema(name: &str) -> Option<Schema> {
             (
                 "custom_domains",
                 arr(obj(vec![
-                    ("name", Schema::Str),
+                    ("name", req(Schema::Str)),
                     ("parent", Schema::Str),
                     ("description", Schema::Str),
-                    ("path_patterns", arr(Schema::Str)),
+                    ("path_patterns", req(arr(Schema::Str))),
                 ])),
             ),
             ("auto_classify_on_index", Schema::Bool),
@@ -1176,7 +1230,7 @@ fn section_schema(name: &str) -> Option<Schema> {
             (
                 "servers",
                 rec(obj(vec![
-                    ("command", Schema::Str),
+                    ("command", req(Schema::Str)),
                     ("args", arr(Schema::Str)),
                     ("initializationOptions", rec(Schema::Unknown)),
                     ("rootUri", Schema::Str),
@@ -1207,7 +1261,7 @@ fn section_schema(name: &str) -> Option<Schema> {
             (
                 "indexers",
                 rec(obj(vec![
-                    ("command", Schema::Str),
+                    ("command", req(Schema::Str)),
                     ("args", arr(Schema::Str)),
                     (
                         "timeout_ms",
@@ -1244,7 +1298,10 @@ fn section_schema(name: &str) -> Option<Schema> {
         "quality_gates" => {
             let rule = || {
                 obj(vec![
-                    ("threshold", Schema::Union(vec![simple_num(), Schema::Str])),
+                    (
+                        "threshold",
+                        req(Schema::Union(vec![simple_num(), Schema::Str])),
+                    ),
                     ("severity", Schema::Enum(&["error", "warning"])),
                     (
                         "scope",
