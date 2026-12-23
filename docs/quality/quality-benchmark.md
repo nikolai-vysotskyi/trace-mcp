@@ -11,7 +11,7 @@ protocol on a clean snapshot of this repository at commit `5602c1d6`
 (`trace-mcp@5602c1d6`). The committed dataset and raw output live in
 `benchmarks/quality/` (`dataset.json`, `baseline.json`); operational commands
 and the metric contract are in
-[`benchmarks/quality/README.md`](../../benchmarks/quality/README.md).
+[`benchmarks/quality/README.md`](https://github.com/nikolai-vysotskyi/trace-mcp/blob/master/benchmarks/quality/README.md).
 
 There is no LLM judge. Each of the 20 tasks carries curated ground truth —
 literal `symbol_id`s, repo-relative file paths, source substrings, or seeded
