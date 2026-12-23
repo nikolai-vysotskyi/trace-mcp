@@ -40,6 +40,7 @@ mod analysis_graph;
 mod analysis_packages;
 mod analysis_security;
 mod api;
+mod api_ai;
 mod api_analysis;
 mod daemon;
 mod signals;

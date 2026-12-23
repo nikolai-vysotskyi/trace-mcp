@@ -715,6 +715,84 @@ and pending-reindex stamps remain post-MVP. Idle unload/LRU, eager-load cap
 and watcher indexing are covered by the resident-project runtime section
 above.
 
+## AI, Ask and Benchmark Lab (WAVE D)
+
+`rust/crates/trace-daemon/src/api_ai.rs` implements the AI REST family with
+TS-compatible wire shapes (methods, paths, query params, JSON fields, status
+codes, SSE frames and error bodies):
+
+- `GET /api/ask/provider?project=<root>` — resolves the project with
+  `requireReady` (`404 not_registered` / `folder_missing`, `503 indexing` /
+  `loading` with `Retry-After: 3|5`), then mirrors TS `resolveProvider`
+  precedence: environment keys (`GROQ_API_KEY` → `groq
+  (llama-3.3-70b-versatile)`, `ANTHROPIC_API_KEY` → `anthropic
+  (claude-sonnet-4-6)`, `OPENAI_API_KEY` → `openai (gpt-4o-mini)`,
+  `GOOGLE_ACCESS_TOKEN` + `GOOGLE_CLOUD_PROJECT` → `vertex
+  (gemini-2.5-flash)`), then config fallback (`ai.enabled` + `ai.provider`
+  `openai|ollama|vertex` with `api_key`/`base_url`/`inference_model`/
+  `vertex_project`/`vertex_location`). `ai.enabled && ai.features.inference ===
+  false` yields the TS disabled-inference message; no provider yields the
+  multi-line `No LLM provider found…` hint. `GET` wraps resolution failures in
+  `200 {"error": message}`. Config is read from `<data_dir>/.config.json`
+  (JSONC, global `projects[projectRoot]` overlay) plus local cosmiconfig search
+  places walked up from the project root.
+- `POST /api/ask?project=<root>` (SSE) — body `{messages, model?, provider?,
+  budget?}`. Validation errors in TS order: `Missing ?project= parameter`,
+  `Invalid JSON body`, `messages array is required`, `No user message found`.
+  Streams `data: {"type":"phase","phase":"retrieving"}`, the retrieval phases
+  and a terminal `error` event.
+- Ask sessions: `GET/POST /api/ask/sessions`, `GET/DELETE
+  /api/ask/sessions/:id`, `POST /api/ask/sessions/:id/messages` (SSE, adds the
+  `{type:"context_envelope"}` event before streaming), `POST
+  /api/ask/sessions/:id/slash` (`find`, `impact`, `scan`). Session/message
+  order matches TS: session lookup → body parse → validation → project ready
+  check → persist the user message (auto-title: `New chat` → first 60 chars) →
+  SSE. Validation errors include `project_root is required`, `content is
+  required`, `Session not found`, `Project not found or not ready`, `command
+  must be one of: find, impact, scan`, `/find requires a query argument`,
+  `/impact requires a symbol_id argument`.
+- Chat storage: `<data_dir>/chat.db` (SQLite WAL, `0600`, 5 s busy timeout,
+  `foreign_keys=ON`) with `chat_sessions` + `chat_messages` (FK cascade,
+  indexes `idx_chat_messages_session`, `idx_chat_sessions_project`), epoch-ms
+  `created_at`/`last_msg_at`.
+- Slash replies persist as assistant messages with NULL `context_envelope` and
+  return `200 {id, content}`: `/find` via the Rust `search` tool; `/impact` via
+  `get_change_impact`; `/scan` calls `scan_security`.
+- Benchmark Lab: `GET /api/benchmark-lab/arms` (`file-reading`, `minimal`,
+  `standard`; preset tools from `trace_mcp::presets::preset_members`), `GET
+  /api/benchmark-lab/fixtures` (the eight pinned fixtures from
+  `tests/recall-harness/fixtures`, embedded at build time), `GET
+  /api/benchmark-lab/runs[?id=]`, `GET /api/benchmark-lab/export?id=` (markdown
+  report; `400 Missing ?id= query param`, `404 No Benchmark Lab run: <id>`),
+  `POST /api/benchmark-lab/run` (`{project?, arms?, fixtureIds?}`; errors `No
+  project selected and none registered. Add a project first.`, `No index for
+  <root>. Run \`trace-mcp add <root>\` first.`, `Unknown arm. See GET
+  /api/benchmark-lab/arms.`). Run records are written atomically to
+  `<data_dir>/benchmark-runs/<sanitized-run-id>.json`; the list is newest-first
+  and skips unreadable/invalid files. The runner uses the Rust tools
+  (`search`, `search_text`, `get_symbol`, `pack_context`) and a temporary
+  SQLite decisions DB (same DDL/FTS5 ranking as the TS store) for
+  `decisions_seed` fixtures.
+
+### AI / Ask / Benchmark Lab gaps
+
+- **LLM streaming transport**: no HTTP/TLS client crate is linked into
+  `trace-daemon`, so once a provider resolves and retrieval succeeds, `POST
+  /api/ask` and `POST /api/ask/sessions/:id/messages` emit the phase (and
+  `context_envelope`) events and end with `{type:"error", message:
+  "<provider>: LLM streaming transport is not available in the Rust daemon
+  build (no HTTP/TLS client linked)"}`. No assistant turn is persisted, which
+  matches the TS catch-path behavior. Provider resolution, validation, project
+  gating, retrieval envelope, SSE framing, session persistence and slash
+  commands are at parity.
+- **`/scan` slash command**: the Rust `scan_security` tool is not ported yet
+  (`unsupported: scan_security is not ported yet…`), so the command renders
+  the TS error markdown `<!-- slash:scan -->\n**Error:** …`.
+- **Benchmark Lab token counts**: `trace_token::estimate_tokens` (a
+  deterministic fixed-point estimate) stands in for exact `o200k_base`
+  tokenization, so `tokens`, `total_tokens`, `median_tokens_per_fixture` and
+  `cost_usd` are estimates.
+
 ## Post-MVP parity checklist (TS-golden tracked)
 
 Every route is tracked against the captured TypeScript goldens in
@@ -890,6 +968,12 @@ checkbox here and run the harness with `--fail-on-gaps` in review.
   `X-Total-Count`, security findings/rule filters/error mapping, coverage
   dedup + limit fallback + unregistered-root behavior, and full-stats
   sections with `Cache-Control: no-store`.
+- AI REST (`trace-daemon/tests/ai_api.rs`, offline): Ask provider resolution
+  (no-provider hint vs. resolved provider, unregistered project 404), `POST
+  /api/ask` validation + SSE error stream, ask-session CRUD / messages /
+  auto-title persistence, slash `/find` + `/impact` + `/scan` markdown, and
+  Benchmark Lab arms/fixtures/runs/export plus a full run against a
+  temp-indexed fixture repo.
 - CLI e2e (`trace-cli/tests/serve_http.rs`): spawns the real `trace` binary —
   bind-host refusal, EADDRINUSE exit `2`, cwd auto-registration + MCP over
   HTTP + SIGTERM exit `0`, `$TRACE_MCP_DAEMON_PORT` and `serve --http` alias.
