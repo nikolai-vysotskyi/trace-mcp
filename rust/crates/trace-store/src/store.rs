@@ -316,9 +316,17 @@ impl Store {
         conn.busy_timeout(Duration::from_millis(5000))
             .map_err(TraceError::db)?;
         if wal {
-            let _: String = conn
-                .query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))
+            // Probe the persistent journal mode first and only issue the
+            // mode-change pragma when the database is not already in WAL mode,
+            // avoiding a redundant write-path call on the common warm open.
+            let current: String = conn
+                .query_row("PRAGMA journal_mode", [], |row| row.get(0))
                 .map_err(TraceError::db)?;
+            if !current.eq_ignore_ascii_case("wal") {
+                let _: String = conn
+                    .query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))
+                    .map_err(TraceError::db)?;
+            }
         }
         conn.execute_batch(
             "PRAGMA journal_size_limit = 104857600;\
@@ -1243,15 +1251,22 @@ impl Store {
     }
 
     pub fn find_symbols_by_fqn(&self, fqn: &str) -> Result<Vec<SymbolRow>> {
-        let sql = format!(
-            "SELECT {SYMBOL_COLS} FROM symbols s WHERE s.fqn = ?1 \
-             ORDER BY s.file_id, s.line_start, s.id"
-        );
+        let sql = format!("SELECT {SYMBOL_COLS} FROM symbols s WHERE s.fqn = ?1");
         let mut stmt = self.conn.prepare_cached(&sql).map_err(TraceError::db)?;
         let rows = stmt
             .query_map([fqn], |row| map_symbol_offset(row, 0))
             .map_err(TraceError::db)?;
-        collect_rows(rows)
+        let mut rows = collect_rows(rows)?;
+        // Sort in Rust instead of asking SQLite for a temp B-tree: the fqn
+        // index lookup usually yields a handful of rows and SQLite's only
+        // index on fqn cannot supply this secondary order.
+        rows.sort_unstable_by(|a, b| {
+            a.file_id
+                .cmp(&b.file_id)
+                .then_with(|| a.line_start.cmp(&b.line_start))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        Ok(rows)
     }
 
     pub fn get_symbol_by_fqn(&self, fqn: &str) -> Result<Option<SymbolRow>> {
@@ -1264,29 +1279,41 @@ impl Store {
     /// Symbols of a file ordered by `byte_start` ascending, mirroring TS
     /// `SymbolRepository.getSymbolsByFileId` / `get_outline` ordering.
     pub fn get_symbols_by_file(&self, file_id: i64) -> Result<Vec<SymbolRow>> {
-        let sql = format!(
-            "SELECT {SYMBOL_COLS} FROM symbols s WHERE s.file_id = ?1 \
-             ORDER BY s.byte_start, s.id"
-        );
+        let sql = format!("SELECT {SYMBOL_COLS} FROM symbols s WHERE s.file_id = ?1");
         let mut stmt = self.conn.prepare_cached(&sql).map_err(TraceError::db)?;
         let rows = stmt
             .query_map([file_id], |row| map_symbol_offset(row, 0))
             .map_err(TraceError::db)?;
-        collect_rows(rows)
+        let mut rows = collect_rows(rows)?;
+        // No index on (file_id, byte_start): fetch in file order and sort here
+        // rather than paying SQLite's temp B-tree for every outline.
+        rows.sort_unstable_by_key(|s| (s.byte_start, s.id));
+        Ok(rows)
     }
 
     /// Legacy outline ordering by line_start (used where line ordering is the
     /// explicit contract).
     pub fn get_symbols_by_file_ordered_by_line(&self, file_id: i64) -> Result<Vec<SymbolRow>> {
+        // `ORDER BY line_start, id` is served directly by
+        // idx_symbols_file_line (which includes rowid as the implicit id
+        // tiebreaker); `(line_start IS NULL), ...` would force a temp B-tree.
+        // SQLite sorts NULLs first, so rotate the NULL prefix to the end to
+        // keep the NULLs-last contract.
         let sql = format!(
             "SELECT {SYMBOL_COLS} FROM symbols s WHERE s.file_id = ?1 \
-             ORDER BY (s.line_start IS NULL), s.line_start, s.id"
+             ORDER BY s.line_start, s.id"
         );
         let mut stmt = self.conn.prepare_cached(&sql).map_err(TraceError::db)?;
         let rows = stmt
             .query_map([file_id], |row| map_symbol_offset(row, 0))
             .map_err(TraceError::db)?;
-        collect_rows(rows)
+        let mut rows = collect_rows(rows)?;
+        let split = rows
+            .iter()
+            .position(|s| s.line_start.is_some())
+            .unwrap_or(rows.len());
+        rows.rotate_left(split);
+        Ok(rows)
     }
 
     pub fn get_symbols_by_file_ids(&self, file_ids: &[i64]) -> Result<Vec<SymbolRow>> {
@@ -1401,12 +1428,17 @@ impl Store {
     }
 
     pub fn edge_counts_by_type(&self) -> Result<Vec<(String, i64)>> {
+        // Group on the indexed `edge_type_id` column so SQLite can aggregate
+        // while streaming covering idx_edges_type without a temp GROUP BY
+        // B-tree or an edge_types lookup per row; the tiny edge_types join
+        // runs once per distinct type and ORDER BY name still matches the
+        // contract order.
         let mut stmt = self
             .conn
             .prepare_cached(
                 "SELECT et.name, COUNT(*) FROM edges e \
                  JOIN edge_types et ON et.id = e.edge_type_id \
-                 GROUP BY et.name ORDER BY et.name",
+                 GROUP BY e.edge_type_id ORDER BY et.name",
             )
             .map_err(TraceError::db)?;
         let rows = stmt
@@ -1643,10 +1675,21 @@ impl Store {
             |row| row.get(0),
         )
         .map_err(TraceError::db)?;
+        let total = total.max(0) as usize;
+        // Zero matches and empty pages need no second FTS execution; an
+        // out-of-range offset (or limit 0) can only yield zero rows.
+        if total == 0 || limit == 0 || offset >= total {
+            return Ok(SearchOutcome {
+                hits: Vec::new(),
+                total,
+            });
+        }
+        let offset = offset as i64;
+        let limit = limit as i64;
 
         let mut page_values = values.clone();
-        page_values.push(Value::Integer(limit as i64));
-        page_values.push(Value::Integer(offset as i64));
+        page_values.push(Value::Integer(limit));
+        page_values.push(Value::Integer(offset));
 
         let sql = format!(
             "SELECT {SYMBOL_COLS}, {FILE_COLS}, bm25(symbols_fts) AS bm \
@@ -1670,10 +1713,7 @@ impl Store {
             })
             .map_err(TraceError::db)?;
         let hits = collect_rows(rows)?;
-        Ok(SearchOutcome {
-            hits,
-            total: total.max(0) as usize,
-        })
+        Ok(SearchOutcome { hits, total })
     }
 
     /// `LIKE` fallback branch used by [`Store::search_symbols`] when FTS5 has
@@ -1715,11 +1755,23 @@ impl Store {
             values.push(Value::Text(pattern.clone()));
         }
 
+        // Keep the FK inner-join semantics (orphan symbols without a files row
+        // stay excluded) but pin `symbols` as the outer loop when no file
+        // filter is present. Otherwise the post-ANALYZE planner can choose a
+        // full files scan plus per-file symbol probes even though `files` only
+        // contributes the unused FK check.
+        let needs_file_filter = filter.language.is_some() || filter.file_pattern.is_some();
+        let (from_sql, join_prefix) = if needs_file_filter {
+            ("FROM symbols s JOIN files f ON f.id = s.file_id", "")
+        } else {
+            ("FROM symbols s CROSS JOIN files f", "f.id = s.file_id AND ")
+        };
+
         // Fetch only the columns needed to score and order candidates; the
         // full symbol/file rows are loaded for the requested page afterwards.
         let sql = format!(
-            "SELECT s.id, s.name, s.fqn, s.signature FROM symbols s \
-             JOIN files f ON f.id = s.file_id WHERE {where_sql} LIMIT 5000"
+            "SELECT s.id, s.name, s.fqn, s.signature {from_sql} \
+             WHERE {join_prefix}{where_sql} LIMIT 5000"
         );
         let mut stmt = self.conn.prepare_cached(&sql).map_err(TraceError::db)?;
         let rows = stmt
@@ -1873,9 +1925,24 @@ impl Store {
         schema::enable_fts5_triggers(&self.conn)
     }
 
-    /// `ANALYZE` the database (post-bulk maintenance).
+    /// `ANALYZE` the core relational tables (post-bulk maintenance).
+    ///
+    /// Mirrors the TS pipeline's targeted ANALYZE (`files`, `symbols`, `edges`,
+    /// `nodes`): running a bare `ANALYZE` would also scan every FTS5 shadow
+    /// table and other auxiliary tables, which can stall large indexes without
+    /// improving plans for the hot tool queries.
     pub fn analyze(&self) -> Result<()> {
-        self.conn.execute_batch("ANALYZE;").map_err(TraceError::db)
+        self.conn
+            .execute_batch("ANALYZE files; ANALYZE symbols; ANALYZE edges; ANALYZE nodes;")
+            .map_err(TraceError::db)
+    }
+
+    /// Refresh planner statistics where SQLite considers it worthwhile
+    /// (`PRAGMA optimize`, cheap when stats are already current).
+    pub fn optimize(&self) -> Result<()> {
+        self.conn
+            .execute_batch("PRAGMA optimize;")
+            .map_err(TraceError::db)
     }
 
     /// Truncate the WAL after bulk loading.
