@@ -1,18 +1,14 @@
 {
   "name": "trace-mcp",
   "version": "3.48.1",
-  "description": "Framework-aware code intelligence MCP server. 91 framework integrations, 81 languages, semantic search with Signal Fusion (BM25 + PageRank + embeddings + identity), refactoring tools (rename/move/extract/codemod), change-impact analysis, security scanning, and decision/session memory.",
+  "description": "Framework-aware code intelligence MCP server for Claude Code: routing hooks, project-guide skill, quality command, semantic search, change-impact analysis, refactoring, and decision memory across 91 frameworks and 81 languages.",
   "author": {
     "name": "Nikolai Vysotskyi",
     "url": "https://github.com/nikolai-vysotskyi"
   },
+  "homepage": "https://trace-mcp.com",
+  "repository": "https://github.com/nikolai-vysotskyi/trace-mcp",
   "license": "MIT",
-  "commands": [],
-  "mcpServers": {
-    "trace": {
-      "command": "trace-mcp"
-    }
-  },
   "keywords": [
     "mcp",
     "code-intelligence",
@@ -28,5 +24,12 @@
     "decisions",
     "memory"
   ],
-  "repository": "https://github.com/nikolai-vysotskyi/trace-mcp"
+  "hooks": "./.claude-plugin/hooks/hooks.json",
+  "skills": "./.claude-plugin/skills",
+  "commands": "./.claude-plugin/commands",
+  "mcpServers": {
+    "trace": {
+      "command": "trace-mcp"
+    }
+  }
 }
