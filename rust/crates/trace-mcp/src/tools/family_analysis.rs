@@ -7765,21 +7765,76 @@ fn h_verify_docs(ctx: &ToolContext, args: &Map<String, Value>, _name: &str) -> R
             if words.contains(&sym.name) {
                 continue;
             }
+            // Suggest a doc word that is probably the same symbol under a
+            // different spelling (snake_case vs kebab vs camel), so authors
+            // can fix a rename instead of adding a duplicate mention.
+            let lower_name = sym.name.to_ascii_lowercase();
+            let suggestion = words
+                .iter()
+                .filter(|w| w.len() >= 3)
+                .map(|w| {
+                    let wl = w.to_ascii_lowercase();
+                    let l = levenshtein(&lower_name, &wl) as f64;
+                    let max = lower_name.len().max(wl.len()).max(1) as f64;
+                    (1.0 - l / max, w.clone())
+                })
+                .filter(|(sim, _)| *sim >= 0.6)
+                .fold(None::<(f64, String)>, |best, cur| match best {
+                    Some(b) if b.0 >= cur.0 => Some(b),
+                    _ => Some(cur),
+                });
+            let (confidence, suggestion_text) = match suggestion {
+                Some((sim, word)) => (
+                    round_to(0.55 + 0.4 * sim, 2),
+                    Some(format!("Possible doc match `{word}`: confirm and align the name, or add `{}` to {path}.", sym.name)),
+                ),
+                None => (
+                    0.75,
+                    Some(format!("Add `{}` to {path} or mark it internal (unexported).", sym.name)),
+                ),
+            };
             unmentioned.push(json!({
                 "name": sym.name,
                 "kind": sym.kind,
-                "file": sym.file_path
+                "file": sym.file_path,
+                "line": sym.line_start,
+                "evidence": evidence_at(&sym.file_path, sym.line_start),
+                "severity": if matches!(sym.kind.as_str(), "function" | "class" | "interface") { "medium" } else { "low" },
+                "confidence": confidence,
+                "suggestion": suggestion_text
             }));
         }
+        unmentioned.sort_by(|a, b| {
+            severity_rank(a["severity"].as_str().unwrap_or("low"))
+                .cmp(&severity_rank(b["severity"].as_str().unwrap_or("low")))
+                .then_with(|| a["file"].as_str().cmp(&b["file"].as_str()))
+                .then_with(|| a["line"].as_i64().cmp(&b["line"].as_i64()))
+                .then_with(|| a["name"].as_str().cmp(&b["name"].as_str()))
+        });
         let public_symbols = seen.len();
+        let unmentioned_count = unmentioned.len();
         payload.insert(
             "reverse".into(),
             json!({
-                "scope": if prefix.is_empty() { "(project)".to_string() } else { prefix },
+                "scope": if prefix.is_empty() { "(project)".to_string() } else { prefix.clone() },
                 "public_symbols": public_symbols,
-                "mentioned": public_symbols - unmentioned.len(),
-                "unmentioned": unmentioned
+                "mentioned": public_symbols - unmentioned_count,
+                "unmentioned": unmentioned.clone(),
+                "summary": format!(
+                    "{unmentioned_count} of {public_symbols} public symbol(s) in {} are never mentioned in {path}",
+                    if prefix.is_empty() { "the project".to_string() } else { prefix.clone() }
+                ),
+                "next_steps": [
+                    { "tool": "get_outline", "args": { "file_path": unmentioned.first().and_then(|u| u["file"].as_str()).unwrap_or("") }, "why": "Document the highest-severity unmentioned symbol first" }
+                ]
             }),
+        );
+        payload.insert(
+            "recommendations".into(),
+            json!([
+                format!("Update {path} for the {} unmentioned public symbol(s), or remove the export if it is internal.", unmentioned_count),
+                "Prefer citing `file:line` evidence from the unmentioned/suggestion fields when editing docs."
+            ]),
         );
     }
     Ok(Value::Object(payload))
@@ -9734,28 +9789,43 @@ fn h_check_edit_safe(ctx: &ToolContext, args: &Map<String, Value>, _name: &str) 
     let has_tests = file_test_coverage(ctx, &target_file)?;
 
     if depth == "score" {
-        // Simplified continuous score mirroring assessChangeRisk's shape.
+        // Continuous score mirroring assessChangeRisk's shape. Weights sum to 1.0
+        // so a high-blast, high-complexity, untested, contract-breaking target
+        // can actually reach "critical".
         let mut score = 0.0;
         let mut factors = Vec::new();
+        let mut mitigations: Vec<String> = Vec::new();
         let blast = dependent_files_count as f64;
         let blast_score = (blast / 10.0).min(1.0);
-        score += blast_score * 0.25;
+        score += blast_score * 0.35;
         factors.push(json!({
             "signal": "blast_radius",
             "value": blast,
-            "weight": 0.25,
-            "contribution": round_to(blast_score * 0.25, 2),
+            "weight": 0.35,
+            "contribution": round_to(blast_score * 0.35, 2),
             "detail": format!("{dependent_files_count} dependent file(s)")
         }));
+        if dependent_files_count > 0 {
+            mitigations.push(
+                "Run get_change_impact on the target and update or notify dependents together."
+                    .to_string(),
+            );
+        }
         let cc_score = (complexity as f64 / 20.0).min(1.0);
-        score += cc_score * 0.2;
+        score += cc_score * 0.25;
         factors.push(json!({
             "signal": "complexity",
             "value": complexity,
-            "weight": 0.2,
-            "contribution": round_to(cc_score * 0.2, 2),
+            "weight": 0.25,
+            "contribution": round_to(cc_score * 0.25, 2),
             "detail": format!("max cyclomatic {complexity}")
         }));
+        if complexity >= 15 {
+            mitigations.push(
+                "Extract small helpers or edit in tiny, independently verifiable steps."
+                    .to_string(),
+            );
+        }
         let test_gap = if has_tests { 0.0 } else { 1.0 };
         score += test_gap * 0.2;
         factors.push(json!({
@@ -9765,6 +9835,26 @@ fn h_check_edit_safe(ctx: &ToolContext, args: &Map<String, Value>, _name: &str) 
             "contribution": round_to(test_gap * 0.2, 2),
             "detail": if has_tests { "target has test coverage" } else { "target has no test coverage" }
         }));
+        if !has_tests {
+            mitigations.push(
+                "Write a failing test that captures current behavior before editing.".to_string(),
+            );
+        }
+        let breaking_factor = if breaking.is_empty() { 0.0 } else { 1.0 };
+        score += breaking_factor * 0.2;
+        factors.push(json!({
+            "signal": "public_api_breaking",
+            "value": breaking_consumers,
+            "weight": 0.2,
+            "contribution": round_to(breaking_factor * 0.2, 2),
+            "detail": format!("{} exported symbol(s) with {breaking_consumers} cross-file consumer(s)", breaking.len())
+        }));
+        if !breaking.is_empty() {
+            mitigations.push(
+                "Preserve exported signatures or update every call site in the same change."
+                    .to_string(),
+            );
+        }
         let score = round_to(score, 2);
         let risk_level = if score >= 0.75 {
             "critical"
@@ -9779,6 +9869,13 @@ fn h_check_edit_safe(ctx: &ToolContext, args: &Map<String, Value>, _name: &str) 
         target.insert("file".into(), json!(target_file.path));
         if let Some(sym) = &target_symbol {
             target.insert("symbol_id".into(), json!(sym.symbol_id));
+            if let Some(line) = sym.line_start {
+                target.insert("line".into(), json!(line));
+                target.insert(
+                    "evidence".into(),
+                    json!(evidence_at(&target_file.path, Some(line))),
+                );
+            }
         }
         return Ok(json!({
             "target": Value::Object(target),
@@ -9786,7 +9883,13 @@ fn h_check_edit_safe(ctx: &ToolContext, args: &Map<String, Value>, _name: &str) 
             "risk_level": risk_level,
             "confidence": 0.75,
             "factors": factors,
-            "mitigations": [],
+            "mitigations": mitigations,
+            "recommendation": match risk_level {
+                "critical" => "High-risk edit: split into smaller changes, add tests first, and coordinate with dependent-file owners.",
+                "high" => "Review dependents and add coverage before editing; prefer behavior-preserving refactors.",
+                "medium" => "Proceed carefully and re-run check_edit_safe after the edit.",
+                _ => "Low risk; a normal review is sufficient."
+            },
             "blast_radius": { "files": dependent_files_count, "symbols": breaking_consumers }
         }));
     }
@@ -9819,7 +9922,7 @@ fn h_check_edit_safe(ctx: &ToolContext, args: &Map<String, Value>, _name: &str) 
             .collect();
         let mut target = Map::new();
         target.insert("path".into(), json!(target_file.path));
-        if let Some(v) = target_symbol_id {
+        if let Some(v) = &target_symbol_id {
             target.insert("symbolId".into(), json!(v));
         }
         if let Some(v) = target_symbol_name {
@@ -9868,14 +9971,25 @@ fn h_check_edit_safe(ctx: &ToolContext, args: &Map<String, Value>, _name: &str) 
         payload.insert("breakingChanges".into(), Value::Array(breaking_changes));
         payload.insert("dependents".into(), Value::Array(dependents));
         payload.insert("totalAffected".into(), json!(dependent_files_count));
+        let (resolution, _) = resolution_tiers(&ctx.store)?;
+        payload.insert("resolution_tiers".into(), resolution);
         payload.insert(
-            "resolution_tiers".into(),
+            "mitigations".into(),
             json!({
-                "scip_resolved": 0,
-                "lsp_resolved": 0,
-                "ast_resolved": 0,
-                "ast_inferred": 0,
-                "text_matched": 0
+                "update_all_dependents": dependent_files,
+                "add_contract_tests": !has_tests,
+                "preserve_exported_signatures": !breaking.is_empty()
+            }),
+        );
+        payload.insert(
+            "recommendations".into(),
+            json!({
+                "if_breaking": !breaking.is_empty(),
+                "test_first": !has_tests,
+                "next_steps": [
+                    { "tool": "get_change_impact", "args": { "symbol_id": target_symbol_id }, "why": "Enumerate every affected call site before editing" },
+                    { "tool": "find_usages", "args": { "symbol_id": target_symbol_id }, "why": "Locate concrete usage lines to update" }
+                ]
             }),
         );
         payload.insert(
@@ -10590,13 +10704,32 @@ fn h_get_coupling_trend(
             trend = "stabilizing";
         }
     }
+    let confidence = if historical.len() >= 2 { 0.7 } else { 0.45 };
+    let severity = match trend {
+        "destabilizing" => "medium",
+        _ => "low",
+    };
+    let recommendation = match trend {
+        "destabilizing" => "Instability is rising: reduce efferent imports (ce) or invert the dependency before more changes land.",
+        "stabilizing" => "Instability is falling: keep new dependencies out and re-check in a few sprints.",
+        _ => "Instability is flat: monitor with get_coupling and re-run after significant import changes.",
+    };
     Ok(json!({
         "file": rel,
         "current": current,
         "historical": historical,
         "trend": trend,
         "instability_delta": instability_delta,
-        "coupling_delta": coupling_delta
+        "coupling_delta": coupling_delta,
+        "evidence": evidence_at(&rel, None),
+        "severity": severity,
+        "confidence": confidence,
+        "recommendation": recommendation,
+        "methodology": "current ca/ce come from the indexed import graph; historical snapshots are approximated from git file contents (import statements + importers at that commit), so treat small deltas as directional only.",
+        "next_steps": [
+            { "tool": "get_coupling", "args": { "limit": 20 }, "why": "Compare this file against the current coupling ranking" },
+            { "tool": "check_edit_safe", "args": { "file_path": rel }, "why": "Score the blast radius before changing the file" }
+        ]
     }))
 }
 
