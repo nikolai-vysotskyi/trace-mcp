@@ -268,6 +268,9 @@ fn get_related_symbols(
         let Some(sym) = candidate_symbols.get(&entry.symbol_db_id) else {
             continue;
         };
+        if common::is_synthetic_module_wrapper(&sym.name) {
+            continue;
+        }
         let composite =
             entry.co_location * 0.3 + entry.shared_importers * 0.5 + entry.name_overlap * 0.2;
         if composite <= 0.0 {

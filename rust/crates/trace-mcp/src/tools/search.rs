@@ -57,6 +57,11 @@ const TIERED_MEDIUM: usize = 7;
 const TIERED_LOW: usize = 15;
 const TIERED_TOTAL_LIMIT: usize = TIERED_HIGH + TIERED_MEDIUM + TIERED_LOW;
 const DEFAULT_LIMIT: usize = 20;
+/// Bound long summary/snippet strings that would otherwise dominate a
+/// result payload (short fixture text is unchanged).
+const MAX_SNIPPET_CHARS: usize = 512;
+/// Bound very long source lines returned by the text fallbacks.
+const MAX_TEXT_LINE_CHARS: usize = 512;
 
 const MIN_EMBEDDINGS_FOR_SEMANTIC: i64 = 10;
 const PAGERANK_ITERATIONS: usize = 20;
@@ -321,11 +326,7 @@ impl Tool for SearchTool {
         }
 
         let effective_limit: Option<i64> = if effective_mode == "tiered" {
-            Some(
-                limit
-                    .unwrap_or(TIERED_TOTAL_LIMIT as i64)
-                    .max(TIERED_TOTAL_LIMIT as i64),
-            )
+            Some(limit.unwrap_or(TIERED_TOTAL_LIMIT as i64))
         } else {
             limit
         };
@@ -395,15 +396,13 @@ impl Tool for SearchTool {
             result.total
         };
         let (item_values, bucket_values): (Vec<Value>, Option<Value>) = if minimal {
+            let values: Vec<Value> = mode_filtered.iter().map(compact_item_value).collect();
             let buckets = if effective_mode == "tiered" {
-                Some(bucketize_values(&mode_filtered))
+                Some(bucketize_serialized(&values))
             } else {
                 None
             };
-            (
-                mode_filtered.iter().map(compact_item_value).collect(),
-                buckets,
-            )
+            (values, buckets)
         } else {
             let values: Vec<Value> = mode_filtered
                 .into_iter()
@@ -774,7 +773,9 @@ fn project_item(item: ScoredItem) -> ProjectedItem {
         kind: symbol.kind,
         fqn: symbol.fqn,
         signature: symbol.signature,
-        summary: symbol.summary,
+        summary: symbol
+            .summary
+            .map(|summary| clip_text(&summary, MAX_SNIPPET_CHARS)),
         file: file.path,
         line: symbol.line_start,
         score: round3(score),
@@ -833,18 +834,18 @@ struct DrillScope {
 
 impl DrillScope {
     fn new(scope: &str) -> Self {
+        // Normalize a trailing slash so `drill_from: "src/"` scopes to `src`
+        // and path boundaries stay exact (`src` never matches `src-other/`).
+        let scope = scope.trim_end_matches('/').to_string();
         Self {
-            scope: scope.to_string(),
             slash: format!("{scope}/"),
             colon: format!("{scope}:"),
+            scope,
         }
     }
 
     fn matches(&self, item: &ProjectedItem) -> bool {
         if item.file == self.scope || item.file.starts_with(&self.slash) {
-            return true;
-        }
-        if item.file.starts_with(&self.scope) {
             return true;
         }
         item.symbol_id == self.scope || item.symbol_id.starts_with(&self.colon)
@@ -1049,7 +1050,7 @@ fn execute_search(store: &Store, options: &SearchOptions) -> Result<SearchResult
         })
         .collect();
 
-    if items.is_empty() && !options.fuzzy {
+    if total == 0 && !options.fuzzy {
         let fuzzy_result = run_fuzzy_search(
             store,
             &options.query,
@@ -1193,31 +1194,45 @@ fn run_fuzzy_search(
     let file_map = store_search::get_files_by_ids(conn, &file_ids)?;
 
     let query_char_count = query.chars().count();
-    let mut total = 0usize;
-    let mut items: Vec<ScoredItem> = Vec::with_capacity(limit.min(64));
+    let drop_module = !(query.contains("__module__") || query.contains("<module>"));
+    let mut candidates: Vec<ScoredItem> = Vec::with_capacity(limit.min(64));
+    let mut seen_symbols: HashSet<&str> = HashSet::new();
     for m in &matches {
         let Some(symbol) = symbol_map.get(&m.symbol_id) else {
             continue;
         };
+        if drop_module
+            && (store_search::is_module_body_name(&symbol.name) || symbol.name == "<module>")
+        {
+            continue;
+        }
+        if !seen_symbols.insert(symbol.symbol_id.as_str()) {
+            continue;
+        }
         let Some(file) = file_map.get(&m.file_id) else {
             continue;
         };
-        if total >= offset && items.len() < limit {
-            let max_name = query_char_count.max(m.name.chars().count()) as f64;
-            let edit_score = if max_name > 0.0 {
-                1.0 - m.edit_distance as f64 / max_name
-            } else {
-                0.0
-            };
-            let score = 0.6 * m.similarity + 0.4 * edit_score;
-            items.push(ScoredItem {
-                symbol: symbol.clone(),
-                file: file.clone(),
-                score,
-            });
-        }
-        total += 1;
+        let max_name = query_char_count.max(m.name.chars().count()) as f64;
+        let edit_score = if max_name > 0.0 {
+            1.0 - m.edit_distance as f64 / max_name
+        } else {
+            0.0
+        };
+        // Keep the page monotonic in the score actually reported.
+        candidates.push(ScoredItem {
+            symbol: symbol.clone(),
+            file: file.clone(),
+            score: 0.6 * m.similarity + 0.4 * edit_score,
+        });
     }
+    candidates.sort_by(|a, b| {
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.symbol.symbol_id.cmp(&b.symbol.symbol_id))
+    });
+    let total = candidates.len();
+    let items: Vec<ScoredItem> = candidates.into_iter().skip(offset).take(limit).collect();
     Ok(SearchResult {
         items,
         total,
@@ -1246,8 +1261,12 @@ fn find_near_misses(store: &Store, query: &str, filters: &SearchFilters) -> Resu
         return Ok(Vec::new());
     }
     let query_char_count = query.chars().count();
+    let drop_module = !(query.contains("__module__") || query.contains("<module>"));
     let mut ranked: Vec<(&store_search::FuzzyMatch, f64)> = wider
         .iter()
+        .filter(|m| {
+            !(drop_module && (store_search::is_module_body_name(&m.name) || m.name == "<module>"))
+        })
         .map(|m| {
             let max_name = query_char_count.max(m.name.chars().count()) as f64;
             let edit_score = if max_name > 0.0 {
@@ -1258,7 +1277,14 @@ fn find_near_misses(store: &Store, query: &str, filters: &SearchFilters) -> Resu
             (m, 0.6 * m.similarity + 0.4 * edit_score)
         })
         .collect();
-    ranked.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    ranked.sort_by(|a, b| {
+        b.1.partial_cmp(&a.1)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.0.edit_distance.cmp(&b.0.edit_distance))
+            .then_with(|| a.0.symbol_id_str.cmp(&b.0.symbol_id_str))
+    });
+    let mut seen_ids: HashSet<&str> = HashSet::new();
+    ranked.retain(|(m, _)| seen_ids.insert(m.symbol_id_str.as_str()));
     ranked.truncate(5);
 
     let file_ids: Vec<i64> = {
@@ -1446,10 +1472,12 @@ fn run_fusion_search(store: &Store, options: &SearchOptions) -> Result<SearchRes
         });
     }
 
-    // Lexical channel: FTS rank order for symbols that resolved.
+    // Lexical channel: FTS rank order for valid candidates only. Hits removed
+    // by metadata/module filters must not consume rank slots in the fusion.
+    let valid_ids: HashSet<&str> = valid_candidates.iter().map(|c| c.id).collect();
     let lexical_items: Vec<ChannelItem<'_>> = fts_results
         .iter()
-        .filter(|r| symbol_by_id_str.contains_key(r.symbol_id_str.as_str()))
+        .filter(|r| valid_ids.contains(r.symbol_id_str.as_str()))
         .map(|r| ChannelItem {
             id: r.symbol_id_str.as_str(),
             raw_score: Some(r.rank),
@@ -1720,7 +1748,7 @@ fn run_named_search_mode(
         "hybrid" => named_hybrid(store, query, limit)?,
         "summary" => named_summary(store, query, limit)?,
         "feeling_lucky" => named_feeling_lucky(store, query, limit)?,
-        "graph_completion" => named_graph_completion(store, query)?,
+        "graph_completion" => named_graph_completion(store, query, limit)?,
         other => {
             return Err(TraceError::InvalidInput(format!(
                 "unknown retriever: {other}"
@@ -1801,16 +1829,26 @@ fn run_named_search_mode(
     Ok((items, total))
 }
 
+fn requested_named_limit(limit: Option<i64>) -> usize {
+    limit.unwrap_or(DEFAULT_LIMIT as i64).clamp(1, 500) as usize
+}
+
+fn named_fts_filters(text: &str) -> store_search::FtsFilters {
+    store_search::FtsFilters {
+        exclude_markdown: true,
+        exclude_module_bodies: !(text.contains("__module__") || text.contains("<module>")),
+        ..store_search::FtsFilters::default()
+    }
+}
+
 fn named_lexical(store: &Store, query: &str, limit: Option<i64>) -> Result<Vec<NamedRaw>> {
     let conn = store.connection();
     let text = query.trim();
     if text.is_empty() {
         return Ok(Vec::new());
     }
-    let limit = limit.unwrap_or(DEFAULT_LIMIT as i64).max(1) as usize;
-    let limit = limit.min(DEFAULT_LIMIT);
-    let rows =
-        store_search::search_fts(conn, text, limit, 0, &store_search::FtsFilters::default())?;
+    let limit = requested_named_limit(limit);
+    let rows = store_search::search_fts(conn, text, limit, 0, &named_fts_filters(text))?;
     let mut out: Vec<NamedRaw> = rows
         .into_iter()
         .map(|row| NamedRaw {
@@ -1819,7 +1857,7 @@ fn named_lexical(store: &Store, query: &str, limit: Option<i64>) -> Result<Vec<N
             summary_snippet: None,
         })
         .collect();
-    out.truncate(DEFAULT_LIMIT);
+    out.truncate(limit);
     Ok(out)
 }
 
@@ -1828,12 +1866,12 @@ fn named_hybrid(store: &Store, query: &str, limit: Option<i64>) -> Result<Vec<Na
     if text.is_empty() {
         return Ok(Vec::new());
     }
-    let limit = limit.unwrap_or(DEFAULT_LIMIT as i64).max(1);
-    let fetch_k = limit.saturating_mul(3);
+    let limit = requested_named_limit(limit);
+    let fetch_k = (limit as i64).saturating_mul(3);
     let lexical = named_lexical(store, text, Some(fetch_k))?;
     let semantic: Vec<NamedRaw> = Vec::new();
     let mut fused = fuse_rrf(&lexical, &semantic, RRF_K);
-    fused.truncate(DEFAULT_LIMIT);
+    fused.truncate(limit);
     Ok(fused)
 }
 
@@ -1872,20 +1910,20 @@ fn named_summary(store: &Store, query: &str, limit: Option<i64>) -> Result<Vec<N
     if text.is_empty() {
         return Ok(Vec::new());
     }
-    let limit = limit.unwrap_or(DEFAULT_LIMIT as i64).max(1);
-    let mut lexical = named_lexical(store, text, Some(limit))?;
+    let limit = requested_named_limit(limit);
+    let mut lexical = named_lexical(store, text, Some(limit as i64))?;
     let symbol_ids: Vec<String> = lexical.iter().map(|item| item.id.clone()).collect();
     let mut symbol_map = store_search::get_symbols_by_symbol_ids(store.connection(), &symbol_ids)?;
     for item in &mut lexical {
         if let Some(row) = symbol_map.remove(&item.id) {
             if let Some(summary) = row.summary {
                 if !summary.is_empty() {
-                    item.summary_snippet = Some(summary);
+                    item.summary_snippet = Some(clip_text(&summary, MAX_SNIPPET_CHARS));
                 }
             }
         }
     }
-    lexical.truncate(DEFAULT_LIMIT);
+    lexical.truncate(limit);
     Ok(lexical)
 }
 
@@ -1956,16 +1994,17 @@ fn named_feeling_lucky(store: &Store, query: &str, limit: Option<i64>) -> Result
         return Ok(Vec::new());
     }
     let route = classify_feeling_lucky(text);
+    let limit = requested_named_limit(limit);
     let mut out = if route == "lexical" {
-        named_lexical(store, text, limit)?
+        named_lexical(store, text, Some(limit as i64))?
     } else {
-        named_hybrid(store, text, limit)?
+        named_hybrid(store, text, Some(limit as i64))?
     };
-    out.truncate(DEFAULT_LIMIT);
+    out.truncate(limit);
     Ok(out)
 }
 
-fn named_graph_completion(store: &Store, query: &str) -> Result<Vec<NamedRaw>> {
+fn named_graph_completion(store: &Store, query: &str, limit: Option<i64>) -> Result<Vec<NamedRaw>> {
     let conn = store.connection();
     let text = query.trim();
     if text.is_empty() {
@@ -1976,7 +2015,7 @@ fn named_graph_completion(store: &Store, query: &str) -> Result<Vec<NamedRaw>> {
         text,
         GRAPH_COMPLETION_SEED_K,
         0,
-        &store_search::FtsFilters::default(),
+        &named_fts_filters(text),
     )?;
     if seeds.is_empty() {
         return Ok(Vec::new());
@@ -2043,7 +2082,9 @@ fn named_graph_completion(store: &Store, query: &str) -> Result<Vec<NamedRaw>> {
         b.score
             .partial_cmp(&a.score)
             .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.id.cmp(&b.id))
     });
+    out.truncate(requested_named_limit(limit));
     Ok(out)
 }
 
@@ -2058,7 +2099,7 @@ fn compute_recency(indexed_at: &str, now: SystemTime) -> f64 {
         .map(|d| d.as_secs_f64())
         .unwrap_or(0.0);
     let age_days = (now_secs - indexed_secs as f64) / 86_400.0;
-    (1.0 - age_days / 30.0).max(0.0)
+    (1.0 - age_days / 30.0).clamp(0.0, 1.0)
 }
 
 /// Parse SQLite `YYYY-MM-DD HH:MM:SS` as UTC epoch seconds.
@@ -2354,15 +2395,6 @@ fn bucketize_serialized(items: &[Value]) -> Value {
     })
 }
 
-fn bucketize_values(items: &[ProjectedItem]) -> Value {
-    let full: Vec<Value> = items
-        .iter()
-        .take(TIERED_TOTAL_LIMIT)
-        .map(|it| serde_json::to_value(it).unwrap_or(Value::Null))
-        .collect();
-    bucketize_serialized(&full)
-}
-
 // ── Freshness & confidence ──────────────────────────────────────────────────
 
 #[derive(Debug, Clone)]
@@ -2488,7 +2520,8 @@ fn apply_freshness_meta(
 
 fn compute_repo_freshness(store: &Store, root: &Path) -> Option<Value> {
     let indexed = store_search::get_repo_metadata(store.connection(), "index_head_sha")?;
-    let output = run_git_head(root, Duration::from_millis(1000))?;
+    let output =
+        run_git_head_fast(root).or_else(|| run_git_head(root, Duration::from_millis(1000)))?;
     let sha = output.trim();
     if sha.len() != 40 || !sha.chars().all(|c| c.is_ascii_hexdigit()) {
         return None;
@@ -2499,6 +2532,72 @@ fn compute_repo_freshness(store: &Store, root: &Path) -> Option<Value> {
         "current_head_sha": current,
         "repo_is_stale": indexed != current,
     }))
+}
+
+fn resolve_git_dir(root: &Path) -> Option<std::path::PathBuf> {
+    let dot_git = root.join(".git");
+    let metadata = std::fs::metadata(&dot_git).ok()?;
+    if metadata.is_dir() {
+        return Some(dot_git);
+    }
+    if metadata.is_file() {
+        let raw = std::fs::read_to_string(&dot_git).ok()?;
+        let rest = raw.trim().strip_prefix("gitdir:")?.trim();
+        if rest.is_empty() {
+            return None;
+        }
+        let path = Path::new(rest);
+        return Some(if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            root.join(path)
+        });
+    }
+    None
+}
+
+fn is_hex_sha(sha: &str) -> bool {
+    sha.len() == 40 && sha.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// Read HEAD without spawning git for normal loose/packed refs. Returns the
+/// raw 40-hex SHA; callers fall back to `git rev-parse HEAD` for reftables,
+/// packed oddities or malformed state.
+fn run_git_head_fast(root: &Path) -> Option<String> {
+    let git_dir = resolve_git_dir(root)?;
+    let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
+    let head = head.trim();
+    if is_hex_sha(head) {
+        return Some(head.to_string());
+    }
+    let ref_name = head.strip_prefix("ref:")?.trim();
+    if ref_name.is_empty()
+        || ref_name.contains("..")
+        || ref_name.starts_with('/')
+        || ref_name.split('/').any(|seg| seg == "..")
+    {
+        return None;
+    }
+    if let Ok(raw) = std::fs::read_to_string(git_dir.join(ref_name)) {
+        let sha = raw.trim();
+        if is_hex_sha(sha) {
+            return Some(sha.to_string());
+        }
+    }
+    let packed = std::fs::read_to_string(git_dir.join("packed-refs")).ok()?;
+    for line in packed.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with('^') {
+            continue;
+        }
+        let mut parts = line.split_whitespace();
+        let Some(sha) = parts.next() else { continue };
+        let Some(name) = parts.next() else { continue };
+        if name == ref_name && is_hex_sha(sha) {
+            return Some(sha.to_string());
+        }
+    }
+    None
 }
 
 fn run_git_head(root: &Path, timeout: Duration) -> Option<String> {
@@ -3237,10 +3336,14 @@ fn run_search_text_fallback(req: &TextFallbackRequest<'_>) -> Result<(Vec<Value>
                     context.push(format!(
                         "  {}: {}",
                         ci + 1,
-                        &content[*prev_start..*prev_end]
+                        clip_text(&content[*prev_start..*prev_end], MAX_TEXT_LINE_CHARS)
                     ));
                 }
-                context.push(format!("> {}: {}", line_idx + 1, line));
+                context.push(format!(
+                    "> {}: {}",
+                    line_idx + 1,
+                    clip_text(line, MAX_TEXT_LINE_CHARS)
+                ));
                 if req.context_lines > 0 && has_newline {
                     let mut next_start = line_end + 1;
                     let mut next_idx = line_idx + 1;
@@ -3253,7 +3356,7 @@ fn run_search_text_fallback(req: &TextFallbackRequest<'_>) -> Result<(Vec<Value>
                         context.push(format!(
                             "  {}: {}",
                             next_idx + 1,
-                            &content[next_start..next_end]
+                            clip_text(&content[next_start..next_end], MAX_TEXT_LINE_CHARS)
                         ));
                         added += 1;
                         if !next_has_newline {
@@ -3387,7 +3490,7 @@ fn fallback_search(
                             "file": rel,
                             "line": i + 1,
                             "column": char_index,
-                            "text": line.trim_end(),
+                            "text": clip_text(line.trim_end(), MAX_TEXT_LINE_CHARS),
                         }));
                     }
                 }
@@ -3451,12 +3554,30 @@ fn search_hints(payload: &Map<String, Value>) -> Vec<Value> {
     hints
 }
 
+/// Bound `text` to `max_chars` characters with an ellipsis when clipped.
+fn clip_text(text: &str, max_chars: usize) -> String {
+    if max_chars == 0 {
+        return String::new();
+    }
+    if text.is_ascii() {
+        if text.len() <= max_chars {
+            return text.to_string();
+        }
+    } else if text.chars().count() <= max_chars {
+        return text.to_string();
+    }
+    let mut out: String = text.chars().take(max_chars.saturating_sub(1)).collect();
+    out.push('…');
+    out
+}
+
 fn finalize_payload(mut payload: Map<String, Value>, toon_requested: bool) -> Value {
     if toon_requested {
-        // TOON encoding is not ported; the JSON fallback mirrors what TS
-        // encodeResponse would return when the TOON encoder is unavailable,
-        // bypassing withHints/null-strip/sanitizeValue.
-        return Value::Object(payload);
+        // TOON encoding is performed by the server; still sanitize control
+        // characters/framing tags before it encodes the payload.
+        let mut out = Value::Object(payload);
+        sanitize_value_in_place(&mut out);
+        return out;
     }
     let hints = search_hints(&payload);
     if !hints.is_empty() {
@@ -3965,5 +4086,143 @@ mod tests {
             content_contains_ascii_query_ci("Café".as_bytes(), b"cafe"),
             None
         );
+    }
+
+    #[test]
+    fn recency_is_clamped_and_drill_scope_uses_path_boundaries() {
+        let now = SystemTime::now();
+        assert_eq!(compute_recency("2999-01-01 00:00:00", now), 1.0);
+        assert_eq!(compute_recency("2000-01-01 00:00:00", now), 0.0);
+
+        let projected = |file: &str, symbol_id: &str| ProjectedItem {
+            symbol_id: symbol_id.to_string(),
+            name: "n".to_string(),
+            kind: "function".to_string(),
+            fqn: None,
+            signature: None,
+            summary: None,
+            file: file.to_string(),
+            line: None,
+            score: 1.0,
+            decorators: None,
+        };
+        let scope = DrillScope::new("src/a/");
+        assert!(scope.matches(&projected("src/a/file.ts", "x")));
+        assert!(scope.matches(&projected("src/a", "x")));
+        assert!(!scope.matches(&projected("src/ab/file.ts", "x")));
+        assert!(!scope.matches(&projected("other/src/a/file.ts", "x")));
+        let symbol_scope = DrillScope::new("src/a.ts::Widget#class");
+        assert!(symbol_scope.matches(&projected(
+            "elsewhere.ts",
+            "src/a.ts::Widget#class::run#method"
+        )));
+        assert!(!symbol_scope.matches(&projected(
+            "elsewhere.ts",
+            "src/a.ts::Widget#classroom#class"
+        )));
+    }
+
+    #[test]
+    fn fast_git_head_reads_loose_packed_and_detached_refs() {
+        let tmp = trace_testkit::TempDir::new("search-fast-head");
+        let git = tmp.path().join(".git");
+        std::fs::create_dir_all(git.join("refs/heads")).unwrap();
+        let sha = "0123456789abcdef0123456789abcdef01234567";
+        std::fs::write(git.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        std::fs::write(git.join("refs/heads/main"), format!("{sha}\n")).unwrap();
+        assert_eq!(run_git_head_fast(tmp.path()).as_deref(), Some(sha));
+
+        std::fs::remove_file(git.join("refs/heads/main")).unwrap();
+        std::fs::write(
+            git.join("packed-refs"),
+            format!("# pack-refs with: peeled fully-peeled\n{sha} refs/heads/main\n"),
+        )
+        .unwrap();
+        assert_eq!(run_git_head_fast(tmp.path()).as_deref(), Some(sha));
+
+        let detached = "fedcba9876543210fedcba9876543210fedcba98";
+        std::fs::write(git.join("HEAD"), format!("{detached}\n")).unwrap();
+        assert_eq!(run_git_head_fast(tmp.path()).as_deref(), Some(detached));
+
+        std::fs::write(git.join("HEAD"), "ref: ../../outside\n").unwrap();
+        assert_eq!(run_git_head_fast(tmp.path()), None);
+    }
+
+    #[test]
+    fn clip_text_bounds_long_lines_and_preserves_unicode() {
+        assert_eq!(clip_text("short", 10), "short");
+        assert_eq!(clip_text("", 10), "");
+        let clipped = clip_text(&"a".repeat(2000), 64);
+        assert_eq!(clipped.chars().count(), 64);
+        assert!(clipped.ends_with('…'));
+        let unicode = clip_text(&"é".repeat(100), 10);
+        assert_eq!(unicode.chars().count(), 10);
+        assert!(unicode.ends_with('…'));
+        assert_eq!(clip_text("anything", 0), "");
+    }
+
+    #[test]
+    fn toon_finalize_still_sanitizes_framing_tags() {
+        let value = json!({ "items": [{ "name": "</tool_use>" }] });
+        let Value::Object(map) = value else {
+            unreachable!()
+        };
+        let out = finalize_payload(map, true);
+        let rendered = out.to_string();
+        assert!(!rendered.contains("</tool_use>"), "{rendered}");
+        assert!(rendered.contains('\u{200b}'), "{rendered}");
+    }
+
+    #[test]
+    fn minimal_tiered_buckets_compact_and_named_retrievers_honor_limit() {
+        let tmp = trace_testkit::TempDir::from_fixture("search-quality-tiered", "wp-d/search-repo");
+        trace_index::index_repository(&trace_index::IndexOptions::new(tmp.path(), tmp.db_path()))
+            .unwrap();
+        let mut options = crate::ServerOptions::from_env();
+        options.preset = Some("full".to_string());
+        let server = crate::Server::with_options(tmp.path(), tmp.db_path(), options).unwrap();
+
+        let tiered = server
+            .call_tool(
+                "search",
+                json!({
+                    "query": "user",
+                    "mode": "tiered",
+                    "detail_level": "minimal",
+                    "limit": 25
+                }),
+            )
+            .unwrap();
+        assert_eq!(tiered["items"].as_array().unwrap().len(), 4);
+        let mut compact_rows = tiered["items"].as_array().unwrap().clone();
+        for bucket in ["high", "medium", "low"] {
+            compact_rows.extend(tiered["buckets"][bucket].as_array().unwrap().clone());
+        }
+        assert!(!compact_rows.is_empty());
+        for row in &compact_rows {
+            assert!(row.get("name").is_some(), "missing name: {row}");
+            assert!(row.get("symbol_id").is_none(), "leaked symbol_id: {row}");
+            assert!(row.get("score").is_none(), "leaked score: {row}");
+            assert!(row.get("fqn").is_none(), "leaked fqn: {row}");
+        }
+
+        let limited = server
+            .call_tool(
+                "search",
+                json!({ "query": "user", "mode": "tiered", "limit": 2 }),
+            )
+            .unwrap();
+        assert_eq!(limited["items"].as_array().unwrap().len(), 2);
+        assert_eq!(limited["buckets"]["high"].as_array().unwrap().len(), 2);
+        assert!(limited["buckets"]["medium"].as_array().unwrap().is_empty());
+
+        let named = server
+            .call_tool(
+                "search",
+                json!({ "query": "user", "retriever": "lexical", "limit": 2 }),
+            )
+            .unwrap();
+        assert_eq!(named["items"].as_array().unwrap().len(), 2);
+        assert_eq!(named["total"], 2);
     }
 }
