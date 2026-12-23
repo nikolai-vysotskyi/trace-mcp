@@ -49,6 +49,10 @@ function runHook(opts: {
       env: {
         ...process.env,
         PATH: stubPath,
+        // The hook's state-home precedence is DATA_DIR → HOME → TRACE_HOME →
+        // ~/.trace; pin DATA_DIR so the vitest-isolated global data dir from
+        // the parent process does not capture the stats file.
+        TRACE_MCP_DATA_DIR: opts.traceHome,
         TRACE_MCP_HOME: opts.traceHome,
         TRACE_MCP_DAEMON_PORT: String(opts.port ?? 65535),
         HOME: opts.traceHome,

@@ -415,14 +415,19 @@ echo "mined ok"
         {
           stubDir: '',
           cwd: projectDir,
-          env: { HOME: fakeHome, TMPDIR: fakeTmp },
+          env: {
+            HOME: fakeHome,
+            TMPDIR: fakeTmp,
+            // The hook resolves its journal under the shared state home.
+            TRACE_MCP_DATA_DIR: path.join(fakeHome, '.trace'),
+          },
         },
       );
       expect(status).toBe(0);
       expect(stdout.trim()).toBe('');
       expect(fs.existsSync(readsDir)).toBe(false);
 
-      const journalDir = path.join(fakeHome, '.trace-mcp', 'sessions');
+      const journalDir = path.join(fakeHome, '.trace', 'sessions');
       expect(fs.existsSync(journalDir)).toBe(true);
       const files = fs.readdirSync(journalDir).filter((f) => f.endsWith('-end.log'));
       expect(files.length).toBe(1);
@@ -451,13 +456,18 @@ echo "mined ok"
         {
           stubDir: '',
           cwd: projectDir,
-          env: { HOME: fakeHome, TMPDIR: tmpRoot, TRACE_MCP_SESSION_END_OFF: '1' },
+          env: {
+            HOME: fakeHome,
+            TMPDIR: tmpRoot,
+            TRACE_MCP_DATA_DIR: path.join(fakeHome, '.trace'),
+            TRACE_MCP_SESSION_END_OFF: '1',
+          },
         },
       );
       expect(status).toBe(0);
       expect(stdout.trim()).toBe('');
       // Journal directory must NOT have been created.
-      expect(fs.existsSync(path.join(fakeHome, '.trace-mcp', 'sessions'))).toBe(false);
+      expect(fs.existsSync(path.join(fakeHome, '.trace', 'sessions'))).toBe(false);
     });
   });
 });

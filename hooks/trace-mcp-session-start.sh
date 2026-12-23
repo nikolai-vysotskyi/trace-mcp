@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# trace-mcp-session-start v0.1.0
+# trace-mcp-session-start v0.2.0
 # trace-mcp SessionStart hook
 #
 # Injects a compact wake-up context (~300 tokens) at session start so the agent
@@ -26,46 +26,86 @@ if [[ "${TRACE_MCP_SESSION_START_OFF:-0}" == "1" ]]; then
   exit 0
 fi
 
+# No JSON parser → emit nothing (raw wake JSON is not a valid hook envelope).
+command -v jq >/dev/null 2>&1 || exit 0
+
 PROJECT_ROOT="$(pwd)"
 
-# Locate the trace-mcp CLI. Prefer PATH, fall back to launcher shim if present.
-if command -v trace-mcp >/dev/null 2>&1; then
-  TRACE_MCP_BIN=trace-mcp
-elif [[ -x "$HOME/.trace-mcp/bin/trace-mcp" ]]; then
-  TRACE_MCP_BIN="$HOME/.trace-mcp/bin/trace-mcp"
+# State home precedence matches src/global.ts:
+# TRACE_MCP_DATA_DIR → TRACE_MCP_HOME → TRACE_HOME → ~/.trace.
+_raw_state_home="${TRACE_MCP_DATA_DIR:-${TRACE_MCP_HOME:-${TRACE_HOME:-}}}"
+if [[ -n "$_raw_state_home" ]]; then
+  case "$_raw_state_home" in
+    "~") STATE_HOME="$HOME" ;;
+    "~"/*) STATE_HOME="$HOME/${_raw_state_home#\~/}" ;;
+    *) STATE_HOME="$_raw_state_home" ;;
+  esac
 else
-  exit 0
+  STATE_HOME="$HOME/.trace"
 fi
 
-# Soft timeout: 15s budget. `timeout` is GNU coreutils on Linux; on macOS it
-# may be missing — try gtimeout, then fall back to running without a hard cap
-# (the wake-up CLI is read-only and bounded by SQLite query latency).
+# Locate the trace-mcp CLI. Prefer PATH, fall back to the launcher shim
+# (modern ~/.trace/bin/trace, then legacy ~/.trace-mcp/bin/trace-mcp).
+resolve_cli() {
+  local c
+  command -v trace-mcp >/dev/null 2>&1 && { command -v trace-mcp; return 0; }
+  for c in \
+    "$STATE_HOME/bin/trace" \
+    "$HOME/.trace/bin/trace" \
+    "$HOME/.trace/bin/trace-mcp" \
+    "$HOME/.trace-mcp/bin/trace-mcp" \
+    "$HOME/.trace-mcp/bin/trace"; do
+    [[ -x "$c" ]] && { printf '%s' "$c"; return 0; }
+  done
+  # Bare `trace` on PATH last: macOS ships an unrelated /usr/bin/trace.
+  c=$(command -v trace 2>/dev/null || true)
+  case "$c" in
+    ""|/usr/bin/trace|/bin/trace) ;;
+    *) printf '%s' "$c"; return 0 ;;
+  esac
+  return 1
+}
+TRACE_MCP_BIN=$(resolve_cli) || exit 0
+
+# Soft timeout: 15s budget. GNU timeout/gtimeout when available; otherwise a
+# portable bash watchdog so macOS (no coreutils by default) does not run the
+# CLI unbounded.
 run_with_timeout() {
+  local secs="$1"; shift
   if command -v timeout >/dev/null 2>&1; then
-    timeout 15s "$@"
-  elif command -v gtimeout >/dev/null 2>&1; then
-    gtimeout 15s "$@"
-  else
-    "$@"
+    timeout "${secs}s" "$@"
+    return $?
   fi
+  if command -v gtimeout >/dev/null 2>&1; then
+    gtimeout "${secs}s" "$@"
+    return $?
+  fi
+  local out pid wd rc
+  out=$(mktemp "${TMPDIR:-/tmp}/trace-mcp-hook.XXXXXX" 2>/dev/null) || { "$@"; return $?; }
+  "$@" >"$out" 2>/dev/null &
+  pid=$!
+  ( sleep "$secs"; kill -TERM "$pid" 2>/dev/null || true ) >/dev/null 2>&1 &
+  wd=$!
+  wait "$pid" 2>/dev/null; rc=$?
+  kill "$wd" 2>/dev/null || true
+  wait "$wd" 2>/dev/null || true
+  cat "$out" 2>/dev/null
+  rm -f "$out" 2>/dev/null || true
+  return $rc
 }
 
-WAKE_JSON=$(run_with_timeout "$TRACE_MCP_BIN" memory wake-up \
+WAKE_JSON=$(run_with_timeout 15 "$TRACE_MCP_BIN" memory wake-up \
   --project "$PROJECT_ROOT" --json 2>/dev/null) || exit 0
 
 if [[ -z "$WAKE_JSON" ]]; then
   exit 0
 fi
 
-# Build a compact human-readable orientation block from the JSON.
-# Falls back to raw JSON if jq is missing.
-if ! command -v jq >/dev/null 2>&1; then
-  printf '%s\n' "$WAKE_JSON" | head -c 4000
-  exit 0
-fi
-
-CONTEXT=$(printf '%s' "$WAKE_JSON" | jq -r '
-  def truncate($n): if (. | length) > $n then .[0:$n] + "..." else . end;
+# Build a compact human-readable orientation block from the JSON, capped so a
+# large decision list cannot flood the session-start context.
+MAX_CHARS=2000
+CONTEXT=$(printf '%s' "$WAKE_JSON" | jq -r --argjson max "$MAX_CHARS" '
+  def truncate($n): if (. | length) > $n then .[0:($n - 3)] + "..." else . end;
   def safe(s): s // "(unknown)";
   [
     "[trace-mcp wake-up]",
@@ -92,7 +132,7 @@ CONTEXT=$(printf '%s' "$WAKE_JSON" | jq -r '
       + ((.memory.total_decisions // 0) | tostring) + " total decisions",
     "Tip: call get_wake_up / query_decisions for richer context.",
     (if (.startupWatch != null) then .startupWatch.message else empty end)
-  ] | join("\n")
+  ] | join("\n") | if length > $max then .[0:($max - 3)] + "..." else . end
 ' 2>/dev/null) || exit 0
 
 if [[ -z "$CONTEXT" ]]; then
@@ -105,6 +145,6 @@ jq -n --arg ctx "$CONTEXT" '{
     hookEventName: "SessionStart",
     additionalContext: $ctx
   }
-}'
+}' 2>/dev/null || exit 0
 
 exit 0

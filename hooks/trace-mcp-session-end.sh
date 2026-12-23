@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# trace-mcp-session-end v0.1.0
+# trace-mcp-session-end v0.2.0
 # trace-mcp SessionEnd hook
 #
 # Lightweight cleanup at session end: removes per-session guard state for THIS
@@ -39,22 +39,31 @@ fi
 
 # Journal flush: append a session-end marker so downstream tools (analytics,
 # session-resume) know the session ended cleanly rather than crashed.
+PROJECT_HASH=""
 if command -v sha256sum >/dev/null 2>&1; then
-  PROJECT_HASH=$(printf '%s' "$PROJECT_ROOT" | sha256sum | cut -c1-12)
+  PROJECT_HASH=$(printf '%s' "$PROJECT_ROOT" | sha256sum 2>/dev/null | cut -c1-12)
 elif command -v shasum >/dev/null 2>&1; then
-  PROJECT_HASH=$(printf '%s' "$PROJECT_ROOT" | shasum -a 256 | cut -c1-12)
-else
-  PROJECT_HASH=""
+  PROJECT_HASH=$(printf '%s' "$PROJECT_ROOT" | shasum -a 256 2>/dev/null | cut -c1-12)
 fi
 
 if [[ -n "$PROJECT_HASH" ]]; then
-  JOURNAL_DIR="$HOME/.trace-mcp/sessions"
+  # State home precedence matches src/global.ts:
+  # TRACE_MCP_DATA_DIR → TRACE_MCP_HOME → TRACE_HOME → ~/.trace.
+  _raw_state_home="${TRACE_MCP_DATA_DIR:-${TRACE_MCP_HOME:-${TRACE_HOME:-}}}"
+  if [[ -n "$_raw_state_home" ]]; then
+    case "$_raw_state_home" in
+      "~") STATE_HOME="$HOME" ;;
+      "~"/*) STATE_HOME="$HOME/${_raw_state_home#\~/}" ;;
+      *) STATE_HOME="$_raw_state_home" ;;
+    esac
+  else
+    STATE_HOME="$HOME/.trace"
+  fi
+  JOURNAL_DIR="$STATE_HOME/sessions"
   mkdir -p "$JOURNAL_DIR" 2>/dev/null || true
   JOURNAL_FILE="$JOURNAL_DIR/${PROJECT_HASH}-end.log"
-  if command -v date >/dev/null 2>&1; then
-    TS=$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo "")
-    printf '%s\t%s\n' "$TS" "${SESSION_ID:-unknown}" >> "$JOURNAL_FILE" 2>/dev/null || true
-  fi
+  TS=$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || true)
+  printf '%s\t%s\n' "$TS" "${SESSION_ID:-unknown}" >> "$JOURNAL_FILE" 2>/dev/null || true
 fi
 
 exit 0

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# trace-mcp-user-prompt-submit v0.3.0
+# trace-mcp-user-prompt-submit v0.4.0
 # trace-mcp UserPromptSubmit hook
 #
 # Two jobs, in this order:
@@ -37,11 +37,9 @@ if [[ "${TRACE_MCP_USER_PROMPT_OFF:-0}" == "1" ]]; then
   exit 0
 fi
 
-if ! command -v jq >/dev/null 2>&1; then
-  exit 0
-fi
+command -v jq >/dev/null 2>&1 || exit 0
 
-PROMPT=$(printf '%s' "$INPUT" | jq -r '.prompt // .user_prompt // .input // empty' 2>/dev/null)
+PROMPT=$(printf '%s' "$INPUT" | jq -r '.prompt // .user_prompt // .input // empty' 2>/dev/null || true)
 if [[ -z "$PROMPT" ]]; then
   exit 0
 fi
@@ -49,8 +47,9 @@ fi
 # ─── Guard v2 routing signal (TRA-711) ─────────────────────────────
 # Shares the guard's per-session state directory verbatim; keep the path
 # construction in sync with hooks/trace-mcp-guard.sh.
-UPS_SESSION_ID=$(printf '%s' "$INPUT" | jq -r '.session_id // "default"' 2>/dev/null)
-UPS_READS_DIR="${TMPDIR:-/tmp}/trace-mcp-reads-${UPS_SESSION_ID:-default}"
+UPS_SESSION_ID=$(printf '%s' "$INPUT" | jq -r '.session_id // "default"' 2>/dev/null || true)
+UPS_SESSION_ID="${UPS_SESSION_ID:-default}"
+UPS_READS_DIR="${TMPDIR:-/tmp}/trace-mcp-reads-${UPS_SESSION_ID}"
 mkdir -p "$UPS_READS_DIR" 2>/dev/null || true
 
 # A new prompt is a new question: the previous navigation streak should not
@@ -73,33 +72,74 @@ else
 fi
 
 # Truncate the prompt to a sane FTS5 query size (the search column accepts up
-# to 500 chars). Strip newlines to keep FTS5 happy.
-QUERY=$(printf '%s' "$PROMPT" | tr '\n' ' ' | cut -c1-200)
+# to 500 chars). Strip newlines to keep FTS5 happy — pure bash, no tr/cut forks.
+QUERY="${PROMPT//$'\n'/ }"
+QUERY="${QUERY:0:200}"
 if [[ -z "$QUERY" ]]; then
   exit 0
 fi
 
 PROJECT_ROOT="$(pwd)"
 
-if command -v trace-mcp >/dev/null 2>&1; then
-  TRACE_MCP_BIN=trace-mcp
-elif [[ -x "$HOME/.trace-mcp/bin/trace-mcp" ]]; then
-  TRACE_MCP_BIN="$HOME/.trace-mcp/bin/trace-mcp"
+# State home precedence matches src/global.ts:
+# TRACE_MCP_DATA_DIR → TRACE_MCP_HOME → TRACE_HOME → ~/.trace.
+_raw_state_home="${TRACE_MCP_DATA_DIR:-${TRACE_MCP_HOME:-${TRACE_HOME:-}}}"
+if [[ -n "$_raw_state_home" ]]; then
+  case "$_raw_state_home" in
+    "~") STATE_HOME="$HOME" ;;
+    "~"/*) STATE_HOME="$HOME/${_raw_state_home#\~/}" ;;
+    *) STATE_HOME="$_raw_state_home" ;;
+  esac
 else
-  exit 0
+  STATE_HOME="$HOME/.trace"
 fi
 
+resolve_cli() {
+  local c
+  command -v trace-mcp >/dev/null 2>&1 && { command -v trace-mcp; return 0; }
+  for c in \
+    "$STATE_HOME/bin/trace" \
+    "$HOME/.trace/bin/trace" \
+    "$HOME/.trace/bin/trace-mcp" \
+    "$HOME/.trace-mcp/bin/trace-mcp" \
+    "$HOME/.trace-mcp/bin/trace"; do
+    [[ -x "$c" ]] && { printf '%s' "$c"; return 0; }
+  done
+  # Bare `trace` on PATH last: macOS ships an unrelated /usr/bin/trace.
+  c=$(command -v trace 2>/dev/null || true)
+  case "$c" in
+    ""|/usr/bin/trace|/bin/trace) ;;
+    *) printf '%s' "$c"; return 0 ;;
+  esac
+  return 1
+}
+TRACE_MCP_BIN=$(resolve_cli) || exit 0
+
 run_with_timeout() {
+  local secs="$1"; shift
   if command -v timeout >/dev/null 2>&1; then
-    timeout 10s "$@"
-  elif command -v gtimeout >/dev/null 2>&1; then
-    gtimeout 10s "$@"
-  else
-    "$@"
+    timeout "${secs}s" "$@"
+    return $?
   fi
+  if command -v gtimeout >/dev/null 2>&1; then
+    gtimeout "${secs}s" "$@"
+    return $?
+  fi
+  local out pid wd rc
+  out=$(mktemp "${TMPDIR:-/tmp}/trace-mcp-hook.XXXXXX" 2>/dev/null) || { "$@"; return $?; }
+  "$@" >"$out" 2>/dev/null &
+  pid=$!
+  ( sleep "$secs"; kill -TERM "$pid" 2>/dev/null || true ) >/dev/null 2>&1 &
+  wd=$!
+  wait "$pid" 2>/dev/null; rc=$?
+  kill "$wd" 2>/dev/null || true
+  wait "$wd" 2>/dev/null || true
+  cat "$out" 2>/dev/null
+  rm -f "$out" 2>/dev/null || true
+  return $rc
 }
 
-DECISIONS_JSON=$(run_with_timeout "$TRACE_MCP_BIN" memory decisions \
+DECISIONS_JSON=$(run_with_timeout 10 "$TRACE_MCP_BIN" memory decisions \
   --project "$PROJECT_ROOT" \
   --search "$QUERY" \
   --limit 3 \
@@ -110,24 +150,25 @@ if [[ -z "$DECISIONS_JSON" ]] || [[ "$DECISIONS_JSON" == "[]" ]]; then
   exit 0
 fi
 
-COUNT=$(printf '%s' "$DECISIONS_JSON" | jq 'length' 2>/dev/null || echo 0)
-if [[ "$COUNT" == "0" ]]; then
-  exit 0
-fi
-
-CONTEXT=$(printf '%s' "$DECISIONS_JSON" | jq -r '
-  def truncate($n): if (. | length) > $n then .[0:$n] + "..." else . end;
-  [
-    "[trace-mcp memory] " + (length | tostring) + " relevant decision(s) for your prompt:",
-    (
-      .[] | "  - #" + (.id | tostring) + " [" + .type + "] " + (.title | truncate(100))
-        + "\n    " + ((.content // "") | truncate(240))
-        + ( if .symbol_id then "\n    → " + .symbol_id
-            else if .file_path then "\n    → " + .file_path else "" end end )
-    ),
-    "If any of these contradict the request, surface the conflict before acting."
-  ] | join("\n")
-' 2>/dev/null) || exit 0
+# Build the compact context in one jq pass (length guard + cap below 1500
+# chars so a long decision body cannot flood every prompt).
+MAX_CHARS=1500
+CONTEXT=$(printf '%s' "$DECISIONS_JSON" | jq -r --argjson max "$MAX_CHARS" '
+  def truncate($n): if (. | length) > $n then .[0:($n - 3)] + "..." else . end;
+  if (type != "array") or (length == 0) then ""
+  else (
+    [
+      "[trace-mcp memory] " + (length | tostring) + " relevant decision(s) for your prompt:",
+      (
+        .[] | "  - #" + (.id | tostring) + " [" + (.type // "decision") + "] " + ((.title // "") | truncate(100))
+          + "\n    " + ((.content // "") | truncate(240))
+          + ( if .symbol_id then "\n    → " + (.symbol_id | tostring)
+              else if .file_path then "\n    → " + (.file_path | tostring) else "" end end )
+      ),
+      "If any of these contradict the request, surface the conflict before acting."
+    ] | join("\n") | if length > $max then .[0:($max - 3)] + "..." else . end
+  ) end
+' 2>/dev/null || true)
 
 if [[ -z "$CONTEXT" ]]; then
   exit 0
@@ -138,6 +179,6 @@ jq -n --arg ctx "$CONTEXT" '{
     hookEventName: "UserPromptSubmit",
     additionalContext: $ctx
   }
-}'
+}' 2>/dev/null || exit 0
 
 exit 0

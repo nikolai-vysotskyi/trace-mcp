@@ -389,10 +389,15 @@ ENV_EXAMPLE_RE='\.env\.(example|examples|sample|samples|template|templates|dist|
 trace_cli_path() {
   local c
   command -v trace-mcp >/dev/null 2>&1 && { command -v trace-mcp; return 0; }
-  command -v trace >/dev/null 2>&1 && { command -v trace; return 0; }
   for c in "${TRACE_STATE_HOME:-$HOME/.trace}/bin/trace" "$HOME/.trace/bin/trace" "$HOME/.trace/bin/trace-mcp" "$HOME/.trace-mcp/bin/trace-mcp" "$HOME/.trace-mcp/bin/trace"; do
     [[ -n "$c" && -x "$c" ]] && { printf '%s' "$c"; return 0; }
   done
+  # Bare `trace` on PATH last: macOS ships an unrelated /usr/bin/trace.
+  c=$(command -v trace 2>/dev/null || true)
+  case "$c" in
+    ""|/usr/bin/trace|/bin/trace) ;;
+    *) printf '%s' "$c"; return 0 ;;
+  esac
   return 1
 }
 

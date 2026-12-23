@@ -6,7 +6,13 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 const HOOK_SCRIPT = path.resolve('hooks/trace-mcp-precompact.sh');
-const TRACE_MCP_HOME = path.join(os.homedir(), '.trace-mcp');
+// Same precedence as the hook and src/global.ts:
+// TRACE_MCP_DATA_DIR → TRACE_MCP_HOME → TRACE_HOME → ~/.trace.
+const TRACE_MCP_HOME =
+  process.env.TRACE_MCP_DATA_DIR ||
+  process.env.TRACE_MCP_HOME ||
+  process.env.TRACE_HOME ||
+  path.join(os.homedir(), '.trace');
 
 // trace-mcp-precompact.sh is the POSIX implementation. On Windows the equivalent
 // runs via the .cmd variant; this bash test under Git Bash exposes shell-specific
