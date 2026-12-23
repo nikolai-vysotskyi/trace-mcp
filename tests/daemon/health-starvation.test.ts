@@ -50,43 +50,68 @@ function spin(ms: number): void {
  *  pending /health request waits for: the handler itself is a constant-time
  *  JSON reply, so its latency IS the loop delay.
  *
- *  Both statistics are returned because they behave differently on a shared
- *  runner. `max` is a single sample, so anything that preempts the process once
- *  — another job on the box, a GC pause, the VM's own scheduler — lands in it
- *  whole. With this fix in place, `max` over the 10-project run measured 25 ms
- *  locally and 176-181 ms on GitHub's macOS and Windows runners for the same
- *  code, while `p99` stayed inside its band. Comparisons across arms therefore
- *  use `p99`; `max` is kept for the synthetic primitive test, where the run is
- *  two seconds of pure spin and there is nothing for noise to hide behind. */
-async function loopDelayDuring(run: () => Promise<unknown>): Promise<{ max: number; p99: number }> {
+ *  Statistics returned because they behave differently on a shared runner:
+ *   - `p50` is the per-turn window. Each turn's synchronous unit is a fixed
+ *     wall-clock spin, so the median lands on that unit (and on N × unit only
+ *     when N callers stack into one turn). A single preemption by another job
+ *     or the VM scheduler moves one sample, not the median.
+ *   - `count` is how many timer samples the monitor saw. When callers stack in
+ *     a turn, one timer tick covers the whole stacked turn, so the count drops
+ *     in proportion to the stack depth; a microtask-only drain (never reaching
+ *     the timer phase) records zero samples, where percentile() returns 0 and
+ *     would slip under any upper-bound comparison.
+ *   - `max` is a single sample, so anything that preempts the process once —
+ *     another job on the box, a GC pause, the VM's own scheduler — lands in it
+ *     whole. With this fix in place, `max` over the 10-project run measured
+ *     25 ms locally and 176-181 ms on GitHub's macOS and Windows runners for
+ *     the same code, while `p99` stayed inside its band. Comparisons
+ *     therefore use `p99` for the real-indexing arms and `p50` + `count` for
+ *     the synthetic primitive, where the run is pure spin and a real
+ *     regression changes the median and the sample count together. */
+async function loopDelayDuring(
+  run: () => Promise<unknown>,
+): Promise<{ max: number; p50: number; p99: number; count: number }> {
   const h = monitorEventLoopDelay({ resolution: 5 });
   h.enable();
   await run();
   h.disable();
-  return { max: h.max / 1e6, p99: h.percentile(99) / 1e6 };
+  return {
+    max: h.max / 1e6,
+    p50: h.percentile(50) / 1e6,
+    p99: h.percentile(99) / 1e6,
+    count: h.count,
+  };
 }
 
 describe('runInOwnTurn keeps the stall window flat as concurrency grows', () => {
   const UNIT_MS = 30;
   const UNITS = 12;
+  // Median of one 30 ms spin is 30 ms; two callers stacked in a turn would
+  // make it 60 ms. 2× leaves room for scheduling jitter while still catching
+  // partial stacking, where the old `max < 4×UNIT` bound would not.
+  const ONE_TURN_MS = UNIT_MS * 2;
 
   async function worker(): Promise<void> {
     for (let i = 0; i < UNITS; i++) await runInOwnTurn(() => spin(UNIT_MS));
   }
 
   it('one indexer: the window is one unit', async () => {
-    const { max } = await loopDelayDuring(() => worker());
-    expect(max).toBeLessThan(UNIT_MS * 3);
+    const { p50, count } = await loopDelayDuring(() => worker());
+    expect(count).toBeGreaterThanOrEqual(UNITS / 2);
+    expect(p50).toBeLessThan(ONE_TURN_MS);
   }, 30_000);
 
   it('eight indexers: the window is still one unit, not eight', async () => {
-    const { max } = await loopDelayDuring(() =>
+    const { p50, count } = await loopDelayDuring(() =>
       Promise.all(Array.from({ length: 8 }, () => worker())),
     );
-    // Pre-fix this is ~8 x UNIT_MS (the whole check-phase queue drains before
-    // poll). The bound below is deliberately far from both: it fails loudly on
-    // a regression to summing behaviour and does not flake on a slow CI box.
-    expect(max).toBeLessThan(UNIT_MS * 4);
+    // 8 workers × 12 units = 96 turns, each producing one monitor sample.
+    // Stacking k callers per turn divides that count by k (k=8 → ~12 samples,
+    // pre-fix; microtask-only yield → 0), so require at least 6/8 of the
+    // expected samples. Pre-fix median was ~8 × UNIT_MS (the whole check-phase
+    // queue drains before poll); with one turn per unit it sits at UNIT_MS.
+    expect(count).toBeGreaterThanOrEqual(UNITS * 6);
+    expect(p50).toBeLessThan(ONE_TURN_MS);
   }, 30_000);
 });
 

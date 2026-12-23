@@ -23,10 +23,46 @@ function readLines(alertFile: string): Array<Record<string, unknown>> {
   } catch {
     return [];
   }
-  return text
-    .split('\n')
-    .filter((l) => l.trim().length > 0)
-    .map((l) => JSON.parse(l) as Record<string, unknown>);
+  const lines: Array<Record<string, unknown>> = [];
+  for (const line of text.split('\n')) {
+    if (line.trim().length === 0) continue;
+    try {
+      lines.push(JSON.parse(line) as Record<string, unknown>);
+    } catch {
+      // The worker appends while polling reads; a line caught mid-write is
+      // retried on the next poll rather than throwing out of the test.
+    }
+  }
+  return lines;
+}
+
+function kindsOf(alertFile: string): string[] {
+  return readLines(alertFile).map((l) => l.kind as string);
+}
+
+/**
+ * Poll until `predicate` holds. Fixed sleeps assume the worker thread gets
+ * scheduled within a fixed slice of a shared CI runner — it does not on a
+ * loaded macOS/Windows box, which is how the stalled/fatal/recovered and
+ * clock-jump tests flaked. Waiting on the observable state (an appended line
+ * or a clock read the worker already replied to) keeps the test's timing
+ * budget independent of runner load: it passes as soon as the condition is
+ * true and only fails if the condition never becomes true.
+ */
+async function waitFor(
+  predicate: () => boolean,
+  what: string,
+  timeoutMs = 8_000,
+  intervalMs = 10,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    if (predicate()) return;
+    if (Date.now() >= deadline) {
+      throw new Error(`timed out after ${timeoutMs} ms waiting for ${what}`);
+    }
+    await sleep(intervalMs);
+  }
 }
 
 describe('StallWatchdog (TRA-1957)', () => {
@@ -62,16 +98,29 @@ describe('StallWatchdog (TRA-1957)', () => {
     const { watchdog, alertFile } = start();
     expect(watchdog.running).toBe(true);
 
-    // No beats after start's initial one — the worker must notice.
-    await sleep(350);
+    // No beats after start's initial one — the worker must notice. Wait for
+    // both lines instead of sleeping a fixed 350 ms: under runner load the
+    // worker's 20 ms check tick can be delayed past the point where beats
+    // resume, and a resumed beat resets lastBeat before `fatal` is written.
+    await waitFor(() => {
+      const kinds = kindsOf(alertFile);
+      return kinds.includes('stalled') && kinds.includes('fatal');
+    }, 'watchdog to record stalled and fatal');
+
     // Resume beating and keep it up — the worker must close the episode
-    // and stay quiet afterwards.
-    for (let i = 0; i < 8; i++) {
+    // and stay quiet afterwards. Poll (while beating) until `recovered`.
+    await waitFor(() => {
+      watchdog.beat();
+      return kindsOf(alertFile).includes('recovered');
+    }, 'watchdog to record recovered after beats resume');
+
+    // Keep beating while reading so the episode cannot reopen mid-assertion.
+    for (let i = 0; i < 3; i++) {
       watchdog.beat();
       await sleep(15);
     }
 
-    const kinds = readLines(alertFile).map((l) => l.kind);
+    const kinds = kindsOf(alertFile);
     expect(kinds).toContain('stalled');
     expect(kinds).toContain('fatal');
     expect(kinds[kinds.length - 1]).toBe('recovered');
@@ -86,9 +135,10 @@ describe('StallWatchdog (TRA-1957)', () => {
     // TRA-2028: generous thresholds on purpose. The default 80 ms alert line
     // tripped once on a loaded Windows runner (1/12252, stallMs 85 vs 80)
     // when one sleep(10) beat gap stretched to 85 ms under full-suite load.
-    // A 500 ms line keeps the test's meaning (beats flowing => silence) while
-    // tolerating ~6x that jitter; duration is unchanged (fixed 300 ms window).
-    const { alertFile } = start({ alertAfterMs: 500, fatalAfterMs: 2000 });
+    // A 2 s line keeps the test's meaning (beats flowing => silence) while
+    // tolerating even a long GC/scheduler pause on a shared runner; duration
+    // is unchanged (fixed 300 ms window, beats every 5 ms).
+    const { alertFile } = start({ alertAfterMs: 2000, fatalAfterMs: 10_000 });
     // Beat faster than the alert threshold for the whole window.
     const end = Date.now() + 300;
     while (Date.now() < end) {
@@ -108,9 +158,9 @@ describe('StallWatchdog (TRA-1957)', () => {
     while (Date.now() < end) {
       // busy-wait: the point is that the main thread cannot beat or log here
     }
-    await sleep(150);
-    const kinds = readLines(alertFile).map((l) => l.kind);
-    expect(kinds).toContain('stalled');
+    // Poll: on a shared runner the worker thread may not have been scheduled
+    // during the 250 ms busy-wait and can report on its next tick after it.
+    await waitFor(() => kindsOf(alertFile).includes('stalled'), 'stalled alert');
   }, 15_000);
 
   it('stop() before any stall leaves no trace and is idempotent', async () => {
@@ -239,14 +289,20 @@ describe('StallWatchdog (TRA-1957)', () => {
         alertAfterMs: 10_000,
         fatalAfterMs: 20_000,
       });
-      await sleep(50);
+      // Wake at 22:53:56: the 27 s not explained by the Sleep record is the
+      // pre-sleep stall, so `stalled` must be retained in the alert file.
       Atomics.store(view, 0, BigInt(at('22:53:56')));
-      await sleep(100);
-      expect(readLines(alertFile).map((line) => line.kind)).toContain('stalled');
-      expect(readLines(alertFile).map((line) => line.kind)).not.toContain('fatal');
+      await waitFor(
+        () => kindsOf(alertFile).includes('stalled'),
+        'pre-sleep stall retained at wake (clock 22:53:56)',
+      );
+      // Still inside the 5 s wake grace (testClock): fatal must be withheld.
+      expect(kindsOf(alertFile)).not.toContain('fatal');
       Atomics.store(view, 0, BigInt(at('22:54:02')));
-      await sleep(100);
-      expect(readLines(alertFile).map((line) => line.kind)).toContain('fatal');
+      await waitFor(
+        () => kindsOf(alertFile).includes('fatal'),
+        'fatal after the wake grace expired (clock 22:54:02)',
+      );
     } finally {
       rmSync(logDir, { recursive: true, force: true });
     }
@@ -270,20 +326,40 @@ describe('StallWatchdog (TRA-1957)', () => {
         alertAfterMs: 30_000,
         fatalAfterMs: 60_000,
       });
-      await sleep(50);
+      // Clock jump while the Sleep record has no Wake yet: worker sees the
+      // pending sleep (stalled is fine) but must withhold `fatal` until the
+      // log either resolves it or the pending grace expires. Poll for the
+      // observable part instead of assuming a fixed number of 20 ms ticks.
       Atomics.store(view, 0, BigInt(at('22:53:56')));
-      await sleep(100);
-      expect(readLines(alertFile).map((line) => line.kind)).not.toContain('fatal');
+      await waitFor(
+        () => kindsOf(alertFile).includes('stalled'),
+        'stalled on clock jump with pending Sleep record',
+      );
+      expect(kindsOf(alertFile)).not.toContain('fatal');
+
+      // The Wake record lands late. At 22:53:58 the sleep-adjusted stall is
+      // 9 s (< 30 s alert line), so the worker must close the episode
+      // (`recovered`) — proof it read the appended Wake before we move on.
       writeFileSync(
         logFile,
         '2026-10-22 22:34:27 +0400 Sleep               \tEntering Sleep state\n' +
           '2026-10-22 22:53:56 +0400 Wake                \tWake from Deep Idle\n',
       );
       Atomics.store(view, 0, BigInt(at('22:53:58')));
-      await sleep(100);
-      Atomics.store(view, 0, BigInt(at('22:54:05')));
-      await sleep(100);
-      expect(readLines(alertFile).map((line) => line.kind)).not.toContain('fatal');
+      await waitFor(
+        () => kindsOf(alertFile).includes('recovered'),
+        'recovered once the Wake record resolves the pending sleep',
+      );
+
+      // Advance past the grace window: sleep-adjusted stall is 36 s (>= 30 s
+      // alert, < 60 s fatal), so a second `stalled` proves the worker ticked
+      // in the post-wake state, and `fatal` must still be absent.
+      Atomics.store(view, 0, BigInt(at('22:54:25')));
+      await waitFor(
+        () => kindsOf(alertFile).filter((kind) => kind === 'stalled').length >= 2,
+        'second stalled after grace expired (clock 22:54:25)',
+      );
+      expect(kindsOf(alertFile)).not.toContain('fatal');
     } finally {
       rmSync(logDir, { recursive: true, force: true });
     }
