@@ -113,6 +113,24 @@ describe.skipIf(!LABEL)('postinstall Rust engine selection', () => {
     return binPath;
   }
 
+  const NATIVE_PAYLOAD = Buffer.from('native-trace-mcp-launcher-binary');
+  const nativeName = process.platform === 'win32' ? 'trace-mcp-launcher.exe' : 'trace-mcp-launcher';
+
+  function installLauncherBinary(dir: string, mode = 0o755): string {
+    const binDir = path.join(dir, 'bin');
+    fs.mkdirSync(binDir, { recursive: true });
+    const binPath = path.join(binDir, nativeName);
+    fs.writeFileSync(binPath, NATIVE_PAYLOAD);
+    if (process.platform !== 'win32') fs.chmodSync(binPath, mode);
+    return binPath;
+  }
+
+  function sidecarAt(homeDir: string): Record<string, unknown> {
+    return JSON.parse(
+      fs.readFileSync(path.join(homeDir, 'bin', '.trace-mcp-launcher.json'), 'utf-8'),
+    ) as Record<string, unknown>;
+  }
+
   function run(
     pkg: string = fakePkg,
     env: Record<string, string | undefined> = {},
@@ -282,5 +300,154 @@ describe.skipIf(!LABEL)('postinstall Rust engine selection', () => {
     expect(raw).toMatch(/^TRACE_MCP_NODE="/m);
     expect(raw).not.toContain('TRACE_MCP_ENGINE');
     expect(raw).not.toContain('TRACE_MCP_RUST_CLI');
+  });
+
+  it('installs the native launcher and ownership sidecar when the optional package ships one', () => {
+    installRustBinary(optionalDir);
+    installLauncherBinary(optionalDir);
+    const { raw, log } = run();
+    expect(raw).toMatch(/^TRACE_MCP_ENGINE="auto"$/m);
+    expect(raw).toMatch(/^TRACE_MCP_LAUNCHER_VERSION="0\.7\.0"$/m);
+    expect(log).toMatch(/installed native launcher v0\.7\.0/);
+
+    const binDir = path.join(home, 'bin');
+    const installed =
+      process.platform === 'win32'
+        ? path.join(binDir, 'trace-mcp-launcher.exe')
+        : path.join(binDir, 'trace');
+    expect(fs.readFileSync(installed)).toEqual(NATIVE_PAYLOAD);
+    if (process.platform !== 'win32') {
+      expect(fs.statSync(installed).mode & 0o777).toBe(0o755);
+      expect(fs.statSync(path.join(binDir, '.trace-mcp-launcher.json')).mode & 0o777).toBe(0o600);
+    } else {
+      const cmd = fs.readFileSync(path.join(binDir, 'trace.cmd'), 'utf-8');
+      expect(cmd).toContain('trace-mcp-launcher v0.7.0');
+      expect(cmd).toContain('trace-mcp-launcher.exe');
+    }
+    const sidecar = sidecarAt(home);
+    expect(sidecar).toMatchObject({
+      schema: 1,
+      kind: 'trace-mcp-launcher',
+      version: '0.7.0',
+      sha256: createHash('sha256').update(NATIVE_PAYLOAD).digest('hex'),
+    });
+    expect(String(sidecar.target)).toMatch(/^(darwin|linux|win32)-/);
+    expect(String(sidecar.installedAt)).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+  });
+
+  it('upgrades an existing v0.6.16 shell shim to the native launcher without refusal', () => {
+    installRustBinary(optionalDir);
+    installLauncherBinary(optionalDir);
+    const binDir = path.join(home, 'bin');
+    fs.mkdirSync(binDir, { recursive: true });
+    const dest =
+      process.platform === 'win32' ? path.join(binDir, 'trace.cmd') : path.join(binDir, 'trace');
+    fs.writeFileSync(dest, '#!/bin/bash\n# trace-mcp-launcher v0.6.16\nexit 0\n', { mode: 0o755 });
+    const { log } = run();
+    expect(log).not.toMatch(/refusing to replace unowned launcher/);
+    if (process.platform !== 'win32') {
+      expect(fs.readFileSync(dest)).toEqual(NATIVE_PAYLOAD);
+    } else {
+      expect(fs.readFileSync(dest, 'utf-8')).toContain('trace-mcp-launcher v0.7.0');
+    }
+    expect(sidecarAt(home).version).toBe('0.7.0');
+  });
+
+  it('refuses to replace a foreign launcher and never falls through to the shell shim', () => {
+    installRustBinary(optionalDir);
+    installLauncherBinary(optionalDir);
+    const binDir = path.join(home, 'bin');
+    fs.mkdirSync(binDir, { recursive: true });
+    const dest =
+      process.platform === 'win32' ? path.join(binDir, 'trace.cmd') : path.join(binDir, 'trace');
+    const foreignBody = '#!/bin/sh\necho my wrapper "$@"\n';
+    fs.writeFileSync(dest, foreignBody, { mode: 0o755 });
+
+    const { raw, log } = run();
+    expect(log).toMatch(/refusing to replace unowned launcher/);
+    expect(log).toMatch(/left foreign launcher untouched/);
+    expect(log).not.toMatch(/installed .*bin[\\/]trace/);
+    expect(fs.readFileSync(dest, 'utf-8')).toBe(foreignBody);
+    expect(fs.existsSync(path.join(binDir, '.trace-mcp-launcher.json'))).toBe(false);
+    expect(fs.existsSync(path.join(binDir, 'trace-mcp-launcher.ps1'))).toBe(false);
+    expect(raw).not.toContain('TRACE_MCP_LAUNCHER_VERSION');
+  });
+
+  it('falls back to the shell shim when the optional package ships only the Rust binary', () => {
+    installRustBinary(optionalDir);
+    const { raw } = run();
+    expect(raw).toMatch(/^TRACE_MCP_ENGINE="auto"$/m);
+    expect(raw).not.toContain('TRACE_MCP_LAUNCHER_VERSION');
+    const binDir = path.join(home, 'bin');
+    expect(fs.existsSync(path.join(binDir, '.trace-mcp-launcher.json'))).toBe(false);
+    if (process.platform !== 'win32') {
+      expect(fs.readFileSync(path.join(binDir, 'trace'), 'utf-8')).toContain(
+        'trace-mcp-launcher v',
+      );
+    }
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'restores the shell shim over a native launcher when engine is explicitly ts',
+    () => {
+      installRustBinary(optionalDir);
+      installLauncherBinary(optionalDir);
+      fs.writeFileSync(path.join(home, 'launcher.env'), 'TRACE_MCP_ENGINE="ts"\n');
+      const { raw } = run();
+      expect(raw).toMatch(/^TRACE_MCP_ENGINE="ts"$/m);
+      expect(raw).not.toContain('TRACE_MCP_LAUNCHER_VERSION');
+      expect(fs.readFileSync(path.join(home, 'bin', 'trace'), 'utf-8')).toContain(
+        'trace-mcp-launcher v',
+      );
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'does not install a non-executable launcher binary',
+    () => {
+      installRustBinary(optionalDir);
+      installLauncherBinary(optionalDir, 0o644);
+      run();
+      expect(fs.existsSync(path.join(home, 'bin', '.trace-mcp-launcher.json'))).toBe(false);
+      expect(fs.readFileSync(path.join(home, 'bin', 'trace'), 'utf-8')).toContain(
+        'trace-mcp-launcher v',
+      );
+    },
+  );
+
+  it('installs the native launcher from the direct payload bin layout', () => {
+    const payloadPkg = path.join(root, 'payload-direct');
+    fs.mkdirSync(path.join(payloadPkg, 'scripts'), { recursive: true });
+    fs.mkdirSync(path.join(payloadPkg, 'hooks'), { recursive: true });
+    fs.mkdirSync(path.join(payloadPkg, 'dist'), { recursive: true });
+    fs.mkdirSync(path.join(payloadPkg, 'bin'), { recursive: true });
+    fs.copyFileSync(SCRIPT_PATH, path.join(payloadPkg, 'scripts', 'postinstall-control-plane.mjs'));
+    fs.copyFileSync(ATTRIBUTION_PATH, path.join(payloadPkg, 'scripts', 'daemon-attribution.mjs'));
+    for (const name of [
+      'trace-mcp-launcher.sh',
+      'trace-mcp-launcher.cmd',
+      'trace-mcp-launcher.ps1',
+    ]) {
+      const src = path.join(REPO_ROOT, 'hooks', name);
+      if (fs.existsSync(src)) fs.copyFileSync(src, path.join(payloadPkg, 'hooks', name));
+    }
+    fs.writeFileSync(path.join(payloadPkg, 'dist', 'cli.js'), '// fake\n');
+    fs.writeFileSync(
+      path.join(payloadPkg, 'package.json'),
+      JSON.stringify({ name: 'trace-mcp', version: '9.9.9-test' }),
+    );
+    const rustName = process.platform === 'win32' ? 'trace-mcp.exe' : 'trace-mcp';
+    const rustPath = path.join(payloadPkg, 'bin', rustName);
+    fs.writeFileSync(rustPath, 'rust-binary');
+    if (process.platform !== 'win32') fs.chmodSync(rustPath, 0o755);
+    fs.writeFileSync(path.join(payloadPkg, 'bin', nativeName), NATIVE_PAYLOAD);
+    if (process.platform !== 'win32') fs.chmodSync(path.join(payloadPkg, 'bin', nativeName), 0o755);
+
+    const { raw } = run(payloadPkg);
+    expect(raw).toMatch(/^TRACE_MCP_ENGINE="auto"$/m);
+    expect(raw).toContain(
+      `TRACE_MCP_RUST_CLI="${fs.realpathSync(rustPath).replaceAll('\\', '/')}"`,
+    );
+    expect(raw).toMatch(/^TRACE_MCP_LAUNCHER_VERSION="0\.7\.0"$/m);
   });
 });

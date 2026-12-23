@@ -8,12 +8,13 @@ noindex: true
 # WP-K — Rust client configs, launcher and packaging hooks
 
 Status: **implemented in `rust/crates/trace-cli`** (modules `clients/*`,
-`launcher.rs`) plus new packaging scripts under `scripts/`. Existing TypeScript
-sources (`src/init/mcp-client.ts`, `src/init/launcher.ts`, `...`) are untouched
-and remain the reference. Existing release workflows are untouched until the
-rollout gates in
-`artifacts/trace-mcp-29/rust-rewrite-packaging-launcher-ci-rollout-spec.md`
-(G0/G1) are met.
+`launcher.rs`, `launcher_route.rs`, binaries `trace` and `trace-mcp-launcher`)
+plus new packaging scripts under `scripts/`, the TypeScript installers
+(`src/init/launcher.ts`, `scripts/postinstall-control-plane.mjs`,
+`packages/app/src/main/daemon-install.ts`) and the app build jobs in
+`.github/workflows/release.yml`. The shell/PowerShell shims remain the
+fallback when a payload has no native launcher; the TypeScript config writers
+(`src/init/mcp-client.ts`, `...`) remain the reference.
 
 Contracts implemented:
 
@@ -133,13 +134,61 @@ guard hook, tweakcc prompt detection).
   TS and Rust versions (`TRA-3165`), refuses ephemeral package caches, and
   records `pkg-roots` (deduplicated, capped at 10, ephemeral/tmp skipped).
 - Ownership/health: `is_owned_shim` accepts the shim header or a native launcher
-  sidecar (`bin/.trace-mcp-launcher.json`: `schema`, `kind`, `version`,
-  `target`, `sha256`, `installedAt`; native version `0.7.0`).
+  sidecar (`bin/.trace-mcp-launcher.json`: `schema: 1`,
+  `kind: "trace-mcp-launcher"`, `version: "0.7.0"`, `target`, `sha256`,
+  `installedAt`; mode 0600). The sidecar hashes the installed native binary
+  (on Windows, `trace-mcp-launcher.exe` behind the `trace.cmd` delegator).
   `check_launcher_file` reports `ok | missing | dangling_symlink | not_a_file |
   not_executable | broken_interpreter | broken_delegate | unmanaged_binary |
   foreign | unchecked`. `trace launcher status --json` exposes shim/config
-  paths, health check, installed version, config, engine, rust binary path,
-  legacy delegator state, sidecar and `last_init_version.txt` drift.
+  paths, health check, installed version, config, engine, `effectiveEngine`,
+  `kind`/`native` (native vs shim/missing/foreign), rust binary path, legacy
+  delegator state, sidecar and `last_init_version.txt` drift.
+- Native launcher (`trace-mcp-launcher`, `launcher_route.rs`):
+  - Same canonical path: POSIX `$TRACE_MCP_HOME/bin/trace` is the native
+    binary; Windows `bin/trace.cmd` is a delegating wrapper (header marker
+    `trace-mcp-launcher v0.7.0`) that execs `bin/trace-mcp-launcher.exe`.
+    `TRACE_MCP_LAUNCHER_BIN` overrides the source binary for installers.
+  - Routing: server invocations (`serve`, `serve-http`, `--preset` forms, no
+    args) exec the Rust engine when the resolved engine is `rust`, or `auto`
+    with a usable binary; otherwise `node dist/cli.js` exactly as the shell
+    shim did, including the daemon-aware `dist/proxy.js` fast path for plain
+    `serve` when the daemon port (`TRACE_MCP_DAEMON_PORT`, default 3741) is
+    open. Non-server invocations (`init`, `clients`, `daemon`, `status`,
+    `upgrade`, `index`, …) always delegate to the TypeScript CLI CLI. `engine=rust`
+    without a usable binary falls back to TS and records the fallback in
+    `launcher.log`. `launcher status`/`launcher path` are handled in-process
+    by the native launcher (the TS CLI has no `launcher` command), so they
+    stay available even when Node is broken.
+  - Rust binary resolution precedence: `TRACE_MCP_RUST_BIN` →
+    `TRACE_MCP_RUST_CLI`/`TRACE_RUST_CLI` (env) → persisted `launcher.env`
+    `TRACE_MCP_RUST_CLI` → sibling of the running launcher
+    (`bin/trace-mcp[(.exe)]`) → optional-package/ bundled-payload layouts
+    rooted at the launcher env's CLI path (`node_modules/@trace-mcp/cli-<label>/bin/trace-mcp`,
+    `<pkg>/bin/trace-mcp`) and the launcher home. A candidate that resolves to
+    the launcher binary itself (`trace` vs `trace-mcp`) is ignored, so the
+    launcher can never exec itself.
+  - Home/env: `TRACE_MCP_HOME` → `TRACE_MCP_DATA_DIR` → `TRACE_HOME` →
+    sibling-of-exe layout (`bin/../launcher.env` present) → `~/.trace` →
+    `~/.trace-mcp`; children receive `TRACE_MCP_HOME`/`TRACE_MCP_DATA_DIR`
+    pointing at the resolved home, while `TRACE_HOME` and all other env vars
+    pass through unchanged.
+  - Diagnostics: every invocation appends a timestamped `route:` line plus
+    `exec(rust)`/`exec(ts)` or `ERROR:` to `$TRACE_MCP_HOME/launcher.log`
+    (single rotation to `launcher.log.1` at `TRACE_MCP_LOG_MAX_BYTES`,
+    default 5 MiB; logging failures never abort routing). Missing node/CLI
+    exits 127 with a recovery message on stderr.
+  - TS fallback runtime: `TRACE_MCP_NODE_OVERRIDE` then `launcher.env`'s
+    `TRACE_MCP_NODE` are trusted without a version probe; PATH / standard
+    prefixes are probed for Node ≥ `TRACE_MCP_NODE_MIN_MAJOR` (default 22)
+    and `dist/cli.js` is discovered from `pkg-roots`, the Node prefix, or
+    standard global prefixes (`TRACE_MCP_CLI_OVERRIDE` first).
+  - Installers (`trace init` Rust/TS, `trace upgrade`, npm postinstall and
+    the desktop app) install the native launcher + sidecar when the binary
+    ships in the package/payload, upgrading a v0.6.16 shim in place and
+    refusing to overwrite an unowned file; without a native binary they keep
+    installing the shell shim. Engine keys written by postinstall/app are
+    preserved by `trace init`/`upgrade` (a persisted `ts` opt-out stays `ts`).
 - Version stamp: `$TRACE_MCP_HOME/last_init_version.txt` read/write/drift
   message match `src/init/version-stamp.ts`; `trace launcher status` reports
   drift against the running binary version.
@@ -155,16 +204,19 @@ New scripts (no existing workflow or release gate file changed yet):
 | `scripts/verify-npm-stage.mjs` | Fail-closed verification of stage dir and (optional) packed tarballs: 7 targets, exact version pins, manifests/os/cpu/libc, binaries present/non-empty/executable, LICENSE, no unsupported target dir/tarball, tarball contents include both binaries and matching manifest |
 | `scripts/verify-binary-arch.mjs` | Mach-O (thin 32/64, LE/BE, universal fat), ELF (32/64, endian, machine), PE/COFF detection; rejects wrong format/arch or universal binaries in arch-specific slots; optional `--audit` dependency checks (`otool -L`, `readelf -d`, `objdump -p`/`dumpbin /dependents`) failing on sqlite3/OpenSSL/Node or unexpected dynamic libs; musl must be static |
 | `scripts/sign-rust.mjs` | macOS Developer ID signing with hardened runtime + secure timestamp, strict `codesign --verify`, and `TeamIdentifier` assertion; supports `--verify-only`, custom keychain/identity from env (never repository secrets) |
-| `scripts/postinstall-control-plane.mjs` (modified) | Engine-aware packaging hook per spec §4.5: reads env/persisted engine selection; `ts` (default) keeps the exact legacy `launcher.env` shape; `auto`/`rust` appends `TRACE_MCP_ENGINE` + `TRACE_MCP_RUST_CLI`/`VERSION` when the optional `@trace-mcp/cli-<target>` binary exists; a verified native launcher (sidecar sha256) is preserved unless engine selection is explicitly `ts`; `ts` clears stale engine/Rust keys |
+| `scripts/postinstall-control-plane.mjs` (modified) | Engine-aware packaging hook per spec §4.5: reads env/persisted engine selection; `ts` (default) keeps the exact legacy `launcher.env` shape; `auto`/`rust` appends `TRACE_MCP_ENGINE` + `TRACE_MCP_RUST_CLI`/`VERSION` when the optional `@trace-mcp/cli-<target>` binary exists, and `TRACE_MCP_LAUNCHER_VERSION` when the optional package ships `bin/trace-mcp-launcher`; installs that native launcher + sidecar (upgrading a v0.6.16 shim), otherwise preserves a verified native launcher or writes the shell shim; `ts` clears stale engine/Rust keys and restores the shell shim |
+| `src/init/launcher.ts` (modified) | `trace init`/`trace upgrade` installer: installs the native launcher from `TRACE_MCP_LAUNCHER_BIN`, `<pkg>/bin/`, or the optional `@trace-mcp/cli-<target>/bin/trace-mcp-launcher` package; writes the ownership sidecar; preserves engine/rust keys and passes them through `writeLauncherConfig`; falls back to the shell shim without a native binary |
+| `packages/app/src/main/daemon-install.ts` (modified) | Desktop app takeover installs `server/bin/trace-mcp-launcher(.exe)` from the payload (sidecar, Windows `.cmd` delegator) and writes `TRACE_MCP_ENGINE=auto`, `TRACE_MCP_RUST_CLI`, `TRACE_MCP_RUST_VERSION` and `TRACE_MCP_LAUNCHER_VERSION` beside the existing `TRACE_*`/`TRACE_MCP_*` node/cli/version keys; falls back to the payload's `hooks/` shim when the payload has no native launcher |
+| `.github/workflows/release.yml` (modified) | `build-app-mac` and `build-app-win` build `--bin trace --bin trace-mcp-launcher` per target and copy `trace-mcp-launcher(.exe)` into `build/rust-binaries/<label>/` beside `trace-mcp(.exe)`; macOS signs both with `sign-rust.mjs` |
 
-Rollout gates untouched: `release.yml`, `ci.yml`, `verify-release-assets.mjs`,
-`release-please-config.json`, `package.json` scripts, Electron
-`stage-server.mjs`/`electron-builder.yml` and Windows signing provider remain
-for their gated PRs (spec PR 2/4/5). `scripts/postinstall-control-plane.mjs`
-is the one existing packaging hook updated here (spec §4.5); its default `ts`
-output is byte-identical to before so existing postinstall tests keep passing.
-The new scripts are ready to be wired into `rust-ci.yml`/release jobs when
-G0/G1 are approved.
+`stage-server.mjs`, `rust-package-matrix.mjs`, `stage-npm-publish.mjs` and
+`verify-npm-stage.mjs` already handle the second binary (`bin/trace-mcp-launcher`
+in the payload, its WP-K symlink and the platform npm packages), so the
+release jobs above are the only staging gap that had to be wired.
+
+Remaining gated pieces: `ci.yml`, `verify-release-assets.mjs`,
+`release-please-config.json`, `package.json` scripts, `electron-builder.yml`
+and the npm publish job / Windows Authenticode provider are unchanged.
 
 ## 5. Intentional deviations and decisions needed
 
@@ -194,27 +246,40 @@ G0/G1 are approved.
    this slice (TS uses 10–15 s); argument/JSON/status semantics match TS.
 8. **Launcher engine keys**: reads accept both `TRACE_MCP_*` and `TRACE_*`
    spellings (preferring `TRACE_MCP_*`); writes emit canonical `TRACE_MCP_*`
-   keys only (old shims ignore them). Shim probe/routing logic remains the
-   embedded shell/PowerShell assets (`v0.6.16`) rather than a Rust reimplementation;
-   the Rust module owns install, ownership sidecar, health and env semantics.
-9. **Native launcher**: ownership sidecar schema/version (`0.7.0`) and native
-   binary check are implemented; installing a native `trace-mcp-launcher`
-   binary and routing argv to it is gated to the launcher rollout (G2/G3).
+   keys only (old shims ignore them). The native `trace-mcp-launcher` binary
+   implements engine selection, routing, logging and TS fallback in Rust;
+   the embedded shell/PowerShell assets (`v0.6.16`) remain the fallback when
+   no native binary ships (and ignore engine keys, so a shim-only install
+   stays on `ts`).
+9. **Native launcher**: the `trace-mcp-launcher` binary (`bin/trace-mcp-launcher`,
+   version `0.7.0`, ownership sidecar with `schema: 1`, `kind`, `version`,
+   `target`, `sha256`, `installedAt`) is implemented and installed by the
+   Rust/TS init, npm postinstall and desktop app. Upgrades replace a v0.6.16
+   shim cleanly; foreign files are refused. Remaining: Windows Authenticode
+   signing and wiring the native binary into the npm publish release job.
 10. **Packaging/signing gaps**: Windows Authenticode provider/signing is not
     implemented (requires the protected release environment per spec §6.2);
-    npm publishing and release-asset gate updates are gated (not wired here).
-    Raw Mach-O archives are signed but not stapled (notarization remains the
-    app/DMG flow).
+    the Windows app build ships the native launcher unsigned, while the macOS
+    app build signs it with `sign-rust.mjs` alongside the Rust engine. npm
+    publishing and release-asset gate updates remain gated. Raw Mach-O
+    archives are signed but not stapled (notarization remains the app/DMG
+    flow).
 
 ## 6. Tests and fixtures
 
 ```bash
 cd rust
 cargo test -p trace-cli                                   # units + CLI + packaging scripts
+cargo test -p trace-cli --lib launcher_route::            # routing/engine unit tests
+cargo test -p trace-cli --test launcher_route             # native binary routing E2E (stub engines)
 cargo test -p trace-cli --test clients_snapshots          # per-format snapshots
 UPDATE_WPK_SNAPSHOTS=1 cargo test -p trace-cli --test clients_snapshots  # refresh
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
+
+# TypeScript installers + app payload
+npx vitest run tests/init/launcher-native.test.ts tests/scripts/rust-engine-selection.test.ts
+cd packages/app && npx vitest run src/main/__tests__/daemon-install.test.ts
 ```
 
 Fixtures:
@@ -235,3 +300,10 @@ Fixtures:
 - `rust/crates/trace-cli/tests/packaging_scripts.rs` — synthetic Mach-O/ELF/PE
   headers, stage/verify positive+negative, tarball verification, arch/universal
   rejection, dependency-audit parsers, signing helper logic.
+- `rust/crates/trace-cli/tests/launcher_route.rs` — runs the built
+  `trace-mcp-launcher` with stubbed Rust/Node scripts in temp homes: engine
+  precedence (`auto`/`rust`/`ts`/invalid/`NO_RUST=1`/default), missing-binary
+  fallback with log lines, non-server delegation, env/argv passthrough,
+  proxy fast path, `launcher status|path` native handling (native vs shim,
+  effective engine), home derivation from the executable layout, log rotation
+  and missing node/cli exit 127.

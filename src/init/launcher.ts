@@ -13,7 +13,7 @@
  * symlink to the above — see installLegacyBinCompat().
  */
 
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -29,7 +29,7 @@ import {
 } from '../global.js';
 import { getHomeDir } from './home.js';
 import type { InitStepResult } from './types.js';
-import { LAUNCHER_VERSION } from './types.js';
+import { LAUNCHER_VERSION, NATIVE_LAUNCHER_VERSION } from './types.js';
 import { semverGt } from '../updater.js';
 
 const IS_WINDOWS = process.platform === 'win32';
@@ -82,6 +82,221 @@ export function getLauncherConfigPath(): string {
   return path.join(getLauncherDir(), 'launcher.env');
 }
 
+/** Native launcher binary name shipped in the platform package / payload. */
+const NATIVE_BINARY_NAME = IS_WINDOWS ? 'trace-mcp-launcher.exe' : 'trace-mcp-launcher';
+
+/**
+ * Ownership sidecar written beside the canonical launcher path when the
+ * native `trace-mcp-launcher` binary is installed. Its sha256 is what makes
+ * the binary provably ours (a native build has no shell header comment).
+ */
+export function getLauncherSidecarPath(): string {
+  return path.join(getLauncherDir(), 'bin', '.trace-mcp-launcher.json');
+}
+
+export interface LauncherOwnership {
+  schema: 1;
+  kind: 'trace-mcp-launcher';
+  version: string;
+  target: string;
+  sha256: string;
+  installedAt: string;
+}
+
+function sha256FileHex(file: string): string {
+  return createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+}
+
+/** Header line every shim (and native Windows delegator) we ship carries. */
+const LAUNCHER_HEADER_RE = /trace-mcp-launcher v[0-9]+\.[0-9]+\.[0-9]+/;
+
+/** Bounded read of the first 256 bytes for our launcher header marker. */
+function hasLauncherHeader(file: string): boolean {
+  try {
+    const fd = fs.openSync(file, 'r');
+    try {
+      const buf = Buffer.alloc(256);
+      fs.readSync(fd, buf, 0, 256, 0);
+      return LAUNCHER_HEADER_RE.test(buf.toString('utf-8'));
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return false;
+  }
+}
+
+/** Normalized path compare, case-insensitive on Windows. */
+function samePath(a: string, b: string): boolean {
+  const na = path.resolve(a);
+  const nb = path.resolve(b);
+  return IS_WINDOWS ? na.toLowerCase() === nb.toLowerCase() : na === nb;
+}
+
+export function readLauncherOwnership(): LauncherOwnership | null {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(getLauncherSidecarPath(), 'utf-8'));
+    if (
+      parsed?.schema !== 1 ||
+      parsed?.kind !== 'trace-mcp-launcher' ||
+      typeof parsed.sha256 !== 'string' ||
+      typeof parsed.version !== 'string'
+    ) {
+      return null;
+    }
+    return parsed as LauncherOwnership;
+  } catch {
+    return null;
+  }
+}
+
+/** `os-arch` label recorded in the sidecar (matches Rust `target_label`). */
+export function nativeTargetLabel(): string {
+  const arch = process.arch === 'arm64' ? 'arm64' : process.arch === 'x64' ? 'x64' : 'unknown';
+  const os =
+    process.platform === 'darwin'
+      ? 'darwin'
+      : process.platform === 'win32'
+        ? 'win32'
+        : process.platform === 'linux'
+          ? 'linux'
+          : 'other';
+  return `${os}-${arch}`;
+}
+
+/**
+ * True when `file` is the native launcher binary (or, on Windows, the
+ * `trace.cmd` delegator beside `trace-mcp-launcher.exe`) whose bytes match
+ * our ownership sidecar.
+ */
+export function isNativeLauncherFile(file: string): boolean {
+  const sidecar = readLauncherOwnership();
+  if (!sidecar) return false;
+  try {
+    if (sha256FileHex(file) === sidecar.sha256) return true;
+  } catch {
+    /* unreadable/missing — not the native binary */
+  }
+  if (IS_WINDOWS) {
+    // The sidecar hashes `trace-mcp-launcher.exe`; only the canonical
+    // `trace.cmd` delegator beside it may borrow that hash. A foreign file
+    // elsewhere (including a legacy path) is not native-owned.
+    const canonical = getLauncherPath();
+    if (!samePath(file, canonical)) return false;
+    if (!hasLauncherHeader(file)) return false;
+    try {
+      const exe = path.join(path.dirname(canonical), 'trace-mcp-launcher.exe');
+      return sha256FileHex(exe) === sidecar.sha256;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+function isUsableNativeSource(file: string): boolean {
+  try {
+    const stat = fs.statSync(file);
+    if (!stat.isFile() || stat.size === 0) return false;
+    if (!IS_WINDOWS) fs.accessSync(file, fs.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Platform package label including libc (npm optional dependency name). */
+function optionalPackageLabel(): string | null {
+  const arch = process.arch === 'arm64' ? 'arm64' : process.arch === 'x64' ? 'x64' : null;
+  if (!arch) return null;
+  if (process.platform === 'darwin') return `darwin-${arch}`;
+  if (process.platform === 'win32') return arch === 'x64' ? 'win32-x64' : null;
+  if (process.platform !== 'linux') return null;
+  let libc = 'gnu';
+  try {
+    const report =
+      typeof process.report?.getReport === 'function'
+        ? (process.report.getReport() as { header?: { glibcVersionRuntime?: string } })
+        : null;
+    if (report?.header?.glibcVersionRuntime) libc = 'gnu';
+    else if (fs.existsSync('/etc/alpine-release')) libc = 'musl';
+    else if (
+      fs.existsSync('/lib') &&
+      fs.readdirSync('/lib').some((name) => String(name).startsWith('ld-musl'))
+    ) {
+      libc = 'musl';
+    }
+  } catch {
+    libc = 'gnu';
+  }
+  return `linux-${arch}-${libc}`;
+}
+
+/**
+ * Locate the native `trace-mcp-launcher` binary shipped beside this CLI:
+ * `TRACE_MCP_LAUNCHER_BIN`, `<pkg>/bin/` (bundled payload), the sibling
+ * optional package `<...>/@trace-mcp/cli-<target>/bin/`, or a nested copy of
+ * that package under `<pkg>/node_modules`. Returns null when unavailable so
+ * the caller keeps the shell shim fallback.
+ */
+export function findNativeLauncherSource(cliHint?: string): string | null {
+  const override = process.env.TRACE_MCP_LAUNCHER_BIN?.trim();
+  if (override && isUsableNativeSource(override)) return override;
+  const cliCandidates: string[] = [];
+  if (cliHint) cliCandidates.push(cliHint);
+  const configured = readLauncherConfig().cli;
+  if (configured) cliCandidates.push(configured);
+  try {
+    cliCandidates.push(resolveCurrentCliPath());
+  } catch {
+    /* process.argv[1] absent (embedded runtime) — env override still works */
+  }
+  const label = optionalPackageLabel();
+  const seen = new Set<string>();
+  for (const cliPath of cliCandidates) {
+    if (!cliPath || !path.isAbsolute(cliPath) || seen.has(cliPath)) continue;
+    seen.add(cliPath);
+    const pkgRoot = path.resolve(path.dirname(cliPath), '..');
+    const dirs = [path.join(pkgRoot, 'bin')];
+    if (label) {
+      dirs.push(path.join(pkgRoot, 'node_modules', '@trace-mcp', `cli-${label}`, 'bin'));
+      dirs.push(path.join(path.dirname(pkgRoot), '@trace-mcp', `cli-${label}`, 'bin'));
+    }
+    for (const dir of dirs) {
+      const candidate = path.join(dir, NATIVE_BINARY_NAME);
+      if (isUsableNativeSource(candidate)) return candidate;
+    }
+  }
+  return null;
+}
+
+/** Windows delegator written at `bin/trace.cmd` for a native install. */
+export function nativeCompatCmdBody(exePath: string): string {
+  return [
+    '@echo off',
+    `REM trace-mcp-launcher v${NATIVE_LAUNCHER_VERSION} compatibility shim — do not edit by hand.`,
+    'REM Delegates to the native trace-mcp-launcher.exe beside this file.',
+    `"${exePath}" %*`,
+    '',
+  ].join('\r\n');
+}
+
+/** Write the ownership sidecar for the installed native binary (0600). */
+function writeLauncherOwnership(binaryPath: string): void {
+  const sidecar: LauncherOwnership = {
+    schema: 1,
+    kind: 'trace-mcp-launcher',
+    version: NATIVE_LAUNCHER_VERSION,
+    target: nativeTargetLabel(),
+    sha256: sha256FileHex(binaryPath),
+    installedAt: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
+  };
+  atomicWriteString(getLauncherSidecarPath(), `${JSON.stringify(sidecar, null, 2)}\n`, {
+    mode: 0o600,
+    rejectSymlinks: true,
+  });
+}
+
 function findLauncherSource(basename: string): string {
   const base = import.meta.dirname ?? '.';
   const candidates = [
@@ -102,6 +317,11 @@ function findLauncherSource(basename: string): string {
  * Returns null if no artifact is installed or none carries a version marker.
  */
 export function readInstalledLauncherVersion(): string | null {
+  const primary = getLauncherPath();
+  if (isNativeLauncherFile(primary)) {
+    const sidecar = readLauncherOwnership();
+    if (sidecar?.version) return sidecar.version;
+  }
   const dir = path.join(getLauncherDir(), 'bin');
   const versions: string[] = [];
   for (const a of ARTIFACTS) {
@@ -159,6 +379,11 @@ export interface LauncherConfig {
   node: string;
   cli: string;
   version: string;
+  /** Additive engine keys written by postinstall/app/native installs. */
+  engine?: string;
+  rustCli?: string;
+  rustVersion?: string;
+  launcherVersion?: string;
 }
 
 /**
@@ -172,8 +397,14 @@ export function writeLauncherConfig(cfg: LauncherConfig): void {
     `TRACE_MCP_NODE=${quoteEnvValue(cfg.node)}`,
     `TRACE_MCP_CLI=${quoteEnvValue(cfg.cli)}`,
     `TRACE_MCP_VERSION=${quoteEnvValue(cfg.version)}`,
-    '',
   ];
+  if (cfg.engine) lines.push(`TRACE_MCP_ENGINE=${quoteEnvValue(cfg.engine)}`);
+  if (cfg.rustCli) lines.push(`TRACE_MCP_RUST_CLI=${quoteEnvValue(cfg.rustCli)}`);
+  if (cfg.rustVersion) lines.push(`TRACE_MCP_RUST_VERSION=${quoteEnvValue(cfg.rustVersion)}`);
+  if (cfg.launcherVersion) {
+    lines.push(`TRACE_MCP_LAUNCHER_VERSION=${quoteEnvValue(cfg.launcherVersion)}`);
+  }
+  lines.push('');
   atomicWriteString(getLauncherConfigPath(), lines.join('\n'), {
     mode: 0o600,
     rejectSymlinks: true,
@@ -183,13 +414,25 @@ export function writeLauncherConfig(cfg: LauncherConfig): void {
 /**
  * Parse the installed launcher.env using the same rules the shim does
  * (whitelist keys, strip one layer of quotes, ignore comments and blanks).
+ * Both `TRACE_MCP_*` and short `TRACE_*` spellings are accepted, preferring
+ * the canonical `TRACE_MCP_*` key when both are present.
  */
 export function readLauncherConfig(): Partial<LauncherConfig> {
   const p = getLauncherConfigPath();
   const content = readIfExists(p);
   if (content === null) return {};
-  const result: Partial<LauncherConfig> = {};
-  for (const raw of content.split('\n')) {
+  const canonical: Record<string, keyof LauncherConfig> = {
+    NODE: 'node',
+    CLI: 'cli',
+    VERSION: 'version',
+    ENGINE: 'engine',
+    RUST_CLI: 'rustCli',
+    RUST_VERSION: 'rustVersion',
+    LAUNCHER_VERSION: 'launcherVersion',
+  };
+  const mcp = new Map<string, string>();
+  const short = new Map<string, string>();
+  for (const raw of content.split(/\r?\n/)) {
     const line = raw.trimStart();
     if (!line || line.startsWith('#')) continue;
     const eq = line.indexOf('=');
@@ -199,9 +442,18 @@ export function readLauncherConfig(): Partial<LauncherConfig> {
     if (value.startsWith('"') && value.endsWith('"') && value.length >= 2) {
       value = value.slice(1, -1);
     }
-    if (key === 'TRACE_MCP_NODE') result.node = value;
-    else if (key === 'TRACE_MCP_CLI') result.cli = value;
-    else if (key === 'TRACE_MCP_VERSION') result.version = value;
+    if (key.startsWith('TRACE_MCP_')) {
+      const field = canonical[key.slice('TRACE_MCP_'.length)];
+      if (field) mcp.set(field, value);
+    } else if (key.startsWith('TRACE_')) {
+      const field = canonical[key.slice('TRACE_'.length)];
+      if (field) short.set(field, value);
+    }
+  }
+  const result: Partial<LauncherConfig> = {};
+  for (const field of Object.values(canonical)) {
+    const value = mcp.get(field) ?? short.get(field);
+    if (value !== undefined) (result as Record<string, string>)[field] = value;
   }
   return result;
 }
@@ -442,23 +694,9 @@ export interface InstallLauncherOpts {
   force?: boolean;
 }
 
-/** Header line every shim we ship carries — `# trace-mcp-launcher v0.4.0`. */
-const LAUNCHER_HEADER_RE = /trace-mcp-launcher v[0-9]+\.[0-9]+\.[0-9]+/;
-
 /** True only for a shim this project wrote, so we never clobber a user's file. */
 export function isOwnedShim(file: string): boolean {
-  try {
-    const fd = fs.openSync(file, 'r');
-    try {
-      const buf = Buffer.alloc(256);
-      fs.readSync(fd, buf, 0, 256, 0);
-      return LAUNCHER_HEADER_RE.test(buf.toString('utf-8'));
-    } finally {
-      fs.closeSync(fd);
-    }
-  } catch {
-    return false;
-  }
+  return isNativeLauncherFile(file) || hasLauncherHeader(file);
 }
 
 /**
@@ -624,7 +862,82 @@ function installLegacyBinCompat(): void {
  * Does NOT write launcher.env — call writeLauncherConfig() separately with
  * the current process's node + cli paths.
  */
-export function installLauncher(opts: InstallLauncherOpts): InitStepResult {
+/**
+ * Install the native `trace-mcp-launcher` binary at the canonical path and
+ * record its ownership sidecar. Upgrades over any launcher we own (including
+ * the v0.6.16 shell shim) and refuses to replace a user's foreign file.
+ */
+function installNativeLauncher(src: string, opts: InstallLauncherOpts): InitStepResult {
+  const dest = getLauncherPath();
+  const dryRun = !!opts.dryRun;
+  const binDir = path.dirname(dest);
+  const binaryDest = IS_WINDOWS ? path.join(binDir, 'trace-mcp-launcher.exe') : dest;
+
+  const current =
+    readLauncherOwnership()?.version === NATIVE_LAUNCHER_VERSION &&
+    isNativeLauncherFile(dest) &&
+    !isBroken(checkLauncherFile(dest).status);
+  if (current && !opts.force) {
+    if (!dryRun) installLegacyBinCompat();
+    return {
+      target: dest,
+      action: 'already_configured',
+      detail: `launcher v${NATIVE_LAUNCHER_VERSION} (native)`,
+    };
+  }
+
+  if (fs.existsSync(dest) && !isOwnedShim(dest)) {
+    return {
+      target: dest,
+      action: 'skipped',
+      detail: `Refusing to replace unowned launcher at ${dest}`,
+    };
+  }
+
+  const installedVersion = readInstalledLauncherVersion();
+  if (dryRun) {
+    return {
+      target: dest,
+      action: installedVersion ? 'updated' : 'created',
+      detail: installedVersion
+        ? `Would upgrade launcher v${installedVersion} → v${NATIVE_LAUNCHER_VERSION} (native)`
+        : `Would install native launcher v${NATIVE_LAUNCHER_VERSION}`,
+    };
+  }
+
+  ensureDir(binDir);
+  const tmp = `${binaryDest}.tmp.${process.pid}.${randomBytes(6).toString('hex')}`;
+  try {
+    fs.copyFileSync(src, tmp);
+    if (!IS_WINDOWS) fs.chmodSync(tmp, 0o755);
+    fs.renameSync(tmp, binaryDest);
+    if (IS_WINDOWS) {
+      atomicWriteString(dest, nativeCompatCmdBody(binaryDest), {
+        mode: 0o755,
+        rejectSymlinks: true,
+      });
+    }
+    writeLauncherOwnership(binaryDest);
+    installLegacyBinCompat();
+  } catch (err) {
+    try {
+      fs.unlinkSync(tmp);
+    } catch {
+      /* nothing to clean up */
+    }
+    throw err;
+  }
+
+  return {
+    target: dest,
+    action: installedVersion ? 'updated' : 'created',
+    detail: installedVersion
+      ? `Upgraded launcher v${installedVersion} → v${NATIVE_LAUNCHER_VERSION} (native)`
+      : `Installed native launcher v${NATIVE_LAUNCHER_VERSION}`,
+  };
+}
+
+function installShimLauncher(opts: InstallLauncherOpts): InitStepResult {
   const dest = getLauncherPath();
   const dryRun = !!opts.dryRun;
 
@@ -713,7 +1026,18 @@ export function resolveCurrentCliPath(): string {
 }
 
 /**
- * Convenience: install shim + write config in one call. Used by `trace-mcp init`.
+ * Install the stable launcher at the canonical path. Uses the native
+ * `trace-mcp-launcher` when it ships beside this CLI / under
+ * `TRACE_MCP_LAUNCHER_BIN`; otherwise installs the shell/PowerShell shim.
+ */
+export function installLauncher(opts: InstallLauncherOpts): InitStepResult {
+  const nativeSrc = findNativeLauncherSource();
+  if (nativeSrc) return installNativeLauncher(nativeSrc, opts);
+  return installShimLauncher(opts);
+}
+
+/**
+ * Convenience: install launcher + write config in one call. Used by `trace-mcp init`.
  */
 export function setupLauncher(
   opts: InstallLauncherOpts & { pkgVersion: string },
@@ -744,6 +1068,18 @@ export function setupLauncher(
       cli: resolveCurrentCliPath(),
       version: opts.pkgVersion,
     };
+    // Preserve the engine selection / Rust keys written by the engine-aware
+    // postinstall or desktop app. `trace init` owns the node + cli pointer,
+    // not the engine preference.
+    const preserved = readLauncherConfig();
+    if (preserved.engine) cfg.engine = preserved.engine;
+    if (preserved.rustCli) cfg.rustCli = preserved.rustCli;
+    if (preserved.rustVersion) cfg.rustVersion = preserved.rustVersion;
+    const nativeInstalled =
+      readLauncherOwnership()?.version === NATIVE_LAUNCHER_VERSION &&
+      isNativeLauncherFile(getLauncherPath());
+    if (nativeInstalled) cfg.launcherVersion = NATIVE_LAUNCHER_VERSION;
+    else if (preserved.launcherVersion) cfg.launcherVersion = preserved.launcherVersion;
     // `init` can be invoked from pnpm dlx or npx even though postinstall
     // refuses to adopt those caches. Never replace a durable launcher pair
     // with a one-shot extract that a cache cleanup may remove.
@@ -756,7 +1092,7 @@ export function setupLauncher(
       return steps;
     }
     recordPkgRoot(cfg.cli);
-    const existing = readLauncherConfig();
+    const existing = preserved;
     // TRA-3165: `trace-mcp init`/`trace-mcp upgrade` can run from any binary
     // on PATH — an old global install under a different Node version manager,
     // a leftover npx/pnpm-dlx-resolved copy, or the desktop app's bundled CLI —
@@ -779,7 +1115,13 @@ export function setupLauncher(
       return steps;
     }
     const unchanged =
-      existing.node === cfg.node && existing.cli === cfg.cli && existing.version === cfg.version;
+      existing.node === cfg.node &&
+      existing.cli === cfg.cli &&
+      existing.version === cfg.version &&
+      existing.engine === cfg.engine &&
+      existing.rustCli === cfg.rustCli &&
+      existing.rustVersion === cfg.rustVersion &&
+      existing.launcherVersion === cfg.launcherVersion;
     if (unchanged && !opts.force) {
       steps.push({
         target: getLauncherConfigPath(),

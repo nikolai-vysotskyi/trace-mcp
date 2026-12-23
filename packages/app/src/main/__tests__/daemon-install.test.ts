@@ -2,6 +2,7 @@
    wrong: the app never installs a daemon on a machine that has none, or the
    app fights the npm postinstall for the same files on every launch. */
 
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -173,6 +174,26 @@ describe('generated control-plane files', () => {
     expect(parse('TRACE_VERSION')).toBe(parse('TRACE_MCP_VERSION'));
   });
 
+  it('appends engine keys only when the payload shipped a native launcher', () => {
+    const extras = {
+      engine: 'auto',
+      rustCli: '/Applications/trace-mcp.app/Contents/Resources/server/bin/trace-mcp',
+      rustVersion: '3.7.0',
+      launcherVersion: '0.7.0',
+    };
+    const content = launcherEnvContent('/bin/runtime', '/srv/dist/cli.js', '3.7.0', extras);
+    expect(content).toMatch(/^TRACE_MCP_ENGINE="auto"$/m);
+    expect(content).toMatch(
+      /^TRACE_MCP_RUST_CLI="\/Applications\/trace-mcp\.app\/Contents\/Resources\/server\/bin\/trace-mcp"$/m,
+    );
+    expect(content).toMatch(/^TRACE_MCP_RUST_VERSION="3\.7\.0"$/m);
+    expect(content).toMatch(/^TRACE_MCP_LAUNCHER_VERSION="0\.7\.0"$/m);
+    // The default (no extras) stays the legacy TS-only shape.
+    expect(launcherEnvContent('/bin/runtime', '/srv/dist/cli.js', '3.7.0')).not.toContain(
+      'TRACE_MCP_ENGINE',
+    );
+  });
+
   it('reads a launcher.env that carries only the renamed TRACE_* keys', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tm-env-new-'));
     fs.writeFileSync(
@@ -265,7 +286,10 @@ describe('ensureDaemonInstalled', () => {
     fs.mkdirSync(path.join(resources, 'server', 'dist'), { recursive: true });
     fs.mkdirSync(path.join(resources, 'server', 'hooks'), { recursive: true });
     fs.writeFileSync(path.join(resources, 'server', 'dist', 'cli.js'), '');
-    fs.writeFileSync(path.join(resources, 'server', 'hooks', 'trace-mcp-launcher.sh'), '#!/bin/bash\n');
+    fs.writeFileSync(
+      path.join(resources, 'server', 'hooks', 'trace-mcp-launcher.sh'),
+      '#!/bin/bash\n# trace-mcp-launcher v0.6.16\n',
+    );
     process.env.TRACE_MCP_HOME = home;
     calls = [];
     bootstrapped = false;
@@ -325,6 +349,98 @@ describe('ensureDaemonInstalled', () => {
 
       expect(fs.lstatSync(legacy).isSymbolicLink()).toBe(false);
       expect(fs.readFileSync(legacy, 'utf-8')).toBe(wrapper);
+    },
+  );
+
+  it.runIf(process.platform === 'darwin')(
+    'installs the native launcher from the payload with its sidecar and engine env',
+    async () => {
+      const payloadLauncher = Buffer.from('native-launcher-from-app-payload');
+      const launcherBin = path.join(resources, 'server', 'bin', 'trace-mcp-launcher');
+      fs.mkdirSync(path.dirname(launcherBin), { recursive: true });
+      fs.writeFileSync(launcherBin, payloadLauncher);
+      fs.chmodSync(launcherBin, 0o755);
+      const payloadRust = path.join(resources, 'server', 'bin', 'trace-mcp');
+      fs.writeFileSync(payloadRust, 'rust-engine');
+      fs.chmodSync(payloadRust, 0o755);
+
+      const result = await run('3.7.0');
+      expect(result.state.phase).toBe('ready');
+      const installed = path.join(home, 'bin', 'trace');
+      expect(fs.readFileSync(installed)).toEqual(payloadLauncher);
+      expect(fs.statSync(installed).mode & 0o777).toBe(0o755);
+      const sidecar = JSON.parse(
+        fs.readFileSync(path.join(home, 'bin', '.trace-mcp-launcher.json'), 'utf-8'),
+      );
+      expect(sidecar).toMatchObject({
+        schema: 1,
+        kind: 'trace-mcp-launcher',
+        version: '0.7.0',
+        sha256: createHash('sha256').update(payloadLauncher).digest('hex'),
+      });
+      expect(sidecar.target).toMatch(/^darwin-/);
+      expect(fs.statSync(path.join(home, 'bin', '.trace-mcp-launcher.json')).mode & 0o777).toBe(
+        0o600,
+      );
+      const raw = fs.readFileSync(path.join(home, 'launcher.env'), 'utf-8');
+      expect(raw).toMatch(/^TRACE_MCP_ENGINE="auto"$/m);
+      expect(raw).toContain(
+        `TRACE_MCP_RUST_CLI="${payloadRust.replaceAll('\\', '/')}"`,
+      );
+      expect(raw).toMatch(/^TRACE_MCP_RUST_VERSION="3\.7\.0"$/m);
+      expect(raw).toMatch(/^TRACE_MCP_LAUNCHER_VERSION="0\.7\.0"$/m);
+    },
+  );
+
+  it.runIf(process.platform === 'darwin')(
+    'leaves a foreign launcher untouched and skips legacy/launchd setup on refusal',
+    async () => {
+      const payloadLauncher = Buffer.from('native-launcher-from-app-payload');
+      const launcherBin = path.join(resources, 'server', 'bin', 'trace-mcp-launcher');
+      fs.mkdirSync(path.dirname(launcherBin), { recursive: true });
+      fs.writeFileSync(launcherBin, payloadLauncher);
+      fs.chmodSync(launcherBin, 0o755);
+
+      const dest = path.join(home, 'bin', 'trace');
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      const foreignBody = '#!/bin/sh\nexec my-own-thing "$@"\n';
+      fs.writeFileSync(dest, foreignBody, { mode: 0o755 });
+      // An owned legacy shim would normally be repointed at `trace`; on
+      // refusal it must be left alone rather than linked to a foreign file.
+      const legacy = path.join(home, 'bin', 'trace-mcp');
+      fs.writeFileSync(legacy, '#!/bin/sh\n# trace-mcp-launcher v0.1.0\nexit 0\n', { mode: 0o755 });
+      calls.length = 0;
+      const logs: string[] = [];
+
+      const result = await run('3.7.0', { log: (m: string) => logs.push(m) });
+
+      expect(result.state.phase).toBe('ready');
+      expect(fs.readFileSync(dest, 'utf-8')).toBe(foreignBody);
+      expect(logs.join('\n')).toMatch(/refusing to replace unowned launcher/);
+      expect(logs.join('\n')).toMatch(/skipping launchd setup/);
+      expect(fs.lstatSync(legacy).isSymbolicLink()).toBe(false);
+      expect(fs.readFileSync(legacy, 'utf-8')).toContain('v0.1.0');
+      expect(calls).toEqual([]);
+      expect(fs.existsSync(launchAgent)).toBe(false);
+      expect(fs.existsSync(path.join(home, 'bin', '.trace-mcp-launcher.json'))).toBe(false);
+      const raw = fs.readFileSync(path.join(home, 'launcher.env'), 'utf-8');
+      expect(raw).not.toContain('TRACE_MCP_LAUNCHER_VERSION');
+      expect(raw).not.toContain('TRACE_MCP_ENGINE');
+    },
+  );
+
+  it.runIf(process.platform === 'darwin')(
+    'keeps the shell shim fallback when the payload has no native launcher',
+    async () => {
+      await run('3.7.0');
+      const shim = fs.readFileSync(path.join(home, 'bin', 'trace'), 'utf-8');
+      expect(shim).toBe(
+        fs.readFileSync(path.join(resources, 'server', 'hooks', 'trace-mcp-launcher.sh'), 'utf-8'),
+      );
+      expect(fs.existsSync(path.join(home, 'bin', '.trace-mcp-launcher.json'))).toBe(false);
+      const raw = fs.readFileSync(path.join(home, 'launcher.env'), 'utf-8');
+      expect(raw).not.toContain('TRACE_MCP_ENGINE');
+      expect(raw).not.toContain('TRACE_MCP_LAUNCHER_VERSION');
     },
   );
 
@@ -456,7 +572,10 @@ describe('a live but unanswering daemon', () => {
     fs.mkdirSync(path.join(resources, 'server', 'dist'), { recursive: true });
     fs.mkdirSync(path.join(resources, 'server', 'hooks'), { recursive: true });
     fs.writeFileSync(path.join(resources, 'server', 'dist', 'cli.js'), '');
-    fs.writeFileSync(path.join(resources, 'server', 'hooks', 'trace-mcp-launcher.sh'), '#!/bin/bash\n');
+    fs.writeFileSync(
+      path.join(resources, 'server', 'hooks', 'trace-mcp-launcher.sh'),
+      '#!/bin/bash\n# trace-mcp-launcher v0.6.16\n',
+    );
     process.env.TRACE_MCP_HOME = home;
   });
 
@@ -569,7 +688,10 @@ describe.runIf(process.platform === 'darwin')('control-plane tmp files are sweep
     fs.mkdirSync(path.join(resources, 'server', 'dist'), { recursive: true });
     fs.mkdirSync(path.join(resources, 'server', 'hooks'), { recursive: true });
     fs.writeFileSync(path.join(resources, 'server', 'dist', 'cli.js'), '');
-    fs.writeFileSync(path.join(resources, 'server', 'hooks', 'trace-mcp-launcher.sh'), '#!/bin/bash\n');
+    fs.writeFileSync(
+      path.join(resources, 'server', 'hooks', 'trace-mcp-launcher.sh'),
+      '#!/bin/bash\n# trace-mcp-launcher v0.6.16\n',
+    );
     process.env.TRACE_MCP_HOME = home;
   });
 

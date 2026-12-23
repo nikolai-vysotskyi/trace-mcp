@@ -39,3 +39,7 @@ libc = "0.2"
 
 [dev-dependencies]
 trace-testkit = { path = "../trace-testkit" }
+
+[[bin]]
+name = "trace-mcp-launcher"
+path = "src/bin/trace-mcp-launcher.rs"

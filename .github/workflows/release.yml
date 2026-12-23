@@ -447,8 +447,9 @@ jobs:
           fi
           echo "SIGNING_KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
 
-      # The app's staged server payload embeds the Rust engine for each target
-      # architecture (packages/app/scripts/stage-server.mjs). Build it here so
+      # The app's staged server payload embeds the Rust engine and native
+      # trace-mcp-launcher for each target architecture
+      # (packages/app/scripts/stage-server.mjs). Build them here so
       # the beforePack hook can stage it, and sign it with the same Developer ID
       # keychain the app bundle uses; a hardened-runtime binary without a
       # secure timestamp fails Gatekeeper. TRACE_MCP_REQUIRE_RUST=1 on the
@@ -472,12 +473,19 @@ jobs:
             set -- $spec
             TRIPLE="$1"
             LABEL="$2"
-            cargo build --manifest-path rust/Cargo.toml --release --locked -p trace-cli --bin trace --target "$TRIPLE"
+            cargo build --manifest-path rust/Cargo.toml --release --locked -p trace-cli --bin trace --bin trace-mcp-launcher --target "$TRIPLE"
             OUT="build/rust-binaries/$LABEL/trace-mcp"
             mkdir -p "$(dirname "$OUT")"
             cp "rust/target/$TRIPLE/release/trace" "$OUT"
             chmod 755 "$OUT"
             node scripts/sign-rust.mjs --file "$OUT" --identity "$IDENTITY" --keychain "$KEYCHAIN"
+            # The native launcher ships beside the Rust engine in the payload
+            # (packages/app/scripts/stage-server.mjs) and needs the same
+            # hardened-runtime signature so it can exec on a user's machine.
+            LAUNCHER_OUT="build/rust-binaries/$LABEL/trace-mcp-launcher"
+            cp "rust/target/$TRIPLE/release/trace-mcp-launcher" "$LAUNCHER_OUT"
+            chmod 755 "$LAUNCHER_OUT"
+            node scripts/sign-rust.mjs --file "$LAUNCHER_OUT" --identity "$IDENTITY" --keychain "$KEYCHAIN"
           done
 
       # Sign + notarize (TRA-436). The certificate never leaves this job; it
@@ -684,10 +692,13 @@ jobs:
             exit 1
           fi
           rustup target add x86_64-pc-windows-msvc
-          cargo build --manifest-path rust/Cargo.toml --release --locked -p trace-cli --bin trace --target x86_64-pc-windows-msvc
+          cargo build --manifest-path rust/Cargo.toml --release --locked -p trace-cli --bin trace --bin trace-mcp-launcher --target x86_64-pc-windows-msvc
           OUT="build/rust-binaries/win32-x64/trace-mcp.exe"
           mkdir -p "$(dirname "$OUT")"
           cp "rust/target/x86_64-pc-windows-msvc/release/trace.exe" "$OUT"
+          # Native launcher for the payload (installed as the canonical
+          # trace.cmd delegator + trace-mcp-launcher.exe by the app/installers).
+          cp "rust/target/x86_64-pc-windows-msvc/release/trace-mcp-launcher.exe" "build/rust-binaries/win32-x64/trace-mcp-launcher.exe"
 
       - name: Generate icons (including .ico for Windows)
         working-directory: packages/app
