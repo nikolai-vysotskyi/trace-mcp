@@ -224,13 +224,25 @@ export function looksLikeRelationshipQuestion(prompt: string): boolean {
   return RELATIONSHIP_RE.test(p) || RELATIONSHIP_RE_RU.test(p);
 }
 
+/** Strip trailing `/` without a regex (avoids quadratic backtracking). */
+function stripTrailingSlashes(value: string): string {
+  let out = value;
+  while (out.endsWith('/')) out = out.slice(0, -1);
+  return out;
+}
+
+/** Strip trailing `/` or `\` without a regex (avoids quadratic backtracking). */
+function stripTrailingSeparators(value: string): string {
+  let out = value;
+  while (out.endsWith('/') || out.endsWith('\\')) out = out.slice(0, -1);
+  return out;
+}
+
 /** Normalise a path relative to a root for display and marker hashing. */
 export function toProjectRelative(filePath: string, root: string): string {
   const p = String(filePath ?? '').replace(/\\/g, '/');
   if (p.startsWith('./')) return p.slice(2);
-  const r = String(root ?? '')
-    .replace(/\\/g, '/')
-    .replace(/\/+$/, '');
+  const r = stripTrailingSlashes(String(root ?? '').replace(/\\/g, '/'));
   if (r && p.startsWith(`${r}/`)) return p.slice(r.length + 1);
   return p;
 }
@@ -239,8 +251,7 @@ export function toProjectRelative(filePath: string, root: string): string {
 export function canonicalMarkerKey(filePath: string, root: string): string {
   let rel = toProjectRelative(filePath, root);
   while (rel.startsWith('./')) rel = rel.slice(2);
-  const base = String(root ?? '')
-    .replace(/[\\/]+$/, '')
+  const base = stripTrailingSeparators(String(root ?? ''))
     .split(/[\\/]/)
     .filter(Boolean)
     .pop();

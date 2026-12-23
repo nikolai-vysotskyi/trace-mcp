@@ -1,8 +1,8 @@
 ---
 title: "OpenCode + trace-mcp: Plugin, MCP Setup and Tool Routing"
 description: "Install trace-mcp in OpenCode (v1 and v2): auto-registered MCP server with the minimal preset, native read/grep guard hooks, routing skill and compaction guidance."
-category: clients
 updated: 2026-12-23
+noindex: true
 ---
 
 # trace-mcp for OpenCode
@@ -197,7 +197,8 @@ throwaway HOME on a random port:
   plugin wraps hook registration and callback work in `try/catch` so a missing
   or renamed hook does not break setup.
 - **v1 live run not repeated here.** The classic surface is unit-tested
-  (`tests/plugin.test.ts`), while the installed CLI available was 2.6.7.
+  (`integrations/opencode/tests/plugin.test.ts`), while the installed CLI
+  available was 2.6.7.
 - **Installing both global and project scopes in the same project loads the
   plugin twice** (one per config document). Pick one scope per project; the
   hooks are idempotent.
