@@ -22,6 +22,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use rusqlite::types::Value as SqlValue;
@@ -573,6 +574,17 @@ const OBSERVER_CACHE_MAX_ENTRIES: usize = 32;
 struct VersionObserver {
     ino: u64,
     conn: Connection,
+    /// Process-wide unique id for this observer instance. It is folded into
+    /// `compute_store_cache_version` so reopening an observer after LRU
+    /// eviction, clearing, or an inode replacement yields a different cache
+    /// version even though `PRAGMA data_version` restarts at its initial
+    /// value on the new connection.
+    instance_id: u64,
+}
+
+fn next_observer_instance_id() -> u64 {
+    static NEXT_OBSERVER_INSTANCE_ID: AtomicU64 = AtomicU64::new(1);
+    NEXT_OBSERVER_INSTANCE_ID.fetch_add(1, Ordering::Relaxed)
 }
 
 /// Bounded LRU of long-lived `PRAGMA data_version` observer connections.
@@ -590,13 +602,14 @@ impl ObserverCache {
         }
     }
 
-    fn data_version(&mut self, db_path: &Path, ino: u64) -> i64 {
+    fn data_version(&mut self, db_path: &Path, ino: u64) -> (i64, u64) {
         if let Some(pos) = self.entries.iter().position(|(path, _)| path == db_path) {
             let (path, observer) = self.entries.remove(pos);
             if observer.ino == ino {
                 let dv = read_observer_data_version(&observer.conn);
+                let instance_id = observer.instance_id;
                 self.entries.push((path, observer));
-                return dv;
+                return (dv, instance_id);
             }
             // The DB file was replaced (new inode): keep `observer` out of the
             // cache and let it drop at the end of this block, closing its fd
@@ -604,9 +617,10 @@ impl ObserverCache {
         }
         let observer = match Connection::open(db_path) {
             Ok(conn) => conn,
-            Err(_) => return 0,
+            Err(_) => return (0, 0),
         };
         let dv = read_observer_data_version(&observer);
+        let instance_id = next_observer_instance_id();
         while self.entries.len() >= OBSERVER_CACHE_MAX_ENTRIES {
             self.entries.remove(0);
         }
@@ -615,9 +629,10 @@ impl ObserverCache {
             VersionObserver {
                 ino,
                 conn: observer,
+                instance_id,
             },
         ));
-        dv
+        (dv, instance_id)
     }
 
     fn clear(&mut self, db_path: &Path) {
@@ -674,11 +689,17 @@ fn compute_store_cache_version(db_path: &Path, store: &Store) -> Option<String> 
         .unwrap_or(0);
 
     let ino = file_inode(db_path);
-    let observer_dv = observers()
+    let (observer_dv, observer_instance) = observers()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .data_version(db_path, ino);
-    Some(format!("{total}:{fresh_data_version}:{observer_dv}"))
+    // The observer instance id keeps the version strictly new across eviction
+    // or reopening: a replacement connection's `PRAGMA data_version` restarts
+    // at its initial value, which could otherwise reproduce an earlier
+    // version string and hit a stale graph/response cache entry.
+    Some(format!(
+        "{total}:{fresh_data_version}:{observer_dv}:{observer_instance}"
+    ))
 }
 
 // ── /api/projects/symbols ────────────────────────────────────────────────
@@ -3052,6 +3073,48 @@ mod tests {
         cache.clear(&extra);
         assert!(!cache.contains(&extra));
         assert_eq!(cache.len(), OBSERVER_CACHE_MAX_ENTRIES - 1);
+    }
+
+    #[test]
+    fn observer_reopen_gets_new_instance_id_even_when_data_version_resets() {
+        let tmp = trace_testkit::TempDir::new("observer-instance");
+        let dir = tmp.path();
+        let target = dir.join("target.db");
+        let mut cache = ObserverCache::new();
+
+        let (first_dv, first_instance) = cache.data_version(&target, 7);
+        assert!(first_instance > 0);
+        let (second_dv, second_instance) = cache.data_version(&target, 7);
+        assert_eq!(second_dv, first_dv);
+        assert_eq!(second_instance, first_instance);
+
+        // Evict the target by filling the bounded LRU with other paths.
+        let others: Vec<PathBuf> = (0..OBSERVER_CACHE_MAX_ENTRIES)
+            .map(|index| dir.join(format!("other-{index}.db")))
+            .collect();
+        for (index, path) in others.iter().enumerate() {
+            cache.data_version(path, index as u64 + 1);
+        }
+        assert_eq!(cache.len(), OBSERVER_CACHE_MAX_ENTRIES);
+        assert!(!cache.contains(&target));
+
+        // The reopened observer restarts `PRAGMA data_version`, but its
+        // instance id is new so the cache version cannot collide with the
+        // pre-eviction version.
+        let (reopened_dv, reopened_instance) = cache.data_version(&target, 7);
+        assert_ne!((reopened_dv, reopened_instance), (first_dv, first_instance));
+        assert!(reopened_instance > first_instance);
+
+        // Clearing an observer has the same monotonic guarantee.
+        cache.clear(&target);
+        let (_, after_clear_instance) = cache.data_version(&target, 7);
+        assert_ne!(after_clear_instance, reopened_instance);
+        assert!(after_clear_instance > reopened_instance);
+
+        // Replacing the DB file (new inode) also opens a new observer instance.
+        let (_, inode_changed_instance) = cache.data_version(&target, 8);
+        assert_ne!(inode_changed_instance, after_clear_instance);
+        assert!(inode_changed_instance > after_clear_instance);
     }
 
     fn empty_coverage() -> MergedCoverage {
