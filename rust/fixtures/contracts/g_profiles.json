@@ -71,7 +71,7 @@
       "name": "generic",
       "suppress": [],
       "hostTools": {
-        "rubric": "host tool names vary — `read`, `content-match`/grep, `glob` mean whatever yours are called",
+        "rubric": "host tool names vary — map `read`, `content-match`/grep, `glob` to yours",
         "read": "`read`",
         "grep": "`content-match`",
         "glob": "`glob`",

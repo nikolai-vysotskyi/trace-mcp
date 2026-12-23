@@ -24,8 +24,7 @@ pub struct HostToolNames {
 }
 
 pub const HOST_TOOLS_GENERIC: HostToolNames = HostToolNames {
-    rubric:
-        "host tool names vary — `read`, `content-match`/grep, `glob` mean whatever yours are called",
+    rubric: "host tool names vary — map `read`, `content-match`/grep, `glob` to yours",
     read: "`read`",
     grep: "`content-match`",
     glob: "`glob`",
@@ -40,15 +39,15 @@ pub fn host_tool_lines(h: &HostToolNames) -> [String; 6] {
     [
         format!("THE RULE ({}):", h.rubric),
         format!(
-            "- Full-file {} for discovery: not the move. Take `get_outline`, then pull the one symbol with `get_symbol`. Read the file directly only when you already have the outline and the span you want is a few lines — or the file is not code (.md/.json/.yaml/config), or you are about to edit it.",
+            "- Full-file {} for discovery: not the move. Take `get_outline`, then `get_symbol`. Read directly only when you already have the outline and the span you want is a few lines — or the file is not code (.md/.json/.yaml/config), or you are about to edit it.",
             h.read
         ),
         format!(
-            "- {} or {} over source: not the move. `search` and `find_usages` resolve symbol kinds, imports, and call sites; a text scan cannot rank its hits and misses re-exports, aliases, and dynamic dispatch.",
+            "- {} or {} over source: not the move. `search` and `find_usages` resolve symbols, imports, call sites; text scans miss re-exports, aliases, dynamic dispatch.",
             h.grep, h.glob
         ),
         format!(
-            "- After every {} → `register_edit` {{ file_path }} (reindexes just that file). If the reply carries `_duplication_warnings`, review them before continuing.",
+            "- After every {} → `register_edit` {{ file_path }} (reindexes it); review returned `_duplication_warnings`.",
             h.edit
         ),
         format!(
@@ -156,7 +155,7 @@ fn refactor_line(on_surface: &dyn Fn(&str) -> bool) -> Vec<RoutingLine> {
         ops.push("rename → `apply_rename`");
     }
     if on_surface("apply_move") {
-        ops.push("move a symbol or file → `apply_move`");
+        ops.push("move → `apply_move`");
     }
     if on_surface("change_signature") {
         ops.push("change params → `change_signature`");
@@ -168,7 +167,7 @@ fn refactor_line(on_surface: &dyn Fn(&str) -> bool) -> Vec<RoutingLine> {
         return Vec::new();
     }
     let preview = if on_surface("plan_refactoring") {
-        " Preview any of them with `plan_refactoring`."
+        "; preview with `plan_refactoring`"
     } else {
         ""
     };
@@ -180,7 +179,7 @@ fn refactor_line(on_surface: &dyn Fn(&str) -> bool) -> Vec<RoutingLine> {
         .unwrap_or_default();
     let rest: String = chars.collect();
     vec![RoutingLine::plain(format!(
-        "- {first}{rest}. All dry-run by default: review, then re-call with `dry_run: false` (`confirm_large: true` past 20 files).{preview}"
+        "- {first}{rest}. Dry-run by default: review, then re-call with `dry_run: false` (`confirm_large: true` past 20 files){preview}."
     ))]
 }
 
@@ -245,22 +244,22 @@ pub fn build_instructions(
     let rationalizations = live(
         vec![
             RoutingLine::plain(
-                "- \"I already know the path, so one read is cheaper than a lookup.\" — knowing the path does not shrink the file. The lookup returns the symbol; the read returns everything around it.",
+                "- \"I already know the path, so one read is cheaper than a lookup\" — the path does not shrink the file; the lookup returns the symbol.",
             ),
             RoutingLine::plain(
-                "- \"The read tool's description says to use it when I know the file.\" — it was written for hosts without a symbol index. This project has one.",
+                "- \"The read tool's description says to use it when I know the file\" — written for hosts without a symbol index; this project has one.",
             ),
             RoutingLine::gated(
                 &["batch"],
-                "- \"Three of these calls versus one built-in call.\" — what costs is tokens returned into context, not calls issued. `batch` sends up to 10 as one request.",
+                "- \"Three of these calls versus one built-in call\" — what costs is context tokens, not calls; `batch` sends up to 10 at once.",
             ),
             RoutingLine::gated(
                 &["get_symbol"],
-                "- \"This is a quick check, not exploration.\" — a quick check on a 500-line file still costs 500 lines; `get_symbol` costs the symbol.",
+                "- \"This is a quick check, not exploration\" — a 500-line quick check is still 500 lines; `get_symbol` is one symbol.",
             ),
             RoutingLine::gated(
                 &["get_outline"],
-                "- \"I read this file already, re-reading is free.\" — it is not; call `get_outline` for a structure reminder instead.",
+                "- \"I read this file already, re-reading is free\" — it is not; use `get_outline`.",
             ),
         ],
         on_surface,
@@ -272,19 +271,19 @@ pub fn build_instructions(
         vec![
             RoutingLine::gated(
                 &["search"],
-                "- Find a function/class/method → `search` (add `fusion=true` for best ranking; `implements`/`extends` filter by interface)",
+                "- Find function/class/method → `search` (`fusion=true` ranks best; `implements`/`extends` filter)",
             ),
-            RoutingLine::gated(&["get_outline"], "- Understand a file before editing → `get_outline`"),
-            RoutingLine::gated(&["get_symbol"], "- Read one symbol's source → `get_symbol`"),
+            RoutingLine::gated(&["get_outline"], "- Understand file before editing → `get_outline`"),
+            RoutingLine::gated(&["get_symbol"], "- One symbol's source → `get_symbol`"),
             RoutingLine::gated(
                 &["get_context_bundle"],
-                "- A symbol plus its imports → `get_context_bundle`",
+                "- Symbol + imports → `get_context_bundle`",
             ),
             RoutingLine::gated(
                 &["get_feature_context"],
                 "- Quick keyword context → `get_feature_context`",
             ),
-            RoutingLine::gated(&["get_task_context"], "- Starting a task → `get_task_context`"),
+            RoutingLine::gated(&["get_task_context"], "- Start a task → `get_task_context`"),
         ],
         on_surface,
     ));
@@ -297,12 +296,12 @@ pub fn build_instructions(
             ),
             RoutingLine::gated(
                 &["get_call_graph"],
-                "- Who calls this / what it calls → `get_call_graph`",
+                "- Callers / callees → `get_call_graph`",
             ),
-            RoutingLine::gated(&["find_usages"], "- All usages of a symbol → `find_usages`"),
+            RoutingLine::gated(&["find_usages"], "- All symbol usages → `find_usages`"),
             RoutingLine::gated(
                 &["get_tests_for"],
-                "- Tests for a symbol/file → `get_tests_for`",
+                "- Tests for symbol/file → `get_tests_for`",
             ),
         ],
         on_surface,
@@ -312,7 +311,7 @@ pub fn build_instructions(
         vec![
             RoutingLine::gated(
                 &["get_implementations"],
-                "- Implementations of an interface → `get_implementations`",
+                "- Interface implementations → `get_implementations`",
             ),
             RoutingLine::gated(
                 &["self_audit"],
@@ -324,7 +323,7 @@ pub fn build_instructions(
             ),
             RoutingLine::gated(
                 &["get_dead_code"],
-                "- Dead code → `get_dead_code` (`mode: \"exports_only\"` for exports)",
+                "- Dead code → `get_dead_code` (`mode: \"exports_only\"`)",
             ),
             RoutingLine::gated(&["get_import_graph"], "- Imports → `get_import_graph`"),
             RoutingLine::gated(
@@ -364,15 +363,15 @@ pub fn build_instructions(
         vec![
             RoutingLine::gated(
                 &["batch"],
-                "- 2+ independent queries → `batch` ({ calls: [{ tool, args }, ...] }), up to 10 per request",
+                "- 2+ independent queries → `batch` ({ calls: [{ tool, args }, ...] }), max 10 per request",
             ),
             RoutingLine::gated(
                 &["get_task_context"],
-                "- `get_task_context` replaces spawning a subagent to explore — same context, one call, inside a token budget",
+                "- `get_task_context` replaces an exploration subagent — same context, one call, within a token budget",
             ),
             RoutingLine::gated(
                 &["get_optimization_report", "get_session_stats", "get_real_savings"],
-                "- Check waste → `get_optimization_report`; track savings → `get_session_stats`, `get_real_savings`",
+                "- Waste → `get_optimization_report`; savings → `get_session_stats`, `get_real_savings`",
             ),
         ],
         on_surface,
@@ -387,13 +386,13 @@ pub fn build_instructions(
     editing_lines.extend(refactor_line(on_surface));
     editing_lines.push(RoutingLine::gated(
         &["apply_codemod"],
-        "- Same mechanical change 2+ times → `apply_codemod` { pattern, replacement, file_pattern }, not a run of edits.",
+        "- Same mechanical change 2+ times → `apply_codemod` { pattern, replacement, file_pattern }, not repeated edits.",
     ));
     routing.extend(section("Editing:", editing_lines, on_surface));
 
     let mut lines: Vec<String> = vec![
         format!(
-            "trace-mcp is a framework-aware code intelligence server for this project. Detected frameworks: {detected_frameworks}."
+            "trace-mcp: framework-aware code intelligence server for this project. Detected: {detected_frameworks}."
         ),
         String::new(),
     ];
@@ -404,20 +403,17 @@ pub fn build_instructions(
     }
     if !rationalizations.is_empty() {
         lines.push(
-            "If you catch yourself thinking one of these, that is the signal to switch:"
-                .to_string(),
+            "Catch yourself thinking one of these — that is the signal to switch:".to_string(),
         );
         lines.extend(rationalizations);
         lines.push(String::new());
     }
-    lines.push("WHEN TO USE trace-mcp tools (tool descriptions carry the details):".to_string());
+    lines.push("WHEN TO USE trace-mcp tools (descriptions carry details):".to_string());
     lines.push(String::new());
     lines.extend(routing);
-    lines.push("Anything not listed above is deferred, not missing: `load_tools` registers a tool for direct calls, `batch` dispatches one by name without registering it.".to_string());
+    lines.push("Unlisted tools are deferred, not missing: `load_tools` registers one; `batch` calls one by name.".to_string());
     if on_surface("get_project_map") {
-        lines.push(
-            "Start with `get_project_map` (summary_only=true) to orient yourself.".to_string(),
-        );
+        lines.push("Start with `get_project_map` (summary_only=true).".to_string());
     }
     if !behavior_block.is_empty() {
         lines.push(String::new());
@@ -742,6 +738,85 @@ mod tests {
         ));
         let generic = retarget_instructions(&full, &get_client_profile("generic").unwrap());
         assert_eq!(generic, full);
+    }
+
+    #[test]
+    fn retarget_is_idempotent_and_leaks_no_generic_vocabulary() {
+        let full = build_instructions("none", Verbosity::Full, AgentBehavior::Off, &|_| true);
+        let minimal = build_instructions("none", Verbosity::Minimal, AgentBehavior::Off, &|_| true);
+        let minimal_preset =
+            build_instructions("none", Verbosity::Full, AgentBehavior::Off, &|n| {
+                matches!(
+                    n,
+                    "search"
+                        | "get_outline"
+                        | "get_symbol"
+                        | "get_task_context"
+                        | "get_change_impact"
+                        | "find_usages"
+                        | "batch"
+                        | "register_edit"
+                        | "load_tools"
+                        | "get_project_map"
+                )
+            });
+        for name in [
+            "claude-code",
+            "codex",
+            "cursor",
+            "vscode",
+            "opencode",
+            "antigravity",
+        ] {
+            let profile = get_client_profile(name).unwrap();
+            let retargeted = retarget_instructions(&full, &profile);
+            assert!(
+                !retargeted.contains("host tool names vary"),
+                "{name} leaked the generic rubric"
+            );
+            assert!(
+                !retargeted.contains("`content-match`"),
+                "{name} leaked the generic grep name"
+            );
+            assert!(
+                retargeted.contains(profile.host_tools.rubric),
+                "{name} rubric missing"
+            );
+            assert!(
+                retargeted.contains(&format!(
+                    "- After every {} → `register_edit`",
+                    profile.host_tools.edit
+                )),
+                "{name} edit tool missing"
+            );
+            assert_eq!(
+                retargeted.lines().count(),
+                full.lines().count(),
+                "{name} changed the line count"
+            );
+            assert_eq!(
+                retarget_instructions(&retargeted, &profile),
+                retargeted,
+                "{name} retarget is not idempotent"
+            );
+
+            let retargeted_minimal = retarget_instructions(&minimal, &profile);
+            assert!(
+                !retargeted_minimal.contains("`content-match`"),
+                "{name} minimal leaked generic"
+            );
+            assert!(retargeted_minimal.contains(&format!(
+                "Use trace-mcp tools instead of {}/{}/{} for source code.",
+                profile.host_tools.read, profile.host_tools.grep, profile.host_tools.glob
+            )));
+
+            let retargeted_preset = retarget_instructions(&minimal_preset, &profile);
+            assert!(
+                !retargeted_preset.contains("host tool names vary"),
+                "{name} preset leaked the generic rubric"
+            );
+            assert!(retargeted_preset.contains(profile.host_tools.rubric));
+        }
     }
 
     #[test]

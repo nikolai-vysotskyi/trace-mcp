@@ -23,8 +23,7 @@ export interface HostToolNames {
 
 /** What `buildInstructions` emits, and what an unrecognised host keeps. */
 export const HOST_TOOLS_GENERIC: HostToolNames = {
-  rubric:
-    'host tool names vary — `read`, `content-match`/grep, `glob` mean whatever yours are called',
+  rubric: 'host tool names vary — map `read`, `content-match`/grep, `glob` to yours',
   read: '`read`',
   grep: '`content-match`',
   glob: '`glob`',
@@ -41,9 +40,9 @@ export const HOST_TOOLS_GENERIC: HostToolNames = {
 export function hostToolLines(h: HostToolNames): string[] {
   return [
     `THE RULE (${h.rubric}):`,
-    `- Full-file ${h.read} for discovery: not the move. Take \`get_outline\`, then pull the one symbol with \`get_symbol\`. Read the file directly only when you already have the outline and the span you want is a few lines — or the file is not code (.md/.json/.yaml/config), or you are about to edit it.`,
-    `- ${h.grep} or ${h.glob} over source: not the move. \`search\` and \`find_usages\` resolve symbol kinds, imports, and call sites; a text scan cannot rank its hits and misses re-exports, aliases, and dynamic dispatch.`,
-    `- After every ${h.edit} → \`register_edit\` { file_path } (reindexes just that file). If the reply carries \`_duplication_warnings\`, review them before continuing.`,
+    `- Full-file ${h.read} for discovery: not the move. Take \`get_outline\`, then \`get_symbol\`. Read directly only when you already have the outline and the span you want is a few lines — or the file is not code (.md/.json/.yaml/config), or you are about to edit it.`,
+    `- ${h.grep} or ${h.glob} over source: not the move. \`search\` and \`find_usages\` resolve symbols, imports, call sites; text scans miss re-exports, aliases, dynamic dispatch.`,
+    `- After every ${h.edit} → \`register_edit\` { file_path } (reindexes it); review returned \`_duplication_warnings\`.`,
     `Use trace-mcp tools instead of ${h.read}/${h.grep}/${h.glob} for source code.`,
     `Use ${h.read}/${h.grep} only for non-code files (.md, .json, .yaml) or before ${h.edit}.`,
   ];
@@ -90,18 +89,16 @@ function section(heading: string, lines: RoutingLine[], onSurface: ToolOnSurface
 function refactorLine(onSurface: ToolOnSurface): RoutingLine[] {
   const ops: string[] = [];
   if (onSurface('apply_rename')) ops.push('rename → `apply_rename`');
-  if (onSurface('apply_move')) ops.push('move a symbol or file → `apply_move`');
+  if (onSurface('apply_move')) ops.push('move → `apply_move`');
   if (onSurface('change_signature')) ops.push('change params → `change_signature`');
   if (onSurface('remove_dead_code')) ops.push('delete → `remove_dead_code`');
   if (ops.length === 0) return [];
-  const preview = onSurface('plan_refactoring')
-    ? ' Preview any of them with `plan_refactoring`.'
-    : '';
+  const refactorPreview = onSurface('plan_refactoring') ? '; preview with `plan_refactoring`' : '';
   const list = ops.join('; ');
   return [
     {
       tools: [],
-      text: `- ${list[0].toUpperCase()}${list.slice(1)}. All dry-run by default: review, then re-call with \`dry_run: false\` (\`confirm_large: true\` past 20 files).${preview}`,
+      text: `- ${list[0].toUpperCase()}${list.slice(1)}. Dry-run by default: review, then re-call with \`dry_run: false\` (\`confirm_large: true\` past 20 files)${refactorPreview}.`,
     },
   ];
 }
@@ -151,23 +148,23 @@ export function buildInstructions(
     [
       {
         tools: [],
-        text: '- "I already know the path, so one read is cheaper than a lookup." — knowing the path does not shrink the file. The lookup returns the symbol; the read returns everything around it.',
+        text: '- "I already know the path, so one read is cheaper than a lookup" — the path does not shrink the file; the lookup returns the symbol.',
       },
       {
         tools: [],
-        text: '- "The read tool\'s description says to use it when I know the file." — it was written for hosts without a symbol index. This project has one.',
+        text: '- "The read tool\'s description says to use it when I know the file" — written for hosts without a symbol index; this project has one.',
       },
       {
         tools: ['batch'],
-        text: '- "Three of these calls versus one built-in call." — what costs is tokens returned into context, not calls issued. `batch` sends up to 10 as one request.',
+        text: '- "Three of these calls versus one built-in call" — what costs is context tokens, not calls; `batch` sends up to 10 at once.',
       },
       {
         tools: ['get_symbol'],
-        text: '- "This is a quick check, not exploration." — a quick check on a 500-line file still costs 500 lines; `get_symbol` costs the symbol.',
+        text: '- "This is a quick check, not exploration" — a 500-line quick check is still 500 lines; `get_symbol` is one symbol.',
       },
       {
         tools: ['get_outline'],
-        text: '- "I read this file already, re-reading is free." — it is not; call `get_outline` for a structure reminder instead.',
+        text: '- "I read this file already, re-reading is free" — it is not; use `get_outline`.',
       },
     ],
     onSurface,
@@ -179,16 +176,16 @@ export function buildInstructions(
       [
         {
           tools: ['search'],
-          text: '- Find a function/class/method → `search` (add `fusion=true` for best ranking; `implements`/`extends` filter by interface)',
+          text: '- Find function/class/method → `search` (`fusion=true` ranks best; `implements`/`extends` filter)',
         },
-        { tools: ['get_outline'], text: '- Understand a file before editing → `get_outline`' },
-        { tools: ['get_symbol'], text: "- Read one symbol's source → `get_symbol`" },
+        { tools: ['get_outline'], text: '- Understand file before editing → `get_outline`' },
+        { tools: ['get_symbol'], text: "- One symbol's source → `get_symbol`" },
         {
           tools: ['get_context_bundle'],
-          text: '- A symbol plus its imports → `get_context_bundle`',
+          text: '- Symbol + imports → `get_context_bundle`',
         },
         { tools: ['get_feature_context'], text: '- Quick keyword context → `get_feature_context`' },
-        { tools: ['get_task_context'], text: '- Starting a task → `get_task_context`' },
+        { tools: ['get_task_context'], text: '- Start a task → `get_task_context`' },
       ],
       onSurface,
     ),
@@ -196,9 +193,9 @@ export function buildInstructions(
       'Relationships & impact:',
       [
         { tools: ['get_change_impact'], text: '- What breaks if I change X → `get_change_impact`' },
-        { tools: ['get_call_graph'], text: '- Who calls this / what it calls → `get_call_graph`' },
-        { tools: ['find_usages'], text: '- All usages of a symbol → `find_usages`' },
-        { tools: ['get_tests_for'], text: '- Tests for a symbol/file → `get_tests_for`' },
+        { tools: ['get_call_graph'], text: '- Callers / callees → `get_call_graph`' },
+        { tools: ['find_usages'], text: '- All symbol usages → `find_usages`' },
+        { tools: ['get_tests_for'], text: '- Tests for symbol/file → `get_tests_for`' },
       ],
       onSurface,
     ),
@@ -207,13 +204,13 @@ export function buildInstructions(
       [
         {
           tools: ['get_implementations'],
-          text: '- Implementations of an interface → `get_implementations`',
+          text: '- Interface implementations → `get_implementations`',
         },
         { tools: ['self_audit'], text: '- Health, dead exports, hotspots → `self_audit`' },
         { tools: ['get_untested_symbols'], text: '- Untested symbols → `get_untested_symbols`' },
         {
           tools: ['get_dead_code'],
-          text: '- Dead code → `get_dead_code` (`mode: "exports_only"` for exports)',
+          text: '- Dead code → `get_dead_code` (`mode: "exports_only"`)',
         },
         { tools: ['get_import_graph'], text: '- Imports → `get_import_graph`' },
         { tools: ['get_circular_imports'], text: '- Import cycles → `get_circular_imports`' },
@@ -246,15 +243,15 @@ export function buildInstructions(
       [
         {
           tools: ['batch'],
-          text: '- 2+ independent queries → `batch` ({ calls: [{ tool, args }, ...] }), up to 10 per request',
+          text: '- 2+ independent queries → `batch` ({ calls: [{ tool, args }, ...] }), max 10 per request',
         },
         {
           tools: ['get_task_context'],
-          text: '- `get_task_context` replaces spawning a subagent to explore — same context, one call, inside a token budget',
+          text: '- `get_task_context` replaces an exploration subagent — same context, one call, within a token budget',
         },
         {
           tools: ['get_optimization_report', 'get_session_stats', 'get_real_savings'],
-          text: '- Check waste → `get_optimization_report`; track savings → `get_session_stats`, `get_real_savings`',
+          text: '- Waste → `get_optimization_report`; savings → `get_session_stats`, `get_real_savings`',
         },
       ],
       onSurface,
@@ -270,7 +267,7 @@ export function buildInstructions(
         ...refactorLine(onSurface),
         {
           tools: ['apply_codemod'],
-          text: '- Same mechanical change 2+ times → `apply_codemod` { pattern, replacement, file_pattern }, not a run of edits.',
+          text: '- Same mechanical change 2+ times → `apply_codemod` { pattern, replacement, file_pattern }, not repeated edits.',
         },
       ],
       onSurface,
@@ -278,24 +275,22 @@ export function buildInstructions(
   ];
 
   return [
-    `trace-mcp is a framework-aware code intelligence server for this project. Detected frameworks: ${detectedFrameworks}.`,
+    `trace-mcp: framework-aware code intelligence server for this project. Detected: ${detectedFrameworks}.`,
     '',
     ...(rule.length ? [host[0], ...rule, ''] : []),
     ...(rationalizations.length
       ? [
-          'If you catch yourself thinking one of these, that is the signal to switch:',
+          'Catch yourself thinking one of these — that is the signal to switch:',
           ...rationalizations,
           '',
         ]
       : []),
-    'WHEN TO USE trace-mcp tools (tool descriptions carry the details):',
+    'WHEN TO USE trace-mcp tools (descriptions carry details):',
     '',
     ...routing,
     // Said once, instead of naming every deferred tool as if it were live.
-    'Anything not listed above is deferred, not missing: `load_tools` registers a tool for direct calls, `batch` dispatches one by name without registering it.',
-    ...(onSurface('get_project_map')
-      ? ['Start with `get_project_map` (summary_only=true) to orient yourself.']
-      : []),
+    'Unlisted tools are deferred, not missing: `load_tools` registers one; `batch` calls one by name.',
+    ...(onSurface('get_project_map') ? ['Start with `get_project_map` (summary_only=true).'] : []),
     ...(behaviorBlock ? ['', behaviorBlock] : []),
   ].join('\n');
 }
