@@ -436,7 +436,9 @@ is_sensitive_env_file() {
 env_pattern_is_sensitive() {
   local s="$1" base inner item
   [[ -n "$s" ]] || return 1
-  base="${s##*/}"
+  # Match case-insensitively like ENV_FILE_RE / the old grep -qiE: `.ENV`
+  # opens `.env` on the default case-insensitive macOS filesystem.
+  base=$(printf '%s' "${s##*/}" | LC_ALL=C tr '[:upper:]' '[:lower:]')
   case "$base" in
     .env|.env.*)
       case "$base" in
@@ -460,12 +462,13 @@ env_pattern_is_sensitive() {
     '*.env.example'|'*.env.examples'|'*.env.sample'|'*.env.samples'|'*.env.template'|'*.env.templates'|'*.env.dist'|'*.env.default'|'*.env.defaults'|'*.env.doc'|'*.env.docs') return 1 ;;
   esac
   # Any other glob that can name a dotenv file is sensitive — wildcard forms
-  # like `**/.env*`, `*.env*`, `.env?`, `.env-*` and `*.env.local*` would
+  # like `**/.env*`, `*.env*`, `.env?`, `.env-*` and `*.env.local*` and
+  # brace-expansion forms like `.env{,.local}` / `*.env{,.prod}` would
   # otherwise slip past the literal cases above and reach native Grep/Glob
   # before the navigation gate fires. Lookalikes such as `.environment.ts`
   # and `*.envrc` have a plain letter after `.env` and stay ordinary patterns.
   case "$base" in
-    *'.env'|*'.env.'*|*'.env-'*|*'.env_'*|*'.env''*'*|*'.env''?'*|*'.env''['*)
+    *'.env'|*'.env.'*|*'.env-'*|*'.env_'*|*'.env{'*|*'.env''*'*|*'.env''?'*|*'.env''['*)
       return 0 ;;
   esac
   return 1
@@ -482,6 +485,9 @@ command_touches_sensitive_env() {
   example='^\.env\.(example|examples|sample|samples|template|templates|dist|defaults?|docs?)$'
   local tokens=()
   local IFS=$' \t\n|;&<>()'
+  # Case-insensitive like the Read/Grep path checks: `.ENV` is `.env` on
+  # case-insensitive filesystems.
+  cmd=$(printf '%s' "$cmd" | LC_ALL=C tr '[:upper:]' '[:lower:]')
   read -r -a tokens <<< "$cmd" || true
   for tok in "${tokens[@]}"; do
     tok="${tok#[\"\'\`]}"; tok="${tok%[\"\'\`]}"
