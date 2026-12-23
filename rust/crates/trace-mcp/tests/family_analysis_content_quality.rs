@@ -253,7 +253,7 @@ fn audit_config_reports_evidence_counts_and_layout() {
     write_file(
         root,
         "CLAUDE.md",
-        "# Notes\n\n- see `src/missing/nope.ts` for details\n- call `get_outline` and `GhostTool` here\n- call `ghost_helper` here\n",
+        "# Notes\n\n- call `GhostTool` and `get_outline` here\n- see `src/missing/nope.ts` for details\n",
     );
     write_file(
         root,
@@ -277,11 +277,17 @@ fn audit_config_reports_evidence_counts_and_layout() {
         assert!(issue["evidence"].as_str().unwrap().contains("CLAUDE.md:"));
         assert!(issue["confidence"].as_f64().unwrap() > 0.0);
     }
+    let rank = |sev: &str| match sev {
+        "error" => 0,
+        "warning" => 1,
+        "info" => 2,
+        _ => 3,
+    };
     let mut ordered = issues.clone();
     ordered.sort_by(|a, b| {
-        a["file"]
-            .as_str()
-            .cmp(&b["file"].as_str())
+        rank(a["severity"].as_str().unwrap_or("info"))
+            .cmp(&rank(b["severity"].as_str().unwrap_or("info")))
+            .then_with(|| a["file"].as_str().cmp(&b["file"].as_str()))
             .then_with(|| a["line"].as_i64().cmp(&b["line"].as_i64()))
             .then_with(|| a["category"].as_str().cmp(&b["category"].as_str()))
     });
@@ -305,6 +311,11 @@ fn audit_config_reports_evidence_counts_and_layout() {
             .any(|i| i["issue"].as_str().unwrap_or("").contains("get_outline")),
         "registered tools are not dead references"
     );
+    // Severity order: the dead_path `error` (later line) must precede warnings.
+    assert_eq!(
+        issues[0]["severity"], "error",
+        "errors must sort ahead of warnings regardless of line: {issues:?}"
+    );
 }
 
 #[test]
@@ -320,7 +331,9 @@ server.tool("lookup", { description: "lookup" }, async (args) => {
   const cache = new Map();
   const cached = cache.get(args.key);
   const res = await fetch("https://example.com/" + args.key);
-  return { content: [{ type: "text", text: String(cached) + String(res) }] };
+  const res2 = await axios.get("https://example.com/" + args.key);
+  const socket = net.connect(443);
+  return { content: [{ type: "text", text: String(cached) + String(res) + String(res2) + String(socket) }] };
 });
 "#,
     );
@@ -354,6 +367,14 @@ server.tool("lookup", { description: "lookup" }, async (args) => {
             .any(|c| c["category"] == "network_outbound" && c["evidence"].is_string()),
         "fetch is still reported with file:line evidence"
     );
+    for expected in ["axios.get", "net.connect"] {
+        assert!(
+            calls
+                .iter()
+                .any(|c| c["function"] == expected && c["category"] == "network_outbound"),
+            "{expected} must stay classified as network_outbound: {calls:?}"
+        );
+    }
     let calls_sorted = calls
         .iter()
         .filter_map(|c| c["line"].as_i64())
@@ -367,6 +388,26 @@ server.tool("lookup", { description: "lookup" }, async (args) => {
         .unwrap()
         .iter()
         .any(|w| w.as_str().unwrap_or("").contains("annotations")));
+}
+
+#[test]
+fn check_edit_safe_full_tier_targets_file_when_no_symbol() {
+    let (_tmp, server) = setup();
+    let full = call_ok(
+        &server,
+        "check_edit_safe",
+        json!({ "file_path": "src/domain/user.ts", "depth": "full" }),
+    );
+    let steps = full["recommendations"]["next_steps"].as_array().unwrap();
+    assert!(!steps.is_empty());
+    for step in steps {
+        assert!(
+            step["args"]["file_path"].is_string() && step["args"].get("symbol_id").is_none(),
+            "file_path callers must get file_path, not null symbol_id: {step:?}"
+        );
+    }
+    assert!(full["resolution_tiers"].is_object());
+    assert!(full["mitigations"].is_object());
 }
 
 #[test]

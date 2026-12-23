@@ -4573,7 +4573,7 @@ fn h_check_architecture(
                 let source = v["source_file"].as_str().unwrap_or("");
                 let target = v["target_file"].as_str().unwrap_or("");
                 CompactFinding {
-                    evidence: evidence_at(source, Some(1)),
+                    evidence: evidence_at(source, None),
                     severity: "high",
                     confidence: 0.85,
                     finding: format!(
@@ -7270,9 +7270,17 @@ fn run_audit_config(
         }
         enriched.push(issue);
     }
+    let audit_severity_rank = |sev: &str| match sev {
+        "error" => 0,
+        "warning" => 1,
+        "info" => 2,
+        _ => 3,
+    };
     enriched.sort_by(|a, b| {
-        severity_rank(a["severity"].as_str().unwrap_or("info"))
-            .cmp(&severity_rank(b["severity"].as_str().unwrap_or("info")))
+        audit_severity_rank(a["severity"].as_str().unwrap_or("info"))
+            .cmp(&audit_severity_rank(
+                b["severity"].as_str().unwrap_or("info"),
+            ))
             .then_with(|| a["file"].as_str().cmp(&b["file"].as_str()))
             .then_with(|| a["line"].as_i64().cmp(&b["line"].as_i64()))
             .then_with(|| a["category"].as_str().cmp(&b["category"].as_str()))
@@ -8849,14 +8857,37 @@ fn h_get_suggested_questions(
             "follow_up": { "tool": "get_circular_imports" }
         }));
     }
-    questions.push(json!({
-        "id": "duplication_cluster",
-        "severity": "medium",
-        "confidence": 0.6,
-        "question": "Are there duplicated code clusters worth extracting?",
-        "reason": "check_duplication reports repeated blocks — the prime DRY-refactor candidates.",
-        "follow_up": { "tool": "check_duplication" }
-    }));
+    let dupe_target = symbols
+        .iter()
+        .find(|s| {
+            matches!(s.kind.as_str(), "function" | "class")
+                && s.exported()
+                && !is_test_file_basic(&s.file_path)
+        })
+        .or_else(|| {
+            symbols
+                .iter()
+                .find(|s| matches!(s.kind.as_str(), "function" | "class"))
+        });
+    match dupe_target {
+        Some(sym) => questions.push(json!({
+            "id": "duplication_cluster",
+            "severity": "medium",
+            "confidence": 0.6,
+            "evidence": evidence_at(&sym.file_path, sym.line_start),
+            "question": format!("Is `{}` duplicated by a structurally similar symbol elsewhere?", sym.name),
+            "reason": "check_duplication compares one symbol against the rest of the index — start with a representative function/class.",
+            "follow_up": { "tool": "check_duplication", "args": { "symbol_id": sym.symbol_id } }
+        })),
+        None => questions.push(json!({
+            "id": "duplication_cluster",
+            "severity": "medium",
+            "confidence": 0.6,
+            "question": "Are there duplicated code clusters worth extracting?",
+            "reason": "No function/class symbols are indexed yet; run self_audit once code is indexed to spot duplication.",
+            "follow_up": { "tool": "self_audit" }
+        })),
+    }
     let exported_count = symbols
         .iter()
         .filter(|s| s.exported() && s.kind != "method")
@@ -9435,6 +9466,24 @@ fn classify_security_call(name: &str) -> Option<&'static str> {
         | "renameSync" | "copyFile" | "copyFileSync" | "mkdir" | "mkdirSync" | "write" => {
             Some("file_write")
         }
+        "connect" => Some("network_outbound"),
+        "get" => {
+            // Bare `.get()` is almost always a Map/cache lookup; only treat
+            // receiver-qualified HTTP clients (axios.get, got.get, ...) as
+            // outbound network calls.
+            let receiver = name
+                .rsplit_once('.')
+                .map(|(r, _)| r.rsplit('.').next().unwrap_or(r))
+                .unwrap_or("");
+            if matches!(
+                receiver,
+                "axios" | "got" | "request" | "http" | "https" | "client"
+            ) {
+                Some("network_outbound")
+            } else {
+                None
+            }
+        }
         "fetch" | "request" | "got" | "axios" => Some("network_outbound"),
         "exec" | "execSync" | "spawn" | "spawnSync" | "execFile" | "execFileSync" => {
             Some("shell_exec")
@@ -9462,7 +9511,8 @@ fn h_export_security_context(
     let mut warnings: Vec<String> = Vec::new();
     let files = ctx.store.list_files()?;
     let tool_re = Regex::new(r#"\.tool\(\s*['"]([^'"]+)['"]"#).expect("tool regex");
-    let call_re = Regex::new(r"([A-Za-z_$][\w$]*)\s*\(").expect("call regex");
+    let call_re =
+        Regex::new(r"([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\s*\(").expect("call regex");
     let annotation_re = Regex::new(
         r"(readOnlyHint|destructiveHint|idempotentHint|openWorldHint)\s*:\s*(true|false)",
     )
@@ -9475,7 +9525,8 @@ fn h_export_security_context(
 
     for file in &files {
         if let Some(scope) = &scope {
-            if !file.path.starts_with(scope) {
+            let in_scope = file.path == *scope || file.path.starts_with(&format!("{scope}/"));
+            if !in_scope {
                 continue;
             }
         }
@@ -9981,14 +10032,18 @@ fn h_check_edit_safe(ctx: &ToolContext, args: &Map<String, Value>, _name: &str) 
                 "preserve_exported_signatures": !breaking.is_empty()
             }),
         );
+        let target_args = match &target_symbol_id {
+            Some(id) => json!({ "symbol_id": id }),
+            None => json!({ "file_path": target_file.path }),
+        };
         payload.insert(
             "recommendations".into(),
             json!({
                 "if_breaking": !breaking.is_empty(),
                 "test_first": !has_tests,
                 "next_steps": [
-                    { "tool": "get_change_impact", "args": { "symbol_id": target_symbol_id }, "why": "Enumerate every affected call site before editing" },
-                    { "tool": "find_usages", "args": { "symbol_id": target_symbol_id }, "why": "Locate concrete usage lines to update" }
+                    { "tool": "get_change_impact", "args": target_args, "why": "Enumerate every affected call site before editing" },
+                    { "tool": "find_usages", "args": target_args, "why": "Locate concrete usage lines to update" }
                 ]
             }),
         );
