@@ -1,3 +1,7 @@
+---
+noindex: true
+---
+
 # Token economy — TypeScript server response shaping
 
 This note records the measurements, defaults, and compatibility constraints for
