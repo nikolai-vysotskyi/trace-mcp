@@ -28,14 +28,24 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use trace_index::{walk_repo_report, WalkOptions};
+use trace_index::{walk_repo_report, CancelToken, WalkOptions};
 
 use crate::time::now_ms;
 
 /// Debounce window in ms — coalesces rapid saves from editors.
 pub const DEFAULT_DEBOUNCE_MS: u64 = 300;
-/// Default polling scan cadence (ms) for the snapshot watcher.
+/// Default polling scan cadence (ms) for the snapshot watcher. Small trees
+/// are polled at this base cadence; larger trees back off adaptively.
 pub const DEFAULT_POLL_INTERVAL_MS: u64 = 1_000;
+/// Ceiling for the adaptive poll interval (ms).
+pub const MAX_ADAPTIVE_POLL_INTERVAL_MS: u64 = 30_000;
+/// A walk that took `d` ms sets a floor of `d * factor` before the next scan
+/// so each watcher stays well below one core of walk duty.
+const WALK_DURATION_POLL_FACTOR: u64 = 10;
+/// `(max_files, multiplier)` tiers for scaling the configured base interval.
+const POLL_INTERVAL_TIERS: &[(usize, u64)] = &[(1_000, 1), (10_000, 2), (25_000, 5), (50_000, 10)];
+/// Multiplier above the largest tier (> 50k files).
+const POLL_INTERVAL_ABOVE_TIERS_MULTIPLIER: u64 = 20;
 /// Bound for one native `subscribe()` round-trip (TS parity constant).
 pub const WATCHER_SUBSCRIBE_TIMEOUT_MS: u64 = 60_000;
 /// Change count in one scan at/above which the event is treated as an
@@ -491,14 +501,28 @@ impl DebounceQueue {
 
     /// Accumulate paths and (re)arm the debounce deadline.
     pub fn push(&mut self, paths: &[String], now: u64) {
+        if paths.is_empty() {
+            return;
+        }
         for path in paths {
             if self.seen.insert(path.clone()) {
                 self.pending.push(path.clone());
             }
         }
-        if !paths.is_empty() {
-            self.deadline_ms = Some(now.saturating_add(self.debounce_ms));
+        self.deadline_ms = Some(now.saturating_add(self.debounce_ms));
+    }
+
+    /// Accumulate owned paths without re-cloning the batch vectors.
+    pub fn push_owned(&mut self, paths: Vec<String>, now: u64) {
+        if paths.is_empty() {
+            return;
         }
+        for path in paths {
+            if self.seen.insert(path.clone()) {
+                self.pending.push(path);
+            }
+        }
+        self.deadline_ms = Some(now.saturating_add(self.debounce_ms));
     }
 
     pub fn deadline_ms(&self) -> Option<u64> {
@@ -630,6 +654,32 @@ impl StormBreaker {
     }
 }
 
+// ── Adaptive poll cadence ────────────────────────────────────────────────
+
+/// Scale the configured poll cadence by the scanned file count and the last
+/// walk duration.
+///
+/// Small trees keep the configured base interval (1 s by default). Larger
+/// trees scale by [`POLL_INTERVAL_TIERS`] (`5x` around 25k files, `20x` above
+/// 50k), and a walk that took `last_walk_ms` imposes a `10x` floor. The result
+/// is bounded by [`MAX_ADAPTIVE_POLL_INTERVAL_MS`] (30 s) while always
+/// honoring a configured base interval larger than that ceiling.
+pub fn adaptive_poll_interval_ms(
+    base_interval_ms: u64,
+    file_count: usize,
+    last_walk_ms: u64,
+) -> u64 {
+    let multiplier = POLL_INTERVAL_TIERS
+        .iter()
+        .find(|(max_files, _)| file_count <= *max_files)
+        .map(|(_, multiplier)| *multiplier)
+        .unwrap_or(POLL_INTERVAL_ABOVE_TIERS_MULTIPLIER);
+    let by_count = base_interval_ms.saturating_mul(multiplier);
+    let by_duration = last_walk_ms.saturating_mul(WALK_DURATION_POLL_FACTOR);
+    let cap = MAX_ADAPTIVE_POLL_INTERVAL_MS.max(base_interval_ms);
+    by_count.max(by_duration).min(cap).max(base_interval_ms)
+}
+
 // ── Snapshot diffing ─────────────────────────────────────────────────────
 
 /// One watched file's change signature.
@@ -646,20 +696,58 @@ pub struct SnapshotDiff {
     pub deleted: Vec<String>,
 }
 
-/// Walk `root` and snapshot every watch-eligible file (relative POSIX path →
-/// size/mtime). Returns `None` when the walk could not run or was incomplete:
-/// callers must not treat an incomplete walk as deletions.
-pub fn snapshot_root(root: &Path, opts: &WatchOptions) -> Option<HashMap<String, FileStamp>> {
-    let walk_opts = WalkOptions {
+fn build_walk_options(opts: &WatchOptions, cancel: Option<&CancelToken>) -> WalkOptions {
+    WalkOptions {
         ignored_dirs: opts.ignored_dirs.clone(),
         max_file_bytes: opts.max_file_bytes,
-        cancel: None,
-    };
-    let report = walk_repo_report(root, &walk_opts).ok()?;
-    if !report.complete {
-        return None;
+        cancel: cancel.cloned(),
     }
-    let mut snapshot = HashMap::with_capacity(report.files.len());
+}
+
+/// Release an oversized map after the watched tree shrank substantially.
+fn shrink_map_if_oversized(map: &mut HashMap<String, FileStamp>) {
+    let len = map.len();
+    let cap = map.capacity();
+    let target = if len == 0 {
+        0
+    } else {
+        len.saturating_add(len / 8).max(32)
+    };
+    if cap > 256 && cap > len.saturating_mul(4).saturating_add(256) {
+        map.shrink_to(target);
+    }
+}
+
+/// Release an oversized diff buffer after a one-off burst/overflow scan.
+fn shrink_vec_if_oversized<T>(vec: &mut Vec<T>) {
+    let len = vec.len();
+    let cap = vec.capacity();
+    let target = if len == 0 {
+        0
+    } else {
+        len.saturating_add(len / 8).max(32)
+    };
+    if cap > 256 && cap > len.saturating_mul(4).saturating_add(256) {
+        vec.shrink_to(target);
+    }
+}
+
+fn snapshot_root_with_walk(
+    root: &Path,
+    opts: &WatchOptions,
+    walk_opts: &WalkOptions,
+    snapshot: &mut HashMap<String, FileStamp>,
+) -> bool {
+    let Ok(report) = walk_repo_report(root, walk_opts) else {
+        return false;
+    };
+    if !report.complete {
+        return false;
+    }
+    snapshot.clear();
+    if snapshot.capacity() < report.files.len() {
+        snapshot.reserve(report.files.len());
+    }
     for file in report.files {
         if !opts.should_process(&file.relative_path) {
             continue;
@@ -672,7 +760,39 @@ pub fn snapshot_root(root: &Path, opts: &WatchOptions) -> Option<HashMap<String,
             },
         );
     }
-    Some(snapshot)
+    shrink_map_if_oversized(snapshot);
+    true
+}
+
+/// Walk `root` and overwrite `snapshot` with every watch-eligible file,
+/// reusing the map's capacity. Returns `false` and leaves `snapshot` untouched
+/// when the walk fails, is incomplete or is cancelled.
+pub fn snapshot_root_into(
+    root: &Path,
+    opts: &WatchOptions,
+    snapshot: &mut HashMap<String, FileStamp>,
+    cancel: Option<&CancelToken>,
+) -> bool {
+    let walk_opts = build_walk_options(opts, cancel);
+    snapshot_root_with_walk(root, opts, &walk_opts, snapshot)
+}
+
+/// Like [`snapshot_root`] with a cooperative cancellation token checked
+/// throughout the walk so a stopping watcher exits promptly.
+pub fn snapshot_root_cancellable(
+    root: &Path,
+    opts: &WatchOptions,
+    cancel: Option<&CancelToken>,
+) -> Option<HashMap<String, FileStamp>> {
+    let mut snapshot = HashMap::new();
+    snapshot_root_into(root, opts, &mut snapshot, cancel).then_some(snapshot)
+}
+
+/// Walk `root` and snapshot every watch-eligible file (relative POSIX path →
+/// size/mtime). Returns `None` when the walk could not run or was incomplete:
+/// callers must not treat an incomplete walk as deletions.
+pub fn snapshot_root(root: &Path, opts: &WatchOptions) -> Option<HashMap<String, FileStamp>> {
+    snapshot_root_cancellable(root, opts, None)
 }
 
 /// Diff two snapshots (previous → next). Deterministic sorted output.
@@ -698,6 +818,69 @@ pub fn diff_snapshots(
     SnapshotDiff { changed, deleted }
 }
 
+/// Walk `root` and reconcile `snapshot` in place, writing the diff into
+/// `diff`. Unchanged paths keep their existing key allocation (moved through
+/// `snapshot` → `scratch`, then swapped back) and deletions reuse the removed
+/// key strings. `scratch` is left empty for the next scan. Returns `false`
+/// without touching `snapshot`, `scratch` or `diff` when the walk fails, is
+/// incomplete or is cancelled.
+fn refresh_snapshot(
+    root: &Path,
+    opts: &WatchOptions,
+    walk_opts: &WalkOptions,
+    snapshot: &mut HashMap<String, FileStamp>,
+    scratch: &mut HashMap<String, FileStamp>,
+    diff: &mut SnapshotDiff,
+) -> bool {
+    let Ok(report) = walk_repo_report(root, walk_opts) else {
+        return false;
+    };
+    if !report.complete {
+        return false;
+    }
+    diff.changed.clear();
+    diff.deleted.clear();
+    scratch.clear();
+    if scratch.capacity() < report.files.len() {
+        scratch.reserve(report.files.len());
+    }
+    for file in report.files {
+        if !opts.should_process(&file.relative_path) {
+            continue;
+        }
+        let stamp = FileStamp {
+            size: file.size,
+            mtime_ms: file.mtime_ms,
+        };
+        match snapshot.remove_entry(&file.relative_path) {
+            Some((old_key, old_stamp)) => {
+                if old_stamp != stamp {
+                    // Reuse the old key in the next map and move the
+                    // walker-allocated path into the diff.
+                    diff.changed.push(file.relative_path);
+                }
+                scratch.insert(old_key, stamp);
+            }
+            None => {
+                // New path: one clone because the map and the diff both keep
+                // the path.
+                scratch.insert(file.relative_path.clone(), stamp);
+                diff.changed.push(file.relative_path);
+            }
+        }
+    }
+    for (path, _) in snapshot.drain() {
+        diff.deleted.push(path);
+    }
+    std::mem::swap(snapshot, scratch);
+    diff.changed.sort();
+    diff.deleted.sort();
+    // Keep `scratch`'s drained capacity for the next scan; only the map that
+    // holds the new state is shrunk when the watched tree shrank a lot.
+    shrink_map_if_oversized(snapshot);
+    true
+}
+
 // ── FileWatcher ──────────────────────────────────────────────────────────
 
 /// Callback receiving repo-relative POSIX paths (changes or deletions).
@@ -709,6 +892,7 @@ pub type RescanCallback = Arc<dyn Fn() + Send + Sync>;
 pub struct FileWatcher {
     root: String,
     stop: Arc<AtomicBool>,
+    cancel: CancelToken,
     done: Receiver<()>,
     thread: Option<JoinHandle<()>>,
     ready: Receiver<()>,
@@ -744,6 +928,8 @@ impl FileWatcher {
         let root = root.into();
         let root_path = Path::new(&root).to_path_buf();
         let stop = Arc::new(AtomicBool::new(false));
+        let cancel = CancelToken::new();
+        let thread_cancel = cancel.clone();
         let (done_tx, done) = mpsc::channel();
         let (ready_tx, ready) = mpsc::channel();
         let thread_stop = Arc::clone(&stop);
@@ -760,6 +946,7 @@ impl FileWatcher {
                     on_deletes,
                     on_rescan,
                     thread_stop,
+                    thread_cancel,
                     ready_tx,
                 );
                 let _ = done_tx.send(());
@@ -768,6 +955,7 @@ impl FileWatcher {
             Ok(handle) => Some(Self {
                 root,
                 stop,
+                cancel,
                 done,
                 thread: Some(handle),
                 ready,
@@ -788,15 +976,18 @@ impl FileWatcher {
         self.ready.recv_timeout(timeout).is_ok()
     }
 
-    /// Signal the watcher thread to stop without waiting for it.
+    /// Signal the watcher thread to stop without waiting for it. Also cancels
+    /// an in-flight snapshot walk at its next checkpoint.
     pub fn request_stop(&self) {
         self.stop.store(true, Ordering::SeqCst);
+        self.cancel.cancel();
     }
 
     /// Join the (already signalled or still running) watcher thread within
     /// `budget`; a thread still inside a callback is detached instead.
     pub fn wait_with_budget(mut self, budget: Duration) {
         self.stop.store(true, Ordering::SeqCst);
+        self.cancel.cancel();
         if self.done.recv_timeout(budget).is_ok() {
             if let Some(handle) = self.thread.take() {
                 let _ = handle.join();
@@ -807,15 +998,18 @@ impl FileWatcher {
     }
 
     /// Signal the thread and wait up to `budget` for it to finish. A thread
-    /// still inside a callback is detached rather than blocking shutdown.
+    /// still inside a callback is detached rather than blocking shutdown; a
+    /// detached thread's in-flight snapshot walk is cancelled via its token.
     pub fn stop_with_budget(&mut self, budget: Duration) {
         self.stop.store(true, Ordering::SeqCst);
+        self.cancel.cancel();
         if self.done.recv_timeout(budget).is_ok() {
             if let Some(handle) = self.thread.take() {
                 let _ = handle.join();
             }
         } else {
-            // Detach: the thread observes `stop` before any next step.
+            // Detach: the thread observes `stop`/cancel before any next step
+            // and aborts an in-flight walk at the next walker checkpoint.
             self.thread.take();
         }
     }
@@ -841,13 +1035,29 @@ fn watch_loop(
     on_deletes: Option<WatchCallback>,
     on_rescan: Option<RescanCallback>,
     stop: Arc<AtomicBool>,
+    cancel: CancelToken,
     ready: mpsc::Sender<()>,
 ) {
+    // Build the walk options once; every scan reuses the same ignore stack
+    // and cooperative cancel token instead of cloning them per poll.
+    let walk_opts = build_walk_options(&opts, Some(&cancel));
     let mut snapshot = match baseline {
         Some(baseline) => baseline,
-        None => snapshot_root(&root_path, &opts).unwrap_or_default(),
+        None => {
+            let mut initial = HashMap::new();
+            if snapshot_root_with_walk(&root_path, &opts, &walk_opts, &mut initial) {
+                initial
+            } else {
+                HashMap::new()
+            }
+        }
     };
     let _ = ready.send(());
+    if stop.load(Ordering::SeqCst) || cancel.is_cancelled() {
+        return;
+    }
+    let mut scratch: HashMap<String, FileStamp> = HashMap::new();
+    let mut diff = SnapshotDiff::default();
     let mut queue = DebounceQueue::new(opts.debounce_ms);
     let mut breaker = StormBreaker::from_options(&opts);
     let mut next_scan = now_ms().saturating_add(opts.poll_interval_ms);
@@ -871,17 +1081,30 @@ fn watch_loop(
     while !stop.load(Ordering::SeqCst) {
         let now = now_ms();
 
-        // 1. Poll the filesystem snapshot.
+        // 1. Poll the filesystem snapshot. There is only one scanner thread
+        // per watcher, and the next tick is scheduled from walk completion
+        // (below), so a slow walk can never overlap or queue missed ticks.
         if now >= next_scan {
-            next_scan = now.saturating_add(opts.poll_interval_ms);
-            if let Some(next) = snapshot_root(&root_path, &opts) {
+            let walk_started = now;
+            let scanned = refresh_snapshot(
+                &root_path,
+                &opts,
+                &walk_opts,
+                &mut snapshot,
+                &mut scratch,
+                &mut diff,
+            );
+            if stop.load(Ordering::SeqCst) || cancel.is_cancelled() {
+                break;
+            }
+            let scan_finished = now_ms();
+            let walk_ms = scan_finished.saturating_sub(walk_started);
+            if scanned {
                 root_missing = false;
-                let diff = diff_snapshots(&snapshot, &next);
-                snapshot = next;
-                let overflow = diff.changed.len() + diff.deleted.len() > opts.max_changed_per_scan;
-                if overflow {
+                let overflow_paths = diff.changed.len() + diff.deleted.len();
+                if overflow_paths > opts.max_changed_per_scan {
                     DROPS.fetch_add(1, Ordering::Relaxed);
-                    match breaker.record_drop(now, on_rescan.is_some()) {
+                    match breaker.record_drop(scan_finished, on_rescan.is_some()) {
                         StormDropAction::Coalesced => {
                             SUPPRESSED.fetch_add(1, Ordering::Relaxed);
                             eprintln!(
@@ -890,8 +1113,7 @@ fn watch_loop(
                         }
                         StormDropAction::RunReconcile => {
                             eprintln!(
-                                "trace-daemon: watcher event overflow for {root_label} ({} paths) — reconciling index with disk",
-                                diff.changed.len() + diff.deleted.len()
+                                "trace-daemon: watcher event overflow for {root_label} ({overflow_paths} paths) — reconciling index with disk"
                             );
                             run_reconcile(&root_label, &on_rescan, None);
                         }
@@ -899,25 +1121,28 @@ fn watch_loop(
                             // No reconcile hook: keep the snapshot, drop this
                             // tick's batch (same as TS legacy log-and-ignore).
                             eprintln!(
-                                "trace-daemon: watcher event overflow for {root_label} ({} paths) with no rescan hook",
-                                diff.changed.len() + diff.deleted.len()
+                                "trace-daemon: watcher event overflow for {root_label} ({overflow_paths} paths) with no rescan hook"
                             );
                         }
                     }
+                    shrink_vec_if_oversized(&mut diff.changed);
+                    shrink_vec_if_oversized(&mut diff.deleted);
                 } else {
-                    if !diff.deleted.is_empty() {
+                    // Move the diff vectors into callbacks/queue instead of
+                    // cloning them.
+                    let mut changed = std::mem::take(&mut diff.changed);
+                    let mut deleted = std::mem::take(&mut diff.deleted);
+                    if !deleted.is_empty() {
                         if let Some(on_deletes) = &on_deletes {
-                            on_deletes(diff.deleted.clone());
+                            on_deletes(deleted);
                         } else {
                             // No delete callback: route deletions through the
                             // change batch so the indexer prunes them.
-                            let mut merged = diff.changed.clone();
-                            merged.extend(diff.deleted.iter().cloned());
-                            queue.push(&merged, now);
+                            changed.append(&mut deleted);
                         }
                     }
-                    if !diff.changed.is_empty() {
-                        queue.push(&diff.changed, now);
+                    if !changed.is_empty() {
+                        queue.push_owned(changed, scan_finished);
                     }
                 }
             } else if !root_path.is_dir() && !root_missing {
@@ -931,8 +1156,17 @@ fn watch_loop(
                     rescan();
                 }
             }
+            // Schedule the next poll after the walk and its callbacks finish:
+            // large trees back off via file count and measured walk duration,
+            // and missed ticks are skipped rather than queued.
+            next_scan = now_ms().saturating_add(adaptive_poll_interval_ms(
+                opts.poll_interval_ms,
+                snapshot.len(),
+                walk_ms,
+            ));
         }
 
+        let now = now_ms();
         // 2. Fire the debounced change batch when due.
         if let Some(batch) = queue.poll_due(now) {
             if !batch.is_empty() {
@@ -1318,5 +1552,163 @@ mod tests {
             );
             thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    #[test]
+    fn adaptive_poll_interval_scales_with_file_count_and_walk_duration() {
+        // Small trees keep the configured base cadence.
+        assert_eq!(adaptive_poll_interval_ms(1_000, 0, 0), 1_000);
+        assert_eq!(adaptive_poll_interval_ms(1_000, 1_000, 0), 1_000);
+        assert_eq!(adaptive_poll_interval_ms(20, 8, 1), 20);
+        // File-count tiers back off large roots (23k files -> 5 s at the
+        // default 1 s base).
+        assert_eq!(adaptive_poll_interval_ms(1_000, 5_000, 0), 2_000);
+        assert_eq!(adaptive_poll_interval_ms(1_000, 23_657, 0), 5_000);
+        assert_eq!(adaptive_poll_interval_ms(1_000, 50_000, 0), 10_000);
+        assert_eq!(adaptive_poll_interval_ms(1_000, 100_000, 0), 20_000);
+        // A slow walk imposes a 10x duration floor, capped at 30 s.
+        assert_eq!(adaptive_poll_interval_ms(1_000, 100, 1_500), 15_000);
+        assert_eq!(adaptive_poll_interval_ms(1_000, 100, 5_000), 30_000);
+        // The configured base is always a floor (even above the 30 s cap).
+        assert_eq!(adaptive_poll_interval_ms(60_000, 100, 0), 60_000);
+    }
+
+    #[test]
+    fn snapshot_root_into_reuses_map_capacity_and_shrinks_when_tree_shrinks() {
+        let tmp = trace_testkit::TempDir::new("watcher-reuse");
+        let root = tmp.path();
+        fs::create_dir_all(root.join("src")).unwrap();
+        for i in 0..400 {
+            fs::write(root.join(format!("src/f{i}.rs")), "fn f() {}").unwrap();
+        }
+        let opts = WatchOptions::default();
+        let mut snapshot = HashMap::new();
+        assert!(snapshot_root_into(root, &opts, &mut snapshot, None));
+        assert_eq!(snapshot.len(), 400);
+        let initial_capacity = snapshot.capacity();
+
+        // A second scan reuses the map allocation instead of rebuilding it.
+        assert!(snapshot_root_into(root, &opts, &mut snapshot, None));
+        assert_eq!(snapshot.capacity(), initial_capacity);
+
+        // Shrinking the tree releases the oversized map on the next scan.
+        for i in 1..400 {
+            fs::remove_file(root.join(format!("src/f{i}.rs"))).unwrap();
+        }
+        assert!(snapshot_root_into(root, &opts, &mut snapshot, None));
+        assert_eq!(snapshot.len(), 1);
+        assert!(snapshot.capacity() < initial_capacity);
+    }
+
+    #[test]
+    fn refresh_snapshot_matches_diff_and_reuses_existing_keys() {
+        let tmp = trace_testkit::TempDir::new("watcher-refresh");
+        let root = tmp.path().join("proj");
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("src/a.rs"), "fn a() {}").unwrap();
+        fs::write(root.join("src/b.rs"), "fn b() {}").unwrap();
+        let opts = WatchOptions::default();
+        let before = snapshot_root(&root, &opts).unwrap();
+        let mut snapshot = before.clone();
+        let mut scratch = HashMap::new();
+        let mut diff = SnapshotDiff::default();
+        let walk_opts = build_walk_options(&opts, None);
+        let a_key_ptr = snapshot.get_key_value("src/a.rs").unwrap().0.as_ptr();
+
+        std::thread::sleep(Duration::from_millis(20));
+        fs::write(root.join("src/a.rs"), "fn a() { let changed = 1; }").unwrap();
+        fs::remove_file(root.join("src/b.rs")).unwrap();
+        fs::write(root.join("src/c.rs"), "fn c() {}").unwrap();
+        fs::write(root.join("app.db-wal"), "sidecar").unwrap();
+
+        assert!(refresh_snapshot(
+            &root,
+            &opts,
+            &walk_opts,
+            &mut snapshot,
+            &mut scratch,
+            &mut diff,
+        ));
+        let expected = snapshot_root(&root, &opts).unwrap();
+        assert_eq!(snapshot, expected);
+        assert_eq!(diff, diff_snapshots(&before, &expected));
+        assert_eq!(diff.changed, vec!["src/a.rs", "src/c.rs"]);
+        assert_eq!(diff.deleted, vec!["src/b.rs"]);
+        assert!(scratch.is_empty());
+        // The existing path's key allocation moved into the new snapshot
+        // instead of being reallocated.
+        assert_eq!(
+            snapshot.get_key_value("src/a.rs").unwrap().0.as_ptr(),
+            a_key_ptr,
+            "modified path should reuse its existing key allocation"
+        );
+
+        // A steady-state refresh produces an empty diff and swaps back.
+        assert!(refresh_snapshot(
+            &root,
+            &opts,
+            &walk_opts,
+            &mut snapshot,
+            &mut scratch,
+            &mut diff,
+        ));
+        assert!(diff.changed.is_empty());
+        assert!(diff.deleted.is_empty());
+        assert_eq!(snapshot, expected);
+        assert!(scratch.is_empty());
+    }
+
+    #[test]
+    fn stop_during_walk_cancels_snapshot_promptly() {
+        let tmp = trace_testkit::TempDir::new("watcher-stop-walk");
+        let root = tmp.path().join("proj");
+        fs::create_dir_all(root.join("src")).unwrap();
+        for i in 0..200 {
+            fs::write(root.join(format!("src/f{i}.rs")), "fn f() {}").unwrap();
+        }
+        let opts = WatchOptions::default();
+
+        // A cancelled token short-circuits the snapshot walk and leaves an
+        // existing snapshot map untouched.
+        let token = CancelToken::new();
+        token.cancel();
+        let started = std::time::Instant::now();
+        assert!(snapshot_root_cancellable(&root, &opts, Some(&token)).is_none());
+        assert!(started.elapsed() < Duration::from_secs(1));
+        let mut existing = snapshot_root(&root, &opts).unwrap();
+        let before_len = existing.len();
+        assert!(!snapshot_root_into(
+            &root,
+            &opts,
+            &mut existing,
+            Some(&token)
+        ));
+        assert_eq!(existing.len(), before_len);
+
+        // A stop request cancels the watcher's walk token and the thread
+        // joins promptly.
+        let watcher = FileWatcher::start(
+            root.to_string_lossy().into_owned(),
+            WatchOptions {
+                poll_interval_ms: 1_000,
+                ..WatchOptions::default()
+            },
+            Arc::new(|_| {}),
+            None,
+            None,
+        )
+        .expect("start watcher");
+        watcher.request_stop();
+        assert!(
+            watcher.cancel.is_cancelled(),
+            "request_stop must cancel the in-flight snapshot walk token"
+        );
+        let started = std::time::Instant::now();
+        watcher.wait_with_budget(Duration::from_secs(2));
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "watcher did not stop promptly: {:?}",
+            started.elapsed()
+        );
     }
 }
