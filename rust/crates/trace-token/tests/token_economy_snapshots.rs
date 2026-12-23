@@ -264,3 +264,85 @@ fn collapse_snippet_snapshot_is_stable() {
     );
     assert_eq!(result, again);
 }
+
+#[test]
+fn cacheable_prefix_is_stable_under_budget_pressure() {
+    // Regression test for PR review P1: with one shared allocation pool a
+    // short query caps out and spills budget into Files, while a long query
+    // takes its own share and truncates Files earlier, so changing only the
+    // query changed the cacheable prefix and its fingerprint.
+    //
+    // Exact repro: budget 60, Files key `f` with 400 `x` characters, Query key
+    // `q`; compare `"why?"` against 120 `a` characters.
+    let build = |query: &str| {
+        PackRequest::new(TokenBudget::new(60).unwrap())
+            .with_section(Section::new(SectionKind::Files, "f", "x".repeat(400)))
+            .with_section(Section::new(SectionKind::Query, "q", query))
+    };
+    let short = pack_context(build("why?")).unwrap();
+    let long = pack_context(build(&"a".repeat(120))).unwrap();
+
+    assert!(short.tokens <= 60);
+    assert!(long.tokens <= 60);
+    let short_files = &short.sections[0];
+    let long_files = &long.sections[0];
+    assert_eq!(short_files.key, "f");
+    assert!(
+        short_files.truncated,
+        "fixture must exercise budget pressure"
+    );
+    assert_eq!(short_files.tokens, long_files.tokens);
+    assert_eq!(short_files.content_tokens, long_files.content_tokens);
+
+    let short_prefix_end = short.text.find("[query:q]").unwrap();
+    let long_prefix_end = long.text.find("[query:q]").unwrap();
+    assert_eq!(
+        &short.text[..short_prefix_end],
+        &long.text[..long_prefix_end]
+    );
+    assert_eq!(short.prefix_fingerprint(), long.prefix_fingerprint());
+    assert_eq!(
+        short.receipt.cached_prefix_tokens,
+        long.receipt.cached_prefix_tokens
+    );
+
+    // A capped volatile section leaves budget unused rather than altering the
+    // stable prefix: the short-query pack is strictly smaller than the budget.
+    assert!(short.tokens < 60);
+}
+
+#[test]
+fn volatile_partitions_never_alter_stable_allocation_with_evidence_present() {
+    let build = |query: &str, evidence_len: usize| {
+        PackRequest::new(TokenBudget::new(140).unwrap())
+            .with_section(Section::new(
+                SectionKind::System,
+                "sys",
+                "system prompt here",
+            ))
+            .with_section(Section::new(
+                SectionKind::Files,
+                "src/lib.rs",
+                "fn alpha() {}\nfn beta() {}\n".repeat(12),
+            ))
+            .with_section(Section::new(
+                SectionKind::Evidence,
+                "ev",
+                "e".repeat(evidence_len),
+            ))
+            .with_section(Section::new(SectionKind::Query, "q", query))
+    };
+    let a = pack_context(build("why?", 20)).unwrap();
+    let b = pack_context(build(&"why not? ".repeat(40), 400)).unwrap();
+
+    assert_eq!(a.prefix_fingerprint(), b.prefix_fingerprint());
+    assert_eq!(
+        a.receipt.cached_prefix_tokens,
+        b.receipt.cached_prefix_tokens
+    );
+    let a_end = a.text.find("[evidence:ev]").unwrap();
+    let b_end = b.text.find("[evidence:ev]").unwrap();
+    assert_eq!(&a.text[..a_end], &b.text[..b_end]);
+    assert!(a.sections[1].truncated);
+    assert_eq!(a.sections[1].tokens, b.sections[1].tokens);
+}

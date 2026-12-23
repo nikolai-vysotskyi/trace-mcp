@@ -9,7 +9,7 @@
 
 use std::fmt;
 
-use crate::tokens::estimate_tokens;
+use crate::dedupe::CollapseStats;
 
 /// Estimated token usage and economy metrics for one packed response.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -107,16 +107,16 @@ impl UsageReceipt {
         u32::try_from(permille).unwrap_or(1000).min(1000)
     }
 
-    /// Returns a copy with dedupe savings filled in from raw snippet text.
+    /// Returns a copy with dedupe savings recorded from collapse statistics.
     ///
-    /// Convenience for callers that run [`crate::collapse_snippets`] before
-    /// packing.
-    pub fn attach_dedupe_savings(mut self, collapsed_snippet_text: &[&str]) -> Self {
-        let tokens = collapsed_snippet_text
-            .iter()
-            .map(|text| estimate_tokens(text))
-            .fold(0usize, usize::saturating_add);
-        self.dedupe_saved_tokens = self.dedupe_saved_tokens.saturating_add(tokens);
+    /// Use this with the [`CollapseStats`] returned by
+    /// [`crate::collapse_snippets`]; the stats already carry exactly the
+    /// estimated tokens of duplicate bodies that were removed. Passing raw
+    /// input or surviving snippet bodies here would over-report savings.
+    pub fn with_dedupe_stats(mut self, stats: &CollapseStats) -> Self {
+        self.dedupe_saved_tokens = self
+            .dedupe_saved_tokens
+            .saturating_add(stats.estimated_tokens_saved);
         self
     }
 
@@ -153,6 +153,8 @@ impl fmt::Display for UsageReceipt {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dedupe::{collapse_snippets, DedupeConfig, Snippet};
+    use crate::tokens::estimate_tokens;
 
     #[test]
     fn derives_saved_and_uncached_tokens() {
@@ -184,12 +186,23 @@ mod tests {
     }
 
     #[test]
-    fn attach_dedupe_savings_accumulates_estimated_tokens() {
-        let receipt =
-            UsageReceipt::new(1000, 500).attach_dedupe_savings(&["hello world", "second snippet"]);
+    fn with_dedupe_stats_records_removed_duplicate_tokens_only() {
+        let snippets = vec![
+            Snippet::new("a", "hello world snippet"),
+            Snippet::new("b", "hello world snippet"),
+            Snippet::new("c", "second unique snippet"),
+        ];
+        let collapsed = collapse_snippets(snippets, &DedupeConfig::default());
+        let receipt = UsageReceipt::new(1000, 500).with_dedupe_stats(&collapsed.stats);
+        // Only the removed duplicate body is counted, not raw inputs or
+        // surviving representatives.
         assert_eq!(
             receipt.dedupe_saved_tokens,
-            estimate_tokens("hello world") + estimate_tokens("second snippet")
+            estimate_tokens("hello world snippet")
+        );
+        assert_eq!(
+            receipt.dedupe_saved_tokens,
+            collapsed.stats.estimated_tokens_saved
         );
         assert_eq!(receipt.saved_tokens(), 500);
     }

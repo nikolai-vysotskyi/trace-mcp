@@ -351,9 +351,9 @@ fn collapse_is_deterministic_and_retains_every_citation() {
             expected_ids.insert(snippet.id.clone());
             for citation in &snippet.citations {
                 expected_citations.insert((
-                    citation.path.clone(),
-                    citation.start_line,
-                    citation.end_line,
+                    citation.path().to_string(),
+                    citation.start_line(),
+                    citation.end_line(),
                 ));
             }
         }
@@ -377,9 +377,9 @@ fn collapse_is_deterministic_and_retains_every_citation() {
                 // by the sorted/deduped check below; different representatives
                 // may legitimately share a citation.
                 actual_citations.insert((
-                    citation.path.clone(),
-                    citation.start_line,
-                    citation.end_line,
+                    citation.path().to_string(),
+                    citation.start_line(),
+                    citation.end_line(),
                 ));
             }
             // Representative citations are sorted.

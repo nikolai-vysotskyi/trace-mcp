@@ -244,7 +244,9 @@ fn huge_input_estimation_split_and_pack_complete() {
         .iter()
         .all(|chunk| !chunk.is_empty() && estimate_tokens(chunk) <= 500));
 
-    // A huge section is truncated to budget without scanning past the budget.
+    // A huge section is truncated to budget; the fitting cut stops at the
+    // budget (the returned prefix stays tiny), while the continuation's
+    // omitted totals are computed over the suffix in one linear pass.
     let fitted = fit_text(&huge, 120);
     assert!(fitted.tokens <= 120);
     assert!(fitted.text.len() < 4_096);
@@ -342,8 +344,8 @@ fn dedupe_config_boundaries_and_all_identical_inputs() {
 #[test]
 fn citation_ranges_and_extreme_line_numbers() {
     let reversed = Citation::new("src/x.rs", 30, 10);
-    assert_eq!(reversed.start_line, 10);
-    assert_eq!(reversed.end_line, 30);
+    assert_eq!(reversed.start_line(), 10);
+    assert_eq!(reversed.end_line(), 30);
     assert_eq!(reversed.render(), "src/x.rs:10-30");
 
     let huge = Citation::new("src/huge.rs", 0, u32::MAX);

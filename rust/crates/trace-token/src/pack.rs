@@ -17,9 +17,17 @@
 //!    do not fit, drop lowest-priority sections first (ties: latest canonical
 //!    section), recording their citations and metadata in
 //!    [`PackedContext::dropped`].
-//! 4. **Allocate** the remaining budget with [`crate::allocate_budget`], then
-//!    fit each section body with [`crate::fit_text`], preferring line/word
-//!    boundaries. Citations are rendered after the body and are retained even
+//! 4. **Allocate** the remainder in two stages so the stable prefix never
+//!    depends on volatile content. The cacheable group (`System`,
+//!    `Instructions`, `Files`) first receives a group share proportional to
+//!    the summed group weights (`W_stable / (W_stable + W_volatile)`), split
+//!    among its sections by [`crate::allocate_budget`]. The volatile group
+//!    (`Evidence`, `Other`, `Query`) then receives whatever budget the stable
+//!    group did not use. Changing a volatile body (for example the query)
+//!    therefore cannot alter the stable prefix or its fingerprint, even when
+//!    the volatile section hits its cap and leaves budget unused. Each section
+//!    body is fitted with [`crate::fit_text`], preferring line/word
+//!    boundaries; citations are rendered after the body and are retained even
 //!    when the body is truncated.
 //! 5. **Receipt** the result with [`UsageReceipt`] and expose continuation
 //!    metadata (dropped sections, truncated sections, omitted token estimate).
@@ -329,12 +337,17 @@ pub struct PackContinuation {
 }
 
 impl PackContinuation {
-    /// True when nothing was dropped or truncated.
+    /// True when nothing was dropped for budget and nothing was truncated.
+    ///
+    /// Sections filtered as `DropReason::Empty` (no trimmed content and no
+    /// citations) do not count as incomplete; they are still listed in
+    /// [`PackedContext::dropped`].
     pub fn is_complete(&self) -> bool {
         self.dropped_sections.is_empty() && self.truncated_sections.is_empty()
     }
 
-    /// True when more context remains to be fetched or requested.
+    /// True when context was dropped for budget or truncated, i.e. more
+    /// context remains to be fetched or requested.
     pub fn has_more(&self) -> bool {
         !self.is_complete()
     }
@@ -365,7 +378,12 @@ impl PackedContext {
         self.receipt.prefix_fingerprint
     }
 
-    /// True when every non-empty input section was fully rendered.
+    /// True when every section with non-empty trimmed content or citations was
+    /// fully rendered (nothing was dropped for budget or truncated).
+    ///
+    /// Note that whitespace-only sections are filtered as
+    /// [`DropReason::Empty`] and still appear in [`dropped`](Self::dropped)
+    /// without making the pack incomplete.
     pub fn is_complete(&self) -> bool {
         self.continuation.is_complete()
     }
@@ -510,15 +528,65 @@ pub fn pack_context(request: PackRequest) -> Result<PackedContext, PackError> {
         });
     }
 
-    let requests: Vec<AllocationRequest> = kept
+    // Cache-stable two-stage allocation.
+    //
+    // The cacheable stable group (`system`/`instructions`/`files`) is
+    // allocated first from a group share that depends only on the budget, the
+    // section minimums and the weights — never on volatile bodies or their
+    // caps. Volatile sections then receive whatever budget remains. This keeps
+    // the rendered stable prefix byte-identical (and its fingerprint
+    // unchanged) when only volatile content such as the query changes, even
+    // under budget pressure.
+    let stable_count = kept.iter().take_while(|item| item.kind.cacheable()).count();
+    let required: usize = kept
         .iter()
-        .map(|item| {
-            AllocationRequest::new(item.key.clone(), item.weight)
-                .with_min_tokens(item.min_tokens)
-                .with_max_tokens(item.max_tokens)
-        })
-        .collect();
-    let plan = allocate_budget(budget, &requests)?;
+        .try_fold(0usize, |total, item| total.checked_add(item.min_tokens))
+        .ok_or(PackError::Budget(BudgetError::Overflow))?;
+    let remainder = limit - required;
+    let stable_weight: u128 = kept[..stable_count]
+        .iter()
+        .map(|item| u128::from(item.weight))
+        .sum();
+    let volatile_weight: u128 = kept[stable_count..]
+        .iter()
+        .map(|item| u128::from(item.weight))
+        .sum();
+    let stable_share = stable_group_share(remainder, stable_weight, volatile_weight);
+
+    let mut allocations: Vec<usize> = Vec::with_capacity(kept.len());
+    let mut stable_extra_used = 0usize;
+    if stable_count > 0 {
+        let stable_min_total: usize = kept[..stable_count]
+            .iter()
+            .map(|item| item.min_tokens)
+            .sum();
+        let group_budget = TokenBudget::new(stable_min_total + stable_share)?;
+        let plan = allocate_budget(group_budget, &allocation_requests(&kept[..stable_count]))?;
+        let used = plan.total_allocated();
+        stable_extra_used = used - stable_min_total;
+        allocations.extend(
+            plan.allocations
+                .into_iter()
+                .map(|allocation| allocation.tokens),
+        );
+    }
+    if stable_count < kept.len() {
+        let volatile_min_total: usize = kept[stable_count..]
+            .iter()
+            .map(|item| item.min_tokens)
+            .sum();
+        // Volatile sections get everything the stable group did not use. That
+        // amount depends only on stable inputs, so volatile content can never
+        // change the stable prefix.
+        let volatile_extra = remainder - stable_extra_used;
+        let group_budget = TokenBudget::new(volatile_min_total + volatile_extra)?;
+        let plan = allocate_budget(group_budget, &allocation_requests(&kept[stable_count..]))?;
+        allocations.extend(
+            plan.allocations
+                .into_iter()
+                .map(|allocation| allocation.tokens),
+        );
+    }
 
     let mut out = String::new();
     let mut rendered_sections: Vec<PackedSection> = Vec::new();
@@ -526,8 +594,8 @@ pub fn pack_context(request: PackRequest) -> Result<PackedContext, PackError> {
     let mut truncated_omitted_tokens = 0usize;
     let mut citations_kept = 0usize;
 
-    for (item, allocation) in kept.into_iter().zip(plan.allocations) {
-        let allowance = allocation.tokens.saturating_sub(item.overhead_tokens);
+    for (item, allocated_tokens) in kept.into_iter().zip(allocations) {
+        let allowance = allocated_tokens.saturating_sub(item.overhead_tokens);
         let fitted = fit_text(&item.content, allowance);
 
         if fitted.text.is_empty() && item.citations.is_empty() && !item.content.is_empty() {
@@ -544,10 +612,10 @@ pub fn pack_context(request: PackRequest) -> Result<PackedContext, PackError> {
         let rendered = render_section(item.kind, &item.key, fitted.text, &item.cite_line);
         let rendered_tokens = estimate_tokens(&rendered);
         debug_assert!(
-            rendered_tokens <= allocation.tokens,
+            rendered_tokens <= allocated_tokens,
             "rendered section {} exceeded allocation {}",
             item.key,
-            allocation.tokens
+            allocated_tokens
         );
 
         if fitted.truncated {
@@ -636,6 +704,43 @@ pub fn pack_context(request: PackRequest) -> Result<PackedContext, PackError> {
         continuation,
         receipt,
     })
+}
+
+fn allocation_requests(items: &[PreparedSection]) -> Vec<AllocationRequest> {
+    items
+        .iter()
+        .map(|item| {
+            AllocationRequest::new(item.key.clone(), item.weight)
+                .with_min_tokens(item.min_tokens)
+                .with_max_tokens(item.max_tokens)
+        })
+        .collect()
+}
+
+/// Extra budget granted to the cacheable stable group out of `remainder`.
+///
+/// Proportional to the summed group weights using two-group largest-remainder
+/// rounding; ties favour the stable group. Depends only on the remainder and
+/// the group weights, never on any section body or cap.
+fn stable_group_share(remainder: usize, stable_weight: u128, volatile_weight: u128) -> usize {
+    if remainder == 0 || stable_weight == 0 {
+        return 0;
+    }
+    if volatile_weight == 0 {
+        return remainder;
+    }
+    let total_weight = stable_weight.saturating_add(volatile_weight);
+    let stable_numerator = remainder as u128 * stable_weight;
+    let volatile_numerator = remainder as u128 * volatile_weight;
+    let stable_floor = stable_numerator / total_weight;
+    let volatile_floor = volatile_numerator / total_weight;
+    let mut share = usize::try_from(stable_floor).unwrap_or(usize::MAX);
+    if (remainder as u128) - stable_floor - volatile_floor == 1
+        && stable_numerator % total_weight >= volatile_numerator % total_weight
+    {
+        share = share.saturating_add(1);
+    }
+    share.min(remainder)
 }
 
 fn render_section(kind: SectionKind, key: &str, content: &str, cite_line: &str) -> String {
@@ -926,6 +1031,66 @@ mod tests {
         );
         assert!(first.receipt.cached_prefix_tokens > 0);
         assert!(first.receipt.cached_prefix_tokens <= first.tokens);
+    }
+
+    #[test]
+    fn query_changes_do_not_change_stable_prefix_under_budget_pressure() {
+        let long_file: String = (0..60)
+            .map(|index| format!("pub fn line_{index}() -> usize {{ {index} }}\n"))
+            .collect();
+        let build = |query: &str| {
+            PackRequest::new(budget(100))
+                .with_section(Section::new(
+                    SectionKind::System,
+                    "sys",
+                    "system prompt here",
+                ))
+                .with_section(Section::new(
+                    SectionKind::Files,
+                    "src/lib.rs",
+                    long_file.clone(),
+                ))
+                .with_section(Section::new(
+                    SectionKind::Evidence,
+                    "ev",
+                    "an evidence snippet",
+                ))
+                .with_section(Section::new(SectionKind::Query, "q", query))
+        };
+        let short = pack_context(build("why?")).unwrap();
+        let long = pack_context(build(
+            &"why is this happening and what should we do? ".repeat(4),
+        ))
+        .unwrap();
+
+        assert!(short.tokens <= 100);
+        assert!(long.tokens <= 100);
+        // Under pressure the file section must be truncated, otherwise this
+        // would not be exercising cap redistribution.
+        let short_file = short
+            .sections
+            .iter()
+            .find(|section| section.key == "src/lib.rs")
+            .unwrap();
+        let long_file_section = long
+            .sections
+            .iter()
+            .find(|section| section.key == "src/lib.rs")
+            .unwrap();
+        assert!(short_file.truncated);
+        assert_eq!(short_file.tokens, long_file_section.tokens);
+
+        let short_prefix_end = short.text.find("[evidence:ev]").unwrap();
+        let long_prefix_end = long.text.find("[evidence:ev]").unwrap();
+        assert_eq!(
+            &short.text[..short_prefix_end],
+            &long.text[..long_prefix_end]
+        );
+        assert_eq!(short.prefix_fingerprint(), long.prefix_fingerprint());
+        assert_eq!(
+            short.receipt.cached_prefix_tokens,
+            long.receipt.cached_prefix_tokens
+        );
     }
 
     #[test]

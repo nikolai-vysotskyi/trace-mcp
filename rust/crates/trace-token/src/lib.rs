@@ -25,10 +25,14 @@
 //! Every function is deterministic: no floating point, no randomized hashing,
 //! no time or environment input. Sections render in canonical
 //! `system → instructions → files → evidence → other → query` order with keys
-//! as deterministic tie-breakers, so the stable prefix is invariant to input
-//! order and unchanged when only the volatile query changes. [`PackedContext`]
-//! exposes a prefix fingerprint and [`UsageReceipt`] reports cacheable prefix
-//! tokens.
+//! as deterministic tie-breakers, and budget allocation is two-stage: the
+//! cacheable group (`system`/`instructions`/`files`) receives a share based
+//! only on the budget, section minimums and group weights, and volatile
+//! sections (`evidence`/`other`/`query`) receive whatever remains. The stable
+//! prefix is therefore invariant to input order and stays byte-identical (same
+//! [`PackedContext::prefix_fingerprint`]) when only volatile bodies such as
+//! the query change, even under budget pressure. [`UsageReceipt`] reports
+//! cacheable prefix tokens.
 //!
 //! ## End-to-end example
 //!

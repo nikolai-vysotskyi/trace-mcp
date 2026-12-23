@@ -17,6 +17,18 @@
 //! [`CollapsedSnippet::merged_ids`], and all citations are sorted and
 //! deduplicated deterministically. Content tokens avoided by dropping
 //! duplicate bodies are reported in [`CollapseStats::estimated_tokens_saved`].
+//!
+//! ## Limits
+//!
+//! Normalization keeps only lowercase alphanumeric runs, so whitespace, case
+//! and punctuation differences are ignored. This is intended for repeated
+//! search hits, but it means code snippets that differ only in operators or
+//! punctuation can merge (e.g. `a < b` and `a > b`); only the first body is
+//! rendered, although every citation is retained on the representative. Raise
+//! [`DedupeConfig::with_similarity_milli`] or pre-filter snippets when
+//! operator-level differences matter. Similar sketches are probabilistic
+//! similarity, not semantic equivalence, and short texts with one changed word
+//! can fall below the default 0.85 threshold.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};

@@ -5,10 +5,13 @@
 //! Truncation always returns a valid UTF-8 prefix whose deterministic token
 //! estimate fits the allowance. When space runs out the cut prefers, in order:
 //!
-//! 1. a line boundary (`\n`), if it keeps at least half of the tokens that
-//!    would have fit otherwise;
+//! 1. a line boundary (`\n`), if it keeps at least half of the fixed-point
+//!    units that would have fit otherwise;
 //! 2. a whitespace boundary, under the same retention rule;
 //! 3. an exact Unicode scalar boundary.
+//!
+//! Retention is compared on fixed-point units (`1/16` token), not on rounded
+//! tokens; see the [module docs](crate::tokens) for the weighting.
 //!
 //! Cuts never split a scalar value, and reported continuation offsets are
 //! byte offsets that can be used to resume from the original text.
@@ -25,8 +28,11 @@ pub enum TruncationBoundary {
     None,
     /// The cut is immediately after a newline.
     Line,
-    /// The cut is immediately after whitespace other than a newline, or after
-    /// a newline when no better line cut applied.
+    /// The cut is immediately after whitespace other than a newline. A cut
+    /// after a newline is always reported as [`Line`](Self::Line), because a
+    /// newline only reaches this branch when it is the last whitespace before
+    /// the cut and fails the line retention rule (which the whitespace rule
+    /// then fails too).
     Whitespace,
     /// The cut is directly on a Unicode scalar boundary.
     Char,
@@ -107,6 +113,10 @@ pub struct TruncatedText<'a> {
 /// as documented in the [module docs](crate::truncate). Token estimates are
 /// guaranteed not to exceed `max_tokens`, and `text` is always a valid UTF-8
 /// prefix of the input.
+///
+/// The fitting cut stops as soon as the budget is exhausted, but computing the
+/// exact `omitted_tokens` in [`Continuation`] walks the omitted suffix once,
+/// so a truncated call is O(n) in the full input length.
 pub fn fit_text(text: &str, max_tokens: usize) -> TruncatedText<'_> {
     let scan = scan_fit(text, max_tokens);
     let kept = &text[..scan.cut];
@@ -150,9 +160,12 @@ pub fn truncate_response<'a>(text: &'a str, budget: TokenBudget) -> TruncatedTex
 pub enum SplitError {
     /// `max_tokens` was zero.
     ZeroBudget,
-    /// Even one Unicode scalar of the text costs more than `max_tokens`.
+    /// A Unicode scalar encountered during chunking costs more than
+    /// `max_tokens`, so no chunk can hold it.
     BudgetTooSmall {
-        /// Estimated tokens of the first scalar.
+        /// Estimated tokens of that scalar (usually the first scalar of the
+        /// chunk that could not be emitted, which need not be the first
+        /// scalar of the input).
         required_tokens: usize,
         /// Requested per-chunk allowance.
         budget: usize,
@@ -168,7 +181,7 @@ impl fmt::Display for SplitError {
                 budget,
             } => write!(
                 f,
-                "split budget {budget} cannot fit the first scalar ({required_tokens} tokens)"
+                "split budget {budget} cannot fit a scalar ({required_tokens} tokens)"
             ),
         }
     }
@@ -180,8 +193,16 @@ impl std::error::Error for SplitError {}
 ///
 /// Concatenating the returned slices reproduces `text` exactly. Chunks prefer
 /// line/whitespace boundaries via [`fit_text`]'s rules. Empty input returns an
-/// empty vector; a non-empty input whose first scalar cannot fit returns
-/// [`SplitError::BudgetTooSmall`]. Runs in O(n) time over the input.
+/// empty vector.
+///
+/// # Errors
+///
+/// Returns [`SplitError::ZeroBudget`] when `max_tokens == 0`. Returns
+/// [`SplitError::BudgetTooSmall`] if any Unicode scalar cost exceeds
+/// `max_tokens`: the call is all-or-nothing, so earlier chunks are discarded
+/// and `required_tokens` describes the first scalar that could not fit (which
+/// can be later in the text than the first scalar). Runs in O(n) time over the
+/// input once a split succeeds.
 pub fn split_text(text: &str, max_tokens: usize) -> Result<Vec<&str>, SplitError> {
     if max_tokens == 0 {
         return Err(SplitError::ZeroBudget);

@@ -88,19 +88,31 @@ shuffling once orders are canonicalized.
 2. **Canonical order** by `(kind rank, key)`: `system(0) → instructions(1) →
    files(2) → evidence(3) → other(4) → query(5)`. Keys break ties, so output is
    invariant to input order. `system`/`instructions`/`files` form the cacheable
-   stable prefix; `evidence`/`other`/`query` are volatile. Changing only the
-   query keeps the prefix byte-identical and keeps
-   `PackedContext::prefix_fingerprint()` (FNV-1a 64) unchanged.
+   stable prefix; `evidence`/`other`/`query` are volatile.
 3. **Reserve fixed overhead** per section (`[kind:key]\n` header, `cite: ...\n`
    footer, and a conservative 1-token separator for non-empty bodies) as that
    section's `min_tokens`. If minimums do not fit, sections are dropped lowest
    `priority` first (ties: later canonical section). Dropped sections are
    recorded with their citations and estimated tokens in
    `PackedContext::dropped` and `continuation.dropped_sections`.
-4. **Allocate** the rest by weight within each section's `[min_tokens,
-   max_tokens]`, then **fit** each body with `fit_text`. Citations are rendered
-   after the body even when it was truncated, so evidence is retained.
-5. **Receipt** the outcome in `UsageReceipt`; continuation metadata lists
+4. **Allocate in two stages** so volatile content can never disturb the stable
+   prefix:
+   - The cacheable group (`system`/`instructions`/`files`) first receives a
+     group share of the remaining budget proportional to the summed group
+     weights, `W_stable / (W_stable + W_volatile)` (two-group largest
+     remainder, ties favouring the stable group), split among its sections by
+     `allocate_budget` within `[min_tokens, max_tokens]`.
+   - Volatile sections then receive everything the stable group did not use,
+     again via `allocate_budget` by weight within `[min_tokens, max_tokens]`.
+   - Changing a volatile body (for example replacing a short query with a long
+     one) therefore cannot alter the stable allocation: the cached prefix stays
+     byte-identical and `PackedContext::prefix_fingerprint()` (FNV-1a 64) is
+     unchanged, even under budget pressure. When a volatile section hits its
+     cap, the unused budget is left unallocated rather than spent on the stable
+     prefix.
+5. **Fit** each body with `fit_text`. Citations are rendered after the body even
+   when it was truncated, so evidence is retained.
+6. **Receipt** the outcome in `UsageReceipt`; continuation metadata lists
    dropped sections, truncated sections and `omitted_tokens`.
 
 Rendered section format:
@@ -125,6 +137,11 @@ Guarantees (asserted in tests and property tests):
   `DropReason::Budget`).
 - Reordering input sections, or repeating the call, produces identical
   `text`, `sections`, `dropped`, `continuation` and `receipt`.
+- Changing only volatile bodies (same section keys, kinds, weights and
+  citations) keeps the cacheable prefix byte-identical, with identical
+  `cached_prefix_tokens` and `prefix_fingerprint()`, at any budget (including
+  budgets small enough to truncate files; covered by pressure regression tests
+  with short vs long queries).
 
 ### Truncation and splitting
 
@@ -135,11 +152,15 @@ Guarantees (asserted in tests and property tests):
 2. a whitespace boundary under the same retention rule,
 3. an exact Unicode scalar boundary.
 
-It never splits a scalar. The returned `Continuation { next_byte,
+It never splits a scalar. The fitting cut stops as soon as the budget is
+exhausted, while `omitted_tokens` is exact and walks the omitted suffix once
+(O(n) in the input overall). The returned `Continuation { next_byte,
 omitted_bytes, omitted_tokens, boundary }` resumes with
-`continuation.resume(original)`; `split_text(text, budget)` chunks text into
-`tokens <= budget` slices whose concatenation equals the input (or returns
-`BudgetTooSmall` if a scalar cannot fit the budget).
+`continuation.resume(original)`. `split_text(text, budget)` chunks text into
+`tokens <= budget` slices whose concatenation equals the input. Splitting is
+all-or-nothing: it returns `SplitError::BudgetTooSmall` (with `required_tokens`
+for the scalar that could not fit, which need not be the input's first scalar)
+and no partial chunks when any scalar in the text costs more than the budget.
 
 ## Near-duplicate collapse and citation retention
 
@@ -160,22 +181,31 @@ the sketches, compared in integer per-mille against `similarity_milli`
 - `CollapseStats` reports inputs, kept/collapsed counts, citations in/out and
   `estimated_tokens_saved`.
 
-This is deterministic bounded-memory similarity, not semantic equivalence: a
-very short sentence with a swapped word can score below the 0.85 default and
-stay separate (covered by a test).
+This is deterministic bounded-memory similarity, not semantic equivalence:
+
+- A very short sentence with a swapped word can score below the 0.85 default
+  and stay separate (covered by a test).
+- **Punctuation is stripped by normalization, so code snippets that differ only
+  in operators or punctuation can be merged.** For example
+  `if (a < b) { x = a + b; }` and `if (a > b) { x = a - b; }` both normalize to
+  `if a b x a b` and collapse. No citation is lost (both ranges are merged onto
+  the representative), but only the first body is rendered. For code where
+  operator-level differences matter, raise `similarity_milli`, pre-filter
+  snippets, or disable collapse for that content.
 
 ## Usage receipts
 
 `UsageReceipt` records `input_tokens` (sum of full section renders),
 `packed_tokens`, `cached_prefix_tokens`, `saved_tokens()` (saturating
-`input - packed`), `dedupe_saved_tokens` (informational, set by caller),
-section counters (`sections_in/out/dropped/truncated`), citation counters
-(`citations_in/kept/omitted`), `prefix_fingerprint`, and integer per-mille
-ratios `saved_ratio_permille()` / `cache_hit_ratio_permille()`. `Display` /
-`render()` emits one stable line:
+`input - packed`), `dedupe_saved_tokens` (informational; fill it with
+`with_dedupe_stats(&collapse_result.stats)` so only removed duplicate bodies
+are counted), section counters (`sections_in/out/dropped/truncated`), citation
+counters (`citations_in/kept/omitted`), `prefix_fingerprint`, and integer
+per-mille ratios `saved_ratio_permille()` / `cache_hit_ratio_permille()`.
+`Display` / `render()` emits one stable line:
 
 ```text
-input=9567 packed=3570 saved=5997 ratio_permille=626 cached=2825 uncached=745 dedupe_saved=0 sections=193/193 dropped=0 truncated=193 citations=190/190 citations_omitted=0 ratio_cached_permille=791 prefix=18d932c63c7709bf
+input=9567 packed=3577 saved=5990 ratio_permille=626 cached=2808 uncached=769 dedupe_saved=0 sections=193/193 dropped=0 truncated=193 citations=190/190 citations_omitted=0 ratio_cached_permille=785 prefix=6c42032764f5d413
 ```
 
 ## Benchmarks and measurements
@@ -191,17 +221,17 @@ figures are indicative — re-run on your machine:
 
 | operation | fixture | time | allocs/op |
 |-----------|---------|------|-----------|
-| `estimate_tokens` | 195,780 B mixed code | ~0.21–0.23 ms | 0 |
-| `estimate_tokens` | 280,000 B mixed unicode | ~0.18 ms | 0 |
+| `estimate_tokens` | 195,780 B mixed code | ~0.21–0.22 ms | 0 |
+| `estimate_tokens` | 280,000 B mixed unicode | ~0.19–0.20 ms | 0 |
 | `fit_text` | 1.58 MB text, budget 1000 | ~2.2 ms | 0 |
-| `split_text` | 1.58 MB text, budget 1000 | ~3.2 ms | 8 |
-| `collapse_snippets` | 400 snippets (5 variants) | ~1.5–1.6 ms | 5,368 |
-| `pack_context` | 193 sections, budget 4000 | ~0.28 ms | 3,514 |
+| `split_text` | 1.58 MB text, budget 1000 | ~3–4 ms | 8 |
+| `collapse_snippets` | 400 snippets (5 variants) | ~1.6–2.5 ms | 5,368 |
+| `pack_context` | 193 sections, budget 4000 | ~0.27–0.33 ms | 3,525 |
 
 Sanity outputs from the profile harness: collapsing 400 mixed snippets leaves
 22 representatives and avoids ~8,898 estimated tokens; packing 193 sections
-(9,567 input tokens, 190 citations) into a 4,000 budget renders 3,570 tokens
-with 2,825 in the cacheable prefix (79.1%) and retains all 190 citations.
+(9,567 input tokens, 190 citations) into a 4,000 budget renders 3,577 tokens
+with 2,808 in the cacheable prefix (78.5%) and retains all 190 citations.
 
 Throughput: estimation runs at roughly 0.9–1.5 GB/s with zero allocations; the
 per-section allocation cost of `pack_context` is dominated by the owned strings
@@ -217,18 +247,19 @@ cargo fmt --all -- --check
 cargo bench -p trace-token --bench alloc_profile
 ```
 
-Coverage:
+Coverage (104 tests: 68 unit, 13 edge, 9 property, 9 snapshot, 5 doc):
 
 - Unit tests in each module (weights, budget errors, allocation edge cases,
-  truncation boundaries, dedupe config/merge, receipt ratios, pack ordering and
-  error paths).
+  truncation boundaries, dedupe config/merge, receipt ratios/stats, pack
+  ordering, error paths and a query-pressure prefix-stability regression).
 - `tests/token_economy_properties.rs` — fixed-seed SplitMix64 property tests
   (no external crates): monotonicity/subadditivity, prefix/resume round-trips,
   split round-trips, allocation invariants, pack budget/order invariance,
   collapse determinism and citation/id conservation, receipt ratio bounds.
 - `tests/token_economy_snapshots.rs` — pinned estimator weights, truncation
   boundaries and offsets, split chunks, compact pack rendering, receipt string,
-  and prefix stability across query changes.
+  and cache-stable prefix under query changes and budget pressure (including
+  the short-vs-long query regression).
 - `tests/token_economy_edges.rs` — empty inputs, invalid budgets (zero,
   insufficient, overflow, inverted ranges), tiny budgets, malformed keys,
   unicode keys and ZWJ/combining/flag emoji, citation-only sections, extreme
@@ -250,10 +281,12 @@ Suggested wiring:
    `Continuation` fields (`next_byte`, `omitted_tokens`, `boundary`) so an agent
    can request the next slice.
 2. **Context assembly**: feed system prompt, instructions, file snippets and
-   evidence as `Section`s into `pack_context`. Give system/instructions/files
-   higher `weight` (e.g. 8/6/4 vs 1 for evidence/query) if they must not be
-   truncated on small budgets; `priority` decides what is dropped first when
-   minimums do not fit.
+   evidence as `Section`s into `pack_context`. Weights split budget within the
+   stable group and between the stable and volatile groups
+   (`W_stable / (W_stable + W_volatile)`), so raising weights on
+   system/instructions/files shifts budget to the cacheable prefix; `priority`
+   decides what is dropped first when minimums do not fit. Volatile sections
+   (evidence/query) always receive whatever budget the stable group leaves.
 3. **Dedupe**: run `collapse_snippets` on search hits/snippets before packing;
    convert surviving entries with `Section::from_snippet` so merged evidence
    citations are rendered.
@@ -270,7 +303,9 @@ Known limits / follow-ups:
   required, add an optional pluggable counter behind a feature flag while
   keeping this estimator as the deterministic default.
 - Packing leaves at most a few tokens unused because each content section
-  reserves a conservative separator token.
+  reserves a conservative separator token, and it may leave more unused when a
+  capped volatile section cannot absorb its share (budget is never spent on the
+  stable prefix to preserve cache-prefix stability).
 - Near-duplicate detection is shingle-based; semantic dedupe would be a separate
   layer.
 - A `no_std`/allocation-optional variant was not attempted.
