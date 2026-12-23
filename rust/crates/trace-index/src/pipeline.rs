@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use rayon::prelude::*;
+use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 
 use trace_core::{
@@ -962,7 +963,7 @@ fn index_candidates(
     }
 
     let had_pending = !pending.is_empty();
-    finish_edges(store, pending, root, report)?;
+    finish_edges(store, pending, root, report, resolve_thread_count(options))?;
     Ok(had_pending)
 }
 
@@ -1061,11 +1062,12 @@ fn finish_edges(
     pending: Vec<PendingFile>,
     root: &Path,
     report: &mut IndexReport,
+    threads: usize,
 ) -> Result<()> {
     if pending.is_empty() {
         return Ok(());
     }
-    let resolve = resolve_edges(store, &pending, root)?;
+    let resolve = resolve_edges_with_threads(store, &pending, root, threads)?;
     // Only clear the per-file pending-resolution marker after the edge
     // transaction succeeded, so an interrupted run is retried next time.
     let resolved_paths: Vec<String> = pending.iter().map(|p| p.path.clone()).collect();
@@ -1133,12 +1135,10 @@ pub struct ResolveOutcome {
 /// incremental indexing and repeated `resolve_edges` calls on one thread.
 #[derive(Default)]
 struct ResolveScratch {
-    /// Pooled candidate buckets holding indices into `all_symbol_refs` rows.
+    /// Pooled candidate buckets holding indices into the symbol table snapshot.
     buckets: Vec<Vec<usize>>,
     file_paths: HashSet<String>,
-    entity_files: HashSet<i64>,
     edges: Vec<EdgeSpec>,
-    file_prefix: String,
 }
 
 thread_local! {
@@ -1154,172 +1154,873 @@ pub fn resolve_edges(
     pending: &[PendingFile],
     root: &Path,
 ) -> Result<ResolveOutcome> {
-    RESOLVE_SCRATCH.with(|cell| match cell.try_borrow_mut() {
-        Ok(mut scratch) => resolve_edges_with_scratch(store, pending, root, &mut scratch),
-        // Fallback to fresh local buffers if ever re-entered on this thread.
-        Err(_) => resolve_edges_with_scratch(store, pending, root, &mut ResolveScratch::default()),
-    })
+    resolve_edges_with_threads(store, pending, root, resolve_edge_threads())
 }
 
-fn resolve_edges_with_scratch(
-    store: &Store,
-    pending: &[PendingFile],
-    root: &Path,
-    scratch: &mut ResolveScratch,
-) -> Result<ResolveOutcome> {
-    let symbol_refs = store.all_symbol_refs()?;
-    let file_rows = store.list_files()?;
-
-    for bucket in scratch.buckets.iter_mut() {
-        bucket.clear();
-    }
-    scratch.file_paths.clear();
-    scratch.entity_files.clear();
-    scratch.edges.clear();
-    scratch.file_prefix.clear();
-
-    // Symbol name → bucket slot of sorted `symbol_refs` indices (all indexed
-    // files, including skipped ones). Indices avoid cloning symbol-id strings
-    // and per-name `Vec<String>` allocations; sorting `usize` indices by
-    // `symbol_id` yields the exact same candidate order as sorting the strings.
-    let mut name_index: HashMap<&str, usize> = HashMap::with_capacity(symbol_refs.len());
-    let mut used_buckets = 0usize;
-    for (index, (_, name)) in symbol_refs.iter().enumerate() {
-        match name_index.entry(name.as_str()) {
-            std::collections::hash_map::Entry::Occupied(entry) => {
-                scratch.buckets[*entry.get()].push(index);
-            }
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                let slot = used_buckets;
-                used_buckets += 1;
-                if slot == scratch.buckets.len() {
-                    scratch.buckets.push(Vec::new());
-                }
-                scratch.buckets[slot].push(index);
-                entry.insert(slot);
+fn resolve_edge_threads() -> usize {
+    for key in ["TRACE_INDEX_THREADS", "TRACE_MCP_WORKERS"] {
+        if let Ok(raw) = std::env::var(key) {
+            if let Ok(parsed) = raw.trim().parse::<usize>() {
+                return parsed.max(1);
             }
         }
     }
-    for bucket in &mut scratch.buckets[..used_buckets] {
-        bucket.sort_unstable_by(|a, b| symbol_refs[*a].0.cmp(&symbol_refs[*b].0));
+    if let Ok(raw) = std::env::var("RAYON_NUM_THREADS") {
+        if let Ok(parsed) = raw.trim().parse::<usize>() {
+            if parsed > 0 {
+                return parsed;
+            }
+        }
+    }
+    std::thread::available_parallelism()
+        .map(|threads| threads.get())
+        .unwrap_or(1)
+        .clamp(1, 8)
+}
+
+fn resolve_edges_with_threads(
+    store: &Store,
+    pending: &[PendingFile],
+    root: &Path,
+    threads: usize,
+) -> Result<ResolveOutcome> {
+    RESOLVE_SCRATCH.with(|cell| match cell.try_borrow_mut() {
+        Ok(mut scratch) => resolve_edges_with_scratch(store, pending, root, threads, &mut scratch),
+        // Fallback to fresh local buffers if ever re-entered on this thread.
+        Err(_) => resolve_edges_with_scratch(
+            store,
+            pending,
+            root,
+            threads,
+            &mut ResolveScratch::default(),
+        ),
+    })
+}
+
+/// Snapshot of one indexed symbol needed for call resolution and edge insert.
+struct SymbolEntry {
+    symbol_id: String,
+    name: String,
+    node_id: Option<i64>,
+}
+
+/// Minimal file row used by edge resolution (full `FileRow` blobs are not
+/// needed and would materialize content hashes/metadata on every run).
+struct FileEntry {
+    id: i64,
+    path: String,
+    framework_role: Option<String>,
+    node_id: Option<i64>,
+}
+
+/// Existing integration entity row ids preloaded per file in one table scan,
+/// so re-indexing N entity-bearing files does not rescan each entity table N
+/// times (the entity tables have no `file_id` index).
+#[derive(Default)]
+struct EntityRows {
+    routes: Vec<i64>,
+    components: Vec<i64>,
+    migrations: Vec<i64>,
+    orm_models: Vec<i64>,
+    rn_screens: Vec<i64>,
+    associations: bool,
+}
+
+/// Small call-resolution snapshots query only the referenced callee names;
+/// larger batches fall back to one full scan (cheaper than many `IN` probes).
+const SYMBOL_NAME_QUERY_LIMIT: usize = 400;
+const LOOKUP_CHUNK: usize = 500;
+const EDGE_CLEAR_CHUNK: usize = 400;
+const EDGE_INSERT_ROWS: usize = 200;
+const PARALLEL_RESOLVE_MIN_WORK: usize = 128;
+
+fn load_symbol_entries(
+    conn: &rusqlite::Connection,
+    pending: &[PendingFile],
+) -> Result<Vec<SymbolEntry>> {
+    let mut names: HashSet<&str> = HashSet::new();
+    for file in pending {
+        for call in &file.calls {
+            let Some(caller_idx) = call.caller_index else {
+                continue;
+            };
+            if file.symbols.get(caller_idx).is_none() {
+                continue;
+            }
+            names.insert(call.callee.as_str());
+        }
+    }
+    if names.is_empty() {
+        return Ok(Vec::new());
     }
 
-    scratch.file_paths.reserve(file_rows.len());
-    let mut file_lookup: HashMap<&str, (i64, Option<&str>)> =
-        HashMap::with_capacity(file_rows.len());
-    for row in &file_rows {
-        scratch.file_paths.insert(row.path.clone());
-        file_lookup.insert(row.path.as_str(), (row.id, row.framework_role.as_deref()));
+    const SELECT: &str = "SELECT s.symbol_id, s.name, n.id FROM symbols s \
+        LEFT JOIN nodes n ON n.node_type = 'symbol' AND n.ref_id = s.id";
+    let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<SymbolEntry> {
+        Ok(SymbolEntry {
+            symbol_id: row.get(0)?,
+            name: row.get(1)?,
+            node_id: row.get(2)?,
+        })
+    };
+    let mut out = Vec::new();
+    if names.len() <= SYMBOL_NAME_QUERY_LIMIT {
+        let mut name_vec: Vec<&str> = names.into_iter().collect();
+        name_vec.sort_unstable();
+        for chunk in name_vec.chunks(SYMBOL_NAME_QUERY_LIMIT) {
+            let placeholders = vec!["?"; chunk.len()].join(",");
+            let sql = format!("{SELECT} WHERE s.name IN ({placeholders})");
+            let mut stmt = conn.prepare_cached(&sql).map_err(TraceError::db)?;
+            let rows = stmt
+                .query_map(rusqlite::params_from_iter(chunk.iter().copied()), map_row)
+                .map_err(TraceError::db)?;
+            for row in rows {
+                out.push(row.map_err(TraceError::db)?);
+            }
+        }
+    } else {
+        let mut stmt = conn.prepare_cached(SELECT).map_err(TraceError::db)?;
+        let rows = stmt.query_map([], map_row).map_err(TraceError::db)?;
+        for row in rows {
+            out.push(row.map_err(TraceError::db)?);
+        }
     }
+    Ok(out)
+}
 
-    // Only files that currently own rows in at least one integration entity
-    // table can have rows (or their nodes/ORM links) removed by
-    // `clear_integration_entities`; for every other file that call is a
-    // 12-statement no-op. Files persisted below with new entities are added to
-    // `entity_files` so later duplicate entries in `pending` still clear them.
-    // `routes.file_id` and `orm_associations.file_id` are nullable in v37;
-    // NULL-file rows belong to no file and must not enter `entity_files`.
-    {
-        let mut stmt = store
-            .connection()
+fn load_file_entries(
+    conn: &rusqlite::Connection,
+    paths: Option<&[&str]>,
+) -> Result<Vec<FileEntry>> {
+    const SELECT: &str = "SELECT f.id, f.path, f.framework_role, n.id FROM files f \
+        LEFT JOIN nodes n ON n.node_type = 'file' AND n.ref_id = f.id";
+    let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<FileEntry> {
+        Ok(FileEntry {
+            id: row.get(0)?,
+            path: row.get(1)?,
+            framework_role: row.get(2)?,
+            node_id: row.get(3)?,
+        })
+    };
+    let mut out = Vec::new();
+    match paths {
+        Some(paths) => {
+            for chunk in paths.chunks(LOOKUP_CHUNK) {
+                let placeholders = vec!["?"; chunk.len()].join(",");
+                let sql = format!("{SELECT} WHERE f.path IN ({placeholders})");
+                let mut stmt = conn.prepare_cached(&sql).map_err(TraceError::db)?;
+                let rows = stmt
+                    .query_map(rusqlite::params_from_iter(chunk.iter().copied()), map_row)
+                    .map_err(TraceError::db)?;
+                for row in rows {
+                    out.push(row.map_err(TraceError::db)?);
+                }
+            }
+        }
+        None => {
+            let mut stmt = conn.prepare_cached(SELECT).map_err(TraceError::db)?;
+            let rows = stmt.query_map([], map_row).map_err(TraceError::db)?;
+            for row in rows {
+                out.push(row.map_err(TraceError::db)?);
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn entity_rows_mut<'a>(
+    map: &'a mut HashMap<i64, EntityRows>,
+    fid: i64,
+    table: &str,
+) -> &'a mut Vec<i64> {
+    let entry = map.entry(fid).or_default();
+    match table {
+        "routes" => &mut entry.routes,
+        "components" => &mut entry.components,
+        "migrations" => &mut entry.migrations,
+        "orm_models" => &mut entry.orm_models,
+        "rn_screens" => &mut entry.rn_screens,
+        _ => unreachable!("unknown entity table"),
+    }
+}
+
+fn load_preloaded_entities(
+    conn: &rusqlite::Connection,
+    file_ids: &HashSet<i64>,
+) -> Result<HashMap<i64, EntityRows>> {
+    let mut out: HashMap<i64, EntityRows> = HashMap::new();
+    if file_ids.is_empty() {
+        return Ok(out);
+    }
+    let load_all = file_ids.len() > LOOKUP_CHUNK;
+    let ids: Vec<i64> = if load_all {
+        Vec::new()
+    } else {
+        let mut ids: Vec<i64> = file_ids.iter().copied().collect();
+        ids.sort_unstable();
+        ids
+    };
+    for table in [
+        "routes",
+        "components",
+        "migrations",
+        "orm_models",
+        "rn_screens",
+    ] {
+        if load_all {
+            let sql =
+                format!("SELECT file_id, id FROM {table} WHERE file_id IS NOT NULL ORDER BY id");
+            let mut stmt = conn.prepare_cached(&sql).map_err(TraceError::db)?;
+            let rows = stmt
+                .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))
+                .map_err(TraceError::db)?;
+            for row in rows {
+                let (fid, id) = row.map_err(TraceError::db)?;
+                if file_ids.contains(&fid) {
+                    entity_rows_mut(&mut out, fid, table).push(id);
+                }
+            }
+        } else {
+            for chunk in ids.chunks(LOOKUP_CHUNK) {
+                let placeholders = vec!["?"; chunk.len()].join(",");
+                let sql = format!(
+                    "SELECT file_id, id FROM {table} WHERE file_id IN ({placeholders}) ORDER BY id"
+                );
+                let mut stmt = conn.prepare_cached(&sql).map_err(TraceError::db)?;
+                let rows = stmt
+                    .query_map(rusqlite::params_from_iter(chunk.iter()), |row| {
+                        Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
+                    })
+                    .map_err(TraceError::db)?;
+                for row in rows {
+                    let (fid, id) = row.map_err(TraceError::db)?;
+                    entity_rows_mut(&mut out, fid, table).push(id);
+                }
+            }
+        }
+    }
+    if load_all {
+        let mut stmt = conn
             .prepare_cached(
-                "SELECT file_id FROM routes WHERE file_id IS NOT NULL \
-                 UNION SELECT file_id FROM components WHERE file_id IS NOT NULL \
-                 UNION SELECT file_id FROM migrations WHERE file_id IS NOT NULL \
-                 UNION SELECT file_id FROM orm_models WHERE file_id IS NOT NULL \
-                 UNION SELECT file_id FROM rn_screens WHERE file_id IS NOT NULL \
-                 UNION SELECT file_id FROM orm_associations WHERE file_id IS NOT NULL",
+                "SELECT DISTINCT file_id FROM orm_associations WHERE file_id IS NOT NULL ORDER BY file_id",
             )
             .map_err(TraceError::db)?;
         let rows = stmt
             .query_map([], |row| row.get::<_, i64>(0))
             .map_err(TraceError::db)?;
         for row in rows {
-            scratch.entity_files.insert(row.map_err(TraceError::db)?);
+            let fid = row.map_err(TraceError::db)?;
+            if file_ids.contains(&fid) {
+                out.entry(fid).or_default().associations = true;
+            }
+        }
+    } else {
+        for chunk in ids.chunks(LOOKUP_CHUNK) {
+            let placeholders = vec!["?"; chunk.len()].join(",");
+            let sql = format!(
+                "SELECT DISTINCT file_id FROM orm_associations WHERE file_id IN ({placeholders}) ORDER BY file_id"
+            );
+            let mut stmt = conn.prepare_cached(&sql).map_err(TraceError::db)?;
+            let rows = stmt
+                .query_map(rusqlite::params_from_iter(chunk.iter()), |row| {
+                    row.get::<_, i64>(0)
+                })
+                .map_err(TraceError::db)?;
+            for row in rows {
+                let fid = row.map_err(TraceError::db)?;
+                out.entry(fid).or_default().associations = true;
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Clear one file's integration entity rows using ids preloaded in a single
+/// table scan. Mirrors [`persist::clear_integration_entities`] statement order
+/// and cascade rules, without re-scanning every entity table per file.
+fn clear_preloaded_entities(
+    conn: &rusqlite::Connection,
+    file_id: i64,
+    state: &EntityRows,
+) -> Result<()> {
+    fn delete_nodes_and_rows(
+        conn: &rusqlite::Connection,
+        ids: &[i64],
+        node_type: &str,
+        delete_sql: &str,
+    ) -> Result<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let mut delete_nodes = conn
+            .prepare_cached("DELETE FROM nodes WHERE node_type = ?1 AND ref_id = ?2")
+            .map_err(TraceError::db)?;
+        for id in ids {
+            delete_nodes
+                .execute(rusqlite::params![node_type, id])
+                .map_err(TraceError::db)?;
+        }
+        let mut delete_rows = conn.prepare_cached(delete_sql).map_err(TraceError::db)?;
+        for id in ids {
+            delete_rows.execute([id]).map_err(TraceError::db)?;
+        }
+        Ok(())
+    }
+
+    delete_nodes_and_rows(
+        conn,
+        &state.routes,
+        "route",
+        "DELETE FROM routes WHERE id = ?1",
+    )?;
+    delete_nodes_and_rows(
+        conn,
+        &state.components,
+        "component",
+        "DELETE FROM components WHERE id = ?1",
+    )?;
+    delete_nodes_and_rows(
+        conn,
+        &state.migrations,
+        "migration",
+        "DELETE FROM migrations WHERE id = ?1",
+    )?;
+    if !state.orm_models.is_empty() {
+        let placeholders = vec!["?"; state.orm_models.len()].join(",");
+        let sql = format!(
+            "UPDATE orm_associations SET target_model_id = NULL \
+             WHERE target_model_id IN ({placeholders})"
+        );
+        conn.execute(&sql, rusqlite::params_from_iter(state.orm_models.iter()))
+            .map_err(TraceError::db)?;
+        delete_nodes_and_rows(
+            conn,
+            &state.orm_models,
+            "orm_model",
+            "DELETE FROM orm_models WHERE id = ?1",
+        )?;
+    }
+    delete_nodes_and_rows(
+        conn,
+        &state.rn_screens,
+        "rn_screen",
+        "DELETE FROM rn_screens WHERE id = ?1",
+    )?;
+    if state.associations {
+        conn.prepare_cached("DELETE FROM orm_associations WHERE file_id = ?1")
+            .map_err(TraceError::db)?
+            .execute([file_id])
+            .map_err(TraceError::db)?;
+    }
+    Ok(())
+}
+
+fn clear_pending_file_edges(conn: &rusqlite::Connection, paths: &[&str]) -> Result<usize> {
+    if paths.is_empty() {
+        return Ok(0);
+    }
+    let has_edges: i64 = conn
+        .query_row("SELECT EXISTS(SELECT 1 FROM edges)", [], |row| row.get(0))
+        .map_err(TraceError::db)?;
+    if has_edges == 0 {
+        return Ok(0);
+    }
+    let mut deleted = 0usize;
+    for chunk in paths.chunks(EDGE_CLEAR_CHUNK) {
+        let placeholders = vec!["?"; chunk.len()].join(",");
+        let sql = format!(
+            "DELETE FROM edges WHERE source_node_id IN ( \
+               SELECT n.id FROM nodes n JOIN files f ON f.id = n.ref_id \
+               WHERE n.node_type = 'file' AND f.path IN ({placeholders}))"
+        );
+        let mut stmt = conn.prepare_cached(&sql).map_err(TraceError::db)?;
+        deleted += stmt
+            .execute(rusqlite::params_from_iter(chunk.iter().copied()))
+            .map_err(TraceError::db)?;
+    }
+    Ok(deleted)
+}
+
+fn resolve_calls_for_file<'a>(
+    file: &'a PendingFile,
+    symbol_refs: &'a [SymbolEntry],
+    name_index: &HashMap<&str, usize>,
+    buckets: &[Vec<usize>],
+) -> Vec<(&'a str, &'a str, &'static str)> {
+    if file.calls.is_empty() || symbol_refs.is_empty() {
+        return Vec::new();
+    }
+    let mut file_prefix = String::with_capacity(file.path.len() + 2);
+    file_prefix.push_str(&file.path);
+    file_prefix.push_str("::");
+    let mut out = Vec::new();
+    for call in &file.calls {
+        let Some(caller_idx) = call.caller_index else {
+            continue;
+        };
+        let Some(caller) = file.symbols.get(caller_idx) else {
+            continue;
+        };
+        let Some(&slot) = name_index.get(call.callee.as_str()) else {
+            continue;
+        };
+        let candidates = &buckets[slot];
+        let pos = candidates
+            .partition_point(|&index| symbol_refs[index].symbol_id.as_str() < file_prefix.as_str());
+        let same_file = candidates.get(pos).copied().filter(|&index| {
+            symbol_refs[index]
+                .symbol_id
+                .starts_with(file_prefix.as_str())
+        });
+        let (target_index, tier) = if let Some(index) = same_file {
+            (index, "ast_resolved")
+        } else if candidates.len() == 1 {
+            (candidates[0], "ast_inferred")
+        } else {
+            continue;
+        };
+        let target = symbol_refs[target_index].symbol_id.as_str();
+        if target == caller.symbol_id.as_str() {
+            continue;
+        }
+        out.push((caller.symbol_id.as_str(), target, tier));
+    }
+    out
+}
+
+fn resolve_imports_for_file(
+    file: &PendingFile,
+    resolvers: &resolvers::ResolverContext<'_>,
+) -> Vec<String> {
+    if file.imports.is_empty() {
+        return Vec::new();
+    }
+    let language = file.language.map(|language| language.as_str());
+    let mut out = Vec::new();
+    for import in &file.imports {
+        let Some(target) = resolvers.resolve_import(&file.path, language, &import.specifier) else {
+            continue;
+        };
+        if target == file.path {
+            continue;
+        }
+        out.push(target);
+    }
+    out
+}
+
+struct FileResolved<'a> {
+    calls: Vec<(&'a str, &'a str, &'static str)>,
+    imports: Vec<String>,
+}
+
+struct EdgeWriteStmts<'conn> {
+    conn: &'conn rusqlite::Connection,
+    symbol_row: rusqlite::CachedStatement<'conn>,
+    file_row: rusqlite::CachedStatement<'conn>,
+    insert_node: rusqlite::CachedStatement<'conn>,
+    select_node: rusqlite::CachedStatement<'conn>,
+    edge_type_select: rusqlite::CachedStatement<'conn>,
+    edge_type_insert: rusqlite::CachedStatement<'conn>,
+}
+
+impl<'conn> EdgeWriteStmts<'conn> {
+    fn new(conn: &'conn rusqlite::Connection) -> Result<Self> {
+        let prep = |sql: &str| conn.prepare_cached(sql).map_err(TraceError::db);
+        Ok(Self {
+            conn,
+            symbol_row: prep(
+                "SELECT s.id, n.id FROM symbols s \
+                 LEFT JOIN nodes n ON n.node_type = 'symbol' AND n.ref_id = s.id \
+                 WHERE s.symbol_id = ?1 LIMIT 1",
+            )?,
+            file_row: prep(
+                "SELECT f.id, n.id FROM files f \
+                 LEFT JOIN nodes n ON n.node_type = 'file' AND n.ref_id = f.id \
+                 WHERE f.path = ?1 LIMIT 1",
+            )?,
+            insert_node: prep("INSERT OR IGNORE INTO nodes (node_type, ref_id) VALUES (?1, ?2)")?,
+            select_node: prep("SELECT id FROM nodes WHERE node_type = ?1 AND ref_id = ?2")?,
+            edge_type_select: prep("SELECT id FROM edge_types WHERE name = ?1")?,
+            edge_type_insert: prep(
+                "INSERT OR IGNORE INTO edge_types (name, category, directed, description) \
+                 VALUES (?1, 'core', 1, NULL)",
+            )?,
+        })
+    }
+
+    fn ensure_node(&mut self, node_type: &str, ref_id: i64) -> Result<i64> {
+        let changed = self
+            .insert_node
+            .execute(rusqlite::params![node_type, ref_id])
+            .map_err(TraceError::db)?;
+        if changed > 0 {
+            return Ok(self.conn.last_insert_rowid());
+        }
+        self.select_node
+            .query_row(rusqlite::params![node_type, ref_id], |row| row.get(0))
+            .map_err(TraceError::db)
+    }
+
+    fn resolve_node<'e, FS, FF>(
+        &mut self,
+        node: &'e NodeRef,
+        lookup_symbol: &FS,
+        lookup_file: &FF,
+        symbol_cache: &mut HashMap<&'e str, i64>,
+        file_cache: &mut HashMap<&'e str, i64>,
+    ) -> Result<i64>
+    where
+        FS: Fn(&str) -> Option<i64>,
+        FF: Fn(&str) -> Option<i64>,
+    {
+        match node {
+            NodeRef::Symbol(symbol_id) => {
+                let key = symbol_id.as_str();
+                if let Some(id) = lookup_symbol(key) {
+                    return Ok(id);
+                }
+                if let Some(id) = symbol_cache.get(key) {
+                    return Ok(*id);
+                }
+                let row: Option<(i64, Option<i64>)> = self
+                    .symbol_row
+                    .query_row([key], |row| Ok((row.get(0)?, row.get(1)?)))
+                    .optional()
+                    .map_err(TraceError::db)?;
+                let (ref_id, existing) =
+                    row.ok_or_else(|| TraceError::NotFound(format!("symbol {symbol_id}")))?;
+                let id = match existing {
+                    Some(id) => id,
+                    None => self.ensure_node("symbol", ref_id)?,
+                };
+                symbol_cache.insert(key, id);
+                Ok(id)
+            }
+            NodeRef::File(path) => {
+                let key = path.as_str();
+                if let Some(id) = lookup_file(key) {
+                    return Ok(id);
+                }
+                if let Some(id) = file_cache.get(key) {
+                    return Ok(*id);
+                }
+                let row: Option<(i64, Option<i64>)> = self
+                    .file_row
+                    .query_row([key], |row| Ok((row.get(0)?, row.get(1)?)))
+                    .optional()
+                    .map_err(TraceError::db)?;
+                let (ref_id, existing) =
+                    row.ok_or_else(|| TraceError::NotFound(format!("file {path}")))?;
+                let id = match existing {
+                    Some(id) => id,
+                    None => self.ensure_node("file", ref_id)?,
+                };
+                file_cache.insert(key, id);
+                Ok(id)
+            }
         }
     }
 
-    let (ts_config, php_resolver, go_resolver) = resolvers::load_project_resolvers(root);
+    fn edge_type_id<'e>(
+        &mut self,
+        name: &'e str,
+        cache: &mut HashMap<&'e str, i64>,
+    ) -> Result<i64> {
+        if let Some(id) = cache.get(name) {
+            return Ok(*id);
+        }
+        let existing: Option<i64> = self
+            .edge_type_select
+            .query_row([name], |row| row.get(0))
+            .optional()
+            .map_err(TraceError::db)?;
+        let id = match existing {
+            Some(id) => id,
+            None => {
+                self.edge_type_insert
+                    .execute([name])
+                    .map_err(TraceError::db)?;
+                self.edge_type_select
+                    .query_row([name], |row| row.get(0))
+                    .map_err(TraceError::db)?
+            }
+        };
+        cache.insert(name, id);
+        Ok(id)
+    }
+}
 
-    let has_integrations = pending.iter().any(|f| !f.integrations.is_empty());
-    let has_integration_edges = pending
+fn edge_insert_sql(rows: usize) -> String {
+    let mut sql = String::from(
+        "INSERT OR IGNORE INTO edges (source_node_id, target_node_id, edge_type_id, \
+         resolved, metadata, is_cross_ws, resolution_tier, confidence) VALUES ",
+    );
+    for row in 0..rows {
+        if row > 0 {
+            sql.push(',');
+        }
+        sql.push_str("(?,?,?,1,?,0,?,?)");
+    }
+    sql
+}
+
+/// Batched edge insert: resolves node/type ids through snapshots built once for
+/// the resolve pass and inserts rows in multi-row `INSERT OR IGNORE` chunks in
+/// the same input order as `Store::insert_edges`, preserving ids and counts.
+fn insert_edges_batched<FS, FF>(
+    store: &Store,
+    edges: &[EdgeSpec],
+    lookup_symbol: FS,
+    lookup_file: FF,
+) -> Result<usize>
+where
+    FS: Fn(&str) -> Option<i64>,
+    FF: Fn(&str) -> Option<i64>,
+{
+    if edges.is_empty() {
+        return Ok(0);
+    }
+    struct ResolvedEdge<'e> {
+        source: i64,
+        target: i64,
+        edge_type: i64,
+        metadata: Option<&'e str>,
+        tier: &'e str,
+        confidence: f64,
+    }
+    let inserted = store.with_transaction(|s| {
+        let conn = s.connection();
+        let mut stmts = EdgeWriteStmts::new(conn)?;
+        let mut symbol_cache: HashMap<&str, i64> = HashMap::new();
+        let mut file_cache: HashMap<&str, i64> = HashMap::new();
+        let mut type_cache: HashMap<&str, i64> = HashMap::new();
+        let mut rows: Vec<ResolvedEdge<'_>> = Vec::with_capacity(edges.len());
+        for edge in edges {
+            let source = stmts.resolve_node(
+                &edge.source,
+                &lookup_symbol,
+                &lookup_file,
+                &mut symbol_cache,
+                &mut file_cache,
+            )?;
+            let target = stmts.resolve_node(
+                &edge.target,
+                &lookup_symbol,
+                &lookup_file,
+                &mut symbol_cache,
+                &mut file_cache,
+            )?;
+            let edge_type = stmts.edge_type_id(edge.edge_type.as_str(), &mut type_cache)?;
+            rows.push(ResolvedEdge {
+                source,
+                target,
+                edge_type,
+                metadata: edge.metadata.as_deref(),
+                tier: edge.resolution_tier.as_str(),
+                confidence: edge.confidence.unwrap_or(0.95),
+            });
+        }
+        let mut inserted = 0usize;
+        for chunk in rows.chunks(EDGE_INSERT_ROWS) {
+            let sql = edge_insert_sql(chunk.len());
+            let mut stmt = conn.prepare_cached(&sql).map_err(TraceError::db)?;
+            let mut params: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(chunk.len() * 6);
+            for row in chunk {
+                params.push(&row.source);
+                params.push(&row.target);
+                params.push(&row.edge_type);
+                params.push(&row.metadata);
+                params.push(&row.tier);
+                params.push(&row.confidence);
+            }
+            inserted += stmt.execute(params.as_slice()).map_err(TraceError::db)?;
+        }
+        Ok(inserted)
+    })?;
+    if inserted > 0 {
+        store.invalidate_pagerank_cache();
+    }
+    Ok(inserted)
+}
+
+fn resolve_edges_with_scratch(
+    store: &Store,
+    pending: &[PendingFile],
+    root: &Path,
+    threads: usize,
+    scratch: &mut ResolveScratch,
+) -> Result<ResolveOutcome> {
+    if pending.is_empty() {
+        return Ok(ResolveOutcome::default());
+    }
+    let conn = store.connection();
+
+    for bucket in scratch.buckets.iter_mut() {
+        bucket.clear();
+    }
+    scratch.file_paths.clear();
+    scratch.edges.clear();
+
+    // Symbol/name index built once per resolve pass. Only callee names present
+    // in this pending batch are loaded for small batches; all symbols load for
+    // large batches where a full scan is cheaper than many indexed IN probes.
+    let symbol_entries = load_symbol_entries(conn, pending)?;
+    let mut name_index: HashMap<&str, usize> = HashMap::with_capacity(symbol_entries.len());
+    let mut used_buckets = 0usize;
+    for (index, entry) in symbol_entries.iter().enumerate() {
+        match name_index.entry(entry.name.as_str()) {
+            std::collections::hash_map::Entry::Occupied(occupied) => {
+                scratch.buckets[*occupied.get()].push(index);
+            }
+            std::collections::hash_map::Entry::Vacant(vacant) => {
+                let slot = used_buckets;
+                used_buckets += 1;
+                if slot == scratch.buckets.len() {
+                    scratch.buckets.push(Vec::new());
+                }
+                scratch.buckets[slot].push(index);
+                vacant.insert(slot);
+            }
+        }
+    }
+    for bucket in &mut scratch.buckets[..used_buckets] {
+        if bucket.len() > 1 {
+            bucket.sort_unstable_by(|a, b| {
+                symbol_entries[*a]
+                    .symbol_id
+                    .cmp(&symbol_entries[*b].symbol_id)
+            });
+        }
+    }
+    let mut symbol_nodes: HashMap<&str, Option<i64>> = HashMap::with_capacity(symbol_entries.len());
+    for entry in &symbol_entries {
+        symbol_nodes.insert(entry.symbol_id.as_str(), entry.node_id);
+    }
+
+    let has_imports = pending.iter().any(|file| !file.imports.is_empty());
+    let has_integrations = pending.iter().any(|file| !file.integrations.is_empty());
+    let has_integration_edges = pending.iter().any(|file| {
+        file.integrations
+            .iter()
+            .any(|output| !output.edges.is_empty())
+    });
+    let needs_all_file_paths = has_imports || has_integration_edges;
+
+    // File metadata: for import/integration resolution every indexed path is
+    // needed; for single-file/incremental batches without imports only the
+    // pending paths are queried (no full `files` scan + FileRow decode).
+    let file_entries = if needs_all_file_paths {
+        load_file_entries(conn, None)?
+    } else {
+        let mut paths: Vec<&str> = pending.iter().map(|file| file.path.as_str()).collect();
+        paths.sort_unstable();
+        paths.dedup();
+        load_file_entries(conn, Some(&paths))?
+    };
+    let mut file_lookup: HashMap<&str, (i64, Option<&str>)> =
+        HashMap::with_capacity(file_entries.len());
+    let mut file_nodes: HashMap<&str, Option<i64>> = HashMap::with_capacity(file_entries.len());
+    if needs_all_file_paths {
+        scratch.file_paths.reserve(file_entries.len());
+        for entry in &file_entries {
+            scratch.file_paths.insert(entry.path.clone());
+        }
+    }
+    for entry in &file_entries {
+        file_lookup.insert(
+            entry.path.as_str(),
+            (entry.id, entry.framework_role.as_deref()),
+        );
+        file_nodes.insert(entry.path.as_str(), entry.node_id);
+    }
+
+    // Preload existing entity rows for pending files in one scan per table.
+    let mut pending_file_ids: HashSet<i64> = HashSet::new();
+    for file in pending {
+        if let Some(&(file_id, _)) = file_lookup.get(file.path.as_str()) {
+            pending_file_ids.insert(file_id);
+        }
+    }
+    let mut preloaded_entities = load_preloaded_entities(conn, &pending_file_ids)?;
+    let mut entity_files: HashSet<i64> = preloaded_entities.keys().copied().collect();
+
+    let resolver_configs = if has_imports {
+        Some(resolvers::load_project_resolvers(root))
+    } else {
+        None
+    };
+
+    // Resolve all call/import edges before touching the DB. Per-file work is
+    // independent and pure, so large pending batches fan out over rayon; the
+    // caller thread then applies global dedupe and edge ordering in pending
+    // order, producing the exact same edge sequence as the serial path.
+    let work_items: usize = pending
         .iter()
-        .any(|f| f.integrations.iter().any(|o| !o.edges.is_empty()));
+        .map(|file| file.calls.len() + file.imports.len())
+        .sum();
+    let parallel = threads > 1 && pending.len() > 1 && work_items >= PARALLEL_RESOLVE_MIN_WORK;
+    let results: Vec<FileResolved<'_>> = if parallel {
+        let pool = shared_thread_pool(threads)?;
+        pool.install(|| {
+            let resolver_context = resolver_configs.as_ref().map(|(ts, php, go)| {
+                resolvers::ResolverContext::new(&scratch.file_paths, ts, php, go)
+            });
+            pending
+                .par_iter()
+                .map(|file| FileResolved {
+                    calls: resolve_calls_for_file(
+                        file,
+                        &symbol_entries,
+                        &name_index,
+                        &scratch.buckets,
+                    ),
+                    imports: resolver_context
+                        .as_ref()
+                        .map_or_else(Vec::new, |context| resolve_imports_for_file(file, context)),
+                })
+                .collect()
+        })
+    } else {
+        let resolver_context = resolver_configs
+            .as_ref()
+            .map(|(ts, php, go)| resolvers::ResolverContext::new(&scratch.file_paths, ts, php, go));
+        pending
+            .iter()
+            .map(|file| FileResolved {
+                calls: resolve_calls_for_file(file, &symbol_entries, &name_index, &scratch.buckets),
+                imports: resolver_context
+                    .as_ref()
+                    .map_or_else(Vec::new, |context| resolve_imports_for_file(file, context)),
+            })
+            .collect()
+    };
 
     let mut calls_attempted = 0usize;
     let mut imports_attempted = 0usize;
     let mut integrations_attempted = 0usize;
-
     let mut seen_calls: HashSet<(&str, &str)> = HashSet::new();
     let mut import_targets: HashMap<&str, HashSet<String>> = HashMap::new();
-
-    for file in pending {
-        // Refresh file-level outgoing edges (imports) for re-indexed files.
-        store.clear_file_outgoing_edges(&file.path)?;
-
-        scratch.file_prefix.clear();
-        scratch.file_prefix.push_str(&file.path);
-        scratch.file_prefix.push_str("::");
-
-        for call in &file.calls {
-            let Some(caller_idx) = call.caller_index else {
-                continue;
-            };
-            let Some(caller) = file.symbols.get(caller_idx) else {
-                continue;
-            };
-            let Some(&slot) = name_index.get(call.callee.as_str()) else {
-                continue;
-            };
-            // Prefer same-file definitions, then a unique global definition.
-            // Short-circuit on the first sorted same-file match instead of
-            // collecting every match into an intermediate Vec.
-            let (target, tier) = {
-                let candidates = &scratch.buckets[slot];
-                let same_file = candidates
-                    .iter()
-                    .map(|&index| symbol_refs[index].0.as_str())
-                    .find(|id| id.starts_with(scratch.file_prefix.as_str()));
-                if let Some(id) = same_file {
-                    (id, "ast_resolved")
-                } else if candidates.len() == 1 {
-                    (symbol_refs[candidates[0]].0.as_str(), "ast_inferred")
-                } else {
-                    continue; // ambiguous across files — left unresolved for later tiers
-                }
-            };
-            if target == caller.symbol_id.as_str() {
-                continue;
-            }
-            if !seen_calls.insert((caller.symbol_id.as_str(), target)) {
+    for (file, resolved) in pending.iter().zip(results) {
+        for (caller, target, tier) in resolved.calls {
+            if !seen_calls.insert((caller, target)) {
                 continue;
             }
             calls_attempted += 1;
-            scratch.edges.push(
-                EdgeSpec::new(
-                    NodeRef::Symbol(caller.symbol_id.clone()),
-                    NodeRef::Symbol(target.to_owned()),
-                    "calls",
-                )
-                .with_tier(tier),
-            );
-        }
-
-        for import in &file.imports {
-            let Some(target) = resolvers::resolve_import(
-                &file.path,
-                file.language.map(|l| l.as_str()),
-                &import.specifier,
-                &scratch.file_paths,
-                &ts_config,
-                &php_resolver,
-                &go_resolver,
-            ) else {
-                continue;
-            };
-            if target == file.path {
-                continue;
+            let mut edge = EdgeSpec::new(
+                NodeRef::Symbol(caller.to_owned()),
+                NodeRef::Symbol(target.to_owned()),
+                "calls",
+            )
+            .with_tier(tier);
+            // Match the `edges_confidence_from_tier` trigger result up front
+            // so ast_inferred rows skip the follow-up UPDATE trigger.
+            if tier == "ast_inferred" {
+                edge.confidence = Some(0.7);
             }
+            scratch.edges.push(edge);
+        }
+        for target in resolved.imports {
             let targets = import_targets.entry(file.path.as_str()).or_default();
             if !targets.insert(target.clone()) {
                 continue;
@@ -1331,33 +2032,54 @@ fn resolve_edges_with_scratch(
                 "imports",
             ));
         }
+    }
 
-        // Framework integration entities (routes/components/ORM) and role.
-        if let Some(&(file_id, current_role)) = file_lookup.get(file.path.as_str()) {
-            if scratch.entity_files.contains(&file_id) {
-                persist::clear_integration_entities(store, file_id)?;
-            }
-            if !file.integrations.is_empty() {
-                let has_new_entities = file.integrations.iter().any(|output| {
-                    !output.routes.is_empty()
-                        || !output.components.is_empty()
-                        || !output.orm_models.is_empty()
-                        || !output.orm_associations.is_empty()
-                });
-                persist::persist_entities(store, file_id, &file.integrations)?;
-                if has_new_entities {
-                    scratch.entity_files.insert(file_id);
+    let mut pending_paths: Vec<&str> = pending.iter().map(|file| file.path.as_str()).collect();
+    pending_paths.sort_unstable();
+    pending_paths.dedup();
+
+    // Edge clearing, entity cleanup/persistence and role updates all share one
+    // transaction (nested persist calls join it), committed before edge insert
+    // so a failed edge insert preserves the same prepared entity state as the
+    // per-file transaction path.
+    let mut cleared_outgoing_edges = 0usize;
+    store.with_transaction(|s| {
+        cleared_outgoing_edges = clear_pending_file_edges(s.connection(), &pending_paths)?;
+        for file in pending {
+            if let Some(&(file_id, current_role)) = file_lookup.get(file.path.as_str()) {
+                if entity_files.contains(&file_id) {
+                    if let Some(state) = preloaded_entities.remove(&file_id) {
+                        clear_preloaded_entities(s.connection(), file_id, &state)?;
+                    } else {
+                        persist::clear_integration_entities(s, file_id)?;
+                    }
+                }
+                if !file.integrations.is_empty() {
+                    let has_new_entities = file.integrations.iter().any(|output| {
+                        !output.routes.is_empty()
+                            || !output.components.is_empty()
+                            || !output.orm_models.is_empty()
+                            || !output.orm_associations.is_empty()
+                    });
+                    persist::persist_entities(s, file_id, &file.integrations)?;
+                    if has_new_entities {
+                        entity_files.insert(file_id);
+                    }
+                }
+                let role = file
+                    .integrations
+                    .iter()
+                    .find_map(|output| output.framework_role.as_deref());
+                if role != current_role {
+                    persist::set_framework_role(s, file_id, role)?;
+                    file_lookup.insert(file.path.as_str(), (file_id, role));
                 }
             }
-            let role = file
-                .integrations
-                .iter()
-                .find_map(|output| output.framework_role.as_deref());
-            if role != current_role {
-                persist::set_framework_role(store, file_id, role)?;
-                file_lookup.insert(file.path.as_str(), (file_id, role));
-            }
         }
+        Ok(())
+    })?;
+    if cleared_outgoing_edges > 0 {
+        store.invalidate_pagerank_cache();
     }
 
     if has_integrations {
@@ -1392,13 +2114,16 @@ fn resolve_edges_with_scratch(
         }
     }
 
-    let inserted = store.insert_edges(&scratch.edges)?;
+    let inserted = insert_edges_batched(
+        store,
+        &scratch.edges,
+        |id| symbol_nodes.get(id).copied().flatten(),
+        |path| file_nodes.get(path).copied().flatten(),
+    )?;
 
     // Release per-project strings while keeping buffer capacities for reuse.
     scratch.edges.clear();
     scratch.file_paths.clear();
-    scratch.entity_files.clear();
-    scratch.file_prefix.clear();
 
     Ok(ResolveOutcome {
         calls_attempted,
@@ -2262,6 +2987,179 @@ mod tests {
             assert_eq!(dump_state(&opt_store), dump_state(&ref_store));
             assert_eq!(dump_state(&opt_store_b), dump_state(&ref_store_b));
         }
+    }
+
+    #[test]
+    fn resolve_edges_parallel_batched_matches_reference() {
+        let tmp = trace_testkit::TempDir::new("resolve-parallel");
+        let root = tmp.path().to_path_buf();
+        std::fs::write(
+            root.join("tsconfig.json"),
+            r#"{"compilerOptions":{"baseUrl":".","paths":{"@/*":["src/*"]}}}"#,
+        )
+        .unwrap();
+        let seed_path = root.join("seed.db");
+        let store = Store::open(&seed_path).unwrap();
+        let mut pending = vec![add_file(
+            &store,
+            "src/shared.ts",
+            Language::TypeScript,
+            vec![sym("src/shared.ts", "shared", "function")],
+            vec![call(Some(0), "shared")],
+            Vec::new(),
+        )];
+        for i in 0..80usize {
+            let path = format!("src/f_{i}.ts");
+            let fn_name = format!("fn_{i}");
+            let next = format!("./f_{}", (i + 1) % 80);
+            pending.push(add_file(
+                &store,
+                &path,
+                Language::TypeScript,
+                vec![
+                    sym(&path, &fn_name, "function"),
+                    sym(&path, "helper", "function"),
+                ],
+                vec![
+                    call(Some(0), "helper"),
+                    call(Some(0), "shared"),
+                    call(Some(1), "fn_0"),
+                ],
+                vec![imp("./shared"), imp("@/shared"), imp(&next)],
+            ));
+        }
+        store
+            .connection()
+            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+            .unwrap();
+        drop(store);
+
+        let clone_dir = root.join("clone");
+        std::fs::create_dir_all(&clone_dir).unwrap();
+        for name in ["ref", "seq", "par"] {
+            std::fs::copy(&seed_path, clone_dir.join(format!("{name}.db"))).unwrap();
+        }
+        let ref_store = Store::open(clone_dir.join("ref.db")).unwrap();
+        let seq_store = Store::open(clone_dir.join("seq.db")).unwrap();
+        let par_store = Store::open(clone_dir.join("par.db")).unwrap();
+
+        let out_ref = reference_resolve_edges(&ref_store, &pending, &root).unwrap();
+        let out_seq = resolve_edges_with_threads(&seq_store, &pending, &root, 1).unwrap();
+        let out_par = resolve_edges_with_threads(&par_store, &pending, &root, 4).unwrap();
+        assert!(
+            out_ref.inserted > EDGE_INSERT_ROWS,
+            "expected multi-chunk batch"
+        );
+        assert_eq!(out_seq, out_ref);
+        assert_eq!(out_par, out_ref);
+        assert_eq!(dump_state(&seq_store), dump_state(&ref_store));
+        assert_eq!(dump_state(&par_store), dump_state(&ref_store));
+
+        // Repeat on stores that already own edges: exercises batched outgoing
+        // edge clearing and duplicate `INSERT OR IGNORE` handling.
+        let out_ref2 = reference_resolve_edges(&ref_store, &pending, &root).unwrap();
+        let out_seq2 = resolve_edges_with_threads(&seq_store, &pending, &root, 1).unwrap();
+        let out_par2 = resolve_edges_with_threads(&par_store, &pending, &root, 4).unwrap();
+        assert_eq!(out_seq2, out_ref2);
+        assert_eq!(out_par2, out_ref2);
+        assert_eq!(dump_state(&seq_store), dump_state(&ref_store));
+        assert_eq!(dump_state(&par_store), dump_state(&ref_store));
+    }
+
+    #[test]
+    fn resolve_edges_preloaded_entity_clear_handles_all_tables() {
+        let tmp = trace_testkit::TempDir::new("resolve-entities-all");
+        let root = tmp.path().to_path_buf();
+        let seed_path = root.join("seed.db");
+        let store = Store::open(&seed_path).unwrap();
+        let pending = vec![add_file(
+            &store,
+            "src/a.ts",
+            Language::TypeScript,
+            vec![sym("src/a.ts", "a", "function")],
+            Vec::new(),
+            Vec::new(),
+        )];
+        let file_id: i64 = store
+            .connection()
+            .query_row("SELECT id FROM files WHERE path = 'src/a.ts'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        {
+            let conn = store.connection();
+            for sql in [
+                "INSERT INTO routes (method, uri, file_id) VALUES ('GET', '/a', ?1)",
+                "INSERT INTO components (file_id, name, kind, framework) VALUES (?1, 'A', 'component', 'vue')",
+                "INSERT INTO migrations (file_id, table_name, operation) VALUES (?1, 'users', 'create')",
+                "INSERT INTO orm_models (file_id, name, orm) VALUES (?1, 'User', 'typeorm')",
+                "INSERT INTO rn_screens (file_id, name) VALUES (?1, 'AScreen')",
+            ] {
+                conn.execute(sql, [file_id]).unwrap();
+            }
+            let model_id: i64 = conn
+                .query_row(
+                    "SELECT id FROM orm_models WHERE file_id = ?1",
+                    [file_id],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            conn.execute(
+                "INSERT INTO orm_associations \
+                 (source_model_id, target_model_id, target_model_name, kind, file_id, line) \
+                 VALUES (?1, ?1, 'Self', 'many-to-one', ?2, 3)",
+                rusqlite::params![model_id, file_id],
+            )
+            .unwrap();
+            // An association owned by a non-pending file targeting the model:
+            // clearing the model must null its target_model_id, as in persist.
+            conn.execute(
+                "INSERT INTO files (path, indexed_at) VALUES ('src/other.ts', datetime('now'))",
+                [],
+            )
+            .unwrap();
+            let other_id: i64 = conn.last_insert_rowid();
+            conn.execute(
+                "INSERT INTO orm_associations \
+                 (source_model_id, target_model_id, target_model_name, kind, file_id, line) \
+                 VALUES (?1, ?1, 'Other', 'many-to-one', ?2, 4)",
+                rusqlite::params![model_id, other_id],
+            )
+            .unwrap();
+        }
+        store
+            .connection()
+            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+            .unwrap();
+        drop(store);
+
+        let clone_dir = root.join("clone");
+        std::fs::create_dir_all(&clone_dir).unwrap();
+        let ref_path = clone_dir.join("ref.db");
+        let opt_path = clone_dir.join("opt.db");
+        std::fs::copy(&seed_path, &ref_path).unwrap();
+        std::fs::copy(&seed_path, &opt_path).unwrap();
+        let ref_store = Store::open(ref_path).unwrap();
+        let opt_store = Store::open(opt_path).unwrap();
+
+        let out_ref = reference_resolve_edges(&ref_store, &pending, &root).unwrap();
+        let out_opt = resolve_edges(&opt_store, &pending, &root).unwrap();
+        assert_eq!(out_opt, out_ref);
+        assert_eq!(dump_state(&opt_store), dump_state(&ref_store));
+    }
+
+    #[test]
+    fn resolve_edges_empty_pending_is_noop() {
+        let tmp = trace_testkit::TempDir::new("resolve-empty");
+        let root = tmp.path().to_path_buf();
+        let store = Store::open(root.join("empty.db")).unwrap();
+        let outcome = resolve_edges(&store, &[], &root).unwrap();
+        assert_eq!(outcome, ResolveOutcome::default());
+        let edges: i64 = store
+            .connection()
+            .query_row("SELECT COUNT(*) FROM edges", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(edges, 0);
     }
 
     #[test]
