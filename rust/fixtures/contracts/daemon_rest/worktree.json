@@ -1,0 +1,52 @@
+{
+  "schema": "trace-mcp.daemon-rest-goldens.v1",
+  "family": "worktree",
+  "requests": [
+    {
+      "id": "worktree.delta.main_checkout",
+      "family": "worktree",
+      "route": "GET /api/projects/worktree",
+      "request": {
+        "method": "GET",
+        "path": "/api/projects/worktree",
+        "query": {
+          "project": "{{PROJECT_ROOT}}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "is_linked_worktree": false
+        }
+      }
+    },
+    {
+      "id": "worktree.drop.main_checkout",
+      "family": "worktree",
+      "route": "DELETE /api/projects/worktree",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/projects/worktree",
+        "query": {
+          "project": "{{PROJECT_ROOT}}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "dropped": 0
+        }
+      }
+    }
+  ]
+}

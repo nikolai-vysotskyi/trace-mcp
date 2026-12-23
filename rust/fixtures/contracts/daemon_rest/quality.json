@@ -1,0 +1,148 @@
+{
+  "schema": "trace-mcp.daemon-rest-goldens.v1",
+  "family": "quality",
+  "requests": [
+    {
+      "id": "quality.overview",
+      "family": "quality",
+      "route": "GET /api/projects/quality",
+      "request": {
+        "method": "GET",
+        "path": "/api/projects/quality",
+        "query": {
+          "project": "{{PROJECT_ROOT}}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities",
+          "cache-control": "no-store"
+        },
+        "json": {
+          "project": "<PROJECT_ROOT>",
+          "generated_at": "<TIMESTAMP>",
+          "window_ms": 86400000,
+          "window_end": "<TIMESTAMP>",
+          "recording_since": "<TIMESTAMP>",
+          "activity": {
+            "total_calls": 3,
+            "task_runs": 0,
+            "context_runs": 0,
+            "error_calls": 0,
+            "error_rate": 0,
+            "context_share_pct": 0
+          },
+          "recent_runs": [],
+          "routing": [
+            {
+              "tool": "search",
+              "family": "retrieval",
+              "calls": 2,
+              "share_pct": 66.7,
+              "avg_latency_ms": 9,
+              "error_count": 0
+            },
+            {
+              "tool": "find_usages",
+              "family": "retrieval",
+              "calls": 1,
+              "share_pct": 33.3,
+              "avg_latency_ms": 10,
+              "error_count": 0
+            }
+          ],
+          "families": [
+            {
+              "family": "task",
+              "calls": 0,
+              "share_pct": 0
+            },
+            {
+              "family": "context",
+              "calls": 0,
+              "share_pct": 0
+            },
+            {
+              "family": "retrieval",
+              "calls": 3,
+              "share_pct": 100
+            },
+            {
+              "family": "other",
+              "calls": 0,
+              "share_pct": 0
+            }
+          ],
+          "savings": {
+            "available": true,
+            "enough_data": false,
+            "calls": 0,
+            "tokens_saved": 0,
+            "reduction_pct": 0,
+            "usd_saved": 0,
+            "price_model": "claude-opus-5-5",
+            "price_per_mtok_usd": 4,
+            "model_source": "reference",
+            "redirect_active": false,
+            "min_measured_calls": 25,
+            "since": null
+          },
+          "evidence": {
+            "evidence_runs": 0,
+            "evidence_rate": null,
+            "zero_result_runs": 0,
+            "error_runs": 0,
+            "avg_sources_per_run": null,
+            "avg_result_tokens": null,
+            "context_success_rate": null
+          },
+          "quality": {
+            "files": 1,
+            "symbols": 4,
+            "edges": 4,
+            "last_indexed": "<TIMESTAMP>",
+            "edge_confidence": 0.95,
+            "resolution_tiers": [
+              {
+                "tier": "ast_resolved",
+                "edges": 4,
+                "share_pct": 100
+              }
+            ],
+            "complexity_hotspots": 0,
+            "truncated": null
+          },
+          "freshness": {
+            "last_indexed": "<TIMESTAMP>",
+            "age_ms": "<NUMBER>",
+            "stale_after_ms": 86400000,
+            "index_age_stale": false,
+            "index_head_sha": null,
+            "current_head_sha": null,
+            "repo_is_stale": null
+          },
+          "alerts": [
+            {
+              "code": "no_context_runs",
+              "severity": "info",
+              "value": 3
+            },
+            {
+              "code": "redirect_inactive",
+              "severity": "info"
+            },
+            {
+              "code": "savings_insufficient",
+              "severity": "info",
+              "value": 0,
+              "threshold": 25
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

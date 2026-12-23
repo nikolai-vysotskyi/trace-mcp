@@ -1,0 +1,579 @@
+{
+  "schema": "trace-mcp.daemon-rest-goldens.v1",
+  "family": "core",
+  "requests": [
+    {
+      "id": "core.options.preflight",
+      "family": "core",
+      "route": "OPTIONS *",
+      "request": {
+        "method": "OPTIONS",
+        "path": "/api/projects",
+        "headers": {
+          "Origin": "http://localhost:4180",
+          "Access-Control-Request-Method": "GET"
+        }
+      },
+      "expect": {
+        "status": 204,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities",
+          "access-control-allow-methods": "GET, POST, DELETE, OPTIONS",
+          "access-control-allow-headers": "Content-Type"
+        }
+      }
+    },
+    {
+      "id": "core.health",
+      "family": "core",
+      "route": "GET /health",
+      "request": {
+        "method": "GET",
+        "path": "/health"
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "status": "ok",
+          "transport": "http",
+          "version": "3.48.1",
+          "uptime": "<NUMBER>",
+          "pid": "<NUMBER>",
+          "projects": [
+            {
+              "root": "<PROJECT_ROOT>",
+              "status": "ready",
+              "resident": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "core.projects.list.initial",
+      "family": "core",
+      "route": "GET /api/projects",
+      "request": {
+        "method": "GET",
+        "path": "/api/projects"
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "projects": [
+            {
+              "root": "<PROJECT_ROOT>",
+              "status": "ready",
+              "resident": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "core.mcp.get.probe",
+      "family": "core",
+      "route": "GET /mcp",
+      "request": {
+        "method": "GET",
+        "path": "/mcp"
+      },
+      "expect": {
+        "status": 404,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "jsonrpc": "2.0",
+          "error": {
+            "code": -32000,
+            "message": "Session expired, reinitialize required"
+          },
+          "id": null
+        }
+      },
+      "note": "Probe without a session id: protocol error shape; full MCP parity is covered by golden wire replay."
+    },
+    {
+      "id": "core.mcp.post.probe",
+      "family": "core",
+      "route": "POST /mcp",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {}
+      },
+      "expect": {
+        "status": 404,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "jsonrpc": "2.0",
+          "error": {
+            "code": -32000,
+            "message": "Session expired, reinitialize required"
+          },
+          "id": null
+        }
+      },
+      "note": "Probe with a non-initialize body: protocol error shape."
+    },
+    {
+      "id": "core.mcp.delete.probe",
+      "family": "core",
+      "route": "DELETE /mcp",
+      "request": {
+        "method": "DELETE",
+        "path": "/mcp"
+      },
+      "expect": {
+        "status": 404,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "jsonrpc": "2.0",
+          "error": {
+            "code": -32000,
+            "message": "Session expired, reinitialize required"
+          },
+          "id": null
+        }
+      },
+      "note": "Probe without a session id: protocol error shape."
+    },
+    {
+      "id": "core.events.initial_snapshot",
+      "family": "core",
+      "route": "GET /api/events",
+      "request": {
+        "method": "GET",
+        "path": "/api/events"
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "text/event-stream",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities",
+          "cache-control": "no-cache"
+        },
+        "sse": [
+          {
+            "type": "project_status",
+            "project": "<PROJECT_ROOT>",
+            "status": "ready",
+            "progress": {
+              "indexing": {
+                "phase": "completed",
+                "processed": 1,
+                "total": 1,
+                "startedAt": "<TIMESTAMP>",
+                "completedAt": "<TIMESTAMP>",
+                "scope": "full",
+                "percentage": 100,
+                "elapsedMs": "<NUMBER>"
+              },
+              "summarization": {
+                "phase": "idle",
+                "processed": 0,
+                "total": 0,
+                "startedAt": 0,
+                "completedAt": 0,
+                "percentage": null,
+                "elapsedMs": "<NUMBER>"
+              },
+              "embedding": {
+                "phase": "idle",
+                "processed": 0,
+                "total": 0,
+                "startedAt": 0,
+                "completedAt": 0,
+                "percentage": null,
+                "elapsedMs": "<NUMBER>"
+              }
+            }
+          }
+        ]
+      },
+      "note": "Captures the initial project_status snapshot events only; the stream stays open."
+    },
+    {
+      "id": "core.clients.list.empty",
+      "family": "core",
+      "route": "GET /api/clients",
+      "request": {
+        "method": "GET",
+        "path": "/api/clients"
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "clients": []
+        }
+      }
+    },
+    {
+      "id": "core.clients.create",
+      "family": "core",
+      "route": "POST /api/clients",
+      "request": {
+        "method": "POST",
+        "path": "/api/clients",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "capture-client-1",
+          "project": "{{PROJECT_ROOT}}",
+          "transport": "http",
+          "name": "Capture Client"
+        }
+      },
+      "expect": {
+        "status": 201,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "status": "registered"
+        }
+      }
+    },
+    {
+      "id": "core.clients.list.after_create",
+      "family": "core",
+      "route": "GET /api/clients",
+      "request": {
+        "method": "GET",
+        "path": "/api/clients"
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "clients": [
+            {
+              "id": "capture-client-1",
+              "name": "Capture Client",
+              "project": "<PROJECT_ROOT>",
+              "transport": "http",
+              "connectedAt": "<TIMESTAMP>",
+              "lastSeen": "<TIMESTAMP>"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "core.clients.update",
+      "family": "core",
+      "route": "PATCH /api/clients",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/clients",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "capture-client-1",
+          "name": "Renamed Capture Client"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "status": "updated"
+        }
+      }
+    },
+    {
+      "id": "core.clients.list.after_update",
+      "family": "core",
+      "route": "GET /api/clients",
+      "request": {
+        "method": "GET",
+        "path": "/api/clients"
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "clients": [
+            {
+              "id": "capture-client-1",
+              "name": "Renamed Capture Client",
+              "project": "<PROJECT_ROOT>",
+              "transport": "http",
+              "connectedAt": "<TIMESTAMP>",
+              "lastSeen": "<TIMESTAMP>"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "core.clients.delete",
+      "family": "core",
+      "route": "DELETE /api/clients",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/clients",
+        "query": {
+          "id": "capture-client-1"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "status": "removed"
+        }
+      }
+    },
+    {
+      "id": "core.clients.list.after_delete",
+      "family": "core",
+      "route": "GET /api/clients",
+      "request": {
+        "method": "GET",
+        "path": "/api/clients"
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "clients": []
+        }
+      }
+    },
+    {
+      "id": "core.projects.add.second",
+      "family": "core",
+      "route": "POST /api/projects",
+      "request": {
+        "method": "POST",
+        "path": "/api/projects",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "root": "{{SECOND_PROJECT_ROOT}}"
+        }
+      },
+      "expect": {
+        "status": 201,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "status": "added",
+          "project": "<SECOND_PROJECT_ROOT>"
+        }
+      }
+    },
+    {
+      "id": "core.projects.list.two",
+      "family": "core",
+      "route": "GET /api/projects",
+      "request": {
+        "method": "GET",
+        "path": "/api/projects"
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "projects": [
+            {
+              "root": "<PROJECT_ROOT>",
+              "status": "ready",
+              "resident": true
+            },
+            {
+              "root": "<SECOND_PROJECT_ROOT>",
+              "status": "ready",
+              "resident": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "core.projects.remove.second",
+      "family": "core",
+      "route": "DELETE /api/projects",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/projects",
+        "query": {
+          "project": "{{SECOND_PROJECT_ROOT}}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "status": "removed",
+          "project": "<SECOND_PROJECT_ROOT>",
+          "deletedFiles": 2,
+          "keptFiles": 0,
+          "kept": [],
+          "freedBytes": "<NUMBER>",
+          "topology": {
+            "subprojects": 1,
+            "services": 1
+          },
+          "decisions": {
+            "decisions": 0,
+            "chunks": 0,
+            "clusters": 0,
+            "memos": 0
+          },
+          "failures": [],
+          "watcherUnsubscribed": true
+        }
+      }
+    },
+    {
+      "id": "core.projects.list.after_remove",
+      "family": "core",
+      "route": "GET /api/projects",
+      "request": {
+        "method": "GET",
+        "path": "/api/projects"
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "projects": [
+            {
+              "root": "<PROJECT_ROOT>",
+              "status": "ready",
+              "resident": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "core.reindex_file.queued",
+      "family": "core",
+      "route": "POST /api/projects/reindex-file",
+      "request": {
+        "method": "POST",
+        "path": "/api/projects/reindex-file",
+        "query": {
+          "project": "{{PROJECT_ROOT}}"
+        },
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "project": "{{PROJECT_ROOT}}",
+          "path": "src/app.ts"
+        }
+      },
+      "expect": {
+        "status": 202,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "status": "queued",
+          "path": "src/app.ts"
+        }
+      }
+    },
+    {
+      "id": "core.reindex.started",
+      "family": "core",
+      "route": "POST /api/projects/reindex",
+      "request": {
+        "method": "POST",
+        "path": "/api/projects/reindex",
+        "query": {
+          "project": "{{PROJECT_ROOT}}"
+        }
+      },
+      "expect": {
+        "status": 202,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "status": "reindex_started",
+          "project": "<PROJECT_ROOT>"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,164 @@
+{
+  "schema": "trace-mcp.daemon-rest-goldens.v1",
+  "family": "subprojects-services",
+  "requests": [
+    {
+      "id": "subprojects.list.initial",
+      "family": "subprojects-services",
+      "route": "GET /api/projects/subprojects",
+      "request": {
+        "method": "GET",
+        "path": "/api/projects/subprojects",
+        "query": {
+          "project": "{{PROJECT_ROOT}}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "repos": [
+            {
+              "name": "repo",
+              "repoRoot": "<PROJECT_ROOT>",
+              "services": 1,
+              "endpoints": 0,
+              "clientCalls": 0,
+              "lastSynced": "<TIMESTAMP>"
+            }
+          ],
+          "services": [
+            {
+              "id": 1,
+              "name": "repo",
+              "repoRoot": "<PROJECT_ROOT>",
+              "serviceType": "monolith",
+              "projectGroup": null,
+              "endpointCount": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "subprojects.add.validation",
+      "family": "subprojects-services",
+      "route": "POST /api/projects/subprojects",
+      "request": {
+        "method": "POST",
+        "path": "/api/projects/subprojects",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {}
+      },
+      "expect": {
+        "status": 400,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "error": "repoPath and project are required"
+        }
+      }
+    },
+    {
+      "id": "subprojects.remove.missing",
+      "family": "subprojects-services",
+      "route": "DELETE /api/projects/subprojects",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/projects/subprojects",
+        "query": {
+          "name": "missing-subproject"
+        }
+      },
+      "expect": {
+        "status": 404,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "error": "Subproject 'missing-subproject' not found"
+        }
+      }
+    },
+    {
+      "id": "services.update.group",
+      "family": "subprojects-services",
+      "route": "PATCH /api/projects/services",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/projects/services",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "serviceId": 1,
+          "projectGroup": "core"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "ok": true
+        }
+      }
+    },
+    {
+      "id": "subprojects.list.after_store_init",
+      "family": "subprojects-services",
+      "route": "GET /api/projects/subprojects",
+      "request": {
+        "method": "GET",
+        "path": "/api/projects/subprojects",
+        "query": {
+          "project": "{{PROJECT_ROOT}}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "repos": [
+            {
+              "name": "repo",
+              "repoRoot": "<PROJECT_ROOT>",
+              "services": 1,
+              "endpoints": 0,
+              "clientCalls": 0,
+              "lastSynced": "<TIMESTAMP>"
+            }
+          ],
+          "services": [
+            {
+              "id": 1,
+              "name": "repo",
+              "repoRoot": "<PROJECT_ROOT>",
+              "serviceType": "monolith",
+              "projectGroup": "core",
+              "endpointCount": 0
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

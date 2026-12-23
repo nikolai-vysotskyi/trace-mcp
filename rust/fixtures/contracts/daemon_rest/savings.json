@@ -1,0 +1,103 @@
+{
+  "schema": "trace-mcp.daemon-rest-goldens.v1",
+  "family": "savings",
+  "requests": [
+    {
+      "id": "savings.report",
+      "family": "savings",
+      "route": "GET /api/savings",
+      "request": {
+        "method": "GET",
+        "path": "/api/savings"
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "calls": 0,
+          "unmeasured_calls": 0,
+          "baseline_tokens": 0,
+          "response_tokens": 0,
+          "tokens_saved": 0,
+          "reduction_pct": 0,
+          "usd_saved": 0,
+          "usd_saved_floor": 0,
+          "price_model": "claude-opus-5-5",
+          "price_per_mtok_usd": 4,
+          "model_source": "reference",
+          "since": null,
+          "methodology_url": "https://trace-mcp.com/perf/response-tokens/",
+          "redirect_active": false,
+          "periods": [
+            {
+              "id": "7d",
+              "days": 7,
+              "enough_data": false,
+              "tracked": false,
+              "partial": false,
+              "tracked_from": null,
+              "calls": 0,
+              "baseline_tokens": 0,
+              "response_tokens": 0,
+              "tokens_saved": 0,
+              "reduction_pct": 0,
+              "usd_saved": 0
+            },
+            {
+              "id": "30d",
+              "days": 30,
+              "enough_data": false,
+              "tracked": false,
+              "partial": false,
+              "tracked_from": null,
+              "calls": 0,
+              "baseline_tokens": 0,
+              "response_tokens": 0,
+              "tokens_saved": 0,
+              "reduction_pct": 0,
+              "usd_saved": 0
+            },
+            {
+              "id": "90d",
+              "days": 90,
+              "enough_data": false,
+              "tracked": false,
+              "partial": false,
+              "tracked_from": null,
+              "calls": 0,
+              "baseline_tokens": 0,
+              "response_tokens": 0,
+              "tokens_saved": 0,
+              "reduction_pct": 0,
+              "usd_saved": 0
+            },
+            {
+              "id": "all",
+              "days": null,
+              "enough_data": false,
+              "tracked": true,
+              "partial": false,
+              "tracked_from": null,
+              "calls": 0,
+              "baseline_tokens": 0,
+              "response_tokens": 0,
+              "tokens_saved": 0,
+              "reduction_pct": 0,
+              "usd_saved": 0
+            }
+          ],
+          "daily": [],
+          "daily_since": null,
+          "as_of": "<TIMESTAMP>",
+          "min_measured_calls": 25,
+          "enough_data": false,
+          "reason": "Not enough measured calls yet (0 of 25). Use trace-mcp from your agent for a while and check back."
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,512 @@
+{
+  "schema": "trace-mcp.daemon-rest-goldens.v1",
+  "family": "config",
+  "requests": [
+    {
+      "id": "config.settings.get",
+      "family": "config",
+      "route": "GET /api/settings",
+      "request": {
+        "method": "GET",
+        "path": "/api/settings"
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "settings": {
+            "ai": {
+              "enabled": false,
+              "provider": "onnx",
+              "summarize_on_index": false,
+              "summarize_batch_size": 20,
+              "summarize_kinds": [
+                "class",
+                "function",
+                "method",
+                "interface",
+                "trait",
+                "enum",
+                "type"
+              ],
+              "concurrency": 1
+            },
+            "security": {},
+            "predictive": {
+              "enabled": true,
+              "weights": {
+                "bug": {
+                  "churn": 0.2,
+                  "fix_ratio": 0.2,
+                  "complexity": 0.2,
+                  "coupling": 0.15,
+                  "pagerank": 0.1,
+                  "authors": 0.15
+                },
+                "tech_debt": {
+                  "complexity": 0.3,
+                  "coupling": 0.25,
+                  "test_gap": 0.25,
+                  "churn": 0.2
+                },
+                "change_risk": {
+                  "blast_radius": 0.25,
+                  "complexity": 0.2,
+                  "churn": 0.2,
+                  "test_gap": 0.2,
+                  "coupling": 0.15
+                }
+              },
+              "cache_ttl_minutes": 60,
+              "git_since_days": 180,
+              "module_depth": 2
+            },
+            "intent": {
+              "enabled": false,
+              "auto_classify_on_index": true,
+              "classify_batch_size": 100
+            },
+            "runtime": {
+              "enabled": false,
+              "otlp": {
+                "port": "<NUMBER>",
+                "host": "127.0.0.1",
+                "max_body_bytes": 4194304
+              },
+              "retention": {
+                "max_span_age_days": 7,
+                "max_aggregate_age_days": 90,
+                "prune_interval": 100
+              },
+              "mapping": {
+                "fqn_attributes": ["code.function", "code.namespace", "code.filepath"],
+                "route_patterns": ["^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\\s+(.+)$"]
+              }
+            },
+            "topology": {
+              "enabled": true,
+              "auto_detect": true,
+              "auto_discover": true
+            },
+            "quality_gates": {
+              "enabled": true,
+              "fail_on": "error",
+              "rules": {}
+            },
+            "tools": {
+              "preset": "minimal",
+              "description_verbosity": "full",
+              "instructions_verbosity": "full",
+              "agent_behavior": "off",
+              "meta_fields": true
+            },
+            "ignore": {
+              "directories": [],
+              "patterns": []
+            },
+            "auto_register": {
+              "mode": "always",
+              "exclude": []
+            },
+            "frameworks": {
+              "laravel": {
+                "artisan": {
+                  "enabled": true,
+                  "timeout": 10000
+                },
+                "graceful_degradation": true
+              }
+            },
+            "logging": {
+              "file": false,
+              "path": "~/.trace/run.log",
+              "level": "info",
+              "max_size_mb": 10
+            },
+            "watch": {
+              "enabled": true,
+              "debounceMs": 2000
+            },
+            "projects": {
+              "<PROJECT_ROOT>": {
+                "root": ".",
+                "include": [
+                  "**/*.{ada,adb,ads,ah2,ahk,al,apex,asd,asdf,asm,astro,bash,blade.php,c,cbl,cc,cjs,cl,clj,cljc,cljs,cls,cmake,cob,cobol,comp,cpp,cpy,cs,css,cts,cu,cuh,cxx,d,dart,di,dockerfile,dpk,dpr,edn,ejs,el,elc,elm,erl,ex,exs,f,f03,f08,f90,f95,fnc,for,fpp,frag,frm,fs,fsi,fsx,gd,geom,gleam,glsl,go,gql,gradle,graphql,groovy,gvy,h,h++,hcl,hh,hpp,hrl,hs,htm,html,hxx,inc,ino,itcl,itk,java,jl,js,jsx,kt,kts,lean,less,lhs,lisp,lpr,lsp,lua,luau,m,mag,magma,markdown,mat,md,mdx,mjs,mk,ml,mli,mlx,mm,mt,mts,nb,nim,nimble,nims,nix,pas,pck,pde,php,pkb,pks,pl,plb,pls,plsql,pm,pp,prc,prisma,proto,ps1,psd1,psm1,py,pyi,qmd,r,R,rake,rb,Rmd,rs,s,S,sass,sc,scala,scss,sh,sol,sql,styl,stylus,sv,svelte,svh,swift,t,tcl,tesc,tese,tf,tfvars,tk,tm,toml,trg,trigger,ts,tsx,typ,v,verse,vert,vh,vhd,vhdl,vho,vhs,vim,vimrc,vue,wl,wls,yaml,yml,zig,zon,zsh}",
+                  "**/CMakeLists.txt",
+                  "**/Dockerfile",
+                  "**/GNUmakefile",
+                  "**/Makefile",
+                  "**/makefile",
+                  "**/meson.build",
+                  "**/meson_options.txt",
+                  "**/composer.json"
+                ],
+                "exclude": [
+                  "**/vendor/**",
+                  "**/node_modules/**",
+                  "**/.git/**",
+                  "**/dist/**",
+                  "**/build/**",
+                  "**/out/**",
+                  "**/storage/**",
+                  "**/bootstrap/cache/**",
+                  "**/.nuxt/**",
+                  "**/.output/**",
+                  "**/.next/**",
+                  "**/.env",
+                  "**/.env.*",
+                  "**/.venv/**",
+                  "**/venv/**",
+                  "**/.virtualenv/**",
+                  "**/site-packages/**",
+                  "**/__pycache__/**",
+                  "**/.tox/**",
+                  "**/.nox/**",
+                  "**/.mypy_cache/**",
+                  "**/.pytest_cache/**",
+                  "**/.ruff_cache/**",
+                  "**/.eggs/**",
+                  "**/*.egg-info/**",
+                  "**/obj/**",
+                  "**/bin/Debug/**",
+                  "**/bin/Release/**",
+                  "**/target/debug/**",
+                  "**/target/release/**",
+                  "**/Pods/**",
+                  "**/coverage/**",
+                  "**/*.min.js",
+                  "**/*.min.css",
+                  "**/.zig-cache/**",
+                  "**/*.tar.gz",
+                  "**/*.tgz",
+                  "**/*.bin",
+                  "**/*.pt",
+                  "**/*.pth",
+                  "**/*.safetensors",
+                  "**/*.onnx",
+                  "**/*.log",
+                  "**/Cache_Data/**",
+                  "**/Code Cache/**",
+                  "**/GPUCache/**",
+                  "**/GPUPersistentCache/**",
+                  "**/DawnGraphiteCache/**",
+                  "**/DawnWebGPUCache/**",
+                  "**/GraphiteDawnCache/**",
+                  "**/ShaderCache/**",
+                  "**/GrShaderCache/**",
+                  "**/Service Worker/CacheStorage/**",
+                  "**/Service Worker/ScriptCache/**",
+                  "**/cache2/**",
+                  "**/startupCache/**",
+                  "**/jumpListCache/**",
+                  "**/WebKitCache/**"
+                ]
+              }
+            }
+          },
+          "path": "<TRACE_MCP_HOME>/.config.json",
+          "staleProjectPaths": [],
+          "daemon": {
+            "port": "<NUMBER>",
+            "host": "127.0.0.1",
+            "log_path": "<TRACE_MCP_HOME>/daemon.log",
+            "uptime": "<NUMBER>",
+            "pid": "<NUMBER>"
+          }
+        }
+      }
+    },
+    {
+      "id": "config.settings.put.noop",
+      "family": "config",
+      "route": "PUT /api/settings",
+      "request": {
+        "method": "PUT",
+        "path": "/api/settings",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {}
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "status": "updated",
+          "settings": {
+            "ai": {
+              "enabled": false,
+              "provider": "onnx",
+              "summarize_on_index": false,
+              "summarize_batch_size": 20,
+              "summarize_kinds": [
+                "class",
+                "function",
+                "method",
+                "interface",
+                "trait",
+                "enum",
+                "type"
+              ],
+              "concurrency": 1
+            },
+            "security": {},
+            "predictive": {
+              "enabled": true,
+              "weights": {
+                "bug": {
+                  "churn": 0.2,
+                  "fix_ratio": 0.2,
+                  "complexity": 0.2,
+                  "coupling": 0.15,
+                  "pagerank": 0.1,
+                  "authors": 0.15
+                },
+                "tech_debt": {
+                  "complexity": 0.3,
+                  "coupling": 0.25,
+                  "test_gap": 0.25,
+                  "churn": 0.2
+                },
+                "change_risk": {
+                  "blast_radius": 0.25,
+                  "complexity": 0.2,
+                  "churn": 0.2,
+                  "test_gap": 0.2,
+                  "coupling": 0.15
+                }
+              },
+              "cache_ttl_minutes": 60,
+              "git_since_days": 180,
+              "module_depth": 2
+            },
+            "intent": {
+              "enabled": false,
+              "auto_classify_on_index": true,
+              "classify_batch_size": 100
+            },
+            "runtime": {
+              "enabled": false,
+              "otlp": {
+                "port": "<NUMBER>",
+                "host": "127.0.0.1",
+                "max_body_bytes": 4194304
+              },
+              "retention": {
+                "max_span_age_days": 7,
+                "max_aggregate_age_days": 90,
+                "prune_interval": 100
+              },
+              "mapping": {
+                "fqn_attributes": ["code.function", "code.namespace", "code.filepath"],
+                "route_patterns": ["^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\\s+(.+)$"]
+              }
+            },
+            "topology": {
+              "enabled": true,
+              "auto_detect": true,
+              "auto_discover": true
+            },
+            "quality_gates": {
+              "enabled": true,
+              "fail_on": "error",
+              "rules": {}
+            },
+            "tools": {
+              "preset": "minimal",
+              "description_verbosity": "full",
+              "instructions_verbosity": "full",
+              "agent_behavior": "off",
+              "meta_fields": true
+            },
+            "ignore": {
+              "directories": [],
+              "patterns": []
+            },
+            "auto_register": {
+              "mode": "always",
+              "exclude": []
+            },
+            "frameworks": {
+              "laravel": {
+                "artisan": {
+                  "enabled": true,
+                  "timeout": 10000
+                },
+                "graceful_degradation": true
+              }
+            },
+            "logging": {
+              "file": false,
+              "path": "~/.trace/run.log",
+              "level": "info",
+              "max_size_mb": 10
+            },
+            "watch": {
+              "enabled": true,
+              "debounceMs": 2000
+            },
+            "projects": {
+              "<PROJECT_ROOT>": {
+                "root": ".",
+                "include": [
+                  "**/*.{ada,adb,ads,ah2,ahk,al,apex,asd,asdf,asm,astro,bash,blade.php,c,cbl,cc,cjs,cl,clj,cljc,cljs,cls,cmake,cob,cobol,comp,cpp,cpy,cs,css,cts,cu,cuh,cxx,d,dart,di,dockerfile,dpk,dpr,edn,ejs,el,elc,elm,erl,ex,exs,f,f03,f08,f90,f95,fnc,for,fpp,frag,frm,fs,fsi,fsx,gd,geom,gleam,glsl,go,gql,gradle,graphql,groovy,gvy,h,h++,hcl,hh,hpp,hrl,hs,htm,html,hxx,inc,ino,itcl,itk,java,jl,js,jsx,kt,kts,lean,less,lhs,lisp,lpr,lsp,lua,luau,m,mag,magma,markdown,mat,md,mdx,mjs,mk,ml,mli,mlx,mm,mt,mts,nb,nim,nimble,nims,nix,pas,pck,pde,php,pkb,pks,pl,plb,pls,plsql,pm,pp,prc,prisma,proto,ps1,psd1,psm1,py,pyi,qmd,r,R,rake,rb,Rmd,rs,s,S,sass,sc,scala,scss,sh,sol,sql,styl,stylus,sv,svelte,svh,swift,t,tcl,tesc,tese,tf,tfvars,tk,tm,toml,trg,trigger,ts,tsx,typ,v,verse,vert,vh,vhd,vhdl,vho,vhs,vim,vimrc,vue,wl,wls,yaml,yml,zig,zon,zsh}",
+                  "**/CMakeLists.txt",
+                  "**/Dockerfile",
+                  "**/GNUmakefile",
+                  "**/Makefile",
+                  "**/makefile",
+                  "**/meson.build",
+                  "**/meson_options.txt",
+                  "**/composer.json"
+                ],
+                "exclude": [
+                  "**/vendor/**",
+                  "**/node_modules/**",
+                  "**/.git/**",
+                  "**/dist/**",
+                  "**/build/**",
+                  "**/out/**",
+                  "**/storage/**",
+                  "**/bootstrap/cache/**",
+                  "**/.nuxt/**",
+                  "**/.output/**",
+                  "**/.next/**",
+                  "**/.env",
+                  "**/.env.*",
+                  "**/.venv/**",
+                  "**/venv/**",
+                  "**/.virtualenv/**",
+                  "**/site-packages/**",
+                  "**/__pycache__/**",
+                  "**/.tox/**",
+                  "**/.nox/**",
+                  "**/.mypy_cache/**",
+                  "**/.pytest_cache/**",
+                  "**/.ruff_cache/**",
+                  "**/.eggs/**",
+                  "**/*.egg-info/**",
+                  "**/obj/**",
+                  "**/bin/Debug/**",
+                  "**/bin/Release/**",
+                  "**/target/debug/**",
+                  "**/target/release/**",
+                  "**/Pods/**",
+                  "**/coverage/**",
+                  "**/*.min.js",
+                  "**/*.min.css",
+                  "**/.zig-cache/**",
+                  "**/*.tar.gz",
+                  "**/*.tgz",
+                  "**/*.bin",
+                  "**/*.pt",
+                  "**/*.pth",
+                  "**/*.safetensors",
+                  "**/*.onnx",
+                  "**/*.log",
+                  "**/Cache_Data/**",
+                  "**/Code Cache/**",
+                  "**/GPUCache/**",
+                  "**/GPUPersistentCache/**",
+                  "**/DawnGraphiteCache/**",
+                  "**/DawnWebGPUCache/**",
+                  "**/GraphiteDawnCache/**",
+                  "**/ShaderCache/**",
+                  "**/GrShaderCache/**",
+                  "**/Service Worker/CacheStorage/**",
+                  "**/Service Worker/ScriptCache/**",
+                  "**/cache2/**",
+                  "**/startupCache/**",
+                  "**/jumpListCache/**",
+                  "**/WebKitCache/**"
+                ]
+              },
+              "<SECOND_PROJECT_ROOT>": {
+                "root": ".",
+                "include": [
+                  "**/*.{ada,adb,ads,ah2,ahk,al,apex,asd,asdf,asm,astro,bash,blade.php,c,cbl,cc,cjs,cl,clj,cljc,cljs,cls,cmake,cob,cobol,comp,cpp,cpy,cs,css,cts,cu,cuh,cxx,d,dart,di,dockerfile,dpk,dpr,edn,ejs,el,elc,elm,erl,ex,exs,f,f03,f08,f90,f95,fnc,for,fpp,frag,frm,fs,fsi,fsx,gd,geom,gleam,glsl,go,gql,gradle,graphql,groovy,gvy,h,h++,hcl,hh,hpp,hrl,hs,htm,html,hxx,inc,ino,itcl,itk,java,jl,js,jsx,kt,kts,lean,less,lhs,lisp,lpr,lsp,lua,luau,m,mag,magma,markdown,mat,md,mdx,mjs,mk,ml,mli,mlx,mm,mt,mts,nb,nim,nimble,nims,nix,pas,pck,pde,php,pkb,pks,pl,plb,pls,plsql,pm,pp,prc,prisma,proto,ps1,psd1,psm1,py,pyi,qmd,r,R,rake,rb,Rmd,rs,s,S,sass,sc,scala,scss,sh,sol,sql,styl,stylus,sv,svelte,svh,swift,t,tcl,tesc,tese,tf,tfvars,tk,tm,toml,trg,trigger,ts,tsx,typ,v,verse,vert,vh,vhd,vhdl,vho,vhs,vim,vimrc,vue,wl,wls,yaml,yml,zig,zon,zsh}",
+                  "**/CMakeLists.txt",
+                  "**/Dockerfile",
+                  "**/GNUmakefile",
+                  "**/Makefile",
+                  "**/makefile",
+                  "**/meson.build",
+                  "**/meson_options.txt",
+                  "**/composer.json"
+                ],
+                "exclude": [
+                  "**/vendor/**",
+                  "**/node_modules/**",
+                  "**/.git/**",
+                  "**/dist/**",
+                  "**/build/**",
+                  "**/out/**",
+                  "**/storage/**",
+                  "**/bootstrap/cache/**",
+                  "**/.nuxt/**",
+                  "**/.output/**",
+                  "**/.next/**",
+                  "**/.env",
+                  "**/.env.*",
+                  "**/.venv/**",
+                  "**/venv/**",
+                  "**/.virtualenv/**",
+                  "**/site-packages/**",
+                  "**/__pycache__/**",
+                  "**/.tox/**",
+                  "**/.nox/**",
+                  "**/.mypy_cache/**",
+                  "**/.pytest_cache/**",
+                  "**/.ruff_cache/**",
+                  "**/.eggs/**",
+                  "**/*.egg-info/**",
+                  "**/obj/**",
+                  "**/bin/Debug/**",
+                  "**/bin/Release/**",
+                  "**/target/debug/**",
+                  "**/target/release/**",
+                  "**/Pods/**",
+                  "**/coverage/**",
+                  "**/*.min.js",
+                  "**/*.min.css",
+                  "**/.zig-cache/**",
+                  "**/*.tar.gz",
+                  "**/*.tgz",
+                  "**/*.bin",
+                  "**/*.pt",
+                  "**/*.pth",
+                  "**/*.safetensors",
+                  "**/*.onnx",
+                  "**/*.log",
+                  "**/Cache_Data/**",
+                  "**/Code Cache/**",
+                  "**/GPUCache/**",
+                  "**/GPUPersistentCache/**",
+                  "**/DawnGraphiteCache/**",
+                  "**/DawnWebGPUCache/**",
+                  "**/GraphiteDawnCache/**",
+                  "**/ShaderCache/**",
+                  "**/GrShaderCache/**",
+                  "**/Service Worker/CacheStorage/**",
+                  "**/Service Worker/ScriptCache/**",
+                  "**/cache2/**",
+                  "**/startupCache/**",
+                  "**/jumpListCache/**",
+                  "**/WebKitCache/**"
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,173 @@
+{
+  "schema": "trace-mcp.daemon-rest-goldens.v1",
+  "family": "symbols",
+  "requests": [
+    {
+      "id": "symbols.list.default",
+      "family": "symbols",
+      "route": "GET /api/projects/symbols",
+      "request": {
+        "method": "GET",
+        "path": "/api/projects/symbols",
+        "query": {
+          "project": "{{PROJECT_ROOT}}",
+          "limit": 200
+        }
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "symbols": [
+            {
+              "id": 1,
+              "name": "Greeter",
+              "fqn": null,
+              "kind": "class",
+              "file_path": "src/app.ts",
+              "line_start": 1,
+              "line_end": 5
+            },
+            {
+              "id": 3,
+              "name": "formatGreeting",
+              "fqn": null,
+              "kind": "function",
+              "file_path": "src/app.ts",
+              "line_start": 7,
+              "line_end": 9
+            },
+            {
+              "id": 2,
+              "name": "greet",
+              "fqn": null,
+              "kind": "method",
+              "file_path": "src/app.ts",
+              "line_start": 2,
+              "line_end": 4
+            },
+            {
+              "id": 4,
+              "name": "run",
+              "fqn": null,
+              "kind": "function",
+              "file_path": "src/app.ts",
+              "line_start": 11,
+              "line_end": 14
+            }
+          ],
+          "count": 4
+        }
+      }
+    },
+    {
+      "id": "symbols.list.search",
+      "family": "symbols",
+      "route": "GET /api/projects/symbols",
+      "request": {
+        "method": "GET",
+        "path": "/api/projects/symbols",
+        "query": {
+          "project": "{{PROJECT_ROOT}}",
+          "q": "greet",
+          "limit": 50
+        }
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "symbols": [
+            {
+              "id": 1,
+              "name": "Greeter",
+              "fqn": null,
+              "kind": "class",
+              "file_path": "src/app.ts",
+              "line_start": 1,
+              "line_end": 5
+            },
+            {
+              "id": 3,
+              "name": "formatGreeting",
+              "fqn": null,
+              "kind": "function",
+              "file_path": "src/app.ts",
+              "line_start": 7,
+              "line_end": 9
+            },
+            {
+              "id": 2,
+              "name": "greet",
+              "fqn": null,
+              "kind": "method",
+              "file_path": "src/app.ts",
+              "line_start": 2,
+              "line_end": 4
+            }
+          ],
+          "count": 3
+        }
+      }
+    },
+    {
+      "id": "symbols.edges.first",
+      "family": "symbols",
+      "route": "GET /api/projects/symbol/edges",
+      "request": {
+        "method": "GET",
+        "path": "/api/projects/symbol/edges",
+        "query": {
+          "project": "{{PROJECT_ROOT}}",
+          "id": 1
+        }
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "symbol": {
+            "id": 1,
+            "fqn": null,
+            "kind": "class",
+            "file_path": "src/app.ts",
+            "line_start": 1,
+            "line_end": 5
+          },
+          "nodeId": 2,
+          "outgoing": [],
+          "incoming": [
+            {
+              "type": "calls",
+              "metadata": "{\"callee\":\"Greeter\",\"line\":12,\"new\":true}",
+              "id": 4,
+              "fqn": null,
+              "kind": "function",
+              "file_path": "src/app.ts"
+            },
+            {
+              "type": "member_of",
+              "metadata": null,
+              "id": 2,
+              "fqn": null,
+              "kind": "method",
+              "file_path": "src/app.ts"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

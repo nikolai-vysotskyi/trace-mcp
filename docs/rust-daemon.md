@@ -14,9 +14,11 @@ tools `get_outline`, `get_symbol`, `search`), the same SQLite v37 store and
 indexer, and the same per-project DB path convention as the TS daemon.
 
 Reference contracts: `/Users/nikolai/.ao/data/artifacts/trace-mcp-20/daemon-api-contract.md`,
-`/Users/nikolai/.ao/data/artifacts/trace-mcp-20/cli-contract.md`, and
-`docs/rust-rewrite.md` (§4.5/§7). This document is the **explicit MVP contract**
-and the **explicit list of post-MVP endpoints**.
+`/Users/nikolai/.ao/data/artifacts/trace-mcp-20/cli-contract.md`,
+`docs/rust-rewrite.md` (§4.5/§7), and the captured TS route contract
+[`docs/rust-daemon-api-contract.md`](rust-daemon-api-contract.md). This
+document is the **explicit MVP contract**, the **explicit list of post-MVP
+endpoints** and the tracked **parity checklist** below.
 
 ## Running
 
@@ -556,46 +558,112 @@ Body `{repoPath, project}`.
   local in-process server). Tool preset filtering, worktree branch indexes,
   and snapshot fast-path are post-MVP.
 
-## Explicit post-MVP endpoints (return empty `404` in the MVP)
+## Post-MVP parity checklist (TS-golden tracked)
 
-These are documented in the daemon API contract but intentionally **not**
-implemented yet; unmatched routes currently answer `404` with an empty body:
+Every route is tracked against the captured TypeScript goldens in
+`rust/fixtures/contracts/daemon_rest/` (full route catalog:
+[`docs/rust-daemon-api-contract.md`](rust-daemon-api-contract.md)).
+`[x]` = Rust matches the TS golden; `[ ]` = not at parity yet (expected-missing
+empty `404`, or a documented partial gap — see `KNOWN_PARTIAL_GAPS` in
+`rust/conformance/src/daemon_diff.rs`).
 
-- Core/config: `GET/PUT /api/settings`, `GET /api/stats`, `GET /api/savings`,
-  `GET /api/dashboard/projects`, `POST /api/dashboard/refresh`.
-- Project analysis/graph/quality: `GET /api/projects/symbols`,
-  `GET /api/projects/symbol/edges`, `GET /api/projects/graph`,
-  `GET /api/projects/graph/html`, `GET /api/projects/graph-stats`,
-  `GET /api/projects/stats`, `GET/DELETE /api/projects/worktree`,
-  `GET /api/projects/smells`, `GET /api/projects/security`,
-  `GET /api/projects/coverage`, `GET /api/projects/files`,
-  `GET /api/projects/full-stats`.
-- Journal/activity: live `journal_entry` SSE broadcasts and session-journal
-  capture (the journal/stats read routes over `activity.db` are implemented
-  under "Projects extras" above).
-- Memory/decisions/corpora/sessions: `GET/POST /api/projects/decisions`,
-  `PATCH /api/projects/decisions/:id`, `POST .../invalidate`,
-  `POST .../review`, `GET .../timeline`, `GET .../stats`,
-  `GET /api/projects/corpora`, `POST /api/projects/corpora/:name/query`,
-  `DELETE /api/projects/corpora/:name`, `GET /api/projects/sessions`,
-  `GET /api/projects/memory/status`, `POST /api/projects/memory/mine`.
-- AI/ask/benchmark: `GET /api/ai/activity`, `GET /api/ask/provider`,
-  `POST /api/ask`, `GET/POST /api/ask/sessions*` (`GET/POST` sessions,
-  `GET/DELETE /:id`, `POST /:id/messages`, `POST /:id/slash`),
-  `GET /api/benchmark-lab/arms|fixtures|runs|export`,
-  `POST /api/benchmark-lab/run`.
-- Project/config persistence: `.config.json` sections, `config.json` project
-  entries, `auto_register.mode` gating (`never`/`ask` → `403`), topology and
-  decisions DB cleanup/counts, status sentinels, activity DB journaling
-  (entries written to `activity.db`; the read routes above serve whatever is
-  stored).
-- Daemon lifecycle/supervision: `trace daemon start|stop|restart|status|logs|stats`
+Run the differential gate after implementing a route:
+
+```bash
+cargo run -p trace-conformance -- daemon-rest
+cargo run -p trace-conformance -- daemon-rest --report target/conformance/daemon-rest-report.json
+cargo run -p trace-conformance -- daemon-rest --fail-on-gaps   # strict: fails while any [ ] remains
+```
+
+### Core / config / dashboard / settings / stats / savings / debug / AI activity
+
+- [x] `OPTIONS *` CORS preflight; `GET /health`; `GET/POST /api/projects`;
+  `POST /api/projects/reindex`; `POST /api/projects/reindex-file`;
+  `GET/POST/PATCH/DELETE /api/clients` — golden `core.json` (match TS).
+- [x] `/mcp` `GET/POST/DELETE` probe payloads — golden `core.json`; full MCP
+  wire parity is tracked by `cargo run -p trace-conformance -- replay`.
+- [ ] `GET /api/events` initial SSE snapshot progress shape — golden
+  `core.json` (`core.events.initial_snapshot`). Rust MVP emits
+  `progress:{phase,processed,total}`; TS emits
+  `progress:{indexing,summarization,embedding}` snapshots (allowed diff path
+  `/0/progress`).
+- [ ] `DELETE /api/projects` topology/decision-store counts and DB family
+  deletion — golden `core.json` (`core.projects.remove.second`). Rust MVP
+  reports `deletedFiles:1` and zero topology counts, TS reports
+  `deletedFiles:2`, `topology:{subprojects:1,services:1}` (allowed diff paths
+  `/deletedFiles`, `/topology`, `/decisions`).
+- [ ] `GET/PUT /api/settings` — golden `config.json`.
+- [ ] `GET /api/dashboard/projects`, `POST /api/dashboard/refresh` — golden
+  `dashboard.json`.
+- [ ] `GET /api/stats` — golden `stats.json`.
+- [ ] `GET /api/savings` — golden `savings.json`.
+- [ ] `GET /debug/memory` — golden `debug.json`.
+- [ ] `GET /api/ai/activity` — golden `ai-activity.json`.
+
+### Graph / quality / stats / symbols / smells / security / coverage / files
+
+- [ ] `GET /api/projects/symbols`, `GET /api/projects/symbol/edges` — golden
+  `symbols.json`.
+- [ ] `GET /api/projects/graph`, `GET /api/projects/graph/html`,
+  `GET /api/projects/graph-stats` — golden `graph.json`.
+- [ ] `GET /api/projects/stats`, `GET /api/projects/full-stats` — golden
+  `project-stats.json`.
+- [ ] `GET /api/projects/quality` — golden `quality.json`.
+- [ ] `GET /api/projects/smells` — golden `smells.json`.
+- [ ] `GET /api/projects/security` — golden `security.json`.
+- [ ] `GET /api/projects/coverage` — golden `coverage.json`.
+- [ ] `GET /api/projects/files` — golden `files.json`.
+
+### Journal / subprojects / services
+
+- [ ] `GET /api/projects/journal`, `GET /api/projects/journal/stats` — golden
+  `journal.json` (session journals / `activity.db`).
+- [ ] `GET/POST/DELETE /api/projects/subprojects`, `PATCH /api/projects/services`
+  — golden `subprojects-services.json`.
+
+### Memory / decisions / corpora / sessions
+
+- [ ] `GET/POST /api/projects/decisions`, `PATCH /api/projects/decisions/:id`,
+  `POST .../invalidate`, `POST .../review`, `GET .../timeline`,
+  `GET .../stats` — golden `memory.json`.
+- [ ] `GET /api/projects/corpora`, `POST /api/projects/corpora/:name/query`,
+  `DELETE /api/projects/corpora/:name` — golden `memory.json`.
+- [ ] `GET /api/projects/sessions`, `GET /api/projects/memory/status`,
+  `POST /api/projects/memory/mine` — golden `memory.json`.
+
+### Ask / AI / benchmark-lab
+
+- [ ] `GET /api/ask/provider`, `POST /api/ask`, `GET/POST /api/ask/sessions`,
+  `GET/DELETE /api/ask/sessions/:id`, `POST /api/ask/sessions/:id/messages`,
+  `POST /api/ask/sessions/:id/slash` — golden `ask.json`.
+- [ ] `GET /api/benchmark-lab/arms|fixtures|runs|export`,
+  `POST /api/benchmark-lab/run` — golden `benchmark-lab.json`.
+
+### Worktree
+
+- [ ] `GET /api/projects/worktree`, `DELETE /api/projects/worktree` — golden
+  `worktree.json`.
+
+### MCP router and daemon plumbing (non-route post-MVP items)
+
+- [x] `/mcp` probe payloads and MVP session router (see `/mcp` contract above;
+  wire parity tracked by `cargo run -p trace-conformance -- replay`).
+- [ ] MCP surface details: presets/tool filtering, deferred `load_tools`, TOON
+  output, wire shim (`$schema`/`execution`), resources/prompts registries,
+  client profile retargeting, server-initiated notifications on `GET /mcp`.
+- [ ] Project/config persistence: `.config.json` sections, `config.json`
+  project entries, `auto_register.mode` gating (`never`/`ask` → `403`),
+  topology and decisions DB cleanup/counts, status sentinels, activity DB
+  journaling.
+- [ ] Daemon lifecycle/supervision: `trace daemon start|stop|restart|status|logs|stats`
   (launchd plist / detached process / spawn locks), `daemon.log` rotation,
   post-update pending-reindex stamps, auto-update, worktree branch index
   manager, `call_project_tool` relay, background memory scheduler.
-- MCP surface details: presets/tool filtering, deferred `load_tools`, TOON
-  output, wire shim (`$schema`/`execution`), resources/prompts registries,
-  client profile retargeting, server-initiated notifications on `GET /mcp`.
+
+The harness gate fails on any divergence from the golden on an implemented
+route; the two `expected_gap` allowances above are the only documented
+partials. When a route reaches golden parity, tick its checkbox here and run
+the harness with `--fail-on-gaps` in review.
 
 ## Contract tests
 
@@ -629,4 +697,9 @@ implemented yet; unmatched routes currently answer `404` with an empty body:
   bind-host refusal, EADDRINUSE exit `2`, cwd auto-registration + MCP over
   HTTP + SIGTERM exit `0`, `$TRACE_MCP_DAEMON_PORT` and `serve --http` alias.
 - Snapshot: `rust/fixtures/contracts/daemon_resolution_errors.json`.
+- Differential REST/SSE contract harness (`rust/conformance`, `daemon-rest`):
+  boots the Rust `trace` binary in a seeded temp workspace and replays the 81
+  captured TS requests from `rust/fixtures/contracts/daemon_rest/`
+  (`cargo run -p trace-conformance -- daemon-rest`; see the parity checklist
+  above and `docs/rust-daemon-api-contract.md`).
 - Fixtures: `rust/fixtures/daemon/{repo,second}/`.

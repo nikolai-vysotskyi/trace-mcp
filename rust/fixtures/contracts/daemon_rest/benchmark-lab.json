@@ -1,0 +1,258 @@
+{
+  "schema": "trace-mcp.daemon-rest-goldens.v1",
+  "family": "benchmark-lab",
+  "requests": [
+    {
+      "id": "benchmark.arms",
+      "family": "benchmark-lab",
+      "route": "GET /api/benchmark-lab/arms",
+      "request": {
+        "method": "GET",
+        "path": "/api/benchmark-lab/arms"
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "arms": [
+            {
+              "id": "file-reading",
+              "label": "File reading — no trace-mcp (baseline)",
+              "description": "Raw file reads from disk, no index — what the same questions cost without trace-mcp.",
+              "tools": []
+            },
+            {
+              "id": "minimal",
+              "label": "minimal preset",
+              "description": "Shipped preset: search, outlines, single-symbol reads.",
+              "tools": [
+                "search",
+                "search_text",
+                "get_outline",
+                "get_symbol",
+                "find_usages",
+                "get_call_graph",
+                "get_change_impact",
+                "get_project_map",
+                "get_feature_context",
+                "get_task_context",
+                "get_context_bundle",
+                "suggest_queries",
+                "get_index_health",
+                "register_edit",
+                "batch",
+                "remember_decision",
+                "query_decisions",
+                "invalidate_decision",
+                "mine_sessions",
+                "get_diagnostics"
+              ]
+            },
+            {
+              "id": "standard",
+              "label": "standard preset",
+              "description": "Shipped preset: packed context envelopes plus symbol source on the top hit.",
+              "tools": [
+                "search",
+                "search_text",
+                "get_outline",
+                "get_symbol",
+                "find_usages",
+                "get_change_impact",
+                "get_project_map",
+                "get_feature_context",
+                "suggest_queries",
+                "get_index_health",
+                "register_edit",
+                "batch",
+                "get_related_symbols",
+                "get_context_bundle",
+                "get_task_context",
+                "get_call_graph",
+                "get_tests_for",
+                "get_implementations",
+                "reindex",
+                "get_env_vars",
+                "get_changed_symbols",
+                "get_dead_code",
+                "remove_dead_code",
+                "get_circular_imports",
+                "get_complexity_report",
+                "check_rename",
+                "get_coupling",
+                "detect_antipatterns",
+                "check_duplication",
+                "get_control_flow",
+                "check_quality_gates",
+                "scan_security",
+                "self_audit",
+                "apply_codemod",
+                "get_request_flow",
+                "get_component_tree",
+                "get_model_context",
+                "get_event_graph",
+                "get_schema",
+                "predict_bugs",
+                "assess_change_risk",
+                "get_tech_debt",
+                "get_complexity_trend",
+                "get_coupling_trend",
+                "get_symbol_complexity_trend",
+                "get_workspace_map",
+                "get_wake_up",
+                "remember_decision",
+                "query_decisions",
+                "invalidate_decision",
+                "mine_sessions",
+                "get_diagnostics"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "benchmark.fixtures",
+      "family": "benchmark-lab",
+      "route": "GET /api/benchmark-lab/fixtures",
+      "request": {
+        "method": "GET",
+        "path": "/api/benchmark-lab/fixtures"
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "fixtures": [
+            {
+              "id": "01-search-indexer-entry-point",
+              "kind": "symbol",
+              "query": "IndexingPipeline",
+              "k": 5
+            },
+            {
+              "id": "02-search-gather-context",
+              "kind": "symbol",
+              "query": "gatherContext",
+              "k": 5
+            },
+            {
+              "id": "03-search-decision-store",
+              "kind": "symbol",
+              "query": "DecisionStore",
+              "k": 5
+            },
+            {
+              "id": "04-search-pack-context",
+              "kind": "symbol",
+              "query": "packContext",
+              "k": 5
+            },
+            {
+              "id": "05-context-ask-shared",
+              "kind": "file",
+              "query": "gatherContext",
+              "k": 10
+            },
+            {
+              "id": "06-context-pipeline",
+              "kind": "file",
+              "query": "IndexingPipeline",
+              "k": 10
+            },
+            {
+              "id": "07-decisions-fts-search",
+              "kind": "decision",
+              "query": "WAL checkpoint",
+              "k": 10
+            },
+            {
+              "id": "08-decisions-tag-filter",
+              "kind": "decision",
+              "query": "plugins",
+              "k": 10
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "benchmark.runs.list",
+      "family": "benchmark-lab",
+      "route": "GET /api/benchmark-lab/runs",
+      "request": {
+        "method": "GET",
+        "path": "/api/benchmark-lab/runs"
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "runs": []
+        }
+      }
+    },
+    {
+      "id": "benchmark.export.missing",
+      "family": "benchmark-lab",
+      "route": "GET /api/benchmark-lab/export",
+      "request": {
+        "method": "GET",
+        "path": "/api/benchmark-lab/export",
+        "query": {
+          "id": "missing-run"
+        }
+      },
+      "expect": {
+        "status": 404,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "error": "No Benchmark Lab run: missing-run"
+        }
+      }
+    },
+    {
+      "id": "benchmark.run.unknown_arm",
+      "family": "benchmark-lab",
+      "route": "POST /api/benchmark-lab/run",
+      "request": {
+        "method": "POST",
+        "path": "/api/benchmark-lab/run",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "arms": ["bogus-arm"]
+        }
+      },
+      "expect": {
+        "status": 400,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "error": "Unknown arm. See GET /api/benchmark-lab/arms."
+        }
+      },
+      "note": "Validation probe: a real run executes the benchmark battery; unknown arm pins the 400 contract."
+    }
+  ]
+}

@@ -80,6 +80,13 @@ pub fn default_perf_thresholds() -> PathBuf {
     contracts_dir().join("conformance_perf_gate.json")
 }
 
+/// Captured TypeScript `serve-http` REST/SSE golden requests
+/// (`manifest.json` + family files, written by
+/// `scripts/capture-daemon-rest-contracts.ts`).
+pub fn default_daemon_rest_goldens() -> PathBuf {
+    contracts_dir().join("daemon_rest")
+}
+
 pub fn exe_name(stem: &str) -> String {
     format!("{stem}{}", std::env::consts::EXE_SUFFIX)
 }

@@ -1,0 +1,1253 @@
+{
+  "schema": "trace-mcp.daemon-rest-goldens.v1",
+  "description": "Golden REST contract of the TypeScript trace-mcp serve-http daemon. Captured by scripts/capture-daemon-rest-contracts.ts; replayed against the Rust daemon by the daemon_rest differential harness.",
+  "generator": "scripts/capture-daemon-rest-contracts.ts",
+  "capturedWith": {
+    "tsVersion": "3.48.1"
+  },
+  "fixture": {
+    "source": "rust/fixtures/daemon/repo",
+    "secondSource": "rust/fixtures/daemon/second"
+  },
+  "normalization": {
+    "schema": "trace-mcp.daemon-rest-normalization.v1",
+    "pathTokens": {
+      "projectRoot": "<PROJECT_ROOT>",
+      "secondProjectRoot": "<SECOND_PROJECT_ROOT>",
+      "dataDir": "<TRACE_MCP_HOME>",
+      "captureHome": "<CAPTURE_HOME>",
+      "tempRoot": "<TEMP_ROOT>"
+    },
+    "rules": [
+      "Absolute temp paths are replaced with the path tokens above (raw and URI-encoded, relative to the longest temp prefix).",
+      "ISO-8601 timestamp strings (with or without timezone) are replaced with <TIMESTAMP>.",
+      "UUID strings are replaced with <UUID>.",
+      "Values under timestamp keys (connectedAt, lastSeen, createdAt, updatedAt, created_at, updated_at, mined_at, valid_from, valid_until, indexed_at, lastIndexed, mtime, mtimeMs, session_mtime_ms, recording_since, computedAt, generated_at, window_end, last_msg_at, as_of, startedAt, completedAt, finishedAt, lastSynced, ts, timestamp, ...) become <TIMESTAMP>; 0 and null stay verbatim (idle progress sentinels).",
+      "Values under volatile numeric keys (pid, uptime, uptime_seconds, port, duration_ms, elapsed_ms, freedBytes, age_ms, indexer_throughput_files_per_sec, rss/heap/external/arrayBuffers memory metrics, tree_cache_* and db/file size bytes) become <NUMBER>.",
+      "Every numeric value directly under the `heap` object (V8 heap statistics in /debug/memory) becomes <NUMBER>.",
+      "Non-integer floats are quantized to 4 decimal places.",
+      "Requests use {{PROJECT_ROOT}}, {{SECOND_PROJECT_ROOT}}, {{TRACE_MCP_HOME}} tokens; the differential harness substitutes its own temp paths."
+    ],
+    "timestampKeys": [
+      "asOf",
+      "as_of",
+      "completedAt",
+      "completed_at",
+      "computedAt",
+      "computed_at",
+      "connectedAt",
+      "createdAt",
+      "created_at",
+      "finishedAt",
+      "finished_at",
+      "firstSeen",
+      "first_seen",
+      "generatedAt",
+      "generated_at",
+      "indexed_at",
+      "lastActivityAt",
+      "lastIndexed",
+      "lastProgressEmitted",
+      "lastProgressEmittedAt",
+      "lastSeen",
+      "lastSynced",
+      "last_activity_at",
+      "last_indexed",
+      "last_msg_at",
+      "last_synced",
+      "mined_at",
+      "mtime",
+      "mtimeMs",
+      "recording_since",
+      "session_mtime_ms",
+      "startedAt",
+      "started_at",
+      "timestamp",
+      "ts",
+      "updatedAt",
+      "updated_at",
+      "valid_from",
+      "valid_until",
+      "window_end"
+    ],
+    "volatileNumberKeys": [
+      "ageMs",
+      "age_ms",
+      "approxBytes",
+      "approx_bytes",
+      "arrayBuffers",
+      "arrayBuffersBytes",
+      "array_buffers_bytes",
+      "bytes",
+      "compactBytes",
+      "compact_bytes",
+      "cpuMs",
+      "cpu_ms",
+      "dbBytes",
+      "dbFileBytes",
+      "dbSizeBytes",
+      "db_bytes",
+      "db_file_bytes",
+      "db_size_bytes",
+      "durationMs",
+      "duration_ms",
+      "elapsedMs",
+      "elapsed_ms",
+      "external",
+      "externalBytes",
+      "external_bytes",
+      "fileBytes",
+      "file_bytes",
+      "freedBytes",
+      "freed_bytes",
+      "heapTotal",
+      "heapTotalBytes",
+      "heapTotalMb",
+      "heapUsed",
+      "heapUsedBytes",
+      "heapUsedMb",
+      "heap_total_bytes",
+      "heap_used_bytes",
+      "indexer_throughput_files_per_sec",
+      "memoryUsage",
+      "nativeRss",
+      "native_rss",
+      "pid",
+      "port",
+      "rss",
+      "rssBytes",
+      "rss_bytes",
+      "rss_mb",
+      "rss_mb_peak",
+      "shmBytes",
+      "shm_bytes",
+      "size_bytes",
+      "totalBytes",
+      "total_bytes",
+      "tree_cache_approx_bytes",
+      "tree_cache_entries",
+      "uptime",
+      "uptime_seconds",
+      "walBytes",
+      "wal_bytes"
+    ]
+  },
+  "seed": {
+    "fixedTimestamp": "2026-01-01T00:00:00.000Z",
+    "fixedTimestampMs": 1767225600000,
+    "fixedTimestampLater": "2026-01-02T00:00:00.000Z",
+    "decisions": [
+      {
+        "id": 1,
+        "title": "Use SQLite WAL for daemon state",
+        "type": "architecture_decision",
+        "tags": ["storage", "sqlite"]
+      },
+      {
+        "id": 2,
+        "title": "Prefer explicit return types",
+        "type": "convention",
+        "tags": ["style"],
+        "review_status": "pending"
+      }
+    ],
+    "corpora": ["demo", "scratch"],
+    "chatSessionId": "11111111-1111-4111-8111-111111111111",
+    "activity": {
+      "fixedWindowAnchorMs": 1767225600000,
+      "windowMs": 600000,
+      "entries": [
+        {
+          "offsetMs": 540000,
+          "tool": "search",
+          "paramsSummary": "query=greet file=src/app.ts",
+          "resultCount": 2,
+          "resultTokens": 40,
+          "latencyMs": 12,
+          "isError": false,
+          "sessionId": "seeded-session-a"
+        },
+        {
+          "offsetMs": 420000,
+          "tool": "get_symbol",
+          "paramsSummary": "symbol=Greeter",
+          "resultCount": 1,
+          "resultTokens": 50,
+          "latencyMs": 4,
+          "isError": false,
+          "sessionId": "seeded-session-b"
+        },
+        {
+          "offsetMs": 300000,
+          "tool": "get_outline",
+          "paramsSummary": "file=src/app.ts",
+          "resultCount": 4,
+          "resultTokens": 60,
+          "latencyMs": 9,
+          "isError": false,
+          "sessionId": "seeded-session-a"
+        },
+        {
+          "offsetMs": 240000,
+          "tool": "find_usages",
+          "paramsSummary": "symbol=formatGreeting",
+          "resultCount": 1,
+          "resultTokens": 70,
+          "latencyMs": 21,
+          "isError": true,
+          "sessionId": "seeded-session-b"
+        },
+        {
+          "offsetMs": 180000,
+          "tool": "search",
+          "paramsSummary": "query=formatGreeting",
+          "resultCount": 1,
+          "resultTokens": 80,
+          "latencyMs": 7,
+          "isError": false,
+          "sessionId": "seeded-session-a"
+        },
+        {
+          "offsetMs": 60000,
+          "tool": "get_symbol",
+          "paramsSummary": "symbol=run",
+          "resultCount": 1,
+          "resultTokens": 90,
+          "latencyMs": 15,
+          "isError": false,
+          "sessionId": "seeded-session-b"
+        },
+        {
+          "offsetMs": 0,
+          "tool": "search",
+          "paramsSummary": "query=Greeter",
+          "resultCount": 2,
+          "resultTokens": 100,
+          "latencyMs": 30,
+          "isError": false,
+          "sessionId": "seeded-session-a"
+        }
+      ],
+      "liveJournalEntriesSeededRelativeToCaptureTime": true,
+      "relativeNowOffsetsMs": [180000, 120000, 60000]
+    },
+    "clientsSeededThroughRoutes": true,
+    "tokenRules": {
+      "projectRoot": "{{PROJECT_ROOT}}",
+      "secondProjectRoot": "{{SECOND_PROJECT_ROOT}}",
+      "dataDir": "{{TRACE_MCP_HOME}}",
+      "relativeNow": "{{NOW_MS_MINUS_<offset>}}"
+    },
+    "files": [
+      {
+        "path": "corpora/demo.json",
+        "content": "{\n  \"name\": \"demo\",\n  \"projectRoot\": \"{{PROJECT_ROOT}}\",\n  \"scope\": \"project\",\n  \"tokenBudget\": 2000,\n  \"symbolCount\": 4,\n  \"fileCount\": 1,\n  \"estimatedTokens\": 43,\n  \"packStrategy\": \"compact\",\n  \"createdAt\": \"2026-01-01T00:00:00.000Z\",\n  \"updatedAt\": \"2026-01-01T00:00:00.000Z\",\n  \"description\": \"Greeter fixture corpus\"\n}\n"
+      },
+      {
+        "path": "corpora/demo.pack.md",
+        "content": "# Project\n\nGreeter formats greetings in src/app.ts.\n\n## Functions\n\nformatGreeting accepts a name and returns a greeting.\n\n## Runtime\n\nrun creates Greeter and calls greet.\n"
+      },
+      {
+        "path": "corpora/scratch.json",
+        "content": "{\n  \"name\": \"scratch\",\n  \"projectRoot\": \"{{PROJECT_ROOT}}\",\n  \"scope\": \"project\",\n  \"tokenBudget\": 2000,\n  \"symbolCount\": 4,\n  \"fileCount\": 1,\n  \"estimatedTokens\": 20,\n  \"packStrategy\": \"compact\",\n  \"createdAt\": \"2026-01-01T00:00:00.000Z\",\n  \"updatedAt\": \"2026-01-01T00:00:00.000Z\",\n  \"description\": \"Corpus deleted by the DELETE route capture\"\n}\n"
+      },
+      {
+        "path": "corpora/scratch.pack.md",
+        "content": "# Scratch\n\nTemporary corpus used to capture DELETE /api/projects/corpora/:name.\n"
+      }
+    ],
+    "databases": [
+      {
+        "file": "decisions.db",
+        "sql": [
+          "CREATE TABLE decisions (\n    id              INTEGER PRIMARY KEY,\n    title           TEXT NOT NULL,\n    content         TEXT NOT NULL,\n    type            TEXT NOT NULL,\n    project_root    TEXT NOT NULL,\n    service_name    TEXT,\n    symbol_id       TEXT,\n    file_path       TEXT,\n    tags            TEXT,\n    valid_from      TEXT NOT NULL,\n    valid_until     TEXT,\n    session_id      TEXT,\n    source          TEXT NOT NULL DEFAULT 'manual',\n    confidence      REAL NOT NULL DEFAULT 1.0,\n    git_branch      TEXT,\n    review_status   TEXT,\n    created_at      TEXT NOT NULL,\n    hit_count       INTEGER NOT NULL DEFAULT 0,\n    last_hit_at     TEXT\n, updated_at INTEGER);",
+          "CREATE INDEX idx_decisions_project ON decisions(project_root);",
+          "CREATE INDEX idx_decisions_service ON decisions(service_name);",
+          "CREATE INDEX idx_decisions_type ON decisions(type);",
+          "CREATE INDEX idx_decisions_symbol ON decisions(symbol_id);",
+          "CREATE INDEX idx_decisions_file ON decisions(file_path);",
+          "CREATE INDEX idx_decisions_valid ON decisions(valid_from, valid_until);",
+          "CREATE INDEX idx_decisions_branch ON decisions(git_branch);",
+          "CREATE INDEX idx_decisions_file_branch ON decisions(file_path, git_branch);",
+          "CREATE INDEX idx_decisions_review_status ON decisions(review_status);",
+          "CREATE VIRTUAL TABLE decisions_fts USING fts5(\n    title,\n    content,\n    tags,\n    content=decisions,\n    content_rowid=id,\n    tokenize='porter unicode61'\n);",
+          "CREATE TRIGGER decisions_ai AFTER INSERT ON decisions BEGIN\n    INSERT INTO decisions_fts(rowid, title, content, tags)\n    VALUES (new.id, new.title, new.content, new.tags);\nEND;",
+          "CREATE TRIGGER decisions_ad AFTER DELETE ON decisions BEGIN\n    INSERT INTO decisions_fts(decisions_fts, rowid, title, content, tags)\n    VALUES ('delete', old.id, old.title, old.content, old.tags);\nEND;",
+          "CREATE TRIGGER decisions_au AFTER UPDATE ON decisions BEGIN\n    INSERT INTO decisions_fts(decisions_fts, rowid, title, content, tags)\n    VALUES ('delete', old.id, old.title, old.content, old.tags);\n    INSERT INTO decisions_fts(rowid, title, content, tags)\n    VALUES (new.id, new.title, new.content, new.tags);\nEND;",
+          "CREATE TABLE mined_sessions (\n    session_path     TEXT PRIMARY KEY,\n    mined_at         TEXT NOT NULL,\n    decisions_found  INTEGER NOT NULL DEFAULT 0,\n    -- Incremental cursor (P2.3): re-mining a previously-mined file resumes\n    -- from cursor_offset instead of re-parsing the whole file. last_size +\n    -- last_modified_ms detect rotation/truncation and let unchanged files\n    -- skip parsing entirely. preMigrate ALTERs upgrade legacy DBs.\n    cursor_offset    INTEGER NOT NULL DEFAULT 0,\n    last_size        INTEGER NOT NULL DEFAULT 0,\n    last_modified_ms INTEGER NOT NULL DEFAULT 0\n);",
+          "CREATE TABLE mined_provider_sessions (\n    session_key          TEXT PRIMARY KEY,        -- e.g. \"hermes:<id>\" or \"codex:<id>\"\n    mined_at             TEXT NOT NULL,\n    decisions_found      INTEGER NOT NULL DEFAULT 0,\n    last_timestamp_ms    INTEGER NOT NULL DEFAULT 0,\n    last_message_id      TEXT NOT NULL DEFAULT '',\n    last_seen_size       INTEGER NOT NULL DEFAULT 0,\n    last_seen_modified_ms INTEGER NOT NULL DEFAULT 0\n);",
+          "CREATE TABLE llm_extraction_cache (\n    session_id      TEXT NOT NULL,\n    content_sha     TEXT NOT NULL,\n    extracted_json  TEXT NOT NULL,\n    model           TEXT NOT NULL,\n    created_at      TEXT NOT NULL,\n    PRIMARY KEY (session_id, content_sha, model)\n);",
+          "CREATE TABLE session_chunks (\n    id              INTEGER PRIMARY KEY,\n    session_id      TEXT NOT NULL,\n    project_root    TEXT NOT NULL,\n    chunk_index     INTEGER NOT NULL,\n    role            TEXT NOT NULL,\n    content         TEXT NOT NULL,\n    timestamp       TEXT NOT NULL,\n    /** Comma-separated file paths referenced in this chunk */\n    referenced_files TEXT,\n    UNIQUE(session_id, chunk_index)\n);",
+          "CREATE INDEX idx_chunks_project ON session_chunks(project_root);",
+          "CREATE INDEX idx_chunks_session ON session_chunks(session_id);",
+          "CREATE VIRTUAL TABLE session_chunks_fts USING fts5(\n    content,\n    content=session_chunks,\n    content_rowid=id,\n    tokenize='porter unicode61'\n);",
+          "CREATE TRIGGER chunks_ai AFTER INSERT ON session_chunks BEGIN\n    INSERT INTO session_chunks_fts(rowid, content)\n    VALUES (new.id, new.content);\nEND;",
+          "CREATE TRIGGER chunks_ad AFTER DELETE ON session_chunks BEGIN\n    INSERT INTO session_chunks_fts(session_chunks_fts, rowid, content)\n    VALUES ('delete', old.id, old.content);\nEND;",
+          "CREATE TABLE decision_clusters (\n    id              INTEGER PRIMARY KEY,\n    project_root    TEXT NOT NULL,\n    service_name    TEXT,\n    title           TEXT NOT NULL,\n    summary         TEXT NOT NULL,\n    tags            TEXT,\n    primary_type    TEXT,\n    decision_count  INTEGER NOT NULL DEFAULT 0,\n    created_at      TEXT NOT NULL,\n    updated_at      INTEGER NOT NULL\n);",
+          "CREATE INDEX idx_clusters_project ON decision_clusters(project_root);",
+          "CREATE INDEX idx_clusters_service ON decision_clusters(service_name);",
+          "CREATE INDEX idx_clusters_updated ON decision_clusters(updated_at);",
+          "CREATE TABLE decision_cluster_members (\n    cluster_id      INTEGER NOT NULL REFERENCES decision_clusters(id) ON DELETE CASCADE,\n    decision_id     INTEGER NOT NULL REFERENCES decisions(id) ON DELETE CASCADE,\n    PRIMARY KEY (cluster_id, decision_id)\n);",
+          "CREATE INDEX idx_cluster_members_decision ON decision_cluster_members(decision_id);",
+          "CREATE VIRTUAL TABLE decision_clusters_fts USING fts5(\n    title,\n    summary,\n    tags,\n    content=decision_clusters,\n    content_rowid=id,\n    tokenize='porter unicode61'\n);",
+          "CREATE TRIGGER decision_clusters_ai AFTER INSERT ON decision_clusters BEGIN\n    INSERT INTO decision_clusters_fts(rowid, title, summary, tags)\n    VALUES (new.id, new.title, new.summary, new.tags);\nEND;",
+          "CREATE TRIGGER decision_clusters_ad AFTER DELETE ON decision_clusters BEGIN\n    INSERT INTO decision_clusters_fts(decision_clusters_fts, rowid, title, summary, tags)\n    VALUES ('delete', old.id, old.title, old.summary, old.tags);\nEND;",
+          "CREATE TRIGGER decision_clusters_au AFTER UPDATE ON decision_clusters BEGIN\n    INSERT INTO decision_clusters_fts(decision_clusters_fts, rowid, title, summary, tags)\n    VALUES ('delete', old.id, old.title, old.summary, old.tags);\n    INSERT INTO decision_clusters_fts(rowid, title, summary, tags)\n    VALUES (new.id, new.title, new.summary, new.tags);\nEND;",
+          "CREATE TABLE project_memos (\n    id                      INTEGER PRIMARY KEY AUTOINCREMENT,\n    project_root            TEXT NOT NULL,\n    service_name            TEXT,\n    memo_md                 TEXT NOT NULL,\n    version                 INTEGER NOT NULL DEFAULT 1,\n    model                   TEXT,\n    created_at              TEXT NOT NULL,\n    updated_at              TEXT NOT NULL,\n    last_decision_id        INTEGER,\n    decisions_at_generation INTEGER NOT NULL DEFAULT 0,\n    clusters_at_generation  INTEGER NOT NULL DEFAULT 0,\n    estimated_tokens        INTEGER NOT NULL DEFAULT 0\n);",
+          "CREATE INDEX idx_project_memos_scope\n    ON project_memos(project_root, service_name);",
+          "CREATE TABLE decision_reviews (\n    id                       INTEGER PRIMARY KEY AUTOINCREMENT,\n    decision_id              INTEGER NOT NULL REFERENCES decisions(id) ON DELETE CASCADE,\n    action                   TEXT NOT NULL CHECK(action IN ('approve','reject')),\n    signals_at_decision      TEXT NOT NULL,\n    confidence_at_decision   REAL NOT NULL,\n    reviewed_at              TEXT NOT NULL,\n    reviewer                 TEXT\n);",
+          "CREATE INDEX idx_decision_reviews_action ON decision_reviews(action);",
+          "CREATE INDEX idx_decision_reviews_decision ON decision_reviews(decision_id);",
+          "CREATE TABLE scheduler_state (\n    project_root            TEXT NOT NULL,\n    last_mine_at            INTEGER,\n    last_cluster_at         INTEGER,\n    last_memo_at            INTEGER,\n    last_tune_at            INTEGER,\n    last_tune_event_count   INTEGER,\n    consecutive_failures    INTEGER NOT NULL DEFAULT 0,\n    updated_at              TEXT NOT NULL,\n    PRIMARY KEY (project_root)\n);",
+          "INSERT INTO \"decisions\" (\"id\", \"title\", \"content\", \"type\", \"project_root\", \"service_name\", \"symbol_id\", \"file_path\", \"tags\", \"valid_from\", \"valid_until\", \"session_id\", \"source\", \"confidence\", \"git_branch\", \"review_status\", \"created_at\", \"hit_count\", \"last_hit_at\", \"updated_at\") VALUES (1, 'Use SQLite WAL for daemon state', 'The daemon keeps one SQLite database per project in WAL mode so readers never block indexing writes.', 'architecture_decision', '{{PROJECT_ROOT}}', NULL, NULL, 'src/app.ts', '[\"storage\",\"sqlite\"]', '2026-01-01T00:00:00.000Z', NULL, NULL, 'manual', 1, NULL, NULL, '2026-01-01T00:00:00.000Z', 0, NULL, 1767225600000);",
+          "INSERT INTO \"decisions\" (\"id\", \"title\", \"content\", \"type\", \"project_root\", \"service_name\", \"symbol_id\", \"file_path\", \"tags\", \"valid_from\", \"valid_until\", \"session_id\", \"source\", \"confidence\", \"git_branch\", \"review_status\", \"created_at\", \"hit_count\", \"last_hit_at\", \"updated_at\") VALUES (2, 'Prefer explicit return types', 'Exported functions in the fixture project declare explicit return types.', 'convention', '{{PROJECT_ROOT}}', NULL, NULL, NULL, '[\"style\"]', '2026-01-02T00:00:00.000Z', NULL, NULL, 'manual', 1, NULL, 'pending', '2026-01-01T00:00:00.000Z', 0, NULL, 1767225600000);"
+        ]
+      },
+      {
+        "file": "activity.db",
+        "sql": [
+          "CREATE TABLE journal_entries (\n  ts INTEGER NOT NULL,\n  project TEXT NOT NULL,\n  session_id TEXT NOT NULL,\n  tool TEXT NOT NULL,\n  params_summary TEXT NOT NULL DEFAULT '',\n  result_count INTEGER NOT NULL DEFAULT 0,\n  result_tokens INTEGER,\n  latency_ms INTEGER,\n  is_error INTEGER NOT NULL DEFAULT 0\n);",
+          "CREATE INDEX idx_je_project_ts ON journal_entries(project, ts);",
+          "CREATE TABLE meta (\n  key TEXT PRIMARY KEY,\n  value TEXT NOT NULL\n);",
+          "INSERT INTO \"journal_entries\" (\"ts\", \"project\", \"session_id\", \"tool\", \"params_summary\", \"result_count\", \"result_tokens\", \"latency_ms\", \"is_error\") VALUES (1767225060000, '{{PROJECT_ROOT}}', 'seeded-session-a', 'search', 'query=greet file=src/app.ts', 2, 40, 12, 0);",
+          "INSERT INTO \"journal_entries\" (\"ts\", \"project\", \"session_id\", \"tool\", \"params_summary\", \"result_count\", \"result_tokens\", \"latency_ms\", \"is_error\") VALUES (1767225180000, '{{PROJECT_ROOT}}', 'seeded-session-b', 'get_symbol', 'symbol=Greeter', 1, 50, 4, 0);",
+          "INSERT INTO \"journal_entries\" (\"ts\", \"project\", \"session_id\", \"tool\", \"params_summary\", \"result_count\", \"result_tokens\", \"latency_ms\", \"is_error\") VALUES (1767225300000, '{{PROJECT_ROOT}}', 'seeded-session-a', 'get_outline', 'file=src/app.ts', 4, 60, 9, 0);",
+          "INSERT INTO \"journal_entries\" (\"ts\", \"project\", \"session_id\", \"tool\", \"params_summary\", \"result_count\", \"result_tokens\", \"latency_ms\", \"is_error\") VALUES (1767225360000, '{{PROJECT_ROOT}}', 'seeded-session-b', 'find_usages', 'symbol=formatGreeting', 1, 70, 21, 1);",
+          "INSERT INTO \"journal_entries\" (\"ts\", \"project\", \"session_id\", \"tool\", \"params_summary\", \"result_count\", \"result_tokens\", \"latency_ms\", \"is_error\") VALUES (1767225420000, '{{PROJECT_ROOT}}', 'seeded-session-a', 'search', 'query=formatGreeting', 1, 80, 7, 0);",
+          "INSERT INTO \"journal_entries\" (\"ts\", \"project\", \"session_id\", \"tool\", \"params_summary\", \"result_count\", \"result_tokens\", \"latency_ms\", \"is_error\") VALUES (1767225540000, '{{PROJECT_ROOT}}', 'seeded-session-b', 'get_symbol', 'symbol=run', 1, 90, 15, 0);",
+          "INSERT INTO \"journal_entries\" (\"ts\", \"project\", \"session_id\", \"tool\", \"params_summary\", \"result_count\", \"result_tokens\", \"latency_ms\", \"is_error\") VALUES (1767225600000, '{{PROJECT_ROOT}}', 'seeded-session-a', 'search', 'query=Greeter', 2, 100, 30, 0);",
+          "INSERT INTO \"journal_entries\" (\"ts\", \"project\", \"session_id\", \"tool\", \"params_summary\", \"result_count\", \"result_tokens\", \"latency_ms\", \"is_error\") VALUES ({{NOW_MS_MINUS_180000}}, '{{PROJECT_ROOT}}', 'seeded-recent-session', 'search', 'query=greet file=src/app.ts#recent-0', 2, 80, 8, 0);",
+          "INSERT INTO \"journal_entries\" (\"ts\", \"project\", \"session_id\", \"tool\", \"params_summary\", \"result_count\", \"result_tokens\", \"latency_ms\", \"is_error\") VALUES ({{NOW_MS_MINUS_120000}}, '{{PROJECT_ROOT}}', 'seeded-recent-session', 'search', 'query=greet file=src/app.ts#recent-1', 2, 80, 9, 0);",
+          "INSERT INTO \"journal_entries\" (\"ts\", \"project\", \"session_id\", \"tool\", \"params_summary\", \"result_count\", \"result_tokens\", \"latency_ms\", \"is_error\") VALUES ({{NOW_MS_MINUS_60000}}, '{{PROJECT_ROOT}}', 'seeded-recent-session', 'find_usages', 'query=greet file=src/app.ts#recent-2', 2, 80, 10, 0);",
+          "INSERT INTO \"meta\" (\"key\", \"value\") VALUES ('recording_since', '1767225600000');"
+        ]
+      },
+      {
+        "file": "chat.db",
+        "sql": [
+          "CREATE TABLE chat_sessions (\n        id           TEXT PRIMARY KEY,\n        project_root TEXT NOT NULL,\n        title        TEXT NOT NULL DEFAULT '',\n        created_at   INTEGER NOT NULL,\n        last_msg_at  INTEGER NOT NULL\n      );",
+          "CREATE TABLE chat_messages (\n        id               TEXT PRIMARY KEY,\n        session_id       TEXT NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,\n        role             TEXT NOT NULL CHECK(role IN ('user','assistant')),\n        content          TEXT NOT NULL,\n        context_envelope TEXT,\n        created_at       INTEGER NOT NULL\n      );",
+          "CREATE INDEX idx_chat_messages_session ON chat_messages(session_id, created_at);",
+          "CREATE INDEX idx_chat_sessions_project ON chat_sessions(project_root, last_msg_at DESC);",
+          "INSERT INTO \"chat_sessions\" (\"id\", \"project_root\", \"title\", \"created_at\", \"last_msg_at\") VALUES ('11111111-1111-4111-8111-111111111111', '{{PROJECT_ROOT}}', 'Seeded chat session', 1767225600000, 1767225660000);",
+          "INSERT INTO \"chat_messages\" (\"id\", \"session_id\", \"role\", \"content\", \"context_envelope\", \"created_at\") VALUES ('11111111-1111-4111-8111-111111111121', '11111111-1111-4111-8111-111111111111', 'user', 'Where is the greeting formatted?', NULL, 1767225601000);",
+          "INSERT INTO \"chat_messages\" (\"id\", \"session_id\", \"role\", \"content\", \"context_envelope\", \"created_at\") VALUES ('11111111-1111-4111-8111-111111111122', '11111111-1111-4111-8111-111111111111', 'assistant', 'In src/app.ts formatGreeting builds the greeting string.', NULL, 1767225602000);"
+        ]
+      }
+    ]
+  },
+  "families": [
+    {
+      "family": "core",
+      "file": "core.json",
+      "count": 20
+    },
+    {
+      "family": "config",
+      "file": "config.json",
+      "count": 2
+    },
+    {
+      "family": "stats",
+      "file": "stats.json",
+      "count": 1
+    },
+    {
+      "family": "savings",
+      "file": "savings.json",
+      "count": 1
+    },
+    {
+      "family": "debug",
+      "file": "debug.json",
+      "count": 1
+    },
+    {
+      "family": "ai-activity",
+      "file": "ai-activity.json",
+      "count": 1
+    },
+    {
+      "family": "dashboard",
+      "file": "dashboard.json",
+      "count": 2
+    },
+    {
+      "family": "symbols",
+      "file": "symbols.json",
+      "count": 3
+    },
+    {
+      "family": "graph",
+      "file": "graph.json",
+      "count": 4
+    },
+    {
+      "family": "project-stats",
+      "file": "project-stats.json",
+      "count": 2
+    },
+    {
+      "family": "quality",
+      "file": "quality.json",
+      "count": 1
+    },
+    {
+      "family": "smells",
+      "file": "smells.json",
+      "count": 1
+    },
+    {
+      "family": "security",
+      "file": "security.json",
+      "count": 1
+    },
+    {
+      "family": "coverage",
+      "file": "coverage.json",
+      "count": 1
+    },
+    {
+      "family": "files",
+      "file": "files.json",
+      "count": 1
+    },
+    {
+      "family": "worktree",
+      "file": "worktree.json",
+      "count": 2
+    },
+    {
+      "family": "journal",
+      "file": "journal.json",
+      "count": 2
+    },
+    {
+      "family": "subprojects-services",
+      "file": "subprojects-services.json",
+      "count": 5
+    },
+    {
+      "family": "memory",
+      "file": "memory.json",
+      "count": 16
+    },
+    {
+      "family": "ask",
+      "file": "ask.json",
+      "count": 9
+    },
+    {
+      "family": "benchmark-lab",
+      "file": "benchmark-lab.json",
+      "count": 5
+    }
+  ],
+  "counts": {
+    "requests": 81,
+    "uniqueRoutePatterns": 69,
+    "families": 21
+  },
+  "routes": [
+    "OPTIONS *",
+    "GET /health",
+    "GET /api/projects",
+    "GET /mcp",
+    "POST /mcp",
+    "DELETE /mcp",
+    "GET /api/events",
+    "GET /api/settings",
+    "GET /api/stats",
+    "GET /api/savings",
+    "GET /debug/memory",
+    "GET /api/ai/activity",
+    "GET /api/dashboard/projects",
+    "GET /api/clients",
+    "GET /api/projects/symbols",
+    "GET /api/projects/symbol/edges",
+    "GET /api/projects/graph",
+    "GET /api/projects/graph/html",
+    "GET /api/projects/graph-stats",
+    "GET /api/projects/stats",
+    "GET /api/projects/full-stats",
+    "GET /api/projects/quality",
+    "GET /api/projects/smells",
+    "GET /api/projects/security",
+    "GET /api/projects/coverage",
+    "GET /api/projects/files",
+    "GET /api/projects/worktree",
+    "DELETE /api/projects/worktree",
+    "GET /api/projects/journal",
+    "GET /api/projects/journal/stats",
+    "GET /api/projects/subprojects",
+    "GET /api/projects/decisions",
+    "GET /api/projects/decisions/timeline",
+    "GET /api/projects/decisions/stats",
+    "GET /api/projects/corpora",
+    "GET /api/projects/sessions",
+    "GET /api/projects/memory/status",
+    "GET /api/ask/provider",
+    "GET /api/ask/sessions",
+    "GET /api/ask/sessions/:id",
+    "GET /api/benchmark-lab/arms",
+    "GET /api/benchmark-lab/fixtures",
+    "GET /api/benchmark-lab/runs",
+    "GET /api/benchmark-lab/export",
+    "POST /api/clients",
+    "PATCH /api/clients",
+    "DELETE /api/clients",
+    "POST /api/projects/decisions",
+    "PATCH /api/projects/decisions/:id",
+    "POST /api/projects/decisions/:id/review",
+    "POST /api/projects/decisions/:id/invalidate",
+    "POST /api/projects/corpora/:name/query",
+    "DELETE /api/projects/corpora/:name",
+    "POST /api/projects/memory/mine",
+    "POST /api/ask/sessions",
+    "POST /api/ask",
+    "POST /api/ask/sessions/:id/messages",
+    "POST /api/ask/sessions/:id/slash",
+    "DELETE /api/ask/sessions/:id",
+    "POST /api/projects/subprojects",
+    "DELETE /api/projects/subprojects",
+    "PATCH /api/projects/services",
+    "POST /api/benchmark-lab/run",
+    "POST /api/projects",
+    "DELETE /api/projects",
+    "POST /api/projects/reindex-file",
+    "POST /api/projects/reindex",
+    "POST /api/dashboard/refresh",
+    "PUT /api/settings"
+  ],
+  "sequence": [
+    {
+      "index": 0,
+      "id": "core.options.preflight",
+      "family": "core",
+      "file": "core.json",
+      "route": "OPTIONS *",
+      "method": "OPTIONS",
+      "path": "/api/projects"
+    },
+    {
+      "index": 1,
+      "id": "core.health",
+      "family": "core",
+      "file": "core.json",
+      "route": "GET /health",
+      "method": "GET",
+      "path": "/health"
+    },
+    {
+      "index": 2,
+      "id": "core.projects.list.initial",
+      "family": "core",
+      "file": "core.json",
+      "route": "GET /api/projects",
+      "method": "GET",
+      "path": "/api/projects"
+    },
+    {
+      "index": 3,
+      "id": "core.mcp.get.probe",
+      "family": "core",
+      "file": "core.json",
+      "route": "GET /mcp",
+      "method": "GET",
+      "path": "/mcp"
+    },
+    {
+      "index": 4,
+      "id": "core.mcp.post.probe",
+      "family": "core",
+      "file": "core.json",
+      "route": "POST /mcp",
+      "method": "POST",
+      "path": "/mcp"
+    },
+    {
+      "index": 5,
+      "id": "core.mcp.delete.probe",
+      "family": "core",
+      "file": "core.json",
+      "route": "DELETE /mcp",
+      "method": "DELETE",
+      "path": "/mcp"
+    },
+    {
+      "index": 6,
+      "id": "core.events.initial_snapshot",
+      "family": "core",
+      "file": "core.json",
+      "route": "GET /api/events",
+      "method": "GET",
+      "path": "/api/events"
+    },
+    {
+      "index": 7,
+      "id": "config.settings.get",
+      "family": "config",
+      "file": "config.json",
+      "route": "GET /api/settings",
+      "method": "GET",
+      "path": "/api/settings"
+    },
+    {
+      "index": 8,
+      "id": "stats.reindex.summary",
+      "family": "stats",
+      "file": "stats.json",
+      "route": "GET /api/stats",
+      "method": "GET",
+      "path": "/api/stats"
+    },
+    {
+      "index": 9,
+      "id": "savings.report",
+      "family": "savings",
+      "file": "savings.json",
+      "route": "GET /api/savings",
+      "method": "GET",
+      "path": "/api/savings"
+    },
+    {
+      "index": 10,
+      "id": "debug.memory",
+      "family": "debug",
+      "file": "debug.json",
+      "route": "GET /debug/memory",
+      "method": "GET",
+      "path": "/debug/memory"
+    },
+    {
+      "index": 11,
+      "id": "ai-activity.recent",
+      "family": "ai-activity",
+      "file": "ai-activity.json",
+      "route": "GET /api/ai/activity",
+      "method": "GET",
+      "path": "/api/ai/activity"
+    },
+    {
+      "index": 12,
+      "id": "dashboard.projects.read",
+      "family": "dashboard",
+      "file": "dashboard.json",
+      "route": "GET /api/dashboard/projects",
+      "method": "GET",
+      "path": "/api/dashboard/projects"
+    },
+    {
+      "index": 13,
+      "id": "core.clients.list.empty",
+      "family": "core",
+      "file": "core.json",
+      "route": "GET /api/clients",
+      "method": "GET",
+      "path": "/api/clients"
+    },
+    {
+      "index": 14,
+      "id": "symbols.list.default",
+      "family": "symbols",
+      "file": "symbols.json",
+      "route": "GET /api/projects/symbols",
+      "method": "GET",
+      "path": "/api/projects/symbols"
+    },
+    {
+      "index": 15,
+      "id": "symbols.list.search",
+      "family": "symbols",
+      "file": "symbols.json",
+      "route": "GET /api/projects/symbols",
+      "method": "GET",
+      "path": "/api/projects/symbols"
+    },
+    {
+      "index": 16,
+      "id": "symbols.edges.first",
+      "family": "symbols",
+      "file": "symbols.json",
+      "route": "GET /api/projects/symbol/edges",
+      "method": "GET",
+      "path": "/api/projects/symbol/edges"
+    },
+    {
+      "index": 17,
+      "id": "graph.default",
+      "family": "graph",
+      "file": "graph.json",
+      "route": "GET /api/projects/graph",
+      "method": "GET",
+      "path": "/api/projects/graph"
+    },
+    {
+      "index": 18,
+      "id": "graph.project_merged",
+      "family": "graph",
+      "file": "graph.json",
+      "route": "GET /api/projects/graph",
+      "method": "GET",
+      "path": "/api/projects/graph"
+    },
+    {
+      "index": 19,
+      "id": "graph.html.dark",
+      "family": "graph",
+      "file": "graph.json",
+      "route": "GET /api/projects/graph/html",
+      "method": "GET",
+      "path": "/api/projects/graph/html"
+    },
+    {
+      "index": 20,
+      "id": "graph.stats",
+      "family": "graph",
+      "file": "graph.json",
+      "route": "GET /api/projects/graph-stats",
+      "method": "GET",
+      "path": "/api/projects/graph-stats"
+    },
+    {
+      "index": 21,
+      "id": "project-stats.summary",
+      "family": "project-stats",
+      "file": "project-stats.json",
+      "route": "GET /api/projects/stats",
+      "method": "GET",
+      "path": "/api/projects/stats"
+    },
+    {
+      "index": 22,
+      "id": "project-stats.full",
+      "family": "project-stats",
+      "file": "project-stats.json",
+      "route": "GET /api/projects/full-stats",
+      "method": "GET",
+      "path": "/api/projects/full-stats"
+    },
+    {
+      "index": 23,
+      "id": "quality.overview",
+      "family": "quality",
+      "file": "quality.json",
+      "route": "GET /api/projects/quality",
+      "method": "GET",
+      "path": "/api/projects/quality"
+    },
+    {
+      "index": 24,
+      "id": "smells.list",
+      "family": "smells",
+      "file": "smells.json",
+      "route": "GET /api/projects/smells",
+      "method": "GET",
+      "path": "/api/projects/smells"
+    },
+    {
+      "index": 25,
+      "id": "security.scan",
+      "family": "security",
+      "file": "security.json",
+      "route": "GET /api/projects/security",
+      "method": "GET",
+      "path": "/api/projects/security"
+    },
+    {
+      "index": 26,
+      "id": "coverage.gaps",
+      "family": "coverage",
+      "file": "coverage.json",
+      "route": "GET /api/projects/coverage",
+      "method": "GET",
+      "path": "/api/projects/coverage"
+    },
+    {
+      "index": 27,
+      "id": "files.list.by_symbols",
+      "family": "files",
+      "file": "files.json",
+      "route": "GET /api/projects/files",
+      "method": "GET",
+      "path": "/api/projects/files"
+    },
+    {
+      "index": 28,
+      "id": "worktree.delta.main_checkout",
+      "family": "worktree",
+      "file": "worktree.json",
+      "route": "GET /api/projects/worktree",
+      "method": "GET",
+      "path": "/api/projects/worktree"
+    },
+    {
+      "index": 29,
+      "id": "worktree.drop.main_checkout",
+      "family": "worktree",
+      "file": "worktree.json",
+      "route": "DELETE /api/projects/worktree",
+      "method": "DELETE",
+      "path": "/api/projects/worktree"
+    },
+    {
+      "index": 30,
+      "id": "journal.snapshot.recent",
+      "family": "journal",
+      "file": "journal.json",
+      "route": "GET /api/projects/journal",
+      "method": "GET",
+      "path": "/api/projects/journal"
+    },
+    {
+      "index": 31,
+      "id": "journal.stats.fixed_window",
+      "family": "journal",
+      "file": "journal.json",
+      "route": "GET /api/projects/journal/stats",
+      "method": "GET",
+      "path": "/api/projects/journal/stats"
+    },
+    {
+      "index": 32,
+      "id": "subprojects.list.initial",
+      "family": "subprojects-services",
+      "file": "subprojects-services.json",
+      "route": "GET /api/projects/subprojects",
+      "method": "GET",
+      "path": "/api/projects/subprojects"
+    },
+    {
+      "index": 33,
+      "id": "memory.decisions.list",
+      "family": "memory",
+      "file": "memory.json",
+      "route": "GET /api/projects/decisions",
+      "method": "GET",
+      "path": "/api/projects/decisions"
+    },
+    {
+      "index": 34,
+      "id": "memory.decisions.search",
+      "family": "memory",
+      "file": "memory.json",
+      "route": "GET /api/projects/decisions",
+      "method": "GET",
+      "path": "/api/projects/decisions"
+    },
+    {
+      "index": 35,
+      "id": "memory.decisions.timeline",
+      "family": "memory",
+      "file": "memory.json",
+      "route": "GET /api/projects/decisions/timeline",
+      "method": "GET",
+      "path": "/api/projects/decisions/timeline"
+    },
+    {
+      "index": 36,
+      "id": "memory.decisions.stats",
+      "family": "memory",
+      "file": "memory.json",
+      "route": "GET /api/projects/decisions/stats",
+      "method": "GET",
+      "path": "/api/projects/decisions/stats"
+    },
+    {
+      "index": 37,
+      "id": "memory.corpora.list",
+      "family": "memory",
+      "file": "memory.json",
+      "route": "GET /api/projects/corpora",
+      "method": "GET",
+      "path": "/api/projects/corpora"
+    },
+    {
+      "index": 38,
+      "id": "memory.sessions.list",
+      "family": "memory",
+      "file": "memory.json",
+      "route": "GET /api/projects/sessions",
+      "method": "GET",
+      "path": "/api/projects/sessions"
+    },
+    {
+      "index": 39,
+      "id": "memory.status",
+      "family": "memory",
+      "file": "memory.json",
+      "route": "GET /api/projects/memory/status",
+      "method": "GET",
+      "path": "/api/projects/memory/status"
+    },
+    {
+      "index": 40,
+      "id": "ask.provider.resolve",
+      "family": "ask",
+      "file": "ask.json",
+      "route": "GET /api/ask/provider",
+      "method": "GET",
+      "path": "/api/ask/provider"
+    },
+    {
+      "index": 41,
+      "id": "ask.sessions.list.initial",
+      "family": "ask",
+      "file": "ask.json",
+      "route": "GET /api/ask/sessions",
+      "method": "GET",
+      "path": "/api/ask/sessions"
+    },
+    {
+      "index": 42,
+      "id": "ask.sessions.get.seeded",
+      "family": "ask",
+      "file": "ask.json",
+      "route": "GET /api/ask/sessions/:id",
+      "method": "GET",
+      "path": "/api/ask/sessions/11111111-1111-4111-8111-111111111111"
+    },
+    {
+      "index": 43,
+      "id": "benchmark.arms",
+      "family": "benchmark-lab",
+      "file": "benchmark-lab.json",
+      "route": "GET /api/benchmark-lab/arms",
+      "method": "GET",
+      "path": "/api/benchmark-lab/arms"
+    },
+    {
+      "index": 44,
+      "id": "benchmark.fixtures",
+      "family": "benchmark-lab",
+      "file": "benchmark-lab.json",
+      "route": "GET /api/benchmark-lab/fixtures",
+      "method": "GET",
+      "path": "/api/benchmark-lab/fixtures"
+    },
+    {
+      "index": 45,
+      "id": "benchmark.runs.list",
+      "family": "benchmark-lab",
+      "file": "benchmark-lab.json",
+      "route": "GET /api/benchmark-lab/runs",
+      "method": "GET",
+      "path": "/api/benchmark-lab/runs"
+    },
+    {
+      "index": 46,
+      "id": "benchmark.export.missing",
+      "family": "benchmark-lab",
+      "file": "benchmark-lab.json",
+      "route": "GET /api/benchmark-lab/export",
+      "method": "GET",
+      "path": "/api/benchmark-lab/export"
+    },
+    {
+      "index": 47,
+      "id": "core.clients.create",
+      "family": "core",
+      "file": "core.json",
+      "route": "POST /api/clients",
+      "method": "POST",
+      "path": "/api/clients"
+    },
+    {
+      "index": 48,
+      "id": "core.clients.list.after_create",
+      "family": "core",
+      "file": "core.json",
+      "route": "GET /api/clients",
+      "method": "GET",
+      "path": "/api/clients"
+    },
+    {
+      "index": 49,
+      "id": "core.clients.update",
+      "family": "core",
+      "file": "core.json",
+      "route": "PATCH /api/clients",
+      "method": "PATCH",
+      "path": "/api/clients"
+    },
+    {
+      "index": 50,
+      "id": "core.clients.list.after_update",
+      "family": "core",
+      "file": "core.json",
+      "route": "GET /api/clients",
+      "method": "GET",
+      "path": "/api/clients"
+    },
+    {
+      "index": 51,
+      "id": "core.clients.delete",
+      "family": "core",
+      "file": "core.json",
+      "route": "DELETE /api/clients",
+      "method": "DELETE",
+      "path": "/api/clients"
+    },
+    {
+      "index": 52,
+      "id": "core.clients.list.after_delete",
+      "family": "core",
+      "file": "core.json",
+      "route": "GET /api/clients",
+      "method": "GET",
+      "path": "/api/clients"
+    },
+    {
+      "index": 53,
+      "id": "memory.decisions.create",
+      "family": "memory",
+      "file": "memory.json",
+      "route": "POST /api/projects/decisions",
+      "method": "POST",
+      "path": "/api/projects/decisions"
+    },
+    {
+      "index": 54,
+      "id": "memory.decisions.update",
+      "family": "memory",
+      "file": "memory.json",
+      "route": "PATCH /api/projects/decisions/:id",
+      "method": "PATCH",
+      "path": "/api/projects/decisions/1"
+    },
+    {
+      "index": 55,
+      "id": "memory.decisions.review",
+      "family": "memory",
+      "file": "memory.json",
+      "route": "POST /api/projects/decisions/:id/review",
+      "method": "POST",
+      "path": "/api/projects/decisions/1/review"
+    },
+    {
+      "index": 56,
+      "id": "memory.decisions.invalidate",
+      "family": "memory",
+      "file": "memory.json",
+      "route": "POST /api/projects/decisions/:id/invalidate",
+      "method": "POST",
+      "path": "/api/projects/decisions/2/invalidate"
+    },
+    {
+      "index": 57,
+      "id": "memory.decisions.list.after_writes",
+      "family": "memory",
+      "file": "memory.json",
+      "route": "GET /api/projects/decisions",
+      "method": "GET",
+      "path": "/api/projects/decisions"
+    },
+    {
+      "index": 58,
+      "id": "memory.corpora.query",
+      "family": "memory",
+      "file": "memory.json",
+      "route": "POST /api/projects/corpora/:name/query",
+      "method": "POST",
+      "path": "/api/projects/corpora/demo/query"
+    },
+    {
+      "index": 59,
+      "id": "memory.corpora.delete",
+      "family": "memory",
+      "file": "memory.json",
+      "route": "DELETE /api/projects/corpora/:name",
+      "method": "DELETE",
+      "path": "/api/projects/corpora/scratch"
+    },
+    {
+      "index": 60,
+      "id": "memory.corpora.list.after_delete",
+      "family": "memory",
+      "file": "memory.json",
+      "route": "GET /api/projects/corpora",
+      "method": "GET",
+      "path": "/api/projects/corpora"
+    },
+    {
+      "index": 61,
+      "id": "memory.mine",
+      "family": "memory",
+      "file": "memory.json",
+      "route": "POST /api/projects/memory/mine",
+      "method": "POST",
+      "path": "/api/projects/memory/mine"
+    },
+    {
+      "index": 62,
+      "id": "ask.sessions.create",
+      "family": "ask",
+      "file": "ask.json",
+      "route": "POST /api/ask/sessions",
+      "method": "POST",
+      "path": "/api/ask/sessions"
+    },
+    {
+      "index": 63,
+      "id": "ask.ask.validation_no_messages",
+      "family": "ask",
+      "file": "ask.json",
+      "route": "POST /api/ask",
+      "method": "POST",
+      "path": "/api/ask"
+    },
+    {
+      "index": 64,
+      "id": "ask.sessions.message.validation",
+      "family": "ask",
+      "file": "ask.json",
+      "route": "POST /api/ask/sessions/:id/messages",
+      "method": "POST",
+      "path": "/api/ask/sessions/11111111-1111-4111-8111-111111111111/messages"
+    },
+    {
+      "index": 65,
+      "id": "ask.sessions.slash.validation",
+      "family": "ask",
+      "file": "ask.json",
+      "route": "POST /api/ask/sessions/:id/slash",
+      "method": "POST",
+      "path": "/api/ask/sessions/11111111-1111-4111-8111-111111111111/slash"
+    },
+    {
+      "index": 66,
+      "id": "ask.sessions.delete.seeded",
+      "family": "ask",
+      "file": "ask.json",
+      "route": "DELETE /api/ask/sessions/:id",
+      "method": "DELETE",
+      "path": "/api/ask/sessions/11111111-1111-4111-8111-111111111111"
+    },
+    {
+      "index": 67,
+      "id": "ask.sessions.list.after_create_delete",
+      "family": "ask",
+      "file": "ask.json",
+      "route": "GET /api/ask/sessions",
+      "method": "GET",
+      "path": "/api/ask/sessions"
+    },
+    {
+      "index": 68,
+      "id": "subprojects.add.validation",
+      "family": "subprojects-services",
+      "file": "subprojects-services.json",
+      "route": "POST /api/projects/subprojects",
+      "method": "POST",
+      "path": "/api/projects/subprojects"
+    },
+    {
+      "index": 69,
+      "id": "subprojects.remove.missing",
+      "family": "subprojects-services",
+      "file": "subprojects-services.json",
+      "route": "DELETE /api/projects/subprojects",
+      "method": "DELETE",
+      "path": "/api/projects/subprojects"
+    },
+    {
+      "index": 70,
+      "id": "services.update.group",
+      "family": "subprojects-services",
+      "file": "subprojects-services.json",
+      "route": "PATCH /api/projects/services",
+      "method": "PATCH",
+      "path": "/api/projects/services"
+    },
+    {
+      "index": 71,
+      "id": "subprojects.list.after_store_init",
+      "family": "subprojects-services",
+      "file": "subprojects-services.json",
+      "route": "GET /api/projects/subprojects",
+      "method": "GET",
+      "path": "/api/projects/subprojects"
+    },
+    {
+      "index": 72,
+      "id": "benchmark.run.unknown_arm",
+      "family": "benchmark-lab",
+      "file": "benchmark-lab.json",
+      "route": "POST /api/benchmark-lab/run",
+      "method": "POST",
+      "path": "/api/benchmark-lab/run"
+    },
+    {
+      "index": 73,
+      "id": "core.projects.add.second",
+      "family": "core",
+      "file": "core.json",
+      "route": "POST /api/projects",
+      "method": "POST",
+      "path": "/api/projects"
+    },
+    {
+      "index": 74,
+      "id": "core.projects.list.two",
+      "family": "core",
+      "file": "core.json",
+      "route": "GET /api/projects",
+      "method": "GET",
+      "path": "/api/projects"
+    },
+    {
+      "index": 75,
+      "id": "core.projects.remove.second",
+      "family": "core",
+      "file": "core.json",
+      "route": "DELETE /api/projects",
+      "method": "DELETE",
+      "path": "/api/projects"
+    },
+    {
+      "index": 76,
+      "id": "core.projects.list.after_remove",
+      "family": "core",
+      "file": "core.json",
+      "route": "GET /api/projects",
+      "method": "GET",
+      "path": "/api/projects"
+    },
+    {
+      "index": 77,
+      "id": "core.reindex_file.queued",
+      "family": "core",
+      "file": "core.json",
+      "route": "POST /api/projects/reindex-file",
+      "method": "POST",
+      "path": "/api/projects/reindex-file"
+    },
+    {
+      "index": 78,
+      "id": "core.reindex.started",
+      "family": "core",
+      "file": "core.json",
+      "route": "POST /api/projects/reindex",
+      "method": "POST",
+      "path": "/api/projects/reindex"
+    },
+    {
+      "index": 79,
+      "id": "dashboard.refresh",
+      "family": "dashboard",
+      "file": "dashboard.json",
+      "route": "POST /api/dashboard/refresh",
+      "method": "POST",
+      "path": "/api/dashboard/refresh"
+    },
+    {
+      "index": 80,
+      "id": "config.settings.put.noop",
+      "family": "config",
+      "file": "config.json",
+      "route": "PUT /api/settings",
+      "method": "PUT",
+      "path": "/api/settings"
+    }
+  ]
+}

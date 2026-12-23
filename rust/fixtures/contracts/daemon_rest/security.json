@@ -1,0 +1,38 @@
+{
+  "schema": "trace-mcp.daemon-rest-goldens.v1",
+  "family": "security",
+  "requests": [
+    {
+      "id": "security.scan",
+      "family": "security",
+      "route": "GET /api/projects/security",
+      "request": {
+        "method": "GET",
+        "path": "/api/projects/security",
+        "query": {
+          "project": "{{PROJECT_ROOT}}",
+          "limit": 20
+        }
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "files_scanned": 1,
+          "findings": [],
+          "summary": {
+            "critical": 0,
+            "high": 0,
+            "medium": 0,
+            "low": 0
+          },
+          "suppressed_low_confidence": 0
+        }
+      }
+    }
+  ]
+}

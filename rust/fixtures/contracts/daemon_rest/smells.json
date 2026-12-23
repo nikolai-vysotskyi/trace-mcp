@@ -1,0 +1,40 @@
+{
+  "schema": "trace-mcp.daemon-rest-goldens.v1",
+  "family": "smells",
+  "requests": [
+    {
+      "id": "smells.list",
+      "family": "smells",
+      "route": "GET /api/projects/smells",
+      "request": {
+        "method": "GET",
+        "path": "/api/projects/smells",
+        "query": {
+          "project": "{{PROJECT_ROOT}}",
+          "limit": 50
+        }
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities, X-Cache, ETag, X-Total-Count",
+          "cache-control": "private, max-age=0, must-revalidate",
+          "x-total-count": "0"
+        },
+        "json": {
+          "files_scanned": 1,
+          "findings": [],
+          "summary": {
+            "todo_comment": 0,
+            "empty_function": 0,
+            "hardcoded_value": 0,
+            "debug_artifact": 0
+          },
+          "total": 0
+        }
+      }
+    }
+  ]
+}

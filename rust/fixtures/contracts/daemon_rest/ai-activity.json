@@ -1,0 +1,35 @@
+{
+  "schema": "trace-mcp.daemon-rest-goldens.v1",
+  "family": "ai-activity",
+  "requests": [
+    {
+      "id": "ai-activity.recent",
+      "family": "ai-activity",
+      "route": "GET /api/ai/activity",
+      "request": {
+        "method": "GET",
+        "path": "/api/ai/activity",
+        "query": {
+          "limit": 50
+        }
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "entries": [],
+          "stats": {
+            "total_requests": 0,
+            "total_errors": 0,
+            "total_duration_ms": 0,
+            "by_type": {}
+          }
+        }
+      }
+    }
+  ]
+}

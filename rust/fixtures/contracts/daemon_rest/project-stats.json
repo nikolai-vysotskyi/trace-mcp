@@ -1,0 +1,165 @@
+{
+  "schema": "trace-mcp.daemon-rest-goldens.v1",
+  "family": "project-stats",
+  "requests": [
+    {
+      "id": "project-stats.summary",
+      "family": "project-stats",
+      "route": "GET /api/projects/stats",
+      "request": {
+        "method": "GET",
+        "path": "/api/projects/stats",
+        "query": {
+          "project": "{{PROJECT_ROOT}}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "files": 1,
+          "symbols": 4,
+          "edges": 4,
+          "lastIndexed": "<TIMESTAMP>"
+        }
+      }
+    },
+    {
+      "id": "project-stats.full",
+      "family": "project-stats",
+      "route": "GET /api/projects/full-stats",
+      "request": {
+        "method": "GET",
+        "path": "/api/projects/full-stats",
+        "query": {
+          "project": "{{PROJECT_ROOT}}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities",
+          "cache-control": "no-store"
+        },
+        "json": {
+          "project": "<PROJECT_ROOT>",
+          "generated_at": "<TIMESTAMP>",
+          "index": {
+            "files": 1,
+            "symbols": 4,
+            "edges": 4,
+            "resolution_tiers": {
+              "ast_resolved": 4
+            },
+            "last_indexed": "<TIMESTAMP>",
+            "dependency_coverage_pct": 100
+          },
+          "tools": {
+            "window_ms": 86400000,
+            "total_calls": 3,
+            "per_tool": [
+              {
+                "tool": "search",
+                "count": 2,
+                "median_ms": 9,
+                "p95_ms": 9
+              },
+              {
+                "tool": "find_usages",
+                "count": 1,
+                "median_ms": 10,
+                "p95_ms": 10
+              }
+            ]
+          },
+          "decisions": {
+            "total": 2,
+            "by_type": {
+              "architecture_decision": 1,
+              "convention": 1
+            },
+            "confidence_histogram": {
+              "75-100": 2
+            },
+            "top_linked": []
+          },
+          "performance": {
+            "embedding_cache_hit_rate": null,
+            "search_latency_p50_ms": 9,
+            "search_latency_p95_ms": 9,
+            "indexer_throughput_files_per_sec": "<NUMBER>",
+            "notes": ["embedding_cache_hit_rate is not recorded yet (TODO)"]
+          },
+          "subprojects": {
+            "count": 1,
+            "items": [
+              {
+                "name": "repo",
+                "repoRoot": "<PROJECT_ROOT>",
+                "serviceCount": 0,
+                "endpointCount": 0,
+                "link_health": "ok"
+              }
+            ]
+          },
+          "quality": {
+            "dead_exports": 0,
+            "untested_symbols": 4,
+            "complexity_hotspots": [
+              {
+                "name": "Greeter",
+                "file": "src/app.ts",
+                "line": 1,
+                "cyclomatic": 1
+              },
+              {
+                "name": "greet",
+                "file": "src/app.ts",
+                "line": 2,
+                "cyclomatic": 1
+              },
+              {
+                "name": "formatGreeting",
+                "file": "src/app.ts",
+                "line": 7,
+                "cyclomatic": 1
+              },
+              {
+                "name": "run",
+                "file": "src/app.ts",
+                "line": 11,
+                "cyclomatic": 1
+              }
+            ]
+          },
+          "content": {
+            "languages": [
+              {
+                "language": "typescript",
+                "files": 1
+              }
+            ],
+            "largest_files": [
+              {
+                "path": "src/app.ts",
+                "symbols": 4
+              }
+            ],
+            "frameworks": [
+              {
+                "framework": "none",
+                "files": 1
+              }
+            ]
+          }
+        }
+      }
+    }
+  ]
+}
