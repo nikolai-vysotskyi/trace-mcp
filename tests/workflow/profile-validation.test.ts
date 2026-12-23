@@ -352,8 +352,11 @@ describe('loadWorkProfile against a git worktree', () => {
   it('accepts an executable tracked file (git mode 100755)', () => {
     const root = repo();
     writeFile(root, 'scripts/run.mjs', 'console.log("run");\n');
-    fs.chmodSync(path.join(root, 'scripts/run.mjs'), 0o755);
+    // Stage the executable bit through the index rather than the filesystem:
+    // `core.fileMode` is false on Windows, where `chmod` does not survive
+    // `git add` and the entry stays 100644.
     git(root, 'add', '--', 'scripts/run.mjs');
+    git(root, 'update-index', '--chmod=+x', '--', 'scripts/run.mjs');
     git(root, 'commit', '-q', '--no-gpg-sign', '-m', 'script');
     writeProfile(root, shopProfile({ files: ['src/price.ts', 'scripts/run.mjs'], create: [] }));
     const loaded = loadWorkProfile({ root, profilePath: DEFAULT_PROFILE_PATH });
