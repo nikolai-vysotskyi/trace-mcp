@@ -753,22 +753,26 @@ cargo run -p trace-conformance -- daemon-rest --fail-on-gaps   # strict: fails w
 ### Graph / quality / stats / symbols / smells / security / coverage / files
 
 - [ ] `GET /api/projects/symbols`, `GET /api/projects/symbol/edges` — golden
-  `symbols.json`.
-- [ ] `GET /api/projects/graph`, `GET /api/projects/graph/html`,
-  `GET /api/projects/graph-stats` — golden `graph.json`.
+  `symbols.json` (expected-gap: Rust's TS parser fills `fqn`, its node ids
+  differ, and it lacks TS `member_of` edges / `calls` metadata).
+- [x] `GET /api/projects/graph`, `GET /api/projects/graph/html` — golden
+  `graph.json`.
+- [ ] `GET /api/projects/graph-stats` — golden `graph.json` (expected-gap:
+  Rust indexer lacks `member_of` edges).
 - [ ] `GET /api/projects/stats`, `GET /api/projects/full-stats` — golden
-  `project-stats.json`.
+  `project-stats.json` (expected-gap: missing `member_of` edges, no symbol
+  cyclomatic metrics, topology.db subproject rows not auto-created).
 - [ ] `GET /api/projects/quality` — golden `quality.json`.
-- [ ] `GET /api/projects/smells` — golden `smells.json`.
-- [ ] `GET /api/projects/security` — golden `security.json`.
-- [ ] `GET /api/projects/coverage` — golden `coverage.json`.
-- [ ] `GET /api/projects/files` — golden `files.json`.
+- [x] `GET /api/projects/smells` — golden `smells.json`.
+- [x] `GET /api/projects/security` — golden `security.json`.
+- [x] `GET /api/projects/coverage` — golden `coverage.json`.
+- [x] `GET /api/projects/files` — golden `files.json`.
 
-Analysis routes (`symbols`, `symbol/edges`, `graph`, `graph/html`,
-`graph-stats`, `stats`, `smells`, `security`, `coverage`, `files`,
-`full-stats`) are implemented in `api_analysis.rs`; see
-"Project analysis REST routes (GET)" above for contract details and
-known parity gaps. Golden-suite checkbox flips follow `daemon-rest` runs.
+Analysis routes are implemented in `api_analysis.rs`; see
+"Project analysis REST routes (GET)" above for contract details. The
+`daemon-rest` gate reports `matched` for the checked routes and
+`expected_gap` for the remaining indexer/topology differences documented
+in `KNOWN_PARTIAL_GAPS` (`rust/conformance/src/daemon_diff.rs`).
 
 ### Journal / subprojects / services
 

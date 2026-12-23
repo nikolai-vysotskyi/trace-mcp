@@ -1924,6 +1924,8 @@ resize();
 
 // --- postMessage API for parent iframe communication ---
 window.addEventListener('message', (evt) => {
+  // Only accept commands from our own origin and the embedding parent window.
+  if (evt.origin !== window.location.origin || evt.source !== window.parent) return;
   if (!evt.data) return;
   if (evt.data.type === 'setHighlightDepth') {
     highlightDepth = evt.data.depth || 1;
