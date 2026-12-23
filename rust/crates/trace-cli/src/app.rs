@@ -716,8 +716,8 @@ fn run(cli: Cli) -> Result<i32> {
                 commands::daemon::run_start(&paths, &port_str(port, &paths))
             }
             DaemonCommands::Stop => commands::daemon::run_stop(&paths),
-            DaemonCommands::Restart { port, force: _ } => {
-                commands::daemon::run_restart(&paths, &port_str(port, &paths))
+            DaemonCommands::Restart { port, force } => {
+                commands::daemon::run_restart(&paths, &port_str(port, &paths), force)
             }
             DaemonCommands::Status { port } => {
                 commands::daemon::run_status(&paths, &port_str(port, &paths))

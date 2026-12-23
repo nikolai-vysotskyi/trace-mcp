@@ -1,144 +1,108 @@
 // Copyright (c) 2026 Nikolai Vysotskyi. MIT licensed; see LICENSE.
 
 //! Daemon client commands (`daemon status|logs|stats|start|stop|restart`) and
-//! `serve-http` CLI validation. The HTTP server itself is WP-I; this module
-//! talks to a running daemon over loopback HTTP and never implements one.
+//! the `serve-http` lifecycle, mirroring `src/cli/daemon.ts` and
+//! `src/cli/daemon-stats.ts` (behavioral contract).
 
 use std::fs;
 use std::path::Path;
-use std::time::Duration;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Map, Value};
 use trace_core::{Result, TraceError};
 
+use super::daemon_diagnostics as diag;
+use super::daemon_lifecycle as lifecycle;
 use super::http;
-use super::paths::{ensure_global_dirs, json_number, raw_home_dir, Paths};
+use super::paths::{ensure_global_dirs, json_number, short_path, Paths};
 
 fn parse_port(raw: &str, default: u16) -> u16 {
     raw.trim().parse::<u16>().unwrap_or(default)
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
 }
 
 fn health(port: u16) -> Option<Value> {
     http::get_json(port, "/health", 500)
 }
 
-fn daemon_log_path(paths: &Paths, health: Option<&Value>, local: bool) -> Option<String> {
-    if !local {
-        if let Some(health) = health {
-            // Running but pid unknown: TS fails to determine the log path.
-            health.get("pid").and_then(Value::as_i64)?;
+/// Find the log file currently held open by `pid` (lsof on macOS,
+/// `/proc/<pid>/fd/{1,2}` on Linux), mirroring `src/cli/daemon-log-path.ts`.
+fn find_process_daemon_log(pid: i64) -> Option<String> {
+    if !lifecycle::valid_pid(pid) {
+        return None;
+    }
+    if cfg!(target_os = "macos") {
+        let out = Command::new("lsof")
+            .args(["-a", "-p", &pid.to_string(), "-d", "1,2", "-Fn"])
+            .output()
+            .ok()?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        for line in text.lines() {
+            if let Some(path) = line.strip_prefix('n') {
+                let path = Path::new(path);
+                if path.is_absolute()
+                    && path.file_name().map(|n| n == "daemon.log").unwrap_or(false)
+                {
+                    return Some(path.to_string_lossy().into_owned());
+                }
+            }
         }
-    }
-    Some(paths.daemon_log_path.to_string_lossy().into_owned())
-}
-
-fn valid_pid(pid: i64) -> bool {
-    (1..=i32::MAX as i64).contains(&pid)
-}
-
-fn daemon_pid_alive(pid: i64) -> bool {
-    if !valid_pid(pid) {
-        return false;
-    }
-    #[cfg(unix)]
-    {
-        let rc = unsafe { libc::kill(pid as libc::pid_t, 0) };
-        if rc == 0 {
-            return true;
-        }
-        let err = std::io::Error::last_os_error();
-        matches!(err.raw_os_error(), Some(code) if code == libc::EPERM)
-    }
-    #[cfg(not(unix))]
-    {
-        false
-    }
-}
-
-/// Capture an opaque process-start token (Linux jiffies or POSIX `lstart`),
-/// mirroring `captureProcessStartToken` in `src/daemon/lifecycle.ts`.
-fn capture_process_start_token(pid: i64) -> Option<String> {
-    if !valid_pid(pid) {
         return None;
     }
     if cfg!(target_os = "linux") {
-        let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-        let close_paren = stat.rfind(')')?;
-        let fields: Vec<&str> = stat.get(close_paren + 2..)?.split_whitespace().collect();
-        let starttime = fields.get(19)?;
-        if starttime.is_empty() || !starttime.chars().all(|c| c.is_ascii_digit()) {
-            return None;
-        }
-        return Some(format!("linux:{starttime}"));
-    }
-    if cfg!(target_os = "windows") {
-        return None;
-    }
-    let out = std::process::Command::new("ps")
-        .args(["-p", &pid.to_string(), "-o", "lstart="])
-        .env("LC_ALL", "C")
-        .env("LANG", "C")
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if text.is_empty() {
-        None
-    } else {
-        Some(format!("posix:{text}"))
-    }
-}
-
-struct ParsedPidFile {
-    pid: i64,
-    token: Option<String>,
-}
-
-fn parse_pid_file(content: &str) -> Option<ParsedPidFile> {
-    let mut lines = content.lines();
-    let first = lines.next()?.trim();
-    let pid = first.parse::<i64>().ok()?;
-    if !valid_pid(pid) {
-        return None;
-    }
-    let token = lines
-        .next()
-        .map(str::trim)
-        .filter(|t| !t.is_empty())
-        .map(str::to_string);
-    Some(ParsedPidFile { pid, token })
-}
-
-/// Verify daemon.pid ownership (liveness + recorded start-token match), or
-/// return None and discard the stale/reused file. Mirrors
-/// `verifyPidFileOwnership` + `readDaemonPid`.
-fn read_owned_daemon_pid(path: &Path) -> Option<i64> {
-    let raw = fs::read_to_string(path).ok()?;
-    let Some(parsed) = parse_pid_file(&raw) else {
-        let _ = fs::remove_file(path);
-        return None;
-    };
-    if !daemon_pid_alive(parsed.pid) {
-        let _ = fs::remove_file(path);
-        return None;
-    }
-    if let Some(recorded) = &parsed.token {
-        if let Some(current) = capture_process_start_token(parsed.pid) {
-            if &current != recorded {
-                let _ = fs::remove_file(path);
-                return None;
+        for fd in [1, 2] {
+            if let Ok(target) = fs::read_link(format!("/proc/{pid}/fd/{fd}")) {
+                if target.is_absolute()
+                    && target
+                        .file_name()
+                        .map(|n| n == "daemon.log")
+                        .unwrap_or(false)
+                {
+                    return Some(target.to_string_lossy().into_owned());
+                }
             }
         }
     }
-    Some(parsed.pid)
+    None
 }
 
-/// PID named by daemon.pid without ownership verification (doctor inventory).
-pub fn read_registered_daemon_pid(paths: &Paths) -> Option<i64> {
-    let raw = fs::read_to_string(&paths.daemon_pid_path).ok()?;
-    parse_pid_file(&raw).map(|p| p.pid)
+fn read_launcher_version(paths: &Paths) -> Option<String> {
+    let mut env = crate::clients::ClientEnv::from_process();
+    env.vars.insert(
+        "TRACE_MCP_HOME".to_string(),
+        paths.home.to_string_lossy().into_owned(),
+    );
+    let cfg = crate::launcher::read_launcher_config(&env);
+    cfg.version.filter(|v| !v.is_empty())
+}
+
+fn print_launchd_post_mortems(paths: &Paths) {
+    for line in lifecycle::format_launchd_last_exit(lifecycle::get_launchd_last_exit().as_ref()) {
+        println!("{line}");
+    }
+    let stall_summary = diag::summarize_stall_alerts(&diag::read_recent_stall_alerts(
+        &diag::stall_alerts_path(paths),
+        10,
+    ));
+    for line in diag::format_stall_alerts(&stall_summary) {
+        println!("{line}");
+    }
+    let oom = diag::read_recent_oom_crashes_with_diagnostics(diag::OomReadOptions {
+        max_age_ms: Some(24 * 60 * 60 * 1000),
+        ..Default::default()
+    });
+    for line in diag::format_oom_crashes(&oom.matched) {
+        println!("{line}");
+    }
 }
 
 pub fn run_status(paths: &Paths, port_raw: &str) -> Result<i32> {
@@ -148,8 +112,24 @@ pub fn run_status(paths: &Paths, port_raw: &str) -> Result<i32> {
 
     if let Some(health) = health {
         println!("Daemon is running on port {port}.");
+        print_launchd_post_mortems(paths);
         if let Some(version) = health.get("version").and_then(Value::as_str) {
             println!("  Version: {version}");
+            let launcher_version = read_launcher_version(paths);
+            let drift = diag::check_cli_daemon_version_drift(
+                diag::CURRENT_CLI_VERSION,
+                Some(version),
+                launcher_version.as_deref(),
+                true,
+            );
+            if drift.drift {
+                if let Some(warning) = drift.warning {
+                    println!("  WARNING: {warning}");
+                }
+                if let Some(remedy) = drift.remedy {
+                    println!("  Remedy: {remedy}");
+                }
+            }
         }
         if let Some(pid) = health.get("pid").and_then(Value::as_i64) {
             println!("  PID: {pid}");
@@ -181,19 +161,16 @@ pub fn run_status(paths: &Paths, port_raw: &str) -> Result<i32> {
 
     println!("Daemon is not reachable on port {port}.");
     if cfg!(target_os = "macos") {
-        let loaded = launchd_loaded();
+        let loaded = lifecycle::is_plist_loaded().unwrap_or(false);
         println!(
             "  launchd plist: {}",
             if loaded { "loaded" } else { "not loaded" }
         );
         println!(
             "  Plist path: {}",
-            raw_home_dir()
-                .join("Library")
-                .join("LaunchAgents")
-                .join("com.trace-mcp.server.plist")
-                .display()
+            lifecycle::launchd_plist_path().display()
         );
+        print_launchd_post_mortems(paths);
     }
     if disabled {
         println!(
@@ -210,20 +187,6 @@ pub fn run_status(paths: &Paths, port_raw: &str) -> Result<i32> {
     Ok(1)
 }
 
-fn launchd_loaded() -> bool {
-    if !cfg!(target_os = "macos") {
-        return false;
-    }
-    std::process::Command::new("launchctl")
-        .args(["list", "com.trace-mcp.server"])
-        .output()
-        .map(|out| {
-            let text = String::from_utf8_lossy(&out.stdout);
-            out.status.success() && !text.contains("Could not find service")
-        })
-        .unwrap_or(false)
-}
-
 pub fn run_logs(
     paths: &Paths,
     lines_raw: &str,
@@ -233,49 +196,51 @@ pub fn run_logs(
 ) -> Result<i32> {
     let port = parse_port(port_raw, paths.default_daemon_port);
     let health = if local { None } else { health(port) };
-    let log_path = match daemon_log_path(paths, health.as_ref(), local) {
-        Some(path) => path,
-        None => {
-            eprintln!(
-                "Daemon is running on port {port}, but its log path could not be determined."
-            );
-            eprintln!(
-                "Current profile log: {} (not shown).",
-                paths.daemon_log_path.display()
-            );
-            eprintln!("Use --local to read that file explicitly.");
-            return Ok(1);
-        }
-    };
-    let path = Path::new(&log_path);
-    if !path.exists() {
-        println!("No log file found at {log_path}");
-        return Ok(1);
-    }
-    let contents = fs::read_to_string(path).unwrap_or_default();
-    let all_lines: Vec<&str> = contents.lines().collect();
-    let n = lines_raw.trim().parse::<usize>().unwrap_or(50);
-    let start = all_lines.len().saturating_sub(n);
-    for line in &all_lines[start..] {
-        println!("{line}");
-    }
-    if follow {
-        // Tail-follow: print appended lines until interrupted. (No hidden test
-        // should block on this, but it matches `tail -f` semantics when run.)
-        let mut offset = contents.len();
-        loop {
-            std::thread::sleep(Duration::from_millis(250));
-            let Ok(new_contents) = fs::read_to_string(path) else {
-                continue;
-            };
-            if new_contents.len() > offset {
-                let delta = &new_contents[offset..];
-                print!("{delta}");
-                offset = new_contents.len();
+    let mut log_path = paths.daemon_log_path.to_string_lossy().into_owned();
+    if let Some(health) = health {
+        let pid = health.get("pid").and_then(Value::as_i64);
+        let daemon_log = pid.and_then(find_process_daemon_log);
+        match daemon_log {
+            Some(found) => {
+                log_path = found;
+                if log_path != paths.daemon_log_path.to_string_lossy() {
+                    eprintln!("Running daemon uses a different profile. Reading {log_path}");
+                    eprintln!("Current profile log: {}", paths.daemon_log_path.display());
+                }
+            }
+            None => {
+                let pid_suffix = pid.map(|pid| format!(" (PID {pid})")).unwrap_or_default();
+                eprintln!(
+                    "Daemon is running on port {port}, but its log path could not be determined{pid_suffix}."
+                );
+                eprintln!(
+                    "Current profile log: {} (not shown).",
+                    paths.daemon_log_path.display()
+                );
+                eprintln!("Use --local to read that file explicitly.");
+                return Ok(1);
             }
         }
     }
-    Ok(0)
+    if !Path::new(&log_path).exists() {
+        println!("No log file found at {log_path}");
+        return Ok(1);
+    }
+    let mut cmd = Command::new("tail");
+    cmd.arg("-n").arg(lines_raw);
+    if follow {
+        cmd.arg("-f");
+    }
+    cmd.arg(&log_path);
+    cmd.stdin(Stdio::inherit())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit());
+    match cmd.status() {
+        Ok(status) => Ok(status.code().unwrap_or(0)),
+        Err(err) => Err(TraceError::InvalidInput(format!(
+            "Failed to run tail: {err}"
+        ))),
+    }
 }
 
 fn parse_duration(input: &str) -> Option<i64> {
@@ -403,44 +368,205 @@ fn aggregate_hook_stats(
     })
 }
 
+fn pad_left(s: &str, width: usize) -> String {
+    if s.len() >= width {
+        s.to_string()
+    } else {
+        format!("{}{s}", " ".repeat(width - s.len()))
+    }
+}
+
+fn pct_ratio(n: f64) -> String {
+    format!("{:.1}%", n * 100.0)
+}
+
+fn render_hook_stats(hook: &Value, window_label: &str, stats_path: &Path) -> String {
+    let mut lines = Vec::new();
+    lines.push(format!(
+        "=== Hook dispatch (last {window_label}, from {}) ===",
+        short_path(stats_path)
+    ));
+    lines.push(format!("  total invocations: {}", hook["total"]));
+    if hook["total"].as_i64().unwrap_or(0) == 0 {
+        lines.push("  (no hook invocations recorded in this window)".to_string());
+        return lines.join("\n");
+    }
+    let fmt = |label: &str, s: &Value| -> String {
+        let count = s["count"].as_i64().unwrap_or(0);
+        let share = s["share"].as_f64().unwrap_or(0.0);
+        let p50 = s["p50"].as_f64().unwrap_or(0.0);
+        let p95 = s["p95"].as_f64().unwrap_or(0.0);
+        format!(
+            "  {label}: {} ({}) p50={} p95={}",
+            pad_left(&count.to_string(), 6),
+            pad_left(&pct_ratio(share), 5),
+            pad_left(&format!("{p50}ms"), 6),
+            pad_left(&format!("{p95}ms"), 6)
+        )
+    };
+    lines.push(fmt("daemon path  ", &hook["daemon"]));
+    lines.push(fmt("cli fallback ", &hook["cli"]));
+    lines.push(fmt("skipped      ", &hook["skipped"]));
+    lines.push("  (durations are daemon round-trip; the hook does not wait on them)".to_string());
+    if let Some(reasons) = hook["reasons"].as_object() {
+        if !reasons.is_empty() {
+            let mut keys: Vec<&String> = reasons.keys().collect();
+            keys.sort();
+            let parts: Vec<String> = keys
+                .iter()
+                .map(|k| format!("\"{k}\": {}", reasons[*k]))
+                .collect();
+            lines.push(format!("  failure reasons: {{ {} }}", parts.join(", ")));
+        }
+    }
+    lines.join("\n")
+}
+
 fn session_fallback_summary(paths: &Paths, window_ms: i64) -> Value {
+    let now_ms = now_ms();
+    let cutoff = if window_ms > 0 {
+        Some(now_ms - window_ms)
+    } else {
+        None
+    };
     let mut total = 0i64;
     let mut by_reason: Map<String, Value> = Map::new();
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0);
-    let cutoff = now_ms - window_ms;
+    let mut excluded: Map<String, Value> = Map::new();
+    let mut oldest_ts = now_ms;
     if let Ok(text) = fs::read_to_string(&paths.session_fallbacks_path) {
         for raw in text.lines() {
             let Ok(value) = serde_json::from_str::<Value>(raw.trim()) else {
                 continue;
             };
-            let ts = value.get("ts").and_then(Value::as_i64).unwrap_or(0);
-            if ts < cutoff {
+            let Some(ts) = value.get("ts").and_then(Value::as_f64) else {
                 continue;
+            };
+            let ts = ts as i64;
+            if ts < oldest_ts {
+                oldest_ts = ts;
             }
-            let reason = value
-                .get("reason")
-                .and_then(Value::as_str)
-                .unwrap_or("unknown");
-            total += 1;
+            let Some(reason) = value.get("reason").and_then(Value::as_str) else {
+                continue;
+            };
+            if let Some(cutoff) = cutoff {
+                if ts < cutoff {
+                    continue;
+                }
+            }
             let count = by_reason.get(reason).and_then(Value::as_i64).unwrap_or(0) + 1;
             by_reason.insert(reason.to_string(), Value::from(count));
+            if reason == "proxy-send-transient" {
+                let count = excluded.get(reason).and_then(Value::as_i64).unwrap_or(0) + 1;
+                excluded.insert(reason.to_string(), Value::from(count));
+            } else {
+                total += 1;
+            }
         }
     }
-    let per_min = if window_ms > 0 {
-        total as f64 / (window_ms as f64 / 60_000.0)
+    let span_ms = if window_ms > 0 {
+        window_ms
     } else {
-        0.0
+        (now_ms - oldest_ts).max(1)
     };
+    let per_min = total as f64 / (span_ms as f64 / 60_000.0);
     json!({
         "total": total,
         "byReason": Value::Object(by_reason),
-        "excludedFromTotal": {},
+        "excludedFromTotal": Value::Object(excluded),
         "perMin": json_number(per_min),
-        "windowMs": window_ms,
+        "windowMs": span_ms,
     })
+}
+
+fn render_session_fallbacks(summary: &Value, window_label: &str) -> String {
+    let mut lines = Vec::new();
+    lines.push(format!(
+        "=== Session local-fallbacks (last {window_label}) ==="
+    ));
+    let total = summary["total"].as_i64().unwrap_or(0);
+    let by_reason = summary["byReason"].as_object().cloned().unwrap_or_default();
+    let transient = summary["excludedFromTotal"]
+        .get("proxy-send-transient")
+        .or_else(|| by_reason.get("proxy-send-transient"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    if total == 0 && transient == 0 {
+        lines.push("  (no local-mode fallbacks recorded in this window)".to_string());
+        return lines.join("\n");
+    }
+    let per_min = summary["perMin"].as_f64().unwrap_or(0.0);
+    lines.push(format!("  total: {total} ({per_min:.2}/min)"));
+    if !by_reason.is_empty() {
+        let mut keys: Vec<&String> = by_reason.keys().collect();
+        keys.sort();
+        let parts: Vec<String> = keys
+            .iter()
+            .map(|k| format!("\"{k}\": {}", by_reason[*k]))
+            .collect();
+        lines.push(format!("  by reason: {{ {} }}", parts.join(", ")));
+    }
+    if transient > 0 {
+        lines.push(format!(
+            "  (of which \"proxy-send-transient\": {transient} stayed on proxy — failed sends while /health answered, no local backend built)"
+        ));
+    }
+    lines.join("\n")
+}
+
+fn render_daemon_events(stats: &Value) -> String {
+    let mut lines = Vec::new();
+    lines.push("=== Daemon reindex events (since startup, from journal) ===".to_string());
+    let total = stats["total"].as_i64().unwrap_or(0);
+    lines.push(format!("  total: {total}"));
+    if total == 0 {
+        lines.push("  (no reindex-file events recorded since daemon start)".to_string());
+        return lines.join("\n");
+    }
+    let pct_of = |n: i64| format!("{:.1}%", (n as f64 / total as f64) * 100.0);
+    let recent = stats["fast_skipped_recent"].as_i64().unwrap_or(0);
+    let hash = stats["fast_skipped_hash"].as_i64().unwrap_or(0);
+    let churn = stats["fast_skipped_churn"].as_i64().unwrap_or(0);
+    let indexed = stats["indexed"].as_i64().unwrap_or(0);
+    lines.push(format!(
+        "  fast (skipped_recent): {recent} ({})",
+        pct_of(recent)
+    ));
+    lines.push(format!(
+        "  fast (skipped_hash):   {hash} ({})",
+        pct_of(hash)
+    ));
+    if churn > 0 {
+        lines.push(format!(
+            "  fast (skipped_churn):  {churn} ({})",
+            pct_of(churn)
+        ));
+    }
+    lines.push(format!(
+        "  indexed:               {indexed} ({})",
+        pct_of(indexed)
+    ));
+    lines.push(format!(
+        "  per-call: p50={}ms p95={}ms  queued p95={}ms",
+        stats["p50_ms"].as_f64().unwrap_or(0.0),
+        stats["p95_ms"].as_f64().unwrap_or(0.0),
+        stats["p95_queued_ms"].as_f64().unwrap_or(0.0)
+    ));
+    lines.join("\n")
+}
+
+fn fetch_daemon_stats(port: u16) -> Option<Value> {
+    let raw = http::get_json(port, "/api/stats", 2_000)?;
+    let obj = raw.as_object()?;
+    Some(json!({
+        "total": obj.get("total").and_then(Value::as_i64).unwrap_or(0),
+        "fast_skipped_recent": obj.get("fast_skipped_recent").and_then(Value::as_i64).unwrap_or(0),
+        "fast_skipped_hash": obj.get("fast_skipped_hash").and_then(Value::as_i64).unwrap_or(0),
+        "fast_skipped_churn": obj.get("fast_skipped_churn").and_then(Value::as_i64).unwrap_or(0),
+        "indexed": obj.get("indexed").and_then(Value::as_i64).unwrap_or(0),
+        "p50_ms": obj.get("p50_ms").and_then(Value::as_f64).unwrap_or(0.0),
+        "p95_ms": obj.get("p95_ms").and_then(Value::as_f64).unwrap_or(0.0),
+        "p95_queued_ms": obj.get("p95_queued_ms").and_then(Value::as_f64).unwrap_or(0.0),
+    }))
 }
 
 pub fn run_stats(paths: &Paths, since: &str, json_output: bool, port_raw: &str) -> Result<i32> {
@@ -448,14 +574,11 @@ pub fn run_stats(paths: &Paths, since: &str, json_output: bool, port_raw: &str) 
         eprintln!("Invalid --since value: {since}. Use forms like 1h, 24h, 7d.");
         return Ok(2);
     };
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0);
+    let now = now_ms();
     let lines = read_hook_stats(&paths.hook_stats_path);
     let hook = aggregate_hook_stats(&lines, Some(now - since_ms), now);
     let port = parse_port(port_raw, paths.default_daemon_port);
-    let daemon = http::get_json(port, "/api/stats", 2_000);
+    let daemon = fetch_daemon_stats(port);
     let fallbacks = session_fallback_summary(paths, since_ms);
 
     if json_output {
@@ -471,37 +594,19 @@ pub fn run_stats(paths: &Paths, since: &str, json_output: bool, port_raw: &str) 
         );
         return Ok(0);
     }
-    println!("=== Hook dispatch (last {since}) ===");
-    println!("  total invocations: {}", hook["total"]);
-    if hook["total"].as_i64().unwrap_or(0) == 0 {
-        println!("  (no hook invocations recorded in this window)");
-    } else {
-        for (label, key) in [
-            ("daemon path  ", "daemon"),
-            ("cli fallback ", "cli"),
-            ("skipped      ", "skipped"),
-        ] {
-            let s = &hook[key];
-            println!(
-                "  {label}: {:>6} ({:>5}) p50={:>6} p95={:>6}",
-                s["count"],
-                format!("{:.1}%", s["share"].as_f64().unwrap_or(0.0) * 100.0),
-                format!("{}ms", s["p50"].as_f64().unwrap_or(0.0)),
-                format!("{}ms", s["p95"].as_f64().unwrap_or(0.0))
-            );
-        }
-        println!("  (durations are daemon round-trip; the hook does not wait on them)");
-    }
+    println!(
+        "{}",
+        render_hook_stats(&hook, since, &paths.hook_stats_path)
+    );
     println!();
-    println!("=== Session local-fallbacks (last {since}) ===");
-    println!("  total: {}", fallbacks["total"]);
+    println!("{}", render_session_fallbacks(&fallbacks, since));
     println!();
-    if let Some(daemon) = daemon {
-        println!("=== Daemon reindex events (since startup, from journal) ===");
-        println!("  total: {}", daemon["total"]);
+    if let Some(daemon) = &daemon {
+        println!("{}", render_daemon_events(daemon));
     } else {
-        println!("=== Daemon reindex events (since startup) ===");
-        println!("  daemon not reachable on port {port}; skip section.");
+        println!(
+            "=== Daemon reindex events (since startup) ===\n  daemon not reachable on port {port}; skip section."
+        );
     }
     Ok(0)
 }
@@ -512,52 +617,223 @@ pub fn run_start(paths: &Paths, port_raw: &str) -> Result<i32> {
         println!("Daemon is already running on port {port}.");
         return Ok(0);
     }
-    if paths.daemon_disabled_path.exists() {
+    if lifecycle::is_daemon_disabled(paths) {
         println!("Clearing daemon opt-out (set by a previous `daemon stop`).");
-        let _ = fs::remove_file(&paths.daemon_disabled_path);
+        lifecycle::enable_daemon(paths);
     }
-    eprintln!(
-        "Failed to start daemon: HTTP daemon transport is not ported yet (WP-I — `trace serve-http`)."
-    );
-    Ok(1)
+    if !lifecycle::acquire_spawn_lock(paths) {
+        if lifecycle::wait_for_daemon_up(port, 10_000) {
+            println!("Daemon is already running on port {port} (started concurrently).");
+            return Ok(0);
+        }
+        eprintln!("Another process is starting the daemon but it did not respond in time.");
+        return Ok(1);
+    }
+    let outcome = (|| -> Result<i32> {
+        if health(port).is_some() {
+            println!("Daemon is already running on port {port}.");
+            return Ok(0);
+        }
+        let result = lifecycle::ensure_daemon(paths, port);
+        if !result.ok {
+            eprintln!(
+                "Failed to start daemon: {}",
+                result.error.as_deref().unwrap_or("unknown")
+            );
+            return Ok(1);
+        }
+        if !lifecycle::wait_for_daemon_up(port, 10_000) {
+            eprintln!("Daemon start issued but /health did not respond on port {port} within 10s.");
+            eprintln!("Check logs: trace-mcp daemon logs");
+            return Ok(1);
+        }
+        println!(
+            "Daemon started on port {port} (strategy: {}).",
+            result.strategy.unwrap_or("unknown")
+        );
+        Ok(0)
+    })();
+    lifecycle::release_spawn_lock(paths);
+    let code = outcome?;
+    if code == 0 {
+        if cfg!(target_os = "macos") {
+            println!("  Plist: {}", lifecycle::launchd_plist_path().display());
+        }
+        println!("  Logs:  {}", paths.daemon_log_path.display());
+    }
+    Ok(code)
 }
 
 pub fn run_stop(paths: &Paths) -> Result<i32> {
     let _ = ensure_global_dirs(paths);
-    let mut stopped = 0usize;
-    if let Some(pid) = read_owned_daemon_pid(&paths.daemon_pid_path) {
-        #[cfg(unix)]
-        unsafe {
-            if libc::kill(pid as libc::pid_t, libc::SIGTERM) == 0 {
-                stopped += 1;
-            }
-        }
-        // Ownership verified (or no token to compare): drop the registration
-        // after signalling, mirroring TS stopDaemonByPid.
-        let _ = fs::remove_file(&paths.daemon_pid_path);
+    let swept = lifecycle::stop_daemon(paths);
+    if !swept.is_empty() {
+        let pids: Vec<String> = swept.iter().map(ToString::to_string).collect();
+        println!(
+            "Daemon stopped ({} stray daemon(s) also terminated: {}).",
+            swept.len(),
+            pids.join(", ")
+        );
+    } else {
+        println!("Daemon stopped.");
     }
-    let _ = fs::write(&paths.daemon_disabled_path, b"");
-    let _ = stopped;
-    println!("Daemon stopped.");
     println!(
         "Auto-spawn is now disabled — stdio sessions will run local-only and will not reinstall the daemon. Re-enable with `trace-mcp daemon start`."
     );
     Ok(0)
 }
 
-pub fn run_restart(paths: &Paths, port_raw: &str) -> Result<i32> {
+pub fn run_restart(paths: &Paths, port_raw: &str, force: bool) -> Result<i32> {
     let port = parse_port(port_raw, paths.default_daemon_port);
-    let _ = run_stop(paths)?;
-    match run_start(paths, &port.to_string())? {
-        0 => Ok(0),
-        _ => Ok(1),
+    let restart_wait_ms = lifecycle::DAEMON_SHUTDOWN_DEADLINE_MS + 10_000;
+    if !lifecycle::acquire_spawn_lock(paths) {
+        if lifecycle::wait_for_daemon_up(port, restart_wait_ms) {
+            println!(
+                "Another process is (re)starting the daemon — it is now responding on port {port}."
+            );
+            return Ok(0);
+        }
+        eprintln!("Another process holds the daemon spawn lock but no daemon came up.");
+        return Ok(1);
+    }
+    let result = lifecycle::restart_daemon(paths, port, force);
+    lifecycle::release_spawn_lock(paths);
+    if !result.ok {
+        eprintln!(
+            "Failed to restart daemon: {}",
+            result.error.as_deref().unwrap_or("unknown")
+        );
+        return Ok(1);
+    }
+    if result.throttled {
+        println!(
+            "Daemon restart was throttled: daemon is alive and was recently restarted (use --force to override)."
+        );
+        return Ok(0);
+    }
+    if !lifecycle::wait_for_daemon_up(port, restart_wait_ms) {
+        eprintln!(
+            "Daemon restart issued but /health did not respond on port {port} within {}s.",
+            restart_wait_ms / 1000
+        );
+        eprintln!("Check logs: trace-mcp daemon logs");
+        return Ok(1);
+    }
+    println!(
+        "Daemon restarted on port {port} (strategy: {}).",
+        result.strategy.unwrap_or("unknown")
+    );
+    Ok(0)
+}
+
+/// Background loops (rotation, pid re-assert, vitals) with a shared stop flag.
+struct LoopControl {
+    stop: Arc<AtomicBool>,
+    handles: Vec<std::thread::JoinHandle<()>>,
+}
+
+impl LoopControl {
+    fn start(paths: Paths) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut handles = Vec::new();
+
+        // Log-size rotation loop (immediate check + every 60s).
+        {
+            let paths = paths.clone();
+            let stop = Arc::clone(&stop);
+            let handle = std::thread::Builder::new()
+                .name("trace-log-rotate".into())
+                .spawn(move || {
+                    lifecycle::rotate_daemon_log_in_place(
+                        &paths.daemon_log_path,
+                        lifecycle::DAEMON_LOG_MAX_BYTES,
+                    );
+                    let mut waited = Duration::ZERO;
+                    while !stop.load(Ordering::SeqCst) {
+                        std::thread::sleep(Duration::from_millis(250));
+                        waited += Duration::from_millis(250);
+                        if waited >= lifecycle::DAEMON_LOG_ROTATE_INTERVAL {
+                            waited = Duration::ZERO;
+                            lifecycle::rotate_daemon_log_in_place(
+                                &paths.daemon_log_path,
+                                lifecycle::DAEMON_LOG_MAX_BYTES,
+                            );
+                        }
+                    }
+                })
+                .ok();
+            if let Some(handle) = handle {
+                handles.push(handle);
+            }
+        }
+
+        // PID re-assert loop (TRA-525).
+        {
+            let paths = paths.clone();
+            let stop = Arc::clone(&stop);
+            let handle = std::thread::Builder::new()
+                .name("trace-pid-reassert".into())
+                .spawn(move || {
+                    let mut waited = Duration::ZERO;
+                    while !stop.load(Ordering::SeqCst) {
+                        std::thread::sleep(Duration::from_millis(250));
+                        waited += Duration::from_millis(250);
+                        if waited >= lifecycle::PID_REASSERT_INTERVAL {
+                            waited = Duration::ZERO;
+                            lifecycle::reassert_own_daemon_pid_file(&paths);
+                        }
+                    }
+                })
+                .ok();
+            if let Some(handle) = handle {
+                handles.push(handle);
+            }
+        }
+
+        // Vitals loop (immediate + every 60s).
+        {
+            let paths = paths.clone();
+            let stop = Arc::clone(&stop);
+            let handle = std::thread::Builder::new()
+                .name("trace-vitals".into())
+                .spawn(move || {
+                    let started = Instant::now();
+                    diag::log_vitals(&paths, 0, 0, started.elapsed().as_secs() as i64);
+                    let mut waited = Duration::ZERO;
+                    while !stop.load(Ordering::SeqCst) {
+                        std::thread::sleep(Duration::from_millis(250));
+                        waited += Duration::from_millis(250);
+                        if waited >= Duration::from_secs(60) {
+                            waited = Duration::ZERO;
+                            diag::log_vitals(&paths, 0, 0, started.elapsed().as_secs() as i64);
+                        }
+                    }
+                })
+                .ok();
+            if let Some(handle) = handle {
+                handles.push(handle);
+            }
+        }
+
+        Self { stop, handles }
+    }
+
+    fn stop(self) {
+        self.stop.store(true, Ordering::SeqCst);
+        for handle in self.handles {
+            let _ = handle.join();
+        }
     }
 }
 
-/// Start the HTTP/SSE daemon (WP-I) and block until a signal triggers
-/// graceful shutdown. Exit codes match the TS `serve-http` contract:
+fn is_signal_reason(reason: &str) -> bool {
+    matches!(reason, "SIGTERM" | "SIGINT" | "SIGHUP")
+}
+
+/// Start the HTTP/SSE daemon and block until a signal triggers graceful
+/// shutdown. Exit codes match the TS `serve-http` contract:
 /// `0` graceful shutdown, `2` EADDRINUSE bind race, `1` bind-host refusal /
-/// invalid port / other startup failure.
+/// ephemeral install refusal / invalid port / other startup failure.
 pub fn run_serve_http(
     port: u16,
     host: &str,
@@ -568,27 +844,222 @@ pub fn run_serve_http(
         eprintln!("Invalid --port: must be between 1 and 65535.");
         return Ok(1);
     }
-    let mut config = trace_daemon::DaemonConfig::new(trace_core::data_dir());
+    let paths = Paths::resolve();
+    let started = Instant::now();
+    let uptime_sec = || started.elapsed().as_secs() as i64;
+    // Install signal handlers before any lifecycle bookkeeping so an early
+    // SIGTERM during startup is still a graceful shutdown, not a raw signal
+    // death (the TS server wires handlers before listen for the same reason).
+    trace_daemon::install_signal_handlers();
+
+    // TRA-1807 + Multica task guard: fail closed before binding or claiming
+    // daemon.pid.
+    let entry = std::env::current_exe()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let cwd = std::env::current_dir()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let allow_ephemeral = std::env::var("TRACE_MCP_ALLOW_EPHEMERAL_DAEMON")
+        .map(|v| v == "1")
+        .unwrap_or(false);
+    let refusal = lifecycle::multica_task_daemon_refusal(&entry, &cwd, allow_ephemeral)
+        .or_else(|| lifecycle::ephemeral_serve_http_refusal(&entry, allow_ephemeral));
+    if let Some(refusal) = refusal {
+        eprintln!("{refusal}");
+        diag::write_exit_breadcrumb(
+            &paths,
+            Some(1),
+            Some("ephemeral-install-refusal"),
+            uptime_sec(),
+        );
+        return Ok(1);
+    }
+    if let Some(preset) = &preset {
+        std::env::set_var("TRACE_MCP_PRESET", preset);
+    }
+    let loops = LoopControl::start(paths.clone());
+    lifecycle::log_previous_exit(&paths);
+
+    let mut config = trace_daemon::DaemonConfig::new(paths.home.clone());
     config.host = host.to_string();
     config.port = port;
     config.allow_remote = allow_remote;
     config.preset = preset;
     match trace_daemon::Daemon::start(config) {
         Ok(daemon) => {
+            // TRA-525/TRA-421: we own the port, so only now claim daemon.pid
+            // with an identity token. trace-daemon already wrote a token-less
+            // (macOS) registration; rewrite it with the captured token.
+            lifecycle::write_own_daemon_pid_file(&paths);
+            let pid = std::process::id() as i64;
+            let was_unclean = diag::record_daemon_start(&paths, pid, now_ms());
+            if was_unclean {
+                let counters = diag::read_daemon_reliability_counters(&paths);
+                let stall_summary = diag::summarize_stall_alerts(&diag::read_recent_stall_alerts(
+                    &diag::stall_alerts_path(&paths),
+                    10,
+                ));
+                let previous_pid = counters
+                    .previous_pid
+                    .or_else(|| stall_summary.unrecovered_fatal.as_ref().and_then(|a| a.pid));
+                let previous_started_at = counters.previous_started_at;
+                let oom = diag::read_recent_oom_crashes_with_diagnostics(diag::OomReadOptions {
+                    target_pid: previous_pid,
+                    since_ms: previous_started_at,
+                    ..Default::default()
+                });
+                let launchd_exit = lifecycle::get_launchd_last_exit();
+                diag::log_unclean_stop_diagnosis(
+                    &paths,
+                    &counters,
+                    launchd_exit.as_ref(),
+                    &stall_summary,
+                    oom.matched.first(),
+                    oom.rejected.first(),
+                    previous_pid,
+                    previous_started_at,
+                );
+            }
+
             let reason = daemon.wait_for_shutdown();
+            let mut record = Map::new();
+            record.insert("level".to_string(), json!(30));
+            record.insert("time".to_string(), json!(now_ms()));
+            record.insert("pid".to_string(), json!(std::process::id()));
+            record.insert("name".to_string(), json!("trace-mcp"));
+            record.insert("reason".to_string(), json!(reason));
+            record.insert("uptimeSec".to_string(), json!(uptime_sec()));
+            record.insert("projectsLoaded".to_string(), json!(0));
+            record.insert("reindexInFlight".to_string(), json!(0));
+            if is_signal_reason(reason) {
+                for (key, value) in lifecycle::describe_stop_context(&paths) {
+                    record.insert(key, value);
+                }
+            }
+            record.insert("msg".to_string(), json!("Daemon shutting down"));
+            let line = serde_json::to_string(&Value::Object(record)).unwrap_or_default();
+            if let Ok(mut file) = fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&paths.daemon_log_path)
+            {
+                use std::io::Write;
+                let _ = file.write_all(format!("{line}\n").as_bytes());
+            }
+            let shutdown_started = Instant::now();
+            loops.stop();
             daemon.shutdown(reason);
+            lifecycle::clear_own_daemon_pid_file(&paths);
+            diag::record_daemon_clean_stop(&paths);
+            lifecycle::append_daemon_log(
+                &paths,
+                "Daemon shutdown complete",
+                &[(
+                    "elapsedMs",
+                    json!(shutdown_started.elapsed().as_millis() as i64),
+                )],
+            );
+            diag::write_exit_breadcrumb(&paths, Some(0), Some(reason), uptime_sec());
+            drop(daemon);
             Ok(0)
         }
         Err(err) => match err {
             trace_daemon::DaemonError::BindAddrInUse(_) => {
                 eprintln!("error: {err}");
+                diag::write_exit_breadcrumb(
+                    &paths,
+                    Some(2),
+                    Some("eaddrinuse-bind-race"),
+                    uptime_sec(),
+                );
+                loops.stop();
                 Ok(2)
             }
             trace_daemon::DaemonError::BindRefused(_) => {
                 eprintln!("{err}");
+                diag::write_exit_breadcrumb(
+                    &paths,
+                    Some(1),
+                    Some("invalid-bind-host"),
+                    uptime_sec(),
+                );
+                loops.stop();
                 Ok(1)
             }
-            other => Err(TraceError::InvalidInput(other.to_string())),
+            other => {
+                loops.stop();
+                Err(TraceError::InvalidInput(other.to_string()))
+            }
         },
+    }
+}
+
+/// Doctor/status helper re-exported for other modules.
+pub fn read_registered_daemon_pid(paths: &Paths) -> Option<i64> {
+    lifecycle::read_registered_daemon_pid(paths)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use trace_testkit::TempDir;
+
+    #[test]
+    fn duration_parser_matches_ts() {
+        assert_eq!(parse_duration("1h"), Some(3_600_000));
+        assert_eq!(parse_duration("30s"), Some(30_000));
+        assert_eq!(parse_duration("7d"), Some(604_800_000));
+        assert_eq!(parse_duration("15"), Some(15 * 3_600_000));
+        assert_eq!(parse_duration("0h"), None);
+        assert_eq!(parse_duration("abc"), None);
+        assert_eq!(parse_duration("1w"), None);
+    }
+
+    #[test]
+    fn stats_rendering_matches_contract() {
+        let tmp = TempDir::new("stats-render");
+        let paths_home = trace_core::normalize_abs(tmp.path());
+        let hook_path = paths_home.join("hook-stats.jsonl");
+        let now = now_ms();
+        let lines = vec![
+            (now - 1000, "daemon".to_string(), "ok".to_string(), 12.0),
+            (now - 2000, "cli".to_string(), "timeout".to_string(), 400.0),
+        ];
+        let hook = aggregate_hook_stats(&lines, Some(now - 3_600_000), now);
+        let rendered = render_hook_stats(&hook, "1h", &hook_path);
+        assert!(rendered.contains("=== Hook dispatch (last 1h, from "));
+        assert!(rendered.contains("  total invocations: 2"));
+        assert!(rendered.contains("daemon path  "));
+        assert!(
+            rendered.contains("(durations are daemon round-trip; the hook does not wait on them)")
+        );
+        assert!(rendered.contains("  failure reasons: { \"timeout\": 1 }"));
+    }
+
+    #[test]
+    fn session_fallbacks_exclude_transient_from_total() {
+        let tmp = TempDir::new("fallback-summary");
+        let home = trace_core::normalize_abs(tmp.path());
+        let mut paths = Paths::resolve();
+        paths.home = home.clone();
+        paths.session_fallbacks_path = home.join("session-fallbacks.jsonl");
+        let now = now_ms();
+        let body = format!(
+            "{}\n{}\n{}\n",
+            json!({"ts": now - 5000, "reason": "proxy-initialize-timeout", "pid": 1}),
+            json!({"ts": now - 4000, "reason": "proxy-send-transient", "pid": 2}),
+            json!({"ts": now - 100000, "reason": "daemon-disappeared", "pid": 3})
+        );
+        fs::write(&paths.session_fallbacks_path, body).unwrap();
+        let summary = session_fallback_summary(&paths, 60_000);
+        assert_eq!(summary["total"], 1);
+        assert_eq!(summary["excludedFromTotal"]["proxy-send-transient"], 1);
+        let rendered = render_session_fallbacks(&summary, "1h");
+        assert!(rendered.contains("total: 1 ("));
+        assert!(rendered.contains(
+            "by reason: { \"proxy-initialize-timeout\": 1, \"proxy-send-transient\": 1 }"
+        ));
+        assert!(rendered.contains("stayed on proxy"));
     }
 }

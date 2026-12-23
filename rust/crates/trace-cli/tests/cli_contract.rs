@@ -1844,3 +1844,188 @@ fn clients_hermes_merges_yaml_section_and_detects_entry() {
     assert!(steps[0]["detail"].as_str().unwrap().starts_with("Error:"));
     assert_eq!(fs::read_to_string(&config_path).unwrap(), bad);
 }
+
+fn free_loopback_port() -> u16 {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind ephemeral port");
+    listener.local_addr().unwrap().port()
+}
+
+fn wait_health(port: u16) -> bool {
+    use std::io::{Read, Write};
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while std::time::Instant::now() < deadline {
+        if let Ok(mut stream) = std::net::TcpStream::connect_timeout(
+            &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
+            std::time::Duration::from_millis(200),
+        ) {
+            let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(500)));
+            let _ = stream
+                .write_all(b"GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+            let mut body = String::new();
+            let _ = stream.read_to_string(&mut body);
+            if body.contains("\"status\":\"ok\"") || body.contains("\"status\": \"ok\"") {
+                return true;
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    false
+}
+
+#[test]
+fn daemon_lifecycle_status_logs_and_serve_http_breadcrumbs() {
+    let tmp = TempDir::new("daemon-parity");
+    let home = make_home(&tmp);
+    let state = home.join(".trace");
+    fs::create_dir_all(&state).unwrap();
+    let port = free_loopback_port();
+
+    let log_path = state.join("daemon.log");
+    let log_file = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log_path)
+        .unwrap();
+    let mut cmd = Command::new(trace_bin());
+    cmd.args(["serve-http", "--port", &port.to_string()])
+        .env_remove("TRACE_MCP_DATA_DIR")
+        .env_remove("TRACE_MCP_HOME")
+        .env_remove("TRACE_HOME")
+        .env("HOME", &home)
+        .current_dir(&home)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::from(log_file.try_clone().unwrap()))
+        .stderr(std::process::Stdio::from(log_file));
+    let mut child = cmd.spawn().expect("spawn serve-http");
+    let pid = child.id();
+    assert!(wait_health(port), "serve-http did not become healthy");
+
+    // daemon.pid is registered by the serving process with an identity token.
+    let pid_raw = fs::read_to_string(state.join("daemon.pid")).expect("daemon.pid written");
+    let mut pid_lines = pid_raw.lines();
+    assert_eq!(pid_lines.next().unwrap().trim(), pid.to_string());
+
+    // daemon status sees the running instance.
+    let out = run_in(&home, &home, &["daemon", "status", "-p", &port.to_string()]);
+    assert!(out.status.success(), "stderr: {}", stderr_text(&out));
+    let text = stdout_text(&out);
+    assert!(text.contains(&format!("Daemon is running on port {port}.")));
+    assert!(text.contains(&format!("  PID: {pid}")));
+    assert!(text.contains("  Version:"));
+
+    // daemon logs finds the daemon.log held open by the serving PID (lsof /
+    // /proc fd scan), not just the profile default.
+    let out = run_in(
+        &home,
+        &home,
+        &["daemon", "logs", "-p", &port.to_string(), "-n", "5"],
+    );
+    assert!(out.status.success(), "stderr: {}", stderr_text(&out));
+
+    // Graceful SIGTERM: exit 0, clean stop recorded, pid removed, breadcrumb
+    // and shutdown lines in daemon.log.
+    unsafe {
+        libc::kill(pid as libc::pid_t, libc::SIGTERM);
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "serve-http did not exit"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    };
+    assert!(status.success(), "expected exit 0, got {status:?}");
+    assert!(
+        !state.join("daemon.pid").exists(),
+        "daemon.pid removed on clean stop"
+    );
+    let log = fs::read_to_string(&log_path).unwrap();
+    assert!(log.contains("Daemon shutting down"), "log: {log}");
+    assert!(log.contains("Daemon shutdown complete"), "log: {log}");
+    assert!(log.contains("Daemon exit (sync breadcrumb)"), "log: {log}");
+    assert!(log.contains("Daemon vitals"), "log: {log}");
+    let telemetry: Value =
+        serde_json::from_str(&fs::read_to_string(state.join("telemetry-state.json")).unwrap())
+            .unwrap();
+    assert_eq!(telemetry["daemonRunning"], false);
+    assert!(telemetry["daemonStarts"].as_i64().unwrap_or(0) >= 1);
+}
+
+#[test]
+fn daemon_restart_is_throttled_for_live_recently_restarted_daemon() {
+    let tmp = TempDir::new("daemon-throttle");
+    let home = make_home(&tmp);
+    let state = home.join(".trace");
+    fs::create_dir_all(&state).unwrap();
+    let port = free_loopback_port();
+
+    // Legacy token-less daemon.pid naming a live process (our sleep helper).
+    let mut sleeper = Command::new("sleep")
+        .arg("30")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("spawn sleep");
+    fs::write(state.join("daemon.pid"), format!("{}\n", sleeper.id())).unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    fs::write(
+        state.join("daemon-restart.marker"),
+        serde_json::to_string(
+            &json!({"restartedAt": now, "iso": "2026-01-01T00:00:00.000Z", "pid": 1}),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+
+    let out = run_in(
+        &home,
+        &home,
+        &["daemon", "restart", "-p", &port.to_string()],
+    );
+    assert!(out.status.success(), "stderr: {}", stderr_text(&out));
+    assert!(stdout_text(&out).contains("Daemon restart was throttled"));
+    assert!(
+        sleeper.try_wait().unwrap().is_none(),
+        "throttled restart must not kill the live daemon"
+    );
+    let _ = sleeper.kill();
+    let _ = sleeper.wait();
+    assert!(
+        !state.join("daemon-spawn.lock").exists(),
+        "spawn lock released"
+    );
+}
+
+#[test]
+fn daemon_status_down_lists_launchd_post_mortems_and_stall_alerts() {
+    let tmp = TempDir::new("daemon-down");
+    let home = make_home(&tmp);
+    let state = home.join(".trace");
+    fs::create_dir_all(state.join("index")).unwrap();
+    fs::write(
+        state.join("index/stall-alerts.jsonl"),
+        format!(
+            "{}\n",
+            json!({"time":"2026-01-01T00:00:00.000Z","pid":42,"kind":"fatal","stallMs":180000})
+        ),
+    )
+    .unwrap();
+    let port = free_loopback_port();
+    let out = run_in(&home, &home, &["daemon", "status", "-p", &port.to_string()]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = stdout_text(&out);
+    assert!(text.contains(&format!("Daemon is not reachable on port {port}.")));
+    if cfg!(target_os = "macos") {
+        assert!(text.contains("  launchd plist:"));
+        assert!(text.contains("  Plist path:"));
+        assert!(text.contains("  Stall watchdog: previous run SIGKILLed after a hard stall"));
+    }
+    assert!(text.contains("  Auto-spawn: enabled"));
+}

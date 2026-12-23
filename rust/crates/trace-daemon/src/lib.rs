@@ -38,4 +38,5 @@ pub use daemon::{
     Daemon, DaemonConfig, DaemonError, ProjectRuntime, ProjectStatus, Session, DEFAULT_DAEMON_PORT,
     SHUTDOWN_GRACE,
 };
+pub use signals::install_signal_handlers;
 pub use time::{iso8601_from_ms, iso8601_now, now_ms, parse_iso8601_ms, uuid_v4};

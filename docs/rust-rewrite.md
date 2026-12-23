@@ -238,10 +238,20 @@ transport flag), debug helpers `trace outline <path>`, `trace search <query>`
 Env: `TRACE_PROJECT_ROOT`, `TRACE_MCP_DB_PATH`, `TRACE_MCP_DATA_DIR`,
 `TRACE_MCP_HOME`, `TRACE_HOME` (leading `~` expanded against the home dir, matching TS).
 
+Daemon lifecycle commands are implemented with TS parity:
+`trace daemon start|stop|restart|status|logs|stats` (output strings, flags,
+exit codes, spawn lock, PID ownership with start tokens, launchd plist v5 /
+detached spawn, log rotation, restart throttle marker, opt-out sentinel,
+post-mortems and process-inventory sweep) in
+`trace-cli/src/commands/{daemon,daemon_lifecycle,daemon_diagnostics,daemon_inventory}.rs`.
+`trace serve-http` is wired into the same lifecycle (refusals, pid re-assert,
+vitals, rotation, exit breadcrumb, clean-stop counter). See
+`docs/rust-daemon.md` for the supervision contract and remaining gaps.
+
 Not yet ported: the rest of the TS CLI (`init`, `reindex`, `status`,
-`doctor`/`repair`, `projects`, `stats`, daemon lifecycle, update, analytics,
-savings, hooks, `serve-http`, client config install) → WP-H. `--http` returns
-an explicit `Unsupported` error.
+`doctor`/`repair`, `projects`, `stats`, update, analytics, savings, hooks,
+client config install) → WP-H. `--http` returns an explicit `Unsupported`
+error.
 
 ### 4.5 Client configs, daemon, desktop
 
@@ -249,7 +259,10 @@ Not started (unchanged TS). Contracts to preserve when porting (WP-H/I/K):
 
 - Loopback HTTP daemon on `127.0.0.1:3741` (`trace serve-http`), project
   selection via `X-Trace-Project` hint, `/mcp` endpoint, health endpoint,
-  graceful shutdown/supervision, shared index across MCP clients.
+  graceful shutdown/supervision (implemented: daemon CLI parity, launchd
+  plist v5 / detached spawn, spawn lock, pid ownership + re-assert,
+  `daemon.log` rotation/vitals/breadcrumbs, stall/OOM/unclean-stop
+  diagnostics), shared index across MCP clients.
 - Launcher shim `~/.trace/bin/trace` + `~/.trace/launcher.env`
   (`scripts/postinstall-control-plane.mjs`), `proxy-entry.ts` thin proxy
   (~73 MB RSS session vs full local session).
