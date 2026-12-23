@@ -75,6 +75,14 @@ function projection(selection: ReturnType<typeof buildContextSelection>) {
   };
 }
 
+function selectionBytesFor(): number {
+  return (
+    Buffer.byteLength(PRICE_FILE, 'utf8') +
+    Buffer.byteLength(CART_FILE, 'utf8') +
+    Buffer.byteLength(OTHER_FILE, 'utf8')
+  );
+}
+
 describe('goalTerms', () => {
   it('splits camelCase and snake_case, drops stopwords, and preserves first-seen order', () => {
     expect(goalTerms(SHOP_GOAL)).toEqual(['calculate', 'total', 'rounding', 'price', 'module']);
@@ -284,6 +292,69 @@ describe('buildContextSelection (deterministic lexical selection)', () => {
     expect(selection.files).toHaveLength(3);
     expect(selection.bytesSelected).toBe(selection.bytesBefore);
     expect(selection.omitted).toEqual([]);
+  });
+
+  it('never bypasses maxSelectedBytes when the whole-file fallback would exceed the cap', () => {
+    const { validated } = setup();
+    const selection = buildContextSelection({
+      profile: validated,
+      goal: 'zzzqqq unknownword',
+      maxSelectedBytes: 1,
+    });
+    expect(selection.strategy).toBe('empty');
+    expect(selection.fallback).toEqual({ mode: 'empty', reason: 'budget' });
+    expect(selection.files).toEqual([]);
+    expect(selection.bytesSelected).toBe(0);
+    expect(selection.omitted).toEqual([
+      { path: 'src/cart.ts', reason: 'budget' },
+      { path: 'src/other.ts', reason: 'budget' },
+      { path: 'src/price.ts', reason: 'budget' },
+    ]);
+  });
+
+  it('returns an empty budget fallback when the whole-file total exceeds maxSelectedBytes', () => {
+    const { validated } = setup();
+    // Exactly the total source bytes: everything whole would fit.
+    const fits = buildContextSelection({
+      profile: validated,
+      goal: 'zzzqqq unknownword',
+      maxSelectedBytes: selectionBytesFor(),
+    });
+    expect(fits.strategy).toBe('whole-file-fallback');
+    expect(fits.files).toHaveLength(3);
+
+    // One byte short: the cap is never bypassed.
+    const capped = buildContextSelection({
+      profile: validated,
+      goal: SHOP_GOAL,
+      minScore: 10_000,
+      maxSelectedBytes: selectionBytesFor() - 1,
+    });
+    expect(capped.strategy).toBe('empty');
+    expect(capped.fallback).toEqual({ mode: 'empty', reason: 'budget' });
+    expect(capped.files).toEqual([]);
+    expect(capped.omitted).toEqual([
+      { path: 'src/cart.ts', reason: 'budget' },
+      { path: 'src/other.ts', reason: 'budget' },
+      { path: 'src/price.ts', reason: 'budget' },
+    ]);
+  });
+
+  it('respects maxFiles in whole-file fallback and omits the rest as max-files', () => {
+    const { validated } = setup();
+    const selection = buildContextSelection({
+      profile: validated,
+      goal: 'zzzqqq unknownword',
+      maxFiles: 1,
+    });
+    expect(selection.strategy).toBe('whole-file-fallback');
+    expect(selection.fallback).toEqual({ mode: 'whole-file', reason: 'no-relevant-spans' });
+    expect(selection.files.map((file) => file.path)).toEqual(['src/cart.ts']);
+    expect(selection.omitted).toEqual([
+      { path: 'src/other.ts', reason: 'max-files' },
+      { path: 'src/price.ts', reason: 'max-files' },
+    ]);
+    expect(selection.bytesSelected).toBeLessThan(selection.bytesBefore);
   });
 
   it('returns an explicit empty selection when the byte budget accepts nothing', () => {

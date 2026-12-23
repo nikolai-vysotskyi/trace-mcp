@@ -86,7 +86,7 @@ function isNonNegativeInt(value: unknown): value is number {
 /** Collapse whitespace, drop control chars, and truncate with an ellipsis. */
 export function previewText(raw: string, maxLength: number): string {
   const cleaned = raw
-    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
   if (cleaned.length <= maxLength) return cleaned;

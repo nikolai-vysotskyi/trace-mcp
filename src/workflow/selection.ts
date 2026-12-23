@@ -681,9 +681,28 @@ function wholeFileFallback(args: {
   reason: SelectionFallbackReason;
   loaded: ReadonlyMap<string, LoadedFile>;
   omitted: OmittedFile[];
+  maxFiles: number;
+  maxSelectedBytes: number;
 }): ContextSelection {
+  const sorted = [...args.loaded.values()].sort((a, b) => a.path.localeCompare(b.path));
+  const baseOmitted = args.omitted.filter((entry) => !args.loaded.has(entry.path));
+  const totalBytes = sorted.reduce((sum, file) => sum + file.bytes, 0);
+  if (totalBytes > args.maxSelectedBytes) {
+    // The whole-file fallback would exceed the caller's byte cap. Return an
+    // explicit empty selection instead of silently bypassing the budget.
+    return emptyFallback({
+      goal: args.goal,
+      terms: args.terms,
+      reason: 'budget',
+      loaded: args.loaded,
+      omitted: [
+        ...baseOmitted,
+        ...sorted.map((file) => ({ path: file.path, reason: 'budget' as const })),
+      ],
+    });
+  }
   const files: SelectedFile[] = [];
-  for (const file of [...args.loaded.values()].sort((a, b) => a.path.localeCompare(b.path))) {
+  for (const file of sorted.slice(0, args.maxFiles)) {
     const chunk = buildWholeFileChunk(file, `whole-file fallback: ${args.reason}`);
     files.push(
       finalizeSelectedFile(file, {
@@ -694,9 +713,14 @@ function wholeFileFallback(args: {
       }),
     );
   }
-  // Every loaded file is now included whole, so only files that could not be
+  // Loaded files beyond `maxFiles` are dropped, and files that could not be
   // loaded at all (missing/empty/symlink) stay in `omitted`.
-  const omitted = args.omitted.filter((entry) => !args.loaded.has(entry.path));
+  const omitted: OmittedFile[] = [
+    ...baseOmitted,
+    ...sorted
+      .slice(args.maxFiles)
+      .map((file) => ({ path: file.path, reason: 'max-files' as const })),
+  ];
   return finalizeSelection({
     goal: args.goal,
     terms: args.terms,
@@ -805,6 +829,8 @@ export function buildContextSelection(opts: SelectFocusedContextOptions): Contex
       reason: 'no-relevant-spans',
       loaded,
       omitted,
+      maxFiles,
+      maxSelectedBytes,
     });
   }
   if ((candidates[0] as Candidate).score < minScore) {
@@ -814,6 +840,8 @@ export function buildContextSelection(opts: SelectFocusedContextOptions): Contex
       reason: 'low-confidence',
       loaded,
       omitted,
+      maxFiles,
+      maxSelectedBytes,
     });
   }
 

@@ -21,7 +21,7 @@
 import path from 'node:path';
 
 const SEGMENT_CHAR_RE = /^[\p{L}\p{N}\p{M}_ .-]+$/u;
-const CONTROL_RE = /[\u0000-\u001f\u007f]/;
+const CONTROL_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 const DRIVE_PREFIX_RE = /^[A-Za-z]:/;
 
 const WINDOWS_DEVICE_NAMES = new Set([
@@ -125,6 +125,7 @@ export function checkProfilePath(
     const hiddenAllowed =
       opts.allowHiddenSegments === true && segment.startsWith('.') && segment.length > 1;
     if (
+      segment.startsWith(' ') ||
       segment.endsWith('.') ||
       segment.endsWith(' ') ||
       (segment.startsWith('.') && !hiddenAllowed)

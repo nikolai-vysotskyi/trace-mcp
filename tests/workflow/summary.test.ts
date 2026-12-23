@@ -43,6 +43,7 @@ describe('previewText', () => {
   it('collapses whitespace and control characters to a single line', () => {
     expect(previewText('  fix\n\tprice   totals  ', 80)).toBe('fix price totals');
     expect(previewText('a\u0000b\u0007c', 80)).toBe('a b c');
+    expect(previewText('a\u0085b\u2028c\u2029d', 80)).toBe('a b c d');
   });
 
   it('truncates with an ellipsis at the exact limit', () => {

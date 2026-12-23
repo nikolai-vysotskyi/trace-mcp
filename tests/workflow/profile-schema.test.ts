@@ -120,6 +120,13 @@ describe('path safety', () => {
     // `.git` stays forbidden even with hidden segments allowed.
     expect(checkProfilePath('.git/config', { allowHiddenSegments: true }).ok).toBe(false);
     expect(checkProfilePath('sub/.GIT/config', { allowHiddenSegments: true }).ok).toBe(false);
+    // A leading space is rejected even when hidden segments are allowed.
+    expect(
+      checkProfilePath(' .trace-mcp/work-profiles/shop.json', { allowHiddenSegments: true }).ok,
+    ).toBe(false);
+    expect(
+      checkProfilePath('.trace-mcp/ work-profiles/shop.json', { allowHiddenSegments: true }).ok,
+    ).toBe(false);
   });
 
   it.each([
@@ -136,6 +143,12 @@ describe('path safety', () => {
     ['.git/config', 'PATH', '.git path segment'],
     ['.hidden/a.ts', 'PATH', 'hidden path segments'],
     ['src/a. /b.ts', 'PATH', 'must not start or end'],
+    [' src/a.ts', 'PATH', 'must not start or end'],
+    ['src/ a.ts', 'PATH', 'must not start or end'],
+    ['src/a.ts ', 'PATH', 'must not start or end'],
+    ['src/a\u2028b.ts', 'PATH', 'control characters'],
+    ['src/a\u2029b.ts', 'PATH', 'control characters'],
+    ['src/a\u0085b.ts', 'PATH', 'control characters'],
     ['src/con.ts', 'PATH', 'Windows device names'],
     ['src/NUL', 'PATH', 'Windows device names'],
     ['src/bad:name.ts', 'PATH', 'disallowed characters'],
@@ -315,6 +328,12 @@ describe('profile semantic validation', () => {
     const multi = semIssues(shopProfile({ purpose: 'one\ntwo' }));
     expect(multi[0]?.code).toBe('PURPOSE');
     expect(multi[0]?.message).toContain('single line');
+
+    for (const separator of ['\u0085', '\u2028', '\u2029']) {
+      const separated = semIssues(shopProfile({ purpose: `one${separator}two` }));
+      expect(separated[0]?.code).toBe('PURPOSE');
+      expect(separated[0]?.message).toContain('single line');
+    }
   });
 
   it('rejects case-insensitive duplicate files and file/create collisions', () => {
@@ -350,6 +369,9 @@ describe('profile semantic validation', () => {
     ['relative executable', ['./scripts/check.mjs'], 'checks.0.argv.0', 'bare executable name'],
     ['path executable', ['/usr/bin/node'], 'checks.0.argv.0', 'bare executable name'],
     ['control char', ['node', 'a\u0000b'], 'checks.0.argv.1', 'control characters'],
+    ['next-line separator', ['node', 'a\u0085b'], 'checks.0.argv.1', 'control characters'],
+    ['line separator', ['node', 'a\u2028b'], 'checks.0.argv.1', 'control characters'],
+    ['paragraph separator', ['node', 'a\u2029b'], 'checks.0.argv.1', 'control characters'],
   ])('rejects unsafe argv: %s', (_label, argv, expectedPath, fragment) => {
     const profile = shopProfile({
       checks: [{ name: 'units', slot: 'test', argv, timeoutMs: 1000 }],
@@ -426,6 +448,49 @@ describe('profile semantic validation', () => {
     expect(frozenIssues[0]?.message).toContain('check "units"');
     expect(frozenIssues[1]?.message).toContain('check "units"');
     expect(frozenIssues[2]?.message).toContain('check "extra"');
+  });
+
+  it('normalizes check tokens as POSIX paths and freezes only exact paths', () => {
+    const profile = shopProfile({
+      files: ['scripts/check.mjs', 'check.mjs'],
+      create: ['scripts/new-check.mjs'],
+      checks: [
+        { name: 'units', slot: 'test', argv: ['node', 'scripts/./check.mjs'], timeoutMs: 1000 },
+        { name: 'other', argv: ['node', 'scripts//new-check.mjs'], timeoutMs: 1000 },
+        {
+          name: 'direct',
+          argv: ['scripts\\runner.cmd', 'scripts\\check.mjs'],
+          timeoutMs: 1000,
+        },
+      ],
+    });
+    const frozen = collectFrozenPaths(profile);
+    // `./`, duplicate separators, backslashes, and `.` segments collapse before
+    // lowercasing; the script names are compared as exact repo paths.
+    expect(frozen.map((ref) => ref.path)).toEqual([
+      'scripts/check.mjs',
+      'scripts/new-check.mjs',
+      'scripts/runner.cmd',
+    ]);
+    const frozenIssues = semIssues(profile).filter((i) => i.code === 'CHECK_FROZEN');
+    expect(frozenIssues.map((i) => i.path)).toEqual(['files.0', 'create.0']);
+    // A check naming `scripts/check.mjs` must not freeze the unrelated root
+    // `check.mjs` via a suffix match.
+    expect(frozenIssues.some((i) => i.path === 'files.1')).toBe(false);
+  });
+
+  it('ignores check tokens that normalize outside the repository', () => {
+    const profile = shopProfile({
+      checks: [
+        {
+          name: 'units',
+          slot: 'test',
+          argv: ['node', '.', './', '..', '../outside.mjs', 'scripts/../../outside.mjs'],
+          timeoutMs: 1000,
+        },
+      ],
+    });
+    expect(collectFrozenPaths(profile)).toEqual([]);
   });
 
   it('does not freeze flag values or option-like tokens', () => {

@@ -14,6 +14,7 @@
  * `profile-validator.ts` layers git-worktree validation (tracked regular
  * files, symlink/traversal confinement, create-path rules, self-edit) on top.
  */
+import path from 'node:path';
 import { z } from 'zod';
 import {
   WorkProfileValidationError,
@@ -55,7 +56,7 @@ const NAME_RE = /^[a-z][a-z0-9-]{0,63}$/;
 const CHECK_NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const TOOL_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const EXECUTABLE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
-const CONTROL_RE = /[\u0000-\u001f\u007f]/;
+const CONTROL_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 
 const ToolSlotSchema = z.enum(WORK_PROFILE_TOOL_SLOTS);
 const ToolIdSchema = z
@@ -114,9 +115,13 @@ export type ParseWorkProfileResult =
   | { ok: false; issues: WorkProfileIssue[] };
 
 function normalizeCheckToken(token: string): string {
-  let normalized = token.trim();
-  while (normalized.startsWith('./')) normalized = normalized.slice(2);
-  return normalized.replace(/\\/g, '/').toLowerCase();
+  // Treat the token as a repo-relative POSIX path: backslashes become
+  // slashes, duplicate/`.` segments collapse, and a leading `./` is dropped.
+  // Returns '' for tokens that do not name a path inside the repository.
+  const normalized = path.posix.normalize(token.trim().replace(/\\/g, '/')).replace(/^\.\//, '');
+  if (normalized === '' || normalized === '.' || normalized === '..') return '';
+  if (normalized.startsWith('../')) return '';
+  return normalized.toLowerCase();
 }
 
 export interface FrozenPathRef {
@@ -136,8 +141,8 @@ export function collectFrozenPaths(profile: Pick<WorkProfile, 'checks'>): Frozen
   for (const check of profile.checks) {
     check.argv.forEach((argv, index) => {
       // argv[0] is the executable; it only names a repo path when it contains
-      // a separator (e.g. `./scripts/check.sh`).
-      if (index === 0 && !argv.includes('/')) return;
+      // a path separator (e.g. `./scripts/check.sh` or `scripts\check.cmd`).
+      if (index === 0 && !/[/\\]/.test(argv)) return;
       const normalized = normalizeCheckToken(argv);
       if (normalized.length === 0 || normalized.startsWith('-')) return;
       if (!tokens.has(normalized)) tokens.set(normalized, check.name);
@@ -158,7 +163,9 @@ function isFrozenPath(
   frozen: readonly FrozenPathRef[],
 ): FrozenPathRef | undefined {
   const lower = candidate.toLowerCase();
-  return frozen.find((ref) => ref.path === lower || ref.path.endsWith(`/${lower}`));
+  // Exact repo-relative path comparison: a check naming `scripts/check.mjs`
+  // must not freeze an unrelated root `check.mjs`.
+  return frozen.find((ref) => ref.path === lower);
 }
 
 /**

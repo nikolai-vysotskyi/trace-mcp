@@ -57,17 +57,17 @@ Hard bounds enforced by `src/workflow/profile-schema.ts`:
 | Size | 64 KiB UTF-8 ceiling; strict JSON; duplicate keys rejected; unknown keys rejected at every level |
 | `version` | literal `1` |
 | `name` | `^[a-z][a-z0-9-]{0,63}$` |
-| `purpose` | 1–280 chars, one non-blank line without control characters |
+| `purpose` | 1–280 chars, one non-blank line without control characters (C0/C1 controls and Unicode line separators U+0085, U+2028, U+2029) |
 | `files` | 1–64 repo-relative paths; case-insensitive uniqueness |
 | `create` | 0–64 paths; disjoint from `files`; case-insensitive uniqueness |
-| `checks` | 1–16 checks; unique names `^[a-z0-9][a-z0-9-]{0,63}$`; `argv` 1–64 non-empty strings of at most 1000 chars without control characters; `argv[0]` a bare executable name; `timeoutMs` integer 1000–1,800,000 |
+| `checks` | 1–16 checks; unique names `^[a-z0-9][a-z0-9-]{0,63}$`; `argv` 1–64 non-empty strings of at most 1000 chars without control characters (including U+0085, U+2028, U+2029); `argv[0]` a bare executable name; `timeoutMs` integer 1000–1,800,000 |
 | `tools` | optional slots `build`, `format`, `analysis`, `lint`, `lsp`, `test` mapped to catalog ids; every chosen slot except `lsp` needs a check with that slot |
 
 Path rules (`checkProfilePath`):
 
 - repo-relative POSIX spelling only; no absolute paths, drive letters, `~`,
   backslashes, empty segments, or `.`/`..` traversal;
-- no control characters or NUL; at most 240 chars;
+- no control characters (C0, C1, U+2028, U+2029) or NUL; at most 240 chars;
 - no `.git` segment; no hidden segment for editable/creatable paths (the profile
   file's own path may opt in to hidden segments such as `.trace-mcp/`);
 - no segment starting/ending with a dot or space; no Windows device names;
@@ -78,9 +78,14 @@ Self-protection:
 
 - a profile may not list its own path in `files` or `create` (case-insensitive);
 - any path token named literally in a check command is frozen: it cannot be
-  edited or created. `argv[0]` only freezes when it contains a separator;
-  option-like tokens (leading `-`) are ignored; `./` prefixes and case are
-  normalized. Bare non-flag tokens are frozen conservatively.
+  edited or created. `argv[0]` only freezes when it contains a `/` or `\`
+  separator; option-like tokens (leading `-`) are ignored. Tokens are
+  normalized as repo-relative POSIX paths (backslashes to `/`, duplicate and
+  `.` segments collapsed, leading `./` dropped, lowercased) and compared by
+  exact path: a token like "scripts/./check.mjs" or "scripts//check.mjs" freezes
+  "scripts/check.mjs", while a check naming "scripts/check.mjs" does not freeze
+  a root `check.mjs`. Tokens that normalize outside the repository are ignored.
+  Bare non-flag tokens are frozen conservatively.
 
 ## Worktree validation
 
@@ -137,8 +142,11 @@ slices from the validated profile's tracked files:
    context windows, which are merged and capped per file. Files with no match
    are omitted as `not-relevant`.
 3. **Whole-file fallback (`whole-file-fallback`)**: when no candidate matches
-   or the best score is below `minScore`, every loaded profile file is sent
-   whole with an explicit `fallback: { mode: "whole-file", reason }`.
+   or the best score is below `minScore`, loaded profile files are sent whole
+   (sorted by path, at most `maxFiles`; extra files are omitted as
+   `max-files`) with an explicit `fallback: { mode: "whole-file", reason }`.
+   If the whole-file total exceeds `maxSelectedBytes`, an explicit empty budget
+   fallback is returned instead, so the byte cap is never bypassed.
 4. **Empty (`empty`)**: when all files are missing/empty, or `maxSelectedBytes`
    accepts no candidate, nothing is sent and `fallback: { mode: "empty", reason }`
    records why. A tiny budget can never silently send the whole profile.
@@ -179,7 +187,11 @@ Selection properties:
 
 No absolute paths, temp directory names, clocks, or random values are written
 into the prompt. Two repositories with identical files and profiles in different
-directories therefore produce byte-identical prompts.
+directories therefore produce byte-identical prompts. Header attribute values
+(notably `why`, which embeds index symbol names) neutralize double quotes and
+replace C0/C1 controls and the Unicode line separators U+0085, U+2028 and
+U+2029 with spaces, so a repository symbol name cannot break the header line or
+forge a delimiter block.
 
 ### Untrusted-content delimiters
 
@@ -234,7 +246,8 @@ outside the allowlist or with malformed chunks/paths/line ranges throws
 
 `buildBriefSummary` in `src/workflow/summary.ts` projects a packet plus an
 optional outcome into a bounded object: profile, goal preview (80 chars,
-control-free), result (`ok`/`failed`/`pending`), one-line failure preview (120
+control-free including U+0085/U+2028/U+2029), result (`ok`/`failed`/`pending`),
+one-line failure preview (120
 chars), strategy, file/line counts, token savings, check statuses, normalized
 usage (non-negative integers only; unknown fields become `null`), and keys.
 `formatBriefSummaryLines` renders compact lines; `formatBriefSummary` joins them
@@ -291,8 +304,10 @@ Keys (`packet`, `reuse`, `resume`), each 64 hex chars:
 - The byte/token comparison uses the calibrated estimator, not a tokenizer, and
   includes the fixed instructions and schema, so savings percentages are
   prompt-relative, not a guarantee of provider billing.
-- Whole-file fallback intentionally sends the full profile; callers should
-  inspect `selection.fallback` before claiming token savings.
+- Whole-file fallback intentionally sends the full profile when it fits
+  `maxFiles` and `maxSelectedBytes`; when the whole-file total exceeds the byte
+  cap it returns an empty budget fallback instead. Callers should inspect
+  `selection.fallback` before claiming token savings.
 - Frozen-path detection is token-based: a check that loads a file through a
   variable or dynamic path is not recognized. Reviewers should keep checks
   literal.

@@ -208,8 +208,12 @@ interface RenderInput {
 
 function sanitizeAttr(value: string): string {
   // Header attributes are single-line and quote-safe even when a symbol name
-  // from the index contains odd characters.
-  return value.replace(/[\u0000-\u001f\u007f"]/g, (ch) => (ch === '"' ? "'" : ' '));
+  // from the index contains odd characters. C0/C1 controls and the Unicode
+  // line separators U+0085, U+2028 and U+2029 become spaces so no attribute
+  // can break the header line or forge a delimiter block.
+  return value.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029"]/g, (ch) =>
+    ch === '"' ? "'" : ' ',
+  );
 }
 
 function renderInstructions(): string {
