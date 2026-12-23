@@ -632,12 +632,20 @@ export function findNearDuplicateGroups(
     if (indices.length < 2) continue;
     const members = indices.map((i) => pool[i]);
     const keep = chooseCanonicalDecision(members);
-    const duplicates = members.filter((m) => m.id !== keep.id);
+    // Union-find is edge-based: A~B and B~C can put A and C in one component
+    // even when A/C contradict or carry incompatible anchors. Only keep
+    // duplicates that are themselves compatible with the canonical row.
+    const duplicates = members.filter(
+      (m) =>
+        m.id !== keep.id && anchorsCompatibleForDuplicate(keep, m) && !detectContradiction(keep, m),
+    );
+    if (duplicates.length === 0) continue;
+    const groupMembers = [keep, ...duplicates];
     let bestSim = 0;
     let bestReason: DuplicateReason = 'near_title';
-    for (let i = 0; i < members.length; i++) {
-      for (let j = i + 1; j < members.length; j++) {
-        const sim = decisionPairSimilarity(members[i], members[j]);
+    for (let i = 0; i < groupMembers.length; i++) {
+      for (let j = i + 1; j < groupMembers.length; j++) {
+        const sim = decisionPairSimilarity(groupMembers[i], groupMembers[j]);
         if (sim.score > bestSim) {
           bestSim = sim.score;
           bestReason = sim.reason ?? 'near_title';
@@ -647,7 +655,7 @@ export function findNearDuplicateGroups(
     groups.push({
       keepId: keep.id,
       duplicateIds: duplicates.map((d) => d.id).sort((a, b) => a - b),
-      memberIds: members.map((m) => m.id).sort((a, b) => a - b),
+      memberIds: groupMembers.map((m) => m.id).sort((a, b) => a - b),
       similarity: Number((bestSim || pairBest).toFixed(4)),
       reason: bestReason,
       keep,
@@ -934,8 +942,18 @@ export function parseChoiceClaim(title: string): ChoiceClaim {
 
   if (!matched) return empty;
 
-  const chosen = phraseTokens(chosenPhrase);
-  const rejected = phraseTokens(rejectedPhrase);
+  // Normalize negation: a negated claim ("Avoid X", "Do not use X") states a
+  // REJECTION of X, not a choice of X. Moving the target into `rejected` makes
+  // "Avoid MySQL for JSONB" agree with "Use PostgreSQL over MySQL for JSONB"
+  // instead of looking like a conflict.
+  let chosen = phraseTokens(chosenPhrase);
+  let rejected = phraseTokens(rejectedPhrase);
+  if (negated && chosen.length > 0) {
+    const merged = [...rejected];
+    for (const t of chosen) if (!merged.includes(t)) merged.push(t);
+    rejected = merged;
+    chosen = [];
+  }
   const context = contextTokens(raw, chosen, rejected);
   if (chosen.length === 0 && rejected.length === 0) return empty;
   return {
@@ -943,7 +961,7 @@ export function parseChoiceClaim(title: string): ChoiceClaim {
     rejected,
     context,
     negated,
-    is_claim: chosen.length > 0,
+    is_claim: chosen.length > 0 || rejected.length > 0,
   };
 }
 
@@ -998,6 +1016,20 @@ export function detectContradiction(a: DecisionRow, b: DecisionRow): Contradicti
     if (anchors.match && a.type === b.type) {
       const sim = decisionPairSimilarity(a, b);
       if (sim.score < 0.75) return { reason: 'anchor_conflict', confidence: 0.7 };
+    }
+    return null;
+  }
+
+  // Pure-rejection claims ("Avoid X" — normalized to rejected-only) conflict
+  // ONLY when the other row explicitly chooses the avoided target. Otherwise
+  // they agree or are unrelated: "Avoid MySQL for JSONB" is consistent with
+  // both "Use PostgreSQL for JSONB" and "Use PostgreSQL over MySQL for JSONB".
+  if (ca.chosen.length === 0 || cb.chosen.length === 0) {
+    if (
+      intersectionSize(ca.rejected, cb.chosen) > 0 ||
+      intersectionSize(cb.rejected, ca.chosen) > 0
+    ) {
+      return { reason: 'negation', confidence: 0.92 };
     }
     return null;
   }

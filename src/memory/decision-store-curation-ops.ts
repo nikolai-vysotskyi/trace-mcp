@@ -4,7 +4,9 @@
  *
  *   - `findNearDuplicateDecisions`  — read-only near-duplicate groups.
  *   - `mergeNearDuplicateDecisions` — deterministic merge (content + tags)
- *     of each group into its canonical row + invalidate duplicates.
+ *     of each group into its canonical row + invalidate duplicates. Dry-run
+ *     by default; manual/approved duplicates are protected unless
+ *     `include_manual` is set.
  *   - `findContradictions`          — deterministic contradiction pairs.
  *   - `resolveContradictions`       — optionally invalidate the lower-quality
  *     contradictory row (dry-run by default; manual/approved rows protected).
@@ -48,8 +50,10 @@ export interface CurationScopeOptions {
 export interface MergeNearDuplicatesOptions extends CurationScopeOptions {
   min_similarity?: number;
   same_type_only?: boolean;
-  /** When true (default for safety at the method boundary? explicit false applies). */
+  /** Default true — preview unless the caller opts into writes. */
   dry_run?: boolean;
+  /** When false (default) manual/approved duplicate rows are never merged away. */
+  include_manual?: boolean;
 }
 
 export interface MergeNearDuplicatesAction {
@@ -163,7 +167,7 @@ export class CurationOperations {
    * concurrently-invalidated row skips that group rather than aborting the run.
    */
   mergeNearDuplicateDecisions(opts: MergeNearDuplicatesOptions = {}): MergeNearDuplicatesResult {
-    const dryRun = opts.dry_run === true;
+    const dryRun = opts.dry_run !== false;
     const rows = this.listRows(opts);
     const groups = findNearDuplicateGroups(rows, {
       minSimilarity: opts.min_similarity,
@@ -173,11 +177,19 @@ export class CurationOperations {
     });
 
     const actions: MergeNearDuplicatesAction[] = [];
+    let appliedInvalidated = 0;
     for (const group of groups) {
       const canonical = group.keep;
+      // Manual/approved rows are never merged away unless the caller opts in.
+      const duplicates = [...group.duplicates]
+        .filter(
+          (d) => opts.include_manual || (d.source !== 'manual' && d.review_status !== 'approved'),
+        )
+        .sort((a, b) => a.id - b.id);
+      if (duplicates.length === 0) continue;
+
       let content = canonical.content ?? '';
       let tags = parseDecisionTags(canonical.tags);
-      const duplicates = [...group.duplicates].sort((a, b) => a.id - b.id);
       for (const dup of duplicates) {
         content = mergeDecisionContents(content, dup.content ?? '');
         tags = mergeDecisionTags(tags, parseDecisionTags(dup.tags));
@@ -187,7 +199,6 @@ export class CurationOperations {
         JSON.stringify(tags) !== JSON.stringify(parseDecisionTags(canonical.tags));
 
       let applied = false;
-      let invalidated = 0;
       if (!dryRun) {
         const tx = this.db.transaction(() => {
           const current = this.host.getDecision(canonical.id);
@@ -201,7 +212,7 @@ export class CurationOperations {
           for (const dup of duplicates) {
             const currentDup = this.host.getDecision(dup.id);
             if (currentDup && currentDup.valid_until === null) {
-              if (this.host.invalidateDecision(dup.id)) invalidated++;
+              if (this.host.invalidateDecision(dup.id)) appliedInvalidated++;
             }
           }
           applied = true;
@@ -220,16 +231,14 @@ export class CurationOperations {
       });
     }
 
-    // For dry-run, report the number of duplicate rows that would be invalidated.
+    // Dry-run reports how many duplicate rows would be invalidated; an applied
+    // run reports actual invalidation successes.
     const intendedInvalidated = actions.reduce((sum, a) => sum + a.duplicate_ids.length, 0);
-    const appliedInvalidated = actions
-      .filter((a) => a.applied)
-      .reduce((sum, a) => sum + a.duplicate_ids.length, 0);
 
     return {
       dry_run: dryRun,
       scanned: rows.length,
-      groups: groups.length,
+      groups: actions.length,
       merged_groups: dryRun ? actions.length : actions.filter((a) => a.applied).length,
       invalidated: dryRun ? intendedInvalidated : appliedInvalidated,
       actions,
@@ -299,10 +308,13 @@ export class CurationOperations {
   }
 
   /**
-   * Read-only staleness census for active rows in scope: expired, low
-   * confidence, low-quality mined/auto, broken/stale code links, or
-   * superseded by a higher-quality contradictory decision. Age-only rows are
-   * reported when `include_aged` is set (never dropped by this method).
+   * Read-only staleness census for ACTIVE rows in scope: low confidence,
+   * low-quality mined/auto, broken/stale code links, or superseded by a
+   * higher-quality contradictory decision. Age-only rows are reported when
+   * `include_aged` is set (never dropped by this method). Already-expired
+   * rows are inactive by definition and excluded from this scan; the pure
+   * `assessDecisionStaleness` still reports `expired` for callers that pass
+   * their own rows.
    */
   findStaleDecisions(opts: FindStaleOptions = {}): StaleDecisionFinding[] {
     const now = opts.now ?? new Date();

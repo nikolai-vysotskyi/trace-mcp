@@ -15,6 +15,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { decisionsForImpact } from '../../src/memory/enrichment.js';
 import { DecisionStore } from '../../src/memory/decision-store.js';
 import { assembleWakeUp, assembleWakeUpSplit } from '../../src/memory/wake-up.js';
 
@@ -112,10 +113,10 @@ describe('DecisionStore curation operations', () => {
     expect(groups[0].duplicateIds).toEqual([duplicateId]);
   });
 
-  it('merge dry-run previews the merge without mutating rows', () => {
+  it('merge defaults to a dry-run preview without mutating rows', () => {
     const { canonicalId, duplicateId } = seedRedisGroup();
     const before = store.getDecision(canonicalId)!;
-    const result = store.mergeNearDuplicateDecisions({ project_root: PROJECT, dry_run: true });
+    const result = store.mergeNearDuplicateDecisions({ project_root: PROJECT });
     expect(result.dry_run).toBe(true);
     expect(result.groups).toBe(1);
     expect(result.merged_groups).toBe(1);
@@ -135,7 +136,7 @@ describe('DecisionStore curation operations', () => {
 
   it('merge applies content + tag union and invalidates duplicates without deleting history', () => {
     const { canonicalId, duplicateId } = seedRedisGroup();
-    const result = store.mergeNearDuplicateDecisions({ project_root: PROJECT });
+    const result = store.mergeNearDuplicateDecisions({ project_root: PROJECT, dry_run: false });
     expect(result.dry_run).toBe(false);
     expect(result.groups).toBe(1);
     expect(result.merged_groups).toBe(1);
@@ -159,10 +160,10 @@ describe('DecisionStore curation operations', () => {
 
   it('merge is idempotent on a second run', () => {
     const { canonicalId } = seedRedisGroup();
-    const first = store.mergeNearDuplicateDecisions({ project_root: PROJECT });
+    const first = store.mergeNearDuplicateDecisions({ project_root: PROJECT, dry_run: false });
     expect(first.merged_groups).toBe(1);
 
-    const second = store.mergeNearDuplicateDecisions({ project_root: PROJECT });
+    const second = store.mergeNearDuplicateDecisions({ project_root: PROJECT, dry_run: false });
     expect(second.groups).toBe(0);
     expect(second.merged_groups).toBe(0);
     expect(second.invalidated).toBe(0);
@@ -170,6 +171,46 @@ describe('DecisionStore curation operations', () => {
 
     const canonical = store.getDecision(canonicalId)!;
     expect(canonical.content.match(/TTL expiry keeps sessions bounded/g)).toHaveLength(1);
+  });
+
+  it('protects manual and approved duplicates unless include_manual is set', () => {
+    const first = store.addDecision({
+      title: 'Use Redis for session cache',
+      content: REDIS_CONTENT,
+      type: 'tech_choice',
+      project_root: PROJECT,
+      source: 'manual',
+      tags: ['caching'],
+    });
+    const second = store.addDecision({
+      title: 'Use Redis for the session cache layer',
+      content: `${REDIS_CONTENT} Extra sentence about TTL expiry.`,
+      type: 'tech_choice',
+      project_root: PROJECT,
+      source: 'manual',
+      tags: ['sessions'],
+    });
+
+    const protectedRun = store.mergeNearDuplicateDecisions({
+      project_root: PROJECT,
+      dry_run: false,
+    });
+    expect(protectedRun.actions).toEqual([]);
+    expect(protectedRun.invalidated).toBe(0);
+    expect(store.getDecision(first.id)!.valid_until).toBeNull();
+    expect(store.getDecision(second.id)!.valid_until).toBeNull();
+
+    const forced = store.mergeNearDuplicateDecisions({
+      project_root: PROJECT,
+      dry_run: false,
+      include_manual: true,
+    });
+    expect(forced.actions).toHaveLength(1);
+    expect(forced.invalidated).toBe(1);
+    const invalidated = [first.id, second.id].filter(
+      (id) => store.getDecision(id)!.valid_until !== null,
+    );
+    expect(invalidated).toHaveLength(1);
   });
 
   // ── Contradictions ────────────────────────────────────────────────
@@ -403,6 +444,44 @@ describe('DecisionStore curation operations', () => {
     expect(rows.some((r) => r.title === 'Use Redis for the session cache layer')).toBe(false);
   });
 
+  // ── Enrichment surface ────────────────────────────────────────────
+
+  it('decisionsForImpact keeps scanning past an already-seen row (no early break on duplicate)', () => {
+    const fileOnly = store.addDecision({
+      title: 'Use pgBouncer for connection pooling',
+      content:
+        'We put pgBouncer in front of PostgreSQL so pooled connections are reused across workers and bursts do not exhaust backend slots.',
+      type: 'tech_choice',
+      project_root: PROJECT,
+      file_path: 'src/db.ts',
+      source: 'manual',
+      valid_from: '2026-01-01T00:00:00.000Z',
+    });
+    const linked = store.addDecision({
+      title: 'Use PostgreSQL for JSONB support',
+      content: POSTGRES_CONTENT,
+      type: 'tech_choice',
+      project_root: PROJECT,
+      symbol_id: 'src/db.ts::Pool#class',
+      file_path: 'src/db.ts',
+      source: 'manual',
+      valid_from: '2026-02-01T00:00:00.000Z',
+    });
+
+    const result = decisionsForImpact(
+      store,
+      PROJECT,
+      { symbolId: 'src/db.ts::Pool#class', filePath: 'src/db.ts' },
+      undefined,
+      10,
+    );
+    const ids = result.map((d) => d.id);
+    // `linked` (seen in the symbol lookup) is returned first by the file
+    // lookup; the unique `fileOnly` row must still be collected.
+    expect(ids).toContain(linked.id);
+    expect(ids).toContain(fileOnly.id);
+  });
+
   // ── Wake-up surface ───────────────────────────────────────────────
 
   it('wake-up surfaces only curated decisions (no duplicates, noise, or losers)', () => {
@@ -433,5 +512,37 @@ describe('DecisionStore curation operations', () => {
     expect(allTitles).not.toContain('Use Redis for the session cache layer');
     expect(allTitles).not.toContain('Use MySQL for JSONB support');
     expect(allTitles).toContain('Use Redis for session cache');
+  });
+
+  it('wake-up split does not leak stable-withheld duplicates into dynamic regions', () => {
+    const keep = store.addDecision({
+      title: 'Use ESLint for linting',
+      content:
+        'We use ESLint for linting because shared configs keep every package consistent across the monorepo.',
+      type: 'convention',
+      project_root: PROJECT,
+      source: 'manual',
+    });
+    const duplicate = store.addDecision({
+      title: 'Adopt ESLint for linting',
+      content:
+        'We use ESLint for linting because shared configs keep every package consistent across the monorepo. Extra note about flat config.',
+      type: 'convention',
+      project_root: PROJECT,
+      source: 'manual',
+    });
+    const split = assembleWakeUpSplit(store, PROJECT);
+    const stableTitles = split.stable.conventions.map((d) => d.title);
+    const dynamicTitles = [
+      ...split.dynamic.recent_decisions.map((d) => d.title),
+      ...split.dynamic.in_progress.map((d) => d.title),
+    ];
+    expect(stableTitles).toHaveLength(1);
+    // Exactly one of the pair surfaces across all regions (the curated
+    // winner); the row withheld by stable curation must not reappear in
+    // recent_decisions / in_progress.
+    const occurrences = (t: string): number =>
+      [...stableTitles, ...dynamicTitles].filter((x) => x === t).length;
+    expect(occurrences(keep.title) + occurrences(duplicate.title)).toBe(1);
   });
 });

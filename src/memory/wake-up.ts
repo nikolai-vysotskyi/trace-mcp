@@ -366,10 +366,12 @@ export function assembleWakeUpSplit(
   const conventions = stableConventionRows.map(compactDecision);
   const architecture = stableArchitectureRows.map(compactDecision);
 
-  // Track IDs already surfaced in stable to avoid duplication in dynamic.
+  // Track IDs fetched for stable to avoid duplication in dynamic. Build from
+  // the PRE-curation rows: rows withheld by stable curation (duplicates,
+  // contradiction losers, stale) must not reappear in the dynamic regions.
   const stableIds = new Set<number>();
-  for (const d of stableConventionRows) stableIds.add(d.id);
-  for (const d of stableArchitectureRows) stableIds.add(d.id);
+  for (const d of conventionRows) stableIds.add(d.id);
+  for (const d of architectureRows) stableIds.add(d.id);
 
   // Dynamic: in-progress — discovery/tradeoff/bug_root_cause from last 7d.
   // The store filters `as_of` to active rows; we additionally clamp by
@@ -407,9 +409,12 @@ export function assembleWakeUpSplit(
   const in_progress = inProgressCapped.map(compactDecision);
 
   // Recent now excludes both stable and in_progress IDs so each decision
-  // surfaces in exactly one place.
+  // surfaces in exactly one place. Include every fetched in-progress row
+  // (not only the capped survivors): rows withheld by in-progress curation
+  // (duplicates, stale, contradiction losers) must not leak into recent.
   const dynamicSeen = new Set<number>(stableIds);
   for (const r of inProgressCapped) dynamicSeen.add(r.id);
+  for (const r of inProgressRows) dynamicSeen.add(r.id);
 
   // Fetch a generous pool so heat re-sort / dedupe / stale filtering has room
   // to reorder, then filter + cap.

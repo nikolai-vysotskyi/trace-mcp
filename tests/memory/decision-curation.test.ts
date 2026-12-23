@@ -71,14 +71,30 @@ describe('choice claims + contradiction detection', () => {
     expect(favour.rejected).toContain(stemDecisionToken('graphql'));
   });
 
-  it('detects negation polarity', () => {
+  it('detects negation polarity and normalizes negated targets into rejected', () => {
     const adopt = parseChoiceClaim('Adopt structured JSON logging');
     const avoid = parseChoiceClaim('Avoid structured JSON logging');
     expect(adopt.is_claim).toBe(true);
     expect(avoid.is_claim).toBe(true);
     expect(adopt.negated).toBe(false);
     expect(avoid.negated).toBe(true);
-    expect(adopt.chosen).toEqual(avoid.chosen);
+    // "Avoid X" states a rejection of X, not a choice of X.
+    expect(avoid.chosen).toEqual([]);
+    expect(avoid.rejected).toEqual(adopt.chosen);
+  });
+
+  it('does not flag a negated claim that agrees with a positive choice', () => {
+    // "Use PostgreSQL over MySQL" and "Avoid MySQL" are consistent.
+    const prefer = { ...fixture(8), id: 900, title: 'Use PostgreSQL over MySQL for JSONB support' };
+    const avoidMysql = { ...fixture(8), id: 901, title: 'Avoid MySQL for JSONB support' };
+    expect(detectContradiction(prefer, avoidMysql)).toBeNull();
+
+    const usePostgres = { ...fixture(8), id: 902, title: 'Use PostgreSQL for JSONB support' };
+    expect(detectContradiction(usePostgres, avoidMysql)).toBeNull();
+
+    // But "Avoid MySQL" vs "Use MySQL" is a real negation conflict.
+    const useMysql = { ...fixture(8), id: 903, title: 'Use MySQL for JSONB support' };
+    expect(detectContradiction(useMysql, avoidMysql)?.reason).toBe('negation');
   });
 
   it('flags a fixture contradiction as opposite choice, negation, or context conflict', () => {

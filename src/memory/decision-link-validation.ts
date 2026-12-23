@@ -81,6 +81,11 @@ const STALE_STATUSES = new Set<CodeLinkStatus>([
   'file_missing',
 ]);
 
+/** True only for a real parent-directory escape (not `..hidden/file.ts`). */
+function escapesRoot(rel: string): boolean {
+  return rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel);
+}
+
 function rootExists(projectRoot: string): boolean {
   try {
     return fs.statSync(projectRoot).isDirectory();
@@ -155,7 +160,7 @@ export function validateDecisionCodeLink(
         resolvedPath = path.resolve(filePath);
         if (rootResolved) {
           const rel = path.relative(rootResolved, resolvedPath);
-          if (rel.startsWith('..') || path.isAbsolute(rel)) {
+          if (escapesRoot(rel)) {
             statuses.push('path_escape');
             reasons.push('path_escape');
             resolvedPath = null;
@@ -164,16 +169,23 @@ export function validateDecisionCodeLink(
       } else if (rootResolved) {
         resolvedPath = path.resolve(rootResolved, filePath);
         const rel = path.relative(rootResolved, resolvedPath);
-        if (rel.startsWith('..') || path.isAbsolute(rel)) {
+        if (escapesRoot(rel)) {
           statuses.push('path_escape');
           reasons.push('path_escape');
           resolvedPath = null;
         }
-      } else if (filePath.split(/[\\/]/).includes('..')) {
-        // No root to resolve against; a leading parent traversal is still
-        // structurally invalid as a repo-relative anchor.
-        statuses.push('path_escape');
-        reasons.push('path_escape');
+      } else {
+        // No root to resolve against; a normalized path that still leads with
+        // a parent traversal is structurally invalid as a repo-relative anchor.
+        const normalized = path.normalize(filePath);
+        if (
+          normalized === '..' ||
+          normalized.startsWith(`..${path.sep}`) ||
+          path.isAbsolute(normalized)
+        ) {
+          statuses.push('path_escape');
+          reasons.push('path_escape');
+        }
       }
 
       if (
@@ -183,12 +195,15 @@ export function validateDecisionCodeLink(
         rootExists(rootResolved)
       ) {
         try {
-          if (!fs.existsSync(resolvedPath)) {
+          fs.statSync(resolvedPath);
+        } catch (err) {
+          // Fail open: only a definitively absent entry (ENOENT/ENOTDIR) is
+          // `file_missing`. Permission/IO errors must not mark a row stale.
+          const code = (err as NodeJS.ErrnoException | undefined)?.code;
+          if (code === 'ENOENT' || code === 'ENOTDIR') {
             statuses.push('file_missing');
             reasons.push('file_missing');
           }
-        } catch {
-          /* fail-open */
         }
       }
     }

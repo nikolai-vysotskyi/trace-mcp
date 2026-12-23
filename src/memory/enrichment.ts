@@ -115,8 +115,10 @@ export function decisionsForImpact(
   const verifyCtx = store ? { store, projectRoot } : undefined;
   const gatherLimit = Math.max(limit * 3, limit);
 
+  // Returns false only when the gather limit is reached. Duplicate rows are
+  // skipped by the caller (not treated as "full") so an already-seen row never
+  // cuts short the remaining candidates for that anchor.
   const add = (d: DecisionRow): boolean => {
-    if (seen.has(d.id)) return false;
     seen.add(d.id);
     rows.push(d);
     return rows.length < gatherLimit;
@@ -126,6 +128,7 @@ export function decisionsForImpact(
   if (target.symbolId) {
     for (const d of decisionStore.getDecisionsForSymbol(target.symbolId)) {
       if (!matchesBranch(d, gitBranch)) continue;
+      if (seen.has(d.id)) continue;
       if (!add(d)) break;
     }
   }
@@ -134,6 +137,7 @@ export function decisionsForImpact(
   if (target.filePath) {
     for (const d of decisionStore.getDecisionsForFile(target.filePath)) {
       if (!matchesBranch(d, gitBranch)) continue;
+      if (seen.has(d.id)) continue;
       if (!add(d)) break;
     }
   }
@@ -143,6 +147,7 @@ export function decisionsForImpact(
     for (const file of affectedFiles.slice(0, 5)) {
       for (const d of decisionStore.getDecisionsForFile(file)) {
         if (!matchesBranch(d, gitBranch)) continue;
+        if (seen.has(d.id)) continue;
         if (!add(d)) break;
       }
       if (rows.length >= gatherLimit) break;

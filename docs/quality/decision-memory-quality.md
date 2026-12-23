@@ -30,18 +30,23 @@ Everything is implemented in `src/memory/**` and tested in `tests/memory/**`.
 
 - **Near-duplicate detection + safe merge.** Title/content similarity over
   stemmed tokens after boilerplate stopword removal (`Use`/`Adopt`/`Prefer`…),
-  union-find grouping, never grouping contradictory pairs, and a numeric-token
-  guard so `Node 20` and `Node 22` are never merged. Canonical selection:
-  manual > approved > auto > mined, then confidence, content length, hits,
-  recency. Merge unions unique sentences and tags, then invalidates (never
-  deletes) duplicates. `dry_run: true` previews.
+  union-find grouping, never grouping contradictory pairs (and re-validating
+  each duplicate against the canonical row so a transitive chain cannot carry a
+  contradiction into a group), and a numeric-token guard so `Node 20` and
+  `Node 22` are never merged. Canonical selection: manual > approved > auto >
+  mined, then confidence, content length, hits, recency. Merge unions unique
+  sentences and tags, then invalidates (never deletes) duplicates. Dry-run by
+  default (`dry_run: false` applies); manual/approved duplicates are protected
+  unless `include_manual: true`.
 - **Contradiction detection.** Deterministic parsing of title choice claims
   (`Use X over Y`, `Switch from X to Y`, `Drop X in favour of Y`, negation
   prefixes `Avoid`/`Never`/`Do not`…) plus anchor/context conflict rules.
-  Confidence-scored pairs with `negation`, `opposing_choice`,
-  `choice_conflict`, `anchor_conflict` reasons. `resolveContradictions` is a
-  dry-run by default and never invalidates manual or approved rows unless
-  `include_manual: true`.
+  Negated claims are normalized to rejections, so `Avoid MySQL for JSONB` is
+  consistent with `Use PostgreSQL over MySQL for JSONB` and only conflicts with
+  a row that explicitly chooses MySQL. Confidence-scored pairs with `negation`,
+  `opposing_choice`, `choice_conflict`, `anchor_conflict` reasons.
+  `resolveContradictions` is a dry-run by default and never invalidates manual
+  or approved rows unless `include_manual: true`.
 - **Staleness assessment.** Hard-stale reasons (`expired`, `low_confidence`,
   `low_quality` mined/auto, `code_stale`, `invalid_link`, `superseded`) are
   dropped from curated context; age alone is soft (`aged`, reported on request
@@ -140,9 +145,14 @@ contradiction losers.
   `updateDecision` / `invalidateDecision` surface; invalidation sets
   `valid_until` and keeps history.
 - **Opt-in read-side curation.** `queryDecisions({ curate: true })` is new;
-  omitting `curate` keeps the previous result set and ordering semantics
-  (search relevance aside, which is a ranking improvement within the same
-  matching rows).
+  omitting `curate` keeps the previous result set and ordering semantics for
+  non-search queries.
+- **Search contract change (intentional, measured above).** `queryDecisions({
+  search })` uses relaxed OR + safe prefix matching and quality reranking for
+  every caller, not only `curate: true`; once a search is supplied the
+  relevance ranking replaces the requested `order_by` (including `'heat'`,
+  which is still used in the composite score). This is the retrieval
+  improvement measured in the benchmark table.
 - **Additive store API.** The five curation methods are new; existing method
   signatures are unchanged.
 - **Fail-open link checks.** Missing roots, missing indexes, and FS errors
@@ -155,7 +165,8 @@ contradiction losers.
 | Heuristic false positives on near-dupes / contradictions | Conservative claim parsing; requires explicit opposing tokens, negation polarity, or context overlap; numeric-token guard; contradiction pairs never merged; canonical selection prefers manual/approved; tests assert 0 conflicts across unrelated subjects. |
 | Aggressive auto-invalidation | `mergeNearDuplicateDecisions` is an explicit maintenance call; `resolveContradictions` defaults to `dry_run: true` and protects manual/approved rows; duplicates are invalidated, not deleted. |
 | Prefix broadening returns looser matches | Prefix only for 4+ alphanumeric terms; bounded bm25 pool; lexical-coverage rerank; benchmark floors guard recall/MRR. |
-| O(n²) duplicate/contradiction scans on large stores | Analysis loads at most 2000 rows (cap 5000) scoped by project/type; query pools are bounded before curation. |
+| O(n²) duplicate/contradiction scans on large stores | Analysis loads at most 2000 rows (cap 5000) scoped by project/type; query pools are bounded before curation. The scan is `id ASC`, so on stores above the cap the oldest rows are analysed and newer rows wait for a narrower scope — callers should pass `project_root`/`type`. |
+| Search ignores `order_by` | Relevance ranking is the point of the search path; callers that need a fixed order should omit `search`. |
 | Freshness demoting old-but-correct decisions | Freshness floored at 0.45; age alone is soft (never dropped); provenance/confidence dominate. |
 | Code-link checks on non-local / fixture stores | Validation is fail-open and only stats when the project root exists. |
 

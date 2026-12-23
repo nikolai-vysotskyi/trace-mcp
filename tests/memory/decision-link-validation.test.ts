@@ -31,6 +31,9 @@ describe('validateDecisionCodeLink', () => {
       'export class AuthProvider {}\n',
       'utf8',
     );
+    // Directory whose name legitimately begins with two dots.
+    fs.mkdirSync(path.join(root, '..hidden'), { recursive: true });
+    fs.writeFileSync(path.join(root, '..hidden', 'file.ts'), 'export const x = 1;\n', 'utf8');
   });
 
   afterAll(() => {
@@ -111,6 +114,40 @@ describe('validateDecisionCodeLink', () => {
     });
     expect(res.status).toBe('path_escape');
     expect(res.stale).toBe(true);
+  });
+
+  it('treats an in-root "..hidden" directory name as a normal path', () => {
+    const res = validateDecisionCodeLink(row({ file_path: '..hidden/file.ts' }), {
+      projectRoot: root,
+    });
+    expect(res.status).toBe('ok');
+    expect(res.stale).toBe(false);
+  });
+
+  it('does not flag a normalized in-tree path when no root is available', () => {
+    const res = validateDecisionCodeLink(
+      row({ project_root: '', file_path: 'src/../lib/config.ts' }),
+      { checkFilesystem: false },
+    );
+    expect(res.status).toBe('ok');
+    expect(res.stale).toBe(false);
+  });
+
+  it('fails open on a non-ENOENT filesystem error (permission) instead of file_missing', () => {
+    if (typeof process.getuid === 'function' && process.getuid() === 0) return; // root bypasses chmod
+    const locked = path.join(root, 'locked');
+    fs.mkdirSync(locked, { recursive: true });
+    fs.writeFileSync(path.join(locked, 'file.ts'), 'export const y = 2;\n', 'utf8');
+    fs.chmodSync(locked, 0o000);
+    try {
+      const res = validateDecisionCodeLink(row({ file_path: 'locked/file.ts' }), {
+        projectRoot: root,
+      });
+      expect(res.status).toBe('ok');
+      expect(res.stale).toBe(false);
+    } finally {
+      fs.chmodSync(locked, 0o755);
+    }
   });
 
   it('reports file_missing when the root exists but the linked file is gone', () => {

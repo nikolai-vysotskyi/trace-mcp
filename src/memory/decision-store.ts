@@ -1283,9 +1283,10 @@ export class DecisionStore {
 
   /**
    * Merge near-duplicate groups into their canonical row (unique content
-   * merge + tag union) and invalidate duplicates. Pass `dry_run: true` for a
-   * preview. Atomic per group within one transaction; history is preserved
-   * via `valid_until` (never hard-deleted).
+   * merge + tag union) and invalidate duplicates. Dry-run by default; pass
+   * `dry_run: false` to apply. Manual/approved duplicates are protected unless
+   * `include_manual: true`. Atomic per group within one transaction; history
+   * is preserved via `valid_until` (never hard-deleted).
    */
   mergeNearDuplicateDecisions(opts: MergeNearDuplicatesOptions = {}): MergeNearDuplicatesResult {
     return this.curationOps.mergeNearDuplicateDecisions(opts);
