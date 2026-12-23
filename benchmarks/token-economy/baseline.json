@@ -1,7 +1,7 @@
 {
   "schema": "token-economy-bench/v1",
-  "generatedAt": "2026-12-23T13:12:14.292Z",
-  "commit": "c386c6dd",
+  "generatedAt": "2026-12-23T13:46:53.511Z",
+  "commit": "8e1185ba",
   "build": {
     "node": "v22.22.2",
     "tokenizer": "gpt-tokenizer/o200k_base",
@@ -326,9 +326,9 @@
           "label": "context:get_feature_context",
           "tool": "get_feature_context",
           "status": "ok",
-          "chars": 7162,
-          "bytes": 7202,
-          "tokens": 1899
+          "chars": 7163,
+          "bytes": 7203,
+          "tokens": 1900
         },
         {
           "engine": "ts",
@@ -336,8 +336,8 @@
           "label": "context:get_task_context",
           "tool": "get_task_context",
           "status": "ok",
-          "chars": 6723,
-          "bytes": 6763,
+          "chars": 6724,
+          "bytes": 6764,
           "tokens": 1769
         },
         {
@@ -498,12 +498,12 @@
           "status": "ok",
           "chars": 3225,
           "bytes": 3227,
-          "tokens": 1183
+          "tokens": 1185
         }
       ],
       "basketTotals": {
-        "tokens": 30861,
-        "chars": 114369,
+        "tokens": 30864,
+        "chars": 114371,
         "okRows": 28,
         "totalRows": 28
       },
@@ -553,14 +553,14 @@
             {
               "tool": "get_feature_context",
               "label": "get_feature_context",
-              "baseTokens": 1900,
-              "altTokens": 1682,
-              "baseChars": 7168,
-              "altChars": 6144,
-              "deltaPct": -11.47,
+              "baseTokens": 1898,
+              "altTokens": 1684,
+              "baseChars": 7161,
+              "altChars": 6149,
+              "deltaPct": -11.28,
               "classification": "reduced",
-              "comparableBaseTokens": 1900,
-              "comparableDeltaPct": -11.47,
+              "comparableBaseTokens": 1898,
+              "comparableDeltaPct": -11.28,
               "netClassification": "reduced",
               "droppedKeys": [],
               "addedNullColumns": true,
@@ -731,11 +731,11 @@
               "sameText": false
             }
           ],
-          "jsonTotalTokens": 9437,
-          "toonTotalTokens": 7111,
-          "deltaPct": -24.65,
-          "comparableJsonTotalTokens": 9359,
-          "netDeltaPct": -24.02,
+          "jsonTotalTokens": 9435,
+          "toonTotalTokens": 7113,
+          "deltaPct": -24.61,
+          "comparableJsonTotalTokens": 9357,
+          "netDeltaPct": -23.98,
           "reducedCount": 9,
           "worseCount": 2,
           "errorCount": 0,
@@ -811,10 +811,10 @@
               "tool": "get_task_context",
               "label": "get_task_context",
               "jsonTokens": 1770,
-              "compactTokens": 1751,
-              "autoTokens": 1769,
-              "compactDeltaPct": -1.07,
-              "autoDeltaPct": -0.06,
+              "compactTokens": 1752,
+              "autoTokens": 1770,
+              "compactDeltaPct": -1.02,
+              "autoDeltaPct": 0,
               "compactWrapped": true,
               "autoWrapped": false
             },
@@ -919,9 +919,9 @@
             }
           ],
           "jsonTotalTokens": 20628,
-          "compactTotalTokens": 17258,
-          "autoTotalTokens": 17220,
-          "compactDeltaPct": -16.34,
+          "compactTotalTokens": 17259,
+          "autoTotalTokens": 17221,
+          "compactDeltaPct": -16.33,
           "autoDeltaPct": -16.52
         }
       },
@@ -963,8 +963,8 @@
               "tool": "get_feature_context",
               "label": "get_feature_context",
               "trimmable": true,
-              "tokens": 702,
-              "chars": 2726,
+              "tokens": 701,
+              "chars": 2725,
               "underBudget": true,
               "overByPct": 0,
               "hasTruncated": true,
@@ -1050,7 +1050,7 @@
             "case": "get_task_context_budget",
             "tool": "get_task_context",
             "tokens": 949,
-            "chars": 3618,
+            "chars": 3615,
             "status": "ok",
             "passed": true,
             "details": "tokens=949 truncated=true"
@@ -1371,8 +1371,8 @@
           "label": "context:get_task_context",
           "tool": "get_task_context",
           "status": "ok",
-          "chars": 3065,
-          "bytes": 3065,
+          "chars": 3066,
+          "bytes": 3066,
           "tokens": 828
         },
         {
@@ -1539,7 +1539,7 @@
       ],
       "basketTotals": {
         "tokens": 26343,
-        "chars": 97078,
+        "chars": 97079,
         "okRows": 26,
         "totalRows": 28
       },
@@ -1875,7 +1875,7 @@
             "case": "get_task_context_budget",
             "tool": "get_task_context",
             "tokens": 699,
-            "chars": 2603,
+            "chars": 2601,
             "status": "ok",
             "passed": true,
             "details": "tokens=699 truncated=false"
@@ -2084,15 +2084,15 @@
         "engine": "ts",
         "label": "context:get_feature_context",
         "tool": "get_feature_context",
-        "tokensA": 1899,
-        "tokensB": 1900,
+        "tokensA": 1900,
+        "tokensB": 1899,
         "normalizedTokensA": 1856,
         "normalizedTokensB": 1856,
-        "charsA": 7162,
-        "charsB": 7165,
+        "charsA": 7163,
+        "charsB": 7162,
         "exactEqual": false,
         "normalizedEqual": true,
-        "tokenDelta": 1,
+        "tokenDelta": -1,
         "rawTokensVolatile": true
       },
       {
@@ -2100,15 +2100,15 @@
         "label": "context:get_task_context",
         "tool": "get_task_context",
         "tokensA": 1769,
-        "tokensB": 1770,
+        "tokensB": 1769,
         "normalizedTokensA": 1726,
         "normalizedTokensB": 1726,
-        "charsA": 6723,
-        "charsB": 6723,
+        "charsA": 6724,
+        "charsB": 6722,
         "exactEqual": false,
         "normalizedEqual": true,
-        "tokenDelta": 1,
-        "rawTokensVolatile": true
+        "tokenDelta": 0,
+        "rawTokensVolatile": false
       },
       {
         "engine": "ts",
@@ -2310,14 +2310,14 @@
         "label": "memory:query_decisions",
         "tool": "query_decisions",
         "tokensA": 235,
-        "tokensB": 236,
+        "tokensB": 234,
         "normalizedTokensA": 173,
         "normalizedTokensB": 173,
         "charsA": 748,
         "charsB": 748,
         "exactEqual": false,
         "normalizedEqual": true,
-        "tokenDelta": 1,
+        "tokenDelta": -1,
         "rawTokensVolatile": true
       },
       {
@@ -2339,15 +2339,15 @@
         "engine": "ts",
         "label": "session:get_index_health",
         "tool": "get_index_health",
-        "tokensA": 1183,
-        "tokensB": 1185,
+        "tokensA": 1185,
+        "tokensB": 1182,
         "normalizedTokensA": 1107,
         "normalizedTokensB": 1107,
         "charsA": 3225,
         "charsB": 3225,
         "exactEqual": false,
         "normalizedEqual": true,
-        "tokenDelta": 2,
+        "tokenDelta": -3,
         "rawTokensVolatile": true
       },
       {
@@ -2520,15 +2520,15 @@
         "label": "context:get_task_context",
         "tool": "get_task_context",
         "tokensA": 828,
-        "tokensB": 828,
+        "tokensB": 827,
         "normalizedTokensA": 799,
         "normalizedTokensB": 799,
-        "charsA": 3065,
-        "charsB": 3064,
+        "charsA": 3066,
+        "charsB": 3061,
         "exactEqual": false,
         "normalizedEqual": true,
-        "tokenDelta": 0,
-        "rawTokensVolatile": false
+        "tokenDelta": -1,
+        "rawTokensVolatile": true
       },
       {
         "engine": "rust",
@@ -2730,14 +2730,14 @@
         "label": "memory:query_decisions",
         "tool": "query_decisions",
         "tokensA": 203,
-        "tokensB": 204,
+        "tokensB": 202,
         "normalizedTokensA": 142,
         "normalizedTokensB": 142,
         "charsA": 638,
         "charsB": 638,
         "exactEqual": false,
         "normalizedEqual": true,
-        "tokenDelta": 1,
+        "tokenDelta": -1,
         "rawTokensVolatile": true
       },
       {
@@ -2760,14 +2760,14 @@
         "label": "session:get_index_health",
         "tool": "get_index_health",
         "tokensA": 244,
-        "tokensB": 246,
+        "tokensB": 242,
         "normalizedTokensA": 168,
         "normalizedTokensB": 168,
         "charsA": 823,
         "charsB": 823,
         "exactEqual": false,
         "normalizedEqual": true,
-        "tokenDelta": 2,
+        "tokenDelta": -2,
         "rawTokensVolatile": true
       }
     ],
@@ -2787,7 +2787,7 @@
       "get_task_context",
       "query_decisions"
     ],
-    "maxRawTokenDelta": 2,
+    "maxRawTokenDelta": 3,
     "cachePrefix": {
       "ts": {
         "engine": "ts",

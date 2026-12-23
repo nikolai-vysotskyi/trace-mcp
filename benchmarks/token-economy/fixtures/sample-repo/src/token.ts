@@ -23,7 +23,7 @@ export function decodeToken(token: string): TokenPayload | null {
 }
 
 function createDigest(value: string): string {
-  return `tok_${value}`;
+  return `tok_${value}.${4_102_444_800}`;
 }
 
 function isValidDigest(value: string): boolean {
