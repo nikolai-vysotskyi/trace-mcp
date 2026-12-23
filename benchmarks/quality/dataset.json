@@ -1,0 +1,642 @@
+{
+  "id": "trace-mcp-context-quality-v1",
+  "version": 1,
+  "description": "Deterministic context quality and token economy benchmark for trace-mcp. Tasks target symbols, files, callers, dependents, task-start context and seeded decisions in this repository at the commit being measured. No LLM judge is involved: every expectation is a literal symbol_id, repo-relative path, source substring, or decision title.",
+  "tokenizer": "gpt-tokenizer/o200k_base",
+  "decisions": [
+    {
+      "key": "d1",
+      "title": "DecisionStore opens SQLite in WAL mode for concurrent readers",
+      "content": "DecisionStore opens decisions.db with SQLite WAL journaling and a busy timeout because concurrent readers must keep answering memory queries while the indexer appends new rows. A single exclusive writer process was rejected since it adds coordination overhead and breaks the no-daemon CLI workflow. WAL lets CLI, daemon and MCP server processes share the same knowledge graph safely without SQLITE_BUSY failures under normal contention.",
+      "type": "architecture_decision",
+      "service_name": "trace-mcp",
+      "symbol_id": "src/memory/decision-store.ts::DecisionStore#class",
+      "tags": ["sqlite", "concurrency"],
+      "git_branch": null
+    },
+    {
+      "key": "d2",
+      "title": "Context bundle uses markdown for source-carrying output",
+      "content": "The context bundle tool returns markdown with fenced source blocks when output_format is markdown because review prompts need actual symbol bodies rather than metadata-only pointers. JSON output remains the default for programmatic callers and carries coverage records so truncation stays visible. Markdown was chosen to keep prompt assembly predictable and to avoid duplicating the structured coverage payload inside prompt text.",
+      "type": "convention",
+      "service_name": "trace-mcp",
+      "file_path": "src/tools/navigation/context-bundle.ts",
+      "tags": ["context-bundle", "markdown"],
+      "git_branch": null
+    },
+    {
+      "key": "d3",
+      "title": "Symbol search ranks exact name matches ahead of fuzzy candidates",
+      "content": "Symbol search ranks exact name and identifier matches ahead of fuzzy trigram candidates so a query for a class or function surfaces the canonical definition first. Fuzzy fallback is only auto-enabled when lexical lookup returns nothing, which keeps typo tolerance from displacing precise hits. Ranking signals combine lexical score, structural identity and freshness so stale duplicates do not outrank fresh definitions.",
+      "type": "convention",
+      "service_name": "trace-mcp",
+      "file_path": "src/tools/navigation/navigation.ts",
+      "tags": ["search", "ranking"],
+      "git_branch": null
+    },
+    {
+      "key": "d4",
+      "title": "IndexingPipeline runs incremental per-file indexing passes",
+      "content": "IndexingPipeline schedules incremental per-file passes after the initial walk so editing one source file reparses only changed paths and reconciles their edges. The pipeline keeps a persisted content hash per file and skips unchanged files unless a forced reindex is requested. Incremental per-file indexing keeps daemon refreshes cheap while full walks remain available for cold starts and schema rebuilds.",
+      "type": "architecture_decision",
+      "service_name": "trace-mcp",
+      "symbol_id": "src/indexer/pipeline.ts::IndexingPipeline#class",
+      "tags": ["indexing", "incremental"],
+      "git_branch": null
+    }
+  ],
+  "tasks": [
+    {
+      "id": "find-indexing-pipeline",
+      "category": "find_symbol",
+      "tool": "get_symbol",
+      "args": {
+        "symbol_id": "src/indexer/pipeline.ts::IndexingPipeline#class"
+      },
+      "expected": {
+        "evidence": [
+          {
+            "type": "symbol",
+            "symbol_id": "src/indexer/pipeline.ts::IndexingPipeline#class",
+            "label": "IndexingPipeline class symbol"
+          },
+          {
+            "type": "file",
+            "value": "src/indexer/pipeline.ts",
+            "label": "defining file"
+          }
+        ],
+        "source_terms": ["export class IndexingPipeline", "async indexFiles("]
+      },
+      "notes": "Large class body: exposes the token cost of returning full source for a 3000-line class."
+    },
+    {
+      "id": "find-resolve-flexible",
+      "category": "find_symbol",
+      "tool": "get_symbol",
+      "args": {
+        "symbol_id": "src/tools/shared/resolve.ts::resolveSymbolFlexible#function"
+      },
+      "expected": {
+        "evidence": [
+          {
+            "type": "symbol",
+            "symbol_id": "src/tools/shared/resolve.ts::resolveSymbolFlexible#function",
+            "label": "resolveSymbolFlexible function symbol"
+          },
+          {
+            "type": "file",
+            "value": "src/tools/shared/resolve.ts",
+            "label": "defining file"
+          }
+        ],
+        "source_terms": [
+          "export function resolveSymbolFlexible(",
+          "store.getSymbolBySymbolId(input)",
+          "resolvedVia: 'symbol_id'"
+        ]
+      }
+    },
+    {
+      "id": "find-decision-store",
+      "category": "find_symbol",
+      "tool": "get_symbol",
+      "args": {
+        "symbol_id": "src/memory/decision-store.ts::DecisionStore#class"
+      },
+      "expected": {
+        "evidence": [
+          {
+            "type": "symbol",
+            "symbol_id": "src/memory/decision-store.ts::DecisionStore#class",
+            "label": "DecisionStore class symbol"
+          },
+          {
+            "type": "file",
+            "value": "src/memory/decision-store.ts",
+            "label": "defining file"
+          }
+        ],
+        "source_terms": ["export class DecisionStore", "constructor("]
+      }
+    },
+    {
+      "id": "search-indexing-pipeline",
+      "category": "search_relevance",
+      "tool": "search",
+      "args": {
+        "query": "IndexingPipeline",
+        "limit": 5
+      },
+      "k": 5,
+      "primary": {
+        "symbol_id": "src/indexer/pipeline.ts::IndexingPipeline#class"
+      },
+      "relevant_symbol_ids": ["src/indexer/pipeline.ts::IndexingPipeline#class"],
+      "relevant_prefixes": ["src/indexer/pipeline.ts::IndexingPipeline::"],
+      "expected": {
+        "evidence": [
+          {
+            "type": "symbol",
+            "symbol_id": "src/indexer/pipeline.ts::IndexingPipeline#class",
+            "label": "primary search hit"
+          }
+        ]
+      },
+      "notes": "Relevant ranks are the class definition and its methods; helper functions named makePipeline are distractors."
+    },
+    {
+      "id": "search-decision-store",
+      "category": "search_relevance",
+      "tool": "search",
+      "args": {
+        "query": "DecisionStore",
+        "limit": 5
+      },
+      "k": 5,
+      "primary": {
+        "symbol_id": "src/memory/decision-store.ts::DecisionStore#class"
+      },
+      "relevant_symbol_ids": ["src/memory/decision-store.ts::DecisionStore#class"],
+      "relevant_prefixes": ["src/memory/decision-store.ts::DecisionStore::"],
+      "expected": {
+        "evidence": [
+          {
+            "type": "symbol",
+            "symbol_id": "src/memory/decision-store.ts::DecisionStore#class",
+            "label": "primary search hit"
+          }
+        ]
+      },
+      "notes": "Relevant ranks are the class definition and its methods in decision-store.ts."
+    },
+    {
+      "id": "search-estimate-tokens",
+      "category": "search_relevance",
+      "tool": "search",
+      "args": {
+        "query": "estimateTokens",
+        "limit": 5
+      },
+      "k": 5,
+      "primary": {
+        "symbol_id": "src/utils/token-counter.ts::estimateTokens#function"
+      },
+      "relevant_symbol_ids": [
+        "src/analytics/benchmark.ts::estimateTokens#function",
+        "src/tools/refactoring/pack-context.ts::estimateTokens#function",
+        "src/utils/token-counter.ts::estimateTokens#function"
+      ],
+      "expected": {
+        "evidence": [
+          {
+            "type": "symbol",
+            "symbol_id": "src/utils/token-counter.ts::estimateTokens#function",
+            "label": "shared token counter utility"
+          },
+          {
+            "type": "symbol",
+            "symbol_id": "src/tools/refactoring/pack-context.ts::estimateTokens#function",
+            "label": "pack-context local estimator"
+          },
+          {
+            "type": "symbol",
+            "symbol_id": "src/analytics/benchmark.ts::estimateTokens#function",
+            "label": "analytics local estimator"
+          }
+        ]
+      },
+      "notes": "Three distinct estimateTokens definitions exist; the shared utility is primary."
+    },
+    {
+      "id": "search-get-context-bundle",
+      "category": "search_relevance",
+      "tool": "search",
+      "args": {
+        "query": "getContextBundle",
+        "limit": 5
+      },
+      "k": 5,
+      "primary": {
+        "symbol_id": "src/tools/navigation/context-bundle.ts::getContextBundle#function"
+      },
+      "relevant_symbol_ids": ["src/tools/navigation/context-bundle.ts::getContextBundle#function"],
+      "expected": {
+        "evidence": [
+          {
+            "type": "symbol",
+            "symbol_id": "src/tools/navigation/context-bundle.ts::getContextBundle#function",
+            "label": "primary search hit"
+          }
+        ]
+      }
+    },
+    {
+      "id": "impact-resolve-flexible",
+      "category": "explain_impact",
+      "tool": "get_change_impact",
+      "args": {
+        "symbol_id": "src/tools/shared/resolve.ts::resolveSymbolFlexible#function"
+      },
+      "expected": {
+        "evidence": [
+          {
+            "type": "file",
+            "value": "src/tools/navigation/navigation.ts",
+            "label": "direct caller getSymbol"
+          },
+          {
+            "type": "file",
+            "value": "src/tools/navigation/context-bundle.ts",
+            "label": "direct caller getContextBundle"
+          },
+          {
+            "type": "file",
+            "value": "src/tools/shared/resolve.ts",
+            "label": "same-file wrapper resolveSymbolInput"
+          },
+          {
+            "type": "file",
+            "value": "src/tools/navigation/__tests__/natural-inputs.test.ts",
+            "label": "test calling resolveSymbolFlexible directly"
+          },
+          {
+            "type": "symbol",
+            "symbol_id": "src/tools/shared/resolve.ts::resolveSymbolInput#function",
+            "label": "exported wrapper reported in breakingChanges"
+          }
+        ]
+      },
+      "notes": "Ground truth is the set of direct importers/callers in src and tests, plus the exported wrapper."
+    },
+    {
+      "id": "impact-estimate-tokens",
+      "category": "explain_impact",
+      "tool": "get_change_impact",
+      "args": {
+        "symbol_id": "src/utils/token-counter.ts::estimateTokens#function"
+      },
+      "expected": {
+        "evidence": [
+          {
+            "type": "file",
+            "value": "src/eval/state-recall.ts",
+            "label": "direct importer"
+          },
+          {
+            "type": "file",
+            "value": "src/scoring/assembly.ts",
+            "label": "direct importer"
+          },
+          {
+            "type": "file",
+            "value": "src/tools/framework/components.ts",
+            "label": "direct importer"
+          },
+          {
+            "type": "file",
+            "value": "src/tools/navigation/context-bundle.ts",
+            "label": "direct importer"
+          }
+        ]
+      },
+      "notes": "Every expected file imports estimateTokens from src/utils/token-counter.ts."
+    },
+    {
+      "id": "impact-decision-store",
+      "category": "explain_impact",
+      "tool": "get_change_impact",
+      "args": {
+        "symbol_id": "src/memory/decision-store.ts::DecisionStore#class"
+      },
+      "expected": {
+        "evidence": [
+          {
+            "type": "file",
+            "value": "src/server/server.ts",
+            "label": "direct importer server wiring"
+          },
+          {
+            "type": "file",
+            "value": "src/api/memory-routes-handlers.ts",
+            "label": "direct importer HTTP handlers"
+          },
+          {
+            "type": "file",
+            "value": "src/cli/doctor.ts",
+            "label": "direct importer doctor CLI"
+          },
+          {
+            "type": "file",
+            "value": "src/daemon/router/local-backend.ts",
+            "label": "direct importer daemon router"
+          },
+          {
+            "type": "file",
+            "value": "src/daemon/router/snapshot-backend.ts",
+            "label": "direct importer daemon router"
+          },
+          {
+            "type": "file",
+            "value": "src/memory/scheduler/memory-scheduler.ts",
+            "label": "direct importer scheduler"
+          }
+        ]
+      },
+      "notes": "Curated subset of direct importers confirmed in source; the tool caps dependents output."
+    },
+    {
+      "id": "bundle-resolve-flexible-callers",
+      "category": "context_for_change",
+      "tool": "get_context_bundle",
+      "args": {
+        "symbol_id": "src/tools/shared/resolve.ts::resolveSymbolFlexible#function",
+        "output_format": "markdown",
+        "include_callers": true
+      },
+      "expected": {
+        "evidence": [
+          {
+            "type": "symbol",
+            "symbol_id": "src/tools/shared/resolve.ts::resolveSymbolFlexible#function",
+            "label": "primary symbol"
+          },
+          {
+            "type": "file",
+            "value": "src/tools/shared/resolve.ts",
+            "label": "primary file"
+          },
+          {
+            "type": "file",
+            "value": "src/tools/navigation/navigation.ts",
+            "label": "caller file"
+          },
+          {
+            "type": "file",
+            "value": "src/tools/navigation/context-bundle.ts",
+            "label": "caller file"
+          },
+          {
+            "type": "file",
+            "value": "src/tools/shared/resolve.ts",
+            "label": "same-file caller wrapper"
+          },
+          {
+            "type": "file",
+            "value": "src/tools/navigation/__tests__/natural-inputs.test.ts",
+            "label": "test caller file"
+          }
+        ],
+        "source_terms": [
+          "function resolveSymbolFlexible(",
+          "store.getSymbolBySymbolId(input)",
+          "resolvedVia: 'symbol_id'"
+        ]
+      },
+      "notes": "Markdown output is required to carry source bodies; JSON output is metadata-only."
+    },
+    {
+      "id": "bundle-get-context-bundle",
+      "category": "context_for_change",
+      "tool": "get_context_bundle",
+      "args": {
+        "symbol_id": "src/tools/navigation/context-bundle.ts::getContextBundle#function",
+        "output_format": "markdown"
+      },
+      "expected": {
+        "evidence": [
+          {
+            "type": "symbol",
+            "symbol_id": "src/tools/navigation/context-bundle.ts::getContextBundle#function",
+            "label": "primary symbol"
+          },
+          {
+            "type": "file",
+            "value": "src/tools/navigation/context-bundle.ts",
+            "label": "primary file"
+          }
+        ],
+        "source_terms": [
+          "function getContextBundle(",
+          "const budget = opts.tokenBudget ?? opts.maxTokens ?? 8000",
+          "renderStructuredContext(assembled)"
+        ]
+      }
+    },
+    {
+      "id": "bundle-estimate-tokens",
+      "category": "context_for_change",
+      "tool": "get_context_bundle",
+      "args": {
+        "symbol_id": "src/utils/token-counter.ts::estimateTokens#function",
+        "output_format": "markdown"
+      },
+      "expected": {
+        "evidence": [
+          {
+            "type": "symbol",
+            "symbol_id": "src/utils/token-counter.ts::estimateTokens#function",
+            "label": "primary symbol"
+          },
+          {
+            "type": "file",
+            "value": "src/utils/token-counter.ts",
+            "label": "primary file"
+          }
+        ],
+        "source_terms": [
+          "function estimateTokens(text: string): number {",
+          "return Math.ceil((text.length / 4) * 1.15);"
+        ]
+      }
+    },
+    {
+      "id": "task-context-bundle-budget",
+      "category": "task_context",
+      "tool": "get_task_context",
+      "args": {
+        "task": "Change getContextBundle markdown output to account for token budget"
+      },
+      "expected": {
+        "evidence": [
+          {
+            "type": "file",
+            "value": "src/tools/navigation/context-bundle.ts",
+            "label": "implementation"
+          },
+          {
+            "type": "file",
+            "value": "src/scoring/assembly.ts",
+            "label": "token budget assembly"
+          },
+          {
+            "type": "file",
+            "value": "src/tools/register/navigation/context-tools.ts",
+            "label": "MCP tool registration"
+          },
+          {
+            "type": "file",
+            "value": "tests/tools/behavioural/get-context-bundle.behavioural.test.ts",
+            "label": "behavioural test"
+          }
+        ]
+      }
+    },
+    {
+      "id": "task-context-decisions-branches",
+      "category": "task_context",
+      "tool": "get_task_context",
+      "args": {
+        "task": "Change DecisionStore to query decisions across branches"
+      },
+      "expected": {
+        "evidence": [
+          {
+            "type": "file",
+            "value": "src/memory/decision-store.ts",
+            "label": "implementation"
+          },
+          {
+            "type": "file",
+            "value": "src/tools/register/memory.ts",
+            "label": "query_decisions tool"
+          },
+          {
+            "type": "file",
+            "value": "tests/memory/query-decisions-provenance.test.ts",
+            "label": "query decisions test"
+          },
+          {
+            "type": "file",
+            "value": "tests/memory/decision-store.test.ts",
+            "label": "store test"
+          }
+        ]
+      }
+    },
+    {
+      "id": "task-context-indexing-incremental",
+      "category": "task_context",
+      "tool": "get_task_context",
+      "args": {
+        "task": "Change IndexingPipeline to schedule incremental indexing passes"
+      },
+      "expected": {
+        "evidence": [
+          {
+            "type": "file",
+            "value": "src/indexer/pipeline.ts",
+            "label": "implementation"
+          },
+          {
+            "type": "file",
+            "value": "src/indexer/incremental-discovery.ts",
+            "label": "incremental discovery"
+          },
+          {
+            "type": "file",
+            "value": "tests/tools/incremental-indexing.test.ts",
+            "label": "incremental indexing test"
+          },
+          {
+            "type": "file",
+            "value": "tests/indexer/incremental-discovery.test.ts",
+            "label": "incremental discovery test"
+          }
+        ]
+      }
+    },
+    {
+      "id": "decision-search-wal",
+      "category": "decisions_memory",
+      "tool": "query_decisions",
+      "args": {
+        "search": "SQLite WAL concurrent readers busy timeout",
+        "git_branch": "all",
+        "limit": 5
+      },
+      "k": 5,
+      "primary": {
+        "title": "DecisionStore opens SQLite in WAL mode for concurrent readers"
+      },
+      "expected": {
+        "evidence": [
+          {
+            "type": "decision",
+            "title": "DecisionStore opens SQLite in WAL mode for concurrent readers",
+            "label": "seeded WAL decision"
+          }
+        ]
+      }
+    },
+    {
+      "id": "decision-symbol-decision-store",
+      "category": "decisions_memory",
+      "tool": "query_decisions",
+      "args": {
+        "symbol_id": "src/memory/decision-store.ts::DecisionStore#class",
+        "git_branch": "all",
+        "limit": 5
+      },
+      "k": 5,
+      "primary": {
+        "title": "DecisionStore opens SQLite in WAL mode for concurrent readers"
+      },
+      "expected": {
+        "evidence": [
+          {
+            "type": "decision",
+            "title": "DecisionStore opens SQLite in WAL mode for concurrent readers",
+            "label": "decision linked to DecisionStore"
+          }
+        ]
+      }
+    },
+    {
+      "id": "decision-tag-context-bundle",
+      "category": "decisions_memory",
+      "tool": "query_decisions",
+      "args": {
+        "tag": "context-bundle",
+        "git_branch": "all",
+        "limit": 5
+      },
+      "k": 5,
+      "primary": {
+        "title": "Context bundle uses markdown for source-carrying output"
+      },
+      "expected": {
+        "evidence": [
+          {
+            "type": "decision",
+            "title": "Context bundle uses markdown for source-carrying output",
+            "label": "decision tagged context-bundle"
+          }
+        ]
+      }
+    },
+    {
+      "id": "decision-search-incremental",
+      "category": "decisions_memory",
+      "tool": "query_decisions",
+      "args": {
+        "search": "incremental per-file indexing passes",
+        "git_branch": "all",
+        "limit": 5
+      },
+      "k": 5,
+      "primary": {
+        "title": "IndexingPipeline runs incremental per-file indexing passes"
+      },
+      "expected": {
+        "evidence": [
+          {
+            "type": "decision",
+            "title": "IndexingPipeline runs incremental per-file indexing passes",
+            "label": "seeded incremental indexing decision"
+          }
+        ]
+      }
+    }
+  ]
+}
