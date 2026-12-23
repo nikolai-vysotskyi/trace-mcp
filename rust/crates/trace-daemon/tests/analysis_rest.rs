@@ -580,6 +580,9 @@ fn graph_html_returns_standalone_page_with_headers_and_embedded_css() {
     assert!(html.contains("const DATA = {"));
     assert!(html.contains("const LAYOUT = \"force\";"));
     assert!(html.contains("let highlightDepth = 1;"));
+    assert!(html.contains(
+        "if (evt.origin !== window.location.origin || evt.source !== window.parent) return;"
+    ));
     assert!(!html.contains("#f0f0f0 !important"));
     assert!(!html.contains("background: #1c1c1e !important"));
 
