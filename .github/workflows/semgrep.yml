@@ -5,12 +5,18 @@ on:
     branches: [master]
   pull_request:
     branches: [master]
+  merge_group:
   schedule:
     - cron: "42 7 * * 1"
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: semgrep-${{ github.workflow }}-${{ github.ref }}
+  # Superseded PR pushes cancel; master/merge-queue/scheduled scans always finish.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   semgrep:
@@ -39,7 +45,9 @@ jobs:
       # green" meant nothing more than "the scan executed".
       - name: Run Semgrep
         env:
-          BASELINE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
+          # Gate the PR's own diff against its base; in the merge queue the
+          # merge-group base is the target branch tip the batch is based on.
+          BASELINE_SHA: ${{ (github.event_name == 'pull_request' && github.event.pull_request.base.sha) || (github.event_name == 'merge_group' && github.event.merge_group.base_sha) || '' }}
         run: |
           set -euo pipefail
           git config --global --add safe.directory "$GITHUB_WORKSPACE"

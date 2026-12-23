@@ -1,19 +1,35 @@
 name: Eval
 
+# Retrieval-quality baseline: install + build + index + `eval run
+# --check-baseline` (~3 min, and it duplicates ci.yml's install/build). It is
+# not a required status check, so it runs on merge_group (validating a batch
+# before it lands), master pushes, and weekly on schedule — not on every PR
+# push. Opt in on a PR with the `eval` label.
 on:
   push:
     branches: [master]
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, labeled]
+  merge_group:
+  schedule:
+    - cron: '10 5 * * 1'
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: eval-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   baseline-check:
     name: Retrieval-quality baseline
+    if: >-
+      github.event_name != 'pull_request' ||
+      contains(github.event.pull_request.labels.*.name, 'eval')
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:

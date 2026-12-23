@@ -5,12 +5,18 @@ on:
     branches: [master]
   pull_request:
     branches: [master]
+  merge_group:
   schedule:
     - cron: "27 6 * * 1"
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: codeql-${{ github.workflow }}-${{ github.ref }}
+  # Superseded PR pushes cancel; master/merge-queue/scheduled analyses always finish.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   analyze:
