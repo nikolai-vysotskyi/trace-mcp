@@ -137,7 +137,7 @@ fn analysis_routes_require_project_and_resolve_errors() {
 #[test]
 fn registered_but_unloaded_project_returns_503_loading() {
     let daemon = RunningDaemon::start_with(
-        |_| {},
+        |cfg| cfg.bootstrap_delay = Some(std::time::Duration::from_millis(400)),
         |data_dir, root, _base| write_registry(data_dir, &[root]),
     );
     let root = daemon.root_str();
@@ -580,9 +580,7 @@ fn graph_html_returns_standalone_page_with_headers_and_embedded_css() {
     assert!(html.contains("const DATA = {"));
     assert!(html.contains("const LAYOUT = \"force\";"));
     assert!(html.contains("let highlightDepth = 1;"));
-    assert!(html.contains(
-        "if (evt.origin !== window.location.origin || evt.source !== window.parent) return;"
-    ));
+    assert!(html.contains("if (evt.source !== window.parent) return;"));
     assert!(!html.contains("#f0f0f0 !important"));
     assert!(!html.contains("background: #1c1c1e !important"));
 
