@@ -8,9 +8,12 @@ import {
   isCodePath,
   isNonCodePath,
   isSensitiveEnvPath,
+  isSensitiveEnvToken,
   looksLikeRelationshipQuestion,
   matchTraceTool,
+  mentionsSensitiveEnv,
   normalizeToolName,
+  splitShellTokens,
   toProjectRelative,
 } from '../plugin/lib/policy.ts';
 
@@ -142,6 +145,43 @@ describe('classifyBash', () => {
 
   it('extracts path-looking tokens', () => {
     assert.deepEqual(classifyBash('cat src/a.ts src/b.ts').files, ['src/a.ts', 'src/b.ts']);
+  });
+
+  it('detects .env access per shell token with trailing args, pipes and redirects', () => {
+    assert.deepEqual(splitShellTokens('cat .env && echo done'), ['cat', '.env', 'echo', 'done']);
+    assert.equal(isSensitiveEnvToken('.env.local'), true);
+    assert.equal(isSensitiveEnvToken('process.env.HOME'), false);
+    for (const cmd of [
+      'cat .env.local | grep DB',
+      'cat .env && echo done',
+      'diff .env .env.example',
+      'cat ".env"',
+      'node --env-file=.env run',
+      'cat .env*',
+      'cat config/.env.production',
+      'cat > /tmp/x < .env',
+    ]) {
+      assert.equal(classifyBash(cmd).violation, 'env', `${cmd} should be env`);
+    }
+  });
+
+  it('allows template-only commands and non-path env mentions', () => {
+    for (const cmd of [
+      'cat .env.example',
+      'cat .env.sample',
+      'diff .env.example .env.sample',
+      'node -e "console.log(process.env.HOME)"',
+    ]) {
+      assert.equal(classifyBash(cmd).violation, null, `${cmd} should be allowed`);
+    }
+  });
+
+  it('flags globs that mention .env but not template globs', () => {
+    assert.equal(mentionsSensitiveEnv('.env*'), true);
+    assert.equal(mentionsSensitiveEnv('**/.env.*'), true);
+    assert.equal(mentionsSensitiveEnv('**/.env'), true);
+    assert.equal(mentionsSensitiveEnv('**/.env.example'), false);
+    assert.equal(mentionsSensitiveEnv('*.ts'), false);
   });
 });
 

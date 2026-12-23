@@ -27,6 +27,7 @@ import {
   isSensitiveEnvPath,
   looksLikeRelationshipQuestion,
   matchTraceTool,
+  mentionsSensitiveEnv,
   normalizeToolName,
   toProjectRelative,
   type BashViolation,
@@ -380,6 +381,8 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
       if (trace.matched) {
         s.consultedAt = t;
         s.deniedAt = [];
+        // A trace tool call re-arms the guard after auto-degrade.
+        s.autoDegradeUntil = 0;
         for (const f of extractConsultedFiles(trace.bare ?? norm, args ?? {})) {
           s.consultedFiles.add(f);
         }
@@ -548,11 +551,15 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
   }
 
   function handleGrep(s: SessionInternal, t: number, args: Record<string, unknown>): GuardDecision {
-    const glob = argString(args, 'include', 'glob', 'pattern') ?? '';
+    // OpenCode grep takes the search regex in `pattern`; only `include`
+    // (or legacy `glob`) is a file filter. Never treat the search term as a
+    // path glob — `.env`/`process.env` as a query is not env file access, and
+    // `package.json` as a query must not bypass the gate via the non-code rule.
+    const glob = argString(args, 'include', 'glob') ?? '';
     const searchPath = argString(args, 'path') ?? '';
     const type = argString(args, 'type') ?? '';
 
-    if (isSensitiveEnvPath(searchPath) || (isSensitiveEnvPath(glob) && /\.env/i.test(glob))) {
+    if (isSensitiveEnvPath(searchPath) || mentionsSensitiveEnv(glob)) {
       return decide(
         s,
         'env',
@@ -587,10 +594,7 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
 
   function handleGlob(s: SessionInternal, t: number, args: Record<string, unknown>): GuardDecision {
     const pattern = argString(args, 'pattern') ?? '';
-    if (
-      isSensitiveEnvPath(pattern) ||
-      (pattern.includes('.env') && !/\.env\.(example|sample|template|dist)/i.test(pattern))
-    ) {
+    if (mentionsSensitiveEnv(pattern)) {
       return decide(
         s,
         'env',

@@ -23,6 +23,82 @@ export const ENV_FILE_RE = /\.env(\.[a-zA-Z0-9._-]+)?$/i;
 export const ENV_EXAMPLE_RE =
   /\.env\.(example|examples|sample|samples|template|templates|dist|defaults?|docs?)$/i;
 
+/**
+ * True when a glob/include filter mentions `.env` and is not a template file
+ * (e.g. `.env*`, `.env.*`, or a path-prefixed `.env` glob). Used by grep
+ * include and glob filters, where the value is a pattern rather than a path.
+ */
+export function mentionsSensitiveEnv(value: string): boolean {
+  const v = String(value ?? '');
+  if (!/\.env/i.test(v)) return false;
+  return !ENV_EXAMPLE_RE.test(v);
+}
+
+/** Split a shell command into unquoted tokens across quotes and operators. */
+export function splitShellTokens(command: string): string[] {
+  const out: string[] = [];
+  let cur = '';
+  let quote: '"' | "'" | null = null;
+  const push = () => {
+    if (cur.length > 0) {
+      out.push(cur);
+      cur = '';
+    }
+  };
+  const text = String(command ?? '');
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === '\\' && quote === '"' && i + 1 < text.length) {
+        cur += text[i + 1];
+        i++;
+      } else if (ch === quote) {
+        quote = null;
+      } else {
+        cur += ch;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    if (ch === '\\' && i + 1 < text.length) {
+      cur += text[i + 1];
+      i++;
+      continue;
+    }
+    if (/[\s|&;<>()]/.test(ch)) {
+      push();
+      continue;
+    }
+    cur += ch;
+  }
+  push();
+  return out;
+}
+
+/**
+ * True when one shell token names (or globs) a sensitive `.env` file. The
+ * template exemption is applied per token, so `diff .env .env.example` still
+ * flags the first path while `cat .env.example` stays allowed.
+ */
+export function isSensitiveEnvToken(token: string): boolean {
+  const tok = String(token ?? '').replace(/^['"]|['"]$/g, '');
+  if (!tok) return false;
+  if (ENV_EXAMPLE_RE.test(tok)) return false;
+  const eq = tok.lastIndexOf('=');
+  const candidate = eq >= 0 ? tok.slice(eq + 1) : tok;
+  if (!candidate) return false;
+  // Path prefixes are fine; `process.env.X`-style identifiers are not paths.
+  if (/(^|[/\\:=])\.env(\.[a-zA-Z0-9._-]+)?$/i.test(candidate)) return true;
+  if (/\.env/i.test(candidate) && /[*?[\]]/.test(candidate)) {
+    const stem = candidate.replace(/[*?[\]]+.*$/, '');
+    return !ENV_EXAMPLE_RE.test(stem);
+  }
+  return false;
+}
+
 /** Relationship questions skip the navigation-streak gate (guard v2). */
 export const RELATIONSHIP_RE =
   /(who (calls|uses|invokes|imports)|call(ers|ed by|[- ]graph)|what (breaks|will break|would break)|blast radius|impact of (changing|renaming|removing)|affected by|safe to (change|rename|delete|remove)|(which|what) tests|tests? (cover|covering|for)|test coverage (for|of)|all (usages|references|callers|dependents)|where is .* used|depends on this|reverse dependenc)/i;
@@ -336,7 +412,7 @@ export function classifyBash(command: string): BashClassification {
   const cmd = String(command ?? '');
   if (!cmd.trim()) return { violation: null, files: [] };
 
-  if (ENV_FILE_RE.test(cmd) && !ENV_EXAMPLE_RE.test(cmd)) {
+  if (splitShellTokens(cmd).some((tok) => isSensitiveEnvToken(tok))) {
     return { violation: 'env', reason: 'accesses .env files', files: [] };
   }
   if (/(^|[ |;&])git +stash( |$)/.test(cmd)) return { violation: null, files: [] };

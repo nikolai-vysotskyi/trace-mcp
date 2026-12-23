@@ -169,6 +169,45 @@ describe('guard: grep, glob, list and bash', () => {
     assert.equal(guard.beforeTool('s1', 'glob', { pattern: '**/*.md' }).action, 'allow');
   });
 
+  it('treats grep pattern as a search term, not as a file filter', () => {
+    const { guard } = makeGuard({ navigationMin: 0 });
+    // A search for env-looking terms is code search, not .env file access.
+    const envTerm = guard.beforeTool('s1', 'grep', { pattern: 'process.env', path: 'src' });
+    assert.equal(envTerm.category, 'grep');
+    const dotEnvTerm = guard.beforeTool('s2', 'grep', { pattern: '.env', path: 'src' });
+    assert.equal(dotEnvTerm.category, 'grep');
+    // A non-code-looking search term must still gate code grep.
+    const jsonTerm = guard.beforeTool('s3', 'grep', { pattern: 'package.json', path: 'src' });
+    assert.equal(jsonTerm.action, 'deny');
+    assert.equal(jsonTerm.category, 'grep');
+  });
+
+  it('blocks grep include globs that mention .env, except template globs', () => {
+    const { guard } = makeGuard({ navigationMin: 3 });
+    for (const include of ['.env*', '.env.*', '**/.env', '**/.env*', 'config/.env.*']) {
+      const d = guard.beforeTool('s1', 'grep', { pattern: 'DB_', include });
+      assert.equal(d.action, 'deny', `${include} should be denied`);
+      assert.equal(d.category, 'env', `${include} should be env`);
+    }
+    // Template globs stay allowed even on the first navigation attempt.
+    for (const include of ['**/.env.example', '.env.sample']) {
+      const d = guard.beforeTool('s2', 'grep', { pattern: 'DB_', include });
+      assert.equal(d.action, 'allow', `${include} should be allowed`);
+    }
+  });
+
+  it('blocks glob patterns that mention .env, except template patterns', () => {
+    const { guard } = makeGuard({ navigationMin: 3 });
+    for (const pattern of ['.env*', '**/.env.*', '**/.env']) {
+      const d = guard.beforeTool('s1', 'glob', { pattern });
+      assert.equal(d.action, 'deny', `${pattern} should be denied`);
+      assert.equal(d.category, 'env');
+    }
+    for (const pattern of ['**/.env.example', '*.env.sample']) {
+      assert.equal(guard.beforeTool('s2', 'glob', { pattern }).action, 'allow');
+    }
+  });
+
   it('gates source-dir listings but not the repo root', () => {
     const { guard } = makeGuard({ navigationMin: 0 });
     assert.equal(guard.beforeTool('s1', 'list', { path: ROOT }).action, 'allow');
@@ -244,6 +283,22 @@ describe('guard: modes, auto-degrade and guidance', () => {
     assert.equal(degraded.action, 'allow');
     assert.equal(degraded.category, 'auto-degrade');
     assert.match(degraded.message ?? '', /Auto-degraded/);
+  });
+
+  it('re-arms the guard after a trace tool call during auto-degrade', () => {
+    const { guard } = makeGuard({ navigationMin: 0, autoDegradeDenies: 2 });
+    assert.equal(guard.beforeTool('s1', 'read', { filePath: CODE }).action, 'deny');
+    assert.equal(guard.beforeTool('s1', 'read', { filePath: CODE }).action, 'deny');
+    const degraded = guard.beforeTool('s1', 'read', { filePath: CODE });
+    assert.equal(degraded.category, 'auto-degrade');
+    // Still degraded before any trace call.
+    assert.equal(guard.beforeTool('s1', 'read', { filePath: CODE }).category, 'auto-degrade');
+    // A trace call clears autoDegradeUntil and re-arms the gate.
+    guard.beforeTool('s1', 'trace_search', { query: 'handler' });
+    assert.equal(guard.snapshot('s1')?.autoDegradeUntil, 0);
+    const afterTrace = guard.beforeTool('s1', 'read', { filePath: CODE });
+    assert.equal(afterTrace.action, 'deny');
+    assert.notEqual(afterTrace.category, 'auto-degrade');
   });
 
   it('does not auto-degrade when a consultation is recent', () => {
