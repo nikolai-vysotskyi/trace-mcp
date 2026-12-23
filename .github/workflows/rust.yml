@@ -4,17 +4,22 @@ name: Rust
 # existing pipeline is untouched; path-filtered to rust/** changes.
 #
 # Job graph (all jobs share the pinned actions/cache SHA used by ci.yml):
-#   fmt    parallel  formatting only; no compile, no cache restore cost
-#   clippy parallel  compiles check artifacts + lints; saves cargo-target-debug
-#   test   parallel  saves its own cargo-target-test cache with cargo build +
-#                    test outputs, so warm runs do not recompile dependencies
-#   bench  parallel  bench-profile compile only; separate target/release cache
-#                    so the release build overlaps the debug jobs
+#   changes prelude  path filter (`rust/**`); the merge_queue trigger cannot
+#                    use workflow-level `paths:`, so every event consults it
+#   fmt    in parallel  formatting only; no compile, no cache restore cost
+#   clippy in parallel  compiles check artifacts + lints; saves cargo-target-debug
+#   test   in parallel  saves its own cargo-target-test cache with cargo build +
+#                    nextest test outputs, so warm runs do not recompile deps;
+#                    doctests run separately because nextest skips them
+#   bench  in parallel  bench-profile compile only; separate target/release cache
+#                    so the release build overlaps the debug jobs. The job only
+#                    compile-checks benches (never runs them), so it disables
+#                    LTO/codegen-units=1 for this compile — see the step.
 #
 # Local equivalents (from rust/):
 #   cargo fmt --all -- --check
 #   cargo clippy --workspace --all-targets -- -D warnings
-#   cargo test --workspace
+#   cargo test --workspace          (CI uses cargo nextest run + cargo test --doc)
 #   cargo build --workspace
 #   cargo bench --workspace --no-run
 
@@ -28,6 +33,7 @@ on:
     paths:
       - 'rust/**'
       - '.github/workflows/rust.yml'
+  merge_group:
   workflow_dispatch:
 
 permissions:
@@ -35,11 +41,36 @@ permissions:
 
 concurrency:
   group: rust-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+  # Superseded PR pushes cancel; master/merge-queue runs always finish.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # merge_group events are not path-filtered by GitHub (paths: is pull_request
+  # and push only), and running four Rust jobs — one a release compile — for
+  # every TS-only batch would defeat the point of the merge queue. Same filter
+  # action as ci.yml; workflow-level paths already covers PR/push, but the job
+  # runs there too so downstream `needs` never depends on a skipped job.
+  changes:
+    name: rust (changes)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      rust: ${{ steps.filter.outputs.rust }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: filter
+        if: github.event_name != 'workflow_dispatch'
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          filters: |
+            rust:
+              - 'rust/**'
+              - '.github/workflows/rust.yml'
+
   fmt:
     name: rust (fmt)
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
@@ -64,6 +95,8 @@ jobs:
 
   clippy:
     name: rust (clippy)
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
@@ -116,6 +149,8 @@ jobs:
 
   test:
     name: rust (test)
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     defaults:
@@ -161,13 +196,26 @@ jobs:
           restore-keys: |
             cargo-target-test-v1-${{ runner.os }}-${{ steps.toolchain.outputs.rustc }}-
 
+      # nextest runs each test in its own process, gives per-test timings and
+      # retries free with `--no-fail-fast`; the tool is pinned like every other
+      # action (taiki-e/install-action ships prebuilt binaries). Doctests are
+      # not nextest's job — the separate step below keeps them covered.
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        with:
+          tool: nextest
+
       - name: Build
         run: cargo build --workspace
       - name: Test
-        run: cargo test --workspace
+        run: cargo nextest run --workspace --status-level fail --final-status-level fail
+      - name: Test (doctests)
+        run: cargo test --workspace --doc
 
   bench:
     name: rust (bench compile)
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     defaults:
@@ -205,13 +253,31 @@ jobs:
       # Bench/profile artifacts live in target/release. Caching them separately
       # from target/debug avoids two parallel jobs writing the same cache key
       # and lets the release compile overlap clippy + tests.
+      #
+      # v2 namespace: this job only compile-checks benches (never runs them),
+      # so the bench compile overrides LTO/codegen-units/strip below. That makes
+      # target/release build much faster (was ~5 min, ~4 of it LTO) and is
+      # intentionally a different artifact set from any future real release
+      # build — do not share a key with one.
       - name: Restore bench target cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: rust/target/release
-          key: cargo-target-bench-v1-${{ runner.os }}-${{ steps.toolchain.outputs.rustc }}-${{ hashFiles('rust/Cargo.lock') }}
+          key: cargo-target-bench-v2-${{ runner.os }}-${{ steps.toolchain.outputs.rustc }}-${{ hashFiles('rust/Cargo.lock') }}
           restore-keys: |
-            cargo-target-bench-v1-${{ runner.os }}-${{ steps.toolchain.outputs.rustc }}-
+            cargo-target-bench-v2-${{ runner.os }}-${{ steps.toolchain.outputs.rustc }}-
 
       - name: Compile benchmarks (no run)
+        env:
+          # Cargo profile env overrides: this job's output is never executed,
+          # so thin LTO + single codegen unit + symbol stripping only cost time.
+          # Set both profiles because `cargo bench` builds `bench`, which
+          # inherits from `release`; the overrides must land on the profile
+          # actually used.
+          CARGO_PROFILE_RELEASE_LTO: 'false'
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+          CARGO_PROFILE_RELEASE_STRIP: 'none'
+          CARGO_PROFILE_BENCH_LTO: 'false'
+          CARGO_PROFILE_BENCH_CODEGEN_UNITS: '16'
+          CARGO_PROFILE_BENCH_STRIP: 'none'
         run: cargo bench --workspace --no-run
