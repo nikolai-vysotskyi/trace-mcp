@@ -313,8 +313,9 @@ fn round_to(value: f64, decimals: u32) -> f64 {
 
 /// Rough token estimate used by compact-mode tests and budget decisions
 /// (≈ 4 characters per token, mirroring the audit_config heuristic).
+#[allow(dead_code)]
 fn estimate_tokens(text: &str) -> usize {
-    (text.chars().count() + 3) / 4
+    text.chars().count().div_ceil(4)
 }
 
 /// Stable `file:line` citation with a graceful file-only fallback.
@@ -369,7 +370,11 @@ fn finalize_findings(
     findings.sort_by(|a, b| {
         severity_rank(a.severity)
             .cmp(&severity_rank(b.severity))
-            .then_with(|| b.confidence.partial_cmp(&a.confidence).unwrap_or(std::cmp::Ordering::Equal))
+            .then_with(|| {
+                b.confidence
+                    .partial_cmp(&a.confidence)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
             .then_with(|| a.evidence.cmp(&b.evidence))
             .then_with(|| a.finding.cmp(&b.finding))
     });
@@ -416,7 +421,13 @@ fn markdown_table(headers: &[&str], rows: &[Vec<String>]) -> String {
     out.push_str("| ");
     out.push_str(&headers.join(" | "));
     out.push_str(" |\n| ");
-    out.push_str(&headers.iter().map(|_| "---").collect::<Vec<_>>().join(" | "));
+    out.push_str(
+        &headers
+            .iter()
+            .map(|_| "---")
+            .collect::<Vec<_>>()
+            .join(" | "),
+    );
     out.push_str(" |\n");
     for row in rows {
         out.push_str("| ");
@@ -2298,10 +2309,7 @@ fn h_get_untested_symbols(
                 .iter()
                 .map(|u| {
                     vec![
-                        evidence_at(
-                            u["file"].as_str().unwrap_or(""),
-                            u["line"].as_i64(),
-                        ),
+                        evidence_at(u["file"].as_str().unwrap_or(""), u["line"].as_i64()),
                         format!(
                             "`{}` ({})",
                             u["name"].as_str().unwrap_or(""),
@@ -2315,7 +2323,10 @@ fn h_get_untested_symbols(
                 "# Untested exports ({scope})\n\n{total_untested} of {} exported symbols have no obvious test file partner.\n\n",
                 exported.len()
             );
-            md.push_str(&markdown_table(&["at", "symbol", "next (get_tests_for)"], &rows));
+            md.push_str(&markdown_table(
+                &["at", "symbol", "next (get_tests_for)"],
+                &rows,
+            ));
             if returned < total_untested {
                 md.push_str(&format!(
                     "\n_{} more omitted; pass `max_results` or a narrower `file_pattern`._\n",
@@ -2598,10 +2609,7 @@ fn h_get_untested_symbols(
         let mut md = format!(
             "# Untested symbols (level: {level})\n\n{total_untested} symbol(s) without relevant test coverage.\n\n"
         );
-        md.push_str(&markdown_table(
-            &["at", "symbol", "tier", "next"],
-            &rows,
-        ));
+        md.push_str(&markdown_table(&["at", "symbol", "tier", "next"], &rows));
         if total_untested > rows.len() {
             md.push_str(&format!(
                 "\n_{} more omitted; narrow with `file_pattern` or raise `max_results`._\n",
@@ -3090,10 +3098,7 @@ fn h_self_audit(ctx: &ToolContext, args: &Map<String, Value>, _name: &str) -> Re
                 evidence: evidence_at(u["file"].as_str().unwrap_or(""), u["line"].as_i64()),
                 severity: "medium",
                 confidence: 0.65,
-                finding: format!(
-                    "Untested export `{}`",
-                    u["name"].as_str().unwrap_or("")
-                ),
+                finding: format!("Untested export `{}`", u["name"].as_str().unwrap_or("")),
                 recommendation: "Add a focused test (get_tests_for).".to_string(),
             });
         }
@@ -3504,7 +3509,10 @@ fn h_generate_insights_report(
                 .to_string(),
         });
     }
-    for b in bridges.iter().filter(|b| b["is_bridge"].as_bool().unwrap_or(false)) {
+    for b in bridges
+        .iter()
+        .filter(|b| b["is_bridge"].as_bool().unwrap_or(false))
+    {
         findings.push(CompactFinding {
             evidence: format!(
                 "{} → {}",
@@ -3620,17 +3628,20 @@ fn h_get_coupling(ctx: &ToolContext, args: &Map<String, Value>, _name: &str) -> 
         results.truncate(limit);
     }
     if output_format == "markdown" {
-        let unstable = results.iter().filter(|c| c.assessment == "unstable").count();
+        let unstable = results
+            .iter()
+            .filter(|c| c.assessment == "unstable")
+            .count();
         let rows: Vec<Vec<String>> = results
             .iter()
             .map(|c| {
                 vec![
                     format!("`{}`", c.file),
-                    c.assessment.clone(),
+                    c.assessment.to_string(),
                     format!("{}", c.instability),
                     c.ca.to_string(),
                     c.ce.to_string(),
-                    coupling_recommendation(&c.assessment).to_string(),
+                    coupling_recommendation(c.assessment).to_string(),
                 ]
             })
             .collect();
@@ -3661,7 +3672,7 @@ fn h_get_coupling(ctx: &ToolContext, args: &Map<String, Value>, _name: &str) -> 
         let mut items: Vec<Value> = results
             .into_iter()
             .map(|c| {
-                let (severity, confidence) = match c.assessment.as_str() {
+                let (severity, confidence) = match c.assessment {
                     "unstable" => ("high", 0.85),
                     "neutral" => ("low", 0.6),
                     "isolated" => ("low", 0.5),
@@ -3675,7 +3686,7 @@ fn h_get_coupling(ctx: &ToolContext, args: &Map<String, Value>, _name: &str) -> 
                     "ce": c.ce,
                     "severity": severity,
                     "confidence": confidence,
-                    "recommendation": coupling_recommendation(&c.assessment)
+                    "recommendation": coupling_recommendation(c.assessment)
                 })
             })
             .collect();
@@ -3703,8 +3714,7 @@ fn h_get_coupling(ctx: &ToolContext, args: &Map<String, Value>, _name: &str) -> 
             "summary".into(),
             json!(format!(
                 "{} file(s) analyzed; {} matching filter",
-                total_matching,
-                returned
+                total_matching, returned
             )),
         );
         return Ok(Value::Object(payload));
@@ -3757,7 +3767,11 @@ fn h_get_circular_imports(
                 }
             })
             .collect();
-        findings.sort_by(|a, b| a.evidence.cmp(&b.evidence).then_with(|| a.finding.cmp(&b.finding)));
+        findings.sort_by(|a, b| {
+            a.evidence
+                .cmp(&b.evidence)
+                .then_with(|| a.finding.cmp(&b.finding))
+        });
         let (finding_values, deduped, truncated) = finalize_findings(findings, 50);
         let mut payload = Map::new();
         payload.insert("total_cycles".into(), json!(cycles.len()));
@@ -3882,7 +3896,10 @@ fn h_get_pagerank(ctx: &ToolContext, args: &Map<String, Value>, _name: &str) -> 
         payload.insert("items".into(), Value::Array(items));
         payload.insert(
             "summary".into(),
-            json!(format!("{} of {total} file(s) ranked by PageRank centrality", results.len())),
+            json!(format!(
+                "{} of {total} file(s) ranked by PageRank centrality",
+                results.len()
+            )),
         );
         return Ok(Value::Object(payload));
     }
@@ -4236,7 +4253,11 @@ fn h_get_project_health(
                     .to_string(),
             });
         }
-        for c in coupling.iter().filter(|c| c.assessment == "unstable").take(10) {
+        for c in coupling
+            .iter()
+            .filter(|c| c.assessment == "unstable")
+            .take(10)
+        {
             findings.push(CompactFinding {
                 evidence: c.file.clone(),
                 severity: "medium",
@@ -4245,8 +4266,9 @@ fn h_get_project_health(
                     "Unstable module (instability {}, {} afferent / {} efferent)",
                     c.instability, c.ca, c.ce
                 ),
-                recommendation: "Reduce efferent imports or invert dependencies (get_coupling_trend)."
-                    .to_string(),
+                recommendation:
+                    "Reduce efferent imports or invert dependencies (get_coupling_trend)."
+                        .to_string(),
             });
         }
         for (score, sym, caller_count) in candidates.iter().take(5) {
@@ -4265,12 +4287,14 @@ fn h_get_project_health(
         }
         for h in hotspots.iter().take(10) {
             let assessment = h["assessment"].as_str().unwrap_or("low");
-            if assessment == "low" {
-                continue;
-            }
+            let severity = match assessment {
+                "high" => "high",
+                "medium" => "medium",
+                _ => continue,
+            };
             findings.push(CompactFinding {
                 evidence: h["file"].as_str().unwrap_or("").to_string(),
-                severity: assessment,
+                severity,
                 confidence: 0.7,
                 finding: format!(
                     "Risk hotspot score {} (max cyclomatic {}, {} commits)",
@@ -4287,10 +4311,7 @@ fn h_get_project_health(
             "summary_text".into(),
             json!(format!(
                 "{} finding(s) prioritized ({} duplicate(s) collapsed, {} omitted)",
-                payload["findings"]
-                    .as_array()
-                    .map(Vec::len)
-                    .unwrap_or(0),
+                payload["findings"].as_array().map(Vec::len).unwrap_or(0),
                 deduped,
                 truncated
             )),
@@ -6627,11 +6648,7 @@ fn h_get_surprises(ctx: &ToolContext, args: &Map<String, Value>, _name: &str) ->
             .then_with(|| a.1["sourceFile"].as_str().cmp(&b.1["sourceFile"].as_str()))
     });
     if compact {
-        let selected: Vec<&Value> = surprises
-            .iter()
-            .take(top_n)
-            .map(|(_, v)| v)
-            .collect();
+        let selected: Vec<&Value> = surprises.iter().take(top_n).map(|(_, v)| v).collect();
         let mut findings: Vec<CompactFinding> = selected
             .iter()
             .map(|v| {
@@ -6643,7 +6660,7 @@ fn h_get_surprises(ctx: &ToolContext, args: &Map<String, Value>, _name: &str) ->
                     severity: if score >= 2.0 { "high" } else { "medium" },
                     confidence: 0.6,
                     finding: format!(
-                        "Hidden cross-module coupling (score {score}, {} edge(s), path distance {}, {} communities)",
+                        "Hidden cross-module coupling (score {score}, {} edge(s), path distance {}, communities {} → {})",
                         v["edgeCount"], v["pathDistance"],
                         v["sourceCommunity"].as_str().unwrap_or(""),
                         v["targetCommunity"].as_str().unwrap_or("")
