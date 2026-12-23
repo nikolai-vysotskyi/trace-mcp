@@ -99,7 +99,7 @@ describe('application-menu commands', () => {
     ]);
   });
 
-  it('reports a project window’s seven sections instead', async () => {
+  it('reports a project window’s eight sections instead', async () => {
     await renderApp('/?view=project&root=/tmp/proj');
     expect(reportedSections?.map((s) => s.id)).toEqual([
       'overview',
@@ -109,6 +109,7 @@ describe('application-menu commands', () => {
       'memory',
       'notebook',
       'insights',
+      'quality',
     ]);
   });
 
