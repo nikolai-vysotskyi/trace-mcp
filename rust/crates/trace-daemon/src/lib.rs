@@ -20,10 +20,13 @@
 
 pub mod events;
 pub mod http;
+pub mod idle;
 pub mod locks;
 pub mod mcp;
+pub mod memory;
 pub mod registry;
 pub mod time;
+pub mod watcher;
 
 mod api;
 mod daemon;

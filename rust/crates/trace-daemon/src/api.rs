@@ -3,7 +3,7 @@
 //! REST + SSE route handlers for the daemon MVP contract.
 //!
 //! Implemented P0 surface (see `docs/rust-daemon.md`):
-//! `GET /health`, `GET/POST/DELETE /api/projects`,
+//! `GET /health`, `GET /debug/memory`, `GET/POST/DELETE /api/projects`,
 //! `POST /api/projects/reindex`, `POST /api/projects/reindex-file`,
 //! `GET/POST/PATCH/DELETE /api/clients`, `GET /api/events` (SSE).
 //! Every other route is documented as post-MVP and answered with an empty 404
@@ -34,6 +34,7 @@ use crate::time::iso8601_now;
 pub(crate) fn route(state: &Arc<State>, request: HttpRequest, writer: &mut TcpStream) {
     let response = match (request.method.as_str(), request.path.as_str()) {
         ("GET", "/health") => Some(handle_health(state)),
+        ("GET", "/debug/memory") => Some(handle_debug_memory(state)),
         ("GET", "/api/projects") => Some(handle_list_projects(state)),
         ("POST", "/api/projects") => Some(handle_add_project(state, &request)),
         ("DELETE", "/api/projects") => {
@@ -96,6 +97,10 @@ struct HealthPayload<'a> {
     phase: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     progress: Option<StartupProgress>,
+}
+
+fn handle_debug_memory(state: &Arc<State>) -> HttpResponse {
+    HttpResponse::json_serialize(200, &state.debug_memory_report())
 }
 
 fn handle_health(state: &Arc<State>) -> HttpResponse {
@@ -313,6 +318,7 @@ fn handle_add_project(state: &Arc<State>, request: &HttpRequest) -> HttpResponse
         let status = runtime.status();
         state.broadcast_project_status(&entry.root, status.as_str(), status.error());
     }
+    state.poke_activity(Some(&runtime.root));
     HttpResponse::json(
         201,
         &json!({
@@ -402,6 +408,8 @@ fn handle_remove_project(state: &Arc<State>, request: &HttpRequest, writer: &mut
 
     // Tear down sessions and clients bound to this project.
     teardown_project_sessions_clients(state, &effective);
+    // Drop watcher / sentinel / throttle / queue bookkeeping for the root.
+    state.forget_project_runtime_state(&effective);
 
     let shared_with_sibling = state.registry.db_shared_with_sibling(&db_path, &effective);
     let held_by_other = has_live_holder_or_unknown(&db_path, Some(&effective));
@@ -427,6 +435,7 @@ fn handle_remove_project(state: &Arc<State>, request: &HttpRequest, writer: &mut
         let _ = http::write_response(writer, &resp);
         return;
     }
+    state.poke_activity(None);
     state
         .events
         .broadcast(&project_status_event(&effective, "removed", None, None));
@@ -699,6 +708,7 @@ fn handle_reindex(state: &Arc<State>, request: &HttpRequest) -> HttpResponse {
             5,
         );
     }
+    state.poke_activity(Some(&runtime.root));
     state.events.broadcast(&json!({
         "type": "reindex_started",
         "project": runtime.root,
@@ -762,6 +772,7 @@ fn run_reindex_job(state: Arc<State>, root: String, db_path: PathBuf) {
                 runtime.set_status(ProjectStatus::Ready);
                 state.broadcast_project_status(&root, "ready", None);
             }
+            state.on_project_ready(&root);
             let summary = serde_json::to_value(&report).unwrap_or(Value::Null);
             state.events.broadcast(&json!({
                 "type": "reindex_completed",
@@ -869,6 +880,7 @@ fn handle_reindex_file(state: &Arc<State>, request: &HttpRequest) -> HttpRespons
         .query_param("wait")
         .map(|value| value == "1" || value == "true")
         .unwrap_or(false);
+    state.poke_activity(Some(&runtime.root));
 
     if wait_for_result {
         // Own-daemon contention must answer 503 immediately, not block behind
@@ -909,56 +921,20 @@ fn handle_reindex_file(state: &Arc<State>, request: &HttpRequest) -> HttpRespons
             Err(err) => HttpResponse::json(500, &json!({"error": err.to_string()})),
         }
     } else {
+        // Queue the path per project (deduped, insertion-ordered) and spawn
+        // one drain worker; it batches up to QUEUED_REINDEX_MAX_BATCH paths
+        // and waits out a busy reindex lock with 250→2000 ms backoff.
         let root = runtime.root.clone();
-        let db_path = runtime.db_path.clone();
-        let dirty_path = rel_str.clone();
-        state.spawn_bg(move |bg_state| {
-            run_reindex_file_job(bg_state, root, db_path, dirty_path);
-        });
+        if state.enqueue_reindex_file(&root, rel_str.clone()) {
+            state.spawn_bg(move |bg_state| drain_reindex_file_queue(bg_state, root));
+        }
         HttpResponse::json(202, &json!({"status": "queued", "path": rel_str}))
     }
 }
 
-fn run_reindex_file_job(state: Arc<State>, root: String, db_path: PathBuf, dirty_path: String) {
-    let Some(runtime) = state.runtime_by_root(&root) else {
-        return;
-    };
-    let _gate = runtime
-        .reindex_gate
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    if state.shutting_down() {
-        return;
-    }
-    // Queued before the gate: bail if the project was removed/unregistered.
-    if state.is_project_deleting(&root)
-        || !state.runtime_is_current(&root, &runtime)
-        || !state.registry.contains(&root)
-    {
-        return;
-    }
-    let lock_dir = state.config.data_dir.join("locks");
-    let lock_name = format!("{}-reindex", project_hash(&root));
-    let _lock = loop {
-        if state.shutting_down() {
-            return;
-        }
-        match acquire_lock(&lock_dir, &lock_name, "reindex-file-http") {
-            Ok(lock) => break lock,
-            Err(_) => thread::sleep(Duration::from_millis(100)),
-        }
-    };
-    let options = IndexOptions::new(&root, &db_path);
-    match index_paths(&options, &[dirty_path.as_str()]) {
-        Ok(_) => {
-            state.registry.update_last_indexed(&root, &iso8601_now());
-            if runtime.status() != ProjectStatus::Ready {
-                runtime.set_status(ProjectStatus::Ready);
-                state.broadcast_project_status(&root, "ready", None);
-            }
-        }
-        Err(err) => eprintln!("trace-daemon: queued reindex-file failed for {root}: {err}"),
-    }
+fn drain_reindex_file_queue(state: Arc<State>, root: String) {
+    state.drain_reindex_queue(root);
+    state.poke_activity(None);
 }
 
 // ── clients ──────────────────────────────────────────────────────────────
@@ -1026,6 +1002,7 @@ fn handle_register_client(state: &Arc<State>, request: &HttpRequest) -> HttpResp
         event["name"] = json!(name);
     }
     state.events.broadcast(&event);
+    state.poke_activity(Some(project));
     HttpResponse::json(201, &json!({ "status": "registered" }))
 }
 
@@ -1064,6 +1041,7 @@ fn handle_delete_client(state: &Arc<State>, request: &HttpRequest) -> HttpRespon
                 "clientId": id,
                 "project": removed.project,
             }));
+            state.poke_activity(Some(&removed.project));
         }
     }
     HttpResponse::json(200, &json!({ "status": "removed" }))

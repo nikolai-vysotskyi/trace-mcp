@@ -44,15 +44,24 @@ TRACE_MCP_DATA_DIR=/tmp/trace-data trace serve-http -p 3741
   launchd supervision are post-MVP.
 - **Startup**: the listener binds before project loading; `/health` answers
   `{status:"starting", phase:"startup_index", progress:{...}}` until bootstrap
-  (auto-register cwd when it has root markers, then load every registered
-  project) completes, then `status:"ok"`.
-- **Graceful shutdown**: stops accepting, closes SSE streams, waits up to 2 s
-  for in-flight request handlers, background reindex jobs and bootstrap
-  (bootstrap is tracked by the active counter; if the grace elapses while a
-  long initial index is still running the bootstrap handle is detached rather
-  than joined unbounded, so shutdown cannot hang behind startup), exits
-  bootstrap between projects, releases DB holder markers and removes
-  `daemon.pid`.
+  (auto-register cwd when it has root markers, sweep orphan status sentinels
+  past TTL, then eager-load registered projects up to
+  `daemon_eager_load_projects` — default `8`, most-recently-indexed first,
+  with multi-root children pulled in with their parent) completes, then
+  `status:"ok"`. Projects beyond the cap stay registered (`/health` reports
+  `unloaded`, `resident:false`) and load lazily on first request.
+- **Resident runtime**: after a project reaches `ready`, the daemon starts its
+  filesystem watcher (incremental reindex on changes, prune on deletes) and a
+  per-project status sentinel under `<data_dir>/status/`. A background
+  maintenance loop runs the idle-unload/LRU sweep, vitals breadcrumbs, heap
+  guard, sentinel flushes, daily orphan-sentinel sweep and idle self-exit.
+- **Graceful shutdown**: stops watchers, closes SSE streams and stops accepting
+  new work, waits up to 2 s for in-flight request handlers, background reindex
+  jobs and bootstrap (bootstrap is tracked by the active counter; if the grace
+  elapses while a long initial index is still running the bootstrap handle is
+  detached rather than joined unbounded, so shutdown cannot hang behind
+  startup), exits bootstrap between projects, releases DB holder markers,
+  removes status sentinels and `daemon.pid`.
 
 ## HTTP transport contract (MVP subset)
 
@@ -86,11 +95,22 @@ projects:[{root,status,resident,error?}]}`, plus while starting
 - Resident runtime: live status (`starting`/`indexing`/`ready`/`error`), with
   `resident:true` and `error` on failures. A resident root that vanished from
   disk is overlaid as `status:"missing"`.
-- Registered but non-resident (startup before load / no sweep in MVP):
-  `{root,status:"unloaded",resident:false}`.
+- Registered but non-resident (deferred beyond the eager-load cap or
+  idle-unloaded): `{root,status:"unloaded",resident:false}`.
 - `GET /api/projects` deliberately reports index-readiness instead:
   registered non-resident rows show `status:"ready",resident:false`; resident
   rows show live status; correlate via `resident`.
+
+### `GET /debug/memory`
+
+`200` process/cache diagnostics mirroring `memory-report.ts`: `{process:{rss,
+heapUsed,heapTotal,external,arrayBuffers}, heap:{used,total,limit,malloced,
+peakMalloced,usedRatio}, uptime_seconds, caches:{clients,sseConnections,
+rateBuckets,lastProgressEmittedAt,progressUnsubscribers,sessionTransports,
+...,registered_projects,stall_warned_roots,...}, sessions_top:[{sessionId,
+entries,compactBytes}] (top 10), loaded_projects:[{root,status}]}`. In the
+native build RSS is the single process measurement (`heap.used`/`heap.total`
+track RSS) and the ceiling is `heap_limit_mb`/default 4096 MB.
 
 ### `GET /api/projects`
 
@@ -171,9 +191,12 @@ Body `{project:string, path:string}`.
 - `503` + `Retry-After: 5` when the project is registered but idle-unloaded
   (`{"error":"project not ready: reloading"}`, also kicks off lazy reload) or
   resident with status `!= ready` (`{"error":"project not ready: <status>"}`).
-- Default (no `wait`): queues background work under the project gate and the
-  `<projectHash>-reindex.pid` lock, answers `202 {status:"queued",path:<rel>}`
-  before indexing; a busy cross-process lock retries until free.
+- Default (no `wait`): enqueues the repo-relative path in the project's
+  deduplicated FIFO queue and answers `202 {status:"queued",path:<rel>}`; one
+  drain worker batches up to 64 paths per pass under the project gate and the
+  `<projectHash>-reindex.pid` lock, retrying a busy lock with 250 ms → 2 s
+  backoff (logging one warning per batch after 30 s of waiting) and stopping
+  cleanly on shutdown/project removal.
 - `wait=1|true`: runs the incremental index synchronously; `204 No Content` on
   success, `500 {"error":...}` on index failure, and `503 Retry-After: 5
   {"error":"reindex_in_progress: ..."}` when the `<projectHash>-reindex.pid`
@@ -217,7 +240,7 @@ Body `{project:string, path:string}`.
   `error?` and a `progress:{phase,processed,total}` object.
 - Live events emitted by the MVP:
   - `project_status` `{type,project,status,error?}` for
-    `indexing`/`ready`/`error`/`removed`;
+    `indexing`/`ready`/`error`/`unloaded`/`removed`;
   - `client_connect {type,clientId,project,transport?,name?}`,
     `client_update {type,clientId,project?,name?}`,
     `client_disconnect {type,clientId,project?}`;
@@ -294,6 +317,58 @@ Body `{project:string, path:string}`.
   `{error:{code,message}}`. The TS wire shim (`$schema`/`execution` stripping)
   is not needed by the slice's schemas (they contain neither key).
 
+## Resident-project runtime (ported from the TS daemon)
+
+- **Filesystem watcher** (`watcher.rs`): one polling watcher per resident
+  project. Each scan walks the root with the indexer's ignore stack (hidden
+  files, `DEFAULT_IGNORED_DIRS`, `max_file_bytes`, skip symlinks) and diffs
+  `(size, mtime_ms)`. Changed paths accumulate in a debounce queue (default
+  300 ms, configurable) and fire one incremental `index_paths` batch; deletes
+  fire immediately and prune their rows. SQLite sidecars (`-wal`/`-shm`/
+  `-journal`), hot-churn runtime state (browser caches, ML tmp/logs, Laravel
+  `storage/framework|logs`, Codex scratch trees, atomic-write temporaries),
+  config exclude/include globs and descendant-root globs are filtered before
+  debouncing. A scan with more changes than the overflow cap reports a dropped
+  event in a process-wide tally and runs (or coalesces through) a reconcile
+  storm breaker (`3` drops inside `5 min` → `5 min` cooldown → one trailing
+  full reconcile), mirroring `src/indexer/watcher.ts`.
+- **Eager-load cap**: bootstrap loads at most `daemon_eager_load_projects`
+  (default `8`) by recency (`lastIndexed ?? addedAt`); registered projects
+  beyond the cap stay `unloaded` (`resident:false`) and lazy-load on first
+  request.
+- **Idle-unload / LRU sweep** (`idle.rs`): every `idle_sweep_interval`
+  (default 5 min) resident projects idle past `project_idle_unload_minutes`
+  (default 30; `0` disables the TTL rule) are unloaded, then LRU-first
+  evictables fill any over-cap remainder. Busy (`starting`/`indexing`) and
+  pinned (live MCP sessions bound to the root) projects are exempt; an
+  over-cap remainder that cannot be evicted logs one warning per episode.
+  Unload stops the watcher, releases the DB holder/sentinel/throttle state,
+  broadcasts `project_status {"status":"unloaded"}`, and keeps the registry
+  row; the next request answers `503` + `Retry-After: 5` while reloading.
+- **Session idle bookkeeping**: `resolve_session_idle_ms` (half the project TTL
+  clamped to 5 min…1 h) and `collect_idle_sessions` expose the TS session reap
+  threshold contract; the daemon's configurable session TTL sweep reaps stale
+  sessions and their client rows.
+- **Stalled-indexing warning latch**: projects in `starting`/`indexing` for
+  ≥ 15 min log a single warning per episode (`TRA-1843`).
+- **Status sentinels** (`heartbeat.ts` / `prune.ts`): per-resident-project
+  `<data_dir>/status/trace-mcp-status-<hash>.json` (schema 2: pid, transport,
+  heartbeat, tool-call totals/timestamps, active session count) plus
+  `trace-mcp-alive-<hash>`, flushed every 5 s while sessions are active and
+  30 s idle. Deleting a project removes its sentinel files; a gated orphan
+  sweep at startup/daily removes sentinels for unregistered hashes older than
+  1 day.
+- **Vitals / heap guard / idle exit** (`memory.rs`): periodic single-line
+  `Daemon vitals` JSON (RSS, heap proxy, uptime, loaded/indexing counts,
+  sweep eligibility breakdown, watcher drop/reconcile tally). The heap guard
+  samples RSS every 60 s against warn=75 % / restart=87 % of the ceiling
+  (default 4096 MB, `TRACE_MCP_HEAP_WARN_MB`/`TRACE_MCP_HEAP_RESTART_MB`
+  overrides, `TRACE_MCP_HEAP_GUARD=0` disables); the warn fires once per
+  episode and crossing restart requests graceful shutdown
+  (`heap-pressure`). With no clients, sessions, SSE subscribers or in-flight
+  requests for `daemon_idle_exit_minutes` (default 15, `0` disables, disabled
+  under `TRACE_MCP_MANAGED_BY=launchd`), the daemon self-exits (`idle-exit`).
+
 ## Registry, paths and locks
 
 - **Data dir**: `$TRACE_MCP_DATA_DIR` → `$TRACE_MCP_HOME` → `$TRACE_HOME`
@@ -365,8 +440,7 @@ These are documented in the daemon API contract but intentionally **not**
 implemented yet; unmatched routes currently answer `404` with an empty body:
 
 - Core/config: `GET/PUT /api/settings`, `GET /api/stats`, `GET /api/savings`,
-  `GET /debug/memory`, `GET /api/dashboard/projects`,
-  `POST /api/dashboard/refresh`.
+  `GET /api/dashboard/projects`, `POST /api/dashboard/refresh`.
 - Project analysis/graph/quality: `GET /api/projects/symbols`,
   `GET /api/projects/symbol/edges`, `GET /api/projects/graph`,
   `GET /api/projects/graph/html`, `GET /api/projects/graph-stats`,
@@ -390,12 +464,11 @@ implemented yet; unmatched routes currently answer `404` with an empty body:
   `POST /api/benchmark-lab/run`.
 - Project/config persistence: `.config.json` sections, `config.json` project
   entries, `auto_register.mode` gating (`never`/`ask` → `403`), topology and
-  decisions DB cleanup/counts, status sentinels, activity DB journaling.
+  decisions DB cleanup/counts, activity DB journaling.
 - Daemon lifecycle/supervision: `trace daemon start|stop|restart|status|logs|stats`
   (launchd plist / detached process / spawn locks), `daemon.log` rotation,
-  post-update pending-reindex stamps, auto-update, idle unload/LRU sweep,
-  eager-load cap, filesystem watcher incremental indexing, worktree branch
-  index manager, `call_project_tool` relay, background memory scheduler.
+  post-update pending-reindex stamps, auto-update, worktree branch index
+  manager, `call_project_tool` relay, background memory scheduler.
 - MCP surface details: presets/tool filtering, deferred `load_tools`, TOON
   output, wire shim (`$schema`/`execution`), resources/prompts registries,
   client profile retargeting, server-initiated notifications on `GET /mcp`.
@@ -405,13 +478,22 @@ implemented yet; unmatched routes currently answer `404` with an empty body:
 - Unit tests in-crate cover HTTP parsing/CORS/SSE chunking, registry
   persistence/extras/aliases, dangerous roots/markers, PID locks/holders/DB
   family, event throttle, resolution precedence, time/UUID and rate limiting.
-- Integration (`trace-daemon/tests/daemon_integration.rs`): real TCP HTTP/SSE
-  roundtrips on an ephemeral loopback port with isolated temp dirs — startup
-  phases, project add/reindex/reindex-file/delete, 413/400/404/503 contracts,
-  Streamable-HTTP sessions (SSE + JSON, notifications, GET stream, DELETE,
-  stale sweep), project resolution/auto-register/hints, `/api/events` snapshot
-  and live events, clients CRUD, lock busy 503, graceful shutdown releasing pid
-  and holders.
+- Resident-project runtime units: watcher debounce/filters/glob matcher/storm
+  breaker/snapshot diff, eager-load ranking + multi-root child pull-in,
+  idle/unload planning + pin/busy exemptions + stall latch, status sentinel
+  write/delete/orphan sweep, heap threshold resolution + guard state machine,
+  vitals + `/debug/memory` payload shapes, reindex queue dedupe/backoff.
+- Integration (`trace-daemon/tests/daemon_integration.rs` + `project_runtime.rs`):
+  real TCP HTTP/SSE roundtrips on an ephemeral loopback port with isolated temp
+  dirs — startup phases, project add/reindex/reindex-file/delete, 413/400/
+  404/503 contracts, Streamable-HTTP sessions (SSE + JSON, notifications, GET
+  stream, DELETE, stale sweep), project resolution/auto-register/hints,
+  `/api/events` snapshot and live events, clients CRUD, lock busy 503, graceful
+  shutdown releasing pid and holders; plus watcher incremental reindex +
+  delete-prune, eager-load cap deferral, LRU unload with `unloaded` event and
+  lazy reload, pinned-project exemption, queued reindex-file retry backoff,
+  `/debug/memory` + sentinel lifecycle/tool-call counter + delete cleanup,
+  client-aware idle self-exit and heap-guard restart shutdown.
 - CLI e2e (`trace-cli/tests/serve_http.rs`): spawns the real `trace` binary —
   bind-host refusal, EADDRINUSE exit `2`, cwd auto-registration + MCP over
   HTTP + SIGTERM exit `0`, `$TRACE_MCP_DAEMON_PORT` and `serve --http` alias.
