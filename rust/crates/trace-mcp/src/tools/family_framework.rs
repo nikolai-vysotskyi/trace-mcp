@@ -394,6 +394,44 @@ fn clamp_i64(value: Option<i64>, default: i64, min: i64, max: i64) -> i64 {
     value.unwrap_or(default).clamp(min, max)
 }
 
+/// Preserve first-seen order while dropping duplicates.
+fn dedup_preserve<T: Eq + std::hash::Hash + Clone>(items: Vec<T>) -> Vec<T> {
+    let mut seen: HashSet<T> = HashSet::with_capacity(items.len());
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        if seen.insert(item.clone()) {
+            out.push(item);
+        }
+    }
+    out
+}
+
+/// Bounded "available: a, b, c (+N more)" suffix for NotFound messages.
+fn candidates_suffix(label: &str, candidates: &[String]) -> String {
+    if candidates.is_empty() {
+        return String::new();
+    }
+    let shown: Vec<&str> = candidates.iter().take(8).map(String::as_str).collect();
+    let more = candidates.len().saturating_sub(shown.len());
+    if more > 0 {
+        format!("; {label}: {} (+{more} more)", shown.join(", "))
+    } else {
+        format!("; {label}: {}", shown.join(", "))
+    }
+}
+
+/// Dedup JSON entries by an extracted key, preserving first-seen order.
+fn dedup_values_by_key(items: Vec<Value>, key: impl Fn(&Value) -> String) -> Vec<Value> {
+    let mut seen: HashSet<String> = HashSet::with_capacity(items.len());
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        if seen.insert(key(&item)) {
+            out.push(item);
+        }
+    }
+    out
+}
+
 // ── SQLite / graph helpers ──────────────────────────────────────────────────
 
 #[derive(Debug, Clone)]
@@ -484,7 +522,7 @@ fn outgoing_edges(conn: &rusqlite::Connection, node_id: i64) -> Result<Vec<EdgeL
             "SELECT e.source_node_id, e.target_node_id, et.name, e.resolution_tier, \
                     e.resolved, e.confidence, e.metadata \
              FROM edges e JOIN edge_types et ON et.id = e.edge_type_id \
-             WHERE e.source_node_id = ?1",
+             WHERE e.source_node_id = ?1 ORDER BY e.id",
         )
         .map_err(TraceError::db)?;
     let rows = stmt
@@ -499,7 +537,7 @@ fn incoming_edges(conn: &rusqlite::Connection, node_id: i64) -> Result<Vec<EdgeL
             "SELECT e.source_node_id, e.target_node_id, et.name, e.resolution_tier, \
                     e.resolved, e.confidence, e.metadata \
              FROM edges e JOIN edge_types et ON et.id = e.edge_type_id \
-             WHERE e.target_node_id = ?1",
+             WHERE e.target_node_id = ?1 ORDER BY e.id",
         )
         .map_err(TraceError::db)?;
     let rows = stmt
@@ -1292,6 +1330,27 @@ fn negative_evidence(
 
 // ── Framework tools: component / request flow / middleware ──────────────────
 
+fn available_components(conn: &rusqlite::Connection, limit: usize) -> Vec<String> {
+    let Ok(mut stmt) = conn.prepare(
+        "SELECT c.name, f.path FROM components c JOIN files f ON f.id = c.file_id \
+         ORDER BY f.path, c.id",
+    ) else {
+        return Vec::new();
+    };
+    let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (name, path) in rows.flatten() {
+        out.push(format!("{name} ({path})"));
+        if out.len() >= limit {
+            break;
+        }
+    }
+    out
+}
+
 fn get_component_tree(ctx: &ToolContext, args: &Map<String, Value>) -> Result<Value> {
     let component_path = req_str(args, "component_path")?.to_string();
     let depth = clamp_i64(opt_i64(args, "depth")?, 3, 1, 20);
@@ -1300,19 +1359,24 @@ fn get_component_tree(ctx: &ToolContext, args: &Map<String, Value>) -> Result<Va
     let Some((file_id, file_path, _, _)) =
         resolve_file(&ctx.store, &ctx.project_root, &component_path)?
     else {
-        return Err(TraceError::NotFound(component_path));
+        let hint = candidates_suffix("available components", &available_components(conn, 6));
+        return Err(TraceError::NotFound(format!(
+            "component_path {component_path} (file not found in index; pass a relative path to a component file{hint})"
+        )));
     };
     let component: Option<ComponentParts> = conn
         .query_row(
-            "SELECT name, props, emits, slots, composables FROM components WHERE file_id = ?1",
+            "SELECT name, props, emits, slots, composables FROM components \
+             WHERE file_id = ?1 ORDER BY id LIMIT 1",
             [file_id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )
         .optional()
         .map_err(TraceError::db)?;
     let Some((name, props, emits, slots, composables)) = component else {
+        let hint = candidates_suffix("available components", &available_components(conn, 6));
         return Err(TraceError::NotFound(format!(
-            "{component_path} (File exists but has no component entry)"
+            "{component_path} (file exists but has no component entry — is it a component file?{hint})"
         )));
     };
     let mut visited: HashSet<String> = HashSet::new();
@@ -1391,7 +1455,7 @@ fn build_component_node(
         .map(|s| s.len())
         .unwrap_or(0) as i64)
         / 4;
-    if *remaining <= 0 || depth <= 0 {
+    if depth <= 0 {
         return Ok(Value::Object(node));
     }
     let conn = ctx.store.connection();
@@ -1417,10 +1481,6 @@ fn build_component_node(
     };
     let mut children = Vec::new();
     for edge in outgoing_edges(conn, node_id)? {
-        if *remaining <= 0 {
-            *truncated = true;
-            break;
-        }
         if edge.edge_type != "renders_component" && edge.edge_type != "renders" {
             continue;
         }
@@ -1449,7 +1509,8 @@ fn build_component_node(
         }
         let target_comp: Option<ComponentParts> = conn
             .query_row(
-                "SELECT name, props, emits, slots, composables FROM components WHERE file_id = ?1",
+                "SELECT name, props, emits, slots, composables FROM components \
+                 WHERE file_id = ?1 ORDER BY id LIMIT 1",
                 [target_symbol.file_id],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
             )
@@ -1458,6 +1519,10 @@ fn build_component_node(
         let Some((tname, tprops, temits, tslots, tcomp)) = target_comp else {
             continue;
         };
+        if *remaining <= 0 {
+            *truncated = true;
+            break;
+        }
         let child = build_component_node(
             ctx,
             &tname,
@@ -1483,26 +1548,27 @@ fn get_request_flow(ctx: &ToolContext, args: &Map<String, Value>) -> Result<Valu
         .unwrap_or_else(|| "GET".to_string())
         .to_uppercase();
     let conn = ctx.store.connection();
-    // findRouteByPattern: replace whole `{param}` placeholders with `%`.
-    let brace_re = regex::Regex::new(r"\{[^}]+\}").map_err(|e| TraceError::Parse(e.to_string()))?;
-    let like = brace_re.replace_all(&url, "%").to_string();
+    // Match exact patterns first, then parameterized patterns (`:id`, `{id}`,
+    // `<int:pk>`) using the same regex the middleware resolver uses, choosing
+    // the most specific deterministic candidate.
     let mut stmt = conn
         .prepare(
             "SELECT id, method, uri, name, handler, controller_symbol_id, middleware, metadata, \
-                    file_id, line FROM routes WHERE method = ?1 AND uri LIKE ?2",
+                    file_id, line FROM routes WHERE UPPER(method) = ?1 ORDER BY id",
         )
         .map_err(TraceError::db)?;
     let routes: Vec<RouteRow> = collect_rows(
-        stmt.query_map(params![method, like], map_route)
+        stmt.query_map(params![method], map_route)
             .map_err(TraceError::db)?,
     )?;
-    let route = routes
-        .iter()
-        .find(|r| r.uri == url)
-        .or_else(|| routes.first())
-        .cloned();
-    let Some(route) = route else {
-        return Err(TraceError::NotFound(format!("route:{method} {url}")));
+    let Some(route) = select_route(&routes, &url) else {
+        let hint = candidates_suffix(
+            "available routes",
+            &available_routes(conn, Some(&method), 8),
+        );
+        return Err(TraceError::NotFound(format!(
+            "route:{method} {url} (no indexed route matches; pass a concrete or pattern URL, e.g. /api/users/42 or /api/users/:id, or run reindex{hint})"
+        )));
     };
     let mut steps: Vec<Value> = Vec::new();
     steps.push(json!({
@@ -1515,23 +1581,26 @@ fn get_request_flow(ctx: &ToolContext, args: &Map<String, Value>) -> Result<Valu
         }
     }));
     let (middleware, controller_ref) = parse_route_middleware(route.middleware.as_deref());
-    for m in middleware {
+    for m in dedup_preserve(middleware) {
         steps.push(json!({ "type": "middleware", "name": m }));
     }
-    let effective_controller = controller_ref
-        .clone()
-        .or_else(|| route.controller_symbol_id.map(|id| id.to_string()));
-    if let Some(controller_sel) = effective_controller {
-        let (controller_fqn, action) = match controller_sel.rfind("::") {
+    let mut controller_fqn: Option<String> = None;
+    let mut action: Option<String> = None;
+    let mut controller_symbol: Option<SymbolRow> = None;
+    let mut method_symbol: Option<SymbolRow> = None;
+    if let Some(controller_sel) = controller_ref.clone() {
+        let (fqn, act) = match controller_sel.rfind("::") {
             Some(idx) if idx > 0 => (
                 controller_sel[..idx].to_string(),
                 Some(controller_sel[idx + 2..].to_string()),
             ),
             _ => (controller_sel.clone(), None),
         };
-        let mut controller_symbol = symbol_by_fqn_first(conn, &controller_fqn)?;
-        let method_fqn = action.as_ref().map(|a| format!("{controller_fqn}::{a}"));
-        let mut method_symbol = match method_fqn.as_deref() {
+        controller_fqn = Some(fqn.clone());
+        action = act;
+        controller_symbol = symbol_by_fqn_first(conn, &fqn)?;
+        let method_fqn = action.as_ref().map(|a| format!("{fqn}::{a}"));
+        method_symbol = match method_fqn.as_deref() {
             Some(fqn) => symbol_by_fqn_first(conn, fqn)?,
             None => None,
         };
@@ -1542,7 +1611,7 @@ fn get_request_flow(ctx: &ToolContext, args: &Map<String, Value>) -> Result<Valu
                         "SELECT id, file_id, symbol_id, name, kind, fqn, parent_id, signature, \
                                 summary, byte_start, byte_end, line_start, line_end, metadata, \
                                 cyclomatic, max_nesting, param_count FROM symbols \
-                         WHERE file_id = ?1",
+                         WHERE file_id = ?1 ORDER BY id",
                     )
                     .map_err(TraceError::db)?;
                 let syms = collect_rows(
@@ -1550,9 +1619,11 @@ fn get_request_flow(ctx: &ToolContext, args: &Map<String, Value>) -> Result<Valu
                         .map_err(TraceError::db)?,
                 )?;
                 let method_name = controller_fqn
+                    .as_deref()
+                    .unwrap_or(&fqn)
                     .rsplit(['\\', '.', ':'])
                     .next()
-                    .unwrap_or(&controller_fqn);
+                    .unwrap_or(&fqn);
                 if let Some(m) = syms
                     .into_iter()
                     .find(|s| s.name == method_name && (s.kind == "function" || s.kind == "method"))
@@ -1562,6 +1633,36 @@ fn get_request_flow(ctx: &ToolContext, args: &Map<String, Value>) -> Result<Valu
                 }
             }
         }
+    } else if let Some(sym_id) = route.controller_symbol_id {
+        // `controller_symbol_id` is a numeric symbols.id row reference — resolve
+        // it instead of stringifying the row id into a bogus controller name.
+        if let Some(sym) = symbol_by_id(conn, sym_id)? {
+            if sym.kind == "method" {
+                let parent = match sym.parent_id {
+                    Some(pid) => symbol_by_id(conn, pid)?,
+                    None => None,
+                };
+                match parent {
+                    Some(parent) => {
+                        action = Some(sym.name.clone());
+                        controller_fqn =
+                            Some(parent.fqn.clone().unwrap_or_else(|| parent.name.clone()));
+                        controller_symbol = Some(parent);
+                        method_symbol = Some(sym);
+                    }
+                    None => {
+                        controller_fqn = Some(sym.fqn.clone().unwrap_or_else(|| sym.name.clone()));
+                        controller_symbol = Some(sym);
+                    }
+                }
+            } else {
+                controller_fqn = Some(sym.fqn.clone().unwrap_or_else(|| sym.name.clone()));
+                controller_symbol = Some(sym);
+            }
+        }
+    }
+    if let Some(controller_fqn) = controller_fqn {
+        let method_fqn = action.as_ref().map(|a| format!("{controller_fqn}::{a}"));
         steps.push(json!({
             "type": "controller",
             "name": match &action {
@@ -1721,6 +1822,137 @@ fn route_uri_regex(uri: &str) -> Option<regex::Regex> {
     regex::Regex::new(&format!("^{pattern}$")).ok()
 }
 
+/// Normalize a requested URL for route matching: drop query/fragment and a
+/// trailing slash (except for the root path).
+fn normalize_request_url(url: &str) -> String {
+    let path = url.split(['?', '#']).next().unwrap_or(url);
+    let path = path.trim_end_matches('/');
+    if path.is_empty() {
+        "/".to_string()
+    } else {
+        path.to_string()
+    }
+}
+
+/// Normalize a route pattern by trimming a trailing slash only. A `?` inside a
+/// path pattern (e.g. Express `/ab?cd`) is part of the pattern, not a query
+/// separator.
+fn normalize_route_pattern(pattern: &str) -> String {
+    let trimmed = pattern.trim_end_matches('/');
+    if trimmed.is_empty() {
+        "/".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// Count literal (non-parameter) characters in a route pattern. Parameter
+/// tokens are replaced with a placeholder and excluded, so long parameter
+/// names can't make a generic route outrank a more literal one.
+fn route_literal_chars(route: &str) -> usize {
+    const PARAM: &str = "\u{0}PARAM\u{0}";
+    let angle = regex::Regex::new(r"<[^>]+>").ok();
+    let brace = regex::Regex::new(r"\{[^}]+\}").ok();
+    let colon = regex::Regex::new(r":[^/]+").ok();
+    let mut normalized = route.to_string();
+    if let Some(re) = angle {
+        normalized = re.replace_all(&normalized, PARAM).to_string();
+    }
+    if let Some(re) = brace {
+        normalized = re.replace_all(&normalized, PARAM).to_string();
+    }
+    if let Some(re) = colon {
+        normalized = re.replace_all(&normalized, PARAM).to_string();
+    }
+    normalized
+        .split(PARAM)
+        .map(|part| part.chars().count())
+        .sum()
+}
+
+/// Specificity of a route pattern against a request URL. `None` = no match.
+/// Exact matches outrank parameterized ones; among parameterized patterns the
+/// one with more literal characters wins.
+fn route_match_specificity(route_uri: &str, url: &str) -> Option<usize> {
+    let norm_route = normalize_route_pattern(route_uri);
+    let norm_url = normalize_request_url(url);
+    if norm_route == norm_url {
+        return Some(1000 + norm_route.len());
+    }
+    let re = route_uri_regex(&norm_route)?;
+    if !re.is_match(&norm_url) {
+        return None;
+    }
+    Some(route_literal_chars(&norm_route))
+}
+
+fn select_route(routes: &[RouteRow], url: &str) -> Option<RouteRow> {
+    routes
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, r)| route_match_specificity(&r.uri, url).map(|s| (s, idx, r)))
+        .max_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.cmp(&a.1)))
+        .map(|(_, _, r)| r.clone())
+}
+
+fn available_routes(
+    conn: &rusqlite::Connection,
+    method: Option<&str>,
+    limit: usize,
+) -> Vec<String> {
+    const HTTP: &[&str] = &[
+        "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "ANY",
+    ];
+    let Ok(mut stmt) = conn.prepare("SELECT method, uri FROM routes ORDER BY id") else {
+        return Vec::new();
+    };
+    let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (m, uri) in rows.flatten() {
+        if !HTTP.contains(&m.as_str()) {
+            continue;
+        }
+        if let Some(want) = method {
+            if m != want {
+                continue;
+            }
+        }
+        out.push(format!("{m} {uri}"));
+        if out.len() >= limit {
+            break;
+        }
+    }
+    out
+}
+
+/// Scope for framework-level middleware lookups: the matched route's file and
+/// optional controller/handler reference.
+struct RouteScope<'a> {
+    file: Option<&'a str>,
+    handler: Option<&'a str>,
+}
+
+fn chain_dedup(items: Vec<Value>) -> Vec<Value> {
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let key = format!(
+            "{}|{}|{}|{}",
+            item.get("name").and_then(Value::as_str).unwrap_or(""),
+            item.get("scope").and_then(Value::as_str).unwrap_or(""),
+            item.get("path").and_then(Value::as_str).unwrap_or(""),
+            item.get("file").and_then(Value::as_str).unwrap_or(""),
+        );
+        if seen.insert(key) {
+            out.push(item);
+        }
+    }
+    out
+}
+
 fn get_middleware_chain(ctx: &ToolContext, args: &Map<String, Value>) -> Result<Value> {
     let url = req_str(args, "url")?.to_string();
     let conn = ctx.store.connection();
@@ -1728,26 +1960,21 @@ fn get_middleware_chain(ctx: &ToolContext, args: &Map<String, Value>) -> Result<
         let mut stmt = conn
             .prepare(
                 "SELECT id, method, uri, name, handler, controller_symbol_id, middleware, \
-                        metadata, file_id, line FROM routes",
+                        metadata, file_id, line FROM routes ORDER BY id",
             )
             .map_err(TraceError::db)?;
         let rows = collect_rows(stmt.query_map([], map_route).map_err(TraceError::db)?)?;
         rows
     };
-    let matching = all_routes.into_iter().find(|r| {
-        r.uri == url
-            || route_uri_regex(&r.uri)
-                .map(|re| re.is_match(&url))
-                .unwrap_or(false)
-    });
-    let Some(route) = matching else {
+    let Some(route) = select_route(&all_routes, &url) else {
+        let hint = candidates_suffix("available routes", &available_routes(conn, None, 8));
         return Err(TraceError::NotFound(format!(
-            "{url} (No matching route found. Run reindex first.)"
+            "{url} (no matching route found — run reindex after adding routes, or query an indexed path{hint})"
         )));
     };
-    let files: Vec<(i64, String, Option<String>)> = {
+    let mut files: Vec<(i64, String, Option<String>)> = {
         let mut stmt = conn
-            .prepare("SELECT id, path, framework_role FROM files")
+            .prepare("SELECT id, path, framework_role FROM files ORDER BY path")
             .map_err(TraceError::db)?;
         let rows = collect_rows(
             stmt.query_map([], |r| {
@@ -1761,19 +1988,30 @@ fn get_middleware_chain(ctx: &ToolContext, args: &Map<String, Value>) -> Result<
         )?;
         rows
     };
+    files.sort_by(|a, b| a.1.cmp(&b.1));
     let framework = detect_framework(&files);
+    let route_file = match route.file_id {
+        Some(fid) => file_path_by_id(conn, fid)?,
+        None => None,
+    };
+    let (_, controller_ref) = parse_route_middleware(route.middleware.as_deref());
+    let scope = RouteScope {
+        file: route_file.as_deref(),
+        handler: controller_ref.as_deref(),
+    };
     let mut chain: Vec<Value> = Vec::new();
     match framework.as_str() {
         "express" => build_express_chain(ctx, &files, &url, &mut chain)?,
-        "nestjs" => build_nest_chain(ctx, &files, &mut chain)?,
+        "nestjs" => build_nest_chain(ctx, &files, &scope, &mut chain)?,
         "flask" => build_flask_chain(ctx, &mut chain)?,
-        "fastapi" => build_fastapi_chain(ctx, &files, &mut chain)?,
+        "fastapi" => build_fastapi_chain(ctx, &files, &scope, &mut chain)?,
         "django" => build_django_chain(ctx, &files, &mut chain)?,
         _ => {}
     }
+    let mut chain = chain_dedup(chain);
     if let Some(mw) = route.middleware.as_deref() {
         let (items, _) = parse_route_middleware(Some(mw));
-        for item in items {
+        for item in dedup_preserve(items) {
             chain.push(json!({ "name": item, "scope": "route", "path": route.uri }));
         }
     }
@@ -1785,24 +2023,30 @@ fn get_middleware_chain(ctx: &ToolContext, args: &Map<String, Value>) -> Result<
 }
 
 fn detect_framework(files: &[(i64, String, Option<String>)]) -> String {
+    let mut found: HashSet<&'static str> = HashSet::new();
     for (_, _, role) in files {
         let Some(role) = role.as_deref() else {
             continue;
         };
         if role.starts_with("nest_") {
-            return "nestjs".into();
+            found.insert("nestjs");
         }
         if role.starts_with("express_") {
-            return "express".into();
+            found.insert("express");
         }
         if role.starts_with("flask_") {
-            return "flask".into();
+            found.insert("flask");
         }
         if role.starts_with("fastapi_") {
-            return "fastapi".into();
+            found.insert("fastapi");
         }
         if role.starts_with("django_") || role == "url_config" {
-            return "django".into();
+            found.insert("django");
+        }
+    }
+    for candidate in ["nestjs", "express", "fastapi", "flask", "django"] {
+        if found.contains(candidate) {
+            return candidate.into();
         }
     }
     "unknown".into()
@@ -1810,6 +2054,17 @@ fn detect_framework(files: &[(i64, String, Option<String>)]) -> String {
 
 fn read_project_source(ctx: &ToolContext, rel: &str) -> Option<String> {
     fs::read_to_string(ctx.project_root.join(rel)).ok()
+}
+
+/// Whether an Express mount path applies to a request URL, respecting path
+/// segment boundaries and treating `/` and `*` as app-wide mounts.
+fn express_path_matches(mount: &str, url: &str) -> bool {
+    let mount = normalize_route_pattern(mount);
+    let url = normalize_request_url(url);
+    if mount == "/" || mount == "*" || mount == "/*" {
+        return true;
+    }
+    url == mount || url.starts_with(&format!("{mount}/"))
 }
 
 fn build_express_chain(
@@ -1844,7 +2099,7 @@ fn build_express_chain(
         }
         for cap in path_re.captures_iter(&source) {
             let mw_path = &cap[1];
-            if url.starts_with(mw_path) {
+            if express_path_matches(mw_path, url) {
                 chain.push(json!({
                     "name": &cap[2], "scope": "router", "path": mw_path, "file": path
                 }));
@@ -1854,14 +2109,140 @@ fn build_express_chain(
     Ok(())
 }
 
+/// Split call arguments on top-level commas, honoring nested brackets and
+/// string literals.
+fn split_balanced_args(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut depth = 0i32;
+    let mut quote: Option<char> = None;
+    let mut current = String::new();
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if let Some(q) = quote {
+            current.push(ch);
+            if ch == '\\' {
+                if let Some(next) = chars.next() {
+                    current.push(next);
+                }
+            } else if ch == q {
+                quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '\'' | '"' | '`' => {
+                quote = Some(ch);
+                current.push(ch);
+            }
+            '(' | '[' | '{' => {
+                depth += 1;
+                current.push(ch);
+            }
+            ')' | ']' | '}' => {
+                depth -= 1;
+                current.push(ch);
+            }
+            ',' if depth == 0 => {
+                out.push(std::mem::take(&mut current));
+            }
+            _ => current.push(ch),
+        }
+    }
+    if !current.trim().is_empty() {
+        out.push(current);
+    }
+    out
+}
+
+/// Extract decorator arguments (`@UseGuards(AuthGuard, RolesGuard('admin'))` →
+/// `["AuthGuard", "RolesGuard"]`), balancing nested parens and string literals
+/// and dropping call arguments from each entry.
+fn decorator_call_args(source: &str, decorator: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut search_from = 0usize;
+    let bytes = source.as_bytes();
+    while let Some(rel) = source[search_from..].find(decorator) {
+        let after = search_from + rel + decorator.len();
+        let mut i = after;
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() || bytes[i] != b'(' {
+            search_from = after;
+            continue;
+        }
+        let open = i;
+        let mut depth = 0i32;
+        let mut quote: Option<u8> = None;
+        let mut close = None;
+        while i < bytes.len() {
+            let b = bytes[i];
+            if let Some(q) = quote {
+                if b == b'\\' {
+                    i += 2;
+                    continue;
+                }
+                if b == q {
+                    quote = None;
+                }
+            } else {
+                match b {
+                    b'\'' | b'"' | b'`' => quote = Some(b),
+                    b'(' => depth += 1,
+                    b')' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            close = Some(i);
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            i += 1;
+        }
+        let Some(close) = close else { break };
+        let body = &source[open + 1..close];
+        for raw in split_balanced_args(body) {
+            let item = raw.trim();
+            if item.is_empty() {
+                continue;
+            }
+            let name = match item.find('(') {
+                Some(p) => item[..p].trim(),
+                None => item,
+            };
+            let name = name.trim_matches(|c| c == '\'' || c == '"' || c == '`');
+            if !name.is_empty() {
+                out.push(name.to_string());
+            }
+        }
+        search_from = close + 1;
+    }
+    out
+}
+
 fn build_nest_chain(
     ctx: &ToolContext,
     files: &[(i64, String, Option<String>)],
+    route_scope: &RouteScope<'_>,
     chain: &mut Vec<Value>,
 ) -> Result<()> {
+    // Prefer the matched route's own controller file so guards from unrelated
+    // controllers do not leak into the answer.
+    let scoped_controller = route_scope.file.filter(|path| {
+        files
+            .iter()
+            .any(|(_, p, role)| p == path && role.as_deref() == Some("nest_controller"))
+    });
     for (_, path, role) in files {
         if role.as_deref() != Some("nest_controller") {
             continue;
+        }
+        if let Some(only) = scoped_controller {
+            if path != only {
+                continue;
+            }
         }
         let Some(source) = read_project_source(ctx, path) else {
             continue;
@@ -1872,15 +2253,8 @@ fn build_nest_chain(
             ("@UseInterceptors", "interceptor"),
             ("@UseFilters", "filter"),
         ] {
-            let re = regex::Regex::new(&format!(r"{decorator}\(\s*([^)]+)\s*\)")).unwrap();
-            for cap in re.captures_iter(&source) {
-                for item in cap[1]
-                    .split(',')
-                    .map(|s| s.trim())
-                    .filter(|s| !s.is_empty())
-                {
-                    chain.push(json!({ "name": item, "scope": scope, "file": path }));
-                }
+            for item in decorator_call_args(&source, decorator) {
+                chain.push(json!({ "name": item, "scope": scope, "file": path }));
             }
         }
     }
@@ -1906,6 +2280,7 @@ fn build_flask_chain(ctx: &ToolContext, chain: &mut Vec<Value>) -> Result<()> {
 fn build_fastapi_chain(
     ctx: &ToolContext,
     files: &[(i64, String, Option<String>)],
+    route_scope: &RouteScope<'_>,
     chain: &mut Vec<Value>,
 ) -> Result<()> {
     let re = regex::Regex::new(r"(?:app|router)\s*\.\s*add_middleware\s*\(\s*([\w.]+)").unwrap();
@@ -1921,10 +2296,28 @@ fn build_fastapi_chain(
     }
     let conn = ctx.store.connection();
     for edge in edges_by_type(conn, "fastapi_depends")? {
-        if let Some(source_sym) = resolve_edge_source_symbol(conn, &edge)? {
-            let path = file_path_by_id(conn, source_sym.file_id)?.unwrap_or_default();
-            chain.push(json!({ "name": source_sym.name, "scope": "depends", "file": path }));
+        let meta: Value = edge
+            .metadata
+            .as_deref()
+            .and_then(|m| serde_json::from_str(m).ok())
+            .unwrap_or_else(|| json!({}));
+        let edge_handler = meta.get("handler").and_then(Value::as_str);
+        let Some(source_sym) = resolve_edge_source_symbol(conn, &edge)? else {
+            continue;
+        };
+        let path = file_path_by_id(conn, source_sym.file_id)?.unwrap_or_default();
+        if let Some(want_file) = route_scope.file {
+            let meta_file = meta.get("file").and_then(Value::as_str);
+            if meta_file != Some(want_file) && path != want_file {
+                continue;
+            }
         }
+        if let Some(want_handler) = route_scope.handler {
+            if edge_handler.is_some_and(|h| h != want_handler) {
+                continue;
+            }
+        }
+        chain.push(json!({ "name": source_sym.name, "scope": "depends", "file": path }));
     }
     Ok(())
 }
@@ -1975,12 +2368,93 @@ fn resolve_edge_source_symbol(
 
 // ── Framework tools: NestJS module/DI, RN, ORM, events ────────────────────
 
+/// Extract the balanced `@Module({ ... })` decorator body, honoring nested
+/// brackets and string literals. Falls back to `None` when no decorator call is
+/// present.
+fn nest_module_body(source: &str) -> Option<&str> {
+    let bytes = source.as_bytes();
+    let rel = source.find("@Module")?;
+    let after = rel + "@Module".len();
+    let mut i = after;
+    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    if i >= bytes.len() || bytes[i] != b'(' {
+        return None;
+    }
+    let open = i;
+    let mut depth = 0i32;
+    let mut quote: Option<u8> = None;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            if b == b'\\' {
+                i += 2;
+                continue;
+            }
+            if b == q {
+                quote = None;
+            }
+        } else {
+            match b {
+                b'\'' | b'"' | b'`' => quote = Some(b),
+                b'(' => depth += 1,
+                b')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(&source[open + 1..i]);
+                    }
+                }
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+fn symbol_by_name_kind(
+    conn: &rusqlite::Connection,
+    name: &str,
+    kind: &str,
+) -> Result<Option<SymbolRow>> {
+    conn.query_row(
+        "SELECT id, file_id, symbol_id, name, kind, fqn, parent_id, signature, summary, \
+                byte_start, byte_end, line_start, line_end, metadata, cyclomatic, max_nesting, \
+                param_count FROM symbols \
+         WHERE name = ?1 AND kind = ?2 ORDER BY id LIMIT 1",
+        params![name, kind],
+        map_symbol,
+    )
+    .optional()
+    .map_err(TraceError::db)
+}
+
+/// Resolve the class name decorated by `@Module`: search from the decorator
+/// onward, preferring an exported declaration and falling back to the first
+/// class declaration in that scope.
+fn nest_module_class_name(source: &str) -> Option<String> {
+    let scope = match source.find("@Module") {
+        Some(idx) => &source[idx..],
+        None => source,
+    };
+    let exported =
+        regex::Regex::new(r"export\s+(?:default\s+)?(?:abstract\s+)?class\s+(\w+)").ok()?;
+    if let Some(cap) = exported.captures(scope) {
+        return Some(cap[1].to_string());
+    }
+    let any = regex::Regex::new(r"(?:abstract\s+)?class\s+(\w+)").ok()?;
+    any.captures(scope).map(|c| c[1].to_string())
+}
+
 fn get_module_graph(ctx: &ToolContext, args: &Map<String, Value>) -> Result<Value> {
     let module_name = req_str(args, "module_name")?.to_string();
     let conn = ctx.store.connection();
     let files: Vec<(i64, String)> = {
         let mut stmt = conn
-            .prepare("SELECT id, path FROM files WHERE framework_role = 'nest_module'")
+            .prepare(
+                "SELECT id, path FROM files WHERE framework_role = 'nest_module' ORDER BY path",
+            )
             .map_err(TraceError::db)?;
         let rows = collect_rows(
             stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
@@ -1990,49 +2464,56 @@ fn get_module_graph(ctx: &ToolContext, args: &Map<String, Value>) -> Result<Valu
     };
     if files.is_empty() {
         return Err(TraceError::NotFound(format!(
-            "{module_name} (No NestJS modules found. Run reindex first.)"
+            "{module_name} (no NestJS module files indexed — run reindex, or check that @Module() classes are present)"
         )));
     }
     let mut modules: HashMap<String, Value> = HashMap::new();
-    let class_re = regex::Regex::new(r"export\s+class\s+(\w+)").ok();
-    for (_, path) in &files {
+    for (file_id, path) in &files {
         let Some(source) = read_project_source(ctx, path) else {
             continue;
         };
-        let name = class_re
-            .as_ref()
-            .and_then(|re| re.captures(&source).map(|c| c[1].to_string()))
-            .unwrap_or_else(|| {
-                Path::new(path)
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or(path)
-                    .to_string()
-            });
-        let imports = extract_nest_array(&source, "imports");
-        let controllers = extract_nest_array(&source, "controllers");
-        let providers = extract_nest_array(&source, "providers");
-        let exports = extract_nest_array(&source, "exports");
-        modules.insert(
-            name.clone(),
-            json!({
-                "name": name,
-                "file": path,
-                "imports": imports,
-                "controllers": controllers,
-                "providers": providers,
-                "exports": exports,
-            }),
-        );
+        let name = nest_module_class_name(&source).unwrap_or_else(|| {
+            Path::new(path)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or(path)
+                .to_string()
+        });
+        let body = nest_module_body(&source).unwrap_or(source.as_str());
+        let imports = dedup_preserve(extract_nest_array(body, "imports"));
+        let controllers = dedup_preserve(extract_nest_array(body, "controllers"));
+        let providers = dedup_preserve(extract_nest_array(body, "providers"));
+        let exports = dedup_preserve(extract_nest_array(body, "exports"));
+        let line: Option<i64> = conn
+            .query_row(
+                "SELECT line_start FROM symbols WHERE file_id = ?1 AND name = ?2 AND kind = 'class' \
+                 ORDER BY id LIMIT 1",
+                params![file_id, name.as_str()],
+                |r| r.get::<_, Option<i64>>(0),
+            )
+            .optional()
+            .map_err(TraceError::db)?
+            .flatten();
+        let mut entry = Map::new();
+        entry.insert("name".into(), json!(name));
+        entry.insert("file".into(), json!(path));
+        if let Some(line) = line {
+            entry.insert("line".into(), json!(line));
+        }
+        entry.insert("imports".into(), json!(imports));
+        entry.insert("controllers".into(), json!(controllers));
+        entry.insert("providers".into(), json!(providers));
+        entry.insert("exports".into(), json!(exports));
+        modules.entry(name).or_insert_with(|| Value::Object(entry));
     }
-    let Some(root) = modules.get(&module_name).cloned() else {
+    if !modules.contains_key(&module_name) {
         let mut available: Vec<String> = modules.keys().cloned().collect();
         available.sort();
+        let hint = candidates_suffix("available modules", &available);
         return Err(TraceError::NotFound(format!(
-            "{module_name} (Available modules: {})",
-            available.join(", ")
+            "{module_name} (not found among indexed NestJS modules — pass the @Module class name, e.g. AppModule{hint})"
         )));
-    };
+    }
     let mut visited: HashSet<String> = HashSet::new();
     let mut queue: VecDeque<String> = VecDeque::new();
     queue.push_back(module_name.clone());
@@ -2056,62 +2537,131 @@ fn get_module_graph(ctx: &ToolContext, args: &Map<String, Value>) -> Result<Valu
             }
         }
     }
-    let _ = root;
     Ok(json!({ "rootModule": module_name, "modules": result }))
 }
 
 fn extract_nest_array(source: &str, key: &str) -> Vec<String> {
-    let re = regex::Regex::new(&format!(r"{key}\s*:\s*\[([\s\S]*?)\]")).unwrap();
-    let Some(cap) = re.captures(source) else {
-        return Vec::new();
-    };
-    let body = &cap[1];
-    let mut out = Vec::new();
-    let mut current = String::new();
-    let mut depth = 0i32;
-    for ch in body.chars() {
-        match ch {
-            '(' => {
-                depth += 1;
-                current.push(ch);
-            }
-            ')' => {
-                depth -= 1;
-                current.push(ch);
-            }
-            ',' if depth == 0 => {
-                let item = current.trim();
-                if !item.is_empty() {
-                    out.push(simplify_nest_entry(item));
-                }
-                current.clear();
-            }
-            _ => current.push(ch),
+    let bytes = source.as_bytes();
+    let mut search_from = 0usize;
+    while let Some(rel) = source[search_from..].find(key) {
+        let after = search_from + rel + key.len();
+        // Only treat `key:` object properties as module arrays.
+        let mut i = after;
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
         }
+        if i >= bytes.len() || bytes[i] != b':' {
+            search_from = after;
+            continue;
+        }
+        i += 1;
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() || bytes[i] != b'[' {
+            search_from = after;
+            continue;
+        }
+        let open = i;
+        let mut depth = 0i32;
+        let mut quote: Option<u8> = None;
+        let mut close = None;
+        while i < bytes.len() {
+            let b = bytes[i];
+            if let Some(q) = quote {
+                if b == b'\\' {
+                    i += 2;
+                    continue;
+                }
+                if b == q {
+                    quote = None;
+                }
+            } else {
+                match b {
+                    b'\'' | b'"' | b'`' => quote = Some(b),
+                    b'[' => depth += 1,
+                    b']' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            close = Some(i);
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            i += 1;
+        }
+        let Some(close) = close else { break };
+        let body = &source[open + 1..close];
+        let mut out = Vec::new();
+        for raw in split_balanced_args(body) {
+            let item = simplify_nest_entry(&raw);
+            if !item.is_empty() {
+                out.push(item);
+            }
+        }
+        return out;
     }
-    let item = current.trim();
-    if !item.is_empty() {
-        out.push(simplify_nest_entry(item));
-    }
-    out
+    Vec::new()
 }
 
 fn simplify_nest_entry(entry: &str) -> String {
     let trimmed = entry.trim();
-    if let Some(paren) = trimmed.find('(') {
-        return trimmed[..paren].trim().to_string();
-    }
-    trimmed.to_string()
+    let base = if trimmed.starts_with("forwardRef") {
+        // `forwardRef(() => AuthModule)` → `AuthModule`.
+        match trimmed.rfind("=>") {
+            Some(pos) => trimmed[pos + 2..]
+                .trim()
+                .trim_start_matches('(')
+                .trim_end_matches(')')
+                .trim(),
+            None => trimmed,
+        }
+    } else {
+        // Drop call arguments: `ConfigModule.forRoot({...})` → `ConfigModule.forRoot`.
+        // Only the first `(` matters, so arrow functions inside arguments
+        // (`useFactory: () => createConfig()`) cannot hijack the result.
+        match trimmed.find('(') {
+            Some(paren) => trimmed[..paren].trim(),
+            None => trimmed,
+        }
+    };
+    base.trim_matches(|c| c == '\'' || c == '"' || c == '`' || c == ',')
+        .trim()
+        .to_string()
 }
 
 fn get_di_tree(ctx: &ToolContext, args: &Map<String, Value>) -> Result<Value> {
     let service_name = req_str(args, "service_name")?.to_string();
     let conn = ctx.store.connection();
-    let Some(symbol) =
-        symbol_by_fqn_first(conn, &service_name)?.or(symbol_by_name_opt(conn, &service_name)?)
-    else {
+    let symbol = match symbol_by_fqn_first(conn, &service_name)? {
+        Some(s) if s.kind == "class" => Some(s),
+        found => symbol_by_name_kind(conn, &service_name, "class")?.or(found),
+    }
+    .or(symbol_by_name_opt(conn, &service_name)?);
+    let Some(symbol) = symbol else {
+        let mut candidates = Vec::new();
+        let mut stmt = conn
+            .prepare(
+                "SELECT DISTINCT s.fqn, s.name FROM symbols s \
+                 JOIN nodes n ON n.node_type = 'symbol' AND n.ref_id = s.id \
+                 JOIN edges e ON (e.source_node_id = n.id OR e.target_node_id = n.id) \
+                 JOIN edge_types et ON et.id = e.edge_type_id \
+                 WHERE et.name = 'nest_injects' ORDER BY s.name LIMIT 8",
+            )
+            .map_err(TraceError::db)?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((r.get::<_, Option<String>>(0)?, r.get::<_, String>(1)?))
+            })
+            .map_err(TraceError::db)?;
+        for (fqn, name) in collect_rows(rows)? {
+            candidates.push(fqn.unwrap_or(name));
+        }
+        let hint = candidates_suffix("known DI participants", &candidates);
         return Err(TraceError::NotFound(format!(
-            "{service_name} (Service not found. Try using the full class name.)"
+            "{service_name} (service/provider class not found — pass the class name or FQN{hint})"
         )));
     };
     let file = file_path_by_id(conn, symbol.file_id)?;
@@ -2119,33 +2669,58 @@ fn get_di_tree(ctx: &ToolContext, args: &Map<String, Value>) -> Result<Value> {
         "name": symbol.name,
         "symbolId": symbol.symbol_id,
         "file": file,
+        "line": symbol.line_start,
     });
     let Some(node_id) = node_id_of(conn, "symbol", symbol.id)? else {
         return Ok(json!({ "service": service, "injects": [], "injectedBy": [] }));
     };
     let mut injects = Vec::new();
+    let mut seen_injects: HashSet<String> = HashSet::new();
     for edge in outgoing_edges(conn, node_id)? {
         if edge.edge_type != "nest_injects" {
             continue;
         }
         if let Some(target) = resolve_edge_target_symbol(conn, &edge)? {
+            if !seen_injects.insert(target.symbol_id.clone()) {
+                continue;
+            }
+            let kind = edge
+                .metadata
+                .as_deref()
+                .and_then(|m| serde_json::from_str::<Value>(m).ok())
+                .and_then(|v| v.get("kind").and_then(Value::as_str).map(String::from))
+                .unwrap_or_else(|| "constructor".to_string());
             injects.push(json!({
                 "name": target.name,
+                "kind": kind,
                 "symbolId": target.symbol_id,
                 "file": file_path_by_id(conn, target.file_id)?,
+                "line": target.line_start,
             }));
         }
     }
     let mut injected_by = Vec::new();
+    let mut seen_injected_by: HashSet<String> = HashSet::new();
     for edge in incoming_edges(conn, node_id)? {
         if edge.edge_type != "nest_injects" {
             continue;
         }
         if let Some(source_sym) = resolve_edge_source_symbol(conn, &edge)? {
+            if !seen_injected_by.insert(source_sym.symbol_id.clone()) {
+                continue;
+            }
+            let kind = edge
+                .metadata
+                .as_deref()
+                .and_then(|m| serde_json::from_str::<Value>(m).ok())
+                .and_then(|v| v.get("kind").and_then(Value::as_str).map(String::from))
+                .unwrap_or_else(|| "constructor".to_string());
             injected_by.push(json!({
                 "name": source_sym.name,
+                "kind": kind,
                 "symbolId": source_sym.symbol_id,
                 "file": file_path_by_id(conn, source_sym.file_id)?,
+                "line": source_sym.line_start,
             }));
         }
     }
@@ -2237,6 +2812,28 @@ fn get_navigation_graph(ctx: &ToolContext, _args: &Map<String, Value>) -> Result
     }))
 }
 
+fn screen_name_for_node(conn: &rusqlite::Connection, node_id: i64) -> Result<Option<String>> {
+    let row: Option<(String, i64)> = conn
+        .query_row(
+            "SELECT node_type, ref_id FROM nodes WHERE id = ?1",
+            [node_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(TraceError::db)?;
+    let Some((node_type, ref_id)) = row else {
+        return Ok(None);
+    };
+    if node_type != "rn_screen" {
+        return Ok(None);
+    }
+    conn.query_row("SELECT name FROM rn_screens WHERE id = ?1", [ref_id], |r| {
+        r.get(0)
+    })
+    .optional()
+    .map_err(TraceError::db)
+}
+
 fn get_screen_context(ctx: &ToolContext, args: &Map<String, Value>) -> Result<Value> {
     let screen_name = req_str(args, "screen_name")?.to_string();
     let conn = ctx.store.connection();
@@ -2261,17 +2858,24 @@ fn get_screen_context(ctx: &ToolContext, args: &Map<String, Value>) -> Result<Va
         })
         .map_err(TraceError::db)?,
     )?;
+    let needle = screen_name.to_lowercase();
     let screen = rows
         .iter()
-        .find(|r| r.2 == screen_name)
+        .find(|r| r.2 == screen_name || r.3.as_deref() == Some(screen_name.as_str()))
+        .or_else(|| rows.iter().find(|r| r.2.to_lowercase() == needle))
         .or_else(|| {
-            let lower = screen_name.to_lowercase();
-            rows.iter().find(|r| r.2.to_lowercase().contains(&lower))
+            rows.iter()
+                .find(|r| r.2.to_lowercase().starts_with(&needle))
         })
+        .or_else(|| rows.iter().find(|r| r.2.to_lowercase().contains(&needle)))
         .cloned();
     let Some((id, file_id, name, component_path, nav_type, options, deep_link, metadata)) = screen
     else {
-        return Err(TraceError::NotFound(format!("screen:{screen_name}")));
+        let names: Vec<String> = rows.iter().map(|r| r.2.clone()).collect();
+        let hint = candidates_suffix("available screens", &names);
+        return Err(TraceError::NotFound(format!(
+            "screen:{screen_name} (no React Native screen matches — pass the screen name or a prefix{hint})"
+        )));
     };
     let meta: Value = metadata
         .as_deref()
@@ -2303,15 +2907,42 @@ fn get_screen_context(ctx: &ToolContext, args: &Map<String, Value>) -> Result<Va
     }
     let mut navigates_to = Vec::new();
     for target in &my_calls {
+        let lower = target.to_lowercase();
         if let Some(found) = rows
             .iter()
-            .find(|r| r.2 == *target || r.3.as_deref().is_some_and(|p| p.contains(target)))
+            .find(|r| r.2 == *target || r.3.as_deref() == Some(target.as_str()))
+            .or_else(|| rows.iter().find(|r| r.2.to_lowercase().starts_with(&lower)))
+            .or_else(|| {
+                rows.iter()
+                    .find(|r| r.3.as_deref().is_some_and(|p| p.contains(target)))
+            })
         {
             navigates_to.push(found.2.clone());
         } else {
             navigates_to.push(target.clone());
         }
     }
+    // Fold in `rn_navigates_to` edges so graph-only navigation is visible too.
+    if let Some(nid) = node_id_of(conn, "rn_screen", id)? {
+        for edge in outgoing_edges(conn, nid)? {
+            if edge.edge_type != "rn_navigates_to" {
+                continue;
+            }
+            if let Some(target) = screen_name_for_node(conn, edge.target_node_id)? {
+                navigates_to.push(target);
+            }
+        }
+        for edge in incoming_edges(conn, nid)? {
+            if edge.edge_type != "rn_navigates_to" {
+                continue;
+            }
+            if let Some(source) = screen_name_for_node(conn, edge.source_node_id)? {
+                navigated_from.push(source);
+            }
+        }
+    }
+    let navigated_from = dedup_preserve(navigated_from);
+    let navigates_to = dedup_preserve(navigates_to);
     let mut out = Map::new();
     out.insert("screen".into(), json!(name));
     out.insert("component".into(), json!(component_path));
@@ -2351,7 +2982,7 @@ fn get_model_context(ctx: &ToolContext, args: &Map<String, Value>) -> Result<Val
     let orm_model: Option<OrmModelRow> = conn
         .query_row(
             "SELECT id, file_id, name, orm, collection_or_table, fields, options, metadata \
-             FROM orm_models WHERE name = ?1",
+             FROM orm_models WHERE name = ?1 ORDER BY id LIMIT 1",
             [model_name.as_str()],
             map_orm_model,
         )
@@ -2362,7 +2993,7 @@ fn get_model_context(ctx: &ToolContext, args: &Map<String, Value>) -> Result<Val
         let mut stmt = conn
             .prepare(
                 "SELECT source_model_id, target_model_id, target_model_name, kind, options, \
-                        file_id, line FROM orm_associations WHERE source_model_id = ?1",
+                        file_id, line FROM orm_associations WHERE source_model_id = ?1 ORDER BY id",
             )
             .map_err(TraceError::db)?;
         let assocs: Vec<(Option<String>, String, String)> = collect_rows(
@@ -2376,22 +3007,25 @@ fn get_model_context(ctx: &ToolContext, args: &Map<String, Value>) -> Result<Val
             })
             .map_err(TraceError::db)?,
         )?;
-        let relationships: Vec<Value> = assocs
-            .into_iter()
-            .map(|(options, target_name, kind)| {
-                let method = options
-                    .as_deref()
-                    .and_then(|o| serde_json::from_str::<Value>(o).ok())
-                    .and_then(|v| v.get("as").and_then(|x| x.as_str()).map(String::from));
-                let mut rel = Map::new();
-                rel.insert("type".into(), json!(kind));
-                rel.insert("relatedModel".into(), json!(target_name));
-                if let Some(method) = method {
-                    rel.insert("method".into(), json!(method));
-                }
-                Value::Object(rel)
-            })
-            .collect();
+        let relationships: Vec<Value> = dedup_values_by_key(
+            assocs
+                .into_iter()
+                .map(|(options, target_name, kind)| {
+                    let method = options
+                        .as_deref()
+                        .and_then(|o| serde_json::from_str::<Value>(o).ok())
+                        .and_then(|v| v.get("as").and_then(|x| x.as_str()).map(String::from));
+                    let mut rel = Map::new();
+                    rel.insert("type".into(), json!(kind));
+                    rel.insert("relatedModel".into(), json!(target_name));
+                    if let Some(method) = method {
+                        rel.insert("method".into(), json!(method));
+                    }
+                    Value::Object(rel)
+                })
+                .collect(),
+            relationship_key,
+        );
         let fields: Value = orm
             .fields
             .as_deref()
@@ -2448,10 +3082,16 @@ fn get_model_context(ctx: &ToolContext, args: &Map<String, Value>) -> Result<Val
         rows.into_iter().next()
     });
     let Some(model_symbol) = model_symbol else {
-        return Err(TraceError::NotFound(format!("model:{model_name}")));
+        let hint = candidates_suffix("available models", &available_orm_models(conn, 8)?);
+        return Err(TraceError::NotFound(format!(
+            "model:{model_name} (no ORM model or model class found — pass the model class name, e.g. User{hint})"
+        )));
     };
     let Some(file_path) = file_path_by_id(conn, model_symbol.file_id)? else {
-        return Err(TraceError::NotFound(format!("file for model:{model_name}")));
+        return Err(TraceError::NotFound(format!(
+            "file for model:{model_name} (symbol {} has no indexed file — try reindex)",
+            model_symbol.symbol_id
+        )));
     };
     let relationships = model_relationships(conn, &model_symbol)?;
     let table = model_name_to_table(&model_name);
@@ -2497,6 +3137,30 @@ fn map_orm_model(row: &rusqlite::Row<'_>) -> rusqlite::Result<OrmModelRow> {
         fields: row.get(5)?,
         metadata: row.get(7)?,
     })
+}
+
+fn relationship_key(rel: &Value) -> String {
+    format!(
+        "{}|{}|{}|{}",
+        rel.get("type").and_then(Value::as_str).unwrap_or(""),
+        rel.get("relatedModel")
+            .and_then(Value::as_str)
+            .unwrap_or(""),
+        rel.get("relatedSymbolId")
+            .and_then(Value::as_str)
+            .unwrap_or(""),
+        rel.get("method").and_then(Value::as_str).unwrap_or(""),
+    )
+}
+
+fn available_orm_models(conn: &rusqlite::Connection, limit: usize) -> Result<Vec<String>> {
+    let mut stmt = conn
+        .prepare("SELECT name FROM orm_models ORDER BY name LIMIT ?1")
+        .map_err(TraceError::db)?;
+    let rows = stmt
+        .query_map([limit as i64], |r| r.get::<_, String>(0))
+        .map_err(TraceError::db)?;
+    collect_rows(rows)
 }
 
 fn model_relationships(conn: &rusqlite::Connection, symbol: &SymbolRow) -> Result<Value> {
@@ -2560,6 +3224,7 @@ fn model_relationships(conn: &rusqlite::Connection, symbol: &SymbolRow) -> Resul
             out.push(Value::Object(rel));
         }
     }
+    let out = dedup_values_by_key(out, relationship_key);
     Ok(Value::Array(out))
 }
 
@@ -2768,7 +3433,7 @@ fn get_schema(ctx: &ToolContext, args: &Map<String, Value>) -> Result<Value> {
         let mut stmt = conn
             .prepare(
                 "SELECT id, file_id, name, orm, collection_or_table, fields, options, metadata \
-                 FROM orm_models",
+                 FROM orm_models ORDER BY id",
             )
             .map_err(TraceError::db)?;
         let models: Vec<OrmModelRow> =
@@ -2783,7 +3448,7 @@ fn get_schema(ctx: &ToolContext, args: &Map<String, Value>) -> Result<Value> {
         }
     } else {
         let mut stmt = conn
-            .prepare("SELECT DISTINCT table_name FROM migrations")
+            .prepare("SELECT table_name FROM migrations GROUP BY table_name ORDER BY table_name")
             .map_err(TraceError::db)?;
         let names: Vec<String> = collect_rows(
             stmt.query_map([], |r| r.get::<_, String>(0))
@@ -2797,7 +3462,7 @@ fn get_schema(ctx: &ToolContext, args: &Map<String, Value>) -> Result<Value> {
         let mut stmt = conn
             .prepare(
                 "SELECT id, file_id, name, orm, collection_or_table, fields, options, metadata \
-                 FROM orm_models",
+                 FROM orm_models ORDER BY id",
             )
             .map_err(TraceError::db)?;
         let models: Vec<OrmModelRow> =
@@ -2806,6 +3471,14 @@ fn get_schema(ctx: &ToolContext, args: &Map<String, Value>) -> Result<Value> {
             orm_schemas.push(build_orm_schema(&model));
         }
     }
+    let orm_schemas = dedup_values_by_key(orm_schemas, |s| {
+        format!(
+            "{}|{}|{}",
+            s.get("name").and_then(Value::as_str).unwrap_or(""),
+            s.get("orm").and_then(Value::as_str).unwrap_or(""),
+            s.get("collection").and_then(Value::as_str).unwrap_or(""),
+        )
+    });
     let mut out = Map::new();
     out.insert("tables".into(), Value::Array(tables));
     if !orm_schemas.is_empty() {
@@ -3104,34 +3777,50 @@ fn get_livewire_context(ctx: &ToolContext, args: &Map<String, Value>) -> Result<
         .as_deref()
         .and_then(|m| serde_json::from_str(m).ok())
         .unwrap_or_else(|| json!({}));
-    let properties: Vec<Value> = meta
-        .get("properties")
-        .and_then(|v| v.as_array())
-        .map(|arr| {
-            arr.iter()
-                .map(|p| {
-                    let mut o = Map::new();
-                    o.insert(
-                        "name".into(),
-                        json!(p.get("name").and_then(|v| v.as_str()).unwrap_or("")),
-                    );
-                    if let Some(t) = p.get("type").and_then(|v| v.as_str()) {
-                        o.insert("type".into(), json!(t));
-                    }
-                    Value::Object(o)
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    let actions: Vec<Value> = meta
-        .get("actions")
-        .and_then(|v| v.as_array())
-        .map(|arr| {
-            arr.iter()
-                .map(|a| json!({ "name": a.get("name").and_then(|v| v.as_str()).unwrap_or("") }))
-                .collect()
-        })
-        .unwrap_or_default();
+    let properties: Vec<Value> = dedup_values_by_key(
+        meta.get("properties")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .map(|p| {
+                        let mut o = Map::new();
+                        o.insert(
+                            "name".into(),
+                            json!(p.get("name").and_then(|v| v.as_str()).unwrap_or("")),
+                        );
+                        if let Some(t) = p.get("type").and_then(|v| v.as_str()) {
+                            o.insert("type".into(), json!(t));
+                        }
+                        Value::Object(o)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        |p| {
+            p.get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string()
+        },
+    );
+    let actions: Vec<Value> = dedup_values_by_key(
+        meta.get("actions")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .map(
+                        |a| json!({ "name": a.get("name").and_then(|v| v.as_str()).unwrap_or("") }),
+                    )
+                    .collect()
+            })
+            .unwrap_or_default(),
+        |a| {
+            a.get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string()
+        },
+    );
     let mut dispatches: Vec<String> = Vec::new();
     let mut listens: Vec<String> = Vec::new();
     let mut child_components: Vec<String> = Vec::new();
@@ -3205,6 +3894,9 @@ fn get_livewire_context(ctx: &ToolContext, args: &Map<String, Value>) -> Result<
             }
         }
     }
+    let dispatches = dedup_preserve(dispatches);
+    let listens = dedup_preserve(listens);
+    let child_components = dedup_preserve(child_components);
     let version = match meta.get("version").and_then(|v| v.as_str()) {
         Some(v) => Some(v.to_string()),
         None => {
@@ -3384,6 +4076,21 @@ fn get_nova_resource(ctx: &ToolContext, args: &Map<String, Value>) -> Result<Val
             }
         }
     }
+    let fields = dedup_values_by_key(fields, |f| {
+        format!(
+            "{}|{}|{}|{}",
+            f.get("fieldType").and_then(Value::as_str).unwrap_or(""),
+            f.get("label").and_then(Value::as_str).unwrap_or(""),
+            f.get("attribute").and_then(Value::as_str).unwrap_or(""),
+            f.get("targetResource")
+                .and_then(Value::as_str)
+                .unwrap_or(""),
+        )
+    });
+    let actions = dedup_preserve(actions);
+    let filters = dedup_preserve(filters);
+    let lenses = dedup_preserve(lenses);
+    let metrics = dedup_preserve(metrics);
     let mut out = Map::new();
     out.insert(
         "resource".into(),
@@ -3455,6 +4162,21 @@ fn get_state_stores(ctx: &ToolContext, _args: &Map<String, Value>) -> Result<Val
             _ => {}
         }
     }
+    let stores = dedup_values_by_key(stores, |s| {
+        format!(
+            "{}|{}|{}",
+            s.get("type").and_then(Value::as_str).unwrap_or(""),
+            s.get("name").and_then(Value::as_str).unwrap_or(""),
+            s.get("handler").and_then(Value::as_str).unwrap_or(""),
+        )
+    });
+    let dispatches = dedup_values_by_key(dispatches, |d| {
+        format!(
+            "{}|{}",
+            d.get("action").and_then(Value::as_str).unwrap_or(""),
+            d.get("file").and_then(Value::as_str).unwrap_or(""),
+        )
+    });
     Ok(json!({
         "stores": stores,
         "dispatches": dispatches,
