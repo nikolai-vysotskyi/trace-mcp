@@ -1702,11 +1702,11 @@ pub fn validate_config_update(incoming: &Map<String, Value>) -> Vec<String> {
         ),
         (
             "daemon_eager_load_projects",
-            Schema::int(Some((0.0, true)), Some((1000.0, true))),
+            Schema::int(Some((0.0, false)), Some((1000.0, false))),
         ),
         (
             "project_idle_unload_minutes",
-            Schema::bounded(Some((0.0, true)), Some((1440.0, true))),
+            Schema::bounded(Some((0.0, false)), Some((1440.0, false))),
         ),
     ]);
     let mut root_input = Map::new();
@@ -1807,10 +1807,15 @@ mod tests {
         // TS: project_idle_unload_minutes is z.number().min(0).max(1440)
         // (fractions accepted); daemon_eager_load_projects is .int().
         assert!(errors(json!({"project_idle_unload_minutes": 15.5})).is_empty());
+        assert!(errors(json!({"project_idle_unload_minutes": 0})).is_empty());
+        assert!(errors(json!({"project_idle_unload_minutes": 1440})).is_empty());
         assert!(!errors(json!({"daemon_eager_load_projects": 2.5})).is_empty());
         assert!(!errors(json!({"project_idle_unload_minutes": 1441})).is_empty());
         assert!(!errors(json!({"project_idle_unload_minutes": -1})).is_empty());
         assert!(!errors(json!({"daemon_eager_load_projects": 1001})).is_empty());
+        assert!(!errors(json!({"daemon_eager_load_projects": -1})).is_empty());
+        assert!(errors(json!({"daemon_eager_load_projects": 0})).is_empty());
+        assert!(errors(json!({"daemon_eager_load_projects": 1000})).is_empty());
         assert!(errors(json!({"daemon_eager_load_projects": 4})).is_empty());
     }
 }
