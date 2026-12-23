@@ -10,6 +10,7 @@ export const shell = {
   navMemory: 'Mémoire',
   navNotebook: 'Notebook',
   navInsights: 'Analyses',
+  navQuality: 'Qualité',
 
   sidebar: 'Barre latérale',
   sections: 'Sections',
