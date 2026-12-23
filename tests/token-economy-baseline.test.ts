@@ -160,7 +160,7 @@ describe('response basket baseline', () => {
   });
 
   it('pins the full-preset basket totals', () => {
-    expect(baseline.engines.ts.basketTotals).toMatchObject({ tokens: 30864 });
+    expect(baseline.engines.ts.basketTotals).toMatchObject({ tokens: 30863 });
     expect(baseline.engines.rust.basketTotals).toMatchObject({ tokens: 26343 });
   });
 });
@@ -169,9 +169,9 @@ describe('TOON findings', () => {
   it('pins TS TOON raw vs comparable totals and lossless decode', () => {
     const ts = baseline.engines.ts.formats.toon;
     expect(ts).toMatchObject({
-      jsonTotalTokens: 9435,
+      jsonTotalTokens: 9438,
       toonTotalTokens: 7113,
-      comparableJsonTotalTokens: 9357,
+      comparableJsonTotalTokens: 9360,
       reducedCount: 9,
       worseCount: 2,
       netReducedCount: 7,
@@ -311,9 +311,9 @@ describe('compact / auto wire-format baseline', () => {
     expect(compact.supported).toBe(true);
     expect(compact.rows).toHaveLength(15);
     expect(compact).toMatchObject({
-      jsonTotalTokens: 20628,
-      compactTotalTokens: 17259,
-      autoTotalTokens: 17221,
+      jsonTotalTokens: 20626,
+      compactTotalTokens: 17257,
+      autoTotalTokens: 17220,
     });
     expect(compact.compactDeltaPct).toBeLessThan(0);
     expect(compact.autoDeltaPct).toBeLessThan(compact.compactDeltaPct);
@@ -533,7 +533,7 @@ describe('generated markdown', () => {
     expect(markdown).toContain('## Determinism and cache prefix');
     expect(markdown).toContain('## Response budgets (env=900) and truncation markers');
     expect(markdown).toContain('inflationAdjusted=2');
-    expect(markdown).toContain('raw 9435 → 7113');
+    expect(markdown).toContain('raw 9438 → 7113');
     expect(markdown).toContain('values preserved=11/11');
     expect(markdown).toContain('env budget enforced=true; trimmable under budget=4/4');
     expect(markdown).toContain('env budget enforced=false; trimmable under budget=0/3');

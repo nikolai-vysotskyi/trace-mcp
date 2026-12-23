@@ -119,14 +119,15 @@ also flagged as a regression.
 ## Baseline
 
 Measured on `darwin-arm64`, Node `v22.22.2`, tokenizer
-`gpt-tokenizer/o200k_base`, product commit `c386c6dd`, fixture file count 46.
+`gpt-tokenizer/o200k_base`, measured tree `d9ff20a7` (product code
+`c386c6dd`), fixture file count 46.
 The tables below are rendered verbatim from `baseline.json` by `run.ts table`;
 the artifact also carries per-row chars/bytes, error notes and determinism
 rows.
 
 ### Token-economy measurements (token-economy-bench/v1)
 
-Commit: `8e1185ba` · node v22.22.2 · tokenizer `gpt-tokenizer/o200k_base` · fixture files: 46
+Commit: `d9ff20a7` · node v22.22.2 · tokenizer `gpt-tokenizer/o200k_base` · fixture files: 46
 
 #### Fixed surface (tools/list + initialize instructions)
 
@@ -177,8 +178,8 @@ Commit: `8e1185ba` · node v22.22.2 · tokenizer `gpt-tokenizer/o200k_base` · f
 | ts | navigation | nav:get_call_graph | get_call_graph | ok | 2068 | 7787 | 7787 |
 | ts | navigation | nav:get_change_impact | get_change_impact | ok | 3152 | 11691 | 11699 |
 | ts | navigation | nav:get_tests_for | get_tests_for | ok | 56 | 218 | 218 |
-| ts | context | context:get_feature_context | get_feature_context | ok | 1900 | 7163 | 7203 |
-| ts | context | context:get_task_context | get_task_context | ok | 1769 | 6724 | 6764 |
+| ts | context | context:get_feature_context | get_feature_context | ok | 1901 | 7166 | 7206 |
+| ts | context | context:get_task_context | get_task_context | ok | 1770 | 6723 | 6763 |
 | ts | context | context:get_context_bundle | get_context_bundle | ok | 196 | 647 | 647 |
 | ts | context | context:traverse_graph | traverse_graph | ok | 162 | 649 | 649 |
 | ts | quality | quality:check_quality_gates | check_quality_gates | ok | 120 | 425 | 427 |
@@ -192,10 +193,10 @@ Commit: `8e1185ba` · node v22.22.2 · tokenizer `gpt-tokenizer/o200k_base` · f
 | ts | analysis | analysis:get_coupling | get_coupling | ok | 1338 | 4160 | 4160 |
 | ts | analysis | analysis:get_pagerank | get_pagerank | ok | 1326 | 3930 | 3930 |
 | ts | memory | memory:remember_decision | remember_decision | ok | 16 | 51 | 51 |
-| ts | memory | memory:query_decisions | query_decisions | ok | 235 | 748 | 748 |
+| ts | memory | memory:query_decisions | query_decisions | ok | 234 | 748 | 748 |
 | ts | session | session:get_preset_info | get_preset_info | ok | 799 | 3395 | 3395 |
-| ts | session | session:get_index_health | get_index_health | ok | 1185 | 3225 | 3227 |
-| ts | total | ok=28/28 | | | 30864 | 114371 | |
+| ts | session | session:get_index_health | get_index_health | ok | 1183 | 3225 | 3227 |
+| ts | total | ok=28/28 | | | 30863 | 114373 | |
 | rust | search | search:signToken | search | ok | 219 | 762 | 762 |
 | rust | search | search:AuthService | search | ok | 677 | 2520 | 2520 |
 | rust | search | search:search_text | search_text | ok | 2002 | 6831 | 6833 |
@@ -207,7 +208,7 @@ Commit: `8e1185ba` · node v22.22.2 · tokenizer `gpt-tokenizer/o200k_base` · f
 | rust | navigation | nav:get_change_impact | get_change_impact | ok | 2741 | 10221 | 10229 |
 | rust | navigation | nav:get_tests_for | get_tests_for | ok | 116 | 482 | 482 |
 | rust | context | context:get_feature_context | get_feature_context | missing | 0 | 0 | 0 |
-| rust | context | context:get_task_context | get_task_context | ok | 828 | 3066 | 3066 |
+| rust | context | context:get_task_context | get_task_context | ok | 828 | 3067 | 3067 |
 | rust | context | context:get_context_bundle | get_context_bundle | ok | 194 | 643 | 643 |
 | rust | context | context:traverse_graph | traverse_graph | ok | 128 | 464 | 464 |
 | rust | quality | quality:check_quality_gates | check_quality_gates | ok | 127 | 458 | 460 |
@@ -224,7 +225,7 @@ Commit: `8e1185ba` · node v22.22.2 · tokenizer `gpt-tokenizer/o200k_base` · f
 | rust | memory | memory:query_decisions | query_decisions | ok | 203 | 638 | 638 |
 | rust | session | session:get_preset_info | get_preset_info | unsupported | 29 | 123 | 123 |
 | rust | session | session:get_index_health | get_index_health | ok | 244 | 823 | 825 |
-| rust | total | ok=26/28 | | | 26343 | 97079 | |
+| rust | total | ok=26/28 | | | 26343 | 97080 | |
 
 #### TOON vs JSON
 
@@ -232,7 +233,7 @@ Commit: `8e1185ba` · node v22.22.2 · tokenizer `gpt-tokenizer/o200k_base` · f
 | --- | --- | ---: | ---: | ---: | --- | ---: | ---: | --- | --- | --- | --- | --- |
 | ts | search | 204 | 153 | -25 | reduced | 134 | 14.18 | worse | _hints | true | true | true |
 | ts | get_outline | 654 | 519 | -20.64 | reduced | 654 | -20.64 | reduced | - | true | true | true |
-| ts | get_feature_context | 1898 | 1684 | -11.28 | reduced | 1898 | -11.28 | reduced | - | true | true | true |
+| ts | get_feature_context | 1901 | 1684 | -11.42 | reduced | 1901 | -11.42 | reduced | - | true | true | true |
 | ts | get_untested_symbols | 3448 | 2622 | -23.96 | reduced | 3448 | -23.96 | reduced | - | true | true | false |
 | ts | get_coupling | 1338 | 829 | -38.04 | reduced | 1336 | -37.95 | reduced | data | true | true | false |
 | ts | get_pagerank | 1326 | 842 | -36.5 | reduced | 1323 | -36.36 | reduced | data | true | true | false |
@@ -253,7 +254,7 @@ Commit: `8e1185ba` · node v22.22.2 · tokenizer `gpt-tokenizer/o200k_base` · f
 | rust | get_git_churn | 130 | 130 | 0 | no_effect | 130 | 0 | no_effect | - | - | - | - |
 | rust | get_risk_hotspots | 265 | 265 | 0 | no_effect | 265 | 0 | no_effect | - | - | - | - |
 
-- ts: raw 9435 → 7113 (-24.61%); comparable 9357 → 7113 (-23.98%); reduced=9, netReduced=7, worse=2, netWorse=4, inflationAdjusted=2, noEffect=0, error=0, missing=0; decode ok=11/11, values preserved=11/11
+- ts: raw 9438 → 7113 (-24.63%); comparable 9360 → 7113 (-24.01%); reduced=9, netReduced=7, worse=2, netWorse=4, inflationAdjusted=2, noEffect=0, error=0, missing=0; decode ok=11/11, values preserved=11/11
 - rust: raw 7664 → 7405 (-3.38%); comparable 7584 → 7405 (-2.36%); reduced=2, netReduced=1, worse=0, netWorse=1, inflationAdjusted=1, noEffect=8, error=0, missing=1; decode ok=2/2, values preserved=2/2
 
 #### Compact wire format vs JSON (TS only)
@@ -264,8 +265,8 @@ Commit: `8e1185ba` · node v22.22.2 · tokenizer `gpt-tokenizer/o200k_base` · f
 | ts | get_outline | 654 | 503 | -23.09 | wrapped | 503 | -23.09 | wrapped |
 | ts | get_symbol | 270 | 279 | 3.33 | wrapped | 270 | 0 | json |
 | ts | find_usages | 2787 | 2375 | -14.78 | wrapped | 2375 | -14.78 | wrapped |
-| ts | get_feature_context | 1900 | 1909 | 0.47 | wrapped | 1901 | 0.05 | json |
-| ts | get_task_context | 1770 | 1752 | -1.02 | wrapped | 1770 | 0 | json |
+| ts | get_feature_context | 1900 | 1907 | 0.37 | wrapped | 1900 | 0 | json |
+| ts | get_task_context | 1768 | 1752 | -0.9 | wrapped | 1770 | 0.11 | json |
 | ts | get_context_bundle | 196 | 205 | 4.59 | wrapped | 196 | 0 | json |
 | ts | get_coupling | 1338 | 847 | -36.7 | wrapped | 847 | -36.7 | wrapped |
 | ts | get_pagerank | 1326 | 862 | -34.99 | wrapped | 862 | -34.99 | wrapped |
@@ -275,13 +276,13 @@ Commit: `8e1185ba` · node v22.22.2 · tokenizer `gpt-tokenizer/o200k_base` · f
 | ts | get_project_health | 982 | 718 | -26.88 | wrapped | 718 | -26.88 | wrapped |
 | ts | self_audit | 1986 | 1550 | -21.95 | wrapped | 1550 | -21.95 | wrapped |
 | ts | check_quality_gates | 120 | 130 | 8.33 | wrapped | 120 | 0 | json |
-- ts: json 20628 → compact 17259 (-16.33%); auto 17221 (-16.52%)
+- ts: json 20626 → compact 17257 (-16.33%); auto 17220 (-16.51%)
 
 #### Determinism and cache prefix
 
 - basket rows compared across fresh sessions: 56; exact text equal: 49; normalized token counts identical: true; normalized equal: true
 - raw-text volatile tools (normalization expected): get_feature_context, get_index_health, get_task_context, query_decisions
-- raw token drift: volatile tools get_feature_context, get_index_health, get_task_context, query_decisions; max raw token delta 3
+- raw token drift: volatile tools get_feature_context, get_index_health, get_task_context, query_decisions; max raw token delta 2
 - ts: tools/list identical=true; instructions identical=true; tool order stable=true; presets out of full order: none
 - rust: tools/list identical=true; instructions identical=true; tool order stable=true; presets out of full order: none
 
@@ -294,7 +295,7 @@ Commit: `8e1185ba` · node v22.22.2 · tokenizer `gpt-tokenizer/o200k_base` · f
 | --- | --- | --- | ---: | --- | ---: | --- | --- | ---: | ---: |
 | ts | get_untested_symbols | ok | 578 | true | 0 | true | true | 1 | 1 |
 | ts | find_usages | ok | 704 | true | 0 | true | true | 1 | 1 |
-| ts | get_feature_context | ok | 701 | true | 0 | true | true | 1 | 1 |
+| ts | get_feature_context | ok | 702 | true | 0 | true | true | 1 | 1 |
 | ts | get_dead_code | ok | 769 | true | 0 | true | true | 4 | 1 |
 | ts | detect_antipatterns | ok | 976 | false | 8.44 | false | false | 1 | 1 |
 | rust | get_untested_symbols | ok | 3556 | false | 295.11 | false | false | 0 | 0 |
@@ -309,7 +310,7 @@ Commit: `8e1185ba` · node v22.22.2 · tokenizer `gpt-tokenizer/o200k_base` · f
 | ts | change_impact_cap | get_change_impact | 3181 | true | truncated=true dependents=25 |
 | ts | traverse_budget | traverse_graph | 379 | true | truncated_by_budget=true truncated_by_nodes=false truncated_by_depth=false |
 | ts | traverse_nodes | traverse_graph | 269 | true | truncated_by_budget=false truncated_by_nodes=true truncated_by_depth=false |
-| ts | get_task_context_budget | get_task_context | 949 | true | tokens=949 truncated=true |
+| ts | get_task_context_budget | get_task_context | 948 | true | tokens=948 truncated=true |
 | ts | get_context_bundle_budget | get_context_bundle | 196 | true | tokens=196 truncated=false |
 | rust | find_usages_limit | find_usages | 556 | true | truncated={"returned":5,"of":33} |
 | rust | change_impact_cap | get_change_impact | 2741 | true | truncated=true dependents=25 |
@@ -345,13 +346,13 @@ threshold checks allow for that drift. All other table values are byte-stable.
 
 ### Response basket (full preset, 28 cases)
 
-- TS **28/28 ok, 30,864 tokens**; Rust **26/28 ok, 26,343 tokens**. The two
+- TS **28/28 ok, 30,863 tokens**; Rust **26/28 ok, 26,343 tokens**. The two
   gaps are Rust `get_feature_context` (tool not advertised → `missing`) and
   Rust `get_preset_info` (advertised, returns a 29-token `unsupported` error).
 - Largest TS payloads: `get_untested_symbols` 3,448 · `get_change_impact`
   3,152 · `find_usages` 2,757 · `get_dead_code` 2,731 · `get_call_graph`
   2,068 · `search_text` 2,059 · `self_audit` 1,986 · `get_feature_context`
-  1,900 · `get_task_context` 1,769 · `get_coupling` 1,338 · `get_pagerank`
+  1,901 · `get_task_context` 1,770 · `get_coupling` 1,338 · `get_pagerank`
   1,326.
 - Largest Rust payloads: `get_untested_symbols` 3,556 · `get_dead_code` 2,916
   · `find_usages` 2,813 · `get_change_impact` 2,741 · `search_text` 2,002 ·
@@ -362,10 +363,10 @@ threshold checks allow for that drift. All other table values are byte-stable.
 
 ### TOON: raw savings vs comparable savings
 
-Raw totals look like TS **9,435 → 7,113 (-24.61%)** and Rust **7,664 → 7,405
+Raw totals look like TS **9,438 → 7,113 (-24.63%)** and Rust **7,664 → 7,405
 (-3.38%)**. Those numbers are real for "same call with `output_format=toon`",
 but part of the TS saving comes from dropping payload keys (TS comparable
-baseline: 9,357 → 7,113, **-23.98%**):
+baseline: 9,360 → 7,113, **-24.01%**):
 
 - **Inflated claim #1 — `search` drops `_hints` (both engines).** TS 204 → 153
   raw (-25.00%), but JSON without `_hints` is 134 tokens, so TOON is
@@ -381,7 +382,7 @@ baseline: 9,357 → 7,113, **-23.98%**):
   -36.5%), `get_untested_symbols` **-23.96%** (3,448 → 2,622, lossless),
   `get_risk_hotspots` **-35.47%** (234 → 151), `get_complexity_report`
   **-21.24%** (113 → 89), `get_outline` **-20.64%** (654 → 519),
-  `get_feature_context` **-11.28%** (1,898 → 1,684).
+  `get_feature_context` **-11.42%** (1,901 → 1,684).
 - **Structural reshaping**: `get_coupling`, `get_pagerank` and
   `get_refactor_candidates` encode a bare array and drop the `data` key.
   `get_outline` and `get_feature_context` materialize optional columns as
@@ -407,13 +408,13 @@ baseline: 9,357 → 7,113, **-23.98%**):
 
 ### Compact / auto wire format (TS only)
 
-- Across 15 tools: JSON 20,628 → compact **17,259 (-16.33%)**; `auto`
-  **17,221 (-16.52%)**, beating always-compact because it falls back to JSON
+- Across 15 tools: JSON 20,626 → compact **17,257 (-16.33%)**; `auto`
+  **17,220 (-16.51%)**, beating always-compact because it falls back to JSON
   when compact would grow a response.
 - Compact grows 6 tools: `check_quality_gates` 120 → 130 (+8.33%),
   `search` 204 → 214 (+4.90%), `get_context_bundle` 196 → 205 (+4.59%),
   `get_symbol` 270 → 279 (+3.33%), `detect_antipatterns` 916 → 926 (+1.09%),
-  `get_feature_context` ~1,900 → ~1,909 (+~0.5%). `auto` wrapped none of them.
+  `get_feature_context` 1,900 → 1,907 (+0.37%). `auto` wrapped none of them.
 - Biggest wins: `get_coupling` -36.70%, `get_pagerank` -34.99%,
   `get_project_health` -26.88%, `get_untested_symbols` -23.20%,
   `get_outline` -23.09%, `self_audit` -21.95%, `find_usages` -14.78%,
@@ -433,13 +434,13 @@ baseline: 9,357 → 7,113, **-23.98%**):
   are `get_feature_context`, `get_task_context` (float ranking noise),
   `query_decisions` (`created_at`/`updated_at`) and `get_index_health`
   (`startedAt`/`completedAt` epoch ms). Raw drift stayed ≤ 3 tokens (baseline
-  artifact records 3; threshold allows 8).
+  artifact records 2; threshold allows 8).
 
 ### Budgets and truncation
 
 - **TS env budget** (`TRACE_MCP_RESPONSE_TOKEN_BUDGET=900`): trimmable rows are
   enforced 4/4 — `get_untested_symbols` 578, `find_usages` 704,
-  `get_feature_context` 701, `get_dead_code` 769 — all with `truncated`,
+  `get_feature_context` 702, `get_dead_code` 769 — all with `truncated`,
   `continuation` and a budget warning. **Outlier**: `detect_antipatterns`
   returns **976 tokens (+8.44%)**, no `truncated`, no `continuation`; its
   `_warnings` entry says the response is over 900 and even says "Result was
