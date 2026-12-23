@@ -153,6 +153,7 @@ fn rebuild_fts(conn: &Connection) -> Result<RepairResult> {
         });
     }
     let temp_store = schema::TempStoreFileGuard::activate(conn)?;
+    schema::record_fts_rebuild_temp_store(conn);
     let affected = run_in_tx(conn, |conn| {
         if table_exists(conn, "symbols_fts")? {
             conn.execute_batch("DROP TABLE symbols_fts")
@@ -267,9 +268,15 @@ mod tests {
                  VALUES (1, 'a.ts::f#function', 'f', 'function', 0, 1);",
             )
             .unwrap();
+        schema::LAST_FTS_REBUILD_TEMP_STORE.with(|slot| slot.set(None));
         let rebuilt = repair_index(store.connection(), RepairMode::RebuildFts).unwrap();
         assert!(rebuilt.ok);
         assert_eq!(rebuilt.affected, 1);
+        assert_eq!(
+            schema::LAST_FTS_REBUILD_TEMP_STORE.with(|slot| slot.get()),
+            Some(1),
+            "repair rebuild must run with FILE temp_store"
+        );
         let mode: i64 = store
             .connection()
             .query_row("PRAGMA temp_store", [], |r| r.get(0))
