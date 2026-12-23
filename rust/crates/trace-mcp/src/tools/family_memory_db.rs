@@ -1336,7 +1336,13 @@ impl DecisionDb {
 
     pub fn open() -> Result<Self> {
         let path = data_path("decisions.db");
-        let conn = open_sqlite(&path, true)?;
+        Self::open_at(&path)
+    }
+
+    /// Open (or create) a `decisions.db` at an explicit path — the HTTP
+    /// daemon's `data_dir` can differ from the process-env `data_dir()`.
+    pub fn open_at(path: &Path) -> Result<Self> {
+        let conn = open_sqlite(path, true)?;
         Self::pre_migrate(&conn)
             .map_err(|e| TraceError::Db(format!("decisions pre-migrate failed: {e}")))?;
         conn.execute_batch(DECISIONS_DDL)
