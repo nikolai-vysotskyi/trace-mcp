@@ -1,16 +1,38 @@
 import { describe, expect, it } from 'vitest';
 import { buildSearchCacheKey } from '../search-cache.js';
 
-describe('search cache key normalization', () => {
-  it('treats whitespace/case variants of the same FTS query as one key', () => {
-    const a = buildSearchCacheKey({
-      query: 'User  Controller ',
+describe('search cache key — raw query safety', () => {
+  it('keeps formatting/case variants separate because scoring reads the raw query', () => {
+    // `computeIdentityScore` does not trim or collapse whitespace, so a cached
+    // result for `AuthService` must not serve a search for ` AuthService ` or
+    // `Auth   Service`.
+    const concise = buildSearchCacheKey({
+      query: 'AuthService',
       limit: 10,
       offset: 0,
       mode: 'fts',
     });
-    const b = buildSearchCacheKey({ query: 'user controller', limit: 10, offset: 0, mode: 'fts' });
-    expect(a).toBe(b);
+    const spaced = buildSearchCacheKey({
+      query: ' AuthService ',
+      limit: 10,
+      offset: 0,
+      mode: 'fts',
+    });
+    const widened = buildSearchCacheKey({
+      query: 'Auth   Service',
+      limit: 10,
+      offset: 0,
+      mode: 'fts',
+    });
+    expect(new Set([concise, spaced, widened]).size).toBe(3);
+  });
+
+  it('separates module-body guard case variants', () => {
+    // `queryWantsModuleBodies` checks for lowercase `__module__`; `__MODULE__`
+    // takes the normal filtering path and must not reuse its cached result.
+    const lower = buildSearchCacheKey({ query: '__module__', limit: 10, offset: 0, mode: 'fts' });
+    const upper = buildSearchCacheKey({ query: '__MODULE__', limit: 10, offset: 0, mode: 'fts' });
+    expect(lower).not.toBe(upper);
   });
 
   it('still separates genuinely different queries', () => {
@@ -33,7 +55,7 @@ describe('search cache key normalization', () => {
       mode: 'fts',
     });
     const b = buildSearchCacheKey({
-      query: 'user',
+      query: 'User',
       filters: { kind: 'function', language: 'python' },
       limit: 10,
       offset: 0,
@@ -41,7 +63,7 @@ describe('search cache key normalization', () => {
     });
     expect(a).toBe(b);
     const c = buildSearchCacheKey({
-      query: 'user',
+      query: 'User',
       filters: { kind: 'class', language: 'python' },
       limit: 10,
       offset: 0,

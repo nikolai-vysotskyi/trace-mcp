@@ -8,9 +8,8 @@
  *   2. query routing accuracy — old extension regex vs known-extensions path check
  *   3. confidence calibration — legacy formula vs computeRetrievalConfidence
  *   4. rerank evidence — old `[kind, fqn, name]` docs vs buildRerankDocumentText
- *   5. cache key normalization — raw JSON vs normalized whitespace/case key
- *   6. embedding dedupe — per-symbol vs per-unique-text provider requests/tokens
- *   7. graph completion — flat 0.5/uncapped vs edge-weighted/limited output
+ *   5. embedding dedupe — per-symbol vs per-unique-text provider requests/tokens
+ *   6. graph completion — flat 0.5/uncapped vs edge-weighted/limited output
  *
  * The test logs a JSON report and asserts each improvement holds. Thresholds
  * are set well below the measured numbers so fixture tweaks don't flake.
@@ -30,7 +29,6 @@ import {
   type ConfidenceInput,
 } from '../../scoring/retrieval-confidence.js';
 import { meanReciprocalRank, ndcgAtK, recallAtK } from '../../scoring/retrieval-metrics.js';
-import { buildSearchCacheKey } from '../../scoring/search-cache.js';
 import { estimateTokens } from '../../utils/token-counter.js';
 import { searchFtsExpanded } from '../expanded-fts.js';
 import { GraphCompletionRetriever } from '../retrievers/graph-completion-retriever.js';
@@ -401,31 +399,7 @@ describe('quality eval — before/after deltas', () => {
       improvedMrr: Number(meanReciprocalRank(improvedRanked, relevantNames).toFixed(3)),
     };
 
-    // ── 5. Cache key normalization ───────────────────────────────────────
-    const cacheQueries = [
-      'User Controller',
-      ' user  controller ',
-      'USER CONTROLLER',
-      'auth service',
-      'Auth  Service',
-      'auth service ',
-    ];
-    const legacyCacheKeys = new Set(
-      cacheQueries.map((q) => JSON.stringify({ q, f: {}, l: 10, o: 0, m: 'fts' })),
-    );
-    const improvedCacheKeys = new Set(
-      cacheQueries.map((q) =>
-        buildSearchCacheKey({ query: q, filters: {}, limit: 10, offset: 0, mode: 'fts' }),
-      ),
-    );
-    const cacheEval = {
-      baselineEntries: legacyCacheKeys.size,
-      improvedEntries: improvedCacheKeys.size,
-      baselineHits: cacheQueries.length - legacyCacheKeys.size,
-      improvedHits: cacheQueries.length - improvedCacheKeys.size,
-    };
-
-    // ── 6. Embedding text dedupe (requests + estimated tokens) ───────────
+    // ── 5. Embedding text dedupe (requests + estimated tokens) ───────────
     const embedStore = makeStore();
     const embedFile = embedStore.insertFile('src/embed.ts', 'typescript', 'h1', 800);
     const embedDefs: Array<{
@@ -498,7 +472,7 @@ describe('quality eval — before/after deltas', () => {
       improvedTokens: improvedEmbedTokens,
     };
 
-    // ── 7. Graph completion: edge weighting + limit cap ──────────────────
+    // ── 6. Graph completion: edge weighting + limit cap ──────────────────
     const graphStore = makeStore();
     const graphFile = graphStore.insertFile('src/graph.ts', 'typescript', 'h1', 1200);
     graphStore.ensureEdgeType('calls', 'core', 'Call edge');
@@ -603,7 +577,6 @@ describe('quality eval — before/after deltas', () => {
       routing: { baselineAccuracy: routingBaseline, improvedAccuracy: routingImproved },
       confidence: confidenceEval,
       rerankEvidence: rerankEval,
-      cache: cacheEval,
       embeddingDedupe: embeddingEval,
       graphEdgeWeighting: graphEdgeEval,
       graphLimit: graphLimitEval,
@@ -623,9 +596,6 @@ describe('quality eval — before/after deltas', () => {
 
     expect(rerankEval.improvedNdcg).toBeGreaterThan(rerankEval.baselineNdcg);
     expect(rerankEval.improvedMrr).toBeGreaterThan(rerankEval.baselineMrr);
-
-    expect(cacheEval.improvedEntries).toBeLessThan(cacheEval.baselineEntries);
-    expect(cacheEval.improvedHits).toBeGreaterThan(cacheEval.baselineHits);
 
     expect(embeddingEval.embeddedSymbols).toBe(12);
     expect(embeddingEval.improvedRequests).toBeLessThan(embeddingEval.baselineRequests);
