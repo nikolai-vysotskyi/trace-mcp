@@ -430,6 +430,19 @@ fn decision_tags(row: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// ISO datetime → date-only (`YYYY-MM-DD`) for compact prompt-facing
+/// projections; shorter timestamps save tokens and the time-of-day carries
+/// no decision meaning. Non-ISO values pass through unchanged.
+fn short_date(s: &str) -> String {
+    if s.len() > 10 && s.as_bytes().get(4) == Some(&b'-') && s.as_bytes().get(7) == Some(&b'-') {
+        s.get(..10)
+            .map(str::to_string)
+            .unwrap_or_else(|| s.to_string())
+    } else {
+        s.to_string()
+    }
+}
+
 fn compact_decision(d: &Value) -> Value {
     let mut m = Map::new();
     m.insert("id".into(), d.get("id").cloned().unwrap_or(Value::Null));
@@ -438,10 +451,26 @@ fn compact_decision(d: &Value) -> Value {
         d.get("title").cloned().unwrap_or(Value::Null),
     );
     m.insert("type".into(), d.get("type").cloned().unwrap_or(Value::Null));
-    m.insert(
-        "when".into(),
-        d.get("valid_from").cloned().unwrap_or(Value::Null),
-    );
+    let when = match d.get("valid_from") {
+        Some(Value::String(s)) => json!(short_date(s)),
+        other => other.cloned().unwrap_or(Value::Null),
+    };
+    m.insert("when".into(), when);
+    // Provenance where it matters: only sub-review-threshold confidence
+    // (< 0.75, the remember_decision pending threshold) is surfaced;
+    // trusted rows pay nothing for it.
+    if let Some(confidence) = d.get("confidence").and_then(Value::as_f64) {
+        if confidence < 0.75 {
+            m.insert("confidence".into(), json!(confidence));
+        }
+    }
+    if let Some(source) = d
+        .get("source")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty() && *s != "manual")
+    {
+        m.insert("source".into(), json!(source));
+    }
     if let Some(symbol) = d
         .get("symbol_id")
         .and_then(Value::as_str)
@@ -455,6 +484,18 @@ fn compact_decision(d: &Value) -> Value {
         .filter(|s| !s.is_empty())
     {
         m.insert("file".into(), json!(file));
+    }
+    if let Some(dup_ids) = d
+        .get("dup_ids")
+        .filter(|v| v.as_array().map(|a| !a.is_empty()).unwrap_or(false))
+    {
+        m.insert("dup_ids".into(), dup_ids.clone());
+    }
+    if d.get("stale").and_then(Value::as_bool) == Some(true) {
+        m.insert("stale".into(), json!(true));
+        if let Some(verification) = d.get("verification").and_then(Value::as_str) {
+            m.insert("verification".into(), json!(verification));
+        }
     }
     Value::Object(m)
 }
@@ -518,12 +559,16 @@ fn decision_index_entry(row: &Value) -> Value {
         row.get("type").cloned().unwrap_or(Value::Null),
     );
     m.insert("summary".into(), json!(summary));
+    if let Some(valid_from) = row.get("valid_from").and_then(Value::as_str) {
+        if !valid_from.is_empty() {
+            m.insert("valid_from".into(), json!(short_date(valid_from)));
+        }
+    }
     for (key, out_key) in [
         ("symbol_id", "symbol_id"),
         ("file_path", "file_path"),
         ("service_name", "service_name"),
         ("review_status", "review_status"),
-        ("valid_from", "valid_from"),
         ("verification", "verification"),
     ] {
         if let Some(v) = row.get(key).filter(|v| !v.is_null()) {
@@ -541,7 +586,330 @@ fn decision_index_entry(row: &Value) -> Value {
     if row.get("stale").and_then(Value::as_bool) == Some(true) {
         m.insert("stale".into(), json!(true));
     }
+    if let Some(confidence) = row.get("confidence").and_then(Value::as_f64) {
+        if confidence < 0.75 {
+            m.insert("confidence".into(), json!(confidence));
+        }
+    }
+    if let Some(dup_ids) = row
+        .get("dup_ids")
+        .filter(|v| v.as_array().map(|a| !a.is_empty()).unwrap_or(false))
+    {
+        m.insert("dup_ids".into(), dup_ids.clone());
+    }
     Value::Object(m)
+}
+
+// ── Near-duplicate merging + quality signals ───────────────────────────────
+//
+// Output-side only: storage and supersession semantics are untouched. Rows
+// that restate the same decision (normalized title, same type and anchor,
+// overlapping content) are merged into the strongest representative —
+// manual/approved first, then confidence, then recency — with the merged
+// ids preserved in `dup_ids` so nothing is silently lost.
+
+type TokenSet = std::collections::HashSet<String>;
+
+/// Token separator: anything that is not alphanumeric, except `+`/`#`,
+/// which are kept inside tokens so `C++` and `C#` stay distinct.
+fn is_token_separator(c: char) -> bool {
+    !(c.is_alphanumeric() || c == '+' || c == '#')
+}
+
+/// Lowercased tokens of length ≥ 2 (single digits kept) — content overlap.
+fn token_set(s: &str) -> TokenSet {
+    s.to_lowercase()
+        .split(is_token_separator)
+        .filter(|t| {
+            t.chars().count() >= 2
+                || t.chars()
+                    .next()
+                    .map(|c| c.is_ascii_digit())
+                    .unwrap_or(false)
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+/// Title tokens keep single characters: dropping them would collide
+/// distinct titles (`Plan A …` ≡ `Plan B …`, `Use C++` ≡ `Use C#`).
+fn title_token_set(s: &str) -> TokenSet {
+    s.to_lowercase()
+        .split(is_token_separator)
+        .filter(|t| !t.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn jaccard(a: &TokenSet, b: &TokenSet) -> f64 {
+    if a.is_empty() && b.is_empty() {
+        return 1.0;
+    }
+    let inter = a.intersection(b).count() as f64;
+    let union = a.union(b).count() as f64;
+    if union == 0.0 {
+        0.0
+    } else {
+        inter / union
+    }
+}
+
+fn str_field<'a>(row: &'a Value, key: &str) -> &'a str {
+    row.get(key).and_then(Value::as_str).unwrap_or("")
+}
+
+/// Case/punctuation-insensitive title identity (token multiset as a key).
+fn normalized_title_key(s: &str) -> String {
+    let mut tokens: Vec<String> = title_token_set(s).into_iter().collect();
+    tokens.sort();
+    tokens.join(" ")
+}
+
+/// Active rows (`valid_until` unset) never merge with invalidated ones:
+/// a superseded historical row must not hide or replace its successor.
+fn decision_is_active(row: &Value) -> bool {
+    str_field(row, "valid_until").is_empty()
+}
+
+fn near_duplicate(a: &Value, b: &Value) -> bool {
+    if decision_is_active(a) != decision_is_active(b) {
+        return false;
+    }
+    let type_a = str_field(a, "type");
+    let type_b = str_field(b, "type");
+    if !type_a.is_empty() && !type_b.is_empty() && type_a != type_b {
+        return false;
+    }
+    let sym_a = str_field(a, "symbol_id");
+    let sym_b = str_field(b, "symbol_id");
+    let file_a = str_field(a, "file_path");
+    let file_b = str_field(b, "file_path");
+    if (!sym_a.is_empty() && !sym_b.is_empty() && sym_a != sym_b)
+        || (!file_a.is_empty() && !file_b.is_empty() && file_a != file_b)
+    {
+        return false;
+    }
+    let anchored = (!sym_a.is_empty() && sym_a == sym_b)
+        || (!file_a.is_empty() && file_a == file_b)
+        || (sym_a.is_empty() && sym_b.is_empty() && file_a.is_empty() && file_b.is_empty());
+    if !anchored {
+        return false;
+    }
+    let title_a = str_field(a, "title");
+    let title_b = str_field(b, "title");
+    let key_a = normalized_title_key(title_a);
+    let key_b = normalized_title_key(title_b);
+    // Empty keys (titles without any token characters) must not shortcut
+    // to equality — fall through to the content-overlap requirement.
+    if !key_a.is_empty() && key_a == key_b {
+        return true;
+    }
+    if jaccard(&title_token_set(title_a), &title_token_set(title_b)) < 0.85 {
+        return false;
+    }
+    let content_head =
+        |row: &Value| -> String { str_field(row, "content").chars().take(600).collect() };
+    jaccard(&token_set(&content_head(a)), &token_set(&content_head(b))) >= 0.5
+}
+
+fn rep_tier(row: &Value) -> u8 {
+    if str_field(row, "source") == "manual" || str_field(row, "review_status") == "approved" {
+        0
+    } else {
+        1
+    }
+}
+
+/// True when `candidate` is a stronger representative than `current`:
+/// active before invalidated, then manual/approved provenance, then
+/// confidence, then recency, then lowest id.
+fn is_better_rep(candidate: &Value, current: &Value) -> bool {
+    // bool cmp: true (active) sorts Greater and wins.
+    match decision_is_active(candidate).cmp(&decision_is_active(current)) {
+        std::cmp::Ordering::Greater => return true,
+        std::cmp::Ordering::Less => return false,
+        std::cmp::Ordering::Equal => {}
+    }
+    match rep_tier(candidate).cmp(&rep_tier(current)) {
+        std::cmp::Ordering::Less => return true,
+        std::cmp::Ordering::Greater => return false,
+        std::cmp::Ordering::Equal => {}
+    }
+    let conf = |r: &Value| r.get("confidence").and_then(Value::as_f64).unwrap_or(1.0);
+    match conf(candidate).partial_cmp(&conf(current)) {
+        Some(std::cmp::Ordering::Greater) => return true,
+        Some(std::cmp::Ordering::Less) => return false,
+        _ => {}
+    }
+    match str_field(candidate, "valid_from").cmp(str_field(current, "valid_from")) {
+        std::cmp::Ordering::Greater => return true,
+        std::cmp::Ordering::Less => return false,
+        std::cmp::Ordering::Equal => {}
+    }
+    let id = |r: &Value| r.get("id").and_then(Value::as_i64).unwrap_or(i64::MAX);
+    id(candidate) < id(current)
+}
+
+fn collect_dup_ids(row: &Value, into: &mut Vec<i64>) {
+    if let Some(id) = row.get("id").and_then(Value::as_i64) {
+        into.push(id);
+    }
+    if let Some(dups) = row.get("dup_ids").and_then(Value::as_array) {
+        into.extend(dups.iter().filter_map(Value::as_i64));
+    }
+}
+
+/// Merge near-duplicate rows, keeping the first-seen position of each group
+/// (rows arrive relevance-ordered). Returns (merged rows, merged count).
+fn merge_near_duplicates(rows: Vec<Value>) -> (Vec<Value>, usize) {
+    let mut out: Vec<Value> = Vec::with_capacity(rows.len());
+    let mut merged = 0usize;
+    for row in rows {
+        let group = out.iter().position(|rep| near_duplicate(rep, &row));
+        match group {
+            None => out.push(row),
+            Some(idx) => {
+                merged += 1;
+                let mut dup_ids: Vec<i64> = Vec::new();
+                if is_better_rep(&row, &out[idx]) {
+                    let old_rep = std::mem::replace(&mut out[idx], row.clone());
+                    collect_dup_ids(&old_rep, &mut dup_ids);
+                    collect_dup_ids(&row, &mut dup_ids);
+                } else {
+                    collect_dup_ids(&row, &mut dup_ids);
+                    if let Some(existing) = out[idx].get("dup_ids").and_then(Value::as_array) {
+                        dup_ids.extend(existing.iter().filter_map(Value::as_i64));
+                    }
+                }
+                dup_ids.sort_unstable();
+                dup_ids.dedup();
+                // A representative never lists itself as its own duplicate.
+                if let Some(rep_id) = out[idx].get("id").and_then(Value::as_i64) {
+                    dup_ids.retain(|d| *d != rep_id);
+                }
+                if let Value::Object(map) = &mut out[idx] {
+                    if dup_ids.is_empty() {
+                        map.remove("dup_ids");
+                    } else {
+                        map.insert("dup_ids".into(), json!(dup_ids));
+                    }
+                }
+            }
+        }
+    }
+    (out, merged)
+}
+
+fn format_id_list(ids: &[i64]) -> String {
+    let shown: Vec<String> = ids.iter().take(5).map(|i| i.to_string()).collect();
+    let mut text = shown.join(", ");
+    if ids.len() > 5 {
+        text.push_str(",…");
+    }
+    text
+}
+
+/// Quality signals over a displayed decision set. Emits only non-zero
+/// categories plus one actionable recommendation per category; `None` when
+/// the set is clean so clean payloads pay zero tokens for this.
+type QualitySignals = (Value, Vec<String>);
+
+fn analyze_quality(rows: &[Value], duplicates_merged: usize) -> Option<QualitySignals> {
+    let signals_map = {
+        let mut stale_ids: Vec<i64> = Vec::new();
+        let mut low_conf_ids: Vec<i64> = Vec::new();
+        let mut dup_ids: Vec<i64> = Vec::new();
+        // (type, symbol_id) → normalized title → ids. Only symbol-anchored
+        // rows can contradict: a file-level anchor is shared by unrelated
+        // same-type decisions (logging policy + retry budget in one file),
+        // so it must never be reported as a conflict.
+        let mut by_symbol: HashMap<(String, String), HashMap<String, Vec<i64>>> = HashMap::new();
+        for row in rows {
+            let id = row.get("id").and_then(Value::as_i64);
+            if row.get("stale").and_then(Value::as_bool) == Some(true) {
+                if let Some(id) = id {
+                    stale_ids.push(id);
+                }
+            }
+            if let Some(confidence) = row.get("confidence").and_then(Value::as_f64) {
+                if confidence < 0.6 {
+                    if let Some(id) = id {
+                        low_conf_ids.push(id);
+                    }
+                }
+            }
+            if let Some(dups) = row.get("dup_ids").and_then(Value::as_array) {
+                dup_ids.extend(dups.iter().filter_map(Value::as_i64));
+            }
+            // compact_decision projections use the `symbol` key.
+            let symbol = {
+                let explicit = str_field(row, "symbol_id");
+                if explicit.is_empty() {
+                    str_field(row, "symbol")
+                } else {
+                    explicit
+                }
+            };
+            if !symbol.is_empty() {
+                if let Some(id) = id {
+                    by_symbol
+                        .entry((str_field(row, "type").to_string(), symbol.to_string()))
+                        .or_default()
+                        .entry(normalized_title_key(str_field(row, "title")))
+                        .or_default()
+                        .push(id);
+                }
+            }
+        }
+        let mut contradiction_groups: Vec<Vec<i64>> = by_symbol
+            .values()
+            .filter(|titles| titles.len() > 1)
+            .map(|titles| {
+                let mut ids: Vec<i64> = titles.values().flatten().copied().collect();
+                ids.sort_unstable();
+                ids
+            })
+            .collect();
+        contradiction_groups.sort();
+        (stale_ids, low_conf_ids, dup_ids, contradiction_groups)
+    };
+    let (stale_ids, low_conf_ids, dup_ids, contradiction_groups) = signals_map;
+
+    let mut signals = Map::new();
+    let mut recommendations: Vec<String> = Vec::new();
+    if duplicates_merged > 0 {
+        signals.insert("duplicates_merged".into(), json!(duplicates_merged));
+        recommendations.push(format!(
+            "Near-duplicates merged [{}]: invalidate the extras.",
+            format_id_list(&dup_ids)
+        ));
+    }
+    if !stale_ids.is_empty() {
+        signals.insert("stale".into(), json!(stale_ids.len()));
+        recommendations.push(format!(
+            "Stale [{}] (symbol_missing): get_decision, then invalidate if superseded.",
+            format_id_list(&stale_ids)
+        ));
+    }
+    if !contradiction_groups.is_empty() {
+        signals.insert("contradictions".into(), json!(contradiction_groups.len()));
+        recommendations.push(format!(
+            "Conflicting [{}] on same type+symbol: review, then invalidate superseded.",
+            format_id_list(&contradiction_groups[0])
+        ));
+    }
+    if !low_conf_ids.is_empty() {
+        signals.insert("low_confidence".into(), json!(low_conf_ids.len()));
+        recommendations.push(format!(
+            "Low-confidence [{}] (<0.60): approve or reject after review.",
+            format_id_list(&low_conf_ids)
+        ));
+    }
+    if signals.is_empty() {
+        None
+    } else {
+        Some((Value::Object(signals), recommendations))
+    }
 }
 
 fn branch_filter_for(root: &str, arg: Option<&str>) -> db::BranchFilter {
@@ -898,9 +1266,39 @@ fn tool_query_decisions(ctx: &ToolContext, args: &Args) -> Result<Value> {
         heat_half_life_days: None,
         heat_freshness_days: None,
     };
-    let mut rows = db.query_decisions(&query)?;
-    // Cluster membership annotations.
-    let ids: Vec<i64> = rows
+    let verify_requested = verify != Some(false) || verification.is_some();
+    let prepare = |row: Value| -> Option<Value> {
+        let decorated = if verify_requested {
+            decorate_verify(ctx, row)
+        } else {
+            row
+        };
+        if let Some(filter) = &verification {
+            let is_stale = decorated.get("stale").and_then(Value::as_bool) == Some(true);
+            let keep = match filter.as_str() {
+                "stale" => is_stale,
+                "ok" => !is_stale,
+                other => decorated.get("verification").and_then(Value::as_str) == Some(other),
+            };
+            if !keep {
+                return None;
+            }
+        }
+        Some(decorated)
+    };
+    // Callers asking for invalidated rows get the full history unmerged:
+    // collapsing a superseded row into its successor would hide exactly
+    // the rows they requested. Otherwise page until `limit` distinct
+    // representatives survive merging so duplicates never under-fill.
+    let (mut merged_rows, duplicates_merged) = if include_invalidated {
+        let rows = db.query_decisions(&query)?;
+        let prepared: Vec<Value> = rows.into_iter().filter_map(&prepare).collect();
+        (prepared, 0)
+    } else {
+        query_decisions_paged(&db, &query, limit, prepare)?
+    };
+    // Cluster membership annotations on the rendered representatives.
+    let ids: Vec<i64> = merged_rows
         .iter()
         .filter_map(|r| r.get("id").and_then(Value::as_i64))
         .collect();
@@ -916,7 +1314,7 @@ fn tool_query_decisions(ctx: &ToolContext, args: &Args) -> Result<Value> {
             cluster_ids.push(cluster_id);
         }
     }
-    for row in &mut rows {
+    for row in &mut merged_rows {
         if let Some(id) = row.get("id").and_then(Value::as_i64) {
             if let Some(list) = cluster_by_decision.get_mut(&id) {
                 list.sort_unstable();
@@ -937,31 +1335,16 @@ fn tool_query_decisions(ctx: &ToolContext, args: &Args) -> Result<Value> {
             clusters_summary.insert(cid, json!({"id": cid, "title": title}));
         }
     }
-    let verify_requested = verify != Some(false) || verification.is_some();
-    let mut verified: Vec<Value> = if verify_requested {
-        rows.into_iter().map(|r| decorate_verify(ctx, r)).collect()
-    } else {
-        rows
-    };
-    if let Some(filter) = &verification {
-        verified.retain(|r| {
-            let is_stale = r.get("stale").and_then(Value::as_bool) == Some(true);
-            match filter.as_str() {
-                "stale" => is_stale,
-                "ok" => !is_stale,
-                other => r.get("verification").and_then(Value::as_str) == Some(other),
-            }
-        });
-    }
-    let hit_ids: Vec<i64> = verified
+    let quality = analyze_quality(&merged_rows, duplicates_merged);
+    let hit_ids: Vec<i64> = merged_rows
         .iter()
         .filter_map(|r| r.get("id").and_then(Value::as_i64))
         .collect();
     let _ = db.record_hits(&hit_ids);
     let out_decisions: Vec<Value> = if index_only {
-        verified.iter().map(decision_index_entry).collect()
+        merged_rows.iter().map(decision_index_entry).collect()
     } else {
-        verified
+        merged_rows
     };
     let total_results = out_decisions.len();
     let stats = db.get_stats(Some(&root))?;
@@ -969,6 +1352,13 @@ fn tool_query_decisions(ctx: &ToolContext, args: &Args) -> Result<Value> {
     payload.insert("decisions".into(), Value::Array(out_decisions));
     payload.insert("total_results".into(), json!(total_results));
     payload.insert("store_stats".into(), stats);
+    if let Some((signals, recommendations)) = quality {
+        payload.insert("signals".into(), signals);
+        payload.insert(
+            "recommendations".into(),
+            Value::Array(recommendations.into_iter().map(Value::String).collect()),
+        );
+    }
     if index_only {
         payload.insert("index_only".into(), json!(true));
     }
@@ -1085,7 +1475,7 @@ fn render_export_markdown(rows: &[Value]) -> String {
         ));
         out.push(format!(
             "**Created:** {}  ",
-            d.get("created_at").and_then(Value::as_str).unwrap_or("")
+            short_date(d.get("created_at").and_then(Value::as_str).unwrap_or(""))
         ));
         if let Some(s) = d
             .get("service_name")
@@ -1115,6 +1505,11 @@ fn render_export_markdown(rows: &[Value]) -> String {
             .unwrap_or_default();
         if !tags.is_empty() {
             out.push(format!("**Tags:** {}  ", tags.join(", ")));
+        }
+        if let Some(confidence) = d.get("confidence").and_then(Value::as_f64) {
+            if confidence < 0.999 {
+                out.push(format!("**Confidence:** {confidence:.2}  "));
+            }
         }
         if let Some(u) = d
             .get("valid_until")
@@ -1704,6 +2099,106 @@ fn session_resume(root: &str, max_sessions: usize) -> Value {
     })
 }
 
+/// Fetch decision pages until `needed` distinct representatives survive
+/// `keep` + near-duplicate merging (or the store is exhausted). A single
+/// capped page would starve callers when duplicates cluster at the head
+/// of the pool: merging shrinks the page, and rows beyond it never load.
+fn fetch_distinct_decisions<F>(
+    db: &DecisionDb,
+    base: &DecisionQuery,
+    page_size: i64,
+    needed: usize,
+    keep: F,
+) -> Result<Vec<Value>>
+where
+    F: Fn(&Value) -> bool,
+{
+    let page_size = page_size.max(1);
+    let mut raw: Vec<Value> = Vec::new();
+    let mut offset: i64 = 0;
+    loop {
+        let mut page_query = base.clone();
+        page_query.limit = Some(page_size);
+        page_query.offset = Some(offset);
+        let page = db.query_decisions(&page_query)?;
+        if page.is_empty() {
+            break;
+        }
+        let exhausted = (page.len() as i64) < page_size;
+        raw.extend(page.into_iter().filter(|r| keep(r)));
+        let (mut reps, _) = merge_near_duplicates(raw.clone());
+        if reps.len() >= needed || exhausted {
+            reps.truncate(needed);
+            return Ok(reps);
+        }
+        offset += page_size;
+        if offset >= 5000 {
+            break;
+        }
+    }
+    let (mut reps, _) = merge_near_duplicates(raw);
+    reps.truncate(needed);
+    Ok(reps)
+}
+
+/// Run `query_decisions` in pages until `limit` rows survive `prepare`
+/// (verification decoration + optional verification filter) and
+/// near-duplicate merging, or the store is exhausted. Merging after a single
+/// SQL LIMIT would under-fill whenever duplicates cluster in the first page.
+fn query_decisions_paged<F>(
+    db: &DecisionDb,
+    base: &DecisionQuery,
+    limit: i64,
+    prepare: F,
+) -> Result<(Vec<Value>, usize)>
+where
+    F: Fn(Value) -> Option<Value>,
+{
+    let page_size = limit.max(1);
+    let cap = limit.max(1) as usize;
+    let mut raw: Vec<Value> = Vec::new();
+    let mut offset: i64 = 0;
+    loop {
+        let mut page_query = base.clone();
+        page_query.limit = Some(page_size);
+        page_query.offset = Some(offset);
+        let page = db.query_decisions(&page_query)?;
+        if page.is_empty() {
+            break;
+        }
+        let exhausted = (page.len() as i64) < page_size;
+        raw.extend(page.into_iter().filter_map(&prepare));
+        let (mut merged, _) = merge_near_duplicates(raw.clone());
+        if merged.len() >= cap || exhausted {
+            merged.truncate(cap);
+            let visible = rendered_dup_count(&merged);
+            return Ok((merged, visible));
+        }
+        offset += page_size;
+        if offset >= 5000 {
+            break;
+        }
+    }
+    let (mut merged, _) = merge_near_duplicates(raw);
+    merged.truncate(cap);
+    let visible = rendered_dup_count(&merged);
+    Ok((merged, visible))
+}
+
+/// Merged-row count actually visible on a rendered set: the sum of
+/// surviving representatives' `dup_ids` lengths. Counts merges whose
+/// representative was trimmed away are (correctly) not reported.
+fn rendered_dup_count(rows: &[Value]) -> usize {
+    rows.iter()
+        .map(|r| {
+            r.get("dup_ids")
+                .and_then(Value::as_array)
+                .map(|a| a.len())
+                .unwrap_or(0)
+        })
+        .sum()
+}
+
 fn tool_get_wake_up(ctx: &ToolContext, args: &Args) -> Result<Value> {
     let max_decisions = opt_i64(args, "max_decisions")?;
     if let Some(v) = max_decisions {
@@ -1753,22 +2248,47 @@ fn tool_get_wake_up(ctx: &ToolContext, args: &Args) -> Result<Value> {
     let mined_count = db.mined_session_count()?;
     let indexed_count = db.indexed_session_ids(Some(&root))?.len();
     if cache_split {
-        let conventions = db.query_decisions(&DecisionQuery {
-            project_root: Some(root.clone()),
-            r#type: Some("convention".into()),
-            limit: Some(5),
-            ..Default::default()
-        })?;
-        let architecture = db.query_decisions(&DecisionQuery {
-            project_root: Some(root.clone()),
-            r#type: Some("architecture_decision".into()),
-            limit: Some(5),
-            ..Default::default()
-        })?;
+        let conventions = fetch_distinct_decisions(
+            &db,
+            &DecisionQuery {
+                project_root: Some(root.clone()),
+                r#type: Some("convention".into()),
+                ..Default::default()
+            },
+            5,
+            5,
+            |_| true,
+        )?;
+        let architecture = fetch_distinct_decisions(
+            &db,
+            &DecisionQuery {
+                project_root: Some(root.clone()),
+                r#type: Some("architecture_decision".into()),
+                ..Default::default()
+            },
+            5,
+            5,
+            |_| true,
+        )?;
+        // Decorate before projecting so stale (symbol_missing) stable rows
+        // are flagged in the entries and counted by analyze_quality.
+        let conventions: Vec<Value> = conventions
+            .into_iter()
+            .map(|r| decorate_verify(ctx, r))
+            .collect();
+        let architecture: Vec<Value> = architecture
+            .into_iter()
+            .map(|r| decorate_verify(ctx, r))
+            .collect();
         let mut stable_ids: std::collections::HashSet<i64> = std::collections::HashSet::new();
         for d in conventions.iter().chain(architecture.iter()) {
             if let Some(id) = d.get("id").and_then(Value::as_i64) {
                 stable_ids.insert(id);
+            }
+            if let Some(dups) = d.get("dup_ids").and_then(Value::as_array) {
+                for dup in dups.iter().filter_map(Value::as_i64) {
+                    stable_ids.insert(dup);
+                }
             }
         }
         let mut conventions_entries: Vec<Value> =
@@ -1863,70 +2383,110 @@ fn tool_get_wake_up(ctx: &ToolContext, args: &Args) -> Result<Value> {
         let since_iso = db::iso_from_ms(now_ms() - 7 * 86_400_000);
         let mut in_progress_rows: Vec<Value> = Vec::new();
         for t in ["discovery", "tradeoff", "bug_root_cause"] {
-            let rows = db.query_decisions(&DecisionQuery {
-                project_root: Some(root.clone()),
-                r#type: Some(t.into()),
-                limit: Some(10),
-                ..Default::default()
-            })?;
-            for row in rows {
-                let valid_from = row.get("valid_from").and_then(Value::as_str).unwrap_or("");
-                if valid_from < since_iso.as_str() {
-                    continue;
-                }
-                if let Some(id) = row.get("id").and_then(Value::as_i64) {
-                    if stable_ids.contains(&id) {
-                        continue;
+            let rows = fetch_distinct_decisions(
+                &db,
+                &DecisionQuery {
+                    project_root: Some(root.clone()),
+                    r#type: Some(t.into()),
+                    ..Default::default()
+                },
+                10,
+                10,
+                |row| {
+                    let valid_from = row.get("valid_from").and_then(Value::as_str).unwrap_or("");
+                    if valid_from < since_iso.as_str() {
+                        return false;
                     }
-                    in_progress_rows.push(row);
-                }
-            }
+                    row.get("id")
+                        .and_then(Value::as_i64)
+                        .map(|id| !stable_ids.contains(&id))
+                        .unwrap_or(false)
+                },
+            )?;
+            in_progress_rows.extend(rows);
         }
         in_progress_rows.sort_by(|a, b| {
             let av = a.get("valid_from").and_then(Value::as_str).unwrap_or("");
             let bv = b.get("valid_from").and_then(Value::as_str).unwrap_or("");
             bv.cmp(av)
         });
-        in_progress_rows.truncate(5);
+        let (in_progress_rows, _) = merge_near_duplicates(in_progress_rows);
+        let in_progress_rows: Vec<Value> = in_progress_rows
+            .into_iter()
+            .take(5)
+            .map(|r| decorate_verify(ctx, r))
+            .collect();
         let mut dynamic_seen = stable_ids.clone();
         for row in &in_progress_rows {
             if let Some(id) = row.get("id").and_then(Value::as_i64) {
                 dynamic_seen.insert(id);
             }
+            if let Some(dups) = row.get("dup_ids").and_then(Value::as_array) {
+                for dup in dups.iter().filter_map(Value::as_i64) {
+                    dynamic_seen.insert(dup);
+                }
+            }
         }
         let in_progress: Vec<Value> = in_progress_rows.iter().map(compact_decision).collect();
         let recent_limit = max_decisions.unwrap_or(5) as usize;
         let pool_limit = (recent_limit + dynamic_seen.len()).max(recent_limit) as i64;
-        let recent_pool = db.query_decisions(&DecisionQuery {
-            project_root: Some(root.clone()),
-            limit: Some(pool_limit),
-            ..Default::default()
-        })?;
-        let recent_candidates: Vec<Value> = recent_pool
-            .into_iter()
-            .filter(|d| {
-                d.get("id")
+        let recent_merged_rows = fetch_distinct_decisions(
+            &db,
+            &DecisionQuery {
+                project_root: Some(root.clone()),
+                ..Default::default()
+            },
+            pool_limit,
+            recent_limit,
+            |d| {
+                let not_seen = d
+                    .get("id")
                     .and_then(Value::as_i64)
                     .map(|id| !dynamic_seen.contains(&id))
-                    .unwrap_or(true)
-            })
-            .filter(|d| verify_decision(ctx, d).is_none())
-            .take(recent_limit)
-            .collect();
+                    .unwrap_or(true);
+                not_seen && verify_decision(ctx, d).is_none()
+            },
+        )?;
+        let recent_candidates: Vec<Value> =
+            recent_merged_rows.into_iter().take(recent_limit).collect();
         let recent_decisions: Vec<Value> = recent_candidates.iter().map(compact_decision).collect();
+        // Signals live in `dynamic` (per-turn volatile); `stable` stays
+        // byte-stable for prompt caching. Clean sets emit nothing.
+        // Rows and the merged count come strictly from what is rendered:
+        // post-trim conventions (memo clears them), rendered architecture
+        // (suppressed by a memo), and the truncated dynamic lists.
+        let mut displayed: Vec<Value> = Vec::new();
+        displayed.extend(conventions.iter().take(conventions_entries.len()).cloned());
+        if memo.is_none() {
+            displayed.extend(architecture.iter().cloned());
+        }
+        displayed.extend(in_progress_rows.iter().cloned());
+        displayed.extend(recent_candidates.iter().cloned());
+        let rendered_merged = rendered_dup_count(&displayed);
+        let wake_quality = analyze_quality(&displayed, rendered_merged);
         let mut result = Map::new();
         result.insert("stable".into(), stable);
-        result.insert(
-            "dynamic".into(),
-            json!({"recent_decisions": recent_decisions, "in_progress": in_progress}),
-        );
+        let mut dynamic = json!({
+            "recent_decisions": recent_decisions,
+            "in_progress": in_progress,
+        });
+        if let Some((signals, recommendations)) = wake_quality {
+            if let Some(obj) = dynamic.as_object_mut() {
+                obj.insert("signals".into(), signals);
+                obj.insert(
+                    "recommendations".into(),
+                    Value::Array(recommendations.into_iter().map(Value::String).collect()),
+                );
+            }
+        }
+        result.insert("dynamic".into(), dynamic);
         result.insert("estimated_tokens".into(), json!(0));
         result.insert(
             "_cache_hint".into(),
             json!({
                 "inject_stable_into": "system_prompt",
                 "inject_dynamic_into": "user_message",
-                "rationale": "Stable content is provider-cacheable; dynamic content changes per-turn and must not bust the system-prompt cache.",
+                "rationale": "Stable is provider-cacheable; dynamic is per-turn.",
             }),
         );
         let len = serde_json::to_string(&Value::Object(result.clone()))
@@ -1938,16 +2498,17 @@ fn tool_get_wake_up(ctx: &ToolContext, args: &Args) -> Result<Value> {
 
     // Legacy flat shape.
     let max_dec = max_decisions.unwrap_or(10) as usize;
-    let recent_pool = db.query_decisions(&DecisionQuery {
-        project_root: Some(root.clone()),
-        limit: Some((max_dec * 2) as i64),
-        ..Default::default()
-    })?;
-    let recent_rows: Vec<Value> = recent_pool
-        .into_iter()
-        .filter(|d| verify_decision(ctx, d).is_none())
-        .take(max_dec)
-        .collect();
+    let recent_merged_rows = fetch_distinct_decisions(
+        &db,
+        &DecisionQuery {
+            project_root: Some(root.clone()),
+            ..Default::default()
+        },
+        (max_dec * 2) as i64,
+        max_dec,
+        |d| verify_decision(ctx, d).is_none(),
+    )?;
+    let recent_rows: Vec<Value> = recent_merged_rows.into_iter().take(max_dec).collect();
     let recent: Vec<Value> = recent_rows.iter().map(compact_decision).collect();
     let stats = db.get_stats(Some(&root))?;
     let mut result = Map::new();
@@ -1971,6 +2532,15 @@ fn tool_get_wake_up(ctx: &ToolContext, args: &Args) -> Result<Value> {
             "by_type": stats.get("by_type"),
         }),
     );
+    if let Some((signals, recommendations)) =
+        analyze_quality(&recent_rows, rendered_dup_count(&recent_rows))
+    {
+        result.insert("signals".into(), signals);
+        result.insert(
+            "recommendations".into(),
+            Value::Array(recommendations.into_iter().map(Value::String).collect()),
+        );
+    }
     result.insert("estimated_tokens".into(), json!(0));
     let len = serde_json::to_string(&Value::Object(result.clone()))
         .map(|s| s.len())
