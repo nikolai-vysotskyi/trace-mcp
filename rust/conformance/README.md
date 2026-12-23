@@ -9,8 +9,9 @@ production code**: only fixtures, a replay/differential driver and perf gates.
 | Golden wire replay | `src/replay.rs`, `src/wire.rs` | Feeds every recorded TS MCP request from `rust/fixtures/wp-l/golden-mcp-wire.jsonl` to the Rust `trace serve --stdio` binary on the extracted golden fixture project, normalizes responses and compares them to the recorded TS responses and `tools/list` schemas. |
 | Differential runner | `src/differential.rs` | Runs the same MCP session (`initialize` → `tools/list` → 8-call matrix) against the TS reference server and the Rust binary on `rust/fixtures/wp-l/shared-repo`, or compares Rust to the recorded TS responses offline. Strips volatile fields/absolute paths and reports outcome/schema/value divergence. |
 | Perf gate | `src/perf.rs` | Generates a corpus from `shared-repo` copies and measures cold index, incremental index (1 changed file), query p50/p95, peak RSS via `getrusage` `ru_maxrss` for index/server runs, and post-query server RSS for Rust vs the TS baseline, evaluating thresholds in `rust/fixtures/contracts/conformance_perf_gate.json`. |
+| Daemon REST/SSE differential | `src/daemon_diff.rs` | Boots the Rust `trace serve-http` binary in a temp workspace seeded from `rust/fixtures/contracts/daemon_rest/manifest.json` (seed SQL via `rusqlite` + corpus files), replays the 81 captured TS REST/SSE requests over raw HTTP/1.1, normalizes volatile fields and gates implemented routes against the goldens. Unimplemented routes returning the empty `404` fallthrough are reported as `expected_missing` gaps (not failures); documented post-MVP partials (events progress shape, `DELETE /api/projects` counts, subprojects topology store init) are `expected_gap` with explicit diff-path allowances. `--fail-on-gaps` makes gaps fail the gate. |
 | Baselines/contracts | `rust/fixtures/contracts/conformance_*.json` | Reviewable snapshots of the current gap surface (unsupported tools, per-exchange classifications, diff paths, Rust response hashes) and perf thresholds. |
-| CI | `.github/workflows/rust.yml` → `cargo test --workspace` | The Rust CI job runs the conformance tests (replay, recorded differential, perf smoke); the commands below produce JSON reports on demand. |
+| CI | `.github/workflows/rust.yml` → `cargo test --workspace` | The Rust CI job runs the conformance tests (replay, recorded differential, perf smoke, daemon REST contract); the commands below produce JSON reports on demand. |
 
 Fixture provenance is documented in
 [`rust/fixtures/wp-l/README.md`](../fixtures/wp-l/README.md). Inputs come from
@@ -25,10 +26,11 @@ changes so the `trace` binary used by the harness is current (`cargo build
 
 ```bash
 cargo build --workspace
-cargo test -p trace-conformance            # unit + replay + recorded differential + perf smoke
+cargo test -p trace-conformance            # unit + replay + recorded differential + perf smoke + daemon REST
 cargo run -p trace-conformance -- replay   # replay golden wire, compare baseline
 cargo run -p trace-conformance -- differential
 cargo run -p trace-conformance -- perf
+cargo run -p trace-conformance -- daemon-rest   # REST/SSE contract gate against TS goldens
 ```
 
 The binary is resolved in this order: `--rust-bin`, `$TRACE_BIN`,
@@ -65,6 +67,12 @@ cargo run -p trace-conformance -- perf \
 cargo run -p trace-conformance -- perf --require-ts
 cargo run -p trace-conformance -- perf --report target/conformance/perf-report.json
 cargo run -p trace-conformance -- perf --runs 1 --corpus-copies 4
+
+# Daemon REST/SSE contract: report, strict mode, custom fixture/binary
+cargo run -p trace-conformance -- daemon-rest
+cargo run -p trace-conformance -- daemon-rest --report target/conformance/daemon-rest-report.json
+cargo run -p trace-conformance -- daemon-rest --fail-on-gaps
+cargo run -p trace-conformance -- daemon-rest --goldens fixtures/contracts/daemon_rest
 ```
 
 From the repository root the equivalent commands are:
@@ -86,6 +94,60 @@ so the repo `biome ci` job stays green.
 When `differential` finds no live TS CLI and no `--recorded` path, the CLI
 falls back to the committed `shared-repo-ts-recorded.json`; a library caller
 gets `DifferentialOutcome::Skipped` unless `--require-ts` is set.
+
+## Daemon REST/SSE contract (`daemon-rest`)
+
+`cargo run -p trace-conformance -- daemon-rest` is the differential gate for
+the `trace serve-http` REST/SSE API (see
+`docs/rust-daemon-api-contract.md` for the full route contract). The
+reference goldens are captured from the TypeScript daemon into
+`rust/fixtures/contracts/daemon_rest/` (`manifest.json` + 21 family files,
+81 requests over 69 route patterns) by:
+
+```bash
+# from the repository root (needs a prior `pnpm build`)
+pnpm exec tsx scripts/capture-daemon-rest-contracts.ts
+pnpm exec biome format --write rust/fixtures/contracts/daemon_rest
+```
+
+`--out` only replaces the committed fixtures root or a directory inside it, a
+directory strictly inside the OS temp dir (never the temp root itself), a
+not-yet-existing path, or a previous capture dir with its `manifest.json`
+sentinel; other existing targets are refused before capture.
+
+The manifest is self-contained: `seed.files` (corpus manifests/pack bodies)
+and `seed.databases` (full SQL for `decisions.db`, `activity.db`, `chat.db`)
+are substituted with the harness temp paths and replayed via `rusqlite`
+before the Rust daemon boots. Every request in `manifest.sequence` is sent
+over raw `std::net::TcpStream` HTTP/1.1 (`Connection: close`, chunked SSE read
+until the expected number of `data:` events) and compared with the golden
+status, contract headers, content type and normalized body. After reading the
+expected SSE events the client sends FIN and waits (bounded) for the daemon to
+end the stream — mirroring the capture's `AbortController` teardown so later
+reads such as `/debug/memory` `caches.sseConnections` stay deterministic.
+
+Gate outcomes per request:
+
+- `matched` — equals the golden after normalization.
+- `expected_missing` — route not in `IMPLEMENTED_ROUTES` and the Rust daemon
+  answered the empty `404` fallthrough; reported in the known-gaps list, not a
+  failure (TS routes whose own golden is `404`/`400` are included).
+- `expected_gap` — implemented route diverging only inside the documented
+  `KNOWN_PARTIAL_GAPS` diff-path allowances (`GET /api/events` progress shape;
+  `DELETE /api/projects` topology/deleted-file counts;
+  `GET`/`DELETE /api/projects/subprojects` topology store initialization).
+- `failed` — any other divergence on an implemented route; fails the gate.
+
+The normalization rules mirror the capture script: temp path tokens (raw and
+URI-encoded, in keys too), ISO timestamps and UUIDs, timestamp-key values
+(`0`/`"0"`/`null` preserved), volatile numeric keys, all numbers directly
+under `heap`, and 4-decimal float quantization. Unlike `replay`/`differential`
+there is no committed baseline snapshot: the TS goldens are the contract.
+`--fail-on-gaps` turns the remaining `expected_missing`/`expected_gap`
+requests into a gate failure.
+
+Current status (reference slice 3.48.1, after the projects-extras API): **PASS
+— 81 requests: 23 matched, 53 expected-missing, 5 expected-gap, 0 failed.**
 
 ## What is normalized
 
@@ -183,7 +245,7 @@ conformance/
   Cargo.toml
   README.md
   src/
-    main.rs           # trace-conformance {replay,differential,perf}
+    main.rs           # trace-conformance {replay,differential,perf,daemon-rest}
     lib.rs
     paths.rs          # workspace paths, binary/TS CLI resolution, temp dirs, process/time helpers
     normalize.rs      # volatile stripping, path placeholders, JSON diff, canonical hashing
@@ -193,8 +255,10 @@ conformance/
     replay.rs         # golden replay engine + report/baseline
     differential.rs   # TS-vs-Rust live/recorded runner + report/baseline
     perf.rs           # corpus generator, timing/RSS measurement, threshold evaluation
+    daemon_diff.rs    # serve-http REST/SSE contract differential gate (raw TCP client, seed replay, normalizer)
   tests/
     replay_golden.rs
     differential_recorded.rs
     perf_gate.rs
+    daemon_diff.rs
 ```

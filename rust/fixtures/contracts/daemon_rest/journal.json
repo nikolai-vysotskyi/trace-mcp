@@ -1,0 +1,225 @@
+{
+  "schema": "trace-mcp.daemon-rest-goldens.v1",
+  "family": "journal",
+  "requests": [
+    {
+      "id": "journal.snapshot.recent",
+      "family": "journal",
+      "route": "GET /api/projects/journal",
+      "request": {
+        "method": "GET",
+        "path": "/api/projects/journal",
+        "query": {
+          "project": "{{PROJECT_ROOT}}",
+          "limit": 200
+        }
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": [
+          {
+            "type": "journal_entry",
+            "project": "<PROJECT_ROOT>",
+            "ts": "<TIMESTAMP>",
+            "tool": "find_usages",
+            "params_summary": "query=greet file=src/app.ts#recent-2",
+            "result_count": 2,
+            "result_tokens": 80,
+            "latency_ms": 10,
+            "is_error": false,
+            "session_id": "seeded-recent-session"
+          },
+          {
+            "type": "journal_entry",
+            "project": "<PROJECT_ROOT>",
+            "ts": "<TIMESTAMP>",
+            "tool": "search",
+            "params_summary": "query=greet file=src/app.ts#recent-1",
+            "result_count": 2,
+            "result_tokens": 80,
+            "latency_ms": 9,
+            "is_error": false,
+            "session_id": "seeded-recent-session"
+          },
+          {
+            "type": "journal_entry",
+            "project": "<PROJECT_ROOT>",
+            "ts": "<TIMESTAMP>",
+            "tool": "search",
+            "params_summary": "query=greet file=src/app.ts#recent-0",
+            "result_count": 2,
+            "result_tokens": 80,
+            "latency_ms": 8,
+            "is_error": false,
+            "session_id": "seeded-recent-session"
+          }
+        ]
+      }
+    },
+    {
+      "id": "journal.stats.fixed_window",
+      "family": "journal",
+      "route": "GET /api/projects/journal/stats",
+      "request": {
+        "method": "GET",
+        "path": "/api/projects/journal/stats",
+        "query": {
+          "project": "{{PROJECT_ROOT}}",
+          "window": 600000,
+          "before": 1767225600000
+        }
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities",
+          "cache-control": "no-store"
+        },
+        "json": {
+          "window_ms": 600000,
+          "window_end": "<TIMESTAMP>",
+          "total_calls": 7,
+          "error_rate": 0.1429,
+          "hot_tools": [
+            {
+              "tool": "search",
+              "count": 3,
+              "avg_latency_ms": 16,
+              "error_count": 0
+            },
+            {
+              "tool": "get_symbol",
+              "count": 2,
+              "avg_latency_ms": 10,
+              "error_count": 0
+            },
+            {
+              "tool": "get_outline",
+              "count": 1,
+              "avg_latency_ms": 9,
+              "error_count": 0
+            },
+            {
+              "tool": "find_usages",
+              "count": 1,
+              "avg_latency_ms": 21,
+              "error_count": 1
+            }
+          ],
+          "hot_files": [
+            {
+              "file": "src/app.ts",
+              "count": 2
+            }
+          ],
+          "latency_buckets": [
+            {
+              "bucket_ms": 0,
+              "count": 3
+            },
+            {
+              "bucket_ms": 10,
+              "count": 4
+            },
+            {
+              "bucket_ms": 50,
+              "count": 0
+            },
+            {
+              "bucket_ms": 100,
+              "count": 0
+            },
+            {
+              "bucket_ms": 500,
+              "count": 0
+            },
+            {
+              "bucket_ms": 1000,
+              "count": 0
+            },
+            {
+              "bucket_ms": 5000,
+              "count": 0
+            },
+            {
+              "bucket_ms": -1,
+              "count": 0
+            }
+          ],
+          "error_groups": [
+            {
+              "tool": "find_usages",
+              "sample_summary": "symbol=formatGreeting",
+              "count": 1
+            }
+          ],
+          "by_minute": [
+            {
+              "ts": "<TIMESTAMP>",
+              "count": 0,
+              "error_count": 0
+            },
+            {
+              "ts": "<TIMESTAMP>",
+              "count": 1,
+              "error_count": 0
+            },
+            {
+              "ts": "<TIMESTAMP>",
+              "count": 0,
+              "error_count": 0
+            },
+            {
+              "ts": "<TIMESTAMP>",
+              "count": 1,
+              "error_count": 0
+            },
+            {
+              "ts": "<TIMESTAMP>",
+              "count": 0,
+              "error_count": 0
+            },
+            {
+              "ts": "<TIMESTAMP>",
+              "count": 1,
+              "error_count": 0
+            },
+            {
+              "ts": "<TIMESTAMP>",
+              "count": 1,
+              "error_count": 1
+            },
+            {
+              "ts": "<TIMESTAMP>",
+              "count": 1,
+              "error_count": 0
+            },
+            {
+              "ts": "<TIMESTAMP>",
+              "count": 0,
+              "error_count": 0
+            },
+            {
+              "ts": "<TIMESTAMP>",
+              "count": 1,
+              "error_count": 0
+            },
+            {
+              "ts": "<TIMESTAMP>",
+              "count": 1,
+              "error_count": 0
+            }
+          ],
+          "recording_since": "<TIMESTAMP>"
+        }
+      }
+    }
+  ]
+}

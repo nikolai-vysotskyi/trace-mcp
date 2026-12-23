@@ -1,0 +1,36 @@
+{
+  "schema": "trace-mcp.daemon-rest-goldens.v1",
+  "family": "coverage",
+  "requests": [
+    {
+      "id": "coverage.gaps",
+      "family": "coverage",
+      "route": "GET /api/projects/coverage",
+      "request": {
+        "method": "GET",
+        "path": "/api/projects/coverage",
+        "query": {
+          "project": "{{PROJECT_ROOT}}",
+          "limit": 50
+        }
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "coverage": {
+            "total_significant": 0,
+            "covered": 0,
+            "coverage_pct": 100
+          },
+          "gaps": [],
+          "unknown": []
+        }
+      }
+    }
+  ]
+}

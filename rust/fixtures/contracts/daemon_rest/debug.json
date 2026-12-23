@@ -1,0 +1,71 @@
+{
+  "schema": "trace-mcp.daemon-rest-goldens.v1",
+  "family": "debug",
+  "requests": [
+    {
+      "id": "debug.memory",
+      "family": "debug",
+      "route": "GET /debug/memory",
+      "request": {
+        "method": "GET",
+        "path": "/debug/memory"
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "process": {
+            "rss": "<NUMBER>",
+            "heapUsed": "<NUMBER>",
+            "heapTotal": "<NUMBER>",
+            "external": "<NUMBER>",
+            "arrayBuffers": "<NUMBER>"
+          },
+          "heap": {
+            "used": "<NUMBER>",
+            "total": "<NUMBER>",
+            "limit": "<NUMBER>",
+            "malloced": "<NUMBER>",
+            "peakMalloced": "<NUMBER>",
+            "usedRatio": "<NUMBER>"
+          },
+          "uptime_seconds": "<NUMBER>",
+          "caches": {
+            "clients": 0,
+            "sseConnections": 0,
+            "rateBuckets": 0,
+            "lastProgressEmittedAt": 0,
+            "progressUnsubscribers": 0,
+            "projectSessions": 0,
+            "sessionTransports": 0,
+            "sessionHandles": 0,
+            "sessionClients": 0,
+            "sessionLastSeen": 0,
+            "registered_projects": 1,
+            "recent_reindex_total_entries": 0,
+            "recent_reindex_projects": 0,
+            "project_stats_cache_entries": 0,
+            "tree_cache_entries": "<NUMBER>",
+            "tree_cache_approx_bytes": "<NUMBER>",
+            "descendant_wake_entries": 0,
+            "stall_warned_roots": 0,
+            "resource_pool_entries": 0,
+            "session_journal_total_entries": 0,
+            "session_journal_compact_bytes": 0
+          },
+          "sessions_top": [],
+          "loaded_projects": [
+            {
+              "root": "<PROJECT_ROOT>",
+              "status": "ready"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

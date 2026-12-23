@@ -9,14 +9,17 @@ use std::time::Duration;
 
 use clap::{Args, Parser, Subcommand};
 
+use trace_conformance::daemon_diff::{
+    execute_daemon_rest, format_daemon_rest_summary, DaemonRestOptions,
+};
 use trace_conformance::differential::{
     execute_differential, format_differential_summary, DifferentialOptions, DifferentialOutcome,
 };
 use trace_conformance::paths::{
-    default_differential_baseline, default_fixture_tarball, default_golden_schemas,
-    default_golden_wire, default_perf_thresholds, default_recorded_ts, default_replay_baseline,
-    default_server_contract, default_shared_repo, resolve_release_rust_bin, resolve_rust_bin,
-    resolve_ts_cli,
+    default_daemon_rest_goldens, default_differential_baseline, default_fixture_tarball,
+    default_golden_schemas, default_golden_wire, default_perf_thresholds, default_recorded_ts,
+    default_replay_baseline, default_server_contract, default_shared_repo,
+    resolve_release_rust_bin, resolve_rust_bin, resolve_ts_cli,
 };
 use trace_conformance::perf::{execute_perf, format_perf_summary, PerfOptions};
 use trace_conformance::replay::{execute_replay, format_replay_summary, ReplayOptions};
@@ -40,6 +43,8 @@ enum Command {
     Differential(DifferentialArgs),
     /// Run cold/incremental/query/RSS performance gates
     Perf(PerfArgs),
+    /// Replay the captured TypeScript serve-http REST/SSE requests against the Rust daemon
+    DaemonRest(DaemonRestArgs),
 }
 
 #[derive(Args, Debug)]
@@ -153,12 +158,38 @@ struct PerfArgs {
     keep_temp: bool,
 }
 
+#[derive(Args, Debug)]
+struct DaemonRestArgs {
+    /// Rust `trace` binary (default: target/debug/trace, release fallback, built if missing)
+    #[arg(long)]
+    rust_bin: Option<PathBuf>,
+    /// Captured daemon REST contract directory (manifest.json + family files)
+    #[arg(long, default_value_os_t = default_daemon_rest_goldens())]
+    goldens: PathBuf,
+    /// Write the full JSON report here
+    #[arg(long)]
+    report: Option<PathBuf>,
+    /// Exit non-zero when expected-missing or partial-gap requests remain
+    #[arg(long)]
+    fail_on_gaps: bool,
+    /// Per-request timeout in milliseconds
+    #[arg(long, default_value_t = 15_000)]
+    timeout_ms: u64,
+    /// Daemon startup/readiness timeout in milliseconds
+    #[arg(long, default_value_t = 90_000)]
+    startup_timeout_ms: u64,
+    /// Keep the seeded temp workspace for inspection
+    #[arg(long)]
+    keep_temp: bool,
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
         Command::Replay(args) => run_replay_command(args),
         Command::Differential(args) => run_differential_command(args),
         Command::Perf(args) => run_perf_command(args),
+        Command::DaemonRest(args) => run_daemon_rest_command(args),
     }
 }
 
@@ -314,6 +345,40 @@ fn run_perf_command(args: PerfArgs) -> ExitCode {
     match execute_perf(&options) {
         Ok(report) => {
             println!("{}", format_perf_summary(&report));
+            if let Some(path) = &args.report {
+                println!("report: {}", path.display());
+            }
+            if report.gate.passed {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(1)
+            }
+        }
+        Err(error) => {
+            eprintln!("error: {error}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn run_daemon_rest_command(args: DaemonRestArgs) -> ExitCode {
+    let rust_bin = match resolve_rust_bin(args.rust_bin.as_deref()) {
+        Ok(path) => path,
+        Err(error) => {
+            eprintln!("error: {error}");
+            return ExitCode::from(2);
+        }
+    };
+    let mut options = DaemonRestOptions::defaults(rust_bin);
+    options.goldens_dir = args.goldens;
+    options.report = args.report.clone();
+    options.fail_on_gaps = args.fail_on_gaps;
+    options.timeout = Duration::from_millis(args.timeout_ms);
+    options.startup_timeout = Duration::from_millis(args.startup_timeout_ms);
+    options.keep_temp = args.keep_temp;
+    match execute_daemon_rest(&options) {
+        Ok(report) => {
+            println!("{}", format_daemon_rest_summary(&report));
             if let Some(path) = &args.report {
                 println!("report: {}", path.display());
             }

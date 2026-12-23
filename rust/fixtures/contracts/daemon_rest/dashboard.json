@@ -1,0 +1,61 @@
+{
+  "schema": "trace-mcp.daemon-rest-goldens.v1",
+  "family": "dashboard",
+  "requests": [
+    {
+      "id": "dashboard.projects.read",
+      "family": "dashboard",
+      "route": "GET /api/dashboard/projects",
+      "request": {
+        "method": "GET",
+        "path": "/api/dashboard/projects"
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "projects": [
+            {
+              "root": "<PROJECT_ROOT>",
+              "name": "repo",
+              "lastIndexed": "<TIMESTAMP>",
+              "totalFiles": 1,
+              "totalSymbols": 4,
+              "totalEdges": 4,
+              "deadExports": 3,
+              "untestedSymbols": 3,
+              "securityFindings": 0,
+              "status": "ok"
+            }
+          ],
+          "computing": false,
+          "computedAt": "<TIMESTAMP>"
+        }
+      }
+    },
+    {
+      "id": "dashboard.refresh",
+      "family": "dashboard",
+      "route": "POST /api/dashboard/refresh",
+      "request": {
+        "method": "POST",
+        "path": "/api/dashboard/refresh"
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "ok": true
+        }
+      }
+    }
+  ]
+}

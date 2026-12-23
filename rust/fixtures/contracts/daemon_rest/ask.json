@@ -1,0 +1,258 @@
+{
+  "schema": "trace-mcp.daemon-rest-goldens.v1",
+  "family": "ask",
+  "requests": [
+    {
+      "id": "ask.provider.resolve",
+      "family": "ask",
+      "route": "GET /api/ask/provider",
+      "request": {
+        "method": "GET",
+        "path": "/api/ask/provider",
+        "query": {
+          "project": "{{PROJECT_ROOT}}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "error": "No LLM provider found. Set one of these environment variables:\n  GROQ_API_KEY     — Groq (fast, free tier)\n  ANTHROPIC_API_KEY — Anthropic (Claude)\n  OPENAI_API_KEY   — OpenAI (GPT)\n  GOOGLE_ACCESS_TOKEN + GOOGLE_CLOUD_PROJECT — Google Vertex AI\n\nOr configure ai.provider + ai.api_key in trace-mcp.config.json\nOr use --provider <groq|anthropic|openai|vertex>"
+        }
+      }
+    },
+    {
+      "id": "ask.sessions.list.initial",
+      "family": "ask",
+      "route": "GET /api/ask/sessions",
+      "request": {
+        "method": "GET",
+        "path": "/api/ask/sessions",
+        "query": {
+          "project": "{{PROJECT_ROOT}}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "sessions": [
+            {
+              "id": "<UUID>",
+              "project_root": "<PROJECT_ROOT>",
+              "title": "Seeded chat session",
+              "created_at": "<TIMESTAMP>",
+              "last_msg_at": "<TIMESTAMP>",
+              "msg_count": 2
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "ask.sessions.get.seeded",
+      "family": "ask",
+      "route": "GET /api/ask/sessions/:id",
+      "request": {
+        "method": "GET",
+        "path": "/api/ask/sessions/11111111-1111-4111-8111-111111111111"
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "id": "<UUID>",
+          "title": "Seeded chat session",
+          "project_root": "<PROJECT_ROOT>",
+          "messages": [
+            {
+              "id": "<UUID>",
+              "role": "user",
+              "content": "Where is the greeting formatted?",
+              "created_at": "<TIMESTAMP>",
+              "context_envelope": null
+            },
+            {
+              "id": "<UUID>",
+              "role": "assistant",
+              "content": "In src/app.ts formatGreeting builds the greeting string.",
+              "created_at": "<TIMESTAMP>",
+              "context_envelope": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "ask.sessions.create",
+      "family": "ask",
+      "route": "POST /api/ask/sessions",
+      "request": {
+        "method": "POST",
+        "path": "/api/ask/sessions",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "project_root": "{{PROJECT_ROOT}}",
+          "title": "Capture-created session"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "id": "<UUID>"
+        }
+      }
+    },
+    {
+      "id": "ask.ask.validation_no_messages",
+      "family": "ask",
+      "route": "POST /api/ask",
+      "request": {
+        "method": "POST",
+        "path": "/api/ask",
+        "query": {
+          "project": "{{PROJECT_ROOT}}"
+        },
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {}
+      },
+      "expect": {
+        "status": 400,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "error": "messages array is required"
+        }
+      },
+      "note": "Validation probe: POST /api/ask streams from a live LLM provider, so the canonical request pins the 400 body-validation contract before any streaming starts."
+    },
+    {
+      "id": "ask.sessions.message.validation",
+      "family": "ask",
+      "route": "POST /api/ask/sessions/:id/messages",
+      "request": {
+        "method": "POST",
+        "path": "/api/ask/sessions/11111111-1111-4111-8111-111111111111/messages",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {}
+      },
+      "expect": {
+        "status": 400,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "error": "content is required"
+        }
+      },
+      "note": "Validation probe: a real message streams from an LLM; empty content pins the 400 contract."
+    },
+    {
+      "id": "ask.sessions.slash.validation",
+      "family": "ask",
+      "route": "POST /api/ask/sessions/:id/slash",
+      "request": {
+        "method": "POST",
+        "path": "/api/ask/sessions/11111111-1111-4111-8111-111111111111/slash",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "command": "bogus"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "error": "command must be one of: find, impact, scan"
+        }
+      },
+      "note": "Validation probe: invalid slash command pins the 400 contract."
+    },
+    {
+      "id": "ask.sessions.delete.seeded",
+      "family": "ask",
+      "route": "DELETE /api/ask/sessions/:id",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/ask/sessions/11111111-1111-4111-8111-111111111111"
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "ok": true
+        }
+      }
+    },
+    {
+      "id": "ask.sessions.list.after_create_delete",
+      "family": "ask",
+      "route": "GET /api/ask/sessions",
+      "request": {
+        "method": "GET",
+        "path": "/api/ask/sessions",
+        "query": {
+          "project": "{{PROJECT_ROOT}}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "sessions": [
+            {
+              "id": "<UUID>",
+              "project_root": "<PROJECT_ROOT>",
+              "title": "Capture-created session",
+              "created_at": "<TIMESTAMP>",
+              "last_msg_at": "<TIMESTAMP>",
+              "msg_count": 0
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -8,7 +8,10 @@
 //!   on the same shared fixture repo and compare normalized responses.
 //! - [`perf`]: cold/incremental indexing, query latency and RSS gates against
 //!   TS baseline thresholds.
+//! - [`daemon_diff`]: HTTP daemon REST/SSE contract differential gate against
+//!   the captured TypeScript goldens.
 
+pub mod daemon_diff;
 pub mod differential;
 pub mod mcp;
 pub mod normalize;

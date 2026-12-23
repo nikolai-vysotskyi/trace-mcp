@@ -1,0 +1,41 @@
+{
+  "schema": "trace-mcp.daemon-rest-goldens.v1",
+  "family": "stats",
+  "requests": [
+    {
+      "id": "stats.reindex.summary",
+      "family": "stats",
+      "route": "GET /api/stats",
+      "request": {
+        "method": "GET",
+        "path": "/api/stats"
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "total": 0,
+          "fast_skipped_recent": 0,
+          "fast_skipped_hash": 0,
+          "fast_skipped_churn": 0,
+          "indexed": 0,
+          "errors": 0,
+          "p50_ms": 0,
+          "p95_ms": 0,
+          "p95_queued_ms": 0,
+          "session_fallbacks": {
+            "total": 0,
+            "byReason": {},
+            "excludedFromTotal": {},
+            "perMin": 0,
+            "windowMs": 1
+          }
+        }
+      }
+    }
+  ]
+}

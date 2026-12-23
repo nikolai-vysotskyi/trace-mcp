@@ -1,0 +1,600 @@
+{
+  "schema": "trace-mcp.daemon-rest-goldens.v1",
+  "family": "memory",
+  "requests": [
+    {
+      "id": "memory.decisions.list",
+      "family": "memory",
+      "route": "GET /api/projects/decisions",
+      "request": {
+        "method": "GET",
+        "path": "/api/projects/decisions",
+        "query": {
+          "project": "{{PROJECT_ROOT}}",
+          "limit": 50
+        }
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "decisions": [
+            {
+              "id": 1,
+              "title": "Use SQLite WAL for daemon state",
+              "content": "The daemon keeps one SQLite database per project in WAL mode so readers never block indexing writes.",
+              "type": "architecture_decision",
+              "project_root": "<PROJECT_ROOT>",
+              "service_name": null,
+              "symbol_id": null,
+              "file_path": "src/app.ts",
+              "tags": "[\"storage\",\"sqlite\"]",
+              "valid_from": "<TIMESTAMP>",
+              "valid_until": null,
+              "session_id": null,
+              "source": "manual",
+              "confidence": 1,
+              "git_branch": null,
+              "review_status": null,
+              "created_at": "<TIMESTAMP>",
+              "hit_count": 0,
+              "last_hit_at": null,
+              "updated_at": "<TIMESTAMP>"
+            }
+          ],
+          "total": 1,
+          "limit": 50,
+          "offset": 0
+        }
+      }
+    },
+    {
+      "id": "memory.decisions.search",
+      "family": "memory",
+      "route": "GET /api/projects/decisions",
+      "request": {
+        "method": "GET",
+        "path": "/api/projects/decisions",
+        "query": {
+          "project": "{{PROJECT_ROOT}}",
+          "q": "SQLite",
+          "limit": 50
+        }
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "decisions": [
+            {
+              "id": 1,
+              "title": "Use SQLite WAL for daemon state",
+              "content": "The daemon keeps one SQLite database per project in WAL mode so readers never block indexing writes.",
+              "type": "architecture_decision",
+              "project_root": "<PROJECT_ROOT>",
+              "service_name": null,
+              "symbol_id": null,
+              "file_path": "src/app.ts",
+              "tags": "[\"storage\",\"sqlite\"]",
+              "valid_from": "<TIMESTAMP>",
+              "valid_until": null,
+              "session_id": null,
+              "source": "manual",
+              "confidence": 1,
+              "git_branch": null,
+              "review_status": null,
+              "created_at": "<TIMESTAMP>",
+              "hit_count": 0,
+              "last_hit_at": null,
+              "updated_at": "<TIMESTAMP>"
+            }
+          ],
+          "total": 1,
+          "limit": 50,
+          "offset": 0
+        }
+      }
+    },
+    {
+      "id": "memory.decisions.timeline",
+      "family": "memory",
+      "route": "GET /api/projects/decisions/timeline",
+      "request": {
+        "method": "GET",
+        "path": "/api/projects/decisions/timeline",
+        "query": {
+          "project": "{{PROJECT_ROOT}}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "entries": [
+            {
+              "id": 1,
+              "title": "Use SQLite WAL for daemon state",
+              "type": "architecture_decision",
+              "valid_from": "<TIMESTAMP>",
+              "valid_until": null,
+              "is_active": 1
+            },
+            {
+              "id": 2,
+              "title": "Prefer explicit return types",
+              "type": "convention",
+              "valid_from": "<TIMESTAMP>",
+              "valid_until": null,
+              "is_active": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "memory.decisions.stats",
+      "family": "memory",
+      "route": "GET /api/projects/decisions/stats",
+      "request": {
+        "method": "GET",
+        "path": "/api/projects/decisions/stats",
+        "query": {
+          "project": "{{PROJECT_ROOT}}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "total": 2,
+          "active": 2,
+          "by_type": {
+            "architecture_decision": 1,
+            "convention": 1
+          },
+          "by_source": {
+            "manual": 2
+          },
+          "pending_reviews": 1
+        }
+      }
+    },
+    {
+      "id": "memory.corpora.list",
+      "family": "memory",
+      "route": "GET /api/projects/corpora",
+      "request": {
+        "method": "GET",
+        "path": "/api/projects/corpora",
+        "query": {
+          "project": "{{PROJECT_ROOT}}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "corpora": [
+            {
+              "name": "demo",
+              "scope": "project",
+              "tokenBudget": 2000,
+              "createdAt": "<TIMESTAMP>",
+              "updatedAt": "<TIMESTAMP>",
+              "description": "Greeter fixture corpus",
+              "symbolCount": 4,
+              "fileCount": 1,
+              "estimatedTokens": 43,
+              "sizeKB": 0.2
+            },
+            {
+              "name": "scratch",
+              "scope": "project",
+              "tokenBudget": 2000,
+              "createdAt": "<TIMESTAMP>",
+              "updatedAt": "<TIMESTAMP>",
+              "description": "Corpus deleted by the DELETE route capture",
+              "symbolCount": 4,
+              "fileCount": 1,
+              "estimatedTokens": 20,
+              "sizeKB": 0.1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "memory.sessions.list",
+      "family": "memory",
+      "route": "GET /api/projects/sessions",
+      "request": {
+        "method": "GET",
+        "path": "/api/projects/sessions",
+        "query": {
+          "project": "{{PROJECT_ROOT}}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "sessions": []
+        }
+      }
+    },
+    {
+      "id": "memory.status",
+      "family": "memory",
+      "route": "GET /api/projects/memory/status",
+      "request": {
+        "method": "GET",
+        "path": "/api/projects/memory/status",
+        "query": {
+          "project": "{{PROJECT_ROOT}}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "backgroundEnabled": false
+        }
+      }
+    },
+    {
+      "id": "memory.decisions.create",
+      "family": "memory",
+      "route": "POST /api/projects/decisions",
+      "request": {
+        "method": "POST",
+        "path": "/api/projects/decisions",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "project_root": "{{PROJECT_ROOT}}",
+          "title": "Capture-created decision",
+          "content": "Created by the REST contract capture to pin the POST /decisions response shape.",
+          "type": "preference",
+          "tags": ["capture", "contract"],
+          "source": "manual",
+          "git_branch": null
+        }
+      },
+      "expect": {
+        "status": 201,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "id": 3
+        }
+      }
+    },
+    {
+      "id": "memory.decisions.update",
+      "family": "memory",
+      "route": "PATCH /api/projects/decisions/:id",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/projects/decisions/1",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "title": "Use SQLite WAL for daemon state (updated)",
+          "confidence": 0.9
+        }
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "ok": true
+        }
+      }
+    },
+    {
+      "id": "memory.decisions.review",
+      "family": "memory",
+      "route": "POST /api/projects/decisions/:id/review",
+      "request": {
+        "method": "POST",
+        "path": "/api/projects/decisions/1/review",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "status": "approved"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "ok": true,
+          "id": 1,
+          "review_status": "approved"
+        }
+      }
+    },
+    {
+      "id": "memory.decisions.invalidate",
+      "family": "memory",
+      "route": "POST /api/projects/decisions/:id/invalidate",
+      "request": {
+        "method": "POST",
+        "path": "/api/projects/decisions/2/invalidate",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "valid_until": 1767398400000
+        }
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "ok": true
+        }
+      }
+    },
+    {
+      "id": "memory.decisions.list.after_writes",
+      "family": "memory",
+      "route": "GET /api/projects/decisions",
+      "request": {
+        "method": "GET",
+        "path": "/api/projects/decisions",
+        "query": {
+          "project": "{{PROJECT_ROOT}}",
+          "limit": 50,
+          "include_pending": 1,
+          "branch": "all"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "decisions": [
+            {
+              "id": 3,
+              "title": "Capture-created decision",
+              "content": "Created by the REST contract capture to pin the POST /decisions response shape.",
+              "type": "preference",
+              "project_root": "<PROJECT_ROOT>",
+              "service_name": null,
+              "symbol_id": null,
+              "file_path": null,
+              "tags": "[\"capture\",\"contract\"]",
+              "valid_from": "<TIMESTAMP>",
+              "valid_until": null,
+              "session_id": null,
+              "source": "manual",
+              "confidence": 1,
+              "git_branch": null,
+              "review_status": null,
+              "created_at": "<TIMESTAMP>",
+              "hit_count": 0,
+              "last_hit_at": null,
+              "updated_at": "<TIMESTAMP>"
+            },
+            {
+              "id": 2,
+              "title": "Prefer explicit return types",
+              "content": "Exported functions in the fixture project declare explicit return types.",
+              "type": "convention",
+              "project_root": "<PROJECT_ROOT>",
+              "service_name": null,
+              "symbol_id": null,
+              "file_path": null,
+              "tags": "[\"style\"]",
+              "valid_from": "<TIMESTAMP>",
+              "valid_until": "<TIMESTAMP>",
+              "session_id": null,
+              "source": "manual",
+              "confidence": 1,
+              "git_branch": null,
+              "review_status": "pending",
+              "created_at": "<TIMESTAMP>",
+              "hit_count": 0,
+              "last_hit_at": null,
+              "updated_at": "<TIMESTAMP>"
+            },
+            {
+              "id": 1,
+              "title": "Use SQLite WAL for daemon state (updated)",
+              "content": "The daemon keeps one SQLite database per project in WAL mode so readers never block indexing writes.",
+              "type": "architecture_decision",
+              "project_root": "<PROJECT_ROOT>",
+              "service_name": null,
+              "symbol_id": null,
+              "file_path": "src/app.ts",
+              "tags": "[\"storage\",\"sqlite\"]",
+              "valid_from": "<TIMESTAMP>",
+              "valid_until": null,
+              "session_id": null,
+              "source": "manual",
+              "confidence": 0.9,
+              "git_branch": null,
+              "review_status": "approved",
+              "created_at": "<TIMESTAMP>",
+              "hit_count": 0,
+              "last_hit_at": null,
+              "updated_at": "<TIMESTAMP>"
+            }
+          ],
+          "total": 3,
+          "limit": 50,
+          "offset": 0
+        }
+      }
+    },
+    {
+      "id": "memory.corpora.query",
+      "family": "memory",
+      "route": "POST /api/projects/corpora/:name/query",
+      "request": {
+        "method": "POST",
+        "path": "/api/projects/corpora/demo/query",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "project_root": "{{PROJECT_ROOT}}",
+          "query": "greet",
+          "max_tokens": 2000
+        }
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "excerpt": "# Project\n\nGreeter formats greetings in src/app.ts.\n\n\nFunctions\n\nformatGreeting accepts a name and returns a greeting.\n\n\nRuntime\n\nrun creates Greeter and calls greet.\n",
+          "tokens_used": 42,
+          "corpus_name": "demo"
+        }
+      }
+    },
+    {
+      "id": "memory.corpora.delete",
+      "family": "memory",
+      "route": "DELETE /api/projects/corpora/:name",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/projects/corpora/scratch",
+        "query": {
+          "project_root": "{{PROJECT_ROOT}}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "ok": true
+        }
+      }
+    },
+    {
+      "id": "memory.corpora.list.after_delete",
+      "family": "memory",
+      "route": "GET /api/projects/corpora",
+      "request": {
+        "method": "GET",
+        "path": "/api/projects/corpora",
+        "query": {
+          "project": "{{PROJECT_ROOT}}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "corpora": [
+            {
+              "name": "demo",
+              "scope": "project",
+              "tokenBudget": 2000,
+              "createdAt": "<TIMESTAMP>",
+              "updatedAt": "<TIMESTAMP>",
+              "description": "Greeter fixture corpus",
+              "symbolCount": 4,
+              "fileCount": 1,
+              "estimatedTokens": 43,
+              "sizeKB": 0.2
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "memory.mine",
+      "family": "memory",
+      "route": "POST /api/projects/memory/mine",
+      "request": {
+        "method": "POST",
+        "path": "/api/projects/memory/mine",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "project_root": "{{PROJECT_ROOT}}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "contentType": "application/json",
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
+        },
+        "json": {
+          "scanned": 0,
+          "mined": 0,
+          "added": 0,
+          "durationMs": "<NUMBER>"
+        }
+      }
+    }
+  ]
+}
