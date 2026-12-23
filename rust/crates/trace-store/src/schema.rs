@@ -989,6 +989,25 @@ pub(crate) struct TempStoreFileGuard<'a> {
     restored: bool,
 }
 
+// Test-only observation of `PRAGMA temp_store` at the exact point an FTS
+// rebuild runs (reset by each test that asserts the active mode).
+#[cfg(test)]
+thread_local! {
+    pub(crate) static LAST_FTS_REBUILD_TEMP_STORE: std::cell::Cell<Option<i64>> =
+        const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn record_fts_rebuild_temp_store(conn: &Connection) {
+    let mode = conn
+        .query_row("PRAGMA temp_store", [], |row| row.get(0))
+        .ok();
+    LAST_FTS_REBUILD_TEMP_STORE.with(|slot| slot.set(mode));
+}
+
+#[cfg(not(test))]
+pub(crate) fn record_fts_rebuild_temp_store(_conn: &Connection) {}
+
 impl<'a> TempStoreFileGuard<'a> {
     pub(crate) fn activate(conn: &'a Connection) -> Result<Self> {
         let previous = read_temp_store(conn)?;
@@ -1025,6 +1044,7 @@ impl Drop for TempStoreFileGuard<'_> {
 /// not pin memory, restoring the connection's prior mode afterwards.
 pub fn enable_fts5_triggers(conn: &Connection) -> Result<()> {
     let temp_store = TempStoreFileGuard::activate(conn)?;
+    record_fts_rebuild_temp_store(conn);
     let outcome = (|| -> Result<()> {
         conn.execute_batch("INSERT INTO symbols_fts(symbols_fts) VALUES('rebuild');")
             .map_err(TraceError::db)?;
@@ -1181,7 +1201,13 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         init_schema(&conn).unwrap();
         conn.execute_batch("PRAGMA temp_store = MEMORY;").unwrap();
+        LAST_FTS_REBUILD_TEMP_STORE.with(|slot| slot.set(None));
         enable_fts5_triggers(&conn).unwrap();
+        assert_eq!(
+            LAST_FTS_REBUILD_TEMP_STORE.with(|slot| slot.get()),
+            Some(TEMP_STORE_FILE),
+            "FTS rebuild must run with FILE temp_store"
+        );
         let mode: i64 = conn
             .query_row("PRAGMA temp_store", [], |r| r.get(0))
             .unwrap();
@@ -1216,7 +1242,13 @@ mod tests {
             [],
         )
         .unwrap();
+        LAST_FTS_REBUILD_TEMP_STORE.with(|slot| slot.set(None));
         ensure_open_fts_ready(&conn).unwrap();
+        assert_eq!(
+            LAST_FTS_REBUILD_TEMP_STORE.with(|slot| slot.get()),
+            Some(TEMP_STORE_FILE),
+            "open-time pending repair must rebuild with FILE temp_store"
+        );
         let temp_mode: i64 = conn
             .query_row("PRAGMA temp_store", [], |r| r.get(0))
             .unwrap();

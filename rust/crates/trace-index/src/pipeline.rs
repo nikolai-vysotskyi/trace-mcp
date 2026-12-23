@@ -1054,6 +1054,12 @@ fn apply_extracted_batch(
 /// holds for read/parse work); subsequent batches stream through the same
 /// transaction so outcomes and pending payloads never accumulate for the whole
 /// tree before persistence.
+///
+/// Accepted trade-off: after the first batch, extraction for the remaining
+/// batches runs while `with_bulk_fts` holds its `BEGIN IMMEDIATE` write lock.
+/// Pre-extracting the entire tree was what caused the O(tree) memory spike, so
+/// streaming extraction trades a longer write-lock window on very large repos
+/// for bounded memory; other writers rely on the normal `busy_timeout`/retry.
 #[allow(clippy::too_many_arguments)]
 fn index_bulk_candidates(
     store: &Store,
