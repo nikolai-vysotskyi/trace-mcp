@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import http from 'node:http';
 import { Command } from 'commander';
 import { loadLazyCommands } from './cli/lazy-commands.js';
+import { guideCommand } from './cli/guide.js';
 import { DEFAULT_DAEMON_PORT } from './global.js';
 import type { TraceMcpConfig } from './config.js';
 import type { ManagedProject } from './daemon/project-manager.js';
@@ -4983,9 +4984,16 @@ program
 
 // Only the selected command module(s) are imported — top-level help loads all
 // so its command list stays complete; `add`, `doctor`, etc. load just themselves.
-for (const command of await loadLazyCommands(process.argv)) {
+// `guide` is registered inline below, so skip the unknown-command lazy fallback
+// for it and keep `trace guide` cheap.
+const lazyCommands = process.argv[2] === 'guide' ? [] : await loadLazyCommands(process.argv);
+for (const command of lazyCommands) {
   program.addCommand(command);
 }
+
+// Read-only project guide. Small module (fs/path only at import time); the
+// SQLite/registry/config modules are loaded lazily inside its action.
+program.addCommand(guideCommand);
 
 // Tiny synchronous subcommand consumed by the shell PreToolUse guard
 // (hooks/trace-mcp-guard.sh). Keeps the guard's secrecy model in lockstep

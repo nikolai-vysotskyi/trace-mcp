@@ -10,6 +10,7 @@ pub mod config;
 pub mod consent;
 pub mod daemon;
 pub mod doctor;
+pub mod guide;
 pub mod holders;
 pub mod http;
 pub mod index_cmd;
