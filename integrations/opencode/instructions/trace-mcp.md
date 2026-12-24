@@ -1,15 +1,15 @@
 # trace-mcp Routing (OpenCode)
 
-MCP server `trace` indexes this repo. Use it for exploration instead of native `read`/`grep`/`glob`/`list` or shell `cat`/`rg`/`find`.
+Use `trace` tools instead of native `read`/`grep`/`glob`/`list` or shell `cat`/`rg`/`find`.
+Code Mode: `tools.trace.<tool>(...)` in `execute`; v1: flat `trace_*`.
 
-Code Mode: call `tools["trace"].<tool>(...)` in `execute`; v1: flat `trace_*`.
+**Code changes:**
+1. FIRST `get_task_context({"task":"<task>","mode":"pack"})`. Do NOT call project_map/outline/search/get_symbol/read/grep/shell first.
+2. Next response: COMPLETE patch in ONE `verify_patch({"pack_id":"<packId>","patch":{"files":{...},"edits":[...]},"apply_on_pass":true})`. No incremental edits, shell tests/lint, or `register_edit`.
+3. `ok:false`: fix only reported failures and retry (max `pack.maxAttempts`, default 3). Fetch file/symbol only if `truncated:true` or error says missing file. Finish with a brief summary.
 
-Flow: for code-change/understand tasks, start with `get_task_context { "task": "<user task text>" }`; then `get_outline` -> `get_symbol` as needed. `get_project_map { "summary_only": true }` only for optional orientation or if task context is empty. `get_context_bundle` for imports; `batch` for parallel calls.
+**Comprehension:** pack mode, answer from it; `search`/`get_symbol` only if needed.
+**Greenfield:** pack gives allowed files (`index.html`/`style.css`/`app.js`); write ALL in one `verify_patch`.
+**Fallback (no `verify_patch`):** `get_task_context` -> `get_outline` -> `get_symbol`/`search`; `batch`; `register_edit` optional on old flow.
 
-Rules:
-1. Never use native `read`/`grep`/`glob`/`list` or shell `cat`/`rg`/`find` on source code.
-2. Native tools OK for non-code files (`.md`, `.json`, `.yaml`, config) and small pre-edit slices (`offset`/`limit`).
-3. Never read `.env` files - use `get_env_vars` (keys only; `.env.example` is safe).
-4. `register_edit` is optional: only if you will query the index again this session; prefer one batched call (daemon/watcher auto-reindexes when available).
-5. For callers, impact, or tests, call `find_usages`, `get_call_graph`, `get_change_impact`, or `get_tests_for`.
-6. If trace-mcp is unavailable/errors, fall back to native tools.
+Native OK for non-code (`.md`,`.json`,`.yaml`,config) or targeted slices. Never read `.env` — use `get_env_vars`.

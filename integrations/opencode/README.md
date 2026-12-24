@@ -107,10 +107,20 @@ Command files are copied to `~/.config/opencode/commands/trace-context.md` and
 
 The v2 entry omits `codemode`, so OpenCode 2.x uses **Code Mode** by default:
 the model sees one `execute` tool and calls trace-mcp tools inside it as
-`tools["trace"].get_outline({ path: "src/app.ts" })`, instead of paying for
+`tools.trace.get_outline({ path: "src/app.ts" })`, instead of paying for
 every MCP tool schema in the first prompt. Re-running the installer migrates an
 old `codemode: false` entry to Code Mode; the guard recognises trace tool calls
-in `execute` scripts and recursively inside `batch` calls.
+in `execute` scripts (including bracket syntax) and recursively inside `batch`
+calls and `Promise.allSettled([...])`.
+
+For code changes the assets teach a one-shot delegated flow: FIRST
+`get_task_context({ task, mode: "pack" })`, then ONE `verify_patch({ pack_id,
+patch, apply_on_pass: true })` call in the next response with the complete
+change, retrying only compact failures up to `pack.maxAttempts` (default 3);
+no `register_edit`, no exploratory read/edit/shell loops, no shell tests.
+Comprehension questions answer from the pack; `truncated: true` or a
+missing-file error permits targeted follow-up; older servers without
+`verify_patch` fall back to normal trace routing.
 
 ## Plugin behavior
 
@@ -149,11 +159,15 @@ installer writes it) or, for v1, in the `[path, options]` tuple:
 // v1: plugin: [["/abs/path/plugin/trace-mcp.ts", { ...same options... }]]
 ```
 
-The guard scope: trace tools record a consultation (and consulted files); native
-`read`/`grep`/`glob`/`list`/`bash` are allowed for non-code files, targeted reads
-(`offset`/`limit`), out-of-repo paths, builds/tests/git status; code exploration
-passes a short streak then is blocked with a message naming the trace tool to
-call. `.env` access is always blocked. Compaction reuses the live
+The guard scope: trace tools record a consultation (and consulted files).
+`get_task_context(mode:"pack")` and `verify_patch` are approved consultations; a
+pack covers its files so follow-up reads are not blocked, and the guard never
+forces `register_edit`. Native `read`/`grep`/`glob`/`list`/`bash` are allowed
+for non-code files, targeted reads (`offset`/`limit`), out-of-repo paths,
+builds/tests/git status (heredoc bodies are ignored when classifying shell
+commands); code exploration passes a short streak then is blocked with a
+message naming the trace tool to call. `.env` access is always blocked, even
+after a pack. Compaction reuses the live
 `~/.trace-mcp/sessions/<hash>-snapshot.json` when fresher than 10 minutes.
 
 ### Guard modes & environment variables
