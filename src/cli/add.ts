@@ -7,7 +7,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as p from '@clack/prompts';
 import { Command } from 'commander';
-import { loadConfig, removeProjectConfig, saveProjectConfig } from '../config.js';
+import { loadConfig } from '../config.js';
+import {
+  removeProjectConfigJsonc as removeProjectConfig,
+  saveProjectConfigJsonc as saveProjectConfig,
+} from '../config-jsonc.js';
 import { isDangerousProjectRoot } from '../dangerous-root.js';
 import { initializeDatabase } from '../db/schema.js';
 import { Store } from '../db/store.js';

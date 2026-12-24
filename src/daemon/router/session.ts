@@ -12,7 +12,6 @@ import { createToolFilter, resolveSessionPreset } from '../../server/tool-filter
 import { disarmStdoutGuard } from '../../server/transport-hardening.js';
 import { armBoundedExit } from '../../server/bounded-shutdown.js';
 import { installStdioShutdownTriggers } from '../session-guards.js';
-import { tryAutoSpawnDaemon } from '../lifecycle.js';
 import { AutoRegisterNotice } from './auto-register-notice.js';
 import { PollingDaemonWatcher } from './daemon-watcher.js';
 import { PROXY_SEND_TRANSIENT_REASON, recordSessionFallback } from './fallback-stats.js';
@@ -540,6 +539,11 @@ export class StdioSession {
       'StdioSession: attempting daemon auto-spawn in background',
     );
     try {
+      // Loaded only when a session actually has no daemon to attach to. The
+      // thin proxy (src/proxy-entry.ts) is spawned only after the launcher
+      // saw a live daemon, so on its normal path this module — and the
+      // tree-sitter/process-inventory machinery behind it — never loads.
+      const { tryAutoSpawnDaemon } = await import('../lifecycle.js');
       const result = await tryAutoSpawnDaemon(this.opts.daemonPort, spawnTimeoutMs);
       if (result.ok) {
         logger.info(

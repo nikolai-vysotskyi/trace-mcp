@@ -1,13 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { COMPACT_CORE_PARAMS } from '../../src/server/compact-params.js';
-import {
-  LOAD_TOOLS_HINT,
-  expandLoadRequest,
-  planToolLoad,
-  runLoadTools,
-  toJsonSchemaOrUndefined,
-} from '../../src/server/tool-surface.js';
+import { LOAD_TOOLS_HINT, expandLoadRequest, planToolLoad } from '../../src/server/tool-surface.js';
+import { runLoadTools, toJsonSchemaOrUndefined } from '../../src/server/tool-load.js';
 
 describe('toJsonSchemaOrUndefined — schema determinism and weight', () => {
   it('returns undefined for missing schemas and unconvertible values', () => {

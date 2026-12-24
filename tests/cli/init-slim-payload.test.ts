@@ -93,13 +93,13 @@ vi.mock('../../src/registry.js', () => ({
 }));
 vi.mock('../../src/config.js', () => ({
   loadConfig: vi.fn(async () => ({ isErr: () => false, value: {} })),
-  removeProjectConfig: vi.fn(),
-  saveProjectConfig: vi.fn(),
 }));
 vi.mock('../../src/config-jsonc.js', () => ({
   migrateGlobalConfig: vi.fn(() => ({ changed: false })),
   readGlobalConfigText: vi.fn(() => '{}'),
   modifyGlobalConfigJsonc: vi.fn(),
+  removeProjectConfigJsonc: vi.fn(),
+  saveProjectConfigJsonc: vi.fn(),
 }));
 vi.mock('../../src/global.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/global.js')>()),
