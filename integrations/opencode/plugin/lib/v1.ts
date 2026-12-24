@@ -214,7 +214,7 @@ export async function createTraceMcpPlugin(
           if (id && engine.options.compactionGuidance !== false) {
             engine.guard.queueGuidance(
               id,
-              '[trace-mcp] Session was compacted. Recover context with trace_state_get / trace_get_project_map { "summary_only": true } / trace_get_task_context before re-reading files.',
+              '[trace-mcp] Session was compacted. Recover context with trace_state_get / trace_get_task_context (task: current task) before re-reading files; trace_get_project_map only if needed.',
             );
           }
         }

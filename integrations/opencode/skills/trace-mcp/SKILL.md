@@ -5,8 +5,6 @@ description: Use trace-mcp tools for code navigation, impact analysis, and frame
 
 # trace-mcp — Code Intelligence Routing (OpenCode)
 
-trace-mcp exposes a framework-aware dependency graph. When trace tools are available, prefer them over native `read`/`grep`/`glob` or shell `cat`/`rg`/`find`.
-
 ## When to Use
 
 Use for finding symbols/routes/components, understanding files/features before editing, impact ("what breaks"), call/data/request flows, and architecture/dead-code/test/security audits.
@@ -15,8 +13,7 @@ Use for finding symbols/routes/components, understanding files/features before e
 
 ## Start of Session
 
-1. `get_project_map` (`summary_only: true`) — orient to project structure.
-2. `get_task_context` with `task: "<natural-language description>"` — relevant code in one call.
+For code-change/understand tasks, start with `get_task_context` (`task: "<user task text>"`) — relevant code in one call. `get_project_map` (`summary_only: true`) is only optional orientation or fallback when it returns nothing.
 
 ## Decision Matrix
 
@@ -57,7 +54,7 @@ In Code Mode call tools inside `execute`: `tools["trace"].get_outline({ path: "s
 
 ## After Editing
 
-Call `register_edit` with the edited `file_path` (lighter than full `reindex`). Review `_duplication_warnings`; do not re-read the file to verify.
+`register_edit` is optional: call it only if you will query the index again this session, prefer one batched call for multiple files; the daemon/watcher reindexes edits automatically when available. Review `_duplication_warnings`; do not re-read the file to verify.
 
 ## Before Creating Symbols
 

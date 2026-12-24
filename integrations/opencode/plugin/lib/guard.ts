@@ -363,7 +363,7 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
         s.pendingGuidance.push(
           '[trace-mcp] Relationship question detected — route directly through trace tools: ' +
             'find_usages / get_call_graph / get_change_impact / get_tests_for instead of reading or grepping files. ' +
-            '`get_project_map` (summary_only=true) orients the session.',
+            'Start with `get_task_context` (task: user prompt); `get_project_map` (summary_only=true) is optional orientation.',
         );
       }
       return { relationship: s.forceRouting };

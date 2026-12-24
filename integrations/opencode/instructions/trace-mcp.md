@@ -1,15 +1,15 @@
 # trace-mcp Routing (OpenCode)
 
-MCP server `trace` indexes this repo. Use it for **all** code exploration instead of native `read`/`grep`/`glob`/`list` or shell `cat`/`rg`/`find`.
+MCP server `trace` indexes this repo. Use it for exploration instead of native `read`/`grep`/`glob`/`list` or shell `cat`/`rg`/`find`.
 
-Call trace tools via Code Mode `execute` (`tools["trace"].get_outline(...)`) or, in OpenCode 1.x, the flat `trace_*` tools.
+Code Mode: call `tools["trace"].<tool>(...)` in `execute`; v1: flat `trace_*`.
 
-Flow: `get_project_map { "summary_only": true }` -> `search` -> `get_outline` -> `get_symbol`; `get_context_bundle` for imported symbols; `get_task_context` for broad tasks; `batch({ calls: [{ tool: "get_outline", args: { path: "src/a.ts" } }] })` for parallel calls.
+Flow: for code-change/understand tasks, start with `get_task_context { "task": "<user task text>" }`; then `get_outline` -> `get_symbol` as needed. `get_project_map { "summary_only": true }` only for optional orientation or if task context is empty. `get_context_bundle` for imports; `batch` for parallel calls.
 
 Rules:
-1. Never use native `read`/`grep`/`glob`/`list` or shell `cat`/`rg`/`find` for source code.
-2. Native tools are fine for non-code files (`.md`, `.json`, `.yaml`, config) and targeted pre-edit slices (`offset`/`limit`).
+1. Never use native `read`/`grep`/`glob`/`list` or shell `cat`/`rg`/`find` on source code.
+2. Native tools OK for non-code files (`.md`, `.json`, `.yaml`, config) and small pre-edit slices (`offset`/`limit`).
 3. Never read `.env` files - use `get_env_vars` (keys only; `.env.example` is safe).
-4. After editing a file, call `register_edit` with its path.
-5. For "who calls X", "what breaks", or "which tests cover Y", call `find_usages`, `get_call_graph`, `get_change_impact`, or `get_tests_for` directly.
-6. If trace-mcp is unavailable or errors, fall back to native tools.
+4. `register_edit` is optional: only if you will query the index again this session; prefer one batched call (daemon/watcher auto-reindexes when available).
+5. For callers, impact, or tests, call `find_usages`, `get_call_graph`, `get_change_impact`, or `get_tests_for`.
+6. If trace-mcp is unavailable/errors, fall back to native tools.

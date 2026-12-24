@@ -39,6 +39,11 @@ describe('prompt-asset budgets', () => {
     );
     assert.match(text, /tools\["trace"\]/);
     assert.match(text, /execute/);
+    assert.match(text, /start with `get_task_context/);
+    assert.match(text, /get_project_map[^\n]*optional orientation/);
+    assert.match(text, /register_edit` is optional/);
+    assert.match(text, /batched call/);
+    assert.match(text, /reindexes when available/);
     assert.match(text, /get_outline/);
     assert.match(text, /get_env_vars/);
   });
@@ -68,14 +73,19 @@ describe('prompt-asset budgets', () => {
     );
     assert.match(ROUTING_HINT, /tools\["trace"\]/);
     assert.match(ROUTING_HINT, /execute/);
+    assert.match(ROUTING_HINT, /get_task_context.*first/);
     assert.match(ROUTING_HINT, /get_env_vars/);
     assert.match(ROUTING_HINT, /trace-mcp is connected/);
+    assert.match(ROUTING_HINT_V1, /trace_get_task_context.*first/);
     assert.match(RELATIONSHIP_HINT, /get_call_graph/);
-    assert.match(first, /Route code exploration through trace-mcp/);
+    assert.match(first, /start with get_task_context/);
+    assert.match(first, /get_project_map.*only if empty/);
     assert.match(relationship, /relationship question/i);
 
     const firstV1 = buildFirstPromptHint('add a helper', 'v1') ?? '';
     const relationshipV1 = buildFirstPromptHint('who calls parseConfig?', 'v1') ?? '';
+    assert.match(firstV1, /start with trace_get_task_context/);
+    assert.match(firstV1, /trace_get_project_map.*only if empty/);
     assert.ok(firstV1.length <= BUDGETS.firstPromptHintChars);
     assert.ok(relationshipV1.length <= BUDGETS.relationshipFirstPromptHintChars);
     for (const hint of [ROUTING_HINT_V1, RELATIONSHIP_HINT_V1, firstV1, relationshipV1]) {
@@ -91,6 +101,11 @@ describe('prompt-asset budgets', () => {
       `skills/trace-mcp/SKILL.md is ${bytes} bytes (budget ${BUDGETS.skillBytes})`,
     );
     assert.match(text, /name: trace-mcp/);
+    assert.match(text, /start with `get_task_context`/);
+    assert.match(text, /get_project_map[^\n]*optional orientation/);
+    assert.match(text, /register_edit` is optional/);
+    assert.match(text, /batched call/);
+    assert.match(text, /reindexes edits automatically/);
     assert.match(text, /tools\["trace"\]/);
     assert.match(text, /get_env_vars/);
   });

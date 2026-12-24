@@ -13,15 +13,15 @@ export type HintAdapter = 'v1' | 'v2';
 
 /** Compact system-level routing reminder for v2 Code Mode (~75 tokens). */
 export const ROUTING_HINT =
-  'trace-mcp is connected (MCP `trace`). In Code Mode call tools["trace"].search / get_outline / get_symbol / find_usages / get_change_impact / get_task_context inside `execute` for code exploration. Native read/grep/glob: non-code files or targeted pre-edit slices only. Never read .env — use get_env_vars.';
+  'trace-mcp is connected (MCP `trace`). In Code Mode call tools["trace"].get_task_context with the user task text first for code-change/understand tasks, then get_outline / search as needed inside `execute`. Native read/grep/glob: non-code or targeted pre-edit slices only. Never read .env — use get_env_vars.';
 
 /** Compact system-level routing reminder for v1 flat trace_ tools. */
 export const ROUTING_HINT_V1 =
-  'trace-mcp is connected (MCP `trace`). Use trace_search / trace_get_outline / trace_get_symbol / trace_find_usages / trace_get_change_impact / trace_get_task_context for code exploration. Native read/grep/glob: non-code files or pre-edit slices only. Never read .env — use trace_get_env_vars.';
+  'trace-mcp is connected (MCP `trace`). Call trace_get_task_context with the user task text first for code-change/understand tasks, then trace_get_outline / trace_search as needed. Native read/grep/glob: non-code or targeted pre-edit slices only. Never read .env — use trace_get_env_vars.';
 
 const FIRST_PROMPT_BASE: Record<HintAdapter, string> = {
-  v2: '[trace-mcp] Route code exploration through trace-mcp: get_project_map (summary_only=true) to orient, then search / get_outline / get_symbol / find_usages / get_change_impact / get_task_context. In Code Mode call these inside execute as tools["trace"].<tool>(args). Native read/grep/glob only for non-code files or a targeted pre-edit slice.',
-  v1: '[trace-mcp] Route code exploration through trace-mcp: trace_get_project_map (summary_only=true) to orient, then trace_search / trace_get_outline / trace_get_symbol / trace_find_usages / trace_get_change_impact / trace_get_task_context. Native read/grep/glob only for non-code files or a targeted pre-edit slice.',
+  v2: '[trace-mcp] For code tasks start with get_task_context (task: user task text); then get_outline / get_symbol / search / find_usages as needed; get_project_map (summary_only=true) only if empty. In Code Mode call these inside execute as tools["trace"].<tool>(args). Native read/grep/glob only for non-code or targeted pre-edit slices.',
+  v1: '[trace-mcp] For code tasks start with trace_get_task_context (task: user task text); then trace_get_outline / trace_get_symbol / trace_search / trace_find_usages as needed; trace_get_project_map (summary_only=true) only if empty. Native read/grep/glob only for non-code or targeted pre-edit slices.',
 };
 
 const RELATIONSHIP_FIRST_SUFFIX: Record<HintAdapter, string> = {
@@ -147,9 +147,9 @@ export function buildCompactionContext(opts: CompactionContextOptions): string[]
     [
       'trace-mcp was used in this session. In the summary, preserve:',
       '- findings from trace-mcp tools (symbols, files, call paths, impact analysis, decisions);',
-      '- files already consulted via get_outline/get_symbol and files edited via register_edit;',
+      '- files already consulted via get_outline/get_symbol and files edited;',
       '- any trace_state goal/plan/dead ends (trace_state_get recovers them).',
-      'After compaction, do NOT restart exploration with native Read/Grep: call get_project_map (summary_only=true) or get_task_context, and keep routing code exploration through trace-mcp.',
+      'After compaction, do NOT restart exploration with native Read/Grep: call get_task_context (task: current task) first, or get_project_map (summary_only=true) only if needed, and keep routing code exploration through trace-mcp.',
     ].join('\n'),
   ];
 
