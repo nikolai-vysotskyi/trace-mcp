@@ -768,7 +768,7 @@ fn try_clonefile(src: &Path, dst: &Path) -> bool {
     unsafe { libc::clonefile(c_src.as_ptr(), c_dst.as_ptr(), 0) == 0 }
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "macos")]
 fn rewrite_tree_symlinks(
     src_prefix: &Path,
     dst_prefix: &Path,
