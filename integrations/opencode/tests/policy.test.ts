@@ -293,6 +293,24 @@ describe('extractCodeModeTraceCalls', () => {
       nested: { a: [1, 2, null, true] },
     });
   });
+
+  it('terminates on unbalanced closers and regex values in object literals', () => {
+    const cases: Array<[string, Record<string, unknown>]> = [
+      ['tools["trace"].get_outline({ path: "src/a.ts" ) })', { path: 'src/a.ts' }],
+      ['tools["trace"].get_outline({ path: "src/a.ts", ) })', { path: 'src/a.ts' }],
+      ['tools["trace"].get_outline({ path: "src/a.ts", nested: /)/ })', { path: 'src/a.ts' }],
+      ['tools["trace"].get_outline({ path: "src/a.ts", re: /\\]/ })', { path: 'src/a.ts' }],
+      ['tools["trace"].get_outline({ path: "src/a.ts" ] })', { path: 'src/a.ts' }],
+      ['tools["trace"].get_outline({ path: "src/a.ts", ...rest ) })', { path: 'src/a.ts' }],
+      ['tools["trace"].get_outline({ path: "src/a.ts", arr: [1, 2) })', {}],
+    ];
+    for (const [code, args] of cases) {
+      const calls = extractCodeModeTraceCalls(code);
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0].tool, 'get_outline');
+      assert.deepEqual(calls[0].args, args);
+    }
+  });
 });
 
 describe('extractPromptText', () => {

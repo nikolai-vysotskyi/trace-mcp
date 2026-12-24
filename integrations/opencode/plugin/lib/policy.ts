@@ -511,14 +511,18 @@ function skipLiteralExpression(p: LiteralParser, stops: string): void {
       p.i = end === -1 ? p.text.length : end + 2;
       continue;
     }
-    if (depth === 0 && stops.includes(ch)) return;
+    if (depth === 0 && (stops.includes(ch) || ch === ')' || ch === ']' || ch === '}')) return;
     if (ch === '(' || ch === '[' || ch === '{') depth++;
-    else if (ch === ')' || ch === ']' || ch === '}') {
-      if (depth === 0) return;
-      depth--;
-    }
+    else if (ch === ')' || ch === ']' || ch === '}') depth--;
     p.i++;
   }
+}
+
+/** Skip an expression, guaranteeing progress for unmatched closers. */
+function skipLiteralExpressionProgress(p: LiteralParser, stops: string): void {
+  const before = p.i;
+  skipLiteralExpression(p, stops);
+  if (p.i === before && !stops.includes(p.text[p.i] ?? '')) p.i++;
 }
 
 function parseLiteralValue(p: LiteralParser): unknown {
@@ -562,7 +566,7 @@ function parseLiteralObject(p: LiteralParser): Record<string, unknown> | typeof 
     }
     if (ch === '.' && p.text[p.i + 1] === '.' && p.text[p.i + 2] === '.') {
       p.i += 3;
-      skipLiteralExpression(p, ',}');
+      skipLiteralExpressionProgress(p, ',}');
       continue;
     }
     let key: string | typeof MISSING_LITERAL = MISSING_LITERAL;
@@ -579,19 +583,19 @@ function parseLiteralObject(p: LiteralParser): Record<string, unknown> | typeof 
       }
     }
     if (key === MISSING_LITERAL) {
-      skipLiteralExpression(p, ',}');
+      skipLiteralExpressionProgress(p, ',}');
       continue;
     }
     skipLiteralSpace(p);
     if (p.text[p.i] !== ':') {
       // Shorthand or method property: keep scanning, value is unresolved.
-      if (p.text[p.i] !== ',' && p.text[p.i] !== '}') skipLiteralExpression(p, ',}');
+      if (p.text[p.i] !== ',' && p.text[p.i] !== '}') skipLiteralExpressionProgress(p, ',}');
       continue;
     }
     p.i++;
     const value = parseLiteralValue(p);
     if (value !== MISSING_LITERAL) obj[key] = value;
-    else skipLiteralExpression(p, ',}');
+    else skipLiteralExpressionProgress(p, ',}');
     skipLiteralSpace(p);
     if (p.text[p.i] === ',') {
       p.i++;
@@ -601,7 +605,7 @@ function parseLiteralObject(p: LiteralParser): Record<string, unknown> | typeof 
       p.i++;
       return obj;
     }
-    skipLiteralExpression(p, ',}');
+    skipLiteralExpressionProgress(p, ',}');
   }
   return obj;
 }
