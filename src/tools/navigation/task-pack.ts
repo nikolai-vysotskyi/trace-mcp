@@ -24,17 +24,94 @@ import {
   DEFAULT_CHECK_TIMEOUT_MS,
   clampTimeoutMs,
   detectPackageScriptChecks,
-  detectSyntaxChecks,
 } from '../verification/checks.js';
 import { writePack } from '../verification/pack-store.js';
 import type { TaskPack } from '../verification/types.js';
 import { classifyIntent, extractTaskHints, getTaskContext } from './task-context.js';
 
 export const PACK_DEFAULT_TOKEN_BUDGET = 3000;
+export const PACK_EXISTING_REPO_TOKEN_BUDGET = 16_000;
 export const PACK_MIN_TOKEN_BUDGET = 100;
 export const PACK_MAX_TOKEN_BUDGET = 30_000;
 export const PACK_DEFAULT_MAX_ATTEMPTS = 3;
-export const PACK_MAX_FILES = 12;
+export const PACK_MAX_FILES = 20;
+
+/** Share of the pack budget reserved for full content of top-ranked files. */
+const PACK_FULL_RESERVE_RATIO = 0.65;
+/** Compact snippets for non-full files stay within these bounds (UTF-16 chars). */
+const PACK_SNIPPET_MIN_CHARS = 160;
+const PACK_SNIPPET_MAX_CHARS = 1600;
+/** Files larger than this are skipped by the lexical ranker (cost guard). */
+const PACK_MAX_RANK_FILE_BYTES = 300_000;
+
+/**
+ * Lexical ranking (BM25 over task terms matched to file contents) constants.
+ * Mirrored verbatim in Rust (`task_context.rs`).
+ */
+const LEXICAL_MIN_TOKEN_LEN = 4;
+const LEXICAL_PREFIX_LEN = 5;
+const LEXICAL_BM25_K1 = 1.2;
+const LEXICAL_BM25_B = 0.75;
+const LEXICAL_STEM_BONUS = 2.0;
+const LEXICAL_SCALE = 10;
+
+/** English function words plus stack/toolchain names that only name the stack. */
+const LEXICAL_EN_STOPWORDS = new Set(
+  (
+    'a an the and or but if then else of to in on at by for with from as is are was were ' +
+    'be been being this that these those it its also into over under about after before ' +
+    'between during without within via not no nor so than too very can could should would ' +
+    'will just do does did done has have had having i you he she we they them his her our ' +
+    'your their what which who whom whose when where why how all any each every other some ' +
+    'such only own same more most less least many much few both either neither because while ' +
+    'whether until unless since although though even still yet ever never again once here ' +
+    'there out off up down laravel php phpunit symfony wordpress drupal django flask rails ' +
+    'react angular vue svelte nextjs nuxt express nestjs composer npm pnpm yarn webpack vite'
+  ).split(/\s+/),
+);
+
+/** Russian function words. */
+const LEXICAL_RU_STOPWORDS = new Set(
+  (
+    'и в во не что он на я с со как а то все она так его но да ты к у же вы за бы по только ' +
+    'ее мне было вот от меня еще нет о из ему теперь когда даже ну вдруг ли если уже или ни ' +
+    'быть был него до вас нибудь опять уж вам ведь там потом себя ничего ей может они тут где ' +
+    'есть надо ней для мы те их чем была сам чтоб без будто чего раз тоже себе под будет ж ' +
+    'тогда кто этот того потому этого какой совсем ним здесь эту сказать всех никогда сегодня ' +
+    'можно при наконец два об другой хоть после над больше тот через эти нас про всего них ' +
+    'какая много разве эту моя впрочем хорошо свою этой перед иногда лучше чуть том нельзя ' +
+    'такой им более всегда конечно всю между это чтобы также'
+  ).split(/\s+/),
+);
+
+/**
+ * Russian stems for generic prompt/instruction wording that would otherwise
+ * match unrelated files. Domain terms (доступ, лид, контакт, гейт, ...) stay.
+ */
+const LEXICAL_RU_STOP_ROOTS = [
+  'мероп',
+  'орган',
+  'конкр',
+  'укаж',
+  'именн',
+  'примен',
+  'маршр',
+  'ничег',
+  'меня',
+  'трога',
+  'через',
+  'измен',
+  'синт',
+  'файл',
+  'контрол',
+  'котор',
+  'как',
+  'поля',
+  'поле',
+  'класс',
+  'услов',
+  'откры',
+];
 
 const GREENFIELD_FILES = ['index.html', 'style.css', 'app.js'];
 const CREATE_TASK_RE = /\b(create|scaffold|bootstrap|from scratch|new project|greenfield)\b/i;
@@ -136,14 +213,40 @@ export function normalizePackRelPath(raw: unknown): string | null {
   return out.join('/');
 }
 
-export function clampPackBudget(value: number | undefined): number {
-  const n =
-    typeof value === 'number' && Number.isFinite(value)
-      ? Math.round(value)
+export function clampPackBudget(
+  value: number | undefined,
+  defaultBudget: number = PACK_DEFAULT_TOKEN_BUDGET,
+): number {
+  const fallback =
+    typeof defaultBudget === 'number' && Number.isFinite(defaultBudget)
+      ? Math.round(defaultBudget)
       : PACK_DEFAULT_TOKEN_BUDGET;
+  const n = typeof value === 'number' && Number.isFinite(value) ? Math.round(value) : fallback;
   if (n < PACK_MIN_TOKEN_BUDGET) return PACK_MIN_TOKEN_BUDGET;
   if (n > PACK_MAX_TOKEN_BUDGET) return PACK_MAX_TOKEN_BUDGET;
   return n;
+}
+
+function lexicalTokenize(text: string): string[] {
+  return text
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}_]+/u)
+    .filter(Boolean);
+}
+
+function isLexicalStopword(token: string): boolean {
+  if (LEXICAL_EN_STOPWORDS.has(token) || LEXICAL_RU_STOPWORDS.has(token)) return true;
+  return LEXICAL_RU_STOP_ROOTS.some((root) => token.startsWith(root));
+}
+
+function lexicalTerms(text: string): string[] {
+  return lexicalTokenize(text).filter(
+    (t) => t.length >= LEXICAL_MIN_TOKEN_LEN && !isLexicalStopword(t),
+  );
+}
+
+function lexicalPrefix(token: string): string {
+  return Array.from(token).slice(0, LEXICAL_PREFIX_LEN).join('');
 }
 
 function compareStrings(a: string, b: string): number {
@@ -311,6 +414,81 @@ function snippetsByFile(
   return out;
 }
 
+/**
+ * Add BM25 lexical scores from task terms over eligible indexed file contents.
+ * This lets natural-language (including Russian) tasks surface key files even
+ * when no path/route hint resolves (e.g. comprehension questions).
+ */
+function addLexicalRanking(
+  root: string,
+  rows: FileRow[],
+  task: string,
+  add: (p: string, s: number) => void,
+): void {
+  const query = [...new Set(lexicalTerms(task).map(lexicalPrefix))];
+  if (query.length === 0) return;
+
+  const docs = new Map<string, { tf: Map<string, number>; len: number }>();
+  for (const row of rows) {
+    const abs = packReadableExistingAbs(root, row.path, row);
+    if (!abs) continue;
+    let size: number;
+    try {
+      size = fs.lstatSync(abs).size;
+    } catch {
+      continue;
+    }
+    if (size > PACK_MAX_RANK_FILE_BYTES) continue;
+    let text: string;
+    try {
+      text = fs.readFileSync(abs, 'utf8');
+    } catch {
+      continue;
+    }
+    const terms = lexicalTerms(text);
+    if (terms.length === 0) continue;
+    const tf = new Map<string, number>();
+    for (const term of terms) {
+      const prefix = lexicalPrefix(term);
+      tf.set(prefix, (tf.get(prefix) ?? 0) + 1);
+    }
+    docs.set(row.path, { tf, len: terms.length });
+  }
+  if (docs.size === 0) return;
+
+  const n = docs.size;
+  let totalLen = 0;
+  for (const doc of docs.values()) totalLen += doc.len;
+  const avgdl = totalLen / n;
+  const df = new Map<string, number>();
+  for (const q of query) {
+    let count = 0;
+    for (const doc of docs.values()) if (doc.tf.has(q)) count += 1;
+    df.set(q, count);
+  }
+
+  for (const [filePath, doc] of docs) {
+    let score = 0;
+    for (const q of query) {
+      const dfq = df.get(q) ?? 0;
+      if (dfq === 0) continue;
+      const tf = doc.tf.get(q) ?? 0;
+      if (tf === 0) continue;
+      const idf = Math.log(1 + (n - dfq + 0.5) / (dfq + 0.5));
+      const denom =
+        tf + LEXICAL_BM25_K1 * (1 - LEXICAL_BM25_B + (LEXICAL_BM25_B * doc.len) / avgdl);
+      score += (idf * (tf * (LEXICAL_BM25_K1 + 1))) / denom;
+    }
+    if (score <= 0) continue;
+    const base = path.posix.basename(filePath).toLowerCase();
+    const stem = base.includes('.') ? base.slice(0, base.lastIndexOf('.')) : base;
+    for (const stemTerm of lexicalTerms(stem.replace(/[_.-]+/g, ' '))) {
+      if (query.includes(lexicalPrefix(stemTerm))) score += LEXICAL_STEM_BONUS;
+    }
+    add(filePath, Math.round(score * LEXICAL_SCALE));
+  }
+}
+
 function rankCandidates(
   root: string,
   store: Store,
@@ -355,9 +533,11 @@ function rankCandidates(
     const base = path.posix.basename(entry.path).toLowerCase();
     const stem = base.includes('.') ? base.slice(0, base.lastIndexOf('.')) : base;
     if (base.length > 0 && taskLower.includes(base)) add(entry.path, 500);
-    else if (stem.length > 1 && taskTokens.has(stem)) add(entry.path, 300);
+    else if (stem.length >= 4 && taskTokens.has(stem)) add(entry.path, 300);
     if (ENTRY_BASENAMES.has(base)) add(entry.path, 20);
   }
+
+  addLexicalRanking(root, indexed, task, add);
 
   if (contextResult) {
     const sections: Array<[Array<{ filePath: string }>, number]> = [
@@ -400,9 +580,15 @@ function rankCandidates(
   return fallback.slice(0, Math.min(3, PACK_MAX_FILES));
 }
 
+/**
+ * Pack checks: configured `verify.checks` plus conservative package-script
+ * checks when `node_modules` exists. Per-file syntax checks are intentionally
+ * NOT baked into the pack: `verify_patch` auto-detects them for the files a
+ * patch actually changes, so unchanged legacy files never run and the pack
+ * envelope stays small.
+ */
 function buildPackChecks(
   mode: PackMode,
-  filePaths: string[],
   root: string,
   verifyConfig: Partial<NonNullable<TraceMcpConfig['verify']>> | null | undefined,
 ): PackCheckEntry[] {
@@ -430,13 +616,6 @@ function buildPackChecks(
   }
 
   if (cfg.run_detected !== false) {
-    for (const detected of detectSyntaxChecks(filePaths)) {
-      push({
-        name: detected.name,
-        command: detected.command,
-        timeoutMs: defaultTimeout,
-      });
-    }
     for (const detected of detectPackageScriptChecks(root, defaultTimeout)) {
       push({
         name: detected.name,
@@ -539,64 +718,83 @@ function fitContentWithinBudget(
 ): TaskPackOutput {
   // Reserve two tokens for the digits of `estimatedTokens` itself (placeholder 0).
   const fitLimit = Math.max(0, tokenBudget - 2);
-  for (const state of states) state.content = '';
+  for (const state of states) {
+    state.content = '';
+    state.truncated = false;
+  }
   const stateByPath = new Map(states.map((s) => [s.path, s]));
+  const orderedStates: PackFileState[] = [];
+  const seen = new Set<string>();
+  for (const filePath of rankedOrder) {
+    const state = stateByPath.get(filePath);
+    if (!state || seen.has(state.path)) continue;
+    seen.add(state.path);
+    orderedStates.push(state);
+  }
+  for (const state of states) {
+    if (!seen.has(state.path)) orderedStates.push(state);
+  }
+  const existingOrdered = orderedStates.filter((s) => s.status === 'existing');
 
-  const fits = (state: PackFileState, content: string, truncated: boolean): boolean => {
+  const estimateCurrent = (): number => {
+    const pack = assemblePack(packId, task, mode, root, base, states, checks, tokenBudget);
+    return estimatePackTokens(pack);
+  };
+  const estimateWith = (state: PackFileState, content: string, truncated: boolean): number => {
     const prevContent = state.content;
     const prevTruncated = state.truncated;
     state.content = content;
     state.truncated = truncated;
-    const pack = assemblePack(packId, task, mode, root, base, states, checks, tokenBudget);
-    const estimate = estimatePackTokens(pack);
+    const estimate = estimateCurrent();
     state.content = prevContent;
     state.truncated = prevTruncated;
-    return estimate <= fitLimit;
+    return estimate;
   };
 
-  const applyTruncated = (state: PackFileState, text: string): void => {
-    const len = text.length;
-    if (!fits(state, snippetPrefix(text, 0), true)) {
-      state.content = '';
-      state.truncated = true;
-      return;
-    }
-    let lo = 0;
-    let hi = len;
-    while (lo < hi) {
-      const mid = Math.floor((lo + hi + 1) / 2);
-      if (fits(state, snippetPrefix(text, mid), true)) lo = mid;
-      else hi = mid - 1;
-    }
-    state.content = snippetPrefix(text, lo);
-    state.truncated = true;
-  };
-
-  for (const filePath of rankedOrder) {
-    const state = stateByPath.get(filePath);
-    if (!state || state.status === 'new') continue;
-    if (mode === 'understand') {
-      const desired = state.snippetBase.length > 0 ? state.snippetBase : state.fullContent;
-      if (desired === state.fullContent) {
-        if (fits(state, desired, false)) {
-          state.content = desired;
-          state.truncated = false;
-        } else {
-          applyTruncated(state, desired);
-        }
-      } else if (fits(state, desired, true)) {
-        state.content = desired;
-        state.truncated = true;
-      } else {
-        applyTruncated(state, desired);
-      }
-      continue;
-    }
-    if (fits(state, state.fullContent, false)) {
+  // Phase 1: give top-ranked files their FULL content while staying within the
+  // reserved share of the budget, so lower-ranked files still get snippets.
+  const reserveLimit = Math.floor(fitLimit * PACK_FULL_RESERVE_RATIO);
+  const fullPaths = new Set<string>();
+  for (const state of existingOrdered) {
+    if (state.fullContent.length === 0) continue;
+    if (estimateWith(state, state.fullContent, false) <= reserveLimit) {
       state.content = state.fullContent;
       state.truncated = false;
+      fullPaths.add(state.path);
+    }
+  }
+
+  // Phase 2: compact head/outline snippets for every remaining existing file.
+  // Never leave a truncated file with empty content: fall back to a minimal
+  // (still meaningful) head snippet when the budget cannot hold more.
+  const remaining = existingOrdered.filter((s) => !fullPaths.has(s.path));
+  let remainingCount = remaining.length;
+  for (const state of remaining) {
+    const desired =
+      mode === 'understand' && state.snippetBase.length > 0 ? state.snippetBase : state.fullContent;
+    remainingCount -= 1;
+    if (desired.length === 0) continue;
+    const available = fitLimit - estimateCurrent();
+    const shareTokens =
+      remainingCount > 0 ? Math.max(0, available) / (remainingCount + 1) : Math.max(0, available);
+    const shareChars = Math.floor((shareTokens * 4) / 1.15);
+    const capChars = Math.min(PACK_SNIPPET_MAX_CHARS, Math.max(PACK_SNIPPET_MIN_CHARS, shareChars));
+    const maxCut = Math.min(desired.length, capChars);
+    let lo = 0;
+    let hi = maxCut;
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi + 1) / 2);
+      if (estimateWith(state, snippetPrefix(desired, mid), true) <= fitLimit) lo = mid;
+      else hi = mid - 1;
+    }
+    if (lo > 0) {
+      state.content = snippetPrefix(desired, lo);
+      state.truncated = state.content !== state.fullContent;
     } else {
-      applyTruncated(state, state.fullContent);
+      // Even the smallest fitting prefix is impossible (budget below envelope):
+      // still emit a non-empty head, and `estimatedTokens` reflects payload.
+      state.content = snippetPrefix(desired, Math.min(desired.length, PACK_SNIPPET_MIN_CHARS));
+      state.truncated = state.content !== state.fullContent;
     }
   }
 
@@ -615,9 +813,13 @@ export async function getTaskPack(
 ): Promise<TaskPackOutput> {
   const task = opts.task;
   const root = path.resolve(rootPath);
-  const tokenBudget = clampPackBudget(opts.tokenBudget);
   const indexed = store.getAllFiles().filter((f) => !isExternalPath(f.path));
   const mode = packModeFor(task, indexed.length);
+  // Existing-repo edit/understand packs need room for full file bodies; new
+  // projects stay on the small greenfield default.
+  const defaultBudget =
+    mode === 'create' ? PACK_DEFAULT_TOKEN_BUDGET : PACK_EXISTING_REPO_TOKEN_BUDGET;
+  const tokenBudget = clampPackBudget(opts.tokenBudget, defaultBudget);
   const hints = extractTaskHints(task)
     .filePaths.map((p) => normalizePackRelPath(p))
     .filter((p): p is string => p !== null);
@@ -677,12 +879,7 @@ export async function getTaskPack(
   const rankedOrder = mode === 'create' ? [] : [...stateByPath.keys()];
   // Edit/understand ranking order: candidates are already ordered by score in
   // auto mode; explicit files use path order.
-  const checks = buildPackChecks(
-    mode,
-    states.map((s) => s.path).sort(compareStrings),
-    root,
-    opts.verifyConfig,
-  );
+  const checks = buildPackChecks(mode, root, opts.verifyConfig);
 
   const shaSource = states
     .map((s) => [s.path, s.status, s.status === 'new' ? '' : (s.sha256 ?? '')] as const)
