@@ -1,0 +1,393 @@
+// Copyright (c) 2026 Nikolai Vysotskyi. MIT licensed; see LICENSE.
+
+//! Integration tests for `get_task_context(mode: "pack")` through the MCP
+//! server: tool schema, deterministic pack shape, persistence under
+//! `<data_dir>/task_packs/<packId>.json`, greenfield defaults, explicit file
+//! overrides, understand mode and input validation.
+//!
+//! Mirrors `tests/tools/task-pack.test.ts` on the TypeScript side.
+
+use std::ffi::OsString;
+use std::sync::{Mutex, MutexGuard};
+
+use serde_json::{json, Value};
+use trace_index::{index_repository, IndexOptions};
+use trace_mcp::{Server, ServerOptions};
+use trace_testkit::{write_file, TempDir};
+
+static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+/// Serializes tests that mutate `TRACE_MCP_DATA_DIR` and cleans up on drop.
+struct IsolatedHome {
+    _guard: MutexGuard<'static, ()>,
+    dir: TempDir,
+    previous: Option<OsString>,
+}
+
+impl IsolatedHome {
+    fn new(tag: &str) -> Self {
+        let guard = ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let dir = TempDir::new(tag);
+        let previous = std::env::var_os("TRACE_MCP_DATA_DIR");
+        std::env::set_var("TRACE_MCP_DATA_DIR", dir.path());
+        Self {
+            _guard: guard,
+            dir,
+            previous,
+        }
+    }
+
+    fn pack_file(&self, pack_id: &str) -> std::path::PathBuf {
+        self.dir
+            .path()
+            .join("task_packs")
+            .join(format!("{pack_id}.json"))
+    }
+}
+
+impl Drop for IsolatedHome {
+    fn drop(&mut self) {
+        match &self.previous {
+            Some(value) => std::env::set_var("TRACE_MCP_DATA_DIR", value),
+            None => std::env::remove_var("TRACE_MCP_DATA_DIR"),
+        }
+    }
+}
+
+fn full_server(tmp: &TempDir) -> Server {
+    let mut options = ServerOptions::from_env();
+    options.preset = Some("full".to_string());
+    Server::with_options(tmp.path(), tmp.db_path(), options).unwrap()
+}
+
+fn is_lower_hex(value: &str, len: usize) -> bool {
+    value.len() == len
+        && value
+            .chars()
+            .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c))
+}
+
+fn file_paths(pack: &Value) -> Vec<String> {
+    pack["files"]
+        .as_array()
+        .expect("files array")
+        .iter()
+        .map(|f| f["path"].as_str().expect("file path").to_string())
+        .collect()
+}
+
+#[test]
+fn pack_mode_returns_deterministic_persisted_pack() {
+    let home = IsolatedHome::new("task-pack-it-home");
+    let tmp = TempDir::new("task-pack-it-edit");
+    let app_source = "const answer = 41;\nconsole.log(answer);\n";
+    write_file(tmp.path(), "app.js", app_source);
+    write_file(
+        tmp.path(),
+        "src/util.js",
+        "export const add = (a, b) => a + b;\n",
+    );
+    let report = index_repository(&IndexOptions::new(tmp.path(), tmp.db_path())).unwrap();
+    assert_eq!(report.files_failed, 0, "index errors: {:?}", report.errors);
+    let server = full_server(&tmp);
+
+    let task = "fix the bug in app.js where the answer is wrong";
+    let pack = server
+        .call_tool("get_task_context", json!({ "task": task, "mode": "pack" }))
+        .unwrap();
+
+    let pack_id = pack["packId"].as_str().expect("packId");
+    assert!(is_lower_hex(pack_id, 16), "packId: {pack_id}");
+    assert_eq!(pack["task"], task);
+    assert_eq!(pack["mode"], "edit");
+    assert_eq!(
+        pack["root"].as_str().unwrap(),
+        trace_core::normalize_abs(tmp.path()).to_string_lossy()
+    );
+    assert!(
+        pack.get("base").is_some(),
+        "base key must be present: {pack}"
+    );
+    let base_ok = pack["base"].is_null()
+        || pack["base"]
+            .as_str()
+            .map(|s| is_lower_hex(s, 40))
+            .unwrap_or(false);
+    assert!(base_ok, "unexpected base: {}", pack["base"]);
+    assert_eq!(pack["maxAttempts"], 3);
+    assert_eq!(pack["attempts"], 0);
+    assert_eq!(pack["tokenBudget"], 3000);
+    assert_eq!(
+        pack["patchContract"]["files"],
+        "map path -> full new content (new file or full rewrite)"
+    );
+    assert_eq!(
+        pack["patchContract"]["edits"],
+        "array of {file, old, new} exact unique string replacements"
+    );
+    assert!(pack["estimatedTokens"].as_i64().unwrap() > 0);
+    assert!(pack.get("_hints").is_none());
+    assert!(pack.get("_budget_adaptive").is_none());
+
+    let files = pack["files"].as_array().unwrap();
+    let paths = file_paths(&pack);
+    assert!(paths.contains(&"app.js".to_string()), "paths: {paths:?}");
+    let mut sorted = paths.clone();
+    sorted.sort();
+    assert_eq!(paths, sorted, "files must be sorted by path");
+    assert_eq!(pack["allowedPaths"], json!(paths));
+    let app = files
+        .iter()
+        .find(|f| f["path"] == "app.js")
+        .expect("app.js entry");
+    assert_eq!(app["status"], "existing");
+    assert!(is_lower_hex(app["sha256"].as_str().unwrap(), 64));
+    assert_eq!(app["content"], app_source);
+    assert!(app.get("truncated").is_none());
+
+    let check_names: Vec<&str> = pack["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["name"].as_str().unwrap())
+        .collect();
+    let mut sorted_checks = check_names.clone();
+    sorted_checks.sort();
+    assert_eq!(check_names, sorted_checks, "checks must be sorted by name");
+    let app_check = pack["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "node-check-app.js")
+        .expect("node check for app.js");
+    assert_eq!(app_check["command"], json!(["node", "--check", "app.js"]));
+    assert_eq!(app_check["timeoutMs"], 60000);
+
+    // Persisted under <data_dir>/task_packs/<packId>.json and identical.
+    let persisted: Value =
+        serde_json::from_str(&std::fs::read_to_string(home.pack_file(pack_id)).unwrap()).unwrap();
+    assert_eq!(persisted, pack);
+
+    // Deterministic: the same call returns the same pack.
+    let again = server
+        .call_tool("get_task_context", json!({ "task": task, "mode": "pack" }))
+        .unwrap();
+    assert_eq!(again, pack);
+
+    // Default context mode is unchanged (still returns the context payload).
+    let context = server
+        .call_tool("get_task_context", json!({ "task": task }))
+        .unwrap();
+    assert!(context["sections"].is_object(), "context mode: {context}");
+    assert!(context.get("packId").is_none());
+}
+
+#[test]
+fn pack_mode_greenfield_explicit_understand_clamps_and_validation() {
+    let _home = IsolatedHome::new("task-pack-it-home-2");
+
+    // Greenfield on an empty project.
+    let empty = TempDir::new("task-pack-it-empty");
+    let server = full_server(&empty);
+    let pack = server
+        .call_tool(
+            "get_task_context",
+            json!({ "task": "create a landing page for a todo app", "mode": "pack" }),
+        )
+        .unwrap();
+    assert_eq!(pack["mode"], "create");
+    assert!(pack["base"].is_null());
+    assert_eq!(
+        pack["files"],
+        json!([
+            {"path": "app.js", "status": "new", "content": ""},
+            {"path": "index.html", "status": "new", "content": ""},
+            {"path": "style.css", "status": "new", "content": ""}
+        ])
+    );
+    assert_eq!(
+        pack["allowedPaths"],
+        json!(["app.js", "index.html", "style.css"])
+    );
+    assert_eq!(
+        pack["checks"],
+        json!([{
+            "name": "node-check-app.js",
+            "command": ["node", "--check", "app.js"],
+            "timeoutMs": 60000
+        }])
+    );
+    assert!(pack["estimatedTokens"].as_i64().unwrap() > 0);
+
+    // Explicit files override task-derived names.
+    let explicit = server
+        .call_tool(
+            "get_task_context",
+            json!({
+                "task": "create a page",
+                "mode": "pack",
+                "files": ["lib/main.js"]
+            }),
+        )
+        .unwrap();
+    assert_eq!(
+        explicit["files"],
+        json!([{"path": "lib/main.js", "status": "new", "content": ""}])
+    );
+    assert_eq!(explicit["allowedPaths"], json!(["lib/main.js"]));
+    assert_eq!(
+        explicit["checks"],
+        json!([{
+            "name": "node-check-lib/main.js",
+            "command": ["node", "--check", "lib/main.js"],
+            "timeoutMs": 60000
+        }])
+    );
+
+    // Token budget is clamped to the pack range [100, 30000] (server schema
+    // allows up to 100000); below the schema minimum is rejected.
+    let clamped = server
+        .call_tool(
+            "get_task_context",
+            json!({ "task": "create a page", "mode": "pack", "token_budget": 100000 }),
+        )
+        .unwrap();
+    assert_eq!(clamped["tokenBudget"], 30000);
+    let err = server
+        .call_tool(
+            "get_task_context",
+            json!({ "task": "create a page", "mode": "pack", "token_budget": 50 }),
+        )
+        .unwrap_err();
+    assert!(err.to_string().contains("token_budget"), "{err}");
+
+    // Unsafe / over-long files entries and bad modes are rejected.
+    let err = server
+        .call_tool(
+            "get_task_context",
+            json!({ "task": "create a page", "mode": "pack", "files": ["../evil.js"] }),
+        )
+        .unwrap_err();
+    assert!(err.to_string().contains("invalid files entry"), "{err}");
+    let long_name = "a".repeat(513);
+    let err = server
+        .call_tool(
+            "get_task_context",
+            json!({ "task": "create a page", "mode": "pack", "files": [long_name] }),
+        )
+        .unwrap_err();
+    assert!(err.to_string().contains("at most 512"), "{err}");
+    let err = server
+        .call_tool(
+            "get_task_context",
+            json!({ "task": "create a page", "mode": "bogus" }),
+        )
+        .unwrap_err();
+    assert!(err.to_string().contains("invalid mode"), "{err}");
+
+    // Understand mode: relevant snippets and no checks.
+    let project = TempDir::new("task-pack-it-understand");
+    write_file(
+        project.path(),
+        "src/login.ts",
+        "export function login(user: string): boolean {\n  return user.length > 0;\n}\n",
+    );
+    let report = index_repository(&IndexOptions::new(project.path(), project.db_path())).unwrap();
+    assert_eq!(report.files_failed, 0, "index errors: {:?}", report.errors);
+    let understand_server = full_server(&project);
+    let understand = understand_server
+        .call_tool(
+            "get_task_context",
+            json!({ "task": "how does the login flow work", "mode": "pack" }),
+        )
+        .unwrap();
+    assert_eq!(understand["mode"], "understand");
+    assert_eq!(understand["checks"], json!([]));
+    let login = understand["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["path"] == "src/login.ts")
+        .expect("login file in understand pack");
+    assert_eq!(login["status"], "existing");
+    assert!(is_lower_hex(login["sha256"].as_str().unwrap(), 64));
+    assert!(!login["content"].as_str().unwrap().is_empty());
+
+    // Tool schema advertises mode/files and the pack description.
+    let response = understand_server
+        .handle_message(&json!({ "jsonrpc": "2.0", "id": 9, "method": "tools/list" }))
+        .expect("tools/list response");
+    let tools = response["result"]["tools"].as_array().unwrap();
+    let tool = tools
+        .iter()
+        .find(|t| t["name"] == "get_task_context")
+        .expect("get_task_context in tools/list");
+    let props = &tool["inputSchema"]["properties"];
+    assert_eq!(props["mode"]["enum"], json!(["context", "pack"]));
+    assert_eq!(props["files"]["type"], "array");
+    assert_eq!(props["files"]["maxItems"], 64);
+    assert_eq!(props["files"]["items"]["maxLength"], 512);
+    assert!(
+        tool["description"]
+            .as_str()
+            .unwrap()
+            .contains("mode:\"pack\""),
+        "{}",
+        tool["description"]
+    );
+}
+
+#[test]
+fn pack_round_trips_with_verify_patch() {
+    let home = IsolatedHome::new("task-pack-it-home-3");
+    let tmp = TempDir::new("task-pack-it-roundtrip");
+    let app_source = "const answer = 41;\nconsole.log(answer);\n";
+    write_file(tmp.path(), "app.js", app_source);
+    let report = index_repository(&IndexOptions::new(tmp.path(), tmp.db_path())).unwrap();
+    assert_eq!(report.files_failed, 0, "index errors: {:?}", report.errors);
+    let server = full_server(&tmp);
+
+    let pack = server
+        .call_tool(
+            "get_task_context",
+            json!({ "task": "fix the bug in app.js", "mode": "pack" }),
+        )
+        .unwrap();
+    assert_eq!(pack["mode"], "edit");
+    assert!(
+        !pack["checks"].as_array().unwrap().is_empty(),
+        "pack should carry detected checks: {pack}"
+    );
+    let pack_id = pack["packId"].as_str().unwrap();
+
+    let result = server
+        .call_tool(
+            "verify_patch",
+            json!({
+                "pack_id": pack_id,
+                "patch": {
+                    "edits": [{
+                        "file": "app.js",
+                        "old": "const answer = 41;",
+                        "new": "const answer = 42;"
+                    }]
+                },
+                "apply_on_pass": true
+            }),
+        )
+        .unwrap();
+    assert_eq!(result["ok"], true, "verify_patch result: {result}");
+    assert_eq!(result["applied"], true, "verify_patch result: {result}");
+    assert_eq!(result["next"], "done", "verify_patch result: {result}");
+    assert_eq!(result["attempt"], 1, "verify_patch result: {result}");
+    assert_eq!(
+        std::fs::read_to_string(tmp.path().join("app.js")).unwrap(),
+        "const answer = 42;\nconsole.log(answer);\n"
+    );
+    // Persisted attempt counter moves off zero in the producer's pack file.
+    let persisted: Value =
+        serde_json::from_str(&std::fs::read_to_string(home.pack_file(pack_id)).unwrap()).unwrap();
+    assert_eq!(persisted["attempts"], 1);
+}
