@@ -3,11 +3,14 @@ import React from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { GraphExplorerGPU, DEFAULT_GRAPH_GPU_SETTINGS } from '../GraphExplorerGPU';
+import { daemonFetchProject } from '../../daemon-fetch';
 import { TabActiveContext } from '../../hooks/useDocumentVisible';
+import { GRAPH_HIDE_TEARDOWN_MS } from '../graph-types';
 
 const mock = vi.hoisted(() => ({
   graph: null as any,
   config: null as any,
+  instances: [] as any[],
   t: (key: string) => key,
 }));
 vi.mock('@cosmos.gl/graph', () => ({
@@ -16,6 +19,7 @@ vi.mock('@cosmos.gl/graph', () => ({
       mock.config = config;
       const graph = {
         isSimulationRunning: true,
+        destroy: vi.fn(() => {}),
         getZoomLevel: vi.fn(() => 20),
         spaceToScreenPosition: vi.fn((p: number[]) => p),
         getPointPositions: vi.fn(() => new Float32Array([150, 150, 350, 350])),
@@ -33,6 +37,7 @@ vi.mock('@cosmos.gl/graph', () => ({
       mock.graph = new Proxy(graph, {
         get: (target, key) => (key in target ? target[key as keyof typeof target] : vi.fn()),
       });
+      mock.instances.push(mock.graph);
       return mock.graph;
     }
   },
@@ -76,6 +81,8 @@ let nextFrame: number;
 let now: number;
 beforeEach(() => {
   vi.useFakeTimers();
+  mock.instances.length = 0;
+  vi.mocked(daemonFetchProject).mockClear();
   vi.stubGlobal('matchMedia', () => ({
     matches: false,
     addEventListener() {},
@@ -344,4 +351,83 @@ it('caps the WebGL backbuffer pixel ratio on high-DPI displays', async () => {
   } finally {
     Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: 1 });
   }
+});
+
+it('asks the daemon for a capped graph when no Max nodes value is set', async () => {
+  await mount();
+  const url = String(vi.mocked(daemonFetchProject).mock.calls.at(-1)?.[0]);
+  expect(url).toContain('maxFiles=20000');
+  expect(url).not.toMatch(/[?&]maxNodes=/);
+});
+
+it('defaults the symbol graph to 40k and honours an explicit override', async () => {
+  await act(async () => {
+    render(
+      <GraphExplorerGPU
+        root="/project"
+        settings={{ ...DEFAULT_GRAPH_GPU_SETTINGS, granularity: 'symbol' }}
+        onSettingsChange={vi.fn()}
+      />,
+    );
+  });
+  frame();
+  let url = String(vi.mocked(daemonFetchProject).mock.calls.at(-1)?.[0]);
+  expect(url).toContain('maxNodes=40000');
+  expect(url).not.toMatch(/[?&]maxFiles=/);
+
+  cleanup();
+  vi.mocked(daemonFetchProject).mockClear();
+  await act(async () => {
+    render(
+      <GraphExplorerGPU
+        root="/project"
+        settings={{ ...DEFAULT_GRAPH_GPU_SETTINGS, maxNodes: '5000' }}
+        onSettingsChange={vi.fn()}
+      />,
+    );
+  });
+  frame();
+  url = String(vi.mocked(daemonFetchProject).mock.calls.at(-1)?.[0]);
+  expect(url).toContain('maxFiles=5000');
+});
+
+it('releases the graph after a hidden grace and rebuilds it when shown again', async () => {
+  const settings = { ...DEFAULT_GRAPH_GPU_SETTINGS, showLabels: true };
+  const tree = (active: boolean) => (
+    <TabActiveContext.Provider value={active}>
+      <GraphExplorerGPU root="/project" settings={settings} onSettingsChange={vi.fn()} />
+    </TabActiveContext.Provider>
+  );
+  let view!: ReturnType<typeof render>;
+  await act(async () => {
+    view = render(tree(true));
+  });
+  frame();
+  expect(mock.instances).toHaveLength(1);
+  expect(vi.mocked(daemonFetchProject)).toHaveBeenCalledTimes(1);
+
+  // Hidden: the warm canvas is held during the grace period.
+  act(() => view.rerender(tree(false)));
+  act(() => {
+    vi.advanceTimersByTime(GRAPH_HIDE_TEARDOWN_MS - 1);
+  });
+  expect(mock.instances[0].destroy).not.toHaveBeenCalled();
+
+  act(() => {
+    vi.advanceTimersByTime(1);
+  });
+  expect(mock.instances[0].destroy).toHaveBeenCalledTimes(1);
+
+  // Returning to the tab reloads from the daemon and builds a fresh graph.
+  await act(async () => {
+    view.rerender(tree(true));
+  });
+  for (let i = 0; i < 5; i++) {
+    await act(async () => {
+      await Promise.resolve();
+    });
+  }
+  frame();
+  expect(vi.mocked(daemonFetchProject)).toHaveBeenCalledTimes(2);
+  expect(mock.instances).toHaveLength(2);
 });

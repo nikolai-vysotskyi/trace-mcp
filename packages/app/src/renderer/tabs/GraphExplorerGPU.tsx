@@ -71,6 +71,9 @@ const MENU_GROUP_LIMIT = 6;
 
 import {
   DEFAULT_GRAPH_GPU_SETTINGS,
+  DEFAULT_GRAPH_MAX_FILES,
+  DEFAULT_GRAPH_MAX_SYMBOLS,
+  GRAPH_HIDE_TEARDOWN_MS,
   type GraphExplorerGPUHandle,
   type GraphGPUSettings,
 } from './graph-types';
@@ -1835,8 +1838,13 @@ export const GraphExplorerGPU = forwardRef<GraphExplorerGPUHandle, Props>(functi
       layout: 'force',
     });
     if (debouncedSymbolKinds.trim()) params.set('symbolKinds', debouncedSymbolKinds.trim());
-    if (debouncedMaxNodes.trim())
-      params.set(granularity === 'symbol' ? 'maxNodes' : 'maxFiles', debouncedMaxNodes.trim());
+    // Always send a node cap. An empty field used to leave the daemon on its
+    // own defaults — 100,000 symbol nodes — which the renderer then allocated
+    // as GPU points, textures and JS objects. An explicit value still wins.
+    const maxNodesValue =
+      debouncedMaxNodes.trim() ||
+      String(granularity === 'symbol' ? DEFAULT_GRAPH_MAX_SYMBOLS : DEFAULT_GRAPH_MAX_FILES);
+    params.set(granularity === 'symbol' ? 'maxNodes' : 'maxFiles', maxNodesValue);
     if (settings.bottlenecks || settings.stressTest) params.set('includeBottlenecks', 'true');
 
     // Retry on 429 with exponential backoff. The daemon exempts localhost,
@@ -1899,6 +1907,11 @@ export const GraphExplorerGPU = forwardRef<GraphExplorerGPUHandle, Props>(functi
     settings.stressTest,
     tr,
   ]);
+  // Latest loadGraph for the offscreen-teardown effect below: the effect must
+  // not resubscribe every time a query parameter changes, but a graph rebuilt
+  // after teardown needs to fetch with whatever parameters are current.
+  const loadGraphRef = useRef(loadGraph);
+  loadGraphRef.current = loadGraph;
 
   // Render (or re-render) the graph from a payload. Reuses existing Graph instance.
   // biome-ignore lint/correctness/useExhaustiveDependencies: clearHighlight is captured via closure (declared above). showFPS is intentionally listed: cosmos.gl reads its FPS overlay flag at construction, so flipping showFPS must rebuild the Graph instance via this callback's recreate path.
@@ -2829,6 +2842,7 @@ export const GraphExplorerGPU = forwardRef<GraphExplorerGPUHandle, Props>(functi
 
   // Rebuild link buffer excluding broken edges + recompute component stats.
   // Uses a union-find pass — O(E α(V)) which is effectively linear.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: stats is the payload revision — a graph rebuilt after an offscreen teardown must reapply the broken edges.
   useEffect(() => {
     const graph = graphRef.current;
     const data = payloadRef.current;
@@ -2923,7 +2937,7 @@ export const GraphExplorerGPU = forwardRef<GraphExplorerGPUHandle, Props>(functi
       largestFrac: n > 0 ? largest / n : 0,
       isolated,
     });
-  }, [brokenEdgeKeys, stressTest]);
+  }, [brokenEdgeKeys, stressTest, stats]);
 
   // FPS is rendered by the custom <FpsBadge/> overlay below — cosmos.gl's
   // built-in Stats.js panel is intentionally off (see showFPSMonitor: false).
@@ -2977,6 +2991,100 @@ export const GraphExplorerGPU = forwardRef<GraphExplorerGPUHandle, Props>(functi
       document.removeEventListener('visibilitychange', onDocVisibility);
     };
   }, [live]);
+
+  // ── Release the GPU graph after a hidden grace ────────────────
+  // Project tabs stay mounted with `display:none`, so a graph left on screen
+  // in another tab would otherwise pin its WebGL context, cosmos.gl textures
+  // and the parsed node/edge payload for the whole session. Pausing the
+  // solver above stops the CPU cost but frees no GPU or JS memory. After
+  // GRAPH_HIDE_TEARDOWN_MS hidden, drop all of it; coming back reloads from
+  // the daemon (which caches the graph result) and rebuilds the canvas.
+  const tornDownRef = useRef(false);
+
+  /** Free the graph's GPU objects, DOM and heavy refs. No React state. */
+  const releaseGraph = useCallback(() => {
+    // Invalidate any in-flight fetch / edge worker / render so a stale payload
+    // cannot rebuild the graph while it is being torn down.
+    requestRef.current++;
+    renderTokenRef.current++;
+    const g = graphRef.current;
+    graphRef.current = null;
+    try {
+      g?.destroy?.();
+    } catch {
+      /* already destroyed */
+    }
+    if (workerRef.current) {
+      workerRef.current.terminate();
+      workerRef.current = null;
+    }
+    const container = containerRef.current;
+    if (container) container.innerHTML = '';
+    if (labelLayerRef.current) labelLayerRef.current.replaceChildren();
+    const halo = haloCanvasRef.current;
+    if (halo) {
+      const ctx = halo.getContext('2d');
+      ctx?.clearRect(0, 0, halo.width, halo.height);
+    }
+    // Drop the payload and every per-node / per-link copy derived from it.
+    payloadRef.current = null;
+    nodesRef.current = [];
+    origColorsRef.current = null;
+    linkPairsRef.current = null;
+    defaultLinkColorsRef.current = null;
+    prevNodeIdsRef.current = null;
+    indexByIdRef.current = new Map();
+    labelIndicesRef.current = [];
+    nodesByImpRef.current = [];
+    sectionIndicesRef.current = [];
+    sectionLabelByIndexRef.current = new Map();
+    highlightedDepthRef.current = null;
+    selectedIndicesRef.current = null;
+    connectionsRef.current = buildConnections([], []);
+    lastLabelSigRef.current = '';
+    lastLabelDepsRef.current = { highlight: null, selection: null };
+    pendingFocusRef.current = null;
+    frozenRef.current = false;
+  }, []);
+
+  const teardownGraph = useCallback(() => {
+    releaseGraph();
+    // React state can pin the same node/edge objects too: selected/hovered
+    // nodes, the `nodesById` map memo keyed on `stats`, the trail, and the
+    // colour key. Clear them so nothing in the heap references the payload.
+    setStats(null);
+    setSelected(null);
+    setHovered(null);
+    setSelectedEdge(null);
+    setActiveCategory(null);
+    setTrail([]);
+    setFocusCount(null);
+    setColorKey([]);
+    setDrawnLinks(0);
+    setPendingBreak(null);
+    setLastPendingBreak(null);
+    setLoading(false);
+    setError(null);
+    setSimRunning(false);
+    tornDownRef.current = true;
+  }, [releaseGraph]);
+
+  // `paneVisible` covers IntersectionObserver + Page Visibility; `docVisible`
+  // also covers the tab shell, because a `display:none` tab keeps reporting
+  // `document.visibilityState === 'visible'`. While on screen, nothing to do;
+  // hidden for the grace period -> teardown; visible again -> refetch/rebuild.
+  const onScreen = docVisible && paneVisible;
+  useEffect(() => {
+    if (onScreen) {
+      if (tornDownRef.current) {
+        tornDownRef.current = false;
+        loadGraphRef.current();
+      }
+      return;
+    }
+    const timer = window.setTimeout(teardownGraph, GRAPH_HIDE_TEARDOWN_MS);
+    return () => window.clearTimeout(timer);
+  }, [onScreen, teardownGraph]);
 
   // ── Idle wake-up ──────────────────────────────────────────────
   // Any pointer, wheel or click over the pane counts as "someone is looking".
@@ -3079,29 +3187,12 @@ export const GraphExplorerGPU = forwardRef<GraphExplorerGPUHandle, Props>(functi
   // ── Cleanup on unmount ────────────────────────────────────────
   useEffect(() => {
     return () => {
-      try {
-        requestRef.current++;
-        graphRef.current?.destroy?.();
-      } catch {
-        /* ignore */
-      }
-      graphRef.current = null;
-      if (workerRef.current) {
-        workerRef.current.terminate();
-        workerRef.current = null;
-      }
-      // Drop the renderer-side copies of the payload and per-node/per-link
-      // buffers. A project tab can stay mounted for the whole session; keeping
-      // these alive after the canvas is gone pins megabytes of JS heap for a
-      // graph nobody is looking at. The refs are re-filled by renderGraph on
-      // the next remount.
-      payloadRef.current = null;
-      nodesRef.current = [];
-      origColorsRef.current = null;
-      linkPairsRef.current = null;
-      defaultLinkColorsRef.current = null;
+      // Same release as the hidden-tab teardown. A project tab can stay
+      // mounted for the whole session; keeping the canvas buffers or payload
+      // alive after unmount pins megabytes of heap for a graph nobody sees.
+      releaseGraph();
     };
-  }, []);
+  }, [releaseGraph]);
 
   // The stats object changes for every newly accepted payload, even at equal counts.
   // biome-ignore lint/correctness/useExhaustiveDependencies: stats is the payload revision.
@@ -3484,12 +3575,12 @@ export const GraphExplorerGPU = forwardRef<GraphExplorerGPUHandle, Props>(functi
       : '0 0 0 0.5px rgba(0,0,0,0.08), 0 1px 3px rgba(0,0,0,0.05), 0 8px 24px rgba(0,0,0,0.08)',
   };
 
-  // GLASS PILL — floating vibrancy panel used by toolbar + overlays.
+  // OPAQUE PILL — floating panel used by toolbar + overlays. Opaque on
+  // purpose: the dev HUD sits over the animating canvas, and a backdrop blur
+  // there would re-composite every frame.
   const glassStyle: React.CSSProperties = {
-    background: isDark ? 'rgba(30,30,32,0.7)' : 'rgba(255,255,255,0.78)',
+    background: 'var(--surface-raised)',
     color: isDark ? '#e4e4ea' : '#1d1d1f',
-    backdropFilter: 'saturate(180%) blur(20px)',
-    WebkitBackdropFilter: 'saturate(180%) blur(20px)',
     boxShadow: isDark
       ? '0 0 0 0.5px rgba(255,255,255,0.12), 0 6px 20px rgba(0,0,0,0.35)'
       : '0 0 0 0.5px rgba(0,0,0,0.1), 0 6px 20px rgba(0,0,0,0.12)',
@@ -4188,10 +4279,8 @@ export const GraphExplorerGPU = forwardRef<GraphExplorerGPUHandle, Props>(functi
           font: 500 11px/1 "SF Mono", ui-monospace, Menlo, Monaco, monospace;
           letter-spacing: -0.01em;
           color: ${isDark ? 'rgba(235,237,242,0.92)' : 'rgba(20,22,26,0.92)'};
-          background: ${isDark ? 'rgba(20,22,26,0.55)' : 'rgba(255,255,255,0.65)'};
+          background: var(--surface-raised);
           border: 0.5px solid ${isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)'};
-          backdrop-filter: blur(10px) saturate(160%);
-          -webkit-backdrop-filter: blur(10px) saturate(160%);
           box-shadow: 0 1px 2px rgba(0,0,0,0.15), 0 4px 14px rgba(0,0,0,0.18);
           user-select: none;
           pointer-events: none;

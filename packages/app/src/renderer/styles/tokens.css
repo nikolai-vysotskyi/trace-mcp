@@ -310,9 +310,11 @@
   --viz-3: #009e73;
   --viz-4: #cc79a7;
   --viz-other: #8e8e93;
-  /* Graph overlays float ABOVE the canvas — the one place glass is legitimate
-     on this surface. Content (the canvas itself) stays opaque. */
-  --viz-glass: color-mix(in srgb, var(--surface) 80%, transparent);
+  /* Graph overlays float ABOVE the animating WebGL canvas, so they are opaque.
+     A backdrop blur over a continuously repainting canvas forces the GPU
+     process to re-blur the region every frame; the opaque surface also reads
+     better over the canvas's labels. */
+  --viz-glass: var(--surface-raised);
   --viz-glass-line: rgb(0 0 0 / 0.06);
 }
 
@@ -324,7 +326,7 @@
     --viz-3: #369e64;
     --viz-4: #c16ca6;
     --viz-other: #8e8e93;
-    --viz-glass: color-mix(in srgb, var(--surface) 72%, transparent);
+    --viz-glass: var(--surface-raised);
     --viz-glass-line: rgb(255 255 255 / 0.08);
   }
 }
@@ -337,7 +339,7 @@
   --viz-3: #369e64;
   --viz-4: #c16ca6;
   --viz-other: #8e8e93;
-  --viz-glass: color-mix(in srgb, var(--surface) 72%, transparent);
+  --viz-glass: var(--surface-raised);
   --viz-glass-line: rgb(255 255 255 / 0.08);
 }
 
@@ -348,27 +350,17 @@
   --viz-3: #009e73;
   --viz-4: #cc79a7;
   --viz-other: #8e8e93;
-  --viz-glass: color-mix(in srgb, var(--surface) 80%, transparent);
+  --viz-glass: var(--surface-raised);
   --viz-glass-line: rgb(0 0 0 / 0.06);
 }
 
-/* Glass on the graph canvas — same material contract as .glass, its own tint
-   so the overlay picks up the canvas rather than the app surface. */
+/* Floating overlay on the graph canvas. Opaque: no backdrop blur over the
+   animating canvas (see the --viz-glass definition above). */
 .viz-glass {
   background: var(--viz-glass);
-  backdrop-filter: blur(24px) saturate(180%);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
   box-shadow:
     inset 0 0 0 0.5px var(--viz-glass-line),
     var(--shadow-panel);
-}
-
-@media (prefers-reduced-transparency: reduce) {
-  .viz-glass {
-    background: var(--surface);
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
-  }
 }
 
 /* ---- Type utilities ------------------------------------------------------
