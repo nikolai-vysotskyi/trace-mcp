@@ -3042,7 +3042,7 @@ fn resolve_edges_owned(
             let pool = shared_thread_pool(threads)?;
             pool.install(|| {
                 chunk
-                    .iter()
+                    .par_iter()
                     .map(|file| {
                         resolve_pending_file_edges(
                             file,
