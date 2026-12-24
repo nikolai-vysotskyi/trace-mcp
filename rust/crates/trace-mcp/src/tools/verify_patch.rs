@@ -47,8 +47,10 @@ const COPY_EXCLUDES: &[&str] = &[
     ".next",
     ".trace-mcp",
 ];
-/// Excluded top-level directories symlinked into the copy so checks can run.
-const TOP_LEVEL_LINKS: &[&str] = &["node_modules", "vendor", "target", "dist"];
+/// Excluded top-level directories copied into the isolated tree so checks can
+/// run. Never symlinked back into the live workspace: a check that writes
+/// through a symlink must not mutate the real fixture.
+const TOP_LEVEL_COPY_DIRS: &[&str] = &["node_modules", "vendor", "target", "dist"];
 /// package.json scripts considered by conservative detection.
 const PACKAGE_SCRIPTS: &[&str] = &["test", "lint", "typecheck", "build", "check"];
 /// Substrings that identify a failing output line.
@@ -313,6 +315,9 @@ fn run_verify_patch(
             ))
         }
     };
+    if checks.is_empty() {
+        return Ok(error_response(pack_id, attempts, max_attempts, "no_checks"));
+    }
 
     let attempt = attempts + 1;
     let log_dir = data_dir.join("verify_logs").join(pack_id);
@@ -699,49 +704,139 @@ impl Drop for ScratchDir {
     }
 }
 
+struct CopyContext {
+    workspace_root: PathBuf,
+    dest_root: PathBuf,
+}
+
 fn copy_workspace(src: &Path, dst: &Path) -> io::Result<()> {
-    copy_dir_contents(src, dst)?;
-    #[cfg(unix)]
-    for name in TOP_LEVEL_LINKS {
-        let link = dst.join(name);
-        let target = src.join(name);
-        if target.exists() && !link.exists() {
-            let _ = std::os::unix::fs::symlink(&target, &link);
+    let src_root = fs::canonicalize(src)?;
+    let dst_root = fs::canonicalize(dst)?;
+    let ctx = CopyContext {
+        workspace_root: src_root.clone(),
+        dest_root: dst_root.clone(),
+    };
+    copy_dir_contents(&src_root, &dst_root, &src_root, &dst_root, &ctx, true)?;
+    for name in TOP_LEVEL_COPY_DIRS {
+        let src_entry = src_root.join(name);
+        let Ok(meta) = fs::symlink_metadata(&src_entry) else {
+            continue;
+        };
+        let dst_entry = dst_root.join(name);
+        if meta.is_dir() {
+            copy_dir_tree(&src_entry, &dst_entry, &ctx)?;
+        } else if meta.file_type().is_symlink() {
+            if let Ok(resolved) = fs::canonicalize(&src_entry) {
+                if resolved.is_dir() {
+                    copy_dir_tree(&resolved, &dst_entry, &ctx)?;
+                } else if resolved.is_file() {
+                    fs::copy(&resolved, &dst_entry)?;
+                }
+            }
         }
     }
     Ok(())
 }
 
-fn copy_dir_contents(src: &Path, dst: &Path) -> io::Result<()> {
+/// Copy a directory tree into the isolated workspace, preferring an APFS
+/// clonefile (copy-on-write) on macOS and falling back to a real recursive copy.
+fn copy_dir_tree(src: &Path, dst: &Path, ctx: &CopyContext) -> io::Result<()> {
+    let src_root = fs::canonicalize(src)?;
+    let dst_root = trace_core::normalize_abs(dst);
+    #[cfg(target_os = "macos")]
+    {
+        if try_clonefile(&src_root, dst) {
+            rewrite_tree_symlinks(&src_root, &dst_root, Path::new(""), ctx)?;
+            return Ok(());
+        }
+        let _ = fs::remove_dir_all(dst);
+    }
+    fs::create_dir_all(&dst_root)?;
+    copy_dir_contents(&src_root, &dst_root, &src_root, &dst_root, ctx, false)
+}
+
+#[cfg(target_os = "macos")]
+fn try_clonefile(src: &Path, dst: &Path) -> bool {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(c_src) = CString::new(src.as_os_str().as_bytes()) else {
+        return false;
+    };
+    let Ok(c_dst) = CString::new(dst.as_os_str().as_bytes()) else {
+        return false;
+    };
+    unsafe { libc::clonefile(c_src.as_ptr(), c_dst.as_ptr(), 0) == 0 }
+}
+
+#[cfg(unix)]
+fn rewrite_tree_symlinks(
+    src_prefix: &Path,
+    dst_prefix: &Path,
+    rel_dir: &Path,
+    ctx: &CopyContext,
+) -> io::Result<()> {
+    for entry in fs::read_dir(dst_prefix.join(rel_dir))? {
+        let entry = entry?;
+        let rel = rel_dir.join(entry.file_name());
+        let file_type = entry.file_type()?;
+        if file_type.is_dir() {
+            rewrite_tree_symlinks(src_prefix, dst_prefix, &rel, ctx)?;
+        } else if file_type.is_symlink() {
+            let src_link = src_prefix.join(&rel);
+            let dst_link = dst_prefix.join(&rel);
+            let target = fs::read_link(&dst_link)?;
+            let rewritten =
+                rewrite_symlink_target(&src_link, &dst_link, &target, src_prefix, dst_prefix, ctx);
+            if rewritten != target {
+                fs::remove_file(&dst_link)?;
+                std::os::unix::fs::symlink(rewritten, &dst_link)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn copy_dir_contents(
+    src: &Path,
+    dst: &Path,
+    src_prefix: &Path,
+    dst_prefix: &Path,
+    ctx: &CopyContext,
+    apply_excludes: bool,
+) -> io::Result<()> {
     for entry in fs::read_dir(src)? {
         let entry = entry?;
         let file_type = entry.file_type()?;
         let name = entry.file_name();
         let name_text = name.to_string_lossy();
-        if COPY_EXCLUDES
-            .iter()
-            .any(|excluded| *excluded == name_text.as_ref())
-        {
+        let excluded = name_text.as_ref() == ".git"
+            || (apply_excludes
+                && COPY_EXCLUDES
+                    .iter()
+                    .any(|excluded| *excluded == name_text.as_ref()));
+        if excluded {
             continue;
         }
         let src_path = entry.path();
         let dst_path = dst.join(&name);
         if file_type.is_dir() {
-            let _ = fs::create_dir_all(&dst_path);
-            copy_dir_contents(&src_path, &dst_path)?;
+            fs::create_dir_all(&dst_path)?;
+            copy_dir_contents(
+                &src_path,
+                &dst_path,
+                src_prefix,
+                dst_prefix,
+                ctx,
+                apply_excludes,
+            )?;
         } else if file_type.is_symlink() {
             #[cfg(unix)]
             {
                 if let Ok(target) = fs::read_link(&src_path) {
-                    let resolved = if target.is_absolute() {
-                        target
-                    } else {
-                        src_path
-                            .parent()
-                            .map(|parent| parent.join(&target))
-                            .unwrap_or(target)
-                    };
-                    let _ = std::os::unix::fs::symlink(resolved, &dst_path);
+                    let rewritten = rewrite_symlink_target(
+                        &src_path, &dst_path, &target, src_prefix, dst_prefix, ctx,
+                    );
+                    let _ = std::os::unix::fs::symlink(rewritten, &dst_path);
                 }
             }
         } else if file_type.is_file() {
@@ -751,7 +846,114 @@ fn copy_dir_contents(src: &Path, dst: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Rewrite a symlink so links inside the workspace or copied tree resolve
+/// within the isolated copy; only targets leaving both are absolutized.
+#[cfg(unix)]
+fn rewrite_symlink_target(
+    src_link: &Path,
+    dst_link: &Path,
+    target: &Path,
+    src_prefix: &Path,
+    dst_prefix: &Path,
+    ctx: &CopyContext,
+) -> PathBuf {
+    let resolved = if target.is_absolute() {
+        trace_core::normalize_abs(target)
+    } else {
+        let joined = src_link
+            .parent()
+            .map(|parent| parent.join(target))
+            .unwrap_or_else(|| target.to_path_buf());
+        trace_core::normalize_abs(&joined)
+    };
+    let workspace_root = trace_core::normalize_abs(&ctx.workspace_root);
+    let src_root = trace_core::normalize_abs(src_prefix);
+    let mapped = resolved
+        .strip_prefix(&workspace_root)
+        .ok()
+        .map(|rel| trace_core::normalize_abs(&ctx.dest_root.join(rel)))
+        .or_else(|| {
+            resolved
+                .strip_prefix(&src_root)
+                .ok()
+                .map(|rel| trace_core::normalize_abs(&dst_prefix.join(rel)))
+        });
+    match mapped {
+        Some(dest_target) => {
+            let dest_parent = dst_link.parent().unwrap_or(&ctx.dest_root);
+            relative_between(dest_parent, &dest_target)
+        }
+        None => resolved,
+    }
+}
+
+#[cfg(unix)]
+fn relative_between(from_dir: &Path, to: &Path) -> PathBuf {
+    let from: Vec<_> = from_dir.components().collect();
+    let to_parts: Vec<_> = to.components().collect();
+    let mut common = 0;
+    while common < from.len() && common < to_parts.len() && from[common] == to_parts[common] {
+        common += 1;
+    }
+    let mut out = PathBuf::new();
+    for _ in common..from.len() {
+        out.push("..");
+    }
+    for part in &to_parts[common..] {
+        out.push(part.as_os_str());
+    }
+    if out.as_os_str().is_empty() {
+        out.push(".");
+    }
+    out
+}
+
+/// Reject patch targets whose realpath (including through symlinked parents)
+/// escapes `root`.
+fn validate_contained_in(root: &Path, rel: &str) -> std::result::Result<(), String> {
+    let root_canon =
+        fs::canonicalize(root).map_err(|err| format!("cannot resolve workspace root: {err}"))?;
+    let joined = root_canon.join(rel);
+    match fs::symlink_metadata(&joined) {
+        Ok(_) => {
+            let canon = fs::canonicalize(&joined)
+                .map_err(|_| format!("path escapes isolated workspace: {rel}"))?;
+            if !canon.starts_with(&root_canon) {
+                return Err(format!("path escapes isolated workspace: {rel}"));
+            }
+            return Ok(());
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+        Err(err) => return Err(format!("cannot validate {rel}: {err}")),
+    }
+    let mut cursor = joined.parent();
+    while let Some(parent) = cursor {
+        if parent == root_canon {
+            break;
+        }
+        match fs::symlink_metadata(parent) {
+            Ok(_) => {
+                let canon = fs::canonicalize(parent)
+                    .map_err(|_| format!("path escapes isolated workspace: {rel}"))?;
+                if !canon.starts_with(&root_canon) {
+                    return Err(format!("path escapes isolated workspace: {rel}"));
+                }
+                return Ok(());
+            }
+            Err(err) if err.kind() == io::ErrorKind::NotFound => cursor = parent.parent(),
+            Err(err) => return Err(format!("cannot validate {rel}: {err}")),
+        }
+    }
+    Ok(())
+}
+
 fn apply_patch_in_copy(tree: &Path, patch: &ParsedPatch) -> std::result::Result<(), String> {
+    for path in patch.files.keys() {
+        validate_contained_in(tree, path)?;
+    }
+    for edit in &patch.edits {
+        validate_contained_in(tree, &edit.file)?;
+    }
     for (path, content) in &patch.files {
         let abs = tree.join(path);
         write_atomic(&abs, content.as_bytes())
@@ -1218,6 +1420,9 @@ enum ApplyOutcome {
 
 fn apply_to_workspace(ctx: &ToolContext, pack: &Value, patch: &ParsedPatch) -> ApplyOutcome {
     for (path, sha) in pack_preimages(pack) {
+        if let Err(err) = validate_contained_in(&ctx.project_root, &path) {
+            return ApplyOutcome::Failed(err);
+        }
         let abs = ctx.project_root.join(&path);
         let bytes = match fs::read(&abs) {
             Ok(bytes) => bytes,
@@ -1233,7 +1438,15 @@ fn apply_to_workspace(ctx: &ToolContext, pack: &Value, patch: &ParsedPatch) -> A
         .iter()
         .map(|(path, content)| (path.clone(), content.clone()))
         .collect();
+    for path in patch.files.keys() {
+        if let Err(err) = validate_contained_in(&ctx.project_root, path) {
+            return ApplyOutcome::Failed(err);
+        }
+    }
     for edit in &patch.edits {
+        if let Err(err) = validate_contained_in(&ctx.project_root, &edit.file) {
+            return ApplyOutcome::Failed(err);
+        }
         let current = match final_contents.get(&edit.file) {
             Some(content) => content.clone(),
             None => match fs::read_to_string(ctx.project_root.join(&edit.file)) {
@@ -1248,9 +1461,45 @@ fn apply_to_workspace(ctx: &ToolContext, pack: &Value, patch: &ParsedPatch) -> A
         final_contents.insert(edit.file.clone(), current.replacen(&edit.old, &edit.new, 1));
     }
 
-    for (path, content) in &final_contents {
+    // Snapshot every pre-write target so a later write failure can roll back
+    // already-written files instead of leaving a partial application.
+    let mut originals: Vec<(String, Option<Vec<u8>>)> = Vec::with_capacity(final_contents.len());
+    for path in final_contents.keys() {
+        if let Err(err) = validate_contained_in(&ctx.project_root, path) {
+            return ApplyOutcome::Failed(err);
+        }
         let abs = ctx.project_root.join(path);
-        if let Err(err) = write_atomic(&abs, content.as_bytes()) {
+        match fs::symlink_metadata(&abs) {
+            Ok(meta) if meta.is_dir() => {
+                return ApplyOutcome::Failed(format!("apply failed for {path}: is a directory"));
+            }
+            Ok(_) => match fs::read(&abs) {
+                Ok(bytes) => originals.push((path.clone(), Some(bytes))),
+                Err(err) => {
+                    return ApplyOutcome::Failed(format!("apply failed for {path}: {err}"));
+                }
+            },
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                originals.push((path.clone(), None));
+            }
+            Err(err) => return ApplyOutcome::Failed(format!("apply failed for {path}: {err}")),
+        }
+    }
+
+    for (index, (path, _)) in originals.iter().enumerate() {
+        let abs = ctx.project_root.join(path);
+        if let Err(err) = write_atomic(&abs, final_contents[path].as_bytes()) {
+            for (rollback_path, original) in &originals[..index] {
+                let rollback_abs = ctx.project_root.join(rollback_path);
+                match original {
+                    Some(bytes) => {
+                        let _ = write_atomic(&rollback_abs, bytes);
+                    }
+                    None => {
+                        let _ = fs::remove_file(&rollback_abs);
+                    }
+                }
+            }
             return ApplyOutcome::Failed(format!("apply failed for {path}: {err}"));
         }
     }
@@ -1272,13 +1521,23 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
+    let existing_perms = fs::metadata(path).ok().map(|meta| meta.permissions());
     let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     let name = path
         .file_name()
         .and_then(|value| value.to_str())
         .unwrap_or("file");
     let tmp = path.with_file_name(format!(".{name}.tmp-{}-{counter}", std::process::id()));
-    fs::write(&tmp, bytes)?;
+    if let Err(err) = fs::write(&tmp, bytes) {
+        let _ = fs::remove_file(&tmp);
+        return Err(err);
+    }
+    if let Some(perms) = existing_perms {
+        if let Err(err) = fs::set_permissions(&tmp, perms) {
+            let _ = fs::remove_file(&tmp);
+            return Err(err);
+        }
+    }
     match fs::rename(&tmp, path) {
         Ok(()) => Ok(()),
         Err(err) => {

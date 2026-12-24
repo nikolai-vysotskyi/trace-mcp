@@ -559,7 +559,7 @@ fn verify_patch_isolates_excluded_dirs_and_symlinks_top_level_node_modules() {
         vec![existing_entry("app.js", "v1\n")],
         json!([{
             "name": "copy-layout",
-            "command": "[ -h node_modules ] && [ -h vendor ] && [ -h target ] && [ -h dist ] && [ ! -e .git ] && [ ! -e .next ] && [ ! -e .trace-mcp ]",
+            "command": "[ -d node_modules ] && [ ! -L node_modules ] && [ -f node_modules/pkg/index.js ] && [ -d vendor ] && [ ! -L vendor ] && [ -f vendor/lib.js ] && [ -d target ] && [ ! -L target ] && [ -f target/out.bin ] && [ -d dist ] && [ ! -L dist ] && [ -f dist/out.js ] && [ ! -e .git ] && [ ! -e .next ] && [ ! -e .trace-mcp ] && echo mutated > node_modules/mutated.txt && echo mutated > vendor/mutated.txt && echo mutated > target/mutated.txt && echo mutated > dist/mutated.txt",
             "timeoutMs": 5000
         }]),
         Some(3),
@@ -575,6 +575,218 @@ fn verify_patch_isolates_excluded_dirs_and_symlinks_top_level_node_modules() {
     assert_eq!(response["ok"], true, "{response}");
     assert_eq!(response["checks"][0]["ok"], true);
     assert_eq!(fs::read_to_string(ctx.repo.join("app.js")).unwrap(), "v1\n");
+    for dir in ["node_modules", "vendor", "target", "dist"] {
+        assert!(
+            !ctx.repo.join(dir).join("mutated.txt").exists(),
+            "check writes leaked into real {dir}/"
+        );
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn verify_patch_copies_symlinked_top_level_dirs_without_leaking() {
+    let ctx = setup("top-level-symlink");
+    write_file(&ctx.repo, "app.js", "v1\n");
+    write_file(&ctx.repo, "real_modules/pkg/index.js", "x\n");
+    std::os::unix::fs::symlink("real_modules", ctx.repo.join("node_modules")).unwrap();
+    let id = "aaaa000000000013";
+    write_pack(
+        &ctx,
+        id,
+        vec![existing_entry("app.js", "v1\n")],
+        json!([{
+            "name": "mutate-deps",
+            "command": "[ -d node_modules ] && [ ! -L node_modules ] && [ -f node_modules/pkg/index.js ] && echo mutated > node_modules/mutated.txt",
+            "timeoutMs": 5000
+        }]),
+        Some(3),
+    );
+    let response = call_verify(
+        &ctx,
+        json!({
+            "pack_id": id,
+            "patch": { "files": { "app.js": "v2\n" } },
+            "apply_on_pass": false
+        }),
+    );
+    assert_eq!(response["ok"], true, "{response}");
+    assert_eq!(response["checks"][0]["ok"], true);
+    assert!(!ctx.repo.join("real_modules/mutated.txt").exists());
+    assert!(!ctx.repo.join("node_modules/mutated.txt").exists());
+}
+
+#[test]
+#[cfg(unix)]
+fn verify_patch_preserves_in_repo_relative_symlinks_in_copy() {
+    let ctx = setup("relative-symlink");
+    write_file(&ctx.repo, "shared/base.json", "base\n");
+    write_file(&ctx.repo, "src/app.js", "x\n");
+    std::os::unix::fs::symlink("../shared/base.json", ctx.repo.join("src/config.json")).unwrap();
+    let id = "aaaa000000000009";
+    write_pack(
+        &ctx,
+        id,
+        vec![existing_entry("shared/base.json", "base\n")],
+        json!([{
+            "name": "relative-link-resolves-in-copy",
+            "command": "[ -L src/config.json ] && [ \"$(readlink src/config.json)\" = \"../shared/base.json\" ] && grep -q patched src/config.json",
+            "timeoutMs": 5000
+        }]),
+        Some(3),
+    );
+    let response = call_verify(
+        &ctx,
+        json!({
+            "pack_id": id,
+            "patch": { "files": { "shared/base.json": "patched\n" } },
+            "apply_on_pass": false
+        }),
+    );
+    assert_eq!(response["ok"], true, "{response}");
+    assert_eq!(response["checks"][0]["ok"], true);
+    assert_eq!(
+        fs::read_to_string(ctx.repo.join("shared/base.json")).unwrap(),
+        "base\n"
+    );
+    assert_eq!(
+        fs::read_link(ctx.repo.join("src/config.json")).unwrap(),
+        PathBuf::from("../shared/base.json")
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn verify_patch_rejects_patch_paths_escaping_via_symlinks() {
+    let ctx = setup("symlink-escape");
+    let outside = ctx.tmp.root().join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    write_file(&outside, "target.txt", "original\n");
+    std::os::unix::fs::symlink(&outside, ctx.repo.join("escape")).unwrap();
+    std::os::unix::fs::symlink(outside.join("target.txt"), ctx.repo.join("escape-file")).unwrap();
+    let id = "aaaa000000000010";
+    write_pack(
+        &ctx,
+        id,
+        vec![new_entry("escape/evil.txt"), new_entry("escape-file")],
+        json!([{
+            "name": "noop",
+            "command": "true",
+            "timeoutMs": 5000
+        }]),
+        Some(3),
+    );
+    for (target, patch) in [
+        (
+            "escape/evil.txt",
+            json!({ "files": { "escape/evil.txt": "evil\n" } }),
+        ),
+        (
+            "escape-file",
+            json!({ "files": { "escape-file": "evil\n" } }),
+        ),
+    ] {
+        let response = call_verify(
+            &ctx,
+            json!({ "pack_id": id, "patch": patch, "apply_on_pass": true }),
+        );
+        assert_eq!(response["ok"], false, "{target}: {response}");
+        assert_eq!(response["applied"], false, "{target}: {response}");
+        assert_eq!(response["next"], "fix", "{target}: {response}");
+        let error = response["error"].as_str().unwrap_or("");
+        assert!(
+            error.contains("escapes"),
+            "{target}: expected escape error, got {error}"
+        );
+        assert_eq!(pack_attempts(&ctx, id), 0, "{target}");
+    }
+    assert!(!outside.join("evil.txt").exists());
+    assert_eq!(
+        fs::read_to_string(outside.join("target.txt")).unwrap(),
+        "original\n"
+    );
+}
+
+#[test]
+fn verify_patch_treats_zero_resolved_checks_as_error() {
+    let ctx = setup("no-checks");
+    write_file(
+        &ctx.data_dir,
+        ".config.json",
+        r#"{"verify":{"checks":[],"run_detected":true}}"#,
+    );
+    write_file(&ctx.repo, "app.ts", "export const x = 1;\n");
+    let id = "aaaa000000000011";
+    write_pack(
+        &ctx,
+        id,
+        vec![existing_entry("app.ts", "export const x = 1;\n")],
+        json!([]),
+        Some(3),
+    );
+    let response = call_verify(
+        &ctx,
+        json!({
+            "pack_id": id,
+            "patch": { "files": { "app.ts": "export const x = 2;\n" } },
+            "apply_on_pass": true
+        }),
+    );
+    assert_eq!(response["ok"], false, "{response}");
+    assert_eq!(response["error"], "no_checks");
+    assert_eq!(response["applied"], false);
+    assert_eq!(response["next"], "fix");
+    assert_eq!(response["attempt"], 0);
+    assert_eq!(pack_attempts(&ctx, id), 0);
+    assert!(!log_path(&ctx, id, 1).exists());
+    assert_eq!(
+        fs::read_to_string(ctx.repo.join("app.ts")).unwrap(),
+        "export const x = 1;\n"
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn verify_patch_preserves_executable_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+    let ctx = setup("exec-perms");
+    let script = "#!/bin/sh\necho old\n";
+    write_file(&ctx.repo, "scripts/build.sh", script);
+    fs::set_permissions(
+        ctx.repo.join("scripts/build.sh"),
+        fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    let id = "aaaa000000000012";
+    write_pack(
+        &ctx,
+        id,
+        vec![existing_entry("scripts/build.sh", script)],
+        json!([{
+            "name": "runs-executable",
+            "command": "./scripts/build.sh | grep -q new",
+            "timeoutMs": 5000
+        }]),
+        Some(3),
+    );
+    let response = call_verify(
+        &ctx,
+        json!({
+            "pack_id": id,
+            "patch": { "edits": [{ "file": "scripts/build.sh", "old": "echo old", "new": "echo new" }] },
+            "apply_on_pass": true
+        }),
+    );
+    assert_eq!(response["ok"], true, "{response}");
+    assert_eq!(response["applied"], true, "{response}");
+    assert_eq!(response["next"], "done");
+    let applied = ctx.repo.join("scripts/build.sh");
+    assert_eq!(
+        fs::read_to_string(&applied).unwrap(),
+        "#!/bin/sh\necho new\n"
+    );
+    let mode = fs::metadata(&applied).unwrap().permissions().mode();
+    assert_ne!(mode & 0o111, 0, "executable bits lost: {mode:o}");
 }
 
 #[test]
