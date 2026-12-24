@@ -17,7 +17,9 @@
 //!
 //! Graph, graph/html and smells responses share the bounded response cache,
 //! ETag/If-None-Match handling, cache headers and pagination semantics of
-//! `src/daemon/rest/response-cache.ts`.
+//! `src/daemon/rest/response-cache.ts`. Serialized graph bodies use a
+//! dedicated cache with its own budget so large (tens of MB) graphs are not
+//! dropped by the 4 MB REST entry limit.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -388,6 +390,11 @@ fn parse_zoned_ms(value: &str) -> Option<u64> {
 const REST_CACHE_MAX_BYTES: usize = 24 * 1024 * 1024;
 const REST_CACHE_MAX_ENTRY_BYTES: usize = 4 * 1024 * 1024;
 const REST_CACHE_MAX_ENTRIES: usize = 64;
+// Serialized `/api/projects/graph` bodies (100k-node graphs are 15–40 MB)
+// live outside the 4 MB REST cap; a handful per daemon is enough because the
+// graph result cache already bounds the underlying `GraphResult`s.
+const GRAPH_BODY_CACHE_MAX_BYTES: usize = 128 * 1024 * 1024;
+const GRAPH_BODY_CACHE_MAX_ENTRIES: usize = 4;
 const GRAPH_CACHE_TTL_MS: u64 = 30_000;
 const SMELLS_CACHE_TTL_MS: u64 = 10_000;
 const MAX_PAGINATION_OFFSET: i64 = 1_000_000;
@@ -404,7 +411,6 @@ struct CacheEntry {
     status: u16,
     headers: Vec<(String, String)>,
     expires_at: u64,
-    ttl_ms: u64,
     bytes: usize,
     scope: String,
     version: String,
@@ -428,13 +434,27 @@ fn scope_targets_project(scope: &str, project_root: &str) -> bool {
 
 struct ResponseCache {
     /// Insertion order == LRU order (oldest first); hits move to the tail.
-    entries: Vec<(String, CacheEntry)>,
+    entries: Vec<(String, Arc<CacheEntry>)>,
+    max_bytes: usize,
+    max_entry_bytes: usize,
+    max_entries: usize,
 }
 
 impl ResponseCache {
     fn new() -> Self {
+        Self::with_limits(
+            REST_CACHE_MAX_BYTES,
+            REST_CACHE_MAX_ENTRY_BYTES,
+            REST_CACHE_MAX_ENTRIES,
+        )
+    }
+
+    fn with_limits(max_bytes: usize, max_entry_bytes: usize, max_entries: usize) -> Self {
         Self {
             entries: Vec::new(),
+            max_bytes,
+            max_entry_bytes,
+            max_entries,
         }
     }
 
@@ -446,23 +466,24 @@ impl ResponseCache {
         self.entries.retain(|(_, entry)| now < entry.expires_at);
     }
 
-    fn get(&mut self, key: &str, now: u64) -> Option<CacheEntry> {
+    fn get(&mut self, key: &str, now: u64) -> Option<Arc<CacheEntry>> {
         let pos = self.entries.iter().position(|(k, _)| k == key)?;
         if now >= self.entries[pos].1.expires_at {
             self.entries.remove(pos);
             return None;
         }
-        let (k, entry) = self.entries.remove(pos);
-        let entry_clone = entry.clone();
-        self.entries.push((k, entry));
-        Some(entry_clone)
+        // Move the entry to the tail without cloning its metadata; handing
+        // back the existing Arc also avoids copying the serialized body.
+        let entry = self.entries.remove(pos);
+        let cached = Arc::clone(&entry.1);
+        self.entries.push(entry);
+        Some(cached)
     }
 
-    fn set(&mut self, key: String, mut entry: CacheEntry, now: u64) {
-        if entry.bytes > REST_CACHE_MAX_ENTRY_BYTES || entry.bytes > REST_CACHE_MAX_BYTES {
+    fn set(&mut self, key: String, entry: Arc<CacheEntry>, now: u64) {
+        if entry.bytes > self.max_entry_bytes || entry.bytes > self.max_bytes {
             return;
         }
-        entry.expires_at = now + entry.ttl_ms;
         self.purge_expired(now);
         self.entries.retain(|(_, existing)| {
             !(existing.scope == entry.scope && existing.version != entry.version)
@@ -471,12 +492,12 @@ impl ResponseCache {
             self.entries.remove(pos);
         }
         while !self.entries.is_empty()
-            && (self.total_bytes() + entry.bytes > REST_CACHE_MAX_BYTES
-                || self.entries.len() + 1 > REST_CACHE_MAX_ENTRIES)
+            && (self.total_bytes() + entry.bytes > self.max_bytes
+                || self.entries.len() + 1 > self.max_entries)
         {
             self.entries.remove(0);
         }
-        if entry.bytes > REST_CACHE_MAX_BYTES {
+        if entry.bytes > self.max_bytes {
             return;
         }
         self.entries.push((key, entry));
@@ -507,21 +528,20 @@ fn create_response_entry(
     version: &str,
     ttl_ms: u64,
     now: u64,
-) -> CacheEntry {
+) -> Arc<CacheEntry> {
     let etag = build_response_etag(&body);
     let bytes = body.len();
-    CacheEntry {
+    Arc::new(CacheEntry {
         body: Arc::new(body),
         etag,
         content_type: content_type.to_string(),
         status: 200,
         headers,
         expires_at: now + ttl_ms,
-        ttl_ms,
         bytes,
         scope: scope.to_string(),
         version: version.to_string(),
-    }
+    })
 }
 
 fn if_none_match_matches(header: Option<&str>, etag: &str) -> bool {
@@ -554,7 +574,8 @@ fn send_cached_entry(request: &HttpRequest, entry: &CacheEntry, hit: bool) -> Ht
     } else {
         let mut r = HttpResponse::new(entry.status);
         r.set_header("Content-Type", &entry.content_type);
-        r.body = entry.body.as_ref().clone();
+        // Write straight from the cached Arc body instead of copying it.
+        r.set_shared_body(Arc::clone(&entry.body));
         r
     };
     response.set_header("Cache-Control", "private, max-age=0, must-revalidate");
@@ -1052,6 +1073,49 @@ fn graph_result_cache_key(project_root: &str, version: &str, opts: &GraphOptions
     )
 }
 
+// ── Per-version serialized graph body cache ──────────────────────────────
+
+/// Serialized `/api/projects/graph` payloads keyed by the cached graph result
+/// key plus pagination parameters. Shares `ResponseCache` semantics (LRU,
+/// TTL, version-invalidated scopes) but has its own budget so multi-MB graph
+/// JSON is not dropped by the general 4 MB REST entry cap.
+fn graph_body_cache_key(graph_result_key: &str, params: &GraphParams) -> String {
+    format!(
+        "{graph_result_key}|page|{}|{}",
+        json!(params.offset),
+        json!(params.limit)
+    )
+}
+
+fn graph_body_cache() -> &'static Mutex<ResponseCache> {
+    static CACHE: OnceLock<Mutex<ResponseCache>> = OnceLock::new();
+    CACHE.get_or_init(|| {
+        Mutex::new(ResponseCache::with_limits(
+            GRAPH_BODY_CACHE_MAX_BYTES,
+            GRAPH_BODY_CACHE_MAX_BYTES,
+            GRAPH_BODY_CACHE_MAX_ENTRIES,
+        ))
+    })
+}
+
+fn get_cached_graph_body(key: Option<&str>, now: u64) -> Option<Arc<CacheEntry>> {
+    let key = key?;
+    graph_body_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(key, now)
+}
+
+fn set_cached_graph_body(key: Option<&str>, entry: Arc<CacheEntry>, now: u64) {
+    let Some(key) = key else {
+        return;
+    };
+    graph_body_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .set(key.to_string(), entry, now);
+}
+
 fn estimate_graph_bytes(graph: &GraphResult) -> usize {
     let optional_len = |value: &Option<String>| value.as_deref().map_or(0, str::len);
     let node_bytes: usize = graph
@@ -1189,7 +1253,19 @@ fn js_slice_bounds(len: usize, start: i64, end: Option<i64>) -> (usize, usize) {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static GRAPH_BODY_SERIALIZATIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+fn graph_body_serializations() -> u64 {
+    GRAPH_BODY_SERIALIZATIONS.with(std::cell::Cell::get)
+}
+
 fn build_graph_json_body(graph: &GraphResult, params: &GraphParams) -> Vec<u8> {
+    #[cfg(test)]
+    GRAPH_BODY_SERIALIZATIONS.with(|count| count.set(count.get() + 1));
     let paginate = params.offset.is_some() || params.limit.is_some();
     if !paginate {
         let payload = GraphPayload {
@@ -1246,21 +1322,18 @@ fn handle_graph(state: &Arc<State>, request: &HttpRequest) -> HttpResponse {
     };
     let version = compute_store_cache_version(&resolved.runtime.db_path, &resolved.store);
     let scope = format!("graph|{}", resolved.runtime.root);
-    let key = version
+    let opts = graph_options(&params, params.include_bottlenecks);
+    let graph_result_key = version
         .as_deref()
-        .map(|version| graph_cache_key("graph", project, version, &params, &[]));
+        .map(|version| graph_result_cache_key(&resolved.runtime.root, version, &opts));
+    let body_key = graph_result_key
+        .as_deref()
+        .map(|key| graph_body_cache_key(key, &params));
     let now = now_ms();
-    if let Some(key) = &key {
-        let cached = rest_cache()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(key, now);
-        if let Some(entry) = cached {
-            return send_cached_entry(request, &entry, true);
-        }
+    if let Some(entry) = get_cached_graph_body(body_key.as_deref(), now) {
+        return send_cached_entry(request, &entry, true);
     }
 
-    let opts = graph_options(&params, params.include_bottlenecks);
     let built = obtain_graph(
         &resolved.store,
         &resolved.runtime.root,
@@ -1283,12 +1356,7 @@ fn handle_graph(state: &Arc<State>, request: &HttpRequest) -> HttpResponse {
         GRAPH_CACHE_TTL_MS,
         now,
     );
-    if let Some(key) = key {
-        rest_cache()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .set(key, entry.clone(), now);
-    }
+    set_cached_graph_body(body_key.as_deref(), Arc::clone(&entry), now);
     send_cached_entry(request, &entry, false)
 }
 
@@ -1380,7 +1448,7 @@ fn handle_graph_html(state: &Arc<State>, request: &HttpRequest) -> HttpResponse 
         rest_cache()
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .set(key, entry.clone(), now);
+            .set(key, Arc::clone(&entry), now);
     }
     send_cached_entry(request, &entry, false)
 }
@@ -1566,7 +1634,7 @@ fn handle_smells(state: &Arc<State>, request: &HttpRequest) -> HttpResponse {
         rest_cache()
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .set(key, entry.clone(), now);
+            .set(key, Arc::clone(&entry), now);
     }
     send_cached_entry(request, &entry, false)
 }
@@ -2851,6 +2919,10 @@ pub(crate) fn clear_project_analysis_caches(project_root: &str, db_path: &Path) 
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .invalidate_project(root);
+    graph_body_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .invalidate_project(root);
     graph_result_cache()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -2872,6 +2944,214 @@ pub(crate) fn clear_project_analysis_caches(project_root: &str, db_path: &Path) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_graph_params(offset: Option<i64>, limit: Option<i64>) -> GraphParams {
+        GraphParams {
+            scope: "project".to_string(),
+            depth: 2,
+            granularity: "file".to_string(),
+            layout: "force".to_string(),
+            hide_isolated: true,
+            symbol_kinds: None,
+            max_files: None,
+            max_nodes: None,
+            include_bottlenecks: false,
+            highlight_depth: None,
+            offset,
+            limit,
+        }
+    }
+
+    fn test_viz_node(id: String, label: String) -> VizNode {
+        VizNode {
+            id,
+            label,
+            node_type: "file",
+            language: Some("typescript".to_string()),
+            framework_role: None,
+            community: 0,
+            importance: 0.0,
+            is_articulation: None,
+        }
+    }
+
+    #[test]
+    fn graph_body_cache_serves_large_body_without_reserializing() {
+        let root = "/__trace_test_graph_body_large__/project";
+        let params = test_graph_params(None, None);
+        let opts = graph_options(&params, params.include_bottlenecks);
+        let graph_key = graph_result_cache_key(root, "v1", &opts);
+        let body_key = graph_body_cache_key(&graph_key, &params);
+        let now = 50_000u64;
+        graph_body_cache().lock().unwrap().invalidate_project(root);
+        assert!(get_cached_graph_body(Some(&body_key), now).is_none());
+
+        let graph = GraphResult {
+            nodes: (0..30_000)
+                .map(|i| {
+                    test_viz_node(
+                        format!("src/file_{i:06}.ts"),
+                        format!("{i:06}_{}", "x".repeat(120)),
+                    )
+                })
+                .collect(),
+            edges: Vec::new(),
+            communities: Vec::new(),
+        };
+        let before = graph_body_serializations();
+        let body = build_graph_json_body(&graph, &params);
+        let after_build = graph_body_serializations();
+        assert_eq!(after_build - before, 1);
+        assert!(
+            body.len() > REST_CACHE_MAX_ENTRY_BYTES,
+            "expected >4 MB body, got {} bytes",
+            body.len()
+        );
+        let scope = format!("graph|{root}");
+        let entry = create_response_entry(
+            body,
+            "application/json",
+            Vec::new(),
+            &scope,
+            "v1",
+            GRAPH_CACHE_TTL_MS,
+            now,
+        );
+        set_cached_graph_body(Some(&body_key), Arc::clone(&entry), now);
+
+        let hit = get_cached_graph_body(Some(&body_key), now + 1).expect("large body cache hit");
+        assert_eq!(
+            graph_body_serializations(),
+            after_build,
+            "cache hit must not re-serialize the graph body"
+        );
+        assert_eq!(hit.bytes, entry.bytes);
+        assert_eq!(hit.etag, entry.etag);
+        assert!(hit.bytes > REST_CACHE_MAX_ENTRY_BYTES);
+        assert!(Arc::ptr_eq(&hit, &entry));
+        assert!(Arc::ptr_eq(&hit.body, &entry.body));
+
+        graph_body_cache().lock().unwrap().invalidate_project(root);
+        assert!(get_cached_graph_body(Some(&body_key), now + 2).is_none());
+    }
+
+    #[test]
+    fn paginated_graph_bodies_assemble_to_unpaginated_multiset() {
+        let graph = GraphResult {
+            nodes: (0..10)
+                .map(|i| test_viz_node(format!("node-{i}"), format!("node {i}")))
+                .collect(),
+            // Keep both endpoints of each edge inside one 2-node page so the
+            // union of page edge sets is comparable with the full graph.
+            edges: (0..5)
+                .map(|i| VizEdge {
+                    source: format!("node-{}", i * 2),
+                    target: format!("node-{}", i * 2 + 1),
+                    edge_type: "calls".to_string(),
+                    weight: 1,
+                    bottleneck_score: None,
+                    is_bridge: None,
+                })
+                .collect(),
+            communities: vec![VizCommunity {
+                id: 0,
+                label: "root".to_string(),
+                color: "#4e79a7".to_string(),
+            }],
+        };
+
+        let full_params = test_graph_params(None, None);
+        let full: Value =
+            serde_json::from_slice(&build_graph_json_body(&graph, &full_params)).unwrap();
+        assert!(full.get("page").is_none());
+        let mut full_nodes: Vec<String> = full["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|node| node["id"].as_str().unwrap().to_string())
+            .collect();
+        let mut full_edges: Vec<(String, String, String)> = full["edges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|edge| {
+                (
+                    edge["source"].as_str().unwrap().to_string(),
+                    edge["target"].as_str().unwrap().to_string(),
+                    edge["type"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect();
+        full_nodes.sort();
+        full_edges.sort();
+
+        let page_size = 2i64;
+        let mut offset = 0i64;
+        let mut paged_nodes = Vec::new();
+        let mut paged_edges = Vec::new();
+        loop {
+            let params = test_graph_params(Some(offset), Some(page_size));
+            let page: Value =
+                serde_json::from_slice(&build_graph_json_body(&graph, &params)).unwrap();
+            let meta = &page["page"];
+            assert_eq!(meta["offset"].as_i64(), Some(offset));
+            assert_eq!(meta["limit"].as_i64(), Some(page_size));
+            assert_eq!(meta["total_nodes"].as_i64(), Some(10));
+            assert_eq!(meta["total_edges"].as_i64(), Some(5));
+            for node in page["nodes"].as_array().unwrap() {
+                paged_nodes.push(node["id"].as_str().unwrap().to_string());
+            }
+            for edge in page["edges"].as_array().unwrap() {
+                paged_edges.push((
+                    edge["source"].as_str().unwrap().to_string(),
+                    edge["target"].as_str().unwrap().to_string(),
+                    edge["type"].as_str().unwrap().to_string(),
+                ));
+            }
+            let has_more = meta["has_more"].as_bool().unwrap();
+            offset += page_size;
+            if !has_more {
+                break;
+            }
+        }
+        paged_nodes.sort();
+        paged_edges.sort();
+        assert_eq!(paged_nodes, full_nodes);
+        assert_eq!(paged_edges, full_edges);
+    }
+
+    #[test]
+    fn graph_body_cache_invalidates_on_version_change_and_project_removal() {
+        let root = "/__trace_test_graph_body_version__/project";
+        let scope = format!("graph|{root}");
+        let params = test_graph_params(None, None);
+        let opts = graph_options(&params, false);
+        let key_v1 = graph_body_cache_key(&graph_result_cache_key(root, "v1", &opts), &params);
+        let key_v2 = graph_body_cache_key(&graph_result_cache_key(root, "v2", &opts), &params);
+        let now = 70_000u64;
+        graph_body_cache().lock().unwrap().invalidate_project(root);
+        let make = |version: &str, body: &[u8]| {
+            create_response_entry(
+                body.to_vec(),
+                "application/json",
+                Vec::new(),
+                &scope,
+                version,
+                GRAPH_CACHE_TTL_MS,
+                now,
+            )
+        };
+        set_cached_graph_body(Some(&key_v1), make("v1", b"v1"), now);
+        assert!(get_cached_graph_body(Some(&key_v1), now + 1).is_some());
+
+        // A newer store version for the same project supersedes v1 bodies.
+        set_cached_graph_body(Some(&key_v2), make("v2", b"v2"), now);
+        assert!(get_cached_graph_body(Some(&key_v1), now + 2).is_none());
+        assert!(get_cached_graph_body(Some(&key_v2), now + 2).is_some());
+
+        graph_body_cache().lock().unwrap().invalidate_project(root);
+        assert!(get_cached_graph_body(Some(&key_v2), now + 3).is_none());
+    }
 
     #[test]
     fn js_parse_int_matches_parse_int_semantics() {
@@ -2964,7 +3244,22 @@ mod tests {
         };
         cache.set("a".into(), make("s", "v1", b'a'), now);
         cache.set("b".into(), make("s", "v1", b'b'), now);
-        assert!(cache.get("a", now + 10).is_some());
+        let hit_a = cache.get("a", now + 10).expect("cached entry");
+        let hit_a_again = cache.get("a", now + 11).expect("cached entry");
+        assert!(Arc::ptr_eq(&hit_a, &hit_a_again));
+        assert!(Arc::ptr_eq(&hit_a.body, &hit_a_again.body));
+        // The general REST cache still rejects entries above its 4 MB cap.
+        let too_big = create_response_entry(
+            vec![b'x'; REST_CACHE_MAX_ENTRY_BYTES + 1],
+            "application/json",
+            Vec::new(),
+            "s",
+            "v1",
+            1_000,
+            now,
+        );
+        cache.set("too-big".into(), too_big, now);
+        assert!(cache.get("too-big", now + 10).is_none());
         // New store version for the same scope drops older variants.
         cache.set("c".into(), make("s", "v2", b'c'), now + 20);
         assert!(cache.get("a", now + 20).is_none());
@@ -2972,6 +3267,35 @@ mod tests {
         assert!(cache.get("c", now + 20).is_some());
         // TTL expiry.
         assert!(cache.get("c", now + 5_000).is_none());
+    }
+
+    #[test]
+    fn response_cache_with_limits_accepts_larger_graph_body_entries() {
+        let mut cache = ResponseCache::with_limits(100, 100, 2);
+        let now = 2_000u64;
+        let make = |scope: &str, byte: u8, len: usize| {
+            create_response_entry(
+                vec![byte; len],
+                "application/json",
+                Vec::new(),
+                scope,
+                "v1",
+                1_000,
+                now,
+            )
+        };
+        cache.set("first".into(), make("graph|/p", b'a', 40), now);
+        cache.set("second".into(), make("graph|/p", b'b', 40), now);
+        assert!(cache.get("first", now + 1).is_some());
+        // Touch "first" so "second" is the LRU victim.
+        let _ = cache.get("first", now + 2);
+        cache.set("third".into(), make("graph|/p", b'c', 40), now);
+        assert!(cache.get("second", now + 3).is_none());
+        assert!(cache.get("first", now + 3).is_some());
+        assert!(cache.get("third", now + 3).is_some());
+        // Entry larger than the cache limit is rejected.
+        cache.set("oversized".into(), make("graph|/p", b'd', 101), now);
+        assert!(cache.get("oversized", now + 4).is_none());
     }
 
     #[test]
@@ -3234,6 +3558,21 @@ mod tests {
         });
         set_cached_graph_result(graph_key.clone(), root, "v1", graph);
         assert!(get_cached_graph_result(&graph_key).is_some());
+        let body_key = graph_body_cache_key(&graph_key, &test_graph_params(None, None));
+        set_cached_graph_body(
+            Some(&body_key),
+            create_response_entry(
+                vec![b'g'; 8],
+                "application/json",
+                Vec::new(),
+                &format!("graph|{root}"),
+                "v1",
+                60_000,
+                now,
+            ),
+            now,
+        );
+        assert!(get_cached_graph_body(Some(&body_key), now + 1).is_some());
         observers().lock().unwrap().data_version(&db_path, 7);
         assert!(observers().lock().unwrap().contains(&db_path));
 
@@ -3244,6 +3583,7 @@ mod tests {
             .unwrap()
             .get(&rest_key, now + 1)
             .is_none());
+        assert!(get_cached_graph_body(Some(&body_key), now + 1).is_none());
         assert!(!coverage_cache().lock().unwrap().contains_key(root));
         assert!(!full_stats_cache()
             .lock()
