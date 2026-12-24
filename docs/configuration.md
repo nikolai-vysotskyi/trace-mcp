@@ -1418,7 +1418,10 @@ Environment: `TRACE_MCP_ONESHOT_API_KEY` / `OPENCODE_API_KEY` (API key, never
 printed or logged), `TRACE_MCP_ONESHOT_MODEL`, `TRACE_MCP_ONESHOT_BASE_URL`,
 `TRACE_MCP_ONESHOT_TIMEOUT_MS` (request timeout, default 300000 ms),
 `TRACE_MCP_NO_DAEMON=1`, `TRACE_MCP_DATA_DIR` / `TRACE_MCP_HOME` (pack,
-verify-log and index storage). The runner spawns no daemons and writes no
+verify-log and index storage). Requests always send `User-Agent: trace-mcp/<version>`;
+OpenCode Go base URLs (`opencode.ai` / `*.opencode.ai`) also receive a stable
+per-run `x-opencode-session` header (override with `TRACE_MCP_ONESHOT_SESSION_ID`).
+The runner spawns no daemons and writes no
 project files itself: `verify_patch` copies the tree to a temp dir and only
 applies to the workspace when every check passes.
 
