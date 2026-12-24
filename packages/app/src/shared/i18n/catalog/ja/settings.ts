@@ -304,6 +304,14 @@ export const settings = {
   'schema.quality_gates.rules.label': 'ルール',
   'schema.quality_gates.rules.description': 'ルールのしきい値と重大度',
 
+  'schema.verify.label': 'パッチ検証',
+  'schema.verify.description': '委任されたパッチを適用前に隔離コピーで検証します',
+  'schema.verify.max_attempts.label': '最大試行回数',
+  'schema.verify.run_detected.label': '検出されたチェックを実行',
+  'schema.verify.timeout_ms.label': 'チェックのタイムアウト (ms)',
+  'schema.verify.checks.label': 'カスタムチェック',
+  'schema.verify.checks.description': '隔離コピーで実行するシェルコマンド（例: [{"name": "tests", "command": "npm test", "timeout_ms": 120000}]）',
+
   'schema.tools.preset.label': 'プリセット',
   'schema.tools.include.label': '公開するツール',
   'schema.tools.exclude.label': '除外するツール',

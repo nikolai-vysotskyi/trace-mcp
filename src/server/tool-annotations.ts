@@ -66,6 +66,10 @@ const OVERRIDES: Record<string, ToolAnnotations> = {
   // ── Refactoring: file-destructive ──
   apply_codemod: FILE_DESTRUCTIVE,
   remove_dead_code: FILE_DESTRUCTIVE,
+  // Isolated by default and only applies to the workspace on a passing check
+  // with `apply_on_pass: true`; classified as a writing tool (not read-only),
+  // matching the Rust server's FileWriting override.
+  verify_patch: FILE_WRITING,
 
   // ── Refactoring: file-writing (non-destructive) ──
   apply_rename: FILE_WRITING,
@@ -278,6 +282,7 @@ export const INDEX_SCOPE: ReadonlySet<string> = new Set<string>([
   'generate_docs',
   'generate_sbom',
   'remove_dead_code',
+  'verify_patch',
   'visualize_graph',
 ]);
 
