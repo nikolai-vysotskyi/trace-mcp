@@ -430,7 +430,7 @@ export interface CodeModeToolCall {
 }
 
 const MISSING_LITERAL = Symbol('missing-literal');
-const QUOTE_CLASS = "['\"\\x60]";
+const QUOTE_CLASS = '[\'"\\x60]';
 
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -745,10 +745,9 @@ export function extractCodeModeTraceCalls(
       for (const part of m[1].split(',')) {
         const trimmed = part.trim();
         if (!trimmed) continue;
-        const em =
-          /^(?:(["'`])([^"'`]+)\1|([A-Za-z_$][\w$]*))(?:\s*:\s*([A-Za-z_$][\w$]*))?$/.exec(
-            trimmed,
-          );
+        const em = /^(?:(["'`])([^"'`]+)\1|([A-Za-z_$][\w$]*))(?:\s*:\s*([A-Za-z_$][\w$]*))?$/.exec(
+          trimmed,
+        );
         if (!em) continue;
         const key = em[2] ?? em[3] ?? '';
         if (!keys.has(key)) continue;
@@ -759,9 +758,7 @@ export function extractCodeModeTraceCalls(
 
     const nsParts: string[] = [];
     if (idKeys) nsParts.push(`(?<![\\w$])tools\\s*\\.\\s*(?:${idKeys})(?![\\w$])`);
-    nsParts.push(
-      `(?<![\\w$])tools\\s*\\[\\s*${QUOTE_CLASS}(?:${allKeys})${QUOTE_CLASS}\\s*\\]`,
-    );
+    nsParts.push(`(?<![\\w$])tools\\s*\\[\\s*${QUOTE_CLASS}(?:${allKeys})${QUOTE_CLASS}\\s*\\]`);
     if (aliases.size > 0) {
       const aliasAlt = [...aliases].map(escapeRegex).join('|');
       nsParts.push(`(?<![\\w$])(?:${aliasAlt})(?![\\w$])`);

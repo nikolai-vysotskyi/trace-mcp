@@ -1,11 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { describe, it } from 'node:test';
-import {
-  RELATIONSHIP_HINT,
-  ROUTING_HINT,
-  buildFirstPromptHint,
-} from '../plugin/lib/context.ts';
+import { RELATIONSHIP_HINT, ROUTING_HINT, buildFirstPromptHint } from '../plugin/lib/context.ts';
 
 /**
  * Fixed prompt assets are injected into every session/request. Keep them on a
