@@ -15,5 +15,19 @@ pub mod serve_session;
 
 /// Run the `trace` CLI and exit on a non-zero status.
 pub fn run() {
+    if let Some(result) = serve_session::try_run_stdio() {
+        match result {
+            Ok(code) => {
+                if code != 0 {
+                    std::process::exit(code);
+                }
+            }
+            Err(err) => {
+                eprintln!("error: {err}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     app::run_main();
 }

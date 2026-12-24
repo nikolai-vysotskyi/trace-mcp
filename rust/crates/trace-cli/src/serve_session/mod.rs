@@ -13,10 +13,13 @@
 //!   backend, so the client never sees a disconnected session.
 
 mod client;
+mod entry;
 mod filter;
 mod local;
 mod proxy;
 mod watcher;
+
+pub use entry::try_run_stdio;
 
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
@@ -476,6 +479,9 @@ pub fn run(
         poll_interval: Duration::from_millis(DEFAULT_POLL_INTERVAL_MS),
         stability: Duration::from_millis(DEFAULT_STABILITY_MS),
     };
+    // The merged config map can be large (global + project sections); keep
+    // only the fields the session actually reads.
+    drop(config);
     let mut session = Session::new(cfg, tx, rx);
     session.bootstrap()?;
     eprintln!(
@@ -491,7 +497,7 @@ pub fn run(
     let stdout = std::io::stdout();
     let mut reader = stdin.lock();
     let mut writer = stdout.lock();
-    let mut line = String::new();
+    let mut line = String::with_capacity(INITIAL_LINE_CAPACITY);
     loop {
         line.clear();
         let read = reader.read_line(&mut line)?;
@@ -500,12 +506,14 @@ pub fn run(
         }
         let trimmed = line.trim();
         if trimmed.is_empty() {
+            shrink_line_buffer(&mut line);
             continue;
         }
         let msg: Value = match serde_json::from_str(trimmed) {
             Ok(value) => value,
             Err(err) => {
                 eprintln!("trace-mcp (rust): ignoring invalid JSON-RPC line: {err}");
+                shrink_line_buffer(&mut line);
                 continue;
             }
         };
@@ -517,7 +525,20 @@ pub fn run(
             writer.write_all(b"\n")?;
         }
         writer.flush()?;
+        shrink_line_buffer(&mut line);
     }
     session.shutdown();
     Ok(0)
+}
+
+/// Normal MCP frames are a few KB; after one unusually large client request
+/// (e.g. a big batch), release the read buffer instead of pinning it for the
+/// rest of the session.
+const INITIAL_LINE_CAPACITY: usize = 2 * 1024;
+const MAX_RETAINED_LINE_CAPACITY: usize = 64 * 1024;
+
+fn shrink_line_buffer(line: &mut String) {
+    if line.capacity() > MAX_RETAINED_LINE_CAPACITY {
+        line.shrink_to(INITIAL_LINE_CAPACITY);
+    }
 }
