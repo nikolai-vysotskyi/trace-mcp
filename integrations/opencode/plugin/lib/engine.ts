@@ -11,7 +11,10 @@ import {
   buildCompactionContext,
   buildFirstPromptHint,
   ROUTING_HINT,
+  ROUTING_HINT_V1,
   RELATIONSHIP_HINT,
+  RELATIONSHIP_HINT_V1,
+  type HintAdapter,
 } from './context.ts';
 import {
   mergeInstructions,
@@ -37,6 +40,8 @@ export interface EngineDeps {
   now?: () => number;
   /** Override marker lookup (unit tests / live harness). */
   hasServerMarker?: (filePath: string) => boolean;
+  /** Hook adapter: v1 exposes flat trace_ tools; v2 uses Code Mode. */
+  adapter?: HintAdapter;
 }
 
 export interface SessionPromptResult {
@@ -85,6 +90,9 @@ export function createEngine(deps: EngineDeps) {
   const env = deps.env ?? process.env;
   const options = resolvePluginOptions(deps.options ?? {}, env);
   const directory = deps.directory || process.cwd();
+  const adapter: HintAdapter = deps.adapter ?? 'v2';
+  const routingHint = adapter === 'v1' ? ROUTING_HINT_V1 : ROUTING_HINT;
+  const relationshipHint = adapter === 'v1' ? RELATIONSHIP_HINT_V1 : RELATIONSHIP_HINT;
 
   const guardOptions: Partial<GuardOptions> = {
     mode: resolveGuardMode(options.guard),
@@ -124,9 +132,9 @@ export function createEngine(deps: EngineDeps) {
         typeof promptOrParts === 'string' ? promptOrParts : extractPromptText(promptOrParts);
       let hint: string | null = null;
       if (options.injectFirstPromptHint && firstInSession) {
-        hint = buildFirstPromptHint(text);
+        hint = buildFirstPromptHint(text, adapter);
       } else if (options.injectFirstPromptHint && relationship) {
-        hint = RELATIONSHIP_HINT;
+        hint = relationshipHint;
       }
       // Queue the hint for the next system prompt too, so hosts without a
       // message-part injection path still see it.
@@ -157,9 +165,9 @@ export function createEngine(deps: EngineDeps) {
     systemHints(sessionID: string): string[] {
       if (options.enabled === false) return [];
       const out: string[] = [];
-      if (options.injectRoutingHint) out.push(ROUTING_HINT);
+      if (options.injectRoutingHint) out.push(routingHint);
       const snap = guard.snapshot(sessionID);
-      if (snap?.forceRouting) out.push(RELATIONSHIP_HINT);
+      if (snap?.forceRouting) out.push(relationshipHint);
       out.push(...guard.consumeGuidance(sessionID));
       return [...new Set(out)];
     },

@@ -123,7 +123,10 @@ describe('v2 plugin: hook registration and prompt/context hooks', () => {
     const text = event.system.map((p: any) => p.text).join('\n');
     assert.equal(event.system[0].type, 'text');
     assert.match(text, /trace-mcp is connected/);
-    assert.match(text, /Route code exploration through trace-mcp/);
+    assert.match(text, /start with get_task_context/);
+    assert.match(text, /get_project_map.*only if empty/);
+    assert.match(text, /tools\["trace"\]/);
+    assert.doesNotMatch(text, /trace_get_project_map/);
   });
 
   it('relationship prompts inject relationship guidance into the system array', async () => {
@@ -159,6 +162,27 @@ describe('v2 plugin: tool guard', () => {
     // consultation unlocks the file
     assert.doesNotThrow(() => before('trace_get_outline', { path: 'src/app.ts' }, 't1'));
     assert.doesNotThrow(() => before('read', { path: file }, 'c4'));
+  });
+
+  it('records Code Mode execute trace calls and unlocks a later native read', async () => {
+    const h = makeV2Harness({ options: { guardOptions: { navigationMin: 0 } } });
+    await h.ready;
+    assert.doesNotThrow(() =>
+      h.hooks['tool:execute.before']({
+        tool: 'execute',
+        sessionID: 's1',
+        id: 'x1',
+        input: { code: 'return await tools["trace"].get_outline({ path: "src/app.ts" });' },
+      }),
+    );
+    assert.doesNotThrow(() =>
+      h.hooks['tool:execute.before']({
+        tool: 'read',
+        sessionID: 's1',
+        id: 'r1',
+        input: { path: path.join(h.repo, 'src', 'app.ts') },
+      }),
+    );
   });
 
   it('blocks .env immediately with get_env_vars guidance', async () => {
@@ -227,6 +251,7 @@ describe('v2 plugin: compaction and events', () => {
     h.hooks['session:compaction'](event);
     const text = event.system.map((p: any) => p.text).join('\n');
     assert.match(text, /trace-mcp was used/);
+    assert.match(text, /get_task_context.*first/);
     assert.match(text, /v2 snapshot body/);
     assert.equal(event.system[0].type, 'text');
   });
@@ -248,6 +273,7 @@ describe('v2 plugin: compaction and events', () => {
     const ctxEvent = { sessionID: 's1', system: [] as any[] };
     h.hooks['session:context'](ctxEvent);
     assert.match(ctxEvent.system.map((p: any) => p.text).join('\n'), /compacted|compaction/i);
+    assert.match(ctxEvent.system.map((p: any) => p.text).join('\n'), /get_task_context/);
 
     h.emit({ type: 'session.deleted', data: { sessionID: 's1' } });
     await new Promise((r) => setTimeout(r, 10));

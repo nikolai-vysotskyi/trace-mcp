@@ -153,6 +153,7 @@ export const BUILTIN_TOOLS = new Set([
   'ls',
   'webfetch',
   'websearch',
+  'execute',
   'task',
   'agent',
   'todowrite',
@@ -335,17 +336,54 @@ export function canonicalMarkerKey(filePath: string, root: string): string {
   return rel || toProjectRelative(filePath, root);
 }
 
+/** Resolve a (possibly server-prefixed) trace tool name to its bare name. */
+export function bareTraceToolName(name: string): string {
+  const norm = normalizeToolName(name);
+  if (TRACE_TOOL_NAMES.has(norm)) return norm;
+  const match = matchTraceTool(String(name ?? ''));
+  if (match.matched && match.bare) return match.bare;
+  return norm;
+}
+
 /** File paths a trace tool call consulted (mirrors extractConsultedFiles). */
-export function extractConsultedFiles(toolName: string, args: Record<string, unknown>): string[] {
-  const bare = TRACE_TOOL_NAMES.has(normalizeToolName(toolName))
-    ? normalizeToolName(toolName)
-    : toolName;
+export function extractConsultedFiles(
+  toolName: string,
+  args: Record<string, unknown>,
+  depth = 0,
+): string[] {
+  const bare = bareTraceToolName(toolName);
+  const safeArgs = args && typeof args === 'object' ? args : {};
   const files: string[] = [];
+
+  // `batch` wraps independent tool calls in `calls[]`; recurse so get_outline /
+  // get_symbol inside a batch still record consultation markers.
+  if (bare === 'batch' && depth < 5) {
+    const calls = safeArgs.calls;
+    if (Array.isArray(calls)) {
+      for (const entry of calls) {
+        if (!entry || typeof entry !== 'object') continue;
+        const call = entry as Record<string, unknown>;
+        const nestedTool =
+          typeof call.tool === 'string'
+            ? call.tool
+            : typeof call.name === 'string'
+              ? call.name
+              : '';
+        if (!nestedTool) continue;
+        const nestedArgs =
+          call.args && typeof call.args === 'object' && !Array.isArray(call.args)
+            ? (call.args as Record<string, unknown>)
+            : {};
+        files.push(...extractConsultedFiles(nestedTool, nestedArgs, depth + 1));
+      }
+    }
+  }
+
   const add = (v: unknown) => {
     if (typeof v === 'string' && v.length > 0) files.push(v);
   };
   const addSymbol = (v: unknown) => {
-    if (typeof v === 'string' && v.includes('::')) add(v.split('::')[0]);
+    if (typeof v === 'string' && v.includes('::')) files.push(v.split('::')[0]);
   };
 
   switch (bare) {
@@ -353,8 +391,8 @@ export function extractConsultedFiles(toolName: string, args: Record<string, unk
     case 'get_complexity_report':
     case 'get_control_flow':
     case 'get_dataflow':
-      add(args.path);
-      add(args.file_path);
+      add(safeArgs.path);
+      add(safeArgs.file_path);
       break;
     case 'get_symbol':
     case 'get_call_graph':
@@ -362,28 +400,406 @@ export function extractConsultedFiles(toolName: string, args: Record<string, unk
     case 'find_usages':
     case 'get_tests_for':
     case 'get_type_hierarchy':
-      add(args.path);
-      add(args.file_path);
-      addSymbol(args.symbol_id);
-      addSymbol(args.fqn);
+      add(safeArgs.path);
+      add(safeArgs.file_path);
+      addSymbol(safeArgs.symbol_id);
+      addSymbol(safeArgs.fqn);
       break;
     case 'get_context_bundle':
-      add(args.path);
-      add(args.file_path);
-      addSymbol(args.symbol_id);
-      if (Array.isArray(args.symbol_ids)) for (const s of args.symbol_ids) addSymbol(s);
+      add(safeArgs.path);
+      add(safeArgs.file_path);
+      addSymbol(safeArgs.symbol_id);
+      if (Array.isArray(safeArgs.symbol_ids)) for (const s of safeArgs.symbol_ids) addSymbol(s);
       break;
     case 'register_edit':
-      add(args.file_path);
-      add(args.path);
+      add(safeArgs.file_path);
+      add(safeArgs.path);
       break;
     default:
-      add(args.path);
-      add(args.file_path);
-      addSymbol(args.symbol_id);
-      addSymbol(args.fqn);
+      add(safeArgs.path);
+      add(safeArgs.file_path);
+      addSymbol(safeArgs.symbol_id);
+      addSymbol(safeArgs.fqn);
   }
   return [...new Set(files)];
+}
+
+export interface CodeModeToolCall {
+  tool: string;
+  args: Record<string, unknown>;
+}
+
+const MISSING_LITERAL = Symbol('missing-literal');
+const QUOTE_CLASS = '[\'"\\x60]';
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function isIdentifier(value: string): boolean {
+  return /^[A-Za-z_$][\w$]*$/.test(value);
+}
+
+interface LiteralParser {
+  text: string;
+  i: number;
+}
+
+function skipLiteralSpace(p: LiteralParser): void {
+  for (;;) {
+    while (p.i < p.text.length && /\s/.test(p.text[p.i])) p.i++;
+    if (p.text[p.i] === '/' && p.text[p.i + 1] === '/') {
+      p.i += 2;
+      while (p.i < p.text.length && p.text[p.i] !== '\n') p.i++;
+      continue;
+    }
+    if (p.text[p.i] === '/' && p.text[p.i + 1] === '*') {
+      p.i += 2;
+      const end = p.text.indexOf('*/', p.i);
+      p.i = end === -1 ? p.text.length : end + 2;
+      continue;
+    }
+    break;
+  }
+}
+
+function parseQuotedString(p: LiteralParser): string | typeof MISSING_LITERAL {
+  const quote = p.text[p.i];
+  if (quote !== '"' && quote !== "'" && quote !== '`') return MISSING_LITERAL;
+  p.i++;
+  let out = '';
+  while (p.i < p.text.length) {
+    const ch = p.text[p.i++];
+    if (ch === quote) return out;
+    if (ch !== '\\') {
+      if (quote === '`' && ch === '$' && p.text[p.i] === '{') return MISSING_LITERAL;
+      out += ch;
+      continue;
+    }
+    if (p.i >= p.text.length) break;
+    const esc = p.text[p.i++];
+    if (esc === 'n') out += '\n';
+    else if (esc === 't') out += '\t';
+    else if (esc === 'r') out += '\r';
+    else if (esc === 'u' && /^[0-9a-fA-F]{4}$/.test(p.text.slice(p.i, p.i + 4))) {
+      out += String.fromCharCode(parseInt(p.text.slice(p.i, p.i + 4), 16));
+      p.i += 4;
+    } else out += esc;
+  }
+  return MISSING_LITERAL;
+}
+
+/** Skip an arbitrary JS expression until a top-level stop character. */
+function skipLiteralExpression(p: LiteralParser, stops: string): void {
+  let depth = 0;
+  while (p.i < p.text.length) {
+    const ch = p.text[p.i];
+    if (ch === '"' || ch === "'" || ch === '`') {
+      const start = p.i;
+      parseQuotedString(p);
+      if (p.i === start) p.i++;
+      continue;
+    }
+    if (ch === '/' && p.text[p.i + 1] === '/') {
+      p.i += 2;
+      while (p.i < p.text.length && p.text[p.i] !== '\n') p.i++;
+      continue;
+    }
+    if (ch === '/' && p.text[p.i + 1] === '*') {
+      p.i += 2;
+      const end = p.text.indexOf('*/', p.i);
+      p.i = end === -1 ? p.text.length : end + 2;
+      continue;
+    }
+    if (depth === 0 && (stops.includes(ch) || ch === ')' || ch === ']' || ch === '}')) return;
+    if (ch === '(' || ch === '[' || ch === '{') depth++;
+    else if (ch === ')' || ch === ']' || ch === '}') depth--;
+    p.i++;
+  }
+}
+
+/** Skip an expression, guaranteeing progress for unmatched closers. */
+function skipLiteralExpressionProgress(p: LiteralParser, stops: string): void {
+  const before = p.i;
+  skipLiteralExpression(p, stops);
+  if (p.i === before && !stops.includes(p.text[p.i] ?? '')) p.i++;
+}
+
+function parseLiteralValue(p: LiteralParser): unknown {
+  skipLiteralSpace(p);
+  const ch = p.text[p.i];
+  if (ch === undefined) return MISSING_LITERAL;
+  if (ch === '{') return parseLiteralObject(p);
+  if (ch === '[') return parseLiteralArray(p);
+  if (ch === '"' || ch === "'" || ch === '`') return parseQuotedString(p);
+  const num = /^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/.exec(p.text.slice(p.i));
+  if (num) {
+    p.i += num[0].length;
+    return Number(num[0]);
+  }
+  const id = /^[A-Za-z_$][\w$]*/.exec(p.text.slice(p.i));
+  if (id) {
+    const word = id[0];
+    p.i += word.length;
+    if (word === 'true') return true;
+    if (word === 'false') return false;
+    if (word === 'null') return null;
+    return MISSING_LITERAL;
+  }
+  return MISSING_LITERAL;
+}
+
+function parseLiteralObject(p: LiteralParser): Record<string, unknown> | typeof MISSING_LITERAL {
+  if (p.text[p.i] !== '{') return MISSING_LITERAL;
+  p.i++;
+  const obj: Record<string, unknown> = {};
+  while (p.i < p.text.length) {
+    skipLiteralSpace(p);
+    const ch = p.text[p.i];
+    if (ch === '}') {
+      p.i++;
+      return obj;
+    }
+    if (ch === ',') {
+      p.i++;
+      continue;
+    }
+    if (ch === '.' && p.text[p.i + 1] === '.' && p.text[p.i + 2] === '.') {
+      p.i += 3;
+      skipLiteralExpressionProgress(p, ',}');
+      continue;
+    }
+    let key: string | typeof MISSING_LITERAL = MISSING_LITERAL;
+    if (ch === '"' || ch === "'" || ch === '`') key = parseQuotedString(p);
+    else {
+      const idKey = /^[A-Za-z_$][\w$]*/.exec(p.text.slice(p.i));
+      const numKey = /^\d+(?:\.\d+)?/.exec(p.text.slice(p.i));
+      if (idKey) {
+        key = idKey[0];
+        p.i += idKey[0].length;
+      } else if (numKey) {
+        key = numKey[0];
+        p.i += numKey[0].length;
+      }
+    }
+    if (key === MISSING_LITERAL) {
+      skipLiteralExpressionProgress(p, ',}');
+      continue;
+    }
+    skipLiteralSpace(p);
+    if (p.text[p.i] !== ':') {
+      // Shorthand or method property: keep scanning, value is unresolved.
+      if (p.text[p.i] !== ',' && p.text[p.i] !== '}') skipLiteralExpressionProgress(p, ',}');
+      continue;
+    }
+    p.i++;
+    const value = parseLiteralValue(p);
+    if (value !== MISSING_LITERAL) obj[key] = value;
+    else skipLiteralExpressionProgress(p, ',}');
+    skipLiteralSpace(p);
+    if (p.text[p.i] === ',') {
+      p.i++;
+      continue;
+    }
+    if (p.text[p.i] === '}') {
+      p.i++;
+      return obj;
+    }
+    skipLiteralExpressionProgress(p, ',}');
+  }
+  return obj;
+}
+
+function parseLiteralArray(p: LiteralParser): unknown[] | typeof MISSING_LITERAL {
+  if (p.text[p.i] !== '[') return MISSING_LITERAL;
+  p.i++;
+  const arr: unknown[] = [];
+  while (p.i < p.text.length) {
+    skipLiteralSpace(p);
+    const ch = p.text[p.i];
+    if (ch === ']') {
+      p.i++;
+      return arr;
+    }
+    if (ch === ',') {
+      p.i++;
+      continue;
+    }
+    if (ch === '.' && p.text[p.i + 1] === '.' && p.text[p.i + 2] === '.') {
+      p.i += 3;
+      skipLiteralExpression(p, ',]');
+      continue;
+    }
+    const start = p.i;
+    const value = parseLiteralValue(p);
+    if (value !== MISSING_LITERAL) arr.push(value);
+    if (p.i === start || value === MISSING_LITERAL) {
+      if (p.i === 0 || p.i <= start) p.i++;
+      skipLiteralExpression(p, ',]');
+    }
+    skipLiteralSpace(p);
+    if (p.text[p.i] === ',') {
+      p.i++;
+      continue;
+    }
+    if (p.text[p.i] === ']') {
+      p.i++;
+      return arr;
+    }
+    skipLiteralExpression(p, ',]');
+  }
+  return arr;
+}
+
+function skipQuotedRaw(text: string, start: number): number {
+  const quote = text[start];
+  let i = start + 1;
+  while (i < text.length) {
+    const ch = text[i++];
+    if (ch === '\\') {
+      i++;
+      continue;
+    }
+    if (ch === quote) return i;
+  }
+  return i;
+}
+
+function findCallArguments(code: string, start: number): { text: string; end: number } | null {
+  const stack: string[] = ['('];
+  const closes: Record<string, string> = { '(': ')', '[': ']', '{': '}' };
+  let i = start;
+  while (i < code.length) {
+    const ch = code[i];
+    if (ch === '"' || ch === "'" || ch === '`') {
+      i = skipQuotedRaw(code, i);
+      continue;
+    }
+    if (ch === '/' && code[i + 1] === '/') {
+      i += 2;
+      while (i < code.length && code[i] !== '\n') i++;
+      continue;
+    }
+    if (ch === '/' && code[i + 1] === '*') {
+      i += 2;
+      const end = code.indexOf('*/', i);
+      i = end === -1 ? code.length : end + 2;
+      continue;
+    }
+    if (ch === '(' || ch === '[' || ch === '{') {
+      stack.push(ch);
+      i++;
+      continue;
+    }
+    if (ch === ')' || ch === ']' || ch === '}') {
+      const open = stack[stack.length - 1];
+      if (closes[open] === ch) {
+        stack.pop();
+        if (stack.length === 0) return { text: code.slice(start, i), end: i + 1 };
+      }
+      i++;
+      continue;
+    }
+    i++;
+  }
+  return null;
+}
+
+/**
+ * Extract trace-mcp tool calls written inside OpenCode Code Mode `execute`
+ * JavaScript: `tools["trace"].get_outline({ path: ... })`, `tools.trace.*`,
+ * and destructured aliases (`const { trace } = tools; trace.search(...)`).
+ * Arguments are parsed only from object literals; callers fall back to the
+ * per-tool hook events for runtime values.
+ */
+export function extractCodeModeTraceCalls(
+  code: string,
+  serverNames: string[] = ['trace-mcp', 'trace'],
+): CodeModeToolCall[] {
+  const src = String(code ?? '');
+  if (!src || src.length > 200_000) return [];
+  try {
+    const keys = new Set<string>();
+    for (const name of serverNames) {
+      const raw = String(name ?? '').trim();
+      if (!raw) continue;
+      keys.add(raw);
+      keys.add(raw.replace(/-/g, '_'));
+      keys.add(raw.replace(/-/g, ''));
+    }
+    if (keys.size === 0) return [];
+
+    const idKeys = [...keys].filter(isIdentifier).map(escapeRegex).join('|');
+    const allKeys = [...keys].map(escapeRegex).join('|');
+    const aliases = new Set<string>();
+
+    // const t = tools["trace"] / tools.trace
+    const assignRe = new RegExp(
+      `(?:const|let|var)\\s+([A-Za-z_$][\\w$]*)\\s*=\\s*(?:await\\s+)?tools\\s*(?:\\.\\s*(?:${idKeys})(?![\\w$])|\\[\\s*${QUOTE_CLASS}(?:${allKeys})${QUOTE_CLASS}\\s*\\])`,
+      'g',
+    );
+    for (const m of src.matchAll(assignRe)) aliases.add(m[1]);
+
+    // const { trace, "trace-mcp": tm } = tools
+    const destructRe = new RegExp(
+      `(?:const|let|var)\\s*\\{([^{}]*)\\}\\s*=\\s*(?:await\\s+)?(?<![\\w$])tools\\b`,
+      'g',
+    );
+    for (const m of src.matchAll(destructRe)) {
+      for (const part of m[1].split(',')) {
+        const trimmed = part.trim();
+        if (!trimmed) continue;
+        const em = /^(?:(["'`])([^"'`]+)\1|([A-Za-z_$][\w$]*))(?:\s*:\s*([A-Za-z_$][\w$]*))?$/.exec(
+          trimmed,
+        );
+        if (!em) continue;
+        const key = em[2] ?? em[3] ?? '';
+        if (!keys.has(key)) continue;
+        const local = em[4] || (isIdentifier(key) ? key : '');
+        if (local && isIdentifier(local)) aliases.add(local);
+      }
+    }
+
+    const nsParts: string[] = [];
+    if (idKeys) nsParts.push(`(?<![\\w$])tools\\s*\\.\\s*(?:${idKeys})(?![\\w$])`);
+    nsParts.push(`(?<![\\w$])tools\\s*\\[\\s*${QUOTE_CLASS}(?:${allKeys})${QUOTE_CLASS}\\s*\\]`);
+    if (aliases.size > 0) {
+      const aliasAlt = [...aliases].map(escapeRegex).join('|');
+      nsParts.push(`(?<![\\w$])(?:${aliasAlt})(?![\\w$])`);
+    }
+    const callRe = new RegExp(
+      `(?:${nsParts.join('|')})\\s*(?:(?:\\?\\.|\\.)\\s*([A-Za-z_$][\\w$]*)|\\[\\s*${QUOTE_CLASS}([^"'\\x60]+)${QUOTE_CLASS}\\s*\\])\\s*\\(`,
+      'g',
+    );
+
+    const calls: CodeModeToolCall[] = [];
+    for (const match of src.matchAll(callRe)) {
+      const rawMethod = match[1] ?? match[2] ?? '';
+      const norm = normalizeToolName(rawMethod);
+      const resolved = TRACE_TOOL_NAMES.has(norm)
+        ? norm
+        : matchTraceTool(rawMethod, serverNames).bare;
+      if (!resolved) continue;
+
+      let args: Record<string, unknown> = {};
+      const openAt = (match.index ?? 0) + match[0].length;
+      const scanned = findCallArguments(src, openAt);
+      if (scanned) {
+        const p: LiteralParser = { text: scanned.text, i: 0 };
+        skipLiteralSpace(p);
+        if (p.text[p.i] === '{') {
+          const parsed = parseLiteralObject(p);
+          if (parsed !== MISSING_LITERAL && parsed && !Array.isArray(parsed)) {
+            args = parsed as Record<string, unknown>;
+          }
+        }
+      }
+      calls.push({ tool: resolved, args });
+    }
+    return calls;
+  } catch {
+    return [];
+  }
 }
 
 export type BashViolation =

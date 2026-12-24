@@ -23,6 +23,7 @@ function tempProject() {
 describe('routing hints', () => {
   it('builds the first-prompt hint and adds relationship routing when relevant', () => {
     const plain = buildFirstPromptHint('add a helper');
+    assert.match(plain ?? '', /get_task_context/);
     assert.match(plain ?? '', /get_outline/);
     assert.doesNotMatch(plain ?? '', /Relationship question|relationship question/);
     const rel = buildFirstPromptHint('who calls parseConfig?');
@@ -108,6 +109,7 @@ describe('snapshots and compaction context', () => {
     assert.equal(ctx.length, 3);
     assert.match(ctx[0], /trace-mcp was used/);
     assert.match(ctx[0], /After compaction/);
+    assert.match(ctx[0], /get_task_context.*first/);
     assert.match(ctx[1], /src\/a\.ts/);
     assert.match(ctx[1], /\/repo\/src\/b\.ts/);
     assert.equal(ctx[1].match(/src\/a\.ts/g)?.length, 1);
