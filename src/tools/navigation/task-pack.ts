@@ -16,7 +16,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { EmbeddingService, VectorStore } from '../../ai/interfaces.js';
 import type { TraceMcpConfig } from '../../config.js';
+import type { FileRow } from '../../db/types.js';
 import type { Store } from '../../db/store.js';
+import { isSensitiveFile } from '../../utils/security.js';
 import { estimateTokens } from '../../utils/token-counter.js';
 import {
   DEFAULT_CHECK_TIMEOUT_MS,
@@ -156,12 +158,100 @@ function isExternalPath(filePath: string): boolean {
   return filePath.startsWith('__external__/') || filePath.includes('/__external__/');
 }
 
-function isRegularFile(absPath: string): boolean {
+function isEnvPackPath(relPath: string): boolean {
+  const base = relPath.slice(relPath.lastIndexOf('/') + 1).toLowerCase();
+  return base === '.env' || base.startsWith('.env.') || base.endsWith('.env');
+}
+
+/** Sensitive credential paths and env files are never eligible for a pack. */
+function isUnsafePackPath(relPath: string): boolean {
+  return isSensitiveFile(relPath) || isEnvPackPath(relPath);
+}
+
+/** Reject sensitive/env paths and gitignored, env or external indexed rows. */
+function isRejectedPackPath(relPath: string, row: FileRow | undefined): boolean {
+  if (isExternalPath(relPath) || isUnsafePackPath(relPath)) return true;
+  if (!row) return false;
+  if (row.gitignored === 1) return true;
+  return (row.language ?? '').toLowerCase() === 'env';
+}
+
+function packPathPresentOnDisk(root: string, relPath: string): boolean {
   try {
-    return fs.statSync(absPath).isFile();
+    fs.lstatSync(path.join(root, relPath));
+    return true;
   } catch {
     return false;
   }
+}
+
+/**
+ * Absolute path for a readable existing pack file, or null. Only a tracked,
+ * non-gitignored, non-sensitive indexed regular file whose realpath stays
+ * inside `root` may be read from disk.
+ */
+function packReadableExistingAbs(
+  root: string,
+  relPath: string,
+  row: FileRow | undefined,
+): string | null {
+  if (!row || isRejectedPackPath(relPath, row)) return null;
+  const abs = path.join(root, relPath);
+  let stat: fs.Stats;
+  try {
+    stat = fs.lstatSync(abs);
+  } catch {
+    return null;
+  }
+  if (!stat.isFile()) return null;
+  try {
+    const realRoot = fs.realpathSync(root);
+    const realAbs = fs.realpathSync(abs);
+    const prefix = realRoot.endsWith(path.sep) ? realRoot : `${realRoot}${path.sep}`;
+    if (realAbs !== realRoot && !realAbs.startsWith(prefix)) return null;
+  } catch {
+    return null;
+  }
+  return abs;
+}
+
+function packFileStateForPath(
+  root: string,
+  relPath: string,
+  row: FileRow | undefined,
+  snippetBase: string,
+): PackFileState | null {
+  if (isRejectedPackPath(relPath, row)) return null;
+  const abs = packReadableExistingAbs(root, relPath, row);
+  if (abs) {
+    let fullContent: string;
+    try {
+      fullContent = fs.readFileSync(abs, 'utf8');
+    } catch {
+      return null;
+    }
+    return {
+      path: relPath,
+      status: 'existing',
+      sha256: sha256Hex(fullContent),
+      fullContent,
+      snippetBase,
+      content: '',
+      truncated: false,
+    };
+  }
+  // Never label a path that already exists on disk (untracked/gitignored,
+  // symlink, directory, ...) as `new`: verify_patch treats that as drift and
+  // the file cannot be safely read.
+  if (packPathPresentOnDisk(root, relPath)) return null;
+  return {
+    path: relPath,
+    status: 'new',
+    fullContent: '',
+    snippetBase: '',
+    content: '',
+    truncated: false,
+  };
 }
 
 function gitHeadSha(root: string): string | null {
@@ -228,7 +318,8 @@ function rankCandidates(
   hints: string[],
   contextResult: Awaited<ReturnType<typeof getTaskContext>> | null,
 ): string[] {
-  const indexed = store.getAllFiles().filter((f) => !isExternalPath(f.path));
+  const allIndexed = store.getAllFiles().filter((f) => !isExternalPath(f.path));
+  const indexed = allIndexed.filter((f) => !isRejectedPackPath(f.path, f));
   const indexedPaths = indexed.map((f) => f.path);
   const indexedSet = new Set(indexedPaths);
   const scores = new Map<string, number>();
@@ -239,6 +330,8 @@ function rankCandidates(
   // Explicit file mentions in the task: exact path, unique suffix match, disk
   // file, or (else) a plausible new file the task names.
   for (const hint of hints) {
+    const hintRow = store.getFile(hint);
+    if (isRejectedPackPath(hint, hintRow)) continue;
     if (indexedSet.has(hint)) {
       add(hint, 1000);
       continue;
@@ -252,7 +345,7 @@ function rankCandidates(
       for (const match of suffixMatches) add(match, 900);
       continue;
     }
-    add(hint, isRegularFile(path.join(root, hint)) ? 1000 : 800);
+    add(hint, packReadableExistingAbs(root, hint, hintRow) ? 1000 : 800);
   }
 
   const taskLower = task.toLowerCase();
@@ -278,6 +371,7 @@ function rankCandidates(
       for (const item of items) {
         const file = item.filePath;
         if (!file || isExternalPath(file)) continue;
+        if (isRejectedPackPath(file, store.getFile(file))) continue;
         const key = `${weight}\u0000${file}`;
         if (scoredSections.has(key)) continue;
         scoredSections.add(key);
@@ -295,7 +389,6 @@ function rankCandidates(
 
   // No task signal at all: prefer entry points, then path order.
   const fallback = indexed
-    .filter((f) => f.gitignored !== 1)
     .map((f) => f.path)
     .sort((a, b) => {
       const aBase = path.posix.basename(a).toLowerCase();
@@ -549,14 +642,8 @@ export async function getTaskPack(
           : [...GREENFIELD_FILES];
     const limited = explicit.length > 0 ? chosen : chosen.slice(0, PACK_MAX_FILES);
     for (const p of limited) {
-      stateByPath.set(p, {
-        path: p,
-        status: 'new',
-        fullContent: '',
-        snippetBase: '',
-        content: '',
-        truncated: false,
-      });
+      const state = packFileStateForPath(root, p, store.getFile(p), '');
+      if (state) stateByPath.set(p, state);
     }
   } else {
     let contextResult: Awaited<ReturnType<typeof getTaskContext>> | null = null;
@@ -581,38 +668,8 @@ export async function getTaskPack(
       candidates = rankCandidates(root, store, task, hints, contextResult);
     }
     for (const p of candidates) {
-      const abs = path.join(root, p);
-      const row = store.getFile(p);
-      const gitignored = row?.gitignored === 1;
-      const exists = !gitignored && isRegularFile(abs);
-      let fullContent = '';
-      if (exists) {
-        try {
-          fullContent = fs.readFileSync(abs, 'utf8');
-        } catch {
-          fullContent = '';
-        }
-      }
-      if (exists) {
-        stateByPath.set(p, {
-          path: p,
-          status: 'existing',
-          sha256: sha256Hex(fullContent),
-          fullContent,
-          snippetBase: snippets.get(p) ?? '',
-          content: '',
-          truncated: false,
-        });
-      } else {
-        stateByPath.set(p, {
-          path: p,
-          status: 'new',
-          fullContent: '',
-          snippetBase: '',
-          content: '',
-          truncated: false,
-        });
-      }
+      const state = packFileStateForPath(root, p, store.getFile(p), snippets.get(p) ?? '');
+      if (state) stateByPath.set(p, state);
     }
   }
 

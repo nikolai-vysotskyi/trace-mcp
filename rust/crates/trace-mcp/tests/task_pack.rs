@@ -340,6 +340,113 @@ fn pack_mode_greenfield_explicit_understand_clamps_and_validation() {
 }
 
 #[test]
+fn pack_mode_excludes_sensitive_env_and_existing_new_collisions_end_to_end() {
+    let home = IsolatedHome::new("task-pack-it-home-4");
+    let outside = TempDir::new("task-pack-it-outside");
+    write_file(
+        outside.path(),
+        "outside.js",
+        "const leaked = 'outside-secret';\n",
+    );
+    let tmp = TempDir::new("task-pack-it-safe");
+    write_file(tmp.path(), "app.js", "console.log(1);\n");
+    write_file(tmp.path(), ".env", "API_TOKEN=super-secret-env\n");
+    write_file(
+        tmp.path(),
+        "credentials.json",
+        "{\"password\":\"super-secret-cred\"}\n",
+    );
+    write_file(
+        tmp.path(),
+        "secrets/db.yaml",
+        "password: super-secret-yaml\n",
+    );
+    write_file(
+        tmp.path(),
+        "src/server.js",
+        "function route() { return 1; }\n",
+    );
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(
+        outside.path().join("outside.js"),
+        tmp.path().join("link.js"),
+    )
+    .unwrap();
+    let report = index_repository(&IndexOptions::new(tmp.path(), tmp.db_path())).unwrap();
+    assert_eq!(report.files_failed, 0, "index errors: {:?}", report.errors);
+    let server = full_server(&tmp);
+
+    let pack = server
+        .call_tool(
+            "get_task_context",
+            json!({
+                "task": "create a new route in src/server.js and update .env credentials.json secrets/db.yaml link.js",
+                "mode": "pack",
+                "files": [
+                    "src/server.js",
+                    "app.js",
+                    "credentials.json",
+                    "secrets/db.yaml",
+                    ".env",
+                    "link.js",
+                    "brand-new.js"
+                ]
+            }),
+        )
+        .unwrap();
+    assert_eq!(pack["mode"], "create");
+    assert_eq!(
+        file_paths(&pack),
+        vec!["app.js", "brand-new.js", "src/server.js"]
+    );
+    assert_eq!(
+        pack["allowedPaths"],
+        json!(["app.js", "brand-new.js", "src/server.js"])
+    );
+    let files = pack["files"].as_array().unwrap();
+    let server_file = files
+        .iter()
+        .find(|f| f["path"] == "src/server.js")
+        .expect("existing server file");
+    assert_eq!(server_file["status"], "existing");
+    assert_eq!(server_file["content"], "function route() { return 1; }\n");
+    assert_eq!(
+        files.iter().find(|f| f["path"] == "brand-new.js").unwrap(),
+        &json!({"path": "brand-new.js", "status": "new", "content": ""})
+    );
+    let rendered = pack.to_string();
+    let persisted = std::fs::read_to_string(home.pack_file(pack["packId"].as_str().unwrap()))
+        .map(|_| ())
+        .is_ok();
+    assert!(persisted, "pack must be persisted");
+    for secret in [
+        "super-secret-env",
+        "super-secret-cred",
+        "super-secret-yaml",
+        "outside-secret",
+    ] {
+        assert!(!rendered.contains(secret), "leaked {secret}: {rendered}");
+    }
+
+    let result = server
+        .call_tool(
+            "verify_patch",
+            json!({
+                "pack_id": pack["packId"],
+                "patch": { "files": { "brand-new.js": "console.log(2);\n" } },
+                "apply_on_pass": true
+            }),
+        )
+        .unwrap();
+    assert_eq!(result["ok"], true, "verify_patch result: {result}");
+    assert_eq!(result["applied"], true, "verify_patch result: {result}");
+    assert_eq!(
+        std::fs::read_to_string(tmp.path().join("brand-new.js")).unwrap(),
+        "console.log(2);\n"
+    );
+}
+
+#[test]
 fn pack_round_trips_with_verify_patch() {
     let home = IsolatedHome::new("task-pack-it-home-3");
     let tmp = TempDir::new("task-pack-it-roundtrip");

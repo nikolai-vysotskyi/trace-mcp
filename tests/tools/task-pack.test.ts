@@ -335,6 +335,124 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
     expect(readPack(pack.packId)?.attempts).toBe(1);
   });
 
+  it('never exposes sensitive, env, gitignored, untracked or escaping symlink files in the pack', async () => {
+    const outside = createTmpFixture({ 'outside.js': 'export const leaked = "outside-secret";\n' });
+    dirs.push(outside);
+    const appSource = 'console.log(1);\n';
+    const root = tmpFixture({
+      '.env': 'API_TOKEN=super-secret-env\n',
+      'app.js': appSource,
+    });
+    fs.writeFileSync(path.join(root, 'credentials.json'), '{"password":"super-secret-cred"}\n');
+    fs.mkdirSync(path.join(root, 'secrets'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'secrets/db.yaml'), 'password: super-secret-yaml\n');
+    fs.writeFileSync(path.join(root, 'ignored.js'), 'const ignored = "secret-ignored";\n');
+    fs.writeFileSync(path.join(root, 'untracked.js'), 'const untracked = "secret-untracked";\n');
+    fs.symlinkSync(path.join(outside, 'outside.js'), path.join(root, 'link.js'));
+
+    const store = createTestStore();
+    indexFile(store, 'app.js', appSource);
+    store.insertFile('.env', 'env', 'hash-env', 27);
+    const ignoredId = indexFile(store, 'ignored.js', 'const ignored = "secret-ignored";\n');
+    store.updateFileGitignored(ignoredId, true);
+    // Even if a stale row exists for a symlink, it must not be read.
+    indexFile(store, 'link.js', 'export const leaked = "outside-secret";\n');
+
+    const task =
+      'fix the bug in app.js and update .env credentials.json secrets/db.yaml ignored.js untracked.js link.js';
+    const explicit = await getTaskPack(store, root, {
+      task,
+      files: [
+        '.env',
+        'credentials.json',
+        'secrets/db.yaml',
+        'ignored.js',
+        'untracked.js',
+        'link.js',
+        'app.js',
+      ],
+    });
+    expect(explicit.files.map((f) => f.path)).toEqual(['app.js']);
+    expect(explicit.allowedPaths).toEqual(['app.js']);
+    expect(explicit.checks).toEqual([
+      { name: 'node-check-app.js', command: ['node', '--check', 'app.js'], timeoutMs: 60000 },
+    ]);
+    const rendered = JSON.stringify(explicit);
+    for (const secret of [
+      'super-secret-env',
+      'super-secret-cred',
+      'super-secret-yaml',
+      'secret-ignored',
+      'secret-untracked',
+      'outside-secret',
+    ]) {
+      expect(rendered).not.toContain(secret);
+    }
+
+    // Task-hint-only ranking must apply the same guard (no explicit files).
+    const hinted = await getTaskPack(store, root, { task });
+    expect(hinted.files.map((f) => f.path)).toEqual(['app.js']);
+    expect(JSON.stringify(hinted)).not.toContain('super-secret');
+  });
+
+  it('never labels an existing path as new in create mode and rejects gitignored indexed files', async () => {
+    const serverSource = 'function route() { return 1; }\n';
+    const htmlSource = '<!doctype html>\n';
+    const root = tmpFixture({ 'src/server.js': serverSource, 'index.html': htmlSource });
+    fs.writeFileSync(path.join(root, 'untracked.js'), 'console.log("untracked");\n');
+    fs.writeFileSync(path.join(root, 'ignored.js'), 'console.log("ignored");\n');
+    const store = createTestStore();
+    indexFile(store, 'src/server.js', serverSource);
+    indexFile(store, 'index.html', htmlSource);
+    const ignoredId = indexFile(store, 'ignored.js', 'console.log("ignored");\n');
+    store.updateFileGitignored(ignoredId, true);
+
+    const pack = await getTaskPack(store, root, {
+      task: 'create a new route in src/server.js',
+      files: ['src/server.js', 'index.html', 'app.js', 'untracked.js', 'ignored.js'],
+    });
+    expect(pack.mode).toBe('create');
+    expect(pack.allowedPaths).toEqual(['app.js', 'index.html', 'src/server.js']);
+    const byPath = new Map(pack.files.map((f) => [f.path, f]));
+    expect(byPath.get('src/server.js')).toEqual({
+      path: 'src/server.js',
+      status: 'existing',
+      sha256: sha256Hex(serverSource),
+      content: serverSource,
+    });
+    expect(byPath.get('index.html')).toEqual({
+      path: 'index.html',
+      status: 'existing',
+      sha256: sha256Hex(htmlSource),
+      content: htmlSource,
+    });
+    expect(byPath.get('app.js')).toEqual({ path: 'app.js', status: 'new', content: '' });
+    expect(byPath.has('untracked.js')).toBe(false);
+    expect(byPath.has('ignored.js')).toBe(false);
+
+    // Greenfield defaults colliding with existing files become `existing`.
+    const green = await getTaskPack(store, root, { task: 'create a landing page' });
+    expect(green.mode).toBe('create');
+    expect(green.files.map((f) => f.path)).toEqual(['app.js', 'index.html', 'style.css']);
+    const greenHtml = green.files.find((f) => f.path === 'index.html')!;
+    expect(greenHtml.status).toBe('existing');
+    expect(greenHtml.sha256).toBe(sha256Hex(htmlSource));
+    expect(green.files.find((f) => f.path === 'app.js')?.status).toBe('new');
+
+    // The pack is not stale: verify_patch applies a new-file write on pass.
+    const result = await verifyPatch(
+      {
+        packId: pack.packId,
+        patch: { files: { 'app.js': 'console.log(2);\n' } },
+        applyOnPass: true,
+      },
+      { projectRoot: root, config: { verify: {} } as never },
+    );
+    expect(result.ok).toBe(true);
+    expect(result.applied).toBe(true);
+    expect(fs.readFileSync(path.join(root, 'app.js'), 'utf8')).toBe('console.log(2);\n');
+  });
+
   it('exposes mode/files on the registered get_task_context tool and returns pack JSON', async () => {
     const root = tmpFixture({});
     const store = createTestStore();

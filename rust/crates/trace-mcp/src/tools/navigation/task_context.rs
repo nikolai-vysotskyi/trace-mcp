@@ -1691,8 +1691,235 @@ fn pack_is_external(file_path: &str) -> bool {
     is_external_path(file_path)
 }
 
-fn pack_is_regular_file(abs_path: &Path) -> bool {
-    fs::metadata(abs_path).map(|m| m.is_file()).unwrap_or(false)
+/// Well-known credential basename patterns (mirrors TS `isSensitiveFile`).
+const PACK_SENSITIVE_BASENAME_PATTERNS: &[&str] = &[
+    ".env",
+    ".env.*",
+    "*.env",
+    "*.pem",
+    "*.key",
+    "*.p12",
+    "*.pfx",
+    "*.crt",
+    "*.cer",
+    "*.keystore",
+    "*.jks",
+    "*.credentials",
+    "*.token",
+    "*.secrets",
+    "credentials.json",
+    "service-account*.json",
+    "id_rsa",
+    "id_rsa.*",
+    "id_ed25519",
+    "id_ed25519.*",
+    "id_dsa",
+    "id_ecdsa",
+    ".htpasswd",
+    ".netrc",
+    ".npmrc",
+    ".pypirc",
+];
+
+const PACK_SECRET_STORE_DATA_EXTENSIONS: &[&str] = &[
+    ".yaml",
+    ".yml",
+    ".json",
+    ".toml",
+    ".env",
+    ".pem",
+    ".key",
+    ".crt",
+    ".cer",
+    ".p12",
+    ".pfx",
+    ".jks",
+    ".keystore",
+    ".credentials",
+    ".token",
+    ".secrets",
+    ".tfvars",
+    ".tfstate",
+    ".ini",
+    ".conf",
+    ".config",
+    ".properties",
+];
+
+fn pack_match_glob(name: &str, pattern: &str) -> bool {
+    if name == pattern {
+        return true;
+    }
+    if pattern == ".env.*" && name.starts_with(".env.") && name.len() > 5 {
+        return true;
+    }
+    if pattern.ends_with(".*") && !pattern.starts_with('*') {
+        let prefix = &pattern[..pattern.len() - 2];
+        if name == prefix {
+            return true;
+        }
+        if name.starts_with(prefix)
+            && name[prefix.len()..].starts_with('.')
+            && name.len() > prefix.len() + 1
+        {
+            return true;
+        }
+    }
+    if pattern.starts_with("*.") && !pattern[1..].contains('*') {
+        let ext = &pattern[1..];
+        if name.ends_with(ext) {
+            return true;
+        }
+    }
+    if pattern.starts_with('*') && pattern.ends_with('*') && pattern.len() > 2 {
+        let sub = &pattern[1..pattern.len() - 1];
+        if name.contains(sub) {
+            return true;
+        }
+    }
+    if pattern.contains('*') && !pattern.starts_with('*') && !pattern.ends_with('*') {
+        if let Some(idx) = pattern.find('*') {
+            let prefix = &pattern[..idx];
+            let suffix = &pattern[idx + 1..];
+            if name.starts_with(prefix) && name.ends_with(suffix) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn pack_extname_lower(basename: &str) -> &str {
+    match basename.rfind('.') {
+        Some(idx) if idx > 0 => &basename[idx..],
+        _ => "",
+    }
+}
+
+/// Sensitive credential path check ported from TS `src/utils/security.ts`.
+fn pack_is_sensitive_file(file_path: &str) -> bool {
+    let base = pack_basename_lower(file_path);
+    let ext = pack_extname_lower(&base);
+    for pattern in PACK_SENSITIVE_BASENAME_PATTERNS {
+        if pack_match_glob(&base, pattern) {
+            return true;
+        }
+    }
+    if base.contains("secret") && PACK_SECRET_STORE_DATA_EXTENSIONS.contains(&ext) {
+        return true;
+    }
+    if PACK_SECRET_STORE_DATA_EXTENSIONS.contains(&ext) {
+        let dir = match file_path.rfind('/') {
+            Some(idx) => &file_path[..idx],
+            None => "",
+        };
+        if dir
+            .split(['/', '\\'])
+            .filter(|seg| !seg.is_empty())
+            .any(|seg| {
+                let lower = seg.to_ascii_lowercase();
+                lower == "secret" || lower == "secrets"
+            })
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn pack_is_env_path(rel_path: &str) -> bool {
+    let base = pack_basename_lower(rel_path);
+    base == ".env" || base.starts_with(".env.") || base.ends_with(".env")
+}
+
+fn pack_is_unsafe_path(rel_path: &str) -> bool {
+    pack_is_sensitive_file(rel_path) || pack_is_env_path(rel_path)
+}
+
+/// Reject sensitive/env paths and gitignored, env or external indexed rows.
+fn pack_is_rejected_path(rel_path: &str, row: Option<&FileRow>) -> bool {
+    if pack_is_external(rel_path) || pack_is_unsafe_path(rel_path) {
+        return true;
+    }
+    match row {
+        Some(row) => {
+            row.gitignored != 0
+                || row
+                    .language
+                    .as_deref()
+                    .is_some_and(|lang| lang.eq_ignore_ascii_case("env"))
+        }
+        None => false,
+    }
+}
+
+fn pack_path_present_on_disk(root: &Path, rel_path: &str) -> bool {
+    fs::symlink_metadata(root.join(rel_path)).is_ok()
+}
+
+/// Absolute path for a readable existing pack file. Only a tracked,
+/// non-gitignored, non-sensitive indexed regular file whose realpath stays
+/// inside `root` may be read from disk.
+fn pack_readable_existing_abs(
+    root: &Path,
+    rel_path: &str,
+    row: Option<&FileRow>,
+) -> Option<std::path::PathBuf> {
+    let row = row?;
+    if pack_is_rejected_path(rel_path, Some(row)) {
+        return None;
+    }
+    let abs = root.join(rel_path);
+    let meta = fs::symlink_metadata(&abs).ok()?;
+    if !meta.file_type().is_file() {
+        return None;
+    }
+    let real_root = fs::canonicalize(root).ok()?;
+    let real_abs = fs::canonicalize(&abs).ok()?;
+    if !real_abs.starts_with(&real_root) {
+        return None;
+    }
+    Some(abs)
+}
+
+fn pack_file_state(
+    root: &Path,
+    rel_path: &str,
+    row: Option<&FileRow>,
+    snippet_base: String,
+) -> Option<PackFileState> {
+    if pack_is_rejected_path(rel_path, row) {
+        return None;
+    }
+    if let Some(abs) = pack_readable_existing_abs(root, rel_path, row) {
+        let bytes = fs::read(&abs).ok()?;
+        let full_content = String::from_utf8_lossy(&bytes).into_owned();
+        let sha = common::sha256_hex(full_content.as_bytes());
+        return Some(PackFileState {
+            path: rel_path.to_string(),
+            status: "existing",
+            sha256: Some(sha),
+            full_content,
+            snippet_base,
+            content: String::new(),
+            truncated: false,
+        });
+    }
+    // Never label a path that already exists on disk (untracked/gitignored,
+    // symlink, directory, ...) as `new`: verify_patch treats that as drift and
+    // the file cannot be safely read.
+    if pack_path_present_on_disk(root, rel_path) {
+        return None;
+    }
+    Some(PackFileState {
+        path: rel_path.to_string(),
+        status: "new",
+        sha256: None,
+        full_content: String::new(),
+        snippet_base: String::new(),
+        content: String::new(),
+        truncated: false,
+    })
 }
 
 fn pack_basename_lower(file_path: &str) -> String {
@@ -1994,11 +2221,23 @@ fn pack_rank_candidates(
     indexed: &[FileRow],
     context_result: Option<&Value>,
 ) -> Vec<String> {
-    let indexed_paths: Vec<&str> = indexed.iter().map(|f| f.path.as_str()).collect();
+    let rejected_paths: HashSet<&str> = indexed
+        .iter()
+        .filter(|f| pack_is_rejected_path(&f.path, Some(f)))
+        .map(|f| f.path.as_str())
+        .collect();
+    let eligible: Vec<&FileRow> = indexed
+        .iter()
+        .filter(|f| !pack_is_rejected_path(&f.path, Some(f)))
+        .collect();
+    let indexed_paths: Vec<&str> = eligible.iter().map(|f| f.path.as_str()).collect();
     let indexed_set: HashSet<&str> = indexed_paths.iter().copied().collect();
     let mut scores: HashMap<String, i64> = HashMap::new();
 
     for hint in hints {
+        if pack_is_rejected_path(hint, None) || rejected_paths.contains(hint.as_str()) {
+            continue;
+        }
         if indexed_set.contains(hint.as_str()) {
             pack_add_score(&mut scores, hint, 1000);
             continue;
@@ -2019,7 +2258,8 @@ fn pack_rank_candidates(
             }
             continue;
         }
-        let exists = pack_is_regular_file(&root.join(hint));
+        let hint_row = eligible.iter().find(|f| f.path == *hint).copied();
+        let exists = pack_readable_existing_abs(root, hint, hint_row).is_some();
         pack_add_score(&mut scores, hint, if exists { 1000 } else { 800 });
     }
 
@@ -2028,7 +2268,7 @@ fn pack_rank_candidates(
         .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
         .filter(|s| !s.is_empty())
         .collect();
-    for entry in indexed {
+    for entry in &eligible {
         let base = pack_basename_lower(&entry.path);
         let stem = match base.rfind('.') {
             Some(i) => base[..i].to_string(),
@@ -2067,6 +2307,9 @@ fn pack_rank_candidates(
                 if file.is_empty() || pack_is_external(file) {
                     continue;
                 }
+                if pack_is_rejected_path(file, None) || rejected_paths.contains(file) {
+                    continue;
+                }
                 if scored_sections.insert((weight, file.to_string())) {
                     pack_add_score(&mut scores, file, weight);
                 }
@@ -2086,7 +2329,7 @@ fn pack_rank_candidates(
         return selected;
     }
 
-    let mut fallback: Vec<&FileRow> = indexed.iter().filter(|f| f.gitignored == 0).collect();
+    let mut fallback: Vec<&FileRow> = eligible.clone();
     fallback.sort_by(|a, b| {
         let a_entry = if PACK_ENTRY_BASENAMES.contains(&pack_basename_lower(&a.path).as_str()) {
             0
@@ -2388,6 +2631,8 @@ fn compute_task_pack_with(
         }
     }
 
+    let rows_by_path: HashMap<&str, &FileRow> =
+        indexed.iter().map(|f| (f.path.as_str(), f)).collect();
     let mut states: Vec<PackFileState> = Vec::new();
     if mode == "create" {
         let mut chosen: Vec<String> = if !explicit.is_empty() {
@@ -2405,15 +2650,10 @@ fn compute_task_pack_with(
             chosen.truncate(PACK_MAX_FILES);
         }
         for path in chosen {
-            states.push(PackFileState {
-                path,
-                status: "new",
-                sha256: None,
-                full_content: String::new(),
-                snippet_base: String::new(),
-                content: String::new(),
-                truncated: false,
-            });
+            let row = rows_by_path.get(path.as_str()).copied();
+            if let Some(state) = pack_file_state(root_path, &path, row, String::new()) {
+                states.push(state);
+            }
         }
     } else {
         let conn = ctx.store.connection();
@@ -2432,38 +2672,11 @@ fn compute_task_pack_with(
         } else {
             pack_rank_candidates(root_path, task, &hints, &indexed, context_result.as_ref())
         };
-        let gitignored: HashSet<String> = indexed
-            .iter()
-            .filter(|f| f.gitignored != 0)
-            .map(|f| f.path.clone())
-            .collect();
         for path in candidates {
-            let abs = root_path.join(&path);
-            let exists = !gitignored.contains(&path) && pack_is_regular_file(&abs);
-            if exists {
-                let full_content = fs::read(&abs)
-                    .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-                    .unwrap_or_default();
-                let sha = common::sha256_hex(full_content.as_bytes());
-                states.push(PackFileState {
-                    path: path.clone(),
-                    status: "existing",
-                    sha256: Some(sha),
-                    full_content,
-                    snippet_base: snippets.get(&path).cloned().unwrap_or_default(),
-                    content: String::new(),
-                    truncated: false,
-                });
-            } else {
-                states.push(PackFileState {
-                    path,
-                    status: "new",
-                    sha256: None,
-                    full_content: String::new(),
-                    snippet_base: String::new(),
-                    content: String::new(),
-                    truncated: false,
-                });
+            let row = rows_by_path.get(path.as_str()).copied();
+            let snippet = snippets.get(&path).cloned().unwrap_or_default();
+            if let Some(state) = pack_file_state(root_path, &path, row, snippet) {
+                states.push(state);
             }
         }
     }
@@ -4222,6 +4435,254 @@ mod tests {
         assert_eq!(
             normalize_pack_rel_path("./src//a.js"),
             Some("src/a.js".to_string())
+        );
+    }
+
+    #[test]
+    fn task_pack_sensitive_path_port_matches_ts_matrix() {
+        for excluded in [
+            ".env",
+            ".env.local",
+            "config/.env",
+            "app.env",
+            "server.pem",
+            "certs/server.pem",
+            "private.key",
+            "certs/id_rsa.pub",
+            "credentials.json",
+            "service-account-prod.json",
+            "app.credentials",
+            "auth.token",
+            "config.secrets",
+            ".htpasswd",
+            ".npmrc",
+            "config/secrets/database.yaml",
+            "k8s/secrets/db.yml",
+            "infra/secrets/terraform.tfvars",
+            "project/secrets/subdir/config.yaml",
+            "config/SECRETS/database.yaml",
+            "app-secret.yaml",
+        ] {
+            assert!(
+                pack_is_sensitive_file(excluded),
+                "{excluded} should be sensitive"
+            );
+        }
+        for indexed in [
+            "src/index.ts",
+            "src/secret-utils.ts",
+            "secretManager.py",
+            "secrets.rs",
+            "internal/secrets/router.go",
+            "config/secrets/validator.py",
+            "src/secrets/README.md",
+            "services/secrets-manager/config.yaml",
+            "my-secret-store/config.yaml",
+            "package.json",
+            "tsconfig.json",
+            "docs/secrets-handling.md",
+        ] {
+            assert!(
+                !pack_is_sensitive_file(indexed),
+                "{indexed} should not be sensitive"
+            );
+        }
+    }
+
+    #[test]
+    fn task_pack_rejects_sensitive_env_gitignored_and_escaping_paths() {
+        let root = TempDir::new("task-pack-safe");
+        let outside = TempDir::new("task-pack-outside");
+        let app_source = "console.log(1);\n";
+        trace_testkit::write_file(root.path(), "app.js", app_source);
+        trace_testkit::write_file(root.path(), ".env", "API_TOKEN=super-secret-env\n");
+        trace_testkit::write_file(
+            root.path(),
+            "credentials.json",
+            "{\"password\":\"super-secret-cred\"}\n",
+        );
+        trace_testkit::write_file(
+            root.path(),
+            "secrets/db.yaml",
+            "password: super-secret-yaml\n",
+        );
+        trace_testkit::write_file(root.path(), "ignored.js", "const v = \"secret-ignored\";\n");
+        trace_testkit::write_file(
+            root.path(),
+            "untracked.js",
+            "const v = \"secret-untracked\";\n",
+        );
+        trace_testkit::write_file(
+            outside.path(),
+            "outside.js",
+            "const v = \"outside-secret\";\n",
+        );
+
+        let store = pack_test_store(&[
+            ("app.js", app_source),
+            ("ignored.js", "const v = \"secret-ignored\";\n"),
+        ]);
+        store
+            .insert_file(".env", Some("env"), None, Some(27), None, None)
+            .unwrap();
+        let ignored_id = store
+            .get_file("ignored.js")
+            .unwrap()
+            .expect("ignored row")
+            .id;
+        store.update_file_gitignored(ignored_id, true).unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(
+                outside.path().join("outside.js"),
+                root.path().join("link.js"),
+            )
+            .unwrap();
+            store
+                .insert_file("link.js", Some("javascript"), None, None, None, None)
+                .unwrap();
+        }
+        let ctx = ToolContext::new(root.path(), store);
+        let data = TempDir::new("task-pack-safe-data");
+        let cfg = PackVerifyConfig::default();
+        let task = "fix the bug in app.js and update .env credentials.json secrets/db.yaml ignored.js untracked.js link.js";
+        let explicit: Vec<String> = [
+            ".env",
+            "credentials.json",
+            "secrets/db.yaml",
+            "ignored.js",
+            "untracked.js",
+            "link.js",
+            "app.js",
+        ]
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect();
+
+        let pack = compute_task_pack_with(
+            &ctx,
+            task,
+            3000,
+            Some(&explicit),
+            &HashMap::new(),
+            &cfg,
+            data.path(),
+        )
+        .unwrap();
+        assert_eq!(pack_file_paths(&pack), vec!["app.js"]);
+        assert_eq!(pack["allowedPaths"], json!(["app.js"]));
+        let rendered = pack.to_string();
+        for secret in [
+            "super-secret-env",
+            "super-secret-cred",
+            "super-secret-yaml",
+            "secret-ignored",
+            "secret-untracked",
+            "outside-secret",
+        ] {
+            assert!(!rendered.contains(secret), "leaked {secret}: {rendered}");
+        }
+
+        let hinted =
+            compute_task_pack_with(&ctx, task, 3000, None, &HashMap::new(), &cfg, data.path())
+                .unwrap();
+        assert_eq!(pack_file_paths(&hinted), vec!["app.js"]);
+        assert!(!hinted.to_string().contains("super-secret"));
+    }
+
+    #[test]
+    fn task_pack_create_mode_marks_existing_files_and_skips_disk_collisions() {
+        let root = TempDir::new("task-pack-create-existing");
+        let server_source = "function route() { return 1; }\n";
+        let html_source = "<!doctype html>\n";
+        trace_testkit::write_file(root.path(), "src/server.js", server_source);
+        trace_testkit::write_file(root.path(), "index.html", html_source);
+        trace_testkit::write_file(root.path(), "untracked.js", "console.log(1);\n");
+        trace_testkit::write_file(root.path(), "ignored.js", "console.log(2);\n");
+
+        let store = pack_test_store(&[
+            ("src/server.js", server_source),
+            ("index.html", html_source),
+            ("ignored.js", "console.log(2);\n"),
+        ]);
+        let ignored_id = store
+            .get_file("ignored.js")
+            .unwrap()
+            .expect("ignored row")
+            .id;
+        store.update_file_gitignored(ignored_id, true).unwrap();
+        let ctx = ToolContext::new(root.path(), store);
+        let data = TempDir::new("task-pack-create-existing-data");
+        let cfg = PackVerifyConfig::default();
+        let explicit: Vec<String> = [
+            "src/server.js",
+            "index.html",
+            "app.js",
+            "untracked.js",
+            "ignored.js",
+        ]
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect();
+
+        let pack = compute_task_pack_with(
+            &ctx,
+            "create a new route in src/server.js",
+            3000,
+            Some(&explicit),
+            &HashMap::new(),
+            &cfg,
+            data.path(),
+        )
+        .unwrap();
+        assert_eq!(pack["mode"], "create");
+        assert_eq!(
+            pack["allowedPaths"],
+            json!(["app.js", "index.html", "src/server.js"])
+        );
+        let files = pack["files"].as_array().unwrap();
+        let server = files.iter().find(|f| f["path"] == "src/server.js").unwrap();
+        assert_eq!(server["status"], "existing");
+        assert_eq!(
+            server["sha256"],
+            common::sha256_hex(server_source.as_bytes())
+        );
+        assert_eq!(server["content"], server_source);
+        let html = files.iter().find(|f| f["path"] == "index.html").unwrap();
+        assert_eq!(html["status"], "existing");
+        assert_eq!(html["sha256"], common::sha256_hex(html_source.as_bytes()));
+        assert_eq!(
+            files.iter().find(|f| f["path"] == "app.js").unwrap(),
+            &json!({"path": "app.js", "status": "new", "content": ""})
+        );
+        assert!(files.iter().all(|f| f["path"] != "untracked.js"));
+        assert!(files.iter().all(|f| f["path"] != "ignored.js"));
+
+        let green = compute_task_pack_with(
+            &ctx,
+            "create a landing page",
+            3000,
+            None,
+            &HashMap::new(),
+            &cfg,
+            data.path(),
+        )
+        .unwrap();
+        assert_eq!(
+            pack_file_paths(&green),
+            vec!["app.js", "index.html", "style.css"]
+        );
+        let green_files = green["files"].as_array().unwrap();
+        assert_eq!(
+            green_files
+                .iter()
+                .find(|f| f["path"] == "index.html")
+                .unwrap()["status"],
+            "existing"
+        );
+        assert_eq!(
+            green_files.iter().find(|f| f["path"] == "app.js").unwrap()["status"],
+            "new"
         );
     }
 }
