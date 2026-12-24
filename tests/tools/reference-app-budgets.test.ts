@@ -1,0 +1,284 @@
+/**
+ * Payload-budget and natural-language recall regressions on the 8-file
+ * reference app (Nokia 3310 Lite: index.html, style.css, six src/*.js files).
+ *
+ * The fixture is copied to a temp directory and indexed into an in-memory
+ * store, mirroring the benchmark's isolated run. The 5-call batch set in the
+ * benchmark had a production baseline of 39,391 chars; the compact batch
+ * projection must keep navigation batches well below it while preserving the
+ * fields needed to edit a symbol (identity, file, line range, source).
+ */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { IndexingPipeline } from '../../src/indexer/pipeline.js';
+import { CssLanguagePlugin } from '../../src/indexer/plugins/language/css/index.js';
+import { HtmlLanguagePlugin } from '../../src/indexer/plugins/language/html/index.js';
+import { JsonLanguagePlugin } from '../../src/indexer/plugins/language/json-lang/index.js';
+import { MarkdownLanguagePlugin } from '../../src/indexer/plugins/language/markdown/index.js';
+import { TypeScriptLanguagePlugin } from '../../src/indexer/plugins/language/typescript/index.js';
+import { PluginRegistry } from '../../src/plugin-api/registry.js';
+import type { MetaContext, ServerContext } from '../../src/server/types.js';
+import type { Store } from '../../src/db/store.js';
+import { registerNavigationTools } from '../../src/tools/register/navigation.js';
+import { registerSessionTools } from '../../src/tools/register/session.js';
+import { metaCtx } from '../../src/tools/register/__tests__/_capture-tools.js';
+import { createTestStore } from '../test-utils.js';
+
+const FIXTURE_DIR = path.resolve(__dirname, '../../rust/fixtures/reference-app');
+
+interface HandlerResponse {
+  content?: Array<{ type: string; text: string }>;
+  isError?: boolean;
+}
+type ToolHandler = (args: Record<string, unknown>) => Promise<HandlerResponse>;
+
+describe('reference-app payload budgets and search recall', () => {
+  let tmpProject: string;
+  let store: Store;
+  let navTools: Record<string, { handler: ToolHandler }>;
+  let batchHandler: ToolHandler;
+
+  const callNav = async (tool: string, args: Record<string, unknown>) => {
+    const response = await navTools[tool]!.handler(args);
+    const text = response.content?.[0]?.text ?? '';
+    return { response, text, payload: JSON.parse(text) as Record<string, unknown> };
+  };
+
+  const runBatch = async (calls: Array<{ tool: string; args: Record<string, unknown> }>) => {
+    const response = await batchHandler({ calls });
+    const text = response.content?.[0]?.text ?? '';
+    return { text, payload: JSON.parse(text) as Record<string, unknown> };
+  };
+
+  beforeAll(async () => {
+    tmpProject = fs.mkdtempSync(path.join(os.tmpdir(), 'trace-mcp-refapp-'));
+    fs.cpSync(FIXTURE_DIR, tmpProject, { recursive: true });
+
+    store = createTestStore();
+    const registry = new PluginRegistry();
+    for (const Plugin of [
+      TypeScriptLanguagePlugin,
+      HtmlLanguagePlugin,
+      CssLanguagePlugin,
+      MarkdownLanguagePlugin,
+      JsonLanguagePlugin,
+    ]) {
+      registry.registerLanguagePlugin(new Plugin());
+    }
+    const config = {
+      root: tmpProject,
+      include: ['src/**/*.js', '*.html', '*.css', '*.md', '*.json'],
+      exclude: ['node_modules/**', '.trace-mcp/**'],
+      plugins: [],
+    } as never;
+    const pipeline = new IndexingPipeline(store, registry, config, tmpProject);
+    const result = await pipeline.indexAll();
+    expect(result.errors).toBe(0);
+
+    // Mirror the server's JSON helpers, which strip null/undefined fields.
+    const stripNulls = (_key: string, value: unknown) =>
+      value === null || value === undefined ? undefined : value;
+    const ctx = metaCtx({
+      store,
+      projectRoot: tmpProject,
+      config: {},
+      j: (value: unknown) => JSON.stringify(value, stripNulls),
+      jh: (_tool: string, value: unknown) => JSON.stringify(value, stripNulls),
+      savings: {
+        getSessionStats: () => ({ total_calls: 0, total_raw_tokens: 0 }),
+        recordCall: () => undefined,
+        recordActualTokens: () => undefined,
+        recordFailedCall: () => undefined,
+      },
+    }) as unknown as Record<string, unknown>;
+
+    const navServer = new McpServer({ name: 'nav-test', version: '0.0.0' });
+    registerNavigationTools(navServer, ctx as unknown as ServerContext);
+    navTools = (
+      navServer as unknown as {
+        _registeredTools: Record<string, { handler: ToolHandler }>;
+      }
+    )._registeredTools;
+
+    let capturedBatch: ToolHandler | undefined;
+    ctx._originalTool = (
+      name: string,
+      _description: string,
+      _schema: unknown,
+      handler: ToolHandler,
+    ) => {
+      if (name === 'batch') capturedBatch = handler;
+    };
+    ctx.toolHandlers = new Map<string, unknown>([
+      [
+        'get_outline',
+        async (args: Record<string, unknown>) => navTools['get_outline']!.handler(args),
+      ],
+      [
+        'get_symbol',
+        async (args: Record<string, unknown>) => navTools['get_symbol']!.handler(args),
+      ],
+    ]);
+    const sessionServer = {
+      tool: () => undefined,
+      resource: () => undefined,
+      prompt: () => undefined,
+    };
+    registerSessionTools(sessionServer as never, ctx as unknown as MetaContext);
+    if (!capturedBatch) throw new Error('batch tool was not registered');
+    batchHandler = capturedBatch;
+  });
+
+  afterAll(() => {
+    fs.rmSync(tmpProject, { recursive: true, force: true });
+  });
+
+  describe('natural-language search recall', () => {
+    it('relaxes a multi-term query that exact AND FTS cannot satisfy', async () => {
+      const { payload } = await callNav('search', {
+        query: 'snake ringtone sound',
+        limit: 40,
+      });
+      expect(payload.search_mode).toBe('fts_relaxed');
+      const items = payload.items as Array<Record<string, unknown>>;
+      expect(items.length).toBeGreaterThanOrEqual(3);
+      const names = items.map((item) => item.name);
+      expect(names).toEqual(expect.arrayContaining(['SnakeGame', 'RingtonePlayer', 'RINGTONES']));
+      const meta = payload._meta as Record<string, unknown>;
+      expect(meta.relaxed).toEqual({
+        strategy: 'or_prefix',
+        query: '"snake"* OR "ringtone"* OR "sound"*',
+      });
+    });
+
+    it('keeps exact single-term queries on the precise fts path', async () => {
+      const { payload } = await callNav('search', { query: 'SnakeGame' });
+      expect(payload.search_mode).toBe('fts');
+      const meta = payload._meta as Record<string, unknown>;
+      expect(meta.relaxed).toBeUndefined();
+      const items = payload.items as Array<Record<string, unknown>>;
+      expect(items[0]?.name).toBe('SnakeGame');
+    });
+
+    it('returns structured evidence with relaxed-pass guidance on a true miss', async () => {
+      const { payload } = await callNav('search', { query: 'zzz_nonexistent_zzz' });
+      expect(payload.items).toEqual([]);
+      const evidence = payload.evidence as Record<string, unknown>;
+      expect(evidence.verdict).toBe('not_found');
+      expect(evidence.suggestion).toContain('relaxed OR/prefix');
+      expect(evidence.suggestion).toContain('fuzzy=true');
+      expect(evidence.suggestion).toContain('search_text');
+    });
+  });
+
+  describe('batch output shaping', () => {
+    const outlineBatch = {
+      calls: ['src/main.js', 'src/audio.js', 'src/lcd.js', 'src/input.js', 'src/sms.js'].map(
+        (file) => ({ tool: 'get_outline', args: { path: file } }),
+      ),
+    };
+    const symbolBatch = (fqns: string[]) => ({
+      calls: fqns.map((fqn) => ({ tool: 'get_symbol', args: { fqn } })),
+    });
+    const symbolBatches = [
+      symbolBatch([
+        'drawSnake',
+        'drawSms',
+        'drawRingtone',
+        'renderPanel',
+        'setMode',
+        'handleAction',
+        'handleKey',
+        'frame',
+        'ensureSnakeLoop',
+        'stopSnakeLoop',
+      ]),
+      symbolBatch([
+        'src/audio.js::RINGTONES#variable',
+        'src/audio.js::RingtonePlayer::constructor#method',
+        'src/audio.js::RingtonePlayer::play#method',
+        'src/audio.js::RingtonePlayer::stop#method',
+        'src/audio.js::RingtonePlayer::#tone#method',
+        'src/audio.js::RingtonePlayer::#finish#method',
+        'describeRingtone',
+        'src/audio.js::RingtonePlayer::getRingtones#method',
+      ]),
+      symbolBatch(['normalizeKey', 'bindInput']),
+    ];
+
+    it('keeps outline batches compact while preserving line ranges and names', async () => {
+      const { text, payload } = await runBatch(outlineBatch.calls);
+      expect(text.length).toBeLessThanOrEqual(5_600);
+      const results = payload.batch_results as Array<Record<string, unknown>>;
+      expect(results).toHaveLength(5);
+      for (const entry of results) {
+        const result = entry.result as Record<string, unknown>;
+        expect(result._meta).toBeUndefined();
+        expect(result._freshness).toBeUndefined();
+        expect(result._hints).toBeUndefined();
+        expect(typeof result.path).toBe('string');
+        for (const row of result.symbols as Array<Record<string, unknown>>) {
+          if (typeof row.symbolId !== 'string') continue; // minimal rows pass through
+          expect(typeof row.name).toBe('string');
+          expect(typeof row.lineStart).toBe('number');
+          expect(typeof row.lineEnd).toBe('number');
+          expect(row.lineEnd as number).toBeGreaterThanOrEqual(row.lineStart as number);
+          expect(row.fqn).toBeUndefined();
+          expect(row.kind).toBeUndefined();
+          expect(row.signature).toBeUndefined();
+        }
+      }
+    });
+
+    it('keeps symbol batches edit-sufficient and drops advisory metadata', async () => {
+      let total = 0;
+      for (const batch of symbolBatches) {
+        const { text, payload } = await runBatch(batch.calls);
+        total += text.length;
+        const results = payload.batch_results as Array<Record<string, unknown>>;
+        expect(results).toHaveLength(batch.calls.length);
+        for (const entry of results) {
+          expect(entry.error, JSON.stringify(entry)).toBeUndefined();
+          const result = entry.result as Record<string, unknown>;
+          expect(typeof result.symbol_id).toBe('string');
+          expect(typeof result.file).toBe('string');
+          expect(typeof result.line_start).toBe('number');
+          expect(typeof result.line_end).toBe('number');
+          expect(typeof result.source).toBe('string');
+          expect((result.source as string).length).toBeGreaterThan(0);
+          expect(result._meta).toBeUndefined();
+          expect(result._freshness).toBeUndefined();
+          expect(result._hints).toBeUndefined();
+          expect(result.fqn).toBeUndefined();
+          expect(result.signature).toBeUndefined();
+          expect(Object.keys(result).sort()).toEqual(
+            expect.arrayContaining(['file', 'line_end', 'line_start', 'source', 'symbol_id']),
+          );
+        }
+      }
+      expect(total).toBeLessThanOrEqual(12_800);
+    });
+
+    it('single get_symbol and get_outline drop per-call metadata', async () => {
+      const symbol = await callNav('get_symbol', { fqn: 'Lcd' });
+      expect(symbol.payload._meta).toBeUndefined();
+      expect(symbol.payload._hints).toBeUndefined();
+      expect(symbol.payload._freshness).toBe('fresh');
+      expect(typeof symbol.payload.source).toBe('string');
+      expect(symbol.text.length).toBeLessThanOrEqual(1_600);
+
+      const outline = await callNav('get_outline', { path: 'src/main.js' });
+      expect(outline.payload._meta).toBeUndefined();
+      expect(outline.payload._freshness).toBe('fresh');
+      for (const row of outline.payload.symbols as Array<Record<string, unknown>>) {
+        expect(row.symbolId).toBeDefined();
+        expect(row.signature).toBeDefined();
+        expect(row.fqn).toBeUndefined();
+      }
+      expect(outline.text.length).toBeLessThanOrEqual(2_200);
+    });
+  });
+});

@@ -1,0 +1,9 @@
+{
+  "name": "nokia-3310-lite",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Учебная Nokia 3310: пиксельный экран, Змейка, SMS и визуализатор рингтона",
+  "scripts": {
+    "start": "python3 -m http.server 8080"
+  }
+}
