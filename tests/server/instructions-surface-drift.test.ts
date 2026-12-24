@@ -77,7 +77,13 @@ describe('instructions match the session surface', () => {
   it('still routes the default preset to the tools it does have', () => {
     const minimal = resolvePreset('minimal') as Set<string>;
     const out = buildInstructions('none', 'full', 'off', (n) => minimal.has(n));
-    for (const tool of ['search', 'get_outline', 'get_symbol', 'find_usages', 'register_edit']) {
+    for (const tool of [
+      'search',
+      'get_outline',
+      'get_symbol',
+      'find_usages',
+      'get_change_impact',
+    ]) {
       expect(out).toContain(tool);
     }
   });

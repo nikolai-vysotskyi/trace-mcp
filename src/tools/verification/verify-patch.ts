@@ -18,7 +18,7 @@ import path from 'node:path';
 import { atomicWriteString } from '../../utils/atomic-write.js';
 import { formatAttemptLog, resolveChecks, runChecks, toCompactCheck } from './checks.js';
 import { type IsolatedCopy, createIsolatedCopy } from './isolated-copy.js';
-import { isValidPackId, readPack, writePack, writeVerifyLog } from './pack-store.js';
+import { isValidPackId, packFilePath, readPack, writePack, writeVerifyLog } from './pack-store.js';
 import {
   allowedPathsFor,
   normalizeRelPath,
@@ -57,8 +57,13 @@ function clampMaxAttempts(value: unknown): number {
   return n;
 }
 
-function validationFailure(packId: string, error: string): VerifyPatchResult {
-  return { ok: false, packId, error, applied: false, next: 'fix' };
+function validationFailure(
+  packId: string,
+  error: string,
+  attempt: number,
+  maxAttempts: number,
+): VerifyPatchResult {
+  return { ok: false, packId, attempt, maxAttempts, error, applied: false, next: 'fix' };
 }
 
 function readTextIfExists(absPath: string): string | null {
@@ -172,24 +177,40 @@ export async function verifyPatch(
   input: VerifyPatchInput,
   deps: VerifyPatchDeps,
 ): Promise<VerifyPatchResult> {
+  const rawConfig = deps.config as Record<string, unknown> | undefined;
+  const verifyConfig = ((rawConfig?.verify as Partial<VerifyConfig> | null | undefined) ??
+    {}) as Partial<VerifyConfig>;
+  const configMaxAttempts = clampMaxAttempts(verifyConfig.max_attempts);
+
   const requestedId = typeof input.packId === 'string' ? input.packId : String(input.packId ?? '');
   if (!isValidPackId(input.packId)) {
-    return validationFailure(requestedId, `invalid pack_id: ${requestedId}`);
+    return validationFailure(requestedId, 'invalid pack_id', 0, configMaxAttempts);
   }
   const packId = input.packId;
   const pack = readPack(packId);
   if (!pack) {
-    return validationFailure(packId, `unknown pack: ${packId}`);
+    const exists = fs.existsSync(packFilePath(packId));
+    return validationFailure(
+      packId,
+      exists ? 'invalid pack' : 'unknown pack',
+      0,
+      configMaxAttempts,
+    );
   }
 
-  const rawConfig = deps.config as Record<string, unknown> | undefined;
-  const verifyConfig = ((rawConfig?.verify as Partial<VerifyConfig> | null | undefined) ??
-    {}) as Partial<VerifyConfig>;
   const maxAttempts = clampMaxAttempts(
     pack.maxAttempts ?? pack.max_attempts ?? verifyConfig.max_attempts,
   );
   const priorAttempts = toNonNegInt(pack.attempts ?? pack.attempt ?? 0);
   const priorFailed = toNonNegInt(pack.failedAttempts ?? 0);
+  const root = path.resolve(deps.projectRoot);
+
+  if (verifyConfig.enabled === false) {
+    return validationFailure(packId, 'verification disabled', priorAttempts, maxAttempts);
+  }
+  if (typeof pack.root === 'string' && pack.root.length > 0 && path.resolve(pack.root) !== root) {
+    return validationFailure(packId, 'pack root mismatch', priorAttempts, maxAttempts);
+  }
 
   // Exhausted: the failed-attempt budget is spent (or a pack built before
   // this counter existed already reached maxAttempts without a passing run).
@@ -213,12 +234,11 @@ export async function verifyPatch(
     };
   }
 
-  const root = path.resolve(deps.projectRoot);
   const allowed = allowedPathsFor(pack);
 
   // Validate the patch structure and path allowlist before copying anything.
   const precheck = validatePatch(input.patch, { root, allowed });
-  if (!precheck.ok) return validationFailure(packId, precheck.error);
+  if (!precheck.ok) return validationFailure(packId, precheck.error, priorAttempts, maxAttempts);
 
   let copy: IsolatedCopy | undefined;
   try {
@@ -232,13 +252,14 @@ export async function verifyPatch(
       preImages.set(rel, abs ? readTextIfExists(abs) : null);
     }
     const planned = planPatch(preImages, input.patch, { root: copy.dir, allowed });
-    if (!planned.ok) return validationFailure(packId, planned.error);
+    if (!planned.ok) return validationFailure(packId, planned.error, priorAttempts, maxAttempts);
     const { changedFiles, writes } = planned.plan;
 
     const copyWriteError = writePlannedToCopy(copy.dir, writes);
-    if (copyWriteError) return validationFailure(packId, copyWriteError);
+    if (copyWriteError)
+      return validationFailure(packId, copyWriteError, priorAttempts, maxAttempts);
 
-    const checks = resolveChecks(pack, verifyConfig, changedFiles);
+    const checks = resolveChecks(pack, verifyConfig, changedFiles, copy.dir);
     const attempt = priorAttempts + 1;
     const executed = checks.length > 0 ? await runChecks(checks, copy.dir) : [];
     const compactChecks = executed.map(toCompactCheck);

@@ -21,7 +21,7 @@ describe('Tool config schema', () => {
     expect((standard as Set<string>).size).toBeLessThan(80);
   });
 
-  it('every non-full preset carries core infra tools (search, get_symbol, register_edit, batch)', () => {
+  it('every non-full preset carries core infra tools (search, get_symbol, batch; register_edit except minimal)', () => {
     for (const [name, tools] of Object.entries(TOOL_PRESETS)) {
       if (tools === 'all') continue;
       // `router` is the deliberate exception (TRA-675): its membership is empty
@@ -35,7 +35,11 @@ describe('Tool config schema', () => {
       }
       expect(tools, `preset "${name}" is missing search`).toContain('search');
       expect(tools, `preset "${name}" is missing get_symbol`).toContain('get_symbol');
-      expect(tools, `preset "${name}" is missing register_edit`).toContain('register_edit');
+      // minimal traded register_edit for verify_patch (Rust/TS parity, PR #2151);
+      // it stays registered and is one load_tools call away.
+      if (name !== 'minimal') {
+        expect(tools, `preset "${name}" is missing register_edit`).toContain('register_edit');
+      }
       expect(tools, `preset "${name}" is missing batch`).toContain('batch');
     }
   });

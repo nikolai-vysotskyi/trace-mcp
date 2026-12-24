@@ -41,7 +41,7 @@ function presetPayloadChars(preset: string): { chars: number; tools: number } {
  *
  *   router        10 tools /   5,508 chars /  1,259 tok  (-96.6% vs full)
  *   state         20 tools /  14,132 chars /  3,241 tok  (-91.2%)
- *   minimal       19 tools /  18,082 chars /  4,208 tok  (-88.8%, shipped default)
+ *   minimal       19 tools /  18,438 chars /  4,286 tok  (-88.8%, shipped default)
  *   design        21 tools /  19,584 chars /  4,527 tok  (-87.8%)
  *   perf          35 tools /  33,130 chars /  7,743 tok  (-79.4%)
  *   review        33 tools /  35,162 chars /  8,180 tok  (-78.1%)
@@ -71,14 +71,14 @@ const PRESET_CHAR_CEILINGS: Record<string, number> = {
   // TRA-675. Membership is empty, so this is exactly UNGATED_META_TOOLS:
   // 10 tools / 5,508 chars / 1,259 tok against this reconstruction — 96.6%
   // below `full` (160,793 / 37,021) and 69.5% below the `minimal` default
-  // (18,082 / 4,208). The ceiling leaves room for a meta-tool or two and none
+  // (18,438 / 4,286). The ceiling leaves room for a meta-tool or two and none
   // for the preset quietly acquiring members.
   router: 6_500,
   // TRA-596 shipped this preset without a ceiling and nothing failed, because
   // the loop below used to iterate this map instead of TOOL_PRESETS — so the
   // preset went unguarded from #715 until now. 14,132 chars / 3,241 tok today.
   state: 16_000,
-  // 19 tools / 18,082 chars / 4,208 tok today. The explicit default-surface
+  // 19 tools / 18,438 chars / 4,286 tok today. The explicit default-surface
   // regression test below caps this one more tightly than the ceiling; this
   // entry keeps the loop covering every preset uniformly.
   minimal: 20_500,
@@ -125,8 +125,8 @@ describe('per-preset tools/list budget (TRA-402)', () => {
     // The loop above already enforces minimal's ceiling, but the default
     // surface is the one every new session pays before asking anything, so it
     // gets its own hard regression cap: at most 20 advertised tools, under
-    // 20k chars (~4.2k tokens) of tools/list. Measured 19 tools / 18,082
-    // chars / 4,208 tok (gpt-tokenizer) on 2026-12-24.
+    // 20k chars (~4.3k tokens) of tools/list. Measured 19 tools / 18,438
+    // chars / 4,286 tok (gpt-tokenizer) on 2026-12-24.
     const members = TOOL_PRESETS.minimal;
     expect(Array.isArray(members)).toBe(true);
     const { chars, tools } = presetPayloadChars('minimal');

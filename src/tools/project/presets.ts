@@ -58,28 +58,24 @@ export const TOOL_PRESETS: Record<string, string[] | 'all'> = {
   router: [],
 
   // The default surface (TRA-402, tightened for token economy). Membership is
-  // the code-task core: symbol search and lookup, task context + pack-driven
-  // patch verification (`get_task_context` -> `verify_patch`), project
-  // orientation, `register_edit`, and `batch`. Everything else — including
-  // change impact, decision memory, diagnostics, call graphs, feature/context
-  // bundles and query suggestions — is one `load_tools` call away and remains
-  // in `standard`, `full` and the role presets. `get_change_impact` was the
-  // lowest-value member at the 10-slot budget and made way for `verify_patch`.
-  // `ALWAYS_LOAD_TOOLS` still marks tools clients should keep eagerly loaded
-  // once they are pulled in.
+  // the code-task core: symbol search and lookup, change impact, task context +
+  // pack-driven patch verification (`get_task_context` -> `verify_patch`),
+  // project orientation, and `batch`. Everything else — including decision
+  // memory, diagnostics, call graphs, feature/context bundles and query
+  // suggestions — is one `load_tools` call away and remains in `standard`,
+  // `full` and the role presets. `register_edit` is still registered and
+  // loadable via `load_tools`; it left the 10-slot minimal surface for
+  // `verify_patch` in parity with the Rust server (PR #2151).
   minimal: [
     'search',
     'search_text',
     'get_outline',
     'get_symbol',
     'find_usages',
-    'verify_patch',
+    'get_change_impact',
     'get_project_map',
     'get_task_context',
-    // register_edit/batch are core infra (every edit-and-reindex loop and
-    // every multi-query round-trip needs them) — every non-full preset
-    // must carry them, not just 'full'.
-    'register_edit',
+    'verify_patch',
     'batch',
   ],
 

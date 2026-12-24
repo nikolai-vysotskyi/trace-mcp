@@ -754,7 +754,7 @@ The `tools.*` section controls what the MCP server injects into every session �
 |---|---|---|
 | `verify.enabled` | `true` | Register `verify_patch`. `false` removes it from the tool surface |
 | `verify.max_attempts` | `3` | Failed attempts allowed per pack (1..10) |
-| `verify.run_detected` | `true` | Include conservative auto-detected syntax checks (`node --check`, `php -l`, `python3 -m py_compile`) |
+| `verify.run_detected` | `true` | Include conservative auto-detected checks: syntax checks (`node --check`, `php -l`, `python3 -m py_compile`) and, when `node_modules` exists, `package.json` scripts (`test`, `lint`, `typecheck`, `build`, `check`) via the detected package manager |
 | `verify.timeout_ms` | `60000` | Per-check default timeout in ms (1000..600000; each check is capped at 180000) |
 | `verify.checks` | `[]` | `[{ name, command, timeout_ms? }]` — `command` is a shell string run in the isolated copy |
 
@@ -815,9 +815,9 @@ Failing toward the cheap surface costs at most one `load_tools` round-trip.
 Measured `tools/list` cost of each preset on this repo (serialized chars, then
 o200k tokens, 2026-12-24): `router` 5.5k / 1.3k,
 `design` 19.6k / 4.5k, `perf` 33.1k / 7.7k, `minimal`
-17.8k / 4.1k, `review` 35.2k / 8.2k, `security` 39.4k / 9.1k, `architecture`
-41.6k / 9.6k, `dev` 50.8k / 11.8k, `standard` 62.5k / 14.5k, `full` 162.0k /
-37.3k. Against `full`, that is a 68% cut on the widest role preset (`dev`) and
+18.4k / 4.3k, `review` 35.2k / 8.2k, `security` 39.4k / 9.1k, `architecture`
+41.6k / 9.6k, `dev` 50.8k / 11.8k, `standard` 62.3k / 14.4k, `full` 161.8k /
+37.2k. Against `full`, that is a 68% cut on the widest role preset (`dev`) and
 88% on the narrowest (`design`) — framework-gated tools are excluded, so a
 project that detects the matching framework pays more.
 `load_tools` itself is 0.9k of that — the price of making the other 144k optional.
@@ -879,10 +879,10 @@ server, default `minimal` preset (serialized chars, 2026-12-24):
 
 | Client | instructions | `tools/list` | advertised | handshake total |
 |---|---|---|---|---|
-| `generic` (or `client_profile: "off"`) | 2,248 | 18,082 | 19 | 20,330 |
-| `claude-code` | 2,497 | 16,475 | 18 | 18,972 (−6.7%) |
-| `codex` | 2,548 | 16,475 | 18 | 19,023 (−6.4%) |
-| `cursor` | 2,534 | 16,475 | 18 | 19,009 (−6.5%) |
+| `generic` (or `client_profile: "off"`) | 2,248 | 18,438 | 19 | 20,686 |
+| `claude-code` | 2,497 | 16,831 | 18 | 19,328 (−6.6%) |
+| `codex` | 2,548 | 16,831 | 18 | 19,379 (−6.3%) |
+| `cursor` | 2,534 | 16,831 | 18 | 19,365 (−6.4%) |
 
 The instructions grow slightly because the profile appends one line naming what
 it hid and how to get it back — without it a suppressed tool is invisible, since

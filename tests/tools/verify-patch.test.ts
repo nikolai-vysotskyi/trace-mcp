@@ -132,7 +132,7 @@ describe('verify_patch — patch planning & path validation', () => {
       { root, allowed },
     );
     expect(ambiguous.ok).toBe(false);
-    if (!ambiguous.ok) expect(ambiguous.error).toContain('occurs more than once');
+    if (!ambiguous.ok) expect(ambiguous.error).toContain('occurs 2 times');
 
     const missing = planPatch(
       new Map([['app.js', APP_SOURCE]]),
@@ -140,7 +140,7 @@ describe('verify_patch — patch planning & path validation', () => {
       { root, allowed },
     );
     expect(missing.ok).toBe(false);
-    if (!missing.ok) expect(missing.error).toContain('old text not found');
+    if (!missing.ok) expect(missing.error).toContain('old string not found');
 
     // Files and edits in one patch: edits see the file written by `files`.
     const combined = planPatch(
@@ -437,7 +437,7 @@ describe('verify_patch — isolated verification and apply_on_pass', () => {
     );
     expect(ambiguous.ok).toBe(false);
     expect(ambiguous.next).toBe('fix');
-    expect(ambiguous.error).toContain('occurs more than once');
+    expect(ambiguous.error).toContain('occurs 2 times');
 
     const missing = await verifyPatch(
       {
@@ -449,13 +449,35 @@ describe('verify_patch — isolated verification and apply_on_pass', () => {
     );
     expect(missing.ok).toBe(false);
     expect(missing.next).toBe('fix');
-    expect(missing.error).toContain('old text not found');
+    expect(missing.error).toContain('old string not found');
 
     // None of those counted as an attempt or wrote a log or file.
     const persisted = readPack(packId) as Record<string, unknown>;
     expect(persisted.attempts).toBe(0);
     expect(fs.existsSync(verifyLogPath(packId, 1))).toBe(false);
     expect(fs.readFileSync(path.join(root, 'app.js'), 'utf8')).toBe(APP_SOURCE);
+  });
+
+  it('detects package.json script checks when node_modules exists and a pack has no checks', async () => {
+    const root = tmp();
+    writeFile(root, 'app.js', APP_SOURCE);
+    writeFile(
+      root,
+      'package.json',
+      JSON.stringify({ scripts: { check: 'node -e "process.exit(0)"', test: '' } }),
+    );
+    fs.mkdirSync(path.join(root, 'node_modules'), { recursive: true });
+    const packId = writeTestPack({ files: [{ path: 'app.js' }], checks: [] });
+
+    const result = await verifyPatch(
+      { packId, patch: editAppPatch(), applyOnPass: false },
+      {
+        projectRoot: root,
+        config: { verify: { run_detected: true, timeout_ms: 10000, checks: [] } },
+      },
+    );
+    expect(result.ok).toBe(true);
+    expect(result.checks?.map((c) => c.name)).toEqual(['node-check-app.js', 'npm-check']);
   });
 
   it('runs configured shell checks with timeout and detected syntax checks when a pack has none', async () => {
@@ -595,18 +617,22 @@ describe('verify_patch — registration, annotations, presets', () => {
     expect(disabled.find((t) => t.name === 'verify_patch')).toBeUndefined();
   });
 
-  it('marks verify_patch as a writing tool, not read-only', () => {
+  it('marks verify_patch as a writing tool, not read-only (Rust FileWriting parity)', () => {
     const ann = getToolAnnotations('verify_patch');
     expect(ann.readOnlyHint).toBe(false);
-    expect(ann.destructiveHint).toBe(true);
+    expect(ann.destructiveHint).toBe(false);
   });
 
-  it('ships verify_patch in minimal and standard; keeps minimal at ten members', () => {
+  it('ships verify_patch in minimal and standard; minimal matches Rust presets parity', () => {
+    // Rust PR #2151 drops register_edit from the 10-slot minimal surface for
+    // verify_patch and keeps get_change_impact; standard/full still carry all.
     expect(TOOL_PRESETS.minimal as string[]).toHaveLength(10);
     expect(TOOL_PRESETS.minimal as string[]).toContain('verify_patch');
-    expect(TOOL_PRESETS.minimal as string[]).not.toContain('get_change_impact');
+    expect(TOOL_PRESETS.minimal as string[]).toContain('get_change_impact');
+    expect(TOOL_PRESETS.minimal as string[]).not.toContain('register_edit');
     expect(TOOL_PRESETS.standard as string[]).toContain('verify_patch');
     expect(TOOL_PRESETS.standard as string[]).toContain('get_change_impact');
+    expect(TOOL_PRESETS.standard as string[]).toContain('register_edit');
     expect(TOOL_PRESETS.minimal as string[]).toContain('get_task_context');
     expect(TOOL_PRESETS.minimal as string[]).toContain('get_project_map');
   });

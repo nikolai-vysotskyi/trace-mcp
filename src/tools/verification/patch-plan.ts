@@ -109,9 +109,9 @@ export function validatePatch(
       }
       const norm = normalizeRelPath(rawPath);
       if (!norm) return { ok: false, error: `invalid path: ${rawPath}` };
-      if (!opts.allowed.has(norm)) return { ok: false, error: `path not allowed: ${norm}` };
+      if (!opts.allowed.has(norm)) return { ok: false, error: `path not allowed: ${rawPath}` };
       if (!resolveInsideRoot(opts.root, norm)) {
-        return { ok: false, error: `path escapes project root: ${norm}` };
+        return { ok: false, error: `path escapes project root: ${rawPath}` };
       }
       files.push([norm, content]);
     }
@@ -128,15 +128,16 @@ export function validatePatch(
       const e = item as Record<string, unknown>;
       const norm = normalizeRelPath(e.file);
       if (!norm) return { ok: false, error: `invalid path: ${String(e.file)}` };
-      if (!opts.allowed.has(norm)) return { ok: false, error: `path not allowed: ${norm}` };
+      if (!opts.allowed.has(norm))
+        return { ok: false, error: `path not allowed: ${String(e.file)}` };
       if (!resolveInsideRoot(opts.root, norm)) {
-        return { ok: false, error: `path escapes project root: ${norm}` };
+        return { ok: false, error: `path escapes project root: ${String(e.file)}` };
       }
       if (typeof e.old !== 'string' || typeof e.new !== 'string') {
         return { ok: false, error: `invalid patch: edit for ${norm} needs string old/new` };
       }
       if (e.old.length === 0) {
-        return { ok: false, error: `edit failed in ${norm}: old text must not be empty` };
+        return { ok: false, error: `edit failed for ${norm}: old string must not be empty` };
       }
       edits.push({ file: norm, old: e.old, new: e.new });
     }
@@ -174,13 +175,14 @@ export function planPatch(
     if (current === null || current === undefined) {
       return { ok: false, error: `file not found: ${edit.file}` };
     }
+    const count = current.split(edit.old).length - 1;
+    if (count === 0) {
+      return { ok: false, error: `edit failed for ${edit.file}: old string not found` };
+    }
+    if (count > 1) {
+      return { ok: false, error: `edit failed for ${edit.file}: old string occurs ${count} times` };
+    }
     const first = current.indexOf(edit.old);
-    if (first < 0) {
-      return { ok: false, error: `edit failed in ${edit.file}: old text not found` };
-    }
-    if (current.indexOf(edit.old, first + 1) >= 0) {
-      return { ok: false, error: `edit failed in ${edit.file}: old text occurs more than once` };
-    }
     const next = current.slice(0, first) + edit.new + current.slice(first + edit.old.length);
     writes.set(edit.file, next);
   }

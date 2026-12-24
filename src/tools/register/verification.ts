@@ -14,29 +14,23 @@ export function registerVerificationTools(server: McpServer, ctx: ServerContext)
     'verify_patch',
     'Apply a patch in an isolated copy, run detected/configured checks, and return compact results. Optionally applies to the workspace only if all checks pass.',
     {
-      pack_id: z.string().min(1).max(128).describe('Pack id from get_task_context(mode:"pack")'),
-      patch: z
-        .object({
-          files: z
-            .record(z.string(), z.string())
-            .optional()
-            .describe('Map of relative path -> full new content'),
-          edits: z
-            .array(
-              z.object({
-                file: z.string().describe('Relative path within the pack allowlist'),
-                old: z.string().describe('Exact text occurring once (unique match)'),
-                new: z.string().describe('Replacement text'),
-              }),
-            )
-            .optional()
-            .describe('Exact unique string replacements'),
-        })
-        .describe('Patch to apply and verify'),
+      pack_id: z.string().min(1).describe('Task pack id returned by get_task_context mode:pack'),
+      patch: z.object({
+        files: z.record(z.string(), z.string()).optional(),
+        edits: z
+          .array(
+            z.object({
+              file: z.string(),
+              old: z.string(),
+              new: z.string(),
+            }),
+          )
+          .optional(),
+      }),
       apply_on_pass: z
         .boolean()
         .optional()
-        .describe('Apply to the real workspace only when every check passes'),
+        .describe('Apply the patch to the real workspace only if all checks pass (default false)'),
     },
     async ({ pack_id, patch, apply_on_pass }) => {
       const result = await verifyPatch(

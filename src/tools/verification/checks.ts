@@ -8,6 +8,8 @@
  * network on its own.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 import type { CheckResult, PackCheck, TaskPack, VerifyConfig } from './types.js';
 
 export const DEFAULT_CHECK_TIMEOUT_MS = 60_000;
@@ -76,6 +78,53 @@ export function detectSyntaxChecks(changedFiles: string[]): ResolvedCheck[] {
   return out;
 }
 
+/** package.json scripts considered by conservative detection (Rust parity). */
+const DETECTED_PACKAGE_SCRIPTS = ['test', 'lint', 'typecheck', 'build', 'check'] as const;
+
+function detectPackageManager(treeDir: string): 'pnpm' | 'yarn' | 'bun' | 'npm' {
+  if (fs.existsSync(path.join(treeDir, 'pnpm-lock.yaml'))) return 'pnpm';
+  if (fs.existsSync(path.join(treeDir, 'yarn.lock'))) return 'yarn';
+  if (
+    fs.existsSync(path.join(treeDir, 'bun.lock')) ||
+    fs.existsSync(path.join(treeDir, 'bun.lockb'))
+  ) {
+    return 'bun';
+  }
+  return 'npm';
+}
+
+/**
+ * Conservative package.json script checks: only when `node_modules` exists in
+ * the tree (so verification never triggers an install) and only for scripts
+ * the project actually defines. Matches the Rust implementation.
+ */
+export function detectPackageScriptChecks(
+  treeDir: string,
+  defaultTimeout: number,
+): ResolvedCheck[] {
+  if (!fs.existsSync(path.join(treeDir, 'node_modules'))) return [];
+  let pkg: unknown;
+  try {
+    pkg = JSON.parse(fs.readFileSync(path.join(treeDir, 'package.json'), 'utf8'));
+  } catch {
+    return [];
+  }
+  const scripts = (pkg as { scripts?: unknown } | null)?.scripts;
+  if (!scripts || typeof scripts !== 'object' || Array.isArray(scripts)) return [];
+  const pm = detectPackageManager(treeDir);
+  const out: ResolvedCheck[] = [];
+  for (const script of DETECTED_PACKAGE_SCRIPTS) {
+    const value = (scripts as Record<string, unknown>)[script];
+    if (typeof value !== 'string' || value.trim().length === 0) continue;
+    out.push({
+      name: `${pm}-${script}`,
+      command: `${pm} run ${script}`,
+      timeoutMs: defaultTimeout,
+    });
+  }
+  return out;
+}
+
 function normalizeCommand(command: unknown): string | string[] | null {
   if (typeof command === 'string') {
     const trimmed = command.trim();
@@ -116,6 +165,7 @@ export function resolveChecks(
   pack: TaskPack,
   verifyConfig: PartialVerifyConfig,
   changedFiles: string[],
+  treeDir?: string,
 ): ResolvedCheck[] {
   const cfg = verifyConfig ?? {};
   const defaultTimeout = clampTimeoutMs(cfg.timeout_ms ?? DEFAULT_CHECK_TIMEOUT_MS);
@@ -147,10 +197,14 @@ export function resolveChecks(
   }
 
   if (cfg.run_detected !== false) {
-    for (const detected of detectSyntaxChecks(changedFiles)) {
-      if (seen.has(detected.name)) continue;
-      seen.add(detected.name);
-      out.push({ ...detected, timeoutMs: defaultTimeout });
+    const detected = [
+      ...detectSyntaxChecks(changedFiles).map((c) => ({ ...c, timeoutMs: defaultTimeout })),
+      ...(treeDir ? detectPackageScriptChecks(treeDir, defaultTimeout) : []),
+    ];
+    for (const c of detected) {
+      if (seen.has(c.name)) continue;
+      seen.add(c.name);
+      out.push(c);
     }
   }
   return out;

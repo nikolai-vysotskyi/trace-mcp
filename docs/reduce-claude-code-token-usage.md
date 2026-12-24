@@ -107,7 +107,7 @@ This is the tactic most people never check, and it can dominate everything else.
 
 Every MCP server you connect injects its tool schemas into the context **at session start, before you ask anything**. Three servers with large surfaces can cost tens of thousands of tokens on every single session, whether or not you call any of them.
 
-Measured on our own server, December 24, 2026: trace-mcp's shipped default is the `minimal` (19 tools) preset — ~4.2K tokens of `tools/list` plus ~0.56K tokens of server instructions, **~4.8K in total**, which is the number to budget against because a client pays both. (`full` ({{ site.data.counts.tools }} tools) is ~37.0K + ~0.8K if you opt into it.) That is still not free, and we say so on our own [comparisons page](/comparisons.html) — the leanest peer in this category advertises ~1.9K tokens by shipping a one-tool default surface, and codebase-memory-mcp ~7K of schema.
+Measured on our own server, December 24, 2026: trace-mcp's shipped default is the `minimal` (19 tools) preset — ~4.3K tokens of `tools/list` plus ~0.56K tokens of server instructions, **~4.8K in total**, which is the number to budget against because a client pays both. (`full` ({{ site.data.counts.tools }} tools) is ~37.0K + ~0.8K if you opt into it.) That is still not free, and we say so on our own [comparisons page](/comparisons.html) — the leanest peer in this category advertises ~1.9K tokens by shipping a one-tool default surface, and codebase-memory-mcp ~7K of schema.
 
 What to do about it:
 
