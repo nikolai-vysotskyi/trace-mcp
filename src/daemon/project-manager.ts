@@ -403,7 +403,7 @@ export class ProjectManager {
   /**
    * Bounded preflight for `root`: persists an `oversized` quarantine entry
    * and returns the breach when the tree exceeds `security.max_files` or the
-   * built-in total-bytes cap; returns null when it passes. Callers decide
+   * Configured `security.max_total_bytes` cap (default 1 GiB); returns null when it passes. Callers decide
    * whether to throw (add/reindex) or mark the project errored (rescan).
    */
   async enforceProjectLimits(

@@ -26,24 +26,14 @@
         "get_outline",
         "get_symbol",
         "find_usages",
-        "get_call_graph",
         "get_change_impact",
         "get_project_map",
-        "get_feature_context",
         "get_task_context",
-        "get_context_bundle",
-        "suggest_queries",
-        "get_index_health",
         "register_edit",
-        "batch",
-        "remember_decision",
-        "query_decisions",
-        "invalidate_decision",
-        "mine_sessions",
-        "get_diagnostics"
+        "batch"
       ],
-      "resolved_count": 20,
-      "raw_tool_count": 20
+      "resolved_count": 10,
+      "raw_tool_count": 10
     },
     "standard": {
       "resolved_members": [

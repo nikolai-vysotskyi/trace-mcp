@@ -227,7 +227,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Find all references to a symbol or file (imports, calls, renders, dispatches). Use instead of Grep for symbol usages — semantic, not text matches. For raw text use search_text; for a bidirectional call graph use get_call_graph. Weakly-grounded `text_matched` edges into a name-colliding target are dropped by default (phantom god-node filter); `include_ambiguous_text_matched: true` keeps them. Read-only. Returns JSON: { references: [{ edge_type, resolution_tier, file, symbol }], total, truncated?, ambiguous_filtered? } — page caps at 50, `total` counts all.",
+    "description": "Find all references to a symbol or file (imports, calls, renders, dispatches). Use instead of Grep for semantic usages; for raw text use search_text, for a call graph use get_call_graph. Phantom text_matched edges are dropped by default; `include_ambiguous_text_matched: true` keeps them. Read-only.",
     "inputSchema": {
       "properties": {
         "detail_level": {
@@ -1458,7 +1458,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Full-text search across all indexed files. Supports regex, glob file patterns, language filter. Use for finding strings, comments, TODOs, config values, error messages — anything not captured as a symbol. Skips .env files: secret values are never searched or returned, use get_env_vars for env keys. For symbol search (functions, classes) use search instead. Read-only. Returns JSON: { files: [{ file, language, hits: [{ line, column, match, context }] }], total_matches } — hits grouped per file, so a long path is paid once. Pass `grouping: \"flat\"` for the ungrouped matches[] shape.",
+    "description": "Full-text search across indexed files: regex, glob and language filters. Use for comments, TODOs, config values, errors — anything not a symbol; use search for symbols. Skips .env secrets. Read-only. `grouping: \"flat\"` returns ungrouped matches.",
     "inputSchema": {
       "properties": {
         "case_sensitive": {

@@ -70,27 +70,21 @@ pub enum PresetDef {
     List(&'static [&'static str]),
 }
 
+/// Default surface: the code-task core. Everything else — including decision
+/// memory, diagnostics, call graphs, feature/context bundles and query
+/// suggestions — is one `load_tools` call away and remains in `standard`,
+/// `full` and the role presets.
 const MINIMAL: &[&str] = &[
     "search",
     "search_text",
     "get_outline",
     "get_symbol",
     "find_usages",
-    "get_call_graph",
     "get_change_impact",
     "get_project_map",
-    "get_feature_context",
     "get_task_context",
-    "get_context_bundle",
-    "suggest_queries",
-    "get_index_health",
     "register_edit",
     "batch",
-    "remember_decision",
-    "query_decisions",
-    "invalidate_decision",
-    "mine_sessions",
-    "get_diagnostics",
 ];
 
 const STANDARD: &[&str] = &[
@@ -612,7 +606,7 @@ pub const LOAD_TOOLS_HINT: &str = "Tools loaded. If your client re-reads tools/l
 
 // ── load_tools tool descriptor ───────────────────────────────────────────
 
-pub const LOAD_TOOLS_DESCRIPTION: &str = "Load tools this session's preset deferred, by preset name and/or explicit tool names. Call with no arguments to list what is deferred. Emits notifications/tools/list_changed and returns the loaded tools' schemas, so they are usable even if your client ignores that notification (call them through `batch`). Returns JSON: { loaded, already_loaded, unknown, blocked, tools, hint }.";
+pub const LOAD_TOOLS_DESCRIPTION: &str = "Load tools deferred by the current preset, by preset name and/or explicit tool names. No arguments lists what is deferred. Emits notifications/tools/list_changed and returns the loaded schemas so they are usable directly or through batch.";
 
 pub struct LoadToolsTool;
 
@@ -663,7 +657,7 @@ mod tests {
     fn preset_counts_match_ts_source() {
         let counts: Vec<(&str, Option<usize>)> = list_presets();
         let minimal = counts.iter().find(|(n, _)| *n == "minimal").unwrap();
-        assert_eq!(minimal.1, Some(20));
+        assert_eq!(minimal.1, Some(10));
         let standard = counts.iter().find(|(n, _)| *n == "standard").unwrap();
         assert_eq!(standard.1, Some(52));
         let state = counts.iter().find(|(n, _)| *n == "state").unwrap();

@@ -260,6 +260,7 @@ export const settings = {
   'schema.security.secret_patterns.label': 'सीक्रेट पैटर्न',
   'schema.security.max_file_size.label': 'अधिकतम फ़ाइल आकार (bytes)',
   'schema.security.max_files.label': 'प्रति प्रोजेक्ट अधिकतम फ़ाइलें',
+  'schema.security.max_total_bytes.label': 'प्रति प्रोजेक्ट अधिकतम कुल बाइट्स',
 
   'schema.predictive.cache_ttl.label': 'कैश TTL (मिनट)',
   'schema.predictive.git_since.label': 'Git इतिहास (दिन)',

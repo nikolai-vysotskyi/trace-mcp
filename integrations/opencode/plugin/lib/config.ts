@@ -28,8 +28,11 @@ export interface OpenCodeMcpEntryV2 {
   command: string[];
   /** v2 uses `disabled` (false = enabled). */
   disabled: boolean;
-  /** Expose flat native tools (`trace_search`) instead of Code Mode namespaces. */
-  codemode: boolean;
+  /**
+   * Omit for Code Mode (OpenCode's default: one `execute` tool exposing MCP
+   * tools as `tools["<server>"].<tool>`); `false` exposes flat native tools.
+   */
+  codemode?: boolean;
   environment?: Record<string, string>;
   cwd?: string;
 }
@@ -183,7 +186,11 @@ export function mergeMcpEntry(
   return { config: out, changed };
 }
 
-/** Build the native v2 `mcp.servers.<name>` entry with the lean preset. */
+/**
+ * Build the native v2 `mcp.servers.<name>` entry with the lean preset.
+ * No `codemode` field: OpenCode 2.x defaults to Code Mode (a single `execute`
+ * tool instead of injecting every MCP tool schema into the prompt).
+ */
 export function buildTraceMcpEntryV2(
   opts: Pick<TraceMcpPluginOptions, 'bin' | 'preset' | 'environment'> = {},
 ): OpenCodeMcpEntryV2 {
@@ -195,7 +202,6 @@ export function buildTraceMcpEntryV2(
     type: 'local',
     command,
     disabled: false,
-    codemode: false,
   };
   if (opts.environment && Object.keys(opts.environment).length > 0) {
     entry.environment = { ...opts.environment };
@@ -224,6 +230,7 @@ export function mergeMcpV2Entry(
 
   if (isRecord(existingV2)) {
     const entry = { ...existingV2 };
+    let touched = false;
     const cmd = Array.isArray(entry.command) ? [...(entry.command as unknown[])] : undefined;
     if (cmd && cmd.every((c) => typeof c === 'string')) {
       const strings = cmd as string[];
@@ -235,11 +242,20 @@ export function mergeMcpV2Entry(
       if (!hasPreset && strings.includes('serve')) {
         strings.push('--preset', preset);
         entry.command = strings;
-        servers[serverName] = entry;
-        mcp.servers = servers;
-        out.mcp = mcp;
+        touched = true;
         changed.push(`mcp.servers.${serverName}.command`);
       }
+    }
+    // Upgrade configs written by older installers that forced flat tools.
+    if (entry.codemode === false) {
+      delete entry.codemode;
+      touched = true;
+      changed.push(`mcp.servers.${serverName}.codemode`);
+    }
+    if (touched) {
+      servers[serverName] = entry;
+      mcp.servers = servers;
+      out.mcp = mcp;
     }
     return { config: out, changed };
   }

@@ -19,7 +19,7 @@ use super::common::{self, clamp01, round2, run_git, strip_nulls};
 use super::resolve;
 use super::store::{self, NavEdge};
 
-pub const GET_CHANGE_IMPACT_DESCRIPTION: &str = "Full change impact report: risk score + mitigations, breaking change detection, enriched dependents (complexity, coverage, exports), module groups, affected tests, co-change hidden couplings. Pass symbol_ids to scope to changed symbols. Use before modifying code. For a quick risk score alone use assess_change_risk; for who-calls-what use get_call_graph. compact pages results; bundle recalls. Read-only. Returns JSON: { risk, dependents, affectedTests, breakingChanges, totalAffected }.";
+pub const GET_CHANGE_IMPACT_DESCRIPTION: &str = "Change impact report: risk score, breaking changes, enriched dependents, module groups, affected tests, co-change couplings. Use before modifying code; `symbol_ids` scopes it, `compact` pages, `bundle` recalls, `depth`/`max_dependents` cap it. Use get_call_graph for who-calls-what. Read-only.";
 
 const MAX_AFFECTED_TEST_FILES: usize = 25;
 const MAX_MODULE_FILES: usize = 15;

@@ -2,7 +2,7 @@
 title: "GitNexus Alternative: trace-mcp vs GitNexus for AI agents"
 description: "GitNexus couples LadybugDB with in-memory Leiden clustering under a non-commercial license. trace-mcp adds 91 frameworks, typed tools, and AST refactoring."
 category: vs-comparisons
-updated: 2026-11-08
+updated: 2026-12-24
 ---
 
 # GitNexus alternative: trace-mcp vs GitNexus
@@ -102,7 +102,7 @@ Pick GitNexus if you need an interactive visual web graph UI, want in-memory Lei
 | Framework integrations | **{{ site.data.counts.frameworks }}** semantic integrations | Basic HTTP route pattern detection |
 | Framework-aware edges | ✓ route → handler, controller → template, ORM → table | ✗ (syntax AST only, route strings to functions) |
 | MCP tools defined | {{ site.data.counts.tools }} tools | 17 tools |
-| Default advertised tools | **29** (~11.6K tok, task presets `minimal`, `review`, `dev`) | 17 tools advertised unconditionally |
+| Default advertised tools | **19** (~4.8K tok, task presets `minimal`, `review`, `dev`) | 17 tools advertised unconditionally |
 | Query paradigm | **Typed, schema-validated tools** (`get_callers`, `get_symbol`, `get_change_impact`) | Hybrid: typed tools + raw Cypher queries (`cypher`) |
 | Call graph resolution | 5-tier resolution (`compiler_verified` to `fuzzy`) | Graph traversal over LadybugDB AST edges |
 | Community detection | Subsystem folder modularity cohesion | In-memory Leiden clustering (`calculateCohesion`) |
@@ -203,7 +203,7 @@ trace-mcp pairs architectural read analysis with **production-grade write tools*
 
 - **Commercial software and enterprise codebases**: You work at a commercial company, agency, or startup requiring a permissive **MIT** license without commercial restrictions.
 - **Modern web framework depth**: You build with Next.js, React, Vue, Express, Fastify, Django, FastAPI, Rails, Spring Boot, or Laravel, and need semantic connections between routes, controllers, middleware, and ORM models.
-- **Prompt budget efficiency**: You want a lean, 29-tool `minimal` preset (~11.6K tokens) that protects agent context windows, with dynamic escalation via `load_tools`.
+- **Prompt budget efficiency**: You want a lean, 19-tool `minimal` preset (~4.8K tokens) that protects agent context windows, with dynamic escalation via `load_tools`.
 - **Deterministic typed tools**: You want reliable, schema-validated tools (`get_callers`, `get_change_impact`, `get_symbol`) rather than fragile raw Cypher queries.
 - **Safe AST refactoring**: You want your AI agent to perform verified symbol renames, code extractions, and file moves with automatic import graph updates.
 - **Built-in CI security & quality gates**: You need OWASP Top-10 taint analysis and SARIF 2.1.0 reporting integrated into your development pipeline.

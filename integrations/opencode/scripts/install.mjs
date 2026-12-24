@@ -145,7 +145,7 @@ Scopes:
                     commands: <project>/.opencode/commands/trace-{context,impact}.md
 
 Formats:
-  v2 (OpenCode 2.x)  mcp.servers.<name> (codemode: false), plugins: [{package, options}], skills: [path]
+  v2 (OpenCode 2.x)  mcp.servers.<name> (Code Mode by default: no codemode flag), plugins: [{package, options}], skills: [path]
   v1 (OpenCode 1.x)  mcp.<name> (enabled: true), plugin: [file], skills: {paths: [path]}
 `;
 

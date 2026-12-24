@@ -78,7 +78,7 @@
     "gaps": 47,
     "failures": 0,
     "gap_counts": {
-      "additive_fields": 29,
+      "additive_fields": 26,
       "array_length_divergence": 18,
       "error_code_case_diff": 5,
       "error_envelope_diff": 2,
@@ -89,12 +89,12 @@
       "outline_parity_gap": 2,
       "search_parity_gap": 8,
       "symbol_parity_gap": 2,
-      "tool_input_schema_diff": 5,
+      "tool_input_schema_diff": 2,
       "tool_not_in_golden_fixture": 2,
       "tool_order_diff": 5,
-      "tool_schema_diff": 5,
+      "tool_schema_diff": 2,
       "type_mismatch": 2,
-      "unsupported_tools": 5,
+      "unsupported_tools": 2,
       "value_divergence": 37
     }
   },
@@ -161,7 +161,7 @@
             "added:/tools/get_request_flow",
             "added:/tools/get_schema"
           ],
-          "rust_sha256": "fe6d0785ec051058f31c30bd9e55ab63b729d39f6a31456ee7ed6a9a02832f39"
+          "rust_sha256": "f2636efc195c705f5abbb263c54ad3ed056b81780f1b2794147730e122d66cb5"
         },
         {
           "seq": 4,
@@ -866,7 +866,7 @@
           "schema_diff_count": 0,
           "value_diff_count": 0,
           "diff_paths": [],
-          "rust_sha256": "ba52f486c93b91f18ccf211caf3288072f4c2167d65344c605b959368c1b3091"
+          "rust_sha256": "9064e9929107f37b15fbd9aeff39ad6409eb11efd5128f37535bcef7708581d1"
         },
         {
           "seq": 2,
@@ -888,22 +888,12 @@
           "golden_outcome": "success",
           "rust_outcome": "success",
           "status": "gap",
-          "categories": [
-            "additive_fields",
-            "tool_input_schema_diff",
-            "tool_order_diff",
-            "tool_schema_diff",
-            "unsupported_tools"
-          ],
-          "notes": ["unsupported_tools_count=2"],
-          "schema_diff_count": 3,
+          "categories": ["tool_order_diff"],
+          "notes": [],
+          "schema_diff_count": 0,
           "value_diff_count": 0,
-          "diff_paths": [
-            "added:/tools/get_context_bundle/tool/inputSchema/properties/focus",
-            "added:/tools/get_context_bundle/tool/inputSchema/properties/include_bodies",
-            "added:/tools/get_context_bundle/tool/inputSchema/properties/max_tokens"
-          ],
-          "rust_sha256": "9c008b92cc21cac922bbd29f9f1e71f1ccad8e524fd41369bb60fd8eb37e6ede"
+          "diff_paths": [],
+          "rust_sha256": "777b9faad3b53b884c86bfb0a2a1ac2673d5d6f36518ee4d2a33788e4a30a89a"
         },
         {
           "seq": 4,
@@ -987,7 +977,7 @@
           "schema_diff_count": 0,
           "value_diff_count": 0,
           "diff_paths": [],
-          "rust_sha256": "17959f6acd54aa84dea0ed0b879b48ffb0b0d8a7aeb840b82155f64c2124c9f2"
+          "rust_sha256": "f83f41c9839aaa752f2843cebb6ef9dd35c43a16bf61c7a1a3e83dfc965c100b"
         },
         {
           "seq": 4,
@@ -1290,7 +1280,7 @@
             "added:/tools/get_request_flow",
             "added:/tools/get_schema"
           ],
-          "rust_sha256": "fe6d0785ec051058f31c30bd9e55ab63b729d39f6a31456ee7ed6a9a02832f39"
+          "rust_sha256": "f2636efc195c705f5abbb263c54ad3ed056b81780f1b2794147730e122d66cb5"
         },
         {
           "seq": 4,
@@ -1946,7 +1936,7 @@
           "schema_diff_count": 0,
           "value_diff_count": 0,
           "diff_paths": [],
-          "rust_sha256": "ba52f486c93b91f18ccf211caf3288072f4c2167d65344c605b959368c1b3091"
+          "rust_sha256": "9064e9929107f37b15fbd9aeff39ad6409eb11efd5128f37535bcef7708581d1"
         },
         {
           "seq": 2,
@@ -1968,22 +1958,12 @@
           "golden_outcome": "success",
           "rust_outcome": "success",
           "status": "gap",
-          "categories": [
-            "additive_fields",
-            "tool_input_schema_diff",
-            "tool_order_diff",
-            "tool_schema_diff",
-            "unsupported_tools"
-          ],
-          "notes": ["unsupported_tools_count=2"],
-          "schema_diff_count": 3,
+          "categories": ["tool_order_diff"],
+          "notes": [],
+          "schema_diff_count": 0,
           "value_diff_count": 0,
-          "diff_paths": [
-            "added:/tools/get_context_bundle/tool/inputSchema/properties/focus",
-            "added:/tools/get_context_bundle/tool/inputSchema/properties/include_bodies",
-            "added:/tools/get_context_bundle/tool/inputSchema/properties/max_tokens"
-          ],
-          "rust_sha256": "9c008b92cc21cac922bbd29f9f1e71f1ccad8e524fd41369bb60fd8eb37e6ede"
+          "diff_paths": [],
+          "rust_sha256": "777b9faad3b53b884c86bfb0a2a1ac2673d5d6f36518ee4d2a33788e4a30a89a"
         },
         {
           "seq": 4,
@@ -2048,7 +2028,7 @@
             "removed:/tools/0/input_schema/$schema",
             "removed:/tools/0/input_schema/additionalProperties"
           ],
-          "rust_sha256": "2fe33a42e1c5f728b1d797305668d4a17abaae1adcfa141749ae44ee60972d1b"
+          "rust_sha256": "f6b5656aa0f8ca0ea10a7f3307064966b8f142b5021e302511a457dd2a22967c"
         },
         {
           "seq": 8,
@@ -2057,22 +2037,12 @@
           "golden_outcome": "success",
           "rust_outcome": "success",
           "status": "gap",
-          "categories": [
-            "additive_fields",
-            "tool_input_schema_diff",
-            "tool_order_diff",
-            "tool_schema_diff",
-            "unsupported_tools"
-          ],
-          "notes": ["unsupported_tools_count=2"],
-          "schema_diff_count": 3,
+          "categories": ["tool_order_diff"],
+          "notes": [],
+          "schema_diff_count": 0,
           "value_diff_count": 0,
-          "diff_paths": [
-            "added:/tools/get_context_bundle/tool/inputSchema/properties/focus",
-            "added:/tools/get_context_bundle/tool/inputSchema/properties/include_bodies",
-            "added:/tools/get_context_bundle/tool/inputSchema/properties/max_tokens"
-          ],
-          "rust_sha256": "dea8e8faed27a95594af2435941c0b7f3457d1194b97e1e9bb4b6e3117be0f13"
+          "diff_paths": [],
+          "rust_sha256": "b01f445bf082b3d3e590e0d74a5d5f25cc77ef39ca17b6956c5e36aa45b4f6c2"
         }
       ]
     },
@@ -2122,7 +2092,7 @@
           "schema_diff_count": 0,
           "value_diff_count": 0,
           "diff_paths": [],
-          "rust_sha256": "17959f6acd54aa84dea0ed0b879b48ffb0b0d8a7aeb840b82155f64c2124c9f2"
+          "rust_sha256": "f83f41c9839aaa752f2843cebb6ef9dd35c43a16bf61c7a1a3e83dfc965c100b"
         },
         {
           "seq": 4,

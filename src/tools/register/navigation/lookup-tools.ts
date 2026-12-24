@@ -74,7 +74,7 @@ export function registerLookupTools(server: McpServer, ctx: ServerContext): void
 
   server.tool(
     'get_symbol',
-    'Look up a symbol by symbol_id or FQN and return its source code. Use instead of Read when you need one specific function/class/method — returns only the symbol, not the whole file. For multiple symbols at once, prefer get_context_bundle. Read-only. Returns JSON: { symbol_id, name, kind, fqn, signature, file, line_start, line_end, source }.',
+    'Look up one symbol by symbol_id or FQN and return its source. Use instead of Read for a single function, class, or method; for multiple symbols prefer get_context_bundle. Read-only. `max_lines` caps output.',
     {
       symbol_id: optionalNonEmptyString(512).describe('The symbol_id to look up'),
       fqn: optionalNonEmptyString(512).describe('The fully qualified name to look up'),
@@ -312,7 +312,7 @@ export function registerLookupTools(server: McpServer, ctx: ServerContext): void
 
   server.tool(
     'get_outline',
-    'Get all symbols for a file (signatures only, no bodies) — cheaper than Read for understanding a file before editing. Follow up with get_symbol to read one symbol\'s source. `nested: true` expands large top-level symbols (default ≥100 LOC) into inner declarations, each carrying `parentId` + `depth` (max 3). Accepts project-relative or absolute file paths. For files in other registered projects, use call_project_tool. Read-only. Returns JSON: { path, language, symbols: [{ symbolId, name, kind, signature, lineStart, lineEnd, parentId?, depth? }] }. Supports `output_format: "toon"`.',
+    'Signatures for every symbol in a file — cheaper than Read before editing. Follow up with get_symbol for the source of one symbol; `nested: true` expands large top-level symbols into inner declarations (max depth 3). Read-only. `detail_level` and `output_format: "toon"` supported.',
     {
       path: z.string().max(512).describe('Relative file path from project root (or absolute path)'),
       detail_level: DetailLevelSchema,
@@ -613,7 +613,7 @@ export function registerLookupTools(server: McpServer, ctx: ServerContext): void
 
   server.tool(
     'get_change_impact',
-    'Full change impact report: risk score + mitigations, breaking change detection, enriched dependents (complexity, coverage, exports), module groups, affected tests, co-change hidden couplings. Pass symbol_ids to scope to changed symbols. Use before modifying code. For a quick risk score alone use assess_change_risk; for who-calls-what use get_call_graph. compact pages results; bundle recalls. Read-only. Returns JSON: { risk, dependents, affectedTests, breakingChanges, totalAffected }.',
+    'Change impact report: risk score, breaking changes, enriched dependents, module groups, affected tests, co-change couplings. Use before modifying code; `symbol_ids` scopes it, `compact` pages, `bundle` recalls, `depth`/`max_dependents` cap it. Use get_call_graph for who-calls-what. Read-only.',
     {
       file_path: optionalNonEmptyString(512).describe('Relative file path to analyze'),
       symbol_id: optionalNonEmptyString(512).describe('Symbol ID to analyze'),

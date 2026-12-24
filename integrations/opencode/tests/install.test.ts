@@ -216,8 +216,8 @@ describe('v2 native install / verify / uninstall', () => {
       type: 'local',
       command: ['/opt/trace-mcp', 'serve', '--preset', 'minimal'],
       disabled: false,
-      codemode: false,
     });
+    assert.equal('codemode' in config.mcp.servers.trace, false);
     assert.deepEqual(config.plugins, [
       {
         package: path.join(instRoot, 'plugin'),
@@ -249,6 +249,35 @@ describe('v2 native install / verify / uninstall', () => {
     assert.equal(after.plugins, undefined);
     assert.equal(after.skills, undefined);
     assert.equal(after.instructions, undefined);
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+
+  it('upgrades an installed codemode: false entry to Code Mode idempotently', () => {
+    const home = tempHome();
+    const dir = path.join(home, '.config', 'opencode');
+    fs.mkdirSync(dir, { recursive: true });
+    const configFile = path.join(dir, 'opencode.json');
+    fs.writeFileSync(
+      configFile,
+      JSON.stringify({
+        mcp: {
+          servers: {
+            trace: {
+              type: 'local',
+              command: ['/opt/trace-mcp', 'serve', '--preset', 'minimal'],
+              disabled: false,
+              codemode: false,
+            },
+          },
+        },
+      }),
+    );
+    const report = install(opts(home, { format: 'v2' }));
+    assert.ok(report.changed.includes('mcp.servers.trace.codemode'));
+    assert.ok(!report.changed.includes('mcp.servers.trace.command'));
+    const config = JSON.parse(fs.readFileSync(configFile, 'utf-8'));
+    assert.equal('codemode' in config.mcp.servers.trace, false);
+    assert.deepEqual(install(opts(home, { format: 'v2' })).changed, []);
     fs.rmSync(home, { recursive: true, force: true });
   });
 

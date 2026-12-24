@@ -2,7 +2,7 @@
 title: "codebase-memory-mcp Alternative: trace-mcp vs codebase-memory-mcp"
 description: "Both build a persistent code knowledge graph for AI agents. Head-to-head on language coverage, tool cost, framework awareness, refactoring and security."
 category: vs-comparisons
-updated: 2026-10-19
+updated: 2026-12-24
 ---
 
 # codebase-memory-mcp alternative: trace-mcp vs codebase-memory-mcp
@@ -57,7 +57,7 @@ updated: 2026-10-19
           "name": "Is codebase-memory-mcp cheaper in tokens?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "On advertised surface, yes, and by a wide margin. Its 15 tools cost roughly 7K tokens of schema, and its scout and analysis profiles trim that to 7 and 11 tools. trace-mcp advertises 29 tools at roughly 11.6K tokens on the shipped default path — the `minimal` preset, re-measured August 29, 2026; the preset-bypass bug behind the ~50K figure this page used to quote is fixed and closed. A ~1.7× gap remains, and it is still the clearest place this peer leads."
+            "text": "Not on the default surface. Its 15 tools cost roughly 7K tokens of schema, and its scout and analysis profiles trim that to 7 and 11 tools. trace-mcp advertises 19 tools at roughly 4.8K tokens on the shipped default path — the `minimal` preset, re-measured December 24, 2026; the preset-bypass bug behind the ~50K figure this page used to quote is fixed and closed. The scout profile is still the smaller surface if tool count is the only measure."
           }
         },
         {
@@ -107,7 +107,7 @@ The split is depth versus breadth, in both directions. codebase-memory-mcp is br
 | Code-linked decision memory | ✓ decisions bound to symbol IDs, staleness-verified | partial (`manage_adr` markdown documents) |
 | Runtime trace ingestion | ✗ | ✓ `ingest_traces` |
 | Graph visualization | ✓ desktop app | ✓ 3D web UI |
-| MCP tools advertised (default) | 29 (~11.6K tok); {{ site.data.counts.tools }} on `full` | 15 (~7K tok); profiles: 11 / 7 |
+| MCP tools advertised (default) | 19 (~4.8K tok); {{ site.data.counts.tools }} on `full` | 15 (~7K tok); profiles: 11 / 7 |
 | Supply-chain posture | OpenSSF Scorecard, CodeQL, Semgrep | SLSA L3, VirusTotal, OpenSSF Scorecard |
 | Published benchmark | ✓ [PR review context](/pr-context-benchmark.html), one task, losses published | ✓ preprint, 31 repos, not independently reproduced |
 | Written in | TypeScript | C |
@@ -116,7 +116,7 @@ The split is depth versus breadth, in both directions. codebase-memory-mcp is br
 
 This is the peer where the honest list is longest, so here it is in full:
 
-- **Your advertised tool budget is tight.** 15 tools at roughly 7K tokens — or 7 with `--tool-profile=scout` — against trace-mcp's ~11.6K on the shipped default path (down from ~50K; the preset-bypass bug is fixed and the default is now `minimal`). If you run several MCP servers in one client and every one of them is competing for the same context window, a ~1.7× difference still matters. This is the clearest place any competitor beats us, and we are not going to pretend otherwise on our own comparison page.
+- **Your advertised tool budget is extremely tight.** 15 tools at roughly 7K tokens of schema — or 7 with `--tool-profile=scout` — against trace-mcp's 19 tools at ~4.8K including server instructions on the shipped default path (down from ~50K; the preset-bypass bug is fixed and the default is now `minimal`). Their full default is no longer cheaper than ours, but `scout` still advertises fewer tools than any trace-mcp preset.
 - **You need a language we do not parse.** 161 grammars against {{ site.data.counts.languages }}. If your repo has one in the gap, none of trace-mcp's depth helps you.
 - **You want evidence across a broad workload.** Its authors published a benchmark preprint (arXiv 2603.27277: 83% answer quality, ~10× fewer tokens, 2.1× fewer tool calls across 31 repositories). We have not reproduced it and it is not peer-reviewed. Ours — the [PR review context benchmark](/pr-context-benchmark.html), median {{ site.data.pr_context_bench.median_savings_pct }}% over {{ site.data.pr_context_bench.pr_count }} merged pull requests in {{ site.data.pr_context_bench.repo_count }} repositories we do not maintain — is the more auditable of the two — it ships the exact revisions, the losing cases and the command that re-runs it — but it measures one task, not general exploration, and theirs runs on real open-source repositories too. If breadth of workload is what you need evidence for, theirs is the wider claim.
 - **Supply-chain requirements are strict.** SLSA Level 3 provenance plus VirusTotal-scanned reproducible release candidates is a stronger posture than ours, and in a regulated environment that can be the whole decision.
@@ -143,7 +143,7 @@ The closest pair in this space. Both parse with tree-sitter into a persistent kn
 Only if your repository contains a language in the gap. trace-mcp's coverage targets the real-world long tail rather than a count; the depth goes into per-framework semantics instead.
 
 **Is codebase-memory-mcp cheaper in tokens?**
-On advertised surface, yes — ~7K against our ~11.6K on the shipped default path as of August 29, 2026. The preset-bypass bug that put us at ~50K is fixed and the default preset is now `minimal`; the remaining ~1.7× gap is real and is the clearest place a competitor leads.
+Not on its default: ~7K of schema against our ~4.8K including server instructions on the shipped default path as of December 24, 2026. The preset-bypass bug that put us at ~50K is fixed and the default preset is now `minimal`; its `scout` profile (7 tools) is the smaller surface by count.
 
 **Does it have a published benchmark?**
 Yes — a self-published preprint (arXiv 2603.27277) across 31 repositories, not independently reproduced and not peer-reviewed. So does trace-mcp, narrower: the [PR review context benchmark](/pr-context-benchmark.html), median {{ site.data.pr_context_bench.median_savings_pct }}% over {{ site.data.pr_context_bench.pr_count }} merged pull requests in {{ site.data.pr_context_bench.repo_count }} repositories nobody here maintains, with the losing cases and the re-run command shipped. Theirs is the wider workload; ours is the more auditable.

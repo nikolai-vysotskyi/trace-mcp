@@ -2,7 +2,7 @@
 title: "ripwire Alternative: trace-mcp vs ripwire for agent code maps"
 description: "ripwire is the zero-dependency CLI map for agents with published evals; trace-mcp is the persistent MCP graph. Map vs graph, honesty, memory compared."
 category: vs-comparisons
-updated: 2026-10-19
+updated: 2026-12-24
 ---
 
 # ripwire alternative: trace-mcp vs ripwire
@@ -99,7 +99,7 @@ The honest summary is that ripwire is the best-argued page in this field — pub
 | Call graph | ✓ bidirectional, graph-based | ✓ ranked, deterministic, per-edge uncertainty labels |
 | Impact / blast radius | ✓ reverse dependency traversal | ✓ blast radius + tests-to-run |
 | Framework-aware edges | ✓ {{ site.data.counts.frameworks }} integrations | ✗ not stated in README on reading date |
-| MCP tools advertised (default) | 29 (~11.6K tok); {{ site.data.counts.tools }} on `full` | optional second interface; CLI-first |
+| MCP tools advertised (default) | 19 (~4.8K tok); {{ site.data.counts.tools }} on `full` | optional second interface; CLI-first |
 | Languages (parsed) | {{ site.data.counts.languages }} (tree-sitter) | 25 named in README |
 | Published evals with losses | ✓ PR benchmark with blind judge | ✓ LocBench slice + 48-question duel, defeats named |
 | Refactoring write tools | ✓ AST rename, move, extract, codemod | ✗ map + verdicts, no write path stated |
@@ -114,7 +114,7 @@ Verified on September 26, 2026 against the ripwire README at `main` ({{ site.dat
 Honest version, and it is the strongest "theirs" section on this site:
 
 - **Zero-dependency single binary.** No Node, no daemon, no index server, no watcher — one process that maps a repo in a claimed quarter-second and exits. Our embedded daemon and SQLite files are strictly more machinery.
-- **The CLI pipe is cheaper than any MCP surface.** No schemas in context, no 11.6K-token advertised surface — the agent pays per answer, never per session. ripwire says this explicitly in its own README, and it is right.
+- **The CLI pipe is cheaper than any MCP surface.** No schemas in context, no 4.8K-token advertised surface — the agent pays per answer, never per session. ripwire says this explicitly in its own README, and it is right.
 - **Published evals with the losses.** A LocBench slice (58.3% vs 40.0% best alternative), a 48-question duel against a graph-database MCP server (won 27, lost 7, tied 14 — defeats named one by one), counterexamples published against itself, and a drift-check script that fails if the README disagrees with its own tables. Nobody else in this field documents losing; that is a reason to trust the wins.
 - **Per-edge honesty labels.** Uncertain calls drawn dashed, floors labelled floors, truncations disclosed, token budgets on the answer. Our resolution tiers are the same instinct; their per-edge rendering of it is better presentation than ours.
 - **Verdict-style outputs for orchestrators.** Quality delta, test gate, edit check — answers a lane can hand back instead of transcripts to re-read.

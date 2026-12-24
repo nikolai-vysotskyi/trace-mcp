@@ -62,6 +62,18 @@ pub fn build_index_options(root: &Path, db: &Path, force: bool, config: &Config)
     }
     options.ignored_dirs = dirs.into_iter().collect();
     options.max_file_bytes = config.security_max_file_size_bytes;
+    options.filter = Some(std::sync::Arc::new(trace_index::PathFilter::new(
+        root,
+        &trace_index::PathFilterConfig {
+            include: config.include.clone(),
+            exclude: config.exclude.clone(),
+            ignore_directories: config.ignore_directories.clone(),
+            ignore_patterns: config.ignore_patterns.clone(),
+            ignore_gitignore: config.ignore_gitignore,
+            children: config.children.clone(),
+            descendant_exclude: Vec::new(),
+        },
+    )));
     options
 }
 

@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import {
   canonicalMarkerKey,
   classifyBash,
+  extractCodeModeTraceCalls,
   extractConsultedFiles,
   extractPromptText,
   isCodePath,
@@ -198,6 +199,117 @@ describe('extractConsultedFiles', () => {
     assert.deepEqual(extractConsultedFiles('register_edit', { file_path: 'src/a.ts' }), [
       'src/a.ts',
     ]);
+  });
+
+  it('recurses into batch calls and resolves server-prefixed tool names', () => {
+    assert.deepEqual(
+      extractConsultedFiles('batch', {
+        calls: [
+          { tool: 'get_outline', args: { path: 'src/a.ts' } },
+          { tool: 'trace_get_symbol', args: { fqn: 'src/b.ts::B#function' } },
+          { tool: 'search', args: { query: 'handler' } },
+        ],
+      }),
+      ['src/a.ts', 'src/b.ts'],
+    );
+    assert.deepEqual(
+      extractConsultedFiles('trace_batch', {
+        calls: [
+          {
+            tool: 'batch',
+            args: { calls: [{ tool: 'get_outline', args: { path: 'src/c.ts' } }] },
+          },
+        ],
+      }),
+      ['src/c.ts'],
+    );
+    assert.deepEqual(extractConsultedFiles('batch', { calls: 'ignored' }), []);
+  });
+});
+
+describe('extractCodeModeTraceCalls', () => {
+  it('parses bracket and dot namespaces with object-literal args', () => {
+    const bracket = extractCodeModeTraceCalls(
+      `const r = await tools["trace"].get_outline({ path: "src/app.ts", detail_level: "full" }); return r;`,
+    );
+    assert.deepEqual(bracket, [
+      { tool: 'get_outline', args: { path: 'src/app.ts', detail_level: 'full' } },
+    ]);
+    const dot = extractCodeModeTraceCalls(
+      `return await tools.trace.get_symbol({ fqn: 'src/b.ts::B' })`,
+    );
+    assert.deepEqual(dot, [{ tool: 'get_symbol', args: { fqn: 'src/b.ts::B' } }]);
+  });
+
+  it('parses destructured aliases, single quotes, trailing commas and nested calls', () => {
+    const code = `
+      const { trace: t } = tools;
+      const r = await t.batch({
+        calls: [
+          { tool: 'get_outline', args: { path: 'src/a.ts' } },
+          { tool: 'find_usages', args: { path: 'src/b.ts' } },
+        ],
+      });
+      return r;
+    `;
+    const calls = extractCodeModeTraceCalls(code);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].tool, 'batch');
+    assert.deepEqual(calls[0].args.calls, [
+      { tool: 'get_outline', args: { path: 'src/a.ts' } },
+      { tool: 'find_usages', args: { path: 'src/b.ts' } },
+    ]);
+  });
+
+  it('supports custom server names and ignores unrelated namespaces or tools', () => {
+    assert.equal(extractCodeModeTraceCalls('tools.other.get_outline({ path: "x" })').length, 0);
+    assert.equal(
+      extractCodeModeTraceCalls('tools["trace"].get_outline({ path: "x" })', ['code']).length,
+      0,
+    );
+    assert.deepEqual(
+      extractCodeModeTraceCalls('const { code } = tools; return code.search({ query: "x" })', [
+        'code',
+      ]),
+      [{ tool: 'search', args: { query: 'x' } }],
+    );
+    assert.equal(
+      extractCodeModeTraceCalls('return tools["trace"].search({ query: "x" })', ['trace'])[0].tool,
+      'search',
+    );
+    assert.deepEqual(extractCodeModeTraceCalls('return await tools["trace"].get_project_map()'), [
+      { tool: 'get_project_map', args: {} },
+    ]);
+  });
+
+  it('keeps parsed literal values and tolerates unresolved expressions', () => {
+    const dynamic = extractCodeModeTraceCalls('return await tools["trace"].get_outline(opts)');
+    assert.deepEqual(dynamic, [{ tool: 'get_outline', args: {} }]);
+    const mixed = extractCodeModeTraceCalls(
+      `return await tools["trace"].get_outline({ path: file, detail_level: "full", nested: { a: [1, 2, null, true] } })`,
+    );
+    assert.deepEqual(mixed[0].args, {
+      detail_level: 'full',
+      nested: { a: [1, 2, null, true] },
+    });
+  });
+
+  it('terminates on unbalanced closers and regex values in object literals', () => {
+    const cases: Array<[string, Record<string, unknown>]> = [
+      ['tools["trace"].get_outline({ path: "src/a.ts" ) })', { path: 'src/a.ts' }],
+      ['tools["trace"].get_outline({ path: "src/a.ts", ) })', { path: 'src/a.ts' }],
+      ['tools["trace"].get_outline({ path: "src/a.ts", nested: /)/ })', { path: 'src/a.ts' }],
+      ['tools["trace"].get_outline({ path: "src/a.ts", re: /\\]/ })', { path: 'src/a.ts' }],
+      ['tools["trace"].get_outline({ path: "src/a.ts" ] })', { path: 'src/a.ts' }],
+      ['tools["trace"].get_outline({ path: "src/a.ts", ...rest ) })', { path: 'src/a.ts' }],
+      ['tools["trace"].get_outline({ path: "src/a.ts", arr: [1, 2) })', {}],
+    ];
+    for (const [code, args] of cases) {
+      const calls = extractCodeModeTraceCalls(code);
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0].tool, 'get_outline');
+      assert.deepEqual(calls[0].args, args);
+    }
   });
 });
 

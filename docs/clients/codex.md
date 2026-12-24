@@ -71,7 +71,7 @@ Codex's native code exploration is shell (`cat`, `rg`, `find`) and its edit tool
 
 ### Lean device / context budget
 
-trace-mcp's shipped default is the `minimal` preset: **~29 tools, ~11.6K tokens including server instructions** (schema ~9.8K + instructions ~1.75K). That is deliberate for limited context/device budgets:
+trace-mcp's shipped default is the `minimal` preset: **19 tools, ~4.8K tokens including server instructions** (schema ~4.2K + instructions ~0.56K). That is deliberate for limited context/device budgets:
 
 1. Do not switch to `full` or call `load_tools` unless a needed tool is absent; then request only that tool (`load_tools({ tools: ["get_dead_code"] })`).
 2. Use `batch` for 2+ independent queries instead of serial tool round trips.

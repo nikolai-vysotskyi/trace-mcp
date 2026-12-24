@@ -514,7 +514,19 @@ fn heap_pressure_marker_skips_root_until_explicit_reindex_or_normal_restart() {
         response.status,
         response.text()
     );
-    let ready4 = wait_project_status(addr4, &root_str, "ready");
+    // A registered project that is not resident yet also reports `ready`
+    // (TRA-1052), so wait for the resident runtime created by the explicit
+    // reindex/load path rather than the first `ready` status.
+    let mut ready4 = Value::Null;
+    wait_until(Duration::from_secs(10), || {
+        if let Some(entry) = project_entry(addr4, &root_str) {
+            if entry["status"] == "ready" && entry["resident"] == true {
+                ready4 = entry;
+                return true;
+            }
+        }
+        false
+    });
     assert_eq!(ready4["resident"], true, "{ready4}");
     assert!(
         quarantine_json(&data_dir)["entries"]

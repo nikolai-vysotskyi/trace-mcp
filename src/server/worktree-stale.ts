@@ -13,6 +13,19 @@ import { type WorktreeDelta, worktreeDeltaPaths } from '../worktree-delta.js';
 /** Keys under which tools report the file an object belongs to. */
 const PATH_KEYS = ['path', 'file', 'file_path', 'filePath'] as const;
 
+/**
+ * Compacted navigation rows (`get_symbol` in a batch) drop `file`/`path`; the
+ * file is the prefix of their id before `::` (e.g. `src/a.ts::Foo#class`).
+ */
+const SYMBOL_ID_KEYS = ['symbol_id', 'symbolId'] as const;
+
+function fileFromSymbolId(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const sep = value.indexOf('::');
+  if (sep <= 0) return null;
+  return value.slice(0, sep);
+}
+
 /** List-of-paths keys: cannot carry a flag per item, but still feed the warning. */
 const PATH_LIST_KEY_RE = /^(files|file_paths|filePaths|\w*_files|\w*Files)$/;
 
@@ -57,13 +70,20 @@ export function markStaleOnBranch(payload: unknown, delta: WorktreeDelta): strin
       return;
     }
     const obj = node as Record<string, unknown>;
+    let hit: string | null = null;
     for (const key of PATH_KEYS) {
-      const hit = lookup(obj[key]);
-      if (hit) {
-        obj.stale_on_branch = true;
-        found.add(hit);
-        break;
+      hit = lookup(obj[key]);
+      if (hit) break;
+    }
+    if (!hit) {
+      for (const key of SYMBOL_ID_KEYS) {
+        hit = lookup(fileFromSymbolId(obj[key]));
+        if (hit) break;
       }
+    }
+    if (hit) {
+      obj.stale_on_branch = true;
+      found.add(hit);
     }
     for (const [key, value] of Object.entries(obj)) {
       if (Array.isArray(value) && PATH_LIST_KEY_RE.test(key)) {

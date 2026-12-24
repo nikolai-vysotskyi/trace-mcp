@@ -464,7 +464,7 @@ export function registerCoreTools(server: McpServer, ctx: ServerContext): void {
 
   server.tool(
     'register_edit',
-    'Notify trace-mcp that a file was edited. Reindexes the single file and invalidates search caches. Call after Edit/Write to keep index fresh — much lighter than full reindex. Also flags duplicate symbols — if `_duplication_warnings` appears, you may be recreating existing logic; review them. Each one is reported once per file, not on every edit; `check_duplication` re-asks. Mutates the index; idempotent. Returns JSON: { status, file, totalFiles, indexed, _duplication_warnings? }.',
+    'Notify trace-mcp that a file was edited: reindexes that file and invalidates search caches. Call after Edit/Write to keep the index fresh — much lighter than reindex. `_duplication_warnings` flags possible duplicate logic, reported once per file (check_duplication re-asks). Mutates the index; idempotent.',
     {
       file_path: z.string().min(1).max(512).describe('Relative path to the edited file'),
     },
@@ -801,7 +801,7 @@ export function registerCoreTools(server: McpServer, ctx: ServerContext): void {
 
   server.tool(
     'get_project_map',
-    'Get project overview: detected frameworks, languages, file counts, structure. Read-only, no side effects. Call with summary_only=true at session start to orient yourself before diving into code. Use instead of manual ls/find. Returns JSON: { frameworks, languages, fileCount, symbolCount, structure }.',
+    'Project overview: detected frameworks, languages, file counts, and structure. Call with `summary_only=true` at session start to orient before diving into code; use instead of manual ls/find. Read-only.',
     {
       summary_only: z
         .boolean()

@@ -281,6 +281,7 @@ export const settings = {
   'schema.security.secret_patterns.label': 'Patrones de secretos',
   'schema.security.max_file_size.label': 'Tamaño máximo de archivo (bytes)',
   'schema.security.max_files.label': 'Máximo de archivos por proyecto',
+  'schema.security.max_total_bytes.label': 'Bytes totales máximos por proyecto',
 
   'schema.predictive.cache_ttl.label': 'TTL de caché (minutos)',
   'schema.predictive.git_since.label': 'Historial de git (días)',

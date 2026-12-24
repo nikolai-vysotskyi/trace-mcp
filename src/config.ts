@@ -11,6 +11,7 @@ const SecurityConfigSchema = z
     secret_patterns: z.array(z.string()).optional(),
     max_file_size_bytes: z.number().positive().optional(),
     max_files: z.number().positive().optional(),
+    max_total_bytes: z.number().positive().optional(),
   })
   .optional();
 

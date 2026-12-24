@@ -82,8 +82,7 @@ shape. Force with `--format v1|v2`.
       "trace": {
         "type": "local",
         "command": ["trace-mcp", "serve", "--preset", "minimal"],
-        "disabled": false,
-        "codemode": false
+        "disabled": false
       }
     }
   },
@@ -117,6 +116,13 @@ shape. Force with `--format v1|v2`.
 
 Command files land in `~/.config/opencode/commands/` (or
 `<project>/.opencode/commands/`): `trace-context.md` and `trace-impact.md`.
+
+The v2 entry omits `codemode`, so OpenCode 2.x uses **Code Mode**: one
+`execute` tool instead of all MCP tool schemas in the first prompt. Calls use
+`tools["trace"].<tool>(args)` inside `execute` (for example
+`tools["trace"].get_outline({ path: "src/app.ts" })`). Re-running the installer
+removes an old `codemode: false`; the guard recognises trace calls in `execute`
+scripts and recursively inside `batch({ calls: [...] })`.
 
 ## Plugin behavior
 
