@@ -1,0 +1,697 @@
+// Copyright (c) 2026 Nikolai Vysotskyi. MIT licensed; see LICENSE.
+
+//! Integration tests for the delegated one-shot `verify_patch` tool:
+//! isolated-copy verification, compact results, attempt persistence/exhaustion,
+//! workspace apply on pass with pre-image sha256 revalidation, config-driven
+//! checks and tool-surface metadata.
+
+use std::fs;
+use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard};
+use std::time::Instant;
+
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+
+use trace_mcp::{annotations, presets, Server, ServerOptions};
+use trace_testkit::{write_file, TempDir};
+
+static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+struct Ctx {
+    _guard: MutexGuard<'static, ()>,
+    tmp: TempDir,
+    repo: PathBuf,
+    data_dir: PathBuf,
+    server: Server,
+}
+
+fn setup(tag: &str) -> Ctx {
+    let guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = TempDir::new(&format!("verify-patch-{tag}"));
+    let repo = tmp.root().join("repo");
+    let data_dir = tmp.root().join("trace-data");
+    fs::create_dir_all(&repo).unwrap();
+    fs::create_dir_all(&data_dir).unwrap();
+    std::env::set_var("TRACE_MCP_DATA_DIR", &data_dir);
+    let options = ServerOptions::from_env().with_preset("full");
+    let server = Server::with_options(&repo, tmp.root().join("index.db"), options).unwrap();
+    Ctx {
+        _guard: guard,
+        tmp,
+        repo,
+        data_dir,
+        server,
+    }
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    let mut out = String::with_capacity(64);
+    for byte in digest {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
+}
+
+fn existing_entry(path: &str, content: &str) -> Value {
+    json!({
+        "path": path,
+        "status": "existing",
+        "sha256": sha256_hex(content.as_bytes()),
+        "content": content
+    })
+}
+
+fn new_entry(path: &str) -> Value {
+    json!({
+        "path": path,
+        "status": "new",
+        "content": ""
+    })
+}
+
+fn write_pack(
+    ctx: &Ctx,
+    id: &str,
+    entries: Vec<Value>,
+    checks: Value,
+    max_attempts: Option<i64>,
+) -> PathBuf {
+    let mut pack = json!({
+        "packId": id,
+        "task": "test task",
+        "mode": "edit",
+        "root": ctx.repo.to_string_lossy(),
+        "base": null,
+        "files": entries,
+        "checks": checks,
+        "maxAttempts": 3,
+        "patchContract": {
+            "files": "map path -> full new content",
+            "edits": "array of {file, old, new} exact unique replacements"
+        },
+        "tokenBudget": 3000,
+        "estimatedTokens": 42,
+        "attempts": 0
+    });
+    match max_attempts {
+        Some(value) => pack["maxAttempts"] = json!(value),
+        None => {
+            pack.as_object_mut().unwrap().remove("maxAttempts");
+        }
+    }
+    let dir = ctx.data_dir.join("task_packs");
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("{id}.json"));
+    fs::write(&path, serde_json::to_string_pretty(&pack).unwrap()).unwrap();
+    path
+}
+
+fn call_verify(ctx: &Ctx, args: Value) -> Value {
+    ctx.server
+        .call_tool("verify_patch", args)
+        .expect("verify_patch returns Ok payload")
+}
+
+fn log_path(ctx: &Ctx, id: &str, attempt: i64) -> PathBuf {
+    ctx.data_dir
+        .join("verify_logs")
+        .join(id)
+        .join(format!("attempt-{attempt}.log"))
+}
+
+fn pack_attempts(ctx: &Ctx, id: &str) -> i64 {
+    let text =
+        fs::read_to_string(ctx.data_dir.join("task_packs").join(format!("{id}.json"))).unwrap();
+    let value: Value = serde_json::from_str(&text).unwrap();
+    value["attempts"].as_i64().unwrap()
+}
+
+#[test]
+fn verify_patch_isolates_patch_and_applies_only_on_pass_with_revalidation() {
+    let ctx = setup("apply");
+    let original = "module.exports = 1;\n";
+    write_file(&ctx.repo, "app.js", original);
+    let id = "aaaa000000000001";
+    write_pack(
+        &ctx,
+        id,
+        vec![existing_entry("app.js", original), new_entry("note.txt")],
+        json!([{
+            "name": "check-app",
+            "command": "grep -q '= 2' app.js",
+            "timeoutMs": 5000
+        }]),
+        Some(3),
+    );
+    let patch = json!({
+        "files": {
+            "app.js": "module.exports = 2;\n",
+            "note.txt": "hello\n"
+        }
+    });
+
+    // First call verifies in an isolated copy and does not touch the workspace.
+    let first = call_verify(
+        &ctx,
+        json!({ "pack_id": id, "patch": patch, "apply_on_pass": false }),
+    );
+    assert_eq!(first["ok"], true, "{first}");
+    assert_eq!(first["packId"], id);
+    assert_eq!(first["attempt"], 1);
+    assert_eq!(first["maxAttempts"], 3);
+    assert_eq!(first["applied"], false);
+    assert_eq!(first["next"], "apply");
+    assert_eq!(first["changedFiles"], json!(["app.js", "note.txt"]));
+    assert_eq!(first["checks"][0]["name"], "check-app");
+    assert_eq!(first["checks"][0]["ok"], true);
+    assert_eq!(first["checks"][0]["exitCode"], 0);
+    assert!(first["checks"][0].get("failure").is_none());
+    assert!(first.get("exhausted").is_none());
+    let log1 = log_path(&ctx, id, 1);
+    assert_eq!(first["logRef"], log1.to_string_lossy().as_ref());
+    let log_text = fs::read_to_string(&log1).unwrap();
+    assert!(log_text.contains("=== check check-app ==="), "{log_text}");
+    assert!(log_text.contains("exit_code: 0"), "{log_text}");
+    assert_eq!(
+        fs::read_to_string(ctx.repo.join("app.js")).unwrap(),
+        original
+    );
+    assert!(!ctx.repo.join("note.txt").exists());
+    assert_eq!(pack_attempts(&ctx, id), 1);
+
+    // Second call passes and applies to the real workspace after sha revalidation.
+    let second = call_verify(
+        &ctx,
+        json!({ "pack_id": id, "patch": patch, "apply_on_pass": true }),
+    );
+    assert_eq!(second["ok"], true, "{second}");
+    assert_eq!(second["attempt"], 2);
+    assert_eq!(second["applied"], true);
+    assert_eq!(second["next"], "done");
+    assert!(log_path(&ctx, id, 2).is_file());
+    assert_eq!(
+        fs::read_to_string(ctx.repo.join("app.js")).unwrap(),
+        "module.exports = 2;\n"
+    );
+    assert_eq!(
+        fs::read_to_string(ctx.repo.join("note.txt")).unwrap(),
+        "hello\n"
+    );
+    assert_eq!(pack_attempts(&ctx, id), 2);
+
+    // Third call: checks pass on the current workspace copy, but the pack's
+    // pre-image sha for app.js no longer matches -> stale, no write.
+    let third = call_verify(
+        &ctx,
+        json!({ "pack_id": id, "patch": patch, "apply_on_pass": true }),
+    );
+    assert_eq!(third["ok"], false, "{third}");
+    assert_eq!(third["error"], "stale");
+    assert_eq!(third["applied"], false);
+    assert_eq!(third["next"], "fix");
+    assert_eq!(third["attempt"], 3);
+    assert_eq!(
+        fs::read_to_string(ctx.repo.join("app.js")).unwrap(),
+        "module.exports = 2;\n"
+    );
+    assert!(log_path(&ctx, id, 3).is_file());
+    assert_eq!(pack_attempts(&ctx, id), 3);
+}
+
+#[test]
+fn verify_patch_edits_are_exact_and_validation_errors_do_not_count_attempts() {
+    let ctx = setup("edits");
+    let original = "const value = 1;\n// marker marker\n";
+    write_file(&ctx.repo, "src/a.js", original);
+    let id = "aaaa000000000002";
+    write_pack(
+        &ctx,
+        id,
+        vec![
+            existing_entry("src/a.js", original),
+            new_entry("created.txt"),
+        ],
+        json!([{
+            "name": "check-edit",
+            "command": ["sh", "-c", "grep -q 'value = 2' src/a.js && grep -q 'created' created.txt"],
+            "timeoutMs": 5000
+        }]),
+        Some(3),
+    );
+    let valid_patch = json!({
+        "files": { "created.txt": "seed" },
+        "edits": [
+            { "file": "src/a.js", "old": "const value = 1;", "new": "const value = 2;" },
+            { "file": "created.txt", "old": "seed", "new": "created" }
+        ]
+    });
+    let first = call_verify(
+        &ctx,
+        json!({ "pack_id": id, "patch": valid_patch, "apply_on_pass": false }),
+    );
+    assert_eq!(first["ok"], true, "{first}");
+    assert_eq!(first["attempt"], 1);
+    assert_eq!(first["changedFiles"], json!(["created.txt", "src/a.js"]));
+    // Edits were applied in the copy only; the workspace is untouched.
+    assert_eq!(
+        fs::read_to_string(ctx.repo.join("src/a.js")).unwrap(),
+        original
+    );
+    assert!(!ctx.repo.join("created.txt").exists());
+    assert_eq!(pack_attempts(&ctx, id), 1);
+
+    let invalid_cases = [
+        (
+            json!({ "pack_id": "unknownpack00001", "patch": {} }),
+            "unknown pack",
+        ),
+        (
+            json!({ "pack_id": id, "patch": { "files": { "../escape.txt": "x" } } }),
+            "invalid path",
+        ),
+        (
+            json!({ "pack_id": id, "patch": { "files": { "/etc/passwd": "x" } } }),
+            "invalid path",
+        ),
+        (
+            json!({ "pack_id": id, "patch": { "files": { "other.txt": "x" } } }),
+            "path not allowed",
+        ),
+        (
+            json!({ "pack_id": id, "patch": { "edits": [
+                { "file": "src/a.js", "old": "not present", "new": "x" }
+            ] } }),
+            "old string not found",
+        ),
+        (
+            json!({ "pack_id": id, "patch": { "edits": [
+                { "file": "src/a.js", "old": "marker", "new": "x" }
+            ] } }),
+            "occurs 2 times",
+        ),
+        (
+            json!({ "pack_id": id, "patch": { "edits": [
+                { "file": "src/a.js", "old": "", "new": "x" }
+            ] } }),
+            "must not be empty",
+        ),
+    ];
+    for (args, expected) in invalid_cases {
+        let response = call_verify(&ctx, args);
+        assert_eq!(response["ok"], false, "{response}");
+        assert_eq!(response["next"], "fix", "{response}");
+        assert_eq!(response["applied"], false, "{response}");
+        let error = response["error"].as_str().unwrap_or("");
+        assert!(
+            error.contains(expected),
+            "expected {expected:?} in {error:?}"
+        );
+        assert_eq!(
+            pack_attempts(&ctx, id),
+            1,
+            "validation errors must not increment attempts: {response}"
+        );
+        assert!(
+            !log_path(&ctx, id, 2).exists(),
+            "validation errors must not run checks"
+        );
+    }
+
+    // A valid patch after validation errors is attempt 2 and succeeds.
+    let second = call_verify(
+        &ctx,
+        json!({ "pack_id": id, "patch": valid_patch, "apply_on_pass": false }),
+    );
+    assert_eq!(second["ok"], true, "{second}");
+    assert_eq!(second["attempt"], 2);
+    assert_eq!(pack_attempts(&ctx, id), 2);
+}
+
+#[test]
+fn verify_patch_failure_attempts_exhaust_and_return_compact_failure() {
+    let ctx = setup("exhaust");
+    write_file(&ctx.repo, "app.js", "x\n");
+    let id = "aaaa000000000003";
+    write_pack(
+        &ctx,
+        id,
+        vec![existing_entry("app.js", "x\n")],
+        json!([{
+            "name": "fails",
+            "command": "printf 'Error: boom happened\\n' >&2; exit 1",
+            "timeoutMs": 5000
+        }]),
+        Some(3),
+    );
+    let patch = json!({ "files": { "app.js": "y\n" } });
+
+    for attempt in 1..=2 {
+        let response = call_verify(
+            &ctx,
+            json!({ "pack_id": id, "patch": patch, "apply_on_pass": true }),
+        );
+        assert_eq!(response["ok"], false, "{response}");
+        assert_eq!(response["attempt"], attempt);
+        assert_eq!(response["next"], "fix");
+        assert!(response.get("exhausted").is_none());
+        assert_eq!(response["applied"], false);
+        let failure = response["checks"][0]["failure"].as_str().unwrap();
+        assert!(failure.contains("Error: boom happened"), "{failure}");
+        assert!(failure.chars().count() <= 240, "{failure}");
+        assert_eq!(response["checks"][0]["exitCode"], 1);
+        // Failed checks never write to the real workspace.
+        assert_eq!(fs::read_to_string(ctx.repo.join("app.js")).unwrap(), "x\n");
+        let log_text = fs::read_to_string(log_path(&ctx, id, attempt)).unwrap();
+        assert!(log_text.contains("--- stderr ---"), "{log_text}");
+        assert!(log_text.contains("Error: boom happened"), "{log_text}");
+    }
+
+    let third = call_verify(
+        &ctx,
+        json!({ "pack_id": id, "patch": patch, "apply_on_pass": true }),
+    );
+    assert_eq!(third["ok"], false, "{third}");
+    assert_eq!(third["attempt"], 3);
+    assert_eq!(third["exhausted"], true);
+    assert_eq!(third["next"], "exhausted");
+    assert_eq!(pack_attempts(&ctx, id), 3);
+    assert!(log_path(&ctx, id, 3).is_file());
+
+    // Calls after exhaustion return the last compact summary and run nothing.
+    let fourth = call_verify(
+        &ctx,
+        json!({ "pack_id": id, "patch": patch, "apply_on_pass": true }),
+    );
+    assert_eq!(fourth["ok"], false, "{fourth}");
+    assert_eq!(fourth["attempt"], 3);
+    assert_eq!(fourth["exhausted"], true);
+    assert_eq!(fourth["next"], "exhausted");
+    assert_eq!(fourth["checks"].as_array().unwrap().len(), 1);
+    assert!(!log_path(&ctx, id, 4).exists());
+    assert_eq!(fs::read_to_string(ctx.repo.join("app.js")).unwrap(), "x\n");
+    assert_eq!(pack_attempts(&ctx, id), 3);
+}
+
+#[test]
+fn verify_patch_enforces_timeouts_and_caps_failure_output() {
+    let ctx = setup("timeout");
+    write_file(&ctx.repo, "app.js", "x\n");
+    let id = "aaaa000000000004";
+    write_pack(
+        &ctx,
+        id,
+        vec![existing_entry("app.js", "x\n")],
+        json!([
+            { "name": "slow", "command": "sleep 5", "timeoutMs": 100 },
+            {
+                "name": "noisy",
+                "command": "i=0; while [ $i -lt 50 ]; do echo \"Error: noisy line $i aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"; i=$((i+1)); done; exit 2",
+                "timeoutMs": 5000
+            }
+        ]),
+        Some(3),
+    );
+    let started = Instant::now();
+    let response = call_verify(
+        &ctx,
+        json!({
+            "pack_id": id,
+            "patch": { "files": { "app.js": "y\n" } },
+            "apply_on_pass": false
+        }),
+    );
+    let elapsed = started.elapsed();
+    assert_eq!(response["ok"], false, "{response}");
+    assert_eq!(response["attempt"], 1);
+    assert_eq!(response["next"], "fix");
+    let checks = response["checks"].as_array().unwrap();
+    assert_eq!(checks.len(), 2);
+    assert_eq!(checks[0]["name"], "slow");
+    assert_eq!(checks[0]["ok"], false);
+    let slow_failure = checks[0]["failure"].as_str().unwrap();
+    assert!(
+        slow_failure.contains("timeout after 100ms"),
+        "{slow_failure}"
+    );
+    assert_eq!(checks[1]["name"], "noisy");
+    assert_eq!(checks[1]["ok"], false);
+    let noisy_failure = checks[1]["failure"].as_str().unwrap();
+    assert!(
+        noisy_failure.contains("Error: noisy line"),
+        "{noisy_failure}"
+    );
+    assert!(noisy_failure.chars().count() <= 240, "{noisy_failure}");
+    assert!(
+        elapsed.as_millis() < 4_000,
+        "timeout must kill the check quickly, took {elapsed:?}"
+    );
+    let log_text = fs::read_to_string(log_path(&ctx, id, 1)).unwrap();
+    assert!(log_text.contains("exit_code: timeout"), "{log_text}");
+    assert!(log_text.contains("=== check noisy ==="), "{log_text}");
+}
+
+#[test]
+fn verify_patch_uses_config_checks_and_respects_disabled_and_max_attempts() {
+    let ctx = setup("config");
+    let original = "original\n";
+    write_file(&ctx.repo, "app.js", original);
+    write_file(
+        &ctx.data_dir,
+        ".config.json",
+        r#"{"verify":{"checks":[{"name":"cfg-check","command":"grep -q configured app.js"}],"run_detected":false}}"#,
+    );
+    let id = "aaaa000000000005";
+    write_pack(
+        &ctx,
+        id,
+        vec![existing_entry("app.js", original)],
+        json!([]),
+        Some(3),
+    );
+    let patch = json!({ "files": { "app.js": "configured\n" } });
+    let first = call_verify(
+        &ctx,
+        json!({ "pack_id": id, "patch": patch, "apply_on_pass": false }),
+    );
+    assert_eq!(first["ok"], true, "{first}");
+    assert_eq!(first["checks"][0]["name"], "cfg-check");
+    assert_eq!(first["checks"][0]["ok"], true);
+    assert_eq!(first["attempt"], 1);
+    assert_eq!(first["changedFiles"], json!(["app.js"]));
+    assert_eq!(
+        fs::read_to_string(ctx.repo.join("app.js")).unwrap(),
+        original
+    );
+
+    // Disabled config returns a compact error without counting an attempt.
+    write_file(
+        &ctx.data_dir,
+        ".config.json",
+        r#"{"verify":{"enabled":false}}"#,
+    );
+    let disabled = call_verify(
+        &ctx,
+        json!({ "pack_id": id, "patch": patch, "apply_on_pass": false }),
+    );
+    assert_eq!(disabled["ok"], false, "{disabled}");
+    assert_eq!(disabled["error"], "verification disabled");
+    assert_eq!(disabled["attempt"], 1);
+    assert_eq!(disabled["next"], "fix");
+    assert_eq!(pack_attempts(&ctx, id), 1);
+    assert!(!log_path(&ctx, id, 2).exists());
+
+    // Pack without maxAttempts falls back to config verify.max_attempts.
+    write_file(
+        &ctx.data_dir,
+        ".config.json",
+        r#"{"verify":{"max_attempts":2,"run_detected":false,"checks":[{"name":"always-fail","command":"exit 3"}]}}"#,
+    );
+    let id2 = "aaaa000000000006";
+    write_pack(
+        &ctx,
+        id2,
+        vec![existing_entry("app.js", original)],
+        json!([]),
+        None,
+    );
+    let second = call_verify(
+        &ctx,
+        json!({ "pack_id": id2, "patch": patch, "apply_on_pass": false }),
+    );
+    assert_eq!(second["ok"], false, "{second}");
+    assert_eq!(second["maxAttempts"], 2);
+    assert_eq!(second["attempt"], 1);
+    assert_eq!(second["next"], "fix");
+    let third = call_verify(
+        &ctx,
+        json!({ "pack_id": id2, "patch": patch, "apply_on_pass": false }),
+    );
+    assert_eq!(third["ok"], false, "{third}");
+    assert_eq!(third["attempt"], 2);
+    assert_eq!(third["exhausted"], true);
+    assert_eq!(third["next"], "exhausted");
+    let fourth = call_verify(
+        &ctx,
+        json!({ "pack_id": id2, "patch": patch, "apply_on_pass": false }),
+    );
+    assert_eq!(fourth["exhausted"], true);
+    assert_eq!(fourth["attempt"], 2);
+    assert!(!log_path(&ctx, id2, 3).exists());
+}
+
+#[test]
+fn verify_patch_isolates_excluded_dirs_and_symlinks_top_level_node_modules() {
+    let ctx = setup("copy-excludes");
+    write_file(&ctx.repo, "app.js", "v1\n");
+    write_file(&ctx.repo, "node_modules/pkg/index.js", "x\n");
+    write_file(&ctx.repo, "vendor/lib.js", "x\n");
+    write_file(&ctx.repo, "target/out.bin", "x\n");
+    write_file(&ctx.repo, "dist/out.js", "x\n");
+    write_file(&ctx.repo, ".git/HEAD", "ref: refs/heads/master\n");
+    write_file(&ctx.repo, ".next/build.txt", "x\n");
+    write_file(&ctx.repo, ".trace-mcp/state.json", "{}\n");
+    let id = "aaaa000000000007";
+    write_pack(
+        &ctx,
+        id,
+        vec![existing_entry("app.js", "v1\n")],
+        json!([{
+            "name": "copy-layout",
+            "command": "[ -h node_modules ] && [ -h vendor ] && [ -h target ] && [ -h dist ] && [ ! -e .git ] && [ ! -e .next ] && [ ! -e .trace-mcp ]",
+            "timeoutMs": 5000
+        }]),
+        Some(3),
+    );
+    let response = call_verify(
+        &ctx,
+        json!({
+            "pack_id": id,
+            "patch": { "files": { "app.js": "v2\n" } },
+            "apply_on_pass": false
+        }),
+    );
+    assert_eq!(response["ok"], true, "{response}");
+    assert_eq!(response["checks"][0]["ok"], true);
+    assert_eq!(fs::read_to_string(ctx.repo.join("app.js")).unwrap(), "v1\n");
+}
+
+#[test]
+fn verify_patch_tool_is_in_minimal_and_standard_as_writing_tool() {
+    let ctx = setup("metadata");
+    let minimal = presets::preset_members("minimal").unwrap();
+    assert_eq!(minimal.len(), 10);
+    assert!(minimal.contains(&"verify_patch"));
+    assert!(!minimal.contains(&"register_edit"));
+    let standard = presets::preset_members("standard").unwrap();
+    assert!(standard.contains(&"verify_patch"));
+    assert!(presets::all_preset_tools().contains("verify_patch"));
+    assert_eq!(
+        annotations::annotations_for("verify_patch"),
+        annotations::file_writing()
+    );
+    assert_eq!(
+        annotations::annotations_for("verify_patch")["readOnlyHint"],
+        false
+    );
+    assert_eq!(
+        annotations::annotations_for("verify_patch")["idempotentHint"],
+        false
+    );
+    assert_eq!(
+        ctx.server
+            .registry()
+            .names()
+            .iter()
+            .filter(|name| **name == "verify_patch")
+            .count(),
+        1
+    );
+
+    let minimal_server = Server::with_options(
+        &ctx.repo,
+        ctx.tmp.root().join("index-minimal.db"),
+        ServerOptions::from_env().with_preset("minimal"),
+    )
+    .unwrap();
+    let response = minimal_server
+        .handle_message(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }))
+        .expect("tools/list response");
+    let tools = response["result"]["tools"].as_array().unwrap();
+    let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert!(names.contains(&"verify_patch"), "{names:?}");
+    assert!(!names.contains(&"register_edit"), "{names:?}");
+    let tool = tools
+        .iter()
+        .find(|t| t["name"] == "verify_patch")
+        .expect("verify_patch listed");
+    assert_eq!(tool["annotations"], annotations::file_writing());
+    assert_eq!(tool["inputSchema"]["required"], json!(["pack_id", "patch"]));
+    assert_eq!(tool["inputSchema"]["type"], "object");
+    assert_eq!(
+        tool["inputSchema"]["properties"]["patch"]["properties"]["files"]["additionalProperties"]
+            ["type"],
+        "string"
+    );
+    assert_eq!(
+        tool["inputSchema"]["properties"]["patch"]["properties"]["edits"]["items"]["required"],
+        json!(["file", "old", "new"])
+    );
+}
+
+#[test]
+fn verify_patch_validates_arguments_pack_id_and_pack_root() {
+    let ctx = setup("arg-validation");
+    write_file(&ctx.repo, "app.js", "x\n");
+    assert!(ctx
+        .server
+        .call_tool("verify_patch", json!({ "patch": {} }))
+        .is_err());
+    assert!(ctx
+        .server
+        .call_tool("verify_patch", json!({ "pack_id": "abc" }))
+        .is_err());
+    assert!(ctx
+        .server
+        .call_tool("verify_patch", json!({ "pack_id": "abc", "patch": "nope" }))
+        .is_err());
+    assert!(ctx
+        .server
+        .call_tool(
+            "verify_patch",
+            json!({ "pack_id": "abc", "patch": {}, "apply_on_pass": "yes" })
+        )
+        .is_err());
+
+    let bad_id = call_verify(&ctx, json!({ "pack_id": "../evil", "patch": {} }));
+    assert_eq!(bad_id["ok"], false, "{bad_id}");
+    assert_eq!(bad_id["error"], "invalid pack_id");
+    assert_eq!(bad_id["next"], "fix");
+
+    let id = "aaaa000000000008";
+    let pack_path = write_pack(
+        &ctx,
+        id,
+        vec![existing_entry("app.js", "x\n")],
+        json!([{ "name": "ok", "command": "true" }]),
+        Some(3),
+    );
+    let mut pack: Value = serde_json::from_str(&fs::read_to_string(&pack_path).unwrap()).unwrap();
+    pack["root"] = json!("/definitely/elsewhere");
+    fs::write(&pack_path, serde_json::to_string_pretty(&pack).unwrap()).unwrap();
+    let mismatch = call_verify(
+        &ctx,
+        json!({ "pack_id": id, "patch": { "files": { "app.js": "y\n" } } }),
+    );
+    assert_eq!(mismatch["ok"], false, "{mismatch}");
+    assert_eq!(mismatch["error"], "pack root mismatch");
+    assert_eq!(mismatch["attempt"], 0);
+    assert_eq!(pack_attempts(&ctx, id), 0);
+
+    let invalid_path = ctx.data_dir.join("task_packs").join("badpack.json");
+    fs::write(&invalid_path, "{not json").unwrap();
+    let invalid = call_verify(&ctx, json!({ "pack_id": "badpack", "patch": {} }));
+    assert_eq!(invalid["ok"], false, "{invalid}");
+    assert_eq!(invalid["error"], "invalid pack");
+}

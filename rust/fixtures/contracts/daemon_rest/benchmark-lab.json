@@ -38,7 +38,7 @@
                 "get_change_impact",
                 "get_project_map",
                 "get_task_context",
-                "register_edit",
+                "verify_patch",
                 "batch"
               ]
             },
@@ -62,6 +62,7 @@
                 "get_related_symbols",
                 "get_context_bundle",
                 "get_task_context",
+                "verify_patch",
                 "get_call_graph",
                 "get_tests_for",
                 "get_implementations",

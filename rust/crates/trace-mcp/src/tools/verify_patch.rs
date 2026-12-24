@@ -1,0 +1,1319 @@
+// Copyright (c) 2026 Nikolai Vysotskyi. MIT licensed; see LICENSE.
+
+//! `verify_patch` — delegated one-shot task workflow verifier.
+//!
+//! Loads a persisted task pack (`<data_dir>/task_packs/<packId>.json`), applies
+//! the model's patch in an isolated temporary copy of the working tree, runs
+//! the pack's (or configured/detected) checks with per-check timeouts, writes
+//! the full check log to `<data_dir>/verify_logs/<packId>/attempt-<n>.log`,
+//! and applies the same patch to the real workspace only when every check
+//! passes, `apply_on_pass` is true, and all pack pre-image sha256 digests still
+//! match. The real workspace is never touched during verification and failed
+//! attempts never write to it.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+
+use trace_config::config::{load_config, VerifyConfig};
+use trace_config::paths::Paths;
+use trace_core::{Result, TraceError};
+
+use crate::tools::{Tool, ToolContext};
+
+const VERIFY_PATCH_DESCRIPTION: &str = "Apply a patch in an isolated copy, run detected/configured checks, and return compact results. Optionally applies to the workspace only if all checks pass.";
+
+/// Hard ceiling for a single check (contract: default 60s, max 180s).
+const MAX_CHECK_TIMEOUT_MS: u64 = 180_000;
+/// Compact `failure` field cap (chars).
+const FAILURE_CHARS: usize = 240;
+/// How much raw output is scanned to choose failing lines (contract: 8 KiB).
+const FAILURE_SCAN_BYTES: u64 = 8 * 1024;
+/// Working-tree entries excluded from the isolated copy.
+const COPY_EXCLUDES: &[&str] = &[
+    ".git",
+    "node_modules",
+    "vendor",
+    "target",
+    "dist",
+    ".next",
+    ".trace-mcp",
+];
+/// Excluded top-level directories symlinked into the copy so checks can run.
+const TOP_LEVEL_LINKS: &[&str] = &["node_modules", "vendor", "target", "dist"];
+/// package.json scripts considered by conservative detection.
+const PACKAGE_SCRIPTS: &[&str] = &["test", "lint", "typecheck", "build", "check"];
+/// Substrings that identify a failing output line.
+const FAILING_HINTS: &[&str] = &[
+    "error",
+    "fail",
+    "panic",
+    "exception",
+    "assert",
+    "expected",
+    "unexpected",
+    "cannot find",
+    "not found",
+    "syntaxerror",
+    "referenceerror",
+    "typeerror",
+];
+
+static VERIFY_LOCK: Mutex<()> = Mutex::new(());
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+pub struct VerifyPatchTool;
+
+impl Tool for VerifyPatchTool {
+    fn name(&self) -> &'static str {
+        "verify_patch"
+    }
+
+    fn description(&self) -> &'static str {
+        VERIFY_PATCH_DESCRIPTION
+    }
+
+    fn input_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "pack_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Task pack id returned by get_task_context mode:pack"
+                },
+                "patch": {
+                    "type": "object",
+                    "properties": {
+                        "files": {
+                            "type": "object",
+                            "additionalProperties": {"type": "string"}
+                        },
+                        "edits": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "file": {"type": "string"},
+                                    "old": {"type": "string"},
+                                    "new": {"type": "string"}
+                                },
+                                "required": ["file", "old", "new"]
+                            }
+                        }
+                    }
+                },
+                "apply_on_pass": {
+                    "type": "boolean",
+                    "description": "Apply the patch to the real workspace only if all checks pass (default false)"
+                }
+            },
+            "required": ["pack_id", "patch"]
+        })
+    }
+
+    fn call(&self, ctx: &ToolContext, args: &Value) -> Result<Value> {
+        let args = match args {
+            Value::Object(map) => map,
+            _ => {
+                return Err(TraceError::InvalidInput(
+                    "arguments must be an object".to_string(),
+                ))
+            }
+        };
+        let pack_id = args
+            .get("pack_id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| TraceError::InvalidInput("pack_id is required".to_string()))?;
+        let patch = args
+            .get("patch")
+            .filter(|v| v.is_object())
+            .ok_or_else(|| TraceError::InvalidInput("patch must be an object".to_string()))?;
+        let apply_on_pass = match args.get("apply_on_pass") {
+            None | Some(Value::Null) => false,
+            Some(Value::Bool(value)) => *value,
+            Some(_) => {
+                return Err(TraceError::InvalidInput(
+                    "apply_on_pass must be a boolean".to_string(),
+                ))
+            }
+        };
+        let _guard = VERIFY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        run_verify_patch(ctx, pack_id, patch, apply_on_pass)
+    }
+}
+
+// ── Main flow ──────────────────────────────────────────────────────────────
+
+fn run_verify_patch(
+    ctx: &ToolContext,
+    pack_id: &str,
+    patch_value: &Value,
+    apply_on_pass: bool,
+) -> Result<Value> {
+    let vcfg = load_verify_config(&ctx.project_root);
+    if !is_safe_pack_id(pack_id) {
+        return Ok(error_response(
+            pack_id,
+            0,
+            vcfg.max_attempts,
+            "invalid pack_id",
+        ));
+    }
+
+    let data_dir = trace_core::data_dir();
+    let pack_path = data_dir.join("task_packs").join(format!("{pack_id}.json"));
+    let pack_text = match fs::read_to_string(&pack_path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            return Ok(error_response(
+                pack_id,
+                0,
+                vcfg.max_attempts,
+                "unknown pack",
+            ))
+        }
+        Err(err) => {
+            return Ok(error_response(
+                pack_id,
+                0,
+                vcfg.max_attempts,
+                &format!("cannot read pack: {err}"),
+            ))
+        }
+    };
+    let mut pack: Value = match serde_json::from_str::<Value>(&pack_text) {
+        Ok(value) if value.is_object() => value,
+        _ => {
+            return Ok(error_response(
+                pack_id,
+                0,
+                vcfg.max_attempts,
+                "invalid pack",
+            ))
+        }
+    };
+
+    let max_attempts = pack_max_attempts(&pack, &vcfg);
+    let attempt_key = pack_attempt_key(&pack);
+    let attempts = pack_attempts(&pack);
+
+    if !vcfg.enabled {
+        return Ok(error_response(
+            pack_id,
+            attempts,
+            max_attempts,
+            "verification disabled",
+        ));
+    }
+
+    if let Some(root) = pack.get("root").and_then(Value::as_str) {
+        let pack_root = trace_core::normalize_abs(Path::new(root));
+        if pack_root != ctx.project_root {
+            return Ok(error_response(
+                pack_id,
+                attempts,
+                max_attempts,
+                "pack root mismatch",
+            ));
+        }
+    }
+
+    let last_path = data_dir
+        .join("verify_logs")
+        .join(pack_id)
+        .join("last-result.json");
+    if attempts >= max_attempts {
+        let last = fs::read_to_string(&last_path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok());
+        let last_failed = last
+            .as_ref()
+            .map(|value| value.get("ok").and_then(Value::as_bool) != Some(true))
+            .unwrap_or(true);
+        if last_failed {
+            let mut payload = match last {
+                Some(Value::Object(map)) => map,
+                _ => {
+                    let mut map = Map::new();
+                    map.insert("ok".into(), Value::Bool(false));
+                    map.insert("checks".into(), json!([]));
+                    map.insert("changedFiles".into(), json!([]));
+                    map
+                }
+            };
+            payload.insert("ok".into(), Value::Bool(false));
+            payload.insert("packId".into(), Value::String(pack_id.to_string()));
+            payload.insert("attempt".into(), json!(attempts));
+            payload.insert("maxAttempts".into(), json!(max_attempts));
+            payload.insert("applied".into(), Value::Bool(false));
+            payload.insert("exhausted".into(), Value::Bool(true));
+            payload.insert("next".into(), json!("exhausted"));
+            return Ok(Value::Object(payload));
+        }
+    }
+
+    let parsed = match parse_patch(patch_value, &pack) {
+        Ok(parsed) => parsed,
+        Err(message) => {
+            return Ok(error_response(
+                pack_id,
+                attempts,
+                max_attempts,
+                &truncate_chars(&message, FAILURE_CHARS),
+            ))
+        }
+    };
+
+    let scratch = match ScratchDir::create(pack_id) {
+        Ok(scratch) => scratch,
+        Err(err) => {
+            return Ok(error_response(
+                pack_id,
+                attempts,
+                max_attempts,
+                &format!("cannot create temp dir: {err}"),
+            ))
+        }
+    };
+    if let Err(err) = copy_workspace(&ctx.project_root, &scratch.tree) {
+        return Ok(error_response(
+            pack_id,
+            attempts,
+            max_attempts,
+            &format!("copy failed: {err}"),
+        ));
+    }
+    if let Err(message) = apply_patch_in_copy(&scratch.tree, &parsed) {
+        return Ok(error_response(
+            pack_id,
+            attempts,
+            max_attempts,
+            &truncate_chars(&message, FAILURE_CHARS),
+        ));
+    }
+
+    let checks = match resolve_checks(&pack, &vcfg, &scratch.tree, &parsed.changed_files) {
+        Ok(checks) => checks,
+        Err(message) => {
+            return Ok(error_response(
+                pack_id,
+                attempts,
+                max_attempts,
+                &truncate_chars(&message, FAILURE_CHARS),
+            ))
+        }
+    };
+
+    let attempt = attempts + 1;
+    let log_dir = data_dir.join("verify_logs").join(pack_id);
+    if let Err(err) = fs::create_dir_all(&log_dir) {
+        return Ok(error_response(
+            pack_id,
+            attempts,
+            max_attempts,
+            &format!("cannot create log dir: {err}"),
+        ));
+    }
+    let log_path = log_dir.join(format!("attempt-{attempt}.log"));
+    let mut log = match File::create(&log_path) {
+        Ok(file) => file,
+        Err(err) => {
+            return Ok(error_response(
+                pack_id,
+                attempts,
+                max_attempts,
+                &format!("cannot create log: {err}"),
+            ))
+        }
+    };
+    let _ = writeln!(
+        log,
+        "packId: {pack_id}\nattempt: {attempt}/{max_attempts}\nchecks: {}",
+        checks.len()
+    );
+
+    let mut check_results: Vec<Value> = Vec::with_capacity(checks.len());
+    let mut all_ok = true;
+    for (index, check) in checks.iter().enumerate() {
+        let outcome = run_check(check, &scratch.tree, &scratch.io, attempt, index, &mut log);
+        if !outcome.ok {
+            all_ok = false;
+        }
+        check_results.push(outcome.to_json());
+    }
+
+    let mut result = Map::new();
+    result.insert("ok".into(), Value::Bool(all_ok));
+    result.insert("packId".into(), Value::String(pack_id.to_string()));
+    result.insert("attempt".into(), json!(attempt));
+    result.insert("maxAttempts".into(), json!(max_attempts));
+    result.insert("checks".into(), Value::Array(check_results));
+    result.insert("changedFiles".into(), json!(parsed.changed_files));
+    result.insert("applied".into(), Value::Bool(false));
+    result.insert(
+        "logRef".into(),
+        Value::String(log_path.to_string_lossy().into_owned()),
+    );
+
+    if all_ok {
+        if apply_on_pass {
+            match apply_to_workspace(ctx, &pack, &parsed) {
+                ApplyOutcome::Applied => {
+                    result.insert("applied".into(), Value::Bool(true));
+                    result.insert("next".into(), json!("done"));
+                }
+                ApplyOutcome::Stale => {
+                    result.insert("ok".into(), Value::Bool(false));
+                    result.insert("error".into(), json!("stale"));
+                    result.insert("next".into(), json!("fix"));
+                }
+                ApplyOutcome::Failed(message) => {
+                    result.insert("ok".into(), Value::Bool(false));
+                    result.insert(
+                        "error".into(),
+                        Value::String(truncate_chars(&message, FAILURE_CHARS)),
+                    );
+                    result.insert("next".into(), json!("fix"));
+                }
+            }
+        } else {
+            result.insert("next".into(), json!("apply"));
+        }
+    } else if attempt >= max_attempts {
+        result.insert("exhausted".into(), Value::Bool(true));
+        result.insert("next".into(), json!("exhausted"));
+    } else {
+        result.insert("next".into(), json!("fix"));
+    }
+
+    persist_attempt(&pack_path, &mut pack, &attempt_key, attempt);
+    if let Ok(text) = serde_json::to_string(&Value::Object(result.clone())) {
+        let _ = write_atomic(&last_path, text.as_bytes());
+    }
+
+    Ok(Value::Object(result))
+}
+
+fn load_verify_config(project_root: &Path) -> VerifyConfig {
+    let paths = Paths::resolve();
+    match load_config(&paths, Some(project_root)) {
+        Ok(config) => config.verify,
+        Err(_) => VerifyConfig::default(),
+    }
+}
+
+fn error_response(pack_id: &str, attempt: i64, max_attempts: i64, error: &str) -> Value {
+    json!({
+        "ok": false,
+        "packId": pack_id,
+        "attempt": attempt,
+        "maxAttempts": max_attempts,
+        "error": error,
+        "applied": false,
+        "next": "fix"
+    })
+}
+
+// ── Pack parsing ───────────────────────────────────────────────────────────
+
+fn is_safe_pack_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+fn pack_max_attempts(pack: &Value, config: &VerifyConfig) -> i64 {
+    for key in ["maxAttempts", "max_attempts"] {
+        if let Some(value) = pack.get(key).and_then(Value::as_i64) {
+            if value >= 1 {
+                return value;
+            }
+        }
+    }
+    config.max_attempts.max(1)
+}
+
+fn pack_attempt_key(pack: &Value) -> String {
+    for key in ["attempts", "attemptCount", "attempt_count"] {
+        if pack.get(key).and_then(Value::as_i64).is_some() {
+            return key.to_string();
+        }
+    }
+    "attempts".to_string()
+}
+
+fn pack_attempts(pack: &Value) -> i64 {
+    for key in ["attempts", "attemptCount", "attempt_count"] {
+        if let Some(value) = pack.get(key).and_then(Value::as_i64) {
+            return value.max(0);
+        }
+    }
+    0
+}
+
+fn persist_attempt(pack_path: &Path, pack: &mut Value, key: &str, attempt: i64) {
+    if let Some(map) = pack.as_object_mut() {
+        map.insert(key.to_string(), json!(attempt));
+    }
+    if let Ok(text) = serde_json::to_string_pretty(pack) {
+        let _ = write_atomic(pack_path, format!("{text}\n").as_bytes());
+    }
+}
+
+fn normalize_rel_path(raw: &str) -> Option<String> {
+    if raw.is_empty() || raw.contains('\0') || raw.contains('\\') || raw.starts_with('/') {
+        return None;
+    }
+    let mut parts = Vec::new();
+    for segment in raw.split('/') {
+        if segment.is_empty() || segment == "." || segment == ".." {
+            return None;
+        }
+        parts.push(segment);
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    Some(parts.join("/"))
+}
+
+fn pack_allowed_paths(pack: &Value) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for key in ["allowedPaths", "allowed_paths"] {
+        if let Some(items) = pack.get(key).and_then(Value::as_array) {
+            for item in items {
+                if let Some(path) = item.as_str() {
+                    if let Some(normalized) = normalize_rel_path(path) {
+                        out.insert(normalized);
+                    }
+                }
+            }
+        }
+    }
+    match pack.get("files") {
+        Some(Value::Array(items)) => {
+            for item in items {
+                if let Some(path) = item.get("path").and_then(Value::as_str) {
+                    if let Some(normalized) = normalize_rel_path(path) {
+                        out.insert(normalized);
+                    }
+                }
+            }
+        }
+        Some(Value::Object(map)) => {
+            for path in map.keys() {
+                if let Some(normalized) = normalize_rel_path(path) {
+                    out.insert(normalized);
+                }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+fn pack_preimages(pack: &Value) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut push = |path: &str, status: Option<&str>, sha: Option<&str>| {
+        if status == Some("new") {
+            return;
+        }
+        let Some(sha) = sha.filter(|value| !value.is_empty()) else {
+            return;
+        };
+        let Some(normalized) = normalize_rel_path(path) else {
+            return;
+        };
+        out.push((normalized, sha.to_string()));
+    };
+    match pack.get("files") {
+        Some(Value::Array(items)) => {
+            for item in items {
+                let path = item.get("path").and_then(Value::as_str);
+                let status = item.get("status").and_then(Value::as_str);
+                let sha = item
+                    .get("sha256")
+                    .or_else(|| item.get("sha_256"))
+                    .and_then(Value::as_str);
+                if let Some(path) = path {
+                    push(path, status, sha);
+                }
+            }
+        }
+        Some(Value::Object(map)) => {
+            for (path, entry) in map {
+                let status = entry.get("status").and_then(Value::as_str);
+                let sha = entry
+                    .get("sha256")
+                    .or_else(|| entry.get("sha_256"))
+                    .and_then(Value::as_str);
+                push(path, status, sha);
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+// ── Patch parsing + validation ─────────────────────────────────────────────
+
+struct EditOp {
+    file: String,
+    old: String,
+    new: String,
+}
+
+struct ParsedPatch {
+    files: BTreeMap<String, String>,
+    edits: Vec<EditOp>,
+    changed_files: Vec<String>,
+}
+
+fn validate_patch_path(
+    raw: &str,
+    allowed: &BTreeSet<String>,
+) -> std::result::Result<String, String> {
+    let normalized = normalize_rel_path(raw).ok_or_else(|| format!("invalid path: {raw}"))?;
+    if normalized != raw {
+        return Err(format!("invalid path: {raw}"));
+    }
+    if !allowed.contains(&normalized) {
+        return Err(format!("path not allowed: {raw}"));
+    }
+    Ok(normalized)
+}
+
+fn parse_patch(value: &Value, pack: &Value) -> std::result::Result<ParsedPatch, String> {
+    let obj = value
+        .as_object()
+        .ok_or_else(|| "patch must be an object".to_string())?;
+    let allowed = pack_allowed_paths(pack);
+
+    let mut files = BTreeMap::new();
+    if let Some(files_value) = obj.get("files") {
+        match files_value {
+            Value::Null => {}
+            Value::Object(map) => {
+                for (raw_path, content) in map {
+                    let path = validate_patch_path(raw_path, &allowed)?;
+                    let Some(text) = content.as_str() else {
+                        return Err(format!("patch.files.{raw_path} must be a string"));
+                    };
+                    files.insert(path, text.to_string());
+                }
+            }
+            _ => return Err("patch.files must be an object".to_string()),
+        }
+    }
+
+    let mut edits = Vec::new();
+    if let Some(edits_value) = obj.get("edits") {
+        match edits_value {
+            Value::Null => {}
+            Value::Array(items) => {
+                for (index, item) in items.iter().enumerate() {
+                    let Some(edit) = item.as_object() else {
+                        return Err(format!("patch.edits.{index} must be an object"));
+                    };
+                    let raw_file = edit
+                        .get("file")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| format!("patch.edits.{index}.file must be a string"))?;
+                    let old = edit
+                        .get("old")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| format!("patch.edits.{index}.old must be a string"))?;
+                    let new = edit
+                        .get("new")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| format!("patch.edits.{index}.new must be a string"))?;
+                    if old.is_empty() {
+                        return Err(format!("patch.edits.{index}.old must not be empty"));
+                    }
+                    let file = validate_patch_path(raw_file, &allowed)?;
+                    edits.push(EditOp {
+                        file,
+                        old: old.to_string(),
+                        new: new.to_string(),
+                    });
+                }
+            }
+            _ => return Err("patch.edits must be an array".to_string()),
+        }
+    }
+
+    let mut changed: BTreeSet<String> = files.keys().cloned().collect();
+    for edit in &edits {
+        changed.insert(edit.file.clone());
+    }
+    Ok(ParsedPatch {
+        files,
+        edits,
+        changed_files: changed.into_iter().collect(),
+    })
+}
+
+// ── Isolated working-tree copy ─────────────────────────────────────────────
+
+struct ScratchDir {
+    root: PathBuf,
+    tree: PathBuf,
+    io: PathBuf,
+}
+
+impl ScratchDir {
+    fn create(pack_id: &str) -> io::Result<Self> {
+        let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let root = std::env::temp_dir().join(format!(
+            "trace-mcp-verify-{}-{}-{counter}-{nanos}",
+            std::process::id(),
+            pack_id
+        ));
+        let tree = root.join("tree");
+        let io = root.join("io");
+        fs::create_dir_all(&tree)?;
+        fs::create_dir_all(&io)?;
+        Ok(Self { root, tree, io })
+    }
+}
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+fn copy_workspace(src: &Path, dst: &Path) -> io::Result<()> {
+    copy_dir_contents(src, dst)?;
+    #[cfg(unix)]
+    for name in TOP_LEVEL_LINKS {
+        let link = dst.join(name);
+        let target = src.join(name);
+        if target.exists() && !link.exists() {
+            let _ = std::os::unix::fs::symlink(&target, &link);
+        }
+    }
+    Ok(())
+}
+
+fn copy_dir_contents(src: &Path, dst: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        let name = entry.file_name();
+        let name_text = name.to_string_lossy();
+        if !file_type.is_file()
+            && COPY_EXCLUDES
+                .iter()
+                .any(|excluded| *excluded == name_text.as_ref())
+        {
+            continue;
+        }
+        let src_path = entry.path();
+        let dst_path = dst.join(&name);
+        if file_type.is_dir() {
+            let _ = fs::create_dir_all(&dst_path);
+            copy_dir_contents(&src_path, &dst_path)?;
+        } else if file_type.is_symlink() {
+            #[cfg(unix)]
+            {
+                if let Ok(target) = fs::read_link(&src_path) {
+                    let resolved = if target.is_absolute() {
+                        target
+                    } else {
+                        src_path
+                            .parent()
+                            .map(|parent| parent.join(&target))
+                            .unwrap_or(target)
+                    };
+                    let _ = std::os::unix::fs::symlink(resolved, &dst_path);
+                }
+            }
+        } else if file_type.is_file() {
+            fs::copy(&src_path, &dst_path)?;
+        }
+    }
+    Ok(())
+}
+
+fn apply_patch_in_copy(tree: &Path, patch: &ParsedPatch) -> std::result::Result<(), String> {
+    for (path, content) in &patch.files {
+        let abs = tree.join(path);
+        write_atomic(&abs, content.as_bytes())
+            .map_err(|err| format!("write failed for {path}: {err}"))?;
+    }
+    for edit in &patch.edits {
+        let abs = tree.join(&edit.file);
+        let current =
+            fs::read_to_string(&abs).map_err(|_| format!("file not found: {}", edit.file))?;
+        let count = current.matches(&edit.old).count();
+        if count == 0 {
+            return Err(format!(
+                "edit failed for {}: old string not found",
+                edit.file
+            ));
+        }
+        if count > 1 {
+            return Err(format!(
+                "edit failed for {}: old string occurs {count} times",
+                edit.file
+            ));
+        }
+        let updated = current.replacen(&edit.old, &edit.new, 1);
+        write_atomic(&abs, updated.as_bytes())
+            .map_err(|err| format!("write failed for {}: {err}", edit.file))?;
+    }
+    Ok(())
+}
+
+// ── Check resolution + execution ───────────────────────────────────────────
+
+enum CheckCommand {
+    Args(Vec<String>),
+    Shell(String),
+}
+
+struct CheckDef {
+    name: String,
+    command: CheckCommand,
+    timeout_ms: u64,
+}
+
+impl CheckDef {
+    fn display(&self) -> String {
+        match &self.command {
+            CheckCommand::Args(args) => args.join(" "),
+            CheckCommand::Shell(script) => script.clone(),
+        }
+    }
+}
+
+struct CheckOutcome {
+    name: String,
+    ok: bool,
+    exit_code: Option<i32>,
+    failure: Option<String>,
+}
+
+impl CheckOutcome {
+    fn to_json(&self) -> Value {
+        let mut map = Map::new();
+        map.insert("name".into(), Value::String(self.name.clone()));
+        map.insert("ok".into(), Value::Bool(self.ok));
+        map.insert(
+            "exitCode".into(),
+            self.exit_code.map(Value::from).unwrap_or(Value::Null),
+        );
+        if let Some(failure) = &self.failure {
+            map.insert("failure".into(), Value::String(failure.clone()));
+        }
+        Value::Object(map)
+    }
+}
+
+fn clamp_timeout(ms: u64) -> u64 {
+    ms.clamp(1, MAX_CHECK_TIMEOUT_MS)
+}
+
+fn parse_pack_command(value: Option<&Value>) -> Option<CheckCommand> {
+    match value? {
+        Value::Array(args) => {
+            let mut out = Vec::with_capacity(args.len());
+            for arg in args {
+                out.push(arg.as_str()?.to_string());
+            }
+            if out.is_empty() || out[0].is_empty() {
+                None
+            } else {
+                Some(CheckCommand::Args(out))
+            }
+        }
+        Value::String(script) if !script.trim().is_empty() => {
+            Some(CheckCommand::Shell(script.clone()))
+        }
+        _ => None,
+    }
+}
+
+fn resolve_checks(
+    pack: &Value,
+    vcfg: &VerifyConfig,
+    tree: &Path,
+    changed: &[String],
+) -> std::result::Result<Vec<CheckDef>, String> {
+    let default_timeout = clamp_timeout(vcfg.timeout_ms.max(1) as u64);
+    if let Some(items) = pack.get("checks").and_then(Value::as_array) {
+        if !items.is_empty() {
+            let mut out = Vec::with_capacity(items.len());
+            for (index, item) in items.iter().enumerate() {
+                let obj = item
+                    .as_object()
+                    .ok_or_else(|| format!("invalid check at index {index}"))?;
+                let name = obj
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .filter(|name| !name.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| format!("check-{}", index + 1));
+                let command = parse_pack_command(obj.get("command"))
+                    .ok_or_else(|| format!("invalid check command at index {index}"))?;
+                let timeout_ms = obj
+                    .get("timeoutMs")
+                    .or_else(|| obj.get("timeout_ms"))
+                    .and_then(Value::as_u64)
+                    .map(clamp_timeout)
+                    .unwrap_or(default_timeout);
+                out.push(CheckDef {
+                    name,
+                    command,
+                    timeout_ms,
+                });
+            }
+            return Ok(out);
+        }
+    }
+
+    let mut out: Vec<CheckDef> = vcfg
+        .checks
+        .iter()
+        .map(|check| CheckDef {
+            name: check.name.clone(),
+            command: CheckCommand::Shell(check.command.clone()),
+            timeout_ms: check
+                .timeout_ms
+                .map(clamp_timeout)
+                .unwrap_or(default_timeout),
+        })
+        .collect();
+    if vcfg.run_detected {
+        for detected in detect_checks(tree, changed, default_timeout) {
+            if !out.iter().any(|check| check.name == detected.name) {
+                out.push(detected);
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn detect_checks(tree: &Path, changed: &[String], default_timeout_ms: u64) -> Vec<CheckDef> {
+    let mut out = Vec::new();
+    let mut seen = BTreeSet::new();
+    for path in changed {
+        let ext = Path::new(path)
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .unwrap_or("");
+        let (name, args) = match ext {
+            "js" | "cjs" | "mjs" => (
+                format!("node-check-{path}"),
+                vec!["node".to_string(), "--check".to_string(), path.clone()],
+            ),
+            "php" => (
+                format!("php-lint-{path}"),
+                vec!["php".to_string(), "-l".to_string(), path.clone()],
+            ),
+            "py" => (
+                format!("python-compile-{path}"),
+                vec![
+                    "python3".to_string(),
+                    "-m".to_string(),
+                    "py_compile".to_string(),
+                    path.clone(),
+                ],
+            ),
+            _ => continue,
+        };
+        if seen.insert(name.clone()) {
+            out.push(CheckDef {
+                name,
+                command: CheckCommand::Args(args),
+                timeout_ms: default_timeout_ms,
+            });
+        }
+    }
+
+    if tree.join("node_modules").exists() {
+        if let Ok(text) = fs::read_to_string(tree.join("package.json")) {
+            if let Ok(package) = serde_json::from_str::<Value>(&text) {
+                if let Some(scripts) = package.get("scripts").and_then(Value::as_object) {
+                    let pm = detect_package_manager(tree);
+                    for script in PACKAGE_SCRIPTS {
+                        let configured = scripts
+                            .get(*script)
+                            .and_then(Value::as_str)
+                            .map(|value| !value.trim().is_empty())
+                            .unwrap_or(false);
+                        if !configured {
+                            continue;
+                        }
+                        let name = format!("{pm}-{script}");
+                        if seen.insert(name.clone()) {
+                            out.push(CheckDef {
+                                name,
+                                command: CheckCommand::Shell(format!("{pm} run {script}")),
+                                timeout_ms: default_timeout_ms,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn detect_package_manager(tree: &Path) -> &'static str {
+    if tree.join("pnpm-lock.yaml").exists() {
+        "pnpm"
+    } else if tree.join("yarn.lock").exists() {
+        "yarn"
+    } else if tree.join("bun.lock").exists() || tree.join("bun.lockb").exists() {
+        "bun"
+    } else {
+        "npm"
+    }
+}
+
+fn run_check(
+    check: &CheckDef,
+    tree: &Path,
+    io_dir: &Path,
+    attempt: i64,
+    index: usize,
+    log: &mut File,
+) -> CheckOutcome {
+    let _ = writeln!(
+        log,
+        "\n=== check {} ===\ncommand: {}\ntimeout_ms: {}",
+        check.name,
+        check.display(),
+        check.timeout_ms
+    );
+    let out_path = io_dir.join(format!("a{attempt}-{index}.out"));
+    let err_path = io_dir.join(format!("a{attempt}-{index}.err"));
+
+    let prepare = |path: &Path| -> io::Result<File> { File::create(path) };
+    let (out_file, err_file) = match (prepare(&out_path), prepare(&err_path)) {
+        (Ok(out_file), Ok(err_file)) => (out_file, err_file),
+        (Err(err), _) | (_, Err(err)) => {
+            let failure = truncate_chars(&format!("failed to prepare check: {err}"), FAILURE_CHARS);
+            let _ = writeln!(log, "error: {failure}");
+            return CheckOutcome {
+                name: check.name.clone(),
+                ok: false,
+                exit_code: None,
+                failure: Some(failure),
+            };
+        }
+    };
+
+    let mut cmd = match &check.command {
+        CheckCommand::Args(args) => {
+            let mut cmd = Command::new(&args[0]);
+            cmd.args(&args[1..]);
+            cmd
+        }
+        CheckCommand::Shell(script) => {
+            #[cfg(unix)]
+            {
+                let mut cmd = Command::new("sh");
+                cmd.arg("-c").arg(script);
+                cmd
+            }
+            #[cfg(not(unix))]
+            {
+                let mut cmd = Command::new("cmd");
+                cmd.arg("/C").arg(script);
+                cmd
+            }
+        }
+    };
+    cmd.current_dir(tree)
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(out_file))
+        .stderr(Stdio::from(err_file));
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+
+    let start = Instant::now();
+    let mut child = match cmd.spawn() {
+        Ok(child) => child,
+        Err(err) => {
+            let failure = truncate_chars(&format!("failed to start: {err}"), FAILURE_CHARS);
+            let _ = writeln!(log, "error: {failure}");
+            return CheckOutcome {
+                name: check.name.clone(),
+                ok: false,
+                exit_code: None,
+                failure: Some(failure),
+            };
+        }
+    };
+
+    let timeout = Duration::from_millis(check.timeout_ms);
+    let mut timed_out = false;
+    let mut wait_error: Option<String> = None;
+    let exit_code: Option<i32> = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status.code(),
+            Ok(None) => {
+                if start.elapsed() >= timeout {
+                    timed_out = true;
+                    #[cfg(unix)]
+                    unsafe {
+                        libc::kill(-(child.id() as i32), libc::SIGKILL);
+                    }
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break None;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(err) => {
+                wait_error = Some(err.to_string());
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+        }
+    };
+    let duration_ms = start.elapsed().as_millis() as u64;
+
+    let status_label = if timed_out {
+        "timeout".to_string()
+    } else if let Some(code) = exit_code {
+        code.to_string()
+    } else {
+        "signal".to_string()
+    };
+    let _ = writeln!(
+        log,
+        "exit_code: {status_label}\nduration_ms: {duration_ms}\n--- stdout ---"
+    );
+    append_file(log, &out_path);
+    let _ = writeln!(log, "\n--- stderr ---");
+    append_file(log, &err_path);
+
+    let ok = !timed_out && wait_error.is_none() && exit_code == Some(0);
+    let failure = if ok {
+        None
+    } else if timed_out {
+        let base = format!("timeout after {}ms", check.timeout_ms);
+        let stderr = read_prefix(&err_path, FAILURE_SCAN_BYTES);
+        let stdout = read_prefix(&out_path, FAILURE_SCAN_BYTES);
+        let line = failing_lines(&stderr, &stdout);
+        let message = if line.is_empty() {
+            base
+        } else {
+            format!("{base}: {line}")
+        };
+        Some(truncate_chars(&message, FAILURE_CHARS))
+    } else if let Some(err) = wait_error {
+        Some(truncate_chars(
+            &format!("check failed: {err}"),
+            FAILURE_CHARS,
+        ))
+    } else {
+        let stderr = read_prefix(&err_path, FAILURE_SCAN_BYTES);
+        let stdout = read_prefix(&out_path, FAILURE_SCAN_BYTES);
+        let lines = failing_lines(&stderr, &stdout);
+        let message = if lines.is_empty() {
+            match exit_code {
+                Some(code) => format!("exit code {code}"),
+                None => "check terminated by signal".to_string(),
+            }
+        } else {
+            lines
+        };
+        Some(truncate_chars(&message, FAILURE_CHARS))
+    };
+
+    CheckOutcome {
+        name: check.name.clone(),
+        ok,
+        exit_code,
+        failure,
+    }
+}
+
+fn append_file(log: &mut File, path: &Path) {
+    if let Ok(mut raw) = File::open(path) {
+        let _ = io::copy(&mut raw, log);
+    }
+}
+
+fn read_prefix(path: &Path, max_bytes: u64) -> String {
+    let Ok(file) = File::open(path) else {
+        return String::new();
+    };
+    let mut bytes = Vec::new();
+    let _ = file.take(max_bytes).read_to_end(&mut bytes);
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+fn failing_lines(stderr: &str, stdout: &str) -> String {
+    let mut picked: Vec<String> = Vec::new();
+    for text in [stderr, stdout] {
+        for raw in text.lines() {
+            let line = raw.trim();
+            if line.is_empty() {
+                continue;
+            }
+            let lower = line.to_ascii_lowercase();
+            if FAILING_HINTS.iter().any(|hint| lower.contains(hint)) {
+                picked.push(line.to_string());
+                if picked.len() >= 4 {
+                    break;
+                }
+            }
+        }
+        if !picked.is_empty() {
+            break;
+        }
+    }
+    if picked.is_empty() {
+        for text in [stderr, stdout] {
+            if let Some(line) = text.lines().map(str::trim).find(|line| !line.is_empty()) {
+                picked.push(line.to_string());
+                break;
+            }
+        }
+    }
+    picked.join("\n")
+}
+
+fn truncate_chars(value: &str, max: usize) -> String {
+    if value.chars().count() <= max {
+        value.to_string()
+    } else {
+        value.chars().take(max).collect()
+    }
+}
+
+// ── Workspace apply after pass ─────────────────────────────────────────────
+
+enum ApplyOutcome {
+    Applied,
+    Stale,
+    Failed(String),
+}
+
+fn apply_to_workspace(ctx: &ToolContext, pack: &Value, patch: &ParsedPatch) -> ApplyOutcome {
+    for (path, sha) in pack_preimages(pack) {
+        let abs = ctx.project_root.join(&path);
+        let bytes = match fs::read(&abs) {
+            Ok(bytes) => bytes,
+            Err(_) => return ApplyOutcome::Stale,
+        };
+        if !sha256_hex(&bytes).eq_ignore_ascii_case(&sha) {
+            return ApplyOutcome::Stale;
+        }
+    }
+
+    let mut final_contents: BTreeMap<String, String> = patch
+        .files
+        .iter()
+        .map(|(path, content)| (path.clone(), content.clone()))
+        .collect();
+    for edit in &patch.edits {
+        let current = match final_contents.get(&edit.file) {
+            Some(content) => content.clone(),
+            None => match fs::read_to_string(ctx.project_root.join(&edit.file)) {
+                Ok(content) => content,
+                Err(_) => return ApplyOutcome::Failed(format!("apply failed for {}", edit.file)),
+            },
+        };
+        let count = current.matches(&edit.old).count();
+        if count != 1 {
+            return ApplyOutcome::Failed(format!("apply conflict for {}", edit.file));
+        }
+        final_contents.insert(edit.file.clone(), current.replacen(&edit.old, &edit.new, 1));
+    }
+
+    for (path, content) in &final_contents {
+        let abs = ctx.project_root.join(path);
+        if let Err(err) = write_atomic(&abs, content.as_bytes()) {
+            return ApplyOutcome::Failed(format!("apply failed for {path}: {err}"));
+        }
+    }
+    ApplyOutcome::Applied
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let digest = Sha256::digest(bytes);
+    let mut out = String::with_capacity(64);
+    for byte in digest {
+        out.push(HEX[(byte >> 4) as usize] as char);
+        out.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    out
+}
+
+fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let name = path
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("file");
+    let tmp = path.with_file_name(format!(".{name}.tmp-{}-{counter}", std::process::id()));
+    fs::write(&tmp, bytes)?;
+    match fs::rename(&tmp, path) {
+        Ok(()) => Ok(()),
+        Err(err) => {
+            let _ = fs::remove_file(&tmp);
+            Err(err)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn relative_path_validation_rejects_escapes() {
+        assert_eq!(normalize_rel_path("src/a.js").as_deref(), Some("src/a.js"));
+        assert!(normalize_rel_path("../x").is_none());
+        assert!(normalize_rel_path("/abs/x").is_none());
+        assert!(normalize_rel_path("./x").is_none());
+        assert!(normalize_rel_path("a//b").is_none());
+        assert!(normalize_rel_path("").is_none());
+        assert!(normalize_rel_path("a\\b").is_none());
+    }
+
+    #[test]
+    fn failure_lines_and_truncation_stay_compact() {
+        let lines = failing_lines("info\nError: bad value\nhelp\n", "ok\nError: second\n");
+        assert!(lines.contains("Error: bad value"), "{lines}");
+        assert!(!lines.contains("info"), "{lines}");
+        assert!(!lines.contains("second"), "{lines}");
+        assert_eq!(failing_lines("plain line\n", ""), "plain line");
+        let long = "x".repeat(500);
+        assert_eq!(truncate_chars(&long, 240).chars().count(), 240);
+        assert_eq!(clamp_timeout(0), 1);
+        assert_eq!(clamp_timeout(1_000_000), 180_000);
+    }
+}

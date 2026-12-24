@@ -84,6 +84,36 @@ const DEEP_EXCLUDE_DIRS: &[&str] = &[
     "WebKitCache",
 ];
 
+/// One configured verification check (`verify.checks[]`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifyCheckConfig {
+    pub name: String,
+    pub command: String,
+    pub timeout_ms: Option<u64>,
+}
+
+/// Verification workflow settings (`verify` config section).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifyConfig {
+    pub enabled: bool,
+    pub max_attempts: i64,
+    pub run_detected: bool,
+    pub timeout_ms: i64,
+    pub checks: Vec<VerifyCheckConfig>,
+}
+
+impl Default for VerifyConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_attempts: 3,
+            run_detected: true,
+            timeout_ms: 60_000,
+            checks: Vec::new(),
+        }
+    }
+}
+
 /// Resolved project configuration (merged + validated + normalized).
 #[derive(Debug, Clone)]
 #[allow(dead_code)]
@@ -107,6 +137,7 @@ pub struct Config {
     pub client_profile: Option<String>,
     pub watch_enabled: bool,
     pub watch_debounce_ms: i64,
+    pub verify: VerifyConfig,
     pub raw: Map<String, Value>,
 }
 
@@ -131,6 +162,7 @@ impl Default for Config {
             client_profile: None,
             watch_enabled: true,
             watch_debounce_ms: 2000,
+            verify: VerifyConfig::default(),
             raw: Map::new(),
         }
     }
@@ -290,6 +322,30 @@ fn validate_one_of(
     }
 }
 
+fn validate_int_range(
+    map: &Map<String, Value>,
+    key: &str,
+    min: i64,
+    max: i64,
+    errors: &mut Vec<String>,
+) {
+    let Some(v) = map.get(key) else { return };
+    match v {
+        Value::Number(n) => {
+            let Some(i) = n.as_i64() else {
+                errors.push(format!("{key}: Expected integer, received number"));
+                return;
+            };
+            if !(min..=max).contains(&i) {
+                errors.push(format!(
+                    "{key}: Number must be between {min} and {max}, received {i}"
+                ));
+            }
+        }
+        other => errors.push(err_type(key, "integer", other)),
+    }
+}
+
 fn validate_object(
     map: &Map<String, Value>,
     key: &str,
@@ -437,6 +493,69 @@ fn validate_raw_config(map: &Map<String, Value>) -> Result<(), Vec<String>> {
             &["trace", "debug", "info", "warn", "error", "fatal"],
             &mut errors,
         );
+    }
+
+    if let Some(verify) = validate_object(map, "verify", &mut errors) {
+        validate_bool(&verify, "enabled", &mut errors);
+        validate_bool(&verify, "run_detected", &mut errors);
+        validate_int_range(&verify, "max_attempts", 1, 10, &mut errors);
+        validate_int_range(&verify, "timeout_ms", 1000, 600_000, &mut errors);
+        if let Some(checks) = verify.get("checks") {
+            match checks {
+                Value::Array(items) => {
+                    for (i, item) in items.iter().enumerate() {
+                        match item {
+                            Value::Object(check) => {
+                                let prefix = format!("verify.checks.{i}");
+                                match check.get("name") {
+                                    Some(Value::String(_)) => {}
+                                    Some(other) => errors.push(err_type(
+                                        &format!("{prefix}.name"),
+                                        "string",
+                                        other,
+                                    )),
+                                    None => errors.push(format!("{prefix}.name: Required")),
+                                }
+                                match check.get("command") {
+                                    Some(Value::String(_)) => {}
+                                    Some(other) => errors.push(err_type(
+                                        &format!("{prefix}.command"),
+                                        "string",
+                                        other,
+                                    )),
+                                    None => errors.push(format!("{prefix}.command: Required")),
+                                }
+                                if let Some(v) = check.get("timeout_ms") {
+                                    if !v.is_number() {
+                                        errors.push(err_type(
+                                            &format!("{prefix}.timeout_ms"),
+                                            "integer",
+                                            v,
+                                        ));
+                                    } else if let Some(n) = v.as_i64() {
+                                        if !(1000..=600_000).contains(&n) {
+                                            errors.push(format!(
+                                                "{prefix}.timeout_ms: Number must be between 1000 and 600000, received {n}"
+                                            ));
+                                        }
+                                    } else {
+                                        errors.push(format!(
+                                            "{prefix}.timeout_ms: Expected integer, received number"
+                                        ));
+                                    }
+                                }
+                            }
+                            other => errors.push(err_type(
+                                &format!("verify.checks.{i}"),
+                                "object",
+                                other,
+                            )),
+                        }
+                    }
+                }
+                other => errors.push(err_type("verify.checks", "array", other)),
+            }
+        }
     }
 
     for section in [
@@ -656,6 +775,49 @@ pub fn load_config(paths: &Paths, search_from: Option<&Path>) -> Result<Config, 
         if let Some(ms) = watch.get("debounceMs").and_then(Value::as_i64) {
             config.watch_debounce_ms = ms;
         }
+    }
+
+    if let Some(Value::Object(verify)) = merged.get("verify") {
+        let mut resolved = VerifyConfig {
+            enabled: verify
+                .get("enabled")
+                .and_then(Value::as_bool)
+                .unwrap_or(true),
+            run_detected: verify
+                .get("run_detected")
+                .and_then(Value::as_bool)
+                .unwrap_or(true),
+            max_attempts: verify
+                .get("max_attempts")
+                .and_then(Value::as_i64)
+                .map(|n| n.clamp(1, 10))
+                .unwrap_or(3),
+            timeout_ms: verify
+                .get("timeout_ms")
+                .and_then(Value::as_i64)
+                .map(|n| n.clamp(1000, 600_000))
+                .unwrap_or(60_000),
+            ..VerifyConfig::default()
+        };
+        if let Some(checks) = verify.get("checks").and_then(Value::as_array) {
+            for check in checks {
+                let Some(name) = check.get("name").and_then(Value::as_str) else {
+                    continue;
+                };
+                let Some(command) = check.get("command").and_then(Value::as_str) else {
+                    continue;
+                };
+                resolved.checks.push(VerifyCheckConfig {
+                    name: name.to_string(),
+                    command: command.to_string(),
+                    timeout_ms: check
+                        .get("timeout_ms")
+                        .and_then(Value::as_u64)
+                        .or_else(|| check.get("timeoutMs").and_then(Value::as_u64)),
+                });
+            }
+        }
+        config.verify = resolved;
     }
 
     normalize_excludes(&mut config.exclude);
@@ -1655,6 +1817,29 @@ fn section_schema(name: &str) -> Option<Schema> {
                 Schema::bounded(Some((0.0, true)), Some((500.0, false))),
             ),
         ]),
+        "verify" => obj(vec![
+            ("enabled", Schema::Bool),
+            (
+                "max_attempts",
+                Schema::int(Some((1.0, false)), Some((10.0, false))),
+            ),
+            ("run_detected", Schema::Bool),
+            (
+                "timeout_ms",
+                Schema::int(Some((1000.0, false)), Some((600_000.0, false))),
+            ),
+            (
+                "checks",
+                arr(obj(vec![
+                    ("name", req(Schema::Str)),
+                    ("command", req(Schema::Str)),
+                    (
+                        "timeout_ms",
+                        Schema::int(Some((1000.0, false)), Some((600_000.0, false))),
+                    ),
+                ])),
+            ),
+        ]),
         "watch" => obj(vec![
             ("enabled", Schema::Bool),
             (
@@ -1686,6 +1871,7 @@ const SECTION_ORDER: &[&str] = &[
     "auto_register",
     "frameworks",
     "logging",
+    "verify",
     "watch",
 ];
 
@@ -1875,5 +2061,132 @@ mod tests {
         assert!(errors(json!({"daemon_eager_load_projects": 0})).is_empty());
         assert!(errors(json!({"daemon_eager_load_projects": 1000})).is_empty());
         assert!(errors(json!({"daemon_eager_load_projects": 4})).is_empty());
+    }
+
+    #[test]
+    fn verify_section_validation_matches_bounds_and_check_shape() {
+        // Defaults / full valid section.
+        assert!(errors(json!({"verify": {}})).is_empty());
+        assert!(errors(json!({
+            "verify": {
+                "enabled": false,
+                "max_attempts": 10,
+                "run_detected": false,
+                "timeout_ms": 600000,
+                "checks": [
+                    {"name": "tests", "command": "npm test"},
+                    {"name": "lint", "command": "npm run lint", "timeout_ms": 1000}
+                ]
+            }
+        }))
+        .is_empty());
+        // Bounds.
+        assert!(!errors(json!({"verify": {"max_attempts": 0}})).is_empty());
+        assert!(!errors(json!({"verify": {"max_attempts": 11}})).is_empty());
+        assert!(!errors(json!({"verify": {"max_attempts": 1.5}})).is_empty());
+        assert!(!errors(json!({"verify": {"timeout_ms": 999}})).is_empty());
+        assert!(!errors(json!({"verify": {"timeout_ms": 600001}})).is_empty());
+        assert!(!errors(json!({"verify": {"enabled": "yes"}})).is_empty());
+        assert!(!errors(json!({"verify": {"run_detected": 1}})).is_empty());
+        assert!(!errors(json!({"verify": "on"})).is_empty());
+        // Check items require name + command strings.
+        assert!(!errors(json!({"verify": {"checks": ["npm test"]}})).is_empty());
+        assert!(!errors(json!({"verify": {"checks": [{"name": "tests"}]}})).is_empty());
+        assert!(!errors(json!({"verify": {"checks": [{"command": "npm test"}]}})).is_empty());
+        assert!(!errors(json!({"verify": {"checks": [{"name": "t", "command": 5}]}})).is_empty());
+        assert!(!errors(
+            json!({"verify": {"checks": [{"name": "t", "command": "x", "timeout_ms": 5}]}})
+        )
+        .is_empty());
+    }
+
+    #[test]
+    fn verify_config_loads_defaults_and_project_overrides() {
+        use trace_testkit::{write_file, TempDir};
+
+        let tmp = TempDir::new("trace-config-verify");
+        let home = tmp.join("home");
+        let project = tmp.join("project");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&project).unwrap();
+        let paths = Paths::with_home(home);
+
+        // Defaults without a verify section.
+        let default = load_config(&paths, Some(&project)).unwrap();
+        assert_eq!(default.verify, VerifyConfig::default());
+        assert!(default.verify.enabled);
+        assert_eq!(default.verify.max_attempts, 3);
+        assert!(default.verify.run_detected);
+        assert_eq!(default.verify.timeout_ms, 60_000);
+        assert!(default.verify.checks.is_empty());
+
+        // Global section loads all fields.
+        write_file(
+            paths.home.as_path(),
+            ".config.json",
+            r#"{
+              "verify": {
+                "enabled": true,
+                "max_attempts": 5,
+                "run_detected": false,
+                "timeout_ms": 15000,
+                "checks": [
+                  {"name": "tests", "command": "npm test", "timeout_ms": 120000},
+                  {"name": "lint", "command": "npm run lint"}
+                ]
+              }
+            }"#,
+        );
+        let loaded = load_config(&paths, Some(&project)).unwrap();
+        assert_eq!(loaded.verify.max_attempts, 5);
+        assert!(!loaded.verify.run_detected);
+        assert_eq!(loaded.verify.timeout_ms, 15_000);
+        assert_eq!(loaded.verify.checks.len(), 2);
+        assert_eq!(loaded.verify.checks[0].name, "tests");
+        assert_eq!(loaded.verify.checks[0].command, "npm test");
+        assert_eq!(loaded.verify.checks[0].timeout_ms, Some(120_000));
+        assert_eq!(loaded.verify.checks[1].timeout_ms, None);
+
+        // `projects[<abs>]` replaces the section for that project.
+        let abs = trace_core::normalize_abs(&project)
+            .to_string_lossy()
+            .into_owned();
+        write_file(
+            paths.home.as_path(),
+            ".config.json",
+            &format!(
+                r#"{{
+                  "verify": {{"max_attempts": 5, "timeout_ms": 15000, "checks": [{{"name": "a", "command": "echo a"}}]}},
+                  "projects": {{ {abs:?}: {{"verify": {{"enabled": false, "max_attempts": 7}}}} }}
+                }}"#
+            ),
+        );
+        let overridden = load_config(&paths, Some(&project)).unwrap();
+        assert!(!overridden.verify.enabled);
+        assert_eq!(overridden.verify.max_attempts, 7);
+        assert_eq!(overridden.verify.timeout_ms, 60_000);
+        assert!(overridden.verify.checks.is_empty());
+
+        // Local project config wins over global/projects for other projects.
+        write_file(
+            &project,
+            ".trace-mcp/.config.json",
+            r#"{"verify": {"max_attempts": 2, "checks": [{"name": "local", "command": "echo hi"}]}}"#,
+        );
+        let local = load_config(&paths, Some(&project)).unwrap();
+        assert!(local.verify.enabled);
+        assert_eq!(local.verify.max_attempts, 2);
+        assert!(local.verify.run_detected);
+        assert_eq!(local.verify.checks.len(), 1);
+        assert_eq!(local.verify.checks[0].name, "local");
+
+        // Invalid values surface as validation errors at load time.
+        write_file(
+            &project,
+            ".trace-mcp/.config.json",
+            r#"{"verify": {"max_attempts": 99}}"#,
+        );
+        let err = load_config(&paths, Some(&project)).unwrap_err();
+        assert!(err.contains("max_attempts"), "{err}");
     }
 }
