@@ -65,6 +65,7 @@ export const COMPACT_CORE_PARAMS: Record<string, string[]> = {
   extract_function: ['file_path', 'start_line', 'end_line', 'function_name', 'dry_run'],
   apply_codemod: ['pattern', 'replacement', 'file_pattern', 'dry_run'],
   remove_dead_code: ['symbol_id', 'dry_run'],
+  verify_patch: ['pack_id', 'patch', 'apply_on_pass'],
   pack_context: ['scope', 'path', 'query', 'max_tokens'],
 
   // Quality

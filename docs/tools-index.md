@@ -253,5 +253,6 @@ which excludes the framework-specific rows.
 | `unpin` | Remove a ranking pin by target. | always |
 | `verify_docs` | Verify a markdown document against the code graph — the reverse of generate_docs, for catching doc drift after a rename. | always |
 | `verify_index` | Read-only structural check of the local SQLite index: SQLite integrity_check, foreign-key violations, required-table presence, FTS5 integrity-check, embeddin… | always |
+| `verify_patch` | Apply a patch in an isolated copy, run detected/configured checks, and return compact results. | always |
 | `visualize_graph` | Open interactive HTML graph in browser showing file/symbol dependencies. | always |
 | `visualize_subproject_topology` | Open interactive HTML visualization of the subproject topology: services as nodes, API calls as edges, health/risk indicators per service. | opt-in |

@@ -73,7 +73,14 @@ describe('host-aware instructions — retargeting', () => {
       const out = retargetInstructions(preset, p);
       expect(out).not.toContain('host tool names vary');
       expect(out).toContain(p.hostTools.rubric);
-      expect(out).toContain(`After every ${p.hostTools.edit} → \`register_edit\``);
+      // minimal traded register_edit for verify_patch (Rust/TS parity), so the
+      // surface-gated editing hint is absent there; standard still carries it.
+      expect(out).not.toContain(`After every ${p.hostTools.edit} → \`register_edit\``);
+      const standard = retargetInstructions(
+        buildInstructions('none', 'full', 'off', surfaceFor('standard')),
+        p,
+      );
+      expect(standard).toContain(`After every ${p.hostTools.edit} → \`register_edit\``);
     });
 
     it(`retargeting ${name} is idempotent`, () => {

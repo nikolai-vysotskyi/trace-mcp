@@ -81,6 +81,7 @@ import { registerQualityTools } from '../tools/register/quality.js';
 import { registerRefactoringTools } from '../tools/register/refactoring.js';
 import { registerSessionTools } from '../tools/register/session.js';
 import { registerStateTools } from '../tools/register/state.js';
+import { registerVerificationTools } from '../tools/register/verification.js';
 import { withHints } from '../tools/shared/hints.js';
 import { TopologyStore } from '../topology/topology-db.js';
 import { sanitizeValue } from '../utils/mcp-sanitize.js';
@@ -865,6 +866,7 @@ export function createServer(
   registerMemoryTools(server, ctx);
   registerKnowledgeTools(server, ctx);
   registerStateTools(server, ctx);
+  registerVerificationTools(server, ctx);
   registerSessionTools(server, metaCtx);
 
   // Must run after the last registration: the SDK installs its `tools/call`

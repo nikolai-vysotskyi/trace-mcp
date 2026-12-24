@@ -52,7 +52,10 @@ describe('CLI --preset option & env integration (TRA-603)', () => {
       expect((resolved as Set<string>).size).toBeGreaterThan(0);
       expect((resolved as Set<string>).has('search')).toBe(true);
       expect((resolved as Set<string>).has('batch')).toBe(true);
-      expect((resolved as Set<string>).has('register_edit')).toBe(true);
+      // minimal swaps register_edit for verify_patch (Rust/TS parity, PR #2151).
+      if (role !== 'minimal') {
+        expect((resolved as Set<string>).has('register_edit')).toBe(true);
+      }
       expect((resolved as Set<string>).has('get_symbol')).toBe(true);
     }
   });

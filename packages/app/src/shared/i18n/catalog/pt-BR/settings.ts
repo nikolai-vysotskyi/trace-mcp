@@ -322,6 +322,14 @@ export const settings = {
   'schema.quality_gates.rules.label': 'Regras',
   'schema.quality_gates.rules.description': 'Limites e severidades das regras',
 
+  'schema.verify.label': 'Verificação de patches',
+  'schema.verify.description': 'Verifica patches delegados em uma cópia isolada antes de aplicá-los',
+  'schema.verify.max_attempts.label': 'Máximo de tentativas',
+  'schema.verify.run_detected.label': 'Executar verificações detectadas',
+  'schema.verify.timeout_ms.label': 'Tempo limite da verificação (ms)',
+  'schema.verify.checks.label': 'Verificações personalizadas',
+  'schema.verify.checks.description': 'Comandos de shell executados na cópia isolada, como [{"name": "tests", "command": "npm test", "timeout_ms": 120000}]',
+
   'schema.tools.preset.label': 'Preset',
   'schema.tools.include.label': 'Incluir ferramentas',
   'schema.tools.exclude.label': 'Excluir ferramentas',

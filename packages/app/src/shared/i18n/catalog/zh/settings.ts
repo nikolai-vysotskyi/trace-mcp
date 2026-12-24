@@ -290,6 +290,14 @@ export const settings = {
   'schema.quality_gates.rules.label': '规则',
   'schema.quality_gates.rules.description': '规则阈值与严重级别',
 
+  'schema.verify.label': '补丁验证',
+  'schema.verify.description': '在应用前于隔离副本中验证委派的补丁',
+  'schema.verify.max_attempts.label': '最大尝试次数',
+  'schema.verify.run_detected.label': '运行检测到的检查',
+  'schema.verify.timeout_ms.label': '检查超时（毫秒）',
+  'schema.verify.checks.label': '自定义检查',
+  'schema.verify.checks.description': '在隔离副本中运行的 shell 命令，例如 [{"name": "tests", "command": "npm test", "timeout_ms": 120000}]',
+
   'schema.tools.preset.label': '预设',
   'schema.tools.include.label': '包含的工具',
   'schema.tools.exclude.label': '排除的工具',

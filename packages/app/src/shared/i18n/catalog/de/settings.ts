@@ -327,6 +327,14 @@ export const settings = {
   'schema.quality_gates.rules.label': 'Regeln',
   'schema.quality_gates.rules.description': 'Schwellenwerte und Schweregrade der Regeln',
 
+  'schema.verify.label': 'Patch-Verifikation',
+  'schema.verify.description': 'Delegierte Patches in einer isolierten Kopie prüfen, bevor sie angewendet werden',
+  'schema.verify.max_attempts.label': 'Maximale Versuche',
+  'schema.verify.run_detected.label': 'Erkannte Prüfungen ausführen',
+  'schema.verify.timeout_ms.label': 'Prüfungs-Timeout (ms)',
+  'schema.verify.checks.label': 'Benutzerdefinierte Prüfungen',
+  'schema.verify.checks.description': 'Shell-Befehle, die in der isolierten Kopie ausgeführt werden, als [{"name": "tests", "command": "npm test", "timeout_ms": 120000}]',
+
   /* ── Schema: Tool exposure ─────────────────────────────────────────── */
   'schema.tools.preset.label': 'Voreinstellung',
   'schema.tools.include.label': 'Tools einschließen',

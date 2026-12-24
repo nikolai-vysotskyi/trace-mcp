@@ -331,6 +331,14 @@ export const settings = {
   'schema.quality_gates.rules.label': 'Правила',
   'schema.quality_gates.rules.description': 'Пороги и уровни серьёзности правил',
 
+  'schema.verify.label': 'Проверка патчей',
+  'schema.verify.description': 'Проверять делегированные патчи в изолированной копии перед применением',
+  'schema.verify.max_attempts.label': 'Максимум попыток',
+  'schema.verify.run_detected.label': 'Запускать обнаруженные проверки',
+  'schema.verify.timeout_ms.label': 'Тайм-аут проверки (мс)',
+  'schema.verify.checks.label': 'Пользовательские проверки',
+  'schema.verify.checks.description': 'Shell-команды, выполняемые в изолированной копии, например [{"name": "tests", "command": "npm test", "timeout_ms": 120000}]',
+
   'schema.tools.preset.label': 'Набор',
   'schema.tools.include.label': 'Включить инструменты',
   'schema.tools.exclude.label': 'Исключить инструменты',

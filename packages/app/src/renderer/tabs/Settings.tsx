@@ -123,7 +123,7 @@ function fmt(v: unknown): string {
 const SECTION_GROUPS: { title: string; keys: string[] }[] = [
   { title: 'settings:group.general', keys: ['_root'] },
   { title: 'settings:group.intelligence', keys: ['ai', 'predictive', 'intent'] },
-  { title: 'settings:group.quality', keys: ['security', 'quality_gates', 'ignore'] },
+  { title: 'settings:group.quality', keys: ['security', 'quality_gates', 'verify', 'ignore'] },
   { title: 'settings:group.infrastructure', keys: ['runtime', 'topology', 'lsp'] },
   { title: 'settings:group.development', keys: ['tools', 'frameworks'] },
   { title: 'settings:group.monitoring', keys: ['logging', 'watch'] },

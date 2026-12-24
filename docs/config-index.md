@@ -265,6 +265,12 @@ supply it.
 | `quality_gates.rules.max_code_smell_count.severity` | `error` \| `warning` | `"error"` |
 | `quality_gates.rules.max_code_smell_count.scope` | `all` \| `new_symbols` \| `changed_symbols` | _unset_ |
 | `quality_gates.rules.max_code_smell_count.message` | string | _unset_ |
+| `verify` | object | `{}` |
+| `verify.enabled` | boolean | `true` |
+| `verify.max_attempts` | number (≥ 1, ≤ 10) | `3` |
+| `verify.run_detected` | boolean | `true` |
+| `verify.timeout_ms` | number (≥ 1000, ≤ 600000) | `60000` |
+| `verify.checks` | object[] | `[]` |
 | `telemetry` | object | — |
 | `telemetry.enabled` | boolean | `false` |
 | `telemetry.usage_ping` | boolean | `true` |

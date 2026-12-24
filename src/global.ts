@@ -842,6 +842,17 @@ export const DEFAULT_CONFIG_JSONC = `{
     }
   },
 
+  // ── Patch verification (verify_patch) ────────────────────────────
+  "verify": {
+    "enabled": true,
+    "max_attempts": 3,                           // 1..10 failed attempts before the pack is exhausted
+    "run_detected": true,                        // include auto-detected syntax/script checks
+    "timeout_ms": 60000,                         // per-check default; each check is capped at 180000
+    // "checks": [                               // shell commands run in the isolated copy (trust boundary)
+    //   { "name": "tests", "command": "npm test", "timeout_ms": 120000 }
+    // ]
+  },
+
   // ── Tool exposure ────────────────────────────────────────────────
   "tools": {
     "preset": "minimal",                         // "minimal" | "standard" | "full" | custom preset name — anything outside the preset is one load_tools call away

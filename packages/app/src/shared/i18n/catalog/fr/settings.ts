@@ -328,6 +328,14 @@ export const settings = {
   'schema.quality_gates.rules.label': 'Règles',
   'schema.quality_gates.rules.description': 'Seuils et sévérités des règles',
 
+  'schema.verify.label': 'Vérification des correctifs',
+  'schema.verify.description': 'Vérifier les correctifs délégués dans une copie isolée avant de les appliquer',
+  'schema.verify.max_attempts.label': 'Tentatives maximales',
+  'schema.verify.run_detected.label': 'Exécuter les vérifications détectées',
+  'schema.verify.timeout_ms.label': 'Délai d\'expiration de la vérification (ms)',
+  'schema.verify.checks.label': 'Vérifications personnalisées',
+  'schema.verify.checks.description': 'Commandes shell exécutées dans la copie isolée, sous la forme [{"name": "tests", "command": "npm test", "timeout_ms": 120000}]',
+
   'schema.tools.preset.label': 'Préréglage',
   'schema.tools.include.label': 'Outils inclus',
   'schema.tools.exclude.label': 'Outils exclus',

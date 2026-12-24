@@ -304,6 +304,14 @@ export const settings = {
   'schema.quality_gates.rules.label': 'नियम',
   'schema.quality_gates.rules.description': 'नियमों की सीमाएँ और गंभीरता',
 
+  'schema.verify.label': 'पैच सत्यापन',
+  'schema.verify.description': 'लागू करने से पहले प्रतिनिधि पैच को अलग कॉपी में सत्यापित करें',
+  'schema.verify.max_attempts.label': 'अधिकतम प्रयास',
+  'schema.verify.run_detected.label': 'पहचानी गई जाँचें चलाएँ',
+  'schema.verify.timeout_ms.label': 'जाँच टाइमआउट (ms)',
+  'schema.verify.checks.label': 'कस्टम जाँचें',
+  'schema.verify.checks.description': 'अलग कॉपी में चलने वाले शेल कमांड, इस रूप में [{"name": "tests", "command": "npm test", "timeout_ms": 120000}]',
+
   'schema.tools.preset.label': 'प्रीसेट',
   'schema.tools.include.label': 'ये टूल शामिल करें',
   'schema.tools.exclude.label': 'ये टूल हटाएँ',
