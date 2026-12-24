@@ -2,8 +2,8 @@
  * Isolated temporary copy of a project's working tree for `verify_patch`.
  *
  * Checks run here, never in the real workspace. Heavy/build/vendored trees are
- * excluded (`.git`, `node_modules`, `vendor`, `target`, `dist`, `.next`,
- * `.trace-mcp`); top-level `node_modules` / `vendor` / `target` / `dist` are
+ * excluded (`.git`, `node_modules`, `vendor`, `target`, `dist`, `.next`, and
+ * `PROJECT_LOCAL_DIRNAME`); top-level `node_modules` / `vendor` / `target` / `dist` are
  * symlinked from the original when present so project scripts can resolve
  * dependencies without copying them (and without running installs or touching
  * the network).
@@ -11,6 +11,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { PROJECT_LOCAL_DIRNAME } from '../../shared/paths.js';
 
 export const COPY_EXCLUDED_DIRS: ReadonlySet<string> = new Set([
   '.git',
@@ -19,7 +20,7 @@ export const COPY_EXCLUDED_DIRS: ReadonlySet<string> = new Set([
   'target',
   'dist',
   '.next',
-  '.trace-mcp',
+  PROJECT_LOCAL_DIRNAME,
 ]);
 
 /** Only these top-level excluded dirs are symlinked into the copy. */
