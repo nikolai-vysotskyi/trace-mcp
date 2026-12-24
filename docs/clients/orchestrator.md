@@ -163,7 +163,7 @@ Every Orchestrator session pays for trace-mcp's advertised tool schemas. The def
 | Preset | `get_preset_info` toolCount | When to use in Orchestrator |
 |---|---|---|
 | `router` | 0 (+ ungated meta tools; 10 advertised) | Leanest surface. Agents call `load_tools` to discover names and `batch` to dispatch any deferred tool. Best for many parallel workers or very tight context budgets. |
-| `minimal` (default) | 10 (19 advertised including meta) | Recommended default. Core navigation, task context, change impact, decision memory, `register_edit`, `batch`, and `load_tools` for anything deferred. |
+| `minimal` (default) | 10 (19 advertised including meta) | Recommended default. Core navigation, task context, change impact, `register_edit`, `batch`, and `load_tools` for anything deferred. |
 | `state` | 11 | Agent-state tracking workflows (`trace_state_*` suite); opt-in, not a code-navigation default. |
 | `review` | 24 | Code review workers. |
 | `dev` | 35 | General development workers that want a couple more tools always loaded. |
