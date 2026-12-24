@@ -483,6 +483,43 @@ fn graph_json_cache_etag_pagination_and_headers() {
             })
     );
 
+    // Paginating across every page yields the same node multiset as the full body.
+    let mut paged_ids = Vec::new();
+    let mut page_offset = 0i64;
+    loop {
+        let response = daemon.request(
+            "GET",
+            &format!(
+                "/api/projects/graph?project={}&offset={page_offset}&limit=1",
+                urlencode(&root)
+            ),
+            &[],
+            None,
+        );
+        assert_eq!(response.status, 200, "{}", response.text());
+        let page_body = response.json();
+        for node in page_body["nodes"].as_array().unwrap() {
+            paged_ids.push(node["id"].as_str().unwrap().to_string());
+        }
+        assert_eq!(page_body["page"]["offset"].as_i64(), Some(page_offset));
+        assert_eq!(
+            page_body["page"]["total_nodes"].as_i64().unwrap(),
+            nodes.len() as i64
+        );
+        let has_more = page_body["page"]["has_more"].as_bool().unwrap();
+        page_offset += 1;
+        if !has_more {
+            break;
+        }
+    }
+    let mut full_ids: Vec<String> = nodes
+        .iter()
+        .map(|node| node["id"].as_str().unwrap().to_string())
+        .collect();
+    full_ids.sort();
+    paged_ids.sort();
+    assert_eq!(paged_ids, full_ids);
+
     // Invalid pagination params are strict 400s.
     for (query, message) in [
         ("offset=-1", "Invalid offset (non-negative integer)"),

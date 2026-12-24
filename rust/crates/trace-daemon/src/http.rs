@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::io::{self, BufRead, Read, Write};
 use std::net::TcpStream;
+use std::sync::Arc;
 #[cfg(not(unix))]
 use std::time::Duration;
 
@@ -468,6 +469,9 @@ pub struct HttpResponse {
     pub status: u16,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
+    /// Cached responses keep their serialized bytes in a shared `Arc` so
+    /// writing them does not copy the (potentially multi-MB) body.
+    shared_body: Option<Arc<Vec<u8>>>,
 }
 
 impl HttpResponse {
@@ -476,7 +480,22 @@ impl HttpResponse {
             status,
             headers: Vec::new(),
             body: Vec::new(),
+            shared_body: None,
         }
+    }
+
+    /// Serve the response body directly from a shared buffer without copying
+    /// it into `body`.
+    pub fn set_shared_body(&mut self, body: Arc<Vec<u8>>) {
+        self.body.clear();
+        self.shared_body = Some(body);
+    }
+
+    fn body_bytes(&self) -> &[u8] {
+        self.shared_body
+            .as_deref()
+            .map(Vec::as_slice)
+            .unwrap_or(&self.body)
     }
 
     /// JSON response (`Content-Type: application/json`).
@@ -497,6 +516,7 @@ impl HttpResponse {
             status,
             headers: vec![("Content-Type".into(), "application/json".into())],
             body,
+            shared_body: None,
         }
     }
 
@@ -506,6 +526,7 @@ impl HttpResponse {
             status,
             headers: vec![("Content-Type".into(), "application/json".into())],
             body: body.into_bytes(),
+            shared_body: None,
         }
     }
 
@@ -515,6 +536,7 @@ impl HttpResponse {
             status,
             headers: vec![("Content-Type".into(), "application/json".into())],
             body,
+            shared_body: None,
         }
     }
 
@@ -524,6 +546,7 @@ impl HttpResponse {
             status,
             headers: vec![("Content-Type".into(), content_type.into())],
             body: body.into(),
+            shared_body: None,
         }
     }
 
@@ -626,16 +649,17 @@ pub fn write_response(stream: &mut TcpStream, resp: &HttpResponse) -> io::Result
         head.extend_from_slice(b"Connection: close\r\n");
     }
     let no_body_status = resp.status == 204 || resp.status == 304;
+    let body = resp.body_bytes();
     if !no_body_status && !has_content_length {
         head.extend_from_slice(b"Content-Length: ");
-        push_decimal(&mut head, resp.body.len());
+        push_decimal(&mut head, body.len());
         head.extend_from_slice(b"\r\n");
     }
     head.extend_from_slice(b"\r\n");
-    if no_body_status || resp.body.is_empty() {
+    if no_body_status || body.is_empty() {
         stream.write_all(&head)?;
     } else {
-        write_all_two(stream, &head, &resp.body)?;
+        write_all_two(stream, &head, body)?;
     }
     stream.flush()
 }
