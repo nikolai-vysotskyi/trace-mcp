@@ -330,7 +330,7 @@ fn capitalized_start_forms(ch: char) -> Vec<String> {
 /// segments whose first char is capitalized (or passed through unchanged for
 /// digits/underscores), and other characters stay as-is.
 fn push_pascal_preimages(value: &str, out: &mut HashSet<String>) {
-    const MAX_FORMS: usize = 256;
+    const MAX_FORMS: usize = 1024;
     let chars: Vec<char> = value.chars().collect();
     let Some(&first) = chars.first() else {
         return;
@@ -342,12 +342,20 @@ fn push_pascal_preimages(value: &str, out: &mut HashSet<String>) {
     let mut partials: Vec<String> = initial;
     for &ch in &chars[1..] {
         let hyphen_forms = capitalized_start_forms(ch);
-        let mut next = Vec::with_capacity(partials.len() * (1 + hyphen_forms.len()));
+        let mut next: Vec<String> = Vec::with_capacity(partials.len().min(MAX_FORMS));
         for prefix in &partials {
             let mut plain = prefix.clone();
             plain.push(ch);
             next.push(plain);
+        }
+        // Hyphenated segments are added while under the cap; beyond it the
+        // retained partitions simply continue, so the cap yields fewer valid
+        // spellings instead of discarding every form for the seed.
+        'hyphens: for prefix in &partials {
             for form in &hyphen_forms {
+                if next.len() >= MAX_FORMS {
+                    break 'hyphens;
+                }
                 let mut hyphenated = prefix.clone();
                 hyphenated.push('-');
                 hyphenated.push_str(form);
@@ -355,9 +363,6 @@ fn push_pascal_preimages(value: &str, out: &mut HashSet<String>) {
             }
         }
         partials = next;
-        if partials.len() > MAX_FORMS {
-            return;
-        }
     }
     out.extend(partials);
 }
@@ -366,7 +371,7 @@ fn push_pascal_preimages(value: &str, out: &mut HashSet<String>) {
 /// or joined back together by capitalizing the next word, with the casings
 /// that kebab-case lowercases.
 fn push_kebab_preimages(value: &str, out: &mut HashSet<String>) {
-    const MAX_FORMS: usize = 256;
+    const MAX_FORMS: usize = 1024;
     if value.is_empty() || value.chars().any(|c| c.is_uppercase()) {
         return;
     }
@@ -378,22 +383,26 @@ fn push_kebab_preimages(value: &str, out: &mut HashSet<String>) {
         for prefix in &current {
             for rendering in &renderings {
                 if index == 0 {
-                    next.push(rendering.clone());
+                    if next.len() < MAX_FORMS {
+                        next.push(rendering.clone());
+                    }
                     continue;
+                }
+                if next.len() >= MAX_FORMS {
+                    break;
                 }
                 let mut hyphenated = prefix.clone();
                 hyphenated.push('-');
                 hyphenated.push_str(rendering);
                 next.push(hyphenated);
-                if rendering.chars().next().is_some_and(|c| c.is_uppercase()) {
+                if rendering.chars().next().is_some_and(|c| c.is_uppercase())
+                    && next.len() < MAX_FORMS
+                {
                     let mut joined = prefix.clone();
                     joined.push_str(rendering);
                     next.push(joined);
                 }
             }
-        }
-        if next.len() > MAX_FORMS {
-            return;
         }
         current = next;
     }
@@ -530,5 +539,31 @@ mod tests {
         );
         assert_eq!(idx.resolve("UserCard").as_deref(), Some("src/UserCard.vue"));
         assert_eq!(idx.resolve("missing"), None);
+    }
+
+    #[test]
+    fn component_lookup_forms_cover_digit_and_underscore_segments() {
+        let forms = component_name_lookup_forms("Icon2x");
+        assert!(forms.contains("icon-2x"), "missing digit-segment preimage");
+        assert!(forms.contains("Icon-2x"));
+        let forms = component_name_lookup_forms("Col12");
+        assert!(forms.contains("col-12"), "missing digit-segment preimage");
+        let forms = component_name_lookup_forms("Icon_2x");
+        assert!(
+            forms.contains("icon-_2x"),
+            "missing underscore-segment preimage"
+        );
+    }
+
+    #[test]
+    fn component_lookup_forms_stay_valid_when_capped() {
+        // Many digit segments exceed the combination cap; the capped result
+        // must still contain complete spellings (not drop the seed entirely).
+        let tag = "Comp000012345678";
+        let forms = component_name_lookup_forms(tag);
+        assert!(forms.contains(tag));
+        assert!(forms.contains(&tag.to_lowercase()));
+        assert!(forms.iter().any(|f| f.contains("-")));
+        assert!(forms.iter().all(|f| f.len() <= tag.len() * 2));
     }
 }
