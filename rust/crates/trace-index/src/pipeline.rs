@@ -3978,6 +3978,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(debug_assertions)]
     fn full_reindex_projects_paths_and_existing_meta_without_full_file_loads() {
         let tmp = trace_testkit::TempDir::new("pipeline-f1-projections");
         let root = tmp.path().join("repo");
