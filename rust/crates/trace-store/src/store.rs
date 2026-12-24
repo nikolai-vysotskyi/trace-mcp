@@ -1079,6 +1079,18 @@ impl Store {
             )
         });
 
+        // Capture unified node rows of the old symbols once up front so the
+        // fast path and the full delete+reinsert path both reuse the same node
+        // ids for outgoing-edge cleanup and retained-symbol relinking. The
+        // lookup is driven from `idx_symbols_file` (see `load_symbol_nodes`);
+        // a brand-new file row has no symbols yet, so this is skipped on the
+        // cold-index path.
+        let old_nodes: Vec<(i64, String)> = if existed {
+            load_symbol_nodes(conn, file_id)?
+        } else {
+            Vec::new()
+        };
+
         // Fast path (mirrors TS `tryFastSymbolUpdate`): when the file's
         // symbols are structurally identical (same symbol ids/names/kinds/
         // fqn/signatures and parent links) update positions and metadata in
@@ -1089,31 +1101,11 @@ impl Store {
         if existed {
             if let Some(persisted) = try_fast_symbol_update(conn, file_id, extracted, &offset_map)?
             {
-                delete_symbol_outgoing_edges(conn, file_id)?;
+                delete_outgoing_edges_for_nodes(
+                    conn,
+                    old_nodes.iter().map(|&(node_id, _)| node_id),
+                )?;
                 return Ok(persisted);
-            }
-        }
-
-        // Capture unified node rows of the old symbols so retained symbols keep
-        // their node ids (and therefore incoming edges from other files). A
-        // brand-new file row has no symbols yet, so this query is skipped on
-        // the cold-index path.
-        let mut old_nodes: Vec<(i64, String)> = Vec::new();
-        if existed {
-            let mut stmt = conn
-                .prepare_cached(
-                    "SELECT n.id, s.symbol_id FROM nodes n \
-                     JOIN symbols s ON s.id = n.ref_id \
-                     WHERE n.node_type = 'symbol' AND s.file_id = ?1",
-                )
-                .map_err(TraceError::db)?;
-            let rows = stmt
-                .query_map([file_id], |row| {
-                    Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
-                })
-                .map_err(TraceError::db)?;
-            for row in rows {
-                old_nodes.push(row.map_err(TraceError::db)?);
             }
         }
 
@@ -1201,7 +1193,7 @@ impl Store {
             let mut delete_node = conn
                 .prepare_cached("DELETE FROM nodes WHERE id = ?1")
                 .map_err(TraceError::db)?;
-            for (node_id, symbol_id) in old_nodes {
+            for &(node_id, ref symbol_id) in &old_nodes {
                 match fresh_ids.get(symbol_id.as_str()) {
                     Some(new_id) => {
                         update_node
@@ -1214,7 +1206,7 @@ impl Store {
                 }
             }
         }
-        delete_symbol_outgoing_edges(conn, file_id)?;
+        delete_outgoing_edges_for_nodes(conn, old_nodes.iter().map(|&(node_id, _)| node_id))?;
 
         Ok(PersistedFile {
             file_id,
@@ -2117,15 +2109,42 @@ impl Store {
 
 // ── Free helpers ──────────────────────────────────────────────────────────
 
-fn delete_symbol_outgoing_edges(conn: &Connection, file_id: i64) -> Result<()> {
+/// Loads `(node_id, symbol_id)` for the file's existing symbols.
+///
+/// `CROSS JOIN` pins `symbols` as the outer loop so SQLite drives from
+/// `idx_symbols_file` and probes `nodes` through its unique
+/// `(node_type, ref_id)` index. A plain `JOIN` lets the planner scan every
+/// symbol node in `nodes` once per existing file, which made forced reindex
+/// quadratic in files × symbols.
+const SYMBOL_NODES_BY_FILE_SQL: &str = "SELECT n.id, s.symbol_id FROM symbols s \
+     INDEXED BY idx_symbols_file \
+     CROSS JOIN nodes n ON n.node_type = 'symbol' AND n.ref_id = s.id \
+     WHERE s.file_id = ?1";
+
+const DELETE_OUTGOING_EDGE_BY_SOURCE_SQL: &str = "DELETE FROM edges WHERE source_node_id = ?1";
+
+fn load_symbol_nodes(conn: &Connection, file_id: i64) -> Result<Vec<(i64, String)>> {
     let mut stmt = conn
-        .prepare_cached(
-            "DELETE FROM edges WHERE source_node_id IN ( \
-               SELECT n.id FROM nodes n JOIN symbols s ON s.id = n.ref_id \
-               WHERE n.node_type = 'symbol' AND s.file_id = ?1)",
-        )
+        .prepare_cached(SYMBOL_NODES_BY_FILE_SQL)
         .map_err(TraceError::db)?;
-    stmt.execute([file_id]).map_err(TraceError::db)?;
+    let rows = stmt
+        .query_map([file_id], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })
+        .map_err(TraceError::db)?;
+    collect_rows(rows)
+}
+
+fn delete_outgoing_edges_for_nodes(
+    conn: &Connection,
+    node_ids: impl IntoIterator<Item = i64>,
+) -> Result<()> {
+    let mut stmt = conn
+        .prepare_cached(DELETE_OUTGOING_EDGE_BY_SOURCE_SQL)
+        .map_err(TraceError::db)?;
+    for node_id in node_ids {
+        stmt.execute([node_id]).map_err(TraceError::db)?;
+    }
     Ok(())
 }
 
@@ -3012,6 +3031,220 @@ mod tests {
             .unwrap();
         assert_eq!(store.find_implementors("Root").unwrap().len(), 0);
         assert_eq!(store.find_implementors("NewRoot").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn symbol_node_queries_drive_from_small_indexes_without_scans() {
+        let store = Store::open_in_memory().unwrap();
+        let plan = |sql: &str| -> Vec<String> {
+            let mut stmt = store
+                .connection()
+                .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+                .unwrap();
+            let rows = stmt
+                .query_map([0i64], |row| row.get::<_, String>(3))
+                .unwrap();
+            rows.map(|r| r.unwrap()).collect()
+        };
+
+        let node_plan = plan(SYMBOL_NODES_BY_FILE_SQL);
+        let joined = node_plan.join("\n");
+        assert!(
+            joined.contains("SEARCH s USING INDEX idx_symbols_file (file_id=?)"),
+            "symbols must drive from idx_symbols_file: {joined}"
+        );
+        assert!(
+            joined.contains(
+                "SEARCH n USING COVERING INDEX sqlite_autoindex_nodes_1 (node_type=? AND ref_id=?)"
+            ),
+            "nodes must be probed through its unique (node_type, ref_id) index: {joined}"
+        );
+        assert!(
+            !node_plan.iter().any(|line| line.contains("SCAN ")),
+            "symbol-node lookup must not scan: {joined}"
+        );
+
+        let delete_plan = plan(DELETE_OUTGOING_EDGE_BY_SOURCE_SQL);
+        let joined = delete_plan.join("\n");
+        assert!(
+            joined
+                .contains("SEARCH edges USING COVERING INDEX idx_edges_source (source_node_id=?)"),
+            "edge cleanup must probe idx_edges_source: {joined}"
+        );
+        assert!(
+            !delete_plan.iter().any(|line| line.contains("SCAN ")),
+            "edge cleanup must not scan: {joined}"
+        );
+    }
+
+    fn mk_test_file(path: &str, names: &[&str], hash: &str) -> ExtractedFile {
+        ExtractedFile {
+            path: path.into(),
+            language: trace_core::Language::TypeScript,
+            content_hash: hash.into(),
+            byte_length: 100,
+            symbols: names
+                .iter()
+                .enumerate()
+                .map(|(idx, name)| {
+                    ExtractedSymbol::new(
+                        path,
+                        *name,
+                        "function",
+                        None,
+                        None,
+                        None,
+                        idx * 10,
+                        idx * 10 + 5,
+                        (idx + 1) as i64,
+                        (idx + 1) as i64,
+                    )
+                })
+                .collect(),
+            calls: Vec::new(),
+            imports: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn overwrite_full_path_clears_outgoing_edges_and_keeps_retained_node_ids() {
+        let store = Store::open_in_memory().unwrap();
+        let a1 = mk_test_file("src/a.ts", &["alpha", "beta"], "h-a1");
+        let b = mk_test_file("src/b.ts", &["target"], "h-b1");
+        store.persist_extracted_file(&a1, Some(1)).unwrap();
+        store.persist_extracted_file(&b, Some(1)).unwrap();
+
+        let alpha_before = store
+            .get_symbol_by_symbol_id("src/a.ts::alpha#function")
+            .unwrap()
+            .unwrap();
+        let edges = vec![
+            EdgeSpec::new(
+                NodeRef::Symbol("src/a.ts::alpha#function".into()),
+                NodeRef::Symbol("src/b.ts::target#function".into()),
+                "calls",
+            ),
+            EdgeSpec::new(
+                NodeRef::Symbol("src/a.ts::beta#function".into()),
+                NodeRef::Symbol("src/b.ts::target#function".into()),
+                "calls",
+            ),
+            EdgeSpec::new(
+                NodeRef::Symbol("src/b.ts::target#function".into()),
+                NodeRef::Symbol("src/a.ts::alpha#function".into()),
+                "calls",
+            ),
+        ];
+        assert_eq!(store.insert_edges(&edges).unwrap(), 3);
+        assert_eq!(store.stats().unwrap().edges, 3);
+        let alpha_node = store
+            .get_node_id("symbol", alpha_before.id)
+            .unwrap()
+            .unwrap();
+
+        // Different symbol set: the fast path must decline and run delete+reinsert.
+        let a2 = mk_test_file("src/a.ts", &["alpha", "gamma"], "h-a2");
+        store.persist_extracted_file(&a2, Some(2)).unwrap();
+
+        let alpha_after = store
+            .get_symbol_by_symbol_id("src/a.ts::alpha#function")
+            .unwrap()
+            .unwrap();
+        assert_ne!(alpha_after.id, alpha_before.id);
+        assert_eq!(
+            store.get_node_id("symbol", alpha_after.id).unwrap(),
+            Some(alpha_node),
+            "retained symbol keeps its node id"
+        );
+        assert!(store
+            .get_symbol_by_symbol_id("src/a.ts::beta#function")
+            .unwrap()
+            .is_none());
+        assert_eq!(
+            store.stats().unwrap().edges,
+            1,
+            "outgoing edges of the re-persisted file are cleared; incoming edge survives"
+        );
+        let remaining: (String, String, String) = store
+            .connection()
+            .query_row(
+                "SELECT ns.symbol_id, nt.symbol_id, et.name FROM edges e \
+                 JOIN edge_types et ON et.id = e.edge_type_id \
+                 JOIN nodes sn ON sn.id = e.source_node_id \
+                 JOIN symbols ns ON ns.id = sn.ref_id \
+                 JOIN nodes tn ON tn.id = e.target_node_id \
+                 JOIN symbols nt ON nt.id = tn.ref_id",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            remaining,
+            (
+                "src/b.ts::target#function".to_string(),
+                "src/a.ts::alpha#function".to_string(),
+                "calls".to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn overwrite_fast_path_clears_outgoing_edges_for_retained_nodes() {
+        let store = Store::open_in_memory().unwrap();
+        let a1 = mk_test_file("src/a.ts", &["alpha"], "h-a1");
+        let b = mk_test_file("src/b.ts", &["target"], "h-b1");
+        store.persist_extracted_file(&a1, Some(1)).unwrap();
+        store.persist_extracted_file(&b, Some(1)).unwrap();
+        let alpha_before = store
+            .get_symbol_by_symbol_id("src/a.ts::alpha#function")
+            .unwrap()
+            .unwrap();
+        let edges = vec![
+            EdgeSpec::new(
+                NodeRef::Symbol("src/a.ts::alpha#function".into()),
+                NodeRef::Symbol("src/b.ts::target#function".into()),
+                "calls",
+            ),
+            EdgeSpec::new(
+                NodeRef::Symbol("src/b.ts::target#function".into()),
+                NodeRef::Symbol("src/a.ts::alpha#function".into()),
+                "calls",
+            ),
+        ];
+        assert_eq!(store.insert_edges(&edges).unwrap(), 2);
+
+        // Same structure/offsets: in-place fast path keeps symbol and node ids.
+        let a2 = mk_test_file("src/a.ts", &["alpha"], "h-a2");
+        store.persist_extracted_file(&a2, Some(2)).unwrap();
+        let alpha_after = store
+            .get_symbol_by_symbol_id("src/a.ts::alpha#function")
+            .unwrap()
+            .unwrap();
+        assert_eq!(alpha_after.id, alpha_before.id);
+        assert_eq!(
+            store.stats().unwrap().edges,
+            1,
+            "outgoing edge from the re-persisted file is cleared even on the fast path"
+        );
+        let remaining: (String, String) = store
+            .connection()
+            .query_row(
+                "SELECT ns.symbol_id, nt.symbol_id FROM edges e \
+                 JOIN nodes sn ON sn.id = e.source_node_id \
+                 JOIN symbols ns ON ns.id = sn.ref_id \
+                 JOIN nodes tn ON tn.id = e.target_node_id \
+                 JOIN symbols nt ON nt.id = tn.ref_id",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            remaining,
+            (
+                "src/b.ts::target#function".to_string(),
+                "src/a.ts::alpha#function".to_string()
+            )
+        );
     }
 
     #[test]
