@@ -149,7 +149,7 @@ fn multi_root_children_index_despite_container_gitignore() {
         ".gitignore",
         "/thewed-front/\n/thewed-laravel/\n/thewed-novakit/\n/top100/\n",
     );
-    let children = vec![
+    let children = [
         root.join("thewed-front"),
         root.join("thewed-laravel"),
         root.join("thewed-novakit"),
