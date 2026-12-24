@@ -136,6 +136,20 @@ pub struct SnapshotMeta {
     pub applied: Vec<String>,
 }
 
+/// Borrowed view used on flush so updating metadata does not clone every
+/// applied path into `SnapshotMeta::applied`.
+#[derive(Serialize)]
+struct SnapshotMetaWrite<'a> {
+    schema: u32,
+    worktree_root: &'a str,
+    canonical_root: &'a str,
+    canonical_head: &'a str,
+    version: &'a str,
+    created_at: u64,
+    last_used_at: u64,
+    applied: Vec<&'a str>,
+}
+
 fn realpath_or(path: &Path) -> PathBuf {
     fs::canonicalize(path).unwrap_or_else(|_| {
         if path.is_absolute() {
@@ -181,7 +195,7 @@ fn read_meta(meta_path: &Path) -> Option<SnapshotMeta> {
     Some(meta)
 }
 
-fn write_meta(meta_path: &Path, meta: &SnapshotMeta) -> std::io::Result<()> {
+fn write_meta_value<T: Serialize>(meta_path: &Path, meta: &T) -> std::io::Result<()> {
     let tmp = meta_path.with_extension(format!(
         "{}.tmp",
         meta_path
@@ -189,7 +203,6 @@ fn write_meta(meta_path: &Path, meta: &SnapshotMeta) -> std::io::Result<()> {
             .and_then(|e| e.to_str())
             .unwrap_or("json")
     ));
-    let data = serde_json::to_vec(meta).map_err(std::io::Error::other)?;
     {
         let mut opts = fs::OpenOptions::new();
         opts.write(true).create(true).truncate(true);
@@ -198,11 +211,17 @@ fn write_meta(meta_path: &Path, meta: &SnapshotMeta) -> std::io::Result<()> {
             use std::os::unix::fs::OpenOptionsExt;
             opts.mode(0o600);
         }
-        use std::io::Write;
-        let mut file = opts.open(&tmp)?;
-        file.write_all(&data)?;
+        use std::io::{BufWriter, Write};
+        let file = opts.open(&tmp)?;
+        let mut writer = BufWriter::new(file);
+        serde_json::to_writer(&mut writer, meta).map_err(std::io::Error::other)?;
+        writer.flush()?;
     }
     fs::rename(&tmp, meta_path)
+}
+
+fn write_meta(meta_path: &Path, meta: &SnapshotMeta) -> std::io::Result<()> {
+    write_meta_value(meta_path, meta)
 }
 
 #[derive(Debug, Clone)]
@@ -227,7 +246,9 @@ fn read_indexed_head(db_path: &Path) -> Option<String> {
     read_indexed_head_conn(&conn)
 }
 
-fn stat_signature(abs: &Path) -> String {
+fn stat_signature_into(abs: &Path, sig_buf: &mut String) {
+    use std::fmt::Write as _;
+    sig_buf.clear();
     match fs::metadata(abs) {
         Ok(meta) if meta.is_file() => {
             let mtime = meta
@@ -236,10 +257,73 @@ fn stat_signature(abs: &Path) -> String {
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map(|d| d.as_millis())
                 .unwrap_or(0);
-            format!("{}:{}", mtime, meta.len())
+            let _ = write!(sig_buf, "{}:{}", mtime, meta.len());
         }
-        _ => "absent".to_string(),
+        _ => sig_buf.push_str("absent"),
     }
+}
+
+#[cfg(test)]
+fn stat_signature(abs: &Path) -> String {
+    let mut sig_buf = String::new();
+    stat_signature_into(abs, &mut sig_buf);
+    own_signature(sig_buf)
+}
+
+/// Stat `rel` under `worktree_root` using the reusable path/signature
+/// buffers. Returns the owned signature only when it differs from `cached`;
+/// unchanged paths allocate nothing.
+fn candidate_signature(
+    worktree_root: &str,
+    rel: &str,
+    cached: Option<&str>,
+    abs_buf: &mut PathBuf,
+    sig_buf: &mut String,
+) -> Option<String> {
+    abs_buf.clear();
+    abs_buf.push(worktree_root);
+    abs_buf.push(rel);
+    stat_signature_into(abs_buf, sig_buf);
+    if cached == Some(sig_buf.as_str()) {
+        return None;
+    }
+    Some(own_signature(sig_buf.clone()))
+}
+
+#[cfg(test)]
+mod alloc_counter {
+    use std::cell::Cell;
+
+    thread_local! {
+        static OWNED_INDEX_ALLOCS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub(super) fn reset() {
+        OWNED_INDEX_ALLOCS.with(|count| count.set(0));
+    }
+
+    pub(super) fn count() -> usize {
+        OWNED_INDEX_ALLOCS.with(Cell::get)
+    }
+
+    pub(super) fn bump() {
+        OWNED_INDEX_ALLOCS.with(|count| count.set(count.get() + 1));
+    }
+}
+
+/// Own a path string for persistent index state. Test builds count these so a
+/// one-file delta can be asserted independent of `applied` size.
+fn own_path(path: &str) -> String {
+    #[cfg(test)]
+    alloc_counter::bump();
+    path.to_string()
+}
+
+/// Own a stat signature for a path whose signature actually changed.
+fn own_signature(sig: String) -> String {
+    #[cfg(test)]
+    alloc_counter::bump();
+    sig
 }
 
 fn snapshot_prefix(worktree_root: &str) -> String {
@@ -271,6 +355,18 @@ impl IndexState {
     }
 }
 
+struct PlannedChange {
+    rel: String,
+    sig: String,
+}
+
+#[derive(Default)]
+struct SyncScratch {
+    abs_path: PathBuf,
+    sig_buf: String,
+    changes: Vec<PlannedChange>,
+}
+
 struct BranchIndex {
     worktree_root: String,
     canonical_root: String,
@@ -286,12 +382,17 @@ struct BranchIndex {
     applied: HashMap<String, String>,
     pending_paths: HashSet<String>,
     queued_paths: HashMap<String, usize>,
+    /// While `unplanned > 0`, every key in `applied` is coarse-pending. The
+    /// flag stands in for cloning all applied paths into `coarse_pending`.
+    coarse_all_applied: bool,
+    /// Only the delta paths marked coarse-pending by the in-flight sync batch.
     coarse_pending: HashSet<String>,
     unplanned: usize,
     unverified: bool,
     planned_delta: Option<WorktreeDelta>,
     planned_at: u64,
     meta_dirty: bool,
+    scratch: SyncScratch,
     server: Option<Server>,
 }
 
@@ -302,13 +403,17 @@ impl BranchIndex {
         for p in &file.meta.applied {
             applied.insert(p.clone(), "unknown".to_string());
         }
+        let mut meta = file.meta;
+        // The persisted list is derived from `applied` on each flush; keeping
+        // a second live String copy here doubles path memory on reused copies.
+        meta.applied = Vec::new();
         Self {
-            worktree_root: file.meta.worktree_root.clone(),
-            canonical_root: file.meta.canonical_root.clone(),
-            canonical_head: file.meta.canonical_head.clone(),
+            worktree_root: meta.worktree_root.clone(),
+            canonical_root: meta.canonical_root.clone(),
+            canonical_head: meta.canonical_head.clone(),
             db_path: file.db_path,
             meta_path: file.meta_path,
-            meta: file.meta,
+            meta,
             state: IndexState::Opening,
             last_used_at: now,
             built_at: 0,
@@ -316,12 +421,14 @@ impl BranchIndex {
             applied,
             pending_paths: HashSet::new(),
             queued_paths: HashMap::new(),
+            coarse_all_applied: false,
             coarse_pending: HashSet::new(),
             unplanned: 0,
             unverified: false,
             planned_delta: None,
             planned_at: 0,
             meta_dirty: false,
+            scratch: SyncScratch::default(),
             server: None,
         }
     }
@@ -329,6 +436,7 @@ impl BranchIndex {
     fn pending_delta(&self) -> Option<WorktreeDelta> {
         if self.pending_paths.is_empty()
             && self.queued_paths.is_empty()
+            && !self.coarse_all_applied
             && self.coarse_pending.is_empty()
             && !self.unverified
         {
@@ -337,6 +445,9 @@ impl BranchIndex {
         let mut paths: HashSet<String> = self.pending_paths.clone();
         paths.extend(self.queued_paths.keys().cloned());
         paths.extend(self.coarse_pending.iter().cloned());
+        if self.coarse_all_applied {
+            paths.extend(self.applied.keys().cloned());
+        }
         if self.unverified {
             if let Some(delta) = &self.last_delta {
                 paths.extend(worktree_delta_paths(delta));
@@ -385,20 +496,49 @@ impl BranchIndex {
         if !self.meta_dirty && now.saturating_sub(self.meta.last_used_at) < 5 * 60_000 {
             return;
         }
-        let mut applied: Vec<String> = self.applied.keys().cloned().collect();
-        applied.sort();
         self.meta.last_used_at = self.last_used_at;
-        self.meta.applied = applied;
-        if write_meta(&self.meta_path, &self.meta).is_ok() {
+        let wrote = {
+            let mut applied: Vec<&str> = self.applied.keys().map(String::as_str).collect();
+            applied.sort_unstable();
+            let view = SnapshotMetaWrite {
+                schema: self.meta.schema,
+                worktree_root: &self.meta.worktree_root,
+                canonical_root: &self.meta.canonical_root,
+                canonical_head: &self.meta.canonical_head,
+                version: &self.meta.version,
+                created_at: self.meta.created_at,
+                last_used_at: self.meta.last_used_at,
+                applied,
+            };
+            write_meta_value(&self.meta_path, &view).is_ok()
+        };
+        if wrote {
             self.meta_dirty = false;
         }
     }
 
-    #[allow(clippy::type_complexity)]
-    fn plan(
-        &self,
-        delta: &WorktreeDelta,
-    ) -> (Vec<String>, Vec<String>, Vec<(String, String)>, usize) {
+    fn begin_sync_batch(&mut self, delta: &WorktreeDelta) {
+        self.unplanned += 1;
+        self.coarse_all_applied = true;
+        for rel in delta
+            .modified
+            .iter()
+            .chain(delta.deleted.iter())
+            .chain(delta.untracked.iter())
+        {
+            self.coarse_pending.insert(own_path(rel));
+        }
+    }
+
+    fn end_sync_batch(&mut self) {
+        self.unplanned = self.unplanned.saturating_sub(1);
+        if self.unplanned == 0 {
+            self.coarse_pending.clear();
+            self.coarse_all_applied = false;
+        }
+    }
+
+    fn plan(&mut self, delta: &WorktreeDelta) -> usize {
         let in_delta: HashSet<&str> = delta
             .modified
             .iter()
@@ -406,102 +546,111 @@ impl BranchIndex {
             .chain(delta.untracked.iter())
             .map(String::as_str)
             .collect();
-        let mut candidates: Vec<String> = in_delta.iter().map(|s| (*s).to_string()).collect();
-        for rel in self.applied.keys() {
-            if !in_delta.contains(rel.as_str()) {
-                candidates.push(rel.clone());
-            }
+        let Self {
+            worktree_root,
+            applied,
+            scratch,
+            ..
+        } = self;
+        let worktree_root = &*worktree_root;
+        let applied = &*applied;
+        scratch.changes.clear();
+        for rel in in_delta.iter().copied() {
+            let cached = applied.get(rel).map(String::as_str);
+            let Some(sig) = candidate_signature(
+                worktree_root,
+                rel,
+                cached,
+                &mut scratch.abs_path,
+                &mut scratch.sig_buf,
+            ) else {
+                continue;
+            };
+            scratch.changes.push(PlannedChange {
+                rel: own_path(rel),
+                sig,
+            });
         }
-        let mut index = Vec::new();
-        let mut remove = Vec::new();
-        let mut signatures = Vec::new();
         let mut reverted = 0usize;
-        for rel in candidates {
-            let sig = stat_signature(&Path::new(&self.worktree_root).join(&rel));
-            if self.applied.get(&rel).map(String::as_str) == Some(sig.as_str()) {
+        for (rel, cached) in applied.iter() {
+            if in_delta.contains(rel.as_str()) {
                 continue;
             }
-            if sig == "absent" {
-                remove.push(rel.clone());
-            } else {
-                index.push(rel.clone());
-            }
-            if !in_delta.contains(rel.as_str()) {
-                reverted += 1;
-            }
-            signatures.push((rel, sig));
+            let Some(sig) = candidate_signature(
+                worktree_root,
+                rel,
+                Some(cached.as_str()),
+                &mut scratch.abs_path,
+                &mut scratch.sig_buf,
+            ) else {
+                continue;
+            };
+            scratch.changes.push(PlannedChange {
+                rel: own_path(rel),
+                sig,
+            });
+            reverted += 1;
         }
-        (index, remove, signatures, reverted)
+        reverted
     }
 
-    fn apply_plan(
-        &mut self,
-        index: &[String],
-        remove: &[String],
-        signatures: &[(String, String)],
-    ) -> Result<(), String> {
-        if index.is_empty() && remove.is_empty() {
-            for (rel, sig) in signatures {
-                self.applied.insert(rel.clone(), sig.clone());
-            }
+    fn apply_plan(&mut self) -> Result<(), String> {
+        if self.scratch.changes.is_empty() {
             return Ok(());
         }
-        let files: Vec<String> = index.iter().chain(remove.iter()).cloned().collect();
+        let Self {
+            worktree_root,
+            db_path,
+            applied,
+            pending_paths,
+            meta_dirty,
+            scratch,
+            ..
+        } = self;
+        let files: Vec<&str> = scratch.changes.iter().map(|c| c.rel.as_str()).collect();
         for p in &files {
-            self.pending_paths.insert(p.clone());
+            pending_paths.insert(own_path(p));
         }
-        let options = IndexOptions::new(&self.worktree_root, &self.db_path);
+        let options = IndexOptions::new(&*worktree_root, &*db_path);
         let result = index_paths(&options, &files)
             .map(|_| ())
             .map_err(|e| e.to_string());
+        drop(files);
         match result {
             Ok(()) => {
-                for (rel, sig) in signatures {
-                    self.applied.insert(rel.clone(), sig.clone());
+                for change in scratch.changes.drain(..) {
+                    pending_paths.remove(change.rel.as_str());
+                    applied.insert(change.rel, change.sig);
                 }
-                for p in &files {
-                    self.pending_paths.remove(p);
-                }
-                self.meta_dirty = true;
+                *meta_dirty = true;
                 Ok(())
             }
             Err(err) => {
-                for p in &files {
-                    if !self.applied.contains_key(p) {
-                        self.applied.insert(p.clone(), "unknown".to_string());
+                for change in &scratch.changes {
+                    if !applied.contains_key(change.rel.as_str()) {
+                        applied.insert(own_path(&change.rel), "unknown".to_string());
                     }
                 }
+                scratch.changes.clear();
                 Err(err)
             }
         }
     }
 
     fn sync(&mut self, delta: &WorktreeDelta, now: u64) -> Result<usize, String> {
-        self.unplanned += 1;
-        for p in worktree_delta_paths(delta) {
-            self.coarse_pending.insert(p);
-        }
-        for p in self.applied.keys() {
-            self.coarse_pending.insert(p.clone());
-        }
+        self.begin_sync_batch(delta);
         let same = self.planned_delta.as_ref() == Some(delta);
         if same && now.saturating_sub(self.planned_at) < 2_000 {
-            self.unplanned = self.unplanned.saturating_sub(1);
-            if self.unplanned == 0 {
-                self.coarse_pending.clear();
-            }
+            self.end_sync_batch();
             return Ok(0);
         }
         self.last_delta = Some(delta.clone());
-        let (index, remove, signatures, reverted) = self.plan(delta);
-        let result = self.apply_plan(&index, &remove, &signatures);
+        let reverted = self.plan(delta);
+        let result = self.apply_plan();
         match result {
             Ok(()) => {
                 self.unverified = false;
-                self.unplanned = self.unplanned.saturating_sub(1);
-                if self.unplanned == 0 {
-                    self.coarse_pending.clear();
-                }
+                self.end_sync_batch();
                 self.planned_delta = Some(delta.clone());
                 self.planned_at = now;
                 self.meta_dirty = true;
@@ -509,10 +658,7 @@ impl BranchIndex {
                 Ok(reverted)
             }
             Err(err) => {
-                self.unplanned = self.unplanned.saturating_sub(1);
-                if self.unplanned == 0 {
-                    self.coarse_pending.clear();
-                }
+                self.end_sync_batch();
                 Err(err)
             }
         }
@@ -534,19 +680,26 @@ impl BranchIndex {
             }
             return Ok(());
         }
-        let mut index = Vec::new();
-        let mut remove = Vec::new();
-        let mut signatures = Vec::new();
-        for rel in rel_paths {
-            let sig = stat_signature(&Path::new(&self.worktree_root).join(rel));
-            if sig == "absent" {
-                remove.push(rel.clone());
-            } else {
-                index.push(rel.clone());
+        {
+            let Self {
+                worktree_root,
+                scratch,
+                ..
+            } = self;
+            scratch.changes.clear();
+            for rel in rel_paths {
+                scratch.abs_path.clear();
+                scratch.abs_path.push(&*worktree_root);
+                scratch.abs_path.push(rel);
+                stat_signature_into(&scratch.abs_path, &mut scratch.sig_buf);
+                let sig = own_signature(scratch.sig_buf.clone());
+                scratch.changes.push(PlannedChange {
+                    rel: own_path(rel),
+                    sig,
+                });
             }
-            signatures.push((rel.clone(), sig));
         }
-        let result = self.apply_plan(&index, &remove, &signatures);
+        let result = self.apply_plan();
         for rel in rel_paths {
             if let Some(count) = self.queued_paths.get_mut(rel) {
                 if *count <= 1 {
@@ -1565,5 +1718,221 @@ impl WorktreeIndexManager {
             }
         }
         inner.retiring.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rusqlite::OptionalExtension;
+
+    fn index_for(tmp: &trace_testkit::TempDir, applied: &[(String, String)]) -> BranchIndex {
+        let root = tmp.path().to_string_lossy().into_owned();
+        let meta = SnapshotMeta {
+            schema: META_SCHEMA,
+            worktree_root: root.clone(),
+            canonical_root: root,
+            canonical_head: "canonical-head".into(),
+            version: "test".into(),
+            created_at: 1,
+            last_used_at: 1,
+            applied: Vec::new(),
+        };
+        let file = SnapshotFile {
+            db_path: tmp.db_path(),
+            meta_path: tmp.root().join("snapshot.json"),
+            meta,
+        };
+        let mut index = BranchIndex::new(file, 1);
+        index.state = IndexState::Ready;
+        index.applied.clear();
+        for (path, sig) in applied {
+            index.applied.insert(path.clone(), sig.clone());
+        }
+        index
+    }
+
+    fn delta(root: &str, modified: &[&str], deleted: &[&str], untracked: &[&str]) -> WorktreeDelta {
+        WorktreeDelta {
+            worktree_root: root.to_string(),
+            canonical_root: root.to_string(),
+            worktree_head: "worktree-head".into(),
+            canonical_head: "canonical-head".into(),
+            modified: modified.iter().map(|p| (*p).to_string()).collect(),
+            deleted: deleted.iter().map(|p| (*p).to_string()).collect(),
+            untracked: untracked.iter().map(|p| (*p).to_string()).collect(),
+            computed_at: 42,
+        }
+    }
+
+    fn db_hash(db: &Path, rel: &str) -> Option<String> {
+        let conn = Connection::open(db).ok()?;
+        conn.query_row(
+            "SELECT content_hash FROM files WHERE path = ?1",
+            [rel],
+            |row| row.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten()
+    }
+
+    #[test]
+    fn one_file_delta_does_not_allocate_per_applied_path() {
+        let mut counts = Vec::new();
+        for applied_count in [16usize, 512] {
+            let tmp = trace_testkit::TempDir::new("worktree-index-alloc");
+            fs::create_dir_all(tmp.join("src")).unwrap();
+            fs::write(tmp.join("src/a.ts"), "export const a = 1;\n").unwrap();
+            let applied: Vec<(String, String)> = (0..applied_count)
+                .map(|i| (format!("absent/f{i}.ts"), "absent".to_string()))
+                .collect();
+            let mut index = index_for(&tmp, &applied);
+            let root = tmp.path().to_string_lossy().into_owned();
+            let delta = delta(&root, &[], &[], &["src/a.ts"]);
+
+            alloc_counter::reset();
+            let reverted = index.sync(&delta, 100).expect("sync");
+            let count = alloc_counter::count();
+
+            assert_eq!(reverted, 0);
+            assert_eq!(index.applied.len(), applied_count + 1);
+            assert!(index.applied.contains_key("src/a.ts"));
+            assert!(index.coarse_pending.is_empty());
+            assert!(!index.coarse_all_applied);
+            assert!(index.pending_paths.is_empty());
+            counts.push(count);
+        }
+        assert_eq!(
+            counts[0], counts[1],
+            "one-file delta owned allocations scaled with applied: {counts:?}"
+        );
+        assert!(
+            counts[1] <= 8,
+            "expected only delta/changed owned allocations, got {}",
+            counts[1]
+        );
+    }
+
+    #[test]
+    fn reverted_path_absent_from_delta_is_reindexed() {
+        let tmp = trace_testkit::TempDir::new("worktree-index-reverted");
+        fs::create_dir_all(tmp.join("src")).unwrap();
+        let rel = "src/reverted.ts";
+        fs::write(tmp.join(rel), "export const oldName = 1;\n").unwrap();
+        let mut index = index_for(&tmp, &[]);
+        let root = tmp.path().to_string_lossy().into_owned();
+
+        let first_delta = delta(&root, &[rel], &[], &[]);
+        assert_eq!(index.sync(&first_delta, 100).expect("initial sync"), 0);
+        let old_hash = db_hash(&tmp.db_path(), rel).expect("initial file row");
+
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        fs::write(
+            tmp.join(rel),
+            "export const newName = 2;\nexport const extra = 3;\n",
+        )
+        .unwrap();
+        let empty_delta = delta(&root, &[], &[], &[]);
+        let reverted = index.sync(&empty_delta, 200).expect("reverted sync");
+
+        assert_eq!(
+            reverted, 1,
+            "changed applied path absent from delta counts as reverted"
+        );
+        let new_hash = db_hash(&tmp.db_path(), rel).expect("reindexed file row");
+        assert_ne!(
+            old_hash, new_hash,
+            "reverted file must be reindexed from disk"
+        );
+        let current_sig = stat_signature(&tmp.join(rel));
+        assert_eq!(index.applied.get(rel), Some(&current_sig));
+        assert!(index.pending_paths.is_empty());
+        assert!(index.coarse_pending.is_empty());
+        assert!(!index.coarse_all_applied);
+    }
+
+    #[test]
+    fn unknown_cached_signature_is_reindexed() {
+        let tmp = trace_testkit::TempDir::new("worktree-index-unknown");
+        fs::create_dir_all(tmp.join("src")).unwrap();
+        let rel = "src/reused.ts";
+        fs::write(tmp.join(rel), "export const reused = 1;\n").unwrap();
+        let applied = vec![(rel.to_string(), "unknown".to_string())];
+        let mut index = index_for(&tmp, &applied);
+        let root = tmp.path().to_string_lossy().into_owned();
+
+        let reverted = index
+            .sync(&delta(&root, &[], &[], &[]), 100)
+            .expect("re-check unknown signature");
+        assert_eq!(reverted, 1);
+        assert!(db_hash(&tmp.db_path(), rel).is_some());
+        assert_ne!(index.applied.get(rel).map(String::as_str), Some("unknown"));
+    }
+
+    #[test]
+    fn coarse_pending_flag_preserves_pending_delta_for_consumers() {
+        let tmp = trace_testkit::TempDir::new("worktree-index-coarse");
+        let applied = vec![
+            ("src/one.ts".to_string(), "sig1".to_string()),
+            ("src/two.ts".to_string(), "sig2".to_string()),
+        ];
+        let mut index = index_for(&tmp, &applied);
+        let root = tmp.path().to_string_lossy().into_owned();
+        let mut batch_delta = delta(&root, &["src/three.ts"], &["src/four.ts"], &[]);
+        batch_delta.computed_at = 77;
+        index.last_delta = Some(batch_delta.clone());
+        index.pending_paths.insert("src/five.ts".into());
+        index.queued_paths.insert("src/six.ts".into(), 1);
+
+        index.begin_sync_batch(&batch_delta);
+        assert_eq!(index.unplanned, 1);
+        assert!(index.coarse_all_applied);
+        assert_eq!(index.coarse_pending.len(), 2);
+        assert!(!index.coarse_pending.contains("src/one.ts"));
+        let pending = index.pending_delta().expect("pending while batch open");
+        let mut expected: Vec<String> = [
+            "src/five.ts",
+            "src/four.ts",
+            "src/one.ts",
+            "src/three.ts",
+            "src/two.ts",
+            "src/six.ts",
+        ]
+        .iter()
+        .map(|p| (*p).to_string())
+        .collect();
+        expected.sort();
+        assert_eq!(pending.modified, expected);
+        assert_eq!(pending.worktree_head, batch_delta.worktree_head);
+        assert_eq!(pending.canonical_head, "canonical-head");
+        assert_eq!(pending.computed_at, 77);
+
+        index.end_sync_batch();
+        assert_eq!(index.unplanned, 0);
+        assert!(!index.coarse_all_applied);
+        assert!(index.coarse_pending.is_empty());
+        let pending = index.pending_delta().expect("explicit pending remains");
+        assert_eq!(
+            pending.modified,
+            vec!["src/five.ts".to_string(), "src/six.ts".to_string()]
+        );
+
+        // The same-delta early return must leave no coarse state or applied
+        // path clones behind.
+        index.pending_paths.clear();
+        index.queued_paths.clear();
+        index.planned_delta = Some(batch_delta.clone());
+        index.planned_at = 1_000;
+        alloc_counter::reset();
+        assert_eq!(index.sync(&batch_delta, 1_500).expect("early return"), 0);
+        let early_allocs = alloc_counter::count();
+        assert!(
+            early_allocs <= 2,
+            "early return should only own delta paths, got {early_allocs}"
+        );
+        assert!(!index.coarse_all_applied);
+        assert!(index.coarse_pending.is_empty());
+        assert!(index.pending_delta().is_none());
     }
 }
