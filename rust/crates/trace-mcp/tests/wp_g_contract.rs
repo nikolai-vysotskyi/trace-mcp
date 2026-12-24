@@ -557,7 +557,7 @@ fn resources_read_contract_on_fixture() {
     )
     .unwrap();
     assert_eq!(health["status"], "ok");
-    assert_eq!(health["schemaVersion"], 37);
+    assert_eq!(health["schemaVersion"], 38);
     assert_eq!(health["embedding"]["enabled"], false);
     assert!(health["warnings"]
         .as_array()

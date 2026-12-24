@@ -8,8 +8,8 @@ use crate::ids::make_symbol_id;
 use crate::language::Language;
 
 /// SQLite schema version this workspace targets (mirrors `SCHEMA_VERSION` in
-/// `src/db/schema.ts`, v37).
-pub const SCHEMA_VERSION: i64 = 37;
+/// `src/db/schema.ts`, v38).
+pub const SCHEMA_VERSION: i64 = 38;
 
 /// A symbol as produced by a language parser, before DB row ids exist.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

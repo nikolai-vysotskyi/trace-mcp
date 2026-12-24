@@ -1,7 +1,7 @@
 /**
  * Behavioral tests for src/cli/guide.ts — the read-only `trace guide` fallback.
  *
- * Uses a real temp SQLite index created with the shared v37 schema plus a
+ * Uses a real temp SQLite index created with the shared v38 schema plus a
  * DecisionStore fixture, then asserts payload fields, suggestions, markdown,
  * compact JSON, token bounds, and CLI flags.
  */
@@ -130,7 +130,7 @@ describe('trace guide payload', () => {
     expect(guide.health.files).toBe(3);
     expect(guide.health.symbols).toBe(3);
     expect(guide.health.testFiles).toBe(1);
-    expect(guide.health.schemaVersion).toBe(37);
+    expect(guide.health.schemaVersion).toBe(38);
     expect(guide.health.lastIndexedAt).toBe('2026-12-20T00:00:00.000Z');
     expect(guide.languages[0]).toEqual({ name: 'typescript', files: 3 });
 

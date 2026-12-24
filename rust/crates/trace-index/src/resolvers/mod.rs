@@ -16,6 +16,7 @@
 //! `None`; the pipeline leaves them out of the `imports` graph (phantom
 //! package nodes are not part of the scaffold store contract yet).
 
+use std::cell::RefCell;
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::OnceLock;
@@ -113,6 +114,90 @@ fn resolver_kind(language: Option<&str>, from_path: &str) -> ResolverKind {
 
 /// Resolve an import specifier for a file based on its extension.
 ///
+/// Path-existence probe used by the import resolvers.
+///
+/// Production resolution passes the indexed file set (`HashSet<String>`);
+/// scoped lookups first run the resolver against a [`CandidateRecorder`] to
+/// discover the exact candidate paths it would probe, load only those that
+/// exist, and then resolve against that scoped set.
+pub trait FileLookup {
+    fn contains(&self, path: &str) -> bool;
+}
+
+impl FileLookup for HashSet<String> {
+    fn contains(&self, path: &str) -> bool {
+        HashSet::contains(self, path)
+    }
+}
+
+/// Always-false probe that records every candidate path a resolver tests.
+/// Running a resolver against it explores the complete candidate universe.
+#[derive(Default)]
+struct CandidateRecorder {
+    paths: RefCell<HashSet<String>>,
+}
+
+impl CandidateRecorder {
+    fn into_paths(self) -> HashSet<String> {
+        self.paths.into_inner()
+    }
+}
+
+impl FileLookup for CandidateRecorder {
+    fn contains(&self, path: &str) -> bool {
+        self.paths.borrow_mut().insert(path.to_string());
+        false
+    }
+}
+
+/// Collect the path candidates (and Go package directory) an import lookup
+/// needs, without materializing the full indexed file set.
+///
+/// Path-based resolvers run unchanged against a recording probe, so scoped
+/// lookups can never drift from the candidate order used at resolution time.
+/// Go resolution picks a file from a package directory, so it yields the
+/// normalized directory instead of concrete paths.
+#[allow(clippy::too_many_arguments)]
+pub fn collect_import_lookup(
+    from_path: &str,
+    language: Option<&str>,
+    specifier: &str,
+    ts_config: &TsConfig,
+    php: &PhpResolver,
+    go: &GoResolver,
+    paths: &mut HashSet<String>,
+    go_dirs: &mut HashSet<String>,
+) {
+    let kind = resolver_kind(language, from_path);
+    if kind == ResolverKind::Go {
+        if let Some(dir) = go.import_dir(specifier) {
+            go_dirs.insert(dir);
+        }
+        return;
+    }
+    let recorder = CandidateRecorder::default();
+    with_scratch(|scratch| match kind {
+        ResolverKind::TsJs => {
+            let _ =
+                ts_js::resolve_ts_import_with(from_path, specifier, &recorder, ts_config, scratch);
+        }
+        ResolverKind::Php => {
+            let _ = php.resolve_import_with(specifier, &recorder, scratch);
+        }
+        ResolverKind::Python => {
+            let _ = python::resolve_python_import_with(from_path, specifier, &recorder, scratch);
+        }
+        ResolverKind::Fallback => {
+            if specifier.starts_with('.') {
+                let _ =
+                    ts_js::resolve_relative_import_with(from_path, specifier, &recorder, scratch);
+            }
+        }
+        ResolverKind::Go => unreachable!("handled above"),
+    });
+    paths.extend(recorder.into_paths());
+}
+
 /// Dispatch used by the pipeline so resolvers compose independently of the
 /// `Language` enum (Python/Go resolvers become active as soon as WP-B
 /// language plugins supply imports for their files).

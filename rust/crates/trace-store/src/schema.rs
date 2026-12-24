@@ -1,15 +1,15 @@
 // Copyright (c) 2026 Nikolai Vysotskyi. MIT licensed; see LICENSE.
 
 //! Schema bootstrap, upgrades and FTS trigger maintenance for trace-mcp
-//! schema v37.
+//! schema v38.
 //!
 //! The DDL in `schema_ddl.rs` is copied verbatim from the TypeScript
 //! `src/db/schema.ts` `DDL` template (41 tables, 2 FTS5 virtual tables +
 //! triggers) so a database created by Rust has the same shape as one created
-//! by TS. Fresh databases are stamped with `schema_meta.schema_version = 37`
-//! and record migrations 2–37 in `schema_migrations`, matching TS
+//! by TS. Fresh databases are stamped with `schema_meta.schema_version = 38`
+//! and record migrations 2–38 in `schema_migrations`, matching TS
 //! `seedDatabase()` / `initializeDatabase()`. Older databases are upgraded by
-//! reproducing TS `MIGRATIONS[2..=37]` in version order.
+//! reproducing TS `MIGRATIONS[2..=38]` in version order.
 
 // Generated file kept separate so the huge raw string does not drown the logic.
 #[path = "schema_ddl.rs"]
@@ -67,12 +67,12 @@ CREATE TRIGGER IF NOT EXISTS symbols_tri_au AFTER UPDATE ON symbols BEGIN
 END;
 "#;
 
-/// Create the v37 schema and seed rows on a fresh connection. Idempotent.
+/// Create the v38 schema and seed rows on a fresh connection. Idempotent.
 ///
 /// Mirrors TS `initializeDatabase()` on a fresh file: page_size/auto_vacuum
 /// pragmas are applied before the first table when the file has none, the DDL
 /// is executed, catalog rows are seeded, `schema_meta.schema_version` is
-/// stamped and migrations 2–37 are recorded as already applied.
+/// stamped and migrations 2–38 are recorded as already applied.
 pub fn init_schema(conn: &Connection) -> Result<()> {
     // Only take effect when no table exists yet; harmless no-ops otherwise.
     conn.execute_batch("PRAGMA page_size = 4096; PRAGMA auto_vacuum = INCREMENTAL;")
@@ -129,7 +129,7 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Ensure the database is at schema v37.
+/// Ensure the database is at schema v38.
 ///
 /// Fresh/empty databases are created; older databases are upgraded by running
 /// the pending TS-equivalent migrations in ascending order. A database stamped
@@ -827,6 +827,11 @@ fn apply_migration(conn: &Connection, version: i64) -> Result<()> {
             CREATE INDEX IF NOT EXISTS idx_gs_created ON graph_snapshots(created_at);
             "#,
         ),
+        38 => exec_batch(
+            conn,
+            "CREATE INDEX IF NOT EXISTS idx_components_name ON components(name);\
+             CREATE INDEX IF NOT EXISTS idx_components_file ON components(file_id);",
+        ),
         other => Err(TraceError::Db(format!("unknown migration version {other}"))),
     }
 }
@@ -1070,7 +1075,7 @@ mod tests {
     #[test]
     fn schema_constants_match_core() {
         assert_eq!(SCHEMA_VERSION, CORE_SCHEMA_VERSION);
-        assert_eq!(SCHEMA_VERSION, 37);
+        assert_eq!(SCHEMA_VERSION, 38);
     }
 
     #[test]
@@ -1079,7 +1084,7 @@ mod tests {
         init_schema(&conn).unwrap();
         init_schema(&conn).unwrap();
 
-        assert_eq!(schema_version(&conn).unwrap(), 37);
+        assert_eq!(schema_version(&conn).unwrap(), 38);
         let node_types: i64 = conn
             .query_row("SELECT COUNT(*) FROM node_types", [], |r| r.get(0))
             .unwrap();
@@ -1099,7 +1104,7 @@ mod tests {
         let migrations: i64 = conn
             .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(migrations, 36);
+        assert_eq!(migrations, 37);
         let min: i64 = conn
             .query_row("SELECT MIN(version) FROM schema_migrations", [], |r| {
                 r.get(0)
@@ -1110,7 +1115,7 @@ mod tests {
                 r.get(0)
             })
             .unwrap();
-        assert_eq!((min, max), (2, 37));
+        assert_eq!((min, max), (2, 38));
     }
 
     #[test]
@@ -1130,17 +1135,19 @@ mod tests {
     }
 
     #[test]
-    fn upgrades_v35_database_through_37() {
+    fn upgrades_v35_database_through_38() {
         let conn = Connection::open_in_memory().unwrap();
         init_schema(&conn).unwrap();
         conn.execute_batch(
             "DROP INDEX IF EXISTS idx_routes_controller_symbol;\
+             DROP INDEX IF EXISTS idx_components_name;\
+             DROP INDEX IF EXISTS idx_components_file;\
              UPDATE schema_meta SET value = '35' WHERE key = 'schema_version';\
              DELETE FROM schema_migrations WHERE version > 35;",
         )
         .unwrap();
         ensure_schema(&conn).unwrap();
-        assert_eq!(schema_version(&conn).unwrap(), 37);
+        assert_eq!(schema_version(&conn).unwrap(), 38);
         let count: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_routes_controller_symbol'",
@@ -1149,6 +1156,16 @@ mod tests {
             )
             .unwrap();
         assert_eq!(count, 1);
+        for index in ["idx_components_name", "idx_components_file"] {
+            let count: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name=?1",
+                    [index],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(count, 1, "missing index {index}");
+        }
         let rows: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM schema_migrations WHERE version >= 36",
@@ -1156,7 +1173,51 @@ mod tests {
                 |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(rows, 2);
+        assert_eq!(rows, 3);
+    }
+
+    #[test]
+    fn migration_38_indexes_existing_components_table() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        conn.execute_batch(
+            "DROP INDEX IF EXISTS idx_components_name;\
+             DROP INDEX IF EXISTS idx_components_file;\
+             INSERT INTO files (path, indexed_at) VALUES ('src/Card.vue', '2026-01-01T00:00:00Z');\
+             INSERT INTO components (file_id, name, kind, framework) VALUES (1, 'UserCard', 'component', 'vue');\
+             UPDATE schema_meta SET value = '37' WHERE key = 'schema_version';\
+             DELETE FROM schema_migrations WHERE version > 37;",
+        )
+        .unwrap();
+        // Pre-migration: component lookup/delete predicates scan the table.
+        let plan = |conn: &Connection, sql: &str| -> String {
+            let mut stmt = conn.prepare(sql).unwrap();
+            let rows = stmt
+                .query_map([], |r| r.get::<_, String>(3))
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect::<Vec<_>>();
+            rows.join("\n")
+        };
+        assert!(plan(&conn, "EXPLAIN QUERY PLAN SELECT path FROM files WHERE id = (SELECT file_id FROM components WHERE name = 'UserCard') LIMIT 1")
+            .contains("SCAN components"));
+        ensure_schema(&conn).unwrap();
+        assert_eq!(schema_version(&conn).unwrap(), 38);
+        assert!(plan(&conn, "EXPLAIN QUERY PLAN SELECT path FROM files WHERE id = (SELECT file_id FROM components WHERE name = 'UserCard') LIMIT 1")
+            .contains("idx_components_name"));
+        assert!(plan(
+            &conn,
+            "EXPLAIN QUERY PLAN DELETE FROM components WHERE file_id = 1"
+        )
+        .contains("idx_components_file"));
+        let rows: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM schema_migrations WHERE version = 38",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(rows, 1);
     }
 
     #[test]
@@ -1165,7 +1226,7 @@ mod tests {
         conn.execute_batch("CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
             .unwrap();
         ensure_schema(&conn).unwrap();
-        assert_eq!(schema_version(&conn).unwrap(), 37);
+        assert_eq!(schema_version(&conn).unwrap(), 38);
     }
 
     #[test]

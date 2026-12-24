@@ -21,13 +21,13 @@ use trace_core::{
     CallSite, EdgeSpec, ExtractedFile, ExtractedSymbol, FileRow, ImportRef, Language, NodeRef,
     Result, TraceConfig, TraceError,
 };
-use trace_parse::integrations::IntegrationOutput;
+use trace_parse::integrations::{Endpoint, IntegrationOutput};
 use trace_parse::util::sha256_hex;
 use trace_parse::ParserRegistry;
 use trace_store::{utf8_to_utf16_offset_map, Store};
 
 use crate::integrations::persist;
-use crate::integrations::resolve::{node_key, EdgeIndexes};
+use crate::integrations::resolve::EdgeIndexes;
 use crate::integrations::ProjectIntegrations;
 use crate::resolvers;
 use crate::walk::{
@@ -1563,6 +1563,19 @@ const EDGE_CLEAR_CHUNK: usize = 400;
 const EDGE_INSERT_ROWS: usize = 200;
 const PARALLEL_RESOLVE_MIN_WORK: usize = 128;
 
+/// Pending batches up to this size resolve imports and integration edges with
+/// scoped lookups (only referenced rows); larger batches keep one full scan
+/// per table, which is cheaper for cold/full indexes than many `IN` probes.
+const SCOPED_LOOKUP_MAX_PENDING: usize = LOOKUP_CHUNK;
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static FULL_FILE_ENTRY_LOADS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+    pub(crate) static FULL_SYMBOL_ENTRY_LOADS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
 fn load_symbol_entries(
     conn: &rusqlite::Connection,
     pending: &[PendingFile],
@@ -1608,6 +1621,8 @@ fn load_symbol_entries(
             }
         }
     } else {
+        #[cfg(test)]
+        FULL_SYMBOL_ENTRY_LOADS.with(|loads| loads.set(loads.get() + 1));
         let mut stmt = conn.prepare_cached(SELECT).map_err(TraceError::db)?;
         let rows = stmt.query_map([], map_row).map_err(TraceError::db)?;
         for row in rows {
@@ -1647,6 +1662,8 @@ fn load_file_entries(
             }
         }
         None => {
+            #[cfg(test)]
+            FULL_FILE_ENTRY_LOADS.with(|loads| loads.set(loads.get() + 1));
             let mut stmt = conn.prepare_cached(SELECT).map_err(TraceError::db)?;
             let rows = stmt.query_map([], map_row).map_err(TraceError::db)?;
             for row in rows {
@@ -1655,6 +1672,162 @@ fn load_file_entries(
         }
     }
     Ok(out)
+}
+
+/// Existing `files.path` values among `candidates` using chunked indexed
+/// `IN` probes on the unique `files(path)` index.
+fn query_existing_paths(
+    conn: &rusqlite::Connection,
+    candidates: &HashSet<String>,
+) -> Result<HashSet<String>> {
+    let mut out = HashSet::new();
+    if candidates.is_empty() {
+        return Ok(out);
+    }
+    let mut sorted: Vec<&str> = candidates.iter().map(String::as_str).collect();
+    sorted.sort_unstable();
+    for chunk in sorted.chunks(LOOKUP_CHUNK) {
+        let placeholders = vec!["?"; chunk.len()].join(",");
+        let sql = format!("SELECT path FROM files WHERE path IN ({placeholders})");
+        let mut stmt = conn.prepare_cached(&sql).map_err(TraceError::db)?;
+        let rows = stmt
+            .query_map(rusqlite::params_from_iter(chunk.iter().copied()), |row| {
+                row.get::<_, String>(0)
+            })
+            .map_err(TraceError::db)?;
+        for row in rows {
+            out.insert(row.map_err(TraceError::db)?);
+        }
+    }
+    Ok(out)
+}
+
+/// Existing Go files under the referenced package directories. Directory
+/// prefixes use the unique `files(path)` index range `[dir/, dir0)`; the
+/// root package (`""`) falls back to a top-level scan.
+fn query_go_package_paths(
+    conn: &rusqlite::Connection,
+    dirs: &HashSet<String>,
+) -> Result<HashSet<String>> {
+    let mut out = HashSet::new();
+    if dirs.is_empty() {
+        return Ok(out);
+    }
+    let mut sorted: Vec<&str> = dirs.iter().map(String::as_str).collect();
+    sorted.sort_unstable();
+    for dir in sorted {
+        if dir.is_empty() {
+            let mut stmt = conn
+                .prepare_cached(
+                    "SELECT path FROM files WHERE path LIKE '%.go' AND path NOT LIKE '%/%'",
+                )
+                .map_err(TraceError::db)?;
+            let rows = stmt
+                .query_map([], |row| row.get::<_, String>(0))
+                .map_err(TraceError::db)?;
+            for row in rows {
+                out.insert(row.map_err(TraceError::db)?);
+            }
+            continue;
+        }
+        // `'0'` directly follows `'/'` in ASCII, so `[dir/, dir0)` covers
+        // every path under the directory on the `files(path)` index.
+        let lower = format!("{dir}/");
+        let upper = format!("{dir}0");
+        let mut stmt = conn
+            .prepare_cached("SELECT path FROM files WHERE path >= ?1 AND path < ?2")
+            .map_err(TraceError::db)?;
+        let rows = stmt
+            .query_map(rusqlite::params![lower, upper], |row| {
+                row.get::<_, String>(0)
+            })
+            .map_err(TraceError::db)?;
+        for row in rows {
+            out.insert(row.map_err(TraceError::db)?);
+        }
+    }
+    Ok(out)
+}
+
+/// Lookups referenced by integration edge endpoints in one pending batch.
+#[derive(Default)]
+struct IntegrationKeys<'a> {
+    fqns: HashSet<&'a str>,
+    names: HashSet<&'a str>,
+    component_tags: HashSet<&'a str>,
+    file_paths: HashSet<&'a str>,
+}
+
+fn collect_integration_keys(pending: &[PendingFile]) -> IntegrationKeys<'_> {
+    let mut keys = IntegrationKeys::default();
+    for file in pending {
+        for output in &file.integrations {
+            for edge in &output.edges {
+                for endpoint in [&edge.source, &edge.target] {
+                    match endpoint {
+                        Endpoint::SymbolFqn(fqn) => {
+                            keys.fqns.insert(fqn.as_str());
+                        }
+                        Endpoint::SymbolName { name, .. } => {
+                            keys.names.insert(name.as_str());
+                        }
+                        Endpoint::ComponentName(tag) => {
+                            keys.component_tags.insert(tag.as_str());
+                        }
+                        Endpoint::FilePath(path) => {
+                            keys.file_paths.insert(path.as_str());
+                        }
+                        Endpoint::FileCandidates(paths) => {
+                            for path in paths {
+                                keys.file_paths.insert(path.as_str());
+                            }
+                        }
+                        Endpoint::CurrentFile => {}
+                    }
+                }
+            }
+        }
+    }
+    keys
+}
+
+/// Compact dedupe for integration edges: interns source/target `NodeRef`s and
+/// edge types once per batch, then compares `(source, target, edge_type)` ids
+/// instead of allocating two `node_key` strings plus an edge-type clone per
+/// candidate edge.
+#[derive(Default)]
+struct IntegrationDeduper {
+    nodes: HashMap<NodeRef, u32>,
+    edge_types: HashMap<String, u32>,
+    seen: HashSet<(u32, u32, u32)>,
+}
+
+impl IntegrationDeduper {
+    fn intern_node(&mut self, node: &NodeRef) -> u32 {
+        if let Some(&id) = self.nodes.get(node) {
+            return id;
+        }
+        let id = self.nodes.len() as u32;
+        self.nodes.insert(node.clone(), id);
+        id
+    }
+
+    fn intern_edge_type(&mut self, edge_type: &str) -> u32 {
+        if let Some(&id) = self.edge_types.get(edge_type) {
+            return id;
+        }
+        let id = self.edge_types.len() as u32;
+        self.edge_types.insert(edge_type.to_string(), id);
+        id
+    }
+
+    /// Returns `true` when the `(source, target, edge_type)` triple is new.
+    fn insert(&mut self, spec: &EdgeSpec) -> bool {
+        let source = self.intern_node(&spec.source);
+        let target = self.intern_node(&spec.target);
+        let edge_type = self.intern_edge_type(&spec.edge_type);
+        self.seen.insert((source, target, edge_type))
+    }
 }
 
 fn entity_rows_mut<'a>(
@@ -2237,12 +2410,60 @@ fn resolve_edges_with_scratch(
             .any(|output| !output.edges.is_empty())
     });
     let needs_all_file_paths = has_imports || has_integration_edges;
+    // Ordinary watcher edits hit the scoped path; a large pending batch
+    // (cold/full index) keeps the single full scan per table.
+    let scoped_lookups = pending.len() <= SCOPED_LOOKUP_MAX_PENDING;
 
-    // File metadata: for import/integration resolution every indexed path is
-    // needed; for single-file/incremental batches without imports only the
-    // pending paths are queried (no full `files` scan + FileRow decode).
-    let file_entries = if needs_all_file_paths {
+    let resolver_configs = if has_imports {
+        Some(resolvers::load_project_resolvers(root))
+    } else {
+        None
+    };
+    let integration_keys = if has_integration_edges {
+        collect_integration_keys(pending)
+    } else {
+        IntegrationKeys::default()
+    };
+
+    // File metadata: scoped batches query only pending files, referenced
+    // integration paths and the path candidates of pending imports; large
+    // batches keep the single full `files` scan. Batches without imports or
+    // integration edges query only the pending paths.
+    let mut scoped_files = false;
+    let file_entries = if needs_all_file_paths && !scoped_lookups {
         load_file_entries(conn, None)?
+    } else if needs_all_file_paths {
+        scoped_files = true;
+        let mut candidate_paths: HashSet<String> =
+            pending.iter().map(|file| file.path.clone()).collect();
+        candidate_paths.extend(integration_keys.file_paths.iter().map(|p| (*p).to_string()));
+        let mut go_dirs: HashSet<String> = HashSet::new();
+        if let Some((ts, php, go)) = resolver_configs.as_ref() {
+            for file in pending {
+                let language = file.language.map(|l| l.as_str());
+                for import in &file.imports {
+                    resolvers::collect_import_lookup(
+                        &file.path,
+                        language,
+                        &import.specifier,
+                        ts,
+                        php,
+                        go,
+                        &mut candidate_paths,
+                        &mut go_dirs,
+                    );
+                }
+            }
+        }
+        let mut existing = query_existing_paths(conn, &candidate_paths)?;
+        existing.extend(query_go_package_paths(conn, &go_dirs)?);
+        let mut existing_paths: Vec<String> = existing.into_iter().collect();
+        existing_paths.sort_unstable();
+        let path_refs: Vec<&str> = existing_paths.iter().map(String::as_str).collect();
+        let entries = load_file_entries(conn, Some(&path_refs))?;
+        scratch.file_paths.clear();
+        scratch.file_paths.extend(existing_paths);
+        entries
     } else {
         let mut paths: Vec<&str> = pending.iter().map(|file| file.path.as_str()).collect();
         paths.sort_unstable();
@@ -2252,7 +2473,7 @@ fn resolve_edges_with_scratch(
     let mut file_lookup: HashMap<&str, (i64, Option<&str>)> =
         HashMap::with_capacity(file_entries.len());
     let mut file_nodes: HashMap<&str, Option<i64>> = HashMap::with_capacity(file_entries.len());
-    if needs_all_file_paths {
+    if needs_all_file_paths && !scoped_files {
         scratch.file_paths.reserve(file_entries.len());
         for entry in &file_entries {
             scratch.file_paths.insert(entry.path.clone());
@@ -2275,12 +2496,6 @@ fn resolve_edges_with_scratch(
     }
     let mut preloaded_entities = load_preloaded_entities(conn, &pending_file_ids)?;
     let mut entity_files: HashSet<i64> = preloaded_entities.keys().copied().collect();
-
-    let resolver_configs = if has_imports {
-        Some(resolvers::load_project_resolvers(root))
-    } else {
-        None
-    };
 
     // Resolve all call/import edges before touching the DB. Per-file work is
     // independent and pure, so large pending batches fan out over rayon; the
@@ -2422,23 +2637,25 @@ fn resolve_edges_with_scratch(
     // Integration edges resolve after entities are persisted (component
     // targets come from the `components` table, which is populated above).
     if has_integration_edges {
-        let edge_indexes = EdgeIndexes::load(store, scratch.file_paths.clone())?;
-        let mut seen_integrations: HashSet<(String, String, String)> = HashSet::new();
+        let edge_indexes = if scoped_lookups {
+            EdgeIndexes::load_for(
+                store,
+                &scratch.file_paths,
+                &integration_keys.fqns,
+                &integration_keys.names,
+                &integration_keys.component_tags,
+            )?
+        } else {
+            EdgeIndexes::load(store, &scratch.file_paths)?
+        };
+        let mut seen_integrations = IntegrationDeduper::default();
         for file in pending {
             for spec in crate::integrations::resolve::resolve_output_edges(
                 &file.path,
                 &file.integrations,
                 &edge_indexes,
             ) {
-                // `node_key` is injective over `NodeRef`, so equality on
-                // `(node_key(source), node_key(target), edge_type)` matches
-                // equality on the original 3-string dedupe tuple.
-                let key = (
-                    node_key(&spec.source),
-                    node_key(&spec.target),
-                    spec.edge_type.clone(),
-                );
-                if !seen_integrations.insert(key) {
+                if !seen_integrations.insert(&spec) {
                     continue;
                 }
                 integrations_attempted += 1;
@@ -2484,6 +2701,7 @@ pub fn index_project(root: impl AsRef<Path>) -> Result<(IndexReport, PathBuf)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::integrations::resolve::node_key;
     use crate::resolvers::ts_js::{normalize_relative_path, resolve_relative_import};
 
     use trace_parse::integrations::{
@@ -2613,7 +2831,7 @@ mod tests {
         }
 
         if has_integration_edges {
-            let edge_indexes = EdgeIndexes::load(store, file_paths.clone())?;
+            let edge_indexes = EdgeIndexes::load(store, &file_paths)?;
             for file in pending {
                 for spec in crate::integrations::resolve::resolve_output_edges(
                     &file.path,
@@ -3398,6 +3616,296 @@ mod tests {
         assert_eq!(out_par2, out_ref2);
         assert_eq!(dump_state(&seq_store), dump_state(&ref_store));
         assert_eq!(dump_state(&par_store), dump_state(&ref_store));
+    }
+
+    #[test]
+    fn resolve_edges_scoped_lookups_match_reference_and_full_indexes() {
+        let tmp = trace_testkit::TempDir::new("resolve-scoped-variants");
+        let root = tmp.path().to_path_buf();
+        std::fs::write(
+            root.join("tsconfig.json"),
+            r#"{"compilerOptions":{"baseUrl":".","paths":{"@/*":["src/*"]}}}"#,
+        )
+        .unwrap();
+        let seed_path = root.join("seed.db");
+        let store = Store::open(&seed_path).unwrap();
+
+        // Non-pending files carrying components in different stored spellings.
+        let seed_component = |path: &str, name: &str| {
+            let _ = add_file(
+                &store,
+                path,
+                Language::Vue,
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+            );
+            let file_id: i64 = store
+                .connection()
+                .query_row("SELECT id FROM files WHERE path = ?1", [path], |r| r.get(0))
+                .unwrap();
+            store
+                .connection()
+                .execute(
+                    "INSERT INTO components (file_id, name, kind, framework) \
+                     VALUES (?1, ?2, 'component', 'vue')",
+                    rusqlite::params![file_id, name],
+                )
+                .unwrap();
+        };
+        seed_component("src/UserCard.vue", "UserCard");
+        seed_component("src/user-badge.vue", "user-badge");
+        seed_component("src/User-Profile.vue", "User-Profile");
+        seed_component("src/snake_card.vue", "snake_card");
+
+        // Unrelated files for import resolution and duplicate symbol names.
+        let _ = add_file(
+            &store,
+            "src/aa.ts",
+            Language::TypeScript,
+            vec![sym("src/aa.ts", "Dup", "function")],
+            Vec::new(),
+            Vec::new(),
+        );
+        let _ = add_file(
+            &store,
+            "src/utils/index.ts",
+            Language::TypeScript,
+            vec![sym("src/utils/index.ts", "util", "function")],
+            Vec::new(),
+            Vec::new(),
+        );
+        store
+            .connection()
+            .execute_batch("UPDATE symbols SET fqn = 'Acme\\Dup' WHERE name = 'Dup';")
+            .unwrap();
+
+        // Single pending file: has imports, duplicate-name symbol, and
+        // integration edges covering every endpoint kind and naming variant.
+        let mut pending_file = add_file(
+            &store,
+            "src/zz.ts",
+            Language::TypeScript,
+            vec![sym("src/zz.ts", "Dup", "function")],
+            Vec::new(),
+            vec![
+                imp("./UserCard.vue"),
+                imp("@/user-badge"),
+                imp("./utils"),
+                imp("./missing"),
+            ],
+        );
+        store
+            .connection()
+            .execute_batch("UPDATE symbols SET fqn = 'Acme\\Dup' WHERE name = 'Dup';")
+            .unwrap();
+        let mut out = integration_output(None);
+        let mut edge = |target: Endpoint, edge_type: &str| {
+            out.edges.push(IntegrationEdge {
+                source: Endpoint::CurrentFile,
+                target,
+                edge_type: edge_type.to_string(),
+                metadata: None,
+            });
+        };
+        edge(Endpoint::ComponentName("user-card".into()), "renders_a");
+        edge(Endpoint::ComponentName("UserBadge".into()), "renders_b");
+        edge(Endpoint::ComponentName("user-profile".into()), "renders_c");
+        edge(Endpoint::ComponentName("snake_card".into()), "renders_d");
+        edge(Endpoint::ComponentName("missing-comp".into()), "renders_e");
+        edge(Endpoint::SymbolFqn("Acme\\Dup".into()), "links_fqn");
+        edge(
+            Endpoint::SymbolName {
+                name: "Dup".into(),
+                kind: Some("function".into()),
+            },
+            "links_name",
+        );
+        edge(
+            Endpoint::SymbolName {
+                name: "Dup".into(),
+                kind: Some("method".into()),
+            },
+            "links_name_miss",
+        );
+        edge(Endpoint::FilePath("src/UserCard.vue".into()), "uses_file");
+        edge(Endpoint::FilePath("src/nope.vue".into()), "uses_missing");
+        edge(
+            Endpoint::FileCandidates(vec!["src/nope.vue".into(), "src/user-badge.vue".into()]),
+            "uses_candidate",
+        );
+        pending_file.integrations = vec![out];
+        let pending = vec![pending_file];
+
+        // Scoped indexes for the referenced keys resolve identically to the
+        // full-table indexes for every endpoint.
+        let file_set: HashSet<String> = {
+            let mut stmt = store
+                .connection()
+                .prepare("SELECT path FROM files")
+                .unwrap();
+            let rows = stmt
+                .query_map([], |r| r.get::<_, String>(0))
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect();
+            rows
+        };
+        let keys = collect_integration_keys(&pending);
+        let full = EdgeIndexes::load(&store, &file_set).unwrap();
+        let scoped = EdgeIndexes::load_for(
+            &store,
+            &file_set,
+            &keys.fqns,
+            &keys.names,
+            &keys.component_tags,
+        )
+        .unwrap();
+        let full_specs = crate::integrations::resolve::resolve_output_edges(
+            &pending[0].path,
+            &pending[0].integrations,
+            &full,
+        );
+        let scoped_specs = crate::integrations::resolve::resolve_output_edges(
+            &pending[0].path,
+            &pending[0].integrations,
+            &scoped,
+        );
+        assert_eq!(scoped_specs, full_specs);
+        assert_eq!(
+            scoped_specs.len(),
+            8,
+            "expected 8 resolved integration edges"
+        );
+        let targets: HashSet<String> = scoped_specs
+            .iter()
+            .map(|spec| node_key(&spec.target))
+            .collect();
+        for expected in [
+            "file:src/UserCard.vue",
+            "file:src/user-badge.vue",
+            "file:src/User-Profile.vue",
+            "file:src/snake_card.vue",
+            "symbol:src/aa.ts::Dup#function",
+            "symbol:src/zz.ts::Dup#function",
+        ] {
+            assert!(targets.contains(expected), "missing target {expected}");
+        }
+
+        // Whole-pipeline differential on a single-file pending batch (scoped
+        // path) against the pre-optimization reference.
+        store
+            .connection()
+            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+            .unwrap();
+        drop(store);
+        let (ref_store, opt_store) = open_clones(&seed_path, &tmp.path().join("clone"));
+        let out_ref = reference_resolve_edges(&ref_store, &pending, &root).unwrap();
+        let out_opt = resolve_edges(&opt_store, &pending, &root).unwrap();
+        assert_eq!(out_opt, out_ref);
+        assert_eq!(out_opt.imports_attempted, 3);
+        assert_eq!(out_opt.integrations_attempted, 8);
+        assert_eq!(dump_state(&opt_store), dump_state(&ref_store));
+    }
+
+    #[test]
+    fn single_file_edit_uses_scoped_lookups_without_full_scans() {
+        let tmp = trace_testkit::TempDir::new("resolve-scoped-counters");
+        let root = tmp.path().to_path_buf();
+        let store = Store::open(tmp.db_path()).unwrap();
+
+        // Seed unrelated rows so a full scan would be observable.
+        for i in 0..10 {
+            let path = format!("src/seed_{i}.ts");
+            let _ = add_file(
+                &store,
+                &path,
+                Language::TypeScript,
+                vec![sym(&path, &format!("seed_{i}"), "function")],
+                Vec::new(),
+                Vec::new(),
+            );
+        }
+        let _ = add_file(
+            &store,
+            "src/Card.vue",
+            Language::Vue,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        );
+        let card_id: i64 = store
+            .connection()
+            .query_row(
+                "SELECT id FROM files WHERE path = 'src/Card.vue'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        store
+            .connection()
+            .execute(
+                "INSERT INTO components (file_id, name, kind, framework) \
+                 VALUES (?1, 'SeedComp', 'component', 'vue')",
+                [card_id],
+            )
+            .unwrap();
+
+        let mut pending_file = add_file(
+            &store,
+            "src/edit.ts",
+            Language::TypeScript,
+            vec![sym("src/edit.ts", "edit", "function")],
+            Vec::new(),
+            vec![imp("./seed_0")],
+        );
+        let mut out = integration_output(None);
+        out.components.push(component("EditComp"));
+        out.edges.push(IntegrationEdge {
+            source: Endpoint::CurrentFile,
+            target: Endpoint::ComponentName("edit-comp".into()),
+            edge_type: "renders_component".into(),
+            metadata: None,
+        });
+        out.edges.push(IntegrationEdge {
+            source: Endpoint::CurrentFile,
+            target: Endpoint::SymbolName {
+                name: "seed_0".into(),
+                kind: Some("function".into()),
+            },
+            edge_type: "links_symbol".into(),
+            metadata: None,
+        });
+        pending_file.integrations = vec![out];
+
+        FULL_FILE_ENTRY_LOADS.with(|loads| loads.set(0));
+        FULL_SYMBOL_ENTRY_LOADS.with(|loads| loads.set(0));
+        crate::integrations::resolve::FULL_SYMBOL_LOADS.with(|loads| loads.set(0));
+        crate::integrations::resolve::FULL_COMPONENT_LOADS.with(|loads| loads.set(0));
+
+        let outcome = resolve_edges(&store, std::slice::from_ref(&pending_file), &root).unwrap();
+        assert_eq!(outcome.imports_attempted, 1);
+        assert_eq!(outcome.integrations_attempted, 2);
+        assert_eq!(
+            FULL_FILE_ENTRY_LOADS.with(std::cell::Cell::get),
+            0,
+            "single-file edit must not full-scan files"
+        );
+        assert_eq!(
+            FULL_SYMBOL_ENTRY_LOADS.with(std::cell::Cell::get),
+            0,
+            "single-file edit must not full-scan symbols for calls"
+        );
+        assert_eq!(
+            crate::integrations::resolve::FULL_SYMBOL_LOADS.with(std::cell::Cell::get),
+            0,
+            "single-file edit must not full-scan symbols for integrations"
+        );
+        assert_eq!(
+            crate::integrations::resolve::FULL_COMPONENT_LOADS.with(std::cell::Cell::get),
+            0,
+            "single-file edit must not full-scan components"
+        );
     }
 
     #[test]

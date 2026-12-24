@@ -38,7 +38,7 @@ fn file_with(path: &str, symbols: Vec<ExtractedSymbol>, hash: &str) -> Extracted
 }
 
 #[test]
-fn open_creates_wal_database_with_v37_schema() {
+fn open_creates_wal_database_with_v38_schema() {
     let tmp = trace_testkit::TempDir::new("store-wal");
     let store = Store::open(tmp.db_path()).unwrap();
 
@@ -58,7 +58,7 @@ fn open_creates_wal_database_with_v37_schema() {
     assert_eq!(stats.files, 0);
     assert_eq!(stats.symbols, 0);
     assert_eq!(stats.edges, 0);
-    assert_eq!(stats.schema_version, 37);
+    assert_eq!(stats.schema_version, 38);
 }
 
 #[test]

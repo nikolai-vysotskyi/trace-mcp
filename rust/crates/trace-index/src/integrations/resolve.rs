@@ -5,7 +5,7 @@
 //! Endpoints are resolved against indexed files, symbols (FQN / name) and
 //! extracted components, producing `EdgeSpec`s inserted by the pipeline.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde_json::Value;
 use trace_core::{EdgeSpec, NodeRef, Result, TraceError};
@@ -13,6 +13,19 @@ use trace_parse::integrations::{vue, Endpoint, IntegrationOutput};
 use trace_store::Store;
 
 use crate::integrations::persist;
+
+/// Indexed `IN` chunk size for scoped lookups (`LOOKUP_CHUNK` in pipeline.rs).
+const LOOKUP_CHUNK: usize = 500;
+
+#[cfg(test)]
+thread_local! {
+    /// Number of full-table `SymbolIndex::load` scans performed on this thread.
+    pub(crate) static FULL_SYMBOL_LOADS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+    /// Number of full-table `ComponentIndex::load` scans performed on this thread.
+    pub(crate) static FULL_COMPONENT_LOADS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
 
 #[derive(Debug, Clone)]
 struct SymbolRef {
@@ -29,6 +42,8 @@ pub struct SymbolIndex {
 
 impl SymbolIndex {
     pub fn load(store: &Store) -> Result<Self> {
+        #[cfg(test)]
+        FULL_SYMBOL_LOADS.with(|loads| loads.set(loads.get() + 1));
         let mut stmt = store
             .connection()
             .prepare("SELECT symbol_id, name, kind, fqn FROM symbols ORDER BY symbol_id")
@@ -57,6 +72,42 @@ impl SymbolIndex {
         Ok(index)
     }
 
+    /// Scoped counterpart to [`Self::load`]: query only the symbols whose FQN
+    /// or name is referenced by the pending batch.
+    ///
+    /// Rows are merged into a `BTreeMap` keyed by `symbol_id` before building
+    /// the maps, reproducing the full load's `ORDER BY symbol_id` precedence
+    /// (first FQN/name match wins) byte-for-byte.
+    pub fn load_for(store: &Store, fqns: &HashSet<&str>, names: &HashSet<&str>) -> Result<Self> {
+        if fqns.is_empty() && names.is_empty() {
+            return Ok(Self::default());
+        }
+        let conn = store.connection();
+        let mut rows: BTreeMap<String, (String, String, Option<String>)> = BTreeMap::new();
+        if !fqns.is_empty() {
+            let mut values: Vec<&str> = fqns.iter().copied().collect();
+            values.sort_unstable();
+            query_symbol_rows(conn, "fqn", &values, &mut rows)?;
+        }
+        if !names.is_empty() {
+            let mut values: Vec<&str> = names.iter().copied().collect();
+            values.sort_unstable();
+            query_symbol_rows(conn, "name", &values, &mut rows)?;
+        }
+        let mut index = SymbolIndex::default();
+        for (symbol_id, (name, kind, fqn)) in rows {
+            if let Some(fqn) = fqn.filter(|f| !f.is_empty()) {
+                index.by_fqn.entry(fqn).or_default().push(symbol_id.clone());
+            }
+            index
+                .by_name
+                .entry(name)
+                .or_default()
+                .push(SymbolRef { symbol_id, kind });
+        }
+        Ok(index)
+    }
+
     fn resolve_fqn(&self, fqn: &str) -> Option<String> {
         self.by_fqn.get(fqn).and_then(|ids| ids.first()).cloned()
     }
@@ -76,6 +127,37 @@ impl SymbolIndex {
     }
 }
 
+fn query_symbol_rows(
+    conn: &rusqlite::Connection,
+    column: &str,
+    values: &[&str],
+    rows: &mut BTreeMap<String, (String, String, Option<String>)>,
+) -> Result<()> {
+    for chunk in values.chunks(LOOKUP_CHUNK) {
+        let placeholders = vec!["?"; chunk.len()].join(",");
+        let sql = format!(
+            "SELECT symbol_id, name, kind, fqn FROM symbols WHERE {column} IN ({placeholders})"
+        );
+        let mut stmt = conn.prepare_cached(&sql).map_err(TraceError::db)?;
+        let mapped = stmt
+            .query_map(rusqlite::params_from_iter(chunk.iter().copied()), |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                ))
+            })
+            .map_err(TraceError::db)?;
+        for row in mapped {
+            let (symbol_id, name, kind, fqn) = row.map_err(TraceError::db)?;
+            rows.entry(symbol_id)
+                .or_insert_with(|| (name, kind.unwrap_or_default(), fqn));
+        }
+    }
+    Ok(())
+}
+
 /// Component name (Pascal + kebab variants) → repo-relative file path.
 #[derive(Debug, Default)]
 pub struct ComponentIndex {
@@ -84,6 +166,8 @@ pub struct ComponentIndex {
 
 impl ComponentIndex {
     pub fn load(store: &Store) -> Result<Self> {
+        #[cfg(test)]
+        FULL_COMPONENT_LOADS.with(|loads| loads.set(loads.get() + 1));
         let mut stmt = store
             .connection()
             .prepare(
@@ -110,6 +194,61 @@ impl ComponentIndex {
         Ok(index)
     }
 
+    /// Scoped counterpart to [`Self::load`]: query only component rows whose
+    /// stored name can collide with a variant of one of `tags`.
+    ///
+    /// The SQL predicate uses `components.name IN (...)` (served by
+    /// `idx_components_name`); candidate spellings are a superset of every
+    /// stored name whose `{name, Pascal(name), kebab(name)}` variants can hit
+    /// a tag variant. Rows are then replayed in `c.id` order through the same
+    /// variant insertion logic as the full load, so resolution precedence is
+    /// identical.
+    pub fn load_for(store: &Store, tags: &HashSet<&str>) -> Result<Self> {
+        if tags.is_empty() {
+            return Ok(Self::default());
+        }
+        let mut query_names: BTreeSet<String> = BTreeSet::new();
+        for tag in tags {
+            query_names.extend(component_name_lookup_forms(tag));
+        }
+        let names: Vec<&str> = query_names.iter().map(String::as_str).collect();
+        let conn = store.connection();
+        let mut rows: BTreeMap<i64, (String, String)> = BTreeMap::new();
+        for chunk in names.chunks(LOOKUP_CHUNK) {
+            let placeholders = vec!["?"; chunk.len()].join(",");
+            let sql = format!(
+                "SELECT c.id, c.name, f.path FROM components c \
+                 JOIN files f ON f.id = c.file_id \
+                 WHERE c.name IN ({placeholders}) ORDER BY c.id"
+            );
+            let mut stmt = conn.prepare_cached(&sql).map_err(TraceError::db)?;
+            let mapped = stmt
+                .query_map(rusqlite::params_from_iter(chunk.iter().copied()), |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
+                })
+                .map_err(TraceError::db)?;
+            for row in mapped {
+                let (id, name, path) = row.map_err(TraceError::db)?;
+                rows.entry(id).or_insert((name, path));
+            }
+        }
+        let mut index = ComponentIndex::default();
+        for (name, path) in rows.into_values() {
+            for variant in [
+                name.clone(),
+                vue::to_pascal_case(&name),
+                vue::to_kebab_case(&name),
+            ] {
+                index.by_name.entry(variant).or_insert_with(|| path.clone());
+            }
+        }
+        Ok(index)
+    }
+
     fn resolve(&self, tag: &str) -> Option<String> {
         for variant in [
             tag.to_string(),
@@ -124,18 +263,162 @@ impl ComponentIndex {
     }
 }
 
-/// Indexes shared by all integration edge resolutions in one pipeline run.
-pub struct EdgeIndexes {
-    pub symbols: SymbolIndex,
-    pub components: ComponentIndex,
-    pub files: HashSet<String>,
+/// Stored component spellings that can produce a variant of `tag` under the
+/// `{name, PascalCase(name), kebab-case(name)}` normalisation.
+///
+/// The generator is deliberately a superset (extra names just join the exact
+/// in-memory map and can never win a variant they do not actually produce).
+fn component_name_lookup_forms(tag: &str) -> HashSet<String> {
+    let pascal = vue::to_pascal_case(tag);
+    let kebab = vue::to_kebab_case(tag);
+    let mut forms = HashSet::new();
+    let mut seeds: Vec<String> = vec![
+        tag.to_string(),
+        pascal.clone(),
+        kebab.clone(),
+        lower_first(&pascal),
+        lower_first(tag),
+        kebab.replace('-', "_"),
+        vue::to_kebab_case(&pascal).replace('-', "_"),
+    ];
+    seeds.push(pascal.to_lowercase());
+    for seed in seeds {
+        forms.insert(seed.clone());
+        forms.insert(seed.to_lowercase());
+        forms.insert(seed.to_uppercase());
+        push_pascal_preimages(&seed, &mut forms);
+        push_kebab_preimages(&vue::to_kebab_case(&seed), &mut forms);
+    }
+    forms
 }
 
-impl EdgeIndexes {
-    pub fn load(store: &Store, files: HashSet<String>) -> Result<Self> {
+fn lower_first(value: &str) -> String {
+    let mut chars = value.chars();
+    match chars.next() {
+        Some(first) => first.to_lowercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
+fn capitalize(value: &str) -> String {
+    let mut chars = value.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
+/// Spellings `n` for which `to_pascal_case(n) == value`: hyphens are only
+/// dropped before uppercase letters, and segment starts may be lowercase
+/// (Pascal re-capitalizes them).
+fn push_pascal_preimages(value: &str, out: &mut HashSet<String>) {
+    const MAX_FORMS: usize = 256;
+    let chars: Vec<char> = value.chars().collect();
+    let Some(&first) = chars.first() else {
+        return;
+    };
+    let mut partials: Vec<String> = if first.is_uppercase() {
+        vec![first.to_string(), first.to_lowercase().to_string()]
+    } else {
+        vec![first.to_string()]
+    };
+    for &ch in &chars[1..] {
+        if ch.is_uppercase() {
+            let lower = ch.to_lowercase().to_string();
+            let mut next = Vec::with_capacity(partials.len() * 3);
+            for prefix in &partials {
+                let mut plain = prefix.clone();
+                plain.push(ch);
+                next.push(plain);
+                let mut hyphen_upper = prefix.clone();
+                hyphen_upper.push('-');
+                hyphen_upper.push(ch);
+                next.push(hyphen_upper);
+                let mut hyphen_lower = prefix.clone();
+                hyphen_lower.push('-');
+                hyphen_lower.push_str(&lower);
+                next.push(hyphen_lower);
+            }
+            partials = next;
+            if partials.len() > MAX_FORMS {
+                return;
+            }
+        } else {
+            for prefix in &mut partials {
+                prefix.push(ch);
+            }
+        }
+    }
+    out.extend(partials);
+}
+
+/// Spellings `n` for which `to_kebab_case(n) == value`: hyphenated words kept
+/// or joined back together by capitalizing the next word, with the casings
+/// that kebab-case lowercases.
+fn push_kebab_preimages(value: &str, out: &mut HashSet<String>) {
+    const MAX_FORMS: usize = 256;
+    if value.is_empty() || value.chars().any(|c| c.is_uppercase()) {
+        return;
+    }
+    let parts: Vec<&str> = value.split('-').collect();
+    let mut current: Vec<String> = vec![String::new()];
+    for (index, part) in parts.into_iter().enumerate() {
+        let renderings = [part.to_string(), capitalize(part), part.to_uppercase()];
+        let mut next = Vec::new();
+        for prefix in &current {
+            for rendering in &renderings {
+                if index == 0 {
+                    next.push(rendering.clone());
+                    continue;
+                }
+                let mut hyphenated = prefix.clone();
+                hyphenated.push('-');
+                hyphenated.push_str(rendering);
+                next.push(hyphenated);
+                if rendering.chars().next().is_some_and(|c| c.is_uppercase()) {
+                    let mut joined = prefix.clone();
+                    joined.push_str(rendering);
+                    next.push(joined);
+                }
+            }
+        }
+        if next.len() > MAX_FORMS {
+            return;
+        }
+        current = next;
+    }
+    out.extend(current);
+}
+
+/// Indexes shared by all integration edge resolutions in one pipeline run.
+pub struct EdgeIndexes<'a> {
+    pub symbols: SymbolIndex,
+    pub components: ComponentIndex,
+    pub files: &'a HashSet<String>,
+}
+
+impl<'a> EdgeIndexes<'a> {
+    /// Full-table load used for large/cold batches and differential tests.
+    pub fn load(store: &Store, files: &'a HashSet<String>) -> Result<Self> {
         Ok(Self {
             symbols: SymbolIndex::load(store)?,
             components: ComponentIndex::load(store)?,
+            files,
+        })
+    }
+
+    /// Scoped load for an incremental batch: only the referenced symbols,
+    /// component candidates and file candidates are queried.
+    pub fn load_for(
+        store: &Store,
+        files: &'a HashSet<String>,
+        fqns: &HashSet<&str>,
+        names: &HashSet<&str>,
+        component_tags: &HashSet<&str>,
+    ) -> Result<Self> {
+        Ok(Self {
+            symbols: SymbolIndex::load_for(store, fqns, names)?,
+            components: ComponentIndex::load_for(store, component_tags)?,
             files,
         })
     }
@@ -147,7 +430,7 @@ impl EdgeIndexes {
 pub fn resolve_output_edges(
     current_file: &str,
     outputs: &[IntegrationOutput],
-    indexes: &EdgeIndexes,
+    indexes: &EdgeIndexes<'_>,
 ) -> Vec<EdgeSpec> {
     let mut specs = Vec::new();
     for output in outputs {
@@ -178,7 +461,11 @@ pub fn resolve_output_edges(
     specs
 }
 
-fn resolve_endpoint(ep: &Endpoint, current_file: &str, indexes: &EdgeIndexes) -> Option<NodeRef> {
+fn resolve_endpoint(
+    ep: &Endpoint,
+    current_file: &str,
+    indexes: &EdgeIndexes<'_>,
+) -> Option<NodeRef> {
     match ep {
         Endpoint::CurrentFile => Some(NodeRef::File(current_file.to_string())),
         Endpoint::FilePath(path) => indexes

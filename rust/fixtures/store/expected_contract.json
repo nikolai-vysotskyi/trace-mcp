@@ -1,15 +1,15 @@
 {
   "schema": {
-    "version": 37,
+    "version": 38,
     "object_counts": {
       "table": 51,
-      "index": 83,
+      "index": 85,
       "trigger": 7
     },
-    "migration_rows": 36,
+    "migration_rows": 37,
     "migration_versions": [
       2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26,
-      27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37
+      27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38
     ],
     "node_types": 8,
     "edge_types": 201,
@@ -37,7 +37,7 @@
       "files": 2,
       "symbols": 6,
       "edges": 2,
-      "schema_version": 37
+      "schema_version": 38
     },
     "index_stats": {
       "totalFiles": 2,

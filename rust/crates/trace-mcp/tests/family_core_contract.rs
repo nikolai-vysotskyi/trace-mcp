@@ -168,7 +168,7 @@ fn f1_get_index_health() {
     assert_eq!(payload["status"], "ok");
     assert_eq!(payload["stats"]["totalFiles"], 8);
     assert_eq!(payload["stats"]["totalSymbols"], 42);
-    assert_eq!(payload["schemaVersion"], 37);
+    assert_eq!(payload["schemaVersion"], 38);
     assert!(payload["config"]["dbPath"]
         .as_str()
         .unwrap()

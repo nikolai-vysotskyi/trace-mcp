@@ -4,7 +4,7 @@
 The Rust store mirrors the TypeScript schema verbatim: the `DDL` template,
 `SEED_NODE_TYPES` and `SEED_EDGE_TYPES` arrays are extracted from
 `src/db/schema.ts` so a Rust-created database has the same tables, columns,
-FTS5 virtual tables, triggers and seed edge types as the TS schema (v37 at
+FTS5 virtual tables, triggers and seed edge types as the TS schema (v38 at
 the time of writing).
 
 Usage (from the repository root):
@@ -23,7 +23,7 @@ import re
 import sys
 from pathlib import Path
 
-EXPECTED_SCHEMA_VERSION = 37
+EXPECTED_SCHEMA_VERSION = 38
 
 
 def parse_seed_edges(block: str) -> list[tuple[str, str, str]]:
@@ -111,9 +111,9 @@ def main() -> int:
     edge_types = parse_seed_edges(edges_match.group(1))
 
     lines: list[str] = [
-        "// @generated from src/db/schema.ts (schema v37) by scripts — keep in sync with TS schema.",
+        f"// @generated from src/db/schema.ts (schema v{version}) by scripts — keep in sync with TS schema.",
         "// The DDL below is copied verbatim from the TypeScript `DDL` template so a Rust-created",
-        "// database has the same tables, columns, FTS5 virtual tables, triggers and indexes as TS v37.",
+        f"// database has the same tables, columns, FTS5 virtual tables, triggers and indexes as TS v{version}.",
         "// Regenerate with: python3 rust/scripts/gen-schema-ddl.py",
         "",
         f"pub const SCHEMA_VERSION: i64 = {version};",
@@ -140,7 +140,7 @@ def main() -> int:
         "CREATE INDEX IF NOT EXISTS idx_edges_cross_ws ON edges(is_cross_ws) WHERE is_cross_ws = 1;",
         '"#;',
         "",
-        "/// Verbatim copy of the TypeScript v37 bootstrap DDL.",
+        f"/// Verbatim copy of the TypeScript v{version} bootstrap DDL.",
         'pub const SCHEMA_DDL: &str = r###"' + ddl + '"###;',
         "",
     ]

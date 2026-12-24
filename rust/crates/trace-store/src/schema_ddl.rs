@@ -1,9 +1,9 @@
-// @generated from src/db/schema.ts (schema v37) by scripts — keep in sync with TS schema.
+// @generated from src/db/schema.ts (schema v38) by scripts — keep in sync with TS schema.
 // The DDL below is copied verbatim from the TypeScript `DDL` template so a Rust-created
-// database has the same tables, columns, FTS5 virtual tables, triggers and indexes as TS v37.
+// database has the same tables, columns, FTS5 virtual tables, triggers and indexes as TS v38.
 // Regenerate with: python3 rust/scripts/gen-schema-ddl.py
 
-pub const SCHEMA_VERSION: i64 = 37;
+pub const SCHEMA_VERSION: i64 = 38;
 
 pub const SEED_NODE_TYPES: &[&str] = &[
     "symbol",
@@ -227,7 +227,7 @@ CREATE INDEX IF NOT EXISTS idx_files_workspace ON files(workspace);
 CREATE INDEX IF NOT EXISTS idx_edges_cross_ws ON edges(is_cross_ws) WHERE is_cross_ws = 1;
 "#;
 
-/// Verbatim copy of the TypeScript v37 bootstrap DDL.
+/// Verbatim copy of the TypeScript v38 bootstrap DDL.
 pub const SCHEMA_DDL: &str = r###"
 -- ============================================================
 -- UNIFIED ADDRESS SPACE
@@ -444,6 +444,11 @@ CREATE INDEX IF NOT EXISTS idx_symbols_fqn  ON symbols(fqn);
 CREATE INDEX IF NOT EXISTS idx_symbols_name ON symbols(name);
 CREATE INDEX IF NOT EXISTS idx_nodes_type   ON nodes(node_type);
 CREATE INDEX IF NOT EXISTS idx_orm_models_name ON orm_models(name);
+-- v38: scoped integration edge resolution looks components up by name and
+-- component cleanup deletes by file_id; both used to table-scan.
+-- Mirrored in MIGRATIONS[38].
+CREATE INDEX IF NOT EXISTS idx_components_name ON components(name);
+CREATE INDEX IF NOT EXISTS idx_components_file ON components(file_id);
 CREATE INDEX IF NOT EXISTS idx_symbols_has_heritage ON symbols(file_id)
   WHERE metadata IS NOT NULL
     AND (json_extract(metadata, '$.extends') IS NOT NULL

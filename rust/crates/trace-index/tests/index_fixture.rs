@@ -42,7 +42,7 @@ fn cold_index_populates_files_symbols_edges_and_ignores_node_modules() {
     assert_eq!(stats.files, 8);
     assert_eq!(stats.symbols, 42);
     assert_eq!(stats.edges, 19);
-    assert_eq!(stats.schema_version, 37);
+    assert_eq!(stats.schema_version, 38);
 
     // Ignored dependency directory was not indexed.
     assert!(store
