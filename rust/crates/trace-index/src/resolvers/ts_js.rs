@@ -11,6 +11,7 @@ use std::collections::HashSet;
 use serde_json::Value;
 
 use super::scratch::{normalize_into, normalize_push, with_scratch, Scratch};
+use super::FileLookup;
 
 /// TS/JS source extensions tried in order.
 const TS_EXTENSIONS: &[&str] = &[
@@ -185,10 +186,10 @@ pub fn resolve_relative_import(
     with_scratch(|scratch| resolve_relative_import_with(from_path, specifier, files, scratch))
 }
 
-pub(crate) fn resolve_relative_import_with(
+pub(crate) fn resolve_relative_import_with<F: FileLookup + ?Sized>(
     from_path: &str,
     specifier: &str,
-    files: &HashSet<String>,
+    files: &F,
     scratch: &mut Scratch,
 ) -> Option<String> {
     let Scratch {
@@ -215,10 +216,10 @@ pub fn resolve_ts_import(
     with_scratch(|scratch| resolve_ts_import_with(from_path, specifier, files, ts_config, scratch))
 }
 
-pub(crate) fn resolve_ts_import_with(
+pub(crate) fn resolve_ts_import_with<F: FileLookup + ?Sized>(
     from_path: &str,
     specifier: &str,
-    files: &HashSet<String>,
+    files: &F,
     ts_config: &TsConfig,
     scratch: &mut Scratch,
 ) -> Option<String> {
@@ -304,9 +305,9 @@ fn replace_star_into(out: &mut String, target: &str, wildcard: &str) {
     }
 }
 
-fn resolve_path_with_extensions(
+fn resolve_path_with_extensions<F: FileLookup + ?Sized>(
     base: &str,
-    files: &HashSet<String>,
+    files: &F,
     candidate: &mut String,
 ) -> Option<String> {
     // Exact path plus plain extensions.

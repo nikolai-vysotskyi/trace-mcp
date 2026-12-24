@@ -13,7 +13,7 @@
       {
         "uri": "project://health",
         "mimeType": "application/json",
-        "text": "{\"status\":\"ok\",\"stats\":{\"totalFiles\":8,\"totalSymbols\":42,\"totalEdges\":19,\"totalNodes\":32,\"totalRoutes\":0,\"totalResourceRoutes\":0,\"totalTestFixtureRoutes\":0,\"totalComponents\":0,\"totalMigrations\":0,\"partialFiles\":0,\"errorFiles\":0},\"embedding\":{\"enabled\":false,\"totalSymbols\":42,\"embedded\":0,\"coveragePct\":0,\"queued\":42},\"projectRoot\":\"<PROJECT_ROOT>\",\"schemaVersion\":37,\"config\":{\"dbPath\":\"<DB_PATH>\",\"includePatterns\":[\"**/*\"],\"excludePatterns\":[]},\"warnings\":[\"Semantic search is disabled (ai.enabled=false or ai.features.embedding=false): 0/42 symbols have vectors but none are used — search is FTS-only. Enable an AI provider and run embed_repo for hybrid ranking.\"]}"
+        "text": "{\"status\":\"ok\",\"stats\":{\"totalFiles\":8,\"totalSymbols\":42,\"totalEdges\":19,\"totalNodes\":32,\"totalRoutes\":0,\"totalResourceRoutes\":0,\"totalTestFixtureRoutes\":0,\"totalComponents\":0,\"totalMigrations\":0,\"partialFiles\":0,\"errorFiles\":0},\"embedding\":{\"enabled\":false,\"totalSymbols\":42,\"embedded\":0,\"coveragePct\":0,\"queued\":42},\"projectRoot\":\"<PROJECT_ROOT>\",\"schemaVersion\":38,\"config\":{\"dbPath\":\"<DB_PATH>\",\"includePatterns\":[\"**/*\"],\"excludePatterns\":[]},\"warnings\":[\"Semantic search is disabled (ai.enabled=false or ai.features.embedding=false): 0/42 symbols have vectors but none are used — search is FTS-only. Enable an AI provider and run embed_repo for hybrid ranking.\"]}"
       }
     ]
   },

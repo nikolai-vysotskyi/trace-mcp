@@ -86,6 +86,16 @@ pub fn parse_go_mod(text: &str) -> Option<String> {
 }
 
 impl GoResolver {
+    /// Normalized package directory for a module-local import (used by scoped
+    /// pipeline lookups to load just that directory's files).
+    pub(crate) fn import_dir(&self, import_path: &str) -> Option<String> {
+        with_scratch(|scratch| {
+            let Scratch { path, .. } = scratch;
+            self.normalize_import_dir(import_path, path)
+                .map(str::to_owned)
+        })
+    }
+
     /// Resolve an import path inside the same module to a `.go` file in its
     /// package directory (preferring non-test files, lexicographically first).
     pub fn resolve_import(&self, import_path: &str, files: &HashSet<String>) -> Option<String> {

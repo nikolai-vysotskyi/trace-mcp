@@ -7,7 +7,7 @@ import { backfillSymbolHeritage } from './heritage.js';
 import { installSlowStatementGuard } from './slow-statement.js';
 import { yieldToEventLoopFair } from '../utils/event-loop.js';
 
-const SCHEMA_VERSION = 37;
+const SCHEMA_VERSION = 38;
 
 /**
  * Canonical column list for the `symbols_fts` virtual table.
@@ -290,6 +290,11 @@ CREATE INDEX IF NOT EXISTS idx_symbols_fqn  ON symbols(fqn);
 CREATE INDEX IF NOT EXISTS idx_symbols_name ON symbols(name);
 CREATE INDEX IF NOT EXISTS idx_nodes_type   ON nodes(node_type);
 CREATE INDEX IF NOT EXISTS idx_orm_models_name ON orm_models(name);
+-- v38: scoped integration edge resolution looks components up by name and
+-- component cleanup deletes by file_id; both used to table-scan.
+-- Mirrored in MIGRATIONS[38].
+CREATE INDEX IF NOT EXISTS idx_components_name ON components(name);
+CREATE INDEX IF NOT EXISTS idx_components_file ON components(file_id);
 CREATE INDEX IF NOT EXISTS idx_symbols_has_heritage ON symbols(file_id)
   WHERE metadata IS NOT NULL
     AND (json_extract(metadata, '$.extends') IS NOT NULL
@@ -1989,6 +1994,14 @@ const MIGRATIONS: Record<number, (db: Database.Database) => void> = {
       CREATE INDEX IF NOT EXISTS idx_gs_commit ON graph_snapshots(commit_hash);
       CREATE INDEX IF NOT EXISTS idx_gs_file ON graph_snapshots(file_path);
       CREATE INDEX IF NOT EXISTS idx_gs_created ON graph_snapshots(created_at);
+    `);
+  },
+  38: (db) => {
+    // F2: scoped integration edge resolution queries components by name and
+    // entity cleanup deletes components by file_id; neither column was indexed.
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_components_name ON components(name);
+      CREATE INDEX IF NOT EXISTS idx_components_file ON components(file_id);
     `);
   },
 };

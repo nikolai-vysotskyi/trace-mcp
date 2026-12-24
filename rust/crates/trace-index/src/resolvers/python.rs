@@ -8,6 +8,7 @@
 use std::collections::HashSet;
 
 use super::scratch::{normalize_into, with_scratch, Scratch};
+use super::FileLookup;
 
 /// Resolve a Python import specifier (`app.views`, `.views`, `..pkg.util`)
 /// relative to `from_path` to an indexed repo-relative `.py` file.
@@ -19,10 +20,10 @@ pub fn resolve_python_import(
     with_scratch(|scratch| resolve_python_import_with(from_path, specifier, files, scratch))
 }
 
-pub(crate) fn resolve_python_import_with(
+pub(crate) fn resolve_python_import_with<F: FileLookup + ?Sized>(
     from_path: &str,
     specifier: &str,
-    files: &HashSet<String>,
+    files: &F,
     scratch: &mut Scratch,
 ) -> Option<String> {
     let specifier = specifier.trim();

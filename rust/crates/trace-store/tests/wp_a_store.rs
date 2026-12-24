@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Nikolai Vysotskyi. MIT licensed; see LICENSE.
 
-//! WP-A store completeness contract tests: v37 schema parity against the TS
+//! WP-A store completeness contract tests: v38 schema parity against the TS
 //! fixture database, repository reads/writes on the shared fixture, heritage
 //! materialization, upgrades, bulk FTS maintenance, stats/verify/repair and
 //! the UTF-16 offset convention.
@@ -56,13 +56,13 @@ fn schema_objects(conn: &Connection) -> Vec<(String, String, Option<String>)> {
 }
 
 #[test]
-fn fresh_schema_matches_v37_fixture_and_contract() {
+fn fresh_schema_matches_v38_fixture_and_contract() {
     let expected = read_expected_contract();
     let tmp = TempDir::new("wp-a-fresh-schema");
     let store = Store::open(tmp.db_path()).unwrap();
 
     assert_eq!(store.schema_version().unwrap(), SCHEMA_VERSION);
-    assert_eq!(store.schema_version().unwrap(), 37);
+    assert_eq!(store.schema_version().unwrap(), 38);
 
     // Persistent pragmas (fresh file before first table).
     let pragma = |name: &str| -> i64 {
@@ -129,12 +129,12 @@ fn fresh_schema_matches_v37_fixture_and_contract() {
     };
     assert_eq!(json!(virtual_tables), expected["schema"]["virtual_tables"]);
 
-    // Seed rows + schema_migrations 2..=37 like TS fresh init.
+    // Seed rows + schema_migrations 2..=38 like TS fresh init.
     let count = |sql: &str| -> i64 { store.connection().query_row(sql, [], |r| r.get(0)).unwrap() };
     assert_eq!(count("SELECT COUNT(*) FROM node_types"), 8);
     assert_eq!(count("SELECT COUNT(*) FROM edge_types"), 201);
     assert_eq!(count("SELECT COUNT(*) FROM indexing_progress"), 3);
-    assert_eq!(count("SELECT COUNT(*) FROM schema_migrations"), 36);
+    assert_eq!(count("SELECT COUNT(*) FROM schema_migrations"), 37);
     assert_eq!(count("SELECT COUNT(*) FROM schema_meta"), 1);
     let versions: Vec<i64> = store
         .get_schema_migrations()
@@ -158,9 +158,9 @@ fn fresh_schema_matches_v37_fixture_and_contract() {
     assert!(!table_exists(store.connection(), "vec_symbol_embeddings").unwrap());
     assert!(!table_exists(store.connection(), "symbol_trigrams").unwrap());
 
-    // Exact sqlite_master definitions match the TS-produced v37 fixture.
+    // Exact sqlite_master definitions match the TS-produced v38 fixture.
     let fixture_copy = {
-        let (_tmp2, db) = copy_fixture("index-v37-schema.db", "wp-a-schema-fixture");
+        let (_tmp2, db) = copy_fixture("index-v38-schema.db", "wp-a-schema-fixture");
         let conn = Connection::open(&db).unwrap();
         let objects = schema_objects(&conn);
         let version: String = conn
@@ -198,8 +198,8 @@ fn fresh_schema_matches_v37_fixture_and_contract() {
             auto_vacuum,
         }
     };
-    assert_eq!(fixture_copy.version, "37");
-    assert_eq!(fixture_copy.migration_rows, 36);
+    assert_eq!(fixture_copy.version, "38");
+    assert_eq!(fixture_copy.migration_rows, 37);
     assert_eq!(fixture_copy.seed_counts, (8, 201, 3));
     assert_eq!(fixture_copy.page_size, 4096);
     assert_eq!(fixture_copy.auto_vacuum, 2);
@@ -234,10 +234,10 @@ mod oneshot {
 #[test]
 fn shared_fixture_sample_reads_match_contract() {
     let expected = read_expected_contract();
-    let (_tmp, db) = copy_fixture("index-v37-sample.db", "wp-a-sample-fixture");
+    let (_tmp, db) = copy_fixture("index-v38-sample.db", "wp-a-sample-fixture");
     let store = Store::open(&db).unwrap();
 
-    assert_eq!(store.schema_version().unwrap(), 37);
+    assert_eq!(store.schema_version().unwrap(), 38);
     assert_eq!(store.stats().unwrap().files, 2);
     assert_eq!(store.stats().unwrap().symbols, 6);
     assert_eq!(store.stats().unwrap().edges, 2);
@@ -318,7 +318,7 @@ fn shared_fixture_sample_reads_match_contract() {
     assert_eq!(store.get_symbols_with_heritage(None).unwrap().len(), 1);
 
     // Upgrade-invariance: opening the fixture must not have rewritten rows.
-    assert_eq!(store.get_schema_migrations().unwrap().len(), 36);
+    assert_eq!(store.get_schema_migrations().unwrap().len(), 37);
 }
 
 #[test]
@@ -758,7 +758,7 @@ fn heritage_is_materialized_at_write_time_and_backfilled() {
 }
 
 #[test]
-fn upgrade_from_v33_runs_migrations_33_through_37() {
+fn upgrade_from_v33_runs_migrations_33_through_38() {
     let tmp = TempDir::new("wp-a-upgrade");
     let db_path = tmp.db_path();
     {
@@ -805,6 +805,8 @@ fn upgrade_from_v33_runs_migrations_33_through_37() {
             .execute_batch(
                 "DROP INDEX IF EXISTS idx_files_language;\
                  DROP INDEX IF EXISTS idx_routes_controller_symbol;\
+                 DROP INDEX IF EXISTS idx_components_name;\
+                 DROP INDEX IF EXISTS idx_components_file;\
                  DROP INDEX IF EXISTS idx_symbol_heritage_parent;\
                  DROP TABLE IF EXISTS symbol_heritage;\
                  UPDATE schema_meta SET value = '33' WHERE key = 'schema_version';\
@@ -814,14 +816,14 @@ fn upgrade_from_v33_runs_migrations_33_through_37() {
     }
 
     let store = Store::open(&db_path).unwrap();
-    assert_eq!(store.schema_version().unwrap(), 37);
+    assert_eq!(store.schema_version().unwrap(), 38);
     let versions: Vec<i64> = store
         .get_schema_migrations()
         .unwrap()
         .into_iter()
         .map(|m| m.version)
         .collect();
-    assert_eq!(&versions[versions.len() - 4..], &[34, 35, 36, 37]);
+    assert_eq!(&versions[versions.len() - 5..], &[34, 35, 36, 37, 38]);
     assert_eq!(
         store
             .find_implementors("BaseLegacy")
@@ -836,6 +838,8 @@ fn upgrade_from_v33_runs_migrations_33_through_37() {
     for index in [
         "idx_files_language",
         "idx_routes_controller_symbol",
+        "idx_components_name",
+        "idx_components_file",
         "idx_symbols_file_line",
         "idx_symbols_parent",
         "idx_edges_resolved",

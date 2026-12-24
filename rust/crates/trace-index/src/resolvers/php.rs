@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use super::scratch::{normalize_into, with_scratch, Scratch};
 use super::ts_js::normalize_relative_path;
+use super::FileLookup;
 
 /// One PSR-4 namespace prefix and the directories it maps to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,10 +127,10 @@ impl PhpResolver {
         with_scratch(|scratch| self.resolve_import_with(specifier, files, scratch))
     }
 
-    pub(crate) fn resolve_import_with(
+    pub(crate) fn resolve_import_with<F: FileLookup + ?Sized>(
         &self,
         specifier: &str,
-        files: &HashSet<String>,
+        files: &F,
         scratch: &mut Scratch,
     ) -> Option<String> {
         let fqn = specifier.trim().trim_start_matches('\\');

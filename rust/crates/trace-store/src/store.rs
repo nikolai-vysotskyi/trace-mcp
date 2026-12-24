@@ -3,8 +3,8 @@
 //! SQLite store backed by `rusqlite` (bundled SQLite, WAL, FTS5).
 //!
 //! This is the Rust counterpart of `src/db/store.ts` + repositories. Schema
-//! bootstrap matches TS schema v37 (including pragmas, seed rows and
-//! `schema_migrations` 2–37). Entity repositories live in
+//! bootstrap matches TS schema v38 (including pragmas, seed rows and
+//! `schema_migrations` 2–38). Entity repositories live in
 //! [`crate::repositories`]; this module holds core file/symbol/graph/search
 //! operations and cross-repository helpers.
 
