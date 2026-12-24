@@ -393,7 +393,11 @@ fn load_existing_files(store: &Store) -> Result<HashMap<String, FileRow>> {
 /// paths are accepted when they lie inside `root`; paths escaping `root` are
 /// ignored.
 fn dirty_relative_path(root: &Path, raw: &str) -> Option<String> {
-    let cleaned = raw.replace('\\', "/");
+    let cleaned = if raw.contains('\\') {
+        raw.replace('\\', "/")
+    } else {
+        raw.to_string()
+    };
     if cleaned.is_empty() {
         return None;
     }
@@ -524,7 +528,6 @@ fn resolve_dirty_file(root: &Path, rel: &str, walk_options: &WalkOptions) -> Dir
 
     DirtyResolution::Candidate(WalkedFile {
         relative_path: parts.join("/"),
-        absolute_path: current,
         size,
         mtime_ms,
     })
@@ -593,8 +596,10 @@ fn resolve_thread_count(options: &IndexOptions) -> usize {
         .clamp(1, 8)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn extract_file_outcome(
     file: &WalkedFile,
+    root: &Path,
     parse_supported: bool,
     integration_only_lang: Option<&'static str>,
     existing: Option<&FileRow>,
@@ -607,7 +612,7 @@ fn extract_file_outcome(
         return FileOutcome::UnsupportedExtension;
     }
 
-    let bytes = match std::fs::read(&file.absolute_path) {
+    let bytes = match std::fs::read(file.absolute(root)) {
         Ok(bytes) => bytes,
         Err(err) => return FileOutcome::Failed(format!("{rel}: read failed: {err}")),
     };
@@ -633,7 +638,7 @@ fn extract_file_outcome(
         Ok(text) => text,
         Err(_) => return FileOutcome::Failed(format!("{rel}: invalid UTF-8")),
     };
-    let parsed_language = Language::from_path(Path::new(rel));
+    let parsed_language = trace_parse::util::language_from_path(rel);
     let language_name = parsed_language
         .map(|language| language.as_str())
         .or(integration_only_lang);
@@ -653,16 +658,20 @@ fn extract_file_outcome(
             // Convert tree-sitter UTF-8 byte offsets to UTF-16 here (on the
             // extraction worker, single sorted scan) so `text` can be dropped
             // immediately and bulk persistence never needs the source.
-            let offset_map = utf8_to_utf16_offset_map(
-                &text,
-                extracted
-                    .symbols
-                    .iter()
-                    .flat_map(|sym| [sym.byte_start, sym.byte_end]),
-            );
-            for sym in &mut extracted.symbols {
-                sym.byte_start = *offset_map.get(&sym.byte_start).unwrap_or(&sym.byte_start);
-                sym.byte_end = *offset_map.get(&sym.byte_end).unwrap_or(&sym.byte_end);
+            // ASCII text has identical UTF-8 and UTF-16 offsets, so skip the
+            // map (and its Vec/HashMap allocations) unless non-ASCII exists.
+            if !text.is_ascii() {
+                let offset_map = utf8_to_utf16_offset_map(
+                    &text,
+                    extracted
+                        .symbols
+                        .iter()
+                        .flat_map(|sym| [sym.byte_start, sym.byte_end]),
+                );
+                for sym in &mut extracted.symbols {
+                    sym.byte_start = *offset_map.get(&sym.byte_start).unwrap_or(&sym.byte_start);
+                    sym.byte_end = *offset_map.get(&sym.byte_end).unwrap_or(&sym.byte_end);
+                }
             }
             FileOutcome::Parsed {
                 extracted: Box::new(extracted),
@@ -902,6 +911,7 @@ fn persist_planned(
             let file = &files[task.index];
             let outcome = extract_file_outcome(
                 file,
+                root,
                 task.parse_supported,
                 task.integration_only_lang,
                 existing.get(&file.relative_path),
@@ -975,6 +985,7 @@ fn extract_batch(
             let file = &files[task.index];
             let outcome = extract_file_outcome(
                 file,
+                root,
                 task.parse_supported,
                 task.integration_only_lang,
                 existing.get(&file.relative_path),
@@ -997,6 +1008,7 @@ fn extract_batch(
                 catch_unwind(AssertUnwindSafe(|| {
                     extract_file_outcome(
                         file,
+                        root,
                         task.parse_supported,
                         task.integration_only_lang,
                         existing_row,
@@ -1298,6 +1310,7 @@ fn run_parallel_extraction(
                     catch_unwind(AssertUnwindSafe(|| {
                         extract_file_outcome(
                             file,
+                            root,
                             task.parse_supported,
                             task.integration_only_lang,
                             existing_row,
@@ -3738,6 +3751,80 @@ mod tests {
         );
         assert_eq!(bulk_store.stats().unwrap().files, files as i64);
         assert_eq!(bulk_store.stats().unwrap().edges, 1513);
+    }
+
+    #[test]
+    fn extract_file_outcome_converts_offsets_only_for_non_ascii() {
+        let tmp = trace_testkit::TempDir::new("pipeline-offsets");
+        let root = tmp.path();
+        let registry = ParserRegistry::new();
+        let integrations = ProjectIntegrations::default();
+        let cases = [
+            (
+                "src/ascii.ts",
+                "export function greet(name: string) {\n  return 'hello ' + name;\n}\n",
+            ),
+            (
+                "src/unicode.ts",
+                "// café 😀 привет\nexport function greet(name: string) {\n  return 'héllo ' + name;\n}\n",
+            ),
+        ];
+        for (rel, source) in cases {
+            trace_testkit::write_file(root, rel, source);
+            let file = WalkedFile {
+                relative_path: rel.to_string(),
+                size: source.len() as u64,
+                mtime_ms: None,
+            };
+            let outcome = extract_file_outcome(
+                &file,
+                root,
+                true,
+                None,
+                None,
+                true,
+                &registry,
+                &integrations,
+            );
+            let FileOutcome::Parsed { extracted, .. } = outcome else {
+                panic!("expected parsed outcome for {rel}");
+            };
+            assert_eq!(extracted.path, rel);
+            let raw = registry.parse_file(rel, source).unwrap().unwrap();
+            assert_eq!(extracted.symbols.len(), raw.symbols.len());
+            for (actual, raw_symbol) in extracted.symbols.iter().zip(raw.symbols.iter()) {
+                assert_eq!(
+                    actual.byte_start,
+                    trace_store::utf8_byte_to_utf16_offset(source, raw_symbol.byte_start),
+                    "{rel}: start for {}",
+                    actual.symbol_id
+                );
+                assert_eq!(
+                    actual.byte_end,
+                    trace_store::utf8_byte_to_utf16_offset(source, raw_symbol.byte_end),
+                    "{rel}: end for {}",
+                    actual.symbol_id
+                );
+            }
+            if source.is_ascii() {
+                for (actual, raw_symbol) in extracted.symbols.iter().zip(raw.symbols.iter()) {
+                    assert_eq!(actual.byte_start, raw_symbol.byte_start);
+                    assert_eq!(actual.byte_end, raw_symbol.byte_end);
+                }
+            } else {
+                let greet = extracted
+                    .symbols
+                    .iter()
+                    .find(|s| s.name == "greet")
+                    .expect("greet symbol");
+                let sliced = trace_store::slice_utf16_source(
+                    source,
+                    greet.byte_start as i64,
+                    greet.byte_end as i64,
+                );
+                assert!(sliced.contains("function greet"), "sliced: {sliced}");
+            }
+        }
     }
 
     #[test]

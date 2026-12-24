@@ -223,7 +223,7 @@ pub fn run_backend_integrations_with_frameworks(
 }
 
 fn run_with_frameworks(
-    _root: &Path,
+    root: &Path,
     store: &Store,
     walked: &[WalkedFile],
     frameworks: &[FrameworkId],
@@ -255,7 +255,7 @@ fn run_with_frameworks(
     let mut per_file_frameworks: HashMap<String, Vec<String>> = HashMap::new();
 
     for file in relevant {
-        let bytes = match std::fs::read(&file.absolute_path) {
+        let bytes = match std::fs::read(file.absolute(root)) {
             Ok(bytes) => bytes,
             Err(err) => {
                 report
@@ -320,7 +320,7 @@ fn run_with_frameworks(
             file_id,
             path: file.relative_path.clone(),
             language: language.unwrap_or("").to_string(),
-            absolute_path: file.absolute_path.clone(),
+            absolute_path: file.absolute(root),
         });
         report.files_processed += 1;
     }
@@ -363,7 +363,7 @@ pub fn extract_repository(root: &Path, frameworks: &[FrameworkId]) -> Result<Fra
             if !framework_applies_to_path(*framework, &file.relative_path) {
                 continue;
             }
-            let Ok(source) = std::fs::read_to_string(&file.absolute_path) else {
+            let Ok(source) = std::fs::read_to_string(file.absolute(&root)) else {
                 continue;
             };
             let result = extract_file(*framework, &file.relative_path, &source);
