@@ -32,6 +32,7 @@ function cleanEnv(extra: Record<string, string>): NodeJS.ProcessEnv {
   delete env.TRACE_MCP_ONESHOT_MODEL;
   delete env.TRACE_MCP_ONESHOT_BASE_URL;
   delete env.TRACE_MCP_ONESHOT_TIMEOUT_MS;
+  delete env.TRACE_MCP_ONESHOT_SESSION_ID;
   delete env.TRACE_MCP_AI_CONSENT;
   return {
     ...env,

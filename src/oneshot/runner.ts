@@ -24,6 +24,7 @@ import {
   checkOneshotOutboundConsent,
   errorMessage,
   requestChatCompletion,
+  resolveOneshotSessionId,
   type OneshotChatMessage,
 } from './client.js';
 import { findTruncatedFileRewrites, parsePatchResponse } from './parse.js';
@@ -366,6 +367,8 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
       }
     }
 
+    const sessionId = resolveOneshotSessionId(opts.sessionId, env);
+
     const callModel = async (
       systemContent: string,
       userContent: string,
@@ -382,6 +385,7 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
         messages,
         reasoningEffort: modelConfig.config.effort,
         timeoutMs: modelConfig.config.timeoutMs,
+        sessionId,
         env,
       });
       accumulateUsage(state.tokens, response.usage);

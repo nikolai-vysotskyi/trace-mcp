@@ -68,6 +68,8 @@ export interface RunOneshotOptions {
   apiKeyEnv?: string;
   /** Request timeout in ms (default: 300000). */
   timeoutMs?: number;
+  /** Stable OpenCode Go session id (default: TRACE_MCP_ONESHOT_SESSION_ID or a per-run UUID). */
+  sessionId?: string;
   /** Environment map used for key/model/base-url defaults (default: process.env). */
   env?: NodeJS.ProcessEnv;
 }

@@ -28,7 +28,11 @@ export {
 export { accumulateUsage, createOneshotTokens } from './usage.js';
 export {
   OneshotModelError,
+  ONESHOT_SESSION_ID_ENV,
   checkOneshotOutboundConsent,
   consentProviderForBaseUrl,
+  isOpencodeBaseUrl,
   requestChatCompletion,
+  resolveOneshotSessionId,
+  traceMcpUserAgent,
 } from './client.js';

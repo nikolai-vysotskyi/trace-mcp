@@ -9,8 +9,86 @@
  * `TRACE_MCP_AI_CONSENT=1` or `trace-mcp consent grant <provider>` recorded it.
  * Loopback / private-network endpoints are treated as local (no consent).
  */
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { checkConsent, consentInstruction, loadConsentFile } from '../ai/consent.js';
 import { isExplicitlyLocalUrl, safeFetch } from '../utils/ssrf-guard.js';
+
+/** Env override for the per-run OpenCode Go session id (also used by tests). */
+export const ONESHOT_SESSION_ID_ENV = 'TRACE_MCP_ONESHOT_SESSION_ID';
+
+declare const PKG_VERSION_INJECTED: string | undefined;
+
+let cachedPackageVersion: string | undefined;
+
+function resolvePackageVersion(): string {
+  if (cachedPackageVersion) return cachedPackageVersion;
+  if (typeof PKG_VERSION_INJECTED === 'string' && PKG_VERSION_INJECTED.trim()) {
+    cachedPackageVersion = PKG_VERSION_INJECTED.trim();
+    return cachedPackageVersion;
+  }
+  // Source runs (tsx/vitest) have no build-time define; read the package
+  // version next to the entry so it matches the published bundle's UA.
+  try {
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    for (const candidate of [
+      path.resolve(here, '..', 'package.json'),
+      path.resolve(here, '..', '..', 'package.json'),
+    ]) {
+      try {
+        const pkg = JSON.parse(fs.readFileSync(candidate, 'utf8')) as {
+          name?: unknown;
+          version?: unknown;
+        };
+        if (pkg.name === 'trace-mcp' && typeof pkg.version === 'string' && pkg.version.trim()) {
+          cachedPackageVersion = pkg.version.trim();
+          return cachedPackageVersion;
+        }
+      } catch {
+        /* try the next candidate */
+      }
+    }
+  } catch {
+    /* fall through to development placeholder */
+  }
+  cachedPackageVersion = '0.0.0-dev';
+  return cachedPackageVersion;
+}
+
+/** Non-generic client User-Agent required by outbound providers (OpenCode Go). */
+export function traceMcpUserAgent(): string {
+  return `trace-mcp/${resolvePackageVersion()}`;
+}
+
+/**
+ * OpenCode Go requires `x-opencode-session` on its endpoints. Restrict the
+ * header to opencode.ai hosts so custom/third-party base URLs never receive it.
+ */
+export function isOpencodeBaseUrl(baseUrl: string): boolean {
+  let host: string;
+  try {
+    host = new URL(baseUrl).hostname.toLowerCase().replace(/\.$/, '');
+  } catch {
+    return false;
+  }
+  return host === 'opencode.ai' || host.endsWith('.opencode.ai');
+}
+
+/**
+ * Resolve one stable session id for an invocation (explicit option, then
+ * `TRACE_MCP_ONESHOT_SESSION_ID`, then a fresh UUID).
+ */
+export function resolveOneshotSessionId(
+  explicit?: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  if (typeof explicit === 'string' && explicit.trim()) return explicit.trim();
+  const fromEnv = env[ONESHOT_SESSION_ID_ENV];
+  if (typeof fromEnv === 'string' && fromEnv.trim()) return fromEnv.trim();
+  return randomUUID();
+}
 
 export interface OneshotChatMessage {
   role: 'system' | 'user';
@@ -24,7 +102,9 @@ export interface ChatCompletionRequest {
   messages: [OneshotChatMessage, OneshotChatMessage];
   reasoningEffort?: string;
   timeoutMs: number;
-  /** Environment used for the consent check (default: process.env). */
+  /** Stable per-run OpenCode Go session id; sent on opencode.ai hosts only. */
+  sessionId?: string;
+  /** Environment used for the consent check and session id override (default: process.env). */
   env?: NodeJS.ProcessEnv;
 }
 
@@ -154,6 +234,15 @@ export async function requestChatCompletion(
   };
   if (req.reasoningEffort) body.reasoning_effort = req.reasoningEffort;
 
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${req.apiKey}`,
+    'User-Agent': traceMcpUserAgent(),
+  };
+  if (isOpencodeBaseUrl(req.baseUrl)) {
+    headers['x-opencode-session'] = resolveOneshotSessionId(req.sessionId, req.env);
+  }
+
   const controller = new AbortController();
   let timedOut = false;
   const timer = setTimeout(() => {
@@ -168,10 +257,7 @@ export async function requestChatCompletion(
         url,
         {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${req.apiKey}`,
-          },
+          headers,
           body: JSON.stringify(body),
           signal: controller.signal,
         },
