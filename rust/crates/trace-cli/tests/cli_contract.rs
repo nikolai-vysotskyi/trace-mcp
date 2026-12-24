@@ -6,7 +6,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Child, Command, Output};
 
 use serde_json::{json, Value};
 use trace_testkit::{contract_path, fixture_path, read_contract_json, write_file, TempDir};
@@ -1853,10 +1853,15 @@ fn free_loopback_port() -> u16 {
     listener.local_addr().unwrap().port()
 }
 
-fn wait_health(port: u16) -> bool {
+fn wait_health(port: u16, child: &mut Child) -> Result<(), String> {
     use std::io::{Read, Write};
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while std::time::Instant::now() < deadline {
+        if let Ok(Some(status)) = child.try_wait() {
+            return Err(format!(
+                "serve-http exited before becoming healthy: {status}"
+            ));
+        }
         if let Ok(mut stream) = std::net::TcpStream::connect_timeout(
             &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
             std::time::Duration::from_millis(200),
@@ -1867,12 +1872,12 @@ fn wait_health(port: u16) -> bool {
             let mut body = String::new();
             let _ = stream.read_to_string(&mut body);
             if body.contains("\"status\":\"ok\"") || body.contains("\"status\": \"ok\"") {
-                return true;
+                return Ok(());
             }
         }
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        std::thread::sleep(std::time::Duration::from_millis(25));
     }
-    false
+    Err("timed out waiting for /health status ok".to_string())
 }
 
 #[test]
@@ -1881,29 +1886,50 @@ fn daemon_lifecycle_status_logs_and_serve_http_breadcrumbs() {
     let home = make_home(&tmp);
     let state = home.join(".trace");
     fs::create_dir_all(&state).unwrap();
-    let port = free_loopback_port();
 
     let log_path = state.join("daemon.log");
-    let log_file = fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&log_path)
-        .unwrap();
-    let mut cmd = Command::new(trace_bin());
-    cmd.args(["serve-http", "--port", &port.to_string()])
-        .env_remove("TRACE_MCP_DATA_DIR")
-        .env_remove("TRACE_MCP_HOME")
-        .env_remove("TRACE_HOME")
-        .env_remove("CI")
-        .env_remove("TRACE_MCP_TELEMETRY")
-        .env("HOME", &home)
-        .current_dir(&home)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::from(log_file.try_clone().unwrap()))
-        .stderr(std::process::Stdio::from(log_file));
-    let mut child = cmd.spawn().expect("spawn serve-http");
-    let pid = child.id();
-    assert!(wait_health(port), "serve-http did not become healthy");
+    let mut attempt = 0;
+    let (port, mut child, pid) = loop {
+        attempt += 1;
+        let port = free_loopback_port();
+        let log_file = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&log_path)
+            .unwrap();
+        let mut cmd = Command::new(trace_bin());
+        cmd.args(["serve-http", "--port", &port.to_string()])
+            .env_remove("TRACE_MCP_DATA_DIR")
+            .env_remove("TRACE_MCP_HOME")
+            .env_remove("TRACE_HOME")
+            .env_remove("CI")
+            .env_remove("TRACE_MCP_TELEMETRY")
+            .env("HOME", &home)
+            .current_dir(&home)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::from(log_file.try_clone().unwrap()))
+            .stderr(std::process::Stdio::from(log_file));
+        let mut child = cmd.spawn().expect("spawn serve-http");
+        let pid = child.id();
+        match wait_health(port, &mut child) {
+            Ok(()) => break (port, child, pid),
+            Err(err) => {
+                let early = child.try_wait().ok().flatten();
+                // An ephemeral port reserved by free_loopback_port() can be
+                // taken before the child binds; EADDRINUSE exits with code 2.
+                if attempt < 3 && early.and_then(|status| status.code()) == Some(2) {
+                    eprintln!("serve-http bind race on port {port} (attempt {attempt}); retrying");
+                    continue;
+                }
+                let _ = child.kill();
+                let _ = child.wait();
+                let log = fs::read_to_string(&log_path).unwrap_or_default();
+                panic!(
+                    "serve-http did not become healthy (attempt {attempt}): {err}; status={early:?}; daemon log:\n{log}"
+                );
+            }
+        }
+    };
 
     // daemon.pid is registered by the serving process with an identity token.
     let pid_raw = fs::read_to_string(state.join("daemon.pid")).expect("daemon.pid written");
