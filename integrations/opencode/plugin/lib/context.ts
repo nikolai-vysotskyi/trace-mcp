@@ -9,23 +9,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { looksLikeRelationshipQuestion } from './policy.ts';
 
-/** Compact system-level routing reminder (~80 tokens). */
-export const ROUTING_HINT = [
-  'trace-mcp is connected (MCP server `trace`). Prefer its tools for ANY code exploration:',
-  'search → get_outline → get_symbol; get_call_graph / find_usages / get_change_impact for relationships;',
-  'get_task_context / get_feature_context for broad context; batch for parallel lookups; register_edit after editing.',
-  'Use native read/grep/glob only for non-code files (.md, .json, .yaml, config), a targeted pre-edit slice (offset/limit),',
-  'or when trace-mcp is unavailable. Never read .env files — use get_env_vars.',
-].join(' ');
+/** Compact system-level routing reminder (~75 tokens). */
+export const ROUTING_HINT =
+  'trace-mcp is connected (MCP `trace`). In Code Mode call tools["trace"].search / get_outline / get_symbol / find_usages / get_change_impact / get_task_context inside `execute` for code exploration. Native read/grep/glob: non-code files or targeted pre-edit slices only. Never read .env — use get_env_vars.';
 
 /** Hint shown on the first user message of a session. */
 export function buildFirstPromptHint(prompt: string): string | null {
   const base =
-    '[trace-mcp] Route code exploration through trace-mcp: get_project_map (summary_only=true) to orient, then search / get_outline / get_symbol / find_usages / get_change_impact / get_task_context instead of Read/Grep/Glob. Native read/grep are for non-code files or a targeted pre-edit slice only.';
+    '[trace-mcp] Route code exploration through trace-mcp: get_project_map (summary_only=true) to orient, then search / get_outline / get_symbol / find_usages / get_change_impact / get_task_context. In Code Mode call these inside execute as tools["trace"].<tool>(args). Native read/grep/glob only for non-code files or a targeted pre-edit slice.';
   if (looksLikeRelationshipQuestion(prompt)) {
     return (
       base +
-      ' This is a relationship question: call find_usages, get_call_graph, get_change_impact, or get_tests_for directly.'
+      ' This is a relationship question: call find_usages, get_call_graph, get_change_impact or get_tests_for directly.'
     );
   }
   return base;
@@ -33,7 +28,7 @@ export function buildFirstPromptHint(prompt: string): string | null {
 
 /** Relationship-question specific nudge, used when the prompt is reclassified. */
 export const RELATIONSHIP_HINT =
-  '[trace-mcp] Relationship question detected. Use find_usages / get_call_graph / get_change_impact / get_tests_for instead of reading or grepping files.';
+  '[trace-mcp] Relationship question — call find_usages, get_call_graph, get_change_impact or get_tests_for; do not read/grep files.';
 
 const SNAPSHOT_MAX_AGE_MS = 10 * 60 * 1000;
 const SNAPSHOT_MAX_CHARS = 6000;
