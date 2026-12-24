@@ -202,6 +202,30 @@ describe('classifyBash', () => {
     assert.equal(classifyBash("cat src/app.ts <<'EOF'\nbody\nEOF").violation, 'grep-cat');
     assert.equal(classifyBash("grep -rn foo src <<'EOF'\nbody\nEOF").violation, 'grep-cat');
     assert.equal(classifyBash("cat .env <<'EOF'\nbody\nEOF").violation, 'env');
+    // .env accessed by commands executed from a heredoc script still blocks.
+    assert.equal(classifyBash("bash <<'EOF'\ncat .env\nEOF").violation, 'env');
+    assert.equal(classifyBash("sh <<'EOF'\nsource .env.local\nEOF").violation, 'env');
+    assert.equal(classifyBash("bash <<'EOF'\ncat .env.example\nEOF").violation, null);
+  });
+
+  it('does not treat << inside quotes, comments or arithmetic as a heredoc', () => {
+    for (const cmd of [
+      'node -e "\nconsole.log(1 << shift)\n"\ngrep -rn foo src',
+      'echo "a << b"\ngrep -rn foo src',
+      "echo 'a << b'\ngrep -rn foo src",
+      'echo hi # comment <<EOF\ngrep -rn foo src',
+      '# <<EOF\ngrep -rn foo src',
+      'x=$((1 << bits))\ngrep -rn foo src',
+      '((x = 1 << bits))\ngrep -rn foo src',
+    ]) {
+      assert.equal(classifyBash(cmd).violation, 'grep-cat', `${cmd} should be flagged`);
+    }
+    // A real heredoc still strips its body, and multiple heredocs close in order.
+    assert.equal(
+      classifyBash("cat <<A <<'B'\nbody one\nA\nbody two\nB\ngrep -rn foo src").violation,
+      'grep-cat',
+    );
+    assert.equal(classifyBash("cat <<'A' <<'B'\ngrep -rn foo src\nA\nbody\nB").violation, null);
   });
 });
 

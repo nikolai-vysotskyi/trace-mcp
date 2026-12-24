@@ -120,6 +120,51 @@ const SAFE_ROOT_RE = /(^|[ ])(\.|\.\/|\$PWD|\/tmp|\/var\/folders)([ ]|$)/i;
 const SAFE_BASH_RE =
   /^((([A-Z_][A-Z0-9_]*=[^ ]*) +)*)(git|npm|npx|pnpm|yarn|bun|node|deno|cargo|go|make|mvn|gradle|docker|kubectl|helm|terraform|pip|poetry|uv|pytest|vitest|jest|phpunit|composer|artisan|rails|bundle|mix|dotnet|cmake|ninja|meson)( |$)/i;
 
+/** Split a shell command into top-level segments, respecting quotes/escapes. */
+function splitShellSegments(command: string): string[] {
+  const segments: string[] = [];
+  let current = '';
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i];
+    if (quote) {
+      current += ch;
+      if (quote === '"' && ch === '\\' && i + 1 < command.length) {
+        current += command[++i];
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '\\' && i + 1 < command.length) {
+      current += ch + command[++i];
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    // `>&` / `&>` are redirections, not command separators.
+    const redirectAmp = ch === '&' && (command[i - 1] === '>' || command[i + 1] === '>');
+    if (!redirectAmp && (ch === '\n' || ch === ';' || ch === '&' || ch === '|')) {
+      if (current.trim()) segments.push(current.trim());
+      current = '';
+      if ((ch === '&' || ch === '|') && command[i + 1] === ch) i++;
+      continue;
+    }
+    current += ch;
+  }
+  if (current.trim()) segments.push(current.trim());
+  return segments;
+}
+
+/** True only when every top-level command segment is a safe build/test runner. */
+function isSafeBashCommand(command: string): boolean {
+  const segments = splitShellSegments(command);
+  return segments.length > 0 && segments.every((segment) => SAFE_BASH_RE.test(segment));
+}
+
 /** Native OpenCode tools that navigate or read source. Lower-case names. */
 export const NAVIGATION_TOOLS = new Set([
   'read',
@@ -847,29 +892,156 @@ export interface BashClassification {
   files: string[];
 }
 
+interface HeredocOpener {
+  delimiter: string;
+  stripTabs: boolean;
+}
+
+interface HeredocScanState {
+  quote: '"' | "'" | null;
+  arithDepth: number;
+}
+
+/** Parse a heredoc delimiter starting at the `<<` operator. */
+function parseHeredocDelimiter(
+  line: string,
+  start: number,
+): { opener: HeredocOpener; next: number } | null {
+  let i = start + 2;
+  let stripTabs = false;
+  if (line[i] === '-') {
+    stripTabs = true;
+    i++;
+  }
+  while (i < line.length && (line[i] === ' ' || line[i] === '\t')) i++;
+  if (i >= line.length) return null;
+  let delimiter = '';
+  if (line[i] === "'" || line[i] === '"') {
+    const q = line[i++];
+    while (i < line.length && line[i] !== q) {
+      if (q === '"' && line[i] === '\\' && i + 1 < line.length) {
+        delimiter += line[i + 1];
+        i += 2;
+        continue;
+      }
+      delimiter += line[i++];
+    }
+    if (i >= line.length || line[i] !== q) return null;
+    i++;
+  } else {
+    if (line[i] === '\\' && i + 1 < line.length) i++;
+    const m = /^[A-Za-z_][\w.-]*/.exec(line.slice(i));
+    if (!m) return null;
+    delimiter = m[0];
+    i += m[0].length;
+  }
+  if (!delimiter) return null;
+  return { opener: { delimiter, stripTabs }, next: i };
+}
+
+/**
+ * Find real heredoc operators on one command line. Skips quoted spans,
+ * comments, and arithmetic shifts (`$((1 << bits))`, `((x << 1))`), carrying
+ * quote/arithmetic state across lines for multi-line quoted arguments.
+ */
+function scanHeredocOpeners(line: string, state: HeredocScanState): HeredocOpener[] {
+  const openers: HeredocOpener[] = [];
+  let i = 0;
+  while (i < line.length) {
+    const ch = line[i];
+    if (state.quote) {
+      if (state.quote === '"' && ch === '\\' && i + 1 < line.length) {
+        i += 2;
+        continue;
+      }
+      if (ch === state.quote) state.quote = null;
+      i++;
+      continue;
+    }
+    if (state.arithDepth > 0) {
+      if (ch === '\\' && i + 1 < line.length) {
+        i += 2;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        const q = ch;
+        i++;
+        while (i < line.length && line[i] !== q) {
+          if (q === '"' && line[i] === '\\' && i + 1 < line.length) {
+            i += 2;
+            continue;
+          }
+          i++;
+        }
+        if (i < line.length) i++;
+        continue;
+      }
+      if (ch === '(') state.arithDepth++;
+      else if (ch === ')') state.arithDepth = Math.max(0, state.arithDepth - 1);
+      i++;
+      continue;
+    }
+    // A `#` at the start of a word begins a comment; the rest of the line is ignored.
+    if (ch === '#' && (i === 0 || /[\s;&|()<>]/.test(line[i - 1]))) break;
+    if (ch === '\\' && i + 1 < line.length) {
+      i += 2;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      state.quote = ch;
+      i++;
+      continue;
+    }
+    if (line.startsWith('$((', i)) {
+      state.arithDepth = 2;
+      i += 3;
+      continue;
+    }
+    if (ch === '(' && line[i + 1] === '(') {
+      state.arithDepth = 2;
+      i += 2;
+      continue;
+    }
+    if (line.startsWith('<<<', i)) {
+      i += 3;
+      continue;
+    }
+    if (line.startsWith('<<', i)) {
+      const parsed = parseHeredocDelimiter(line, i);
+      if (parsed) {
+        openers.push(parsed.opener);
+        i = parsed.next;
+        continue;
+      }
+      i += 2;
+      continue;
+    }
+    i++;
+  }
+  return openers;
+}
+
 /**
  * Drop heredoc bodies, keeping the command line(s). Pasted code/text inside a
- * heredoc is not a shell exploration command.
+ * heredoc is not a shell exploration command. Quote, comment and arithmetic
+ * contexts are respected so `<<` inside them never opens a phantom heredoc.
  */
 export function stripHeredocBodies(command: string): string {
   const text = String(command ?? '');
   if (!text.includes('<<')) return text;
   const lines = text.split(/\r?\n/);
   const kept: string[] = [];
-  let delimiter: string | null = null;
-  let stripTabs = false;
+  const pending: HeredocOpener[] = [];
+  const state: HeredocScanState = { quote: null, arithDepth: 0 };
   for (const line of lines) {
-    if (delimiter !== null) {
-      const candidate = stripTabs ? line.replace(/^\t+/, '') : line;
-      if (candidate === delimiter) delimiter = null;
+    if (pending.length > 0) {
+      const current = pending[0];
+      const candidate = current.stripTabs ? line.replace(/^\t+/, '') : line;
+      if (candidate === current.delimiter) pending.shift();
       continue;
     }
     kept.push(line);
-    const m = /<<(-?)\s*(?:'([^']+)'|"([^"]+)"|\\?([A-Za-z_][\w.-]*))/.exec(line);
-    if (m && !line.includes('<<<')) {
-      delimiter = m[2] ?? m[3] ?? m[4] ?? null;
-      stripTabs = m[1] === '-';
-    }
+    pending.push(...scanHeredocOpeners(line, state));
   }
   return kept.join('\n');
 }
@@ -884,31 +1056,36 @@ function stripOutputRedirects(command: string): string {
  * tests, git status and system commands stay allowed.
  */
 export function classifyBash(command: string): BashClassification {
-  const cmd = stripHeredocBodies(String(command ?? ''));
+  const raw = String(command ?? '');
+  const cmd = stripHeredocBodies(raw);
   if (!cmd.trim()) return { violation: null, files: [] };
 
-  if (splitShellTokens(cmd).some((tok) => isSensitiveEnvToken(tok))) {
+  // The always-block .env rule sees heredoc bodies too: `bash <<'EOF'; cat .env`.
+  if (splitShellTokens(raw).some((tok) => isSensitiveEnvToken(tok))) {
     return { violation: 'env', reason: 'accesses .env files', files: [] };
   }
-  if (/(^|[ |;&])git +stash( |$)/.test(cmd)) return { violation: null, files: [] };
-  if (/(^|[ |;&])git +show +(--[a-zA-Z=-]+ +)*stash@\{[0-9]+\}(:|$| )/.test(cmd)) {
+  if (/(^|[ |;&\n])git +stash( |\n|$)/.test(cmd)) return { violation: null, files: [] };
+  if (/(^|[ |;&\n])git +show +(--[a-zA-Z=-]+ +)*stash@\{[0-9]+\}(:|\n|$| )/.test(cmd)) {
     return { violation: null, files: [] };
   }
-  if (/(^|[ |;&])git +(show|blame|cat-file)( |$)/.test(cmd) && CODE_EXT_ANYWHERE_RE.test(cmd)) {
+  if (
+    /(^|[ |;&\n])git +(show|blame|cat-file)( |\n|$)/.test(cmd) &&
+    CODE_EXT_ANYWHERE_RE.test(cmd)
+  ) {
     return {
       violation: 'git-show',
       reason: 'reads code files via git show/blame/cat-file',
       files: extractPathsFromCommand(cmd),
     };
   }
-  if (/(^|[ |;&])git +log +.*(-p|--patch)( |$)/.test(cmd) && CODE_EXT_ANYWHERE_RE.test(cmd)) {
+  if (/(^|[ |;&\n])git +log +.*(-p|--patch)( |\n|$)/.test(cmd) && CODE_EXT_ANYWHERE_RE.test(cmd)) {
     return {
       violation: 'git-log-p',
       reason: 'reads code diffs via git log -p',
       files: extractPathsFromCommand(cmd),
     };
   }
-  if (/(^|[ |;&])git +diff( |$)/.test(cmd) && CODE_EXT_ANYWHERE_RE.test(cmd)) {
+  if (/(^|[ |;&\n])git +diff( |\n|$)/.test(cmd) && CODE_EXT_ANYWHERE_RE.test(cmd)) {
     return {
       violation: 'git-diff',
       reason: 'reads code diffs via git diff',
@@ -916,17 +1093,17 @@ export function classifyBash(command: string): BashClassification {
     };
   }
   if (
-    /(^|[ |;&]|xargs +)(ls|find)( |$)/.test(cmd) &&
+    /(^|[ |;&\n]|xargs +)(ls|find)( |\n|$)/.test(cmd) &&
     SOURCE_DIR_RE.test(cmd) &&
     !EXCLUDE_DIR_RE.test(cmd) &&
     !SAFE_ROOT_RE.test(cmd)
   ) {
     return { violation: 'ls-find', reason: 'lists source directories via ls/find', files: [] };
   }
-  if (SAFE_BASH_RE.test(cmd)) return { violation: null, files: [] };
+  if (isSafeBashCommand(cmd)) return { violation: null, files: [] };
   const readView = stripOutputRedirects(cmd);
   if (
-    /(^|[ |;&]|xargs +)(grep|rg|find|cat|head|tail|less|more|awk|sed|bat|view|subl|code)( |$)/.test(
+    /(^|[ |;&\n]|xargs +)(grep|rg|find|cat|head|tail|less|more|awk|sed|bat|view|subl|code)( |\n|$)/.test(
       cmd,
     ) &&
     !EXCLUDE_DIR_RE.test(cmd) &&
@@ -942,7 +1119,7 @@ export function classifyBash(command: string): BashClassification {
   if (/< +[^ ]+/.test(cmd) && CODE_EXT_ANYWHERE_RE.test(cmd)) {
     return { violation: 'stdin-redirect', reason: 'reads source via shell redirect', files: [] };
   }
-  if (/(^|[ |;&])(ast-grep|sg|semgrep)( |$)/.test(cmd) && !EXCLUDE_DIR_RE.test(cmd)) {
+  if (/(^|[ |;&\n])(ast-grep|sg|semgrep)( |\n|$)/.test(cmd) && !EXCLUDE_DIR_RE.test(cmd)) {
     return { violation: 'ast-grep', reason: 'runs a code search CLI over source', files: [] };
   }
   return { violation: null, files: [] };
