@@ -2,7 +2,7 @@
 title: "codebase-memory-mcp Alternative: trace-mcp vs codebase-memory-mcp"
 description: "Both build a persistent code knowledge graph for AI agents. Head-to-head on language coverage, tool cost, framework awareness, refactoring and security."
 category: vs-comparisons
-updated: 2026-10-19
+updated: 2026-12-24
 ---
 
 # codebase-memory-mcp alternative: trace-mcp vs codebase-memory-mcp

@@ -2,7 +2,7 @@
 title: "MCP Code-Graph Tools Compared: Serena, Repomix + 20 More"
 description: "Compare 20+ MCP code-graph tools head-to-head: token costs, 81 languages, 91 frameworks, GitHub stars. Pick the one that fits your stack."
 category: vs-comparisons
-updated: 2026-11-27
+updated: 2026-12-24
 ---
 
 # Serena, Repomix and 20+ code graph MCP servers compared

@@ -150,6 +150,18 @@ fn worktree_api_and_branch_index_serving() {
     // Session serves index-scope tools from the branch copy; the edited file's
     // new symbol is visible and not flagged stale.
     let session = init_worktree_session(&daemon, &canonical, &wt);
+    // `get_index_health` is deferred by the default (minimal) preset; load it
+    // explicitly so the branch route is exercised for it.
+    let loaded = tool_call(
+        &daemon,
+        &session,
+        "load_tools",
+        json!({"tools": ["get_index_health"]}),
+    );
+    assert!(
+        loaded.to_string().contains("get_index_health"),
+        "load_tools should load get_index_health: {loaded}"
+    );
     let outline = tool_call(
         &daemon,
         &session,
@@ -423,6 +435,18 @@ fn worktree_canonical_fallback_marks_stale_when_delta_too_large() {
     daemon.register_ready(&canonical);
 
     let session = init_worktree_session(&daemon, &canonical, &wt);
+    // `get_index_health` is deferred by the default (minimal) preset; load it
+    // explicitly so the branch route is exercised for it.
+    let loaded = tool_call(
+        &daemon,
+        &session,
+        "load_tools",
+        json!({"tools": ["get_index_health"]}),
+    );
+    assert!(
+        loaded.to_string().contains("get_index_health"),
+        "load_tools should load get_index_health: {loaded}"
+    );
     let outline = tool_call(
         &daemon,
         &session,
