@@ -539,6 +539,36 @@ const MAX_RETAINED_LINE_CAPACITY: usize = 64 * 1024;
 
 fn shrink_line_buffer(line: &mut String) {
     if line.capacity() > MAX_RETAINED_LINE_CAPACITY {
+        // `shrink_to` keeps capacity at least `len()`, so release the message
+        // contents first; the read loop clears the buffer at the top anyway.
+        line.clear();
         line.shrink_to(INITIAL_LINE_CAPACITY);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shrink_line_buffer_releases_large_message_content() {
+        let mut line = String::with_capacity(256 * 1024);
+        line.push_str(&"x".repeat(100 * 1024));
+        shrink_line_buffer(&mut line);
+        assert!(line.is_empty());
+        assert!(
+            line.capacity() <= MAX_RETAINED_LINE_CAPACITY,
+            "large read buffer retained: {} bytes",
+            line.capacity()
+        );
+    }
+
+    #[test]
+    fn shrink_line_buffer_keeps_small_buffer() {
+        let mut line = String::with_capacity(8 * 1024);
+        line.push_str("small frame");
+        shrink_line_buffer(&mut line);
+        assert_eq!(line, "small frame");
+        assert!(line.capacity() >= 8 * 1024);
     }
 }
