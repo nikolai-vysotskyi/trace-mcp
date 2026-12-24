@@ -1949,16 +1949,22 @@ export function ToolActivity({
     }
   }, [root]);
 
+  // Refetch whenever the tab comes back on screen, not just on mount/root
+  // change. The SSE stream below is closed while hidden, so journal entries
+  // emitted while another tab was selected were never seen; the history
+  // snapshot is what fills that gap. Runs immediately on mount when visible.
   useEffect(() => {
+    if (!visible) return;
     fetchHistory();
-  }, [fetchHistory]);
+  }, [fetchHistory, visible]);
 
   // ── SSE subscription ─────────────────────────────────────────────────
 
   /* Held only while this tab is on screen — the same rule as useDaemon, and
      for the same reason: one permanently-open socket per tab exhausts
      Chromium's six-per-host budget and starves every other daemon call
-     (TRA-526). `fetchHistory` above already refills the feed on remount. */
+     (TRA-526). `fetchHistory` above refills the feed whenever the tab
+     becomes visible again. */
   useEffect(() => {
     if (!visible) return;
     let es: EventSource | null = null;

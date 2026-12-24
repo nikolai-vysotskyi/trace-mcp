@@ -327,13 +327,21 @@ export function useWorkspaceProjects(): UseWorkspaceProjectsResult {
   }, [fetchMetrics]);
 
   // 5-minute fallback refresh, armed only while the tab is on screen.
+  // Returning to a mounted-but-hidden tab refreshes immediately: the interval
+  // was stopped while hidden, so waiting for the next tick would show metrics
+  // fetched before the tab was left for up to five minutes. The mount fetch
+  // above still covers the first visible load; this only fires on return.
+  const wasVisibleRef = useRef(visible);
   useEffect(() => {
+    const becameVisible = visible && !wasVisibleRef.current;
+    wasVisibleRef.current = visible;
     if (!visible) return;
     resetTimer();
+    if (becameVisible) void fetchMetrics();
     return () => {
       if (intervalRef.current != null) clearInterval(intervalRef.current);
     };
-  }, [visible, resetTimer]);
+  }, [visible, resetTimer, fetchMetrics]);
 
   // Fast re-poll while the background metrics pass is still running. Same
   // visibility gate as the fallback timer: a hidden dashboard polls nothing.

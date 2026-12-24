@@ -12,8 +12,14 @@
  * watching for.
  */
 import { act, renderHook } from '@testing-library/react';
+import { createElement, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { COMPUTING_POLL_INTERVAL_MS, useWorkspaceProjects } from '../useWorkspaceProjects';
+import { TabActiveContext } from '../../hooks/useDocumentVisible';
+import {
+  AUTO_REFRESH_INTERVAL_MS,
+  COMPUTING_POLL_INTERVAL_MS,
+  useWorkspaceProjects,
+} from '../useWorkspaceProjects';
 
 let fetchMock: ReturnType<typeof vi.fn>;
 
@@ -114,5 +120,41 @@ describe('metrics age', () => {
     );
     await fetchMetricsOnce({ setMetrics: vi.fn(), setErrorKind: vi.fn(), setComputedAt });
     expect(setComputedAt).toHaveBeenCalledWith(0);
+  });
+});
+
+describe('metrics age when returning to a hidden Workspace tab', () => {
+  it('fetches immediately on the false-to-true transition', async () => {
+    // Settled daemon (not computing) so only the visibility behaviour moves.
+    fetchMock.mockImplementation(async () => ({
+      ok: true,
+      json: async () => ({ projects: [], computing: false }),
+    }));
+    let active = true;
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(TabActiveContext.Provider, { value: active }, children);
+    const { rerender } = renderHook(() => useWorkspaceProjects(), { wrapper });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    const initial = dashboardCalls();
+    expect(initial).toBeGreaterThan(0);
+
+    active = false;
+    rerender();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(AUTO_REFRESH_INTERVAL_MS * 2);
+    });
+    // Hidden: no 5-minute polls while the tab is off screen.
+    expect(dashboardCalls()).toBe(initial);
+
+    active = true;
+    rerender();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    // Returning refreshes straight away instead of showing pre-hide metrics
+    // until the next five-minute tick.
+    expect(dashboardCalls()).toBe(initial + 1);
   });
 });
