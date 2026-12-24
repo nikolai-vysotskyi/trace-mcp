@@ -7,6 +7,11 @@
 import type { TaskPackOutput } from '../tools/navigation/task-pack.js';
 import type { VerifyPatchResult } from '../tools/verification/types.js';
 
+/** System prompt for `--mode answer`: plain text from the pack only, never JSON. */
+export const ONESHOT_ANSWER_SYSTEM_PROMPT =
+  'Answer the question using ONLY the provided task pack. Be concise. Reply in plain ' +
+  'text or markdown, no JSON.';
+
 /** Keep feedback blocks around <= ~400 tokens. */
 export const MAX_FEEDBACK_CHARS = 1600;
 

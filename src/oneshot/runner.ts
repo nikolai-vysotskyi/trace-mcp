@@ -25,10 +25,16 @@ import {
   type OneshotChatMessage,
 } from './client.js';
 import { parsePatchResponse } from './parse.js';
-import { ONESHOT_SYSTEM_PROMPT, buildUserMessage, compactVerifyFeedback } from './prompt.js';
+import {
+  ONESHOT_ANSWER_SYSTEM_PROMPT,
+  ONESHOT_SYSTEM_PROMPT,
+  buildUserMessage,
+  compactVerifyFeedback,
+} from './prompt.js';
 import { accumulateUsage, createOneshotTokens } from './usage.js';
 import type {
   OneshotEffort,
+  OneshotMode,
   OneshotResult,
   OneshotTokens,
   OneshotVerifySummary,
@@ -233,6 +239,7 @@ function buildResult(
   state: RunState,
   ok: boolean,
   error?: string,
+  answer?: string,
 ): OneshotResult {
   const result: OneshotResult = {
     ok,
@@ -241,6 +248,7 @@ function buildResult(
     modelCalls: state.modelCalls,
     attempts: state.attempts,
     tokens: copyTokens(state.tokens),
+    ...(answer !== undefined ? { answer } : {}),
     ...(state.lastVerify ? { verify: summarizeVerify(state.lastVerify) } : {}),
     wallMs: Math.max(0, Date.now() - startedAt),
   };
@@ -272,6 +280,16 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
   const task = typeof opts.task === 'string' ? opts.task.trim() : '';
   if (!task) {
     return buildResult(startedAt, state, false, 'Missing task');
+  }
+
+  const mode: OneshotMode = opts.mode ?? 'patch';
+  if (mode !== 'patch' && mode !== 'answer') {
+    return buildResult(
+      startedAt,
+      state,
+      false,
+      `Invalid mode "${String(opts.mode)}": expected patch or answer`,
+    );
   }
 
   const credentials = resolveApiKey(opts, env);
@@ -323,19 +341,20 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
       }
     }
 
-    const applyOnPass = opts.noApply !== true;
-    const systemMessage: OneshotChatMessage = {
-      role: 'system',
-      content: ONESHOT_SYSTEM_PROMPT,
-    };
-
-    const callModel = async (userContent: string): Promise<{ content: string }> => {
+    const callModel = async (
+      systemContent: string,
+      userContent: string,
+    ): Promise<{ content: string }> => {
       state.modelCalls += 1;
+      const messages: [OneshotChatMessage, OneshotChatMessage] = [
+        { role: 'system', content: systemContent },
+        { role: 'user', content: userContent },
+      ];
       const response = await requestChatCompletion({
         baseUrl: modelConfig.config.baseUrl,
         apiKey: credentials.apiKey,
         model: modelConfig.config.model,
-        messages: [systemMessage, { role: 'user', content: userContent }],
+        messages,
         reasoningEffort: modelConfig.config.effort,
         timeoutMs: modelConfig.config.timeoutMs,
       });
@@ -343,6 +362,23 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
       return { content: response.content };
     };
 
+    if (mode === 'answer') {
+      // One plain-text answer from the pack: no verify_patch, no file writes.
+      try {
+        const response = await callModel(
+          ONESHOT_ANSWER_SYSTEM_PROMPT,
+          buildUserMessage({ task, pack }),
+        );
+        if (response.content.trim().length === 0) {
+          return buildResult(startedAt, state, false, 'model returned an empty answer', '');
+        }
+        return buildResult(startedAt, state, true, undefined, response.content);
+      } catch (err) {
+        return buildResult(startedAt, state, false, errorMessage(err));
+      }
+    }
+
+    const applyOnPass = opts.noApply !== true;
     let feedback: string | undefined;
     let finalError: string | undefined;
 
@@ -350,7 +386,7 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
       const baseUser = buildUserMessage({ task, pack, feedback });
       let parsed: ReturnType<typeof parsePatchResponse>;
       try {
-        const first = await callModel(baseUser);
+        const first = await callModel(ONESHOT_SYSTEM_PROMPT, baseUser);
         parsed = parsePatchResponse(first.content);
       } catch (err) {
         finalError = errorMessage(err);
@@ -367,7 +403,7 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
           parseError: parsed.error,
         });
         try {
-          const repaired = await callModel(repairUser);
+          const repaired = await callModel(ONESHOT_SYSTEM_PROMPT, repairUser);
           parsed = parsePatchResponse(repaired.content);
         } catch (err) {
           finalError = errorMessage(err);
@@ -415,9 +451,23 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
   }
 }
 
-/** Human-readable 2-4 line summary for the CLI (machine output uses --json). */
+/** Human-readable summary for the CLI (machine output uses --json). */
 export function formatOneshotHuman(result: OneshotResult): string[] {
   const packLabel = result.packId ? `pack ${result.packId}` : 'no pack';
+  if (result.answer !== undefined) {
+    const lines: string[] = [
+      `oneshot ${result.ok ? 'ok' : 'failed'}: ${packLabel}, ` +
+        `${result.modelCalls} model call(s), answer mode`,
+    ];
+    if (result.error) lines.push(`error: ${result.error}`);
+    if (result.answer.trim().length > 0) lines.push(result.answer);
+    const t = result.tokens;
+    lines.push(
+      `tokens: prompt ${t.prompt}, completion ${t.completion}, ` +
+        `reasoning ${t.reasoning}, total ${t.total} (${result.wallMs}ms)`,
+    );
+    return lines;
+  }
   const lines: string[] = [
     `oneshot ${result.ok ? 'ok' : 'failed'}: ${packLabel}, ` +
       `${result.modelCalls} model call(s), ${result.attempts} attempt(s)`,

@@ -17,6 +17,7 @@ export {
   validatePatchShape,
 } from './parse.js';
 export {
+  ONESHOT_ANSWER_SYSTEM_PROMPT,
   ONESHOT_SYSTEM_PROMPT,
   MAX_FEEDBACK_CHARS,
   buildUserMessage,

@@ -5683,7 +5683,10 @@ deterministic task pack (same builder as `get_task_context(mode:"pack")`), make
 ONE OpenAI-compatible chat completion that returns a JSON patch, verify it with
 `verify_patch` (isolated copy, checks), and retry only on failure with a compact
 error block (never the prior patch/transcript). The runner never writes project
-files itself — `verify_patch` applies only after checks pass.
+files itself — `verify_patch` applies only after checks pass. With `--mode answer`
+the same pack is built and ONE model call answers the task in plain
+text/markdown from the pack only: no `verify_patch`, no file writes, and the
+JSON output carries `answer` (string) instead of `verify`.
 
 ```bash
 # Requires an indexed project (no auto-indexing) and TRACE_MCP_ONESHOT_API_KEY
@@ -5705,6 +5708,7 @@ Flags:
 | Flag | Meaning |
 |---|---|
 | `--task <task>` (or positional) | Task text (required) |
+| `--mode <patch\|answer>` | `patch` (default): JSON patch → `verify_patch`; `answer`: one plain-text answer from the pack, no verify/file writes |
 | `--root <dir>` | Project root (default: cwd) |
 | `--files a,b` | Optional allowed-paths override for the pack |
 | `--budget <n>` | Pack token budget (default: pack builder defaults) |
@@ -5725,8 +5729,10 @@ project files itself: `verify_patch` copies the tree to a temp dir and only
 applies to the workspace when every check passes.
 
 Output (`--json`): `{ ok, packId, packPath?, modelCalls, attempts, tokens: { prompt, completion, reasoning, total }, verify: { ok, applied, changedFiles, checks, next, error? }, wallMs }`.
-Exit code is `0` when verification passed and the patch was applied (or
-`--no-apply` was passed), non-zero on failure. Human mode prints 2-4 short lines.
+In `answer` mode: `{ ok, packId, packPath?, answer, modelCalls, attempts: 0, tokens, wallMs }`
+(`verify` omitted). Exit code is `0` when verification passed and the patch was
+applied (or `--no-apply` was passed) — in answer mode, when the model returned
+an answer — non-zero on failure. Human mode prints 2-4 short lines.
 
 ---
 

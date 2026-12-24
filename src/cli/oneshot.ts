@@ -13,10 +13,12 @@ import {
   formatOneshotHuman,
   runOneshot,
   type OneshotEffort,
+  type OneshotMode,
 } from '../oneshot/index.js';
 
 interface OneshotCliOptions {
   task?: string;
+  mode?: string;
   root?: string;
   files?: string;
   budget?: string;
@@ -83,6 +85,7 @@ export const oneshotCommand = new Command('oneshot')
   )
   .argument('[task...]', 'Task text (alternative to --task)')
   .option('--task <task>', 'Task description (required; positional also accepted)')
+  .option('--mode <mode>', 'patch (JSON patch -> verify_patch) | answer (plain text)', 'patch')
   .option('--root <dir>', 'Project root directory (default: cwd)')
   .option('--files <paths>', 'Comma-separated allowed-paths override for the pack')
   .option('--budget <n>', 'Pack token budget (passed to get_task_context mode:"pack")')
@@ -133,6 +136,16 @@ export const oneshotCommand = new Command('oneshot')
       return;
     }
 
+    const mode = (opts.mode ?? 'patch').trim().toLowerCase();
+    if (mode !== 'patch' && mode !== 'answer') {
+      emit(
+        emptyOneshotFailure(`Invalid --mode "${opts.mode}": expected patch or answer`),
+        opts.json === true,
+      );
+      process.exitCode = 1;
+      return;
+    }
+
     const files = opts.files
       ? opts.files
           .split(',')
@@ -142,6 +155,7 @@ export const oneshotCommand = new Command('oneshot')
 
     const result = await runOneshot({
       task,
+      mode: mode as OneshotMode,
       root: opts.root,
       files: files && files.length > 0 ? files : undefined,
       tokenBudget: budget.value,

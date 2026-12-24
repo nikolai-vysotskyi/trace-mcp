@@ -197,4 +197,71 @@ describe('trace-mcp oneshot CLI', () => {
     expect(parsed).toMatchObject({ ok: false, modelCalls: 0, attempts: 0 });
     expect(String(parsed.error)).toContain('MISSING_ONESHOT_KEY');
   }, 30_000);
+
+  it('--mode answer returns one plain-text answer from the pack with no verify or file writes', async () => {
+    const source = 'const port = 3000;\n';
+    const root = repo({ 'app.js': source });
+    seedIndex(root, [{ path: 'app.js', content: source }]);
+    const answer = '# Answer\n\nThe app listens on port **3000**.';
+    const server = await startMockChatServer(() => ({
+      content: answer,
+      usage: {
+        prompt_tokens: 7,
+        completion_tokens: 5,
+        total_tokens: 12,
+        completion_tokens_details: { reasoning_tokens: 2 },
+      },
+    }));
+    servers.push(server);
+
+    const run = await runCli(
+      [
+        'oneshot',
+        '--mode',
+        'answer',
+        '--task',
+        'what port does app.js use?',
+        '--root',
+        root,
+        '--base-url',
+        server.url,
+        '--model',
+        'mock-model',
+        '--json',
+      ],
+      cleanEnv({
+        TRACE_MCP_DATA_DIR: process.env.TRACE_MCP_DATA_DIR as string,
+        TRACE_MCP_ONESHOT_API_KEY: 'cli-test-key',
+      }),
+    );
+
+    expect(run.status, `stderr: ${run.stderr}`).toBe(0);
+    const parsed = JSON.parse(run.stdout) as Record<string, unknown>;
+    if (typeof parsed.packId === 'string') packIds.push(parsed.packId);
+    expect(parsed).toMatchObject({
+      ok: true,
+      answer,
+      modelCalls: 1,
+      attempts: 0,
+      tokens: { prompt: 7, completion: 5, reasoning: 2, total: 12 },
+    });
+    expect(typeof parsed.packId).toBe('string');
+    expect(typeof parsed.packPath).toBe('string');
+    expect(typeof parsed.wallMs).toBe('number');
+    expect('verify' in parsed).toBe(false);
+    expect(fs.existsSync(parsed.packPath as string)).toBe(true);
+
+    // One [system, user] call with the answer prompt; the project is untouched.
+    expect(server.requests).toHaveLength(1);
+    const request = server.requests[0]!;
+    expect(request.body.reasoning_effort).toBe('low');
+    expect('tools' in request.body).toBe(false);
+    const messages = request.body.messages as Array<{ role: string; content: string }>;
+    expect(messages.map((m) => m.role)).toEqual(['system', 'user']);
+    expect(messages[0]!.content).toContain('ONLY the provided task pack');
+    expect(messages[0]!.content).toContain('no JSON');
+    expect(messages[1]!.content).toContain('what port does app.js use?');
+    expect(messages[1]!.content).toContain(source.trim());
+    expect(fs.readFileSync(path.join(root, 'app.js'), 'utf8')).toBe(source);
+  }, 30_000);
 });

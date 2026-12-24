@@ -32,15 +32,22 @@ export interface OneshotResult {
   attempts: number;
   tokens: OneshotTokens;
   verify?: OneshotVerifySummary;
+  /** Answer-mode plain-text reply (verify is omitted in this mode). */
+  answer?: string;
   wallMs: number;
   error?: string;
 }
 
 export type OneshotEffort = 'low' | 'high' | 'max';
 
+/** `patch` (default): JSON patch -> verify_patch; `answer`: one plain-text answer from the pack. */
+export type OneshotMode = 'patch' | 'answer';
+
 export interface RunOneshotOptions {
   /** Natural-language task description (required). */
   task: string;
+  /** Runner mode (default: `patch`). */
+  mode?: OneshotMode;
   /** Project root directory (default: process.cwd()). */
   root?: string;
   /** Explicit allowed-paths override for the pack. */
