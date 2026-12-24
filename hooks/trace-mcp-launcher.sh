@@ -1,5 +1,5 @@
 #!/bin/bash
-# trace-mcp-launcher v0.6.16
+# trace-mcp-launcher v0.6.17
 # Stable shim: MCP clients invoke this path forever; it resolves node + cli.js
 # at runtime from a config file written by `trace-mcp init`, with a probe
 # fallback for when the config is stale (e.g. Node was reinstalled, or the
@@ -179,6 +179,10 @@ esac
 NODE_PATH=""
 CLI_PATH=""
 CONFIG_VERSION=""
+CONFIG_ENGINE_MCP=""
+CONFIG_ENGINE_SHORT=""
+CONFIG_RUST_MCP=""
+CONFIG_RUST_SHORT=""
 
 # `-f` as well as `-r`: `-r` is true for a directory too, and reading one is
 # an error, not an empty config (TRA-797).
@@ -207,10 +211,19 @@ if [ -f "$CONFIG" ] && [ -r "$CONFIG" ]; then
       TRACE_MCP_NODE) NODE_PATH="$value" ;;
       TRACE_MCP_CLI)  CLI_PATH="$value" ;;
       TRACE_MCP_VERSION) CONFIG_VERSION="$value" ;;
+      # Engine selection / Rust binary keys written by the engine-aware
+      # postinstall and desktop app. TRACE_MCP_* wins over the short
+      # TRACE_* spellings when both appear, matching launcher.rs.
+      TRACE_MCP_ENGINE) CONFIG_ENGINE_MCP="$value" ;;
+      TRACE_ENGINE) CONFIG_ENGINE_SHORT="$value" ;;
+      TRACE_MCP_RUST_CLI) CONFIG_RUST_MCP="$value" ;;
+      TRACE_RUST_CLI) CONFIG_RUST_SHORT="$value" ;;
       # TRACE_MCP_NODE_MAJOR may appear in configs written by older versions.
     esac
   done < "$CONFIG"
 fi
+CONFIG_ENGINE="${CONFIG_ENGINE_MCP:-$CONFIG_ENGINE_SHORT}"
+CONFIG_RUST_CLI="${CONFIG_RUST_MCP:-$CONFIG_RUST_SHORT}"
 
 # --- 2. Env overrides (escape hatch for debugging) ---
 # USING_OVERRIDE gates persistence (never bake an override into the config);
@@ -963,6 +976,191 @@ resolve_exec_target() {
     echo "$cli"
   fi
 }
+
+# --- Native Rust engine routing (mirrors trace-mcp-launcher) ---
+#
+# The native trace-mcp-launcher routes server invocations to the Rust engine
+# whenever the resolved engine is `rust`, or `auto` with a usable binary. The
+# shell/PowerShell shims remain the fallback when no native launcher could be
+# installed (unsupported platform, --no-optional, refused foreign file) but
+# they used to ignore those engine keys and always exec Node — and
+# dist/proxy.js when a daemon was listening. That made the ~94 MB Node proxy
+# the process for an install whose launcher.env already said auto/rust. Keep
+# the fallback on the same routing contract so dist/proxy.js is reached only
+# when the engine actually resolves to TS.
+
+trim_ws() {
+  local value="${1:-}"
+  value="${value#"${value%%[![:space:]]*}"}"
+  value="${value%"${value##*[![:space:]]}"}"
+  printf '%s' "$value"
+}
+
+# Engine precedence (spec §8.1): NO_RUST=1 → ts; env TRACE_MCP_ENGINE /
+# TRACE_ENGINE; persisted launcher.env; default ts. Invalid values → ts.
+resolve_engine() {
+  if [ "$(trim_ws "${TRACE_MCP_NO_RUST:-}")" = "1" ]; then
+    printf 'ts'
+    return 0
+  fi
+  local raw="" candidate
+  for candidate in "${TRACE_MCP_ENGINE:-}" "${TRACE_ENGINE:-}"; do
+    candidate="$(trim_ws "$candidate")"
+    if [ -n "$candidate" ]; then
+      raw="$candidate"
+      break
+    fi
+  done
+  if [ -n "$raw" ]; then
+    case "$raw" in
+      ts|rust|auto) printf '%s' "$raw" ;;
+      *) printf 'ts' ;;
+    esac
+    return 0
+  fi
+  raw="$(trim_ws "${CONFIG_ENGINE:-}")"
+  case "$raw" in
+    ts|rust|auto) printf '%s' "$raw" ;;
+    *) printf 'ts' ;;
+  esac
+}
+
+# argv shapes trace-mcp-launcher treats as a server invocation: `serve`,
+# `serve-http`, `--preset` forms, or no args. Everything else stays on TS.
+is_server_invocation() {
+  [ "$#" -eq 0 ] && return 0
+  case "$1" in
+    serve|serve-http|--preset=*) return 0 ;;
+    --preset) [ "$#" -eq 2 ] && return 0 ;;
+  esac
+  return 1
+}
+
+is_usable_binary() {
+  [ -n "${1:-}" ] && [ -f "$1" ] && [ -s "$1" ] && [ -x "$1" ]
+}
+
+# Resolve the running shim so candidate discovery can never pick the shim
+# itself: `bin/trace-mcp` is a symlink to `bin/trace` on legacy layouts, and a
+# TRACE_MCP_RUST_* override can point back here. Exec'ing it would re-enter the
+# shim for the rest of the session's life. The native launcher excludes
+# same_file(launcher_exe, bin) for the same reason.
+SHIM_SELF="${REAL_SHIM:-${BASH_SOURCE[0]:-${0:-}}}"
+
+is_usable_rust_bin() {
+  local candidate="${1:-}"
+  is_usable_binary "$candidate" || return 1
+  if [ -n "$SHIM_SELF" ] && [ "$candidate" -ef "$SHIM_SELF" ]; then
+    return 1
+  fi
+  return 0
+}
+
+# npm optional-package label(s) for the Rust binary layout. Linux can be
+# installed under a libc-specific or the base target label; probing the disk
+# avoids asking ldd and is safe on hosts without it.
+rust_target_labels() {
+  local os arch
+  os="$(uname -s 2>/dev/null || true)"
+  arch="$(uname -m 2>/dev/null || true)"
+  case "$arch" in
+    arm64|aarch64) arch="arm64" ;;
+    x86_64|amd64) arch="x64" ;;
+    *) return 0 ;;
+  esac
+  case "$os" in
+    Darwin) printf 'darwin-%s\n' "$arch" ;;
+    Linux)
+      printf 'linux-%s-gnu\n' "$arch"
+      printf 'linux-%s-musl\n' "$arch"
+      printf 'linux-%s\n' "$arch"
+      ;;
+  esac
+}
+
+# First usable Rust CLI binary in launcher.rs candidate order. Prints nothing
+# when none exists; never errors.
+find_usable_rust_bin() {
+  local candidate label root root_parent
+  for candidate in \
+    "${TRACE_MCP_RUST_BIN:-}" \
+    "${TRACE_MCP_RUST_CLI:-}" \
+    "${TRACE_RUST_CLI:-}" \
+    "${CONFIG_RUST_CLI:-}"; do
+    if is_usable_rust_bin "$candidate"; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+
+  # Siblings of the installed shim: <home>/bin/trace-mcp next to trace.
+  local shim_dir="${SHIM_DIR:-$TRACE_HOME/bin}"
+  for candidate in "$shim_dir/trace-mcp" "$TRACE_HOME/bin/trace-mcp"; do
+    if is_usable_rust_bin "$candidate"; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+
+  # Package / payload layouts rooted at the recorded cli.js and at the state
+  # home (matches launcher.rs push_layout): <root>/bin/trace-mcp, the optional
+  # package under <root>/node_modules/@trace-mcp/cli-<label>, and its sibling
+  # under <root>/../@trace-mcp/.
+  local roots=""
+  if [ -n "${CLI_PATH:-}" ]; then
+    local cli_dir cli_pkg_root
+    cli_dir="$(dirname "$CLI_PATH")"
+    cli_pkg_root="$(dirname "$cli_dir")"
+    if [ "$cli_pkg_root" != "/" ] && [ -n "$cli_pkg_root" ]; then
+      roots="$cli_pkg_root"
+    fi
+  fi
+  if [ -n "$TRACE_HOME" ] && [ "$TRACE_HOME" != "/" ]; then
+    roots="${roots:+$roots
+}$TRACE_HOME"
+  fi
+  local labels
+  labels="$(rust_target_labels)"
+  while IFS= read -r root; do
+    [ -n "$root" ] || continue
+    if is_usable_rust_bin "$root/bin/trace-mcp"; then
+      printf '%s\n' "$root/bin/trace-mcp"
+      return 0
+    fi
+    root_parent="$(dirname "$root")"
+    for label in $labels; do
+      for candidate in \
+        "$root/node_modules/@trace-mcp/cli-$label/bin/trace-mcp" \
+        "$root_parent/@trace-mcp/cli-$label/bin/trace-mcp"; do
+        if is_usable_rust_bin "$candidate"; then
+          printf '%s\n' "$candidate"
+          return 0
+        fi
+      done
+    done
+  done <<ROOTS
+$roots
+ROOTS
+  return 1
+}
+
+# Route server invocations to the Rust engine before any Node validation: the
+# Rust binary needs no Node at all, and a missing/broken Node must not block a
+# working engine.
+RESOLVED_ENGINE="$(resolve_engine)"
+if is_server_invocation "$@"; then
+  if [ "$RESOLVED_ENGINE" = "rust" ] || [ "$RESOLVED_ENGINE" = "auto" ]; then
+    RUST_BIN="$(find_usable_rust_bin || true)"
+    if [ -n "$RUST_BIN" ]; then
+      log "route: engine=$RESOLVED_ENGINE effective=rust rust_bin=$RUST_BIN argc=$# arg0=${1:-<none>}"
+      log "exec(rust) bin=$RUST_BIN argc=$# arg0=${1:-<none>}"
+      PATH="$CLIENT_PATH"
+      exec "$RUST_BIN" "$@"
+    elif [ "$RESOLVED_ENGINE" = "rust" ]; then
+      log "route: engine=rust effective=ts rust_bin=- reason=no usable Rust binary — falling back to ts argc=$# arg0=${1:-<none>}"
+    fi
+  fi
+fi
 
 # --- 3. Fast path: config is good → exec directly ---
 #

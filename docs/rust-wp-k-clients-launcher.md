@@ -189,6 +189,15 @@ guard hook, tweakcc prompt detection).
     refusing to overwrite an unowned file; without a native binary they keep
     installing the shell shim. Engine keys written by postinstall/app are
     preserved by `trace init`/`upgrade` (a persisted `ts` opt-out stays `ts`).
+  - Shell/PowerShell shims (`hooks/trace-mcp-launcher.sh`/`.ps1`, `v0.6.17`):
+    the fallback when no native binary is available. They apply the same
+    engine precedence (`TRACE_MCP_NO_RUST=1` → env `TRACE_MCP_ENGINE` /
+    `TRACE_ENGINE` → persisted `TRACE_MCP_ENGINE`/`TRACE_ENGINE` → `ts`),
+    server-invocation classification and Rust-binary candidate order, and
+    exclude the shim itself by inode/path (the legacy `bin/trace-mcp -> trace`
+    symlink would otherwise loop). A resolved `rust`/`auto` with a usable
+    binary execs Rust before any Node probe; everything else continues to Node
+    with the same daemon-aware `dist/proxy.js` fast path.
 - Version stamp: `$TRACE_MCP_HOME/last_init_version.txt` read/write/drift
   message match `src/init/version-stamp.ts`; `trace launcher status` reports
   drift against the running binary version.
@@ -246,11 +255,13 @@ and the npm publish job / Windows Authenticode provider are unchanged.
    this slice (TS uses 10–15 s); argument/JSON/status semantics match TS.
 8. **Launcher engine keys**: reads accept both `TRACE_MCP_*` and `TRACE_*`
    spellings (preferring `TRACE_MCP_*`); writes emit canonical `TRACE_MCP_*`
-   keys only (old shims ignore them). The native `trace-mcp-launcher` binary
-   implements engine selection, routing, logging and TS fallback in Rust;
-   the embedded shell/PowerShell assets (`v0.6.16`) remain the fallback when
-   no native binary ships (and ignore engine keys, so a shim-only install
-   stays on `ts`).
+   keys only. The native `trace-mcp-launcher` binary implements engine
+   selection, routing, logging and TS fallback in Rust; the embedded
+   shell/PowerShell shims (`v0.6.17`) apply the same routing for server
+   invocations when no native binary ships: `rust`, or `auto` with a usable
+   Rust binary, execs the Rust engine directly (no Node needed), and only a
+   resolved `ts` (or `auto` with no usable binary) falls through to Node —
+   including the `dist/proxy.js` daemon fast path.
 9. **Native launcher**: the `trace-mcp-launcher` binary (`bin/trace-mcp-launcher`,
    version `0.7.0`, ownership sidecar with `schema: 1`, `kind`, `version`,
    `target`, `sha256`, `installedAt`) is implemented and installed by the

@@ -2022,6 +2022,276 @@ describe.skipIf(process.platform === 'win32')('app-only install (no npm prefix)'
     });
   });
 
+  // Native-launcher parity: the shell shim used to ignore the engine keys in
+  // launcher.env/env and always exec Node — dist/proxy.js when a daemon was
+  // listening — so an auto/rust install whose native launcher was unavailable
+  // paid the ~94 MB Node proxy for the whole session. Server invocations must
+  // follow the same routing contract as rust/crates/trace-cli/src/launcher_route.rs.
+  describe('Rust engine routing (native launcher parity)', () => {
+    /** A real listener, so `/dev/tcp` in the shim sees what it sees in production. */
+    async function withListener<T>(fn: (port: number) => Promise<T> | T): Promise<T> {
+      const server = net.createServer();
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const port = (server.address() as net.AddressInfo).port;
+      try {
+        return await fn(port);
+      } finally {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
+    }
+
+    async function deadPort(): Promise<number> {
+      return withListener((p) => p);
+    }
+
+    function plantRustBin(home: string): string {
+      const bin = path.join(home, 'fake-rust-bin');
+      fs.writeFileSync(bin, '#!/bin/bash\necho "RUST_ARGS:$*"\n', { mode: 0o755 });
+      return bin;
+    }
+
+    function writeEngineConfig(traceHome: string, node: string, cli: string, extra: string[] = []) {
+      fs.writeFileSync(
+        path.join(traceHome, 'launcher.env'),
+        [
+          `TRACE_MCP_NODE="${node}"`,
+          `TRACE_MCP_CLI="${cli}"`,
+          'TRACE_MCP_VERSION="0.0.0"',
+          ...extra,
+          '',
+        ].join('\n'),
+      );
+    }
+
+    function plantProxy(cli: string): string {
+      const proxy = path.join(path.dirname(cli), 'proxy.js');
+      fs.writeFileSync(proxy, '// fake proxy\n');
+      return proxy;
+    }
+
+    it('routes serve to the Rust binary when launcher.env says auto and a usable binary exists', async () => {
+      const { home, traceHome, node, cli } = setupFakeHome();
+      const rust = plantRustBin(home);
+      writeEngineConfig(traceHome, node, cli, [
+        'TRACE_MCP_ENGINE="auto"',
+        `TRACE_MCP_RUST_CLI="${rust}"`,
+      ]);
+      plantProxy(cli);
+
+      const out = await withListener((port) =>
+        runLauncherAsync(
+          { HOME: home, TRACE_MCP_HOME: traceHome, TRACE_MCP_DAEMON_PORT: String(port) },
+          ['serve'],
+        ),
+      );
+
+      expect(out.status).toBe(0);
+      expect(out.stdout.trim()).toBe('RUST_ARGS:serve');
+      expect(out.stderr).toBe('');
+    });
+
+    it('routes every server argv shape to Rust with arguments preserved', async () => {
+      const { home, traceHome, node, cli } = setupFakeHome();
+      const rust = plantRustBin(home);
+      writeEngineConfig(traceHome, node, cli, [
+        'TRACE_MCP_ENGINE="auto"',
+        `TRACE_MCP_RUST_CLI="${rust}"`,
+      ]);
+      const port = await deadPort();
+
+      for (const args of [[], ['serve'], ['serve-http'], ['--preset', 'core'], ['--preset=core']]) {
+        const out = await runLauncherAsync(
+          { HOME: home, TRACE_MCP_HOME: traceHome, TRACE_MCP_DAEMON_PORT: String(port) },
+          args,
+        );
+        expect(out.status).toBe(0);
+        expect(out.stdout.trim()).toBe(`RUST_ARGS:${args.join(' ')}`.trim());
+      }
+    });
+
+    it('keeps non-server invocations on the TS path even with auto and a usable binary', async () => {
+      const { home, traceHome, node, cli } = setupFakeHome();
+      const rust = plantRustBin(home);
+      writeEngineConfig(traceHome, node, cli, [
+        'TRACE_MCP_ENGINE="auto"',
+        `TRACE_MCP_RUST_CLI="${rust}"`,
+      ]);
+      const port = await deadPort();
+
+      for (const args of [['doctor'], ['add', '/tmp/x']]) {
+        const out = await runLauncherAsync(
+          { HOME: home, TRACE_MCP_HOME: traceHome, TRACE_MCP_DAEMON_PORT: String(port) },
+          args,
+        );
+        expect(out.status).toBe(0);
+        expect(out.stdout.trim()).toBe(`NODE_ARGS:${cli} ${args.join(' ')}`);
+      }
+    });
+
+    it('falls back to the daemon proxy fast path when auto finds no usable Rust binary', async () => {
+      const { home, traceHome, node, cli } = setupFakeHome();
+      const proxy = plantProxy(cli);
+      writeEngineConfig(traceHome, node, cli, [
+        'TRACE_MCP_ENGINE="auto"',
+        `TRACE_MCP_RUST_CLI="${path.join(home, 'missing-trace-mcp')}"`,
+      ]);
+
+      const out = await withListener((port) =>
+        runLauncherAsync(
+          { HOME: home, TRACE_MCP_HOME: traceHome, TRACE_MCP_DAEMON_PORT: String(port) },
+          ['serve'],
+        ),
+      );
+
+      expect(out.status).toBe(0);
+      expect(out.stdout.trim()).toBe(`NODE_ARGS:${proxy} serve`);
+    });
+
+    it('falls back to TS and logs why when rust is requested with no usable binary', async () => {
+      const { home, traceHome, node, cli } = setupFakeHome();
+      writeEngineConfig(traceHome, node, cli, [
+        'TRACE_MCP_ENGINE="rust"',
+        `TRACE_MCP_RUST_CLI="${path.join(home, 'missing-trace-mcp')}"`,
+      ]);
+      const port = await deadPort();
+
+      const out = await runLauncherAsync(
+        { HOME: home, TRACE_MCP_HOME: traceHome, TRACE_MCP_DAEMON_PORT: String(port) },
+        ['serve'],
+      );
+
+      expect(out.status).toBe(0);
+      expect(out.stdout.trim()).toBe(`NODE_ARGS:${cli} serve`);
+      const log = fs.readFileSync(path.join(traceHome, 'launcher.log'), 'utf-8');
+      expect(log).toMatch(/route: engine=rust effective=ts rust_bin=- reason=/);
+    });
+
+    it('lets env TRACE_MCP_ENGINE override launcher.env, and NO_RUST win over it', async () => {
+      const { home, traceHome, node, cli } = setupFakeHome();
+      const rust = plantRustBin(home);
+      const port = await deadPort();
+
+      writeEngineConfig(traceHome, node, cli, [
+        'TRACE_MCP_ENGINE="ts"',
+        `TRACE_MCP_RUST_CLI="${rust}"`,
+      ]);
+      const envRust = await runLauncherAsync(
+        {
+          HOME: home,
+          TRACE_MCP_HOME: traceHome,
+          TRACE_MCP_DAEMON_PORT: String(port),
+          TRACE_MCP_ENGINE: 'rust',
+        },
+        ['serve'],
+      );
+      expect(envRust.stdout.trim()).toBe('RUST_ARGS:serve');
+
+      writeEngineConfig(traceHome, node, cli, [
+        'TRACE_MCP_ENGINE="rust"',
+        `TRACE_MCP_RUST_CLI="${rust}"`,
+      ]);
+      const noRust = await runLauncherAsync(
+        {
+          HOME: home,
+          TRACE_MCP_HOME: traceHome,
+          TRACE_MCP_DAEMON_PORT: String(port),
+          TRACE_MCP_NO_RUST: '1',
+        },
+        ['serve'],
+      );
+      expect(noRust.stdout.trim()).toBe(`NODE_ARGS:${cli} serve`);
+    });
+
+    it('treats an invalid engine value as ts, never falling through to launcher.env rust', async () => {
+      const { home, traceHome, node, cli } = setupFakeHome();
+      const rust = plantRustBin(home);
+      writeEngineConfig(traceHome, node, cli, [
+        'TRACE_MCP_ENGINE="rust"',
+        `TRACE_MCP_RUST_CLI="${rust}"`,
+      ]);
+      const port = await deadPort();
+
+      const out = await runLauncherAsync(
+        {
+          HOME: home,
+          TRACE_MCP_HOME: traceHome,
+          TRACE_MCP_DAEMON_PORT: String(port),
+          TRACE_MCP_ENGINE: 'bogus',
+        },
+        ['serve'],
+      );
+      expect(out.status).toBe(0);
+      // Matches Engine::parse(raw).unwrap_or(Engine::Ts): an invalid env value
+      // resolves to ts and does not fall through to launcher.env's rust.
+      expect(out.stdout.trim()).toBe(`NODE_ARGS:${cli} serve`);
+    });
+
+    it('honors the short TRACE_ENGINE / TRACE_RUST_CLI spellings', async () => {
+      const { home, traceHome, node, cli } = setupFakeHome();
+      const rust = plantRustBin(home);
+      writeEngineConfig(traceHome, node, cli, ['TRACE_ENGINE="rust"', `TRACE_RUST_CLI="${rust}"`]);
+      const port = await deadPort();
+
+      const out = await runLauncherAsync(
+        { HOME: home, TRACE_MCP_HOME: traceHome, TRACE_MCP_DAEMON_PORT: String(port) },
+        ['serve'],
+      );
+
+      expect(out.status).toBe(0);
+      expect(out.stdout.trim()).toBe('RUST_ARGS:serve');
+    });
+
+    it('routes to Rust via env overrides with no launcher.env and no Node', async () => {
+      const { home, traceHome } = setupFakeHome();
+      const rust = plantRustBin(home);
+      const port = await deadPort();
+
+      const out = await runLauncherAsync(
+        {
+          HOME: home,
+          TRACE_MCP_HOME: traceHome,
+          TRACE_MCP_DAEMON_PORT: String(port),
+          TRACE_MCP_ENGINE: 'auto',
+          TRACE_MCP_RUST_BIN: rust,
+        },
+        ['serve'],
+      );
+
+      // Rust needs no Node at all: routing happens before Node validation.
+      expect(out.status).toBe(0);
+      expect(out.stdout.trim()).toBe('RUST_ARGS:serve');
+      expect(out.stderr).toBe('');
+    });
+
+    it('never picks the shim itself through a trace-mcp -> trace symlink', async () => {
+      const { home, traceHome, node, cli } = setupFakeHome();
+      writeEngineConfig(traceHome, node, cli, ['TRACE_MCP_ENGINE="auto"']);
+      const binDir = path.join(traceHome, 'bin');
+      fs.mkdirSync(binDir, { recursive: true });
+      const shim = path.join(binDir, 'trace');
+      fs.copyFileSync(LAUNCHER_SRC, shim);
+      fs.chmodSync(shim, 0o755);
+      fs.symlinkSync('trace', path.join(binDir, 'trace-mcp'));
+      const port = await deadPort();
+
+      // Without the inode self-guard the shim would pick bin/trace-mcp (itself)
+      // as the Rust binary and exec in an endless loop until the test timeout.
+      const result = spawnSync(shim, ['serve'], {
+        env: {
+          HOME: home,
+          TRACE_MCP_HOME: traceHome,
+          TRACE_MCP_DAEMON_PORT: String(port),
+        },
+        encoding: 'utf-8',
+        timeout: LAUNCHER_TIMEOUT_MS,
+      });
+      assertNotKilled(result, ['serve']);
+
+      expect(result.status).toBe(0);
+      expect((result.stdout ?? '').trim()).toBe(`NODE_ARGS:${cli} serve`);
+    });
+  });
+
   describe('TRA-1190: self-location under isolated HOME and update swap retry', () => {
     it('self-locates enclosing state home when TRACE_MCP_HOME is unset and HOME is isolated', () => {
       const { home, traceHome, node, cli } = setupFakeHome();

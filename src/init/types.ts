@@ -132,7 +132,9 @@ export const MIRROR_HOOK_VERSION = '0.3.0';
 // 0.6.14 (TRA-1218): support --preset variations in daemon-aware proxy routing
 // 0.6.15 (TRA-1249): prevent app runtime pairing with incompatible external npm CLI (Team ID / ABI mismatch)
 // 0.6.16 (TRA-1266): multi-version node resolution across nvm/Herd trees, pnpm global roots, and unmanaged binary drift detection
-export const LAUNCHER_VERSION = '0.6.16';
+// 0.6.17: route server invocations to the Rust engine when TRACE_MCP_ENGINE resolves to rust/auto
+// with a usable binary, mirroring the native launcher so dist/proxy.js stays TS-fallback-only.
+export const LAUNCHER_VERSION = '0.6.17';
 // Native `trace-mcp-launcher` binary version recorded in the ownership
 // sidecar (`bin/.trace-mcp-launcher.json`). Independent of the shell shim
 // header version above: the native build is an installed binary, not a
