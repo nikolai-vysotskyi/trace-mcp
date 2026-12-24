@@ -126,8 +126,12 @@ export function checkOneshotOutboundConsent(
   // Custom endpoints use their hostname as the provider label. `trace-mcp
   // consent grant <host>` records such labels ("recording anyway"), and
   // consentInstruction points users there, so honor that persisted record too.
-  if (decision.reason === 'unknown-provider' && loadConsentFile().providers[provider]) {
-    return { ok: true, local: false };
+  // Own-property check: hostnames like `constructor` must not hit Object.prototype.
+  if (decision.reason === 'unknown-provider') {
+    const providers = loadConsentFile().providers;
+    if (Object.prototype.hasOwnProperty.call(providers, provider) && providers[provider]) {
+      return { ok: true, local: false };
+    }
   }
   return { ok: false, error: consentInstruction(provider) };
 }

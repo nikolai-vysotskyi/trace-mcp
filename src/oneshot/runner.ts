@@ -15,6 +15,7 @@ import {
   getTaskPack,
   type TaskPackOutput,
 } from '../tools/navigation/task-pack.js';
+import { normalizeRelPath } from '../tools/verification/patch-plan.js';
 import { packFilePath, writePack } from '../tools/verification/pack-store.js';
 import type { TaskPack, VerifyPatchResult } from '../tools/verification/types.js';
 import { verifyPatch } from '../tools/verification/verify-patch.js';
@@ -391,9 +392,12 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
     // rest, so a full `files` rewrite would silently delete the missing tail
     // when verify_patch applies it. Reject before verify_patch; the repair call
     // (or next attempt) must use `edits` instead.
-    const truncatedPaths = new Set(
-      pack.files.filter((file) => file.truncated === true).map((file) => file.path),
-    );
+    const truncatedPaths = new Set<string>();
+    for (const file of pack.files) {
+      if (file.truncated !== true) continue;
+      const normalized = normalizeRelPath(file.path);
+      if (normalized !== null) truncatedPaths.add(normalized);
+    }
     const validateResponse = (content: string): ReturnType<typeof parsePatchResponse> => {
       const parsed = parsePatchResponse(content);
       if (!parsed.ok || truncatedPaths.size === 0) return parsed;

@@ -7,6 +7,7 @@
  * module strips fences, extracts the first balanced JSON object that parses,
  * and rejects structurally invalid patches with a compact repair hint.
  */
+import { normalizeRelPath } from '../tools/verification/patch-plan.js';
 import type { PatchEdit, PatchSpec } from '../tools/verification/types.js';
 
 export type ParsePatchResult = { ok: true; patch: PatchSpec } | { ok: false; error: string };
@@ -215,11 +216,20 @@ export function parsePatchResponse(content: string): ParsePatchResult {
  * Names in `patch.files` that would fully rewrite a pack entry whose content was
  * clipped (`truncated: true`). The model only ever saw the prefix, so applying
  * such a rewrite would silently delete everything past the truncation point.
+ *
+ * Keys are normalized with the same `normalizeRelPath` logic verify_patch uses
+ * (so `./big.js`, `big.js/`, or backslash aliases cannot bypass the check); the
+ * returned list keeps the raw model-supplied key for the error message.
  */
 export function findTruncatedFileRewrites(
   patch: PatchSpec,
   truncatedPaths: ReadonlySet<string>,
 ): string[] {
   if (!patch.files || truncatedPaths.size === 0) return [];
-  return Object.keys(patch.files).filter((filePath) => truncatedPaths.has(filePath));
+  const hits: string[] = [];
+  for (const rawKey of Object.keys(patch.files)) {
+    const normalized = normalizeRelPath(rawKey);
+    if (normalized !== null && truncatedPaths.has(normalized)) hits.push(rawKey);
+  }
+  return hits;
 }

@@ -644,6 +644,10 @@ describe('oneshot runner — outbound consent gate', () => {
     const opencode = checkOneshotOutboundConsent('https://opencode.ai/inference/go/openai/v1', {});
     expect(opencode.ok).toBe(false);
     if (!opencode.ok) expect(opencode.error).toContain('consent');
+    // Prototype property names must not pass the persisted-consent own-property check.
+    for (const host of ['constructor', '__proto__']) {
+      expect(checkOneshotOutboundConsent(`https://${host}/v1`, {}).ok).toBe(false);
+    }
 
     const root = repo();
     seedIndex(root, []);
@@ -741,6 +745,39 @@ describe('oneshot runner — truncated pack entries', () => {
     expect(repairUser).toContain('truncated pack file');
     expect(repairUser).toContain('big.js');
     expect(repairUser).not.toContain('const value0 = 42;');
+    expect(fs.readFileSync(path.join(root, 'big.js'), 'utf8')).toBe(
+      bigSource.replace('const value0 = 0;', 'const value0 = 42;'),
+    );
+  });
+
+  it('rejects normalized path aliases of truncated entries (./big.js) and repairs via edits', async () => {
+    const root = bigRepo();
+    const server = await mockServer(
+      { content: chatContent({ files: { './big.js': 'const value0 = 42;\n' } }) },
+      {
+        content: chatContent({
+          edits: [{ file: 'big.js', old: 'const value0 = 0;', new: 'const value0 = 42;' }],
+        }),
+      },
+    );
+
+    const result = await runOneshot({
+      task: 'fix the bug in big.js',
+      root,
+      tokenBudget: 400,
+      model: 'mock-model',
+      baseUrl: server.url,
+      env: { TRACE_MCP_ONESHOT_API_KEY: 'test-secret-key' },
+    });
+    if (result.packId) packIds.push(result.packId);
+
+    expect(result.ok).toBe(true);
+    expect(result.modelCalls).toBe(2);
+    expect(result.attempts).toBe(1);
+    expect(result.verify).toMatchObject({ ok: true, applied: true, changedFiles: ['big.js'] });
+    const repairUser = requestUser(server, 1);
+    expect(repairUser).toContain('truncated pack file');
+    expect(repairUser).toContain('./big.js'); // raw model-supplied key kept in the error
     expect(fs.readFileSync(path.join(root, 'big.js'), 'utf8')).toBe(
       bigSource.replace('const value0 = 0;', 'const value0 = 42;'),
     );

@@ -126,6 +126,16 @@ describe('oneshot patch shape validation', () => {
       expect(
         findTruncatedFileRewrites({ edits: [{ file: 'big.js', old: 'a', new: 'b' }] }, truncated),
       ).toEqual([]);
+      // Same normalizeRelPath aliases verify_patch accepts: raw key kept for the error.
+      expect(
+        findTruncatedFileRewrites(
+          { files: { './big.js': 'a', 'big.js/': 'b', 'other.js': 'c' } },
+          truncated,
+        ),
+      ).toEqual(['./big.js', 'big.js/']);
+      expect(
+        findTruncatedFileRewrites({ files: { 'src\\big.js': 'a' } }, new Set(['src/big.js'])),
+      ).toEqual(['src\\big.js']);
     }
   });
 });
