@@ -67,6 +67,51 @@ function validationFailure(
   return { ok: false, packId, attempt, maxAttempts, error, applied: false, next: 'fix' };
 }
 
+function missingNewFilesFailure(
+  packId: string,
+  missing: string[],
+  attempt: number,
+  maxAttempts: number,
+): VerifyPatchResult {
+  return {
+    ok: false,
+    packId,
+    attempt,
+    maxAttempts,
+    error: `missing new files: ${missing.join(', ')}`,
+    missingFiles: missing,
+    applied: false,
+    next: 'fix',
+  };
+}
+
+/**
+ * Create-mode completeness: one patch must supply every `status: "new"` pack
+ * file (in `patch.files`) unless that path already exists in the scratch copy.
+ * Missing files are reported as a validation error before any check runs or
+ * an attempt is counted.
+ */
+function findMissingNewFiles(
+  pack: TaskPack,
+  patchFilePaths: Set<string>,
+  copyDir: string,
+): string[] {
+  if (String(pack.mode ?? '').toLowerCase() !== 'create') return [];
+  const files = Array.isArray(pack.files) ? pack.files : [];
+  const missing = new Set<string>();
+  for (const entry of files) {
+    if (!entry || typeof entry !== 'object') continue;
+    if (entry.status !== 'new') continue;
+    const norm = normalizeRelPath(entry.path);
+    if (!norm) continue;
+    if (patchFilePaths.has(norm)) continue;
+    const contained = resolveContainedPath(copyDir, norm);
+    if (contained.ok && pathExists(contained.abs)) continue;
+    missing.add(norm);
+  }
+  return [...missing].sort();
+}
+
 function readTextIfExists(absPath: string): string | null {
   try {
     return fs.readFileSync(absPath, 'utf8');
@@ -253,6 +298,12 @@ export async function verifyPatch(
     const planned = planPatch(preImages, input.patch, { root: copy.dir, allowed });
     if (!planned.ok) return validationFailure(packId, planned.error, priorAttempts, maxAttempts);
     const { changedFiles, writes } = planned.plan;
+
+    const patchFilePaths = new Set(precheck.value.files.map(([rel]) => rel));
+    const missing = findMissingNewFiles(pack, patchFilePaths, copy.dir);
+    if (missing.length > 0) {
+      return missingNewFilesFailure(packId, missing, priorAttempts, maxAttempts);
+    }
 
     const copyWriteError = writePlannedToCopy(copy.dir, writes);
     if (copyWriteError)

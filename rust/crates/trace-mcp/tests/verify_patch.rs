@@ -5,7 +5,13 @@
 //! workspace apply on pass with pre-image sha256 revalidation, config-driven
 //! checks and tool-surface metadata.
 
+#[cfg(unix)]
+use std::ffi::OsString;
 use std::fs;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+#[cfg(unix)]
+use std::path::Path;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 use std::time::Instant;
@@ -357,10 +363,14 @@ fn verify_patch_failure_attempts_exhaust_and_return_compact_failure() {
         assert_eq!(response["next"], "fix");
         assert!(response.get("exhausted").is_none());
         assert_eq!(response["applied"], false);
-        let failure = response["checks"][0]["failure"].as_str().unwrap();
+        let checks = response["checks"].as_array().unwrap();
+        assert_eq!(checks.len(), 2, "{response}");
+        assert_eq!(checks[0]["name"], "fails");
+        assert_eq!(checks[1]["name"], "node-check-app.js");
+        let failure = checks[0]["failure"].as_str().unwrap();
         assert!(failure.contains("Error: boom happened"), "{failure}");
         assert!(failure.chars().count() <= 240, "{failure}");
-        assert_eq!(response["checks"][0]["exitCode"], 1);
+        assert_eq!(checks[0]["exitCode"], 1);
         // Failed checks never write to the real workspace.
         assert_eq!(fs::read_to_string(ctx.repo.join("app.js")).unwrap(), "x\n");
         let log_text = fs::read_to_string(log_path(&ctx, id, attempt)).unwrap();
@@ -388,7 +398,7 @@ fn verify_patch_failure_attempts_exhaust_and_return_compact_failure() {
     assert_eq!(fourth["attempt"], 3);
     assert_eq!(fourth["exhausted"], true);
     assert_eq!(fourth["next"], "exhausted");
-    assert_eq!(fourth["checks"].as_array().unwrap().len(), 1);
+    assert_eq!(fourth["checks"].as_array().unwrap().len(), 2);
     assert!(!log_path(&ctx, id, 4).exists());
     assert_eq!(fs::read_to_string(ctx.repo.join("app.js")).unwrap(), "x\n");
     assert_eq!(pack_attempts(&ctx, id), 3);
@@ -427,7 +437,7 @@ fn verify_patch_enforces_timeouts_and_caps_failure_output() {
     assert_eq!(response["attempt"], 1);
     assert_eq!(response["next"], "fix");
     let checks = response["checks"].as_array().unwrap();
-    assert_eq!(checks.len(), 2);
+    assert_eq!(checks.len(), 3, "{response}");
     assert_eq!(checks[0]["name"], "slow");
     assert_eq!(checks[0]["ok"], false);
     let slow_failure = checks[0]["failure"].as_str().unwrap();
@@ -443,6 +453,8 @@ fn verify_patch_enforces_timeouts_and_caps_failure_output() {
         "{noisy_failure}"
     );
     assert!(noisy_failure.chars().count() <= 240, "{noisy_failure}");
+    assert_eq!(checks[2]["name"], "node-check-app.js");
+    assert_eq!(checks[2]["ok"], true, "{response}");
     assert!(
         elapsed.as_millis() < 4_000,
         "timeout must kill the check quickly, took {elapsed:?}"
@@ -787,9 +799,492 @@ fn verify_patch_treats_zero_resolved_checks_as_error() {
 }
 
 #[test]
+fn verify_patch_filters_unchanged_auto_syntax_checks_by_name_and_argv() {
+    let ctx = setup("auto-filter");
+    write_file(&ctx.repo, "app.js", "console.log(1);\n");
+    write_file(&ctx.repo, "tool.py", "value = 1\n");
+    write_file(&ctx.repo, "style.css", "body {}\n");
+    let id = "aaaa000000000018";
+    write_pack(
+        &ctx,
+        id,
+        vec![
+            existing_entry("app.js", "console.log(1);\n"),
+            existing_entry("tool.py", "value = 1\n"),
+            existing_entry("style.css", "body {}\n"),
+        ],
+        json!([
+            {
+                "name": "node-check-app.js",
+                "command": ["node", "--check", "app.js"],
+                "timeoutMs": 10000
+            },
+            {
+                "name": "python-compile-tool.py",
+                "command": ["python3", "-m", "py_compile", "tool.py"],
+                "timeoutMs": 10000
+            },
+            {
+                "name": "auto-argv-check",
+                "command": ["node", "--check", "--", "app.js"],
+                "timeoutMs": 10000
+            },
+            {
+                "name": "configured-check",
+                "command": "true",
+                "timeoutMs": 10000
+            }
+        ]),
+        Some(3),
+    );
+    let response = call_verify(
+        &ctx,
+        json!({
+            "pack_id": id,
+            "patch": { "files": { "style.css": "body { margin: 0; }\n" } },
+            "apply_on_pass": false
+        }),
+    );
+    assert_eq!(response["ok"], true, "{response}");
+    assert_eq!(response["changedFiles"], json!(["style.css"]));
+    let names: Vec<&str> = response["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|check| check["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, vec!["configured-check"], "{response}");
+}
+
+#[test]
+fn verify_patch_create_mode_requires_all_new_files_before_checks_and_attempts() {
+    let ctx = setup("create-missing");
+    let id = "aaaa000000000015";
+    let pack_path = write_pack(
+        &ctx,
+        id,
+        vec![
+            new_entry("app.js"),
+            new_entry("index.html"),
+            new_entry("style.css"),
+        ],
+        json!([{
+            "name": "node-check-app.js",
+            "command": ["node", "--check", "app.js"],
+            "timeoutMs": 30000
+        }]),
+        Some(3),
+    );
+    let mut pack: Value = serde_json::from_str(&fs::read_to_string(&pack_path).unwrap()).unwrap();
+    pack["mode"] = json!("create");
+    fs::write(&pack_path, serde_json::to_string_pretty(&pack).unwrap()).unwrap();
+
+    let partial = call_verify(
+        &ctx,
+        json!({
+            "pack_id": id,
+            "patch": { "files": { "index.html": "<!doctype html>\n" } }
+        }),
+    );
+    assert_eq!(partial["ok"], false, "{partial}");
+    assert_eq!(partial["applied"], false, "{partial}");
+    assert_eq!(partial["next"], "fix", "{partial}");
+    assert_eq!(partial["error"], "missing new files: app.js, style.css");
+    assert_eq!(partial["missingFiles"], json!(["app.js", "style.css"]));
+    assert_eq!(partial["attempt"], 0);
+    assert!(partial.get("checks").is_none(), "{partial}");
+    assert_eq!(pack_attempts(&ctx, id), 0);
+    assert!(!log_path(&ctx, id, 1).exists());
+    assert!(!ctx.repo.join("index.html").exists());
+
+    let full = call_verify(
+        &ctx,
+        json!({
+            "pack_id": id,
+            "patch": {
+                "files": {
+                    "app.js": "console.log(1);\n",
+                    "index.html": "<!doctype html>\n",
+                    "style.css": "body {}\n"
+                }
+            },
+            "apply_on_pass": true
+        }),
+    );
+    assert_eq!(full["ok"], true, "{full}");
+    assert_eq!(full["applied"], true, "{full}");
+    assert_eq!(full["next"], "done", "{full}");
+    assert_eq!(full["attempt"], 1, "{full}");
+    assert_eq!(
+        full["changedFiles"],
+        json!(["app.js", "index.html", "style.css"])
+    );
+    let checks = full["checks"].as_array().unwrap();
+    assert_eq!(checks.len(), 1, "{full}");
+    assert_eq!(checks[0]["name"], "node-check-app.js");
+    assert_eq!(
+        fs::read_to_string(ctx.repo.join("app.js")).unwrap(),
+        "console.log(1);\n"
+    );
+    assert_eq!(
+        fs::read_to_string(ctx.repo.join("style.css")).unwrap(),
+        "body {}\n"
+    );
+}
+
+#[cfg(unix)]
+fn write_fake_php(path: &Path, version: &str) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let body = format!(
+        "#!/bin/sh\nif [ \"$1\" = \"-r\" ]; then printf '%s' '{version}'; exit 0; fi\nif [ \"$1\" = \"-v\" ]; then echo 'PHP {version}'; exit 0; fi\nexit 0\n"
+    );
+    fs::write(path, body).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+#[cfg(unix)]
+fn verify_patch_adds_syntax_checks_alongside_non_empty_pack_checks() {
+    let ctx = setup("syntax-with-pack-checks");
+    write_file(
+        &ctx.repo,
+        "composer.json",
+        "{\"require\":{\"php\":\"^8.0\"}}\n",
+    );
+    write_file(&ctx.repo, "app.js", "console.log(1);\n");
+    write_file(&ctx.repo, "one.php", "<?php echo 1;\n");
+    let fake_home = ctx.tmp.root().join("pack-home");
+    fs::create_dir_all(&fake_home).unwrap();
+    let bin_dir = ctx.tmp.root().join("pack-bin");
+    let fake_php = bin_dir.join("php");
+    fs::create_dir_all(&bin_dir).unwrap();
+    fs::write(
+        &fake_php,
+        "#!/bin/sh\nif [ \"$1\" = \"-r\" ]; then printf '8.2.0'; exit 0; fi\nexit 0\n",
+    )
+    .unwrap();
+    fs::set_permissions(&fake_php, fs::Permissions::from_mode(0o755)).unwrap();
+    let id = "aaaa000000000020";
+    write_pack(
+        &ctx,
+        id,
+        vec![
+            existing_entry("app.js", "console.log(1);\n"),
+            existing_entry("one.php", "<?php echo 1;\n"),
+        ],
+        json!([{
+            "name": "configured-check",
+            "command": "true",
+            "timeoutMs": 10000
+        }]),
+        Some(3),
+    );
+
+    let old_path = std::env::var_os("PATH");
+    let old_home = std::env::var_os("HOME");
+    let mut new_path = OsString::from(bin_dir.as_os_str());
+    if let Some(old) = &old_path {
+        new_path.push(":");
+        new_path.push(old);
+    }
+    std::env::set_var("PATH", &new_path);
+    std::env::set_var("HOME", &fake_home);
+
+    let response = call_verify(
+        &ctx,
+        json!({
+            "pack_id": id,
+            "patch": {
+                "files": {
+                    "app.js": "console.log(2);\n",
+                    "one.php": "<?php echo 2;\n"
+                }
+            },
+            "apply_on_pass": false
+        }),
+    );
+
+    match &old_path {
+        Some(old) => std::env::set_var("PATH", old),
+        None => std::env::remove_var("PATH"),
+    }
+    match &old_home {
+        Some(old) => std::env::set_var("HOME", old),
+        None => std::env::remove_var("HOME"),
+    }
+
+    assert_eq!(response["ok"], true, "{response}");
+    let names: Vec<&str> = response["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|check| check["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        vec!["configured-check", "node-check-app.js", "php-lint-one.php"],
+        "{response}"
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn verify_patch_caps_hanging_php_probe() {
+    let ctx = setup("php-probe-timeout");
+    write_file(
+        &ctx.repo,
+        "composer.json",
+        "{\"require\":{\"php\":\"^8.0\"}}\n",
+    );
+    write_file(&ctx.repo, "a.php", "<?php echo 1;\n");
+    let bin_dir = ctx.tmp.root().join("hang-bin");
+    let fake_php = bin_dir.join("php");
+    fs::create_dir_all(&bin_dir).unwrap();
+    fs::write(
+        &fake_php,
+        "#!/bin/sh\nif [ \"$1\" = \"-r\" ]; then sleep 20; exit 0; fi\nexit 0\n",
+    )
+    .unwrap();
+    fs::set_permissions(&fake_php, fs::Permissions::from_mode(0o755)).unwrap();
+    let fake_home = ctx.tmp.root().join("hang-home");
+    fs::create_dir_all(&fake_home).unwrap();
+    let id = "aaaa000000000019";
+    write_pack(
+        &ctx,
+        id,
+        vec![existing_entry("a.php", "<?php echo 1;\n")],
+        json!([{
+            "name": "php-lint-a.php",
+            "command": ["php", "-l", "a.php"],
+            "timeoutMs": 5000
+        }]),
+        Some(3),
+    );
+
+    let old_path = std::env::var_os("PATH");
+    let old_home = std::env::var_os("HOME");
+    let mut new_path = OsString::from(bin_dir.as_os_str());
+    if let Some(old) = &old_path {
+        new_path.push(":");
+        new_path.push(old);
+    }
+    std::env::set_var("PATH", &new_path);
+    std::env::set_var("HOME", &fake_home);
+
+    let start = Instant::now();
+    let response = call_verify(
+        &ctx,
+        json!({
+            "pack_id": id,
+            "patch": { "files": { "a.php": "<?php echo 2;\n" } },
+            "apply_on_pass": false
+        }),
+    );
+    let elapsed = start.elapsed();
+
+    match &old_path {
+        Some(old) => std::env::set_var("PATH", old),
+        None => std::env::remove_var("PATH"),
+    }
+    match &old_home {
+        Some(old) => std::env::set_var("HOME", old),
+        None => std::env::remove_var("HOME"),
+    }
+
+    assert_eq!(response["ok"], true, "{response}");
+    assert_eq!(response["attempt"], 1, "{response}");
+    assert!(
+        elapsed >= std::time::Duration::from_secs(2),
+        "probe should wait up to its cap: {elapsed:?}"
+    );
+    assert!(
+        elapsed < std::time::Duration::from_secs(10),
+        "probe was not bounded: {elapsed:?}"
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn verify_patch_filters_php_lints_to_changed_files_with_fake_php() {
+    let ctx = setup("php-filter");
+    let files: Vec<String> = (1..=12).map(|i| format!("lint{i}.php")).collect();
+    for file in &files {
+        write_file(&ctx.repo, file, "<?php echo 1;\n");
+    }
+    let bin_dir = ctx.tmp.root().join("fake-bin");
+    fs::create_dir_all(&bin_dir).unwrap();
+    let log_path = ctx.tmp.root().join("php.log");
+    let fake_php = bin_dir.join("php");
+    fs::write(
+        &fake_php,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"{}\"\nexit 0\n",
+            log_path.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&fake_php, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let mut checks: Vec<Value> = files
+        .iter()
+        .map(|file| {
+            json!({
+                "name": format!("php-lint-{file}"),
+                "command": ["php", "-l", file],
+                "timeoutMs": 10000
+            })
+        })
+        .collect();
+    checks.push(json!({
+        "name": "configured-check",
+        "command": "true",
+        "timeoutMs": 10000
+    }));
+    let entries: Vec<Value> = files
+        .iter()
+        .map(|file| existing_entry(file, "<?php echo 1;\n"))
+        .collect();
+    let id = "aaaa000000000016";
+    write_pack(&ctx, id, entries, json!(checks), Some(3));
+
+    let old_path = std::env::var_os("PATH");
+    let mut new_path = OsString::from(bin_dir.as_os_str());
+    if let Some(old) = &old_path {
+        new_path.push(":");
+        new_path.push(old);
+    }
+    std::env::set_var("PATH", &new_path);
+    let result = call_verify(
+        &ctx,
+        json!({
+            "pack_id": id,
+            "patch": {
+                "files": {
+                    "lint1.php": "<?php echo 2;\n",
+                    "lint2.php": "<?php echo 3;\n"
+                }
+            },
+            "apply_on_pass": false
+        }),
+    );
+    match &old_path {
+        Some(old) => std::env::set_var("PATH", old),
+        None => std::env::remove_var("PATH"),
+    }
+
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(result["attempt"], 1, "{result}");
+    let names: Vec<&str> = result["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|check| check["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        vec![
+            "php-lint-lint1.php",
+            "php-lint-lint2.php",
+            "configured-check"
+        ]
+    );
+    let invocations: Vec<String> = fs::read_to_string(&log_path)
+        .unwrap()
+        .lines()
+        .filter(|line| line.starts_with("-l "))
+        .map(str::to_string)
+        .collect();
+    assert_eq!(
+        invocations,
+        vec!["-l lint1.php".to_string(), "-l lint2.php".to_string()]
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn verify_patch_prefers_newer_herd_php_for_php_projects() {
+    let ctx = setup("php-herd");
+    write_file(
+        &ctx.repo,
+        "composer.json",
+        "{\"require\":{\"php\":\"^8.0\"}}",
+    );
+    write_file(&ctx.repo, "a.php", "<?php echo 1;\n");
+    let fake_home = ctx.tmp.root().join("fake-home");
+    let herd_php = fake_home
+        .join("Library")
+        .join("Application Support")
+        .join("Herd")
+        .join("bin")
+        .join("php");
+    let bin_dir = ctx.tmp.root().join("fake-path");
+    let path_php = bin_dir.join("php");
+    write_fake_php(&herd_php, "8.2.15");
+    write_fake_php(&path_php, "7.4.33");
+
+    let id = "aaaa000000000017";
+    write_pack(
+        &ctx,
+        id,
+        vec![existing_entry("a.php", "<?php echo 1;\n")],
+        json!([{
+            "name": "php-lint-a.php",
+            "command": ["php", "-l", "a.php"],
+            "timeoutMs": 10000
+        }]),
+        Some(3),
+    );
+
+    let old_path = std::env::var_os("PATH");
+    let old_home = std::env::var_os("HOME");
+    let mut new_path = OsString::from(bin_dir.as_os_str());
+    if let Some(old) = &old_path {
+        new_path.push(":");
+        new_path.push(old);
+    }
+    std::env::set_var("PATH", &new_path);
+    std::env::set_var("HOME", &fake_home);
+
+    let first = call_verify(
+        &ctx,
+        json!({
+            "pack_id": id,
+            "patch": { "files": { "a.php": "<?php echo 2;\n" } },
+            "apply_on_pass": false
+        }),
+    );
+    let log1 = fs::read_to_string(log_path(&ctx, id, 1)).unwrap();
+
+    write_fake_php(&path_php, "8.4.0");
+    let second = call_verify(
+        &ctx,
+        json!({
+            "pack_id": id,
+            "patch": { "files": { "a.php": "<?php echo 3;\n" } },
+            "apply_on_pass": false
+        }),
+    );
+    let log2 = fs::read_to_string(log_path(&ctx, id, 2)).unwrap();
+
+    match &old_path {
+        Some(old) => std::env::set_var("PATH", old),
+        None => std::env::remove_var("PATH"),
+    }
+    match &old_home {
+        Some(old) => std::env::set_var("HOME", old),
+        None => std::env::remove_var("HOME"),
+    }
+
+    assert_eq!(first["ok"], true, "{first}");
+    assert_eq!(second["ok"], true, "{second}");
+    let expected_herd = format!("command: {} -l a.php", herd_php.display());
+    assert!(log1.contains(&expected_herd), "{log1}");
+    assert!(log2.contains("command: php -l a.php"), "{log2}");
+}
+
+#[test]
 #[cfg(unix)]
 fn verify_patch_preserves_executable_permissions() {
-    use std::os::unix::fs::PermissionsExt;
     let ctx = setup("exec-perms");
     let script = "#!/bin/sh\necho old\n";
     write_file(&ctx.repo, "scripts/build.sh", script);

@@ -84,5 +84,6 @@ export interface VerifyPatchResult {
   logRef?: string;
   next: NextAction;
   error?: string;
+  missingFiles?: string[];
   exhausted?: boolean;
 }

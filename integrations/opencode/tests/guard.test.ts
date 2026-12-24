@@ -159,6 +159,12 @@ describe('guard: prompt routing and streak reset', () => {
     assert.match(denied.message ?? '', /find_usages/);
     const guidance = guard.consumeGuidance('s1');
     assert.ok(guidance.some((g) => /Relationship question/.test(g)));
+    const joined = guidance.join('\n');
+    assert.match(joined, /get_task_context/);
+    assert.match(joined, /find_usages/);
+    assert.match(joined, /get_change_impact/);
+    assert.match(joined, /get_tests_for/);
+    assert.doesNotMatch(joined, /verify_patch|apply_on_pass/);
   });
 
   it('a new ordinary prompt resets the navigation streak', () => {

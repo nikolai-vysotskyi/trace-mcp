@@ -42,6 +42,7 @@ describe('prompt-asset budgets', () => {
     assert.match(text, /FIRST `get_task_context/);
     assert.match(text, /mode":"pack"/);
     assert.match(text, /COMPLETE patch in ONE `verify_patch/);
+    assert.match(text, /ALL new files from `pack\.files`/);
     assert.match(text, /apply_on_pass":true/);
     assert.match(text, /pack\.maxAttempts/);
     assert.match(text, /truncated:true/);
@@ -82,6 +83,7 @@ describe('prompt-asset budgets', () => {
     assert.match(ROUTING_HINT, /FIRST tools\.trace\.get_task_context/);
     assert.match(ROUTING_HINT, /mode:"pack"/);
     assert.match(ROUTING_HINT, /verify_patch/);
+    assert.match(ROUTING_HINT, /ALL new files from pack\.files/);
     assert.match(ROUTING_HINT, /apply_on_pass:true/);
     assert.match(ROUTING_HINT, /pack\.maxAttempts/);
     assert.match(ROUTING_HINT, /get_env_vars/);
@@ -95,6 +97,7 @@ describe('prompt-asset budgets', () => {
     assert.match(first, /FIRST call get_task_context/);
     assert.match(first, /mode:"pack"/);
     assert.match(first, /verify_patch/);
+    assert.match(first, /ALL new files from pack\.files/);
     assert.match(first, /apply_on_pass:true/);
     assert.match(first, /no project_map\/outline\/search\/read\/grep\/shell first/);
     assert.match(relationship, /relationship question/i);
@@ -123,6 +126,7 @@ describe('prompt-asset budgets', () => {
     assert.match(text, /"mode": "pack"/);
     assert.match(text, /verify_patch/);
     assert.match(text, /apply_on_pass": true|apply_on_pass: true/);
+    assert.match(text, /ALL new files from `pack\.files`/);
     assert.match(text, /pack\.maxAttempts/);
     assert.match(text, /truncated:true/);
     assert.match(text, /register_edit/);
