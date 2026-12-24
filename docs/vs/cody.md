@@ -2,7 +2,7 @@
 title: "Cody Alternative: trace-mcp vs Sourcegraph Cody for code context"
 description: "Cody is enterprise-only cloud search plus assistant. trace-mcp is the local-first graph alternative — no key, no cloud, framework edges compared."
 category: vs-comparisons
-updated: 2026-10-19
+updated: 2026-12-24
 ---
 
 # Cody alternative: trace-mcp vs Sourcegraph Cody
@@ -91,7 +91,7 @@ If your organisation already pays for Sourcegraph and wants one vendor indexing 
 | Remote multi-repo search | ✓ cross-repo subprojects (local) | ✓ local + remote via Search API |
 | Framework-aware edges | ✓ {{ site.data.counts.frameworks }} integrations | not verified on reading date |
 | Impact analysis | ✓ reverse dependency traversal | not verified on reading date |
-| MCP tools advertised (default) | 29 (~11.6K tok); {{ site.data.counts.tools }} on `full` | not verified on reading date |
+| MCP tools advertised (default) | 19 (~4.8K tok); {{ site.data.counts.tools }} on `full` | not verified on reading date |
 | Refactoring write path | ✓ AST rename, move, extract, codemod | ✓ agent edits; batch changes for migrations |
 | Security scanning | ✓ OWASP Top-10 taint, SARIF 2.1.0 | ✗ (not its lane) |
 | Session memory | ✓ code-linked decisions, staleness-checked | conversation-scoped, not verified as code-linked |
@@ -119,7 +119,7 @@ Verified on September 26, 2026: `sourcegraph/cody` returns 404 on both web and A
 
 Cody Enterprise at org scale is the single thing on this site a local tool cannot do: search and assist across every repository a company owns, with access controls, operated by someone else. If that is the job, this page is not going to talk you out of it.
 
-And the standing caveat on our side: **our default tool surface costs ~11.6K tokens before the agent asks anything**, and our security scanning ceiling (line-based CFG, lexical taint, type-aware pruning — not a dataflow engine) is stated on the [comparisons page](/comparisons.html), not hidden here.
+And the standing caveat on our side: **our default tool surface costs ~4.8K tokens before the agent asks anything**, and our security scanning ceiling (line-based CFG, lexical taint, type-aware pruning — not a dataflow engine) is stated on the [comparisons page](/comparisons.html), not hidden here.
 
 ## FAQ
 

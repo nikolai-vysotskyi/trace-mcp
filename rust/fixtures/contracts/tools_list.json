@@ -10,7 +10,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Get all symbols for a file (signatures only, no bodies) — cheaper than Read for understanding a file before editing. Follow up with get_symbol to read one symbol's source. `nested: true` expands large top-level symbols (default ≥100 LOC) into inner declarations, each carrying `parentId` + `depth` (max 3). Accepts project-relative or absolute file paths. For files in other registered projects, use call_project_tool. Read-only. Returns JSON: { path, language, symbols: [{ symbolId, name, kind, signature, lineStart, lineEnd, parentId?, depth? }] }. Supports `output_format: \"toon\"`.",
+      "description": "Signatures for every symbol in a file — cheaper than Read before editing. Follow up with get_symbol for the source of one symbol; `nested: true` expands large top-level symbols into inner declarations (max depth 3). Read-only. `detail_level` and `output_format: \"toon\"` supported.",
       "inputSchema": {
         "properties": {
           "detail_level": {
@@ -54,7 +54,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Look up a symbol by symbol_id or FQN and return its source code. Use instead of Read when you need one specific function/class/method — returns only the symbol, not the whole file. For multiple symbols at once, prefer get_context_bundle. Read-only. Returns JSON: { symbol_id, name, kind, fqn, signature, file, line_start, line_end, source }.",
+      "description": "Look up one symbol by symbol_id or FQN and return its source. Use instead of Read for a single function, class, or method; for multiple symbols prefer get_context_bundle. Read-only. `max_lines` caps output.",
       "inputSchema": {
         "properties": {
           "fqn": {
@@ -92,7 +92,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Search symbols by name, kind, or text. Use instead of Grep for functions, classes, methods, variables. For raw text/comment search use search_text; for references to a known symbol use find_usages. Read-only. Returns JSON: { items: [{ symbol_id, name, kind, fqn, signature, file, line, score }], total, search_mode } — mode-specific shape when mode!=single. Supports `output_format: \"toon\"`.",
+      "description": "Search symbols by name, kind, or text. Use instead of Grep for functions, classes, methods; for raw text use search_text, for symbol references use find_usages. Read-only. `fusion=true` ranks best; `implements`/`extends` filter; `output_format: \"toon\"` supported.",
       "inputSchema": {
         "properties": {
           "decorator": {
@@ -222,7 +222,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Full change impact report: risk score + mitigations, breaking change detection, enriched dependents (complexity, coverage, exports), module groups, affected tests, co-change hidden couplings. Pass symbol_ids to scope to changed symbols. Use before modifying code. For a quick risk score alone use assess_change_risk; for who-calls-what use get_call_graph. compact pages results; bundle recalls. Read-only. Returns JSON: { risk, dependents, affectedTests, breakingChanges, totalAffected }.",
+      "description": "Change impact report: risk score, breaking changes, enriched dependents, module groups, affected tests, co-change couplings. Use before modifying code; `symbol_ids` scopes it, `compact` pages, `bundle` recalls, `depth`/`max_dependents` cap it. Use get_call_graph for who-calls-what. Read-only.",
       "inputSchema": {
         "properties": {
           "bundle": {
@@ -289,74 +289,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Get a symbol's source code + its import dependencies + optional callers, packed within a token budget. Supports batch queries with shared-import deduplication. Use instead of chaining get_symbol calls. For a single symbol without imports, use get_symbol — lighter. Read-only. Returns JSON: { primary: [{ symbol_id, file, source }], imports: [{ file, source }], token_usage }.",
-      "inputSchema": {
-        "properties": {
-          "focus": {
-            "description": "\"symbols\" (default) fits requested bodies first; \"balanced\" splits budget by group.",
-            "enum": ["symbols", "balanced"],
-            "type": "string"
-          },
-          "fqn": {
-            "description": "Alternative: look up by FQN",
-            "maxLength": 512,
-            "type": "string"
-          },
-          "include_bodies": {
-            "description": "Include full bodies (default true; false = signatures only).",
-            "type": "boolean"
-          },
-          "include_callers": {
-            "description": "Include who calls these symbols (default false)",
-            "type": "boolean"
-          },
-          "max_tokens": {
-            "description": "Alias for token_budget",
-            "maximum": 100000,
-            "minimum": 100,
-            "type": "integer"
-          },
-          "output_format": {
-            "description": "Output format (default json).",
-            "enum": ["json", "markdown"],
-            "type": "string"
-          },
-          "symbol_id": {
-            "description": "Single symbol ID",
-            "maxLength": 512,
-            "type": "string"
-          },
-          "symbol_ids": {
-            "description": "Batch: multiple symbol IDs",
-            "items": {
-              "maxLength": 512,
-              "type": "string"
-            },
-            "maxItems": 20,
-            "type": "array"
-          },
-          "token_budget": {
-            "description": "Max tokens (default 8000)",
-            "maximum": 100000,
-            "minimum": 100,
-            "type": "integer"
-          }
-        },
-        "type": "object"
-      },
-      "name": "get_context_bundle"
-    },
-    {
-      "_meta": {
-        "anthropic/alwaysLoad": true
-      },
-      "annotations": {
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": false,
-        "readOnlyHint": true
-      },
-      "description": "All-in-one context for starting a dev task: execution paths, tests, entry points, adapted by task type. Use as your FIRST call when beginning any new task — replaces manual chaining of search → get_symbol → Read. For narrower feature-code lookup use get_feature_context instead. Read-only. Returns JSON (default) or Markdown.",
+      "description": "All-in-one context for starting a dev task: execution paths, entry points, tests, adapted by task type. Use as your FIRST call on a new task; for narrower feature-code lookup use get_feature_context. Read-only. `token_budget`, `detail_level`, and `output_format: \"markdown\"` supported.",
       "inputSchema": {
         "properties": {
           "detail_level": {
@@ -401,274 +334,9 @@
         "destructiveHint": false,
         "idempotentHint": true,
         "openWorldHint": false,
-        "readOnlyHint": false
-      },
-      "description": "Mine Claude Code / Claw Code session logs for architectural decisions, tech choices, bug root causes, and preferences. Strategies: \"regex\" (default, free, ~20-40% recall), \"llm\" (higher recall, costs tokens), \"hybrid\" (regex + LLM safety net). Skips already-mined sessions unless force=true. Mutates the decision store; idempotent. Returns JSON: { mined, decisions_extracted, sessions_processed, strategy?, llm_sessions?, llm_decisions_extracted? }.",
-      "inputSchema": {
-        "properties": {
-          "force": {
-            "description": "Re-mine already processed sessions (default: false)",
-            "type": "boolean"
-          },
-          "incremental_cursor": {
-            "description": "Per-call override for `memory.mining.incrementalCursor`. true (default) reuses byte-offset cursors for appended turns; false falls back to legacy mined/unmined semantics.",
-            "type": "boolean"
-          },
-          "min_confidence": {
-            "description": "Legacy reject floor — drops decisions below this. Superseded by reject_threshold; kept for back-compat.",
-            "maximum": 1,
-            "minimum": 0,
-            "type": "number"
-          },
-          "project_root": {
-            "description": "Only mine sessions for this project path (default: all projects)",
-            "maxLength": 1024,
-            "type": "string"
-          },
-          "reject_threshold": {
-            "description": "Reject floor (default: config decisions.reject_threshold, fallback 0.45). Decisions in [reject_threshold, review_threshold) queue for review; below it, dropped.",
-            "maximum": 1,
-            "minimum": 0,
-            "type": "number"
-          },
-          "review_threshold": {
-            "description": "Auto-approve cutoff (default: config decisions.review_threshold, fallback 0.75). Decisions ≥ this enter the active graph immediately.",
-            "maximum": 1,
-            "minimum": 0,
-            "type": "number"
-          },
-          "strategy": {
-            "description": "Extraction strategy: regex (default, free/fast/low recall), llm (AI provider, costs tokens, higher recall), hybrid (regex + LLM safety net). Falls back to regex with a warning if no AI provider is configured.",
-            "enum": ["regex", "llm", "hybrid"],
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "name": "mine_sessions"
-    },
-    {
-      "annotations": {
-        "destructiveHint": false,
-        "idempotentHint": false,
-        "openWorldHint": false,
-        "readOnlyHint": false
-      },
-      "description": "Live agent write into the decision knowledge graph. Confidence-scores the input and routes it through the memoir review queue: high-confidence rows enter the active graph immediately, mid-confidence rows queue for human approval, low-confidence rows are dropped without persistence. Per-session dedup + rate-limit. Use during a session to capture decisions in real time. For manual high-confidence writes use add_decision; for post-hoc extraction from session logs use mine_sessions. Returns JSON: { id, review_status, confidence, deduplicated? }.",
-      "inputSchema": {
-        "properties": {
-          "content": {
-            "description": "Full decision text — reasoning, context, tradeoffs",
-            "maxLength": 5000,
-            "minLength": 1,
-            "type": "string"
-          },
-          "file_path": {
-            "description": "File path this decision is about",
-            "maxLength": 1024,
-            "type": "string"
-          },
-          "git_branch": {
-            "anyOf": [
-              {
-                "maxLength": 256,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Git branch this decision belongs to. Omit to auto-detect, or pass null to make it branch-agnostic."
-          },
-          "service_name": {
-            "description": "Subproject name this decision is about (e.g., \"auth-api\", \"user-service\")",
-            "maxLength": 256,
-            "type": "string"
-          },
-          "session_id": {
-            "description": "Session identifier for dedup/rate-limit (default: \"_default\")",
-            "maxLength": 256,
-            "type": "string"
-          },
-          "symbol_id": {
-            "description": "Symbol FQN this decision is about (e.g., \"src/auth/provider.ts::AuthProvider#class\")",
-            "maxLength": 512,
-            "type": "string"
-          },
-          "tags": {
-            "description": "Tags for categorization (e.g., [\"auth\", \"security\"])",
-            "items": {
-              "maxLength": 64,
-              "type": "string"
-            },
-            "maxItems": 20,
-            "type": "array"
-          },
-          "title": {
-            "description": "Short summary of the decision",
-            "maxLength": 200,
-            "minLength": 1,
-            "type": "string"
-          },
-          "type": {
-            "description": "Decision type",
-            "enum": [
-              "architecture_decision",
-              "tech_choice",
-              "bug_root_cause",
-              "preference",
-              "tradeoff",
-              "discovery",
-              "convention"
-            ],
-            "type": "string"
-          }
-        },
-        "required": ["title", "content", "type"],
-        "type": "object"
-      },
-      "name": "remember_decision"
-    },
-    {
-      "annotations": {
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Query the decision knowledge graph. Filter by type, subproject, code symbol, file path, tag, or time — answers \"why was this architecture chosen?\" with the actual decision record. Defaults to approved decisions; use include_pending or review_status for other tiers. Read-only. Returns JSON: { decisions: [{ id, title, type, content, tags, review_status, cluster_ids? }], clusters_summary?, total_results }. Supports `output_format: \"toon\"`.",
-      "inputSchema": {
-        "properties": {
-          "as_of": {
-            "description": "Only decisions active at this ISO timestamp",
-            "maxLength": 30,
-            "type": "string"
-          },
-          "file_path": {
-            "description": "Filter by linked file path",
-            "maxLength": 1024,
-            "type": "string"
-          },
-          "git_branch": {
-            "description": "Branch filter: \"current\" (default), \"all\", or a branch name",
-            "maxLength": 256,
-            "type": "string"
-          },
-          "include_invalidated": {
-            "description": "Include invalidated decisions (default: false)",
-            "type": "boolean"
-          },
-          "include_pending": {
-            "description": "Also return pending review-queue decisions (default: approved only)",
-            "type": "boolean"
-          },
-          "index_only": {
-            "description": "Omit full `content` (default false) — pick ids cheaply, then pull content with `get_decision`",
-            "type": "boolean"
-          },
-          "limit": {
-            "description": "Max results (default: 50)",
-            "maximum": 100,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "order_by": {
-            "description": "Result ordering: \"recency\" (default), \"created_at\", or \"heat\" (popular + fresh; falls back to recency when disabled)",
-            "enum": ["recency", "heat", "created_at"],
-            "type": "string"
-          },
-          "output_format": {
-            "description": "Output format: \"json\" (default), \"markdown\" (tool-specific), or \"toon\" (30-60% fewer tokens on tabular data).",
-            "enum": ["json", "markdown", "toon"],
-            "type": "string"
-          },
-          "review_status": {
-            "description": "Restrict to one review tier (\"pending\" = review queue; overrides default)",
-            "enum": ["pending", "approved", "rejected"],
-            "type": "string"
-          },
-          "search": {
-            "description": "Full-text search query (FTS5 with porter stemming)",
-            "maxLength": 500,
-            "type": "string"
-          },
-          "service_name": {
-            "description": "Filter by subproject name (e.g., \"auth-api\")",
-            "maxLength": 256,
-            "type": "string"
-          },
-          "symbol_id": {
-            "description": "Filter by linked symbol FQN",
-            "maxLength": 512,
-            "type": "string"
-          },
-          "tag": {
-            "description": "Filter by tag",
-            "maxLength": 64,
-            "type": "string"
-          },
-          "type": {
-            "description": "Filter by decision type",
-            "enum": [
-              "architecture_decision",
-              "tech_choice",
-              "bug_root_cause",
-              "preference",
-              "tradeoff",
-              "discovery",
-              "convention"
-            ],
-            "type": "string"
-          },
-          "verification": {
-            "description": "Filter by verification verdict (implies verify=true): \"stale\" or \"ok\"",
-            "enum": ["ok", "symbol_missing", "code_changed", "stale"],
-            "type": "string"
-          },
-          "verify": {
-            "description": "Verify linked code is still fresh (default true); stale rows are flagged `stale: true`. false skips the check.",
-            "type": "boolean"
-          }
-        },
-        "type": "object"
-      },
-      "name": "query_decisions"
-    },
-    {
-      "annotations": {
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": false,
-        "readOnlyHint": false
-      },
-      "description": "Mark a decision as no longer valid. The decision remains in the knowledge graph for historical queries but is excluded from active queries. Use when a decision is superseded or reversed. Mutates the decision store; idempotent. Returns JSON: { invalidated: { id, title, valid_until } }.",
-      "inputSchema": {
-        "properties": {
-          "id": {
-            "description": "Decision ID to invalidate",
-            "maximum": 9007199254740991,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "valid_until": {
-            "description": "ISO timestamp when decision became invalid (default: now)",
-            "maxLength": 30,
-            "type": "string"
-          }
-        },
-        "required": ["id"],
-        "type": "object"
-      },
-      "name": "invalidate_decision"
-    },
-    {
-      "annotations": {
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": false,
-        "readOnlyHint": true
-      },
-      "description": "Show active tool preset, available presets, which tools are registered in this session, and which are deferred (loadable via load_tools). Read-only. Returns JSON: { active_preset, registered_tools, tool_names, available_presets, deferred_tools }.",
+      "description": "Show active preset, available presets, registered tool names, and deferred tools (loadable via load_tools). Read-only.",
       "inputSchema": {
         "properties": {},
         "type": "object"
@@ -682,7 +350,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Load tools this session's preset deferred, by preset name and/or explicit tool names. Call with no arguments to list what is deferred. Emits notifications/tools/list_changed and returns the loaded tools' schemas, so they are usable even if your client ignores that notification (call them through `batch`). Returns JSON: { loaded, already_loaded, unknown, blocked, tools, hint }.",
+      "description": "Load tools deferred by the current preset, by preset name and/or explicit tool names. No arguments lists what is deferred. Emits notifications/tools/list_changed and returns the loaded schemas so they are usable directly or through batch.",
       "inputSchema": {
         "properties": {
           "preset": {
@@ -712,7 +380,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Analyze AI agent session logs: token usage, prompt-cache hit rate (blended and split by provider/model), cost breakdown by tool/server, top files, models used. Parses Claude Code JSONL logs automatically. Read-only. For waste detection use get_optimization_report; for cost trends use get_usage_trends. Returns JSON: { sessionsCount, totals, cacheHitRate: { blended, byModel, byProvider }, byToolServer, topTools, topFiles, modelsUsed }.",
+      "description": "Analyze AI agent session logs: token usage, prompt-cache hit rate, cost by tool/server, top files, models. Read-only. For waste use get_optimization_report; for cost trends use get_usage_trends.",
       "inputSchema": {
         "properties": {
           "period": {
@@ -737,7 +405,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Detect token waste patterns in AI agent sessions: repeated file reads, Bash grep instead of search, large file reads, unused trace-mcp tools. Provides savings estimates. Read-only. For usage/cost overview use get_session_analytics; for A/B savings comparison use get_real_savings. Returns JSON: { patterns: [{ type, description, savings_estimate }], total_waste }.",
+      "description": "Detect token-waste patterns in agent sessions: repeated reads, grep instead of search, large reads, unused trace-mcp tools. Read-only. For costs use get_session_analytics; for A/B savings use get_real_savings.",
       "inputSchema": {
         "properties": {
           "period": {
@@ -757,7 +425,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Technology profile of the project: detected frameworks/ORMs/UI libs from manifests (package.json, composer.json, etc.), which are covered by trace-mcp plugins, and coverage gaps. Read-only. Returns JSON: { detected, covered, gaps }.",
+      "description": "Technology profile of the project: frameworks, ORMs and UI libs detected from manifests, plugin coverage, and gaps. Read-only.",
       "inputSchema": {
         "properties": {},
         "type": "object"
@@ -771,7 +439,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "A/B comparison: how many tokens could be saved by using trace-mcp instead of raw Read/Bash file reads. Per-file breakdown. Read-only. For pattern-based waste detection use get_optimization_report instead. Returns JSON: { files: [{ file, raw_tokens, compact_tokens, savings }], total_savings }.",
+      "description": "A/B estimate of tokens saved by trace-mcp versus raw Read/Bash file reads, per file. Read-only. For waste patterns use get_optimization_report.",
       "inputSchema": {
         "properties": {
           "period": {
@@ -791,7 +459,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Daily token usage time-series: sessions, tokens, estimated cost, tool calls, prompt-cache hit rate per day. For spotting cost spikes. Read-only. For detailed session breakdown use get_session_analytics instead. Returns JSON: { days, daily: [{ date, sessions, tokens, cost_usd, tool_calls, cache_hit_rate, cache_hit_rate_by_provider }], totals }.",
+      "description": "Daily token-usage time series: sessions, tokens, cost, tool calls, cache hit rate (`days`). Read-only. For session detail use get_session_analytics.",
       "inputSchema": {
         "properties": {
           "days": {
@@ -812,7 +480,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Token savings stats for this session: per-tool call counts, estimated token savings, reduction percentage, dedup savings, and per-tool latency (p50/p95/max/error_rate). Read-only. Returns JSON: { session: { ..., latency_per_tool }, cumulative, dedup_saved_tokens, report }.",
+      "description": "Token savings stats for this session: per-tool call counts, estimated savings, dedup savings, latency percentiles, and report. Read-only.",
       "inputSchema": {
         "properties": {},
         "type": "object"
@@ -826,7 +494,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Opening-move router for new tasks. Combines BM25/PageRank search + session journal (negative evidence + focus signals) + framework-aware insertion-point suggestions + change-risk + turn-budget advisor into ONE call. Returns verdict (exists/partial/missing/ambiguous), confidence, ranked targets with provenance, scaffold hints when missing, and recommended next tool calls. Call this FIRST on a new task to break the empty-result hallucination chain. Read-only. For broader task context with source code use get_task_context instead. Returns JSON: { verdict, confidence, targets, scaffoldHints, nextSteps }.",
+      "description": "Opening-move router for new tasks: combines BM25/PageRank search, session journal, insertion-point suggestions, change risk, and turn budget. Returns verdict, confidence, ranked targets, scaffold hints, next steps. Call FIRST on a new task; for broader context use get_task_context. Read-only.",
       "inputSchema": {
         "properties": {
           "intent": {
@@ -866,7 +534,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Execute multiple trace-mcp tools in a single MCP request. Dispatches any registered tool by name, including tools this session's preset defers — so a deferred tool is callable here without a load_tools round-trip (tools.exclude stays a hard restriction). Use to reduce round-trips when you need several independent queries (e.g., get_outline for 3 files, or search + get_symbol together). Read-only (delegates to other tools). Returns JSON: { batch_results: [{ tool, result }], total }.",
+      "description": "Run multiple trace-mcp tools in one MCP request. Dispatches any registered tool by name, including tools this preset defers — no load_tools needed; tools.exclude still blocks. Use for 2+ independent queries; max 10 calls. Read-only (delegates).",
       "inputSchema": {
         "properties": {
           "calls": {
@@ -909,7 +577,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Find all references to a symbol or file (imports, calls, renders, dispatches). Use instead of Grep for symbol usages — semantic, not text matches. For raw text use search_text; for a bidirectional call graph use get_call_graph. Weakly-grounded `text_matched` edges into a name-colliding target are dropped by default (phantom god-node filter); `include_ambiguous_text_matched: true` keeps them. Read-only. Returns JSON: { references: [{ edge_type, resolution_tier, file, symbol }], total, truncated?, ambiguous_filtered? } — page caps at 50, `total` counts all.",
+      "description": "Find all references to a symbol or file (imports, calls, renders, dispatches). Use instead of Grep for semantic usages; for raw text use search_text, for a call graph use get_call_graph. Phantom text_matched edges are dropped by default; `include_ambiguous_text_matched: true` keeps them. Read-only.",
       "inputSchema": {
         "properties": {
           "detail_level": {
@@ -957,41 +625,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Build a bidirectional call graph centered on a symbol (who calls it + what it calls). Each branch keeps its direction: depth 2 = callers of callers, callees of callees. Use to understand control flow through a function. For flat list of all references use find_usages instead. Read-only. Returns JSON: { root: { symbol_id, name, calls: [...], called_by: [...] } }.",
-      "inputSchema": {
-        "properties": {
-          "depth": {
-            "description": "Traversal depth on each side (default 2)",
-            "maximum": 20,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "fqn": {
-            "description": "Fully qualified name to center the graph on",
-            "maxLength": 512,
-            "type": "string"
-          },
-          "symbol_id": {
-            "description": "Symbol ID to center the graph on",
-            "maxLength": 512,
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "name": "get_call_graph"
-    },
-    {
-      "_meta": {
-        "anthropic/alwaysLoad": true
-      },
-      "annotations": {
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": false,
-        "readOnlyHint": true
-      },
-      "description": "Full-text search across all indexed files. Supports regex, glob file patterns, language filter. Use for finding strings, comments, TODOs, config values, error messages — anything not captured as a symbol. Skips .env files: secret values are never searched or returned, use get_env_vars for env keys. For symbol search (functions, classes) use search instead. Read-only. Returns JSON: { files: [{ file, language, hits: [{ line, column, match, context }] }], total_matches } — hits grouped per file, so a long path is paid once. Pass `grouping: \"flat\"` for the ungrouped matches[] shape.",
+      "description": "Full-text search across indexed files: regex, glob and language filters. Use for comments, TODOs, config values, errors — anything not a symbol; use search for symbols. Skips .env secrets. Read-only. `grouping: \"flat\"` returns ungrouped matches.",
       "inputSchema": {
         "properties": {
           "case_sensitive": {
@@ -1056,26 +690,9 @@
         "destructiveHint": false,
         "idempotentHint": true,
         "openWorldHint": false,
-        "readOnlyHint": true
-      },
-      "description": "Get index status, statistics, health, and pipeline progress (indexing, summarization, embedding). Includes the session projectRoot; when the index is empty, next_steps names the empty root and points at list_projects + call_project_tool for other registered projects. Read-only, no side effects. Use to verify the index is ready before running queries. Returns JSON: { status, stats, projectRoot, next_steps?, config, warnings, pipelineProgress, embedding }.",
-      "inputSchema": {
-        "properties": {},
-        "type": "object"
-      },
-      "name": "get_index_health"
-    },
-    {
-      "_meta": {
-        "anthropic/alwaysLoad": true
-      },
-      "annotations": {
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": false,
         "readOnlyHint": false
       },
-      "description": "Notify trace-mcp that a file was edited. Reindexes the single file and invalidates search caches. Call after Edit/Write to keep index fresh — much lighter than full reindex. Also flags duplicate symbols — if `_duplication_warnings` appears, you may be recreating existing logic; review them. Each one is reported once per file, not on every edit; `check_duplication` re-asks. Mutates the index; idempotent. Returns JSON: { status, file, totalFiles, indexed, _duplication_warnings? }.",
+      "description": "Notify trace-mcp that a file was edited: reindexes that file and invalidates search caches. Call after Edit/Write to keep the index fresh — much lighter than reindex. `_duplication_warnings` flags possible duplicate logic, reported once per file (check_duplication re-asks). Mutates the index; idempotent.",
       "inputSchema": {
         "properties": {
           "file_path": {
@@ -1100,7 +717,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Get project overview: detected frameworks, languages, file counts, structure. Read-only, no side effects. Call with summary_only=true at session start to orient yourself before diving into code. Use instead of manual ls/find. Returns JSON: { frameworks, languages, fileCount, symbolCount, structure }.",
+      "description": "Project overview: detected frameworks, languages, file counts, and structure. Call with `summary_only=true` at session start to orient before diving into code; use instead of manual ls/find. Read-only.",
       "inputSchema": {
         "properties": {
           "summary_only": {
@@ -1111,53 +728,6 @@
         "type": "object"
       },
       "name": "get_project_map"
-    },
-    {
-      "annotations": {
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": false,
-        "readOnlyHint": true
-      },
-      "description": "Execute type-checker (tsc, mypy, pyright) and map errors to enclosing AST symbols. Read-only.",
-      "inputSchema": {
-        "properties": {
-          "checker": {
-            "description": "Checker (tsc, mypy, pyright)",
-            "enum": ["tsc", "mypy", "pyright"],
-            "type": "string"
-          },
-          "file_path": {
-            "description": "Filter by file path",
-            "maxLength": 512,
-            "type": "string"
-          },
-          "max_files": {
-            "description": "Max files reported",
-            "maximum": 9007199254740991,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "max_per_file": {
-            "description": "Max errors per file",
-            "maximum": 9007199254740991,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "reduce_output": {
-            "description": "Shrink long output to a receipt",
-            "type": "boolean"
-          },
-          "timeout_ms": {
-            "description": "Timeout in ms",
-            "maximum": 9007199254740991,
-            "minimum": 1,
-            "type": "integer"
-          }
-        },
-        "type": "object"
-      },
-      "name": "get_diagnostics"
     }
   ]
 }

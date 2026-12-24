@@ -96,18 +96,18 @@ describe('documented tool-preset sizes', () => {
  * that drifted, and prose elsewhere on the page saying 28 must not excuse it.
  *
  * A second, looser pass keeps the pages without that row honest: any page
- * quoting the `~11.6K` wire cost has to name the served count somewhere.
+ * quoting the `~4.8K` wire cost has to name the served count somewhere.
  *
  * TRA-448: the tool count was guarded, the token figure next to it was not, so
  * the same surface ended up priced at ~9.8K (comparisons.md), ~9K
  * (llms-full.txt) and ~11.6K (docs/vs/*) — schema-only on some pages, schema +
  * server instructions on others, with nothing on the page saying which. One
  * basis is quoted everywhere now: the whole session-start cost, because that is
- * what a client pays. The checks below extend to comparisons.md's copy of the
+ * what a client pays (~4.8K after the 2026-12-24 trim to 19 tools). The checks below extend to comparisons.md's copy of the
  * row and to the prose pages that price the default surface.
  */
 const VS_DEFAULT_PRESET = 'minimal';
-const VS_TOKEN_ANCHOR = '11.6K';
+const VS_TOKEN_ANCHOR = '4.8K';
 // The label is stable across the pages; the cell after it is free-form prose.
 const VS_DEFAULT_ROW = /^\|[^|\n]*advertised[^|\n]*\(default\)[^|\n]*\|([^|\n]*)\|/gim;
 // ponytail: bare-number coverage, so "28.1K stars" does not count as the claim.

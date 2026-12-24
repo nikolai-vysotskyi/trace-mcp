@@ -46,54 +46,38 @@ const withLookupFloor = (roleTools: string[]): string[] => [
 
 export const TOOL_PRESETS: Record<string, string[] | 'all'> = {
   // The router surface (TRA-675): membership is deliberately empty, so a
-  // session advertises only UNGATED_META_TOOLS — 10 tools, 1,604 tokens, 95.6%
-  // below `full` and 79.2% below the shipped `minimal` default. It is usable
+  // session advertises only UNGATED_META_TOOLS — 10 tools, ~1.3k tokens, 96.6%
+  // below `full` and 70% below the shipped `minimal` default. It is usable
   // rather than crippled because `batch` dispatches any non-excluded tool by
   // name, including ones this preset defers (see the `batch` description), so
   // there is no escalation round-trip: `load_tools()` names the catalog and
   // `batch` calls it. Opt-in, never the default — on a host that already defers
   // tool schemas itself (Claude Code's ToolSearch) it buys ~2.9k tokens while
   // taking away the first-five-minutes tools `ALWAYS_LOAD_TOOLS` protects; on a
-  // host without one it buys ~6.2k per session.
+  // host without one it buys ~2.9k per session.
   router: [],
 
-  // The default surface (TRA-402). Membership is ALWAYS_LOAD_TOOLS — the
-  // first-five-minutes set below — plus the decision-memory quartet. Those two
-  // lists used to disagree: `minimal` omitted get_task_context, get_call_graph
-  // and get_context_bundle while ALWAYS_LOAD_TOOLS declared them essential, so
-  // the smallest preset was missing tools the server was asking clients to keep
-  // eagerly loaded. Anything outside this set is one `load_tools` call away.
+  // The default surface (TRA-402, tightened for token economy). Membership is
+  // the code-task core: symbol search and lookup, change impact, task context,
+  // project orientation, `register_edit`, and `batch`. Everything else —
+  // including decision memory, diagnostics, call graphs, feature/context
+  // bundles and query suggestions — is one `load_tools` call away and remains
+  // in `standard`, `full` and the role presets. `ALWAYS_LOAD_TOOLS` still
+  // marks tools clients should keep eagerly loaded once they are pulled in.
   minimal: [
     'search',
     'search_text',
     'get_outline',
     'get_symbol',
     'find_usages',
-    'get_call_graph',
     'get_change_impact',
     'get_project_map',
-    'get_feature_context',
     'get_task_context',
-    'get_context_bundle',
-    'suggest_queries',
-    'get_index_health',
     // register_edit/batch are core infra (every edit-and-reindex loop and
     // every multi-query round-trip needs them) — every non-full preset
     // must carry them, not just 'full'.
     'register_edit',
     'batch',
-    // Live decision-memory quartet on the minimal preset:
-    //   remember = remember_decision (live agent write into the decision graph)
-    //   improve  = mine_sessions     (post-hoc extraction from session logs)
-    // Keeping the canonical trace-mcp names rather than introducing alias
-    // tools — the quartet semantics are documented via this preset only,
-    // so agents working in code-intel mode are not paying tax on four
-    // extra registrations.
-    'remember_decision',
-    'query_decisions',
-    'invalidate_decision',
-    'mine_sessions',
-    'get_diagnostics',
   ],
 
   standard: [
@@ -153,7 +137,7 @@ export const TOOL_PRESETS: Record<string, string[] | 'all'> = {
     'get_workspace_map',
     // session
     'get_wake_up',
-    // Live decision-memory quartet (mirrors minimal preset)
+    // Live decision-memory quartet + diagnostics (also in minimal's sibling presets)
     'remember_decision',
     'query_decisions',
     'invalidate_decision',

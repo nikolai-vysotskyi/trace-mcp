@@ -2,7 +2,7 @@
 title: "trace-mcp Configuration Guide — .trace.json Reference"
 description: "Configure trace-mcp in .trace.json: indexing, presets for 10 workflows, LSP servers, quality gates. Copy a working example — every key stays optional."
 category: guides
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 # trace-mcp Configuration
@@ -716,7 +716,7 @@ The `tools.*` section controls what the MCP server injects into every session �
 
 | Option | Default | Description |
 |---|---|---|
-| `tools.preset` | `"minimal"` | Tool preset — the number is the upper bound on the tool surface; framework-gated tools only appear when the framework is detected. `minimal` (29 tools, default), `standard` (61 tools — covers >99% of real-world tool calls per session-log mining), `review` (33 tools), `architecture` (42 tools), `dev` (44 tools), `security` (36 tools), `design` (26 tools), `perf` (35 tools), `router` (10 tools — see [The router preset](#the-router-preset)), or `full` (every registered tool, opt-in). A preset is a *deferral*, not a restriction: everything outside it is registered but hidden, and `load_tools` pulls any of it in mid-session. `tools.exclude` remains a hard restriction that `load_tools` cannot undo. |
+| `tools.preset` | `"minimal"` | Tool preset — the number is the upper bound on the tool surface; framework-gated tools only appear when the framework is detected. `minimal` (19 tools, default), `standard` (61 tools — covers >99% of real-world tool calls per session-log mining), `review` (33 tools), `architecture` (42 tools), `dev` (44 tools), `security` (36 tools), `design` (26 tools), `perf` (35 tools), `router` (10 tools — see [The router preset](#the-router-preset)), or `full` (every registered tool, opt-in). A preset is a *deferral*, not a restriction: everything outside it is registered but hidden, and `load_tools` pulls any of it in mid-session. `tools.exclude` remains a hard restriction that `load_tools` cannot undo. |
 | `tools.include` | — | Whitelist specific tools by name |
 | `tools.exclude` | — | Blacklist specific tools by name |
 | `tools.description_verbosity` | `"full"` | Per-tool description length. `minimal` = first sentence. `none` = empty |
@@ -777,23 +777,23 @@ in a flag set to save tokens into a 36.3k-token surface instead of a 7.8k one.
 Failing toward the cheap surface costs at most one `load_tools` round-trip.
 
 Measured `tools/list` cost of each preset on this repo (serialized chars, then
-o200k tokens, 2026-09-01; `router` added 2026-09-02): `router` 7.1k / 1.6k,
-`design` 21.9k / 5.0k, `perf` 32.3k / 7.5k, `minimal`
-34.0k / 7.8k, `review` 37.3k / 8.6k, `security` 41.5k / 9.6k, `architecture`
-44.3k / 10.2k, `dev` 54.5k / 12.6k, `standard` 64.6k / 14.9k, `full` 157.7k /
-36.3k. Against `full`, that is a 67% cut on the widest role preset (`dev`) and
-86% on the narrowest (`design`) — framework-gated tools are excluded, so a
+o200k tokens, 2026-12-24): `router` 5.5k / 1.3k,
+`design` 19.6k / 4.5k, `perf` 33.1k / 7.7k, `minimal`
+18.1k / 4.2k, `review` 35.2k / 8.2k, `security` 39.4k / 9.1k, `architecture`
+41.6k / 9.6k, `dev` 50.8k / 11.8k, `standard` 61.3k / 14.2k, `full` 160.8k /
+37.0k. Against `full`, that is a 68% cut on the widest role preset (`dev`) and
+88% on the narrowest (`design`) — framework-gated tools are excluded, so a
 project that detects the matching framework pays more.
-`load_tools` itself is 0.9k of that — the price of making the other 123k optional.
+`load_tools` itself is 0.9k of that — the price of making the other 143k optional.
 
 ### The router preset
 
 `"preset": "router"` advertises **no** code-intelligence tools at all — only the
 session meta-tools that are never gated, `load_tools` and `batch` among them. Ten
-tools, 1.6k tokens, 95.6% below `full` and 79.2% below the `minimal` default.
+tools, 1.3k tokens, 96.6% below `full` and 70% below the `minimal` default.
 
 It is usable rather than crippled because the two halves cover each other:
-`load_tools()` names the ~150 deferred tools (names only — the schemas are what
+`load_tools()` names the ~170 deferred tools (names only — the schemas are what
 you are not paying for), and `batch` calls any of them directly. So the session
 pays for a catalog instead of a surface, and there is no escalation round-trip
 unless you want the schemas.
@@ -806,7 +806,7 @@ It is **opt-in and will not become the default.** On a host that already defers
 tool schemas itself — Claude Code's ToolSearch, which keeps only the 15
 `ALWAYS_LOAD_TOOLS` eagerly loaded — `router` saves ~2.9k tokens and takes away
 exactly the first-five-minutes tools that stamp exists to protect. On a host
-without such a mechanism it saves ~6.2k per session, every session. Take it if
+without such a mechanism it saves ~2.9k per session, every session. Take it if
 your client has no tool deferral of its own, or if you are running many short
 sessions where the surface is most of what you pay. For what other MCP
 servers charge for the same surface, see [how trace-mcp
@@ -839,14 +839,14 @@ back on `tools/list`, and `"client_profile": "off"` (or
 host resolves to `generic`, which suppresses nothing.
 
 Measured on a live `initialize` + `tools/list` round-trip against the built
-server, default `minimal` preset (serialized chars, 2026-08-30):
+server, default `minimal` preset (serialized chars, 2026-12-24):
 
 | Client | instructions | `tools/list` | advertised | handshake total |
 |---|---|---|---|---|
-| `generic` (or `client_profile: "off"`) | 7,669 | 36,523 | 28 | 44,192 |
-| `claude-code` | 7,933 | 34,621 | 27 | 42,554 (−3.7%) |
-| `codex` | 7,927 | 34,621 | 27 | 42,548 (−3.7%) |
-| `cursor` | 7,928 | 34,621 | 27 | 42,549 (−3.7%) |
+| `generic` (or `client_profile: "off"`) | 2,248 | 18,082 | 19 | 20,330 |
+| `claude-code` | 2,497 | 16,475 | 18 | 18,972 (−6.7%) |
+| `codex` | 2,548 | 16,475 | 18 | 19,023 (−6.4%) |
+| `cursor` | 2,534 | 16,475 | 18 | 19,009 (−6.5%) |
 
 The instructions grow slightly because the profile appends one line naming what
 it hid and how to get it back — without it a suppressed tool is invisible, since

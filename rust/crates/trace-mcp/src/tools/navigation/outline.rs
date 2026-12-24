@@ -13,7 +13,7 @@ use crate::tools::{Tool, ToolContext};
 use super::common::{self, strip_nulls};
 use super::resolve;
 
-pub const GET_OUTLINE_DESCRIPTION: &str = "Get all symbols for a file (signatures only, no bodies) — cheaper than Read for understanding a file before editing. Follow up with get_symbol to read one symbol's source. `nested: true` expands large top-level symbols (default ≥100 LOC) into inner declarations, each carrying `parentId` + `depth` (max 3). Accepts project-relative or absolute file paths. For files in other registered projects, use call_project_tool. Read-only. Returns JSON: { path, language, symbols: [{ symbolId, name, kind, signature, lineStart, lineEnd, parentId?, depth? }] }. Supports `output_format: \"toon\"`.";
+pub const GET_OUTLINE_DESCRIPTION: &str = "Signatures for every symbol in a file — cheaper than Read before editing. Follow up with get_symbol for the source of one symbol; `nested: true` expands large top-level symbols into inner declarations (max depth 3). Read-only. `detail_level` and `output_format: \"toon\"` supported.";
 
 const MAX_NESTING_DEPTH: usize = 3;
 const TS_FUNCTION_NODE_TYPES: &[&str] = &[

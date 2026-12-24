@@ -281,20 +281,42 @@ fn mcp_stdio_session_against_real_binary() {
     let names: Vec<&str> = listed.iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert!(names.starts_with(&["get_outline", "get_symbol", "search"]));
     assert!(names.contains(&"get_change_impact"));
-    assert!(names.contains(&"get_context_bundle"));
     assert!(names.contains(&"get_task_context"));
     assert!(names.contains(&"find_usages"));
     assert!(names.contains(&"search_text"));
     assert!(names.contains(&"load_tools"));
-    // Default preset (minimal) advertises only tools in its membership.
-    for expected in ["get_index_health", "register_edit", "get_project_map"] {
+    // Default preset (minimal) advertises its members plus the ungated meta tools.
+    for expected in [
+        "register_edit",
+        "get_project_map",
+        "batch",
+        "plan_turn",
+        "get_preset_info",
+    ] {
         assert!(names.contains(&expected), "missing tool {expected}");
     }
     // Default preset (minimal) defers tools outside its membership.
-    assert!(!names.contains(&"get_related_symbols"));
-    assert!(!names.contains(&"get_changed_symbols"));
-    assert!(!names.contains(&"get_type_hierarchy"));
-    assert!(!names.contains(&"get_implementations"));
+    for deferred in [
+        "get_related_symbols",
+        "get_changed_symbols",
+        "get_type_hierarchy",
+        "get_implementations",
+        "get_context_bundle",
+        "get_call_graph",
+        "get_feature_context",
+        "suggest_queries",
+        "get_index_health",
+        "get_diagnostics",
+        "remember_decision",
+        "query_decisions",
+        "invalidate_decision",
+        "mine_sessions",
+    ] {
+        assert!(
+            !names.contains(&deferred),
+            "default surface leaks {deferred}"
+        );
+    }
     assert_eq!(tools["result"], read_contract_json("tools_list.json"));
 
     // 4. tools/call get_outline → matches contract snapshot.

@@ -2,7 +2,7 @@
 title: "Aider Alternative: trace-mcp vs Aider for AI pair programming"
 description: "Aider pair-programs in your terminal with a repo map; trace-mcp serves a persistent code graph over MCP. Map vs graph, git loop, memory compared."
 category: vs-comparisons
-updated: 2026-10-19
+updated: 2026-12-24
 ---
 
 # Aider alternative: trace-mcp vs Aider
@@ -99,7 +99,7 @@ Aider wins the edit; the graph wins the question before the edit.
 | Cross-file call graph | ✓ bidirectional, graph-based | ✗ map ranks context, edges not stored |
 | Impact analysis | ✓ reverse dependency traversal | ✗ (model reasons from mapped context) |
 | Framework-aware edges | ✓ {{ site.data.counts.frameworks }} integrations | ✗ |
-| MCP tools advertised (default) | 29 (~11.6K tok); {{ site.data.counts.tools }} on `full` | 0 — none advertised in README |
+| MCP tools advertised (default) | 19 (~4.8K tok); {{ site.data.counts.tools }} on `full` | 0 — none advertised in README |
 | Git integration | ✓ change-aware reindex | ✓ auto-commit, diff, undo, watch mode |
 | Lint + test loop | ✓ quality gates, SARIF 2.1.0 | ✓ auto-lint/test with fix retries |
 | Languages (AST parsing) | {{ site.data.counts.languages }} (tree-sitter) | 100+ claimed |
@@ -129,7 +129,7 @@ Honest version, and it is a long list — Aider is genuinely excellent:
 
 ## The honest caveat
 
-Aider's repo map is the single best "just give the model context" mechanism in this field, and a graph does not obsolete it: on repos that fit comfortably in context, map-in-prompt is simpler and often cheaper than our ~11.6K-token default surface plus per-query costs. Saying the graph always wins would be precisely the kind of claim this site exists to refuse.
+Aider's repo map is the single best "just give the model context" mechanism in this field, and a graph does not obsolete it: on repos that fit comfortably in context, map-in-prompt is simpler and often cheaper than our ~4.8K-token default surface plus per-query costs. Saying the graph always wins would be precisely the kind of claim this site exists to refuse.
 
 And our standing ceiling, stated on the [comparisons page](/comparisons.html): line-based CFG, lexical taint with type-aware pruning — not a dataflow engine, and out of scope to become one.
 

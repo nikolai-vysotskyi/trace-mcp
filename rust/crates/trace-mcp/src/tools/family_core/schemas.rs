@@ -102,7 +102,7 @@ pub fn repair_index_annotations() -> Value {
     parse(REPAIR_INDEX_ANNOTATIONS)
 }
 
-const REGISTER_EDIT_DESCRIPTION: &str = r###"Notify trace-mcp that a file was edited. Reindexes the single file and invalidates search caches. Call after Edit/Write to keep index fresh — much lighter than full reindex. Also flags duplicate symbols — if `_duplication_warnings` appears, you may be recreating existing logic; review them. Each one is reported once per file, not on every edit; `check_duplication` re-asks. Mutates the index; idempotent. Returns JSON: { status, file, totalFiles, indexed, _duplication_warnings? }."###;
+const REGISTER_EDIT_DESCRIPTION: &str = r###"Notify trace-mcp that a file was edited: reindexes that file and invalidates search caches. Call after Edit/Write to keep the index fresh — much lighter than reindex. `_duplication_warnings` flags possible duplicate logic, reported once per file (check_duplication re-asks). Mutates the index; idempotent."###;
 
 const REGISTER_EDIT_SCHEMA: &str = r###"{"type":"object","properties":{"file_path":{"type":"string","minLength":1,"maxLength":512,"description":"Relative path to the edited file"}},"required":["file_path"]}"###;
 
@@ -138,7 +138,7 @@ pub fn get_minimal_context_annotations() -> Value {
     parse(GET_MINIMAL_CONTEXT_ANNOTATIONS)
 }
 
-const GET_PROJECT_MAP_DESCRIPTION: &str = r###"Get project overview: detected frameworks, languages, file counts, structure. Read-only, no side effects. Call with summary_only=true at session start to orient yourself before diving into code. Use instead of manual ls/find. Returns JSON: { frameworks, languages, fileCount, symbolCount, structure }."###;
+const GET_PROJECT_MAP_DESCRIPTION: &str = r###"Project overview: detected frameworks, languages, file counts, and structure. Call with `summary_only=true` at session start to orient before diving into code; use instead of manual ls/find. Read-only."###;
 
 const GET_PROJECT_MAP_SCHEMA: &str = r###"{"type":"object","properties":{"summary_only":{"description":"Return only framework list + counts (default false)","type":"boolean"}}}"###;
 

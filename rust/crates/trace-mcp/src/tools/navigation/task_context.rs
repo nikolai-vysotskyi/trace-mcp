@@ -40,7 +40,7 @@ fn freshness_multiplier(level: &str) -> f64 {
     }
 }
 
-pub const GET_TASK_CONTEXT_DESCRIPTION: &str = "All-in-one context for starting a dev task: execution paths, tests, entry points, adapted by task type. Use as your FIRST call when beginning any new task — replaces manual chaining of search → get_symbol → Read. For narrower feature-code lookup use get_feature_context instead. Read-only. Returns JSON (default) or Markdown.";
+pub const GET_TASK_CONTEXT_DESCRIPTION: &str = "All-in-one context for starting a dev task: execution paths, entry points, tests, adapted by task type. Use as your FIRST call on a new task; for narrower feature-code lookup use get_feature_context. Read-only. `token_budget`, `detail_level`, and `output_format: \"markdown\"` supported.";
 
 const TYPE_EDGES: &[&str] = &["extends", "implements", "type_references"];
 

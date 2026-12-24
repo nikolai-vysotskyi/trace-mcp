@@ -136,6 +136,8 @@ describe('host-aware instructions — token budgets', () => {
   // Baseline before the compaction (gpt-tokenizer, frameworks: 'none'):
   // all-surface full 899, strict 1204, standard 845, minimal preset 678,
   // router 248, minimal 109. Budgets are measured values plus headroom.
+  // Re-measured 2026-12-24 after slimming the default surface: minimal preset
+  // 559, standard 749, router 217 (all-surface values unchanged).
   it('all-surface full stays under 830 tokens (was 899)', () => {
     expect(tokens(genericFull)).toBeLessThanOrEqual(830);
   });
@@ -145,19 +147,19 @@ describe('host-aware instructions — token budgets', () => {
     expect(tokens(strict)).toBeLessThanOrEqual(1140);
   });
 
-  it('minimal preset stays under 620 tokens (was 678)', () => {
+  it('minimal preset stays under 590 tokens (was 678)', () => {
     const out = buildInstructions('none', 'full', 'off', surfaceFor('minimal'));
-    expect(tokens(out)).toBeLessThanOrEqual(620);
+    expect(tokens(out)).toBeLessThanOrEqual(590);
   });
 
-  it('standard preset stays under 780 tokens (was 845)', () => {
+  it('standard preset stays under 775 tokens (was 845)', () => {
     const out = buildInstructions('none', 'full', 'off', surfaceFor('standard'));
-    expect(tokens(out)).toBeLessThanOrEqual(780);
+    expect(tokens(out)).toBeLessThanOrEqual(775);
   });
 
-  it('router preset stays under 235 tokens (was 248)', () => {
+  it('router preset stays under 230 tokens (was 248)', () => {
     const out = buildInstructions('none', 'full', 'off', surfaceFor('router'));
-    expect(tokens(out)).toBeLessThanOrEqual(235);
+    expect(tokens(out)).toBeLessThanOrEqual(230);
   });
 
   it('minimal verbosity stays under 125 tokens for every profile (was 109 generic)', () => {
