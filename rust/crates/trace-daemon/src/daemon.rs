@@ -262,6 +262,12 @@ struct ProjectIndexConfig {
     ignored_dirs: Vec<String>,
     max_file_bytes: u64,
     limits: trace_index::RepoLimits,
+    /// Compiled include/exclude/ignore filter shared by preflight, indexing
+    /// and the watcher.
+    filter: Arc<trace_index::PathFilter>,
+    /// Registered descendant project globs (`child/**`) owned elsewhere;
+    /// declared multi-root children are omitted.
+    descendant_exclude_globs: Vec<String>,
 }
 
 impl Default for ProjectIndexConfig {
@@ -277,8 +283,10 @@ impl Default for ProjectIndexConfig {
             max_file_bytes: trace_config::config::DEFAULT_MAX_FILE_SIZE_BYTES,
             limits: trace_index::RepoLimits {
                 max_files: trace_config::config::DEFAULT_MAX_FILES,
-                max_total_bytes: trace_index::DEFAULT_MAX_TOTAL_BYTES,
+                max_total_bytes: trace_config::config::DEFAULT_MAX_TOTAL_BYTES,
             },
+            filter: Arc::new(trace_index::PathFilter::default()),
+            descendant_exclude_globs: Vec::new(),
         }
     }
 }
@@ -294,6 +302,79 @@ fn merge_ignored_dirs(config_dirs: Vec<String>) -> Vec<String> {
         }
     }
     merged
+}
+
+/// Resolve config `children` entries to normalized absolute root paths so they
+/// can be compared with registry roots.
+fn normalized_child_roots(root: &str, children: &[String]) -> Vec<String> {
+    let normalized_root = trace_core::normalize_abs(Path::new(root));
+    children
+        .iter()
+        .map(|child| {
+            let raw = Path::new(child);
+            let abs = if raw.is_absolute() {
+                trace_core::normalize_abs(raw)
+            } else {
+                trace_core::normalize_abs(&normalized_root.join(raw))
+            };
+            abs.to_string_lossy().into_owned()
+        })
+        .collect()
+}
+
+/// Build `child/**` ignore globs for every registered project rooted under
+/// `root`, excluding declared multi-root children (they are intentionally
+/// indexed by the container). A registered descendant nested inside a
+/// declared child still yields an ignore glob.
+fn descendant_exclude_globs_for(
+    root: &str,
+    registry_roots: &[String],
+    children: &[String],
+) -> Vec<String> {
+    let normalized_root = trace_core::normalize_abs(Path::new(root));
+    let root_str = normalized_root.to_string_lossy().into_owned();
+    let declared = normalized_child_roots(root, children);
+    let prefix = format!("{}/", root_str.trim_end_matches('/'));
+    let mut globs = Vec::new();
+    for entry_root in registry_roots {
+        let normalized_entry = trace_core::normalize_abs(Path::new(entry_root));
+        let entry_str = normalized_entry.to_string_lossy().into_owned();
+        if entry_str == root_str || declared.iter().any(|child| child == &entry_str) {
+            continue;
+        }
+        if let Some(rel) = entry_str.strip_prefix(&prefix) {
+            let rel = rel.trim_matches('/');
+            if !rel.is_empty() {
+                globs.push(format!("{rel}/**"));
+            }
+        }
+    }
+    globs
+}
+
+/// Build the daemon index/watcher config when merged config loading fails.
+/// Security limits stay at defaults, but registry-owned descendant exclusions
+/// and declared multi-root children are still honored so a broken config file
+/// cannot re-enable double-indexing of nested projects.
+fn fallback_index_config(
+    root: &str,
+    registry_roots: &[String],
+    registry_children: Vec<String>,
+) -> ProjectIndexConfig {
+    let descendant_exclude = descendant_exclude_globs_for(root, registry_roots, &registry_children);
+    let filter = trace_index::PathFilter::new(
+        Path::new(root),
+        &trace_index::PathFilterConfig {
+            children: registry_children,
+            descendant_exclude: descendant_exclude.clone(),
+            ..trace_index::PathFilterConfig::default()
+        },
+    );
+    ProjectIndexConfig {
+        filter: Arc::new(filter),
+        descendant_exclude_globs: descendant_exclude,
+        ..ProjectIndexConfig::default()
+    }
 }
 
 // ── Project runtime ──────────────────────────────────────────────────────
@@ -1039,22 +1120,68 @@ impl State {
         self.quarantine.get(root).map(|entry| entry.message)
     }
 
+    /// Declared multi-root children recorded on this root's registry entry
+    /// (TS stores `children` in the entry's extra fields).
+    fn registry_children_for(&self, root: &str) -> Vec<String> {
+        let Some(entry) = self.registry.get(root) else {
+            return Vec::new();
+        };
+        entry
+            .extra
+            .get("children")
+            .and_then(serde_json::Value::as_array)
+            .map(|children| {
+                children
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     fn index_config_for(&self, root: &str) -> ProjectIndexConfig {
         let paths = trace_config::paths::Paths::with_home(self.config.data_dir.clone());
         match trace_config::config::load_config(&paths, Some(Path::new(root))) {
-            Ok(config) => ProjectIndexConfig {
-                ignored_dirs: merge_ignored_dirs(config.ignored_directory_names()),
-                max_file_bytes: config.security_max_file_size_bytes,
-                limits: trace_index::RepoLimits {
-                    max_files: config.security_max_files,
-                    max_total_bytes: trace_index::DEFAULT_MAX_TOTAL_BYTES,
-                },
-            },
+            Ok(config) => {
+                let mut children = config.children.clone();
+                for child in self.registry_children_for(root) {
+                    if !children.iter().any(|existing| existing == &child) {
+                        children.push(child);
+                    }
+                }
+                let descendant_exclude =
+                    descendant_exclude_globs_for(root, &self.registry.roots(), &children);
+                let filter = trace_index::PathFilter::new(
+                    Path::new(root),
+                    &trace_index::PathFilterConfig {
+                        include: config.include.clone(),
+                        exclude: config.exclude.clone(),
+                        ignore_directories: config.ignore_directories.clone(),
+                        ignore_patterns: config.ignore_patterns.clone(),
+                        ignore_gitignore: config.ignore_gitignore,
+                        children,
+                        descendant_exclude: descendant_exclude.clone(),
+                    },
+                );
+                ProjectIndexConfig {
+                    ignored_dirs: merge_ignored_dirs(config.ignored_directory_names()),
+                    max_file_bytes: config.security_max_file_size_bytes,
+                    limits: trace_index::RepoLimits {
+                        max_files: config.security_max_files,
+                        max_total_bytes: config.security_max_total_bytes,
+                    },
+                    filter: Arc::new(filter),
+                    descendant_exclude_globs: descendant_exclude,
+                }
+            }
             Err(err) => {
                 eprintln!(
                     "trace-daemon: config load failed for {root}: {err}; using security defaults"
                 );
-                ProjectIndexConfig::default()
+                let registry_roots = self.registry.roots();
+                let registry_children = self.registry_children_for(root);
+                fallback_index_config(root, &registry_roots, registry_children)
             }
         }
     }
@@ -1076,6 +1203,7 @@ impl State {
             }
         }
         options.max_file_bytes = cfg.max_file_bytes;
+        options.filter = Some(cfg.filter.clone());
         (options, cfg.limits)
     }
 
@@ -1088,11 +1216,12 @@ impl State {
         cancel: Option<&trace_index::CancelToken>,
     ) -> Result<Option<trace_index::LimitBreach>, trace_core::TraceError> {
         let cfg = self.index_config_for(root);
-        let check = trace_index::check_repo_limits_with_cancel(
+        let check = trace_index::check_repo_limits_with_filter_cancel(
             Path::new(root),
             &cfg.ignored_dirs,
             cfg.max_file_bytes,
             cfg.limits,
+            Some(cfg.filter.as_ref()),
             cancel,
         )?;
         Ok(check.breach)
@@ -1733,27 +1862,18 @@ impl State {
     /// Build the watcher options for `root`, including descendant-root
     /// exclude globs so child projects are not double-indexed by a parent.
     fn watch_options_for(&self, root: &str) -> WatchOptions {
-        let mut opts = WatchOptions {
+        let cfg = self.index_config_for(root);
+        // `descendant_exclude_globs` already omits declared multi-root
+        // children, mirroring `index_config_for`'s filter.
+        WatchOptions {
             debounce_ms: self.config.watch_debounce_ms.max(1),
             poll_interval_ms: self.config.watch_poll_interval_ms.max(10),
+            max_file_bytes: cfg.max_file_bytes,
+            ignored_dirs: cfg.ignored_dirs,
+            filter: Some(cfg.filter),
+            descendant_exclude_globs: cfg.descendant_exclude_globs,
             ..WatchOptions::default()
-        };
-        // Exclude registered descendant roots from an ancestor's watcher so
-        // their files are not double-indexed (mirrors descendantExcludeGlobs).
-        let prefix = format!("{}/", root.trim_end_matches('/'));
-        let mut descendant_globs = Vec::new();
-        for entry_root in self.registry.roots() {
-            if entry_root != root {
-                if let Some(rel) = entry_root.strip_prefix(&prefix) {
-                    let rel = rel.trim_matches('/');
-                    if !rel.is_empty() {
-                        descendant_globs.push(format!("{rel}/**"));
-                    }
-                }
-            }
         }
-        opts.descendant_exclude_globs = descendant_globs;
-        opts
     }
 
     /// Capture the watcher's baseline snapshot before indexing starts. Edits
@@ -3669,6 +3789,54 @@ mod tests {
         let refusal = check_bind_host("0.0.0.0", false).unwrap();
         assert!(refusal.contains("Refusing to bind --host 0.0.0.0"));
         assert!(refusal.contains("--allow-remote"));
+    }
+
+    #[test]
+    fn descendant_exclude_globs_skip_declared_children_but_keep_nested_roots() {
+        let roots = vec![
+            "/repo".to_string(),
+            "/repo/packages/a".to_string(),
+            "/repo/packages/a/sub".to_string(),
+            "/repo/other".to_string(),
+        ];
+        let children = vec!["packages/a".to_string()];
+        assert_eq!(
+            descendant_exclude_globs_for("/repo", &roots, &children),
+            vec!["packages/a/sub/**".to_string(), "other/**".to_string()]
+        );
+    }
+
+    #[test]
+    fn fallback_index_config_keeps_registry_descendant_exclusions() {
+        let tmp = trace_testkit::TempDir::new("daemon-fallback-filter");
+        let root = tmp.path();
+        let root_str = root.to_string_lossy().into_owned();
+        let child_a = root.join("packages/a");
+        let child_sub = root.join("packages/a/sub");
+        let other = root.join("other");
+        let registry_roots = vec![
+            root_str.clone(),
+            child_a.to_string_lossy().into_owned(),
+            child_sub.to_string_lossy().into_owned(),
+            other.to_string_lossy().into_owned(),
+        ];
+        let registry_children = vec![child_a.to_string_lossy().into_owned()];
+        let cfg = fallback_index_config(&root_str, &registry_roots, registry_children);
+        assert_eq!(
+            cfg.descendant_exclude_globs,
+            vec!["packages/a/sub/**".to_string(), "other/**".to_string()]
+        );
+        assert!(cfg.filter.allows_file("packages/a/src/keep.ts"));
+        assert!(!cfg.filter.allows_file("packages/a/sub/owned.ts"));
+        assert!(!cfg.filter.allows_file("other/lib.ts"));
+        assert_eq!(
+            cfg.limits.max_files,
+            trace_config::config::DEFAULT_MAX_FILES
+        );
+        assert_eq!(
+            cfg.limits.max_total_bytes,
+            trace_config::config::DEFAULT_MAX_TOTAL_BYTES
+        );
     }
 
     #[test]

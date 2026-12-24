@@ -17,6 +17,9 @@ use super::paths::{atomic_write_string, ensure_global_dirs, read_to_string_if_ex
 
 pub const DEFAULT_MAX_FILE_SIZE_BYTES: u64 = 1_048_576;
 pub const DEFAULT_MAX_FILES: usize = 10_000;
+/// Default total-byte preflight cap for one root (1 GiB), parallel to
+/// `security.max_files` and overridable per project.
+pub const DEFAULT_MAX_TOTAL_BYTES: u64 = 1024 * 1024 * 1024;
 pub const DEFAULT_IDLE_TIMEOUT_MINUTES: i64 = 30;
 
 /// Cosmiconfig search places for the `trace-mcp` module (in order).
@@ -88,6 +91,8 @@ pub struct Config {
     pub root: Option<String>,
     pub include: Vec<String>,
     pub exclude: Vec<String>,
+    /// Declared multi-root children (absolute or root-relative paths).
+    pub children: Vec<String>,
     pub follow_symlinks: bool,
     pub ignore_directories: Vec<String>,
     pub ignore_patterns: Vec<String>,
@@ -95,6 +100,7 @@ pub struct Config {
     pub auto_register_mode: String,
     pub auto_register_exclude: Vec<String>,
     pub security_max_files: usize,
+    pub security_max_total_bytes: u64,
     pub security_max_file_size_bytes: u64,
     pub idle_timeout_minutes: i64,
     pub tools_preset: Option<String>,
@@ -110,6 +116,7 @@ impl Default for Config {
             root: None,
             include: Vec::new(),
             exclude: ESSENTIAL_EXCLUDES.iter().map(|s| s.to_string()).collect(),
+            children: Vec::new(),
             follow_symlinks: false,
             ignore_directories: Vec::new(),
             ignore_patterns: Vec::new(),
@@ -117,6 +124,7 @@ impl Default for Config {
             auto_register_mode: "always".to_string(),
             auto_register_exclude: Vec::new(),
             security_max_files: DEFAULT_MAX_FILES,
+            security_max_total_bytes: DEFAULT_MAX_TOTAL_BYTES,
             security_max_file_size_bytes: DEFAULT_MAX_FILE_SIZE_BYTES,
             idle_timeout_minutes: DEFAULT_IDLE_TIMEOUT_MINUTES,
             tools_preset: None,
@@ -332,6 +340,11 @@ fn validate_raw_config(map: &Map<String, Value>) -> Result<(), Vec<String>> {
                 errors.push(err_type("security.max_files", "number", v));
             }
         }
+        if let Some(v) = security.get("max_total_bytes") {
+            if !v.is_number() {
+                errors.push(err_type("security.max_total_bytes", "number", v));
+            }
+        }
     }
 
     if let Some(tools) = validate_object(map, "tools", &mut errors) {
@@ -545,6 +558,7 @@ pub fn load_config(paths: &Paths, search_from: Option<&Path>) -> Result<Config, 
             .map(str::to_string),
         include: get_string_array(&merged, "include"),
         exclude: get_string_array(&merged, "exclude"),
+        children: get_string_array(&merged, "children"),
         follow_symlinks: merged
             .get("follow_symlinks")
             .and_then(Value::as_bool)
@@ -600,6 +614,11 @@ pub fn load_config(paths: &Paths, search_from: Option<&Path>) -> Result<Config, 
         if let Some(v) = security.get("max_files").and_then(Value::as_i64) {
             if v > 0 {
                 config.security_max_files = v as usize;
+            }
+        }
+        if let Some(v) = security.get("max_total_bytes").and_then(Value::as_i64) {
+            if v > 0 {
+                config.security_max_total_bytes = v as u64;
             }
         }
     }

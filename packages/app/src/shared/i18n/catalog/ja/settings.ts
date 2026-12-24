@@ -260,6 +260,7 @@ export const settings = {
   'schema.security.secret_patterns.label': 'シークレットのパターン',
   'schema.security.max_file_size.label': 'ファイルサイズの上限（バイト）',
   'schema.security.max_files.label': 'プロジェクトあたりのファイル数の上限',
+  'schema.security.max_total_bytes.label': 'プロジェクトあたりの合計バイト上限',
 
   'schema.predictive.cache_ttl.label': 'キャッシュの TTL（分）',
   'schema.predictive.git_since.label': 'git 履歴の期間（日）',

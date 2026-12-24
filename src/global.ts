@@ -772,7 +772,8 @@ export const DEFAULT_CONFIG_JSONC = `{
   "security": {
     // "secret_patterns": [],                    // extra regex patterns to detect secrets
     // "max_file_size_bytes": 1048576,           // skip files larger than this (1 MB)
-    // "max_files": 10000                        // max files per project
+    // "max_files": 10000,                       // max files per project
+    // "max_total_bytes": 1073741824             // max total bytes of indexable files per project (1 GiB)
   },
 
   // ── Predictive analysis ──────────────────────────────────────────

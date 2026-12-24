@@ -145,8 +145,8 @@ Body `{root:string}`.
   `NODE_ENV=test`).
 - `422 {"error":"Refusing to add oversized project \"<root>\": <limit message>","quarantined":true}`
   when the bounded preflight walk breaches `security.max_files` (default
-  10,000), `security.max_file_size_bytes` (default 1 MiB per file) or the
-  built-in 1 GiB total-bytes cap for the root: the root is persisted as an
+  10,000), `security.max_file_size_bytes` (default 1 MiB per file) or
+  `security.max_total_bytes` (default 1 GiB for the root): the root is persisted as an
   `oversized` quarantine entry and no `.config.json` section, registry row, DB
   or watcher is created. An explicit re-add/reindex clears the quarantine and
   re-runs the preflight.
@@ -795,10 +795,15 @@ approximations of the TS analyses (`getDeadExports`, `getUntestedSymbols`,
   the same preflight/quarantine/cooldown contract.
 - **Bounded preflight** runs before opening a project's index DB / starting a
   watcher on every load, reindex, watch rescan/reconcile and explicit add: a
-  bounded walk (`index.check_repo_limits_with_cancel`) counts non-hidden files and
-  bytes the indexer would read against `security.max_files` (default 10,000),
-  `security.max_file_size_bytes` (default 1 MiB per file) and a built-in 1 GiB
-  total-bytes cap for the root. On breach the root gets an `oversized` quarantine
+  bounded walk (`index.check_repo_limits_with_filter_cancel`) counts only the
+  non-hidden files the project's index filter accepts (include/exclude globs,
+  `ignore.directories`/`ignore.patterns`, root `.gitignore` and `.traceignore`,
+  with declared multi-root children exempt from container root `.gitignore`
+  rules that ignore the child root or an ancestor directory)
+  and their bytes against `security.max_files` (default 10,000),
+  `security.max_file_size_bytes` (default 1 MiB per file) and
+  `security.max_total_bytes` (default 1 GiB total bytes for the root).
+  On breach the root gets an `oversized` quarantine
   entry, status `error` (message naming the breached limit), and **no** DB is created
   or half-indexed and **no** watcher starts, so edits inside an oversized tree
   cannot trigger a watcher storm. Bootstrap skips quarantined roots entirely;

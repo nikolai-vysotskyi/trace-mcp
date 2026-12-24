@@ -14,6 +14,8 @@ use std::time::UNIX_EPOCH;
 
 use trace_core::{Result, TraceError};
 
+use crate::filter::PathFilter;
+
 /// Cooperative cancellation handle shared by the daemon and the indexer.
 ///
 /// Clones share one flag. Setting it ([`CancelToken::cancel`]) makes a running
@@ -163,6 +165,10 @@ pub struct RepoLimitCheck {
 pub struct WalkOptions {
     pub ignored_dirs: Vec<String>,
     pub max_file_bytes: u64,
+    /// Project include/exclude/ignore filter (TS `collectFiles` parity).
+    /// `None` keeps the walker's historical unfiltered behavior for direct
+    /// crate callers that do not load project config.
+    pub filter: Option<Arc<PathFilter>>,
     /// When set, the walk stops promptly with [`cancelled_error`] once the
     /// token is cancelled (project removed while indexing).
     pub cancel: Option<CancelToken>,
@@ -173,6 +179,7 @@ impl Default for WalkOptions {
         Self {
             ignored_dirs: DEFAULT_IGNORED_DIRS.iter().map(|s| s.to_string()).collect(),
             max_file_bytes: DEFAULT_MAX_FILE_BYTES,
+            filter: None,
             cancel: None,
         }
     }
@@ -239,17 +246,40 @@ pub fn walk_repo_report(root: &Path, options: &WalkOptions) -> Result<WalkReport
             root.display()
         )));
     }
+    let (report, rooted_seen) = walk_once(root, options, false)?;
+    let needs_deep = options
+        .filter
+        .as_deref()
+        .is_some_and(PathFilter::has_rooted_include);
+    if needs_deep && !rooted_seen {
+        let (deep_report, _) = walk_once(root, options, true)?;
+        Ok(deep_report)
+    } else {
+        Ok(report)
+    }
+}
+
+fn walk_once(root: &Path, options: &WalkOptions, include_deep: bool) -> Result<(WalkReport, bool)> {
     let mut report = WalkReport {
         files: Vec::new(),
         complete: true,
         errors: Vec::new(),
         oversized: 0,
     };
-    walk_dir(root, root, options, &mut report)?;
+    let mut rooted_seen = false;
+    walk_dir(
+        root,
+        root,
+        "",
+        options,
+        include_deep,
+        &mut report,
+        &mut rooted_seen,
+    )?;
     report
         .files
         .sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
-    Ok(report)
+    Ok((report, rooted_seen))
 }
 
 fn record_walk_error(report: &mut WalkReport, message: String) {
@@ -257,25 +287,28 @@ fn record_walk_error(report: &mut WalkReport, message: String) {
     report.errors.push(format!("walk incomplete: {message}"));
 }
 
-/// Build the walker's canonical repo-relative path with `/` separators in one
-/// allocation (previous per-component `Vec<String>` + `join` allocated once
-/// per component plus the joined result for every walked file).
-fn forward_slash_relative(relative: &Path) -> String {
-    let mut out = String::new();
-    for component in relative.components() {
-        let part = component.as_os_str();
-        if part.is_empty() {
-            continue;
-        }
-        if !out.is_empty() {
-            out.push('/');
-        }
-        out.push_str(&part.to_string_lossy());
+/// Build one repo-relative path segment with `/` separators.
+fn join_rel(rel_dir: &str, name: &str) -> String {
+    if rel_dir.is_empty() {
+        name.to_string()
+    } else {
+        let mut out = String::with_capacity(rel_dir.len() + 1 + name.len());
+        out.push_str(rel_dir);
+        out.push('/');
+        out.push_str(name);
+        out
     }
-    out
 }
 
-fn walk_dir(root: &Path, dir: &Path, options: &WalkOptions, report: &mut WalkReport) -> Result<()> {
+fn walk_dir(
+    root: &Path,
+    dir: &Path,
+    rel_dir: &str,
+    options: &WalkOptions,
+    include_deep: bool,
+    report: &mut WalkReport,
+    rooted_seen: &mut bool,
+) -> Result<()> {
     check_cancel(options.cancel.as_ref(), root)?;
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
@@ -328,11 +361,36 @@ fn walk_dir(root: &Path, dir: &Path, options: &WalkOptions, report: &mut WalkRep
             if options.ignored_dirs.iter().any(|d| d == &name) {
                 continue;
             }
-            walk_dir(root, &path, options, report)?;
+            let rel = join_rel(rel_dir, &name);
+            if options
+                .filter
+                .as_deref()
+                .is_some_and(|filter| filter.should_prune_dir(&rel))
+            {
+                continue;
+            }
+            walk_dir(
+                root,
+                &path,
+                &rel,
+                options,
+                include_deep,
+                report,
+                rooted_seen,
+            )?;
             continue;
         }
         if !file_type.is_file() {
             continue;
+        }
+        let relative_path = join_rel(rel_dir, &name);
+        if let Some(filter) = options.filter.as_deref() {
+            if filter.rooted_matched_before_postfilters(&relative_path) {
+                *rooted_seen = true;
+            }
+            if !filter.allows_file_mode(&relative_path, include_deep) {
+                continue;
+            }
         }
         let metadata = match entry.metadata() {
             Ok(metadata) => metadata,
@@ -348,14 +406,6 @@ fn walk_dir(root: &Path, dir: &Path, options: &WalkOptions, report: &mut WalkRep
             report.oversized += 1;
             continue;
         }
-        let Ok(relative) = path.strip_prefix(root) else {
-            record_walk_error(
-                report,
-                format!("path {} is outside {}", path.display(), root.display()),
-            );
-            continue;
-        };
-        let relative_path = forward_slash_relative(relative);
         let mtime_ms = metadata
             .modified()
             .ok()
@@ -396,6 +446,22 @@ pub fn check_repo_limits_with_cancel(
     limits: RepoLimits,
     cancel: Option<&CancelToken>,
 ) -> Result<RepoLimitCheck> {
+    check_repo_limits_with_filter_cancel(root, ignored_dirs, max_file_bytes, limits, None, cancel)
+}
+
+/// Like [`check_repo_limits_with_cancel`], applying the same project include/
+/// exclude/ignore filter stack as the indexer so quarantined preflight counts
+/// match what indexing would actually read. The matcher is compiled once by
+/// the caller; no extra per-file stats are performed beyond the walk's own
+/// metadata read for counted files.
+pub fn check_repo_limits_with_filter_cancel(
+    root: &Path,
+    ignored_dirs: &[String],
+    max_file_bytes: u64,
+    limits: RepoLimits,
+    filter: Option<&PathFilter>,
+    cancel: Option<&CancelToken>,
+) -> Result<RepoLimitCheck> {
     check_cancel(cancel, root)?;
     if !root.exists() {
         return Err(TraceError::NotFound(format!(
@@ -409,20 +475,118 @@ pub fn check_repo_limits_with_cancel(
             root.display()
         )));
     }
-    let mut check = RepoLimitCheck {
-        complete: true,
-        ..Default::default()
-    };
-    measure_dir(
-        root,
+    let (mut check, rooted_seen) = measure_pass(
         root,
         ignored_dirs,
         max_file_bytes,
         limits,
+        filter,
+        false,
+        cancel,
+    )?;
+    let needs_deep = filter.is_some_and(PathFilter::has_rooted_include);
+    if check.breach.is_none() && needs_deep && !rooted_seen {
+        let (deep_check, _) = measure_pass(
+            root,
+            ignored_dirs,
+            max_file_bytes,
+            limits,
+            filter,
+            true,
+            cancel,
+        )?;
+        check = deep_check;
+    }
+    Ok(check)
+}
+
+fn measure_pass(
+    root: &Path,
+    ignored_dirs: &[String],
+    max_file_bytes: u64,
+    limits: RepoLimits,
+    filter: Option<&PathFilter>,
+    include_deep: bool,
+    cancel: Option<&CancelToken>,
+) -> Result<(RepoLimitCheck, bool)> {
+    let mut check = RepoLimitCheck {
+        complete: true,
+        ..Default::default()
+    };
+    let mut rooted_seen = false;
+    measure_dir(
+        root,
+        root,
+        "",
+        ignored_dirs,
+        max_file_bytes,
+        limits,
+        filter,
+        include_deep,
         cancel,
         &mut check,
+        &mut rooted_seen,
     )?;
-    Ok(check)
+    Ok((check, rooted_seen))
+}
+
+/// Probe whether any file at the root matches a rooted include pattern before
+/// post-collection ignore rules, mirroring TS `resolveDeepFallback`'s
+/// `fg.stream(rootedPatterns)` existence check for incremental paths.
+pub fn check_rooted_match_at_root(root: &Path, options: &WalkOptions) -> bool {
+    let Some(filter) = options.filter.as_deref() else {
+        return false;
+    };
+    if !filter.has_rooted_include() {
+        return false;
+    }
+    probe_rooted_dir(root, root, "", options, filter)
+}
+
+fn probe_rooted_dir(
+    root: &Path,
+    dir: &Path,
+    rel_dir: &str,
+    options: &WalkOptions,
+    filter: &PathFilter,
+) -> bool {
+    if check_cancel(options.cancel.as_ref(), root).is_err() {
+        return false;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    let mut children: Vec<_> = entries.flatten().collect();
+    children.sort_by_key(|entry| entry.file_name());
+    for entry in children {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') {
+            continue;
+        }
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_symlink() {
+            continue;
+        }
+        let rel = join_rel(rel_dir, &name);
+        if file_type.is_dir() {
+            if options.ignored_dirs.iter().any(|ignored| ignored == &name) {
+                continue;
+            }
+            if filter.should_prune_dir_for_rooted_probe(&rel) {
+                continue;
+            }
+            if probe_rooted_dir(root, &entry.path(), &rel, options, filter) {
+                return true;
+            }
+            continue;
+        }
+        if file_type.is_file() && filter.rooted_matched_at_root_before_postfilters(&rel) {
+            return true;
+        }
+    }
+    false
 }
 
 fn record_limit(check: &mut RepoLimitCheck, kind: LimitKind, found: u64, limit: u64) {
@@ -435,11 +599,15 @@ fn record_limit(check: &mut RepoLimitCheck, kind: LimitKind, found: u64, limit: 
 fn measure_dir(
     root: &Path,
     dir: &Path,
+    rel_dir: &str,
     ignored_dirs: &[String],
     max_file_bytes: u64,
     limits: RepoLimits,
+    filter: Option<&PathFilter>,
+    include_deep: bool,
     cancel: Option<&CancelToken>,
     check: &mut RepoLimitCheck,
+    rooted_seen: &mut bool,
 ) -> Result<()> {
     check_cancel(cancel, root)?;
     if check.breach.is_some() {
@@ -488,19 +656,36 @@ fn measure_dir(
             if ignored_dirs.iter().any(|ignored| ignored == &name) {
                 continue;
             }
+            let rel = join_rel(rel_dir, &name);
+            if filter.is_some_and(|filter| filter.should_prune_dir(&rel)) {
+                continue;
+            }
             measure_dir(
                 root,
                 &path,
+                &rel,
                 ignored_dirs,
                 max_file_bytes,
                 limits,
+                filter,
+                include_deep,
                 cancel,
                 check,
+                rooted_seen,
             )?;
             continue;
         }
         if !file_type.is_file() {
             continue;
+        }
+        let rel = join_rel(rel_dir, &name);
+        if let Some(filter) = filter {
+            if filter.rooted_matched_before_postfilters(&rel) {
+                *rooted_seen = true;
+            }
+            if !filter.allows_file_mode(&rel, include_deep) {
+                continue;
+            }
         }
         let metadata = match entry.metadata() {
             Ok(metadata) => metadata,

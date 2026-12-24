@@ -83,11 +83,16 @@ project is re-registered the next time you open it.
 ### Oversized roots and quarantine
 
 Before the daemon opens a project's index DB, starts its watcher or registers a new
-root, it runs a bounded preflight walk counting the non-hidden, non-ignored files and
-bytes the indexer would read. The limits are `security.max_files` (default **10,000**),
-`security.max_file_size_bytes` (default **1 MiB**) and a built-in **1 GiB** total-bytes
-cap for a root; files above the per-file cap still count toward the file cap but not
-toward total bytes.
+root, it runs a bounded preflight walk counting the files the indexer would read and
+their bytes. The Rust daemon's preflight applies the same project include/exclude
+globs, ignore rules, root `.gitignore` and `.traceignore` as its indexer, so it counts
+only the files that filter accepts; the TypeScript daemon's preflight skips hidden
+entries and the default and configured ignored directory names, but does not apply
+include/exclude globs or root ignore files. The limits are `security.max_files` (default **10,000**),
+`security.max_file_size_bytes` (default **1 MiB**) and `security.max_total_bytes`
+(default **1 GiB** total bytes of indexable files per root); files above the per-file cap
+still count toward the file cap but not toward total bytes. Both `max_files` and
+`max_total_bytes` can be overridden per project under `projects["<absRoot>"].security`.
 
 A root that breaches a cap is quarantined deterministically instead of being
 half-indexed and watched: it gets an entry in `<data dir>/quarantine.json`
@@ -418,7 +423,8 @@ Two different things can leave a folder out of the index — check which one app
 | `plugins` | `string[]` | `[]` | Paths to custom plugins — see [development](development.md#adding-a-new-integration-plugin) for the plugin interface |
 | `security.secret_patterns` | `string[]` | Common patterns | Regex patterns for secret filtering |
 | `security.max_file_size_bytes` | `number` | `1048576` | Max file size to index (bytes); files above it are skipped |
-| `security.max_files` | `number` | `10000` | Max files counted by the bounded preflight walk (and index cap); a root above it or the built-in 1 GiB total-bytes cap is quarantined — see [Oversized roots and quarantine](#oversized-roots-and-quarantine) |
+| `security.max_files` | `number` | `10000` | Max files counted by the bounded preflight walk (and index cap); a root above it or above `security.max_total_bytes` is quarantined — see [Oversized roots and quarantine](#oversized-roots-and-quarantine) |
+| `security.max_total_bytes` | `number` | `1073741824` | Max total bytes of indexable files for a root in the bounded preflight walk (default 1 GiB); override per project to allow larger or smaller roots — see [Oversized roots and quarantine](#oversized-roots-and-quarantine) |
 
 ### Framework-specific options
 

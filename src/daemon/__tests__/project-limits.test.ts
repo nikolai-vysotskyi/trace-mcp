@@ -125,13 +125,20 @@ describe('projectLimitConfig', () => {
     const config = {
       ignore: { directories: ['custom-cache'] },
       exclude: ['**/dist/**', '**/generated/**', '**/*.map'],
-      security: { max_files: 42, max_file_size_bytes: 77 },
+      security: { max_files: 42, max_total_bytes: 2_147_483_648, max_file_size_bytes: 77 },
     } as unknown as TraceMcpConfig;
     const cfg = projectLimitConfig(config);
     expect(cfg.ignoredDirs).toContain('custom-cache');
     expect(cfg.ignoredDirs).toContain('generated');
     expect(cfg.ignoredDirs).toContain('node_modules');
     expect(cfg.limits.maxFiles).toBe(42);
+    expect(cfg.limits.maxTotalBytes).toBe(2_147_483_648);
     expect(cfg.maxFileBytes).toBe(77);
+  });
+
+  it('keeps the 1 GiB default when max_total_bytes is unset', () => {
+    const cfg = projectLimitConfig({ security: { max_files: 5 } } as unknown as TraceMcpConfig);
+    expect(cfg.limits.maxTotalBytes).toBe(DEFAULT_MAX_TOTAL_BYTES);
+    expect(cfg.limits.maxTotalBytes).toBe(1024 * 1024 * 1024);
   });
 });

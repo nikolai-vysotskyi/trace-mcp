@@ -28,7 +28,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use trace_index::{walk_repo_report, CancelToken, WalkOptions};
+use trace_index::{walk_repo_report, CancelToken, PathFilter, WalkOptions};
 
 use crate::time::now_ms;
 
@@ -403,6 +403,8 @@ pub struct WatchOptions {
     pub poll_interval_ms: u64,
     pub max_file_bytes: u64,
     pub ignored_dirs: Vec<String>,
+    /// Project include/exclude/ignore filter shared with indexing/preflight.
+    pub filter: Option<Arc<PathFilter>>,
     /// Config `exclude` globs (project-relative).
     pub exclude_globs: Vec<String>,
     /// Config `include` globs; empty means every eligible file.
@@ -425,6 +427,7 @@ impl Default for WatchOptions {
             poll_interval_ms: DEFAULT_POLL_INTERVAL_MS,
             max_file_bytes: walk.max_file_bytes,
             ignored_dirs: walk.ignored_dirs,
+            filter: None,
             exclude_globs: Vec::new(),
             include_globs: Vec::new(),
             descendant_exclude_globs: Vec::new(),
@@ -442,6 +445,11 @@ impl WatchOptions {
     pub fn should_process(&self, rel_posix: &str) -> bool {
         if is_sqlite_sidecar_path(rel_posix) || is_hot_churn_path(rel_posix) {
             return false;
+        }
+        if let Some(filter) = self.filter.as_deref() {
+            if !filter.allows_file(rel_posix) {
+                return false;
+            }
         }
         if self.exclude_globs.iter().any(|g| glob_match(g, rel_posix)) {
             return false;
@@ -759,6 +767,7 @@ fn build_walk_options(opts: &WatchOptions, cancel: Option<&CancelToken>) -> Walk
     WalkOptions {
         ignored_dirs: opts.ignored_dirs.clone(),
         max_file_bytes: opts.max_file_bytes,
+        filter: opts.filter.clone(),
         cancel: cancel.cloned(),
     }
 }

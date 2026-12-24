@@ -290,6 +290,7 @@ export const settings = {
   'schema.security.secret_patterns.label': 'Secret patterns',
   'schema.security.max_file_size.label': 'Max file size (bytes)',
   'schema.security.max_files.label': 'Max files per project',
+  'schema.security.max_total_bytes.label': 'Max total bytes per project',
 
   /* ── Schema: Predictive analysis ───────────────────────────────────── */
   'schema.predictive.cache_ttl.label': 'Cache TTL (minutes)',

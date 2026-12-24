@@ -960,6 +960,14 @@ export const CONFIG_SCHEMA: SectionDef[] = [
         min: 1,
         defaultValue: 10000,
       },
+      {
+        key: 'max_total_bytes',
+        label: 'settings:schema.security.max_total_bytes.label',
+        type: 'number',
+        placeholder: '1073741824',
+        min: 1,
+        defaultValue: 1073741824,
+      },
     ],
   },
   {

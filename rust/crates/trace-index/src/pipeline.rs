@@ -33,13 +33,14 @@ use trace_store::{utf8_to_utf16_offset_map, Store};
 /// `trace_core::FileRow` payload.
 type FileRow = ExistingFileMeta;
 
+use crate::filter::PathFilter;
 use crate::integrations::persist;
 use crate::integrations::resolve::EdgeIndexes;
 use crate::integrations::ProjectIntegrations;
 use crate::resolvers;
 use crate::walk::{
-    cancelled_error, check_cancel, walk_repo_report, CancelToken, WalkOptions, WalkReport,
-    WalkedFile,
+    cancelled_error, check_cancel, check_rooted_match_at_root, walk_repo_report, CancelToken,
+    WalkOptions, WalkReport, WalkedFile,
 };
 
 /// Options for `index_repository`.
@@ -49,6 +50,9 @@ pub struct IndexOptions {
     pub db_path: PathBuf,
     pub ignored_dirs: Vec<String>,
     pub max_file_bytes: u64,
+    /// Project include/exclude/ignore filter (TS `collectFiles` parity).
+    /// `None` keeps the historical unfiltered walk.
+    pub filter: Option<Arc<PathFilter>>,
     /// Re-parse every file even when the content hash is unchanged.
     pub force: bool,
     /// Extraction worker threads. `None` resolves from the environment
@@ -69,6 +73,7 @@ impl IndexOptions {
             db_path: db_path.into(),
             ignored_dirs: defaults.ignored_dirs,
             max_file_bytes: defaults.max_file_bytes,
+            filter: None,
             force: false,
             threads: None,
             cancel: None,
@@ -157,6 +162,7 @@ pub fn index_repository(options: &IndexOptions) -> Result<IndexReport> {
     let walk_options = WalkOptions {
         ignored_dirs: options.ignored_dirs.clone(),
         max_file_bytes: options.max_file_bytes,
+        filter: options.filter.clone(),
         cancel: options.cancel.clone(),
     };
     let WalkReport {
@@ -278,6 +284,7 @@ pub fn index_paths<P: AsRef<str>>(options: &IndexOptions, paths: &[P]) -> Result
     let walk_options = WalkOptions {
         ignored_dirs: options.ignored_dirs.clone(),
         max_file_bytes: options.max_file_bytes,
+        filter: options.filter.clone(),
         cancel: options.cancel.clone(),
     };
     let mut report = new_report(&root, &db_path);
@@ -291,8 +298,22 @@ pub fn index_paths<P: AsRef<str>>(options: &IndexOptions, paths: &[P]) -> Result
 
     let requested_rows = store.get_files_by_paths(&requested)?;
     let mut candidates: Vec<WalkedFile> = Vec::new();
+    let mut deep_fallback_enabled: Option<bool> = None;
     for rel in &requested {
         ensure_not_cancelled(options, &root)?;
+        if let Some(filter) = walk_options.filter.as_deref() {
+            if !filter.allows_file_direct(rel) {
+                let allowed = filter.is_deep_candidate(rel)
+                    && *deep_fallback_enabled
+                        .get_or_insert_with(|| !check_rooted_match_at_root(&root, &walk_options));
+                if !allowed {
+                    if requested_rows.contains_key(rel) && store.delete_file(rel)? {
+                        report.files_removed += 1;
+                    }
+                    continue;
+                }
+            }
+        }
         match resolve_dirty_file(&root, rel, &walk_options) {
             DirtyResolution::Candidate(file) => candidates.push(file),
             DirtyResolution::Excluded => {

@@ -259,6 +259,7 @@ export const settings = {
   'schema.security.secret_patterns.label': '시크릿 패턴',
   'schema.security.max_file_size.label': '최대 파일 크기 (바이트)',
   'schema.security.max_files.label': '프로젝트당 최대 파일 수',
+  'schema.security.max_total_bytes.label': '프로젝트당 최대 총 바이트',
 
   'schema.predictive.cache_ttl.label': '캐시 TTL (분)',
   'schema.predictive.git_since.label': 'git 기록 범위 (일)',
