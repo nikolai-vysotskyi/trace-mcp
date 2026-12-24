@@ -287,6 +287,114 @@ describe('guard: .env protection', () => {
   });
 });
 
+describe('guard: one-shot pack + verify_patch flow', () => {
+  it('pack mode covers its files so later reads are not blocked, without forced register_edit', () => {
+    const { guard, read, trace } = makeGuard({ navigationMin: 0 });
+    const initial = read();
+    assert.equal(initial.action, 'deny');
+    assert.equal(initial.category, 'read');
+    assert.match(initial.message ?? '', /Use trace-mcp for code reading — call get_outline first/);
+
+    const pack = trace('get_task_context', { task: 'add a helper', mode: 'pack' });
+    assert.equal(pack.action, 'allow');
+    assert.equal(pack.consultation, true);
+    assert.equal(pack.traceTool, 'get_task_context');
+    assert.equal(guard.snapshot('s1')?.packActive, true);
+    // Guard does not block reads or try to force register_edit.
+    for (let i = 0; i < 5; i++) {
+      assert.equal(read().action, 'allow', `read ${i + 1} after pack should be allowed`);
+    }
+    assert.doesNotMatch(guard.consumeGuidance('s1').join('\n'), /register_edit/);
+
+    // A new prompt starts a new task and clears pack coverage.
+    guard.onPrompt('s1', 'now change another file');
+    assert.equal(guard.snapshot('s1')?.packActive, false);
+    assert.equal(read().action, 'deny');
+  });
+
+  it('plain get_task_context does not unlock unconsulted reads', () => {
+    const { guard, read, trace } = makeGuard({ navigationMin: 0 });
+    assert.equal(trace('get_task_context', { task: 'add a helper' }).consultation, true);
+    assert.equal(guard.snapshot('s1')?.packActive, false);
+    assert.equal(read().action, 'deny');
+  });
+
+  it('allows verify_patch as a consultation and records its patch files', () => {
+    const { guard, read } = makeGuard({ navigationMin: 0 });
+    assert.equal(read().action, 'deny');
+    const res = guard.beforeTool('s1', 'verify_patch', {
+      pack_id: 'abc123',
+      patch: {
+        files: { 'src/app.ts': 'export const a = 2;\n' },
+        edits: [{ file: 'src/other.ts', old: 'a', new: 'b' }],
+      },
+      apply_on_pass: true,
+    });
+    assert.equal(res.action, 'allow');
+    assert.equal(res.consultation, true);
+    assert.equal(res.traceTool, 'verify_patch');
+    const files = guard.snapshot('s1')?.consultedFiles ?? [];
+    assert.ok(files.includes('src/app.ts'));
+    assert.ok(files.includes('src/other.ts'));
+    // Patched files are consulted, so reads are allowed up to the repeat limit.
+    assert.equal(read().action, 'allow');
+    assert.equal(read().action, 'allow');
+    assert.equal(read().action, 'allow');
+    assert.equal(read().category, 'repeat-read');
+  });
+
+  it('parses pack + verify_patch in Code Mode execute (Promise.allSettled)', () => {
+    const { guard, read } = makeGuard({ navigationMin: 0 });
+    assert.equal(read().action, 'deny');
+    const res = guard.beforeTool('s1', 'execute', {
+      code: `
+        const r = await Promise.allSettled([
+          tools["trace"].get_task_context({ task: "fix bug", mode: "pack" }),
+          tools["trace"].verify_patch({
+            pack_id: "abc",
+            patch: { files: { "src/app.ts": "x" } },
+            apply_on_pass: true,
+          }),
+        ]);
+        return r;
+      `,
+    });
+    assert.equal(res.action, 'allow');
+    assert.equal(res.consultation, true);
+    assert.equal(res.traceTool, 'get_task_context');
+    assert.equal(guard.snapshot('s1')?.packActive, true);
+    assert.ok(guard.snapshot('s1')?.consultedFiles.includes('src/app.ts'));
+    assert.equal(read().action, 'allow');
+  });
+
+  it('parses pack + verify_patch nested in batch under execute', () => {
+    const { guard, read } = makeGuard({ navigationMin: 0 });
+    assert.equal(read().action, 'deny');
+    const res = guard.beforeTool('s1', 'execute', {
+      code: 'return await tools["trace"].batch({ calls: [{ tool: "get_task_context", args: { task: "x", mode: "pack" } }] });',
+    });
+    assert.equal(res.consultation, true);
+    // batch itself is the outer tool, but the nested pack activates coverage.
+    assert.equal(guard.snapshot('s1')?.packActive, true);
+    assert.equal(read().action, 'allow');
+  });
+
+  it('.env stays blocked after a pack and heredoc writes are not flagged', () => {
+    const { guard, read, trace } = makeGuard({ navigationMin: 0 });
+    trace('get_task_context', { task: 'add a helper', mode: 'pack' });
+    const env = read('s1', { filePath: path.join(ROOT, '.env') });
+    assert.equal(env.action, 'deny');
+    assert.equal(env.category, 'env');
+    assert.match(env.message ?? '', /get_env_vars/);
+    assert.equal(
+      guard.beforeTool('s1', 'bash', {
+        command: "cat > src/app.ts <<'EOF'\nconst x = 1;\nEOF",
+      }).action,
+      'allow',
+    );
+  });
+});
+
 describe('guard: modes, auto-degrade and guidance', () => {
   it('advisory mode never denies but queues guidance', () => {
     const { guard } = makeGuard({ mode: 'advisory', navigationMin: 0 });

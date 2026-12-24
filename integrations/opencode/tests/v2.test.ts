@@ -122,11 +122,20 @@ describe('v2 plugin: hook registration and prompt/context hooks', () => {
     h.hooks['session:context'](event);
     const text = event.system.map((p: any) => p.text).join('\n');
     assert.equal(event.system[0].type, 'text');
-    assert.match(text, /trace-mcp is connected/);
-    assert.match(text, /start with get_task_context/);
-    assert.match(text, /get_project_map.*only if empty/);
-    assert.match(text, /tools\["trace"\]/);
+    assert.match(text, /trace-mcp connected/);
+    assert.match(text, /get_task_context/);
+    assert.match(text, /mode:"pack"/);
+    assert.match(text, /verify_patch/);
+    assert.match(text, /no project_map\/outline\/search\/read\/grep\/shell first/);
+    assert.match(text, /tools\.trace\./);
     assert.doesNotMatch(text, /trace_get_project_map/);
+    // The queued first-prompt hint is consumed once.
+    const event2 = { sessionID: 's1', system: [] as any[] };
+    h.hooks['session:context'](event2);
+    assert.doesNotMatch(
+      event2.system.map((p: any) => p.text).join('\n'),
+      /no project_map\/outline\/search\/read\/grep\/shell first/,
+    );
   });
 
   it('relationship prompts inject relationship guidance into the system array', async () => {
@@ -252,6 +261,8 @@ describe('v2 plugin: compaction and events', () => {
     const text = event.system.map((p: any) => p.text).join('\n');
     assert.match(text, /trace-mcp was used/);
     assert.match(text, /get_task_context.*first/);
+    assert.match(text, /mode: "pack"/);
+    assert.match(text, /verify_patch/);
     assert.match(text, /v2 snapshot body/);
     assert.equal(event.system[0].type, 'text');
   });
@@ -274,6 +285,7 @@ describe('v2 plugin: compaction and events', () => {
     h.hooks['session:context'](ctxEvent);
     assert.match(ctxEvent.system.map((p: any) => p.text).join('\n'), /compacted|compaction/i);
     assert.match(ctxEvent.system.map((p: any) => p.text).join('\n'), /get_task_context/);
+    assert.match(ctxEvent.system.map((p: any) => p.text).join('\n'), /verify_patch/);
 
     h.emit({ type: 'session.deleted', data: { sessionID: 's1' } });
     await new Promise((r) => setTimeout(r, 10));

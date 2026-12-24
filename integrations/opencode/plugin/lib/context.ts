@@ -13,15 +13,15 @@ export type HintAdapter = 'v1' | 'v2';
 
 /** Compact system-level routing reminder for v2 Code Mode (~75 tokens). */
 export const ROUTING_HINT =
-  'trace-mcp is connected (MCP `trace`). In Code Mode call tools["trace"].get_task_context with the user task text first for code-change/understand tasks, then get_outline / search as needed inside `execute`. Native read/grep/glob: non-code or targeted pre-edit slices only. Never read .env — use get_env_vars.';
+  'trace-mcp connected (MCP `trace`). In execute, code changes: FIRST tools.trace.get_task_context({task, mode:"pack"}), then ONE tools.trace.verify_patch({pack_id, patch, apply_on_pass:true}); fix reported failures only, max pack.maxAttempts, no register_edit. Explain: pack mode. Never read .env — use get_env_vars.';
 
 /** Compact system-level routing reminder for v1 flat trace_ tools. */
 export const ROUTING_HINT_V1 =
-  'trace-mcp is connected (MCP `trace`). Call trace_get_task_context with the user task text first for code-change/understand tasks, then trace_get_outline / trace_search as needed. Native read/grep/glob: non-code or targeted pre-edit slices only. Never read .env — use trace_get_env_vars.';
+  'trace-mcp connected (MCP `trace`). Code changes: FIRST trace_get_task_context({task, mode:"pack"}), then ONE trace_verify_patch({pack_id, patch, apply_on_pass:true}); fix reported failures only, max pack.maxAttempts, no register_edit. Explain: pack mode. Never read .env — use trace_get_env_vars.';
 
 const FIRST_PROMPT_BASE: Record<HintAdapter, string> = {
-  v2: '[trace-mcp] For code tasks start with get_task_context (task: user task text); then get_outline / get_symbol / search / find_usages as needed; get_project_map (summary_only=true) only if empty. In Code Mode call these inside execute as tools["trace"].<tool>(args). Native read/grep/glob only for non-code or targeted pre-edit slices.',
-  v1: '[trace-mcp] For code tasks start with trace_get_task_context (task: user task text); then trace_get_outline / trace_get_symbol / trace_search / trace_find_usages as needed; trace_get_project_map (summary_only=true) only if empty. Native read/grep/glob only for non-code or targeted pre-edit slices.',
+  v2: '[trace-mcp] Code changes: FIRST call get_task_context({task: user text, mode:"pack"}), then write the complete patch in ONE verify_patch({pack_id, patch, apply_on_pass:true}) call; no project_map/outline/search/read/grep/shell first, no register_edit; retry only reported failures. In execute use tools.trace.<tool>(args).',
+  v1: '[trace-mcp] Code changes: FIRST trace_get_task_context({task: user text, mode:"pack"}), then write the complete patch in ONE trace_verify_patch({pack_id, patch, apply_on_pass:true}) call; no project_map/outline/search/read/grep/shell first, no register_edit; retry only reported failures.',
 };
 
 const RELATIONSHIP_FIRST_SUFFIX: Record<HintAdapter, string> = {
@@ -40,11 +40,11 @@ export function buildFirstPromptHint(prompt: string, adapter: HintAdapter = 'v2'
 
 /** Relationship-question specific nudge, used when the prompt is reclassified. */
 export const RELATIONSHIP_HINT =
-  '[trace-mcp] Relationship question — call find_usages, get_call_graph, get_change_impact or get_tests_for; do not read/grep files.';
+  '[trace-mcp] Relationship: find_usages, get_call_graph, get_change_impact, get_tests_for or get_task_context(pack); no read/grep.';
 
 /** Relationship-question nudge for v1 flat trace_ tools. */
 export const RELATIONSHIP_HINT_V1 =
-  '[trace-mcp] Relationship question — use trace_find_usages, trace_get_call_graph, trace_get_change_impact, trace_get_tests_for; no read/grep.';
+  '[trace-mcp] Relationship: trace_find_usages, trace_get_call_graph, trace_get_change_impact, trace_get_tests_for; no read/grep.';
 
 const SNAPSHOT_MAX_AGE_MS = 10 * 60 * 1000;
 const SNAPSHOT_MAX_CHARS = 6000;
@@ -149,7 +149,7 @@ export function buildCompactionContext(opts: CompactionContextOptions): string[]
       '- findings from trace-mcp tools (symbols, files, call paths, impact analysis, decisions);',
       '- files already consulted via get_outline/get_symbol and files edited;',
       '- any trace_state goal/plan/dead ends (trace_state_get recovers them).',
-      'After compaction, do NOT restart exploration with native Read/Grep: call get_task_context (task: current task) first, or get_project_map (summary_only=true) only if needed, and keep routing code exploration through trace-mcp.',
+      'After compaction, do NOT restart exploration with native Read/Grep: call get_task_context (task: current task, mode: "pack") first for code changes and send the patch via verify_patch, or get_project_map (summary_only=true) only if needed, and keep routing code exploration through trace-mcp.',
     ].join('\n'),
   ];
 

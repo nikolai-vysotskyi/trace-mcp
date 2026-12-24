@@ -1,69 +1,43 @@
 ---
 name: trace-mcp
-description: Use trace-mcp tools for code navigation, impact analysis, and framework-aware queries instead of native read/grep/glob. Activate whenever exploring, understanding, or modifying a codebase indexed by trace-mcp (MCP server `trace`).
+description: Code navigation, impact, and one-shot delegated edits via trace-mcp instead of native read/grep/glob (MCP server `trace`).
 ---
 
-# trace-mcp — Code Intelligence Routing (OpenCode)
+# trace-mcp — OpenCode
 
-## When to Use
+## Default one-shot flow (code changes)
 
-Use for finding symbols/routes/components, understanding files/features before editing, impact ("what breaks"), call/data/request flows, and architecture/dead-code/test/security audits.
+1. FIRST `get_task_context({ "task": "<user task text>", "mode": "pack" })`. Never start with project_map/outline/search/get_symbol/read/grep/shell.
+2. Read the pack (`packId`, allowed `files` with content, `checks`, `maxAttempts`, `patchContract`). Next response: complete change in ONE `verify_patch({ "pack_id": "<packId>", "patch": { "files": {"path":"full content"}, "edits": [{"file","old","new"}] }, "apply_on_pass": true })` call.
+3. `ok:false`: fix only reported check failures, retry `verify_patch` (max `pack.maxAttempts`, default 3). `error` (validation/stale): fix patch. Fetch a file/symbol only if `truncated:true` or error says missing file.
+4. End with a brief summary. Do NOT edit incrementally, run tests/lint in shell, call `register_edit`, or re-read after a passing apply.
 
-**Do not use** native `read`/`grep`/`glob` or shell `ls`/`find`/`cat`/`head`/`tail` for source code. Native tools are allowed for non-code files (`.md`, `.json`, `.yaml`, config) or a targeted pre-edit slice (`read` with `offset`/`limit`).
+**Comprehension:** call pack mode and answer from it; `search`/`get_symbol` only if needed. No verify.
+**Greenfield/empty repo:** pack proposes allowed files (default `index.html`/`style.css`/`app.js`); write all in one `verify_patch`.
+**Fallback (no `verify_patch`):** `get_task_context` -> `get_outline` -> `get_symbol`/`search`; `batch` for parallel calls; `get_project_map` (`summary_only:true`) only if empty; `register_edit` optional only if querying the index again (watcher auto-reindexes).
 
-## Start of Session
+## Code Mode / tools
 
-For code-change/understand tasks, start with `get_task_context` (`task: "<user task text>"`) — relevant code in one call. `get_project_map` (`summary_only: true`) is only optional orientation or fallback when it returns nothing.
-
-## Decision Matrix
+Inside `execute`: `tools.trace.get_task_context({ "task": "...", "mode": "pack" })` and `tools.trace.verify_patch({ ... })` (generic `tools.trace.<tool>(args)`). v1 flat: `trace_get_task_context`, `trace_verify_patch`, `trace_get_outline`, `trace_search`. `Promise.allSettled([...])` is fine.
 
 | Task | Tool | Instead of |
 |---|---|---|
-| Find a symbol | `search` | `grep` |
-| Understand a file | `get_outline` | `read` (full file) |
-| Read one symbol | `get_symbol` | `read` (full file) |
-| Multiple symbols + imports | `get_context_bundle` | chained `get_symbol` |
-| What breaks if I change X | `get_change_impact` | guessing |
-| Who calls this / what it calls | `get_call_graph` | `grep` |
-| All usages | `find_usages` | `grep` |
-| Implementations | `get_implementations` | `grep` / `ls` |
-| Tests for a symbol/file | `get_tests_for` | `glob` + `grep` |
-| Project overview | `get_project_map` | shell `ls`/`find` |
-| Context for a task | `get_task_context` / `get_feature_context` | reading many files |
-| HTTP request flow | `get_request_flow` | reading routes |
-| DB model relationships | `get_model_context` | reading models/migrations |
-| Component tree | `get_component_tree` | reading component files |
-| Circular dependencies | `get_circular_imports` | manual tracing |
-| Dead code / unused exports | `get_dead_code` (`mode: "exports_only"`) | `grep` |
-| Complexity / hotspots | `get_complexity_report` / `get_risk_hotspots` | guessing |
+| Find symbol | `search` | `grep` |
+| File structure / symbol | `get_outline` / `get_symbol` | `read` |
+| Symbols + imports | `get_context_bundle` | chained `get_symbol` |
+| Callers / what calls | `get_call_graph` | `grep` |
+| What breaks | `get_change_impact` | guessing |
+| Usages / implementations | `find_usages` / `get_implementations` | `grep`/`ls` |
+| Tests / project map | `get_tests_for` / `get_project_map` (`summary_only`) | `glob`+`grep`/`ls` |
+| Flows / models / components | `get_request_flow` / `get_model_context` / `get_component_tree` | reading files |
+| Dead code / cycles | `get_dead_code` / `get_circular_imports` | `grep`/tracing |
 | Env keys only | `get_env_vars` | `cat .env` |
 
-In Code Mode call tools inside `execute`: `tools["trace"].get_outline({ path: "src/app.ts" })`.
+## Rules
 
-## Token-Efficiency Rules
-
-1. Batch independent calls with `batch({ calls: [{ tool: "get_outline", args: { path: "src/a.ts" } }, ...] })`.
-2. Never read the same file twice; `get_outline` once, then `get_symbol`.
-3. Prefer `get_context_bundle` over chained `get_symbol`.
-4. Read-before-edit: `get_outline` for line ranges, then `read` only that range.
-5. Do not delegate code exploration to subagents; use trace-mcp in the main conversation.
-
-## Environment Variables
-
-`get_env_vars` returns keys/types only, never values. Filter with `{ "pattern": "DB_" }`; redacted view with `{ "file": ".env", "redacted": true }`. Never read `.env` directly, dump `process.env`, or run a module to print it.
-
-## After Editing
-
-`register_edit` is optional: call it only if you will query the index again this session, prefer one batched call for multiple files; the daemon/watcher reindexes edits automatically when available. Review `_duplication_warnings`; do not re-read the file to verify.
-
-## Before Creating Symbols
-
-`check_duplication` with `{ name, kind }`.
-
-## Health Checks (Once per Session)
-
-`audit_config`, `self_audit`, `get_tech_debt`, `get_optimization_report`.
-
-## Related Skills
-
-`trace-mcp-refactoring`, `trace-mcp-codemod`, `trace-mcp-pre-commit`.
+- Native `read`/`grep`/`glob`/`list`/shell only for non-code files (`.md`,`.json`,`.yaml`, config) or targeted pre-edit slices (`offset`/`limit`). Never read `.env` directly, dump `process.env`, or run a module to print it; use `get_env_vars` (keys only; filter `{ "pattern": "DB_" }`).
+- Do not read files twice; `get_outline` then `get_symbol`; prefer `get_context_bundle`; `batch` independent calls.
+- Do not delegate code exploration to subagents; keep it in the main conversation.
+- Before new symbols `check_duplication` (`{name, kind}`).
+- Once per session: `audit_config`, `self_audit`, `get_tech_debt`, `get_optimization_report`.
+- Related: `trace-mcp-refactoring`, `trace-mcp-codemod`, `trace-mcp-pre-commit`.
