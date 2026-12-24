@@ -1,7 +1,7 @@
 ---
 title: "OpenCode + trace-mcp: Plugin, MCP Setup and Tool Routing"
-description: "Install trace-mcp in OpenCode (v1 and v2): auto-registered MCP server with the minimal preset, native read/grep guard hooks, routing skill and compaction guidance."
-updated: 2026-12-23
+description: "Install trace-mcp in OpenCode (v1 and v2): auto-registered MCP server with the minimal preset, native read/grep guard hooks, one-shot pack/verify_patch flow, routing skill and compaction guidance."
+updated: 2026-12-24
 noindex: true
 ---
 
@@ -13,6 +13,9 @@ A real OpenCode integration in [`integrations/opencode/`](https://github.com/nik
   (`trace-mcp serve --preset minimal`) — no manual config editing.
 - **Routes code exploration to trace tools** through an instructions file, a
   `trace-mcp` skill, and two commands (`trace-context`, `trace-impact`).
+- **Defaults code changes to a one-shot delegated flow** — one
+  `get_task_context(mode:"pack")` call, one complete patch via `verify_patch`
+  with isolated checks, and apply on pass (no exploratory read/edit loops).
 - **Guards native `read` / `grep` / `glob` / `list` / `bash` exploration** with
   OpenCode plugin hooks: a short navigation streak (default 3 attempts in
   5 minutes) or an immediate relationship question resolves to a block whose
@@ -122,7 +125,37 @@ The v2 entry omits `codemode`, so OpenCode 2.x uses **Code Mode**: one
 `tools["trace"].<tool>(args)` inside `execute` (for example
 `tools["trace"].get_outline({ path: "src/app.ts" })`). Re-running the installer
 removes an old `codemode: false`; the guard recognises trace calls in `execute`
-scripts and recursively inside `batch({ calls: [...] })`.
+scripts and recursively inside `batch({ calls: [...] })` and
+`Promise.allSettled([...])`.
+
+## One-shot delegated task flow
+
+The instructions, skill and command assets teach this default for
+implementation / code-change tasks:
+
+1. **FIRST call** `get_task_context` with `mode: "pack"` and the user task text.
+   The pack returns `packId`, allowed files with full content (`status: "new"`
+   entries are empty), `checks`, `maxAttempts`, and `patchContract`. Do not
+   call project_map/outline/search/read/grep/shell first.
+2. In the next response, write the **complete** change in one `verify_patch`
+   call: `patch.files` maps path to full new content, `patch.edits` is an array
+   of `{ file, old, new }` exact unique replacements, with
+   `apply_on_pass: true`.
+3. `verify_patch` applies the patch in an isolated copy, runs detected/configured
+   checks, and returns compact `ok`/`checks`/`error`/`next`; it writes the real
+   workspace only when checks pass.
+4. On `ok:false` (check failure), fix only the reported failures and retry
+   `verify_patch`, up to `pack.maxAttempts` (default 3). Only a pack with
+   `truncated: true`, or an error naming a missing file, permits fetching that
+   specific file/symbol. Finish with a brief summary (no incremental edits,
+   shell tests/lint, or `register_edit`).
+
+Comprehension/explain tasks call `get_task_context(mode:"pack")` and answer
+from the pack without `verify_patch`; greenfield/empty repos get proposed files
+(`index.html`, `style.css`, `app.js` by default) written in one patch.
+**Fallback:** when `verify_patch` is unavailable on an older server, the assets
+use normal trace routing (`get_task_context` -> `get_outline` -> `get_symbol` /
+`search`, `batch` for parallel calls, optional `register_edit`).
 
 ## Plugin behavior
 
@@ -141,12 +174,16 @@ hooks) and `setup(context)` (OpenCode 2.x `context.tool.hook`,
 | Compaction guidance + live snapshot | `experimental.session.compacting` | `session.hook('compaction')` |
 | Session cleanup / post-compaction reminder | `event` | `event.subscribe(...)` |
 
-Trace tools record a consultation (and consulted files). Native
-`read`/`grep`/`glob`/`list`/`bash` stay allowed for non-code files, targeted
-reads (`offset`/`limit`), out-of-repo paths, and builds/tests/git status.
-Code exploration passes a short streak, then is blocked with a message naming
-the trace tool to call. `.env` access is always blocked. After repeated denials
-with no consultation the guard auto-degrades for 5 minutes.
+Trace tools record a consultation (and consulted files). `get_task_context` in
+pack mode and `verify_patch` are approved consultations; a pack covers its
+files so follow-up reads are not blocked, and the guard never forces
+`register_edit`. Native `read`/`grep`/`glob`/`list`/`bash` stay allowed for
+non-code files, targeted reads (`offset`/`limit`), out-of-repo paths, and
+builds/tests/git status (heredoc bodies are ignored when classifying shell
+commands). Code exploration passes a short streak, then is blocked with a
+message naming the trace tool to call. `.env` access is always blocked,
+including after a pack. After repeated denials with no consultation the guard
+auto-degrades for 5 minutes.
 
 ### Guard modes and environment variables
 
@@ -168,7 +205,7 @@ Plugin options can be passed in the v2 `plugins` object (`options`) or the v1
 ## Verified evidence
 
 Measured on 2026-12-23 with `opencode v2.6.7` and `trace-mcp 3.48.1` in a
-throwaway HOME on a random port:
+throwaway HOME on a random port (unit suite count re-run 2026-12-24):
 
 - `opencode debug config --standalone` reads the installed
   `opencode.json` (`mcp.servers.trace`, `plugins`, `skills`, `instructions`).
@@ -181,8 +218,9 @@ throwaway HOME on a random port:
 - `GET /api/command` lists `trace-context` and `trace-impact`.
 - `GET /api/mcp/resource` lists trace-mcp resources (`project-communities`,
   `project-dead-code`, `project-god-nodes`, ...).
-- Unit suite: **92 tests pass, 0 fail** via `node --test tests/*.test.ts`
-  (7 files: policy, guard, config, context, plugin/v1, v2, installer).
+- Unit suite: **122 tests pass, 0 fail** via `node --test tests/*.test.ts`
+  (8 files: policy, guard, config, context, prompt-assets, plugin/v1, v2,
+  installer).
 
 ## Known gaps and notes
 

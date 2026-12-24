@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  bareTraceToolName,
   canonicalMarkerKey,
   classifyBash,
   extractCodeModeTraceCalls,
@@ -104,6 +105,8 @@ interface SessionState {
   forceRouting: boolean;
   consultedAt: number | null;
   consultedFiles: Set<string>;
+  /** True after a get_task_context(mode:"pack") call: the pack covers its files. */
+  packActive: boolean;
   deniedAt: number[];
   autoDegradeUntil: number;
   readCounts: Map<string, ReadRecord>;
@@ -118,6 +121,7 @@ function freshSession(): SessionState {
     forceRouting: false,
     consultedAt: null,
     consultedFiles: new Set(),
+    packActive: false,
     deniedAt: [],
     autoDegradeUntil: 0,
     readCounts: new Map(),
@@ -349,6 +353,49 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
   // Narrow alias kept so future per-session overrides can be added cleanly.
   type SessionInternal = SessionState;
 
+  const isPackContextCall = (tool: string, args: Record<string, unknown>, depth = 0): boolean => {
+    const bare = bareTraceToolName(tool);
+    if (bare === 'get_task_context') {
+      const mode = args?.mode;
+      return typeof mode === 'string' && mode.trim().toLowerCase() === 'pack';
+    }
+    if (bare === 'batch' && depth < 5 && Array.isArray(args?.calls)) {
+      for (const entry of args.calls) {
+        if (!entry || typeof entry !== 'object') continue;
+        const call = entry as Record<string, unknown>;
+        const nestedTool =
+          typeof call.tool === 'string'
+            ? call.tool
+            : typeof call.name === 'string'
+              ? call.name
+              : '';
+        if (!nestedTool) continue;
+        const nestedArgs =
+          call.args && typeof call.args === 'object' && !Array.isArray(call.args)
+            ? (call.args as Record<string, unknown>)
+            : {};
+        if (isPackContextCall(nestedTool, nestedArgs, depth + 1)) return true;
+      }
+    }
+    return false;
+  };
+
+  const noteTraceConsultation = (
+    s: SessionState,
+    tool: string,
+    args: Record<string, unknown>,
+    t: number,
+  ) => {
+    s.consultedAt = t;
+    s.deniedAt = [];
+    // A trace tool call re-arms the guard after auto-degrade.
+    s.autoDegradeUntil = 0;
+    if (isPackContextCall(tool, args)) s.packActive = true;
+    for (const f of extractConsultedFiles(tool, args ?? {})) {
+      s.consultedFiles.add(f);
+    }
+  };
+
   return {
     options,
     root,
@@ -358,12 +405,13 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
       const text =
         typeof promptOrParts === 'string' ? promptOrParts : extractPromptText(promptOrParts);
       s.navAttempts = [];
+      s.packActive = false;
       s.forceRouting = looksLikeRelationshipQuestion(text);
       if (s.forceRouting) {
         s.pendingGuidance.push(
           '[trace-mcp] Relationship question detected — route directly through trace tools: ' +
             'find_usages / get_call_graph / get_change_impact / get_tests_for instead of reading or grepping files. ' +
-            'Start with `get_task_context` (task: user prompt); `get_project_map` (summary_only=true) is optional orientation.',
+            'For context start with `get_task_context` (task: user prompt, mode: "pack"); `get_project_map` (summary_only=true) is optional only if needed.',
         );
       }
       return { relationship: s.forceRouting };
@@ -380,13 +428,7 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
 
       const trace = matchTraceTool(norm, options.serverNames);
       if (trace.matched) {
-        s.consultedAt = t;
-        s.deniedAt = [];
-        // A trace tool call re-arms the guard after auto-degrade.
-        s.autoDegradeUntil = 0;
-        for (const f of extractConsultedFiles(trace.bare ?? norm, args ?? {})) {
-          s.consultedFiles.add(f);
-        }
+        noteTraceConsultation(s, trace.bare ?? norm, args ?? {}, t);
         return {
           action: 'allow',
           traceTool: trace.bare ?? norm,
@@ -401,13 +443,8 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
         const code = argString(args ?? {}, 'code');
         const calls = code ? extractCodeModeTraceCalls(code, options.serverNames) : [];
         if (calls.length > 0) {
-          s.consultedAt = t;
-          s.deniedAt = [];
-          s.autoDegradeUntil = 0;
           for (const call of calls) {
-            for (const f of extractConsultedFiles(call.tool, call.args)) {
-              s.consultedFiles.add(f);
-            }
+            noteTraceConsultation(s, call.tool, call.args, t);
           }
           return {
             action: 'allow',
@@ -497,6 +534,7 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
         forceRouting: s.forceRouting,
         consultedAt: s.consultedAt,
         consultedFiles: [...s.consultedFiles],
+        packActive: s.packActive,
         autoDegradeUntil: s.autoDegradeUntil,
         guardedCalls: s.guardedCalls,
         stateHintEmitted: s.stateHintEmitted,
@@ -534,6 +572,10 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
     if (!isCodePath(filePath)) return { action: 'allow' };
     if (EXCLUDED_PATH_RE.test(filePath)) return { action: 'allow' };
     if (inAutoDegrade(s, t)) return { action: 'allow', category: 'auto-degrade' };
+
+    // A pack covers its allowed files: follow-up reads are never blocked by
+    // the consultation gate (and no register_edit is required).
+    if (s.packActive) return { action: 'allow' };
 
     const consulted = consultedFile(s, filePath);
     if (consulted) {

@@ -1,10 +1,9 @@
 ---
 description: Load focused trace-mcp task context before starting work
 ---
-Use trace-mcp to gather focused context for: $ARGUMENTS
+Use trace-mcp for: $ARGUMENTS
 
-1. If you have not oriented yet, call `trace_get_project_map` with `{ "summary_only": true }`.
-2. Call `trace_get_task_context` with `{ "task": "$ARGUMENTS" }`.
-3. Call `trace_get_feature_context` with `{ "description": "$ARGUMENTS" }` if the task spans a feature.
-
-Summarize the relevant files, symbols, and risks. Do not use native read/grep/glob for source exploration; follow up with `trace_get_symbol` / `trace_get_outline` only where needed.
+1. FIRST call `trace_get_task_context` with `{ "task": "$ARGUMENTS", "mode": "pack" }` (v2 Code Mode: `tools["trace"].get_task_context(...)` inside `execute`).
+2. For code changes, write the complete change in ONE `trace_verify_patch` call: `{ "pack_id": "<packId>", "patch": { "files": { "path": "full content" }, "edits": [{ "file": "path", "old": "unique", "new": "replacement" }] }, "apply_on_pass": true }`. Fix only reported failures and retry (max `pack.maxAttempts`, default 3). Do not edit incrementally, run tests/lint in shell, call `register_edit`, or start with project_map/outline/search/read/grep/shell. Fetch a file/symbol only if `truncated:true` or the error says a file is missing.
+3. For comprehension tasks, answer from the pack; use `trace_search` / `trace_get_symbol` only if needed.
+4. Finish with a brief summary. Never read `.env` — use `trace_get_env_vars`.

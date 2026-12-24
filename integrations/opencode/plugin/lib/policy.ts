@@ -223,6 +223,7 @@ export const TRACE_TOOL_NAMES = new Set([
   'trace_state_checkpoint',
   'trace_state_list',
   'trace_state_rollback',
+  'verify_patch',
 ]);
 
 export function normalizeToolName(name: string): string {
@@ -415,6 +416,32 @@ export function extractConsultedFiles(
       add(safeArgs.file_path);
       add(safeArgs.path);
       break;
+    case 'get_task_context': {
+      // Pack mode may pass an explicit `files` allowlist; task-free context
+      // still accepts path/file paths like any other tool.
+      const files = safeArgs.files;
+      if (Array.isArray(files)) for (const f of files) add(f);
+      add(safeArgs.path);
+      add(safeArgs.file_path);
+      break;
+    }
+    case 'verify_patch': {
+      // Patch files and edit targets are consulted/covered by the call.
+      const patch = safeArgs.patch;
+      if (patch && typeof patch === 'object' && !Array.isArray(patch)) {
+        const p = patch as Record<string, unknown>;
+        const written = p.files;
+        if (written && typeof written === 'object' && !Array.isArray(written)) {
+          for (const f of Object.keys(written as Record<string, unknown>)) add(f);
+        }
+        if (Array.isArray(p.edits)) {
+          for (const e of p.edits) {
+            if (e && typeof e === 'object') add((e as Record<string, unknown>).file);
+          }
+        }
+      }
+      break;
+    }
     default:
       add(safeArgs.path);
       add(safeArgs.file_path);
@@ -821,11 +848,43 @@ export interface BashClassification {
 }
 
 /**
+ * Drop heredoc bodies, keeping the command line(s). Pasted code/text inside a
+ * heredoc is not a shell exploration command.
+ */
+export function stripHeredocBodies(command: string): string {
+  const text = String(command ?? '');
+  if (!text.includes('<<')) return text;
+  const lines = text.split(/\r?\n/);
+  const kept: string[] = [];
+  let delimiter: string | null = null;
+  let stripTabs = false;
+  for (const line of lines) {
+    if (delimiter !== null) {
+      const candidate = stripTabs ? line.replace(/^\t+/, '') : line;
+      if (candidate === delimiter) delimiter = null;
+      continue;
+    }
+    kept.push(line);
+    const m = /<<(-?)\s*(?:'([^']+)'|"([^"]+)"|\\?([A-Za-z_][\w.-]*))/.exec(line);
+    if (m && !line.includes('<<<')) {
+      delimiter = m[2] ?? m[3] ?? m[4] ?? null;
+      stripTabs = m[1] === '-';
+    }
+  }
+  return kept.join('\n');
+}
+
+/** Remove output redirects (`> file`) so write targets are not read as input. */
+function stripOutputRedirects(command: string): string {
+  return command.replace(/(^|[^<0-9])>>?\s*(?:"[^"]*"|'[^']*'|[^\s|;&]+)/g, '$1 ');
+}
+
+/**
  * Classify a shell command. Only code-exploration shapes are flagged; builds,
  * tests, git status and system commands stay allowed.
  */
 export function classifyBash(command: string): BashClassification {
-  const cmd = String(command ?? '');
+  const cmd = stripHeredocBodies(String(command ?? ''));
   if (!cmd.trim()) return { violation: null, files: [] };
 
   if (splitShellTokens(cmd).some((tok) => isSensitiveEnvToken(tok))) {
@@ -865,13 +924,14 @@ export function classifyBash(command: string): BashClassification {
     return { violation: 'ls-find', reason: 'lists source directories via ls/find', files: [] };
   }
   if (SAFE_BASH_RE.test(cmd)) return { violation: null, files: [] };
+  const readView = stripOutputRedirects(cmd);
   if (
     /(^|[ |;&]|xargs +)(grep|rg|find|cat|head|tail|less|more|awk|sed|bat|view|subl|code)( |$)/.test(
       cmd,
     ) &&
     !EXCLUDE_DIR_RE.test(cmd) &&
     !SAFE_ROOT_RE.test(cmd) &&
-    (CODE_EXT_ANYWHERE_RE.test(cmd) || SOURCE_DIR_RE.test(cmd))
+    (CODE_EXT_ANYWHERE_RE.test(readView) || SOURCE_DIR_RE.test(readView))
   ) {
     return {
       violation: 'grep-cat',

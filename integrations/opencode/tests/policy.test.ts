@@ -28,6 +28,9 @@ describe('matchTraceTool', () => {
       'trace-mcp_search',
       'trace-mcp:get_symbol',
       'mcp__trace__find_usages',
+      'verify_patch',
+      'trace_verify_patch',
+      'trace-mcp:verify_patch',
       'TRACE_GET_OUTLINE',
     ]) {
       const res = matchTraceTool(name);
@@ -184,6 +187,22 @@ describe('classifyBash', () => {
     assert.equal(mentionsSensitiveEnv('**/.env.example'), false);
     assert.equal(mentionsSensitiveEnv('*.ts'), false);
   });
+
+  it('does not flag heredoc bodies or code-file write targets', () => {
+    for (const cmd of [
+      "cat > src/app.ts <<'EOF'\nconst x = 1;\nEOF",
+      "cat <<'EOF'\nconst a = 1;\nEOF",
+      "cat > notes.md <<'EOF'\ngrep -rn foo src/\nEOF",
+      "node <<'EOF'\nconsole.log('hi')\nEOF",
+      "cat <<-'EOF'\n\tsrc/app.ts\n\tEOF",
+    ]) {
+      assert.equal(classifyBash(cmd).violation, null, `${cmd} should be allowed`);
+    }
+    // Command line reads are still flagged; .env on the command line still blocks.
+    assert.equal(classifyBash("cat src/app.ts <<'EOF'\nbody\nEOF").violation, 'grep-cat');
+    assert.equal(classifyBash("grep -rn foo src <<'EOF'\nbody\nEOF").violation, 'grep-cat');
+    assert.equal(classifyBash("cat .env <<'EOF'\nbody\nEOF").violation, 'env');
+  });
 });
 
 describe('extractConsultedFiles', () => {
@@ -199,6 +218,20 @@ describe('extractConsultedFiles', () => {
     assert.deepEqual(extractConsultedFiles('register_edit', { file_path: 'src/a.ts' }), [
       'src/a.ts',
     ]);
+    assert.deepEqual(
+      extractConsultedFiles('get_task_context', { mode: 'pack', files: ['src/a.ts', 'app.js'] }),
+      ['src/a.ts', 'app.js'],
+    );
+    assert.deepEqual(
+      extractConsultedFiles('verify_patch', {
+        pack_id: 'abc',
+        patch: {
+          files: { 'app.js': 'x' },
+          edits: [{ file: 'src/a.ts', old: 'a', new: 'b' }],
+        },
+      }),
+      ['app.js', 'src/a.ts'],
+    );
   });
 
   it('recurses into batch calls and resolves server-prefixed tool names', () => {
@@ -279,6 +312,56 @@ describe('extractCodeModeTraceCalls', () => {
     );
     assert.deepEqual(extractCodeModeTraceCalls('return await tools["trace"].get_project_map()'), [
       { tool: 'get_project_map', args: {} },
+    ]);
+  });
+
+  it('parses one-shot pack + verify_patch calls including Promise.allSettled', () => {
+    const code = `
+      const [ctx, verified] = await Promise.allSettled([
+        tools["trace"].get_task_context({ task: "fix bug", mode: "pack" }),
+        tools["trace"].verify_patch({
+          pack_id: pack.packId,
+          patch: { files: { "app.js": "x" }, edits: [{ file: "src/a.ts", old: "a", new: "b" }] },
+          apply_on_pass: true,
+        }),
+      ]);
+      return { ctx, verified };
+    `;
+    const calls = extractCodeModeTraceCalls(code);
+    assert.equal(calls.length, 2);
+    assert.deepEqual(calls[0], {
+      tool: 'get_task_context',
+      args: { task: 'fix bug', mode: 'pack' },
+    });
+    assert.deepEqual(calls[1], {
+      tool: 'verify_patch',
+      args: {
+        patch: {
+          files: { 'app.js': 'x' },
+          edits: [{ file: 'src/a.ts', old: 'a', new: 'b' }],
+        },
+        apply_on_pass: true,
+      },
+    });
+  });
+
+  it('parses pack + verify_patch nested inside a batch call', () => {
+    const calls = extractCodeModeTraceCalls(`
+      return await tools["trace"].batch({
+        calls: [
+          { tool: "get_task_context", args: { task: "x", mode: "pack" } },
+          { tool: "verify_patch", args: { pack_id: "p", patch: { files: { "app.js": "x" } }, apply_on_pass: true } },
+        ],
+      });
+    `);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].tool, 'batch');
+    assert.deepEqual(calls[0].args.calls, [
+      { tool: 'get_task_context', args: { task: 'x', mode: 'pack' } },
+      {
+        tool: 'verify_patch',
+        args: { pack_id: 'p', patch: { files: { 'app.js': 'x' } }, apply_on_pass: true },
+      },
     ]);
   });
 

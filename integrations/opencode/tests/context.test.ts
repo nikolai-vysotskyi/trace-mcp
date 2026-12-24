@@ -24,13 +24,15 @@ describe('routing hints', () => {
   it('builds the first-prompt hint and adds relationship routing when relevant', () => {
     const plain = buildFirstPromptHint('add a helper');
     assert.match(plain ?? '', /get_task_context/);
-    assert.match(plain ?? '', /get_outline/);
+    assert.match(plain ?? '', /mode:"pack"/);
+    assert.match(plain ?? '', /verify_patch/);
     assert.doesNotMatch(plain ?? '', /Relationship question|relationship question/);
     const rel = buildFirstPromptHint('who calls parseConfig?');
     assert.match(rel ?? '', /relationship question/i);
     assert.match(rel ?? '', /find_usages/);
     assert.match(RELATIONSHIP_HINT, /get_call_graph/);
     assert.match(ROUTING_HINT, /get_env_vars/);
+    assert.match(ROUTING_HINT, /verify_patch/);
   });
 });
 
@@ -110,6 +112,8 @@ describe('snapshots and compaction context', () => {
     assert.match(ctx[0], /trace-mcp was used/);
     assert.match(ctx[0], /After compaction/);
     assert.match(ctx[0], /get_task_context.*first/);
+    assert.match(ctx[0], /mode: "pack"/);
+    assert.match(ctx[0], /verify_patch/);
     assert.match(ctx[1], /src\/a\.ts/);
     assert.match(ctx[1], /\/repo\/src\/b\.ts/);
     assert.equal(ctx[1].match(/src\/a\.ts/g)?.length, 1);

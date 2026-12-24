@@ -99,16 +99,22 @@ describe('classic plugin: prompt and system hints', () => {
     const out: { system: string[] } = { system: [] };
     await hooks['experimental.chat.system.transform']!({ sessionID: 's1' }, out);
     const joined = out.system.join('\n');
-    assert.match(joined, /trace-mcp is connected/);
+    assert.match(joined, /trace-mcp connected/);
     assert.match(joined, /trace_get_task_context/);
-    assert.match(joined, /only if empty/);
+    assert.match(joined, /mode:"pack"/);
+    assert.match(joined, /trace_verify_patch/);
+    assert.match(joined, /apply_on_pass:true/);
+    assert.match(joined, /no project_map\/outline\/search\/read\/grep\/shell first/);
     // v1 installs expose flat trace_ tools, never Code Mode syntax
     assert.doesNotMatch(joined, /tools\["trace"\]|\bexecute\b|In Code Mode/);
     // queued hint consumed once; routing hint remains
     const out2: { system: string[] } = { system: [] };
     await hooks['experimental.chat.system.transform']!({ sessionID: 's1' }, out2);
     assert.ok(out2.system.length >= 1);
-    assert.doesNotMatch(out2.system.join('\n'), /only if empty/);
+    assert.doesNotMatch(
+      out2.system.join('\n'),
+      /no project_map\/outline\/search\/read\/grep\/shell first/,
+    );
   });
 
   it('relationship prompts add relationship guidance to the system prompt', async () => {
@@ -211,6 +217,8 @@ describe('classic plugin: compaction and session events', () => {
     assert.ok(out.context.length >= 1);
     assert.match(out.context.join('\n'), /trace-mcp was used/);
     assert.match(out.context.join('\n'), /get_task_context.*first/);
+    assert.match(out.context.join('\n'), /mode: "pack"/);
+    assert.match(out.context.join('\n'), /verify_patch/);
     assert.match(out.context.join('\n'), /snapshot: get_outline/);
   });
 
@@ -232,5 +240,6 @@ describe('classic plugin: compaction and session events', () => {
     await hooks['experimental.chat.system.transform']!({ sessionID: 's1' }, out);
     assert.match(out.system.join('\n'), /compacted/);
     assert.match(out.system.join('\n'), /trace_get_task_context/);
+    assert.match(out.system.join('\n'), /trace_verify_patch/);
   });
 });
