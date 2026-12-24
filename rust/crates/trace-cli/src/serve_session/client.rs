@@ -36,6 +36,12 @@ pub struct Response {
 
 impl Response {
     pub fn header(&self, name: &str) -> Option<&str> {
+        if let Some(value) = self.headers.get(name) {
+            return Some(value);
+        }
+        if name.bytes().all(|byte| !byte.is_ascii_uppercase()) {
+            return None;
+        }
         self.headers
             .get(&name.to_ascii_lowercase())
             .map(String::as_str)
@@ -52,6 +58,7 @@ impl Response {
 
 /// Percent-encode a query-string value (RFC 3986 unreserved set kept).
 pub fn url_encode(input: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let mut out = String::with_capacity(input.len());
     for byte in input.bytes() {
         match byte {
@@ -60,7 +67,8 @@ pub fn url_encode(input: &str) -> String {
             }
             _ => {
                 out.push('%');
-                out.push_str(&format!("{byte:02X}"));
+                out.push(HEX[(byte >> 4) as usize] as char);
+                out.push(HEX[(byte & 0x0f) as usize] as char);
             }
         }
     }
@@ -106,9 +114,59 @@ pub fn request(
     }
     let _ = stream.flush();
 
-    let mut raw = Vec::new();
-    stream.read_to_end(&mut raw).map_err(|e| map_io(&e))?;
-    parse_response(&raw)
+    let mut raw = Vec::with_capacity(512);
+    let mut buf = [0u8; READ_CHUNK_BYTES];
+    let mut header_end = None;
+    let mut expected_total = None;
+    loop {
+        if expected_total.is_some_and(|total| raw.len() >= total) {
+            break;
+        }
+        let read = stream.read(&mut buf).map_err(|e| map_io(&e))?;
+        if read == 0 {
+            break;
+        }
+        raw.extend_from_slice(&buf[..read]);
+        if header_end.is_none() {
+            if let Some(end) = raw.windows(4).position(|window| window == b"\r\n\r\n") {
+                header_end = Some(end);
+                let (content_length, chunked) = body_framing(&raw[..end]);
+                if !chunked {
+                    if let Some(length) = content_length {
+                        let total = end + 4 + length;
+                        expected_total = Some(total);
+                        if raw.len() < total {
+                            raw.reserve(total - raw.len());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    parse_response(raw)
+}
+
+const READ_CHUNK_BYTES: usize = 4 * 1024;
+
+/// Extract `Content-Length` and chunked-transfer framing from response headers.
+fn body_framing(head: &[u8]) -> (Option<usize>, bool) {
+    let head = String::from_utf8_lossy(head);
+    let mut content_length = None;
+    let mut chunked = false;
+    for line in head.split("\r\n").skip(1) {
+        let Some((key, value)) = line.split_once(':') else {
+            continue;
+        };
+        let key = key.trim();
+        if key.eq_ignore_ascii_case("content-length") {
+            content_length = value.trim().parse::<usize>().ok();
+        } else if key.eq_ignore_ascii_case("transfer-encoding")
+            && value.to_ascii_lowercase().contains("chunked")
+        {
+            chunked = true;
+        }
+    }
+    (content_length, chunked)
 }
 
 fn map_io(err: &std::io::Error) -> HttpError {
@@ -122,7 +180,7 @@ fn map_io(err: &std::io::Error) -> HttpError {
     }
 }
 
-fn parse_response(raw: &[u8]) -> Result<Response, HttpError> {
+fn parse_response(mut raw: Vec<u8>) -> Result<Response, HttpError> {
     let header_end = raw
         .windows(4)
         .position(|window| window == b"\r\n\r\n")
@@ -145,14 +203,19 @@ fn parse_response(raw: &[u8]) -> Result<Response, HttpError> {
             headers.insert(key.trim().to_ascii_lowercase(), value.trim().to_string());
         }
     }
-    let raw_body = &raw[header_end + 4..];
+    let body_start = header_end + 4;
     let chunked = headers
         .get("transfer-encoding")
         .is_some_and(|value| value.to_ascii_lowercase().contains("chunked"));
     let body = if chunked {
+        let raw_body = &raw[body_start..];
         decode_chunked(raw_body).unwrap_or_else(|| raw_body.to_vec())
     } else {
-        raw_body.to_vec()
+        // Compact the body in place instead of duplicating the response buffer.
+        let body_len = raw.len().saturating_sub(body_start);
+        raw.copy_within(body_start.., 0);
+        raw.truncate(body_len);
+        raw
     };
     Ok(Response {
         status,
@@ -162,7 +225,7 @@ fn parse_response(raw: &[u8]) -> Result<Response, HttpError> {
 }
 
 fn decode_chunked(mut data: &[u8]) -> Option<Vec<u8>> {
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(data.len());
     loop {
         let line_end = data.windows(2).position(|w| w == b"\r\n")?;
         let line = std::str::from_utf8(&data[..line_end]).ok()?;
@@ -172,11 +235,12 @@ fn decode_chunked(mut data: &[u8]) -> Option<Vec<u8>> {
         if size == 0 {
             return Some(out);
         }
-        if data.len() < size + 2 {
+        let end = size.checked_add(2)?;
+        if data.len() < end {
             return None;
         }
         out.extend_from_slice(&data[..size]);
-        data = &data[size + 2..];
+        data = &data[end..];
     }
 }
 
@@ -295,4 +359,46 @@ pub fn env_ms(name: &str, default_ms: u64) -> u64 {
             trimmed.parse::<u64>().ok()
         })
         .unwrap_or(default_ms)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn url_encode_keeps_unreserved_and_escapes_rest() {
+        assert_eq!(
+            url_encode("/tmp/a b+c~_.-AZ09"),
+            "%2Ftmp%2Fa%20b%2Bc~_.-AZ09"
+        );
+    }
+
+    #[test]
+    fn parse_response_compacts_non_chunked_body_in_place() {
+        let raw = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nX-Trace: yes\r\n\r\nhello".to_vec();
+        let response = parse_response(raw).expect("valid response");
+        assert_eq!(response.status, 200);
+        assert_eq!(response.header("content-length"), Some("5"));
+        assert_eq!(response.header("Content-Length"), Some("5"));
+        assert_eq!(response.body, b"hello");
+    }
+
+    #[test]
+    fn parse_response_decodes_chunked_body() {
+        let raw = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n".to_vec();
+        let response = parse_response(raw).expect("valid chunked response");
+        assert_eq!(response.body, b"hello world");
+    }
+
+    #[test]
+    fn parse_response_rejects_malformed_head() {
+        assert!(matches!(
+            parse_response(b"not http".to_vec()),
+            Err(HttpError::Io(_))
+        ));
+        assert!(matches!(
+            parse_response(b"HTTP/1.1 nope\r\n\r\n".to_vec()),
+            Err(HttpError::Io(_))
+        ));
+    }
 }

@@ -484,7 +484,8 @@ fn proxy_serves_daemon_filters_preset_registers_client_and_escalates() {
     assert!(stderr.contains("serving MCP over stdio"), "{stderr}");
     assert!(stderr.contains("using proxy mode"), "{stderr}");
 
-    // ProxyBackend.stop unregisters the stdio-proxy client.
+    // ProxyBackend.stop unregisters the stdio-proxy client and deletes its
+    // daemon MCP session so daemon-side per-session state is reclaimed now.
     let clients_after = get_json(port, "/api/clients");
     assert!(
         !clients_after["clients"]
@@ -493,6 +494,18 @@ fn proxy_serves_daemon_filters_preset_registers_client_and_escalates() {
             .iter()
             .any(|client| client["id"] == client_id.as_str()),
         "client should be unregistered on exit: {clients_after}"
+    );
+    assert!(
+        clients_after["clients"]
+            .as_array()
+            .expect("clients")
+            .is_empty(),
+        "daemon MCP session client should be removed on proxy exit: {clients_after}"
+    );
+    let debug = get_json(port, "/debug/memory");
+    assert_eq!(
+        debug["caches"]["sessionTransports"], 0,
+        "daemon MCP session should be deleted on proxy exit: {debug}"
     );
 }
 

@@ -131,7 +131,9 @@ pub struct ProxyBackend {
     filter: Arc<ToolFilter>,
     initialize_frame: Option<Value>,
     session_id: Option<String>,
-    daemon_tools: Vec<ToolSummary>,
+    /// Names from the daemon's advertised surface; descriptions/schemas are
+    /// fetched only when `load_tools` echoes them, never retained per session.
+    daemon_tool_names: Vec<String>,
     prime_seq: u64,
     init_timeout_ms: u64,
     warmup_grace_ms: u64,
@@ -151,7 +153,7 @@ impl ProxyBackend {
             filter: opts.filter,
             initialize_frame,
             session_id: None,
-            daemon_tools: Vec::new(),
+            daemon_tool_names: Vec::new(),
             prime_seq: 0,
             init_timeout_ms: opts.init_timeout_ms,
             warmup_grace_ms: opts.warmup_grace_ms,
@@ -168,8 +170,21 @@ impl ProxyBackend {
         Ok(())
     }
 
-    /// Best-effort client unregister (mirrors TS `stop()`).
+    /// Best-effort MCP session termination + client unregister (mirrors TS
+    /// `stop()`, plus the daemon `DELETE /mcp` cleanup so the daemon drops its
+    /// per-session state immediately instead of waiting for stale expiry).
     pub fn stop(&self) {
+        if let Some(session_id) = &self.session_id {
+            let headers = vec![("mcp-session-id".to_string(), session_id.clone())];
+            let _ = client::request(
+                self.port,
+                "DELETE",
+                "/mcp",
+                &headers,
+                None,
+                Duration::from_millis(REGISTER_TIMEOUT_MS),
+            );
+        }
         let path = format!("/api/clients?id={}", client::url_encode(&self.client_id));
         let _ = client::request(
             self.port,
@@ -370,18 +385,21 @@ impl ProxyBackend {
         if !self.filter.allowed("get_preset_info") || self.preset_name.is_empty() {
             return None;
         }
-        self.prime_daemon_tools();
-        if self.daemon_tools.is_empty() {
+        self.ensure_daemon_tool_names();
+        if self.daemon_tool_names.is_empty() {
             return None;
         }
-        let names: Vec<String> = self
-            .daemon_tools
-            .iter()
-            .map(|tool| tool.name.clone())
-            .collect();
         let filter = Arc::clone(&self.filter);
-        let tool_names: Vec<&String> = names.iter().filter(|name| filter.allowed(name)).collect();
-        let deferred: Vec<&String> = names.iter().filter(|name| !filter.allowed(name)).collect();
+        let tool_names: Vec<&String> = self
+            .daemon_tool_names
+            .iter()
+            .filter(|name| filter.allowed(name))
+            .collect();
+        let deferred: Vec<&String> = self
+            .daemon_tool_names
+            .iter()
+            .filter(|name| !filter.allowed(name))
+            .collect();
         let payload = json!({
             "active_preset": self.preset_name,
             "registered_tools": tool_names.len(),
@@ -395,19 +413,15 @@ impl ProxyBackend {
     /// Answer `load_tools` locally, widening this session's filter and pushing
     /// `notifications/tools/list_changed` (mirrors TS `handleLoadTools`).
     fn handle_load_tools(&mut self, msg: &Value, id: &Value) -> Vec<Value> {
-        self.prime_daemon_tools();
+        self.ensure_daemon_tool_names();
         let filter = Arc::clone(&self.filter);
         let deferred_names: Vec<String> = self
-            .daemon_tools
+            .daemon_tool_names
             .iter()
-            .filter(|tool| !filter.allowed(&tool.name))
-            .map(|tool| tool.name.clone())
+            .filter(|name| !filter.allowed(name))
+            .cloned()
             .collect();
-        let known: HashSet<String> = self
-            .daemon_tools
-            .iter()
-            .map(|tool| tool.name.clone())
-            .collect();
+        let known: HashSet<String> = self.daemon_tool_names.iter().cloned().collect();
 
         let args = msg.get("params").and_then(|params| params.get("arguments"));
         let preset = args
@@ -454,11 +468,9 @@ impl ProxyBackend {
             }));
         }
 
-        let by_name: HashMap<&str, &ToolSummary> = self
-            .daemon_tools
-            .iter()
-            .map(|tool| (tool.name.as_str(), tool))
-            .collect();
+        // Echo schemas/descriptions only for tools loaded right now; never keep
+        // the daemon's full schema catalog resident for the session lifetime.
+        let by_name = self.fetch_tool_summaries(&plan.load);
         let tools_reply: Vec<Value> = plan
             .load
             .iter()
@@ -514,13 +526,7 @@ impl ProxyBackend {
         })
     }
 
-    /// Make sure `daemon_tools` is populated before answering `load_tools` /
-    /// `get_preset_info` (a session that started local and swapped to proxy
-    /// never saw the daemon's `tools/list`).
-    fn prime_daemon_tools(&mut self) {
-        if !self.daemon_tools.is_empty() {
-            return;
-        }
+    fn request_tools_list(&mut self) -> Option<Vec<Value>> {
         self.prime_seq += 1;
         let id = format!("{PRIME_ID_PREFIX}{}", self.prime_seq);
         let request = json!({
@@ -530,15 +536,41 @@ impl ProxyBackend {
             "params": {},
         });
         let sid = self.session_id.clone();
-        if let Ok(Some(value)) = self.post_mcp(&request, sid.as_deref(), PRIME_TIMEOUT_MS) {
-            if let Some(tools) = value
-                .get("result")
-                .and_then(|result| result.get("tools"))
-                .and_then(Value::as_array)
-            {
-                self.daemon_tools = capture_daemon_tools(tools);
-            }
+        let mut value = self
+            .post_mcp(&request, sid.as_deref(), PRIME_TIMEOUT_MS)
+            .ok()
+            .flatten()?;
+        let tools = value.get_mut("result")?.get_mut("tools")?.as_array_mut()?;
+        Some(std::mem::take(tools))
+    }
+
+    /// Make sure the daemon's advertised tool names are known before
+    /// answering `load_tools` / `get_preset_info` (a session that started local
+    /// and swapped to proxy never saw the daemon's `tools/list`).
+    fn ensure_daemon_tool_names(&mut self) {
+        if !self.daemon_tool_names.is_empty() {
+            return;
         }
+        if let Some(tools) = self.request_tools_list() {
+            self.daemon_tool_names = capture_daemon_tool_names(&tools);
+        }
+    }
+
+    /// Fetch descriptions/schemas only for the tools a `load_tools` call is
+    /// echoing back; the response stays transient.
+    fn fetch_tool_summaries(&mut self, wanted: &[String]) -> HashMap<String, ToolSummary> {
+        if wanted.is_empty() {
+            return HashMap::new();
+        }
+        let wanted_set: HashSet<&str> = wanted.iter().map(String::as_str).collect();
+        let Some(tools) = self.request_tools_list() else {
+            return HashMap::new();
+        };
+        tools
+            .iter()
+            .filter_map(|tool| capture_tool_summary(tool, &wanted_set))
+            .map(|summary| (summary.name.clone(), summary))
+            .collect()
     }
 
     // ── Response shaping ────────────────────────────────────────────────
@@ -560,7 +592,7 @@ impl ProxyBackend {
         let Some(Value::Array(tools)) = result.get_mut("tools") else {
             return;
         };
-        self.daemon_tools = capture_daemon_tools(tools);
+        self.daemon_tool_names = capture_daemon_tool_names(tools);
         let before = tools.len();
         let filter = Arc::clone(&self.filter);
         tools.retain(|tool| {
@@ -724,21 +756,26 @@ fn tool_call_name(msg: &Value) -> Option<&str> {
     msg.get("params")?.get("name")?.as_str()
 }
 
-fn capture_daemon_tools(tools: &[Value]) -> Vec<ToolSummary> {
+fn capture_daemon_tool_names(tools: &[Value]) -> Vec<String> {
     tools
         .iter()
-        .filter_map(|tool| {
-            let name = tool.get("name").and_then(Value::as_str)?.to_string();
-            Some(ToolSummary {
-                name,
-                description: tool
-                    .get("description")
-                    .and_then(Value::as_str)
-                    .map(str::to_string),
-                input_schema: tool.get("inputSchema").cloned(),
-            })
-        })
+        .filter_map(|tool| tool.get("name").and_then(Value::as_str).map(str::to_string))
         .collect()
+}
+
+fn capture_tool_summary(tool: &Value, wanted: &HashSet<&str>) -> Option<ToolSummary> {
+    let name = tool.get("name").and_then(Value::as_str)?;
+    if !wanted.contains(name) {
+        return None;
+    }
+    Some(ToolSummary {
+        name: name.to_string(),
+        description: tool
+            .get("description")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        input_schema: tool.get("inputSchema").cloned(),
+    })
 }
 
 /// The daemon's `/mcp` session router rejects stale/missing sessions with a
@@ -1072,6 +1109,29 @@ mod tests {
             progress: None,
             rtt_ms,
         }
+    }
+
+    #[test]
+    fn tool_capture_keeps_names_only_and_selects_details_on_demand() {
+        let tools = vec![
+            json!({
+                "name": "search",
+                "description": "find symbols",
+                "inputSchema": { "type": "object" }
+            }),
+            json!({ "name": "no_schema" }),
+            json!({ "description": "nameless" }),
+        ];
+        assert_eq!(
+            capture_daemon_tool_names(&tools),
+            vec!["search".to_string(), "no_schema".to_string()]
+        );
+        let wanted: HashSet<&str> = ["search"].into_iter().collect();
+        let summary = capture_tool_summary(&tools[0], &wanted).expect("wanted summary");
+        assert_eq!(summary.name, "search");
+        assert_eq!(summary.description.as_deref(), Some("find symbols"));
+        assert!(summary.input_schema.is_some());
+        assert!(capture_tool_summary(&tools[1], &wanted).is_none());
     }
 
     #[test]
