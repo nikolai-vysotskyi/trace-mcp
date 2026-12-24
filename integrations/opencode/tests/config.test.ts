@@ -142,14 +142,14 @@ describe('mergeInstructions / mergeSkillsPath / mergePluginEntry', () => {
 });
 
 describe('OpenCode v2 native config helpers', () => {
-  it('builds a v2 local MCP entry with codemode disabled and the lean preset', () => {
+  it('builds a v2 local MCP entry for Code Mode (no codemode flag) with the lean preset', () => {
     const entry = buildTraceMcpEntryV2();
     assert.deepEqual(entry, {
       type: 'local',
       command: ['trace-mcp', 'serve', '--preset', 'minimal'],
       disabled: false,
-      codemode: false,
     });
+    assert.equal('codemode' in entry, false);
   });
 
   it('merges mcp.servers.<name> idempotently and handles existing entries', () => {
@@ -160,7 +160,6 @@ describe('OpenCode v2 native config helpers', () => {
       type: 'local',
       command: ['trace-mcp', 'serve', '--preset', 'minimal'],
       disabled: false,
-      codemode: false,
     });
     const b = mergeMcpV2Entry(a.config);
     assert.deepEqual(b.changed, []);
@@ -198,6 +197,43 @@ describe('OpenCode v2 native config helpers', () => {
       '--preset',
       'minimal',
     ]);
+  });
+
+  it('migrates an old codemode: false entry back to Code Mode without touching a true flag', () => {
+    const flat = {
+      mcp: {
+        servers: {
+          trace: {
+            type: 'local',
+            command: ['trace-mcp', 'serve', '--preset', 'minimal'],
+            disabled: false,
+            codemode: false,
+          },
+        },
+      },
+    };
+    const fixed = mergeMcpV2Entry(flat);
+    assert.deepEqual(fixed.changed, ['mcp.servers.trace.codemode']);
+    const entry = (fixed.config.mcp as any).servers.trace;
+    assert.equal('codemode' in entry, false);
+    assert.equal(entry.disabled, false);
+    assert.deepEqual(mergeMcpV2Entry(fixed.config).changed, []);
+
+    const explicitTrue = {
+      mcp: {
+        servers: {
+          trace: {
+            type: 'local',
+            command: ['trace-mcp', 'serve', '--preset', 'minimal'],
+            disabled: false,
+            codemode: true,
+          },
+        },
+      },
+    };
+    const kept = mergeMcpV2Entry(explicitTrue);
+    assert.deepEqual(kept.changed, []);
+    assert.equal((kept.config.mcp as any).servers.trace.codemode, true);
   });
 
   it('merges plugins as directory entries with options once', () => {

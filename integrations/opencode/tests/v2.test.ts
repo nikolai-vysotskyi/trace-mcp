@@ -161,6 +161,27 @@ describe('v2 plugin: tool guard', () => {
     assert.doesNotThrow(() => before('read', { path: file }, 'c4'));
   });
 
+  it('records Code Mode execute trace calls and unlocks a later native read', async () => {
+    const h = makeV2Harness({ options: { guardOptions: { navigationMin: 0 } } });
+    await h.ready;
+    assert.doesNotThrow(() =>
+      h.hooks['tool:execute.before']({
+        tool: 'execute',
+        sessionID: 's1',
+        id: 'x1',
+        input: { code: 'return await tools["trace"].get_outline({ path: "src/app.ts" });' },
+      }),
+    );
+    assert.doesNotThrow(() =>
+      h.hooks['tool:execute.before']({
+        tool: 'read',
+        sessionID: 's1',
+        id: 'r1',
+        input: { path: path.join(h.repo, 'src', 'app.ts') },
+      }),
+    );
+  });
+
   it('blocks .env immediately with get_env_vars guidance', async () => {
     const h = makeV2Harness({ options: { guardOptions: { navigationMin: 9 } } });
     await h.ready;

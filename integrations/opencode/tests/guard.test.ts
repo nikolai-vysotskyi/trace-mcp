@@ -83,6 +83,33 @@ describe('guard: read gating', () => {
     assert.equal(read().action, 'allow');
   });
 
+  it('records Code Mode execute trace calls (direct and nested batch) as consultations', () => {
+    const { guard, read } = makeGuard({ navigationMin: 0 });
+    assert.equal(read().action, 'deny');
+    const direct = guard.beforeTool('s1', 'execute', {
+      code: 'return await tools["trace"].get_outline({ path: "src/app.ts" });',
+    });
+    assert.equal(direct.consultation, true);
+    assert.equal(direct.traceTool, 'get_outline');
+    assert.equal(read().action, 'allow');
+    assert.equal(read().action, 'allow');
+    assert.equal(read().action, 'allow');
+    assert.equal(read().action, 'deny');
+
+    const batched = makeGuard({ navigationMin: 0 });
+    const batch = batched.guard.beforeTool('s2', 'execute', {
+      code: 'return await tools["trace"].batch({ calls: [{ tool: "get_outline", args: { path: "src/app.ts" } }] });',
+    });
+    assert.equal(batch.consultation, true);
+    assert.equal(batched.read('s2').action, 'allow');
+
+    const plain = makeGuard({ navigationMin: 0 });
+    const noTrace = plain.guard.beforeTool('s3', 'execute', { code: 'return 1 + 1;' });
+    assert.equal(noTrace.action, 'allow');
+    assert.equal(noTrace.consultation, undefined);
+    assert.equal(plain.read('s3').action, 'deny');
+  });
+
   it('respects server-written consultation markers', () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'trace-guard-home-'));
     const root = path.join(home, 'project');

@@ -20,6 +20,7 @@ import path from 'node:path';
 import {
   canonicalMarkerKey,
   classifyBash,
+  extractCodeModeTraceCalls,
   extractConsultedFiles,
   extractPromptText,
   isCodePath,
@@ -391,6 +392,30 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
           traceTool: trace.bare ?? norm,
           consultation: true,
         };
+      }
+
+      // Code Mode wraps trace calls in the host `execute` tool. Record them
+      // from the script as well; OpenCode 2.x also emits nested tool events
+      // for each call, which the branch above already counts.
+      if (norm === 'execute') {
+        const code = argString(args ?? {}, 'code');
+        const calls = code ? extractCodeModeTraceCalls(code, options.serverNames) : [];
+        if (calls.length > 0) {
+          s.consultedAt = t;
+          s.deniedAt = [];
+          s.autoDegradeUntil = 0;
+          for (const call of calls) {
+            for (const f of extractConsultedFiles(call.tool, call.args)) {
+              s.consultedFiles.add(f);
+            }
+          }
+          return {
+            action: 'allow',
+            traceTool: calls[0].tool,
+            consultation: true,
+          };
+        }
+        return { action: 'allow' };
       }
 
       if (options.mode === 'off') return { action: 'allow' };
