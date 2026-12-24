@@ -308,45 +308,55 @@ fn capitalize(value: &str) -> String {
     }
 }
 
-/// Spellings `n` for which `to_pascal_case(n) == value`: hyphens are only
-/// dropped before uppercase letters, and segment starts may be lowercase
-/// (Pascal re-capitalizes them).
+/// Characters `to_pascal_case` accepts as a segment start that capitalizes to
+/// `ch`: uppercase letters may be lowercase in the input, and uncased chars
+/// (digits, underscores, …) pass through capitalization unchanged.
+fn capitalized_start_forms(ch: char) -> Vec<String> {
+    let upper = ch.to_string();
+    let mut forms = Vec::new();
+    if ch.to_uppercase().to_string() == upper {
+        forms.push(upper.clone());
+    }
+    if ch.is_uppercase() {
+        let lower = ch.to_lowercase().to_string();
+        if !forms.contains(&lower) {
+            forms.push(lower);
+        }
+    }
+    forms
+}
+
+/// Spellings `n` for which `to_pascal_case(n) == value`: hyphens split into
+/// segments whose first char is capitalized (or passed through unchanged for
+/// digits/underscores), and other characters stay as-is.
 fn push_pascal_preimages(value: &str, out: &mut HashSet<String>) {
     const MAX_FORMS: usize = 256;
     let chars: Vec<char> = value.chars().collect();
     let Some(&first) = chars.first() else {
         return;
     };
-    let mut partials: Vec<String> = if first.is_uppercase() {
-        vec![first.to_string(), first.to_lowercase().to_string()]
-    } else {
-        vec![first.to_string()]
-    };
+    let mut initial = capitalized_start_forms(first);
+    if initial.is_empty() {
+        initial.push(first.to_string());
+    }
+    let mut partials: Vec<String> = initial;
     for &ch in &chars[1..] {
-        if ch.is_uppercase() {
-            let lower = ch.to_lowercase().to_string();
-            let mut next = Vec::with_capacity(partials.len() * 3);
-            for prefix in &partials {
-                let mut plain = prefix.clone();
-                plain.push(ch);
-                next.push(plain);
-                let mut hyphen_upper = prefix.clone();
-                hyphen_upper.push('-');
-                hyphen_upper.push(ch);
-                next.push(hyphen_upper);
-                let mut hyphen_lower = prefix.clone();
-                hyphen_lower.push('-');
-                hyphen_lower.push_str(&lower);
-                next.push(hyphen_lower);
+        let hyphen_forms = capitalized_start_forms(ch);
+        let mut next = Vec::with_capacity(partials.len() * (1 + hyphen_forms.len()));
+        for prefix in &partials {
+            let mut plain = prefix.clone();
+            plain.push(ch);
+            next.push(plain);
+            for form in &hyphen_forms {
+                let mut hyphenated = prefix.clone();
+                hyphenated.push('-');
+                hyphenated.push_str(form);
+                next.push(hyphenated);
             }
-            partials = next;
-            if partials.len() > MAX_FORMS {
-                return;
-            }
-        } else {
-            for prefix in &mut partials {
-                prefix.push(ch);
-            }
+        }
+        partials = next;
+        if partials.len() > MAX_FORMS {
+            return;
         }
     }
     out.extend(partials);

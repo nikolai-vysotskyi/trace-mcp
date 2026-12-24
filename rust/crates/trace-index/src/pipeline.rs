@@ -3657,6 +3657,12 @@ mod tests {
         seed_component("src/user-badge.vue", "user-badge");
         seed_component("src/User-Profile.vue", "User-Profile");
         seed_component("src/snake_card.vue", "snake_card");
+        // Hyphenated segments starting with digits/underscores capitalize to
+        // the same forms (`icon-2x` -> `Icon2x`, `col-12` -> `Col12`,
+        // `icon-_2x` -> `Icon_2x`).
+        seed_component("src/icon-2x.vue", "icon-2x");
+        seed_component("src/col-12.vue", "col-12");
+        seed_component("src/icon-_2x.vue", "icon-_2x");
 
         // Unrelated files for import resolution and duplicate symbol names.
         let _ = add_file(
@@ -3712,6 +3718,18 @@ mod tests {
         edge(Endpoint::ComponentName("UserBadge".into()), "renders_b");
         edge(Endpoint::ComponentName("user-profile".into()), "renders_c");
         edge(Endpoint::ComponentName("snake_card".into()), "renders_d");
+        edge(
+            Endpoint::ComponentName("Icon2x".into()),
+            "renders_digit_upper",
+        );
+        edge(
+            Endpoint::ComponentName("Col12".into()),
+            "renders_digit_lower",
+        );
+        edge(
+            Endpoint::ComponentName("Icon_2x".into()),
+            "renders_underscore",
+        );
         edge(Endpoint::ComponentName("missing-comp".into()), "renders_e");
         edge(Endpoint::SymbolFqn("Acme\\Dup".into()), "links_fqn");
         edge(
@@ -3774,8 +3792,8 @@ mod tests {
         assert_eq!(scoped_specs, full_specs);
         assert_eq!(
             scoped_specs.len(),
-            8,
-            "expected 8 resolved integration edges"
+            11,
+            "expected 11 resolved integration edges"
         );
         let targets: HashSet<String> = scoped_specs
             .iter()
@@ -3786,6 +3804,9 @@ mod tests {
             "file:src/user-badge.vue",
             "file:src/User-Profile.vue",
             "file:src/snake_card.vue",
+            "file:src/icon-2x.vue",
+            "file:src/col-12.vue",
+            "file:src/icon-_2x.vue",
             "symbol:src/aa.ts::Dup#function",
             "symbol:src/zz.ts::Dup#function",
         ] {
@@ -3804,7 +3825,7 @@ mod tests {
         let out_opt = resolve_edges(&opt_store, &pending, &root).unwrap();
         assert_eq!(out_opt, out_ref);
         assert_eq!(out_opt.imports_attempted, 3);
-        assert_eq!(out_opt.integrations_attempted, 8);
+        assert_eq!(out_opt.integrations_attempted, 11);
         assert_eq!(dump_state(&opt_store), dump_state(&ref_store));
     }
 
