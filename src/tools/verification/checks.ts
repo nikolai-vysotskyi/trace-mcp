@@ -7,9 +7,11 @@
  * chars of failing output. Never installs dependencies and never touches the
  * network on its own.
  */
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { normalizeRelPath } from './patch-plan.js';
 import type { CheckResult, PackCheck, TaskPack, VerifyConfig } from './types.js';
 
 export const DEFAULT_CHECK_TIMEOUT_MS = 60_000;
@@ -59,16 +61,154 @@ const SYNTAX_CHECKS: Array<{
   },
 ];
 
+type PhpVersion = [number, number, number];
+
+function parsePhpVersion(text: string): PhpVersion | null {
+  const match = /(\d+)\.(\d+)(?:\.(\d+))?/.exec(text);
+  if (!match) return null;
+  return [Number(match[1]), Number(match[2]), Number(match[3] ?? 0)];
+}
+
+function comparePhpVersions(a: PhpVersion, b: PhpVersion): number {
+  for (let i = 0; i < 3; i++) {
+    if (a[i] !== b[i]) return a[i]! - b[i]!;
+  }
+  return 0;
+}
+
+function parseComposerPhpVersions(constraint: string): PhpVersion[] {
+  const versions: PhpVersion[] = [];
+  const pattern = /(\d+)(?:\.(\d+))?(?:\.(\d+))?/g;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(constraint)) !== null) {
+    versions.push([Number(match[1]), Number(match[2] ?? 0), Number(match[3] ?? 0)]);
+  }
+  return versions;
+}
+
+function composerPhpMinimum(treeDir: string | undefined): PhpVersion | null {
+  if (!treeDir) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(fs.readFileSync(path.join(treeDir, 'composer.json'), 'utf8'));
+  } catch {
+    return null;
+  }
+  const require = (parsed as { require?: Record<string, unknown> } | null)?.require;
+  const raw = require && typeof require === 'object' ? require.php : undefined;
+  if (typeof raw !== 'string') return null;
+  const versions = parseComposerPhpVersions(raw);
+  if (versions.length === 0) return null;
+  versions.sort(comparePhpVersions);
+  return versions[0]!;
+}
+
+interface PhpProbe {
+  exists: boolean;
+  version: PhpVersion | null;
+}
+
+function probePhp(bin: string): PhpProbe {
+  try {
+    const result = spawnSync(bin, ['-r', 'echo PHP_VERSION;'], {
+      encoding: 'utf8',
+      timeout: 3000,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    if (result.error) {
+      const code = (result.error as NodeJS.ErrnoException).code;
+      return { exists: code !== 'ENOENT' && code !== 'EACCES', version: null };
+    }
+    const version = parsePhpVersion(String(result.stdout ?? ''));
+    if (result.status === 0 && version) return { exists: true, version };
+    const fallback = spawnSync(bin, ['-v'], {
+      encoding: 'utf8',
+      timeout: 3000,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    if (fallback.error) return { exists: true, version };
+    return { exists: true, version: version ?? parsePhpVersion(String(fallback.stdout ?? '')) };
+  } catch {
+    return { exists: false, version: null };
+  }
+}
+
+function isExecutableFile(absPath: string): boolean {
+  try {
+    if (!fs.statSync(absPath).isFile()) return false;
+    fs.accessSync(absPath, fs.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isPhpProject(treeDir: string | undefined): boolean {
+  if (!treeDir) return false;
+  return (
+    fs.existsSync(path.join(treeDir, 'artisan')) ||
+    fs.existsSync(path.join(treeDir, 'composer.json'))
+  );
+}
+
+/**
+ * Choose the PHP interpreter for auto-detected `php -l` checks.
+ *
+ * For a PHP project (artisan/composer.json), a newer/suitable project runtime
+ * (Herd's bundled PHP, or a repo-local `bin/php` Hermit shim) is preferred over
+ * an older PATH `php`; otherwise PATH `php` is used. A PATH binary whose
+ * version cannot be probed is respected as-is (deterministic fake-php tests).
+ */
+export function resolvePhpInterpreter(treeDir?: string): string {
+  if (!isPhpProject(treeDir)) return 'php';
+  const pathProbe = probePhp('php');
+  if (pathProbe.exists && pathProbe.version === null) return 'php';
+
+  const requirement = composerPhpMinimum(treeDir);
+  const satisfies = (version: PhpVersion): boolean =>
+    requirement === null || comparePhpVersions(version, requirement) >= 0;
+
+  const home = process.env.HOME || os.homedir();
+  const candidates: string[] = [];
+  if (home) {
+    candidates.push(path.join(home, 'Library', 'Application Support', 'Herd', 'bin', 'php'));
+  }
+  if (treeDir) {
+    candidates.push(path.join(treeDir, 'bin', 'php'));
+    candidates.push(path.join(treeDir, '.hermit', 'bin', 'php'));
+  }
+
+  for (const candidate of candidates) {
+    if (!isExecutableFile(candidate)) continue;
+    const probe = probePhp(candidate);
+    if (!probe.exists || !probe.version) continue;
+    if (!satisfies(probe.version)) continue;
+    if (!pathProbe.exists) return candidate;
+    if (!pathProbe.version) return 'php';
+    if (!satisfies(pathProbe.version)) return candidate;
+    if (comparePhpVersions(probe.version, pathProbe.version) > 0) return candidate;
+  }
+  return 'php';
+}
+
 /** Conservative syntax checks for changed files (only when requested). */
-export function detectSyntaxChecks(changedFiles: string[]): ResolvedCheck[] {
+export function detectSyntaxChecks(changedFiles: string[], treeDir?: string): ResolvedCheck[] {
   const out: ResolvedCheck[] = [];
+  let phpBin: string | undefined;
   for (const file of changedFiles) {
     const lower = file.toLowerCase();
     for (const spec of SYNTAX_CHECKS) {
       if (spec.extensions.some((ext) => lower.endsWith(ext))) {
+        let argv: string[];
+        if (spec.namePrefix === 'php-lint') {
+          phpBin ??= resolvePhpInterpreter(treeDir);
+          argv = [phpBin, '-l', file];
+        } else {
+          argv = spec.argv(file);
+        }
         out.push({
           name: `${spec.namePrefix}-${file}`,
-          command: spec.argv(file),
+          command: argv,
           timeoutMs: DEFAULT_CHECK_TIMEOUT_MS,
         });
         break;
@@ -154,10 +294,69 @@ function normalizePackCheck(
   };
 }
 
+interface AutoSyntaxInfo {
+  kind: 'node' | 'php' | 'python';
+  target: string;
+}
+
+function normalizeCheckTarget(raw: string): string {
+  return normalizeRelPath(raw) ?? raw;
+}
+
+function nameAutoSyntaxInfo(name: string): AutoSyntaxInfo | null {
+  const match = /^(node-check|php-lint|python-compile)-(.+)$/.exec(name);
+  if (!match) return null;
+  const kind = match[1] === 'php-lint' ? 'php' : match[1] === 'node-check' ? 'node' : 'python';
+  return { kind, target: normalizeCheckTarget(match[2]!) };
+}
+
+/**
+ * Recognize a pack's auto-detected syntax check (names `node-check-<path>`,
+ * `php-lint-<path>`, `python-compile-<path>` or an argv syntax pattern).
+ * Configured checks use shell command strings, so they are never classified
+ * here and always run.
+ */
+function autoSyntaxInfo(check: ResolvedCheck): AutoSyntaxInfo | null {
+  const command = check.command;
+  if (!Array.isArray(command) || command.length === 0) return null;
+  const exe = path.basename(command[0]!).toLowerCase();
+  if (exe === 'node' || exe === 'nodejs') {
+    const index = command.indexOf('--check');
+    if (index >= 1) {
+      let targetIndex = index + 1;
+      if (command[targetIndex] === '--') targetIndex += 1;
+      const target = command[targetIndex];
+      if (target) return { kind: 'node', target: normalizeCheckTarget(target) };
+    }
+  }
+  if (exe === 'php' || (exe.startsWith('php') && /^[\d.]+$/.test(exe.slice(3)))) {
+    const index = command.indexOf('-l');
+    if (index >= 1) {
+      let targetIndex = index + 1;
+      if (command[targetIndex] === '--') targetIndex += 1;
+      const target = command[targetIndex];
+      if (target) return { kind: 'php', target: normalizeCheckTarget(target) };
+    }
+  }
+  if (exe.startsWith('python')) {
+    const index = command.indexOf('-m');
+    if (index >= 1 && command[index + 1] === 'py_compile') {
+      const target = command[index + 2];
+      if (target) return { kind: 'python', target: normalizeCheckTarget(target) };
+    }
+  }
+  // Array-form auto checks may carry a custom name; a shell string command
+  // (configured/custom check) is never filtered by name.
+  return nameAutoSyntaxInfo(check.name);
+}
+
 /**
  * Resolve the checks to run for this patch:
- *  1. the pack's own checks when it carries any (already includes config +
- *     auto-detected checks from the pack builder);
+ *  1. the pack's own checks when it carries any: configured/custom checks
+ *     always run; auto-detected syntax checks are filtered to the files this
+ *     patch changed (never linting untouched files) and PHP lint uses the
+ *     project-compatible interpreter; syntax checks for changed files are
+ *     rebuilt via {@link detectSyntaxChecks};
  *  2. otherwise config `verify.checks`, plus auto-detected syntax checks for
  *     the changed files when `verify.run_detected` is on.
  */
@@ -170,10 +369,36 @@ export function resolveChecks(
   const cfg = verifyConfig ?? {};
   const defaultTimeout = clampTimeoutMs(cfg.timeout_ms ?? DEFAULT_CHECK_TIMEOUT_MS);
   const packChecks = Array.isArray(pack.checks) ? pack.checks : [];
+  const changed = changedFiles.map((file) => normalizeCheckTarget(file));
+  const changedSet = new Set(changed);
   if (packChecks.length > 0) {
-    return packChecks
+    const resolvedPack = packChecks
       .map((c, i) => normalizePackCheck(c, i, defaultTimeout))
       .filter((c): c is ResolvedCheck => c !== null);
+    const out: ResolvedCheck[] = [];
+    const seen = new Set<string>();
+    for (const check of resolvedPack) {
+      const auto = autoSyntaxInfo(check);
+      if (auto) {
+        // Checks must only apply to files changed by the current patch.
+        if (!changedSet.has(auto.target)) continue;
+        let resolved = check;
+        if (auto.kind === 'php') {
+          resolved = {
+            ...check,
+            command: [resolvePhpInterpreter(treeDir), '-l', auto.target],
+          };
+        }
+        if (seen.has(resolved.name)) continue;
+        seen.add(resolved.name);
+        out.push(resolved);
+        continue;
+      }
+      if (seen.has(check.name)) continue;
+      seen.add(check.name);
+      out.push(check);
+    }
+    return out;
   }
 
   const out: ResolvedCheck[] = [];
@@ -198,7 +423,10 @@ export function resolveChecks(
 
   if (cfg.run_detected !== false) {
     const detected = [
-      ...detectSyntaxChecks(changedFiles).map((c) => ({ ...c, timeoutMs: defaultTimeout })),
+      ...detectSyntaxChecks(changedFiles, treeDir).map((c) => ({
+        ...c,
+        timeoutMs: defaultTimeout,
+      })),
       ...(treeDir ? detectPackageScriptChecks(treeDir, defaultTimeout) : []),
     ];
     for (const c of detected) {

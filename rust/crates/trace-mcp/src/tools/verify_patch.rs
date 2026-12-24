@@ -304,6 +304,26 @@ fn run_verify_patch(
         ));
     }
 
+    // Create-mode completeness: one patch must include every new pack file
+    // (or the file already exists in the scratch tree). Validation error:
+    // no checks run and the attempt counter is untouched.
+    let missing = missing_new_files(&pack, &parsed, &scratch.tree);
+    if !missing.is_empty() {
+        let mut response = error_response(
+            pack_id,
+            attempts,
+            max_attempts,
+            &truncate_chars(
+                &format!("missing new files: {}", missing.join(", ")),
+                FAILURE_CHARS,
+            ),
+        );
+        if let Some(obj) = response.as_object_mut() {
+            obj.insert("missingFiles".into(), json!(missing));
+        }
+        return Ok(response);
+    }
+
     let checks = match resolve_checks(&pack, &vcfg, &scratch.tree, &parsed.changed_files) {
         Ok(checks) => checks,
         Err(message) => {
@@ -668,6 +688,52 @@ fn parse_patch(value: &Value, pack: &Value) -> std::result::Result<ParsedPatch, 
         edits,
         changed_files: changed.into_iter().collect(),
     })
+}
+
+/// Every pack file with `status: "new"` must be included in `patch.files` or
+/// already exist in the isolated tree when the pack is in create mode.
+fn missing_new_files(pack: &Value, patch: &ParsedPatch, tree: &Path) -> Vec<String> {
+    let create_mode = pack
+        .get("mode")
+        .and_then(Value::as_str)
+        .map(|mode| mode.eq_ignore_ascii_case("create"))
+        .unwrap_or(false);
+    if !create_mode {
+        return Vec::new();
+    }
+    let mut missing = BTreeSet::new();
+    let mut inspect = |raw_path: &str, status: Option<&str>| {
+        if status != Some("new") {
+            return;
+        }
+        let Some(path) = normalize_rel_path(raw_path) else {
+            return;
+        };
+        if patch.files.contains_key(&path) {
+            return;
+        }
+        if tree.join(&path).exists() {
+            return;
+        }
+        missing.insert(path);
+    };
+    match pack.get("files") {
+        Some(Value::Array(items)) => {
+            for item in items {
+                let path = item.get("path").and_then(Value::as_str).unwrap_or_default();
+                let status = item.get("status").and_then(Value::as_str);
+                inspect(path, status);
+            }
+        }
+        Some(Value::Object(map)) => {
+            for (path, entry) in map {
+                let status = entry.get("status").and_then(Value::as_str);
+                inspect(path, status);
+            }
+        }
+        _ => {}
+    }
+    missing.into_iter().collect()
 }
 
 // ── Isolated working-tree copy ─────────────────────────────────────────────
@@ -1056,6 +1122,274 @@ fn parse_pack_command(value: Option<&Value>) -> Option<CheckCommand> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+struct PhpVersion {
+    major: u64,
+    minor: u64,
+    patch: u64,
+}
+
+fn extract_php_versions(text: &str) -> Vec<PhpVersion> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if !bytes[i].is_ascii_digit() {
+            i += 1;
+            continue;
+        }
+        let mut major = 0u64;
+        while i < bytes.len() && bytes[i].is_ascii_digit() {
+            major = major * 10 + u64::from(bytes[i] - b'0');
+            i += 1;
+        }
+        let mut minor = 0u64;
+        let mut patch = 0u64;
+        if i < bytes.len() && bytes[i] == b'.' {
+            let dot = i;
+            i += 1;
+            let start = i;
+            while i < bytes.len() && bytes[i].is_ascii_digit() {
+                minor = minor * 10 + u64::from(bytes[i] - b'0');
+                i += 1;
+            }
+            if i == start {
+                i = dot;
+            } else if i < bytes.len() && bytes[i] == b'.' {
+                i += 1;
+                let start2 = i;
+                while i < bytes.len() && bytes[i].is_ascii_digit() {
+                    patch = patch * 10 + u64::from(bytes[i] - b'0');
+                    i += 1;
+                }
+                if i == start2 {
+                    patch = 0;
+                }
+            }
+        }
+        out.push(PhpVersion {
+            major,
+            minor,
+            patch,
+        });
+    }
+    out
+}
+
+fn parse_php_version(text: &str) -> Option<PhpVersion> {
+    extract_php_versions(text).into_iter().next()
+}
+
+fn composer_php_minimum(tree: &Path) -> Option<PhpVersion> {
+    let text = fs::read_to_string(tree.join("composer.json")).ok()?;
+    let value: Value = serde_json::from_str(&text).ok()?;
+    let raw = value.get("require")?.get("php")?.as_str()?;
+    extract_php_versions(raw).into_iter().min()
+}
+
+struct PhpProbe {
+    exists: bool,
+    version: Option<PhpVersion>,
+}
+
+fn probe_php(bin: &str) -> PhpProbe {
+    let run = |args: &[&str]| -> io::Result<(bool, String)> {
+        let output = Command::new(bin)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .output()?;
+        Ok((
+            output.status.success(),
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+        ))
+    };
+    match run(&["-r", "echo PHP_VERSION;"]) {
+        Ok((success, stdout)) => {
+            let version = parse_php_version(&stdout);
+            if success && version.is_some() {
+                return PhpProbe {
+                    exists: true,
+                    version,
+                };
+            }
+            if let Ok((_, verbose)) = run(&["-v"]) {
+                return PhpProbe {
+                    exists: true,
+                    version: version.or_else(|| parse_php_version(&verbose)),
+                };
+            }
+            PhpProbe {
+                exists: true,
+                version,
+            }
+        }
+        Err(err) => PhpProbe {
+            exists: err.kind() != io::ErrorKind::NotFound,
+            version: None,
+        },
+    }
+}
+
+fn is_executable_file(path: &Path) -> bool {
+    let Ok(meta) = fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+fn is_php_project(tree: &Path) -> bool {
+    tree.join("artisan").exists() || tree.join("composer.json").exists()
+}
+
+/// Choose the PHP interpreter for auto-detected `php -l` checks: a newer /
+/// suitable project runtime (Herd's bundled PHP, or a repo-local Hermit
+/// `bin/php`) wins over an older PATH `php`; otherwise PATH `php` is used.
+/// A PATH binary whose version cannot be probed is respected as-is.
+fn resolve_php_interpreter(tree: &Path) -> String {
+    if !is_php_project(tree) {
+        return "php".to_string();
+    }
+    let path_probe = probe_php("php");
+    if path_probe.exists && path_probe.version.is_none() {
+        return "php".to_string();
+    }
+    let requirement = composer_php_minimum(tree);
+    let satisfies = |version: PhpVersion| requirement.map(|req| version >= req).unwrap_or(true);
+
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(home) = std::env::var_os("HOME") {
+        candidates.push(
+            PathBuf::from(home)
+                .join("Library")
+                .join("Application Support")
+                .join("Herd")
+                .join("bin")
+                .join("php"),
+        );
+    }
+    candidates.push(tree.join("bin").join("php"));
+    candidates.push(tree.join(".hermit").join("bin").join("php"));
+
+    for candidate in candidates {
+        if !is_executable_file(&candidate) {
+            continue;
+        }
+        let Some(bin) = candidate.to_str() else {
+            continue;
+        };
+        let probe = probe_php(bin);
+        let Some(version) = probe.version else {
+            continue;
+        };
+        if !probe.exists || !satisfies(version) {
+            continue;
+        }
+        if !path_probe.exists {
+            return bin.to_string();
+        }
+        let Some(path_version) = path_probe.version else {
+            return "php".to_string();
+        };
+        if !satisfies(path_version) || version > path_version {
+            return bin.to_string();
+        }
+    }
+    "php".to_string()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AutoSyntaxKind {
+    Node,
+    Php,
+    Python,
+}
+
+fn normalize_check_target(raw: &str) -> String {
+    normalize_rel_path(raw).unwrap_or_else(|| raw.to_string())
+}
+
+fn name_auto_syntax_info(name: &str) -> Option<(AutoSyntaxKind, String)> {
+    let (kind, target) = if let Some(rest) = name.strip_prefix("node-check-") {
+        (AutoSyntaxKind::Node, rest)
+    } else if let Some(rest) = name.strip_prefix("php-lint-") {
+        (AutoSyntaxKind::Php, rest)
+    } else {
+        let rest = name.strip_prefix("python-compile-")?;
+        (AutoSyntaxKind::Python, rest)
+    };
+    if target.is_empty() {
+        return None;
+    }
+    Some((kind, normalize_check_target(target)))
+}
+
+/// Recognize a pack's auto-detected syntax check (argv pattern or name). A
+/// shell command string is a configured/custom check and is never filtered.
+fn auto_syntax_info(check: &CheckDef) -> Option<(AutoSyntaxKind, String)> {
+    let CheckCommand::Args(args) = &check.command else {
+        return None;
+    };
+    if args.is_empty() {
+        return None;
+    }
+    let exe = Path::new(&args[0])
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if exe == "node" || exe == "nodejs" {
+        if let Some(index) = args.iter().position(|arg| arg == "--check") {
+            if index >= 1 {
+                let mut target_index = index + 1;
+                if args.get(target_index).map(String::as_str) == Some("--") {
+                    target_index += 1;
+                }
+                if let Some(target) = args.get(target_index) {
+                    return Some((AutoSyntaxKind::Node, normalize_check_target(target)));
+                }
+            }
+        }
+    }
+    let php_like = exe == "php"
+        || (exe.starts_with("php") && exe[3..].chars().all(|c| c.is_ascii_digit() || c == '.'));
+    if php_like {
+        if let Some(index) = args.iter().position(|arg| arg == "-l") {
+            if index >= 1 {
+                let mut target_index = index + 1;
+                if args.get(target_index).map(String::as_str) == Some("--") {
+                    target_index += 1;
+                }
+                if let Some(target) = args.get(target_index) {
+                    return Some((AutoSyntaxKind::Php, normalize_check_target(target)));
+                }
+            }
+        }
+    }
+    if exe.starts_with("python") {
+        if let Some(index) = args.iter().position(|arg| arg == "-m") {
+            if args.get(index + 1).map(String::as_str) == Some("py_compile") {
+                if let Some(target) = args.get(index + 2) {
+                    return Some((AutoSyntaxKind::Python, normalize_check_target(target)));
+                }
+            }
+        }
+    }
+    name_auto_syntax_info(&check.name)
+}
+
 fn resolve_checks(
     pack: &Value,
     vcfg: &VerifyConfig,
@@ -1065,7 +1399,13 @@ fn resolve_checks(
     let default_timeout = clamp_timeout(vcfg.timeout_ms.max(1) as u64);
     if let Some(items) = pack.get("checks").and_then(Value::as_array) {
         if !items.is_empty() {
+            let changed_set: BTreeSet<String> = changed
+                .iter()
+                .map(|path| normalize_check_target(path))
+                .collect();
             let mut out = Vec::with_capacity(items.len());
+            let mut seen: BTreeSet<String> = BTreeSet::new();
+            let mut php_bin: Option<String> = None;
             for (index, item) in items.iter().enumerate() {
                 let obj = item
                     .as_object()
@@ -1084,11 +1424,32 @@ fn resolve_checks(
                     .and_then(Value::as_u64)
                     .map(clamp_timeout)
                     .unwrap_or(default_timeout);
-                out.push(CheckDef {
+                let mut check = CheckDef {
                     name,
                     command,
                     timeout_ms,
-                });
+                };
+                if let Some((kind, target)) = auto_syntax_info(&check) {
+                    // Auto-detected syntax checks apply only to files changed
+                    // by this patch.
+                    if !changed_set.contains(&target) {
+                        continue;
+                    }
+                    if kind == AutoSyntaxKind::Php {
+                        let bin = php_bin
+                            .get_or_insert_with(|| resolve_php_interpreter(tree))
+                            .clone();
+                        check.command =
+                            CheckCommand::Args(vec![bin, "-l".to_string(), target.clone()]);
+                    }
+                    if seen.insert(check.name.clone()) {
+                        out.push(check);
+                    }
+                    continue;
+                }
+                if seen.insert(check.name.clone()) {
+                    out.push(check);
+                }
             }
             return Ok(out);
         }
@@ -1116,9 +1477,10 @@ fn resolve_checks(
     Ok(out)
 }
 
-fn detect_checks(tree: &Path, changed: &[String], default_timeout_ms: u64) -> Vec<CheckDef> {
+fn detect_syntax_checks(tree: &Path, changed: &[String], default_timeout_ms: u64) -> Vec<CheckDef> {
     let mut out = Vec::new();
     let mut seen = BTreeSet::new();
+    let mut php_bin: Option<String> = None;
     for path in changed {
         let ext = Path::new(path)
             .extension()
@@ -1129,10 +1491,15 @@ fn detect_checks(tree: &Path, changed: &[String], default_timeout_ms: u64) -> Ve
                 format!("node-check-{path}"),
                 vec!["node".to_string(), "--check".to_string(), path.clone()],
             ),
-            "php" => (
-                format!("php-lint-{path}"),
-                vec!["php".to_string(), "-l".to_string(), path.clone()],
-            ),
+            "php" => {
+                let bin = php_bin
+                    .get_or_insert_with(|| resolve_php_interpreter(tree))
+                    .clone();
+                (
+                    format!("php-lint-{path}"),
+                    vec![bin, "-l".to_string(), path.clone()],
+                )
+            }
             "py" => (
                 format!("python-compile-{path}"),
                 vec![
@@ -1152,32 +1519,48 @@ fn detect_checks(tree: &Path, changed: &[String], default_timeout_ms: u64) -> Ve
             });
         }
     }
+    out
+}
 
-    if tree.join("node_modules").exists() {
-        if let Ok(text) = fs::read_to_string(tree.join("package.json")) {
-            if let Ok(package) = serde_json::from_str::<Value>(&text) {
-                if let Some(scripts) = package.get("scripts").and_then(Value::as_object) {
-                    let pm = detect_package_manager(tree);
-                    for script in PACKAGE_SCRIPTS {
-                        let configured = scripts
-                            .get(*script)
-                            .and_then(Value::as_str)
-                            .map(|value| !value.trim().is_empty())
-                            .unwrap_or(false);
-                        if !configured {
-                            continue;
-                        }
-                        let name = format!("{pm}-{script}");
-                        if seen.insert(name.clone()) {
-                            out.push(CheckDef {
-                                name,
-                                command: CheckCommand::Shell(format!("{pm} run {script}")),
-                                timeout_ms: default_timeout_ms,
-                            });
-                        }
-                    }
-                }
-            }
+fn detect_package_script_checks(tree: &Path, default_timeout_ms: u64) -> Vec<CheckDef> {
+    let mut out = Vec::new();
+    if !tree.join("node_modules").exists() {
+        return out;
+    }
+    let Ok(text) = fs::read_to_string(tree.join("package.json")) else {
+        return out;
+    };
+    let Ok(package) = serde_json::from_str::<Value>(&text) else {
+        return out;
+    };
+    let Some(scripts) = package.get("scripts").and_then(Value::as_object) else {
+        return out;
+    };
+    let pm = detect_package_manager(tree);
+    for script in PACKAGE_SCRIPTS {
+        let configured = scripts
+            .get(*script)
+            .and_then(Value::as_str)
+            .map(|value| !value.trim().is_empty())
+            .unwrap_or(false);
+        if !configured {
+            continue;
+        }
+        out.push(CheckDef {
+            name: format!("{pm}-{script}"),
+            command: CheckCommand::Shell(format!("{pm} run {script}")),
+            timeout_ms: default_timeout_ms,
+        });
+    }
+    out
+}
+
+fn detect_checks(tree: &Path, changed: &[String], default_timeout_ms: u64) -> Vec<CheckDef> {
+    let mut out = detect_syntax_checks(tree, changed, default_timeout_ms);
+    let seen: BTreeSet<String> = out.iter().map(|check| check.name.clone()).collect();
+    for detected in detect_package_script_checks(tree, default_timeout_ms) {
+        if !seen.contains(&detected.name) {
+            out.push(detected);
         }
     }
     out
