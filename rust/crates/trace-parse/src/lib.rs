@@ -155,7 +155,7 @@ impl ParserRegistry {
         };
         let parsed = plugin.parse(path, source)?;
         Ok(Some(ExtractedFile {
-            path: path.replace('\\', "/"),
+            path: normalize_path_separators(path),
             language,
             content_hash,
             byte_length,
@@ -163,6 +163,17 @@ impl ParserRegistry {
             calls: parsed.calls,
             imports: parsed.imports,
         }))
+    }
+}
+
+/// Normalize a path to forward slashes only when it actually contains a
+/// backslash. Walked/indexed paths already use `/`, so the common case copies
+/// the path directly instead of running the replacement scan.
+fn normalize_path_separators(path: &str) -> String {
+    if path.as_bytes().contains(&b'\\') {
+        path.replace('\\', "/")
+    } else {
+        path.to_string()
     }
 }
 
@@ -227,5 +238,27 @@ mod tests {
         assert_eq!(file.byte_length, src.len());
         assert_eq!(file.content_hash.len(), 64);
         assert!(file.symbols.iter().any(|s| s.name == "hello"));
+    }
+
+    #[test]
+    fn parse_file_keeps_forward_slashes_and_normalizes_backslashes() {
+        let registry = ParserRegistry::new();
+        let src = "export function hello(name: string) { return name; }\n";
+        let plain = registry.parse_file("src/hello.ts", src).unwrap().unwrap();
+        assert_eq!(plain.path, "src/hello.ts");
+
+        let windows = registry
+            .parse_file("src\\nested\\hello.ts", src)
+            .unwrap()
+            .unwrap();
+        assert_eq!(windows.path, "src/nested/hello.ts");
+        // Unicode content/labels keep the same forward-slash path.
+        let unicode_src = "// café 😀\nexport function greet() { return 'héllo'; }\n";
+        let unicode = registry
+            .parse_file("src\\café\\greet.ts", unicode_src)
+            .unwrap()
+            .unwrap();
+        assert_eq!(unicode.path, "src/café/greet.ts");
+        assert!(unicode.symbols.iter().any(|s| s.name == "greet"));
     }
 }

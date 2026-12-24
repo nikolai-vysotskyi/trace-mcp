@@ -180,15 +180,14 @@ impl ProjectIntegrations {
         language: Option<&str>,
         source: &str,
     ) -> Vec<IntegrationOutput> {
-        let lang = language.map(|l| l.to_ascii_lowercase());
-        let lang_str = lang.as_deref().unwrap_or("");
-        let is_js = matches!(lang_str, "typescript" | "javascript" | "tsx" | "jsx");
-        let is_php = lang_str == "php";
-        let is_python = lang_str == "python" || rel_path.ends_with(".py");
+        let lang_str = language.unwrap_or("");
+        let is_js = is_js_language(lang_str);
+        let is_php = is_php_language(lang_str);
+        let is_python = is_python_language(lang_str) || rel_path.ends_with(".py");
 
         let mut outputs: Vec<IntegrationOutput> = Vec::new();
 
-        if self.express && is_js {
+        if self.express && is_js && may_have_express(source) {
             let out = integrations::express::extract(source);
             if !out.is_empty() {
                 outputs.push(out);
@@ -196,24 +195,33 @@ impl ProjectIntegrations {
         }
 
         if self.laravel && is_php {
-            let mut out = IntegrationOutput::new("laravel");
-            if integrations::laravel::is_route_file(rel_path) {
-                out.framework_role = Some("route".to_string());
-                out.routes = integrations::laravel::extract_routes(source);
-            }
-            if integrations::laravel::is_eloquent_model(source) {
-                out.framework_role = Some("model".to_string());
-                if let Some(model) = integrations::laravel::extract_eloquent(source) {
-                    out.edges
-                        .extend(integrations::laravel::eloquent_edges(&model));
+            let route_file = may_be_laravel_route_file(rel_path)
+                && integrations::laravel::is_route_file(rel_path);
+            let model_candidate = may_be_eloquent_model(source);
+            if route_file || model_candidate {
+                let mut out = IntegrationOutput::new("laravel");
+                if route_file {
+                    out.framework_role = Some("route".to_string());
+                    out.routes = integrations::laravel::extract_routes(source);
                 }
-            }
-            if !out.is_empty() {
-                outputs.push(out);
+                if model_candidate && integrations::laravel::is_eloquent_model(source) {
+                    out.framework_role = Some("model".to_string());
+                    if let Some(model) = integrations::laravel::extract_eloquent(source) {
+                        out.edges
+                            .extend(integrations::laravel::eloquent_edges(&model));
+                    }
+                }
+                if !out.is_empty() {
+                    outputs.push(out);
+                }
             }
         }
 
-        if self.django && integrations::django::is_urls_file(rel_path) && is_python {
+        if self.django
+            && is_python
+            && rel_path.ends_with("urls.py")
+            && integrations::django::is_urls_file(rel_path)
+        {
             let out = integrations::django::extract_urls(source);
             if !out.is_empty() {
                 outputs.push(out);
@@ -234,7 +242,7 @@ impl ProjectIntegrations {
             }
         }
 
-        if self.typeorm && is_js {
+        if self.typeorm && is_js && may_have_typeorm(source) {
             let out = integrations::typeorm::extract(source);
             if !out.is_empty() {
                 outputs.push(out);
@@ -257,6 +265,45 @@ impl ProjectIntegrations {
 
         outputs
     }
+}
+
+fn is_js_language(language: &str) -> bool {
+    language.eq_ignore_ascii_case("typescript")
+        || language.eq_ignore_ascii_case("javascript")
+        || language.eq_ignore_ascii_case("tsx")
+        || language.eq_ignore_ascii_case("jsx")
+}
+
+fn is_php_language(language: &str) -> bool {
+    language.eq_ignore_ascii_case("php")
+}
+
+fn is_python_language(language: &str) -> bool {
+    language.eq_ignore_ascii_case("python")
+}
+
+/// Cheap necessary-condition prefilter for `express::extract`: every regex in
+/// the Express extractor requires the literal `app` or `router`.
+fn may_have_express(source: &str) -> bool {
+    source.contains("app") || source.contains("router")
+}
+
+/// Cheap necessary-condition prefilter for `typeorm::extract`: entities must
+/// carry an `@Entity` decorator.
+fn may_have_typeorm(source: &str) -> bool {
+    source.contains("@Entity")
+}
+
+/// Cheap path prefilter for `laravel::is_route_file`: the (start-unanchored)
+/// route-file regex requires a `routes/` segment and a `.php` suffix.
+fn may_be_laravel_route_file(path: &str) -> bool {
+    path.contains("routes/") && path.ends_with(".php")
+}
+
+/// Cheap necessary-condition prefilter for `laravel::is_eloquent_model`: the
+/// class regex requires both `extends` and `Model`.
+fn may_be_eloquent_model(source: &str) -> bool {
+    source.contains("extends") && source.contains("Model")
 }
 
 fn read_text(path: &Path) -> Option<String> {
@@ -468,5 +515,98 @@ mod tests {
         let tsx_src = "@Entity('users')\nclass User {\n  @Column()\n  email: string;\n}\n";
         let tsx_out = plan.extract_file(tsx_path, Some("tsx"), tsx_src);
         assert!(tsx_out.iter().any(|o| !o.orm_models.is_empty()));
+    }
+
+    #[test]
+    fn prefilters_keep_meaningful_laravel_and_express_sources() {
+        let plan = ProjectIntegrations {
+            express: true,
+            typeorm: true,
+            laravel: true,
+            ..ProjectIntegrations::default()
+        };
+
+        // Express middleware-only role requires `app.use`/`router.use`.
+        let middleware = plan.extract_file("src/server.ts", Some("typescript"), "app.use(logger);");
+        assert!(middleware
+            .iter()
+            .any(|o| o.framework_role.as_deref() == Some("express_middleware")));
+
+        // Laravel Eloquent model detection keeps working behind the
+        // `extends`+`Model` prefilter.
+        let model_src = "<?php\nnamespace App\\Models;\nclass User extends Model {\n  public function posts() { return $this->hasMany(Post::class); }\n}\n";
+        let model = plan.extract_file("app/Models/User.php", Some("php"), model_src);
+        assert!(model
+            .iter()
+            .any(|o| o.framework_role.as_deref() == Some("model")));
+
+        // Laravel route files still produce routes (path contains routes/).
+        let route_src = "<?php\nRoute::get('/users', [UserController::class, 'index']);\n";
+        let routes = plan.extract_file("routes/web.php", Some("php"), route_src);
+        assert!(routes.iter().any(|o| !o.routes.is_empty()));
+        // `is_route_file` is not start-anchored, so a nested `routes/` segment
+        // matched before the prefilter as well.
+        let nested_routes = plan.extract_file("app/routes/api.php", Some("php"), route_src);
+        assert!(nested_routes.iter().any(|o| !o.routes.is_empty()));
+
+        // A nested file that merely starts with `routes/` is still rejected
+        // by the real Laravel route-file check.
+        let nested = plan.extract_file("routes/sub/web.php", Some("php"), route_src);
+        assert!(nested.is_empty());
+    }
+
+    #[test]
+    fn prefilters_skip_unrelated_sources_and_languages_match_case_insensitively() {
+        let plan = ProjectIntegrations {
+            express: true,
+            typeorm: true,
+            laravel: true,
+            ..ProjectIntegrations::default()
+        };
+
+        // Common JS/TS source without candidates runs no integration regexes.
+        let unrelated = plan.extract_file(
+            "src/components/Widget.tsx",
+            Some("tsx"),
+            "export function Widget() { return <div>happily mapped</div>; }",
+        );
+        assert!(unrelated.is_empty());
+
+        // PHP files without `extends` + `Model` do not scan as Eloquent models.
+        let unrelated_php = plan.extract_file(
+            "app/Services/Billing.php",
+            Some("php"),
+            "<?php\nclass Billing { public function total() { return 1; } }\n",
+        );
+        assert!(unrelated_php.is_empty());
+
+        // Canonical labels are matched case-insensitively without allocating a
+        // lowercased copy; still runs integrations.
+        let upper = plan.extract_file(
+            "routes/web.php",
+            Some("PHP"),
+            "<?php\nRoute::get('/upper', 'HomeController@index');\n",
+        );
+        assert!(upper.iter().any(|o| !o.routes.is_empty()));
+        let mixed = plan.extract_file(
+            "src/server.js",
+            Some("TypeScript"),
+            "router.get('/mixed', handler);",
+        );
+        assert!(mixed.iter().any(|o| !o.routes.is_empty()));
+    }
+
+    #[test]
+    fn prefilter_predicates_match_required_literals() {
+        assert!(may_have_express("app.get('/x', fn)"));
+        assert!(may_have_express("const router = express.Router()"));
+        assert!(!may_have_express("const x = 1;"));
+        assert!(may_have_typeorm("@Entity()\nclass User {}"));
+        assert!(!may_have_typeorm("@entity() class user {}"));
+        assert!(may_be_laravel_route_file("routes/web.php"));
+        assert!(may_be_laravel_route_file("app/routes/web.php"));
+        assert!(!may_be_laravel_route_file("routes/web.js"));
+        assert!(may_be_eloquent_model("class User extends Model {}"));
+        assert!(!may_be_eloquent_model("class User extends Base {}"));
     }
 }

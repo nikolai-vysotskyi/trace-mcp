@@ -183,9 +183,20 @@ impl Default for WalkOptions {
 pub struct WalkedFile {
     /// Repo-relative path with forward slashes.
     pub relative_path: String,
-    pub absolute_path: PathBuf,
     pub size: u64,
     pub mtime_ms: Option<i64>,
+}
+
+impl WalkedFile {
+    /// Absolute path of this file under the walk `root`.
+    ///
+    /// Reconstructed on demand rather than stored per file: the absolute path
+    /// is just `root` + `relative_path`, so keeping a second owned copy in the
+    /// walk `Vec` duplicated the root prefix (and its heap allocation) for
+    /// every file until the index run finished.
+    pub fn absolute(&self, root: &Path) -> PathBuf {
+        root.join(&self.relative_path)
+    }
 }
 
 /// Result of a repository walk.
@@ -244,6 +255,24 @@ pub fn walk_repo_report(root: &Path, options: &WalkOptions) -> Result<WalkReport
 fn record_walk_error(report: &mut WalkReport, message: String) {
     report.complete = false;
     report.errors.push(format!("walk incomplete: {message}"));
+}
+
+/// Build the walker's canonical repo-relative path with `/` separators in one
+/// allocation (previous per-component `Vec<String>` + `join` allocated once
+/// per component plus the joined result for every walked file).
+fn forward_slash_relative(relative: &Path) -> String {
+    let mut out = String::new();
+    for component in relative.components() {
+        let part = component.as_os_str();
+        if part.is_empty() {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push('/');
+        }
+        out.push_str(&part.to_string_lossy());
+    }
+    out
 }
 
 fn walk_dir(root: &Path, dir: &Path, options: &WalkOptions, report: &mut WalkReport) -> Result<()> {
@@ -326,11 +355,7 @@ fn walk_dir(root: &Path, dir: &Path, options: &WalkOptions, report: &mut WalkRep
             );
             continue;
         };
-        let relative_path = relative
-            .components()
-            .map(|c| c.as_os_str().to_string_lossy().to_string())
-            .collect::<Vec<_>>()
-            .join("/");
+        let relative_path = forward_slash_relative(relative);
         let mtime_ms = metadata
             .modified()
             .ok()
@@ -338,7 +363,6 @@ fn walk_dir(root: &Path, dir: &Path, options: &WalkOptions, report: &mut WalkRep
             .map(|d| d.as_millis() as i64);
         report.files.push(WalkedFile {
             relative_path,
-            absolute_path: path,
             size: metadata.len(),
             mtime_ms,
         });
@@ -533,6 +557,53 @@ mod tests {
         // hidden dirs excluded
         assert!(!rels.iter().any(|p| p.starts_with(".git/")));
         assert!(!rels.iter().any(|p| p.starts_with("node_modules/")));
+    }
+
+    #[test]
+    fn walked_absolute_reconstructs_root_join_and_report_sorts() {
+        let tmp = trace_testkit::TempDir::new("walk-absolute");
+        let root = tmp.path();
+        fs::create_dir_all(root.join("src/z")).unwrap();
+        fs::create_dir_all(root.join("src/a")).unwrap();
+        fs::write(root.join("src/z/last.ts"), "export const z = 1;\n").unwrap();
+        fs::write(root.join("src/a/first.ts"), "export const a = 1;\n").unwrap();
+        fs::write(root.join("top.ts"), "export const t = 1;\n").unwrap();
+        fs::write(root.join("oversized.ts"), vec![b'x'; 64]).unwrap();
+
+        let options = WalkOptions {
+            max_file_bytes: 32,
+            ..WalkOptions::default()
+        };
+        let report = walk_repo_report(root, &options).unwrap();
+        assert!(report.complete);
+        assert_eq!(report.oversized, 1);
+        let rels: Vec<&str> = report
+            .files
+            .iter()
+            .map(|file| file.relative_path.as_str())
+            .collect();
+        assert_eq!(rels, vec!["src/a/first.ts", "src/z/last.ts", "top.ts"]);
+
+        for file in &report.files {
+            let absolute = file.absolute(root);
+            assert_eq!(absolute, root.join(&file.relative_path));
+            assert!(absolute.is_file(), "{}", absolute.display());
+            assert_eq!(fs::metadata(&absolute).unwrap().len(), file.size);
+            assert_eq!(file.size, fs::read(&absolute).unwrap().len() as u64);
+        }
+    }
+
+    #[test]
+    fn walked_relative_paths_keep_unicode_components_with_forward_slashes() {
+        let tmp = trace_testkit::TempDir::new("walk-unicode");
+        let root = tmp.path();
+        fs::create_dir_all(root.join("src/café")).unwrap();
+        fs::write(root.join("src/café/naïve.ts"), "export const x = 1;\n").unwrap();
+
+        let files = walk_repo(root, &WalkOptions::default()).unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].relative_path, "src/café/naïve.ts");
+        assert!(files[0].absolute(root).is_file());
     }
 
     #[test]
