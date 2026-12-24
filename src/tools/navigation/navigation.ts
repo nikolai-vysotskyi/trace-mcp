@@ -10,6 +10,7 @@ import {
   isModuleBodyName,
   queryWantsModuleBodies,
   searchFts,
+  searchFtsWithFallback,
 } from '../../db/fts.js';
 import { fuzzySearch } from '../../db/fuzzy.js';
 import type { FileRow, Store, SymbolRow } from '../../db/store.js';
@@ -245,7 +246,7 @@ export interface NearMiss {
 interface SearchResult {
   items: SearchResultItem[];
   total: number;
-  search_mode?: 'hybrid_ai' | 'fts' | 'fuzzy' | 'fusion';
+  search_mode?: 'hybrid_ai' | 'fts' | 'fts_relaxed' | 'fuzzy' | 'fusion';
   fusion_debug?: FusionDebugInfo[];
   /** Set when an explicit semantic mode (`on`/`only`) was downgraded to
    *  lexical because the AI provider is not configured. Lets callers
@@ -392,7 +393,8 @@ export async function search(
 
   // Build initial candidates: (symbolIdStr, relevance [0,1])
   let candidates: Array<{ symbolIdStr: string; relevance: number }>;
-  let searchMode: 'hybrid_ai' | 'fts';
+  let searchMode: 'hybrid_ai' | 'fts' | 'fts_relaxed';
+  let relaxedFtsExpr: string | undefined;
 
   if (useAI) {
     const hybridResults = await aiHybridSearch(
@@ -424,8 +426,15 @@ export async function search(
       // Synthetic module-body pseudo-symbols are not search answers (TRA-985).
       excludeModuleBodies: true,
     };
-    const ftsResults = searchFts(store.db, query, fetchLimit, 0, ftsFilters);
+    const ftsOutcome = searchFtsWithFallback(store.db, query, fetchLimit, 0, ftsFilters);
+    const ftsResults = ftsOutcome.results;
     if (ftsResults.length === 0) return { items: [], total: 0, search_mode: 'fts' };
+    if (ftsOutcome.relaxed) {
+      relaxedFtsExpr = ftsOutcome.relaxedQuery;
+      searchMode = 'fts_relaxed';
+    } else {
+      searchMode = 'fts';
+    }
     // BM25 ranks are negative: lower = better match
     const minRank = minMax(ftsResults.map((r) => r.rank)).min;
     const maxRank = minMax(ftsResults.map((r) => r.rank)).max;
@@ -434,7 +443,6 @@ export async function search(
       symbolIdStr: r.symbolIdStr,
       relevance: 1 - (r.rank - minRank) / rankSpread,
     }));
-    searchMode = 'fts';
   }
 
   // Build PageRank map
@@ -556,6 +564,14 @@ export async function search(
   }
 
   const result: SearchResult = { items, total, search_mode: searchMode };
+  if (relaxedFtsExpr) {
+    // Tell the caller results came from OR/prefix relaxation rather than an
+    // exact AND match so they know to verify precision before trusting ranks.
+    result._meta = {
+      ...(result._meta ?? {}),
+      relaxed: { strategy: 'or_prefix', query: relaxedFtsExpr },
+    };
+  }
   if (degradedFromOn) {
     result._warning =
       'semantic="on" was requested but no AI provider is available; results came from lexical (FTS5) search. Configure an AI provider + run `embed_repo` for hybrid ranking.';
