@@ -71,6 +71,7 @@ describe('TRA-2442: daemon startup after shutdown readiness and health starvatio
               buildHealthPayload({
                 startupComplete,
                 version: '3.37.7',
+                dataDir: homeDir,
                 uptimeSeconds: 0,
                 pid: process.pid,
                 projects: [],

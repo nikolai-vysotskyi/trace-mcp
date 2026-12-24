@@ -54,6 +54,7 @@ vi.mock('../../src/daemon/router/local-backend.js', () => ({
 }));
 
 const { TraceMcpConfigSchema } = await import('../../src/config.js');
+const { TRACE_MCP_HOME } = await import('../../src/global.js');
 const { StdioSession } = await import('../../src/daemon/router/session.js');
 
 type McpBehavior = { kind: 'answer'; afterMs: number } | { kind: 'hang' };
@@ -72,8 +73,9 @@ async function startFakeDaemon(opts: {
   const server = http.createServer((req, res) => {
     if (req.url === '/health' || req.url?.startsWith('/health?')) {
       req.resume();
+      const health = typeof opts.health === 'function' ? opts.health() : opts.health;
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(typeof opts.health === 'function' ? opts.health() : opts.health));
+      res.end(JSON.stringify({ dataDir: TRACE_MCP_HOME, ...health }));
       return;
     }
     if (req.url?.startsWith('/mcp')) {

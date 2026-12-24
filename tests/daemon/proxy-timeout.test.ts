@@ -204,6 +204,23 @@ describe('probeProxyReadiness', () => {
     expect(r).toMatchObject({ reachable: true, starting: false });
   });
 
+  it('treats a daemon advertising a different dataDir as absent when ownership is required', async () => {
+    const expected = process.cwd();
+    const foreign = `${expected}-other`;
+    const port = await startHealthServer({ status: 'ok', dataDir: foreign });
+    await expect(probeProxyReadiness(port, { expectedDataDir: expected })).resolves.toBeNull();
+    await expect(probeProxyReadiness(port)).resolves.toMatchObject({ reachable: true });
+  });
+
+  it('keeps a daemon advertising the expected dataDir', async () => {
+    const expected = process.cwd();
+    const port = await startHealthServer({ status: 'ok', dataDir: expected });
+    await expect(probeProxyReadiness(port, { expectedDataDir: expected })).resolves.toMatchObject({
+      reachable: true,
+      starting: false,
+    });
+  });
+
   it('returns null when nothing answers (dead daemon)', async () => {
     // Port 1 is unroutable for binding — nothing listens there.
     await expect(probeProxyReadiness(1)).resolves.toBeNull();

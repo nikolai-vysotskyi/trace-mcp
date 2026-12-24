@@ -4,6 +4,7 @@ import type { Readable, Writable } from 'node:stream';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
 import type { TraceMcpConfig } from '../../config.js';
+import { TRACE_MCP_HOME } from '../../global.js';
 import { logger } from '../../logger.js';
 import { checkVersionDrift, versionDriftMessage } from '../../init/version-stamp.js';
 import { stripRedundantSchemaKeyword } from '../../server/schema-shim.js';
@@ -134,6 +135,21 @@ export interface StdioSessionOptions {
   autoSpawnDaemon?: boolean;
   /** ms to wait for an auto-spawned daemon's /health to respond. */
   autoSpawnTimeoutMs?: number;
+  /**
+   * Run strictly in-process: never probe a daemon's /health, never proxy to
+   * one, and never auto-spawn. Set for `TRACE_MCP_NO_DAEMON=1` and config
+   * `auto_spawn_daemon=false`. Separate from `autoSpawnDaemon` because that
+   * option only controls spawning — existing unit tests disable spawning
+   * while still expecting proxy behavior when a daemon is already up.
+   */
+  localOnly?: boolean;
+  /**
+   * This session's state home. The daemon watcher only accepts a reachable
+   * daemon whose `/health` `dataDir` (or legacy `daemon.pid`) matches it, so
+   * an isolated `TRACE_MCP_DATA_DIR` never proxies to a daemon on another
+   * home. Defaults to `TRACE_MCP_HOME`.
+   */
+  dataDir?: string;
   /**
    * Try SnapshotBackend's instant, read-only answer before negotiating the
    * real backend (TRA-948). Default true.
@@ -313,6 +329,7 @@ export class StdioSession {
     });
     this.watcher = new PollingDaemonWatcher({
       port: opts.daemonPort,
+      expectedDataDir: opts.dataDir ?? TRACE_MCP_HOME,
       stabilityMs: opts.daemonStabilityMs,
     });
   }
@@ -401,16 +418,18 @@ export class StdioSession {
     const { backend: initialBackend, daemonActive } = await this.selectAndStartBackend();
     this.router.setInitialBackend(initialBackend);
     this.desiredMode = initialBackend.kind;
-    this.watcher.onStableChange((nowActive) => {
-      void this.onDaemonStateChange(nowActive);
-    });
+    if (!this.opts.localOnly) {
+      this.watcher.onStableChange((nowActive) => {
+        void this.onDaemonStateChange(nowActive);
+      });
+    }
     this.resetIdleTimer();
     await this.finishBootstrap();
 
     // Now that the client can be answered, try to bring a daemon up. Success
     // is picked up by the watcher, which swaps this session onto a proxy
     // backend; failure just leaves us in local mode.
-    if (!daemonActive && this.opts.autoSpawnDaemon !== false) {
+    if (!daemonActive && !this.opts.localOnly && this.opts.autoSpawnDaemon !== false) {
       void this.backgroundAutoSpawn();
     }
   }
@@ -421,8 +440,11 @@ export class StdioSession {
    * and a proxy backend blocks on HTTP session registration + SSE handshake.
    */
   private async selectAndStartBackend(): Promise<{ backend: Backend; daemonActive: boolean }> {
-    await this.watcher.start();
-    const daemonActive = this.watcher.getCurrentState();
+    let daemonActive = false;
+    if (!this.opts.localOnly) {
+      await this.watcher.start();
+      daemonActive = this.watcher.getCurrentState();
+    }
 
     // Pick a backend from the daemon state we already know. Spawning a daemon
     // is an optimization and must never gate the handshake (TRA-704) — it runs
@@ -455,6 +477,11 @@ export class StdioSession {
    * starts it — instead of pre-starting it here and starting it again.
    */
   private async settleRealBackend(): Promise<void> {
+    if (this.opts.localOnly) {
+      await this.swapTo(await this.buildLocalBackend(), 'local-only');
+      this.resetIdleTimer();
+      return;
+    }
     await this.watcher.start();
     const daemonActive = this.watcher.getCurrentState();
     await this.swapTo(
@@ -655,7 +682,7 @@ export class StdioSession {
   private async maybeExtendProxyDeadline(id: string | number, baseMs: number): Promise<void> {
     let readiness: Awaited<ReturnType<typeof probeProxyReadiness>> = null;
     try {
-      readiness = await probeProxyReadiness(this.opts.daemonPort);
+      readiness = await this.probeOwnedProxyReadiness();
     } catch {
       return;
     }
@@ -756,7 +783,7 @@ export class StdioSession {
     if (id !== this.initializeId || this.router.getActiveKind() !== 'proxy') return;
     let readiness: Awaited<ReturnType<typeof probeProxyReadiness>> = null;
     try {
-      readiness = await probeProxyReadiness(this.opts.daemonPort);
+      readiness = await this.probeOwnedProxyReadiness();
     } catch {
       readiness = null;
     }
@@ -975,7 +1002,7 @@ export class StdioSession {
     const detail = { tool: failedFrameTool(msg), reqId: id, err };
     let readiness: Awaited<ReturnType<typeof probeProxyReadiness>> = null;
     try {
-      readiness = await probeProxyReadiness(this.opts.daemonPort);
+      readiness = await this.probeOwnedProxyReadiness();
     } catch {
       readiness = null;
     }
@@ -1030,7 +1057,7 @@ export class StdioSession {
     this.proxyDisabled = true;
     this.disabledDaemonPid = pid;
     if (pid === undefined) {
-      void probeProxyReadiness(this.opts.daemonPort)
+      void this.probeOwnedProxyReadiness()
         .then((r) => {
           if (this.disabledDaemonPid === undefined) this.disabledDaemonPid = r?.pid;
         })
@@ -1049,7 +1076,7 @@ export class StdioSession {
     if (this.readopting || this.shuttingDown || !this.proxyDisabled) return;
     this.readopting = true;
     try {
-      const r = await probeProxyReadiness(this.opts.daemonPort).catch(() => null);
+      const r = await this.probeOwnedProxyReadiness().catch(() => null);
       if (!r || r.starting || this.shuttingDown || !this.proxyDisabled) return;
       const restarted =
         r.pid !== undefined &&
@@ -1189,7 +1216,8 @@ export class StdioSession {
     this.wakePromise = (async () => {
       try {
         logger.info('StdioSession: wake up from idle');
-        const daemonActive = this.watcher.getCurrentState() && !this.proxyDisabled;
+        const daemonActive =
+          !this.opts.localOnly && this.watcher.getCurrentState() && !this.proxyDisabled;
         const next = daemonActive ? this.buildProxyBackend() : await this.buildLocalBackend();
         await next.start();
         this.desiredMode = next.kind;
@@ -1210,6 +1238,13 @@ export class StdioSession {
   private baseToolFilter(name: string): boolean {
     this.baseFilter ??= createToolFilter(this.opts.config);
     return this.baseFilter(name);
+  }
+
+  /** Readiness probe that only trusts a daemon owning this session's state home. */
+  private probeOwnedProxyReadiness(): Promise<Awaited<ReturnType<typeof probeProxyReadiness>>> {
+    return probeProxyReadiness(this.opts.daemonPort, {
+      expectedDataDir: this.opts.dataDir ?? TRACE_MCP_HOME,
+    });
   }
 
   private buildProxyBackend(): ProxyBackend {

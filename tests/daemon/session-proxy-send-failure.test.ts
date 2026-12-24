@@ -45,6 +45,7 @@ vi.mock('../../src/daemon/router/local-backend.js', () => ({
 }));
 
 const { TraceMcpConfigSchema } = await import('../../src/config.js');
+const { TRACE_MCP_HOME } = await import('../../src/global.js');
 const { StdioSession } = await import('../../src/daemon/router/session.js');
 
 /** A daemon that answers /health and /mcp, until it is killed. */
@@ -57,7 +58,7 @@ async function startDaemon(): Promise<{ port: number; kill: () => Promise<void> 
     req.on('end', () => {
       if (!req.url?.startsWith('/mcp')) {
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: true, status: 'healthy' }));
+        res.end(JSON.stringify({ ok: true, status: 'healthy', dataDir: TRACE_MCP_HOME }));
         return;
       }
       let id: unknown;

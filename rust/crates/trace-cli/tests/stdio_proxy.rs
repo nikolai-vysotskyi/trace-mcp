@@ -12,7 +12,8 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{mpsc, Arc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -195,15 +196,30 @@ struct StdioProbe {
 
 impl StdioProbe {
     fn spawn(root: &str, db: &str, data_dir: &Path, port: u16) -> Self {
-        let mut child = Command::new(trace_bin())
-            .args([
-                "serve", "--stdio", "--root", root, "--db", db, "--preset", "minimal",
-            ])
-            .env("TRACE_MCP_DATA_DIR", data_dir)
-            .env("TRACE_MCP_ALLOW_TEST_ROOTS", "1")
-            .env("TRACE_MCP_DAEMON_PORT", port.to_string())
-            .env_remove("TRACE_MCP_PRESET")
-            .env_remove("TRACE_MCP_CLIENT_PROFILE")
+        Self::spawn_with_env(root, db, data_dir, port, &[])
+    }
+
+    fn spawn_with_env(
+        root: &str,
+        db: &str,
+        data_dir: &Path,
+        port: u16,
+        extra_env: &[(&str, &str)],
+    ) -> Self {
+        let mut cmd = Command::new(trace_bin());
+        cmd.args([
+            "serve", "--stdio", "--root", root, "--db", db, "--preset", "minimal",
+        ])
+        .env("TRACE_MCP_DATA_DIR", data_dir)
+        .env("TRACE_MCP_ALLOW_TEST_ROOTS", "1")
+        .env("TRACE_MCP_DAEMON_PORT", port.to_string())
+        .env_remove("TRACE_MCP_NO_DAEMON")
+        .env_remove("TRACE_MCP_PRESET")
+        .env_remove("TRACE_MCP_CLIENT_PROFILE");
+        for (key, value) in extra_env {
+            cmd.env(key, value);
+        }
+        let mut child = cmd
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -355,6 +371,88 @@ fn setup_fixture(tag: &str) -> (TempDir, String, String, std::path::PathBuf) {
     let data_dir = tmp.db_path().parent().expect("temp base").join("data");
     index_fixture(&repo_str, &db_str, &data_dir);
     (tmp, repo_str, db_str, data_dir)
+}
+
+// ── counting fake daemon ────────────────────────────────────────────────
+
+struct CountingDaemon {
+    port: u16,
+    health_hits: Arc<AtomicUsize>,
+    mcp_hits: Arc<AtomicUsize>,
+    stop: Arc<AtomicBool>,
+    handle: Option<JoinHandle<()>>,
+}
+
+impl CountingDaemon {
+    fn start(data_dir: &str) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind fake daemon");
+        listener
+            .set_nonblocking(true)
+            .expect("nonblocking fake daemon");
+        let port = listener.local_addr().expect("addr").port();
+        let health_hits = Arc::new(AtomicUsize::new(0));
+        let mcp_hits = Arc::new(AtomicUsize::new(0));
+        let stop = Arc::new(AtomicBool::new(false));
+        let health = Arc::clone(&health_hits);
+        let mcp = Arc::clone(&mcp_hits);
+        let stop_flag = Arc::clone(&stop);
+        let data_dir = data_dir.to_string();
+        let handle = thread::spawn(move || {
+            while !stop_flag.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
+                        let mut buf = [0u8; 1024];
+                        let read = stream.read(&mut buf).unwrap_or(0);
+                        let request = String::from_utf8_lossy(&buf[..read]);
+                        let is_mcp = request.starts_with("POST /mcp")
+                            || request.starts_with("GET /mcp")
+                            || request.starts_with("DELETE /mcp");
+                        if is_mcp {
+                            mcp.fetch_add(1, Ordering::SeqCst);
+                        } else {
+                            health.fetch_add(1, Ordering::SeqCst);
+                        }
+                        let body = format!(
+                            r#"{{"status":"ok","transport":"http","pid":1,"dataDir":"{}"}}"#,
+                            data_dir
+                        );
+                        let response = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            body.len(),
+                            body
+                        );
+                        let _ = stream.write_all(response.as_bytes());
+                        let _ = stream.flush();
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+        Self {
+            port,
+            health_hits,
+            mcp_hits,
+            stop,
+            handle: Some(handle),
+        }
+    }
+
+    fn total_hits(&self) -> usize {
+        self.health_hits.load(Ordering::SeqCst) + self.mcp_hits.load(Ordering::SeqCst)
+    }
+}
+
+impl Drop for CountingDaemon {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
 }
 
 // ── tests ────────────────────────────────────────────────────────────────
@@ -653,5 +751,101 @@ fn proxy_reinitializes_session_after_daemon_restart() {
     assert!(
         stderr.contains("session reestablished after daemon restart"),
         "{stderr}"
+    );
+}
+
+#[test]
+fn no_daemon_env_runs_local_only_without_probing_or_proxying() {
+    let (_tmp, repo, db, data_dir) = setup_fixture("cli-stdio-no-daemon");
+    let fake = CountingDaemon::start("/some/other/data/dir");
+    let mut client = StdioProbe::spawn_with_env(
+        &repo,
+        &db,
+        &data_dir,
+        fake.port,
+        &[("TRACE_MCP_NO_DAEMON", "1")],
+    );
+    client.initialize();
+    client.send(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }));
+    let list = client.read_id(2, Duration::from_secs(10));
+    assert!(
+        tool_names(&list).contains(&"get_outline".to_string()),
+        "local tools/list should answer: {list}"
+    );
+    let (ok, stderr) = client.finish();
+    assert!(ok, "stdio server failed: {stderr}");
+    assert!(
+        stderr.contains("running local-only"),
+        "expected local-only log, got: {stderr}"
+    );
+    assert!(
+        !stderr.contains("using proxy mode"),
+        "must not proxy with TRACE_MCP_NO_DAEMON=1: {stderr}"
+    );
+    assert_eq!(
+        fake.total_hits(),
+        0,
+        "TRACE_MCP_NO_DAEMON=1 must not probe or proxy the fake daemon"
+    );
+}
+
+#[test]
+fn auto_spawn_false_config_runs_local_only_without_probing_or_proxying() {
+    let (_tmp, repo, db, data_dir) = setup_fixture("cli-stdio-auto-spawn-off");
+    std::fs::create_dir_all(&data_dir).expect("create data dir");
+    std::fs::write(
+        data_dir.join(".config.json"),
+        r#"{"auto_spawn_daemon": false}"#,
+    )
+    .expect("write config");
+    let fake = CountingDaemon::start(&data_dir.to_string_lossy());
+    let mut client = StdioProbe::spawn(&repo, &db, &data_dir, fake.port);
+    client.initialize();
+    client.send(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }));
+    let list = client.read_id(2, Duration::from_secs(10));
+    assert!(
+        tool_names(&list).contains(&"get_outline".to_string()),
+        "local tools/list should answer: {list}"
+    );
+    let (ok, stderr) = client.finish();
+    assert!(ok, "stdio server failed: {stderr}");
+    assert!(
+        stderr.contains("running local-only"),
+        "expected local-only log, got: {stderr}"
+    );
+    assert_eq!(
+        fake.total_hits(),
+        0,
+        "auto_spawn_daemon=false must not probe or proxy the fake daemon"
+    );
+}
+
+#[test]
+fn different_data_dir_daemon_is_not_proxied_to() {
+    let (_tmp, repo, db, data_dir) = setup_fixture("cli-stdio-data-dir-mismatch");
+    let foreign = TempDir::new("cli-stdio-foreign-home");
+    let fake = CountingDaemon::start(&data_dir.to_string_lossy());
+    let mut client = StdioProbe::spawn(&repo, &db, foreign.path(), fake.port);
+    client.initialize();
+    client.send(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }));
+    let list = client.read_id(2, Duration::from_secs(10));
+    assert!(
+        tool_names(&list).contains(&"get_outline".to_string()),
+        "local tools/list should answer: {list}"
+    );
+    let (ok, stderr) = client.finish();
+    assert!(ok, "stdio server failed: {stderr}");
+    assert!(
+        stderr.contains("mode: local"),
+        "expected local mode: {stderr}"
+    );
+    assert!(
+        !stderr.contains("using proxy mode"),
+        "must not proxy to a daemon from another data dir: {stderr}"
+    );
+    assert_eq!(
+        fake.mcp_hits.load(Ordering::SeqCst),
+        0,
+        "daemon from a different data dir must never receive /mcp"
     );
 }

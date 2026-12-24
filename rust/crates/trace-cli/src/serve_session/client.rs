@@ -5,8 +5,10 @@
 //! (needed for `mcp-session-id`) and timeout classification.
 
 use std::collections::HashMap;
+use std::fs;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -254,6 +256,53 @@ pub struct Readiness {
     pub pid: Option<i64>,
     pub progress: Option<(i64, i64)>,
     pub rtt_ms: u64,
+    pub data_dir: Option<String>,
+}
+
+/// State-home ownership check mirroring TS `daemonHealthOwnsDataDir`.
+///
+/// Prefers the daemon's `/health` `dataDir`; daemons predating that field fall
+/// back to the `daemon.pid` recorded in the expected home matching `/health.pid`.
+#[derive(Debug, Clone)]
+pub struct DataDirOwnership {
+    expected_data_dir: PathBuf,
+    pid_file: PathBuf,
+}
+
+impl DataDirOwnership {
+    pub fn new(expected_data_dir: impl Into<PathBuf>, pid_file: impl Into<PathBuf>) -> Self {
+        Self {
+            expected_data_dir: expected_data_dir.into(),
+            pid_file: pid_file.into(),
+        }
+    }
+
+    pub fn matches(&self, readiness: &Readiness) -> bool {
+        if let Some(advertised) = readiness
+            .data_dir
+            .as_deref()
+            .map(str::trim)
+            .filter(|dir| !dir.is_empty())
+        {
+            return canonical_data_dir(Path::new(advertised))
+                == canonical_data_dir(&self.expected_data_dir);
+        }
+        let Some(pid) = readiness.pid else {
+            return false;
+        };
+        let Ok(raw) = fs::read_to_string(&self.pid_file) else {
+            return false;
+        };
+        raw.lines()
+            .next()
+            .and_then(|line| line.trim().parse::<i64>().ok())
+            == Some(pid)
+    }
+}
+
+fn canonical_data_dir(dir: &Path) -> PathBuf {
+    let resolved = trace_core::normalize_abs(dir);
+    fs::canonicalize(&resolved).unwrap_or(resolved)
 }
 
 pub const HEALTH_TIMEOUT_MS: u64 = 500;
@@ -266,6 +315,10 @@ fn parse_health_response(started: Instant, res: Response) -> Option<Readiness> {
     let value: Value = serde_json::from_slice(&res.body).ok()?;
     let status = value.get("status").and_then(Value::as_str).unwrap_or("ok");
     let pid = value.get("pid").and_then(Value::as_i64);
+    let data_dir = value
+        .get("dataDir")
+        .and_then(Value::as_str)
+        .map(str::to_string);
     let progress = value.get("progress").and_then(|progress| {
         let ready = progress.get("projectsReady")?.as_i64()?;
         let total = progress.get("projectsTotal")?.as_i64()?;
@@ -281,6 +334,7 @@ fn parse_health_response(started: Instant, res: Response) -> Option<Readiness> {
         pid,
         progress,
         rtt_ms: started.elapsed().as_millis() as u64,
+        data_dir,
     })
 }
 
@@ -307,12 +361,20 @@ pub fn probe_readiness(port: u16) -> Option<Readiness> {
                     pid: None,
                     progress: None,
                     rtt_ms: started.elapsed().as_millis() as u64,
+                    data_dir: None,
                 })
             } else {
                 None
             }
         }
     }
+}
+
+/// Ownership-filtered readiness probe: a daemon that answers `/health` from a
+/// different state home is treated as absent, so a session with isolated
+/// `TRACE_MCP_DATA_DIR` never proxies to the live default-home daemon.
+pub fn probe_owned_readiness(port: u16, ownership: &DataDirOwnership) -> Option<Readiness> {
+    probe_readiness(port).filter(|readiness| ownership.matches(readiness))
 }
 
 pub fn port_bound(port: u16) -> bool {
@@ -400,5 +462,46 @@ mod tests {
             parse_response(b"HTTP/1.1 nope\r\n\r\n".to_vec()),
             Err(HttpError::Io(_))
         ));
+    }
+
+    fn readiness(data_dir: Option<&str>, pid: Option<i64>) -> Readiness {
+        Readiness {
+            starting: false,
+            busy: false,
+            pid,
+            progress: None,
+            rtt_ms: 0,
+            data_dir: data_dir.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn readiness_ownership_prefers_health_data_dir() {
+        let tmp = trace_testkit::TempDir::new("ownership-data-dir");
+        let expected = tmp.path().join("home");
+        fs::create_dir_all(&expected).unwrap();
+        let ownership = DataDirOwnership::new(expected.clone(), expected.join("daemon.pid"));
+
+        assert!(ownership.matches(&readiness(Some(&expected.to_string_lossy()), None)));
+        let other = tmp.path().join("other-home");
+        assert!(!ownership.matches(&readiness(Some(&other.to_string_lossy()), None)));
+        // dataDir wins over a coincidentally matching pid.
+        fs::write(expected.join("daemon.pid"), "42\n").unwrap();
+        assert!(!ownership.matches(&readiness(Some(&other.to_string_lossy()), Some(42))));
+    }
+
+    #[test]
+    fn readiness_ownership_falls_back_to_pid_file() {
+        let tmp = trace_testkit::TempDir::new("ownership-pid-file");
+        let expected = tmp.path().join("home");
+        fs::create_dir_all(&expected).unwrap();
+        let pid_file = expected.join("daemon.pid");
+        let ownership = DataDirOwnership::new(expected, pid_file.clone());
+
+        assert!(!ownership.matches(&readiness(None, Some(42))));
+        fs::write(&pid_file, "42\nstart-token\n").unwrap();
+        assert!(ownership.matches(&readiness(None, Some(42))));
+        assert!(!ownership.matches(&readiness(None, Some(43))));
+        assert!(!ownership.matches(&readiness(None, None)));
     }
 }

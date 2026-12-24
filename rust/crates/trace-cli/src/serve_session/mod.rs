@@ -61,6 +61,8 @@ struct SessionConfig {
     warmup_grace_ms: u64,
     poll_interval: Duration,
     stability: Duration,
+    local_only: bool,
+    ownership: client::DataDirOwnership,
 }
 
 enum ActiveBackend {
@@ -109,13 +111,20 @@ impl Session {
 
     fn bootstrap(&mut self) -> trace_core::Result<()> {
         let port = self.cfg.daemon_port;
-        let daemon_active = client::probe_readiness(port).is_some();
+        if self.cfg.local_only {
+            self.tx.take();
+            self.active = Some(ActiveBackend::Local(self.build_local()?));
+            eprintln!("trace-mcp (rust): daemon disabled — running local-only (stdio)");
+            return Ok(());
+        }
+        let daemon_active = client::probe_owned_readiness(port, &self.cfg.ownership).is_some();
         if let Some(tx) = self.tx.take() {
             let watcher = PollingDaemonWatcher::start(
                 port,
                 daemon_active,
                 self.cfg.poll_interval,
                 self.cfg.stability,
+                self.cfg.ownership.clone(),
                 tx,
             );
             self.watcher = Some(watcher);
@@ -268,7 +277,7 @@ impl Session {
             let frames = self.fail_frame(msg, &format!("Backend send failed: {}", err.message));
             return (ActiveBackend::Proxy(proxy), frames);
         }
-        let readiness = client::probe_readiness(self.cfg.daemon_port);
+        let readiness = client::probe_owned_readiness(self.cfg.daemon_port, &self.cfg.ownership);
         if readiness.is_some() && self.proxy_streak < PROXY_SEND_TRANSIENT_STREAK_LIMIT - 1 {
             self.proxy_streak += 1;
             eprintln!(
@@ -364,7 +373,9 @@ impl Session {
         }
         // Schedule the next check from now.
         self.disabled_at = Some(Instant::now());
-        let Some(readiness) = client::probe_readiness(self.cfg.daemon_port) else {
+        let Some(readiness) =
+            client::probe_owned_readiness(self.cfg.daemon_port, &self.cfg.ownership)
+        else {
             return;
         };
         if readiness.starting || readiness.busy {
@@ -465,6 +476,19 @@ pub fn run(
         "TRACE_MCP_PROXY_WARMUP_GRACE_MS",
         DEFAULT_PROXY_WARMUP_GRACE_MS,
     );
+    // `TRACE_MCP_NO_DAEMON=1` and config `auto_spawn_daemon=false` both mean
+    // local-only stdio: never probe, never proxy, never spawn.
+    let auto_spawn_daemon = config
+        .raw
+        .get("auto_spawn_daemon")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let local_only = std::env::var("TRACE_MCP_NO_DAEMON")
+        .map(|value| value == "1")
+        .unwrap_or(false)
+        || !auto_spawn_daemon;
+    let ownership =
+        client::DataDirOwnership::new(paths.home.clone(), paths.daemon_pid_path.clone());
     let (tx, rx) = mpsc::channel();
     let cfg = SessionConfig {
         paths: paths.clone(),
@@ -478,6 +502,8 @@ pub fn run(
         warmup_grace_ms,
         poll_interval: Duration::from_millis(DEFAULT_POLL_INTERVAL_MS),
         stability: Duration::from_millis(DEFAULT_STABILITY_MS),
+        local_only,
+        ownership,
     };
     // The merged config map can be large (global + project sections); keep
     // only the fields the session actually reads.
