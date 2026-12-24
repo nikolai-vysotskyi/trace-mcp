@@ -352,6 +352,31 @@ fn descendant_exclude_globs_for(
     globs
 }
 
+/// Build the daemon index/watcher config when merged config loading fails.
+/// Security limits stay at defaults, but registry-owned descendant exclusions
+/// and declared multi-root children are still honored so a broken config file
+/// cannot re-enable double-indexing of nested projects.
+fn fallback_index_config(
+    root: &str,
+    registry_roots: &[String],
+    registry_children: Vec<String>,
+) -> ProjectIndexConfig {
+    let descendant_exclude = descendant_exclude_globs_for(root, registry_roots, &registry_children);
+    let filter = trace_index::PathFilter::new(
+        Path::new(root),
+        &trace_index::PathFilterConfig {
+            children: registry_children,
+            descendant_exclude: descendant_exclude.clone(),
+            ..trace_index::PathFilterConfig::default()
+        },
+    );
+    ProjectIndexConfig {
+        filter: Arc::new(filter),
+        descendant_exclude_globs: descendant_exclude,
+        ..ProjectIndexConfig::default()
+    }
+}
+
 // ── Project runtime ──────────────────────────────────────────────────────
 
 /// Managed project lifecycle status (`'starting' | 'indexing' | 'ready' |
@@ -1095,22 +1120,34 @@ impl State {
         self.quarantine.get(root).map(|entry| entry.message)
     }
 
+    /// Declared multi-root children recorded on this root's registry entry
+    /// (TS stores `children` in the entry's extra fields).
+    fn registry_children_for(&self, root: &str) -> Vec<String> {
+        let Some(entry) = self.registry.get(root) else {
+            return Vec::new();
+        };
+        entry
+            .extra
+            .get("children")
+            .and_then(serde_json::Value::as_array)
+            .map(|children| {
+                children
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     fn index_config_for(&self, root: &str) -> ProjectIndexConfig {
         let paths = trace_config::paths::Paths::with_home(self.config.data_dir.clone());
         match trace_config::config::load_config(&paths, Some(Path::new(root))) {
             Ok(config) => {
                 let mut children = config.children.clone();
-                if let Some(entry) = self.registry.get(root) {
-                    if let Some(extra_children) = entry
-                        .extra
-                        .get("children")
-                        .and_then(serde_json::Value::as_array)
-                    {
-                        for child in extra_children.iter().filter_map(serde_json::Value::as_str) {
-                            if !children.iter().any(|existing| existing == child) {
-                                children.push(child.to_string());
-                            }
-                        }
+                for child in self.registry_children_for(root) {
+                    if !children.iter().any(|existing| existing == &child) {
+                        children.push(child);
                     }
                 }
                 let descendant_exclude =
@@ -1142,7 +1179,9 @@ impl State {
                 eprintln!(
                     "trace-daemon: config load failed for {root}: {err}; using security defaults"
                 );
-                ProjectIndexConfig::default()
+                let registry_roots = self.registry.roots();
+                let registry_children = self.registry_children_for(root);
+                fallback_index_config(root, &registry_roots, registry_children)
             }
         }
     }
@@ -3764,6 +3803,39 @@ mod tests {
         assert_eq!(
             descendant_exclude_globs_for("/repo", &roots, &children),
             vec!["packages/a/sub/**".to_string(), "other/**".to_string()]
+        );
+    }
+
+    #[test]
+    fn fallback_index_config_keeps_registry_descendant_exclusions() {
+        let tmp = trace_testkit::TempDir::new("daemon-fallback-filter");
+        let root = tmp.path();
+        let root_str = root.to_string_lossy().into_owned();
+        let child_a = root.join("packages/a");
+        let child_sub = root.join("packages/a/sub");
+        let other = root.join("other");
+        let registry_roots = vec![
+            root_str.clone(),
+            child_a.to_string_lossy().into_owned(),
+            child_sub.to_string_lossy().into_owned(),
+            other.to_string_lossy().into_owned(),
+        ];
+        let registry_children = vec![child_a.to_string_lossy().into_owned()];
+        let cfg = fallback_index_config(&root_str, &registry_roots, registry_children);
+        assert_eq!(
+            cfg.descendant_exclude_globs,
+            vec!["packages/a/sub/**".to_string(), "other/**".to_string()]
+        );
+        assert!(cfg.filter.allows_file("packages/a/src/keep.ts"));
+        assert!(!cfg.filter.allows_file("packages/a/sub/owned.ts"));
+        assert!(!cfg.filter.allows_file("other/lib.ts"));
+        assert_eq!(
+            cfg.limits.max_files,
+            trace_config::config::DEFAULT_MAX_FILES
+        );
+        assert_eq!(
+            cfg.limits.max_total_bytes,
+            trace_config::config::DEFAULT_MAX_TOTAL_BYTES
         );
     }
 
