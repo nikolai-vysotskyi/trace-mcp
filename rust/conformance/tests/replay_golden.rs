@@ -53,7 +53,7 @@ fn golden_wire_replay_matches_baseline_and_reports_gaps() {
     // The standard preset advertises the registered tools on its surface
     // (navigation + memory + framework/advanced + core/projects/git +
     // analysis/quality/refactoring + WP-G meta-tools).
-    assert_eq!(report.summary.rust_tools.len(), 59);
+    assert_eq!(report.summary.rust_tools.len(), 60);
     assert_eq!(
         report
             .summary
@@ -76,6 +76,7 @@ fn golden_wire_replay_matches_baseline_and_reports_gaps() {
         "self_audit",
         "check_quality_gates",
         "apply_codemod",
+        "verify_patch",
     ] {
         assert!(
             report.summary.rust_tools.iter().any(|name| name == tool),
@@ -130,10 +131,11 @@ fn golden_wire_replay_matches_baseline_and_reports_gaps() {
             "expected gap category {category} in {gaps:?}"
         );
     }
-    // Only the two standard-session tools/list exchanges (HTTP + stdio) still
-    // advertise TS-only tools; the tightened minimal surface no longer carries
-    // get_feature_context/suggest_queries.
-    assert_eq!(gaps.get("unsupported_tools"), Some(&2));
+    // tools/list exchanges where the recorded golden fixture names a tool the
+    // Rust surface no longer advertises (standard: get_feature_context /
+    // suggest_queries; minimal: register_edit after verify_patch replaced it).
+    // The five exchanges are the standard and minimal tools/list captures.
+    assert_eq!(gaps.get("unsupported_tools"), Some(&5));
 
     // Baseline snapshot records the same unsupported surface and exchange
     // count, and is free of machine-specific paths.

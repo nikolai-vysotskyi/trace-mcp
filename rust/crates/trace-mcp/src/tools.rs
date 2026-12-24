@@ -64,6 +64,7 @@ pub mod family_core;
 pub mod navigation;
 pub mod search;
 pub use search::SearchTool;
+pub mod verify_patch;
 
 pub use navigation::{
     GetChangeImpactTool, GetChangedSymbolsTool, GetContextBundleTool, GetImplementationsTool,
@@ -261,6 +262,7 @@ impl ToolRegistry {
             crate::tools::family_framework::register(&mut source);
             family_core::register(&mut source);
             family_analysis::register(&mut source);
+            source.register(Box::new(verify_patch::VerifyPatchTool));
             source.tools
         });
         let mut registry = Self::empty();

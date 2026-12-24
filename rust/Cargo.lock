@@ -897,11 +897,13 @@ name = "trace-mcp"
 version = "3.48.1"
 dependencies = [
  "criterion",
+ "libc",
  "regex",
  "rusqlite",
  "serde",
  "serde_json",
  "sha2",
+ "trace-config",
  "trace-core",
  "trace-index",
  "trace-parse",

@@ -83,7 +83,7 @@ const MINIMAL: &[&str] = &[
     "get_change_impact",
     "get_project_map",
     "get_task_context",
-    "register_edit",
+    "verify_patch",
     "batch",
 ];
 
@@ -103,6 +103,7 @@ const STANDARD: &[&str] = &[
     "get_related_symbols",
     "get_context_bundle",
     "get_task_context",
+    "verify_patch",
     "get_call_graph",
     "get_tests_for",
     "get_implementations",
@@ -659,7 +660,7 @@ mod tests {
         let minimal = counts.iter().find(|(n, _)| *n == "minimal").unwrap();
         assert_eq!(minimal.1, Some(10));
         let standard = counts.iter().find(|(n, _)| *n == "standard").unwrap();
-        assert_eq!(standard.1, Some(52));
+        assert_eq!(standard.1, Some(53));
         let state = counts.iter().find(|(n, _)| *n == "state").unwrap();
         assert_eq!(state.1, Some(11));
         let full = counts.iter().find(|(n, _)| *n == "full").unwrap();

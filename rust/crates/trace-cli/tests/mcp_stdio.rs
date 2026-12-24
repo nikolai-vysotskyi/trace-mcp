@@ -287,7 +287,7 @@ fn mcp_stdio_session_against_real_binary() {
     assert!(names.contains(&"load_tools"));
     // Default preset (minimal) advertises its members plus the ungated meta tools.
     for expected in [
-        "register_edit",
+        "verify_patch",
         "get_project_map",
         "batch",
         "plan_turn",
@@ -297,6 +297,7 @@ fn mcp_stdio_session_against_real_binary() {
     }
     // Default preset (minimal) defers tools outside its membership.
     for deferred in [
+        "register_edit",
         "get_related_symbols",
         "get_changed_symbols",
         "get_type_hierarchy",

@@ -1200,6 +1200,12 @@
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false
+    },
+    "verify_patch": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
     }
   },
   "always_load": [
@@ -1219,5 +1225,5 @@
     "search_text",
     "suggest_queries"
   ],
-  "tool_count": 200
+  "tool_count": 201
 }

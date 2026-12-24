@@ -29,7 +29,7 @@
         "get_change_impact",
         "get_project_map",
         "get_task_context",
-        "register_edit",
+        "verify_patch",
         "batch"
       ],
       "resolved_count": 10,
@@ -52,6 +52,7 @@
         "get_related_symbols",
         "get_context_bundle",
         "get_task_context",
+        "verify_patch",
         "get_call_graph",
         "get_tests_for",
         "get_implementations",
@@ -90,8 +91,8 @@
         "mine_sessions",
         "get_diagnostics"
       ],
-      "resolved_count": 52,
-      "raw_tool_count": 52
+      "resolved_count": 53,
+      "raw_tool_count": 53
     },
     "state": {
       "resolved_members": [

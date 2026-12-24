@@ -89,7 +89,8 @@ fn override_kind(tool_name: &str) -> Option<AnnotationKind> {
         // Refactoring: file-destructive
         "apply_codemod" | "remove_dead_code" => FileDestructive,
         // Refactoring: file-writing (non-destructive)
-        "apply_rename" | "apply_move" | "change_signature" | "extract_function" => FileWriting,
+        "apply_rename" | "apply_move" | "change_signature" | "extract_function"
+        | "verify_patch" => FileWriting,
         // Output generation (writes files but doesn't modify source)
         "generate_docs" | "generate_sbom" | "visualize_graph" | "visualize_subproject_topology" => {
             OutputWriting
