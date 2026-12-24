@@ -9,19 +9,31 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { looksLikeRelationshipQuestion } from './policy.ts';
 
-/** Compact system-level routing reminder (~75 tokens). */
+export type HintAdapter = 'v1' | 'v2';
+
+/** Compact system-level routing reminder for v2 Code Mode (~75 tokens). */
 export const ROUTING_HINT =
   'trace-mcp is connected (MCP `trace`). In Code Mode call tools["trace"].search / get_outline / get_symbol / find_usages / get_change_impact / get_task_context inside `execute` for code exploration. Native read/grep/glob: non-code files or targeted pre-edit slices only. Never read .env — use get_env_vars.';
 
+/** Compact system-level routing reminder for v1 flat trace_ tools. */
+export const ROUTING_HINT_V1 =
+  'trace-mcp is connected (MCP `trace`). Use trace_search / trace_get_outline / trace_get_symbol / trace_find_usages / trace_get_change_impact / trace_get_task_context for code exploration. Native read/grep/glob: non-code files or pre-edit slices only. Never read .env — use trace_get_env_vars.';
+
+const FIRST_PROMPT_BASE: Record<HintAdapter, string> = {
+  v2: '[trace-mcp] Route code exploration through trace-mcp: get_project_map (summary_only=true) to orient, then search / get_outline / get_symbol / find_usages / get_change_impact / get_task_context. In Code Mode call these inside execute as tools["trace"].<tool>(args). Native read/grep/glob only for non-code files or a targeted pre-edit slice.',
+  v1: '[trace-mcp] Route code exploration through trace-mcp: trace_get_project_map (summary_only=true) to orient, then trace_search / trace_get_outline / trace_get_symbol / trace_find_usages / trace_get_change_impact / trace_get_task_context. Native read/grep/glob only for non-code files or a targeted pre-edit slice.',
+};
+
+const RELATIONSHIP_FIRST_SUFFIX: Record<HintAdapter, string> = {
+  v2: ' This is a relationship question: call find_usages, get_call_graph, get_change_impact or get_tests_for directly.',
+  v1: ' This is a relationship question: call trace_find_usages, trace_get_call_graph, trace_get_change_impact or trace_get_tests_for directly.',
+};
+
 /** Hint shown on the first user message of a session. */
-export function buildFirstPromptHint(prompt: string): string | null {
-  const base =
-    '[trace-mcp] Route code exploration through trace-mcp: get_project_map (summary_only=true) to orient, then search / get_outline / get_symbol / find_usages / get_change_impact / get_task_context. In Code Mode call these inside execute as tools["trace"].<tool>(args). Native read/grep/glob only for non-code files or a targeted pre-edit slice.';
+export function buildFirstPromptHint(prompt: string, adapter: HintAdapter = 'v2'): string | null {
+  const base = FIRST_PROMPT_BASE[adapter];
   if (looksLikeRelationshipQuestion(prompt)) {
-    return (
-      base +
-      ' This is a relationship question: call find_usages, get_call_graph, get_change_impact or get_tests_for directly.'
-    );
+    return base + RELATIONSHIP_FIRST_SUFFIX[adapter];
   }
   return base;
 }
@@ -29,6 +41,10 @@ export function buildFirstPromptHint(prompt: string): string | null {
 /** Relationship-question specific nudge, used when the prompt is reclassified. */
 export const RELATIONSHIP_HINT =
   '[trace-mcp] Relationship question — call find_usages, get_call_graph, get_change_impact or get_tests_for; do not read/grep files.';
+
+/** Relationship-question nudge for v1 flat trace_ tools. */
+export const RELATIONSHIP_HINT_V1 =
+  '[trace-mcp] Relationship question — use trace_find_usages, trace_get_call_graph, trace_get_change_impact, trace_get_tests_for; no read/grep.';
 
 const SNAPSHOT_MAX_AGE_MS = 10 * 60 * 1000;
 const SNAPSHOT_MAX_CHARS = 6000;

@@ -110,6 +110,7 @@ export async function createTraceMcpPlugin(
     dataDir: deps.dataDir,
     now: deps.now,
     hasServerMarker: deps.hasServerMarker,
+    adapter: 'v1',
     options: {
       ...rawOptions,
       instructionsPath: rawOptions.instructionsPath ?? defaults.instructionsPath,
@@ -213,7 +214,7 @@ export async function createTraceMcpPlugin(
           if (id && engine.options.compactionGuidance !== false) {
             engine.guard.queueGuidance(
               id,
-              '[trace-mcp] Session was compacted. Recover context with trace_state_get / get_project_map { "summary_only": true } / get_task_context before re-reading files.',
+              '[trace-mcp] Session was compacted. Recover context with trace_state_get / trace_get_project_map { "summary_only": true } / trace_get_task_context before re-reading files.',
             );
           }
         }

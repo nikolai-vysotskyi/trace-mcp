@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { describe, it } from 'node:test';
-import { RELATIONSHIP_HINT, ROUTING_HINT, buildFirstPromptHint } from '../plugin/lib/context.ts';
+import {
+  RELATIONSHIP_HINT,
+  RELATIONSHIP_HINT_V1,
+  ROUTING_HINT,
+  ROUTING_HINT_V1,
+  buildFirstPromptHint,
+} from '../plugin/lib/context.ts';
 
 /**
  * Fixed prompt assets are injected into every session/request. Keep them on a
@@ -37,15 +43,19 @@ describe('prompt-asset budgets', () => {
     assert.match(text, /get_env_vars/);
   });
 
-  it('keeps the routing hints compact and Code Mode aware', () => {
-    assert.ok(
-      ROUTING_HINT.length <= BUDGETS.routingHintChars,
-      `ROUTING_HINT is ${ROUTING_HINT.length} chars (budget ${BUDGETS.routingHintChars})`,
-    );
-    assert.ok(
-      RELATIONSHIP_HINT.length <= BUDGETS.relationshipHintChars,
-      `RELATIONSHIP_HINT is ${RELATIONSHIP_HINT.length} chars (budget ${BUDGETS.relationshipHintChars})`,
-    );
+  it('keeps the routing hints compact and adapter aware', () => {
+    for (const hint of [ROUTING_HINT, ROUTING_HINT_V1]) {
+      assert.ok(
+        hint.length <= BUDGETS.routingHintChars,
+        `routing hint is ${hint.length} chars (budget ${BUDGETS.routingHintChars})`,
+      );
+    }
+    for (const hint of [RELATIONSHIP_HINT, RELATIONSHIP_HINT_V1]) {
+      assert.ok(
+        hint.length <= BUDGETS.relationshipHintChars,
+        `relationship hint is ${hint.length} chars (budget ${BUDGETS.relationshipHintChars})`,
+      );
+    }
     const first = buildFirstPromptHint('add a helper') ?? '';
     assert.ok(
       first.length <= BUDGETS.firstPromptHintChars,
@@ -63,6 +73,15 @@ describe('prompt-asset budgets', () => {
     assert.match(RELATIONSHIP_HINT, /get_call_graph/);
     assert.match(first, /Route code exploration through trace-mcp/);
     assert.match(relationship, /relationship question/i);
+
+    const firstV1 = buildFirstPromptHint('add a helper', 'v1') ?? '';
+    const relationshipV1 = buildFirstPromptHint('who calls parseConfig?', 'v1') ?? '';
+    assert.ok(firstV1.length <= BUDGETS.firstPromptHintChars);
+    assert.ok(relationshipV1.length <= BUDGETS.relationshipFirstPromptHintChars);
+    for (const hint of [ROUTING_HINT_V1, RELATIONSHIP_HINT_V1, firstV1, relationshipV1]) {
+      assert.match(hint, /trace_/);
+      assert.doesNotMatch(hint, /tools\["trace"\]|\bexecute\b|In Code Mode/);
+    }
   });
 
   it('keeps the trace-mcp skill trimmed and Code Mode aware', () => {

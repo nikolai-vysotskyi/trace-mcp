@@ -2,7 +2,7 @@
 
 MCP server `trace` indexes this repo. Use it for **all** code exploration instead of native `read`/`grep`/`glob`/`list` or shell `cat`/`rg`/`find`.
 
-In Code Mode call trace tools inside `execute`, e.g. `return await tools["trace"].get_outline({ path: "src/app.ts" })`.
+Call trace tools via Code Mode `execute` (`tools["trace"].get_outline(...)`) or, in OpenCode 1.x, the flat `trace_*` tools.
 
 Flow: `get_project_map { "summary_only": true }` -> `search` -> `get_outline` -> `get_symbol`; `get_context_bundle` for imported symbols; `get_task_context` for broad tasks; `batch({ calls: [{ tool: "get_outline", args: { path: "src/a.ts" } }] })` for parallel calls.
 

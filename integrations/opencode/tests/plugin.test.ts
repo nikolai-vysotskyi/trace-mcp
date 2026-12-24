@@ -100,7 +100,9 @@ describe('classic plugin: prompt and system hints', () => {
     await hooks['experimental.chat.system.transform']!({ sessionID: 's1' }, out);
     const joined = out.system.join('\n');
     assert.match(joined, /trace-mcp is connected/);
-    assert.match(joined, /get_project_map/);
+    assert.match(joined, /trace_get_project_map/);
+    // v1 installs expose flat trace_ tools, never Code Mode syntax
+    assert.doesNotMatch(joined, /tools\["trace"\]|\bexecute\b|In Code Mode/);
     // queued hint consumed once; routing hint remains
     const out2: { system: string[] } = { system: [] };
     await hooks['experimental.chat.system.transform']!({ sessionID: 's1' }, out2);
@@ -116,7 +118,9 @@ describe('classic plugin: prompt and system hints', () => {
     );
     const out: { system: string[] } = { system: [] };
     await hooks['experimental.chat.system.transform']!({ sessionID: 's1' }, out);
-    assert.match(out.system.join('\n'), /find_usages/);
+    const joined = out.system.join('\n');
+    assert.match(joined, /trace_find_usages/);
+    assert.doesNotMatch(joined, /tools\["trace"\]|\bexecute\b/);
   });
 });
 

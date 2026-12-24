@@ -124,6 +124,8 @@ describe('v2 plugin: hook registration and prompt/context hooks', () => {
     assert.equal(event.system[0].type, 'text');
     assert.match(text, /trace-mcp is connected/);
     assert.match(text, /Route code exploration through trace-mcp/);
+    assert.match(text, /tools\["trace"\]/);
+    assert.doesNotMatch(text, /trace_get_project_map/);
   });
 
   it('relationship prompts inject relationship guidance into the system array', async () => {

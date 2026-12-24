@@ -140,6 +140,7 @@ export async function setupTraceMcpV2(
     dataDir: deps.dataDir,
     now: deps.now,
     hasServerMarker: deps.hasServerMarker,
+    adapter: 'v2',
     options: {
       ...rawOptions,
       instructionsPath: defaults.instructionsPath,
