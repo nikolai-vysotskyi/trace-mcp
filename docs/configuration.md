@@ -1358,6 +1358,58 @@ trace analytics trends     # Daily usage trends
   --days <n>               # Number of days (default: 30)
 ```
 
+### Headless one-shot runner (`trace oneshot`)
+
+Drives the delegated `pack -> verify_patch` loop without an agent: build a
+deterministic task pack (same builder as `get_task_context(mode:"pack")`), make
+ONE OpenAI-compatible chat completion that returns a JSON patch, verify it with
+`verify_patch` (isolated copy, checks), and retry only on failure with a compact
+error block (never the prior patch/transcript). The runner never writes project
+files itself — `verify_patch` applies only after checks pass.
+
+```bash
+# Requires an indexed project (no auto-indexing) and TRACE_MCP_ONESHOT_API_KEY
+# (or OPENCODE_API_KEY). Use TRACE_MCP_NO_DAEMON=1 for full local isolation.
+trace oneshot --task "create a landing page for a todo app" --root "$PWD" --json
+
+trace oneshot "fix the bug in app.js" \
+  --root ./app \
+  --files app.js,src/util.js \
+  --budget 8000 \
+  --max-attempts 3 \
+  --model deepseek-v4.1-flash \
+  --effort high \
+  --json
+```
+
+Flags:
+
+| Flag | Meaning |
+|---|---|
+| `--task <task>` (or positional) | Task text (required) |
+| `--root <dir>` | Project root (default: cwd) |
+| `--files a,b` | Optional allowed-paths override for the pack |
+| `--budget <n>` | Pack token budget (default: pack builder defaults) |
+| `--max-attempts <n>` | Max verify attempts (default: `pack.maxAttempts`) |
+| `--model <id>` | Model id (default: `TRACE_MCP_ONESHOT_MODEL` or `deepseek-v4.1-flash`) |
+| `--base-url <url>` | OpenAI-compatible base URL (default: `TRACE_MCP_ONESHOT_BASE_URL` or `https://opencode.ai/inference/go/openai/v1`) |
+| `--effort <low\|high\|max>` | `reasoning_effort` sent to the model (default: `low`) |
+| `--no-apply` | Verify only (`apply_on_pass: false`); exit 0 on a passing verification |
+| `--api-key-env <NAME>` | Env var holding the API key (default order: `TRACE_MCP_ONESHOT_API_KEY`, then `OPENCODE_API_KEY`) |
+| `--json` | Machine-readable output on stdout |
+
+Environment: `TRACE_MCP_ONESHOT_API_KEY` / `OPENCODE_API_KEY` (API key, never
+printed or logged), `TRACE_MCP_ONESHOT_MODEL`, `TRACE_MCP_ONESHOT_BASE_URL`,
+`TRACE_MCP_ONESHOT_TIMEOUT_MS` (request timeout, default 300000 ms),
+`TRACE_MCP_NO_DAEMON=1`, `TRACE_MCP_DATA_DIR` / `TRACE_MCP_HOME` (pack,
+verify-log and index storage). The runner spawns no daemons and writes no
+project files itself: `verify_patch` copies the tree to a temp dir and only
+applies to the workspace when every check passes.
+
+Output (`--json`): `{ ok, packId, packPath?, modelCalls, attempts, tokens: { prompt, completion, reasoning, total }, verify: { ok, applied, changedFiles, checks, next, error? }, wallMs }`.
+Exit code is `0` when verification passed and the patch was applied (or
+`--no-apply` was passed), non-zero on failure. Human mode prints 2-4 short lines.
+
 ---
 
 ## Security

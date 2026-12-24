@@ -1,0 +1,593 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { runOneshot } from '../../src/oneshot/index.js';
+import { getDbPath } from '../../src/global.js';
+import {
+  TASK_PACKS_DIR,
+  VERIFY_LOGS_DIR,
+  readPack,
+  verifyLogPath,
+} from '../../src/tools/verification/pack-store.js';
+import { startMockChatServer, type MockReply, type MockChatServer } from './mock-server.js';
+import {
+  assertUnderIsolatedDataDir,
+  cleanupDir,
+  cleanupPacks,
+  makeRepo,
+  seedIndex,
+} from './helpers.js';
+
+const dirs: string[] = [];
+const packIds: string[] = [];
+const servers: MockChatServer[] = [];
+
+afterEach(async () => {
+  for (const server of servers.splice(0)) {
+    await server.close();
+  }
+  cleanupPacks(packIds);
+  for (const dir of dirs.splice(0)) cleanupDir(dir);
+});
+
+function repo(files: Record<string, string> = {}): string {
+  const root = makeRepo(files);
+  dirs.push(root);
+  return root;
+}
+
+async function mockServer(...replies: MockReply[]): Promise<MockChatServer> {
+  let call = 0;
+  const server = await startMockChatServer(() => {
+    const reply = replies[Math.min(call, replies.length - 1)];
+    call += 1;
+    return reply ?? { content: '' };
+  });
+  servers.push(server);
+  return server;
+}
+
+const VALID_CREATE_PATCH = {
+  files: {
+    'index.html': '<!doctype html>\n<html><body><h1>Todos</h1></body></html>\n',
+    'style.css': 'body { margin: 0; font-family: sans-serif; }\n',
+    'app.js': "console.log('todo app');\n",
+  },
+};
+
+function chatContent(value: unknown): string {
+  return JSON.stringify(value);
+}
+
+function requestUser(server: MockChatServer, index: number): string {
+  const messages = (server.requests[index]?.body.messages ?? []) as Array<{
+    role: string;
+    content: string;
+  }>;
+  return messages.find((m) => m.role === 'user')?.content ?? '';
+}
+
+function sentPack(server: MockChatServer, index = 0): Record<string, unknown> {
+  const user = requestUser(server, index);
+  const marker = 'Task pack (JSON):\n';
+  const start = user.indexOf(marker);
+  expect(start).toBeGreaterThanOrEqual(0);
+  const rest = user.slice(start + marker.length);
+  const cuts = [
+    rest.indexOf('\n\nPrevious attempt failed:'),
+    rest.indexOf('\n\nYour previous response was not a valid patch JSON:'),
+  ].filter((index) => index >= 0);
+  const end = cuts.length > 0 ? Math.min(...cuts) : -1;
+  return JSON.parse(end === -1 ? rest : rest.slice(0, end)) as Record<string, unknown>;
+}
+
+describe('oneshot runner — create mode', () => {
+  it('packs -> one model call -> verify_patch -> applies all 3 new files', async () => {
+    const root = repo();
+    seedIndex(root, []);
+    const server = await mockServer({
+      content: chatContent(VALID_CREATE_PATCH),
+      usage: {
+        prompt_tokens: 120,
+        completion_tokens: 80,
+        total_tokens: 200,
+        completion_tokens_details: { reasoning_tokens: 30 },
+      },
+    });
+
+    const result = await runOneshot({
+      task: 'create a landing page for a todo app',
+      root,
+      tokenBudget: 5000,
+      model: 'mock-model',
+      baseUrl: server.url,
+      env: {
+        TRACE_MCP_ONESHOT_API_KEY: 'test-secret-key',
+        OPENCODE_API_KEY: 'other-key',
+      },
+    });
+    if (result.packId) packIds.push(result.packId);
+
+    expect(result).toMatchObject({
+      ok: true,
+      modelCalls: 1,
+      attempts: 1,
+      tokens: { prompt: 120, completion: 80, reasoning: 30, total: 200 },
+    });
+    expect(result.packId).toMatch(/^[0-9a-f]{16}$/);
+    expect(result.verify).toMatchObject({
+      ok: true,
+      applied: true,
+      next: 'done',
+    });
+    expect(result.verify?.changedFiles).toEqual(['app.js', 'index.html', 'style.css']);
+    expect(result.verify?.checks?.some((c) => c.name === 'node-check-app.js' && c.ok)).toBe(true);
+
+    // All three files were applied to the real workspace by verify_patch.
+    for (const [rel, content] of Object.entries(VALID_CREATE_PATCH.files)) {
+      expect(fs.readFileSync(path.join(root, rel), 'utf8')).toBe(content);
+    }
+
+    // Pack + verify log live under the isolated TRACE_MCP_DATA_DIR.
+    const dataDir = process.env.TRACE_MCP_DATA_DIR as string;
+    assertUnderIsolatedDataDir(TASK_PACKS_DIR, VERIFY_LOGS_DIR, result.packPath as string);
+    expect(TASK_PACKS_DIR.startsWith(path.resolve(dataDir))).toBe(true);
+    expect(VERIFY_LOGS_DIR.startsWith(path.resolve(dataDir))).toBe(true);
+    expect(result.packPath).toBe(path.join(TASK_PACKS_DIR, `${result.packId}.json`));
+    expect(fs.existsSync(result.packPath as string)).toBe(true);
+    expect(fs.existsSync(verifyLogPath(result.packId as string, 1))).toBe(true);
+    expect(readPack(result.packId as string)?.attempts).toBe(1);
+
+    // Request shape: one POST, [system, user], no tools/tool_choice.
+    expect(server.requests).toHaveLength(1);
+    const request = server.requests[0]!;
+    expect(request.method).toBe('POST');
+    expect(request.url).toBe('/v1/chat/completions');
+    expect(request.headers.authorization).toBe('Bearer test-secret-key');
+    expect(request.body.model).toBe('mock-model');
+    expect(request.body.reasoning_effort).toBe('low');
+    expect('tools' in request.body).toBe(false);
+    expect('tool_choice' in request.body).toBe(false);
+    const messages = request.body.messages as Array<{ role: string; content: string }>;
+    expect(messages).toHaveLength(2);
+    expect(messages.map((m) => m.role)).toEqual(['system', 'user']);
+    expect(messages[0]!.content).toContain('ONLY one JSON object');
+
+    // User message carries the task + the complete pack JSON (all fields).
+    expect(messages[1]!.content).toContain('create a landing page for a todo app');
+    const pack = sentPack(server);
+    for (const field of [
+      'packId',
+      'task',
+      'mode',
+      'root',
+      'base',
+      'files',
+      'checks',
+      'maxAttempts',
+      'patchContract',
+      'tokenBudget',
+      'estimatedTokens',
+      'allowedPaths',
+      'attempts',
+    ]) {
+      expect(pack).toHaveProperty(field);
+    }
+    expect(pack.mode).toBe('create');
+    expect(pack.tokenBudget).toBe(5000);
+    expect(pack.files).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ path: 'app.js', status: 'new' }),
+        expect.objectContaining({ path: 'index.html', status: 'new' }),
+        expect.objectContaining({ path: 'style.css', status: 'new' }),
+      ]),
+    );
+  });
+
+  it('retries failed verification with a compact failure block (no previous patch)', async () => {
+    const root = repo();
+    seedIndex(root, []);
+    const brokenMarker = 'BROKEN_FIRST_PATCH_MARKER_XYZ';
+    const firstPatch = {
+      files: {
+        ...VALID_CREATE_PATCH.files,
+        'app.js': `const ${brokenMarker} = ;\n`,
+      },
+    };
+    const server = await mockServer(
+      {
+        content: chatContent(firstPatch),
+        usage: {
+          prompt_tokens: 10,
+          completion_tokens: 20,
+          total_tokens: 30,
+          completion_tokens_details: { reasoning_tokens: 5 },
+        },
+      },
+      {
+        content: chatContent(VALID_CREATE_PATCH),
+        usage: {
+          prompt_tokens: 15,
+          completion_tokens: 25,
+          total_tokens: 40,
+          completion_tokens_details: { reasoning_tokens: 7 },
+        },
+      },
+    );
+
+    const result = await runOneshot({
+      task: 'create a landing page for a todo app',
+      root,
+      model: 'mock-model',
+      baseUrl: server.url,
+      env: { TRACE_MCP_ONESHOT_API_KEY: 'test-secret-key' },
+    });
+    if (result.packId) packIds.push(result.packId);
+
+    expect(result.ok).toBe(true);
+    expect(result.modelCalls).toBe(2);
+    expect(result.attempts).toBe(2);
+    expect(result.tokens).toEqual({ prompt: 25, completion: 45, reasoning: 12, total: 70 });
+    expect(result.verify).toMatchObject({ ok: true, applied: true, next: 'done' });
+    expect(result.verify?.changedFiles).toEqual(['app.js', 'index.html', 'style.css']);
+    expect(server.requests).toHaveLength(2);
+
+    // Second request: same 2-message shape + compact failure, never the first patch.
+    const second = server.requests[1]!;
+    const secondMessages = second.body.messages as Array<{ role: string; content: string }>;
+    expect(secondMessages).toHaveLength(2);
+    expect(secondMessages.map((m) => m.role)).toEqual(['system', 'user']);
+    const secondUser = secondMessages[1]!.content;
+    expect(secondUser).toContain('Previous attempt failed:');
+    expect(secondUser).toContain('node-check-app.js');
+    expect(secondUser).toContain('SyntaxError');
+    expect(secondUser).not.toContain(brokenMarker);
+    expect(secondUser.length).toBeLessThanOrEqual(requestUser(server, 0).length + 1700);
+    // Pack is repeated unchanged; only compact feedback is appended.
+    expect(secondUser).toContain('create a landing page for a todo app');
+    expect(sentPack(server, 1).packId).toBe(result.packId);
+
+    expect(fs.existsSync(verifyLogPath(result.packId as string, 1))).toBe(true);
+    expect(fs.existsSync(verifyLogPath(result.packId as string, 2))).toBe(true);
+    expect(fs.readFileSync(path.join(root, 'app.js'), 'utf8')).toBe(
+      VALID_CREATE_PATCH.files['app.js'],
+    );
+  });
+
+  it('stops after maxAttempts failed verifications with ok:false and leaves the project unchanged', async () => {
+    const root = repo();
+    seedIndex(root, []);
+    const failing = {
+      files: { ...VALID_CREATE_PATCH.files, 'app.js': 'const broken = ;\n' },
+    };
+    const server = await mockServer({
+      content: chatContent(failing),
+      usage: { prompt_tokens: 5, completion_tokens: 5, total_tokens: 10 },
+    });
+
+    const result = await runOneshot({
+      task: 'create a landing page for a todo app',
+      root,
+      maxAttempts: 2,
+      model: 'mock-model',
+      baseUrl: server.url,
+      env: { TRACE_MCP_ONESHOT_API_KEY: 'test-secret-key' },
+    });
+    if (result.packId) packIds.push(result.packId);
+
+    expect(result.ok).toBe(false);
+    expect(result.modelCalls).toBe(2);
+    expect(result.attempts).toBe(2);
+    expect(result.verify).toMatchObject({
+      ok: false,
+      applied: false,
+      next: 'exhausted',
+    });
+    expect(result.verify?.changedFiles).toEqual(['app.js', 'index.html', 'style.css']);
+    expect(result.verify?.checks?.some((c) => !c.ok)).toBe(true);
+    expect(result.tokens).toEqual({ prompt: 10, completion: 10, reasoning: 0, total: 20 });
+    expect(server.requests).toHaveLength(2);
+
+    // Project untouched: none of the new files were applied.
+    for (const rel of Object.keys(VALID_CREATE_PATCH.files)) {
+      expect(fs.existsSync(path.join(root, rel))).toBe(false);
+    }
+    const persisted = readPack(result.packId as string);
+    expect(persisted?.attempts).toBe(2);
+    expect(persisted?.failedAttempts).toBe(2);
+    expect(persisted?.exhausted).toBe(true);
+    expect(persisted?.maxAttempts).toBe(2);
+  });
+
+  it('honors --no-apply: verifies ok:true with applied:false and leaves files absent', async () => {
+    const root = repo();
+    seedIndex(root, []);
+    const server = await mockServer({ content: chatContent(VALID_CREATE_PATCH) });
+
+    const result = await runOneshot({
+      task: 'create a landing page for a todo app',
+      root,
+      noApply: true,
+      model: 'mock-model',
+      baseUrl: server.url,
+      env: { TRACE_MCP_ONESHOT_API_KEY: 'test-secret-key' },
+    });
+    if (result.packId) packIds.push(result.packId);
+
+    expect(result.ok).toBe(true);
+    expect(result.modelCalls).toBe(1);
+    expect(result.attempts).toBe(1);
+    expect(result.verify).toMatchObject({ ok: true, applied: false, next: 'apply' });
+    expect(result.verify?.changedFiles).toEqual(['app.js', 'index.html', 'style.css']);
+    for (const rel of Object.keys(VALID_CREATE_PATCH.files)) {
+      expect(fs.existsSync(path.join(root, rel))).toBe(false);
+    }
+  });
+
+  it('honors files override, effort, and TRACE_MCP_ONESHOT_MODEL/BASE_URL defaults', async () => {
+    const root = repo();
+    seedIndex(root, []);
+    const patch = { files: { 'lib/main.js': 'console.log(1);\n' } };
+    const server = await mockServer({ content: chatContent(patch) });
+
+    const result = await runOneshot({
+      task: 'create a small library entry',
+      root,
+      files: ['lib/main.js'],
+      effort: 'high',
+      env: {
+        TRACE_MCP_ONESHOT_API_KEY: 'test-secret-key',
+        TRACE_MCP_ONESHOT_MODEL: 'env-model',
+        TRACE_MCP_ONESHOT_BASE_URL: server.url,
+      },
+    });
+    if (result.packId) packIds.push(result.packId);
+
+    expect(result.ok).toBe(true);
+    expect(result.verify).toMatchObject({ ok: true, applied: true, changedFiles: ['lib/main.js'] });
+    const pack = readPack(result.packId as string);
+    expect(pack?.allowedPaths).toEqual(['lib/main.js']);
+    expect(pack?.files?.map((f) => f.path)).toEqual(['lib/main.js']);
+    expect(server.requests).toHaveLength(1);
+    expect(server.requests[0]?.body.model).toBe('env-model');
+    expect(server.requests[0]?.body.reasoning_effort).toBe('high');
+    expect(fs.readFileSync(path.join(root, 'lib/main.js'), 'utf8')).toBe('console.log(1);\n');
+  });
+});
+
+describe('oneshot runner — invalid JSON repair', () => {
+  it('repairs one invalid response with the parse error (counts as a model call, not an attempt)', async () => {
+    const root = repo();
+    seedIndex(root, []);
+    const server = await mockServer(
+      { content: 'not json at all' },
+      {
+        content: `\`\`\`json\n${chatContent(VALID_CREATE_PATCH)}\n\`\`\``,
+        usage: {
+          prompt_tokens: 9,
+          completion_tokens: 11,
+          total_tokens: 20,
+          completion_tokens_details: { reasoning_tokens: 2 },
+        },
+      },
+    );
+
+    const result = await runOneshot({
+      task: 'create a landing page for a todo app',
+      root,
+      model: 'mock-model',
+      baseUrl: server.url,
+      env: { TRACE_MCP_ONESHOT_API_KEY: 'test-secret-key' },
+    });
+    if (result.packId) packIds.push(result.packId);
+
+    expect(result.ok).toBe(true);
+    expect(result.modelCalls).toBe(2);
+    expect(result.attempts).toBe(1);
+    expect(result.verify?.applied).toBe(true);
+    expect(result.tokens).toEqual({ prompt: 10, completion: 12, reasoning: 2, total: 22 });
+    expect(server.requests).toHaveLength(2);
+
+    const repairUser = requestUser(server, 1);
+    expect(repairUser).toContain('not a valid patch JSON');
+    expect(repairUser).toContain('no JSON object found');
+    expect(repairUser).not.toContain('not json at all');
+    expect(repairUser).toContain('create a landing page for a todo app');
+    expect(sentPack(server, 1).packId).toBe(result.packId);
+  });
+
+  it('fails after one invalid repair when the response is still not a valid patch', async () => {
+    const root = repo();
+    seedIndex(root, []);
+    const server = await mockServer({
+      content: chatContent({ files: { 'app.js': 42 } }),
+    });
+
+    const result = await runOneshot({
+      task: 'create a landing page for a todo app',
+      root,
+      model: 'mock-model',
+      baseUrl: server.url,
+      env: { TRACE_MCP_ONESHOT_API_KEY: 'test-secret-key' },
+    });
+    if (result.packId) packIds.push(result.packId);
+
+    expect(result.ok).toBe(false);
+    expect(result.modelCalls).toBe(2);
+    expect(result.attempts).toBe(0);
+    expect(result.verify).toBeUndefined();
+    expect(result.error).toContain('invalid patch JSON after repair');
+    expect(result.error).toContain('must be a string');
+    expect(server.requests).toHaveLength(2);
+    const repairUser = requestUser(server, 1);
+    expect(repairUser).toContain('patch.files["app.js"] must be a string');
+    expect(fs.existsSync(path.join(root, 'app.js'))).toBe(false);
+    expect(readPack(result.packId as string)?.attempts).toBe(0);
+    expect(fs.existsSync(verifyLogPath(result.packId as string, 1))).toBe(false);
+  });
+});
+
+describe('oneshot runner — edit mode and errors', () => {
+  it('packs an existing file, applies an edits patch, and updates the file', async () => {
+    const source = 'const answer = 41;\nconsole.log(answer);\n';
+    const root = repo({ 'app.js': source });
+    seedIndex(root, [{ path: 'app.js', content: source }]);
+    const server = await mockServer({
+      content: chatContent({
+        edits: [{ file: 'app.js', old: 'const answer = 41;', new: 'const answer = 42;' }],
+      }),
+      usage: {
+        prompt_tokens: 30,
+        completion_tokens: 10,
+        total_tokens: 40,
+        completion_tokens_details: { reasoning_tokens: 6 },
+      },
+    });
+
+    const result = await runOneshot({
+      task: 'fix the bug in app.js where the answer is wrong',
+      root,
+      model: 'mock-model',
+      baseUrl: server.url,
+      env: { TRACE_MCP_ONESHOT_API_KEY: 'test-secret-key' },
+    });
+    if (result.packId) packIds.push(result.packId);
+
+    expect(result.ok).toBe(true);
+    expect(result.verify).toMatchObject({
+      ok: true,
+      applied: true,
+      changedFiles: ['app.js'],
+      next: 'done',
+    });
+    expect(fs.readFileSync(path.join(root, 'app.js'), 'utf8')).toBe(
+      'const answer = 42;\nconsole.log(answer);\n',
+    );
+    const pack = readPack(result.packId as string);
+    expect(pack?.mode).toBe('edit');
+    const packed = pack?.files?.find((f) => f.path === 'app.js');
+    expect(packed).toMatchObject({ path: 'app.js', status: 'existing', content: source });
+    expect(sentPack(server).mode).toBe('edit');
+  });
+
+  it('fails cleanly before any model call when no API key env var is set', async () => {
+    const root = repo();
+    seedIndex(root, []);
+    const server = await mockServer({ content: chatContent(VALID_CREATE_PATCH) });
+
+    const result = await runOneshot({
+      task: 'create a landing page for a todo app',
+      root,
+      model: 'mock-model',
+      baseUrl: server.url,
+      env: {},
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.modelCalls).toBe(0);
+    expect(result.attempts).toBe(0);
+    expect(result.packId).toBeUndefined();
+    expect(result.error).toContain('Missing API key');
+    expect(result.error).toContain('TRACE_MCP_ONESHOT_API_KEY');
+    expect(result.error).toContain('OPENCODE_API_KEY');
+    expect(server.requests).toHaveLength(0);
+  });
+
+  it('honors --api-key-env and never leaks the key into the result', async () => {
+    const root = repo();
+    seedIndex(root, []);
+    const secret = 'sk-test-super-secret-value';
+    const server = await mockServer({ content: chatContent(VALID_CREATE_PATCH) });
+
+    const result = await runOneshot({
+      task: 'create a landing page for a todo app',
+      root,
+      noApply: true,
+      model: 'mock-model',
+      baseUrl: server.url,
+      apiKeyEnv: 'CUSTOM_ONESHOT_KEY',
+      env: { CUSTOM_ONESHOT_KEY: secret, OPENCODE_API_KEY: 'other-key' },
+    });
+    if (result.packId) packIds.push(result.packId);
+
+    expect(result.ok).toBe(true);
+    expect(server.requests[0]?.headers.authorization).toBe(`Bearer ${secret}`);
+    expect(JSON.stringify(result)).not.toContain(secret);
+  });
+
+  it('returns an HTTP status + <=300-char body error for non-2xx responses', async () => {
+    const root = repo();
+    seedIndex(root, []);
+    const longBody = `rate limited ${'x'.repeat(500)}`;
+    const server = await mockServer({ status: 429, rawBody: longBody });
+
+    const result = await runOneshot({
+      task: 'create a landing page for a todo app',
+      root,
+      model: 'mock-model',
+      baseUrl: server.url,
+      env: { TRACE_MCP_ONESHOT_API_KEY: 'test-secret-key' },
+    });
+    if (result.packId) packIds.push(result.packId);
+
+    expect(result.ok).toBe(false);
+    expect(result.modelCalls).toBe(1);
+    expect(result.attempts).toBe(0);
+    expect(result.error).toContain('HTTP 429');
+    expect(result.error).toContain('rate limited');
+    const bodyPart = (result.error ?? '').split('HTTP 429: ')[1] ?? '';
+    expect(bodyPart.length).toBeLessThanOrEqual(300);
+    expect(result.error?.length).toBeLessThan(500);
+    expect(server.requests).toHaveLength(1);
+  });
+
+  it('returns a clear timeout error', async () => {
+    const root = repo();
+    seedIndex(root, []);
+    const server = await mockServer({
+      content: chatContent(VALID_CREATE_PATCH),
+      delayMs: 300,
+    });
+
+    const started = Date.now();
+    const result = await runOneshot({
+      task: 'create a landing page for a todo app',
+      root,
+      model: 'mock-model',
+      baseUrl: server.url,
+      timeoutMs: 40,
+      env: { TRACE_MCP_ONESHOT_API_KEY: 'test-secret-key' },
+    });
+    if (result.packId) packIds.push(result.packId);
+
+    expect(result.ok).toBe(false);
+    expect(result.modelCalls).toBe(1);
+    expect(result.attempts).toBe(0);
+    expect(result.error).toContain('timed out');
+    expect(result.error).toContain('40ms');
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+
+  it('returns an error for an unindexed root without auto-indexing or calling the model', async () => {
+    const root = repo({ 'app.js': 'console.log(1);\n' });
+    const server = await mockServer({ content: chatContent(VALID_CREATE_PATCH) });
+
+    const result = await runOneshot({
+      task: 'fix the bug in app.js',
+      root,
+      model: 'mock-model',
+      baseUrl: server.url,
+      env: { TRACE_MCP_ONESHOT_API_KEY: 'test-secret-key' },
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.modelCalls).toBe(0);
+    expect(result.attempts).toBe(0);
+    expect(result.error).toContain('not indexed');
+    expect(result.error).toContain(root);
+    expect(server.requests).toHaveLength(0);
+    // No auto-index: the project DB still does not exist.
+    expect(fs.existsSync(getDbPath(root))).toBe(false);
+    expect(fs.existsSync(path.join(root, 'app.js'))).toBe(true);
+  });
+});
