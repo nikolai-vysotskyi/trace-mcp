@@ -1,0 +1,81 @@
+:root {
+  color-scheme: dark;
+  --lcd-bg: #9bbc0f;
+  --lcd-ink: #0f380f;
+  --body: #1c2a36;
+  --body-light: #2d4356;
+  --accent: #e8b84a;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(circle at top, #33495d, #101820 70%);
+  color: #e9eef2;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+.phone {
+  width: min(360px, 94vw);
+  padding: 18px 18px 20px;
+  border-radius: 34px 34px 44px 44px;
+  background: linear-gradient(145deg, var(--body-light), var(--body));
+  box-shadow: 0 22px 50px #000a, inset 0 1px 0 #ffffff22;
+  display: grid;
+  gap: 12px;
+}
+.brand { text-align: center; letter-spacing: 3px; font-weight: 700; color: #b8c7d4; }
+.brand span { color: var(--accent); }
+.screen-frame {
+  padding: 8px;
+  border-radius: 8px;
+  background: #0c141b;
+  box-shadow: inset 0 2px 8px #000;
+}
+#lcd {
+  display: block;
+  width: 100%;
+  height: auto;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  border-radius: 3px;
+}
+.modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+button {
+  cursor: pointer;
+  border: 0;
+  border-radius: 8px;
+  padding: 8px 6px;
+  font: inherit;
+  font-size: 12px;
+  color: #101820;
+  background: linear-gradient(#e5edf3, #aebdca);
+  box-shadow: 0 3px 0 #5c6c78;
+}
+button:active { transform: translateY(2px); box-shadow: 0 1px 0 #5c6c78; }
+button[data-mode].active { background: linear-gradient(#f7d77f, var(--accent)); }
+.panel {
+  min-height: 56px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #0e1720;
+  border: 1px solid #ffffff18;
+  font-size: 13px;
+  line-height: 1.35;
+}
+.panel .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.panel .counter { color: var(--accent); font-variant-numeric: tabular-nums; }
+.panel .bars { display: flex; gap: 4px; align-items: flex-end; height: 32px; margin-top: 6px; }
+.panel .bar { width: 10px; background: var(--lcd-bg); border-radius: 2px 2px 0 0; min-height: 3px; }
+.keypad { display: grid; gap: 8px; }
+.nav-keys { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+#sms-input {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid #ffffff30;
+  background: #0b1117;
+  color: #f2f6f8;
+}
+.hint { text-align: center; font-size: 12px; color: #a9bac8; min-height: 1.2em; }

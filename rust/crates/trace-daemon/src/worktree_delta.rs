@@ -480,21 +480,39 @@ pub fn mark_stale_on_branch(payload: &mut Value, delta: &WorktreeDelta) -> Vec<S
     found
 }
 
+fn lookup_rel_path(
+    s: &str,
+    delta_paths: &std::collections::HashSet<String>,
+    roots: &[&str],
+) -> Option<String> {
+    if s.is_empty() {
+        return None;
+    }
+    let rel = normalize_path_string(s, roots);
+    delta_paths.contains(&rel).then_some(rel)
+}
+
 fn lookup_delta_path(
     value: Option<&Value>,
     delta_paths: &std::collections::HashSet<String>,
     roots: &[&str],
 ) -> Option<String> {
-    let s = value?.as_str()?;
-    if s.is_empty() {
-        return None;
-    }
-    let rel = normalize_path_string(s, roots);
-    if delta_paths.contains(&rel) {
-        Some(rel)
-    } else {
-        None
-    }
+    lookup_rel_path(value?.as_str()?, delta_paths, roots)
+}
+
+/// Compacted navigation rows (`get_symbol` inside a batch) omit `file`/
+/// `filePath`; their `symbol_id`/`symbolId` starts with the repository-relative
+/// file path before the first `::` (e.g. `src/a.ts::Foo#class`). Derive the
+/// file from it so a canonical-server batch still flags `stale_on_branch` on a
+/// linked worktree.
+fn lookup_symbol_id_path(
+    value: Option<&Value>,
+    delta_paths: &std::collections::HashSet<String>,
+    roots: &[&str],
+) -> Option<String> {
+    let id = value?.as_str()?;
+    let (file, _) = id.split_once("::")?;
+    lookup_rel_path(file, delta_paths, roots)
 }
 
 fn visit_stale(
@@ -516,13 +534,25 @@ fn visit_stale(
             }
         }
         Value::Object(obj) => {
+            let mut hit: Option<String> = None;
             for key in ["path", "file", "file_path", "filePath"] {
-                if let Some(hit) = lookup_delta_path(obj.get(key), delta_paths, roots) {
-                    obj.insert("stale_on_branch".into(), Value::Bool(true));
-                    if seen.insert(hit.clone()) {
-                        found.push(hit);
-                    }
+                hit = lookup_delta_path(obj.get(key), delta_paths, roots);
+                if hit.is_some() {
                     break;
+                }
+            }
+            if hit.is_none() {
+                for key in ["symbol_id", "symbolId"] {
+                    hit = lookup_symbol_id_path(obj.get(key), delta_paths, roots);
+                    if hit.is_some() {
+                        break;
+                    }
+                }
+            }
+            if let Some(hit) = hit {
+                obj.insert("stale_on_branch".into(), Value::Bool(true));
+                if seen.insert(hit.clone()) {
+                    found.push(hit);
                 }
             }
             let keys: Vec<String> = obj.keys().cloned().collect();
@@ -602,4 +632,113 @@ pub fn flag_stale_payload(
         push_warning(payload, &warning);
     }
     files
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn delta() -> WorktreeDelta {
+        WorktreeDelta {
+            worktree_root: "/wt".into(),
+            canonical_root: "/main".into(),
+            worktree_head: "a".repeat(40),
+            canonical_head: "b".repeat(40),
+            modified: vec!["src/a.ts".into()],
+            deleted: vec!["src/gone.ts".into()],
+            untracked: vec!["src/new.ts".into()],
+            computed_at: 0,
+        }
+    }
+
+    #[test]
+    fn flags_objects_by_path_file_fields() {
+        let mut payload = json!({
+            "items": [
+                { "file": "src/a.ts", "name": "alpha" },
+                { "file": "src/b.ts", "name": "beta" },
+                { "path": "src/gone.ts" },
+                { "file_path": "src/new.ts" },
+                { "filePath": "/wt/src/a.ts" }
+            ]
+        });
+        let files = mark_stale_on_branch(&mut payload, &delta());
+        assert_eq!(files, vec!["src/a.ts", "src/gone.ts", "src/new.ts"]);
+        let flags: Vec<Option<bool>> = payload["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i.get("stale_on_branch").and_then(Value::as_bool))
+            .collect();
+        assert_eq!(
+            flags,
+            vec![Some(true), None, Some(true), Some(true), Some(true)]
+        );
+    }
+
+    #[test]
+    fn derives_file_from_compacted_symbol_id_in_canonical_batch() {
+        // `compact_batch_payload` drops `file` from `get_symbol` rows; the
+        // `symbol_id` prefix before `::` still names the file, so a canonical
+        // fallback batch on a linked worktree must flag those stale rows.
+        let mut payload = json!({
+            "batch_results": [
+                {
+                    "tool": "get_symbol",
+                    "result": {
+                        "symbol_id": "src/a.ts::alpha#function",
+                        "name": "alpha",
+                        "line_start": 1,
+                        "line_end": 3,
+                        "source": "function alpha() {}"
+                    }
+                },
+                {
+                    "tool": "get_symbol",
+                    "result": {
+                        "symbol_id": "/main/src/gone.ts::Foo#class",
+                        "name": "Foo"
+                    }
+                },
+                {
+                    "tool": "get_symbol",
+                    "result": {
+                        "symbol_id": "src/other.ts::beta#function",
+                        "name": "beta"
+                    }
+                },
+                {
+                    "tool": "get_symbol",
+                    "result": { "symbolId": "src/new.ts::Bar#class", "name": "Bar" }
+                }
+            ],
+            "total": 4
+        });
+        let files = mark_stale_on_branch(&mut payload, &delta());
+        assert_eq!(files, vec!["src/a.ts", "src/gone.ts", "src/new.ts"]);
+        let rows = payload["batch_results"].as_array().unwrap();
+        assert_eq!(
+            rows[0]["result"]["stale_on_branch"],
+            Value::Bool(true),
+            "{}",
+            rows[0]
+        );
+        assert!(rows[1]["result"].get("stale_on_branch").is_some());
+        assert!(rows[2]["result"].get("stale_on_branch").is_none());
+        assert_eq!(rows[3]["result"]["stale_on_branch"], Value::Bool(true));
+    }
+
+    #[test]
+    fn flag_stale_payload_adds_warning_for_compacted_symbol_rows() {
+        let mut payload = json!({
+            "symbol_id": "src/a.ts::alpha#function",
+            "name": "alpha"
+        });
+        let files = flag_stale_payload(&mut payload, &delta(), false);
+        assert_eq!(files, vec!["src/a.ts"]);
+        assert_eq!(payload["stale_on_branch"], Value::Bool(true));
+        let warning = payload["_warnings"][0].as_str().unwrap();
+        assert!(warning.contains("src/a.ts"), "{warning}");
+    }
 }

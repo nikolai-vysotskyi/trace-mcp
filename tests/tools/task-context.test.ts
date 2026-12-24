@@ -171,18 +171,20 @@ describe('getTaskContext', () => {
 
   // ─── Empty / edge cases ───
 
-  it('returns empty for gibberish query', async () => {
+  it('falls back to a budgeted top-level overview for an unmatched query', async () => {
     const result = await getTaskContext(store, FIXTURE_DIR, {
       task: 'xyzzyplugh99nonexistent',
+      tokenBudget: 2000,
     });
-    expect(result.sections.primary).toHaveLength(0);
-    expect(result.sections.dependencies).toHaveLength(0);
-    expect(result.sections.callers).toHaveLength(0);
-    expect(result.sections.tests).toHaveLength(0);
-    expect(result.sections.types).toHaveLength(0);
-    expect(result.totalTokens).toBe(0);
-    expect(result.seedCount).toBe(0);
-    expect(result.graphNodesExplored).toBe(0);
+    expect(result.seedCount).toBeGreaterThan(0);
+    expect(result.seedCount).toBeLessThanOrEqual(5);
+    expect(result.sections.primary.length).toBeGreaterThan(0);
+    expect(result.totalTokens).toBeGreaterThan(0);
+    expect(result.totalTokens).toBeLessThanOrEqual(2000);
+    for (const item of result.sections.primary) {
+      expect(item.content.length).toBeGreaterThan(0);
+      expect(item.filePath).toBeTruthy();
+    }
   });
 
   it('returns empty for stopwords-only query', async () => {
@@ -413,6 +415,181 @@ describe('getTaskContext', () => {
       const overlap = userNames.filter((n) => postNames.includes(n));
       expect(overlap.length).toBeLessThan(Math.max(userNames.length, postNames.length));
     }
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════
+// Scenario C regressions — Laravel lead-gate fixture
+// ═══════════════════════════════════════════════════════════════════
+
+const LEAD_GATE_DIR = path.resolve(__dirname, '../../rust/fixtures/lead-gate');
+
+// Russian "understand" task (Scenario C prompt 1). The only Latin tokens are
+// `Laravel` and `API`, both generic, so nothing matches entities or FTS.
+const LEAD_GATE_FIND_TASK =
+  'В Laravel-бэкенде мероприятия собирают лиды, но доступ организатора к контактам лида ' +
+  'ограничен. Найти гейт доступа к контактам лида: файлы, классы, методы, условия открытия ' +
+  'доступа, какие поля ответа API маскируются без доступа, в каких методах контроллера и на ' +
+  'каких маршрутах проверяется доступ.';
+
+// Scenario C prompt 2: names a route, a field, a file and the literal value
+// `subscription` that every method in the off-target
+// `PaymentNotificationServiceTest` also contains.
+const LEAD_GATE_EXTEND_TASK =
+  'Расширь гейт доступа к контактам лидов в бэкенде: доступ должен открываться также ' +
+  'администраторам (role=admin), а в ответе GET /api/my/leads добавь поле access_reason со ' +
+  'значениями subscription, vip, admin или none. Обнови или добавь feature-тест в ' +
+  'tests/Feature/LeadContactGateTest.php';
+
+describe('getTaskContext scenario C regressions (lead-gate fixture)', () => {
+  let store: Store;
+
+  beforeAll(async () => {
+    store = createTestStore();
+    const registry = new PluginRegistry();
+    registry.registerLanguagePlugin(new PhpLanguagePlugin());
+    registry.registerFrameworkPlugin(new LaravelPlugin());
+
+    const config: TraceMcpConfig = {
+      root: LEAD_GATE_DIR,
+      include: ['app/**/*.php', 'routes/**/*.php', 'tests/**/*.php'],
+      exclude: ['vendor/**', 'node_modules/**'],
+      plugins: [],
+    };
+    const pipeline = new IndexingPipeline(store, registry, config, LEAD_GATE_DIR);
+    await pipeline.indexAll();
+  });
+
+  it('returns a non-empty compact overview for an understand task with only generic tokens', async () => {
+    const result = await getTaskContext(store, LEAD_GATE_DIR, {
+      task: LEAD_GATE_FIND_TASK,
+      tokenBudget: 8000,
+    });
+    expect(result.intent).toBe('understand');
+    expect(result.truncated).toBe(false);
+    expect(result.seedCount).toBeGreaterThanOrEqual(1);
+    expect(result.seedCount).toBeLessThanOrEqual(5);
+    // The overview fallback is the answer itself: no graph walk out of a hub
+    // model, so no 400-node caller storm.
+    expect(result.graphNodesExplored).toBe(result.seedCount);
+
+    const { primary, dependencies, callers, tests, types } = result.sections;
+    expect(primary.length).toBeGreaterThan(0);
+    expect(dependencies).toHaveLength(0);
+    expect(callers).toHaveLength(0);
+    expect(tests).toHaveLength(0);
+    expect(types).toHaveLength(0);
+    for (const item of primary) {
+      expect(['class', 'interface', 'trait', 'enum']).toContain(item.kind);
+      expect(item.name.startsWith('__module__')).toBe(false);
+      expect(item.content.length).toBeGreaterThan(0);
+      expect(item.filePath).toBeTruthy();
+      expect(item.filePath).not.toContain('PaymentNotificationServiceTest');
+    }
+
+    expect(result.totalTokens).toBeGreaterThan(0);
+    expect(result.totalTokens).toBeLessThanOrEqual(8000);
+    const sectionSum = [...primary, ...dependencies, ...callers, ...tests, ...types].reduce(
+      (sum, item) => sum + item.tokens,
+      0,
+    );
+    expect(result.totalTokens).toBe(sectionSum);
+    // rc.4 returned an empty 483-byte stub; a verbose graph walk produced
+    // 26.7 KB. A purpose-built overview is a few KB at most.
+    expect(JSON.stringify(result).length).toBeLessThanOrEqual(9000);
+  });
+
+  it('prefers named entities over off-target subscription tests and stays inside the budget', async () => {
+    const result = await getTaskContext(store, LEAD_GATE_DIR, {
+      task: LEAD_GATE_EXTEND_TASK,
+      tokenBudget: 8000,
+    });
+    expect(result.intent).toBe('new_feature');
+    expect(result.truncated).toBe(false);
+    expect(result.seedCount).toBeGreaterThanOrEqual(2);
+
+    const { primary, dependencies } = result.sections;
+    const primaryNames = primary.map((item) => item.name);
+    expect(primaryNames).toContain('index');
+    expect(primaryNames).toContain('LeadController');
+    expect(primaryNames).toContain('LeadContactGateTest');
+    const indexItem = primary.find((item) => item.name === 'index');
+    expect(indexItem?.filePath).toBe('app/Http/Controllers/LeadController.php');
+    expect(dependencies.map((item) => item.name)).toContain('userHasLeadAccess');
+
+    // The off-target test suite (`testSubscription*` methods matching the
+    // literal `subscription` in the task) must not appear in any section.
+    const allItems = Object.values(result.sections).flat();
+    for (const item of allItems) {
+      expect(item.filePath).not.toContain('PaymentNotificationServiceTest');
+      expect(item.name.startsWith('testSubscription')).toBe(false);
+    }
+
+    // Per-item body cap (400 tokens + ~20-token header) and payload budget:
+    // rc.4 returned 26.7 KB / 4,622 tokens of off-target tests.
+    for (const item of allItems) {
+      expect(item.tokens).toBeLessThanOrEqual(450);
+      expect(item.content.length).toBeGreaterThan(0);
+    }
+    expect(result.totalTokens).toBeGreaterThan(0);
+    expect(result.totalTokens).toBeLessThanOrEqual(8000);
+    const sectionSum = allItems.reduce((sum, item) => sum + item.tokens, 0);
+    expect(result.totalTokens).toBe(sectionSum);
+    expect(JSON.stringify(result).length).toBeLessThanOrEqual(12_000);
+  });
+
+  it('truncates an oversized symbol body with a marker instead of dumping it', async () => {
+    const result = await getTaskContext(store, LEAD_GATE_DIR, {
+      task: LEAD_GATE_EXTEND_TASK,
+      tokenBudget: 8000,
+    });
+    const controller = result.sections.primary.find((item) => item.name === 'LeadController');
+    expect(controller).toBeDefined();
+    expect(controller!.tokens).toBeLessThanOrEqual(450);
+    expect(controller!.content).toContain('[body truncated');
+    expect(controller!.content).toContain('use get_symbol for the full body');
+  });
+
+  it('pads a sparse FTS hit without entity hints to the overview minimum', async () => {
+    const result = await getTaskContext(store, LEAD_GATE_DIR, {
+      task: 'access',
+      tokenBudget: 8000,
+    });
+    expect(result.intent).toBe('understand');
+    // `access` is not an entity hint but prefix-matches `accessReason`; the
+    // supplement still pads to OVERVIEW_MIN_SEEDS (5) rather than stopping at
+    // the single FTS hit (mirrors Rust).
+    expect(result.seedCount).toBeGreaterThanOrEqual(5);
+    const names = result.sections.primary.map((item) => item.name);
+    expect(names).toContain('accessReason');
+    expect(result.sections.primary.length).toBeGreaterThanOrEqual(5);
+  });
+
+  it('resolves a named route to its controller method and gate dependency', async () => {
+    const result = await getTaskContext(store, LEAD_GATE_DIR, {
+      task: 'GET /api/my/leads — где проверяется доступ?',
+      tokenBudget: 8000,
+    });
+    const primaryNames = result.sections.primary.map((item) => item.name);
+    expect(primaryNames).toContain('LeadController');
+    expect(primaryNames).toContain('index');
+    expect(result.sections.dependencies.map((item) => item.name)).toContain('userHasLeadAccess');
+  });
+
+  it('resolves a named test file to its class and nothing off-target', async () => {
+    const result = await getTaskContext(store, LEAD_GATE_DIR, {
+      task: 'tests/Feature/LeadContactGateTest.php',
+      tokenBudget: 8000,
+    });
+    expect(result.seedCount).toBeGreaterThanOrEqual(1);
+    expect(result.sections.primary.map((item) => item.name)).toContain('LeadContactGateTest');
+    const allItems = Object.values(result.sections).flat();
+    expect(
+      allItems.every((item) => item.filePath === 'tests/Feature/LeadContactGateTest.php'),
+    ).toBe(true);
+    expect(allItems.some((item) => item.filePath.includes('PaymentNotificationService'))).toBe(
+      false,
+    );
   });
 });
 

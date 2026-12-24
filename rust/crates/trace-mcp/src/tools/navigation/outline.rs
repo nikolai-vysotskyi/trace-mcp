@@ -184,13 +184,7 @@ impl Tool for GetOutlineTool {
             payload.insert("detail_level".into(), json!("minimal"));
         } else {
             let level = common::compute_file_freshness(&ctx.project_root, &file);
-            let summary = common::aggregate_freshness(&[level]);
-            let confidence = common::compute_confidence(&[1.0], None, None, None, &summary);
             payload.insert("_freshness".into(), json!(level));
-            payload.insert(
-                "_meta".into(),
-                common::meta_block(&summary, confidence.as_ref()),
-            );
         }
 
         Ok(strip_nulls(Value::Object(payload)))
@@ -201,7 +195,6 @@ struct OutlineRow {
     symbol_id: String,
     name: String,
     kind: String,
-    fqn: Option<String>,
     signature: Option<String>,
     line_start: Option<i64>,
     line_end: Option<i64>,
@@ -216,7 +209,6 @@ impl OutlineRow {
             symbol_id: sym.symbol_id.clone(),
             name: sym.name.clone(),
             kind: sym.kind.clone(),
-            fqn: sym.fqn.clone(),
             signature: sym.signature.clone(),
             line_start: sym.line_start,
             line_end: sym.line_end,
@@ -231,7 +223,6 @@ impl OutlineRow {
         m.insert("symbolId".into(), json!(self.symbol_id));
         m.insert("name".into(), json!(self.name));
         m.insert("kind".into(), json!(self.kind));
-        m.insert("fqn".into(), json!(self.fqn));
         m.insert("signature".into(), json!(self.signature));
         m.insert("lineStart".into(), json!(self.line_start));
         m.insert("lineEnd".into(), json!(self.line_end));
@@ -353,7 +344,6 @@ fn extract_nested_rows(
             symbol_id: trace_core::nested_symbol_id(parent_symbol_id, n.line_start),
             name: n.name,
             kind: n.kind,
-            fqn: None,
             signature: None,
             line_start: Some(n.line_start),
             line_end: Some(n.line_end),

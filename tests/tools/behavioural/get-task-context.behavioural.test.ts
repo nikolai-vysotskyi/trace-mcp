@@ -149,13 +149,16 @@ describe('getTaskContext() — behavioural contract', () => {
     expect(tight.totalTokens).toBeLessThanOrEqual(300);
   });
 
-  it('returns empty sections for a no-match task', async () => {
+  it('falls back to a budgeted top-level overview for a no-match task', async () => {
     const result = await getTaskContext(ctx.store, ctx.rootPath, {
       task: 'zzzNonExistentSymbolReferenceXYZZZ',
+      tokenBudget: 1200,
     });
-    expect(result.sections.primary).toEqual([]);
-    expect(result.sections.dependencies).toEqual([]);
-    expect(result.sections.callers).toEqual([]);
-    expect(result.totalTokens).toBe(0);
+    expect(result.seedCount).toBeGreaterThan(0);
+    expect(result.seedCount).toBeLessThanOrEqual(5);
+    expect(result.sections.primary.length).toBeGreaterThan(0);
+    expect(result.totalTokens).toBeGreaterThan(0);
+    expect(result.totalTokens).toBeLessThanOrEqual(1200);
+    expect(result.sections.primary.map((i) => i.name)).toContain('PaymentService');
   });
 });

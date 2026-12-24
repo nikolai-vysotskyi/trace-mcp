@@ -53,6 +53,69 @@ export function queryWantsModuleBodies(query: string): boolean {
   return query.includes('__module__');
 }
 
+export interface FtsSearchOutcome {
+  results: FtsResult[];
+  /** True when the exact AND query matched nothing and a relaxed OR/prefix query produced the hits. */
+  relaxed: boolean;
+  /** The relaxed FTS expression actually sent to MATCH, when `relaxed` is true. */
+  relaxedQuery?: string;
+}
+
+// Short natural-language glue words that would otherwise flood an OR fallback
+// with every symbol in the index. Only applied to the relaxed query — the
+// exact query path stays byte-identical to prior behaviour.
+const RELAXED_STOPWORDS = new Set([
+  'a',
+  'an',
+  'and',
+  'are',
+  'be',
+  'do',
+  'does',
+  'for',
+  'how',
+  'in',
+  'is',
+  'it',
+  'of',
+  'on',
+  'or',
+  'that',
+  'the',
+  'this',
+  'to',
+  'what',
+  'when',
+  'where',
+  'why',
+  'with',
+]);
+
+function ftsQueryTerms(query: string): string[] {
+  const cleaned = query
+    .replace(/['"(){}[\]*:^~!@#$%&]/g, ' ')
+    .replace(/\b(OR|AND|NOT)\b/gi, ' ')
+    .trim();
+  if (!cleaned) return [];
+  return cleaned.split(/\s+/).filter(Boolean);
+}
+
+/**
+ * Relaxed recall query used only when the exact AND query matched nothing:
+ * prefix-match each meaningful term and OR them so natural-language queries
+ * ("snake ringtone sound") still find symbols that match any one term.
+ */
+export function relaxedFtsQuery(query: string): string {
+  const terms = ftsQueryTerms(query);
+  if (terms.length === 0) return '';
+  const meaningful = terms.filter(
+    (t) => !(terms.length > 1 && (t.length < 2 || RELAXED_STOPWORDS.has(t.toLowerCase()))),
+  );
+  const selected = meaningful.length > 0 ? meaningful : terms;
+  return selected.map((t) => `"${t}"*`).join(' OR ');
+}
+
+/** Exact FTS search (implicit AND, byte-compatible with prior behaviour). */
 export function searchFts(
   db: Database.Database,
   query: string,
@@ -60,12 +123,47 @@ export function searchFts(
   offset = 0,
   filters?: FtsFilters,
 ): FtsResult[] {
-  // Escape FTS5 special characters
   const escaped = escapeFtsQuery(query);
   if (!escaped) return [];
+  return runFtsMatch(db, escaped, limit, offset, filters, query);
+}
 
+/**
+ * Exact AND FTS5 search; when it matches zero rows at offset 0, retry with the
+ * relaxed OR/prefix expression from `relaxedFtsQuery`. Exact-hit queries and
+ * their ordering are untouched.
+ */
+export function searchFtsWithFallback(
+  db: Database.Database,
+  query: string,
+  limit = 20,
+  offset = 0,
+  filters?: FtsFilters,
+): FtsSearchOutcome {
+  const escaped = escapeFtsQuery(query);
+  if (!escaped) return { results: [], relaxed: false };
+
+  const exact = runFtsMatch(db, escaped, limit, offset, filters, query);
+  if (exact.length > 0 || offset > 0) return { results: exact, relaxed: false };
+
+  const relaxedQuery = relaxedFtsQuery(query);
+  if (!relaxedQuery || relaxedQuery === escaped) return { results: [], relaxed: false };
+  const relaxed = runFtsMatch(db, relaxedQuery, limit, 0, filters, query);
+  return relaxed.length > 0
+    ? { results: relaxed, relaxed: true, relaxedQuery }
+    : { results: [], relaxed: false };
+}
+
+function runFtsMatch(
+  db: Database.Database,
+  matchExpr: string,
+  limit: number,
+  offset: number,
+  filters: FtsFilters | undefined,
+  query: string,
+): FtsResult[] {
   const conditions: string[] = ['symbols_fts MATCH ?'];
-  const params: unknown[] = [escaped];
+  const params: unknown[] = [matchExpr];
 
   // Push filters into SQL to avoid fetching excess rows
   if (filters?.kind) {
@@ -144,13 +242,9 @@ export function filePatternToLike(pattern: string): string {
 
 export function escapeFtsQuery(query: string): string {
   // Remove special FTS5 characters, then strip boolean keywords that survive as whole words
-  const cleaned = query
-    .replace(/['"(){}[\]*:^~!@#$%&]/g, ' ')
-    .replace(/\b(OR|AND|NOT)\b/gi, ' ')
-    .trim();
-  if (!cleaned) return '';
+  const terms = ftsQueryTerms(query);
+  if (terms.length === 0) return '';
 
-  // Split into terms and wrap each in quotes for exact phrase matching
-  const terms = cleaned.split(/\s+/).filter(Boolean);
+  // Wrap each term in quotes for exact phrase matching (implicit AND)
   return terms.map((t) => `"${t}"`).join(' ');
 }

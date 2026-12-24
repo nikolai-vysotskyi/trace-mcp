@@ -381,13 +381,14 @@ fn outlines_preserve_source_order_and_nesting_metadata() {
             start >= 1 && start <= end && end <= src.len() as u64,
             "{symbol}"
         );
-        assert_eq!(
-            symbol["symbolId"].as_str().unwrap(),
-            format!(
-                "src/auth.ts::{}#{}",
-                symbol["fqn"].as_str().unwrap().replace('.', "::"),
-                symbol["kind"].as_str().unwrap()
-            )
+        let symbol_id = symbol["symbolId"].as_str().unwrap();
+        let kind = symbol["kind"].as_str().unwrap();
+        assert!(symbol_id.starts_with("src/auth.ts::"), "{symbol_id}");
+        assert!(symbol_id.ends_with(&format!("#{kind}")), "{symbol_id}");
+        assert!(
+            symbol_id.contains(symbol["name"].as_str().unwrap()),
+            "name {} not in {symbol_id}",
+            symbol["name"]
         );
         let line = &src[(start - 1) as usize];
         assert!(
@@ -396,7 +397,8 @@ fn outlines_preserve_source_order_and_nesting_metadata() {
             symbol["name"]
         );
         assert!(!symbol["signature"].as_str().unwrap().is_empty());
-        assert!(!symbol["fqn"].as_str().unwrap().is_empty());
+        // `fqn` is redundant with `symbolId` and omitted to keep rows compact.
+        assert!(symbol.get("fqn").is_none(), "outline row: {symbol}");
     }
 
     // Minimal outlines keep the same names/lines, drop citations details and
@@ -710,7 +712,7 @@ fn evidence_fields_resolve_to_indexed_files_and_lines() {
             assert!(symbol_id.starts_with(&format!("{rel}::")), "{symbol_id}");
             assert!(!symbol["name"].as_str().unwrap().is_empty());
             assert!(!symbol["kind"].as_str().unwrap().is_empty());
-            assert!(!symbol["fqn"].as_str().unwrap().is_empty());
+            assert!(symbol.get("fqn").is_none(), "outline row: {symbol}");
             symbol_total += 1;
         }
     }
@@ -738,17 +740,10 @@ fn evidence_fields_resolve_to_indexed_files_and_lines() {
         symbol["source"].as_str().unwrap(),
         lines[start - 1..end].join("\n").trim()
     );
-    let meta = &symbol["_meta"];
-    assert!(meta["confidence"].as_f64().unwrap() >= 0.0);
-    assert!(meta["confidence"].as_f64().unwrap() <= 1.0);
-    assert_eq!(meta["freshness"]["fresh"], json!(1));
-    assert_eq!(meta["freshness"]["edited_uncommitted"], json!(0));
-    assert_eq!(meta["freshness"]["stale_index"], json!(0));
-    assert_eq!(meta["freshness"]["repo_is_stale"], json!(false));
-    for signal in ["top1_strength", "top_gap", "identity_match", "freshness"] {
-        let value = meta["confidence_signals"][signal].as_f64().unwrap();
-        assert!((0.0..=1.0).contains(&value), "signal {signal}={value}");
-    }
+    // Advisory per-call metadata is dropped from the payload; the core fields
+    // above (identity, exact line range, source) are everything needed to edit.
+    assert!(symbol.get("_meta").is_none());
+    assert!(symbol.get("_hints").is_none());
 
     // find_usages: each reference cites its file, symbol line and resolution.
     let usages = ok_json(

@@ -229,6 +229,96 @@ export function toBriefUsageRefs(refs: ReadonlyArray<UsageRefFull>): BriefUsageR
   }));
 }
 
+// ─── Batch sub-result compaction ───────────────────────────────────────────
+// A batch of get_outline/get_symbol calls repeats per-call metadata on every
+// entry (`_freshness`, `_meta`, `_hints`, confidence signals) and echoes fields
+// already encoded in `symbolId`/`symbol_id` (file path, kind, fqn). The batch
+// projection keeps everything needed to pick and edit a symbol — identity,
+// name, signature (outline), line range, and source — and drops the duplicated
+// advisory fields. Single-call responses keep their richer shape.
+
+export interface CompactOutlineRow {
+  symbolId: string;
+  name: string;
+  signature?: string;
+  lineStart: number | null | undefined;
+  lineEnd: number | null | undefined;
+  parentId?: string;
+  depth?: number;
+  decorators?: string[];
+}
+
+export function compactOutlineRow(row: {
+  symbolId?: unknown;
+  name?: unknown;
+  signature?: unknown;
+  lineStart?: unknown;
+  lineEnd?: unknown;
+  parentId?: unknown;
+  depth?: unknown;
+  decorators?: unknown;
+}): unknown {
+  // `detail_level: "minimal"` rows are `{ name, kind, line }` and already
+  // compact — pass them through untouched.
+  if (typeof row.symbolId !== 'string') return row;
+  const out: CompactOutlineRow = {
+    symbolId: row.symbolId,
+    name: typeof row.name === 'string' ? row.name : '',
+    lineStart: row.lineStart as number | null | undefined,
+    lineEnd: row.lineEnd as number | null | undefined,
+  };
+  // `signature` is not encoded in `symbolId` and is the whole point of an
+  // outline ("signatures only, no bodies"), so keep it on batch rows too.
+  if (typeof row.signature === 'string' && row.signature.length > 0) {
+    out.signature = row.signature;
+  }
+  if (typeof row.parentId === 'string') out.parentId = row.parentId;
+  if (typeof row.depth === 'number') out.depth = row.depth;
+  if (Array.isArray(row.decorators) && row.decorators.length > 0) {
+    out.decorators = row.decorators as string[];
+  }
+  return out;
+}
+
+export function compactBatchResult(tool: string, payload: unknown): unknown {
+  if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) return payload;
+  const r = payload as Record<string, unknown>;
+  if (tool === 'get_outline' && Array.isArray(r.symbols)) {
+    const out: Record<string, unknown> = {
+      path: r.path,
+      language: r.language,
+      symbols: r.symbols.map((s) =>
+        s && typeof s === 'object' ? compactOutlineRow(s as Record<string, unknown>) : s,
+      ),
+    };
+    if (r.detail_level !== undefined) out.detail_level = r.detail_level;
+    if (r._auto_indexed !== undefined) out._auto_indexed = r._auto_indexed;
+    if (r._warnings !== undefined) out._warnings = r._warnings;
+    if (r.stale_on_branch !== undefined) out.stale_on_branch = r.stale_on_branch;
+    return out;
+  }
+  if (tool === 'get_symbol' && typeof r.symbol_id === 'string') {
+    const out: Record<string, unknown> = {};
+    // `file` is the prefix of `symbol_id` before `::`, so it is omitted like
+    // `kind`/`fqn`/`signature`; `name` stays for readability when scanning rows.
+    for (const key of [
+      'symbol_id',
+      'name',
+      'line_start',
+      'line_end',
+      'source',
+      'truncated',
+      'git_mismatch',
+      '_warnings',
+      'stale_on_branch',
+    ]) {
+      if (r[key] !== undefined) out[key] = r[key];
+    }
+    return out;
+  }
+  return r;
+}
+
 export interface BriefContextItem {
   symbolId: string | undefined;
   name: string;

@@ -97,7 +97,7 @@ fn get_outline_projects_decorators_freshness_and_minimal() {
         .expect("login");
     assert_eq!(login["decorators"], json!(["Log"]));
     assert_eq!(payload["_freshness"], "fresh");
-    assert_eq!(payload["_meta"]["confidence"], json!(0.8));
+    assert!(payload.get("_meta").is_none());
     assert!(payload.get("_hints").is_none());
 
     // Minimal detail drops freshness/meta and compacts rows.
@@ -263,7 +263,8 @@ fn get_symbol_flexible_lookup_and_contract() {
     assert!(!is_error, "{payload}");
     assert_contract_matches("wp_c_get_symbol_login.json", &payload);
     assert!(payload["source"].as_str().unwrap().contains("this.check"));
-    assert_eq!(payload["_hints"].as_array().unwrap().len(), 3);
+    assert!(payload.get("_hints").is_none());
+    assert!(payload.get("_meta").is_none());
     // summary is null in the index and must be omitted from the payload.
     assert!(payload.get("summary").is_none());
 
@@ -824,21 +825,331 @@ fn get_task_context_intents_sections_and_quirks() {
     keys.sort();
     assert_eq!(keys, vec!["content", "file", "name", "tokens"]);
 
-    // output_format markdown quirk: title only.
+    // output_format markdown renders the assembled sections + code fences.
     let (_, md) = call_tool(
         &server,
         "get_task_context",
         json!({ "task": "fix login bug", "output_format": "markdown" }),
     );
-    assert_eq!(
-        md,
-        json!({ "content": "# Task context: fix login bug", "format": "markdown" })
+    assert_eq!(md["format"], "markdown");
+    let md_content = md["content"].as_str().unwrap().to_string();
+    assert!(
+        md_content.starts_with("# Task context: fix login bug"),
+        "{md_content}"
     );
+    assert!(md_content.contains("_Intent: bugfix_"), "{md_content}");
+    assert!(md_content.contains("\n## "), "{md_content}");
+    assert!(md_content.contains("```"), "{md_content}");
+    assert!(md_content.contains("login"), "{md_content}");
+    assert!(
+        md_content.len() < 20_000,
+        "markdown payload grew to {} chars",
+        md_content.len()
+    );
+
+    // An unmatched natural-language task still yields a budgeted overview pack
+    // instead of the old empty section stub.
+    let (_, fallback) = call_tool(
+        &server,
+        "get_task_context",
+        json!({ "task": "добавь уровни сложности и сохрани рекорд", "token_budget": 1200 }),
+    );
+    assert!(!fallback["sections"]["primary"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    assert!(fallback["totalTokens"].as_i64().unwrap() > 0);
+    assert!(fallback["totalTokens"].as_i64().unwrap() <= 1200);
+    assert!(fallback["seedCount"].as_i64().unwrap() <= 5);
 
     // Validation.
     let (is_error, invalid) = call_tool(&server, "get_task_context", json!({}));
     assert!(is_error);
     assert_eq!(invalid["error"]["code"], "invalid_input");
+}
+
+// ── get_task_context: Scenario C regressions (lead-gate fixture) ────────────
+
+/// Vocabulary the Laravel "lead gate" fixture is built around (PR #2146):
+/// `LeadController::index` + `userHasLeadAccess` + `access_reason`, reached via
+/// `GET /api/my/leads` (routes-table `controllerRef`, not a direct edge), plus
+/// two test files — one named by the task, one off-target suite whose method
+/// names all match the literal `subscription` in the task.
+fn lead_gate_server(tag: &str) -> (TempDir, Server) {
+    let tmp = TempDir::from_fixture(tag, "lead-gate");
+    let options = IndexOptions::new(tmp.path(), tmp.db_path());
+    let report = index_repository(&options).unwrap();
+    assert_eq!(report.files_failed, 0, "errors: {:?}", report.errors);
+    assert!(report.files_indexed >= 7, "fixture not indexed: {report:?}");
+    let server = full_server(&tmp);
+    (tmp, server)
+}
+
+/// Repository-relative paths + names of every item across all sections.
+fn task_context_items(payload: &Value) -> Vec<(String, String, String, i64)> {
+    let mut out = Vec::new();
+    for section in payload["sections"].as_object().unwrap().values() {
+        for item in section.as_array().unwrap() {
+            out.push((
+                item["name"].as_str().unwrap().to_string(),
+                item["filePath"].as_str().unwrap().to_string(),
+                item["content"].as_str().unwrap().to_string(),
+                item["tokens"].as_i64().unwrap(),
+            ));
+        }
+    }
+    out
+}
+
+#[test]
+fn get_task_context_understand_task_with_only_generic_tokens_gets_compact_overview() {
+    let (_tmp, server) = lead_gate_server("nav-task-cy-russian");
+    // Russian "understand" task (the Scenario C prompt 1 shape): the only Latin
+    // tokens are `Laravel` and `API` (both weak), so nothing matches FTS/entities.
+    // The pack must still be a useful, compact overview — not the old empty stub
+    // and not the 26 KB caller storm that walking out of a hub model produces.
+    let task = "В Laravel-бэкенде мероприятия собирают лиды, но доступ организатора к контактам \
+                лида ограничен. Найти гейт доступа к контактам лида: файлы, классы, методы, \
+                условия открытия доступа, какие поля ответа API маскируются без доступа.";
+    let (is_error, payload) = call_tool(
+        &server,
+        "get_task_context",
+        json!({ "task": task, "token_budget": 8000 }),
+    );
+    assert!(!is_error, "{payload}");
+    assert_eq!(payload["intent"], "understand", "{payload}");
+    assert_eq!(payload["truncated"], false, "{payload}");
+    let primary = payload["sections"]["primary"].as_array().unwrap();
+    assert!(
+        !primary.is_empty(),
+        "understand task returned an empty overview: {payload}"
+    );
+    let seed_count = payload["seedCount"].as_i64().unwrap();
+    assert!((1..=5).contains(&seed_count), "{payload}");
+    // Overview fallback is primary-only: no graph walk, so no caller storm.
+    assert_eq!(
+        payload["graphNodesExplored"].as_i64().unwrap(),
+        seed_count,
+        "overview fallback must not walk the graph: {payload}"
+    );
+    let sections = payload["sections"].as_object().unwrap();
+    for key in ["dependencies", "callers", "tests", "types"] {
+        assert_eq!(
+            sections[key].as_array().unwrap().len(),
+            0,
+            "overview fallback leaked items into {key}: {payload}"
+        );
+    }
+    for item in primary {
+        let name = item["name"].as_str().unwrap();
+        let kind = item["kind"].as_str().unwrap();
+        assert!(
+            matches!(kind, "class" | "interface" | "trait" | "enum"),
+            "overview should list top-level types, got {kind} {name}: {payload}"
+        );
+        assert!(!name.starts_with("__module__"), "{payload}");
+        let content = item["content"].as_str().unwrap();
+        assert!(!content.is_empty(), "empty content for {name}");
+        assert!(
+            !item["filePath"]
+                .as_str()
+                .unwrap()
+                .contains("PaymentNotificationServiceTest"),
+            "off-target test leaked into overview: {payload}"
+        );
+    }
+    let total_tokens = payload["totalTokens"].as_i64().unwrap();
+    assert!(total_tokens > 0 && total_tokens <= 8000, "{payload}");
+    let sum: i64 = task_context_items(&payload).iter().map(|i| i.3).sum();
+    assert_eq!(total_tokens, sum, "totalTokens must match section sums");
+    let chars = payload.to_string().chars().count();
+    assert!(
+        chars <= 9_000,
+        "understand overview grew to {chars} chars: {payload}"
+    );
+}
+
+#[test]
+fn get_task_context_named_entities_outrank_off_target_subscription_tests() {
+    let (_tmp, server) = lead_gate_server("nav-task-cy-entities");
+    // Scenario C prompt 2: names a route (`GET /api/my/leads`), a field
+    // (`access_reason`), a file (`tests/Feature/LeadContactGateTest.php`) and
+    // the literal value `subscription` — which every method in the off-target
+    // `PaymentNotificationServiceTest` also contains. Before the fix those
+    // test bodies filled a 26.7 KB pack with zero `LeadController` items.
+    let task = "Расширь гейт доступа к контактам лидов в бэкенде: доступ должен открываться также \
+                администраторам (role=admin), а в ответе GET /api/my/leads добавь поле access_reason \
+                со значениями subscription, vip, admin или none. Обнови или добавь feature-тест в \
+                tests/Feature/LeadContactGateTest.php";
+    let (is_error, payload) = call_tool(
+        &server,
+        "get_task_context",
+        json!({ "task": task, "token_budget": 8000 }),
+    );
+    assert!(!is_error, "{payload}");
+    assert_eq!(payload["intent"], "new_feature", "{payload}");
+    assert_eq!(payload["truncated"], false, "{payload}");
+    assert!(
+        payload["seedCount"].as_i64().unwrap() >= 2,
+        "expected route/file/identifier seeds: {payload}"
+    );
+
+    let primary = payload["sections"]["primary"].as_array().unwrap();
+    let primary_names: Vec<&str> = primary
+        .iter()
+        .map(|item| item["name"].as_str().unwrap())
+        .collect();
+    assert!(
+        primary_names.contains(&"index"),
+        "route hint did not resolve LeadController::index: {primary:?}"
+    );
+    assert!(
+        primary_names.contains(&"LeadController"),
+        "controller class missing from primary: {primary:?}"
+    );
+    let index_item = primary.iter().find(|item| item["name"] == "index").unwrap();
+    assert_eq!(
+        index_item["filePath"], "app/Http/Controllers/LeadController.php",
+        "{index_item}"
+    );
+    // The hinted test file resolves to its class, so it is allowed in primary;
+    // the off-target suite is not, in any section.
+    assert!(
+        primary_names.contains(&"LeadContactGateTest"),
+        "named test file was not resolved: {primary:?}"
+    );
+    let all = task_context_items(&payload);
+    for (name, file, _, _) in &all {
+        assert!(
+            !file.contains("PaymentNotificationServiceTest"),
+            "off-target test `{name}` dominated the pack: {file}"
+        );
+        assert!(
+            !name.starts_with("testSubscription"),
+            "off-target test method `{name}` leaked into the pack"
+        );
+    }
+    // Gate logic is reached through the controller's call edges.
+    let dependency_names: Vec<&str> = payload["sections"]["dependencies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["name"].as_str().unwrap())
+        .collect();
+    assert!(
+        dependency_names.contains(&"userHasLeadAccess"),
+        "gate method missing from dependencies: {dependency_names:?}"
+    );
+
+    // Strict payload budget: the old pack was ~27 KB / 4.6k tokens of one test
+    // suite. No item body may exceed the 400-token cap (plus its header).
+    for (name, _, content, tokens) in &all {
+        assert!(
+            *tokens <= 450,
+            "item `{name}` is {tokens} tokens — body cap not applied"
+        );
+        assert!(!content.is_empty(), "empty content for {name}");
+    }
+    let total_tokens = payload["totalTokens"].as_i64().unwrap();
+    assert!(total_tokens > 0 && total_tokens <= 8000, "{payload}");
+    let sum: i64 = all.iter().map(|i| i.3).sum();
+    assert_eq!(total_tokens, sum, "totalTokens must match section sums");
+    let chars = payload.to_string().chars().count();
+    assert!(
+        chars <= 12_000,
+        "named-entity pack grew to {chars} chars: {payload}"
+    );
+}
+
+#[test]
+fn get_task_context_pads_sparse_fts_hits_with_the_overview_supplement() {
+    let (_tmp, server) = lead_gate_server("nav-task-cy-sparse");
+    // A single-word task that is not a named entity (`access` is neither a
+    // route, file path nor identifier hint) but prefix-matches `accessReason`
+    // in FTS. With only a few FTS seeds and no hints, the pack must still be
+    // padded to OVERVIEW_MIN_SEEDS (5) with central top-level definitions —
+    // not skipped because the combined seed list is non-empty.
+    let (is_error, payload) = call_tool(
+        &server,
+        "get_task_context",
+        json!({ "task": "access", "token_budget": 8000 }),
+    );
+    assert!(!is_error, "{payload}");
+    assert_eq!(payload["intent"], "understand", "{payload}");
+    let seed_count = payload["seedCount"].as_i64().unwrap();
+    assert!(
+        seed_count >= 5,
+        "sparse FTS hit was not padded to the overview minimum: {payload}"
+    );
+    let primary = payload["sections"]["primary"].as_array().unwrap();
+    let names: Vec<&str> = primary
+        .iter()
+        .map(|item| item["name"].as_str().unwrap())
+        .collect();
+    assert!(
+        names.contains(&"accessReason"),
+        "the FTS match must survive the supplement: {names:?}"
+    );
+    // Matches the TS engine (`hintSeeds.length === 0 && seeds.length <
+    // supplementTarget`): without entity hints the supplement is applied even
+    // when FTS already seeded something.
+    assert!(
+        primary.len() >= 5,
+        "expected FTS hit + overview types in primary: {payload}"
+    );
+}
+
+#[test]
+fn get_task_context_resolves_route_and_file_hints_alone() {
+    let (_tmp, server) = lead_gate_server("nav-task-cy-hints");
+
+    // Route hint alone (no class name in the task) → controller + method.
+    let (_, route) = call_tool(
+        &server,
+        "get_task_context",
+        json!({ "task": "GET /api/my/leads — где проверяется доступ?", "token_budget": 8000 }),
+    );
+    let route_names: Vec<&str> = route["sections"]["primary"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["name"].as_str().unwrap())
+        .collect();
+    assert!(
+        route_names.contains(&"index") && route_names.contains(&"LeadController"),
+        "route hint did not resolve controller: {route}"
+    );
+    let route_deps: Vec<&str> = route["sections"]["dependencies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["name"].as_str().unwrap())
+        .collect();
+    assert!(
+        route_deps.contains(&"userHasLeadAccess"),
+        "route walk missed the gate method: {route_deps:?}"
+    );
+
+    // File hint alone → that file's top-level class, nothing off-target.
+    let (_, file) = call_tool(
+        &server,
+        "get_task_context",
+        json!({ "task": "tests/Feature/LeadContactGateTest.php", "token_budget": 8000 }),
+    );
+    let file_items = task_context_items(&file);
+    assert!(
+        file_items
+            .iter()
+            .any(|(name, path, ..)| name == "LeadContactGateTest"
+                && path == "tests/Feature/LeadContactGateTest.php"),
+        "file hint did not resolve the test class: {file}"
+    );
+    assert!(
+        file_items
+            .iter()
+            .all(|(_, path, ..)| path != "app/Services/PaymentNotificationService.php"),
+        "file hint pulled in unrelated service: {file}"
+    );
 }
 
 // ── get_changed_symbols ─────────────────────────────────────────────────────

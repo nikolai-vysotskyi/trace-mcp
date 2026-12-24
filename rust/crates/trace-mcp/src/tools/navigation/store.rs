@@ -64,7 +64,7 @@ const SQL_SYMBOLS_BY_FILE_BYTE: &str = concat!(
      ORDER BY (s.byte_start IS NULL), s.byte_start, s.id"
 );
 const SQL_OUTLINE_BY_FILE: &str =
-    "SELECT s.symbol_id, s.name, s.kind, s.fqn, s.signature, s.line_start, s.line_end, s.metadata \
+    "SELECT s.symbol_id, s.name, s.kind, s.signature, s.line_start, s.line_end, s.metadata \
      FROM symbols s WHERE s.file_id = ?1 \
      ORDER BY (s.byte_start IS NULL), s.byte_start, s.id";
 const SQL_SYMBOL_IDS_BY_FILE: &str = "SELECT s.id FROM symbols s WHERE s.file_id = ?1 \
@@ -192,7 +192,6 @@ pub struct OutlineSymbolRow {
     pub symbol_id: String,
     pub name: String,
     pub kind: String,
-    pub fqn: Option<String>,
     pub signature: Option<String>,
     pub line_start: Option<i64>,
     pub line_end: Option<i64>,
@@ -254,11 +253,10 @@ fn map_outline_symbol(row: &Row<'_>) -> rusqlite::Result<OutlineSymbolRow> {
         symbol_id: row.get(0)?,
         name: row.get(1)?,
         kind: row.get(2)?,
-        fqn: row.get(3)?,
-        signature: row.get(4)?,
-        line_start: row.get(5)?,
-        line_end: row.get(6)?,
-        metadata: row.get(7)?,
+        signature: row.get(3)?,
+        line_start: row.get(4)?,
+        line_end: row.get(5)?,
+        metadata: row.get(6)?,
     })
 }
 

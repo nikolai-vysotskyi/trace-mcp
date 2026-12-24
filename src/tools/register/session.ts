@@ -2,6 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { optionalNonEmptyString } from './_zod-helpers.js';
 import { OutputFormatSchema, encodeResponse } from '../_common/output-format.js';
+import { compactBatchResult } from '../_common/detail-level.js';
 import { AnalyticsStore } from '../../analytics/analytics-store.js';
 import { formatBenchmarkMarkdown, runBenchmark } from '../../analytics/benchmark.js';
 import { listAllSessions } from '../../analytics/log-parser.js';
@@ -1071,7 +1072,10 @@ export function registerSessionTools(server: McpServer, ctx: MetaContext): void 
                   }
                 }
               }
-              results.push({ tool: call.tool, result: parsed });
+              results.push({
+                tool: call.tool,
+                result: compactBatchResult(call.tool, parsed),
+              });
             } catch {
               results.push({ tool: call.tool, result: text });
             }

@@ -133,8 +133,9 @@ export function tokenizeDescription(description: string): string[] {
     .replace(/([a-z])([A-Z])/g, '$1 $2')
     // Split snake_case
     .replace(/_/g, ' ')
-    // Remove non-alphanumeric
-    .replace(/[^a-zA-Z0-9\s]/g, ' ')
+    // Remove non-alphanumeric / non-letter characters (Unicode-aware so
+    // Russian and other natural-language task text still yields terms).
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .toLowerCase()
     .split(/\s+/)
     .filter(Boolean);
