@@ -397,6 +397,7 @@ const GRAPH_BODY_CACHE_MAX_BYTES: usize = 128 * 1024 * 1024;
 const GRAPH_BODY_CACHE_MAX_ENTRIES: usize = 4;
 const GRAPH_CACHE_TTL_MS: u64 = 30_000;
 const SMELLS_CACHE_TTL_MS: u64 = 10_000;
+const GRAPH_RELIEF_THRESHOLD_BYTES: usize = 4 * 1024 * 1024;
 const MAX_PAGINATION_OFFSET: i64 = 1_000_000;
 const EXPOSE_CACHED_HEADERS: &str =
     "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities, X-Cache, ETag, X-Total-Count";
@@ -1204,17 +1205,43 @@ fn obtain_graph(
     project_root: &str,
     version: Option<&str>,
     opts: &GraphOptions,
-) -> Result<Arc<GraphResult>, String> {
+) -> Result<(Arc<GraphResult>, bool), String> {
     let Some(version) = version else {
-        return build_graph_data(store, opts).map(Arc::new);
+        return build_graph_data(store, opts).map(|graph| (Arc::new(graph), true));
     };
     let key = graph_result_cache_key(project_root, version, opts);
     if let Some(graph) = get_cached_graph_result(&key) {
-        return Ok(graph);
+        return Ok((graph, false));
     }
     let graph = Arc::new(build_graph_data(store, opts)?);
     set_cached_graph_result(key, project_root, version, Arc::clone(&graph));
-    Ok(graph)
+    Ok((graph, true))
+}
+
+#[cfg(test)]
+thread_local! {
+    static GRAPH_ALLOCATOR_RELIEFS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+fn graph_allocator_reliefs() -> u64 {
+    GRAPH_ALLOCATOR_RELIEFS.with(std::cell::Cell::get)
+}
+
+fn graph_response_needs_relief(body_bytes: usize, graph_rebuilt: bool) -> bool {
+    graph_rebuilt || body_bytes > GRAPH_RELIEF_THRESHOLD_BYTES
+}
+
+/// Release retained allocator pages after a heavy graph response instead of
+/// waiting for the next idle sweep. Cached body hits return before reaching
+/// this helper, so repeat responses do no extra work.
+fn maybe_relieve_graph_allocator(body_bytes: usize, graph_rebuilt: bool) {
+    if !graph_response_needs_relief(body_bytes, graph_rebuilt) {
+        return;
+    }
+    #[cfg(test)]
+    GRAPH_ALLOCATOR_RELIEFS.with(|count| count.set(count.get() + 1));
+    crate::memory::relieve_allocator_pressure();
 }
 
 #[derive(Serialize)]
@@ -1334,13 +1361,12 @@ fn handle_graph(state: &Arc<State>, request: &HttpRequest) -> HttpResponse {
         return send_cached_entry(request, &entry, true);
     }
 
-    let built = obtain_graph(
+    let (graph, graph_rebuilt) = match obtain_graph(
         &resolved.store,
         &resolved.runtime.root,
         version.as_deref(),
         &opts,
-    );
-    let graph = match built {
+    ) {
         Ok(graph) => graph,
         Err(message) => {
             return json_error(500, &err_message(message, "Graph build failed"));
@@ -1357,7 +1383,9 @@ fn handle_graph(state: &Arc<State>, request: &HttpRequest) -> HttpResponse {
         now,
     );
     set_cached_graph_body(body_key.as_deref(), Arc::clone(&entry), now);
-    send_cached_entry(request, &entry, false)
+    let response = send_cached_entry(request, &entry, false);
+    maybe_relieve_graph_allocator(entry.bytes, graph_rebuilt);
+    response
 }
 
 // ── /api/projects/graph/html ─────────────────────────────────────────────
@@ -1399,13 +1427,12 @@ fn handle_graph_html(state: &Arc<State>, request: &HttpRequest) -> HttpResponse 
     }
 
     let opts = graph_options(&params, false);
-    let built = obtain_graph(
+    let (graph, graph_rebuilt) = match obtain_graph(
         &resolved.store,
         &resolved.runtime.root,
         version.as_deref(),
         &opts,
-    );
-    let graph = match built {
+    ) {
         Ok(graph) => graph,
         Err(message) => {
             return HttpResponse::text(
@@ -1450,7 +1477,9 @@ fn handle_graph_html(state: &Arc<State>, request: &HttpRequest) -> HttpResponse 
             .unwrap_or_else(|e| e.into_inner())
             .set(key, Arc::clone(&entry), now);
     }
-    send_cached_entry(request, &entry, false)
+    let response = send_cached_entry(request, &entry, false);
+    maybe_relieve_graph_allocator(entry.bytes, graph_rebuilt);
+    response
 }
 
 // ── /api/projects/smells ─────────────────────────────────────────────────
@@ -3592,5 +3621,112 @@ mod tests {
             .any(|(key, _)| key == root));
         assert!(get_cached_graph_result(&graph_key).is_none());
         assert!(!observers().lock().unwrap().contains(&db_path));
+    }
+
+    #[test]
+    fn graph_relief_hook_fires_for_built_or_large_responses_only() {
+        let before = graph_allocator_reliefs();
+        // Small cached/hit-shaped work needs no relief.
+        maybe_relieve_graph_allocator(1_024, false);
+        assert_eq!(graph_allocator_reliefs(), before);
+        maybe_relieve_graph_allocator(GRAPH_RELIEF_THRESHOLD_BYTES, false);
+        assert_eq!(graph_allocator_reliefs(), before);
+        // A built graph or a body over the threshold releases allocator pages.
+        maybe_relieve_graph_allocator(GRAPH_RELIEF_THRESHOLD_BYTES + 1, false);
+        assert_eq!(graph_allocator_reliefs(), before + 1);
+        maybe_relieve_graph_allocator(1_024, true);
+        assert_eq!(graph_allocator_reliefs(), before + 2);
+    }
+
+    #[test]
+    fn symbol_graph_isolated_nodes_serialize_valid_pages_without_community_bloat() {
+        use trace_store::RawSymbol;
+        let store = Store::open_in_memory().unwrap();
+        let files = 60usize;
+        let per_file = 10usize;
+        for fi in 0..files {
+            let path = format!("src/mod_{}/file_{fi}.ts", fi / 10);
+            let file_id = store
+                .insert_file(
+                    &path,
+                    Some("typescript"),
+                    Some("hash"),
+                    Some(100),
+                    None,
+                    None,
+                )
+                .unwrap();
+            let symbols: Vec<RawSymbol> = (0..per_file)
+                .map(|si| RawSymbol {
+                    symbol_id: Some(format!("{path}::sym{si}#function")),
+                    name: format!("sym{si}"),
+                    kind: "function".to_string(),
+                    ..Default::default()
+                })
+                .collect();
+            store.insert_symbols(file_id, symbols).unwrap();
+        }
+        let opts = GraphOptions {
+            scope: "project".to_string(),
+            depth: 2,
+            granularity: "symbol".to_string(),
+            hide_isolated: false,
+            symbol_kinds: None,
+            max_files: None,
+            max_nodes: Some(1_000),
+            include_bottlenecks: false,
+        };
+        let graph = build_graph_data(&store, &opts).unwrap();
+        assert_eq!(graph.nodes.len(), files * per_file);
+        assert_eq!(graph.communities.len(), 1);
+
+        let full_params = test_graph_params(None, None);
+        let full: Value =
+            serde_json::from_slice(&build_graph_json_body(&graph, &full_params)).unwrap();
+        assert!(full.get("page").is_none());
+        assert_eq!(full["nodes"].as_array().unwrap().len(), files * per_file);
+        let full_communities = full["communities"].as_array().unwrap();
+        assert_eq!(
+            full_communities.len(),
+            1,
+            "isolated symbols must not become one community each"
+        );
+        assert_eq!(full_communities[0]["id"].as_i64(), Some(0));
+        let mut full_ids: Vec<String> = full["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|node| node["id"].as_str().unwrap().to_string())
+            .collect();
+        full_ids.sort();
+
+        let page_size = 100i64;
+        let mut offset = 0i64;
+        let mut paged_ids = Vec::new();
+        loop {
+            let params = test_graph_params(Some(offset), Some(page_size));
+            let page: Value =
+                serde_json::from_slice(&build_graph_json_body(&graph, &params)).unwrap();
+            let meta = &page["page"];
+            assert_eq!(meta["offset"].as_i64(), Some(offset));
+            assert_eq!(meta["limit"].as_i64(), Some(page_size));
+            assert_eq!(
+                meta["total_nodes"].as_i64().unwrap(),
+                (files * per_file) as i64
+            );
+            assert_eq!(meta["total_edges"].as_i64(), Some(0));
+            assert_eq!(page["communities"].as_array().unwrap().len(), 1);
+            for node in page["nodes"].as_array().unwrap() {
+                paged_ids.push(node["id"].as_str().unwrap().to_string());
+                assert_eq!(node["community"].as_i64(), Some(0));
+            }
+            let has_more = meta["has_more"].as_bool().unwrap();
+            offset += page_size;
+            if !has_more {
+                break;
+            }
+        }
+        paged_ids.sort();
+        assert_eq!(paged_ids, full_ids);
     }
 }

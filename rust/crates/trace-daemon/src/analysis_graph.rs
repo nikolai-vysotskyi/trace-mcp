@@ -880,9 +880,11 @@ fn build_file_graph(
 }
 
 /// Default viz-node cap for symbol-level graphs. Overridable with
-/// `TRACE_MCP_GRAPH_MAX_NODES` (positive integer); the response shape is
-/// unchanged either way.
-const DEFAULT_GRAPH_MAX_NODES: i64 = 100_000;
+/// `TRACE_MCP_GRAPH_MAX_NODES` (positive integer) or an explicit `maxNodes`
+/// query parameter; the response shape is unchanged either way. Kept
+/// deliberately small so the default symbol view stays a bounded payload for
+/// the daemon and the Graph tab instead of serializing every indexed symbol.
+const DEFAULT_GRAPH_MAX_NODES: i64 = 20_000;
 
 fn default_max_viz_nodes() -> i64 {
     static DEFAULT: OnceLock<i64> = OnceLock::new();
@@ -1238,12 +1240,12 @@ fn build_symbol_graph(
 
 // ── Finalize: communities, importance, isolation filter, labels ──────────
 
-fn detect_communities(node_ids: &[String], edges: &[VizEdge]) -> Vec<i64> {
-    let n = node_ids.len();
-    let index: HashMap<&str, usize> = node_ids
+fn detect_communities(viz_nodes: &[VizNode], edges: &[VizEdge]) -> Vec<i64> {
+    let n = viz_nodes.len();
+    let index: HashMap<&str, usize> = viz_nodes
         .iter()
         .enumerate()
-        .map(|(i, id)| (id.as_str(), i))
+        .map(|(i, node)| (node.id.as_str(), i))
         .collect();
     let mut labels: Vec<i64> = (0..n as i64).collect();
 
@@ -1291,10 +1293,28 @@ fn detect_communities(node_ids: &[String], edges: &[VizEdge]) -> Vec<i64> {
     }
 
     // Normalize community IDs to 0..N (insertion order of first appearance).
+    // Isolated nodes (no incident edges) share one community rather than each
+    // becoming its own singleton community: symbol graphs are mostly isolated
+    // symbols, and one community per isolated node bloats the JSON payload and
+    // made community grouping/labeling quadratic in the number of nodes.
+    const ISOLATED_COMMUNITY_KEY: i64 = -1;
     let mut remap: HashMap<i64, i64> = HashMap::new();
-    for label in labels.iter_mut() {
-        let next = remap.len() as i64;
-        let mapped = *remap.entry(*label).or_insert(next);
+    let mut isolated_community: Option<i64> = None;
+    for (i, label) in labels.iter_mut().enumerate() {
+        let mapped = if adj[i].is_empty() {
+            match isolated_community {
+                Some(id) => id,
+                None => {
+                    let id = remap.len() as i64;
+                    remap.insert(ISOLATED_COMMUNITY_KEY, id);
+                    isolated_community = Some(id);
+                    id
+                }
+            }
+        } else {
+            let next = remap.len() as i64;
+            *remap.entry(*label).or_insert(next)
+        };
         *label = mapped;
     }
     labels
@@ -1305,7 +1325,7 @@ const COMMUNITY_COLORS: [&str; 10] = [
     "#9c755f", "#bab0ac",
 ];
 
-fn auto_label(files: &[String]) -> String {
+fn auto_label(files: &[&str]) -> String {
     if files.is_empty() {
         return "unknown".to_string();
     }
@@ -1319,36 +1339,39 @@ fn auto_label(files: &[String]) -> String {
         "vendor",
         "index",
     ];
-    let mut segments: Vec<(String, usize)> = Vec::new();
-    for file in files {
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    let mut order: Vec<&str> = Vec::new();
+    for &file in files {
         for part in file.split('/') {
             if part.is_empty() || ignore.contains(&part) || part.contains('.') {
                 continue;
             }
-            if let Some(entry) = segments.iter_mut().find(|(s, _)| s == part) {
-                entry.1 += 1;
+            if let Some(count) = counts.get_mut(part) {
+                *count += 1;
             } else {
-                segments.push((part.to_string(), 1));
+                counts.insert(part, 1);
+                order.push(part);
             }
         }
     }
-    if segments.is_empty() {
+    if order.is_empty() {
         return "root".to_string();
     }
     let mut best_segment = "unknown".to_string();
     let mut best_count = 0usize;
-    for (seg, count) in segments {
+    for seg in order {
+        let count = counts.get(seg).copied().unwrap_or(0);
         if count > best_count {
             best_count = count;
-            best_segment = seg;
+            best_segment = seg.to_string();
         }
     }
     best_segment
 }
 
-fn dominant_dir(files: &[String]) -> Vec<String> {
-    let mut dirs: Vec<(String, usize)> = Vec::new();
-    for file in files {
+fn dominant_dir(files: &[&str]) -> Vec<String> {
+    let mut dirs: HashMap<&str, usize> = HashMap::new();
+    for &file in files {
         let Some(cut) = file.rfind('/') else {
             continue;
         };
@@ -1356,13 +1379,9 @@ fn dominant_dir(files: &[String]) -> Vec<String> {
             continue;
         }
         let dir = &file[..cut];
-        if let Some(entry) = dirs.iter_mut().find(|(d, _)| d == dir) {
-            entry.1 += 1;
-        } else {
-            dirs.push((dir.to_string(), 1));
-        }
+        *dirs.entry(dir).or_insert(0) += 1;
     }
-    let mut best = String::new();
+    let mut best = "";
     let mut best_count = 0usize;
     for (dir, count) in dirs {
         if count > best_count || (count == best_count && dir < best) {
@@ -1377,7 +1396,7 @@ fn dominant_dir(files: &[String]) -> Vec<String> {
     }
 }
 
-fn label_communities(file_groups: &[Vec<String>]) -> Vec<String> {
+fn label_communities(file_groups: &[Vec<&str>]) -> Vec<String> {
     let mut used: HashSet<String> = HashSet::new();
     let mut out = Vec::with_capacity(file_groups.len());
     for files in file_groups {
@@ -1411,8 +1430,7 @@ fn label_communities(file_groups: &[Vec<String>]) -> Vec<String> {
 }
 
 fn finalize(mut viz_nodes: Vec<VizNode>, edges: Vec<VizEdge>, hide_isolated: bool) -> GraphResult {
-    let node_viz_ids: Vec<String> = viz_nodes.iter().map(|n| n.id.clone()).collect();
-    let labels = detect_communities(&node_viz_ids, &edges);
+    let labels = detect_communities(&viz_nodes, &edges);
     for (i, node) in viz_nodes.iter_mut().enumerate() {
         node.community = labels.get(i).copied().unwrap_or(0);
     }
@@ -1428,10 +1446,8 @@ fn finalize(mut viz_nodes: Vec<VizNode>, edges: Vec<VizEdge>, hide_isolated: boo
         .copied()
         .fold(f64::NEG_INFINITY, f64::max)
         .max(1.0);
-    let deg_snapshot: HashMap<String, f64> =
-        degree.iter().map(|(k, v)| (k.to_string(), *v)).collect();
     for node in viz_nodes.iter_mut() {
-        let d = deg_snapshot.get(&node.id).copied().unwrap_or(0.0);
+        let d = degree.get(node.id.as_str()).copied().unwrap_or(0.0);
         node.importance = js_round((d / max_deg) * 100.0) / 100.0;
     }
 
@@ -1444,50 +1460,42 @@ fn finalize(mut viz_nodes: Vec<VizNode>, edges: Vec<VizEdge>, hide_isolated: boo
         viz_nodes.retain(|n| connected.contains(n.id.as_str()));
     }
 
-    // Community list with unique labels, largest community first.
-    let mut by_community: Vec<(i64, Vec<usize>)> = Vec::new();
+    // Community list with unique labels, largest community first. Grouping is
+    // a single linear pass over the nodes (was a linear scan per node over all
+    // communities, i.e. quadratic once isolated nodes became communities).
+    let mut by_community: HashMap<i64, Vec<usize>> = HashMap::new();
+    let mut community_set: Vec<i64> = Vec::new();
     for (i, n) in viz_nodes.iter().enumerate() {
-        if let Some(entry) = by_community.iter_mut().find(|(id, _)| *id == n.community) {
-            entry.1.push(i);
-        } else {
-            by_community.push((n.community, vec![i]));
+        match by_community.entry(n.community) {
+            std::collections::hash_map::Entry::Occupied(mut entry) => entry.get_mut().push(i),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                community_set.push(n.community);
+                entry.insert(vec![i]);
+            }
         }
     }
-    let community_set: Vec<i64> = by_community.iter().map(|(id, _)| *id).collect();
     let mut ordered: Vec<i64> = community_set.clone();
     ordered.sort_by(|a, b| {
-        let ca = by_community
-            .iter()
-            .find(|(id, _)| id == a)
-            .map(|(_, v)| v.len())
-            .unwrap_or(0);
-        let cb = by_community
-            .iter()
-            .find(|(id, _)| id == b)
-            .map(|(_, v)| v.len())
-            .unwrap_or(0);
+        let ca = by_community.get(a).map_or(0, Vec::len);
+        let cb = by_community.get(b).map_or(0, Vec::len);
         cb.cmp(&ca)
     });
-    let file_groups: Vec<Vec<String>> = ordered
+    let file_groups: Vec<Vec<&str>> = ordered
         .iter()
         .map(|id| {
-            let members = by_community
-                .iter()
-                .find(|(cid, _)| cid == id)
-                .map(|(_, v)| v.as_slice())
-                .unwrap_or(&[]);
-            members
-                .iter()
-                .map(|&i| viz_nodes[i].id.split("::").next().unwrap_or("").to_string())
-                .collect()
+            by_community
+                .get(id)
+                .map(|members| {
+                    members
+                        .iter()
+                        .map(|&i| viz_nodes[i].id.split("::").next().unwrap_or(""))
+                        .collect()
+                })
+                .unwrap_or_default()
         })
         .collect();
     let labels = label_communities(&file_groups);
-    let label_by_id: HashMap<i64, String> = ordered
-        .iter()
-        .enumerate()
-        .map(|(i, id)| (*id, labels.get(i).cloned().unwrap_or_default()))
-        .collect();
+    let label_by_id: HashMap<i64, String> = ordered.into_iter().zip(labels).collect();
 
     let communities: Vec<VizCommunity> = community_set
         .iter()
@@ -1970,12 +1978,134 @@ mod tests {
 
     #[test]
     fn label_ladder_disambiguates_duplicate_segments() {
-        let groups = vec![
-            vec!["packages/a/index.ts".to_string()],
-            vec!["packages/b/index.ts".to_string()],
-        ];
+        let groups = vec![vec!["packages/a/index.ts"], vec!["packages/b/index.ts"]];
         let labels = label_communities(&groups);
         assert_eq!(labels.len(), 2);
         assert_ne!(labels[0], labels[1]);
+    }
+
+    use trace_core::{EdgeSpec, NodeRef};
+    use trace_store::RawSymbol;
+
+    fn symbol_file(fi: usize) -> String {
+        format!("src/module_{}/file_{fi}.ts", fi / 50)
+    }
+
+    fn symbol_id(fi: usize, si: usize) -> String {
+        format!("{}::sym{si}#function", symbol_file(fi))
+    }
+
+    fn seed_symbol_store(files: usize, symbols_per_file: usize) -> Store {
+        let store = Store::open_in_memory().unwrap();
+        for fi in 0..files {
+            let file_id = store
+                .insert_file(
+                    &symbol_file(fi),
+                    Some("typescript"),
+                    Some("hash"),
+                    Some(100),
+                    None,
+                    None,
+                )
+                .unwrap();
+            let symbols: Vec<RawSymbol> = (0..symbols_per_file)
+                .map(|si| RawSymbol {
+                    symbol_id: Some(symbol_id(fi, si)),
+                    name: format!("sym{si}"),
+                    kind: "function".to_string(),
+                    ..Default::default()
+                })
+                .collect();
+            store.insert_symbols(file_id, symbols).unwrap();
+        }
+        store
+    }
+
+    fn symbol_graph_options(max_nodes: Option<i64>) -> GraphOptions {
+        GraphOptions {
+            scope: "project".to_string(),
+            depth: 2,
+            granularity: "symbol".to_string(),
+            hide_isolated: false,
+            symbol_kinds: None,
+            max_files: None,
+            max_nodes,
+            include_bottlenecks: false,
+        }
+    }
+
+    #[test]
+    fn symbol_graph_merges_isolated_nodes_into_one_community() {
+        let store = seed_symbol_store(400, 5);
+        let edge = EdgeSpec::new(
+            NodeRef::Symbol(symbol_id(0, 0)),
+            NodeRef::Symbol(symbol_id(1, 0)),
+            "calls",
+        );
+        store.insert_edge(&edge).unwrap();
+
+        let graph = build_graph_data(&store, &symbol_graph_options(Some(5_000))).unwrap();
+        assert_eq!(graph.nodes.len(), 2_000);
+        assert_eq!(graph.edges.len(), 1);
+        assert_eq!(
+            graph.communities.len(),
+            2,
+            "expected one connected community plus one shared isolated community"
+        );
+        let connected_community = graph
+            .nodes
+            .iter()
+            .find(|node| node.id == symbol_id(0, 0))
+            .unwrap()
+            .community;
+        let isolated_communities: HashSet<i64> = graph
+            .nodes
+            .iter()
+            .filter(|node| node.id != symbol_id(0, 0) && node.id != symbol_id(1, 0))
+            .map(|node| node.community)
+            .collect();
+        assert_eq!(
+            isolated_communities.len(),
+            1,
+            "isolated nodes must not each become a community"
+        );
+        assert!(!isolated_communities.contains(&connected_community));
+        assert!(graph
+            .communities
+            .iter()
+            .all(|community| !community.label.is_empty() && community.color.starts_with('#')));
+    }
+
+    #[test]
+    fn symbol_graph_default_cap_is_bounded_and_explicit_max_nodes_wins() {
+        let store = Store::open_in_memory().unwrap();
+        let file_id = store
+            .insert_file(
+                "src/big.ts",
+                Some("typescript"),
+                Some("hash"),
+                Some(100),
+                None,
+                None,
+            )
+            .unwrap();
+        let default_cap = usize::try_from(DEFAULT_GRAPH_MAX_NODES).unwrap();
+        let symbols: Vec<RawSymbol> = (0..default_cap + 1)
+            .map(|i| RawSymbol {
+                symbol_id: Some(format!("src/big.ts::sym{i}#function")),
+                name: format!("sym{i}"),
+                kind: "function".to_string(),
+                ..Default::default()
+            })
+            .collect();
+        store.insert_symbols(file_id, symbols).unwrap();
+
+        let default_graph = build_graph_data(&store, &symbol_graph_options(None)).unwrap();
+        assert_eq!(default_graph.nodes.len(), default_cap);
+        assert_eq!(default_graph.communities.len(), 1);
+
+        let explicit = build_graph_data(&store, &symbol_graph_options(Some(100))).unwrap();
+        assert_eq!(explicit.nodes.len(), 100);
+        assert_eq!(explicit.communities.len(), 1);
     }
 }
