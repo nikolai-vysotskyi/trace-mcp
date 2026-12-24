@@ -298,6 +298,14 @@ impl DataDirOwnership {
             .and_then(|line| line.trim().parse::<i64>().ok())
             == Some(pid)
     }
+
+    /// Readiness gate for a session that is *already* proxying to an owned
+    /// daemon: a port-bound `busy` probe (health stalled) must not promote the
+    /// session to local mode just because ownership cannot be re-proven while
+    /// `/health` is silent. Adoption paths use strict [`Self::matches`].
+    pub fn allows_proxy_readiness(&self, readiness: &Readiness) -> bool {
+        readiness.busy || self.matches(readiness)
+    }
 }
 
 fn canonical_data_dir(dir: &Path) -> PathBuf {
@@ -375,6 +383,13 @@ pub fn probe_readiness(port: u16) -> Option<Readiness> {
 /// `TRACE_MCP_DATA_DIR` never proxies to the live default-home daemon.
 pub fn probe_owned_readiness(port: u16, ownership: &DataDirOwnership) -> Option<Readiness> {
     probe_readiness(port).filter(|readiness| ownership.matches(readiness))
+}
+
+/// Ownership-filtered readiness for an already-proxying session: preserves
+/// port-bound `busy` probes so a stalled own daemon keeps its proxy behavior
+/// (TRA-1997 / GH#1448), while rejecting a daemon from another state home.
+pub fn probe_proxy_readiness(port: u16, ownership: &DataDirOwnership) -> Option<Readiness> {
+    probe_readiness(port).filter(|readiness| ownership.allows_proxy_readiness(readiness))
 }
 
 pub fn port_bound(port: u16) -> bool {
@@ -488,6 +503,28 @@ mod tests {
         // dataDir wins over a coincidentally matching pid.
         fs::write(expected.join("daemon.pid"), "42\n").unwrap();
         assert!(!ownership.matches(&readiness(Some(&other.to_string_lossy()), Some(42))));
+    }
+
+    #[test]
+    fn busy_readiness_is_unowned_but_allowed_for_proxy_rescue() {
+        let tmp = trace_testkit::TempDir::new("ownership-busy");
+        let expected = tmp.path().join("home");
+        fs::create_dir_all(&expected).unwrap();
+        let ownership = DataDirOwnership::new(expected.clone(), expected.join("daemon.pid"));
+        let busy = Readiness {
+            starting: false,
+            busy: true,
+            pid: None,
+            progress: None,
+            rtt_ms: 1,
+            data_dir: None,
+        };
+        // Unproven ownership: never adopt on bootstrap/readopt...
+        assert!(!ownership.matches(&busy));
+        // ...but an already-proxying session keeps serving on proxy.
+        assert!(ownership.allows_proxy_readiness(&busy));
+        let foreign = readiness(Some("/some/other/home"), None);
+        assert!(!ownership.allows_proxy_readiness(&foreign));
     }
 
     #[test]

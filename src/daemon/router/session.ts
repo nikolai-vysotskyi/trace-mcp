@@ -1077,7 +1077,8 @@ export class StdioSession {
     this.readopting = true;
     try {
       const r = await this.probeOwnedProxyReadiness().catch(() => null);
-      if (!r || r.starting || this.shuttingDown || !this.proxyDisabled) return;
+      // `busy` carries no dataDir/pid: ownership is unproven, so never adopt.
+      if (!r || r.starting || r.busy || this.shuttingDown || !this.proxyDisabled) return;
       const restarted =
         r.pid !== undefined &&
         this.disabledDaemonPid !== undefined &&
@@ -1086,6 +1087,18 @@ export class StdioSession {
         const daemonUrl = this.opts.daemonUrl ?? `http://127.0.0.1:${this.opts.daemonPort}`;
         if (!(await probeMcpHandshake(daemonUrl, this.opts.projectRoot))) return;
         if (this.shuttingDown || !this.proxyDisabled) return;
+      }
+      // Re-verify /health.dataDir after recovery: the daemon may have changed
+      // while the handshake ran, and busy/starting is still unproven.
+      const confirmed = await this.probeOwnedProxyReadiness().catch(() => null);
+      if (
+        !confirmed ||
+        confirmed.starting ||
+        confirmed.busy ||
+        this.shuttingDown ||
+        !this.proxyDisabled
+      ) {
+        return;
       }
       if (this.router.getActiveKind() !== 'proxy') {
         await this.swapTo(

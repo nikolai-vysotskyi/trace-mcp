@@ -277,7 +277,7 @@ impl Session {
             let frames = self.fail_frame(msg, &format!("Backend send failed: {}", err.message));
             return (ActiveBackend::Proxy(proxy), frames);
         }
-        let readiness = client::probe_owned_readiness(self.cfg.daemon_port, &self.cfg.ownership);
+        let readiness = client::probe_proxy_readiness(self.cfg.daemon_port, &self.cfg.ownership);
         if readiness.is_some() && self.proxy_streak < PROXY_SEND_TRANSIENT_STREAK_LIMIT - 1 {
             self.proxy_streak += 1;
             eprintln!(
@@ -392,6 +392,16 @@ impl Session {
             proxy::probe_mcp_handshake(self.cfg.daemon_port, &target.root)
         };
         if !recovered {
+            return;
+        }
+        // Re-verify ownership after recovery: /health may have been silent or
+        // the daemon may have changed while the MCP handshake ran.
+        let Some(confirmed) =
+            client::probe_owned_readiness(self.cfg.daemon_port, &self.cfg.ownership)
+        else {
+            return;
+        };
+        if confirmed.starting || confirmed.busy {
             return;
         }
         match self.build_proxy() {

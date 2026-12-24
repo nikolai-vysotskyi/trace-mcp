@@ -217,7 +217,10 @@ export function isPortBound(
  * - Non-200 / malformed body: null. The loop answered, so this is not a
  *   stall — it is an unhealthy daemon, and the dead-fast path applies.
  * - Timeout / refused: TCP decides. Port bound → alive-but-busy (`busy`),
- *   port closed → null (dead, keeps the base timeout).
+ *   port closed → null (dead, keeps the base timeout). `busy` carries no
+ *   ownership proof, so callers using `expectedDataDir` must treat it as
+ *   unproven: safe for an already-proxying session's timeout/rescue gate, never
+ *   for adopting a daemon.
  */
 export async function probeProxyReadiness(
   port: number,

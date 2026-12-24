@@ -297,6 +297,16 @@ describe('alive-but-busy stall detection (GH#1448)', () => {
     expect(r).toMatchObject({ reachable: true, starting: false, busy: true });
   });
 
+  it('keeps busy readiness with expectedDataDir as unproven ownership (proxy rescue only)', async () => {
+    const port = await startBlackHoleServer();
+    const r = await probeProxyReadiness(port, {
+      healthTimeoutMs: 200,
+      tcpTimeoutMs: 300,
+      expectedDataDir: process.cwd(),
+    });
+    expect(r).toMatchObject({ reachable: true, starting: false, busy: true });
+  });
+
   it('extends the deadline to base + grace for a busy daemon', () => {
     const total = computeProxyTimeoutMs(
       1_000,
