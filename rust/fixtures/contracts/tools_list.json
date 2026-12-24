@@ -289,13 +289,22 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "All-in-one context for starting a dev task: execution paths, entry points, tests, adapted by task type. Use as your FIRST call on a new task; for narrower feature-code lookup use get_feature_context. Read-only. `token_budget`, `detail_level`, and `output_format: \"markdown\"` supported.",
+      "description": "All-in-one context for starting a dev task: execution paths, entry points, tests, adapted by task type. Use as your FIRST call on a new task; for narrower feature-code lookup use get_feature_context. `mode:\"pack\"` returns a deterministic patch pack (files, hashes, checks) for verify_patch. Read-only. `token_budget`, `detail_level`, and `output_format: \"markdown\"` supported.",
       "inputSchema": {
         "properties": {
           "detail_level": {
             "description": "Output verbosity. \"minimal\" saves ~40-60% tokens (drops scores, fqn, signatures, summaries). Use to pick a candidate before get_symbol. Default: \"default\".",
             "enum": ["minimal", "default", "full"],
             "type": "string"
+          },
+          "files": {
+            "description": "Allowed paths override for pack mode",
+            "items": {
+              "maxLength": 512,
+              "type": "string"
+            },
+            "maxItems": 64,
+            "type": "array"
           },
           "focus": {
             "description": "Context strategy: minimal (fast, essential only), broad (default, wide net), deep (follow full execution chains)",
@@ -305,6 +314,11 @@
           "include_tests": {
             "description": "Include relevant test files (default true)",
             "type": "boolean"
+          },
+          "mode": {
+            "description": "\"context\" (default) or \"pack\" (deterministic files+hashes+checks pack for verify_patch)",
+            "enum": ["context", "pack"],
+            "type": "string"
           },
           "output_format": {
             "description": "\"json\" (default, structured fields) or \"markdown\" (single LLM-optimized document with code fences, ~15-20% cheaper).",
@@ -318,7 +332,7 @@
             "type": "string"
           },
           "token_budget": {
-            "description": "Max tokens (default 8000)",
+            "description": "Max tokens (default 8000; pack mode default 3000)",
             "maximum": 100000,
             "minimum": 100,
             "type": "integer"

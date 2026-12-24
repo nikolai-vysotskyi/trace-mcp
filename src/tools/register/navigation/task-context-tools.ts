@@ -6,6 +6,8 @@ import { renderSectionsMarkdown } from '../../../scoring/markdown-render.js';
 import { computeRetrievalConfidence } from '../../../scoring/retrieval-confidence.js';
 import type { ServerContext } from '../../../server/types.js';
 import { getTaskContext } from '../../navigation/task-context.js';
+import { PACK_DEFAULT_TOKEN_BUDGET, getTaskPack } from '../../navigation/task-pack.js';
+import { sanitizeValue } from '../../../utils/mcp-sanitize.js';
 import { compactContextItems, DetailLevelSchema, isMinimal } from '../../_common/detail-level.js';
 
 /**
@@ -20,7 +22,7 @@ export function registerTaskContextTools(server: McpServer, ctx: ServerContext):
 
   server.tool(
     'get_task_context',
-    'All-in-one context for starting a dev task: execution paths, entry points, tests, adapted by task type. Use as your FIRST call on a new task; for narrower feature-code lookup use get_feature_context. Read-only. `token_budget`, `detail_level`, and `output_format: "markdown"` supported.',
+    'All-in-one context for starting a dev task: execution paths, entry points, tests, adapted by task type. Use as your FIRST call on a new task; for narrower feature-code lookup use get_feature_context. `mode:"pack"` returns a deterministic patch pack (files, hashes, checks) for verify_patch. Read-only. `token_budget`, `detail_level`, and `output_format: "markdown"` supported.',
     {
       task: z.string().min(1).max(2000).describe('Natural language description of the task'),
       token_budget: z
@@ -29,7 +31,7 @@ export function registerTaskContextTools(server: McpServer, ctx: ServerContext):
         .min(100)
         .max(100000)
         .optional()
-        .describe('Max tokens (default 8000)'),
+        .describe('Max tokens (default 8000; pack mode default 3000)'),
       focus: z
         .enum(['minimal', 'broad', 'deep'])
         .optional()
@@ -37,6 +39,17 @@ export function registerTaskContextTools(server: McpServer, ctx: ServerContext):
           'Context strategy: minimal (fast, essential only), broad (default, wide net), deep (follow full execution chains)',
         ),
       include_tests: z.boolean().optional().describe('Include relevant test files (default true)'),
+      mode: z
+        .enum(['context', 'pack'])
+        .optional()
+        .describe(
+          '"context" (default) or "pack" (deterministic files+hashes+checks pack for verify_patch)',
+        ),
+      files: z
+        .array(z.string().max(512))
+        .max(64)
+        .optional()
+        .describe('Allowed paths override for pack mode'),
       detail_level: DetailLevelSchema,
       output_format: z
         .enum(['json', 'markdown'])
@@ -45,7 +58,25 @@ export function registerTaskContextTools(server: McpServer, ctx: ServerContext):
           '"json" (default, structured fields) or "markdown" (single LLM-optimized document with code fences, ~15-20% cheaper).',
         ),
     },
-    async ({ task, token_budget, focus, include_tests, detail_level, output_format }) => {
+    async ({
+      task,
+      token_budget,
+      focus,
+      include_tests,
+      detail_level,
+      output_format,
+      mode,
+      files,
+    }) => {
+      if (mode === 'pack') {
+        const pack = await getTaskPack(store, projectRoot, {
+          task,
+          tokenBudget: token_budget ?? PACK_DEFAULT_TOKEN_BUDGET,
+          files,
+          verifyConfig: ctx.config?.verify,
+        });
+        return { content: [{ type: 'text', text: JSON.stringify(sanitizeValue(pack)) }] };
+      }
       const budgetState = {
         totalCalls: savings.getSessionStats().total_calls,
         totalRawTokens: savings.getSessionStats().total_raw_tokens,

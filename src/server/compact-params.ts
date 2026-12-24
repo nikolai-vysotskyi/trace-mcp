@@ -26,7 +26,7 @@ export const COMPACT_CORE_PARAMS: Record<string, string[]> = {
   get_symbol: ['symbol_id', 'fqn', 'max_lines'],
   get_change_impact: ['file_path', 'symbol_id', 'symbol_ids', 'depth', 'compact', 'bundle'],
   get_context_bundle: ['symbol_id', 'symbol_ids', 'fqn', 'token_budget', 'max_tokens'],
-  get_task_context: ['task', 'focus', 'token_budget', 'detail_level'],
+  get_task_context: ['task', 'focus', 'token_budget', 'detail_level', 'mode', 'files'],
   find_usages: ['symbol_id', 'fqn', 'file_path', 'limit', 'detail_level'],
   get_call_graph: ['symbol_id', 'fqn', 'depth'],
   get_feature_context: ['description', 'token_budget', 'detail_level'],

@@ -80,10 +80,12 @@
     "status": "gap",
     "categories": [
       "additive_fields",
+      "tool_description_diff",
       "tool_input_schema_diff",
       "tool_not_in_ts_fixture",
       "tool_schema_diff",
-      "ts_only_tools_present"
+      "ts_only_tools_present",
+      "value_divergence"
     ],
     "notes": ["ts_only_tools_count=2"],
     "shared_tools": [
@@ -151,8 +153,8 @@
       "get_schema",
       "verify_patch"
     ],
-    "schema_diff_count": 9,
-    "value_diff_count": 0,
+    "schema_diff_count": 11,
+    "value_diff_count": 2,
     "diff_paths": [
       "added:/tools/get_component_tree",
       "added:/tools/get_context_bundle/tool/inputSchema/properties/focus",
@@ -162,7 +164,11 @@
       "added:/tools/get_model_context",
       "added:/tools/get_request_flow",
       "added:/tools/get_schema",
-      "added:/tools/verify_patch"
+      "added:/tools/get_task_context/tool/inputSchema/properties/files",
+      "added:/tools/get_task_context/tool/inputSchema/properties/mode",
+      "added:/tools/verify_patch",
+      "changed:/tools/get_task_context/tool/description",
+      "changed:/tools/get_task_context/tool/inputSchema/properties/token_budget/description"
     ]
   },
   "exchanges": [
@@ -339,12 +345,13 @@
       "outline_parity_gap": 2,
       "search_parity_gap": 2,
       "symbol_parity_gap": 2,
+      "tool_description_diff": 1,
       "tool_input_schema_diff": 1,
       "tool_not_in_ts_fixture": 1,
       "tool_schema_diff": 1,
       "ts_only_tools_present": 1,
       "type_mismatch": 1,
-      "value_divergence": 4
+      "value_divergence": 5
     }
   }
 }

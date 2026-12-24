@@ -79,7 +79,7 @@
     "gaps": 49,
     "failures": 0,
     "gap_counts": {
-      "additive_fields": 26,
+      "additive_fields": 29,
       "array_length_divergence": 18,
       "error_code_case_diff": 5,
       "error_envelope_diff": 2,
@@ -91,13 +91,14 @@
       "outline_parity_gap": 2,
       "search_parity_gap": 8,
       "symbol_parity_gap": 2,
-      "tool_input_schema_diff": 2,
+      "tool_description_diff": 5,
+      "tool_input_schema_diff": 5,
       "tool_not_in_golden_fixture": 5,
       "tool_order_diff": 5,
-      "tool_schema_diff": 2,
+      "tool_schema_diff": 5,
       "type_mismatch": 2,
       "unsupported_tools": 5,
-      "value_divergence": 39
+      "value_divergence": 44
     }
   },
   "sessions": [
@@ -144,15 +145,17 @@
           "status": "gap",
           "categories": [
             "additive_fields",
+            "tool_description_diff",
             "tool_input_schema_diff",
             "tool_not_in_golden_fixture",
             "tool_order_diff",
             "tool_schema_diff",
-            "unsupported_tools"
+            "unsupported_tools",
+            "value_divergence"
           ],
           "notes": ["unsupported_tools_count=2"],
-          "schema_diff_count": 9,
-          "value_diff_count": 0,
+          "schema_diff_count": 11,
+          "value_diff_count": 2,
           "diff_paths": [
             "added:/tools/get_component_tree",
             "added:/tools/get_context_bundle/tool/inputSchema/properties/focus",
@@ -162,9 +165,13 @@
             "added:/tools/get_model_context",
             "added:/tools/get_request_flow",
             "added:/tools/get_schema",
-            "added:/tools/verify_patch"
+            "added:/tools/get_task_context/tool/inputSchema/properties/files",
+            "added:/tools/get_task_context/tool/inputSchema/properties/mode",
+            "added:/tools/verify_patch",
+            "changed:/tools/get_task_context/tool/description",
+            "changed:/tools/get_task_context/tool/inputSchema/properties/token_budget/description"
           ],
-          "rust_sha256": "789d010fd19c51c817597607a62ba62737c7ffc76fc1f7eea09ae5c993283dc8"
+          "rust_sha256": "44b43166bb3c766a05b85c210193765ca7901bf6a19529b9f42fa320379820f3"
         },
         {
           "seq": 4,
@@ -891,12 +898,27 @@
           "golden_outcome": "success",
           "rust_outcome": "success",
           "status": "gap",
-          "categories": ["tool_not_in_golden_fixture", "tool_order_diff", "unsupported_tools"],
+          "categories": [
+            "additive_fields",
+            "tool_description_diff",
+            "tool_input_schema_diff",
+            "tool_not_in_golden_fixture",
+            "tool_order_diff",
+            "tool_schema_diff",
+            "unsupported_tools",
+            "value_divergence"
+          ],
           "notes": ["unsupported_tools_count=1"],
-          "schema_diff_count": 1,
-          "value_diff_count": 0,
-          "diff_paths": ["added:/tools/verify_patch"],
-          "rust_sha256": "7760f2c63cb8b0463d37f4dfd5ae4f29b203cd6387a0cfdc7b5fe87cd9a779c4"
+          "schema_diff_count": 3,
+          "value_diff_count": 2,
+          "diff_paths": [
+            "added:/tools/get_task_context/tool/inputSchema/properties/files",
+            "added:/tools/get_task_context/tool/inputSchema/properties/mode",
+            "added:/tools/verify_patch",
+            "changed:/tools/get_task_context/tool/description",
+            "changed:/tools/get_task_context/tool/inputSchema/properties/token_budget/description"
+          ],
+          "rust_sha256": "f960a9841cee3106397876ebdb12b6e6df5e3cad418db1241440a1901bbb7206"
         },
         {
           "seq": 4,
@@ -1265,15 +1287,17 @@
           "status": "gap",
           "categories": [
             "additive_fields",
+            "tool_description_diff",
             "tool_input_schema_diff",
             "tool_not_in_golden_fixture",
             "tool_order_diff",
             "tool_schema_diff",
-            "unsupported_tools"
+            "unsupported_tools",
+            "value_divergence"
           ],
           "notes": ["unsupported_tools_count=2"],
-          "schema_diff_count": 9,
-          "value_diff_count": 0,
+          "schema_diff_count": 11,
+          "value_diff_count": 2,
           "diff_paths": [
             "added:/tools/get_component_tree",
             "added:/tools/get_context_bundle/tool/inputSchema/properties/focus",
@@ -1283,9 +1307,13 @@
             "added:/tools/get_model_context",
             "added:/tools/get_request_flow",
             "added:/tools/get_schema",
-            "added:/tools/verify_patch"
+            "added:/tools/get_task_context/tool/inputSchema/properties/files",
+            "added:/tools/get_task_context/tool/inputSchema/properties/mode",
+            "added:/tools/verify_patch",
+            "changed:/tools/get_task_context/tool/description",
+            "changed:/tools/get_task_context/tool/inputSchema/properties/token_budget/description"
           ],
-          "rust_sha256": "789d010fd19c51c817597607a62ba62737c7ffc76fc1f7eea09ae5c993283dc8"
+          "rust_sha256": "44b43166bb3c766a05b85c210193765ca7901bf6a19529b9f42fa320379820f3"
         },
         {
           "seq": 4,
@@ -1963,12 +1991,27 @@
           "golden_outcome": "success",
           "rust_outcome": "success",
           "status": "gap",
-          "categories": ["tool_not_in_golden_fixture", "tool_order_diff", "unsupported_tools"],
+          "categories": [
+            "additive_fields",
+            "tool_description_diff",
+            "tool_input_schema_diff",
+            "tool_not_in_golden_fixture",
+            "tool_order_diff",
+            "tool_schema_diff",
+            "unsupported_tools",
+            "value_divergence"
+          ],
           "notes": ["unsupported_tools_count=1"],
-          "schema_diff_count": 1,
-          "value_diff_count": 0,
-          "diff_paths": ["added:/tools/verify_patch"],
-          "rust_sha256": "7760f2c63cb8b0463d37f4dfd5ae4f29b203cd6387a0cfdc7b5fe87cd9a779c4"
+          "schema_diff_count": 3,
+          "value_diff_count": 2,
+          "diff_paths": [
+            "added:/tools/get_task_context/tool/inputSchema/properties/files",
+            "added:/tools/get_task_context/tool/inputSchema/properties/mode",
+            "added:/tools/verify_patch",
+            "changed:/tools/get_task_context/tool/description",
+            "changed:/tools/get_task_context/tool/inputSchema/properties/token_budget/description"
+          ],
+          "rust_sha256": "f960a9841cee3106397876ebdb12b6e6df5e3cad418db1241440a1901bbb7206"
         },
         {
           "seq": 4,
@@ -2042,12 +2085,27 @@
           "golden_outcome": "success",
           "rust_outcome": "success",
           "status": "gap",
-          "categories": ["tool_not_in_golden_fixture", "tool_order_diff", "unsupported_tools"],
+          "categories": [
+            "additive_fields",
+            "tool_description_diff",
+            "tool_input_schema_diff",
+            "tool_not_in_golden_fixture",
+            "tool_order_diff",
+            "tool_schema_diff",
+            "unsupported_tools",
+            "value_divergence"
+          ],
           "notes": ["unsupported_tools_count=1"],
-          "schema_diff_count": 1,
-          "value_diff_count": 0,
-          "diff_paths": ["added:/tools/verify_patch"],
-          "rust_sha256": "8d42458aabfe7b073a0fbd02867b27e47a002a275bc571806058e1a84b1e2ce1"
+          "schema_diff_count": 3,
+          "value_diff_count": 2,
+          "diff_paths": [
+            "added:/tools/get_task_context/tool/inputSchema/properties/files",
+            "added:/tools/get_task_context/tool/inputSchema/properties/mode",
+            "added:/tools/verify_patch",
+            "changed:/tools/get_task_context/tool/description",
+            "changed:/tools/get_task_context/tool/inputSchema/properties/token_budget/description"
+          ],
+          "rust_sha256": "dbdaa2a32e9cdbf6e18bae99d61af4b1538cea18971b3dd63699150c43f7d99c"
         }
       ]
     },
