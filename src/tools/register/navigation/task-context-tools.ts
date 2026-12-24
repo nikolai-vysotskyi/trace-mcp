@@ -104,34 +104,42 @@ export function registerTaskContextTools(server: McpServer, ctx: ServerContext):
         };
       }
       if (output_format === 'markdown') {
-        type SrcItem = { name?: string; file?: string; symbol_id?: string; source?: string };
+        // Render the assembled sections (not an empty header): markdown is the
+        // format agents request for the benchmark prompt, so dropping the pack
+        // here made the tool useless.
+        type SrcItem = {
+          name?: string;
+          file?: string;
+          filePath?: string;
+          symbol_id?: string;
+          symbolId?: string;
+          source?: string;
+          content?: string;
+        };
         const toMd = (i: SrcItem) => ({
           name: i.name ?? null,
-          file: i.file ?? null,
-          symbol_id: i.symbol_id ?? null,
-          source: i.source ?? null,
+          file: i.file ?? i.filePath ?? null,
+          symbol_id: i.symbol_id ?? i.symbolId ?? null,
+          source: i.source ?? i.content ?? null,
         });
-        const symbols = (output.symbols as SrcItem[] | undefined) ?? [];
-        const tests = (output.tests as SrcItem[] | undefined) ?? [];
-        const entryPoints = (output.entryPoints as SrcItem[] | undefined) ?? [];
+        const sections = (output.sections as Record<string, SrcItem[]> | undefined) ?? {};
         const md = renderSectionsMarkdown({
           title: `Task context: ${task}`,
           subtitle:
-            typeof output.taskType === 'string'
-              ? `_Detected task type: ${output.taskType}_`
+            typeof output.intent === 'string'
+              ? `_Detected task type: ${output.intent}_`
               : undefined,
           groups: [
-            { title: 'Primary Symbols', items: symbols.map(toMd) },
-            { title: 'Entry Points', items: entryPoints.map(toMd) },
-            { title: 'Tests', items: tests.map(toMd) },
+            { title: 'Primary Symbols', items: (sections.primary ?? []).map(toMd) },
+            { title: 'Dependencies', items: (sections.dependencies ?? []).map(toMd) },
+            { title: 'Callers', items: (sections.callers ?? []).map(toMd) },
+            { title: 'Tests', items: (sections.tests ?? []).map(toMd) },
+            { title: 'Types', items: (sections.types ?? []).map(toMd) },
           ],
         });
         const mdOutput = {
           content: md,
           format: 'markdown' as const,
-          taskType: output.taskType,
-          token_usage: output.token_usage,
-          _meta: output._meta,
           ...(output._budget_adaptive ? { _budget_adaptive: output._budget_adaptive } : {}),
         };
         return { content: [{ type: 'text', text: jh('get_task_context', mdOutput) }] };

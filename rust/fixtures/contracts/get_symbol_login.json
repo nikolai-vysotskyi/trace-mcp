@@ -1,50 +1,12 @@
 {
-  "symbol_id": "src/auth.ts::AuthService::login#method",
-  "name": "login",
-  "kind": "method",
-  "fqn": "AuthService.login",
-  "signature": "async login(email: string, password: string): Promise<User | null>",
-  "file": "src/auth.ts",
-  "line_start": 26,
-  "line_end": 34,
-  "source": "async login(email: string, password: string): Promise<User | null> {\n    const normalized = formatEmail(email);\n    const user = await this.findUser(normalized);\n    if (!user || !this.checkPassword(user, password)) {\n      return null;\n    }\n    const token = signToken(user.id);\n    return { ...user, token };\n  }",
   "_freshness": "fresh",
-  "_meta": {
-    "freshness": {
-      "fresh": 1,
-      "edited_uncommitted": 0,
-      "stale_index": 0,
-      "repo_is_stale": false
-    },
-    "confidence": 1,
-    "confidence_signals": {
-      "top1_strength": 1,
-      "top_gap": 1,
-      "identity_match": 1,
-      "freshness": 1
-    }
-  },
-  "_hints": [
-    {
-      "tool": "get_call_graph",
-      "args": {
-        "symbol_id": "src/auth.ts::AuthService::login#method"
-      },
-      "why": "See who calls this and what it calls"
-    },
-    {
-      "tool": "get_change_impact",
-      "args": {
-        "symbol_id": "src/auth.ts::AuthService::login#method"
-      },
-      "why": "Check what breaks if you change this"
-    },
-    {
-      "tool": "get_tests_for",
-      "args": {
-        "symbol_id": "src/auth.ts::AuthService::login#method"
-      },
-      "why": "Find tests covering this symbol"
-    }
-  ]
+  "file": "src/auth.ts",
+  "fqn": "AuthService.login",
+  "kind": "method",
+  "line_end": 34,
+  "line_start": 26,
+  "name": "login",
+  "signature": "async login(email: string, password: string): Promise<User | null>",
+  "source": "async login(email: string, password: string): Promise<User | null> {\n    const normalized = formatEmail(email);\n    const user = await this.findUser(normalized);\n    if (!user || !this.checkPassword(user, password)) {\n      return null;\n    }\n    const token = signToken(user.id);\n    return { ...user, token };\n  }",
+  "symbol_id": "src/auth.ts::AuthService::login#method"
 }

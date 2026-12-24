@@ -31,7 +31,7 @@ export interface CachedSearchItem {
 export interface CachedSearchResult {
   items: CachedSearchItem[];
   total: number;
-  search_mode?: 'hybrid_ai' | 'fts' | 'fuzzy' | 'fusion';
+  search_mode?: 'hybrid_ai' | 'fts' | 'fts_relaxed' | 'fuzzy' | 'fusion';
 }
 
 const MAX_ENTRIES = 128;

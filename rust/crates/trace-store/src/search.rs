@@ -77,10 +77,9 @@ pub fn query_wants_module_bodies(query: &str) -> bool {
     query.contains("__module__")
 }
 
-/// Escape an FTS5 query exactly like `escapeFtsQuery` in `src/db/fts.ts`:
-/// strip FTS syntax characters, drop whole-word boolean operators, then quote
-/// each remaining term so terms combine with implicit AND.
-pub fn escape_fts_query(query: &str) -> String {
+/// Strip FTS5 syntax characters and boolean keywords, returning the collapsed
+/// term string shared by the exact and relaxed query builders.
+fn stripped_fts_query(query: &str) -> String {
     // 1. Replace FTS5 syntax characters with spaces and 2. strip whole-word
     //    case-insensitive OR / AND / NOT in one pass. A word boundary in JS
     //    `\b` sits between a word char ([A-Za-z0-9_]) and a non-word char, so
@@ -131,14 +130,20 @@ pub fn escape_fts_query(query: &str) -> String {
         }
     }
     flush(&mut word, &mut stripped);
+    stripped.trim().to_string()
+}
 
-    let trimmed = stripped.trim();
-    if trimmed.is_empty() {
+/// Escape an FTS5 query exactly like `escapeFtsQuery` in `src/db/fts.ts`:
+/// strip FTS syntax characters, drop whole-word boolean operators, then quote
+/// each remaining term so terms combine with implicit AND.
+pub fn escape_fts_query(query: &str) -> String {
+    let stripped = stripped_fts_query(query);
+    if stripped.is_empty() {
         return String::new();
     }
-    let mut out = String::with_capacity(trimmed.len() + 4);
+    let mut out = String::with_capacity(stripped.len() + 4);
     let mut first = true;
-    for term in trimmed.split_whitespace() {
+    for term in stripped.split_whitespace() {
         if first {
             first = false;
         } else {
@@ -147,6 +152,48 @@ pub fn escape_fts_query(query: &str) -> String {
         out.push('"');
         out.push_str(term);
         out.push('"');
+    }
+    out
+}
+
+const RELAXED_STOPWORDS: &[&str] = &[
+    "a", "an", "and", "are", "be", "do", "does", "for", "how", "in", "is", "it", "of", "on", "or",
+    "that", "the", "this", "to", "what", "when", "where", "why", "with",
+];
+
+/// Relaxed recall query used only when the exact AND query matched nothing:
+/// prefix-match each meaningful term and OR them so natural-language queries
+/// ("snake ringtone sound") still find symbols that match any one term.
+/// Mirrors `relaxedFtsQuery` in `src/db/fts.ts`.
+pub fn relaxed_fts_query(query: &str) -> String {
+    let stripped = stripped_fts_query(query);
+    if stripped.is_empty() {
+        return String::new();
+    }
+    let terms: Vec<&str> = stripped.split_whitespace().collect();
+    let meaningful: Vec<&str> = terms
+        .iter()
+        .copied()
+        .filter(|t| {
+            !(terms.len() > 1
+                && (t.chars().count() < 2
+                    || RELAXED_STOPWORDS.contains(&t.to_ascii_lowercase().as_str())))
+        })
+        .collect();
+    let selected = if meaningful.is_empty() {
+        terms
+    } else {
+        meaningful
+    };
+    let mut out = String::with_capacity(selected.iter().map(|t| t.len() + 6).sum());
+    for (idx, term) in selected.iter().enumerate() {
+        if idx > 0 {
+            out.push_str(" OR ");
+        }
+        out.push('"');
+        out.push_str(term);
+        out.push('"');
+        out.push('*');
     }
     out
 }
@@ -209,9 +256,77 @@ pub fn search_fts(
     if escaped.is_empty() {
         return Ok(Vec::new());
     }
+    run_fts_match(conn, &escaped, limit, offset, filters, query)
+}
 
+/// Outcome of [`search_fts_with_fallback`]: hits plus whether they came from
+/// the relaxed OR/prefix query because the exact AND query matched nothing.
+#[derive(Debug, Clone)]
+pub struct FtsSearchOutcome {
+    pub results: Vec<FtsResult>,
+    pub relaxed: bool,
+    pub relaxed_query: Option<String>,
+}
+
+/// Exact AND FTS5 search; when it matches zero rows at offset 0, retry with the
+/// relaxed OR/prefix expression from [`relaxed_fts_query`]. Exact-hit queries
+/// and their ordering are untouched.
+pub fn search_fts_with_fallback(
+    conn: &Connection,
+    query: &str,
+    limit: usize,
+    offset: usize,
+    filters: &FtsFilters,
+) -> Result<FtsSearchOutcome> {
+    let escaped = escape_fts_query(query);
+    if escaped.is_empty() {
+        return Ok(FtsSearchOutcome {
+            results: Vec::new(),
+            relaxed: false,
+            relaxed_query: None,
+        });
+    }
+    let exact = run_fts_match(conn, &escaped, limit, offset, filters, query)?;
+    if !exact.is_empty() || offset > 0 {
+        return Ok(FtsSearchOutcome {
+            results: exact,
+            relaxed: false,
+            relaxed_query: None,
+        });
+    }
+    let relaxed_query = relaxed_fts_query(query);
+    if relaxed_query.is_empty() || relaxed_query == escaped {
+        return Ok(FtsSearchOutcome {
+            results: Vec::new(),
+            relaxed: false,
+            relaxed_query: None,
+        });
+    }
+    let relaxed = run_fts_match(conn, &relaxed_query, limit, 0, filters, query)?;
+    if relaxed.is_empty() {
+        return Ok(FtsSearchOutcome {
+            results: Vec::new(),
+            relaxed: false,
+            relaxed_query: None,
+        });
+    }
+    Ok(FtsSearchOutcome {
+        results: relaxed,
+        relaxed: true,
+        relaxed_query: Some(relaxed_query),
+    })
+}
+
+fn run_fts_match(
+    conn: &Connection,
+    match_expr: &str,
+    limit: usize,
+    offset: usize,
+    filters: &FtsFilters,
+    query: &str,
+) -> Result<Vec<FtsResult>> {
     let mut conditions: Vec<String> = vec!["symbols_fts MATCH ?".to_string()];
-    let mut params: Vec<Value> = vec![Value::Text(escaped)];
+    let mut params: Vec<Value> = vec![Value::Text(match_expr.to_string())];
 
     if let Some(kind) = &filters.kind {
         conditions.push("s.kind = ?".to_string());

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nokia 3310 Lite</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="phone" aria-label="Nokia 3310 Lite">
+    <header class="brand">NOKIA <span>3310</span></header>
+    <section class="screen-frame">
+      <canvas id="lcd" width="84" height="48" aria-label="Пиксельный экран 84 на 48"></canvas>
+    </section>
+    <nav class="modes" aria-label="Режимы">
+      <button type="button" data-mode="snake">1 Змейка</button>
+      <button type="button" data-mode="sms">2 SMS</button>
+      <button type="button" data-mode="ringtone">3 Рингтон</button>
+    </nav>
+    <section class="panel" id="panel" aria-live="polite"></section>
+    <section class="keypad" aria-label="Клавиатура">
+      <div class="nav-keys">
+        <button type="button" data-key="ArrowLeft" aria-label="Влево">◀</button>
+        <button type="button" data-key="Space" aria-label="Действие">OK</button>
+        <button type="button" data-key="ArrowRight" aria-label="Вправо">▶</button>
+        <button type="button" data-key="ArrowUp" aria-label="Вверх">▲</button>
+        <button type="button" data-key="ArrowDown" aria-label="Вниз">▼</button>
+      </div>
+      <div class="digits">
+        <input id="sms-input" type="text" maxlength="160" placeholder="Текст SMS (режим SMS)" aria-label="Текст SMS" hidden>
+      </div>
+    </section>
+    <footer class="hint" id="hint">Выберите режим кнопками 1–3</footer>
+  </main>
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>

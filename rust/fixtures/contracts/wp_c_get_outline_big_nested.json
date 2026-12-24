@@ -1,25 +1,9 @@
 {
   "_freshness": "fresh",
-  "_meta": {
-    "confidence": 0.8,
-    "confidence_signals": {
-      "freshness": 1,
-      "identity_match": 0,
-      "top1_strength": 1,
-      "top_gap": 1
-    },
-    "freshness": {
-      "edited_uncommitted": 0,
-      "fresh": 1,
-      "repo_is_stale": false,
-      "stale_index": 0
-    }
-  },
   "language": "typescript",
   "path": "src/big.ts",
   "symbols": [
     {
-      "fqn": "processBatch",
       "kind": "function",
       "lineEnd": 127,
       "lineStart": 1,

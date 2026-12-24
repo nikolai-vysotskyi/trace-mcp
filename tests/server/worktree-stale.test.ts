@@ -74,6 +74,41 @@ describe('markStaleOnBranch', () => {
     ]);
   });
 
+  it('derives the file from compacted get_symbol rows via symbol_id/symbolId', () => {
+    // `compactBatchResult` drops `file` from `get_symbol` batch rows; the id
+    // prefix before `::` still names the file, so linked-worktree stale
+    // detection must use it.
+    const payload: {
+      batch_results: Array<{ tool: string; result: Record<string, unknown> }>;
+    } = {
+      batch_results: [
+        {
+          tool: 'get_symbol',
+          result: { symbol_id: 'src/a.ts::alpha#function', name: 'alpha' },
+        },
+        {
+          tool: 'get_symbol',
+          result: { symbol_id: '/main/src/gone.ts::Foo#class', name: 'Foo' },
+        },
+        {
+          tool: 'get_symbol',
+          result: { symbolId: 'src/new.ts::Bar#class', name: 'Bar' },
+        },
+        {
+          tool: 'get_symbol',
+          result: { symbol_id: 'src/other.ts::beta#function', name: 'beta' },
+        },
+      ],
+    };
+    expect(markStaleOnBranch(payload, delta())).toEqual(['src/a.ts', 'src/gone.ts', 'src/new.ts']);
+    expect(payload.batch_results.map((r) => r.result.stale_on_branch)).toEqual([
+      true,
+      true,
+      true,
+      undefined,
+    ]);
+  });
+
   it('reports files listed as bare strings without trying to flag them', () => {
     const payload = { affected_files: ['src/a.ts', 'src/b.ts'], other: ['src/gone.ts'] };
     expect(markStaleOnBranch(payload, delta())).toEqual(['src/a.ts']);

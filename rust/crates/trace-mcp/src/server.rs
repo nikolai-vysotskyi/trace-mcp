@@ -827,7 +827,13 @@ impl Server {
                 continue;
             }
             match registered.call_tool(&self.ctx, call_args) {
-                Ok(payload) => results.push(batch_entry(tool, "result", payload)),
+                Ok(payload) => {
+                    // Match TS batch semantics: per-call advisory metadata is
+                    // noise inside a batch, and navigation lookups use the
+                    // compact edit-sufficient projection.
+                    let payload = crate::tools::navigation::compact_batch_payload(tool, payload);
+                    results.push(batch_entry(tool, "result", payload));
+                }
                 Err(err) => {
                     results.push(batch_entry(tool, "error", Value::String(err.to_string())))
                 }

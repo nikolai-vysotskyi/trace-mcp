@@ -6,9 +6,11 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rusqlite::Connection;
+use regex::Regex;
+use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
 
 use trace_core::{FileRow, Result, SymbolRow, TraceError};
@@ -31,6 +33,203 @@ const TEST_COVERAGE_BOOST: f64 = 0.08;
 /// Discovered test symbols inherit a fraction of the score of the strongest
 /// symbol they cover, so tests for core targets rank ahead of tangential ones.
 const TEST_LINK_WEIGHT: f64 = 0.4;
+/// Minimum seed count before the top-level overview supplement kicks in.
+/// Natural-language tasks rarely mention exact symbol names, so a sparse FTS
+/// pass (including a single prefix hit like `SnakeGame`) is padded with the
+/// repo's top-level definitions to produce a usable pack.
+const OVERVIEW_MIN_SEEDS: usize = 5;
+/// Relevance assigned to top-level overview seeds; kept below normalized FTS
+/// scores so task-matched symbols still rank first.
+const OVERVIEW_SEED_SCORE: f64 = 0.35;
+/// Per-item body ceiling. A task-context pack is a starting map, not a
+/// full-file dump: one central model (`User` on the Laravel benchmark repo is
+/// ~3,000 tokens) otherwise eats the whole budget and turns an 8k-token
+/// request into a ~27 KB payload. Longer bodies keep a line-aligned prefix and
+/// say how much was cut, so the caller knows to `get_symbol` for the rest.
+const MAX_ITEM_BODY_TOKENS: i64 = 400;
+
+/// Natural-language query tokens too generic to identify a symbol on their own
+/// (HTTP verbs, framework/language names, generic code nouns). Matching `api`
+/// or `laravel` against a Laravel repo returns `__external__` framework
+/// classes and random `*Api*` properties instead of anything task-related.
+const WEAK_QUERY_TOKENS: &[&str] = &[
+    "api",
+    "app",
+    "application",
+    "backend",
+    "check",
+    "class",
+    "classes",
+    "client",
+    "code",
+    "codebase",
+    "create",
+    "css",
+    "data",
+    "database",
+    "db",
+    "delete",
+    "endpoint",
+    "endpoints",
+    "field",
+    "fields",
+    "file",
+    "files",
+    "fix",
+    "frontend",
+    "function",
+    "functions",
+    "get",
+    "head",
+    "html",
+    "http",
+    "https",
+    "item",
+    "items",
+    "javascript",
+    "json",
+    "laravel",
+    "list",
+    "method",
+    "methods",
+    "module",
+    "modules",
+    "node",
+    "options",
+    "patch",
+    "php",
+    "post",
+    "project",
+    "put",
+    "react",
+    "repo",
+    "repository",
+    "request",
+    "response",
+    "server",
+    "spec",
+    "specs",
+    "sql",
+    "support",
+    "symfony",
+    "test",
+    "tests",
+    "type",
+    "types",
+    "typescript",
+    "unit",
+    "update",
+    "url",
+    "uri",
+    "value",
+    "values",
+    "vue",
+    "xml",
+    "yaml",
+];
+
+/// Seed relevance for entities the task explicitly names (above FTS/overview).
+const HINT_ROUTE_SCORE: f64 = 1.0;
+const HINT_ROUTE_CLASS_SCORE: f64 = 0.85;
+const HINT_FILE_SCORE: f64 = 0.95;
+const HINT_IDENTIFIER_SCORE: f64 = 0.9;
+/// Normalized FTS seed range; keeps fuzzy matches below explicit entities.
+const FTS_SEED_MIN_SCORE: f64 = 0.4;
+const FTS_SEED_MAX_SCORE: f64 = 0.75;
+const FTS_CANDIDATE_MULTIPLIER: usize = 12;
+const FTS_DF_CAP: i64 = 500;
+
+const TEST_DIR_SEGMENTS: &[&str] = &["test", "tests", "__tests__", "spec", "specs", "testing"];
+
+const FILE_PATH_HINT_PATTERN: &str = r"(?i)[A-Za-z0-9_.\\/-]+\.(?:php|phtml|tsx|ts|jsx|js|mjs|cjs|py|rb|go|rs|java|kt|kts|swift|cs|vue|svelte|markdown|md|json|ya?ml|sql|sh|html|css)\b";
+const ROUTE_METHOD_HINT_PATTERN: &str =
+    r"(?i)\b(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(/[A-Za-z0-9_\-/{}.:]+)";
+const ROUTE_PATH_HINT_PATTERN: &str =
+    r#"(?:^|[\s(«"'`,;:=])(/[A-Za-z0-9_-]+(?:/[A-Za-z0-9_{}:.\-]+)+)"#;
+const IDENTIFIER_HINT_PATTERN: &str = r"\b(?:[A-Za-z_][A-Za-z0-9_]*::[A-Za-z_][A-Za-z0-9_]*|[a-z][a-z0-9]*(?:_[a-z0-9]+)+|[a-z][a-z0-9]*[A-Z][A-Za-z0-9]*|(?:[A-Z][a-z0-9]+){2,})\b";
+
+static FILE_PATH_HINT_RE: OnceLock<Regex> = OnceLock::new();
+static ROUTE_METHOD_HINT_RE: OnceLock<Regex> = OnceLock::new();
+static ROUTE_PATH_HINT_RE: OnceLock<Regex> = OnceLock::new();
+static IDENTIFIER_HINT_RE: OnceLock<Regex> = OnceLock::new();
+
+fn hint_regex(cell: &'static OnceLock<Regex>, pattern: &str) -> &'static Regex {
+    cell.get_or_init(|| Regex::new(pattern).expect("task-hint regex compiles"))
+}
+
+fn round_to(value: f64, factor: f64) -> f64 {
+    (value * factor).round() / factor
+}
+
+fn is_external_path(file_path: &str) -> bool {
+    file_path.starts_with("__external__/") || file_path.contains("/__external__/")
+}
+
+fn is_test_file_path(file_path: &str) -> bool {
+    let lower = file_path.to_lowercase();
+    let segments: Vec<&str> = lower.split('/').collect();
+    let base = segments.last().copied().unwrap_or("");
+    if segments[..segments.len().saturating_sub(1)]
+        .iter()
+        .any(|segment| TEST_DIR_SEGMENTS.contains(segment))
+    {
+        return true;
+    }
+    base.contains(".test.")
+        || base.contains(".spec.")
+        || base.contains("_test.")
+        || base.starts_with("test_")
+}
+
+fn is_weak_query_token(token: &str) -> bool {
+    WEAK_QUERY_TOKENS.contains(&token)
+}
+
+fn search_tokens(text: &str) -> Vec<String> {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Truncate a symbol body to `max_tokens`, keeping whole lines where possible.
+/// Bodies under the ceiling are returned unchanged.
+fn cap_body_tokens(source: &str, max_tokens: i64) -> String {
+    let total = estimate_tokens(source);
+    if total <= max_tokens {
+        return source.to_string();
+    }
+    let marker =
+        format!("\n[body truncated — {total} tokens total; use get_symbol for the full body]");
+    let marker_tokens = estimate_tokens(&marker);
+    let total_units = utf16_len(source);
+    let mut cut = ((((max_tokens - marker_tokens) as f64) / 1.15) * 4.0)
+        .floor()
+        .max(0.0) as usize;
+    cut = cut.min(total_units);
+    let prefix = slice_utf16(source, cut);
+    if let Some(pos) = prefix.rfind('\n') {
+        let line_units = prefix[..pos].encode_utf16().count();
+        if line_units > cut / 2 {
+            cut = line_units;
+        }
+    }
+    loop {
+        let head = slice_utf16(source, cut);
+        if cut == 0 || estimate_tokens(&head) + marker_tokens <= max_tokens {
+            return format!("{head}{marker}");
+        }
+        cut = cut.saturating_sub(8);
+    }
+}
+
+fn slice_utf16(source: &str, units: usize) -> String {
+    if units >= utf16_len(source) {
+        return source.to_string();
+    }
+    super::resolve::slice_utf16_source_fast(source, 0, units as i64)
+}
 
 fn freshness_multiplier(level: &str) -> f64 {
     match level {
@@ -249,6 +448,830 @@ fn tokenize_description(description: &str) -> Vec<String> {
     out
 }
 
+fn overview_kind_priority(kind: &str) -> u8 {
+    match kind {
+        "class" => 0,
+        "interface" | "trait" => 1,
+        "enum" => 2,
+        "function" => 3,
+        "type" => 4,
+        "constant" => 5,
+        "variable" => 6,
+        _ => 7,
+    }
+}
+
+fn is_overview_skipped_language(language: &str) -> bool {
+    matches!(
+        language.to_ascii_lowercase().as_str(),
+        "markdown" | "json" | "yaml" | "toml" | "xml" | "html" | "css" | "csv" | "text" | "ini"
+    )
+}
+
+/// Top-level definitions (classes, functions, constants) as a repo-overview
+/// fallback when the task text matches nothing (or too little) in the FTS
+/// index — e.g. tasks written in another language or about concepts that are
+/// not named verbatim in the code.
+fn overview_seeds(conn: &Connection, limit: usize) -> Result<Vec<Seed>> {
+    if limit == 0 {
+        return Ok(Vec::new());
+    }
+    let mut stmt = conn
+        .prepare(
+            "SELECT s.id, s.name, s.kind, f.path, COALESCE(f.language, ''), \
+                    COALESCE(f.gitignored, 0), COALESCE(s.line_start, 0), \
+                    (SELECT COUNT(*) FROM edges e JOIN nodes n2 ON n2.id = e.target_node_id \
+                      WHERE n2.node_type = 'symbol' AND n2.ref_id = s.id) AS indeg \
+             FROM symbols s \
+             JOIN files f ON f.id = s.file_id \
+             WHERE s.parent_id IS NULL AND s.symbol_id NOT LIKE '%::%::%' \
+             ORDER BY f.path, s.line_start, s.id",
+        )
+        .map_err(TraceError::db)?;
+    let mapped = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, i64>(5)?,
+                r.get::<_, i64>(6)?,
+                r.get::<_, i64>(7)?,
+            ))
+        })
+        .map_err(TraceError::db)?;
+    // (indeg, kind priority, path, line start, symbol id)
+    let mut candidates: Vec<(i64, u8, String, i64, i64)> = Vec::new();
+    for row in mapped {
+        let (id, name, kind, path, language, gitignored, line_start, indeg) =
+            row.map_err(TraceError::db)?;
+        if gitignored != 0 || is_synthetic_module_wrapper(&name) {
+            continue;
+        }
+        if is_external_path(&path) || is_test_file_path(&path) {
+            continue;
+        }
+        if is_overview_skipped_language(&language) {
+            continue;
+        }
+        candidates.push((indeg, overview_kind_priority(&kind), path, line_start, id));
+    }
+    // Rank by graph centrality (incoming edges) rather than alphabetically: on
+    // a real repo the first alphabetical classes are console commands nobody
+    // looks for, while the most-referenced models/controllers make a useful
+    // overview for tasks that match no symbol (e.g. non-English task text).
+    candidates.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then(a.1.cmp(&b.1))
+            .then(a.2.cmp(&b.2))
+            .then(a.3.cmp(&b.3))
+            .then(a.4.cmp(&b.4))
+    });
+    Ok(candidates
+        .into_iter()
+        .take(limit)
+        .enumerate()
+        .map(|(index, (_, _, _, _, symbol_id))| Seed {
+            symbol_id,
+            score: round_to(OVERVIEW_SEED_SCORE * (1.0 - 0.08 * index as f64), 10_000.0),
+        })
+        .collect())
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// ENTITY HINTS — user-named files, routes and identifiers
+// ═══════════════════════════════════════════════════════════════════
+
+#[derive(Debug, Clone)]
+struct RouteHint {
+    method: Option<String>,
+    path: String,
+}
+
+#[derive(Debug, Clone)]
+struct IdentifierHint {
+    text: String,
+    tokens: Vec<String>,
+}
+
+#[derive(Debug, Default)]
+struct ExtractedHints {
+    file_paths: Vec<String>,
+    routes: Vec<RouteHint>,
+    identifiers: Vec<IdentifierHint>,
+    span_tokens: HashSet<String>,
+}
+
+fn normalize_file_hint(raw: &str) -> String {
+    let slashed = raw.replace('\\', "/");
+    if let Some(rest) = slashed.strip_prefix("./") {
+        rest.to_string()
+    } else if let Some(rest) = slashed.strip_prefix('/') {
+        rest.to_string()
+    } else {
+        slashed
+    }
+}
+
+fn normalize_route_path(raw: &str) -> String {
+    let mut out = raw.trim().to_string();
+    if let Some(pos) = out.find('?') {
+        out.truncate(pos);
+    }
+    if let Some(pos) = out.find('#') {
+        out.truncate(pos);
+    }
+    let mut collapsed = String::with_capacity(out.len());
+    let mut prev_slash = false;
+    for ch in out.chars() {
+        if ch == '\\' {
+            // `out.replace(/\\/g, '/')` before collapsing runs of slashes.
+            if !prev_slash {
+                collapsed.push('/');
+                prev_slash = true;
+            }
+            continue;
+        }
+        if ch == '/' {
+            if prev_slash {
+                continue;
+            }
+            prev_slash = true;
+        } else {
+            prev_slash = false;
+        }
+        collapsed.push(ch);
+    }
+    if !collapsed.starts_with('/') {
+        collapsed.insert(0, '/');
+    }
+    while collapsed.len() > 1 && collapsed.ends_with('/') {
+        collapsed.pop();
+    }
+    collapsed.to_lowercase()
+}
+
+fn mask_spans(text: &str, spans: &[(usize, usize)]) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut cursor = 0usize;
+    for &(start, end) in spans {
+        if start > cursor {
+            out.push_str(&text[cursor..start]);
+        }
+        for _ in text[start..end].chars() {
+            out.push(' ');
+        }
+        cursor = end;
+    }
+    if cursor < text.len() {
+        out.push_str(&text[cursor..]);
+    }
+    out
+}
+
+fn extract_task_hints(task: &str) -> ExtractedHints {
+    let mut hints = ExtractedHints::default();
+    let mut masked = task.to_string();
+
+    {
+        let re = hint_regex(&FILE_PATH_HINT_RE, FILE_PATH_HINT_PATTERN);
+        let mut spans = Vec::new();
+        for m in re.find_iter(&masked) {
+            let matched = m.as_str();
+            let normalized = normalize_file_hint(matched);
+            if !hints.file_paths.contains(&normalized) {
+                hints.file_paths.push(normalized);
+            }
+            for token in tokenize_description(matched) {
+                hints.span_tokens.insert(token);
+            }
+            spans.push((m.start(), m.end()));
+        }
+        masked = mask_spans(&masked, &spans);
+    }
+    {
+        let re = hint_regex(&ROUTE_METHOD_HINT_RE, ROUTE_METHOD_HINT_PATTERN);
+        let mut spans = Vec::new();
+        for caps in re.captures_iter(&masked) {
+            let Some(whole) = caps.get(0) else { continue };
+            let Some(route_path) = caps.get(1) else {
+                continue;
+            };
+            let method = whole
+                .as_str()
+                .split_whitespace()
+                .next()
+                .map(|word| word.to_uppercase());
+            let normalized = normalize_route_path(route_path.as_str());
+            if !hints
+                .routes
+                .iter()
+                .any(|r| r.method == method && r.path == normalized)
+            {
+                hints.routes.push(RouteHint {
+                    method,
+                    path: normalized,
+                });
+            }
+            for token in tokenize_description(whole.as_str()) {
+                hints.span_tokens.insert(token);
+            }
+            spans.push((whole.start(), whole.end()));
+        }
+        masked = mask_spans(&masked, &spans);
+    }
+    {
+        let re = hint_regex(&ROUTE_PATH_HINT_RE, ROUTE_PATH_HINT_PATTERN);
+        let mut spans = Vec::new();
+        for caps in re.captures_iter(&masked) {
+            let Some(whole) = caps.get(0) else { continue };
+            let Some(route_path) = caps.get(1) else {
+                continue;
+            };
+            let normalized = normalize_route_path(route_path.as_str());
+            if !hints
+                .routes
+                .iter()
+                .any(|r| r.method.is_none() && r.path == normalized)
+            {
+                hints.routes.push(RouteHint {
+                    method: None,
+                    path: normalized,
+                });
+            }
+            for token in tokenize_description(route_path.as_str()) {
+                hints.span_tokens.insert(token);
+            }
+            spans.push((whole.start(), whole.end()));
+        }
+        masked = mask_spans(&masked, &spans);
+    }
+    {
+        let re = hint_regex(&IDENTIFIER_HINT_RE, IDENTIFIER_HINT_PATTERN);
+        let mut spans = Vec::new();
+        for m in re.find_iter(&masked) {
+            let matched = m.as_str();
+            if !hints.identifiers.iter().any(|i| i.text == matched) {
+                hints.identifiers.push(IdentifierHint {
+                    text: matched.to_string(),
+                    tokens: tokenize_description(matched),
+                });
+            }
+            spans.push((m.start(), m.end()));
+        }
+        let _ = mask_spans(&masked, &spans);
+    }
+
+    hints
+}
+
+struct RouteHintRow {
+    method: String,
+    uri: String,
+    controller_id: Option<i64>,
+    controller_ref: Option<String>,
+}
+
+fn load_routes(conn: &Connection) -> Result<Vec<RouteHintRow>> {
+    let mut stmt = conn
+        .prepare("SELECT method, uri, controller_symbol_id, middleware FROM routes")
+        .map_err(TraceError::db)?;
+    let mapped = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, rusqlite::types::Value>(2)?,
+                r.get::<_, Option<String>>(3)?,
+            ))
+        })
+        .map_err(TraceError::db)?;
+    let mut out = Vec::new();
+    for row in mapped {
+        let (method, uri, controller, middleware) = row.map_err(TraceError::db)?;
+        let mut controller_id = None;
+        let mut controller_ref = None;
+        match controller {
+            rusqlite::types::Value::Null => {}
+            rusqlite::types::Value::Integer(id) => controller_id = Some(id),
+            rusqlite::types::Value::Text(text) => {
+                let trimmed = text.trim();
+                if !trimmed.is_empty() {
+                    match trimmed.parse::<i64>() {
+                        Ok(id) => controller_id = Some(id),
+                        Err(_) => controller_ref = Some(text.clone()),
+                    }
+                }
+            }
+            _ => {}
+        }
+        if controller_id.is_none() && controller_ref.is_none() {
+            if let Some(mw) = middleware.as_deref().filter(|s| !s.is_empty()) {
+                if let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(mw) {
+                    if let Some(Value::String(reference)) = obj.get("controllerRef") {
+                        controller_ref = Some(reference.clone());
+                    }
+                }
+            }
+        }
+        out.push(RouteHintRow {
+            method,
+            uri,
+            controller_id,
+            controller_ref,
+        });
+    }
+    Ok(out)
+}
+
+fn route_path_variants(raw: &str) -> Vec<String> {
+    let base = normalize_route_path(raw);
+    let mut variants = vec![base.clone()];
+    if let Some(stripped) = base.strip_prefix("/api/") {
+        variants.push(format!("/{stripped}"));
+    }
+    variants
+}
+
+fn route_path_matches(route_path: &str, candidate: &str) -> bool {
+    if route_path == candidate {
+        return true;
+    }
+    let a: Vec<&str> = route_path.split('/').filter(|s| !s.is_empty()).collect();
+    let b: Vec<&str> = candidate.split('/').filter(|s| !s.is_empty()).collect();
+    if a.len() != b.len() {
+        return false;
+    }
+    a.iter().zip(b.iter()).all(|(segment, other)| {
+        segment.starts_with('{') || segment.starts_with(':') || *segment == "*" || segment == other
+    })
+}
+
+fn add_score(scores: &mut HashMap<i64, f64>, id: i64, score: f64) {
+    let entry = scores.entry(id).or_insert(-1.0);
+    if score > *entry {
+        *entry = score;
+    }
+}
+
+fn add_controller_symbol(
+    conn: &Connection,
+    scores: &mut HashMap<i64, f64>,
+    id: i64,
+    score: f64,
+) -> Result<()> {
+    let row: Option<(i64, Option<i64>)> = conn
+        .query_row(
+            "SELECT s.id, s.parent_id FROM symbols s JOIN files f ON f.id = s.file_id \
+             WHERE s.id = ?1 AND instr(f.path, '__external__') = 0 LIMIT 1",
+            rusqlite::params![id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(TraceError::db)?;
+    if let Some((symbol_id, parent_id)) = row {
+        add_score(scores, symbol_id, score);
+        if let Some(parent) = parent_id {
+            add_score(scores, parent, HINT_ROUTE_CLASS_SCORE);
+        }
+    }
+    Ok(())
+}
+
+fn resolve_controller_ref(
+    conn: &Connection,
+    scores: &mut HashMap<i64, f64>,
+    reference: &str,
+) -> Result<()> {
+    let trimmed = reference.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    let (class_ref, method_name) = match trimmed.find("::") {
+        Some(pos) => (&trimmed[..pos], &trimmed[pos + 2..]),
+        None => (trimmed, ""),
+    };
+    let full_fqn = if method_name.is_empty() {
+        class_ref.to_string()
+    } else {
+        format!("{class_ref}::{method_name}")
+    };
+    let full_row: Option<(i64, Option<i64>)> = conn
+        .query_row(
+            "SELECT s.id, s.parent_id FROM symbols s JOIN files f ON f.id = s.file_id \
+             WHERE lower(s.fqn) = lower(?1) AND instr(f.path, '__external__') = 0 \
+             ORDER BY s.id LIMIT 1",
+            rusqlite::params![full_fqn],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(TraceError::db)?;
+    if let Some((symbol_id, parent_id)) = full_row {
+        add_score(scores, symbol_id, HINT_ROUTE_SCORE);
+        if let Some(parent) = parent_id {
+            add_score(scores, parent, HINT_ROUTE_CLASS_SCORE);
+        }
+        return Ok(());
+    }
+    let short_name = class_ref
+        .rsplit(['\\', '/'])
+        .find(|s| !s.is_empty())
+        .unwrap_or(class_ref);
+    let class_row: Option<i64> = conn
+        .query_row(
+            "SELECT s.id FROM symbols s JOIN files f ON f.id = s.file_id \
+             WHERE (lower(s.fqn) = lower(?1) OR lower(s.name) = lower(?2)) \
+               AND s.kind IN ('class', 'interface', 'trait', 'enum') \
+               AND instr(f.path, '__external__') = 0 \
+             ORDER BY s.id LIMIT 1",
+            rusqlite::params![class_ref, short_name],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(TraceError::db)?;
+    let Some(class_id) = class_row else {
+        return Ok(());
+    };
+    add_score(
+        scores,
+        class_id,
+        if method_name.is_empty() {
+            HINT_ROUTE_SCORE
+        } else {
+            HINT_ROUTE_CLASS_SCORE
+        },
+    );
+    if !method_name.is_empty() {
+        let method_row: Option<i64> = conn
+            .query_row(
+                "SELECT s.id FROM symbols s \
+                 WHERE s.parent_id = ?1 AND lower(s.name) = lower(?2) \
+                 ORDER BY s.id LIMIT 1",
+                rusqlite::params![class_id, method_name],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(TraceError::db)?;
+        if let Some(method_id) = method_row {
+            add_score(scores, method_id, HINT_ROUTE_SCORE);
+        }
+    }
+    Ok(())
+}
+
+struct HintResolution {
+    seeds: Vec<Seed>,
+    file_ids: HashSet<i64>,
+    removed_tokens: HashSet<String>,
+}
+
+fn resolve_task_hints(
+    conn: &Connection,
+    task: &str,
+    hints: &ExtractedHints,
+) -> Result<HintResolution> {
+    let mut scores: HashMap<i64, f64> = HashMap::new();
+    let mut removed_tokens = hints.span_tokens.clone();
+    let routes = load_routes(conn)?;
+
+    // 1. Named source/test files → their top-level definitions.
+    for hint in &hints.file_paths {
+        let ids = {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT s.id FROM symbols s JOIN files f ON f.id = s.file_id \
+                     WHERE (lower(f.path) = lower(?1) OR lower(f.path) LIKE '%/' || lower(?2)) \
+                       AND instr(f.path, '__external__') = 0 \
+                       AND s.name NOT LIKE '__module__%' \
+                       AND s.kind IN ('class', 'interface', 'trait', 'enum', 'function', 'constant', 'type') \
+                     ORDER BY COALESCE(s.line_start, 0), s.id LIMIT 3",
+                )
+                .map_err(TraceError::db)?;
+            let mapped = stmt
+                .query_map(rusqlite::params![hint, hint], |r| r.get::<_, i64>(0))
+                .map_err(TraceError::db)?;
+            let mut ids = Vec::new();
+            for row in mapped {
+                ids.push(row.map_err(TraceError::db)?);
+            }
+            ids
+        };
+        for id in ids {
+            add_score(&mut scores, id, HINT_FILE_SCORE);
+        }
+    }
+
+    // 2. HTTP routes → controller via the routes table (`controller_symbol_id`
+    // or the framework `controllerRef` stored in middleware JSON).
+    for hint in &hints.routes {
+        let variants = route_path_variants(&hint.path);
+        let matched: Vec<&RouteHintRow> = routes
+            .iter()
+            .filter(|route| {
+                let route_path = normalize_route_path(&route.uri);
+                variants
+                    .iter()
+                    .any(|candidate| route_path_matches(&route_path, candidate))
+            })
+            .collect();
+        let chosen: Vec<&RouteHintRow> = match &hint.method {
+            Some(method) => {
+                let by_method: Vec<&RouteHintRow> = matched
+                    .iter()
+                    .copied()
+                    .filter(|route| {
+                        route.method.to_uppercase() == *method
+                            || route.method.to_uppercase() == "ANY"
+                    })
+                    .collect();
+                if by_method.is_empty() {
+                    matched
+                } else {
+                    by_method
+                }
+            }
+            None => matched,
+        };
+        for route in chosen {
+            if let Some(id) = route.controller_id {
+                add_controller_symbol(conn, &mut scores, id, HINT_ROUTE_SCORE)?;
+                continue;
+            }
+            if let Some(reference) = &route.controller_ref {
+                resolve_controller_ref(conn, &mut scores, reference)?;
+            }
+        }
+    }
+
+    // 3. Code identifiers named in the task.
+    for ident in &hints.identifiers {
+        let mut resolved = false;
+        if ident.text.contains("::") {
+            let row: Option<i64> = conn
+                .query_row(
+                    "SELECT s.id FROM symbols s JOIN files f ON f.id = s.file_id \
+                     WHERE lower(s.fqn) = lower(?1) AND instr(f.path, '__external__') = 0 \
+                     ORDER BY s.id LIMIT 1",
+                    rusqlite::params![ident.text],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(TraceError::db)?;
+            if let Some(id) = row {
+                add_score(&mut scores, id, HINT_IDENTIFIER_SCORE);
+                resolved = true;
+            }
+        } else {
+            let ids = {
+                let mut stmt = conn
+                    .prepare(
+                        "SELECT s.id FROM symbols s JOIN files f ON f.id = s.file_id \
+                         WHERE lower(s.name) = lower(?1) \
+                           AND instr(f.path, '__external__') = 0 \
+                           AND s.name NOT LIKE '__module__%' \
+                         ORDER BY CASE s.kind \
+                                    WHEN 'class' THEN 0 WHEN 'interface' THEN 1 WHEN 'trait' THEN 2 \
+                                    WHEN 'enum' THEN 3 WHEN 'function' THEN 4 WHEN 'method' THEN 5 \
+                                    ELSE 6 END, s.id \
+                         LIMIT 3",
+                    )
+                    .map_err(TraceError::db)?;
+                let mapped = stmt
+                    .query_map(rusqlite::params![ident.text], |r| r.get::<_, i64>(0))
+                    .map_err(TraceError::db)?;
+                let mut ids = Vec::new();
+                for row in mapped {
+                    ids.push(row.map_err(TraceError::db)?);
+                }
+                ids
+            };
+            for id in ids {
+                add_score(&mut scores, id, HINT_IDENTIFIER_SCORE);
+                resolved = true;
+            }
+        }
+        if resolved {
+            for token in &ident.tokens {
+                removed_tokens.insert(token.clone());
+            }
+        }
+    }
+
+    let drop_wrappers = !query_wants_module_wrappers(task);
+    let mut sorted: Vec<(i64, f64)> = scores.into_iter().collect();
+    sorted.sort_by(|a, b| {
+        b.1.partial_cmp(&a.1)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(a.0.cmp(&b.0))
+    });
+    let ids: Vec<i64> = sorted.iter().map(|(id, _)| *id).collect();
+    let symbols = store::get_symbols_by_ids(conn, &ids)?;
+    let by_id: HashMap<i64, SymbolRow> = symbols.into_iter().map(|s| (s.id, s)).collect();
+    let mut seeds = Vec::new();
+    let mut file_ids = HashSet::new();
+    for (symbol_id, score) in sorted {
+        let Some(sym) = by_id.get(&symbol_id) else {
+            continue;
+        };
+        if drop_wrappers && is_synthetic_module_wrapper(&sym.name) {
+            continue;
+        }
+        file_ids.insert(sym.file_id);
+        seeds.push(Seed { symbol_id, score });
+    }
+    Ok(HintResolution {
+        seeds,
+        file_ids,
+        removed_tokens,
+    })
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// FTS SEEDING — IDF-weighted prefix matches, external/test filtered
+// ═══════════════════════════════════════════════════════════════════
+
+struct FtsCandidate {
+    symbol_id: i64,
+    file_id: i64,
+    raw_score: f64,
+    match_count: usize,
+}
+
+fn fts_seeds(
+    conn: &Connection,
+    tokens: &[String],
+    hint_file_ids: &HashSet<i64>,
+    has_hints: bool,
+    seed_limit: usize,
+    drop_module_wrappers: bool,
+) -> Result<Vec<Seed>> {
+    if tokens.is_empty() || seed_limit == 0 {
+        return Ok(Vec::new());
+    }
+    let total_symbols: i64 = conn
+        .query_row("SELECT COUNT(*) FROM symbols", [], |r| r.get(0))
+        .map_err(TraceError::db)?;
+    let mut weighted: Vec<(String, f64)> = Vec::new();
+    {
+        let mut df_stmt = conn
+            .prepare(
+                "SELECT COUNT(*) FROM (SELECT 1 FROM symbols_fts WHERE symbols_fts MATCH ?1 LIMIT ?2)",
+            )
+            .map_err(TraceError::db)?;
+        for token in tokens {
+            let query = format!("\"{}\"*", token.replace('"', "\"\""));
+            let df: i64 = df_stmt
+                .query_row(rusqlite::params![query, FTS_DF_CAP], |r| r.get(0))
+                .map_err(TraceError::db)?;
+            if df <= 0 {
+                continue;
+            }
+            let idf = round_to(
+                (1.0 + total_symbols as f64 / (1.0 + df as f64)).ln(),
+                10_000.0,
+            );
+            weighted.push((token.clone(), idf));
+        }
+    }
+    if weighted.is_empty() {
+        return Ok(Vec::new());
+    }
+    let fts_query = weighted
+        .iter()
+        .map(|(token, _)| format!("\"{}\"*", token.replace('"', "\"\"")))
+        .collect::<Vec<_>>()
+        .join(" OR ");
+    let mut non_test: Vec<FtsCandidate> = Vec::new();
+    let mut test_candidates: Vec<FtsCandidate> = Vec::new();
+    {
+        let mut stmt = conn
+            .prepare(
+                "SELECT s.id, s.name, s.kind, s.fqn, s.file_id, COALESCE(s.signature, ''), \
+                        COALESCE(s.summary, ''), f.path, COALESCE(f.language, ''), COALESCE(f.gitignored, 0) \
+                 FROM symbols_fts fts \
+                 JOIN symbols s ON s.id = fts.rowid \
+                 JOIN files f ON f.id = s.file_id \
+                 WHERE symbols_fts MATCH ?1 \
+                 ORDER BY rank \
+                 LIMIT ?2",
+            )
+            .map_err(TraceError::db)?;
+        let mapped = stmt
+            .query_map(
+                rusqlite::params![fts_query, (seed_limit * FTS_CANDIDATE_MULTIPLIER) as i64],
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, Option<String>>(3)?,
+                        r.get::<_, i64>(4)?,
+                        r.get::<_, String>(5)?,
+                        r.get::<_, String>(6)?,
+                        r.get::<_, String>(7)?,
+                        r.get::<_, String>(8)?,
+                        r.get::<_, i64>(9)?,
+                    ))
+                },
+            )
+            .map_err(TraceError::db)?;
+        for row in mapped {
+            let (symbol_id, name, fqn, file_id, signature, summary, path, language, gitignored) =
+                row.map_err(TraceError::db)?;
+            if drop_module_wrappers && is_synthetic_module_wrapper(&name) {
+                continue;
+            }
+            if gitignored != 0 {
+                continue;
+            }
+            if is_external_path(&path) {
+                continue;
+            }
+            if is_overview_skipped_language(&language) {
+                continue;
+            }
+            let hay = search_tokens(&format!(
+                "{name} {} {signature} {summary}",
+                fqn.as_deref().unwrap_or("")
+            ));
+            let mut raw_score = 0.0f64;
+            let mut match_count = 0usize;
+            for (token, idf) in &weighted {
+                if hay
+                    .iter()
+                    .any(|candidate| candidate.starts_with(token.as_str()))
+                {
+                    raw_score += *idf;
+                    match_count += 1;
+                }
+            }
+            if match_count == 0 {
+                continue;
+            }
+            let candidate = FtsCandidate {
+                symbol_id,
+                file_id,
+                raw_score: round_to(raw_score, 1_000_000.0),
+                match_count,
+            };
+            if is_test_file_path(&path) {
+                test_candidates.push(candidate);
+            } else {
+                non_test.push(candidate);
+            }
+        }
+    }
+
+    let mut pool: Vec<FtsCandidate> = non_test;
+    if has_hints {
+        // With resolved entities in the task, a single fuzzy token is usually
+        // a role value or an enum member (`admin`, `subscription`) that pulls
+        // in unrelated services. Accept a lone token only inside a hinted file
+        // (e.g. the method named next to its class); otherwise require 2+
+        // distinct terms.
+        pool.retain(|c| c.match_count >= 2 || hint_file_ids.contains(&c.file_id));
+    } else if pool.is_empty() && !test_candidates.is_empty() {
+        // Test-only repos: keep recall by falling back to test symbols.
+        pool = test_candidates
+            .into_iter()
+            .map(|mut c| {
+                c.raw_score = round_to(c.raw_score * 0.5, 1_000_000.0);
+                c
+            })
+            .collect();
+    }
+    if pool.is_empty() {
+        return Ok(Vec::new());
+    }
+    pool.sort_by(|a, b| {
+        b.raw_score
+            .partial_cmp(&a.raw_score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(a.symbol_id.cmp(&b.symbol_id))
+    });
+    let max_score = {
+        let top = pool[0].raw_score;
+        if top == 0.0 {
+            1.0
+        } else {
+            top
+        }
+    };
+    Ok(pool
+        .into_iter()
+        .take(seed_limit)
+        .map(|c| Seed {
+            symbol_id: c.symbol_id,
+            score: round_to(
+                FTS_SEED_MIN_SCORE
+                    + (FTS_SEED_MAX_SCORE - FTS_SEED_MIN_SCORE) * (c.raw_score / max_score),
+                10_000.0,
+            ),
+        })
+        .collect())
+}
+
 fn type_bonus(kind: &str) -> f64 {
     match kind {
         "class" => 1.0,
@@ -459,8 +1482,63 @@ impl Tool for GetTaskContextTool {
         }
 
         if output_format.as_deref() == Some("markdown") {
-            let md =
-                common::render_sections_markdown(Some(&format!("Task context: {task}")), None, &[]);
+            // Render the assembled sections (not a header-only stub): markdown
+            // is the benchmark's requested format, so dropping the pack here
+            // made the flagship tool useless for every task.
+            let mut groups: Vec<(String, Vec<Value>)> = Vec::new();
+            for (key, title) in [
+                ("primary", "Primary Symbols"),
+                ("dependencies", "Dependencies"),
+                ("callers", "Callers"),
+                ("tests", "Tests"),
+                ("types", "Types"),
+            ] {
+                let items = output
+                    .get("sections")
+                    .and_then(|s| s.get(key))
+                    .and_then(Value::as_array)
+                    .map(|items| {
+                        items
+                            .iter()
+                            .map(|item| {
+                                let name = item.get("name").cloned().unwrap_or(Value::Null);
+                                let file = item
+                                    .get("file")
+                                    .or_else(|| item.get("filePath"))
+                                    .cloned()
+                                    .unwrap_or(Value::Null);
+                                let symbol_id = item
+                                    .get("symbol_id")
+                                    .or_else(|| item.get("symbolId"))
+                                    .cloned()
+                                    .unwrap_or(Value::Null);
+                                let source = item
+                                    .get("source")
+                                    .or_else(|| item.get("content"))
+                                    .cloned()
+                                    .unwrap_or(Value::Null);
+                                json!({
+                                    "name": name,
+                                    "file": file,
+                                    "symbol_id": symbol_id,
+                                    "source": source,
+                                })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                groups.push((title.to_string(), items));
+            }
+            let intent = output
+                .get("intent")
+                .and_then(Value::as_str)
+                .unwrap_or("understand");
+            let subtitle = format!("_Intent: {intent}_");
+            let md = common::render_sections_markdown(
+                Some(&format!("Task context: {task}")),
+                Some(&subtitle),
+                &groups,
+            );
             let md_output = json!({
                 "content": md,
                 "format": "markdown",
@@ -507,62 +1585,75 @@ fn compute_task_context(
         _ => cfg.seed_count.1,
     };
 
-    // Step 1: FTS-only seeding (no AI provider in the Rust server).
-    let tokens = tokenize_description(task);
-    if tokens.is_empty() {
-        return Ok(empty_result(task, intent));
-    }
-    let fts_query = tokens
-        .iter()
-        .map(|t| format!("\"{}\"", t.replace('"', "\"\"")))
-        .collect::<Vec<_>>()
-        .join(" OR ");
+    // Step 1: seeding — named entities first, then IDF-weighted FTS, then a
+    // centrality-ranked top-level overview fallback.
     let drop_module_wrappers = !query_wants_module_wrappers(task);
-    let fts_rows: Vec<(i64, String, f64)> = {
-        let sql = "SELECT s.id AS symbolId, s.name AS name, rank FROM symbols_fts fts \
-            JOIN symbols s ON s.id = fts.rowid \
-            WHERE symbols_fts MATCH ? ORDER BY rank LIMIT ?";
-        let mut stmt = conn.prepare(sql).map_err(TraceError::db)?;
-        let mapped = stmt
-            .query_map(rusqlite::params![fts_query, (seed_limit * 3) as i64], |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, f64>(2)?,
-                ))
-            })
-            .map_err(TraceError::db)?;
-        let mut out = Vec::new();
-        for row in mapped {
-            let row = row.map_err(TraceError::db)?;
-            if drop_module_wrappers && is_synthetic_module_wrapper(&row.1) {
-                continue;
-            }
-            out.push(row);
-        }
-        out
-    };
-    if fts_rows.is_empty() {
+    let hints = extract_task_hints(task);
+    let hint_resolution = resolve_task_hints(conn, task, &hints)?;
+    let hint_seeds = hint_resolution.seeds;
+    let hint_file_ids = hint_resolution.file_ids;
+    let removed_tokens = hint_resolution.removed_tokens;
+    let tokens = tokenize_description(task);
+    if hint_seeds.is_empty() && tokens.is_empty() {
         return Ok(empty_result(task, intent));
     }
-    let min_rank = fts_rows.iter().map(|r| r.2).fold(f64::INFINITY, f64::min);
-    let max_rank = fts_rows
+    // Prefix-match each remaining token and OR the terms: the FTS tokenizer
+    // keeps camelCase / snake_case symbols as single tokens (`SnakeGame` ->
+    // `snakegame`), so exact quoted queries for natural-language words like
+    // `snake`, `game` or `handleKey` match nothing. Tokens that came from an
+    // explicit file path / route / resolved identifier are dropped (the entity
+    // hint already pins those), and generic words (`api`, `laravel`, `get`,
+    // `test`) are dropped so they stop seeding unrelated symbols.
+    let effective_tokens: Vec<String> = tokens
         .iter()
-        .map(|r| r.2)
-        .fold(f64::NEG_INFINITY, f64::max);
-    let spread = if max_rank - min_rank == 0.0 {
-        1.0
-    } else {
-        max_rank - min_rank
-    };
-    let seeds: Vec<Seed> = fts_rows
-        .into_iter()
-        .take(seed_limit)
-        .map(|(symbol_id, _name, rank)| Seed {
-            symbol_id,
-            score: 1.0 - (rank - min_rank) / spread,
-        })
+        .filter(|token| !removed_tokens.contains(*token) && !is_weak_query_token(token))
+        .cloned()
         .collect();
+    // Remember whether entity hints resolved *before* hint_seeds is moved into
+    // `seeds`: the overview supplement below depends on "no named entities",
+    // not on whether the combined seed list is empty after FTS seeding.
+    let has_hint_seeds = !hint_seeds.is_empty();
+    let fts_seeded = fts_seeds(
+        conn,
+        &effective_tokens,
+        &hint_file_ids,
+        has_hint_seeds,
+        seed_limit,
+        drop_module_wrappers,
+    )?;
+
+    let overview_fallback = !has_hint_seeds && fts_seeded.is_empty();
+    let mut existing_seed_ids: HashSet<i64> = hint_seeds.iter().map(|s| s.symbol_id).collect();
+    let mut seeds: Vec<Seed> = hint_seeds;
+    for seed in fts_seeded {
+        if existing_seed_ids.insert(seed.symbol_id) {
+            seeds.push(seed);
+        }
+    }
+    // Sparse-hit / zero-hit fallback for tasks without named entities: add the
+    // repo's most central top-level definitions so natural-language tasks
+    // (multi-word, Russian/English, or naming concepts instead of symbols)
+    // still return a useful overview instead of an empty stub or a pack with
+    // only 1-4 narrow hits. When the task already named entities, the graph
+    // walk from those seeds is the pack. Matches the TS engine's
+    // `hintSeeds.length === 0 && seeds.length < supplementTarget`.
+    let supplement_target = seed_limit.min(OVERVIEW_MIN_SEEDS);
+    if !has_hint_seeds && seeds.len() < supplement_target {
+        for seed in overview_seeds(conn, seed_limit)? {
+            if seeds.len() >= supplement_target {
+                break;
+            }
+            if existing_seed_ids.insert(seed.symbol_id) {
+                seeds.push(seed);
+            }
+        }
+    }
+    seeds.sort_by(|a, b| {
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(a.symbol_id.cmp(&b.symbol_id))
+    });
     if seeds.is_empty() {
         return Ok(empty_result(task, intent));
     }
@@ -575,9 +1666,17 @@ fn compute_task_context(
         .filter_map(|s| seed_node_map.get(&s.symbol_id).copied())
         .collect();
 
-    // Step 3: multi-hop graph walk.
-    let (walked_order, visited) =
-        walk_graph(conn, &seed_node_ids, cfg.graph_depth, cfg.priority_edges)?;
+    // Step 3: multi-hop graph walk. A fallback overview is the answer itself:
+    // walking one hop out of a hub model like `User` reaches hundreds of
+    // unrelated policy/sitemap callers and turns a 2.5k-token overview into a
+    // 27 KB payload. Report the central definitions only; a task that matched
+    // something real still walks.
+    let walk_depth = if overview_fallback {
+        0
+    } else {
+        cfg.graph_depth
+    };
+    let (walked_order, visited) = walk_graph(conn, &seed_node_ids, walk_depth, cfg.priority_edges)?;
 
     // Step 4: resolve walked nodes to symbols + files.
     let node_refs_rows = store::get_node_refs_rows(conn, &walked_order)?;
@@ -649,6 +1748,12 @@ fn compute_task_context(
         let Some(file) = file_map.get(&sym.file_id) else {
             continue;
         };
+        // Synthetic framework stubs (`__external__/...`) are not editable
+        // project code; never spend context budget on them, even when graph
+        // edges point at them.
+        if is_external_path(&file.path) {
+            continue;
+        }
         let section = if info.depth == 0 {
             "primary"
         } else if info.edge_type == "test_covers" {
@@ -679,6 +1784,61 @@ fn compute_task_context(
             score,
             section,
         });
+    }
+
+    // The Rust indexer only creates `nodes` rows for symbols that participate
+    // in an edge, so class declarations (and many other seeds) have no node and
+    // cannot be reached through `walk_graph`. Add any seed the walk did not
+    // visit directly as a depth-0 primary entry — named entities and overview
+    // classes must never be silently dropped.
+    let mut node_less_seeds = 0i64;
+    let missing_seed_ids: Vec<i64> = seeds
+        .iter()
+        .map(|s| s.symbol_id)
+        .filter(|id| !seen_sym_ids.contains(id))
+        .collect();
+    if !missing_seed_ids.is_empty() {
+        let extra_symbols = store::get_symbols_by_ids(conn, &missing_seed_ids)?;
+        let extra_file_ids: Vec<i64> = extra_symbols
+            .iter()
+            .map(|s| s.file_id)
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        let extra_files: HashMap<i64, FileRow> = store::get_files_by_ids(conn, &extra_file_ids)?
+            .into_iter()
+            .map(|f| (f.id, f))
+            .collect();
+        for sym in extra_symbols {
+            if drop_module_wrappers && is_synthetic_module_wrapper(&sym.name) {
+                continue;
+            }
+            let Some(file) = extra_files.get(&sym.file_id) else {
+                continue;
+            };
+            if is_external_path(&file.path) {
+                continue;
+            }
+            if !seen_sym_ids.insert(sym.id) {
+                continue;
+            }
+            let relevance = seed_score_by_id.get(&sym.id).copied().unwrap_or(0.3);
+            let recency = compute_recency(&file.indexed_at, now_secs);
+            let bonus = type_bonus(&sym.kind);
+            let mut score = hybrid_score(relevance, 0.0, recency, bonus);
+            if let Some(lang) = file.language.as_deref() {
+                if non_code_languages.contains(lang.to_lowercase().as_str()) {
+                    score *= 0.2;
+                }
+            }
+            entries.push(ScoredEntry {
+                symbol: sym,
+                file: file.clone(),
+                score,
+                section: "primary",
+            });
+            node_less_seeds += 1;
+        }
     }
 
     // Freshness signal: stale/edited indexed sources rank slightly below
@@ -907,9 +2067,63 @@ fn compute_task_context(
         "totalTokens": total_tokens,
         "truncated": truncated,
         "seedCount": seeds.len(),
-        "graphNodesExplored": visited.len(),
+        "graphNodesExplored": visited.len() + node_less_seeds as usize,
     });
-    Ok(payload)
+    Ok(enforce_payload_budget(payload, token_budget))
+}
+
+fn estimated_payload_tokens(payload: &Value) -> i64 {
+    let text = serde_json::to_string(payload).unwrap_or_default();
+    tokens_for_units(utf16_len(&text))
+}
+
+/// The token budget so far accounted for symbol content only; the serialized
+/// JSON envelope (keys, escaping, per-item metadata) adds ~40% more tokens, so
+/// an 8k-token request could return 30k+ characters. Trim the tail of the
+/// lowest-value sections first (the arrays are already score-sorted) until the
+/// estimated serialized payload — same estimator as search/token counters —
+/// fits the requested budget. `totalTokens` is kept equal to the sum of the
+/// remaining item tokens.
+fn enforce_payload_budget(mut payload: Value, token_budget: f64) -> Value {
+    const DROP_ORDER: [&str; 5] = ["tests", "types", "callers", "dependencies", "primary"];
+    let mut estimated = estimated_payload_tokens(&payload);
+    if estimated as f64 <= token_budget {
+        return payload;
+    }
+    loop {
+        let mut dropped = false;
+        for section in DROP_ORDER {
+            let removed = payload
+                .get_mut("sections")
+                .and_then(Value::as_object_mut)
+                .and_then(|sections| sections.get_mut(section))
+                .and_then(Value::as_array_mut)
+                .and_then(|items| items.pop());
+            let Some(removed) = removed else { continue };
+            let removed_tokens = removed
+                .get("tokens")
+                .and_then(Value::as_i64)
+                .unwrap_or(0)
+                .max(0);
+            if let Some(total) = payload.get_mut("totalTokens") {
+                let remaining = total.as_i64().unwrap_or(0).saturating_sub(removed_tokens);
+                *total = json!(remaining.max(0));
+            }
+            if let Some(flag) = payload.get_mut("truncated") {
+                *flag = json!(true);
+            }
+            dropped = true;
+            break;
+        }
+        if !dropped {
+            break;
+        }
+        estimated = estimated_payload_tokens(&payload);
+        if estimated as f64 <= token_budget {
+            break;
+        }
+    }
+    payload
 }
 
 fn walk_graph(
@@ -951,6 +2165,13 @@ fn walk_graph(
             } else {
                 ewp.edge.source_node_id
             };
+            // Type edges are directional: follow a class to its base/implemented
+            // types, but do not fan out to every subclass/sibling when a shared
+            // base (`Controller`, `TestCase`) is reached — on a large repo that
+            // pulls in every controller and test class into the `types` section.
+            if !outgoing && TYPE_EDGES.contains(&ewp.edge.edge_type_name.as_str()) {
+                continue;
+            }
             if visited.contains_key(&other) {
                 continue;
             }
@@ -1065,7 +2286,13 @@ fn try_assemble_entry(
 
     let mut source: Option<Option<String>> = None;
     if full_may_fit || degraded_may_fit {
-        source = Some(reader.read_symbol(&entry.symbol, &entry.file));
+        // Same per-item ceiling as the TS engine: an oversized body keeps a
+        // line-aligned prefix plus a truncation marker.
+        source = Some(
+            reader
+                .read_symbol(&entry.symbol, &entry.file)
+                .map(|body| cap_body_tokens(&body, MAX_ITEM_BODY_TOKENS)),
+        );
     }
 
     if full_may_fit {

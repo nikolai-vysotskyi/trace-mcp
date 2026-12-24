@@ -441,6 +441,18 @@ impl Tool for SearchTool {
                 payload.insert("_meta".into(), Value::Object(meta));
             }
         }
+        if let Some(relaxed_query) = &result.relaxed_query {
+            let mut relaxed = Map::with_capacity(2);
+            relaxed.insert("strategy".into(), json!("or_prefix"));
+            relaxed.insert("query".into(), json!(relaxed_query));
+            if let Some(Value::Object(meta)) = payload.get_mut("_meta") {
+                meta.insert("relaxed".into(), Value::Object(relaxed));
+            } else {
+                let mut meta = Map::with_capacity(2);
+                meta.insert("relaxed".into(), Value::Object(relaxed));
+                payload.insert("_meta".into(), Value::Object(meta));
+            }
+        }
         if !result.near_misses.is_empty() {
             let misses: Vec<Value> = std::mem::take(&mut result.near_misses)
                 .into_iter()
@@ -486,7 +498,7 @@ impl Tool for SearchTool {
                         "indexed_symbols": stats.symbols,
                         "query_expanded": query_expanded,
                         "verdict": "not_found",
-                        "suggestion": "No symbols matched this query. Do not retry with similar terms. Try fuzzy=true or use search_text for raw content matching.",
+                        "suggestion": "No symbols matched this query, even after relaxed OR/prefix matching. Do not retry with similar terms; try fuzzy=true for typos or search_text for raw content matching.",
                     }),
                 );
             }
@@ -662,6 +674,7 @@ struct SearchResult {
     search_mode: String,
     near_misses: Vec<NearMiss>,
     fusion_meta: Option<FusionMeta>,
+    relaxed_query: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -959,7 +972,11 @@ fn execute_search(store: &Store, options: &SearchOptions) -> Result<SearchResult
         exclude_markdown: true,
         exclude_module_bodies: true,
     };
-    let fts_results = store_search::search_fts(conn, &options.query, fetch_limit, 0, &fts_filters)?;
+    let store_search::FtsSearchOutcome {
+        results: fts_results,
+        relaxed: fts_relaxed,
+        relaxed_query: fts_relaxed_query,
+    } = store_search::search_fts_with_fallback(conn, &options.query, fetch_limit, 0, &fts_filters)?;
     if fts_results.is_empty() {
         return Ok(SearchResult {
             items: Vec::new(),
@@ -1068,7 +1085,8 @@ fn execute_search(store: &Store, options: &SearchOptions) -> Result<SearchResult
     Ok(SearchResult {
         items,
         total,
-        search_mode: "fts".to_string(),
+        search_mode: if fts_relaxed { "fts_relaxed" } else { "fts" }.to_string(),
+        relaxed_query: fts_relaxed_query,
         ..Default::default()
     })
 }

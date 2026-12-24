@@ -30,3 +30,20 @@ pub use outline::GetOutlineTool;
 pub use related::GetRelatedSymbolsTool;
 pub use symbol::GetSymbolTool;
 pub use task_context::GetTaskContextTool;
+
+use serde_json::Value;
+
+/// Batch sub-result output shaping shared with the MCP batch dispatcher and
+/// the linked-worktree batch path.
+pub fn compact_batch_result(tool: &str, payload: Value) -> Value {
+    common::compact_batch_result(tool, payload)
+}
+
+/// Compact navigation batch sub-results and drop per-call advisory metadata.
+/// Shared by `Server::handle_batch` and the daemon's `try_worktree_batch` so a
+/// linked worktree returns the same compact batch payload as a normal session.
+pub fn compact_batch_payload(tool: &str, payload: Value) -> Value {
+    let mut payload = common::compact_batch_result(tool, payload);
+    common::strip_batch_advisory_keys(&mut payload);
+    payload
+}

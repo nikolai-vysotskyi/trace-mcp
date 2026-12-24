@@ -4,7 +4,7 @@
     "indexed_symbols": 20,
     "query_expanded": false,
     "scope": "full_index",
-    "suggestion": "No symbols matched this query. Do not retry with similar terms. Try fuzzy=true or use search_text for raw content matching.",
+    "suggestion": "No symbols matched this query, even after relaxed OR/prefix matching. Do not retry with similar terms; try fuzzy=true for typos or search_text for raw content matching.",
     "verdict": "not_found"
   },
   "items": [],

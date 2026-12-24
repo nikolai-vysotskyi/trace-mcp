@@ -7,6 +7,7 @@ tests/
 **/__tests__/
 **/*.test.ts
 **/*.spec.ts
+rust/fixtures/
 
 # Build/release tooling, not shipped to users.
 scripts/

@@ -353,14 +353,12 @@ export function registerSearchTools(server: McpServer, ctx: ServerContext): void
       }
       if (isMinimal(detail_level)) response.detail_level = 'minimal';
       if (result.fusion_debug) response.fusion_debug = result.fusion_debug;
-      // Propagate fusion honesty signal so callers can tell whether the
-      // semantic channel actually fired (or was silently skipped because
-      // embeddings are not populated). See `_meta.fusion` in
-      // `src/tools/navigation/navigation.ts`.
-      if ('_meta' in result && result._meta?.fusion) {
+      // Propagate non-empty result metadata (fusion honesty, relaxed-search
+      // provenance, etc.) so callers can tell how the hit set was produced.
+      if ('_meta' in result && result._meta) {
         response._meta = {
           ...((response._meta as Record<string, unknown> | undefined) ?? {}),
-          fusion: result._meta.fusion,
+          ...result._meta,
         };
       }
       // Propagate near-miss suggestions from fuzzy search so the caller has

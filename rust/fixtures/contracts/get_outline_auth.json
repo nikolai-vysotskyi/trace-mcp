@@ -1,139 +1,111 @@
 {
-  "path": "src/auth.ts",
+  "_freshness": "fresh",
   "language": "typescript",
+  "path": "src/auth.ts",
   "symbols": [
     {
-      "symbolId": "src/auth.ts::User#interface",
-      "name": "User",
       "kind": "interface",
-      "fqn": "User",
-      "signature": "interface User",
+      "lineEnd": 9,
       "lineStart": 5,
-      "lineEnd": 9
+      "name": "User",
+      "signature": "interface User",
+      "symbolId": "src/auth.ts::User#interface"
     },
     {
-      "symbolId": "src/auth.ts::UserId#type",
-      "name": "UserId",
       "kind": "type",
-      "fqn": "UserId",
-      "signature": "type UserId = string",
+      "lineEnd": 11,
       "lineStart": 11,
-      "lineEnd": 11
+      "name": "UserId",
+      "signature": "type UserId = string",
+      "symbolId": "src/auth.ts::UserId#type"
     },
     {
-      "symbolId": "src/auth.ts::Role#enum",
-      "name": "Role",
       "kind": "enum",
-      "fqn": "Role",
-      "signature": "enum Role",
+      "lineEnd": 16,
       "lineStart": 13,
-      "lineEnd": 16
+      "name": "Role",
+      "signature": "enum Role",
+      "symbolId": "src/auth.ts::Role#enum"
     },
     {
-      "symbolId": "src/auth.ts::MAX_ATTEMPTS#variable",
-      "name": "MAX_ATTEMPTS",
       "kind": "variable",
-      "fqn": "MAX_ATTEMPTS",
-      "signature": "const MAX_ATTEMPTS = 5",
+      "lineEnd": 18,
       "lineStart": 18,
-      "lineEnd": 18
+      "name": "MAX_ATTEMPTS",
+      "signature": "const MAX_ATTEMPTS = 5",
+      "symbolId": "src/auth.ts::MAX_ATTEMPTS#variable"
     },
     {
-      "symbolId": "src/auth.ts::AuthService#class",
-      "name": "AuthService",
       "kind": "class",
-      "fqn": "AuthService",
-      "signature": "class AuthService implements TokenSource",
+      "lineEnd": 51,
       "lineStart": 23,
-      "lineEnd": 51
+      "name": "AuthService",
+      "signature": "class AuthService implements TokenSource",
+      "symbolId": "src/auth.ts::AuthService#class"
     },
     {
-      "symbolId": "src/auth.ts::AuthService::login#method",
-      "name": "login",
       "kind": "method",
-      "fqn": "AuthService.login",
-      "signature": "async login(email: string, password: string): Promise<User | null>",
+      "lineEnd": 34,
       "lineStart": 26,
-      "lineEnd": 34
+      "name": "login",
+      "signature": "async login(email: string, password: string): Promise<User | null>",
+      "symbolId": "src/auth.ts::AuthService::login#method"
     },
     {
-      "symbolId": "src/auth.ts::AuthService::logout#method",
-      "name": "logout",
       "kind": "method",
-      "fqn": "AuthService.logout",
-      "signature": "logout(userId: UserId): void",
+      "lineEnd": 38,
       "lineStart": 36,
-      "lineEnd": 38
+      "name": "logout",
+      "signature": "logout(userId: UserId): void",
+      "symbolId": "src/auth.ts::AuthService::logout#method"
     },
     {
-      "symbolId": "src/auth.ts::AuthService::findUser#method",
-      "name": "findUser",
       "kind": "method",
-      "fqn": "AuthService.findUser",
-      "signature": "private async findUser(email: string): Promise<User | null>",
+      "lineEnd": 42,
       "lineStart": 40,
-      "lineEnd": 42
+      "name": "findUser",
+      "signature": "private async findUser(email: string): Promise<User | null>",
+      "symbolId": "src/auth.ts::AuthService::findUser#method"
     },
     {
-      "symbolId": "src/auth.ts::AuthService::checkPassword#method",
-      "name": "checkPassword",
       "kind": "method",
-      "fqn": "AuthService.checkPassword",
-      "signature": "private checkPassword(user: User, password: string): boolean",
+      "lineEnd": 46,
       "lineStart": 44,
-      "lineEnd": 46
+      "name": "checkPassword",
+      "signature": "private checkPassword(user: User, password: string): boolean",
+      "symbolId": "src/auth.ts::AuthService::checkPassword#method"
     },
     {
-      "symbolId": "src/auth.ts::AuthService::clearSession#method",
-      "name": "clearSession",
       "kind": "method",
-      "fqn": "AuthService.clearSession",
-      "signature": "private clearSession(userId: UserId): void",
+      "lineEnd": 50,
       "lineStart": 48,
-      "lineEnd": 50
+      "name": "clearSession",
+      "signature": "private clearSession(userId: UserId): void",
+      "symbolId": "src/auth.ts::AuthService::clearSession#method"
     },
     {
-      "symbolId": "src/auth.ts::normalizeEmail#function",
-      "name": "normalizeEmail",
       "kind": "function",
-      "fqn": "normalizeEmail",
-      "signature": "function normalizeEmail(email: string): string",
+      "lineEnd": 55,
       "lineStart": 53,
-      "lineEnd": 55
+      "name": "normalizeEmail",
+      "signature": "function normalizeEmail(email: string): string",
+      "symbolId": "src/auth.ts::normalizeEmail#function"
     },
     {
-      "symbolId": "src/auth.ts::verify#function",
-      "name": "verify",
       "kind": "function",
-      "fqn": "verify",
-      "signature": "const verify = (token: string): boolean => verifyToken(token)",
+      "lineEnd": 57,
       "lineStart": 57,
-      "lineEnd": 57
+      "name": "verify",
+      "signature": "const verify = (token: string): boolean => verifyToken(token)",
+      "symbolId": "src/auth.ts::verify#function"
     },
     {
-      "symbolId": "src/auth.ts::createAuthService#function",
-      "name": "createAuthService",
       "kind": "function",
-      "fqn": "createAuthService",
-      "signature": "function createAuthService(): AuthService",
+      "lineEnd": 61,
       "lineStart": 59,
-      "lineEnd": 61
+      "name": "createAuthService",
+      "signature": "function createAuthService(): AuthService",
+      "symbolId": "src/auth.ts::createAuthService#function"
     }
-  ],
-  "_freshness": "fresh",
-  "_meta": {
-    "freshness": {
-      "fresh": 1,
-      "edited_uncommitted": 0,
-      "stale_index": 0,
-      "repo_is_stale": false
-    },
-    "confidence": 0.8,
-    "confidence_signals": {
-      "top1_strength": 1,
-      "top_gap": 1,
-      "identity_match": 0,
-      "freshness": 1
-    }
-  }
+  ]
 }

@@ -233,7 +233,7 @@ const DEFAULT_SUGGESTIONS_BY_VERDICT: Record<NormalizedVerdict, string> = {
 const TOOL_SUGGESTIONS: Record<string, string> = {
   // ─── search-style tools (verdict: not_found) ─────────────────
   search:
-    'No symbols matched this query. Do not retry with similar terms. Try fuzzy=true or use search_text for raw content matching.',
+    'No symbols matched this query, even after relaxed OR/prefix matching. Do not retry with similar terms; try fuzzy=true for typos or search_text for raw content matching.',
   search_text:
     'No text matches found in the indexed files. Check spelling or try a broader pattern.',
   get_feature_context:

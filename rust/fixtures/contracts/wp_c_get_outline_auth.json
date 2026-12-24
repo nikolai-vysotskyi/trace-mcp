@@ -1,25 +1,9 @@
 {
   "_freshness": "fresh",
-  "_meta": {
-    "confidence": 0.8,
-    "confidence_signals": {
-      "freshness": 1,
-      "identity_match": 0,
-      "top1_strength": 1,
-      "top_gap": 1
-    },
-    "freshness": {
-      "edited_uncommitted": 0,
-      "fresh": 1,
-      "repo_is_stale": false,
-      "stale_index": 0
-    }
-  },
   "language": "typescript",
   "path": "src/auth.ts",
   "symbols": [
     {
-      "fqn": "BaseUser",
       "kind": "interface",
       "lineEnd": 3,
       "lineStart": 1,
@@ -28,7 +12,6 @@
       "symbolId": "src/auth.ts::BaseUser#interface"
     },
     {
-      "fqn": "TokenSource",
       "kind": "interface",
       "lineEnd": 7,
       "lineStart": 5,
@@ -38,7 +21,6 @@
     },
     {
       "decorators": ["Injectable"],
-      "fqn": "AuthService",
       "kind": "class",
       "lineEnd": 23,
       "lineStart": 10,
@@ -48,7 +30,6 @@
     },
     {
       "decorators": ["Log"],
-      "fqn": "AuthService.login",
       "kind": "method",
       "lineEnd": 14,
       "lineStart": 12,
@@ -57,7 +38,6 @@
       "symbolId": "src/auth.ts::AuthService::login#method"
     },
     {
-      "fqn": "AuthService.check",
       "kind": "method",
       "lineEnd": 18,
       "lineStart": 16,
@@ -66,7 +46,6 @@
       "symbolId": "src/auth.ts::AuthService::check#method"
     },
     {
-      "fqn": "AuthService.issue",
       "kind": "method",
       "lineEnd": 22,
       "lineStart": 20,
@@ -75,7 +54,6 @@
       "symbolId": "src/auth.ts::AuthService::issue#method"
     },
     {
-      "fqn": "sign",
       "kind": "function",
       "lineEnd": 27,
       "lineStart": 25,
@@ -84,7 +62,6 @@
       "symbolId": "src/auth.ts::sign#function"
     },
     {
-      "fqn": "normalize",
       "kind": "function",
       "lineEnd": 31,
       "lineStart": 29,

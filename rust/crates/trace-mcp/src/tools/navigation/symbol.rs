@@ -124,14 +124,6 @@ impl Tool for GetSymbolTool {
         }
 
         let freshness = common::compute_file_freshness(&ctx.project_root, &file);
-        let summary = common::aggregate_freshness(&[freshness]);
-        let confidence = common::compute_confidence(
-            &[1.0],
-            Some(&symbol.name),
-            symbol.fqn.as_deref(),
-            Some(&symbol.name),
-            &summary,
-        );
 
         let mut payload = Map::new();
         payload.insert("symbol_id".into(), json!(symbol.symbol_id));
@@ -151,11 +143,6 @@ impl Tool for GetSymbolTool {
             payload.insert("git_mismatch".into(), json!(true));
         }
         payload.insert("_freshness".into(), json!(freshness));
-        payload.insert(
-            "_meta".into(),
-            common::meta_block(&summary, confidence.as_ref()),
-        );
-        payload.insert("_hints".into(), common::symbol_hints(&symbol.symbol_id));
 
         Ok(strip_nulls(Value::Object(payload)))
     }

@@ -237,7 +237,6 @@
             "symbolId": "src/auth.ts::User#interface",
             "name": "User",
             "kind": "interface",
-            "fqn": "User",
             "signature": "interface User",
             "lineStart": 5,
             "lineEnd": 9
@@ -246,7 +245,6 @@
             "symbolId": "src/auth.ts::UserId#type",
             "name": "UserId",
             "kind": "type",
-            "fqn": "UserId",
             "signature": "type UserId = string",
             "lineStart": 11,
             "lineEnd": 11
@@ -255,7 +253,6 @@
             "symbolId": "src/auth.ts::Role#enum",
             "name": "Role",
             "kind": "enum",
-            "fqn": "Role",
             "signature": "enum Role",
             "lineStart": 13,
             "lineEnd": 16
@@ -264,7 +261,6 @@
             "symbolId": "src/auth.ts::MAX_ATTEMPTS#variable",
             "name": "MAX_ATTEMPTS",
             "kind": "variable",
-            "fqn": "MAX_ATTEMPTS",
             "signature": "const MAX_ATTEMPTS = 5",
             "lineStart": 18,
             "lineEnd": 18
@@ -273,7 +269,6 @@
             "symbolId": "src/auth.ts::AuthService#class",
             "name": "AuthService",
             "kind": "class",
-            "fqn": "AuthService",
             "signature": "class AuthService implements TokenSource",
             "lineStart": 23,
             "lineEnd": 51
@@ -282,7 +277,6 @@
             "symbolId": "src/auth.ts::AuthService::login#method",
             "name": "login",
             "kind": "method",
-            "fqn": "AuthService.login",
             "signature": "async login(email: string, password: string): Promise<User | null>",
             "lineStart": 26,
             "lineEnd": 34
@@ -291,7 +285,6 @@
             "symbolId": "src/auth.ts::AuthService::logout#method",
             "name": "logout",
             "kind": "method",
-            "fqn": "AuthService.logout",
             "signature": "logout(userId: UserId): void",
             "lineStart": 36,
             "lineEnd": 38
@@ -300,7 +293,6 @@
             "symbolId": "src/auth.ts::AuthService::findUser#method",
             "name": "findUser",
             "kind": "method",
-            "fqn": "AuthService.findUser",
             "signature": "private async findUser(email: string): Promise<User | null>",
             "lineStart": 40,
             "lineEnd": 42
@@ -309,7 +301,6 @@
             "symbolId": "src/auth.ts::AuthService::checkPassword#method",
             "name": "checkPassword",
             "kind": "method",
-            "fqn": "AuthService.checkPassword",
             "signature": "private checkPassword(user: User, password: string): boolean",
             "lineStart": 44,
             "lineEnd": 46
@@ -318,7 +309,6 @@
             "symbolId": "src/auth.ts::AuthService::clearSession#method",
             "name": "clearSession",
             "kind": "method",
-            "fqn": "AuthService.clearSession",
             "signature": "private clearSession(userId: UserId): void",
             "lineStart": 48,
             "lineEnd": 50
@@ -327,7 +317,6 @@
             "symbolId": "src/auth.ts::normalizeEmail#function",
             "name": "normalizeEmail",
             "kind": "function",
-            "fqn": "normalizeEmail",
             "signature": "function normalizeEmail(email: string): string",
             "lineStart": 53,
             "lineEnd": 55
@@ -336,7 +325,6 @@
             "symbolId": "src/auth.ts::verify#function",
             "name": "verify",
             "kind": "function",
-            "fqn": "verify",
             "signature": "const verify = (token: string): boolean => verifyToken(token)",
             "lineStart": 57,
             "lineEnd": 57
@@ -345,30 +333,14 @@
             "symbolId": "src/auth.ts::createAuthService#function",
             "name": "createAuthService",
             "kind": "function",
-            "fqn": "createAuthService",
             "signature": "function createAuthService(): AuthService",
             "lineStart": 59,
             "lineEnd": 61
           }
         ],
-        "_freshness": "fresh",
-        "_meta": {
-          "freshness": {
-            "fresh": 1,
-            "edited_uncommitted": 0,
-            "stale_index": 0,
-            "repo_is_stale": false
-          },
-          "confidence": 0.8,
-          "confidence_signals": {
-            "top1_strength": 1,
-            "top_gap": 1,
-            "identity_match": 0,
-            "freshness": 1
-          }
-        }
+        "_freshness": "fresh"
       },
-      "toon": "path: src/auth.ts\nlanguage: typescript\nsymbols[13]{symbolId,name,kind,fqn,signature,lineStart,lineEnd}:\n  \"src/auth.ts::User#interface\",User,interface,User,interface User,5,9\n  \"src/auth.ts::UserId#type\",UserId,type,UserId,type UserId = string,11,11\n  \"src/auth.ts::Role#enum\",Role,enum,Role,enum Role,13,16\n  \"src/auth.ts::MAX_ATTEMPTS#variable\",MAX_ATTEMPTS,variable,MAX_ATTEMPTS,const MAX_ATTEMPTS = 5,18,18\n  \"src/auth.ts::AuthService#class\",AuthService,class,AuthService,class AuthService implements TokenSource,23,51\n  \"src/auth.ts::AuthService::login#method\",login,method,AuthService.login,\"async login(email: string, password: string): Promise<User | null>\",26,34\n  \"src/auth.ts::AuthService::logout#method\",logout,method,AuthService.logout,\"logout(userId: UserId): void\",36,38\n  \"src/auth.ts::AuthService::findUser#method\",findUser,method,AuthService.findUser,\"private async findUser(email: string): Promise<User | null>\",40,42\n  \"src/auth.ts::AuthService::checkPassword#method\",checkPassword,method,AuthService.checkPassword,\"private checkPassword(user: User, password: string): boolean\",44,46\n  \"src/auth.ts::AuthService::clearSession#method\",clearSession,method,AuthService.clearSession,\"private clearSession(userId: UserId): void\",48,50\n  \"src/auth.ts::normalizeEmail#function\",normalizeEmail,function,normalizeEmail,\"function normalizeEmail(email: string): string\",53,55\n  \"src/auth.ts::verify#function\",verify,function,verify,\"const verify = (token: string): boolean => verifyToken(token)\",57,57\n  \"src/auth.ts::createAuthService#function\",createAuthService,function,createAuthService,\"function createAuthService(): AuthService\",59,61\n_freshness: fresh\n_meta:\n  freshness:\n    fresh: 1\n    edited_uncommitted: 0\n    stale_index: 0\n    repo_is_stale: false\n  confidence: 0.8\n  confidence_signals:\n    top1_strength: 1\n    top_gap: 1\n    identity_match: 0\n    freshness: 1"
+      "toon": "path: src/auth.ts\nlanguage: typescript\nsymbols[13]{symbolId,name,kind,signature,lineStart,lineEnd}:\n  \"src/auth.ts::User#interface\",User,interface,interface User,5,9\n  \"src/auth.ts::UserId#type\",UserId,type,type UserId = string,11,11\n  \"src/auth.ts::Role#enum\",Role,enum,enum Role,13,16\n  \"src/auth.ts::MAX_ATTEMPTS#variable\",MAX_ATTEMPTS,variable,const MAX_ATTEMPTS = 5,18,18\n  \"src/auth.ts::AuthService#class\",AuthService,class,class AuthService implements TokenSource,23,51\n  \"src/auth.ts::AuthService::login#method\",login,method,\"async login(email: string, password: string): Promise<User | null>\",26,34\n  \"src/auth.ts::AuthService::logout#method\",logout,method,\"logout(userId: UserId): void\",36,38\n  \"src/auth.ts::AuthService::findUser#method\",findUser,method,\"private async findUser(email: string): Promise<User | null>\",40,42\n  \"src/auth.ts::AuthService::checkPassword#method\",checkPassword,method,\"private checkPassword(user: User, password: string): boolean\",44,46\n  \"src/auth.ts::AuthService::clearSession#method\",clearSession,method,\"private clearSession(userId: UserId): void\",48,50\n  \"src/auth.ts::normalizeEmail#function\",normalizeEmail,function,\"function normalizeEmail(email: string): string\",53,55\n  \"src/auth.ts::verify#function\",verify,function,\"const verify = (token: string): boolean => verifyToken(token)\",57,57\n  \"src/auth.ts::createAuthService#function\",createAuthService,function,\"function createAuthService(): AuthService\",59,61\n_freshness: fresh"
     },
     {
       "name": "search_login",
