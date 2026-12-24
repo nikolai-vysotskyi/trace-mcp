@@ -1111,6 +1111,7 @@ const WORKTREE_INDEX_SCOPE: &[&str] = &[
     "traverse_graph",
     "verify_docs",
     "verify_index",
+    "verify_patch",
     "visualize_graph",
 ];
 

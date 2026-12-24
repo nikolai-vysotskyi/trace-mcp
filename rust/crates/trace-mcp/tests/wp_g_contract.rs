@@ -59,6 +59,7 @@ fn registered_names() -> Vec<&'static str> {
             names.push(name);
         }
     }
+    names.push("verify_patch");
     names
 }
 

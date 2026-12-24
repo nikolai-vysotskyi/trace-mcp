@@ -123,7 +123,7 @@ fn tools_list_matches_contract_snapshot() {
     assert!(names.contains(&"get_outline"));
     assert!(names.contains(&"load_tools"));
     // WP-F1 core tools in the default minimal surface.
-    for expected in ["register_edit", "get_project_map"] {
+    for expected in ["verify_patch", "get_project_map"] {
         assert!(names.contains(&expected), "missing tool {expected}");
     }
     for tool in tools {

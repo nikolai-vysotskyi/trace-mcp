@@ -150,17 +150,18 @@ fn worktree_api_and_branch_index_serving() {
     // Session serves index-scope tools from the branch copy; the edited file's
     // new symbol is visible and not flagged stale.
     let session = init_worktree_session(&daemon, &canonical, &wt);
-    // `get_index_health` is deferred by the default (minimal) preset; load it
-    // explicitly so the branch route is exercised for it.
+    // `get_index_health` and `register_edit` are deferred by the default
+    // (minimal) preset; load them explicitly so the branch route is exercised.
     let loaded = tool_call(
         &daemon,
         &session,
         "load_tools",
-        json!({"tools": ["get_index_health"]}),
+        json!({"tools": ["get_index_health", "register_edit"]}),
     );
     assert!(
-        loaded.to_string().contains("get_index_health"),
-        "load_tools should load get_index_health: {loaded}"
+        loaded.to_string().contains("get_index_health")
+            && loaded.to_string().contains("register_edit"),
+        "load_tools should load deferred branch-scope tools: {loaded}"
     );
     let outline = tool_call(
         &daemon,

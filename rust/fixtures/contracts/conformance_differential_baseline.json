@@ -65,7 +65,8 @@
     "get_event_graph",
     "get_model_context",
     "get_request_flow",
-    "get_schema"
+    "get_schema",
+    "verify_patch"
   ],
   "initialize": {
     "status": "pass",
@@ -147,9 +148,10 @@
       "get_event_graph",
       "get_model_context",
       "get_request_flow",
-      "get_schema"
+      "get_schema",
+      "verify_patch"
     ],
-    "schema_diff_count": 8,
+    "schema_diff_count": 9,
     "value_diff_count": 0,
     "diff_paths": [
       "added:/tools/get_component_tree",
@@ -159,7 +161,8 @@
       "added:/tools/get_event_graph",
       "added:/tools/get_model_context",
       "added:/tools/get_request_flow",
-      "added:/tools/get_schema"
+      "added:/tools/get_schema",
+      "added:/tools/verify_patch"
     ]
   },
   "exchanges": [

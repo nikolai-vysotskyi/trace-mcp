@@ -744,22 +744,23 @@ mod tests {
     fn retarget_is_idempotent_and_leaks_no_generic_vocabulary() {
         let full = build_instructions("none", Verbosity::Full, AgentBehavior::Off, &|_| true);
         let minimal = build_instructions("none", Verbosity::Minimal, AgentBehavior::Off, &|_| true);
+        let minimal_members = crate::presets::preset_members("minimal").unwrap_or(&[]);
         let minimal_preset =
             build_instructions("none", Verbosity::Full, AgentBehavior::Off, &|n| {
-                matches!(
-                    n,
-                    "search"
-                        | "get_outline"
-                        | "get_symbol"
-                        | "get_task_context"
-                        | "get_change_impact"
-                        | "find_usages"
-                        | "batch"
-                        | "register_edit"
-                        | "load_tools"
-                        | "get_project_map"
-                )
+                minimal_members.contains(&n) || crate::presets::is_ungated_meta_tool(n)
             });
+        // Minimal preset ships without `register_edit`; its Editing section
+        // must not advertise it. Surfaces that include it still do.
+        assert!(
+            !minimal_preset.contains("register_edit"),
+            "minimal preset instructions advertised register_edit"
+        );
+        let with_register_edit =
+            build_instructions("none", Verbosity::Full, AgentBehavior::Off, &|n| {
+                minimal_members.contains(&n) || n == "register_edit"
+            });
+        assert!(with_register_edit.contains("Editing:"));
+        assert!(with_register_edit.contains("- After every Edit/Write → `register_edit`"));
         for name in [
             "claude-code",
             "codex",
