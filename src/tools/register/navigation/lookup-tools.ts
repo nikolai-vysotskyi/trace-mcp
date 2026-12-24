@@ -7,8 +7,7 @@ import { formatToolError, notFound, validationError } from '../../../errors.js';
 import { LOCKS_DIR, projectHash } from '../../../global.js';
 import { IndexingPipeline } from '../../../indexer/pipeline.js';
 import { decisionsForImpact } from '../../../memory/enrichment.js';
-import { aggregateFreshness, computeFileFreshness } from '../../../scoring/freshness.js';
-import { computeRetrievalConfidence } from '../../../scoring/retrieval-confidence.js';
+import { computeFileFreshness } from '../../../scoring/freshness.js';
 import type { ServerContext } from '../../../server/types.js';
 import { normalizeToProjectRelative, validatePath } from '../../../utils/security.js';
 import { withLock } from '../../../utils/pid-lock.js';
@@ -286,19 +285,11 @@ export function registerLookupTools(server: McpServer, ctx: ServerContext): void
       // Phase 4a: attribute this read to a recent ranked retrieval event when possible.
       ctx.rankingLedger?.recordAcceptance(projectRoot, symbol.symbol_id);
       const freshness = computeFileFreshness(projectRoot, file);
-      const summary = aggregateFreshness([freshness]);
-      const confidence = computeRetrievalConfidence({
-        scores: [1],
-        topName: symbol.name,
-        topFqn: symbol.fqn ?? null,
-        query: symbol.name,
-        freshnessSummary: summary,
-      });
       return {
         content: [
           {
             type: 'text',
-            text: jh('get_symbol', {
+            text: j({
               symbol_id: symbol.symbol_id,
               name: symbol.name,
               kind: symbol.kind,
@@ -312,15 +303,6 @@ export function registerLookupTools(server: McpServer, ctx: ServerContext): void
               ...(truncated ? { truncated: true } : {}),
               ...(git_mismatch ? { git_mismatch: true } : {}),
               _freshness: freshness,
-              _meta: {
-                freshness: summary,
-                ...(confidence
-                  ? {
-                      confidence: confidence.confidence,
-                      confidence_signals: confidence.signals,
-                    }
-                  : {}),
-              },
             }),
           },
         ],
@@ -613,11 +595,6 @@ export function registerLookupTools(server: McpServer, ctx: ServerContext): void
       }
       const fileRow = store.getFile(result.value.path);
       const freshness = fileRow ? computeFileFreshness(projectRoot, fileRow) : 'fresh';
-      const summary = aggregateFreshness([freshness]);
-      const confidence = computeRetrievalConfidence({
-        scores: [1],
-        freshnessSummary: summary,
-      });
       const projectedSymbols = isMinimal(detail_level)
         ? compactOutlineSymbols(result.value.symbols)
         : result.value.symbols;
@@ -628,15 +605,7 @@ export function registerLookupTools(server: McpServer, ctx: ServerContext): void
         ...(autoIndexed ? { _auto_indexed: true } : {}),
         ...(isMinimal(detail_level)
           ? { detail_level: 'minimal' as const }
-          : {
-              _freshness: freshness,
-              _meta: {
-                freshness: summary,
-                ...(confidence
-                  ? { confidence: confidence.confidence, confidence_signals: confidence.signals }
-                  : {}),
-              },
-            }),
+          : { _freshness: freshness }),
       };
       return { content: [{ type: 'text', text: encode(outlineWithFreshness) }] };
     },

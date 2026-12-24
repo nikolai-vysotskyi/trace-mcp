@@ -1,43 +1,5 @@
 {
   "_freshness": "fresh",
-  "_hints": [
-    {
-      "args": {
-        "symbol_id": "src/auth.ts::AuthService::login#method"
-      },
-      "tool": "get_call_graph",
-      "why": "See who calls this and what it calls"
-    },
-    {
-      "args": {
-        "symbol_id": "src/auth.ts::AuthService::login#method"
-      },
-      "tool": "get_change_impact",
-      "why": "Check what breaks if you change this"
-    },
-    {
-      "args": {
-        "symbol_id": "src/auth.ts::AuthService::login#method"
-      },
-      "tool": "get_tests_for",
-      "why": "Find tests covering this symbol"
-    }
-  ],
-  "_meta": {
-    "confidence": 1,
-    "confidence_signals": {
-      "freshness": 1,
-      "identity_match": 1,
-      "top1_strength": 1,
-      "top_gap": 1
-    },
-    "freshness": {
-      "edited_uncommitted": 0,
-      "fresh": 1,
-      "repo_is_stale": false,
-      "stale_index": 0
-    }
-  },
   "file": "src/auth.ts",
   "fqn": "AuthService.login",
   "kind": "method",

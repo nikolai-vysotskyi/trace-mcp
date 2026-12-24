@@ -30,3 +30,10 @@ pub use outline::GetOutlineTool;
 pub use related::GetRelatedSymbolsTool;
 pub use symbol::GetSymbolTool;
 pub use task_context::GetTaskContextTool;
+
+use serde_json::Value;
+
+/// Batch sub-result output shaping shared with the MCP batch dispatcher.
+pub(crate) fn compact_batch_result(tool: &str, payload: Value) -> Value {
+    common::compact_batch_result(tool, payload)
+}

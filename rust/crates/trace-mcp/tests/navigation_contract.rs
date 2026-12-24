@@ -97,7 +97,7 @@ fn get_outline_projects_decorators_freshness_and_minimal() {
         .expect("login");
     assert_eq!(login["decorators"], json!(["Log"]));
     assert_eq!(payload["_freshness"], "fresh");
-    assert_eq!(payload["_meta"]["confidence"], json!(0.8));
+    assert!(payload.get("_meta").is_none());
     assert!(payload.get("_hints").is_none());
 
     // Minimal detail drops freshness/meta and compacts rows.
@@ -263,7 +263,8 @@ fn get_symbol_flexible_lookup_and_contract() {
     assert!(!is_error, "{payload}");
     assert_contract_matches("wp_c_get_symbol_login.json", &payload);
     assert!(payload["source"].as_str().unwrap().contains("this.check"));
-    assert_eq!(payload["_hints"].as_array().unwrap().len(), 3);
+    assert!(payload.get("_hints").is_none());
+    assert!(payload.get("_meta").is_none());
     // summary is null in the index and must be omitted from the payload.
     assert!(payload.get("summary").is_none());
 
