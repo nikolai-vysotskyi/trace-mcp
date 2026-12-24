@@ -66,6 +66,9 @@ const OVERRIDES: Record<string, ToolAnnotations> = {
   // ── Refactoring: file-destructive ──
   apply_codemod: FILE_DESTRUCTIVE,
   remove_dead_code: FILE_DESTRUCTIVE,
+  // Isolated by default, but `apply_on_pass: true` overwrites whole files in
+  // the workspace; treated like apply_codemod (writes, not read-only).
+  verify_patch: FILE_DESTRUCTIVE,
 
   // ── Refactoring: file-writing (non-destructive) ──
   apply_rename: FILE_WRITING,
@@ -278,6 +281,7 @@ export const INDEX_SCOPE: ReadonlySet<string> = new Set<string>([
   'generate_docs',
   'generate_sbom',
   'remove_dead_code',
+  'verify_patch',
   'visualize_graph',
 ]);
 

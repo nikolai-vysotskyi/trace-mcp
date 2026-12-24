@@ -30,7 +30,7 @@ paths; unmarked paths refer to this repository.
 - By contrast trace-mcp's published context work is reproducible and loss-published:
   median **13,595 → 1,732 input tokens per PR (−86.9%)** across 60 merged PRs in 6 repos,
   and **67.4%** response-token reduction over 18,329 weighted calls (23 tools with baselines,
-  4 cost more, 2 overhead tools). It has 182 tools, 81 languages, 91 framework integrations,
+  4 cost more, 2 overhead tools). It has 183 tools, 81 languages, 91 framework integrations,
   and 1,257 TypeScript test files — but **no proof/regression execution gate, isolated clone
   runner, planner/writer/reviewer orchestration, or per-role receipt/usage loop**.
 - Zodchi is young and concentrated: 41 stars, 6 forks, 1 contributor (463 commits), 107
@@ -673,7 +673,7 @@ Legend: ● strong / ■ partial / ○ absent / — not applicable here.
    Cursor and other MCP clients; no Windows-first installer or PowerShell requirement; cross-
    platform CLI; guide output redaction tested against hostile filenames.
 7. **Tool-surface discipline.** Zodchi has no tool surface to speak of; trace-mcp already pays
-   ~4.8K tokens at session start for the minimal preset (19 tools) and ~38K for full 182.
+   ~4.8K tokens at session start for the minimal preset (19 tools) and ~38K for full 183.
    Add at most one or two verification tools, put the common path in CLI, and keep heavy
    execution behind explicit config; update `docs/_data/counts.yml` and claim tests if the
    count changes.
@@ -1396,4 +1396,4 @@ trace-mcp `3.48.1` (`944b0019`):
 | Report price basis | `standard-api-2026-12-14`; long context >272,000 tokens: input/cache ×2, output ×1.5 |
 | trace-mcp PR benchmark | 60 PRs, 6 repos, 13,595 → 1,732 tokens/PR (−86.9%), $0.0408 → $0.0052 |
 | trace-mcp response benchmark | 67.4% (18,329 calls; 25 tools; 4 cost more, 2 overhead; 66.5% incl. overhead) |
-| trace-mcp surface | 182 tools, 10 resources, 81 languages, 91 framework integrations; minimal 19 tools ≈4.8K tokens |
+| trace-mcp surface | 183 tools, 10 resources, 81 languages, 91 framework integrations; minimal 19 tools ≈4.8K tokens |

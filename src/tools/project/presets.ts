@@ -58,19 +58,22 @@ export const TOOL_PRESETS: Record<string, string[] | 'all'> = {
   router: [],
 
   // The default surface (TRA-402, tightened for token economy). Membership is
-  // the code-task core: symbol search and lookup, change impact, task context,
-  // project orientation, `register_edit`, and `batch`. Everything else —
-  // including decision memory, diagnostics, call graphs, feature/context
+  // the code-task core: symbol search and lookup, task context + pack-driven
+  // patch verification (`get_task_context` -> `verify_patch`), project
+  // orientation, `register_edit`, and `batch`. Everything else — including
+  // change impact, decision memory, diagnostics, call graphs, feature/context
   // bundles and query suggestions — is one `load_tools` call away and remains
-  // in `standard`, `full` and the role presets. `ALWAYS_LOAD_TOOLS` still
-  // marks tools clients should keep eagerly loaded once they are pulled in.
+  // in `standard`, `full` and the role presets. `get_change_impact` was the
+  // lowest-value member at the 10-slot budget and made way for `verify_patch`.
+  // `ALWAYS_LOAD_TOOLS` still marks tools clients should keep eagerly loaded
+  // once they are pulled in.
   minimal: [
     'search',
     'search_text',
     'get_outline',
     'get_symbol',
     'find_usages',
-    'get_change_impact',
+    'verify_patch',
     'get_project_map',
     'get_task_context',
     // register_edit/batch are core infra (every edit-and-reindex loop and
@@ -89,6 +92,7 @@ export const TOOL_PRESETS: Record<string, string[] | 'all'> = {
     'find_usages',
     'get_change_impact',
     'get_project_map',
+    'verify_patch',
     'get_feature_context',
     'suggest_queries',
     'get_index_health',
@@ -538,6 +542,7 @@ export const ALL_KNOWN_TRACE_TOOLS: ReadonlySet<string> = new Set([
   'unpin',
   'verify_docs',
   'verify_index',
+  'verify_patch',
   'visualize_graph',
   'visualize_subproject_topology',
 ]);

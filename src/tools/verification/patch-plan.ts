@@ -1,0 +1,212 @@
+/**
+ * Path validation and pure patch planning.
+ *
+ * A patch is never written directly while planning: every path is validated
+ * against the pack's allowed set and the project root, every `files` entry and
+ * `edits` replacement is resolved in memory, and only a fully validated plan is
+ * handed to the isolated copy (and, on `apply_on_pass`, to the real workspace).
+ */
+import crypto from 'node:crypto';
+import path from 'node:path';
+import type { PatchEdit, PatchSpec, TaskPack } from './types.js';
+
+export interface PatchPlan {
+  /** Sorted relative paths this patch touches. */
+  changedFiles: string[];
+  /** Final full content per touched path, keyed by normalized relative path. */
+  writes: Map<string, string>;
+}
+
+export type PlanResult = { ok: true; plan: PatchPlan } | { ok: false; error: string };
+
+export function sha256Hex(content: string): string {
+  return crypto.createHash('sha256').update(content, 'utf8').digest('hex');
+}
+
+/**
+ * Normalize a patch path to a forward-slash relative path, or null when it is
+ * not a safe relative path. Rejects absolute paths (POSIX and Windows),
+ * drive-letter paths, NUL bytes, and any `..` segment.
+ */
+export function normalizeRelPath(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  if (raw.length === 0 || raw.length > 1024) return null;
+  if (raw.includes('\0')) return null;
+  if (raw.startsWith('/') || raw.startsWith('\\')) return null;
+  if (/^[A-Za-z]:/.test(raw)) return null;
+  const parts = raw.replace(/\\/g, '/').split('/');
+  const out: string[] = [];
+  for (const part of parts) {
+    if (part === '' || part === '.') continue;
+    if (part === '..') return null;
+    out.push(part);
+  }
+  if (out.length === 0) return null;
+  return out.join('/');
+}
+
+/**
+ * Resolve a normalized relative path against `root`, returning the absolute
+ * path only when it stays inside the root (defense in depth alongside the
+ * `..`/absolute checks in {@link normalizeRelPath}).
+ */
+export function resolveInsideRoot(root: string, relPath: string): string | null {
+  const resolvedRoot = path.resolve(root);
+  const target = path.resolve(resolvedRoot, ...relPath.split('/'));
+  if (target !== resolvedRoot && !target.startsWith(resolvedRoot + path.sep)) return null;
+  return target;
+}
+
+/** Allowed paths for a pack: every `files[].path` plus optional explicit lists. */
+export function allowedPathsFor(pack: TaskPack): Set<string> {
+  const allowed = new Set<string>();
+  const add = (raw: unknown): void => {
+    const norm = normalizeRelPath(raw);
+    if (norm) allowed.add(norm);
+  };
+  if (Array.isArray(pack.files)) {
+    for (const f of pack.files) add(f?.path);
+  }
+  if (Array.isArray(pack.allowedPaths)) {
+    for (const p of pack.allowedPaths) add(p);
+  }
+  const snake = (pack as Record<string, unknown>).allowed_paths;
+  if (Array.isArray(snake)) {
+    for (const p of snake) add(p);
+  }
+  return allowed;
+}
+
+export interface ValidatePatchOptions {
+  root: string;
+  allowed: Set<string>;
+}
+
+type ValidatedPatch = {
+  files: Array<[string, string]>;
+  edits: Array<{ file: string; old: string; new: string }>;
+};
+
+/** Structural validation of the patch + path allowlist. */
+export function validatePatch(
+  patch: unknown,
+  opts: ValidatePatchOptions,
+): { ok: true; value: ValidatedPatch } | { ok: false; error: string } {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
+    return { ok: false, error: 'invalid patch: expected an object with files/edits' };
+  }
+  const raw = patch as Record<string, unknown>;
+  const files: Array<[string, string]> = [];
+  const edits: Array<{ file: string; old: string; new: string }> = [];
+
+  if (raw.files !== undefined) {
+    if (!raw.files || typeof raw.files !== 'object' || Array.isArray(raw.files)) {
+      return { ok: false, error: 'invalid patch: files must be an object of path -> content' };
+    }
+    for (const [rawPath, content] of Object.entries(raw.files as Record<string, unknown>)) {
+      if (typeof content !== 'string') {
+        return { ok: false, error: `invalid patch: files["${rawPath}"] must be a string` };
+      }
+      const norm = normalizeRelPath(rawPath);
+      if (!norm) return { ok: false, error: `invalid path: ${rawPath}` };
+      if (!opts.allowed.has(norm)) return { ok: false, error: `path not allowed: ${norm}` };
+      if (!resolveInsideRoot(opts.root, norm)) {
+        return { ok: false, error: `path escapes project root: ${norm}` };
+      }
+      files.push([norm, content]);
+    }
+  }
+
+  if (raw.edits !== undefined) {
+    if (!Array.isArray(raw.edits)) {
+      return { ok: false, error: 'invalid patch: edits must be an array' };
+    }
+    for (const item of raw.edits) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) {
+        return { ok: false, error: 'invalid patch: each edit must be {file, old, new}' };
+      }
+      const e = item as Record<string, unknown>;
+      const norm = normalizeRelPath(e.file);
+      if (!norm) return { ok: false, error: `invalid path: ${String(e.file)}` };
+      if (!opts.allowed.has(norm)) return { ok: false, error: `path not allowed: ${norm}` };
+      if (!resolveInsideRoot(opts.root, norm)) {
+        return { ok: false, error: `path escapes project root: ${norm}` };
+      }
+      if (typeof e.old !== 'string' || typeof e.new !== 'string') {
+        return { ok: false, error: `invalid patch: edit for ${norm} needs string old/new` };
+      }
+      if (e.old.length === 0) {
+        return { ok: false, error: `edit failed in ${norm}: old text must not be empty` };
+      }
+      edits.push({ file: norm, old: e.old, new: e.new });
+    }
+  }
+
+  return { ok: true, value: { files, edits } };
+}
+
+/**
+ * Plan the full result of a patch in memory.
+ *
+ * `preImages` maps normalized relative path -> current file content (`null`
+ * when the file does not exist). `files` writes are applied first; `edits` then
+ * operate on the resulting content (a file written by `files` is its own
+ * pre-image). Every `old` must occur exactly once, otherwise the plan fails
+ * with a compact error and nothing is written.
+ */
+export function planPatch(
+  preImages: Map<string, string | null>,
+  patch: unknown,
+  opts: ValidatePatchOptions,
+): PlanResult {
+  const validated = validatePatch(patch, opts);
+  if (!validated.ok) return validated;
+
+  const writes = new Map<string, string>();
+  for (const [file, content] of validated.value.files) {
+    writes.set(file, content);
+  }
+
+  for (const edit of validated.value.edits) {
+    const current = writes.has(edit.file)
+      ? (writes.get(edit.file) as string)
+      : preImages.get(edit.file);
+    if (current === null || current === undefined) {
+      return { ok: false, error: `file not found: ${edit.file}` };
+    }
+    const first = current.indexOf(edit.old);
+    if (first < 0) {
+      return { ok: false, error: `edit failed in ${edit.file}: old text not found` };
+    }
+    if (current.indexOf(edit.old, first + 1) >= 0) {
+      return { ok: false, error: `edit failed in ${edit.file}: old text occurs more than once` };
+    }
+    const next = current.slice(0, first) + edit.new + current.slice(first + edit.old.length);
+    writes.set(edit.file, next);
+  }
+
+  return {
+    ok: true,
+    plan: { changedFiles: [...writes.keys()].sort(), writes },
+  };
+}
+
+/** Paths a patch touches, for reading pre-images before planning. */
+export function touchedPaths(patch: PatchSpec | unknown): string[] {
+  const out = new Set<string>();
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return [];
+  const raw = patch as Record<string, unknown>;
+  if (raw.files && typeof raw.files === 'object' && !Array.isArray(raw.files)) {
+    for (const p of Object.keys(raw.files as Record<string, unknown>)) {
+      const norm = normalizeRelPath(p);
+      if (norm) out.add(norm);
+    }
+  }
+  if (Array.isArray(raw.edits)) {
+    for (const e of raw.edits) {
+      const norm = normalizeRelPath((e as PatchEdit | undefined)?.file);
+      if (norm) out.add(norm);
+    }
+  }
+  return [...out];
+}

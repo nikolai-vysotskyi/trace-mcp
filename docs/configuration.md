@@ -722,7 +722,7 @@ The `tools.*` section controls what the MCP server injects into every session �
 
 | Option | Default | Description |
 |---|---|---|
-| `tools.preset` | `"minimal"` | Tool preset — the number is the upper bound on the tool surface; framework-gated tools only appear when the framework is detected. `minimal` (19 tools, default), `standard` (61 tools — covers >99% of real-world tool calls per session-log mining), `review` (33 tools), `architecture` (42 tools), `dev` (44 tools), `security` (36 tools), `design` (26 tools), `perf` (35 tools), `router` (10 tools — see [The router preset](#the-router-preset)), or `full` (every registered tool, opt-in). A preset is a *deferral*, not a restriction: everything outside it is registered but hidden, and `load_tools` pulls any of it in mid-session. `tools.exclude` remains a hard restriction that `load_tools` cannot undo. |
+| `tools.preset` | `"minimal"` | Tool preset — the number is the upper bound on the tool surface; framework-gated tools only appear when the framework is detected. `minimal` (19 tools, default), `standard` (62 tools — covers >99% of real-world tool calls per session-log mining), `review` (33 tools), `architecture` (42 tools), `dev` (44 tools), `security` (36 tools), `design` (26 tools), `perf` (35 tools), `router` (10 tools — see [The router preset](#the-router-preset)), or `full` (every registered tool, opt-in). A preset is a *deferral*, not a restriction: everything outside it is registered but hidden, and `load_tools` pulls any of it in mid-session. `tools.exclude` remains a hard restriction that `load_tools` cannot undo. |
 | `tools.include` | — | Whitelist specific tools by name |
 | `tools.exclude` | — | Blacklist specific tools by name |
 | `tools.description_verbosity` | `"full"` | Per-tool description length. `minimal` = first sentence. `none` = empty |
@@ -731,6 +731,36 @@ The `tools.*` section controls what the MCP server injects into every session �
 | `tools.agent_behavior` | `"off"` | Behavior rules appended to instructions — see [Agent behavior rules](#agent-behavior-rules) |
 | `tools.meta_fields` | `true` | Meta fields in responses (`_hints`, `_budget_warning`, etc.). Set `false` or list to narrow |
 | `tools.compact_schemas` | `false` | Strip advanced/optional params from tool schemas. Cuts schema size ~42% (measured 2026-08-29) |
+
+### Patch verification (`verify`)
+
+`verify_patch` verifies a delegated one-shot patch in an **isolated temporary copy** of the working tree and only touches the real workspace when every check passes and the caller passed `apply_on_pass: true`. `get_task_context(mode: "pack")` writes a pack to `task_packs/<packId>.json`; `verify_patch` reads it, rejects unknown packs and paths outside the pack's allowlist, applies `files` (full new content) and `edits` (exact unique `old` → `new` replacements), and runs the pack's checks — or the configured checks below when the pack carries none. Failed attempts are counted per pack (3 by default); a call after exhaustion returns the last compact summary with `exhausted: true` and runs nothing. Full output is logged under `verify_logs/<packId>/attempt-<n>.log`, captured at 8 KiB per stream; checks default to a 60 s timeout (capped at 180 s). The copy excludes `.git`, `node_modules`, `vendor`, `target`, `dist`, `.next` and `.trace-mcp`, and symlinks top-level `node_modules` / `vendor` / `target` / `dist` when present so project scripts can resolve dependencies without an install or network access.
+
+```jsonc
+{
+  "verify": {
+    "enabled": true,          // register the verify_patch tool (default true)
+    "max_attempts": 3,        // 1..10 failed attempts before the pack is exhausted
+    "run_detected": true,     // add conservative auto-detected checks for changed files
+    "timeout_ms": 60000,      // 1000..600000; per-check default (capped at 180000)
+    "checks": [               // shell commands run in the isolated copy
+      { "name": "tests", "command": "npm test", "timeout_ms": 120000 }
+    ]
+  }
+}
+```
+
+| Option | Default | Description |
+|---|---|---|
+| `verify.enabled` | `true` | Register `verify_patch`. `false` removes it from the tool surface |
+| `verify.max_attempts` | `3` | Failed attempts allowed per pack (1..10) |
+| `verify.run_detected` | `true` | Include conservative auto-detected syntax checks (`node --check`, `php -l`, `python3 -m py_compile`) |
+| `verify.timeout_ms` | `60000` | Per-check default timeout in ms (1000..600000; each check is capped at 180000) |
+| `verify.checks` | `[]` | `[{ name, command, timeout_ms? }]` — `command` is a shell string run in the isolated copy |
+
+**Trust boundary.** `verify.checks[].command` is executed through the system shell (`/bin/sh -c`, or `cmd.exe /c` on Windows) inside the throwaway copy with your user's permissions — treat it with the same trust as a script in your own `package.json`. The runner never installs dependencies and never makes network calls by itself; only configure commands you would run in your own shell. Per-project overrides work like every other section (`projects["/abs/root"]` in the global config, or a project-local `.trace-mcp.json`).
+
+Both the TypeScript server and the Rust rewrite implement the `verify` section and the `verify_patch` tool with the same schema and behavior; the Rust server reads the same `verify` config key.
 
 ### Progressive tool disclosure
 
@@ -785,12 +815,12 @@ Failing toward the cheap surface costs at most one `load_tools` round-trip.
 Measured `tools/list` cost of each preset on this repo (serialized chars, then
 o200k tokens, 2026-12-24): `router` 5.5k / 1.3k,
 `design` 19.6k / 4.5k, `perf` 33.1k / 7.7k, `minimal`
-18.1k / 4.2k, `review` 35.2k / 8.2k, `security` 39.4k / 9.1k, `architecture`
-41.6k / 9.6k, `dev` 50.8k / 11.8k, `standard` 61.3k / 14.2k, `full` 160.8k /
-37.0k. Against `full`, that is a 68% cut on the widest role preset (`dev`) and
+17.8k / 4.1k, `review` 35.2k / 8.2k, `security` 39.4k / 9.1k, `architecture`
+41.6k / 9.6k, `dev` 50.8k / 11.8k, `standard` 62.5k / 14.5k, `full` 162.0k /
+37.3k. Against `full`, that is a 68% cut on the widest role preset (`dev`) and
 88% on the narrowest (`design`) — framework-gated tools are excluded, so a
 project that detects the matching framework pays more.
-`load_tools` itself is 0.9k of that — the price of making the other 143k optional.
+`load_tools` itself is 0.9k of that — the price of making the other 144k optional.
 
 ### The router preset
 

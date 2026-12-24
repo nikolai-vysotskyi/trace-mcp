@@ -392,6 +392,33 @@ const QualityGatesConfigSchema = z
   })
   .optional();
 
+/**
+ * Delegated one-shot verification (`verify_patch`).
+ *
+ * A patch is applied to an isolated temporary copy of the working tree and
+ * verified there; the real workspace is only touched when every check passes
+ * and the caller explicitly passed `apply_on_pass: true`. `checks` are shell
+ * commands (a trust boundary — they run with the user's permissions in a
+ * throwaway copy), and are combined with conservative auto-detected syntax
+ * checks when `run_detected` is on.
+ */
+const VerifyCheckSchema = z.object({
+  name: z.string().min(1),
+  /** Shell command run in the isolated copy (documented trust boundary). */
+  command: z.string().min(1),
+  timeout_ms: z.number().int().min(1000).max(600000).optional(),
+});
+
+const VerifyConfigSchema = z
+  .object({
+    enabled: z.boolean().default(true),
+    max_attempts: z.number().int().min(1).max(10).default(3),
+    run_detected: z.boolean().default(true),
+    timeout_ms: z.number().int().min(1000).max(600000).default(60000),
+    checks: z.array(VerifyCheckSchema).default([]),
+  })
+  .prefault({});
+
 const IgnoreConfigSchema = z
   .object({
     /** Extra directory names to skip during indexing (added to built-in list). */
@@ -1055,6 +1082,7 @@ export const TraceMcpConfigSchema = z.object({
   decisions: DecisionsConfigSchema,
   memory: MemoryConfigSchema,
   quality_gates: QualityGatesConfigSchema,
+  verify: VerifyConfigSchema,
   telemetry: TelemetryConfigSchema,
   tools: ToolsConfigSchema,
   watch: z
@@ -1244,6 +1272,7 @@ export function validateConfigUpdate(incoming: Record<string, unknown>): string[
     indexer: IndexerConfigSchema,
     pipeline: PipelineConfigSchema,
     quality_gates: QualityGatesConfigSchema,
+    verify: VerifyConfigSchema,
     decisions: DecisionsConfigSchema,
     memory: MemoryConfigSchema,
     telemetry: TelemetryConfigSchema,

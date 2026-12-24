@@ -340,6 +340,14 @@ export const settings = {
   'schema.quality_gates.rules.label': 'Rules',
   'schema.quality_gates.rules.description': 'Rule thresholds and severities',
 
+  'schema.verify.label': 'Patch verification',
+  'schema.verify.description': 'Verify delegated patches in an isolated copy before applying them',
+  'schema.verify.max_attempts.label': 'Max attempts',
+  'schema.verify.run_detected.label': 'Run detected checks',
+  'schema.verify.timeout_ms.label': 'Check timeout (ms)',
+  'schema.verify.checks.label': 'Custom checks',
+  'schema.verify.checks.description': 'Shell commands run in the isolated copy, as [{"name": "tests", "command": "npm test", "timeout_ms": 120000}]',
+
   /* ── Schema: Tool exposure ─────────────────────────────────────────── */
   'schema.tools.preset.label': 'Preset',
   'schema.tools.include.label': 'Include tools',

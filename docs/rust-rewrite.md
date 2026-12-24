@@ -38,7 +38,7 @@ fleet, starting with this scaffold.
 
 **Non-goals for the scaffold**
 
-- Full 182-tool / 10-resource parity, 81 languages, 91 integration plugins
+- Full 183-tool / 10-resource parity, 81 languages, 91 integration plugins
   (land incrementally via work packages).
 - Electron desktop app, auto-update, release signing.
 - ONNX/embeddings on the hot path (deferred behind a feature flag; TS

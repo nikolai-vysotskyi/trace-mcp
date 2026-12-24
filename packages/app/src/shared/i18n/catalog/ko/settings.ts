@@ -303,6 +303,14 @@ export const settings = {
   'schema.quality_gates.rules.label': '규칙',
   'schema.quality_gates.rules.description': '규칙 임계값과 심각도',
 
+  'schema.verify.label': '패치 검증',
+  'schema.verify.description': '적용하기 전에 위임된 패치를 격리된 사본에서 검증합니다',
+  'schema.verify.max_attempts.label': '최대 시도 횟수',
+  'schema.verify.run_detected.label': '감지된 검사 실행',
+  'schema.verify.timeout_ms.label': '검사 시간 제한(ms)',
+  'schema.verify.checks.label': '사용자 지정 검사',
+  'schema.verify.checks.description': '격리된 사본에서 실행하는 셸 명령, 예: [{"name": "tests", "command": "npm test", "timeout_ms": 120000}]',
+
   'schema.tools.preset.label': '프리셋',
   'schema.tools.include.label': '포함할 툴',
   'schema.tools.exclude.label': '제외할 툴',
