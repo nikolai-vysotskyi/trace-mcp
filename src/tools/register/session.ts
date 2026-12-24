@@ -292,7 +292,7 @@ export function registerSessionTools(server: McpServer, ctx: MetaContext): void 
 
   _originalTool(
     'get_preset_info',
-    'Show active tool preset, available presets, which tools are registered in this session, and which are deferred (loadable via load_tools). Read-only. Returns JSON: { active_preset, registered_tools, tool_names, available_presets, deferred_tools }.',
+    'Show active preset, available presets, registered tool names, and deferred tools (loadable via load_tools). Read-only.',
     {},
     async () => {
       const presets = listPresets();
@@ -324,7 +324,7 @@ export function registerSessionTools(server: McpServer, ctx: MetaContext): void 
   // session permanently unable to reach the other 140 tools.
   _originalTool(
     'load_tools',
-    "Load tools this session's preset deferred, by preset name and/or explicit tool names. Call with no arguments to list what is deferred. Emits notifications/tools/list_changed and returns the loaded tools' schemas, so they are usable even if your client ignores that notification (call them through `batch`). Returns JSON: { loaded, already_loaded, unknown, blocked, tools, hint }.",
+    'Load tools deferred by the current preset, by preset name and/or explicit tool names. No arguments lists what is deferred. Emits notifications/tools/list_changed and returns the loaded schemas so they are usable directly or through batch.',
     {
       preset: optionalNonEmptyString(64).describe(
         'Preset whose members to load (minimal, standard, review, architecture, full). "full" loads everything deferred.',
@@ -355,7 +355,7 @@ export function registerSessionTools(server: McpServer, ctx: MetaContext): void 
   // --- Analytics: Session Analytics ---
   _originalTool(
     'get_session_analytics',
-    'Analyze AI agent session logs: token usage, prompt-cache hit rate (blended and split by provider/model), cost breakdown by tool/server, top files, models used. Parses Claude Code JSONL logs automatically. Read-only. For waste detection use get_optimization_report; for cost trends use get_usage_trends. Returns JSON: { sessionsCount, totals, cacheHitRate: { blended, byModel, byProvider }, byToolServer, topTools, topFiles, modelsUsed }.',
+    'Analyze AI agent session logs: token usage, prompt-cache hit rate, cost by tool/server, top files, models. Read-only. For waste use get_optimization_report; for cost trends use get_usage_trends.',
     {
       period: z
         .enum(['today', 'week', 'month', 'all'])
@@ -390,7 +390,7 @@ export function registerSessionTools(server: McpServer, ctx: MetaContext): void 
   // --- Analytics: Optimization Report ---
   _originalTool(
     'get_optimization_report',
-    'Detect token waste patterns in AI agent sessions: repeated file reads, Bash grep instead of search, large file reads, unused trace-mcp tools. Provides savings estimates. Read-only. For usage/cost overview use get_session_analytics; for A/B savings comparison use get_real_savings. Returns JSON: { patterns: [{ type, description, savings_estimate }], total_waste }.',
+    'Detect token-waste patterns in agent sessions: repeated reads, grep instead of search, large reads, unused trace-mcp tools. Read-only. For costs use get_session_analytics; for A/B savings use get_real_savings.',
     {
       period: z
         .enum(['today', 'week', 'month', 'all'])
@@ -540,7 +540,7 @@ export function registerSessionTools(server: McpServer, ctx: MetaContext): void 
   // --- Analytics: Coverage Report ---
   _originalTool(
     'get_coverage_report',
-    'Technology profile of the project: detected frameworks/ORMs/UI libs from manifests (package.json, composer.json, etc.), which are covered by trace-mcp plugins, and coverage gaps. Read-only. Returns JSON: { detected, covered, gaps }.',
+    'Technology profile of the project: frameworks, ORMs and UI libs detected from manifests, plugin coverage, and gaps. Read-only.',
     {},
     async () => {
       try {
@@ -560,7 +560,7 @@ export function registerSessionTools(server: McpServer, ctx: MetaContext): void 
   // --- Analytics: Real Savings ---
   _originalTool(
     'get_real_savings',
-    'A/B comparison: how many tokens could be saved by using trace-mcp instead of raw Read/Bash file reads. Per-file breakdown. Read-only. For pattern-based waste detection use get_optimization_report instead. Returns JSON: { files: [{ file, raw_tokens, compact_tokens, savings }], total_savings }.',
+    'A/B estimate of tokens saved by trace-mcp versus raw Read/Bash file reads, per file. Read-only. For waste patterns use get_optimization_report.',
     {
       period: z
         .enum(['today', 'week', 'month', 'all'])
@@ -602,7 +602,7 @@ export function registerSessionTools(server: McpServer, ctx: MetaContext): void 
   // --- Analytics: Usage Trends ---
   _originalTool(
     'get_usage_trends',
-    'Daily token usage time-series: sessions, tokens, estimated cost, tool calls, prompt-cache hit rate per day. For spotting cost spikes. Read-only. For detailed session breakdown use get_session_analytics instead. Returns JSON: { days, daily: [{ date, sessions, tokens, cost_usd, tool_calls, cache_hit_rate, cache_hit_rate_by_provider }], totals }.',
+    'Daily token-usage time series: sessions, tokens, cost, tool calls, cache hit rate (`days`). Read-only. For session detail use get_session_analytics.',
     {
       days: z
         .number()
@@ -655,7 +655,7 @@ export function registerSessionTools(server: McpServer, ctx: MetaContext): void 
   // --- Session Stats ---
   _originalTool(
     'get_session_stats',
-    'Token savings stats for this session: per-tool call counts, estimated token savings, reduction percentage, dedup savings, and per-tool latency (p50/p95/max/error_rate). Read-only. Returns JSON: { session: { ..., latency_per_tool }, cumulative, dedup_saved_tokens, report }.',
+    'Token savings stats for this session: per-tool call counts, estimated savings, dedup savings, latency percentiles, and report. Read-only.',
     {},
     async () => {
       const stats = savings.getFullStats();
@@ -875,7 +875,7 @@ export function registerSessionTools(server: McpServer, ctx: MetaContext): void 
   // --- Opening-move router (plan_turn) ---
   _originalTool(
     'plan_turn',
-    'Opening-move router for new tasks. Combines BM25/PageRank search + session journal (negative evidence + focus signals) + framework-aware insertion-point suggestions + change-risk + turn-budget advisor into ONE call. Returns verdict (exists/partial/missing/ambiguous), confidence, ranked targets with provenance, scaffold hints when missing, and recommended next tool calls. Call this FIRST on a new task to break the empty-result hallucination chain. Read-only. For broader task context with source code use get_task_context instead. Returns JSON: { verdict, confidence, targets, scaffoldHints, nextSteps }.',
+    'Opening-move router for new tasks: combines BM25/PageRank search, session journal, insertion-point suggestions, change risk, and turn budget. Returns verdict, confidence, ranked targets, scaffold hints, next steps. Call FIRST on a new task; for broader context use get_task_context. Read-only.',
     {
       task: z
         .string()
@@ -949,7 +949,7 @@ export function registerSessionTools(server: McpServer, ctx: MetaContext): void 
   // --- Batch API: multiple tool calls in one MCP request ---
   _originalTool(
     'batch',
-    "Execute multiple trace-mcp tools in a single MCP request. Dispatches any registered tool by name, including tools this session's preset defers — so a deferred tool is callable here without a load_tools round-trip (tools.exclude stays a hard restriction). Use to reduce round-trips when you need several independent queries (e.g., get_outline for 3 files, or search + get_symbol together). Read-only (delegates to other tools). Returns JSON: { batch_results: [{ tool, result }], total }.",
+    'Run multiple trace-mcp tools in one MCP request. Dispatches any registered tool by name, including tools this preset defers — no load_tools needed; tools.exclude still blocks. Use for 2+ independent queries; max 10 calls. Read-only (delegates).',
     {
       calls: z
         .array(

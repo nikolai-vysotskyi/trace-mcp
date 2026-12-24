@@ -57,7 +57,7 @@ updated: 2026-11-08
           "name": "How do their MCP tool surfaces compare?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "jCodeMunch defines roughly 90 tools and fronts them on fresh installs through The Counter (3 meta-tools: order, menu, route), requiring an extra dispatch step to run commands. trace-mcp advertises 29 tools on its default minimal preset (~11.6K tokens), provides task-tailored presets (review, architecture, dev), and allows dynamic escalation via load_tools without meta-tool indirection."
+            "text": "jCodeMunch defines roughly 90 tools and fronts them on fresh installs through The Counter (3 meta-tools: order, menu, route), requiring an extra dispatch step to run commands. trace-mcp advertises 19 tools on its default minimal preset (~4.8K tokens), provides task-tailored presets (review, architecture, dev), and allows dynamic escalation via load_tools without meta-tool indirection."
           }
         },
         {
@@ -81,7 +81,7 @@ updated: 2026-11-08
           "name": "Is trace-mcp a drop-in replacement for jCodeMunch?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "No. Installation differs (npx trace-mcp versus uv tool install), the tool surface differs (29 default-preset tools versus the 3-tool Counter dispatch), and jCodeMunch-only features like audit_agent_config and get_symbol_provenance have no one-to-one counterpart. What transfers directly is the codebase itself: point trace-mcp at the same repository and re-index."
+            "text": "No. Installation differs (npx trace-mcp versus uv tool install), the tool surface differs (19 default-preset tools versus the 3-tool Counter dispatch), and jCodeMunch-only features like audit_agent_config and get_symbol_provenance have no one-to-one counterpart. What transfers directly is the codebase itself: point trace-mcp at the same repository and re-index."
           }
         },
         {
@@ -128,7 +128,7 @@ Pick jCodeMunch for personal non-commercial projects where the 3-tool surface an
 | Framework integrations | **{{ site.data.counts.frameworks }}** semantic integrations | ~13 context profiles (regex route matching) |
 | Framework-aware edges | ✓ route → handler, middleware, template, ORM | ✗ (text regex matches, no graph edges) |
 | MCP tools defined | {{ site.data.counts.tools }} | ~90 tools |
-| Default advertised tools | 29 (~11.6K tok, task presets) | **3** via Counter (`order`, `menu`, `route`) or ~90 full |
+| Default advertised tools | 19 (~4.8K tok, task presets) | **3** via Counter (`order`, `menu`, `route`) or ~90 full |
 | Tool dispatch model | Direct MCP tool invocation with presets | Meta-dispatch verb (`order(action, args)`) |
 | Call graph resolution | 5-tier resolution (`compiler_verified` to `fuzzy`) with calibrated confidence | Multi-tier ladder (`dispatch` → `lsp` → `ast` → text heuristic fallback) |
 | Refactoring capability | ✓ AST-native safe transforms (rename, extract, move, codemods) | Candidate text blocks (`plan_refactoring`) |
@@ -177,7 +177,7 @@ jCodeMunch introduces **"The Counter"** (`counter.py`): on new installations, th
 While The Counter reduces resident schema tokens, it introduces significant friction into the agent loop. Running an action through `order` requires an extra turn of indirection and passes parameters inside generic unstructured objects, bypassing the client's native tool schema validation and increasing argument hallucination rates.
 
 trace-mcp addresses context cost through **Adaptive Task Presets**:
-- Shipped default preset `minimal` advertises 29 tools (~11.6K tokens), keeping the rest of the surface deferred.
+- Shipped default preset `minimal` advertises 19 tools (~4.8K tokens), keeping the rest of the surface deferred.
 - Task-specific presets curate tools for the active workflow: `review` (33 tools), `architecture` (42 tools), or `dev` (44 tools).
 - Any tool not in the current preset remains immediately accessible dynamically via `load_tools` without restarting the server or adding meta-dispatch indirection.
 
@@ -231,7 +231,7 @@ trace-mcp provides a complete suite of **AST-native refactoring write tools**:
 
 ### Is trace-mcp a drop-in replacement for jCodeMunch?
 
-No — and it does not pretend to be. Installation differs (`npx -y trace-mcp` vs `uv tool install`), the tool surface differs (29 default-preset tools vs the 3-tool Counter dispatch), and jCodeMunch-only features like `audit_agent_config` and `get_symbol_provenance` have no one-to-one counterpart. What transfers directly is the codebase itself: point trace-mcp at the same repository and re-index.
+No — and it does not pretend to be. Installation differs (`npx -y trace-mcp` vs `uv tool install`), the tool surface differs (19 default-preset tools vs the 3-tool Counter dispatch), and jCodeMunch-only features like `audit_agent_config` and `get_symbol_provenance` have no one-to-one counterpart. What transfers directly is the codebase itself: point trace-mcp at the same repository and re-index.
 
 ### Can I use jCodeMunch for commercial work?
 

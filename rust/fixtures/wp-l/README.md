@@ -8,7 +8,7 @@ the raw artifacts while the JSON content is unchanged.
 | File | Source artifact | Purpose |
 |---|---|---|
 | `golden-mcp-wire.jsonl` | `trace-mcp-27/golden-mcp-wire.jsonl` | 66 recorded MCP wire records (6 sessions × HTTP/stdio × standard/minimal/router) captured from trace-mcp 3.48.1 against the fixture project below. Replayed against the Rust binary. |
-| `golden-mcp-schemas.json` | `trace-mcp-27/golden-mcp-schemas.json` | Per-preset `tools/list` counts/names; used to validate that the wire fixture matches its own schema capture (56/29/10 tools). |
+| `golden-mcp-schemas.json` | `trace-mcp-27/golden-mcp-schemas.json` | Per-preset `tools/list` counts/names; used to validate that the wire fixture matches its own schema capture (56/19/10 tools; minimal surface tightened from 29 tools). |
 | `server-contract.json` | `trace-mcp-17/server-contract.json` | Server identity, protocol negotiation, presets, tool result format, limits; used to validate the golden `initialize` `serverInfo` against the captured contract. |
 | `golden-mcp-fixture-project.tar.gz` | `trace-mcp-27/golden-mcp-fixture-project.tar.gz` | Fixture project with `.git` (`main` + `feature/discounts`); extracted to a temp dir for replay. TS + Python + PHP, 19 files / 61 symbols in TS 3.48.1 (Rust indexes all 15 TS/PHP/Python files: 56 symbols / 46 edges after WP-B1/WP-B4; only `package.json` unsupported). |
 | `shared-repo/` | Copy of `rust/fixtures/sample-repo/` + `package.json` | Shared fixture repo for TS-vs-Rust differential + perf runs. The TS CLI needs a root marker (`package.json`) to register/index a project; `node_modules` is omitted. |

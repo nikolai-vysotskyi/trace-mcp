@@ -473,7 +473,10 @@ interface EngineServerOptions {
 }
 
 function createClient(options: EngineServerOptions): McpStdioClient {
-  const env = baseEnv(options.daemonPort);
+  // The quality benchmark scores every tool in the registry, not the default
+  // preset's surface; pin `full` so tasks that are deferred by default (decision
+  // memory, context bundles) stay measurable without a load_tools round-trip.
+  const env = { ...baseEnv(options.daemonPort), TRACE_MCP_PRESET: 'full' };
   if (options.engine === 'ts') {
     return new McpStdioClient({
       command: process.execPath,

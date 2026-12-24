@@ -57,7 +57,7 @@ updated: 2026-11-08
           "name": "How do their MCP tool surfaces and prompt overhead compare?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Narsil-MCP defines 90 tools across 11 categories and exposes four presets (minimal with 20-30 tools, balanced with 40-50, full with 70+, security-focused with ~30). trace-mcp ships a default minimal preset of 29 tools (~11.6K tokens total session start), provides task-tailored presets (review, architecture, dev), and escalates dynamically via load_tools without prompt bloat."
+            "text": "Narsil-MCP defines 90 tools across 11 categories and exposes four presets (minimal with 20-30 tools, balanced with 40-50, full with 70+, security-focused with ~30). trace-mcp ships a default minimal preset of 19 tools (~4.8K tokens total session start), provides task-tailored presets (review, architecture, dev), and escalates dynamically via load_tools without prompt bloat."
           }
         },
         {
@@ -102,7 +102,7 @@ Pick Narsil-MCP if you need formal RDF/SPARQL knowledge graph querying, want a s
 | Framework integrations | **{{ site.data.counts.frameworks }}** semantic integrations | ✗ (syntax AST only, no framework semantics) |
 | Framework-aware edges | ✓ route → handler, middleware, template, ORM | ✗ |
 | MCP tools defined | {{ site.data.counts.tools }} tools | 90 tools (11 categories) |
-| Default advertised tools | **29** (~11.6K tok, task presets) | 20-30 (`minimal`) up to 70+ (`full`) |
+| Default advertised tools | **19** (~4.8K tok, task presets) | 20-30 (`minimal`) up to 70+ (`full`) |
 | Tool surface management | Task presets (`minimal`, `review`, `architecture`, `dev`) + `load_tools` | 4 presets (`minimal`, `balanced`, `full`, `security-focused`) |
 | Call graph resolution | 5-tier resolution (`compiler_verified` to `fuzzy`) with calibrated confidence | Graph traversal over AST call sites (`--call-graph` flag) |
 | Refactoring capability | ✓ AST-native safe transforms (rename, extract, move, codemods) | ✗ (analysis-only, zero refactoring write tools) |
@@ -130,7 +130,7 @@ trace-mcp is designed around **Deterministic, Strongly Typed MCP Primitives**:
 - Deterministic structured output formatted for model comprehension without RDF triple deserialization.
 - When flexible graph exploration is needed, `graph_query` provides a safe, domain-specific traversal interface without requiring SPARQL query generation.
 
-### 2. Context Delivery: 4-Layer CCG Disclosure vs. 29-Tool Minimal Preset with Dynamic Escalation
+### 2. Context Delivery: 4-Layer CCG Disclosure vs. 19-Tool Minimal Preset with Dynamic Escalation
 
 Managing model context window budgets is critical to prevent prompt dilution and excessive token costs. The two servers approach context efficiency from different angles.
 
@@ -143,7 +143,7 @@ Narsil-MCP structures repository data into four progressive CCG tiers:
 While Layer 0 provides an ultra-compact start, accessing granular symbols in Layers 2 and 3 requires fetching large chunks of serialized graph data. Furthermore, in tool discovery, Narsil-MCP's 90 tools across 11 categories must be managed via static presets (`minimal`, `balanced`, `full`, `security-focused`). If an agent on the `minimal` preset needs a specialized tool from `full`, it cannot load it without server re-configuration.
 
 trace-mcp addresses context overhead on both tool and data surfaces:
-- **Lean 29-tool `minimal` default**: Consumes ~11.6K tokens total (schema plus server instructions) at session start, preserving prompt capacity.
+- **Lean 19-tool `minimal` default**: Consumes ~4.8K tokens total (schema plus server instructions) at session start, preserving prompt capacity.
 - **Dynamic runtime escalation**: Any of the {{ site.data.counts.tools }} tools outside the active preset can be activated on demand in the live session via `load_tools`.
 - **Targeted context slices**: Tools like `get_outline`, `get_symbol`, and `get_change_impact` return exact AST slices and blast-radius summaries rather than requiring the agent to parse megabytes of raw RDF triples.
 
@@ -204,7 +204,7 @@ trace-mcp implements **True AST Dataflow Taint Analysis**:
 - **Modern web application development**: You build with Next.js, React, Vue, Express, Fastify, Django, FastAPI, Rails, Spring Boot, or Laravel, and need semantic edges between routes, middleware, templates, and ORMs.
 - **Deterministic agent tooling**: You want strongly typed, zero-hallucination MCP tools (`get_callers`, `get_change_impact`, `find_usages`) rather than generating complex SPARQL queries.
 - **Safe, automated AST refactoring**: You want your AI agent to perform atomic symbol renames, extractions, and file moves with syntax validation and cross-file import rewrites.
-- **Prompt budget efficiency**: You want a lean 29-tool `minimal` preset (~11.6K tokens) that protects the model's context window on every turn, with dynamic escalation via `load_tools`.
+- **Prompt budget efficiency**: You want a lean 19-tool `minimal` preset (~4.8K tokens) that protects the model's context window on every turn, with dynamic escalation via `load_tools`.
 - **High-confidence impact analysis**: You need a 5-tier call graph that explicitly distinguishes compiler-verified relationships from heuristic inferences.
 - **Integrated CI security & quality gates**: You want AST-grounded OWASP Top-10 taint analysis and OASIS SARIF 2.1.0 reporting built into your code graph workflow.
 - **Zero-setup npm distribution**: You want instant execution via `npx -y trace-mcp@latest` with embedded SQLite and bundled ONNX embeddings.

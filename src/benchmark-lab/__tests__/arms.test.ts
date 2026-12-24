@@ -30,11 +30,12 @@ describe('lab arms', () => {
   });
 
   it('the drivers behind each arm are actually on that arm', () => {
-    // driveMinimal uses search/search_text/query_decisions; driveStandard adds
-    // get_symbol and packContext (get_context_bundle's engine). If a preset
-    // ever drops one of these, the arm silently stops measuring what it says.
+    // driveMinimal calls search/search_text (decision recall reads the store
+    // directly, not through a tool); driveStandard adds get_symbol and
+    // packContext (get_context_bundle's engine). If a preset ever drops one of
+    // these, the arm silently stops measuring what it says.
     const minimal = new Set(getLabArm('minimal')?.tools ?? []);
-    for (const tool of ['search', 'search_text', 'query_decisions']) {
+    for (const tool of ['search', 'search_text']) {
       expect(minimal.has(tool), `minimal carries ${tool}`).toBe(true);
     }
     const standard = new Set(getLabArm('standard')?.tools ?? []);

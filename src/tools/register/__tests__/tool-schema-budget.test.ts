@@ -20,7 +20,9 @@ import { captureAllTools } from './_capture-tools.js';
 // Raised to 60,500 on 2026-09-04 (TRA-769).
 // Raised to 60,750 on 2026-09-09 (TRA-1222): tool #182 (get_diagnostics) added
 // with compact description (94 chars); prior baseline was 60,466.
-const TOTAL_DESCRIPTION_CHAR_BUDGET = 60_750;
+// Lowered to 58,000 on 2026-12-24: default-surface description tightening cut
+// the total to 57,055 (default 19 tools plus persisted ungated meta tools).
+const TOTAL_DESCRIPTION_CHAR_BUDGET = 58_000;
 // No single tool description should need more prose than this to be usable
 // — if a tool grows past it, the fix is almost always "move detail into the
 // per-param describe() or the response docs", not a longer top-level string.

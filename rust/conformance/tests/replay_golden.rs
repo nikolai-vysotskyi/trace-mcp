@@ -130,7 +130,10 @@ fn golden_wire_replay_matches_baseline_and_reports_gaps() {
             "expected gap category {category} in {gaps:?}"
         );
     }
-    assert_eq!(gaps.get("unsupported_tools"), Some(&5));
+    // Only the two standard-session tools/list exchanges (HTTP + stdio) still
+    // advertise TS-only tools; the tightened minimal surface no longer carries
+    // get_feature_context/suggest_queries.
+    assert_eq!(gaps.get("unsupported_tools"), Some(&2));
 
     // Baseline snapshot records the same unsupported surface and exchange
     // count, and is free of machine-specific paths.

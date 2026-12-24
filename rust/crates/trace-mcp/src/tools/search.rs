@@ -37,7 +37,7 @@ use super::{Tool, ToolContext};
 
 pub struct SearchTool;
 
-const SEARCH_DESCRIPTION: &str = "Search symbols by name, kind, or text. Use instead of Grep for functions, classes, methods, variables. For raw text/comment search use search_text; for references to a known symbol use find_usages. Read-only. Returns JSON: { items: [{ symbol_id, name, kind, fqn, signature, file, line, score }], total, search_mode } — mode-specific shape when mode!=single. Supports `output_format: \"toon\"`.";
+const SEARCH_DESCRIPTION: &str = "Search symbols by name, kind, or text. Use instead of Grep for functions, classes, methods; for raw text use search_text, for symbol references use find_usages. Read-only. `fusion=true` ranks best; `implements`/`extends` filter; `output_format: \"toon\"` supported.";
 
 const RETRIEVAL_MODES: [&str; 5] = ["single", "tiered", "drill", "flat", "get"];
 const SEARCH_MODE_NAMES: [&str; 6] = [

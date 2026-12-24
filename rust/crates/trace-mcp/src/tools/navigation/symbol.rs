@@ -14,7 +14,7 @@ use crate::tools::{Tool, ToolContext};
 use super::common::{self, strip_nulls};
 use super::resolve::{self, FlexResolution};
 
-pub const GET_SYMBOL_DESCRIPTION: &str = "Look up a symbol by symbol_id or FQN and return its source code. Use instead of Read when you need one specific function/class/method — returns only the symbol, not the whole file. For multiple symbols at once, prefer get_context_bundle. Read-only. Returns JSON: { symbol_id, name, kind, fqn, signature, file, line_start, line_end, source }.";
+pub const GET_SYMBOL_DESCRIPTION: &str = "Look up one symbol by symbol_id or FQN and return its source. Use instead of Read for a single function, class, or method; for multiple symbols prefer get_context_bundle. Read-only. `max_lines` caps output.";
 
 pub struct GetSymbolTool;
 

@@ -34,32 +34,32 @@ function presetPayloadChars(preset: string): { chars: number; tools: number } {
 }
 
 /**
- * Measured 2026-09-03 against this reconstruction, with `load_tools`, the
- * widened `minimal` preset and the TRA-603 role presets in place. Token column
- * is gpt-tokenizer (o200k) over the same serialized payload:
+ * Measured 2026-12-24 against this reconstruction after tightening the default
+ * surface to 10 preset members (10 ungated meta tools) and rewriting the
+ * default-surface descriptions. Token column is gpt-tokenizer (o200k) over
+ * the same serialized payload:
  *
- *   router        10 tools /   7,120 chars /  1,604 tok  (-95.7% vs full)
- *   state         20 tools /  16,338 chars /  3,727 tok  (-90.0%)
- *   design        21 tools /  22,127 chars /  5,093 tok  (-86.3%)
- *   perf          31 tools /  32,511 chars /  7,557 tok  (-79.7%)
- *   minimal       28 tools /  34,257 chars /  7,857 tok  (-78.9%, shipped default)
- *   review        32 tools /  37,488 chars /  8,638 tok  (-76.8%)
- *   security      35 tools /  41,715 chars /  9,641 tok  (-74.1%)
- *   architecture  41 tools /  44,474 chars / 10,262 tok  (-72.4%)
- *   dev           42 tools /  51,541 chars / 11,904 tok  (-68.0%)
- *   standard      55 tools /  64,814 chars / 14,953 tok  (-59.8%, previous default)
- *   full         158 tools / 161,702 chars / 37,164 tok
+ *   router        10 tools /   5,508 chars /  1,259 tok  (-96.6% vs full)
+ *   state         20 tools /  14,132 chars /  3,241 tok  (-91.2%)
+ *   minimal       19 tools /  18,082 chars /  4,208 tok  (-88.8%, shipped default)
+ *   design        21 tools /  19,584 chars /  4,527 tok  (-87.8%)
+ *   perf          35 tools /  33,130 chars /  7,743 tok  (-79.4%)
+ *   review        33 tools /  35,162 chars /  8,180 tok  (-78.1%)
+ *   security      36 tools /  39,424 chars /  9,146 tok  (-75.5%)
+ *   architecture  42 tools /  41,581 chars /  9,625 tok  (-74.1%)
+ *   dev           44 tools /  50,791 chars / 11,806 tok  (-68.4%)
+ *   standard      56 tools /  61,284 chars / 14,204 tok  (-61.9%, previous default)
+ *   full         163 tools / 160,793 chars / 37,021 tok
  *
- * Two days on from the 2026-09-01 reading the presets are within 0.5% of
- * themselves while `full` grew 151 → 158 tools; the published 67-86% band still
- * holds because the presets held, not because the surface stopped growing.
+ * Prior reading (2026-09-03): minimal 28 tools / 34,257 chars / 7,857 tok;
+ * standard 55 / 64,814 / 14,953; full 158 / 161,702 / 37,164. Dropping the
+ * decision-memory quartet, diagnostics, call graphs, feature/context bundles
+ * and query suggestions from `minimal` plus trimming the default descriptions
+ * cut the shipped default payload by 47% (TRA-402 token economy pass).
  *
  * Counts exclude framework-gated tools, which `captureAllTools` does not
- * register — `design` and `standard` each name five of them, so a project with
- * the matching framework detected pays more than the row above.
- *
- * `load_tools` itself is 905 of those chars — 0.6% of the full surface, and
- * what makes the other 123k optional.
+ * register — `design` and `standard` each name five framework-gated tools, so
+ * a project with the matching framework detected pays more than the row above.
  *
  * These sit below the TRA-250 live-daemon measurement (minimal 32,914 /
  * standard 68,818 / full 187,790 chars) because that path serialized through a
@@ -69,23 +69,26 @@ function presetPayloadChars(preset: string): { chars: number; tools: number } {
  */
 const PRESET_CHAR_CEILINGS: Record<string, number> = {
   // TRA-675. Membership is empty, so this is exactly UNGATED_META_TOOLS:
-  // 10 tools / 7,120 chars / 1,604 tok against this reconstruction — 95.6%
-  // below `full` (161,652 / 37,145) and 79.2% below the `minimal` default
-  // (34,207 / 7,838). The ceiling leaves room for a meta-tool or two and none
+  // 10 tools / 5,508 chars / 1,259 tok against this reconstruction — 96.6%
+  // below `full` (160,793 / 37,021) and 69.5% below the `minimal` default
+  // (18,082 / 4,208). The ceiling leaves room for a meta-tool or two and none
   // for the preset quietly acquiring members.
-  router: 8_000,
+  router: 6_500,
   // TRA-596 shipped this preset without a ceiling and nothing failed, because
   // the loop below used to iterate this map instead of TOOL_PRESETS — so the
-  // preset went unguarded from #715 until now. 16,338 chars / 3,727 tok today.
-  state: 19_000,
-  minimal: 38_000,
-  review: 42_000,
+  // preset went unguarded from #715 until now. 14,132 chars / 3,241 tok today.
+  state: 16_000,
+  // 19 tools / 18,082 chars / 4,208 tok today. The explicit default-surface
+  // regression test below caps this one more tightly than the ceiling; this
+  // entry keeps the loop covering every preset uniformly.
+  minimal: 20_500,
+  review: 40_000,
   dev: 58_000,
-  security: 46_000,
-  design: 25_000,
-  perf: 37_000,
-  architecture: 50_000,
-  standard: 71_000,
+  security: 45_500,
+  design: 23_000,
+  perf: 38_000,
+  architecture: 47_500,
+  standard: 69_500,
 };
 
 describe('per-preset tools/list budget (TRA-402)', () => {
@@ -117,6 +120,20 @@ describe('per-preset tools/list budget (TRA-402)', () => {
       ).toBeLessThanOrEqual(ceiling);
     });
   }
+
+  it('caps the shipped default (minimal) surface explicitly', () => {
+    // The loop above already enforces minimal's ceiling, but the default
+    // surface is the one every new session pays before asking anything, so it
+    // gets its own hard regression cap: at most 20 advertised tools, under
+    // 20k chars (~4.2k tokens) of tools/list. Measured 19 tools / 18,082
+    // chars / 4,208 tok (gpt-tokenizer) on 2026-12-24.
+    const members = TOOL_PRESETS.minimal;
+    expect(Array.isArray(members)).toBe(true);
+    const { chars, tools } = presetPayloadChars('minimal');
+    expect(members as string[]).toHaveLength(10);
+    expect(tools).toBeLessThanOrEqual(20);
+    expect(chars).toBeLessThanOrEqual(20_000);
+  });
 
   it('makes the minimal preset a real saving over the full surface', () => {
     const minimal = presetPayloadChars('minimal');

@@ -99,7 +99,7 @@ If the job is "find every `if (x && x())` and rewrite it", ast-grep wins outrigh
 | Cross-file call graph | ✓ bidirectional, graph-based | ✗ per-file pattern matches |
 | Impact analysis | ✓ reverse dependency traversal | ✗ |
 | Framework-aware edges | ✓ {{ site.data.counts.frameworks }} integrations | ✗ |
-| MCP tools advertised (default) | 29 (~11.6K tok); {{ site.data.counts.tools }} on `full` | 0 — CLI, no MCP server in README |
+| MCP tools advertised (default) | 19 (~4.8K tok); {{ site.data.counts.tools }} on `full` | 0 — CLI, no MCP server in README |
 | Works offline, no API keys | ✓ | ✓ |
 | CI / lint integration | ✓ SARIF 2.1.0, quality gates | ✓ YAML rules as lint |
 | Session memory | ✓ code-linked decisions, staleness-checked | ✗ |
@@ -128,7 +128,7 @@ Honest version, and it is a real list:
 
 Two of them. First, **ast-grep's pattern engine is the tool ours is not**: for "every call shaped like X", a pattern is more precise than our symbol search plus graph filter, and cheaper than any graph query. We would rather say that here than have you benchmark it yourself.
 
-Second, **our default tool surface is expensive next to a CLI.** trace-mcp advertises 29 tools at roughly 11.6K tokens on the shipped default path; ast-grep advertises nothing because there is no session to advertise into. A short scripted job genuinely costs less through ast-grep.
+Second, **our default tool surface is expensive next to a CLI.** trace-mcp advertises 19 tools at roughly 4.8K tokens on the shipped default path; ast-grep advertises nothing because there is no session to advertise into. A short scripted job genuinely costs less through ast-grep.
 
 **Our security scanning has a ceiling, stated on the [comparisons page](/comparisons.html) rather than only here.** The control-flow graph is line-based, not AST-based, and taint analysis is lexical/regex, not a real dataflow engine. Type-aware pruning cuts false positives; it does not turn this into a dataflow analyser.
 

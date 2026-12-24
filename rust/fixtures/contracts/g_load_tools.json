@@ -15,7 +15,7 @@
     "already_loaded": [],
     "unknown": [],
     "blocked": [],
-    "still_deferred": 148,
+    "still_deferred": 158,
     "tool_names_returned": ["get_changed_symbols"],
     "tool_descriptor_keys": ["description", "input_schema", "name"],
     "hint": "Tools loaded. If your client re-reads tools/list on notifications/tools/list_changed they are now callable directly; otherwise call them through `batch` ({ calls: [{ tool, args }] }) using the schemas returned above."

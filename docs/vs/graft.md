@@ -106,7 +106,7 @@ Pick Graft if you want human-readable markdown documentation files committed dir
 | Framework integrations | **{{ site.data.counts.frameworks }}** semantic integrations | 0 (generic syntax AST only) |
 | Framework-aware edges | ✓ route → handler, controller → template, ORM → table | ✗ (syntax AST only) |
 | MCP tools defined | {{ site.data.counts.tools }} tools (adaptive task presets) | 6 tools (`graft_find_code`, `graft_trace_calls`, etc.) |
-| Default advertised tools | **29** (~11.6K tok, task presets `minimal`, `review`, `dev`) | 6 tools advertised unconditionally |
+| Default advertised tools | **19** (~4.8K tok, task presets `minimal`, `review`, `dev`) | 6 tools advertised unconditionally |
 | Refactoring write tools | ✓ AST-native transforms (rename, extract, move, codemods) | ✗ (read-only context retrieval) |
 | Security analysis | ✓ OWASP Top-10 taint analysis, SARIF 2.1.0 | ✗ |
 | Session & decision memory | ✓ Symbol-bound decision knowledge graph with staleness checks | ✗ (file freshness check only) |

@@ -65,7 +65,7 @@ updated: 2026-10-19
           "name": "Which one is cheaper in tokens?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "It depends on session length. A Repomix pack is a fixed, up-front cost paid once per prompt and re-paid whenever the pack is refreshed. trace-mcp pays an up-front cost for its advertised tool schemas (~11.6K tokens on the shipped default surface as of August 29, 2026, down from ~50K) and then per-query costs that are small and scoped. On a one-shot question about a small repo, Repomix usually wins. Across a multi-turn session on a repo too large to fit in context, trace-mcp wins."
+            "text": "It depends on session length. A Repomix pack is a fixed, up-front cost paid once per prompt and re-paid whenever the pack is refreshed. trace-mcp pays an up-front cost for its advertised tool schemas (~4.8K tokens on the shipped default surface as of December 24, 2026, down from ~50K) and then per-query costs that are small and scoped. On a one-shot question about a small repo, Repomix usually wins. Across a multi-turn session on a repo too large to fit in context, trace-mcp wins."
           }
         },
         {
@@ -129,7 +129,7 @@ Honest version, and it is a real list:
 
 ## The honest caveat on token cost
 
-trace-mcp's per-query cost is small, but its *advertised* cost is not free: on the shipped default path, `tools/list` is 28 tools and roughly 11.6K tokens, paid by every client that does not support deferred tool loading. That is down from ~50K, once the preset bypass on the daemon-backed path was fixed and the default preset moved to `minimal`; everything outside it is one `load_tools` call away. A short session on a small repo can still genuinely cost less through Repomix. We would rather say that here than have you discover it yourself.
+trace-mcp's per-query cost is small, but its *advertised* cost is not free: on the shipped default path, `tools/list` is 19 tools and roughly 4.8K tokens, paid by every client that does not support deferred tool loading. That is down from ~50K, once the preset bypass on the daemon-backed path was fixed and the default preset moved to `minimal`; everything outside it is one `load_tools` call away. A short session on a small repo can still genuinely cost less through Repomix. We would rather say that here than have you discover it yourself.
 
 **Our security scanning has a ceiling, and it is stated on the [comparisons page](/comparisons.html) rather than only here.** The control-flow graph is line-based, not AST-based, and taint analysis is lexical/regex, not a real dataflow engine. Type-aware pruning cuts false positives; it does not turn this into a dataflow analyser. A full AST/dataflow rewrite is out of scope for now.
 

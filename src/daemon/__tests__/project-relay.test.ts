@@ -4,7 +4,7 @@
  * Covers:
  *  (a) successful relay — createLightweightProjectRelay().openProject() on a
  *      registered, already-indexed project returns a handler map whose
- *      `get_index_health` response matches calling the SAME project's own
+ *      `get_project_map` response matches calling the SAME project's own
  *      directly-constructed server.
  *  (d) stdio lazy-load path — opening a second already-indexed project's
  *      read-only handle with no daemon/ProjectManager involved, and without
@@ -72,7 +72,7 @@ describe('createLightweightProjectRelay (stdio path, TRA-93)', () => {
     relay.dispose();
   });
 
-  it('opens an already-indexed project read-only and dispatches get_index_health matching a direct createServer() call on the same DB — no watcher/indexAll runs (TRA-93 d)', async () => {
+  it('opens an already-indexed project read-only and dispatches get_project_map matching a direct createServer() call on the same DB — no watcher/indexAll runs (TRA-93 d)', async () => {
     const { registerProject, getProject } = await import('../../registry.js');
     const { initializeDatabase } = await import('../../db/schema.js');
     const { Store } = await import('../../db/store.js');
@@ -94,7 +94,7 @@ describe('createLightweightProjectRelay (stdio path, TRA-93)', () => {
     const relay = createLightweightProjectRelay();
     const opened = await relay.openProject(projectB);
     expect(opened).not.toBeNull();
-    const relayedHandler = opened!.toolHandlers.get('get_index_health');
+    const relayedHandler = opened!.toolHandlers.get('get_project_map');
     expect(relayedHandler).toBeTypeOf('function');
     const relayedResponse = await relayedHandler!({});
 
@@ -115,7 +115,7 @@ describe('createLightweightProjectRelay (stdio path, TRA-93)', () => {
       directProgress,
       {},
     );
-    const directHandler = directHandle.toolHandlers.get('get_index_health');
+    const directHandler = directHandle.toolHandlers.get('get_project_map');
     const directResponse = await directHandler!({});
 
     const relayedText = relayedResponse.content?.[0]?.text;
