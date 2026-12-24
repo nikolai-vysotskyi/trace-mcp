@@ -11,7 +11,8 @@ import {
 } from '../ai/index.js';
 import { SummarizationPipeline } from '../ai/summarization-pipeline.js';
 import type { TraceMcpConfig } from '../config.js';
-import { loadConfig, loadGlobalConfigRaw, removeProjectConfig } from '../config.js';
+import { loadConfig, loadGlobalConfigRaw } from '../config.js';
+import { removeProjectConfigJsonc as removeProjectConfig } from '../config-jsonc.js';
 import { initializeDatabase } from '../db/schema.js';
 import { isCorruptDbError, isSqliteBusyError, repairIndex } from '../db/repair.js';
 import { Store } from '../db/store.js';

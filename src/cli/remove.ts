@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as p from '@clack/prompts';
 import { Command } from 'commander';
-import { removeProjectConfig } from '../config.js';
+import { removeProjectConfigJsonc as removeProjectConfig } from '../config-jsonc.js';
 import { hasLiveHolderOrUnknown, releaseDbHolder } from '../db-holders.js';
 import { TOPOLOGY_DB_PATH } from '../global.js';
 import { findProjectRoot } from '../project-root.js';

@@ -37,10 +37,12 @@ import {
   migrateGlobalConfig,
   modifyGlobalConfigJsonc,
   readGlobalConfigText,
+  removeProjectConfigJsonc as removeProjectConfig,
+  saveProjectConfigJsonc as saveProjectConfig,
 } from '../config-jsonc.js';
 import { deleteDbFamily } from '../utils/db-family.js';
 import { parse as parseJsonc } from 'jsonc-parser';
-import { loadConfig, removeProjectConfig, saveProjectConfig } from '../config.js';
+import { loadConfig } from '../config.js';
 import { isDangerousProjectRoot } from '../dangerous-root.js';
 import { initializeDatabase } from '../db/schema.js';
 import { Store } from '../db/store.js';

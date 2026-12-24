@@ -8,7 +8,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { saveProjectConfig } from './config.js';
+import { saveProjectConfigJsonc as saveProjectConfig } from './config-jsonc.js';
 import { initializeDatabase } from './db/schema.js';
 import { ensureGlobalDirs, getAutoRegisterMode } from './global.js';
 import { generateConfig } from './init/config-generator.js';

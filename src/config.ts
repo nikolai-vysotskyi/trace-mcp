@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { cosmiconfig } from 'cosmiconfig';
-import { z } from 'zod';
+import * as z from 'zod/v4';
 import { configError, err, ok, type TraceMcpResult } from './errors.js';
 import { GLOBAL_CONFIG_PATH, stripJsonComments } from './global.js';
 import { logger } from './logger.js';
@@ -1463,10 +1463,3 @@ export async function loadConfig(searchFrom?: string): Promise<TraceMcpResult<Tr
     return err(configError(e instanceof Error ? e.message : String(e)));
   }
 }
-
-/** Save per-project config section in the global config file (JSONC-safe). */
-/** Remove a per-project config section from the global config file (JSONC-safe). */
-export {
-  removeProjectConfigJsonc as removeProjectConfig,
-  saveProjectConfigJsonc as saveProjectConfig,
-} from './config-jsonc.js';

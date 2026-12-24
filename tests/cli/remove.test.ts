@@ -24,8 +24,8 @@ vi.mock('node:fs', async (importOriginal) => {
   };
 });
 
-vi.mock('../../src/config.js', () => ({
-  removeProjectConfig: vi.fn(),
+vi.mock('../../src/config-jsonc.js', () => ({
+  removeProjectConfigJsonc: vi.fn(),
 }));
 
 vi.mock('../../src/project-root.js', () => ({
@@ -70,7 +70,7 @@ const { findParentProject, getProject, listProjects, unregisterProject } = await
   '../../src/registry.js'
 );
 const { hasLiveHolderOrUnknown, releaseDbHolder } = await import('../../src/db-holders.js');
-const { removeProjectConfig } = await import('../../src/config.js');
+const { removeProjectConfigJsonc: removeProjectConfig } = await import('../../src/config-jsonc.js');
 const p = await import('@clack/prompts');
 
 const mockExistsSync = vi.mocked(fs.existsSync);
