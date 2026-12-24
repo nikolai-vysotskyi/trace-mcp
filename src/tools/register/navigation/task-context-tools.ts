@@ -6,7 +6,7 @@ import { renderSectionsMarkdown } from '../../../scoring/markdown-render.js';
 import { computeRetrievalConfidence } from '../../../scoring/retrieval-confidence.js';
 import type { ServerContext } from '../../../server/types.js';
 import { getTaskContext } from '../../navigation/task-context.js';
-import { PACK_DEFAULT_TOKEN_BUDGET, getTaskPack } from '../../navigation/task-pack.js';
+import { getTaskPack } from '../../navigation/task-pack.js';
 import { sanitizeValue } from '../../../utils/mcp-sanitize.js';
 import { compactContextItems, DetailLevelSchema, isMinimal } from '../../_common/detail-level.js';
 
@@ -31,7 +31,9 @@ export function registerTaskContextTools(server: McpServer, ctx: ServerContext):
         .min(100)
         .max(100000)
         .optional()
-        .describe('Max tokens (default 8000; pack mode default 3000)'),
+        .describe(
+          'Max tokens (default 8000; pack mode default 16000 for existing repos, 3000 for new projects)',
+        ),
       focus: z
         .enum(['minimal', 'broad', 'deep'])
         .optional()
@@ -71,7 +73,7 @@ export function registerTaskContextTools(server: McpServer, ctx: ServerContext):
       if (mode === 'pack') {
         const pack = await getTaskPack(store, projectRoot, {
           task,
-          tokenBudget: token_budget ?? PACK_DEFAULT_TOKEN_BUDGET,
+          tokenBudget: token_budget,
           files,
           verifyConfig: ctx.config?.verify,
         });

@@ -332,7 +332,7 @@
             "type": "string"
           },
           "token_budget": {
-            "description": "Max tokens (default 8000; pack mode default 3000)",
+            "description": "Max tokens (default 8000; pack mode default 16000 for existing repos, 3000 for new projects)",
             "maximum": 100000,
             "minimum": 100,
             "type": "integer"

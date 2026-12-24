@@ -1371,7 +1371,7 @@ impl Tool for GetTaskContextTool {
                     "description": "Natural language description of the task"
                 },
                 "token_budget": {
-                    "description": "Max tokens (default 8000; pack mode default 3000)",
+                    "description": "Max tokens (default 8000; pack mode default 16000 for existing repos, 3000 for new projects)",
                     "type": "integer",
                     "minimum": 100,
                     "maximum": 100000
@@ -1457,8 +1457,22 @@ impl Tool for GetTaskContextTool {
             .store
             .cached_pagerank(PAGERANK_ITERATIONS, PAGERANK_DAMPING)?;
         if mode.as_deref() == Some("pack") {
-            let pack_budget =
-                pack_clamp_budget(token_budget_raw.unwrap_or(PACK_DEFAULT_TOKEN_BUDGET));
+            // Existing-repo edit/understand packs need room for full file
+            // bodies; new projects stay on the small greenfield default.
+            let indexed_count = ctx
+                .store
+                .list_files()
+                .unwrap_or_default()
+                .iter()
+                .filter(|f| !pack_is_external(&f.path))
+                .count();
+            let pack_mode = pack_mode_for(task, indexed_count);
+            let default_budget = if pack_mode == "create" {
+                PACK_DEFAULT_TOKEN_BUDGET
+            } else {
+                PACK_EXISTING_REPO_TOKEN_BUDGET
+            };
+            let pack_budget = pack_clamp_budget(token_budget_raw.unwrap_or(default_budget));
             let pack = compute_task_pack(ctx, task, pack_budget, pack_files.as_deref(), &pagerank)?;
             return Ok(pack);
         }
@@ -1596,14 +1610,361 @@ fn empty_result(task: &str, intent: &str) -> Value {
 // ── Task pack producer (`get_task_context` mode: "pack") ────────────────────
 
 const PACK_DEFAULT_TOKEN_BUDGET: i64 = 3000;
+const PACK_EXISTING_REPO_TOKEN_BUDGET: i64 = 16_000;
 const PACK_MIN_TOKEN_BUDGET: i64 = 100;
 const PACK_MAX_TOKEN_BUDGET: i64 = 30_000;
 const PACK_DEFAULT_MAX_ATTEMPTS: i64 = 3;
-const PACK_MAX_FILES: usize = 12;
+const PACK_MAX_FILES: usize = 20;
 const PACK_DEFAULT_CHECK_TIMEOUT_MS: i64 = 60_000;
 const PACK_MIN_CHECK_TIMEOUT_MS: i64 = 1000;
 const PACK_MAX_CHECK_TIMEOUT_MS: i64 = 180_000;
 const PACK_GIT_TIMEOUT_MS: u64 = 5000;
+/// Share of the pack budget reserved for full content of top-ranked files.
+const PACK_FULL_RESERVE_RATIO: f64 = 0.65;
+/// Compact snippets for non-full files stay within these bounds (UTF-16 units).
+const PACK_SNIPPET_MIN_CHARS: usize = 160;
+const PACK_SNIPPET_MAX_CHARS: usize = 1600;
+/// Files larger than this are skipped by the lexical ranker (cost guard).
+const PACK_MAX_RANK_FILE_BYTES: u64 = 300_000;
+
+/// Lexical ranking (BM25 over task terms matched to file contents) constants,
+/// mirrored from TS `task-pack.ts`.
+const LEXICAL_MIN_TOKEN_LEN: usize = 4;
+const LEXICAL_PREFIX_LEN: usize = 5;
+const LEXICAL_BM25_K1: f64 = 1.2;
+const LEXICAL_BM25_B: f64 = 0.75;
+const LEXICAL_STEM_BONUS: f64 = 2.0;
+const LEXICAL_SCALE: f64 = 10.0;
+
+/// English function words plus stack/toolchain names that only name the stack.
+const LEXICAL_EN_STOPWORDS: &[&str] = &[
+    "a",
+    "an",
+    "the",
+    "and",
+    "or",
+    "but",
+    "if",
+    "then",
+    "else",
+    "of",
+    "to",
+    "in",
+    "on",
+    "at",
+    "by",
+    "for",
+    "with",
+    "from",
+    "as",
+    "is",
+    "are",
+    "was",
+    "were",
+    "be",
+    "been",
+    "being",
+    "this",
+    "that",
+    "these",
+    "those",
+    "it",
+    "its",
+    "also",
+    "into",
+    "over",
+    "under",
+    "about",
+    "after",
+    "before",
+    "between",
+    "during",
+    "without",
+    "within",
+    "via",
+    "not",
+    "no",
+    "nor",
+    "so",
+    "than",
+    "too",
+    "very",
+    "can",
+    "could",
+    "should",
+    "would",
+    "will",
+    "just",
+    "do",
+    "does",
+    "did",
+    "done",
+    "has",
+    "have",
+    "had",
+    "having",
+    "i",
+    "you",
+    "he",
+    "she",
+    "we",
+    "they",
+    "them",
+    "his",
+    "her",
+    "our",
+    "your",
+    "their",
+    "what",
+    "which",
+    "who",
+    "whom",
+    "whose",
+    "when",
+    "where",
+    "why",
+    "how",
+    "all",
+    "any",
+    "each",
+    "every",
+    "other",
+    "some",
+    "such",
+    "only",
+    "own",
+    "same",
+    "more",
+    "most",
+    "less",
+    "least",
+    "many",
+    "much",
+    "few",
+    "both",
+    "either",
+    "neither",
+    "because",
+    "while",
+    "whether",
+    "until",
+    "unless",
+    "since",
+    "although",
+    "though",
+    "even",
+    "still",
+    "yet",
+    "ever",
+    "never",
+    "again",
+    "once",
+    "here",
+    "there",
+    "out",
+    "off",
+    "up",
+    "down",
+    "laravel",
+    "php",
+    "phpunit",
+    "symfony",
+    "wordpress",
+    "drupal",
+    "django",
+    "flask",
+    "rails",
+    "react",
+    "angular",
+    "vue",
+    "svelte",
+    "nextjs",
+    "nuxt",
+    "express",
+    "nestjs",
+    "composer",
+    "npm",
+    "pnpm",
+    "yarn",
+    "webpack",
+    "vite",
+];
+
+/// Russian function words.
+const LEXICAL_RU_STOPWORDS: &[&str] = &[
+    "и",
+    "в",
+    "во",
+    "не",
+    "что",
+    "он",
+    "на",
+    "я",
+    "с",
+    "со",
+    "как",
+    "а",
+    "то",
+    "все",
+    "она",
+    "так",
+    "его",
+    "но",
+    "да",
+    "ты",
+    "к",
+    "у",
+    "же",
+    "вы",
+    "за",
+    "бы",
+    "по",
+    "только",
+    "ее",
+    "мне",
+    "было",
+    "вот",
+    "от",
+    "меня",
+    "еще",
+    "нет",
+    "о",
+    "из",
+    "ему",
+    "теперь",
+    "когда",
+    "даже",
+    "ну",
+    "вдруг",
+    "ли",
+    "если",
+    "уже",
+    "или",
+    "ни",
+    "быть",
+    "был",
+    "него",
+    "до",
+    "вас",
+    "нибудь",
+    "опять",
+    "уж",
+    "вам",
+    "ведь",
+    "там",
+    "потом",
+    "себя",
+    "ничего",
+    "ей",
+    "может",
+    "они",
+    "тут",
+    "где",
+    "есть",
+    "надо",
+    "ней",
+    "для",
+    "мы",
+    "те",
+    "их",
+    "чем",
+    "была",
+    "сам",
+    "чтоб",
+    "без",
+    "будто",
+    "чего",
+    "раз",
+    "тоже",
+    "себе",
+    "под",
+    "будет",
+    "ж",
+    "тогда",
+    "кто",
+    "этот",
+    "того",
+    "потому",
+    "этого",
+    "какой",
+    "совсем",
+    "ним",
+    "здесь",
+    "эту",
+    "сказать",
+    "всех",
+    "никогда",
+    "сегодня",
+    "можно",
+    "при",
+    "наконец",
+    "два",
+    "об",
+    "другой",
+    "хоть",
+    "после",
+    "над",
+    "больше",
+    "тот",
+    "через",
+    "эти",
+    "нас",
+    "про",
+    "всего",
+    "них",
+    "какая",
+    "много",
+    "разве",
+    "эту",
+    "моя",
+    "впрочем",
+    "хорошо",
+    "свою",
+    "этой",
+    "перед",
+    "иногда",
+    "лучше",
+    "чуть",
+    "том",
+    "нельзя",
+    "такой",
+    "им",
+    "более",
+    "всегда",
+    "конечно",
+    "всю",
+    "между",
+    "это",
+    "чтобы",
+    "также",
+];
+
+/// Russian stems for generic prompt/instruction wording that would otherwise
+/// match unrelated files. Domain terms (доступ, лид, контакт, гейт, ...) stay.
+const LEXICAL_RU_STOP_ROOTS: &[&str] = &[
+    "мероп",
+    "орган",
+    "конкр",
+    "укаж",
+    "именн",
+    "примен",
+    "маршр",
+    "ничег",
+    "меня",
+    "трога",
+    "через",
+    "измен",
+    "синт",
+    "файл",
+    "контрол",
+    "котор",
+    "как",
+    "поля",
+    "поле",
+    "класс",
+    "услов",
+    "откры",
+];
 const GREENFIELD_FILES: [&str; 3] = ["index.html", "style.css", "app.js"];
 const PACK_PATCH_CONTRACT_FILES: &str = "map path -> full new content (new file or full rewrite)";
 const PACK_PATCH_CONTRACT_EDITS: &str =
@@ -1648,6 +2009,34 @@ fn pack_create_regex() -> &'static Regex {
 
 fn pack_clamp_budget(value: i64) -> i64 {
     value.clamp(PACK_MIN_TOKEN_BUDGET, PACK_MAX_TOKEN_BUDGET)
+}
+
+fn lexical_tokenize(text: &str) -> Vec<String> {
+    text.to_lowercase()
+        .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .filter(|part| !part.is_empty())
+        .map(|part| part.to_string())
+        .collect()
+}
+
+fn is_lexical_stopword(token: &str) -> bool {
+    if LEXICAL_EN_STOPWORDS.contains(&token) || LEXICAL_RU_STOPWORDS.contains(&token) {
+        return true;
+    }
+    LEXICAL_RU_STOP_ROOTS
+        .iter()
+        .any(|root| token.starts_with(root))
+}
+
+fn lexical_terms(text: &str) -> Vec<String> {
+    lexical_tokenize(text)
+        .into_iter()
+        .filter(|term| term.chars().count() >= LEXICAL_MIN_TOKEN_LEN && !is_lexical_stopword(term))
+        .collect()
+}
+
+fn lexical_prefix(token: &str) -> String {
+    token.chars().take(LEXICAL_PREFIX_LEN).collect()
 }
 
 fn pack_clamp_timeout_ms(value: i64) -> i64 {
@@ -2087,12 +2476,7 @@ fn pack_package_script_checks(root: &Path) -> Vec<(String, String)> {
     out
 }
 
-fn build_pack_checks(
-    mode: &str,
-    file_paths: &[String],
-    root: &Path,
-    cfg: &PackVerifyConfig,
-) -> Vec<Value> {
+fn build_pack_checks(mode: &str, root: &Path, cfg: &PackVerifyConfig) -> Vec<Value> {
     if mode == "understand" {
         return Vec::new();
     }
@@ -2127,37 +2511,8 @@ fn build_pack_checks(
     }
 
     if cfg.run_detected {
-        for file in file_paths {
-            let lower = file.to_lowercase();
-            if [".js", ".cjs", ".mjs"]
-                .iter()
-                .any(|ext| lower.ends_with(ext))
-            {
-                push_pack_check(
-                    &mut out,
-                    &mut seen,
-                    format!("node-check-{file}"),
-                    json!(["node", "--check", file]),
-                    default_timeout,
-                );
-            } else if lower.ends_with(".php") {
-                push_pack_check(
-                    &mut out,
-                    &mut seen,
-                    format!("php-lint-{file}"),
-                    json!(["php", "-l", file]),
-                    default_timeout,
-                );
-            } else if lower.ends_with(".py") {
-                push_pack_check(
-                    &mut out,
-                    &mut seen,
-                    format!("python-compile-{file}"),
-                    json!(["python3", "-m", "py_compile", file]),
-                    default_timeout,
-                );
-            }
-        }
+        // Per-file syntax checks are NOT baked into the pack: verify_patch
+        // auto-detects them for the files a patch actually changes.
         for (name, command) in pack_package_script_checks(root) {
             push_pack_check(&mut out, &mut seen, name, json!(command), default_timeout);
         }
@@ -2212,6 +2567,110 @@ fn pack_snippets_by_file(context_result: Option<&Value>) -> HashMap<String, Stri
 
 fn pack_add_score(scores: &mut HashMap<String, i64>, path: &str, delta: i64) {
     *scores.entry(path.to_string()).or_insert(0) += delta;
+}
+
+/// Add BM25 lexical scores from task terms over eligible indexed file
+/// contents. Mirrors TS `addLexicalRanking`.
+fn pack_add_lexical_scores(
+    root: &Path,
+    rows: &[&FileRow],
+    task: &str,
+    scores: &mut HashMap<String, i64>,
+) {
+    let mut query_seen: HashSet<String> = HashSet::new();
+    let mut query: Vec<String> = Vec::new();
+    for term in lexical_terms(task) {
+        let prefix = lexical_prefix(&term);
+        if query_seen.insert(prefix.clone()) {
+            query.push(prefix);
+        }
+    }
+    if query.is_empty() {
+        return;
+    }
+
+    struct LexicalDoc {
+        tf: HashMap<String, i64>,
+        len: i64,
+    }
+    let mut docs: HashMap<String, LexicalDoc> = HashMap::new();
+    for row in rows {
+        let Some(abs) = pack_readable_existing_abs(root, &row.path, Some(row)) else {
+            continue;
+        };
+        let Ok(meta) = fs::metadata(&abs) else {
+            continue;
+        };
+        if meta.len() > PACK_MAX_RANK_FILE_BYTES {
+            continue;
+        }
+        let Ok(bytes) = fs::read(&abs) else {
+            continue;
+        };
+        let text = String::from_utf8_lossy(&bytes);
+        let terms = lexical_terms(&text);
+        if terms.is_empty() {
+            continue;
+        }
+        let mut tf: HashMap<String, i64> = HashMap::new();
+        for term in &terms {
+            *tf.entry(lexical_prefix(term)).or_insert(0) += 1;
+        }
+        docs.insert(
+            row.path.clone(),
+            LexicalDoc {
+                tf,
+                len: terms.len() as i64,
+            },
+        );
+    }
+    if docs.is_empty() {
+        return;
+    }
+
+    let n = docs.len() as f64;
+    let total_len: i64 = docs.values().map(|doc| doc.len).sum();
+    let avgdl = total_len as f64 / n;
+    let mut df: HashMap<&str, i64> = HashMap::new();
+    for q in &query {
+        let count = docs.values().filter(|doc| doc.tf.contains_key(q)).count() as i64;
+        df.insert(q.as_str(), count);
+    }
+
+    for (file_path, doc) in &docs {
+        let mut score = 0.0_f64;
+        for q in &query {
+            let dfq = df.get(q.as_str()).copied().unwrap_or(0) as f64;
+            if dfq == 0.0 {
+                continue;
+            }
+            let tf = doc.tf.get(q).copied().unwrap_or(0) as f64;
+            if tf == 0.0 {
+                continue;
+            }
+            let idf = (1.0 + (n - dfq + 0.5) / (dfq + 0.5)).ln();
+            let denom = tf
+                + LEXICAL_BM25_K1
+                    * (1.0 - LEXICAL_BM25_B + LEXICAL_BM25_B * doc.len as f64 / avgdl);
+            score += idf * (tf * (LEXICAL_BM25_K1 + 1.0)) / denom;
+        }
+        if score <= 0.0 {
+            continue;
+        }
+        let base = pack_basename_lower(file_path);
+        let stem = match base.rfind('.') {
+            Some(i) => base[..i].to_string(),
+            None => base.clone(),
+        };
+        let stem_spaced = stem.replace(['_', '.', '-'], " ");
+        for stem_term in lexical_terms(&stem_spaced) {
+            if query.contains(&lexical_prefix(&stem_term)) {
+                score += LEXICAL_STEM_BONUS;
+            }
+        }
+        let scaled = (score * LEXICAL_SCALE).round() as i64;
+        pack_add_score(scores, file_path, scaled);
+    }
 }
 
 fn pack_rank_candidates(
@@ -2276,13 +2735,15 @@ fn pack_rank_candidates(
         };
         if !base.is_empty() && task_lower.contains(&base) {
             pack_add_score(&mut scores, &entry.path, 500);
-        } else if stem.chars().count() > 1 && task_tokens.contains(stem.as_str()) {
+        } else if stem.chars().count() >= 4 && task_tokens.contains(stem.as_str()) {
             pack_add_score(&mut scores, &entry.path, 300);
         }
         if PACK_ENTRY_BASENAMES.contains(&base.as_str()) {
             pack_add_score(&mut scores, &entry.path, 20);
         }
     }
+
+    pack_add_lexical_scores(root, &eligible, task, &mut scores);
 
     if let Some(result) = context_result {
         let mut scored_sections: HashSet<(i64, String)> = HashSet::new();
@@ -2483,33 +2944,6 @@ impl PackFitContext<'_> {
     }
 }
 
-fn apply_pack_truncation(
-    ctx: &PackFitContext<'_>,
-    states: &mut [PackFileState],
-    idx: usize,
-    text: &str,
-) {
-    if ctx.estimate(states, idx, &pack_snippet_prefix(text, 0), true) > ctx.fit_limit {
-        states[idx].content.clear();
-        states[idx].truncated = true;
-        return;
-    }
-    let len = utf16_len(text);
-    let mut lo: usize = 0;
-    let mut hi: usize = len;
-    while lo < hi {
-        let mid = (lo + hi).div_ceil(2);
-        let snippet = pack_snippet_prefix(text, mid);
-        if ctx.estimate(states, idx, &snippet, true) <= ctx.fit_limit {
-            lo = mid;
-        } else {
-            hi = mid - 1;
-        }
-    }
-    states[idx].content = pack_snippet_prefix(text, lo);
-    states[idx].truncated = true;
-}
-
 fn fit_pack_content(
     ctx: &PackFitContext<'_>,
     states: &mut [PackFileState],
@@ -2525,36 +2959,92 @@ fn fit_pack_content(
         .map(|(i, s)| (s.path.clone(), i))
         .collect();
 
+    let mut ordered_idx: Vec<usize> = Vec::new();
+    let mut seen: HashSet<usize> = HashSet::new();
     for path in ranked_order {
-        let Some(&idx) = index_by_path.get(path) else {
-            continue;
-        };
-        if states[idx].status == "new" {
+        if let Some(&idx) = index_by_path.get(path) {
+            if seen.insert(idx) {
+                ordered_idx.push(idx);
+            }
+        }
+    }
+    for idx in 0..states.len() {
+        if seen.insert(idx) {
+            ordered_idx.push(idx);
+        }
+    }
+    let existing_ordered: Vec<usize> = ordered_idx
+        .into_iter()
+        .filter(|&idx| states[idx].status == "existing")
+        .collect();
+
+    // Phase 1: give top-ranked files their FULL content while staying within
+    // the reserved share of the budget, so lower-ranked files get snippets.
+    let reserve_limit = ((ctx.fit_limit as f64) * PACK_FULL_RESERVE_RATIO).floor() as i64;
+    let mut full: HashSet<usize> = HashSet::new();
+    for &idx in &existing_ordered {
+        if states[idx].full_content.is_empty() {
             continue;
         }
-        let full = states[idx].full_content.clone();
-        let desired = if ctx.mode == "understand" {
-            let snippet = states[idx].snippet_base.clone();
-            if snippet.is_empty() {
-                full.clone()
-            } else {
-                snippet
-            }
-        } else {
-            full.clone()
-        };
-        if ctx.mode == "understand" && desired != full {
-            if ctx.estimate(states, idx, &desired, true) <= ctx.fit_limit {
-                states[idx].content = desired;
-                states[idx].truncated = true;
-            } else {
-                apply_pack_truncation(ctx, states, idx, &desired);
-            }
-        } else if ctx.estimate(states, idx, &desired, false) <= ctx.fit_limit {
-            states[idx].content = desired;
+        let full_content = states[idx].full_content.clone();
+        let est = ctx.estimate(states, idx, &full_content, false);
+        if est <= ctx.fit_limit && est <= reserve_limit {
+            states[idx].content = full_content;
             states[idx].truncated = false;
+            full.insert(idx);
+        }
+    }
+
+    // Phase 2: compact head/outline snippets for every remaining existing
+    // file. Never leave a truncated file with empty content: fall back to a
+    // minimal (still meaningful) head snippet when the budget cannot hold more.
+    let remaining: Vec<usize> = existing_ordered
+        .iter()
+        .copied()
+        .filter(|idx| !full.contains(idx))
+        .collect();
+    let mut remaining_count = remaining.len();
+    for &idx in &remaining {
+        let desired: String = if ctx.mode == "understand" && !states[idx].snippet_base.is_empty() {
+            states[idx].snippet_base.clone()
         } else {
-            apply_pack_truncation(ctx, states, idx, &desired);
+            states[idx].full_content.clone()
+        };
+        remaining_count -= 1;
+        if desired.is_empty() {
+            continue;
+        }
+        let current = estimate_pack_tokens(&assemble_pack(ctx, states));
+        let available = ctx.fit_limit - current;
+        let share_tokens = if remaining_count > 0 {
+            available.max(0) as f64 / (remaining_count + 1) as f64
+        } else {
+            available.max(0) as f64
+        };
+        let share_chars = ((share_tokens * 4.0) / 1.15).floor() as usize;
+        let cap_chars = PACK_SNIPPET_MAX_CHARS.min(PACK_SNIPPET_MIN_CHARS.max(share_chars));
+        let desired_len = utf16_len(&desired);
+        let max_cut = desired_len.min(cap_chars);
+        let mut lo: usize = 0;
+        let mut hi: usize = max_cut;
+        while lo < hi {
+            let mid = (lo + hi).div_ceil(2);
+            let snippet = pack_snippet_prefix(&desired, mid);
+            if ctx.estimate(states, idx, &snippet, true) <= ctx.fit_limit {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        if lo > 0 {
+            states[idx].content = pack_snippet_prefix(&desired, lo);
+            states[idx].truncated = true;
+        } else {
+            // Even the smallest fitting prefix is impossible (budget below
+            // envelope): still emit a non-empty head; estimatedTokens reflects it.
+            states[idx].content =
+                pack_snippet_prefix(&desired, desired_len.min(PACK_SNIPPET_MIN_CHARS));
+            states[idx].truncated = true;
         }
     }
 
@@ -2681,9 +3171,7 @@ fn compute_task_pack_with(
         }
     }
 
-    let mut sorted_paths: Vec<String> = states.iter().map(|s| s.path.clone()).collect();
-    sorted_paths.sort();
-    let checks = build_pack_checks(mode, &sorted_paths, root_path, verify_cfg);
+    let checks = build_pack_checks(mode, root_path, verify_cfg);
 
     let base = pack_git_head(root_path);
     let mut sha_source: Vec<(String, String, String)> = states
@@ -3987,7 +4475,7 @@ mod tests {
         let data = TempDir::new("task-pack-data");
         let cfg = PackVerifyConfig::default();
         let task = "fix the bug in app.js where the answer is wrong";
-        let budget = pack_clamp_budget(PACK_DEFAULT_TOKEN_BUDGET);
+        let budget = pack_clamp_budget(PACK_EXISTING_REPO_TOKEN_BUDGET);
 
         let pack =
             compute_task_pack_with(&ctx, task, budget, None, &HashMap::new(), &cfg, data.path())
@@ -4019,7 +4507,7 @@ mod tests {
         assert!(base_ok, "unexpected base: {}", pack["base"]);
         assert_eq!(pack["maxAttempts"], 3);
         assert_eq!(pack["attempts"], 0);
-        assert_eq!(pack["tokenBudget"], 3000);
+        assert_eq!(pack["tokenBudget"], 16_000);
         assert_eq!(pack["patchContract"]["files"], PACK_PATCH_CONTRACT_FILES);
         assert_eq!(pack["patchContract"]["edits"], PACK_PATCH_CONTRACT_EDITS);
         assert!(pack["estimatedTokens"].as_i64().unwrap() > 0);
@@ -4034,14 +4522,9 @@ mod tests {
         );
         assert_eq!(files[0]["content"], app_source);
         assert!(files[0].get("truncated").is_none());
-        assert_eq!(
-            pack["checks"],
-            json!([{
-                "name": "node-check-app.js",
-                "command": ["node", "--check", "app.js"],
-                "timeoutMs": 60000
-            }])
-        );
+        // Per-file syntax checks are NOT baked into the pack: verify_patch
+        // auto-detects them for changed files only.
+        assert_eq!(pack["checks"], json!([]));
 
         // Persisted under <data_dir>/task_packs/<packId>.json, identical.
         let pack_file = data
@@ -4112,6 +4595,7 @@ mod tests {
         assert_eq!(pack_clamp_budget(999_999), 30_000);
         assert_eq!(pack_clamp_budget(1), 100);
         assert_eq!(pack_clamp_budget(PACK_DEFAULT_TOKEN_BUDGET), 3000);
+        assert_eq!(pack_clamp_budget(PACK_EXISTING_REPO_TOKEN_BUDGET), 16_000);
         assert_eq!(pack_clamp_budget(-5), 100);
 
         let low = compute_task_pack_with(
@@ -4127,6 +4611,7 @@ mod tests {
         assert_eq!(low["tokenBudget"], 100);
         let low_file = &low["files"][0];
         assert_eq!(low_file["truncated"], true);
+        assert!(!low_file["content"].as_str().unwrap().is_empty());
         assert!(low_file["content"].as_str().unwrap().len() < big_source.len());
         assert_eq!(
             low_file["sha256"],
@@ -4171,15 +4656,9 @@ mod tests {
             pack["allowedPaths"],
             json!(["app.js", "index.html", "style.css"])
         );
-        assert_eq!(
-            pack["checks"],
-            json!([{
-                "name": "node-check-app.js",
-                "command": ["node", "--check", "app.js"],
-                "timeoutMs": 60000
-            }])
-        );
+        assert_eq!(pack["checks"], json!([]));
         assert!(pack["estimatedTokens"].as_i64().unwrap() > 0);
+        assert_eq!(pack["tokenBudget"], 3000);
         let pack_id = pack["packId"].as_str().unwrap();
         let persisted: Value = serde_json::from_str(
             &fs::read_to_string(
@@ -4216,14 +4695,7 @@ mod tests {
             assert_eq!(file["status"], "new");
             assert_eq!(file["content"], "");
         }
-        assert_eq!(
-            hinted["checks"],
-            json!([{
-                "name": "node-check-script.js",
-                "command": ["node", "--check", "script.js"],
-                "timeoutMs": 60000
-            }])
-        );
+        assert_eq!(hinted["checks"], json!([]));
 
         let explicit = compute_task_pack_with(
             &ctx,
@@ -4240,14 +4712,7 @@ mod tests {
             json!([{"path": "lib/main.js", "status": "new", "content": ""}])
         );
         assert_eq!(explicit["allowedPaths"], json!(["lib/main.js"]));
-        assert_eq!(
-            explicit["checks"],
-            json!([{
-                "name": "node-check-lib/main.js",
-                "command": ["node", "--check", "lib/main.js"],
-                "timeoutMs": 60000
-            }])
-        );
+        assert_eq!(explicit["checks"], json!([]));
     }
 
     #[test]

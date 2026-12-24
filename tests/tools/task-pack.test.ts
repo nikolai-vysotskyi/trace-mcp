@@ -4,6 +4,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { TraceMcpConfig } from '../../src/config.js';
 import type { Store } from '../../src/db/store.js';
+import { IndexingPipeline } from '../../src/indexer/pipeline.js';
+import { LaravelPlugin } from '../../src/indexer/plugins/integration/framework/laravel/index.js';
+import { PhpLanguagePlugin } from '../../src/indexer/plugins/language/php/index.js';
+import { PluginRegistry } from '../../src/plugin-api/registry.js';
 import type { ServerContext } from '../../src/server/types.js';
 import { getTaskPack, normalizePackRelPath } from '../../src/tools/navigation/task-pack.js';
 import { registerTaskContextTools } from '../../src/tools/register/navigation/task-context-tools.js';
@@ -12,6 +16,7 @@ import { sha256Hex } from '../../src/tools/verification/patch-plan.js';
 import { verifyPatch } from '../../src/tools/verification/verify-patch.js';
 import {
   createTestStore,
+  createTmpDir,
   createTmpFixture,
   removeTmpDir,
   writeFixtureFile,
@@ -79,7 +84,7 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
       files: 'map path -> full new content (new file or full rewrite)',
       edits: 'array of {file, old, new} exact unique string replacements',
     });
-    expect(pack.tokenBudget).toBe(3000);
+    expect(pack.tokenBudget).toBe(16_000);
     expect(pack.estimatedTokens).toBeGreaterThan(0);
     expect(pack.attempts).toBe(0);
 
@@ -94,10 +99,9 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
     expect(app.content).toBe(appSource);
     expect(app.truncated).toBeUndefined();
 
-    // Computed checks include the JS syntax check, sorted by name.
-    expect(pack.checks).toEqual([
-      { name: 'node-check-app.js', command: ['node', '--check', 'app.js'], timeoutMs: 60000 },
-    ]);
+    // Per-file syntax checks are NOT baked into the pack: verify_patch
+    // auto-detects them for changed files only.
+    expect(pack.checks).toEqual([]);
 
     // Persisted under task_packs/<packId>.json and readable back identically.
     const packFile = path.join(TASK_PACKS_DIR, `${pack.packId}.json`);
@@ -142,7 +146,7 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
     // Line-aligned prefix.
     expect(bigSource.startsWith(big.content)).toBe(true);
 
-    // Out-of-range budgets are clamped to [100, 30000]; default is 3000.
+    // Out-of-range budgets are clamped to [100, 30000].
     const clampedHigh = await getTaskPack(store, root, {
       task: 'fix the bug in big.js',
       tokenBudget: 999_999,
@@ -153,10 +157,11 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
       tokenBudget: 1,
     });
     expect(clampedLow.tokenBudget).toBe(100);
-    // The fixed envelope alone exceeds a 100-token budget; content is dropped
-    // to the smallest truncated snippet and the estimate still reflects it.
+    // The fixed envelope alone exceeds a 100-token budget; a truncated file
+    // still gets a minimal non-empty head snippet and the estimate reflects it.
     const lowFile = clampedLow.files.find((f) => f.path === 'big.js')!;
     expect(lowFile.truncated).toBe(true);
+    expect(lowFile.content.length).toBeGreaterThan(0);
     expect(lowFile.content.length).toBeLessThan(bigSource.length);
   });
 
@@ -169,6 +174,7 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
     });
 
     expect(pack.mode).toBe('create');
+    expect(pack.tokenBudget).toBe(3000);
     expect(pack.base).toBeNull();
     expect(pack.files).toEqual([
       { path: 'app.js', status: 'new', content: '' },
@@ -176,9 +182,9 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
       { path: 'style.css', status: 'new', content: '' },
     ]);
     expect(pack.allowedPaths).toEqual(['app.js', 'index.html', 'style.css']);
-    expect(pack.checks).toEqual([
-      { name: 'node-check-app.js', command: ['node', '--check', 'app.js'], timeoutMs: 60000 },
-    ]);
+    // Greenfield stays on the small default and defers syntax checks to
+    // verify_patch (new files still get node --check for changed files).
+    expect(pack.checks).toEqual([]);
     expect(pack.estimatedTokens).toBeGreaterThan(0);
     expect(readPack(pack.packId)).toEqual(pack);
   });
@@ -193,9 +199,7 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
     expect(mentioned.mode).toBe('create');
     expect(mentioned.files.map((f) => f.path)).toEqual(['about.html', 'script.js']);
     expect(mentioned.files.every((f) => f.status === 'new' && f.content === '')).toBe(true);
-    expect(mentioned.checks).toEqual([
-      { name: 'node-check-script.js', command: ['node', '--check', 'script.js'], timeoutMs: 60000 },
-    ]);
+    expect(mentioned.checks).toEqual([]);
 
     const explicit = await getTaskPack(store, root, {
       task: 'create a greenfield page about.html',
@@ -203,13 +207,7 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
     });
     expect(explicit.files).toEqual([{ path: 'lib/main.js', status: 'new', content: '' }]);
     expect(explicit.allowedPaths).toEqual(['lib/main.js']);
-    expect(explicit.checks).toEqual([
-      {
-        name: 'node-check-lib/main.js',
-        command: ['node', '--check', 'lib/main.js'],
-        timeoutMs: 60000,
-      },
-    ]);
+    expect(explicit.checks).toEqual([]);
   });
 
   it('returns relevant snippets and no checks in understand mode', async () => {
@@ -312,7 +310,9 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
 
     const pack = await getTaskPack(store, root, { task: 'fix the bug in app.js' });
     expect(pack.mode).toBe('edit');
-    expect(pack.checks.length).toBeGreaterThan(0);
+    // Pack carries only configured/package-script checks; verify_patch
+    // auto-detects the syntax check for the changed app.js file.
+    expect(pack.checks).toEqual([]);
 
     const result = await verifyPatch(
       {
@@ -374,9 +374,7 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
     });
     expect(explicit.files.map((f) => f.path)).toEqual(['app.js']);
     expect(explicit.allowedPaths).toEqual(['app.js']);
-    expect(explicit.checks).toEqual([
-      { name: 'node-check-app.js', command: ['node', '--check', 'app.js'], timeoutMs: 60000 },
-    ]);
+    expect(explicit.checks).toEqual([]);
     const rendered = JSON.stringify(explicit);
     for (const secret of [
       'super-secret-env',
@@ -494,5 +492,123 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
     expect(pack.packId).toMatch(/^[0-9a-f]{16}$/);
     expect(Object.keys(pack)).toContain('base');
     expect(pack._hints).toBeUndefined();
+
+    // Without an explicit token_budget the producer picks the mode-aware
+    // default: greenfield keeps 3000.
+    const defaultCreate = await handler!({
+      task: 'create a greenfield landing page',
+      mode: 'pack',
+    });
+    expect(
+      (JSON.parse(defaultCreate.content[0]!.text) as Record<string, unknown>).tokenBudget,
+    ).toBe(3000);
+  });
+
+  it('raises the default pack budget for existing repos and returns full key files', async () => {
+    const source = 'export function isPaid(user) {\n  return Boolean(user.plan);\n}\n';
+    const root = tmpFixture({ 'src/access.ts': source });
+    const store = createTestStore();
+    store.insertFile('src/access.ts', 'typescript', 'h-access', source.length);
+    const pack = await getTaskPack(store, root, { task: 'how does the paid access check work' });
+    expect(pack.mode).toBe('understand');
+    expect(pack.tokenBudget).toBe(16_000);
+    expect(pack.estimatedTokens).toBeLessThanOrEqual(16_000);
+    const file = pack.files.find((f) => f.path === 'src/access.ts')!;
+    expect(file.content).toBe(source);
+    expect(file.truncated).toBeUndefined();
+  });
+
+  it('reproduces Scenario C p1/p2: key Laravel files get full content and rest stay non-empty', async () => {
+    const fixtureRoot = createTmpDir('trace-pack-lead-gate-');
+    dirs.push(fixtureRoot);
+    fs.cpSync(path.resolve(__dirname, '../../rust/fixtures/lead-gate'), fixtureRoot, {
+      recursive: true,
+    });
+    const controllerPath = path.join(fixtureRoot, 'app/Http/Controllers/LeadController.php');
+    const originalController = fs.readFileSync(controllerPath, 'utf8');
+    const padding = Array.from(
+      { length: 260 },
+      (_, i) => `    // legacy padding note ${i}: keep this handler readable for maintainers`,
+    ).join('\n');
+    const controllerSource = originalController.replace(/\n}\s*$/, `\n${padding}\n}\n`);
+    fs.writeFileSync(controllerPath, controllerSource);
+    const gateTestRel = 'tests/Feature/LeadContactGateTest.php';
+    const gateTestSource = fs.readFileSync(path.join(fixtureRoot, gateTestRel), 'utf8');
+    // Extra lower-ranked files make the pack allocate compact snippets after
+    // the top-ranked full files.
+    for (let i = 0; i < 10; i++) {
+      const rel = `app/Models/PaddingModel${i}.php`;
+      const lines = Array.from(
+        { length: 45 },
+        (_, n) => `        // maintainer note ${n}: neutral padding for the model class`,
+      ).join('\n');
+      writeFixtureFile(
+        fixtureRoot,
+        rel,
+        `<?php\n\nnamespace App\\Models;\n\n// subscription access_reason vip admin note\nclass PaddingModel${i}\n{\n${lines}\n}\n`,
+      );
+    }
+
+    const store = createTestStore();
+    const registry = new PluginRegistry();
+    registry.registerLanguagePlugin(new PhpLanguagePlugin());
+    registry.registerFrameworkPlugin(new LaravelPlugin());
+    const config: TraceMcpConfig = {
+      root: fixtureRoot,
+      include: ['app/**/*.php', 'routes/**/*.php', 'tests/**/*.php'],
+      exclude: ['vendor/**', 'node_modules/**'],
+      plugins: [],
+    };
+    await new IndexingPipeline(store, registry, config, fixtureRoot).indexAll();
+
+    const p1 =
+      'В Laravel-бэкенде мероприятия собирают лиды, но доступ организатора к контактам лида ' +
+      'ограничен. Объясни, где и как реализован этот гейт доступа: укажи конкретные файлы, ' +
+      'классы и методы, условия, при которых доступ открывается, и какие именно поля ответа ' +
+      'API маскируются без доступа. Отметь, в каких методах контроллера и на каких маршрутах ' +
+      'применяется эта проверка. Ничего не меняй в коде.';
+    const p2 =
+      'Расширь гейт доступа к контактам лидов в бэкенде: доступ должен открываться также ' +
+      'администраторам (role=admin), а в ответе GET /api/my/leads добавь поле access_reason ' +
+      'со значениями subscription, vip, admin или none. Обнови или добавь feature-тест в ' +
+      'tests/Feature/LeadContactGateTest.php на администратора. Проверь синтаксис изменённых ' +
+      'PHP-файлов через php -l (не запускай phpunit и не трогай БД).';
+
+    const p1Pack = await getTaskPack(store, fixtureRoot, {
+      task: p1,
+      verifyConfig: { checks: [] },
+    });
+    expect(p1Pack.mode).toBe('understand');
+    expect(p1Pack.tokenBudget).toBe(16_000);
+    expect(p1Pack.estimatedTokens).toBeLessThanOrEqual(16_000);
+    const p1Controller = p1Pack.files.find(
+      (f) => f.path === 'app/Http/Controllers/LeadController.php',
+    );
+    expect(p1Controller?.content).toBe(controllerSource);
+    expect(p1Controller?.truncated).toBeUndefined();
+    expect(p1Pack.allowedPaths.length).toBeLessThanOrEqual(20);
+
+    const p2Pack = await getTaskPack(store, fixtureRoot, {
+      task: p2,
+      verifyConfig: { checks: [] },
+    });
+    expect(p2Pack.mode).toBe('edit');
+    expect(p2Pack.tokenBudget).toBe(16_000);
+    expect(p2Pack.estimatedTokens).toBeLessThanOrEqual(16_000);
+    expect(p2Pack.checks).toEqual([]);
+    const p2Controller = p2Pack.files.find(
+      (f) => f.path === 'app/Http/Controllers/LeadController.php',
+    );
+    expect(p2Controller?.content).toBe(controllerSource);
+    expect(p2Controller?.truncated).toBeUndefined();
+    const p2Test = p2Pack.files.find((f) => f.path === gateTestRel);
+    expect(p2Test?.content).toBe(gateTestSource);
+    expect(p2Test?.truncated).toBeUndefined();
+    // Every truncated existing entry still carries a meaningful snippet.
+    const truncated = p2Pack.files.filter((f) => f.status === 'existing' && f.truncated);
+    expect(truncated.length).toBeGreaterThan(0);
+    for (const file of truncated) {
+      expect(file.content.length).toBeGreaterThan(0);
+    }
   });
 });

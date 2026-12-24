@@ -118,7 +118,7 @@ fn pack_mode_returns_deterministic_persisted_pack() {
     assert!(base_ok, "unexpected base: {}", pack["base"]);
     assert_eq!(pack["maxAttempts"], 3);
     assert_eq!(pack["attempts"], 0);
-    assert_eq!(pack["tokenBudget"], 3000);
+    assert_eq!(pack["tokenBudget"], 16_000);
     assert_eq!(
         pack["patchContract"]["files"],
         "map path -> full new content (new file or full rewrite)"
@@ -156,14 +156,9 @@ fn pack_mode_returns_deterministic_persisted_pack() {
     let mut sorted_checks = check_names.clone();
     sorted_checks.sort();
     assert_eq!(check_names, sorted_checks, "checks must be sorted by name");
-    let app_check = pack["checks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["name"] == "node-check-app.js")
-        .expect("node check for app.js");
-    assert_eq!(app_check["command"], json!(["node", "--check", "app.js"]));
-    assert_eq!(app_check["timeoutMs"], 60000);
+    // Per-file syntax checks are NOT baked into the pack: verify_patch
+    // auto-detects them for changed files only.
+    assert_eq!(pack["checks"], json!([]));
 
     // Persisted under <data_dir>/task_packs/<packId>.json and identical.
     let persisted: Value =
@@ -211,15 +206,9 @@ fn pack_mode_greenfield_explicit_understand_clamps_and_validation() {
         pack["allowedPaths"],
         json!(["app.js", "index.html", "style.css"])
     );
-    assert_eq!(
-        pack["checks"],
-        json!([{
-            "name": "node-check-app.js",
-            "command": ["node", "--check", "app.js"],
-            "timeoutMs": 60000
-        }])
-    );
+    assert_eq!(pack["checks"], json!([]));
     assert!(pack["estimatedTokens"].as_i64().unwrap() > 0);
+    assert_eq!(pack["tokenBudget"], 3000);
 
     // Explicit files override task-derived names.
     let explicit = server
@@ -237,14 +226,7 @@ fn pack_mode_greenfield_explicit_understand_clamps_and_validation() {
         json!([{"path": "lib/main.js", "status": "new", "content": ""}])
     );
     assert_eq!(explicit["allowedPaths"], json!(["lib/main.js"]));
-    assert_eq!(
-        explicit["checks"],
-        json!([{
-            "name": "node-check-lib/main.js",
-            "command": ["node", "--check", "lib/main.js"],
-            "timeoutMs": 60000
-        }])
-    );
+    assert_eq!(explicit["checks"], json!([]));
 
     // Token budget is clamped to the pack range [100, 30000] (server schema
     // allows up to 100000); below the schema minimum is rejected.
@@ -463,10 +445,9 @@ fn pack_round_trips_with_verify_patch() {
         )
         .unwrap();
     assert_eq!(pack["mode"], "edit");
-    assert!(
-        !pack["checks"].as_array().unwrap().is_empty(),
-        "pack should carry detected checks: {pack}"
-    );
+    // Pack carries only configured/package-script checks; verify_patch
+    // auto-detects the syntax check for the changed app.js file.
+    assert_eq!(pack["checks"], json!([]));
     let pack_id = pack["packId"].as_str().unwrap();
 
     let result = server
@@ -497,4 +478,105 @@ fn pack_round_trips_with_verify_patch() {
     let persisted: Value =
         serde_json::from_str(&std::fs::read_to_string(home.pack_file(pack_id)).unwrap()).unwrap();
     assert_eq!(persisted["attempts"], 1);
+}
+
+#[test]
+fn pack_scenario_c_keeps_key_laravel_files_full_and_snippets_non_empty() {
+    let _home = IsolatedHome::new("task-pack-it-home-5");
+    let tmp = TempDir::from_fixture("task-pack-lead-gate", "lead-gate");
+
+    let controller_rel = "app/Http/Controllers/LeadController.php";
+    let controller_path = tmp.path().join(controller_rel);
+    let original = std::fs::read_to_string(&controller_path).unwrap();
+    let padding = (0..260)
+        .map(|i| {
+            format!("    // legacy padding note {i}: keep this handler readable for maintainers")
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let trimmed = original.trim_end();
+    let insert_at = trimmed.rfind('}').expect("class closing brace");
+    let controller_source = format!("{}{}\n}}\n", &trimmed[..insert_at], padding);
+    write_file(tmp.path(), controller_rel, &controller_source);
+
+    let gate_test_rel = "tests/Feature/LeadContactGateTest.php";
+    let gate_test_source = std::fs::read_to_string(tmp.path().join(gate_test_rel)).unwrap();
+
+    for i in 0..10 {
+        let lines = (0..45)
+            .map(|n| format!("        // maintainer note {n}: neutral padding for the model class"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let rel = format!("app/Models/PaddingModel{i}.php");
+        let content = format!(
+            "<?php\n\nnamespace App\\Models;\n\n// subscription access_reason vip admin note\nclass PaddingModel{i}\n{{\n{lines}\n}}\n"
+        );
+        write_file(tmp.path(), &rel, &content);
+    }
+
+    let options = IndexOptions::new(tmp.path(), tmp.db_path());
+    let report = index_repository(&options).unwrap();
+    assert_eq!(report.files_failed, 0, "errors: {:?}", report.errors);
+    let server = full_server(&tmp);
+
+    let p1 = "В Laravel-бэкенде мероприятия собирают лиды, но доступ организатора к контактам \
+              лида ограничен. Объясни, где и как реализован этот гейт доступа: укажи конкретные \
+              файлы, классы и методы, условия, при которых доступ открывается, и какие именно \
+              поля ответа API маскируются без доступа. Отметь, в каких методах контроллера и на \
+              каких маршрутах применяется эта проверка. Ничего не меняй в коде.";
+    let p1_pack = server
+        .call_tool("get_task_context", json!({ "task": p1, "mode": "pack" }))
+        .unwrap();
+    assert_eq!(p1_pack["mode"], "understand");
+    assert_eq!(p1_pack["tokenBudget"], 16_000);
+    assert!(p1_pack["estimatedTokens"].as_i64().unwrap() <= 16_000);
+    assert!(p1_pack["allowedPaths"].as_array().unwrap().len() <= 20);
+    let p1_files = p1_pack["files"].as_array().unwrap();
+    let p1_controller = p1_files
+        .iter()
+        .find(|f| f["path"] == controller_rel)
+        .expect("LeadController in p1 pack");
+    assert_eq!(p1_controller["content"], controller_source);
+    assert!(p1_controller.get("truncated").is_none());
+
+    let p2 = "Расширь гейт доступа к контактам лидов в бэкенде: доступ должен открываться также \
+              администраторам (role=admin), а в ответе GET /api/my/leads добавь поле \
+              access_reason со значениями subscription, vip, admin или none. Обнови или \
+              добавь feature-тест в tests/Feature/LeadContactGateTest.php на администратора. \
+              Проверь синтаксис изменённых PHP-файлов через php -l (не запускай phpunit и не \
+              трогай БД).";
+    let p2_pack = server
+        .call_tool("get_task_context", json!({ "task": p2, "mode": "pack" }))
+        .unwrap();
+    assert_eq!(p2_pack["mode"], "edit");
+    assert_eq!(p2_pack["tokenBudget"], 16_000);
+    assert!(p2_pack["estimatedTokens"].as_i64().unwrap() <= 16_000);
+    assert_eq!(p2_pack["checks"], json!([]));
+    let p2_files = p2_pack["files"].as_array().unwrap();
+    let p2_controller = p2_files
+        .iter()
+        .find(|f| f["path"] == controller_rel)
+        .expect("LeadController in p2 pack");
+    assert_eq!(p2_controller["content"], controller_source);
+    assert!(p2_controller.get("truncated").is_none());
+    let p2_test = p2_files
+        .iter()
+        .find(|f| f["path"] == gate_test_rel)
+        .expect("LeadContactGateTest in p2 pack");
+    assert_eq!(p2_test["content"], gate_test_source);
+    assert!(p2_test.get("truncated").is_none());
+    let truncated: Vec<&Value> = p2_files
+        .iter()
+        .filter(|f| f["status"] == "existing" && f["truncated"] == true)
+        .collect();
+    assert!(
+        !truncated.is_empty(),
+        "expected compact snippets for lower-ranked files: {p2_pack}"
+    );
+    for file in truncated {
+        assert!(
+            !file["content"].as_str().unwrap().is_empty(),
+            "truncated entry must carry a snippet: {file}"
+        );
+    }
 }
