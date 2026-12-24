@@ -10,7 +10,13 @@ import {
   verifyLogPath,
   writePack,
 } from '../../src/tools/verification/pack-store.js';
-import { clampTimeoutMs, compactFailure, runCheck } from '../../src/tools/verification/checks.js';
+import {
+  clampTimeoutMs,
+  compactFailure,
+  detectSyntaxChecks,
+  resolvePhpInterpreter,
+  runCheck,
+} from '../../src/tools/verification/checks.js';
 import { createIsolatedCopy } from '../../src/tools/verification/isolated-copy.js';
 import {
   normalizeRelPath,
@@ -50,14 +56,16 @@ function newPackId(): string {
 
 interface PackOptions {
   files: Array<{ path: string; status?: string; content?: string }>;
-  checks?: Array<{ name: string; command: string[]; timeoutMs?: number }>;
+  checks?: Array<{ name: string; command: string | string[]; timeoutMs?: number }>;
   maxAttempts?: number;
   attempts?: number;
   failedAttempts?: number;
+  mode?: string;
+  root?: string;
 }
 
 function writeTestPack(opts: PackOptions, packId = newPackId()): string {
-  const root = dirs[dirs.length - 1];
+  const root = opts.root ?? dirs[dirs.length - 1];
   const files = opts.files.map((f) => {
     const status = f.status ?? 'existing';
     if (status === 'new') {
@@ -69,7 +77,7 @@ function writeTestPack(opts: PackOptions, packId = newPackId()): string {
   writePack(packId, {
     packId,
     task: 'test task',
-    mode: 'edit',
+    mode: opts.mode ?? 'edit',
     root,
     base: null,
     files,
@@ -627,6 +635,336 @@ describe('verify_patch — isolated verification and apply_on_pass', () => {
     expect(result.applied).toBe(false);
     expect(result.error).toContain('path escapes project root: linked.js');
     expect(fs.readFileSync(path.join(outside, 'real.js'), 'utf8')).toBe(APP_SOURCE);
+  });
+
+  it('requires all new files in a create-mode patch before checks and attempts', async () => {
+    const root = tmp();
+    const packId = writeTestPack({
+      mode: 'create',
+      files: [
+        { path: 'app.js', status: 'new' },
+        { path: 'index.html', status: 'new' },
+        { path: 'style.css', status: 'new' },
+      ],
+      checks: [
+        {
+          name: 'node-check-app.js',
+          command: ['node', '--check', 'app.js'],
+          timeoutMs: 30000,
+        },
+      ],
+    });
+    const deps = { projectRoot: root, config: { verify: { checks: [] } } };
+
+    const partial = await verifyPatch(
+      { packId, patch: { files: { 'index.html': '<!doctype html>\n<html></html>\n' } } },
+      deps,
+    );
+    expect(partial.ok).toBe(false);
+    expect(partial.applied).toBe(false);
+    expect(partial.next).toBe('fix');
+    expect(partial.error).toBe('missing new files: app.js, style.css');
+    expect(partial.missingFiles).toEqual(['app.js', 'style.css']);
+    expect(partial.attempt).toBe(0);
+    expect(partial.checks).toBeUndefined();
+    expect(fs.existsSync(verifyLogPath(packId, 1))).toBe(false);
+    expect(fs.existsSync(path.join(root, 'index.html'))).toBe(false);
+    expect((readPack(packId) as Record<string, unknown>).attempts).toBe(0);
+
+    const full = await verifyPatch(
+      {
+        packId,
+        patch: {
+          files: {
+            'app.js': 'console.log(1);\n',
+            'index.html': '<!doctype html>\n<html></html>\n',
+            'style.css': 'body { margin: 0; }\n',
+          },
+        },
+        applyOnPass: true,
+      },
+      deps,
+    );
+    expect(full.ok).toBe(true);
+    expect(full.applied).toBe(true);
+    expect(full.next).toBe('done');
+    expect(full.attempt).toBe(1);
+    expect(full.changedFiles).toEqual(['app.js', 'index.html', 'style.css']);
+    expect(full.checks?.map((c) => c.name)).toEqual(['node-check-app.js']);
+    expect(fs.readFileSync(path.join(root, 'app.js'), 'utf8')).toBe('console.log(1);\n');
+    expect(fs.readFileSync(path.join(root, 'style.css'), 'utf8')).toBe('body { margin: 0; }\n');
+  });
+
+  it('filters php-lint checks to changed files and keeps configured checks', async () => {
+    if (process.platform === 'win32') return;
+    const root = tmp();
+    const phpFiles = Array.from({ length: 12 }, (_, i) => `lint${i + 1}.php`);
+    for (const file of phpFiles) writeFile(root, file, '<?php echo 1;\n');
+
+    const binDir = tmp('trace-fake-php-bin-');
+    const logPath = path.join(binDir, 'php.log');
+    const fakePhp = path.join(binDir, 'php');
+    fs.writeFileSync(
+      fakePhp,
+      `#!/bin/sh\nprintf '%s\\n' "$*" >> "${logPath}"\nif [ "$1" = "-l" ]; then exit 0; fi\nexit 0\n`,
+      'utf8',
+    );
+    fs.chmodSync(fakePhp, 0o755);
+
+    const packId = writeTestPack({
+      root,
+      files: phpFiles.map((path) => ({ path })),
+      checks: [
+        ...phpFiles.map((file) => ({
+          name: `php-lint-${file}`,
+          command: ['php', '-l', file],
+          timeoutMs: 10000,
+        })),
+        { name: 'configured-check', command: 'true', timeoutMs: 10000 },
+      ],
+    });
+
+    const oldPath = process.env.PATH;
+    const oldLog = process.env.TRACE_FAKE_PHP_LOG;
+    process.env.PATH = `${binDir}${path.delimiter}${oldPath ?? ''}`;
+    process.env.TRACE_FAKE_PHP_LOG = logPath;
+    try {
+      const result = await verifyPatch(
+        {
+          packId,
+          patch: {
+            files: {
+              'lint1.php': '<?php echo 2;\n',
+              'lint2.php': '<?php echo 3;\n',
+            },
+          },
+          applyOnPass: false,
+        },
+        { projectRoot: root, config: { verify: { checks: [] } } },
+      );
+      expect(result.ok).toBe(true);
+      expect(result.checks?.map((c) => c.name)).toEqual([
+        'php-lint-lint1.php',
+        'php-lint-lint2.php',
+        'configured-check',
+      ]);
+      expect(result.attempt).toBe(1);
+      const invocations = fs
+        .readFileSync(logPath, 'utf8')
+        .trim()
+        .split('\n')
+        .filter((line) => line.startsWith('-l '));
+      expect(invocations).toEqual(['-l lint1.php', '-l lint2.php']);
+    } finally {
+      if (oldPath === undefined) delete process.env.PATH;
+      else process.env.PATH = oldPath;
+      if (oldLog === undefined) delete process.env.TRACE_FAKE_PHP_LOG;
+      else process.env.TRACE_FAKE_PHP_LOG = oldLog;
+    }
+  });
+
+  it('probes the PHP runtime once for multiple changed PHP auto checks', async () => {
+    if (process.platform === 'win32') return;
+    const root = tmp();
+    writeFile(root, 'composer.json', JSON.stringify({ require: { php: '^8.0' } }));
+    writeFile(root, 'one.php', '<?php echo 1;\n');
+    writeFile(root, 'two.php', '<?php echo 1;\n');
+    const fakeHome = tmp('trace-fake-php-home-');
+    const binDir = tmp('trace-fake-php-cache-');
+    const logPath = path.join(binDir, 'php.log');
+    const fakePhp = path.join(binDir, 'php');
+    fs.writeFileSync(
+      fakePhp,
+      `#!/bin/sh\nprintf '%s\\n' "$*" >> "${logPath}"\nif [ "$1" = "-r" ]; then printf '8.2.0'; exit 0; fi\nexit 0\n`,
+      'utf8',
+    );
+    fs.chmodSync(fakePhp, 0o755);
+    const packId = writeTestPack({
+      root,
+      files: [{ path: 'one.php' }, { path: 'two.php' }],
+      checks: [
+        { name: 'php-lint-one.php', command: ['php', '-l', 'one.php'], timeoutMs: 10000 },
+        { name: 'php-lint-two.php', command: ['php', '-l', 'two.php'], timeoutMs: 10000 },
+      ],
+    });
+
+    const oldPath = process.env.PATH;
+    const oldHome = process.env.HOME;
+    process.env.PATH = `${binDir}${path.delimiter}${oldPath ?? ''}`;
+    process.env.HOME = fakeHome;
+    try {
+      const result = await verifyPatch(
+        {
+          packId,
+          patch: {
+            files: {
+              'one.php': '<?php echo 2;\n',
+              'two.php': '<?php echo 3;\n',
+            },
+          },
+          applyOnPass: false,
+        },
+        { projectRoot: root, config: { verify: { checks: [] } } },
+      );
+      expect(result.ok).toBe(true);
+      expect(result.checks?.map((c) => c.name)).toEqual(['php-lint-one.php', 'php-lint-two.php']);
+      const lines = fs.readFileSync(logPath, 'utf8').trim().split('\n');
+      expect(lines.filter((line) => line.startsWith('-r '))).toEqual(['-r echo PHP_VERSION;']);
+      expect(lines.filter((line) => line.startsWith('-l '))).toEqual(['-l one.php', '-l two.php']);
+    } finally {
+      if (oldPath === undefined) delete process.env.PATH;
+      else process.env.PATH = oldPath;
+      if (oldHome === undefined) delete process.env.HOME;
+      else process.env.HOME = oldHome;
+    }
+  });
+
+  it('adds changed-file syntax checks alongside non-empty pack checks', async () => {
+    if (process.platform === 'win32') return;
+    const root = tmp();
+    writeFile(root, 'composer.json', JSON.stringify({ require: { php: '^8.0' } }));
+    writeFile(root, 'app.js', APP_SOURCE);
+    writeFile(root, 'one.php', '<?php echo 1;\n');
+    const fakeHome = tmp('trace-fake-php-home-');
+    const binDir = tmp('trace-fake-php-pack-');
+    const fakePhp = path.join(binDir, 'php');
+    fs.writeFileSync(
+      fakePhp,
+      `#!/bin/sh\nif [ "$1" = "-r" ]; then printf '8.2.0'; exit 0; fi\nexit 0\n`,
+      'utf8',
+    );
+    fs.chmodSync(fakePhp, 0o755);
+    const packId = writeTestPack({
+      root,
+      files: [{ path: 'app.js' }, { path: 'one.php' }],
+      checks: [{ name: 'configured-check', command: 'true', timeoutMs: 10000 }],
+    });
+
+    const oldPath = process.env.PATH;
+    const oldHome = process.env.HOME;
+    process.env.PATH = `${binDir}${path.delimiter}${oldPath ?? ''}`;
+    process.env.HOME = fakeHome;
+    try {
+      const result = await verifyPatch(
+        {
+          packId,
+          patch: {
+            files: {
+              'app.js': 'console.log(2);\n',
+              'one.php': '<?php echo 2;\n',
+            },
+          },
+          applyOnPass: false,
+        },
+        { projectRoot: root, config: { verify: { checks: [] } } },
+      );
+      expect(result.ok).toBe(true);
+      expect(result.checks?.map((c) => c.name)).toEqual([
+        'configured-check',
+        'node-check-app.js',
+        'php-lint-one.php',
+      ]);
+    } finally {
+      if (oldPath === undefined) delete process.env.PATH;
+      else process.env.PATH = oldPath;
+      if (oldHome === undefined) delete process.env.HOME;
+      else process.env.HOME = oldHome;
+    }
+  });
+
+  it('resolves a newer Herd php for PHP projects and falls back to PATH php', () => {
+    if (process.platform === 'win32') return;
+    const root = tmp();
+    writeFile(root, 'composer.json', JSON.stringify({ require: { php: '^8.0' } }));
+    const fakeHome = tmp('trace-fake-home-');
+    const herdPhp = path.join(fakeHome, 'Library', 'Application Support', 'Herd', 'bin', 'php');
+    const binDir = tmp('trace-fake-php-path-');
+    const pathPhp = path.join(binDir, 'php');
+    const writeFake = (file: string, version: string): void => {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(
+        file,
+        `#!/bin/sh\nif [ "$1" = "-r" ]; then printf '%s' '${version}'; exit 0; fi\nif [ "$1" = "-v" ]; then echo 'PHP ${version}'; exit 0; fi\nexit 0\n`,
+        'utf8',
+      );
+      fs.chmodSync(file, 0o755);
+    };
+    writeFake(herdPhp, '8.2.15');
+    writeFake(pathPhp, '7.4.33');
+
+    const oldPath = process.env.PATH;
+    const oldHome = process.env.HOME;
+    process.env.PATH = `${binDir}${path.delimiter}${oldPath ?? ''}`;
+    process.env.HOME = fakeHome;
+    try {
+      expect(resolvePhpInterpreter(root)).toBe(herdPhp);
+      expect(detectSyntaxChecks(['lint1.php'], root)[0]?.command).toEqual([
+        herdPhp,
+        '-l',
+        'lint1.php',
+      ]);
+
+      // A newer PATH php wins over the older Herd runtime.
+      writeFake(pathPhp, '8.4.0');
+      expect(resolvePhpInterpreter(root)).toBe('php');
+
+      // Non-PHP projects always use PATH php (deterministic fake php tests).
+      const plain = tmp();
+      expect(resolvePhpInterpreter(plain)).toBe('php');
+    } finally {
+      if (oldPath === undefined) delete process.env.PATH;
+      else process.env.PATH = oldPath;
+      if (oldHome === undefined) delete process.env.HOME;
+      else process.env.HOME = oldHome;
+    }
+  });
+
+  it('keeps configured/custom checks (even auto-like names) when filtering syntax checks', async () => {
+    const root = tmp();
+    writeFile(root, 'app.js', APP_SOURCE);
+    writeFile(root, 'style.css', 'body {}\n');
+    const packId = writeTestPack({
+      files: [{ path: 'app.js' }, { path: 'style.css' }],
+      checks: [
+        { name: 'node-check-app.js', command: 'node -e "process.exit(0)"', timeoutMs: 10000 },
+        { name: 'custom-check', command: 'true', timeoutMs: 10000 },
+      ],
+    });
+    const result = await verifyPatch(
+      { packId, patch: { files: { 'style.css': 'body { margin: 0; }\n' } } },
+      { projectRoot: root, config: { verify: { checks: [] } } },
+    );
+    expect(result.ok).toBe(true);
+    expect(result.changedFiles).toEqual(['style.css']);
+    expect(result.checks?.map((c) => c.name)).toEqual(['node-check-app.js', 'custom-check']);
+  });
+
+  it('drops auto syntax checks for files the patch did not change', async () => {
+    const root = tmp();
+    writeFile(root, 'app.js', APP_SOURCE);
+    writeFile(root, 'tool.py', 'value = 1\n');
+    writeFile(root, 'style.css', 'body {}\n');
+    const packId = writeTestPack({
+      root,
+      files: [{ path: 'app.js' }, { path: 'tool.py' }, { path: 'style.css' }],
+      checks: [
+        { name: 'node-check-app.js', command: ['node', '--check', 'app.js'], timeoutMs: 10000 },
+        {
+          name: 'python-compile-tool.py',
+          command: ['python3', '-m', 'py_compile', 'tool.py'],
+          timeoutMs: 10000,
+        },
+        { name: 'auto-argv-check', command: ['node', '--check', '--', 'app.js'], timeoutMs: 10000 },
+        { name: 'configured-check', command: 'true', timeoutMs: 10000 },
+      ],
+    });
+    const result = await verifyPatch(
+      { packId, patch: { files: { 'style.css': 'body { margin: 0; }\n' } } },
+      { projectRoot: root, config: { verify: { checks: [] } } },
+    );
+    expect(result.ok).toBe(true);
+    expect(result.changedFiles).toEqual(['style.css']);
+    expect(result.checks?.map((c) => c.name)).toEqual(['configured-check']);
   });
 
   it('detects package.json script checks when node_modules exists and a pack has no checks', async () => {
