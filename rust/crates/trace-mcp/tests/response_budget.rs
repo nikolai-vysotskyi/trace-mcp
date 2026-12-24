@@ -270,6 +270,162 @@ fn single_navigation_payloads_drop_advisory_metadata() {
 }
 
 #[test]
+fn task_context_natural_language_pack_is_non_empty_and_budgeted() {
+    let (tmp, server) = reference_server("task-ctx-budget");
+    let prompt = "add difficulty levels to Snake game and save high score in localStorage";
+
+    // JSON pack: the old exact-FTS seeding returned zero symbols for this
+    // prompt (the FTS tokenizer keeps `SnakeGame` as one token, so quoted
+    // `snake`/`game` never matched). It must now return a budgeted pack whose
+    // primary section contains the task-relevant class.
+    let (is_error, payload) = call_tool_json(
+        &server,
+        "get_task_context",
+        json!({ "task": prompt, "token_budget": 8000 }),
+    );
+    assert!(!is_error, "{payload}");
+    assert_eq!(payload["intent"], "new_feature", "{payload}");
+    assert_eq!(payload["truncated"], false, "{payload}");
+    let total_tokens = payload["totalTokens"].as_i64().unwrap();
+    assert!(
+        total_tokens > 0 && total_tokens <= 8000,
+        "totalTokens {total_tokens} out of budget: {payload}"
+    );
+    assert!(
+        payload["seedCount"].as_i64().unwrap() >= 2,
+        "expected FTS hit + overview supplement: {payload}"
+    );
+    let sections = payload["sections"].as_object().expect("sections");
+    let primary = sections["primary"].as_array().expect("primary");
+    let mentions_snake = |item: &Value| -> bool {
+        item["name"]
+            .as_str()
+            .is_some_and(|n| n.to_ascii_lowercase().contains("snake"))
+            || item["symbolId"]
+                .as_str()
+                .is_some_and(|id| id.contains("SnakeGame"))
+    };
+    assert!(
+        primary.iter().any(mentions_snake),
+        "no SnakeGame symbols in primary: {primary:?}"
+    );
+    let mut token_sum = 0;
+    for (section_name, section) in sections {
+        for item in section.as_array().unwrap() {
+            let name = item["name"].as_str().unwrap();
+            assert!(!name.is_empty(), "empty name in {section_name}");
+            let file = item["filePath"].as_str().unwrap();
+            assert!(
+                tmp.join(file).exists(),
+                "task context cites missing file {file}"
+            );
+            let content = item["content"].as_str().unwrap();
+            assert!(!content.is_empty(), "empty content for {name}");
+            let tokens = item["tokens"].as_u64().unwrap();
+            assert!(tokens > 0, "zero token estimate for {name}");
+            token_sum += tokens as i64;
+        }
+    }
+    assert_eq!(
+        total_tokens, token_sum,
+        "totalTokens must match section sums"
+    );
+    assert!(
+        !sections["dependencies"].as_array().unwrap().is_empty(),
+        "expected graph-expanded dependencies: {payload}"
+    );
+
+    // Markdown pack: previously the markdown branch discarded `output` and
+    // returned only the `# Task context: ...` header.
+    let (is_error, md) = call_tool_json(
+        &server,
+        "get_task_context",
+        json!({
+            "task": prompt,
+            "token_budget": 8000,
+            "output_format": "markdown"
+        }),
+    );
+    assert!(!is_error, "{md}");
+    assert_eq!(md["format"], "markdown", "{md}");
+    let content = md["content"].as_str().expect("markdown content");
+    assert!(content.starts_with(&format!("# Task context: {prompt}")));
+    assert!(content.contains("_Intent: new_feature_"), "{content}");
+    assert!(content.contains("## Primary Symbols"), "{content}");
+    assert!(content.contains("SnakeGame"), "{content}");
+    assert!(content.contains("src/snake.js"), "{content}");
+    assert!(content.contains("```javascript"), "{content}");
+    assert!(
+        content.len() > 2_000 && content.len() < 20_000,
+        "markdown pack length unexpected: {}",
+        content.len()
+    );
+
+    // Batch dispatch (the benchmark path) keeps the markdown pack intact.
+    let (is_error, batch) = call_tool_json(
+        &server,
+        "batch",
+        json!({ "calls": [{
+            "tool": "get_task_context",
+            "args": { "task": prompt, "output_format": "markdown", "token_budget": 8000 }
+        }] }),
+    );
+    assert!(!is_error, "{batch}");
+    let batched = &batch["batch_results"][0]["result"];
+    assert_eq!(batched["format"], "markdown", "{batched}");
+    let batched_content = batched["content"].as_str().expect("batched markdown");
+    assert!(batched_content.contains("SnakeGame"), "{batched_content}");
+
+    // Russian task text has no English symbol-name hits: the overview fallback
+    // must still return a non-empty, budgeted pack.
+    let (is_error, ru) = call_tool_json(
+        &server,
+        "get_task_context",
+        json!({
+            "task": "Добавь уровни сложности в Змейку и сохрани рекорд в localStorage",
+            "token_budget": 4000
+        }),
+    );
+    assert!(!is_error, "{ru}");
+    let ru_tokens = ru["totalTokens"].as_i64().unwrap();
+    assert!(
+        ru_tokens > 0 && ru_tokens <= 4000,
+        "Russian fallback tokens {ru_tokens}: {ru}"
+    );
+    let ru_primary = ru["sections"]["primary"].as_array().unwrap();
+    assert!(!ru_primary.is_empty(), "empty Russian fallback: {ru}");
+    assert!(
+        ru_primary.iter().any(mentions_snake),
+        "overview fallback missing SnakeGame: {ru_primary:?}"
+    );
+
+    // camelCase / snake_case query tokens match via prefix FTS.
+    let (is_error, sym) = call_tool_json(
+        &server,
+        "get_task_context",
+        json!({ "task": "SnakeGame handle_key save_score", "token_budget": 4000 }),
+    );
+    assert!(!is_error, "{sym}");
+    let sym_items: Vec<&Value> = sym["sections"]
+        .as_object()
+        .unwrap()
+        .values()
+        .filter_map(Value::as_array)
+        .flatten()
+        .collect();
+    assert!(
+        sym_items.iter().any(|item| mentions_snake(item)),
+        "no SnakeGame symbols: {sym_items:?}"
+    );
+    assert!(
+        sym_items.iter().any(|item| item["name"]
+            .as_str()
+            .is_some_and(|n| n.to_ascii_lowercase().starts_with("handle"))),
+        "handle* not matched: {sym_items:?}"
+    );
+}
+
+#[test]
 fn natural_language_search_relaxes_to_or_prefix_and_reports_evidence() {
     let (_tmp, server) = reference_server("recall-fallback");
 

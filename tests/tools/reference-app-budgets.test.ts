@@ -174,6 +174,80 @@ describe('reference-app payload budgets and search recall', () => {
     });
   });
 
+  describe('task context pack (get_task_context)', () => {
+    const prompt = 'add difficulty levels to Snake game and save high score in localStorage';
+
+    it('assembles a non-empty budgeted pack for a natural-language prompt', async () => {
+      const { payload, text } = await callNav('get_task_context', {
+        task: prompt,
+        token_budget: 8000,
+      });
+      expect(payload.intent).toBe('new_feature');
+      expect(payload.truncated).toBe(false);
+      expect(payload.totalTokens as number).toBeGreaterThan(0);
+      expect(payload.totalTokens as number).toBeLessThanOrEqual(8000);
+      const sections = payload.sections as Record<string, Array<Record<string, unknown>>>;
+      const primary = sections.primary ?? [];
+      expect(primary.length).toBeGreaterThanOrEqual(2);
+      expect(primary.map((item) => item.name)).toContain('SnakeGame');
+      const allItems = Object.values(sections).flat();
+      for (const item of allItems) {
+        expect(typeof item.content).toBe('string');
+        expect((item.content as string).length).toBeGreaterThan(0);
+        expect(typeof item.filePath).toBe('string');
+        expect(item.tokens as number).toBeGreaterThan(0);
+      }
+      const sectionTokens = allItems.reduce((sum, item) => sum + (item.tokens as number), 0);
+      expect(payload.totalTokens).toBe(sectionTokens);
+      expect(text.length).toBeLessThanOrEqual(16_000);
+    });
+
+    it('renders the assembled pack as markdown instead of an empty header stub', async () => {
+      const { payload, text } = await callNav('get_task_context', {
+        task: prompt,
+        output_format: 'markdown',
+        token_budget: 8000,
+      });
+      expect(payload.format).toBe('markdown');
+      const content = payload.content as string;
+      expect(content.startsWith(`# Task context: ${prompt}`)).toBe(true);
+      expect(content).toContain('_Detected task type: new_feature_');
+      expect(content).toContain('## Primary Symbols');
+      expect(content).toContain('`SnakeGame`');
+      expect(content).toContain('```javascript');
+      expect(content.length).toBeGreaterThan(2_000);
+      expect(text.length).toBeLessThanOrEqual(16_000);
+    });
+
+    it('falls back to a top-level overview for Russian task text', async () => {
+      const { payload } = await callNav('get_task_context', {
+        task: 'Добавь уровни сложности в Змейку и сохрани рекорд в localStorage',
+        token_budget: 4000,
+      });
+      expect(payload.totalTokens as number).toBeGreaterThan(0);
+      expect(payload.totalTokens as number).toBeLessThanOrEqual(4000);
+      const primary =
+        (payload.sections as Record<string, Array<Record<string, unknown>>>).primary ?? [];
+      expect(primary.length).toBeGreaterThan(0);
+      expect(primary.map((item) => item.name)).toContain('SnakeGame');
+      expect(primary.every((item) => (item.filePath as string).length > 0)).toBe(true);
+    });
+
+    it('matches camelCase and snake_case symbol tokens via prefix FTS', async () => {
+      const { payload } = await callNav('get_task_context', {
+        task: 'SnakeGame handle_key save_score',
+        token_budget: 4000,
+      });
+      const sections = payload.sections as Record<string, Array<Record<string, unknown>>>;
+      const names = Object.values(sections)
+        .flat()
+        .map((item) => String(item.name));
+      expect(names).toContain('SnakeGame');
+      expect(names.some((name) => /^handle/i.test(name))).toBe(true);
+      expect(payload.totalTokens as number).toBeGreaterThan(0);
+    });
+  });
+
   describe('batch output shaping', () => {
     const outlineBatch = {
       calls: ['src/main.js', 'src/audio.js', 'src/lcd.js', 'src/input.js', 'src/sms.js'].map(

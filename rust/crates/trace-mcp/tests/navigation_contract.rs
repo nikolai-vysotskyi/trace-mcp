@@ -825,16 +825,42 @@ fn get_task_context_intents_sections_and_quirks() {
     keys.sort();
     assert_eq!(keys, vec!["content", "file", "name", "tokens"]);
 
-    // output_format markdown quirk: title only.
+    // output_format markdown renders the assembled sections + code fences.
     let (_, md) = call_tool(
         &server,
         "get_task_context",
         json!({ "task": "fix login bug", "output_format": "markdown" }),
     );
-    assert_eq!(
-        md,
-        json!({ "content": "# Task context: fix login bug", "format": "markdown" })
+    assert_eq!(md["format"], "markdown");
+    let md_content = md["content"].as_str().unwrap().to_string();
+    assert!(
+        md_content.starts_with("# Task context: fix login bug"),
+        "{md_content}"
     );
+    assert!(md_content.contains("_Intent: bugfix_"), "{md_content}");
+    assert!(md_content.contains("\n## "), "{md_content}");
+    assert!(md_content.contains("```"), "{md_content}");
+    assert!(md_content.contains("login"), "{md_content}");
+    assert!(
+        md_content.len() < 20_000,
+        "markdown payload grew to {} chars",
+        md_content.len()
+    );
+
+    // An unmatched natural-language task still yields a budgeted overview pack
+    // instead of the old empty section stub.
+    let (_, fallback) = call_tool(
+        &server,
+        "get_task_context",
+        json!({ "task": "добавь уровни сложности и сохрани рекорд", "token_budget": 1200 }),
+    );
+    assert!(!fallback["sections"]["primary"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    assert!(fallback["totalTokens"].as_i64().unwrap() > 0);
+    assert!(fallback["totalTokens"].as_i64().unwrap() <= 1200);
+    assert!(fallback["seedCount"].as_i64().unwrap() <= 5);
 
     // Validation.
     let (is_error, invalid) = call_tool(&server, "get_task_context", json!({}));

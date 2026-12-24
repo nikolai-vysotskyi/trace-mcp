@@ -62,6 +62,112 @@ interface TaskContextItem {
   tokens: number;
 }
 
+interface SeedEntry {
+  symbolId: number;
+  symbolIdStr: string;
+  name: string;
+  kind: string;
+  fqn: string | null;
+  fileId: number;
+  score: number;
+}
+
+/** Minimum seed count before the top-level overview supplement kicks in. */
+const OVERVIEW_MIN_SEEDS = 5;
+/** Relevance for overview seeds; kept below normalized FTS scores. */
+const OVERVIEW_SEED_SCORE = 0.35;
+const OVERVIEW_SKIPPED_LANGUAGES = new Set([
+  'markdown',
+  'json',
+  'yaml',
+  'toml',
+  'xml',
+  'html',
+  'css',
+  'csv',
+  'text',
+  'ini',
+]);
+
+function overviewKindPriority(kind: string): number {
+  switch (kind) {
+    case 'class':
+      return 0;
+    case 'interface':
+    case 'trait':
+      return 1;
+    case 'enum':
+      return 2;
+    case 'function':
+      return 3;
+    case 'type':
+      return 4;
+    case 'constant':
+      return 5;
+    case 'variable':
+      return 6;
+    default:
+      return 7;
+  }
+}
+
+/**
+ * Top-level definitions (classes, functions, constants) from code files as a
+ * repo-overview fallback when a task matches few or no symbols in FTS —
+ * e.g. non-English task text or concepts that are not named verbatim in code.
+ */
+function overviewSeeds(store: Store, limit: number): SeedEntry[] {
+  if (limit <= 0) return [];
+  const rows = store.db
+    .prepare(`
+      SELECT s.id AS symbolId, s.symbol_id AS symbolIdStr, s.name, s.kind, s.fqn,
+             s.file_id AS fileId, f.path AS filePath, COALESCE(f.language, '') AS language,
+             COALESCE(f.gitignored, 0) AS gitignored, COALESCE(s.line_start, 0) AS lineStart
+      FROM symbols s
+      JOIN files f ON f.id = s.file_id
+      JOIN nodes n ON n.node_type = 'symbol' AND n.ref_id = s.id
+      WHERE s.parent_id IS NULL AND s.symbol_id NOT LIKE '%::%::%'
+      ORDER BY f.path, s.line_start, s.id
+    `)
+    .all() as Array<{
+    symbolId: number;
+    symbolIdStr: string;
+    name: string;
+    kind: string;
+    fqn: string | null;
+    fileId: number;
+    filePath: string;
+    language: string;
+    gitignored: number;
+    lineStart: number;
+  }>;
+  const candidates = rows
+    .filter(
+      (r) =>
+        r.gitignored === 0 &&
+        !r.name.startsWith('__module__') &&
+        !r.filePath.startsWith('__external__/') &&
+        !r.filePath.includes('/__external__/') &&
+        !OVERVIEW_SKIPPED_LANGUAGES.has(r.language.toLowerCase()),
+    )
+    .sort(
+      (a, b) =>
+        overviewKindPriority(a.kind) - overviewKindPriority(b.kind) ||
+        a.filePath.localeCompare(b.filePath) ||
+        a.lineStart - b.lineStart ||
+        a.symbolId - b.symbolId,
+    );
+  return candidates.slice(0, limit).map((r) => ({
+    symbolId: r.symbolId,
+    symbolIdStr: r.symbolIdStr,
+    name: r.name,
+    kind: r.kind,
+    fqn: r.fqn,
+    fileId: r.fileId,
+    score: OVERVIEW_SEED_SCORE,
+  }));
+}
+
 // ═══════════════════════════════════════════════════════════════════
 // INTENT CLASSIFICATION (heuristic, no LLM)
 // ═══════════════════════════════════════════════════════════════════
@@ -233,16 +339,6 @@ export async function getTaskContext(
 
   // ─── Step 1: Dual seeding (FTS + Vector via RRF) ───
 
-  interface SeedEntry {
-    symbolId: number;
-    symbolIdStr: string;
-    name: string;
-    kind: string;
-    fqn: string | null;
-    fileId: number;
-    score: number;
-  }
-
   let seeds: SeedEntry[];
 
   const hasAI = ai?.vectorStore && ai?.embeddingService;
@@ -265,12 +361,15 @@ export async function getTaskContext(
       score: r.score,
     }));
   } else {
-    // FTS-only fallback
+    // FTS-only seed pass. Prefix-match each token and OR the terms: the
+    // default FTS tokenizer keeps camelCase / snake_case symbols as single
+    // tokens (`SnakeGame`), so exact quoted natural-language words like
+    // `snake`, `game` or `handleKey` match nothing.
     const tokens = tokenizeDescription(task);
     if (tokens.length === 0) {
       return emptyResult(task, intent);
     }
-    const ftsQuery = tokens.map((t) => `"${t}"`).join(' OR ');
+    const ftsQuery = tokens.map((t) => `"${t.replace(/"/g, '""')}"*`).join(' OR ');
     const ftsRows = store.db
       .prepare(`
       SELECT s.id AS symbolId, s.symbol_id AS symbolIdStr, s.name, s.kind, s.fqn,
@@ -291,24 +390,38 @@ export async function getTaskContext(
       rank: number;
     }>;
 
-    if (ftsRows.length === 0) {
-      return emptyResult(task, intent);
+    let ftsSeeds: SeedEntry[] = [];
+    if (ftsRows.length > 0) {
+      // Normalize ranks to scores (0-1)
+      const minRank = minMax(ftsRows.map((r) => r.rank)).min;
+      const maxRank = minMax(ftsRows.map((r) => r.rank)).max;
+      const spread = maxRank - minRank || 1;
+
+      ftsSeeds = ftsRows.slice(0, seedLimit).map((r) => ({
+        symbolId: r.symbolId,
+        symbolIdStr: r.symbolIdStr,
+        name: r.name,
+        kind: r.kind,
+        fqn: r.fqn,
+        fileId: r.fileId,
+        score: 1 - (r.rank - minRank) / spread,
+      }));
     }
 
-    // Normalize ranks to scores (0-1)
-    const minRank = minMax(ftsRows.map((r) => r.rank)).min;
-    const maxRank = minMax(ftsRows.map((r) => r.rank)).max;
-    const spread = maxRank - minRank || 1;
-
-    seeds = ftsRows.slice(0, seedLimit).map((r) => ({
-      symbolId: r.symbolId,
-      symbolIdStr: r.symbolIdStr,
-      name: r.name,
-      kind: r.kind,
-      fqn: r.fqn,
-      fileId: r.fileId,
-      score: 1 - (r.rank - minRank) / spread,
-    }));
+    // Sparse-hit supplement / zero-hit fallback: add top-level definitions from
+    // code files so natural-language tasks (multi-word, Russian/English, or
+    // naming concepts instead of symbols) still get a compact repo overview
+    // instead of an empty stub.
+    const supplementTarget = Math.min(seedLimit, OVERVIEW_MIN_SEEDS);
+    if (ftsSeeds.length < supplementTarget) {
+      const existing = new Set(ftsSeeds.map((s) => s.symbolId));
+      for (const seed of overviewSeeds(store, seedLimit)) {
+        if (ftsSeeds.length >= supplementTarget) break;
+        if (existing.has(seed.symbolId)) continue;
+        ftsSeeds.push(seed);
+      }
+    }
+    seeds = ftsSeeds;
   }
 
   if (seeds.length === 0) {

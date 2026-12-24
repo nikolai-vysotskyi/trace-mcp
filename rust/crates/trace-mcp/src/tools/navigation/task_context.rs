@@ -31,6 +31,14 @@ const TEST_COVERAGE_BOOST: f64 = 0.08;
 /// Discovered test symbols inherit a fraction of the score of the strongest
 /// symbol they cover, so tests for core targets rank ahead of tangential ones.
 const TEST_LINK_WEIGHT: f64 = 0.4;
+/// Minimum seed count before the top-level overview supplement kicks in.
+/// Natural-language tasks rarely mention exact symbol names, so a sparse FTS
+/// pass (including a single prefix hit like `SnakeGame`) is padded with the
+/// repo's top-level definitions to produce a usable pack.
+const OVERVIEW_MIN_SEEDS: usize = 5;
+/// Relevance assigned to top-level overview seeds; kept below normalized FTS
+/// scores so task-matched symbols still rank first.
+const OVERVIEW_SEED_SCORE: f64 = 0.35;
 
 fn freshness_multiplier(level: &str) -> f64 {
     match level {
@@ -249,6 +257,84 @@ fn tokenize_description(description: &str) -> Vec<String> {
     out
 }
 
+fn overview_kind_priority(kind: &str) -> u8 {
+    match kind {
+        "class" => 0,
+        "interface" | "trait" => 1,
+        "enum" => 2,
+        "function" => 3,
+        "type" => 4,
+        "constant" => 5,
+        "variable" => 6,
+        _ => 7,
+    }
+}
+
+fn is_overview_skipped_language(language: &str) -> bool {
+    matches!(
+        language.to_ascii_lowercase().as_str(),
+        "markdown" | "json" | "yaml" | "toml" | "xml" | "html" | "css" | "csv" | "text" | "ini"
+    )
+}
+
+/// Top-level definitions (classes, functions, constants) as a repo-overview
+/// fallback when the task text matches nothing (or too little) in the FTS
+/// index — e.g. tasks written in another language or about concepts that are
+/// not named verbatim in the code.
+fn overview_seeds(conn: &Connection, limit: usize) -> Result<Vec<Seed>> {
+    if limit == 0 {
+        return Ok(Vec::new());
+    }
+    let mut stmt = conn
+        .prepare(
+            "SELECT s.id, s.name, s.kind, f.path, COALESCE(f.language, ''), \
+                    COALESCE(f.gitignored, 0), COALESCE(s.line_start, 0) \
+             FROM symbols s \
+             JOIN files f ON f.id = s.file_id \
+             JOIN nodes n ON n.node_type = 'symbol' AND n.ref_id = s.id \
+             WHERE s.parent_id IS NULL AND s.symbol_id NOT LIKE '%::%::%' \
+             ORDER BY f.path, s.line_start, s.id",
+        )
+        .map_err(TraceError::db)?;
+    let mapped = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, i64>(5)?,
+                r.get::<_, i64>(6)?,
+            ))
+        })
+        .map_err(TraceError::db)?;
+    let mut candidates: Vec<(u8, String, i64, i64)> = Vec::new();
+    for row in mapped {
+        let (id, name, kind, path, language, gitignored, line_start) =
+            row.map_err(TraceError::db)?;
+        if gitignored != 0 || is_synthetic_module_wrapper(&name) {
+            continue;
+        }
+        if path.starts_with("__external__/") || path.contains("/__external__/") {
+            continue;
+        }
+        if is_overview_skipped_language(&language) {
+            continue;
+        }
+        candidates.push((overview_kind_priority(&kind), path, line_start, id));
+    }
+    candidates.sort();
+    Ok(candidates
+        .into_iter()
+        .take(limit)
+        .map(|(_, _, _, symbol_id)| Seed {
+            symbol_id,
+            score: OVERVIEW_SEED_SCORE,
+        })
+        .collect())
+}
+
 fn type_bonus(kind: &str) -> f64 {
     match kind {
         "class" => 1.0,
@@ -459,8 +545,63 @@ impl Tool for GetTaskContextTool {
         }
 
         if output_format.as_deref() == Some("markdown") {
-            let md =
-                common::render_sections_markdown(Some(&format!("Task context: {task}")), None, &[]);
+            // Render the assembled sections (not a header-only stub): markdown
+            // is the benchmark's requested format, so dropping the pack here
+            // made the flagship tool useless for every task.
+            let mut groups: Vec<(String, Vec<Value>)> = Vec::new();
+            for (key, title) in [
+                ("primary", "Primary Symbols"),
+                ("dependencies", "Dependencies"),
+                ("callers", "Callers"),
+                ("tests", "Tests"),
+                ("types", "Types"),
+            ] {
+                let items = output
+                    .get("sections")
+                    .and_then(|s| s.get(key))
+                    .and_then(Value::as_array)
+                    .map(|items| {
+                        items
+                            .iter()
+                            .map(|item| {
+                                let name = item.get("name").cloned().unwrap_or(Value::Null);
+                                let file = item
+                                    .get("file")
+                                    .or_else(|| item.get("filePath"))
+                                    .cloned()
+                                    .unwrap_or(Value::Null);
+                                let symbol_id = item
+                                    .get("symbol_id")
+                                    .or_else(|| item.get("symbolId"))
+                                    .cloned()
+                                    .unwrap_or(Value::Null);
+                                let source = item
+                                    .get("source")
+                                    .or_else(|| item.get("content"))
+                                    .cloned()
+                                    .unwrap_or(Value::Null);
+                                json!({
+                                    "name": name,
+                                    "file": file,
+                                    "symbol_id": symbol_id,
+                                    "source": source,
+                                })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                groups.push((title.to_string(), items));
+            }
+            let intent = output
+                .get("intent")
+                .and_then(Value::as_str)
+                .unwrap_or("understand");
+            let subtitle = format!("_Intent: {intent}_");
+            let md = common::render_sections_markdown(
+                Some(&format!("Task context: {task}")),
+                Some(&subtitle),
+                &groups,
+            );
             let md_output = json!({
                 "content": md,
                 "format": "markdown",
@@ -512,9 +653,13 @@ fn compute_task_context(
     if tokens.is_empty() {
         return Ok(empty_result(task, intent));
     }
+    // Prefix-match each token and OR the terms: the FTS tokenizer keeps
+    // camelCase / snake_case symbols as single tokens (`SnakeGame` ->
+    // `snakegame`), so exact quoted queries for natural-language words like
+    // `snake`, `game` or `handleKey` match nothing.
     let fts_query = tokens
         .iter()
-        .map(|t| format!("\"{}\"", t.replace('"', "\"\"")))
+        .map(|t| format!("\"{}\"*", t.replace('"', "\"\"")))
         .collect::<Vec<_>>()
         .join(" OR ");
     let drop_module_wrappers = !query_wants_module_wrappers(task);
@@ -542,27 +687,45 @@ fn compute_task_context(
         }
         out
     };
-    if fts_rows.is_empty() {
-        return Ok(empty_result(task, intent));
-    }
-    let min_rank = fts_rows.iter().map(|r| r.2).fold(f64::INFINITY, f64::min);
-    let max_rank = fts_rows
-        .iter()
-        .map(|r| r.2)
-        .fold(f64::NEG_INFINITY, f64::max);
-    let spread = if max_rank - min_rank == 0.0 {
-        1.0
+    let mut seeds: Vec<Seed> = if fts_rows.is_empty() {
+        Vec::new()
     } else {
-        max_rank - min_rank
+        let min_rank = fts_rows.iter().map(|r| r.2).fold(f64::INFINITY, f64::min);
+        let max_rank = fts_rows
+            .iter()
+            .map(|r| r.2)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let spread = if max_rank - min_rank == 0.0 {
+            1.0
+        } else {
+            max_rank - min_rank
+        };
+        fts_rows
+            .into_iter()
+            .take(seed_limit)
+            .map(|(symbol_id, _name, rank)| Seed {
+                symbol_id,
+                score: 1.0 - (rank - min_rank) / spread,
+            })
+            .collect()
     };
-    let seeds: Vec<Seed> = fts_rows
-        .into_iter()
-        .take(seed_limit)
-        .map(|(symbol_id, _name, rank)| Seed {
-            symbol_id,
-            score: 1.0 - (rank - min_rank) / spread,
-        })
-        .collect();
+    // Sparse-hit supplement / zero-hit fallback: add top-level definitions from
+    // code files so natural-language tasks (multi-word, non-English, or naming
+    // concepts rather than symbols) still get a compact repo overview instead
+    // of an empty stub.
+    let supplement_target = seed_limit.min(OVERVIEW_MIN_SEEDS);
+    if seeds.len() < supplement_target {
+        let existing: HashSet<i64> = seeds.iter().map(|s| s.symbol_id).collect();
+        for seed in overview_seeds(conn, seed_limit)? {
+            if seeds.len() >= supplement_target {
+                break;
+            }
+            if existing.contains(&seed.symbol_id) {
+                continue;
+            }
+            seeds.push(seed);
+        }
+    }
     if seeds.is_empty() {
         return Ok(empty_result(task, intent));
     }

@@ -171,18 +171,20 @@ describe('getTaskContext', () => {
 
   // ─── Empty / edge cases ───
 
-  it('returns empty for gibberish query', async () => {
+  it('falls back to a budgeted top-level overview for an unmatched query', async () => {
     const result = await getTaskContext(store, FIXTURE_DIR, {
       task: 'xyzzyplugh99nonexistent',
+      tokenBudget: 2000,
     });
-    expect(result.sections.primary).toHaveLength(0);
-    expect(result.sections.dependencies).toHaveLength(0);
-    expect(result.sections.callers).toHaveLength(0);
-    expect(result.sections.tests).toHaveLength(0);
-    expect(result.sections.types).toHaveLength(0);
-    expect(result.totalTokens).toBe(0);
-    expect(result.seedCount).toBe(0);
-    expect(result.graphNodesExplored).toBe(0);
+    expect(result.seedCount).toBeGreaterThan(0);
+    expect(result.seedCount).toBeLessThanOrEqual(5);
+    expect(result.sections.primary.length).toBeGreaterThan(0);
+    expect(result.totalTokens).toBeGreaterThan(0);
+    expect(result.totalTokens).toBeLessThanOrEqual(2000);
+    for (const item of result.sections.primary) {
+      expect(item.content.length).toBeGreaterThan(0);
+      expect(item.filePath).toBeTruthy();
+    }
   });
 
   it('returns empty for stopwords-only query', async () => {
