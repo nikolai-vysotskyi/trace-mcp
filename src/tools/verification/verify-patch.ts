@@ -23,10 +23,11 @@ import {
   allowedPathsFor,
   normalizeRelPath,
   planPatch,
-  resolveInsideRoot,
+  resolveContainedPath,
   sha256Hex,
   touchedPaths,
   validatePatch,
+  validateWriteTarget,
 } from './patch-plan.js';
 import type { NextAction, PatchSpec, TaskPack, VerifyConfig, VerifyPatchResult } from './types.js';
 
@@ -102,8 +103,11 @@ function isWorkspaceStale(pack: TaskPack, root: string): boolean {
   for (const entry of pack.files) {
     const norm = normalizeRelPath(entry?.path);
     if (!norm) continue;
-    const abs = resolveInsideRoot(root, norm);
-    if (!abs) return true;
+    const contained = resolveContainedPath(root, norm);
+    // A pre-image path that escapes the workspace through a symlink cannot be
+    // trusted as matching — treat it as drift and refuse to apply.
+    if (!contained.ok) return true;
+    const abs = contained.abs;
 
     let expected =
       typeof entry.sha256 === 'string' && entry.sha256.length > 0
@@ -129,11 +133,11 @@ function isWorkspaceStale(pack: TaskPack, root: string): boolean {
 
 function writePlannedToCopy(copyDir: string, writes: Map<string, string>): string | null {
   for (const [rel, content] of writes) {
-    const dest = resolveInsideRoot(copyDir, rel);
-    if (!dest) return `path escapes project root: ${rel}`;
+    const target = validateWriteTarget(copyDir, rel);
+    if (!target.ok) return target.error;
     try {
-      fs.mkdirSync(path.dirname(dest), { recursive: true });
-      fs.writeFileSync(dest, content, 'utf8');
+      fs.mkdirSync(path.dirname(target.abs), { recursive: true });
+      fs.writeFileSync(target.abs, content, 'utf8');
     } catch (err) {
       return `cannot write in isolated copy: ${rel}: ${err instanceof Error ? err.message : String(err)}`;
     }
@@ -141,18 +145,11 @@ function writePlannedToCopy(copyDir: string, writes: Map<string, string>): strin
   return null;
 }
 
-/** Pre-write validation for the real workspace: no symlinks, no directories. */
+/** Pre-write validation for the real workspace: containment, no symlinks, no directories. */
 function validateRealTargets(root: string, writes: Map<string, string>): string | null {
   for (const rel of writes.keys()) {
-    const dest = resolveInsideRoot(root, rel);
-    if (!dest) return `path escapes project root: ${rel}`;
-    try {
-      const st = fs.lstatSync(dest);
-      if (st.isSymbolicLink()) return `refusing to write through symlink: ${rel}`;
-      if (st.isDirectory()) return `refusing to overwrite directory: ${rel}`;
-    } catch {
-      /* does not exist yet — fine */
-    }
+    const target = validateWriteTarget(root, rel);
+    if (!target.ok) return target.error;
   }
   return null;
 }
@@ -161,11 +158,11 @@ function applyWritesToWorkspace(root: string, writes: Map<string, string>): stri
   const precheck = validateRealTargets(root, writes);
   if (precheck) return precheck;
   for (const [rel, content] of writes) {
-    const dest = resolveInsideRoot(root, rel);
-    if (!dest) return `path escapes project root: ${rel}`;
+    const target = validateWriteTarget(root, rel);
+    if (!target.ok) return target.error;
     try {
-      fs.mkdirSync(path.dirname(dest), { recursive: true });
-      atomicWriteString(dest, content, { trailingNewline: false, rejectSymlinks: true });
+      fs.mkdirSync(path.dirname(target.abs), { recursive: true });
+      atomicWriteString(target.abs, content, { trailingNewline: false, rejectSymlinks: true });
     } catch (err) {
       return `apply failed for ${rel}: ${err instanceof Error ? err.message : String(err)}`;
     }
@@ -248,8 +245,8 @@ export async function verifyPatch(
     // patch fully in memory (all edit matches validated before any write).
     const preImages = new Map<string, string | null>();
     for (const rel of touchedPaths(input.patch)) {
-      const abs = resolveInsideRoot(copy.dir, rel);
-      preImages.set(rel, abs ? readTextIfExists(abs) : null);
+      const contained = resolveContainedPath(copy.dir, rel);
+      preImages.set(rel, contained.ok ? readTextIfExists(contained.abs) : null);
     }
     const planned = planPatch(preImages, input.patch, { root: copy.dir, allowed });
     if (!planned.ok) return validationFailure(packId, planned.error, priorAttempts, maxAttempts);
@@ -260,18 +257,22 @@ export async function verifyPatch(
       return validationFailure(packId, copyWriteError, priorAttempts, maxAttempts);
 
     const checks = resolveChecks(pack, verifyConfig, changedFiles, copy.dir);
+    // Never let an empty check list pass vacuously: with no pack checks, no
+    // configured checks and nothing detectable (e.g. a .ts/.tsx/.rs edit under
+    // default config), verification did not run and must not apply.
+    if (checks.length === 0) {
+      return validationFailure(packId, 'no checks resolved', priorAttempts, maxAttempts);
+    }
     const attempt = priorAttempts + 1;
-    const executed = checks.length > 0 ? await runChecks(checks, copy.dir) : [];
+    const executed = await runChecks(checks, copy.dir);
     const compactChecks = executed.map(toCompactCheck);
     const allOk = executed.every((r) => r.ok);
 
     let logRef: string | undefined;
-    if (checks.length > 0) {
-      try {
-        logRef = writeVerifyLog(packId, attempt, formatAttemptLog(packId, attempt, executed));
-      } catch {
-        logRef = undefined;
-      }
+    try {
+      logRef = writeVerifyLog(packId, attempt, formatAttemptLog(packId, attempt, executed));
+    } catch {
+      logRef = undefined;
     }
 
     const base = {
@@ -333,9 +334,27 @@ export async function verifyPatch(
 
     // Re-plan against the real workspace (validate every edit before writing).
     const realPreImages = new Map<string, string | null>();
+    let realPathError: string | null = null;
     for (const rel of touchedPaths(input.patch)) {
-      const abs = resolveInsideRoot(root, rel);
-      realPreImages.set(rel, abs ? readTextIfExists(abs) : null);
+      const contained = resolveContainedPath(root, rel);
+      if (!contained.ok) {
+        realPathError = contained.error;
+        break;
+      }
+      realPreImages.set(rel, readTextIfExists(contained.abs));
+    }
+    if (realPathError) {
+      const result: VerifyPatchResult = {
+        ok: false,
+        ...base,
+        applied: false,
+        error: realPathError,
+        next: 'fix',
+      };
+      pack.attempts = attempt;
+      pack.lastResult = result;
+      persistPack(packId, pack);
+      return result;
     }
     const realPlan = planPatch(realPreImages, input.patch, { root, allowed });
     if (!realPlan.ok) {

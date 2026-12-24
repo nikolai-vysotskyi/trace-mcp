@@ -7,6 +7,7 @@
  * handed to the isolated copy (and, on `apply_on_pass`, to the real workspace).
  */
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import type { PatchEdit, PatchSpec, TaskPack } from './types.js';
 
@@ -55,6 +56,85 @@ export function resolveInsideRoot(root: string, relPath: string): string | null 
   const target = path.resolve(resolvedRoot, ...relPath.split('/'));
   if (target !== resolvedRoot && !target.startsWith(resolvedRoot + path.sep)) return null;
   return target;
+}
+
+export type ContainedPathResult =
+  | { ok: true; abs: string; viaSymlink: boolean }
+  | { ok: false; error: string };
+
+function isInsideRealRoot(realRoot: string, candidate: string): boolean {
+  return candidate === realRoot || candidate.startsWith(realRoot + path.sep);
+}
+
+/**
+ * Resolve a normalized relative path inside `root` and enforce containment on
+ * the real filesystem: lexical escapes (`..`, outside root) are rejected, and
+ * every existing path component is checked — a symlink whose realpath lands
+ * outside the real root is rejected too. This closes the "path through a
+ * symlinked parent" escape that a purely lexical check misses.
+ */
+export function resolveContainedPath(root: string, relPath: string): ContainedPathResult {
+  const abs = resolveInsideRoot(root, relPath);
+  if (!abs) return { ok: false, error: `path escapes project root: ${relPath}` };
+
+  let realRoot: string;
+  try {
+    realRoot = fs.realpathSync(root);
+  } catch {
+    realRoot = path.resolve(root);
+  }
+
+  let current = path.resolve(root);
+  let viaSymlink = false;
+  for (const part of relPath.split('/')) {
+    current = path.join(current, part);
+    let st: fs.Stats;
+    try {
+      st = fs.lstatSync(current);
+    } catch {
+      break; // remaining components do not exist yet
+    }
+    if (!st.isSymbolicLink()) continue;
+    viaSymlink = true;
+    let real: string;
+    try {
+      real = fs.realpathSync(current);
+    } catch {
+      // Dangling symlink: cannot prove where it points.
+      return { ok: false, error: `path escapes project root: ${relPath}` };
+    }
+    if (!isInsideRealRoot(realRoot, real)) {
+      return { ok: false, error: `path escapes project root: ${relPath}` };
+    }
+  }
+  return { ok: true, abs, viaSymlink };
+}
+
+export type WriteTargetResult = { ok: true; abs: string } | { ok: false; error: string };
+
+/**
+ * Validate a write destination: it must be contained by `root` on the real
+ * filesystem (see {@link resolveContainedPath}), must not traverse any symlink
+ * (parent or target), and must not be an existing directory.
+ */
+export function validateWriteTarget(root: string, relPath: string): WriteTargetResult {
+  const contained = resolveContainedPath(root, relPath);
+  if (!contained.ok) return contained;
+  if (contained.viaSymlink) {
+    return { ok: false, error: `refusing to write through symlink: ${relPath}` };
+  }
+  try {
+    const st = fs.lstatSync(contained.abs);
+    if (st.isSymbolicLink()) {
+      return { ok: false, error: `refusing to write through symlink: ${relPath}` };
+    }
+    if (st.isDirectory()) {
+      return { ok: false, error: `refusing to overwrite directory: ${relPath}` };
+    }
+  } catch {
+    /* does not exist yet — fine */
+  }
+  return { ok: true, abs: contained.abs };
 }
 
 /** Allowed paths for a pack: every `files[].path` plus optional explicit lists. */
@@ -110,9 +190,8 @@ export function validatePatch(
       const norm = normalizeRelPath(rawPath);
       if (!norm) return { ok: false, error: `invalid path: ${rawPath}` };
       if (!opts.allowed.has(norm)) return { ok: false, error: `path not allowed: ${rawPath}` };
-      if (!resolveInsideRoot(opts.root, norm)) {
-        return { ok: false, error: `path escapes project root: ${rawPath}` };
-      }
+      const contained = resolveContainedPath(opts.root, norm);
+      if (!contained.ok) return { ok: false, error: `path escapes project root: ${rawPath}` };
       files.push([norm, content]);
     }
   }
@@ -130,7 +209,8 @@ export function validatePatch(
       if (!norm) return { ok: false, error: `invalid path: ${String(e.file)}` };
       if (!opts.allowed.has(norm))
         return { ok: false, error: `path not allowed: ${String(e.file)}` };
-      if (!resolveInsideRoot(opts.root, norm)) {
+      const contained = resolveContainedPath(opts.root, norm);
+      if (!contained.ok) {
         return { ok: false, error: `path escapes project root: ${String(e.file)}` };
       }
       if (typeof e.old !== 'string' || typeof e.new !== 'string') {
