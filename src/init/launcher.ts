@@ -865,7 +865,7 @@ function installLegacyBinCompat(): void {
 /**
  * Install the native `trace-mcp-launcher` binary at the canonical path and
  * record its ownership sidecar. Upgrades over any launcher we own (including
- * the v0.6.16 shell shim) and refuses to replace a user's foreign file.
+ * the v0.6.17 shell shim) and refuses to replace a user's foreign file.
  */
 function installNativeLauncher(src: string, opts: InstallLauncherOpts): InitStepResult {
   const dest = getLauncherPath();

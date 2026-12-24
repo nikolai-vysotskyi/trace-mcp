@@ -1,4 +1,4 @@
-# trace-mcp-launcher v0.6.16 (Windows)
+# trace-mcp-launcher v0.6.17 (Windows)
 # Stable shim backend: resolves node + cli.js at runtime from launcher.env,
 # with a probe fallback for nvm-windows/nvs/Volta/system installs.
 # Managed by trace-mcp - do not edit by hand. Re-run `trace-mcp init` to refresh.
@@ -95,6 +95,14 @@ if ($env:TRACE_MCP_NODE_MIN_MAJOR) {
 # --- 1. Parse config safely (no Invoke-Expression, whitelist keys) ---
 $NodePath = ''
 $CliPath  = ''
+$CfgEngineMcp = ''
+$CfgEngineShort = ''
+$CfgRustMcp = ''
+$CfgRustShort = ''
+$CfgRustVersionMcp = ''
+$CfgRustVersionShort = ''
+$CfgLauncherVersionMcp = ''
+$CfgLauncherVersionShort = ''
 $UsingOverride = $false
 $UsingNodeOverride = $false
 
@@ -126,11 +134,26 @@ if ($configLines.Count -gt 0) {
         switch ($key) {
             'TRACE_MCP_NODE' { $NodePath = $val }
             'TRACE_MCP_CLI'  { $CliPath  = $val }
+            # Engine selection / Rust binary keys written by the engine-aware
+            # postinstall and desktop app. TRACE_MCP_* wins over the short
+            # TRACE_* spellings when both appear, matching launcher.rs.
+            'TRACE_MCP_ENGINE' { $CfgEngineMcp = $val }
+            'TRACE_ENGINE' { $CfgEngineShort = $val }
+            'TRACE_MCP_RUST_CLI' { $CfgRustMcp = $val }
+            'TRACE_RUST_CLI' { $CfgRustShort = $val }
+            'TRACE_MCP_RUST_VERSION' { $CfgRustVersionMcp = $val }
+            'TRACE_RUST_VERSION' { $CfgRustVersionShort = $val }
+            'TRACE_MCP_LAUNCHER_VERSION' { $CfgLauncherVersionMcp = $val }
+            'TRACE_LAUNCHER_VERSION' { $CfgLauncherVersionShort = $val }
             # TRACE_MCP_NODE_MAJOR and TRACE_MCP_VERSION ignored
             # (informational only; older configs may still carry them)
         }
     }
 }
+$CfgEngine = if ($CfgEngineMcp) { $CfgEngineMcp } else { $CfgEngineShort }
+$CfgRustCli = if ($CfgRustMcp) { $CfgRustMcp } else { $CfgRustShort }
+$CfgRustVersion = if ($CfgRustVersionMcp) { $CfgRustVersionMcp } else { $CfgRustVersionShort }
+$CfgLauncherVersion = if ($CfgLauncherVersionMcp) { $CfgLauncherVersionMcp } else { $CfgLauncherVersionShort }
 
 # --- 2. Env overrides ---
 # $UsingOverride gates persistence (never bake an override into the config);
@@ -250,6 +273,21 @@ function Save-LauncherConfig {
             # wrong version is worse than none. `trace-mcp init` restores it.
             ('TRACE_MCP_CLI="{0}"' -f ($Cli -replace '\\', '/'))
         )
+        # Preserve the persisted engine selection and Rust/launcher metadata:
+        # a self-heal must not silently turn an auto/rust install into ts.
+        # Writes canonical TRACE_MCP_* keys only, matching writeLauncherConfig.
+        if ($CfgEngine -and $CfgEngine -notmatch '["\r\n]') {
+            $lines += ('TRACE_MCP_ENGINE="{0}"' -f $CfgEngine)
+        }
+        if ($CfgRustCli -and $CfgRustCli -notmatch '["\r\n]') {
+            $lines += ('TRACE_MCP_RUST_CLI="{0}"' -f ($CfgRustCli -replace '\\', '/'))
+        }
+        if ($CfgRustVersion -and $CfgRustVersion -notmatch '["\r\n]') {
+            $lines += ('TRACE_MCP_RUST_VERSION="{0}"' -f $CfgRustVersion)
+        }
+        if ($CfgLauncherVersion -and $CfgLauncherVersion -notmatch '["\r\n]') {
+            $lines += ('TRACE_MCP_LAUNCHER_VERSION="{0}"' -f $CfgLauncherVersion)
+        }
         # `.tmp.<pid>.<12 hex>` is the shape sweepOrphanTmpFiles collects
         # (src/utils/atomic-write.ts) - its pattern requires the trailing hex.
         # The catch below only runs for a caught failure; a process killed
@@ -337,6 +375,152 @@ function Resolve-ExecTarget {
         return $proxy
     }
     return $Cli
+}
+
+# --- Native Rust engine routing (mirrors trace-mcp-launcher) ---
+#
+# The native trace-mcp-launcher routes server invocations to the Rust engine
+# whenever the resolved engine is `rust`, or `auto` with a usable binary. This
+# shell/PowerShell fallback used to ignore those engine keys and always run
+# Node - and dist/proxy.js when a daemon was listening - so an install whose
+# launcher.env already said auto/rust still paid the ~94 MB Node proxy. Keep
+# the fallback on the same routing contract so dist/proxy.js is reached only
+# when the engine actually resolves to TS.
+function Get-TrimmedValue {
+    param([string]$Value)
+    if ($null -eq $Value) { return '' }
+    return $Value.Trim()
+}
+
+function Resolve-Engine {
+    if ((Get-TrimmedValue $env:TRACE_MCP_NO_RUST) -eq '1') { return 'ts' }
+    $raw = ''
+    foreach ($candidate in @($env:TRACE_MCP_ENGINE, $env:TRACE_ENGINE)) {
+        $v = Get-TrimmedValue $candidate
+        if ($v) { $raw = $v; break }
+    }
+    if ($raw) {
+        if ($raw -ceq 'ts' -or $raw -ceq 'rust' -or $raw -ceq 'auto') { return $raw }
+        return 'ts'
+    }
+    $persisted = Get-TrimmedValue $CfgEngine
+    if ($persisted -ceq 'ts' -or $persisted -ceq 'rust' -or $persisted -ceq 'auto') { return $persisted }
+    return 'ts'
+}
+
+# Resolve the running shim so candidate discovery can never pick the shim
+# itself (a TRACE_MCP_RUST_* override pointed back at this script). Exec'ing
+# it would re-enter the shim for the rest of the session's life.
+$ShimSelf = $PSCommandPath
+
+function Test-ShimSelf {
+    param([string]$Path)
+    if (-not $Path -or -not $ShimSelf) { return $false }
+    try {
+        return ([System.IO.Path]::GetFullPath($Path) -ieq [System.IO.Path]::GetFullPath($ShimSelf))
+    } catch {
+        return $false
+    }
+}
+
+function Test-UsableRustBinary {
+    param([string]$Path)
+    if (-not $Path) { return $false }
+    if (Test-ShimSelf $Path) { return $false }
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+    try {
+        $item = Get-Item -LiteralPath $Path -ErrorAction Stop
+        return ($null -ne $item -and $item.Length -gt 0)
+    } catch {
+        return $false
+    }
+}
+
+function Test-ServerInvocation {
+    param([string[]]$CommandArgs)
+    if (-not $CommandArgs -or $CommandArgs.Count -eq 0) { return $true }
+    $first = $CommandArgs[0]
+    if ($first -ceq 'serve' -or $first -ceq 'serve-http') { return $true }
+    if ($first.StartsWith('--preset=')) { return $true }
+    if ($first -ceq '--preset' -and $CommandArgs.Count -eq 2) { return $true }
+    return $false
+}
+
+function Find-UsableRustBinary {
+    $exeName = 'trace-mcp.exe'
+    $candidates = New-Object System.Collections.Generic.List[string]
+    foreach ($c in @($env:TRACE_MCP_RUST_BIN, $env:TRACE_MCP_RUST_CLI, $env:TRACE_RUST_CLI, $CfgRustCli)) {
+        if ($c) { $candidates.Add($c) }
+    }
+    if ($PSScriptRoot) {
+        $candidates.Add((Join-Path $PSScriptRoot $exeName))
+    }
+    if ($TraceHome) {
+        $candidates.Add((Join-Path (Join-Path $TraceHome 'bin') $exeName))
+    }
+    $roots = @()
+    if ($CliPath) {
+        $cliDir = Split-Path -Parent $CliPath
+        if ($cliDir) {
+            $pkgRoot = Split-Path -Parent $cliDir
+            if ($pkgRoot) { $roots += $pkgRoot }
+        }
+    }
+    if ($TraceHome) { $roots += $TraceHome }
+    $label = ''
+    if ([System.Environment]::Is64BitOperatingSystem) { $label = 'win32-x64' }
+    foreach ($root in $roots) {
+        if (-not $root) { continue }
+        $candidates.Add((Join-Path (Join-Path $root 'bin') $exeName))
+        if ($label) {
+            $pkgBin = Join-Path (Join-Path (Join-Path (Join-Path $root 'node_modules') '@trace-mcp') "cli-$label") 'bin'
+            $candidates.Add((Join-Path $pkgBin $exeName))
+            $rootParent = Split-Path -Parent $root
+            if ($rootParent) {
+                $sibBin = Join-Path (Join-Path (Join-Path (Join-Path $rootParent '@trace-mcp') "cli-$label") 'bin') $exeName
+                $candidates.Add($sibBin)
+            }
+        }
+    }
+    foreach ($candidate in $candidates) {
+        if (Test-UsableRustBinary $candidate) { return $candidate }
+    }
+    return $null
+}
+
+# Route server invocations to the Rust engine before any Node validation: the
+# Rust binary needs no Node at all, and a missing/broken Node must not block a
+# working engine.
+$ResolvedEngine = Resolve-Engine
+if (Test-ServerInvocation $args) {
+    if ($ResolvedEngine -eq 'rust' -or $ResolvedEngine -eq 'auto') {
+        $RustBin = Find-UsableRustBinary
+        if ($RustBin) {
+            $arg0 = if ($args.Count -gt 0) { $args[0] } else { '<none>' }
+            Write-LauncherLog ("route: engine={0} effective=rust rust_bin={1} argc={2} arg0={3}" -f $ResolvedEngine, $RustBin, $args.Count, $arg0)
+            Write-LauncherLog ("exec(rust) bin={0} argc={1} arg0={2}" -f $RustBin, $args.Count, $arg0)
+            # Every file check above passed, but the launch can still fail:
+            # wrong architecture, a corrupt binary, or a TRACE_MCP_RUST_BIN/CLI
+            # override that is merely executable. Under $ErrorActionPreference
+            # = 'Stop' that throws and would end the session even though a
+            # working Node pair is configured. Log it and fall through to the
+            # Node path below (mirrors the native launcher's WARN + fallback to
+            # ts). A binary that did launch propagates its real exit code.
+            $PSNativeCommandUseErrorActionPreference = $false
+            $rustExited = $false
+            $rustExitCode = $null
+            try {
+                & $RustBin @args
+                $rustExited = $true
+                $rustExitCode = $LASTEXITCODE
+            } catch {
+                Write-LauncherLog ("WARN: rust exec failed - falling back to ts bin={0} argc={1} error={2}" -f $RustBin, $args.Count, $_.Exception.Message)
+            }
+            if ($rustExited) { exit $rustExitCode }
+        } elseif ($ResolvedEngine -eq 'rust') {
+            Write-LauncherLog ("route: engine=rust effective=ts rust_bin=- reason=no usable Rust binary - falling back to ts argc={0}" -f $args.Count)
+        }
+    }
 }
 
 # --- 3. Fast path: config is good -> exec directly ---

@@ -2,7 +2,7 @@
 title: "Architecture — indexing pipeline, storage, and MCP server internals"
 description: "How trace-mcp indexes a codebase into a queryable graph: tree-sitter parsing, SQLite + FTS5 storage, optional LSP enrichment, and the MCP server on top."
 category: concepts
-updated: 2026-10-27
+updated: 2026-12-24
 ---
 
 # Architecture
@@ -117,7 +117,7 @@ All state is centralized in `~/.trace/`, and what goes in it is set by
 trace-mcp maintains a deliberate separation between the client control plane and interactive shell execution:
 
 1. **Control plane launcher shim (`~/.trace/bin/trace`)**:
-   MCP clients (Claude Desktop, Cursor, Claude Code) and the desktop application configure their MCP connection to target `~/.trace/bin/trace serve`. This stable shim resolves the active Node interpreter and `dist/cli.js` entrypoint through `~/.trace/launcher.env`. When a global update lands (via `npm install -g`, `pnpm dlx`, or desktop app release), `scripts/postinstall-control-plane.mjs` updates `launcher.env` so that all connected MCP clients immediately run the updated release without modifying individual client configuration files.
+   MCP clients (Claude Desktop, Cursor, Claude Code) and the desktop application configure their MCP connection to target `~/.trace/bin/trace serve`. This stable shim resolves the active Node interpreter and `dist/cli.js` entrypoint through `~/.trace/launcher.env`, or execs the Rust engine directly when the resolved engine is `auto`/`rust` with a usable binary. When a global update lands (via `npm install -g`, `pnpm dlx`, or desktop app release), `scripts/postinstall-control-plane.mjs` updates `launcher.env` so that all connected MCP clients immediately run the updated release without modifying individual client configuration files.
 
 2. **Shell `$PATH` CLI (`trace` / `trace-mcp`)**:
    Developers in interactive shells invoke `trace-mcp` (or `trace`) resolved via `$PATH`. In multi-runtime environments (such as Laravel Herd, nvm, fnm, or Homebrew), global npm binaries reside in specific version prefixes (e.g. `.../Herd/config/nvm/versions/node/v22.22.2/bin/trace-mcp`). If `~/.trace/bin` is not placed early in `$PATH`, shell commands can run an older CLI binary even while the background daemon and MCP clients run a newer release.

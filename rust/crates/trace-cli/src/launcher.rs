@@ -25,7 +25,7 @@ use crate::fsutil::{
 };
 
 /// Header version of the embedded POSIX/Windows shim assets.
-pub const LAUNCHER_VERSION: &str = "0.6.16";
+pub const LAUNCHER_VERSION: &str = "0.6.17";
 /// Ownership-metadata version expected by the native `trace-mcp-launcher`.
 pub const NATIVE_LAUNCHER_VERSION: &str = "0.7.0";
 /// Durable migration marker in the new home (mirrors `LEGACY_MIGRATION_MARKER`).
@@ -1304,7 +1304,7 @@ fn atomic_copy_binary(dest: &Path, src: &Path) -> std::io::Result<()> {
 /// its ownership sidecar (`schema: 1`, `kind: trace-mcp-launcher`, version
 /// `NATIVE_LAUNCHER_VERSION`, target, sha256, installedAt).
 ///
-/// Replaces a launcher we own (including the v0.6.16 shell shim) and leaves
+/// Replaces a launcher we own (including the v0.6.17 shell shim) and leaves
 /// foreign files untouched.
 pub fn install_native_launcher(
     env: &ClientEnv,
@@ -2186,7 +2186,7 @@ mod tests {
         assert!(path.is_file());
         assert!(fs::read_to_string(&path)
             .unwrap()
-            .starts_with("#!/bin/bash\n# trace-mcp-launcher v0.6.16"));
+            .starts_with("#!/bin/bash\n# trace-mcp-launcher v0.6.17"));
         assert_eq!(
             read_installed_launcher_version(&env).as_deref(),
             Some(LAUNCHER_VERSION)
@@ -2196,13 +2196,13 @@ mod tests {
         // Second install skips.
         let step = install_launcher(&env, false, false);
         assert_eq!(step.action, "already_configured");
-        assert_eq!(step.detail.as_deref(), Some("launcher v0.6.16"));
+        assert_eq!(step.detail.as_deref(), Some("launcher v0.6.17"));
         // Dry-run upgrade report when forced.
         let step = install_launcher(&env, true, true);
         assert_eq!(step.action, "updated");
         assert_eq!(
             step.detail.as_deref(),
-            Some("Would upgrade launcher v0.6.16 → v0.6.16")
+            Some("Would upgrade launcher v0.6.17 → v0.6.17")
         );
     }
 
@@ -2256,7 +2256,11 @@ mod tests {
         );
         // Non-executable.
         let nonexec = tmp.path().join("shim");
-        fs::write(&nonexec, "# trace-mcp-launcher v0.6.16\n").unwrap();
+        fs::write(
+            &nonexec,
+            format!("# trace-mcp-launcher v{LAUNCHER_VERSION}\n"),
+        )
+        .unwrap();
         assert_eq!(
             check_launcher_file(&env, &nonexec).status,
             LauncherPathStatus::NotExecutable
@@ -2653,11 +2657,11 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn native_install_writes_binary_sidecar_and_upgrades_from_v0616_shim() {
+    fn native_install_writes_binary_sidecar_and_upgrades_from_shipped_shim() {
         use std::os::unix::fs::PermissionsExt;
         let tmp = trace_testkit::TempDir::new("launcher-native-install");
         let env = ClientEnv::new(tmp.path(), tmp.path(), Platform::current());
-        // Start from the real shipped shim (v0.6.16).
+        // Start from the real shipped shim (current LAUNCHER_VERSION).
         let first = install_launcher(&env, false, false);
         assert_eq!(first.action, "created");
         let launcher = launcher_path(&env);

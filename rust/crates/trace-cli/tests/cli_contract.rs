@@ -917,7 +917,7 @@ fn doctor_fixes_stale_registry_and_launcher_report() {
     assert_eq!(launcher["ok"], false);
     assert_eq!(launcher["installedVersion"], Value::Null);
     assert_eq!(launcher["configExists"], false);
-    assert_eq!(launcher["shippedVersion"], "0.6.16");
+    assert_eq!(launcher["shippedVersion"], "0.6.17");
     assert_eq!(launcher["executionCheck"]["ok"], false);
     assert_eq!(
         launcher["executionCheck"]["detail"],
