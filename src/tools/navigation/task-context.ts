@@ -222,7 +222,7 @@ function isSyntheticModuleWrapperName(name: string): boolean {
   return name.startsWith('__module__') || name === '<module>';
 }
 
-function isTestFilePath(filePath: string): boolean {
+export function isTestFilePath(filePath: string): boolean {
   const segments = filePath.toLowerCase().split('/');
   const base = segments[segments.length - 1] ?? '';
   if (segments.slice(0, -1).some((segment) => TEST_DIR_SEGMENTS.has(segment))) return true;
@@ -265,19 +265,19 @@ function normalizeRoutePath(raw: string): string {
   return out.toLowerCase();
 }
 
-interface RouteHint {
+export interface RouteHint {
   method: string | null;
   path: string;
 }
 
-interface ExtractedHints {
+export interface ExtractedHints {
   filePaths: string[];
   routes: RouteHint[];
   identifiers: Array<{ text: string; tokens: string[] }>;
   spanTokens: Set<string>;
 }
 
-function extractTaskHints(task: string): ExtractedHints {
+export function extractTaskHints(task: string): ExtractedHints {
   const filePaths: string[] = [];
   const routes: RouteHint[] = [];
   const identifiers: Array<{ text: string; tokens: string[] }> = [];

@@ -5,6 +5,7 @@
 //! structured token-budget assembly.
 
 use std::collections::{HashMap, HashSet};
+use std::fs;
 use std::path::Path;
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -239,7 +240,7 @@ fn freshness_multiplier(level: &str) -> f64 {
     }
 }
 
-pub const GET_TASK_CONTEXT_DESCRIPTION: &str = "All-in-one context for starting a dev task: execution paths, entry points, tests, adapted by task type. Use as your FIRST call on a new task; for narrower feature-code lookup use get_feature_context. Read-only. `token_budget`, `detail_level`, and `output_format: \"markdown\"` supported.";
+pub const GET_TASK_CONTEXT_DESCRIPTION: &str = "All-in-one context for starting a dev task: execution paths, entry points, tests, adapted by task type. Use as your FIRST call on a new task; for narrower feature-code lookup use get_feature_context. `mode:\"pack\"` returns a deterministic patch pack (files, hashes, checks) for verify_patch. Read-only. `token_budget`, `detail_level`, and `output_format: \"markdown\"` supported.";
 
 const TYPE_EDGES: &[&str] = &["extends", "implements", "type_references"];
 
@@ -1370,7 +1371,7 @@ impl Tool for GetTaskContextTool {
                     "description": "Natural language description of the task"
                 },
                 "token_budget": {
-                    "description": "Max tokens (default 8000)",
+                    "description": "Max tokens (default 8000; pack mode default 3000)",
                     "type": "integer",
                     "minimum": 100,
                     "maximum": 100000
@@ -1383,6 +1384,17 @@ impl Tool for GetTaskContextTool {
                 "include_tests": {
                     "description": "Include relevant test files (default true)",
                     "type": "boolean"
+                },
+                "mode": {
+                    "description": "\"context\" (default) or \"pack\" (deterministic files+hashes+checks pack for verify_patch)",
+                    "type": "string",
+                    "enum": ["context", "pack"]
+                },
+                "files": {
+                    "description": "Allowed paths override for pack mode",
+                    "type": "array",
+                    "items": {"type": "string", "maxLength": 512},
+                    "maxItems": 64
                 },
                 "detail_level": {
                     "description": "Output verbosity. \"minimal\" saves ~40-60% tokens (drops scores, fqn, signatures, summaries). Use to pick a candidate before get_symbol. Default: \"default\".",
@@ -1407,8 +1419,14 @@ impl Tool for GetTaskContextTool {
                 "task must be at most 2000 characters".into(),
             ));
         }
-        let token_budget =
-            common::optional_int(args, "token_budget", 100, 100000)?.unwrap_or(8000) as f64;
+        let token_budget_raw = common::optional_int(args, "token_budget", 100, 100000)?;
+        let mode = common::optional_str_raw(args, "mode", 16)?;
+        if let Some(m) = &mode {
+            if !matches!(m.as_str(), "context" | "pack") {
+                return Err(TraceError::InvalidInput(format!("invalid mode: {m}")));
+            }
+        }
+        let pack_files = common::optional_string_array(args, "files", 64, 512)?;
         let focus = common::optional_str_raw(args, "focus", 16)?;
         if let Some(f) = &focus {
             if !matches!(f.as_str(), "minimal" | "broad" | "deep") {
@@ -1438,6 +1456,13 @@ impl Tool for GetTaskContextTool {
         let pagerank = ctx
             .store
             .cached_pagerank(PAGERANK_ITERATIONS, PAGERANK_DAMPING)?;
+        if mode.as_deref() == Some("pack") {
+            let pack_budget =
+                pack_clamp_budget(token_budget_raw.unwrap_or(PACK_DEFAULT_TOKEN_BUDGET));
+            let pack = compute_task_pack(ctx, task, pack_budget, pack_files.as_deref(), &pagerank)?;
+            return Ok(pack);
+        }
+        let token_budget = token_budget_raw.unwrap_or(8000) as f64;
         let mut output = compute_task_context(
             conn,
             &pagerank,
@@ -1566,6 +1591,1143 @@ fn empty_result(task: &str, intent: &str) -> Value {
         "seedCount": 0,
         "graphNodesExplored": 0,
     })
+}
+
+// ── Task pack producer (`get_task_context` mode: "pack") ────────────────────
+
+const PACK_DEFAULT_TOKEN_BUDGET: i64 = 3000;
+const PACK_MIN_TOKEN_BUDGET: i64 = 100;
+const PACK_MAX_TOKEN_BUDGET: i64 = 30_000;
+const PACK_DEFAULT_MAX_ATTEMPTS: i64 = 3;
+const PACK_MAX_FILES: usize = 12;
+const PACK_DEFAULT_CHECK_TIMEOUT_MS: i64 = 60_000;
+const PACK_MIN_CHECK_TIMEOUT_MS: i64 = 1000;
+const PACK_MAX_CHECK_TIMEOUT_MS: i64 = 180_000;
+const PACK_GIT_TIMEOUT_MS: u64 = 5000;
+const GREENFIELD_FILES: [&str; 3] = ["index.html", "style.css", "app.js"];
+const PACK_PATCH_CONTRACT_FILES: &str = "map path -> full new content (new file or full rewrite)";
+const PACK_PATCH_CONTRACT_EDITS: &str =
+    "array of {file, old, new} exact unique string replacements";
+
+/// Entry-point basenames get a small ranking boost (mirrors TS `ENTRY_BASENAMES`).
+const PACK_ENTRY_BASENAMES: &[&str] = &[
+    "index.html",
+    "style.css",
+    "app.js",
+    "index.js",
+    "index.ts",
+    "index.tsx",
+    "index.jsx",
+    "index.mjs",
+    "index.cjs",
+    "main.js",
+    "main.ts",
+    "main.tsx",
+    "main.py",
+    "main.go",
+    "main.rs",
+    "main.c",
+    "main.cpp",
+    "app.ts",
+    "app.tsx",
+    "server.js",
+    "server.ts",
+    "cli.js",
+    "cli.ts",
+    "__init__.py",
+    "mod.rs",
+];
+
+fn pack_create_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)\b(create|scaffold|bootstrap|from scratch|new project|greenfield)\b")
+            .expect("valid pack create regex")
+    })
+}
+
+fn pack_clamp_budget(value: i64) -> i64 {
+    value.clamp(PACK_MIN_TOKEN_BUDGET, PACK_MAX_TOKEN_BUDGET)
+}
+
+fn pack_clamp_timeout_ms(value: i64) -> i64 {
+    value.clamp(PACK_MIN_CHECK_TIMEOUT_MS, PACK_MAX_CHECK_TIMEOUT_MS)
+}
+
+/// Normalize a pack path to a forward-slash relative path, or null when unsafe.
+/// Mirrors TS `normalizePackRelPath`.
+fn normalize_pack_rel_path(raw: &str) -> Option<String> {
+    if raw.is_empty() || utf16_len(raw) > 1024 {
+        return None;
+    }
+    if raw.contains('\0') {
+        return None;
+    }
+    if raw.starts_with('/') || raw.starts_with('\\') {
+        return None;
+    }
+    let bytes = raw.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return None;
+    }
+    let slashed = raw.replace('\\', "/");
+    let mut parts: Vec<&str> = Vec::new();
+    for part in slashed.split('/') {
+        if part.is_empty() || part == "." {
+            continue;
+        }
+        if part == ".." {
+            return None;
+        }
+        parts.push(part);
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    Some(parts.join("/"))
+}
+
+fn pack_is_external(file_path: &str) -> bool {
+    is_external_path(file_path)
+}
+
+/// Well-known credential basename patterns (mirrors TS `isSensitiveFile`).
+const PACK_SENSITIVE_BASENAME_PATTERNS: &[&str] = &[
+    ".env",
+    ".env.*",
+    "*.env",
+    "*.pem",
+    "*.key",
+    "*.p12",
+    "*.pfx",
+    "*.crt",
+    "*.cer",
+    "*.keystore",
+    "*.jks",
+    "*.credentials",
+    "*.token",
+    "*.secrets",
+    "credentials.json",
+    "service-account*.json",
+    "id_rsa",
+    "id_rsa.*",
+    "id_ed25519",
+    "id_ed25519.*",
+    "id_dsa",
+    "id_ecdsa",
+    ".htpasswd",
+    ".netrc",
+    ".npmrc",
+    ".pypirc",
+];
+
+const PACK_SECRET_STORE_DATA_EXTENSIONS: &[&str] = &[
+    ".yaml",
+    ".yml",
+    ".json",
+    ".toml",
+    ".env",
+    ".pem",
+    ".key",
+    ".crt",
+    ".cer",
+    ".p12",
+    ".pfx",
+    ".jks",
+    ".keystore",
+    ".credentials",
+    ".token",
+    ".secrets",
+    ".tfvars",
+    ".tfstate",
+    ".ini",
+    ".conf",
+    ".config",
+    ".properties",
+];
+
+fn pack_match_glob(name: &str, pattern: &str) -> bool {
+    if name == pattern {
+        return true;
+    }
+    if pattern == ".env.*" && name.starts_with(".env.") && name.len() > 5 {
+        return true;
+    }
+    if pattern.ends_with(".*") && !pattern.starts_with('*') {
+        let prefix = &pattern[..pattern.len() - 2];
+        if name == prefix {
+            return true;
+        }
+        if name.starts_with(prefix)
+            && name[prefix.len()..].starts_with('.')
+            && name.len() > prefix.len() + 1
+        {
+            return true;
+        }
+    }
+    if pattern.starts_with("*.") && !pattern[1..].contains('*') {
+        let ext = &pattern[1..];
+        if name.ends_with(ext) {
+            return true;
+        }
+    }
+    if pattern.starts_with('*') && pattern.ends_with('*') && pattern.len() > 2 {
+        let sub = &pattern[1..pattern.len() - 1];
+        if name.contains(sub) {
+            return true;
+        }
+    }
+    if pattern.contains('*') && !pattern.starts_with('*') && !pattern.ends_with('*') {
+        if let Some(idx) = pattern.find('*') {
+            let prefix = &pattern[..idx];
+            let suffix = &pattern[idx + 1..];
+            if name.starts_with(prefix) && name.ends_with(suffix) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn pack_extname_lower(basename: &str) -> &str {
+    match basename.rfind('.') {
+        Some(idx) if idx > 0 => &basename[idx..],
+        _ => "",
+    }
+}
+
+/// Sensitive credential path check ported from TS `src/utils/security.ts`.
+fn pack_is_sensitive_file(file_path: &str) -> bool {
+    let base = pack_basename_lower(file_path);
+    let ext = pack_extname_lower(&base);
+    for pattern in PACK_SENSITIVE_BASENAME_PATTERNS {
+        if pack_match_glob(&base, pattern) {
+            return true;
+        }
+    }
+    if base.contains("secret") && PACK_SECRET_STORE_DATA_EXTENSIONS.contains(&ext) {
+        return true;
+    }
+    if PACK_SECRET_STORE_DATA_EXTENSIONS.contains(&ext) {
+        let dir = match file_path.rfind('/') {
+            Some(idx) => &file_path[..idx],
+            None => "",
+        };
+        if dir
+            .split(['/', '\\'])
+            .filter(|seg| !seg.is_empty())
+            .any(|seg| {
+                let lower = seg.to_ascii_lowercase();
+                lower == "secret" || lower == "secrets"
+            })
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn pack_is_env_path(rel_path: &str) -> bool {
+    let base = pack_basename_lower(rel_path);
+    base == ".env" || base.starts_with(".env.") || base.ends_with(".env")
+}
+
+fn pack_is_unsafe_path(rel_path: &str) -> bool {
+    pack_is_sensitive_file(rel_path) || pack_is_env_path(rel_path)
+}
+
+/// Reject sensitive/env paths and gitignored, env or external indexed rows.
+fn pack_is_rejected_path(rel_path: &str, row: Option<&FileRow>) -> bool {
+    if pack_is_external(rel_path) || pack_is_unsafe_path(rel_path) {
+        return true;
+    }
+    match row {
+        Some(row) => {
+            row.gitignored != 0
+                || row
+                    .language
+                    .as_deref()
+                    .is_some_and(|lang| lang.eq_ignore_ascii_case("env"))
+        }
+        None => false,
+    }
+}
+
+fn pack_path_present_on_disk(root: &Path, rel_path: &str) -> bool {
+    fs::symlink_metadata(root.join(rel_path)).is_ok()
+}
+
+/// Absolute path for a readable existing pack file. Only a tracked,
+/// non-gitignored, non-sensitive indexed regular file whose realpath stays
+/// inside `root` may be read from disk.
+fn pack_readable_existing_abs(
+    root: &Path,
+    rel_path: &str,
+    row: Option<&FileRow>,
+) -> Option<std::path::PathBuf> {
+    let row = row?;
+    if pack_is_rejected_path(rel_path, Some(row)) {
+        return None;
+    }
+    let abs = root.join(rel_path);
+    let meta = fs::symlink_metadata(&abs).ok()?;
+    if !meta.file_type().is_file() {
+        return None;
+    }
+    let real_root = fs::canonicalize(root).ok()?;
+    let real_abs = fs::canonicalize(&abs).ok()?;
+    if !real_abs.starts_with(&real_root) {
+        return None;
+    }
+    Some(abs)
+}
+
+fn pack_file_state(
+    root: &Path,
+    rel_path: &str,
+    row: Option<&FileRow>,
+    snippet_base: String,
+) -> Option<PackFileState> {
+    if pack_is_rejected_path(rel_path, row) {
+        return None;
+    }
+    if let Some(abs) = pack_readable_existing_abs(root, rel_path, row) {
+        let bytes = fs::read(&abs).ok()?;
+        let full_content = String::from_utf8_lossy(&bytes).into_owned();
+        let sha = common::sha256_hex(full_content.as_bytes());
+        return Some(PackFileState {
+            path: rel_path.to_string(),
+            status: "existing",
+            sha256: Some(sha),
+            full_content,
+            snippet_base,
+            content: String::new(),
+            truncated: false,
+        });
+    }
+    // Never label a path that already exists on disk (untracked/gitignored,
+    // symlink, directory, ...) as `new`: verify_patch treats that as drift and
+    // the file cannot be safely read.
+    if pack_path_present_on_disk(root, rel_path) {
+        return None;
+    }
+    Some(PackFileState {
+        path: rel_path.to_string(),
+        status: "new",
+        sha256: None,
+        full_content: String::new(),
+        snippet_base: String::new(),
+        content: String::new(),
+        truncated: false,
+    })
+}
+
+fn pack_basename_lower(file_path: &str) -> String {
+    file_path
+        .rsplit('/')
+        .next()
+        .unwrap_or(file_path)
+        .to_lowercase()
+}
+
+fn pack_git_head(root: &Path) -> Option<String> {
+    let args = vec!["rev-parse".to_string(), "HEAD".to_string()];
+    let bytes = common::run_git(root, &args, PACK_GIT_TIMEOUT_MS, 4096).ok()?;
+    let text = String::from_utf8_lossy(&bytes).trim().to_string();
+    if text.len() == 40 && text.chars().all(|c| c.is_ascii_hexdigit()) {
+        Some(text.to_ascii_lowercase())
+    } else {
+        None
+    }
+}
+
+fn pack_mode_for(task: &str, indexed_count: usize) -> &'static str {
+    let intent = classify_intent(task);
+    if indexed_count == 0 {
+        return "create";
+    }
+    if intent == "bugfix" || intent == "refactor" {
+        return "edit";
+    }
+    if pack_create_regex().is_match(task) {
+        return "create";
+    }
+    if intent == "understand" {
+        return "understand";
+    }
+    "edit"
+}
+
+fn pack_timeout_from_f64(n: f64) -> i64 {
+    if !n.is_finite() {
+        return PACK_DEFAULT_CHECK_TIMEOUT_MS;
+    }
+    n.clamp(
+        PACK_MIN_CHECK_TIMEOUT_MS as f64,
+        PACK_MAX_CHECK_TIMEOUT_MS as f64,
+    )
+    .round() as i64
+}
+
+#[derive(Default)]
+struct PackVerifyCheck {
+    name: Option<String>,
+    command: Option<String>,
+    timeout_ms: Option<f64>,
+}
+
+struct PackVerifyConfig {
+    enabled: bool,
+    run_detected: bool,
+    timeout_ms: i64,
+    checks: Vec<PackVerifyCheck>,
+}
+
+impl Default for PackVerifyConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            run_detected: true,
+            timeout_ms: PACK_DEFAULT_CHECK_TIMEOUT_MS,
+            checks: Vec::new(),
+        }
+    }
+}
+
+/// Read the `verify` section from the merged raw config (project override wins).
+fn load_pack_verify_config(root: &Path) -> PackVerifyConfig {
+    let paths = trace_config::paths::Paths::resolve();
+    let cfg = match trace_config::config::load_config(&paths, Some(root)) {
+        Ok(cfg) => cfg,
+        Err(_) => return PackVerifyConfig::default(),
+    };
+    let Some(obj) = cfg.raw.get("verify").and_then(Value::as_object) else {
+        return PackVerifyConfig::default();
+    };
+    let mut out = PackVerifyConfig::default();
+    if let Some(b) = obj.get("enabled").and_then(Value::as_bool) {
+        out.enabled = b;
+    }
+    if let Some(b) = obj.get("run_detected").and_then(Value::as_bool) {
+        out.run_detected = b;
+    }
+    if let Some(n) = obj.get("timeout_ms").and_then(Value::as_f64) {
+        out.timeout_ms = pack_timeout_from_f64(n);
+    }
+    if let Some(checks) = obj.get("checks").and_then(Value::as_array) {
+        for check in checks {
+            let Some(map) = check.as_object() else {
+                continue;
+            };
+            out.checks.push(PackVerifyCheck {
+                name: map.get("name").and_then(Value::as_str).map(str::to_string),
+                command: map
+                    .get("command")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                timeout_ms: map
+                    .get("timeout_ms")
+                    .and_then(Value::as_f64)
+                    .filter(|n| n.is_finite()),
+            });
+        }
+    }
+    out
+}
+
+fn push_pack_check(
+    out: &mut Vec<Value>,
+    seen: &mut HashSet<String>,
+    name: String,
+    command: Value,
+    timeout_ms: i64,
+) {
+    if !seen.insert(name.clone()) {
+        return;
+    }
+    out.push(json!({
+        "name": name,
+        "command": command,
+        "timeoutMs": timeout_ms,
+    }));
+}
+
+fn pack_package_script_checks(root: &Path) -> Vec<(String, String)> {
+    if !root.join("node_modules").exists() {
+        return Vec::new();
+    }
+    let Ok(raw) = fs::read_to_string(root.join("package.json")) else {
+        return Vec::new();
+    };
+    let Ok(pkg) = serde_json::from_str::<Value>(&raw) else {
+        return Vec::new();
+    };
+    let Some(scripts) = pkg.get("scripts").and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    let pm = if root.join("pnpm-lock.yaml").exists() {
+        "pnpm"
+    } else if root.join("yarn.lock").exists() {
+        "yarn"
+    } else if root.join("bun.lock").exists() || root.join("bun.lockb").exists() {
+        "bun"
+    } else {
+        "npm"
+    };
+    let mut out = Vec::new();
+    for script in ["test", "lint", "typecheck", "build", "check"] {
+        let Some(value) = scripts.get(script).and_then(Value::as_str) else {
+            continue;
+        };
+        if value.trim().is_empty() {
+            continue;
+        }
+        out.push((format!("{pm}-{script}"), format!("{pm} run {script}")));
+    }
+    out
+}
+
+fn build_pack_checks(
+    mode: &str,
+    file_paths: &[String],
+    root: &Path,
+    cfg: &PackVerifyConfig,
+) -> Vec<Value> {
+    if mode == "understand" {
+        return Vec::new();
+    }
+    if !cfg.enabled {
+        return Vec::new();
+    }
+    let default_timeout = pack_clamp_timeout_ms(cfg.timeout_ms);
+    let mut out: Vec<Value> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+
+    for (i, check) in cfg.checks.iter().enumerate() {
+        let Some(command) = check
+            .command
+            .as_deref()
+            .map(str::trim)
+            .filter(|c| !c.is_empty())
+        else {
+            continue;
+        };
+        let name = check
+            .name
+            .as_deref()
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("check-{}", i + 1));
+        let timeout = check
+            .timeout_ms
+            .map(pack_timeout_from_f64)
+            .unwrap_or(default_timeout);
+        push_pack_check(&mut out, &mut seen, name, json!(command), timeout);
+    }
+
+    if cfg.run_detected {
+        for file in file_paths {
+            let lower = file.to_lowercase();
+            if [".js", ".cjs", ".mjs"]
+                .iter()
+                .any(|ext| lower.ends_with(ext))
+            {
+                push_pack_check(
+                    &mut out,
+                    &mut seen,
+                    format!("node-check-{file}"),
+                    json!(["node", "--check", file]),
+                    default_timeout,
+                );
+            } else if lower.ends_with(".php") {
+                push_pack_check(
+                    &mut out,
+                    &mut seen,
+                    format!("php-lint-{file}"),
+                    json!(["php", "-l", file]),
+                    default_timeout,
+                );
+            } else if lower.ends_with(".py") {
+                push_pack_check(
+                    &mut out,
+                    &mut seen,
+                    format!("python-compile-{file}"),
+                    json!(["python3", "-m", "py_compile", file]),
+                    default_timeout,
+                );
+            }
+        }
+        for (name, command) in pack_package_script_checks(root) {
+            push_pack_check(&mut out, &mut seen, name, json!(command), default_timeout);
+        }
+    }
+
+    out.sort_by(|a, b| {
+        let an = a.get("name").and_then(Value::as_str).unwrap_or("");
+        let bn = b.get("name").and_then(Value::as_str).unwrap_or("");
+        an.cmp(bn)
+    });
+    out
+}
+
+fn pack_snippets_by_file(context_result: Option<&Value>) -> HashMap<String, String> {
+    let mut out: HashMap<String, String> = HashMap::new();
+    let Some(result) = context_result else {
+        return out;
+    };
+    for key in ["primary", "dependencies", "callers", "tests", "types"] {
+        let Some(items) = result
+            .get("sections")
+            .and_then(|s| s.get(key))
+            .and_then(Value::as_array)
+        else {
+            continue;
+        };
+        for item in items {
+            let Some(file) = item.get("filePath").and_then(Value::as_str) else {
+                continue;
+            };
+            let Some(content) = item.get("content").and_then(Value::as_str) else {
+                continue;
+            };
+            if file.is_empty() || content.is_empty() {
+                continue;
+            }
+            match out.get(file) {
+                None => {
+                    out.insert(file.to_string(), content.to_string());
+                }
+                Some(existing) => {
+                    if !existing.split("\n\n").any(|part| part == content) {
+                        let joined = format!("{existing}\n\n{content}");
+                        out.insert(file.to_string(), joined);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn pack_add_score(scores: &mut HashMap<String, i64>, path: &str, delta: i64) {
+    *scores.entry(path.to_string()).or_insert(0) += delta;
+}
+
+fn pack_rank_candidates(
+    root: &Path,
+    task: &str,
+    hints: &[String],
+    indexed: &[FileRow],
+    context_result: Option<&Value>,
+) -> Vec<String> {
+    let rejected_paths: HashSet<&str> = indexed
+        .iter()
+        .filter(|f| pack_is_rejected_path(&f.path, Some(f)))
+        .map(|f| f.path.as_str())
+        .collect();
+    let eligible: Vec<&FileRow> = indexed
+        .iter()
+        .filter(|f| !pack_is_rejected_path(&f.path, Some(f)))
+        .collect();
+    let indexed_paths: Vec<&str> = eligible.iter().map(|f| f.path.as_str()).collect();
+    let indexed_set: HashSet<&str> = indexed_paths.iter().copied().collect();
+    let mut scores: HashMap<String, i64> = HashMap::new();
+
+    for hint in hints {
+        if pack_is_rejected_path(hint, None) || rejected_paths.contains(hint.as_str()) {
+            continue;
+        }
+        if indexed_set.contains(hint.as_str()) {
+            pack_add_score(&mut scores, hint, 1000);
+            continue;
+        }
+        let suffix = format!("/{hint}");
+        let suffix_matches: Vec<&str> = indexed_paths
+            .iter()
+            .copied()
+            .filter(|p| p.ends_with(&suffix))
+            .collect();
+        if suffix_matches.len() == 1 {
+            pack_add_score(&mut scores, suffix_matches[0], 1000);
+            continue;
+        }
+        if suffix_matches.len() > 1 {
+            for matched in suffix_matches {
+                pack_add_score(&mut scores, matched, 900);
+            }
+            continue;
+        }
+        let hint_row = eligible.iter().find(|f| f.path == *hint).copied();
+        let exists = pack_readable_existing_abs(root, hint, hint_row).is_some();
+        pack_add_score(&mut scores, hint, if exists { 1000 } else { 800 });
+    }
+
+    let task_lower = task.to_lowercase();
+    let task_tokens: HashSet<&str> = task_lower
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .filter(|s| !s.is_empty())
+        .collect();
+    for entry in &eligible {
+        let base = pack_basename_lower(&entry.path);
+        let stem = match base.rfind('.') {
+            Some(i) => base[..i].to_string(),
+            None => base.clone(),
+        };
+        if !base.is_empty() && task_lower.contains(&base) {
+            pack_add_score(&mut scores, &entry.path, 500);
+        } else if stem.chars().count() > 1 && task_tokens.contains(stem.as_str()) {
+            pack_add_score(&mut scores, &entry.path, 300);
+        }
+        if PACK_ENTRY_BASENAMES.contains(&base.as_str()) {
+            pack_add_score(&mut scores, &entry.path, 20);
+        }
+    }
+
+    if let Some(result) = context_result {
+        let mut scored_sections: HashSet<(i64, String)> = HashSet::new();
+        for (key, weight) in [
+            ("primary", 120i64),
+            ("dependencies", 60),
+            ("callers", 50),
+            ("tests", 40),
+            ("types", 40),
+        ] {
+            let Some(items) = result
+                .get("sections")
+                .and_then(|s| s.get(key))
+                .and_then(Value::as_array)
+            else {
+                continue;
+            };
+            for item in items {
+                let Some(file) = item.get("filePath").and_then(Value::as_str) else {
+                    continue;
+                };
+                if file.is_empty() || pack_is_external(file) {
+                    continue;
+                }
+                if pack_is_rejected_path(file, None) || rejected_paths.contains(file) {
+                    continue;
+                }
+                if scored_sections.insert((weight, file.to_string())) {
+                    pack_add_score(&mut scores, file, weight);
+                }
+            }
+        }
+    }
+
+    let mut ranked: Vec<(String, i64)> =
+        scores.into_iter().filter(|(_, score)| *score > 0).collect();
+    ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let selected: Vec<String> = ranked
+        .into_iter()
+        .take(PACK_MAX_FILES)
+        .map(|(path, _)| path)
+        .collect();
+    if !selected.is_empty() {
+        return selected;
+    }
+
+    let mut fallback: Vec<&FileRow> = eligible.clone();
+    fallback.sort_by(|a, b| {
+        let a_entry = if PACK_ENTRY_BASENAMES.contains(&pack_basename_lower(&a.path).as_str()) {
+            0
+        } else {
+            1
+        };
+        let b_entry = if PACK_ENTRY_BASENAMES.contains(&pack_basename_lower(&b.path).as_str()) {
+            0
+        } else {
+            1
+        };
+        a_entry.cmp(&b_entry).then_with(|| a.path.cmp(&b.path))
+    });
+    fallback
+        .into_iter()
+        .take(3)
+        .map(|f| f.path.clone())
+        .collect()
+}
+
+struct PackFileState {
+    path: String,
+    status: &'static str,
+    sha256: Option<String>,
+    full_content: String,
+    snippet_base: String,
+    content: String,
+    truncated: bool,
+}
+
+fn assemble_pack(ctx: &PackFitContext, states: &[PackFileState]) -> Value {
+    let mut sorted: Vec<&PackFileState> = states.iter().collect();
+    sorted.sort_by(|a, b| a.path.cmp(&b.path));
+    let files: Vec<Value> = sorted
+        .iter()
+        .map(|state| {
+            let mut map = Map::new();
+            map.insert("path".into(), json!(state.path));
+            if state.status == "new" {
+                map.insert("status".into(), json!("new"));
+                map.insert("content".into(), json!(""));
+            } else {
+                map.insert("status".into(), json!("existing"));
+                let sha = state
+                    .sha256
+                    .clone()
+                    .unwrap_or_else(|| common::sha256_hex(state.full_content.as_bytes()));
+                map.insert("sha256".into(), json!(sha));
+                map.insert("content".into(), json!(state.content));
+                if state.truncated {
+                    map.insert("truncated".into(), json!(true));
+                }
+            }
+            Value::Object(map)
+        })
+        .collect();
+    let allowed: Vec<String> = sorted.iter().map(|state| state.path.clone()).collect();
+    let mut obj = Map::new();
+    obj.insert("packId".into(), json!(ctx.pack_id));
+    obj.insert("task".into(), json!(ctx.task));
+    obj.insert("mode".into(), json!(ctx.mode));
+    obj.insert("root".into(), json!(ctx.root));
+    obj.insert(
+        "base".into(),
+        match ctx.base {
+            Some(sha) => json!(sha),
+            None => Value::Null,
+        },
+    );
+    obj.insert("files".into(), Value::Array(files));
+    obj.insert("checks".into(), Value::Array(ctx.checks.to_vec()));
+    obj.insert("maxAttempts".into(), json!(PACK_DEFAULT_MAX_ATTEMPTS));
+    obj.insert(
+        "patchContract".into(),
+        json!({
+            "files": PACK_PATCH_CONTRACT_FILES,
+            "edits": PACK_PATCH_CONTRACT_EDITS,
+        }),
+    );
+    obj.insert("tokenBudget".into(), json!(ctx.token_budget));
+    obj.insert("estimatedTokens".into(), json!(0));
+    obj.insert("allowedPaths".into(), json!(allowed));
+    obj.insert("attempts".into(), json!(0));
+    Value::Object(obj)
+}
+
+fn estimate_pack_tokens(pack: &Value) -> i64 {
+    match serde_json::to_string(pack) {
+        Ok(text) => estimate_tokens(&text),
+        Err(_) => 0,
+    }
+}
+
+fn finalize_pack_estimated_tokens(pack: &mut Value) {
+    let mut previous: i64 = -1;
+    for _ in 0..8 {
+        let current = estimate_pack_tokens(pack);
+        if current == previous {
+            break;
+        }
+        if let Some(obj) = pack.as_object_mut() {
+            obj.insert("estimatedTokens".into(), json!(current));
+        }
+        previous = current;
+    }
+}
+
+/// UTF-16 prefix of `text` up to `cut`, line-aligned when a late newline exists.
+fn pack_snippet_prefix(text: &str, cut: usize) -> String {
+    let len = utf16_len(text);
+    if cut >= len {
+        return text.to_string();
+    }
+    let mut c = cut;
+    let probe = slice_utf16(text, (c + 1).min(len));
+    if let Some(pos) = probe.rfind('\n') {
+        let last_newline = utf16_len(&probe[..pos]);
+        if last_newline > c / 2 {
+            c = last_newline;
+        }
+    }
+    slice_utf16(text, c)
+}
+
+struct PackFitContext<'a> {
+    pack_id: &'a str,
+    task: &'a str,
+    mode: &'a str,
+    root: &'a str,
+    base: Option<&'a str>,
+    checks: &'a [Value],
+    token_budget: i64,
+    fit_limit: i64,
+}
+
+impl PackFitContext<'_> {
+    fn estimate(
+        &self,
+        states: &mut [PackFileState],
+        idx: usize,
+        content: &str,
+        truncated: bool,
+    ) -> i64 {
+        let prev_content = std::mem::replace(&mut states[idx].content, content.to_string());
+        let prev_truncated = std::mem::replace(&mut states[idx].truncated, truncated);
+        let pack = assemble_pack(self, states);
+        let estimate = estimate_pack_tokens(&pack);
+        states[idx].content = prev_content;
+        states[idx].truncated = prev_truncated;
+        estimate
+    }
+}
+
+fn apply_pack_truncation(
+    ctx: &PackFitContext<'_>,
+    states: &mut [PackFileState],
+    idx: usize,
+    text: &str,
+) {
+    if ctx.estimate(states, idx, &pack_snippet_prefix(text, 0), true) > ctx.fit_limit {
+        states[idx].content.clear();
+        states[idx].truncated = true;
+        return;
+    }
+    let len = utf16_len(text);
+    let mut lo: usize = 0;
+    let mut hi: usize = len;
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        let snippet = pack_snippet_prefix(text, mid);
+        if ctx.estimate(states, idx, &snippet, true) <= ctx.fit_limit {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    states[idx].content = pack_snippet_prefix(text, lo);
+    states[idx].truncated = true;
+}
+
+fn fit_pack_content(
+    ctx: &PackFitContext<'_>,
+    states: &mut [PackFileState],
+    ranked_order: &[String],
+) -> Value {
+    for state in states.iter_mut() {
+        state.content.clear();
+        state.truncated = false;
+    }
+    let index_by_path: HashMap<String, usize> = states
+        .iter()
+        .enumerate()
+        .map(|(i, s)| (s.path.clone(), i))
+        .collect();
+
+    for path in ranked_order {
+        let Some(&idx) = index_by_path.get(path) else {
+            continue;
+        };
+        if states[idx].status == "new" {
+            continue;
+        }
+        let full = states[idx].full_content.clone();
+        let desired = if ctx.mode == "understand" {
+            let snippet = states[idx].snippet_base.clone();
+            if snippet.is_empty() {
+                full.clone()
+            } else {
+                snippet
+            }
+        } else {
+            full.clone()
+        };
+        if ctx.mode == "understand" && desired != full {
+            if ctx.estimate(states, idx, &desired, true) <= ctx.fit_limit {
+                states[idx].content = desired;
+                states[idx].truncated = true;
+            } else {
+                apply_pack_truncation(ctx, states, idx, &desired);
+            }
+        } else if ctx.estimate(states, idx, &desired, false) <= ctx.fit_limit {
+            states[idx].content = desired;
+            states[idx].truncated = false;
+        } else {
+            apply_pack_truncation(ctx, states, idx, &desired);
+        }
+    }
+
+    let mut pack = assemble_pack(ctx, states);
+    finalize_pack_estimated_tokens(&mut pack);
+    pack
+}
+
+fn write_task_pack(pack_id: &str, pack: &Value, data_dir: &Path) -> Result<()> {
+    let path = data_dir.join("task_packs").join(format!("{pack_id}.json"));
+    trace_config::paths::atomic_write_json(&path, pack, None)?;
+    Ok(())
+}
+
+fn compute_task_pack(
+    ctx: &ToolContext,
+    task: &str,
+    token_budget: i64,
+    explicit_files: Option<&[String]>,
+    pagerank: &HashMap<i64, f64>,
+) -> Result<Value> {
+    let verify_cfg = load_pack_verify_config(ctx.project_root.as_path());
+    let data_dir = trace_core::data_dir();
+    compute_task_pack_with(
+        ctx,
+        task,
+        token_budget,
+        explicit_files,
+        pagerank,
+        &verify_cfg,
+        &data_dir,
+    )
+}
+
+fn compute_task_pack_with(
+    ctx: &ToolContext,
+    task: &str,
+    token_budget: i64,
+    explicit_files: Option<&[String]>,
+    pagerank: &HashMap<i64, f64>,
+    verify_cfg: &PackVerifyConfig,
+    data_dir: &Path,
+) -> Result<Value> {
+    let root_path = ctx.project_root.as_path();
+    let root = root_path.to_string_lossy().into_owned();
+    let indexed: Vec<FileRow> = ctx
+        .store
+        .list_files()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|f| !pack_is_external(&f.path))
+        .collect();
+    let mode = pack_mode_for(task, indexed.len());
+
+    let hints: Vec<String> = extract_task_hints(task)
+        .file_paths
+        .iter()
+        .filter_map(|p| normalize_pack_rel_path(p))
+        .collect();
+
+    let mut explicit: Vec<String> = Vec::new();
+    if let Some(files) = explicit_files {
+        if !files.is_empty() {
+            let mut unique = std::collections::BTreeSet::new();
+            for raw in files {
+                let Some(normalized) = normalize_pack_rel_path(raw) else {
+                    return Err(TraceError::InvalidInput(format!(
+                        "invalid files entry: {raw}"
+                    )));
+                };
+                unique.insert(normalized);
+            }
+            explicit = unique.into_iter().collect();
+        }
+    }
+
+    let rows_by_path: HashMap<&str, &FileRow> =
+        indexed.iter().map(|f| (f.path.as_str(), f)).collect();
+    let mut states: Vec<PackFileState> = Vec::new();
+    if mode == "create" {
+        let mut chosen: Vec<String> = if !explicit.is_empty() {
+            explicit.clone()
+        } else if !hints.is_empty() {
+            let unique: std::collections::BTreeSet<String> = hints.iter().cloned().collect();
+            unique.into_iter().collect()
+        } else {
+            GREENFIELD_FILES
+                .iter()
+                .map(|name| (*name).to_string())
+                .collect()
+        };
+        if explicit.is_empty() {
+            chosen.truncate(PACK_MAX_FILES);
+        }
+        for path in chosen {
+            let row = rows_by_path.get(path.as_str()).copied();
+            if let Some(state) = pack_file_state(root_path, &path, row, String::new()) {
+                states.push(state);
+            }
+        }
+    } else {
+        let conn = ctx.store.connection();
+        let context_result = if explicit.is_empty() || mode == "understand" {
+            compute_task_context(conn, pagerank, root_path, task, 8000.0, "broad", true).ok()
+        } else {
+            None
+        };
+        let snippets = if mode == "understand" {
+            pack_snippets_by_file(context_result.as_ref())
+        } else {
+            HashMap::new()
+        };
+        let candidates: Vec<String> = if !explicit.is_empty() {
+            explicit.clone()
+        } else {
+            pack_rank_candidates(root_path, task, &hints, &indexed, context_result.as_ref())
+        };
+        for path in candidates {
+            let row = rows_by_path.get(path.as_str()).copied();
+            let snippet = snippets.get(&path).cloned().unwrap_or_default();
+            if let Some(state) = pack_file_state(root_path, &path, row, snippet) {
+                states.push(state);
+            }
+        }
+    }
+
+    let mut sorted_paths: Vec<String> = states.iter().map(|s| s.path.clone()).collect();
+    sorted_paths.sort();
+    let checks = build_pack_checks(mode, &sorted_paths, root_path, verify_cfg);
+
+    let base = pack_git_head(root_path);
+    let mut sha_source: Vec<(String, String, String)> = states
+        .iter()
+        .map(|s| {
+            (
+                s.path.clone(),
+                s.status.to_string(),
+                if s.status == "new" {
+                    String::new()
+                } else {
+                    s.sha256.clone().unwrap_or_default()
+                },
+            )
+        })
+        .collect();
+    sha_source.sort_by(|a, b| a.0.cmp(&b.0));
+    let canonical = serde_json::to_string(&json!([
+        task,
+        root,
+        base.clone().unwrap_or_default(),
+        sha_source
+            .iter()
+            .map(|(path, status, sha)| json!([path, status, sha]))
+            .collect::<Vec<_>>(),
+    ]))
+    .unwrap_or_default();
+    let digest = common::sha256_hex(canonical.as_bytes());
+    let pack_id = digest[..16.min(digest.len())].to_string();
+
+    let ranked_order: Vec<String> = states.iter().map(|s| s.path.clone()).collect();
+    let fit_ctx = PackFitContext {
+        pack_id: &pack_id,
+        task,
+        mode,
+        root: &root,
+        base: base.as_deref(),
+        checks: &checks,
+        token_budget,
+        fit_limit: (token_budget - 2).max(0),
+    };
+    let pack = fit_pack_content(&fit_ctx, &mut states, &ranked_order);
+    write_task_pack(&pack_id, &pack, data_dir)?;
+    Ok(pack)
 }
 
 fn compute_task_context(
@@ -2774,6 +3936,753 @@ mod tests {
         assert!(
             rendered.contains("checkout_total"),
             "contained function missing: {rendered}"
+        );
+    }
+
+    // ── Task pack producer tests (mirror tests/tools/task-pack.test.ts) ────
+
+    fn pack_test_store(files: &[(&str, &str)]) -> trace_store::Store {
+        let store = trace_store::Store::open_in_memory().expect("open in-memory store");
+        for (path, content) in files {
+            store
+                .insert_file(
+                    path,
+                    Some("javascript"),
+                    None,
+                    Some(content.len() as i64),
+                    None,
+                    None,
+                )
+                .expect("insert file");
+        }
+        store
+    }
+
+    fn pack_check(name: &str, command: &str, timeout_ms: Option<f64>) -> PackVerifyCheck {
+        PackVerifyCheck {
+            name: Some(name.to_string()),
+            command: Some(command.to_string()),
+            timeout_ms,
+        }
+    }
+
+    fn pack_file_paths(pack: &Value) -> Vec<String> {
+        pack["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["path"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn task_pack_edit_mode_is_deterministic_and_persisted() {
+        let root = TempDir::new("task-pack-edit");
+        let app_source = "const answer = 41;\nconsole.log(answer);\n";
+        let util_source = "export const add = (a, b) => a + b;\n";
+        trace_testkit::write_file(root.path(), "app.js", app_source);
+        trace_testkit::write_file(root.path(), "src/util.js", util_source);
+        let store = pack_test_store(&[("app.js", app_source), ("src/util.js", util_source)]);
+        let ctx = ToolContext::new(root.path(), store);
+        let data = TempDir::new("task-pack-data");
+        let cfg = PackVerifyConfig::default();
+        let task = "fix the bug in app.js where the answer is wrong";
+        let budget = pack_clamp_budget(PACK_DEFAULT_TOKEN_BUDGET);
+
+        let pack =
+            compute_task_pack_with(&ctx, task, budget, None, &HashMap::new(), &cfg, data.path())
+                .unwrap();
+
+        let pack_id = pack["packId"].as_str().unwrap();
+        assert_eq!(pack_id.len(), 16, "packId: {pack_id}");
+        assert!(
+            pack_id
+                .chars()
+                .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)),
+            "packId must be lowercase hex: {pack_id}"
+        );
+        assert_eq!(pack["task"], task);
+        assert_eq!(pack["mode"], "edit");
+        assert_eq!(
+            pack["root"].as_str().unwrap(),
+            ctx.project_root.to_string_lossy()
+        );
+        let base_ok = pack["base"].is_null()
+            || pack["base"]
+                .as_str()
+                .map(|s| {
+                    s.len() == 40
+                        && s.chars()
+                            .all(|c| c.is_ascii_hexdigit() && c.is_ascii_lowercase())
+                })
+                .unwrap_or(false);
+        assert!(base_ok, "unexpected base: {}", pack["base"]);
+        assert_eq!(pack["maxAttempts"], 3);
+        assert_eq!(pack["attempts"], 0);
+        assert_eq!(pack["tokenBudget"], 3000);
+        assert_eq!(pack["patchContract"]["files"], PACK_PATCH_CONTRACT_FILES);
+        assert_eq!(pack["patchContract"]["edits"], PACK_PATCH_CONTRACT_EDITS);
+        assert!(pack["estimatedTokens"].as_i64().unwrap() > 0);
+
+        let files = pack["files"].as_array().unwrap();
+        assert_eq!(pack_file_paths(&pack), vec!["app.js"]);
+        assert_eq!(pack["allowedPaths"], json!(["app.js"]));
+        assert_eq!(files[0]["status"], "existing");
+        assert_eq!(
+            files[0]["sha256"],
+            common::sha256_hex(app_source.as_bytes())
+        );
+        assert_eq!(files[0]["content"], app_source);
+        assert!(files[0].get("truncated").is_none());
+        assert_eq!(
+            pack["checks"],
+            json!([{
+                "name": "node-check-app.js",
+                "command": ["node", "--check", "app.js"],
+                "timeoutMs": 60000
+            }])
+        );
+
+        // Persisted under <data_dir>/task_packs/<packId>.json, identical.
+        let pack_file = data
+            .path()
+            .join("task_packs")
+            .join(format!("{pack_id}.json"));
+        let persisted: Value =
+            serde_json::from_str(&fs::read_to_string(&pack_file).unwrap()).unwrap();
+        assert_eq!(persisted, pack);
+
+        // Determinism: same inputs -> identical pack (including packId).
+        let again =
+            compute_task_pack_with(&ctx, task, budget, None, &HashMap::new(), &cfg, data.path())
+                .unwrap();
+        assert_eq!(again, pack);
+
+        // Different task -> different packId and includes the mentioned file.
+        let other = compute_task_pack_with(
+            &ctx,
+            "fix the bug in src/util.js",
+            budget,
+            None,
+            &HashMap::new(),
+            &cfg,
+            data.path(),
+        )
+        .unwrap();
+        assert_ne!(other["packId"], pack["packId"]);
+        assert!(pack_file_paths(&other).contains(&"src/util.js".to_string()));
+    }
+
+    #[test]
+    fn task_pack_truncates_within_budget_and_clamps() {
+        let root = TempDir::new("task-pack-budget");
+        let big_lines: Vec<String> = (0..500)
+            .map(|i| format!("const value{i} = {i}; // filler line"))
+            .collect();
+        let big_source = format!("{}\n", big_lines.join("\n"));
+        trace_testkit::write_file(root.path(), "big.js", &big_source);
+        let store = pack_test_store(&[("big.js", &big_source)]);
+        let ctx = ToolContext::new(root.path(), store);
+        let data = TempDir::new("task-pack-budget-data");
+        let cfg = PackVerifyConfig::default();
+
+        let pack = compute_task_pack_with(
+            &ctx,
+            "fix the bug in big.js",
+            400,
+            None,
+            &HashMap::new(),
+            &cfg,
+            data.path(),
+        )
+        .unwrap();
+        assert_eq!(pack["tokenBudget"], 400);
+        assert!(pack["estimatedTokens"].as_i64().unwrap() <= 400);
+        let big = &pack["files"][0];
+        assert_eq!(big["path"], "big.js");
+        assert_eq!(big["status"], "existing");
+        assert_eq!(big["sha256"], common::sha256_hex(big_source.as_bytes()));
+        assert_eq!(big["truncated"], true);
+        let content = big["content"].as_str().unwrap();
+        assert!(!content.is_empty());
+        assert!(content.len() < big_source.len());
+        assert!(big_source.starts_with(content), "not a line-aligned prefix");
+
+        // Out-of-range budgets are clamped to [100, 30000]; default is 3000.
+        assert_eq!(pack_clamp_budget(999_999), 30_000);
+        assert_eq!(pack_clamp_budget(1), 100);
+        assert_eq!(pack_clamp_budget(PACK_DEFAULT_TOKEN_BUDGET), 3000);
+        assert_eq!(pack_clamp_budget(-5), 100);
+
+        let low = compute_task_pack_with(
+            &ctx,
+            "fix the bug in big.js",
+            pack_clamp_budget(1),
+            None,
+            &HashMap::new(),
+            &cfg,
+            data.path(),
+        )
+        .unwrap();
+        assert_eq!(low["tokenBudget"], 100);
+        let low_file = &low["files"][0];
+        assert_eq!(low_file["truncated"], true);
+        assert!(low_file["content"].as_str().unwrap().len() < big_source.len());
+        assert_eq!(
+            low_file["sha256"],
+            common::sha256_hex(big_source.as_bytes())
+        );
+
+        // Timeouts use the same clamp + round semantics as TS `clampTimeoutMs`.
+        assert_eq!(pack_timeout_from_f64(999.4), 1000);
+        assert_eq!(pack_timeout_from_f64(30_000.6), 30_001);
+        assert_eq!(pack_timeout_from_f64(180_000.4), 180_000);
+    }
+
+    #[test]
+    fn task_pack_greenfield_defaults_create_files() {
+        let root = TempDir::new("task-pack-create");
+        let ctx = ToolContext::new(root.path(), pack_test_store(&[]));
+        let data = TempDir::new("task-pack-create-data");
+        let cfg = PackVerifyConfig::default();
+
+        let pack = compute_task_pack_with(
+            &ctx,
+            "create a landing page for a todo app",
+            3000,
+            None,
+            &HashMap::new(),
+            &cfg,
+            data.path(),
+        )
+        .unwrap();
+
+        assert_eq!(pack["mode"], "create");
+        assert!(pack["base"].is_null());
+        assert_eq!(
+            pack["files"],
+            json!([
+                {"path": "app.js", "status": "new", "content": ""},
+                {"path": "index.html", "status": "new", "content": ""},
+                {"path": "style.css", "status": "new", "content": ""}
+            ])
+        );
+        assert_eq!(
+            pack["allowedPaths"],
+            json!(["app.js", "index.html", "style.css"])
+        );
+        assert_eq!(
+            pack["checks"],
+            json!([{
+                "name": "node-check-app.js",
+                "command": ["node", "--check", "app.js"],
+                "timeoutMs": 60000
+            }])
+        );
+        assert!(pack["estimatedTokens"].as_i64().unwrap() > 0);
+        let pack_id = pack["packId"].as_str().unwrap();
+        let persisted: Value = serde_json::from_str(
+            &fs::read_to_string(
+                data.path()
+                    .join("task_packs")
+                    .join(format!("{pack_id}.json")),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(persisted, pack);
+    }
+
+    #[test]
+    fn task_pack_create_derives_task_filenames_and_honours_explicit_files() {
+        let root = TempDir::new("task-pack-create-hints");
+        let ctx = ToolContext::new(root.path(), pack_test_store(&[]));
+        let data = TempDir::new("task-pack-create-hints-data");
+        let cfg = PackVerifyConfig::default();
+
+        let hinted = compute_task_pack_with(
+            &ctx,
+            "create a greenfield page about.html that loads script.js",
+            3000,
+            None,
+            &HashMap::new(),
+            &cfg,
+            data.path(),
+        )
+        .unwrap();
+        assert_eq!(hinted["mode"], "create");
+        assert_eq!(pack_file_paths(&hinted), vec!["about.html", "script.js"]);
+        for file in hinted["files"].as_array().unwrap() {
+            assert_eq!(file["status"], "new");
+            assert_eq!(file["content"], "");
+        }
+        assert_eq!(
+            hinted["checks"],
+            json!([{
+                "name": "node-check-script.js",
+                "command": ["node", "--check", "script.js"],
+                "timeoutMs": 60000
+            }])
+        );
+
+        let explicit = compute_task_pack_with(
+            &ctx,
+            "create a greenfield page about.html",
+            3000,
+            Some(&["lib/main.js".to_string()]),
+            &HashMap::new(),
+            &cfg,
+            data.path(),
+        )
+        .unwrap();
+        assert_eq!(
+            explicit["files"],
+            json!([{"path": "lib/main.js", "status": "new", "content": ""}])
+        );
+        assert_eq!(explicit["allowedPaths"], json!(["lib/main.js"]));
+        assert_eq!(
+            explicit["checks"],
+            json!([{
+                "name": "node-check-lib/main.js",
+                "command": ["node", "--check", "lib/main.js"],
+                "timeoutMs": 60000
+            }])
+        );
+    }
+
+    #[test]
+    fn task_pack_understand_mode_has_snippets_and_no_checks() {
+        let root = TempDir::new("task-pack-understand");
+        let source = concat!(
+            "export class PaymentService {\n",
+            "  charge(amount: number): Promise<Receipt> {\n",
+            "    return processCharge(amount);\n",
+            "  }\n",
+            "}\n"
+        );
+        trace_testkit::write_file(root.path(), "src/payment.service.ts", source);
+        let store = trace_store::Store::open_in_memory().unwrap();
+        let file_id = store
+            .insert_file(
+                "src/payment.service.ts",
+                Some("typescript"),
+                None,
+                Some(source.len() as i64),
+                None,
+                None,
+            )
+            .unwrap();
+        store
+            .insert_symbol(
+                file_id,
+                trace_store::store::RawSymbol {
+                    symbol_id: Some("src/payment.service.ts::PaymentService#class".to_string()),
+                    name: "PaymentService".to_string(),
+                    kind: "class".to_string(),
+                    fqn: Some("PaymentService".to_string()),
+                    byte_start: Some(0),
+                    byte_end: Some(source.len() as i64),
+                    line_start: Some(1),
+                    line_end: Some(5),
+                    signature: Some("class PaymentService".to_string()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let ctx = ToolContext::new(root.path(), store);
+        let data = TempDir::new("task-pack-understand-data");
+        let cfg = PackVerifyConfig {
+            enabled: true,
+            run_detected: true,
+            timeout_ms: PACK_DEFAULT_CHECK_TIMEOUT_MS,
+            checks: vec![pack_check("tests", "npm test", None)],
+        };
+
+        let pack = compute_task_pack_with(
+            &ctx,
+            "how does the PaymentService charge flow work",
+            3000,
+            None,
+            &HashMap::new(),
+            &cfg,
+            data.path(),
+        )
+        .unwrap();
+
+        assert_eq!(pack["mode"], "understand");
+        assert_eq!(pack["checks"], json!([]));
+        let file = pack["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["path"] == "src/payment.service.ts")
+            .expect("payment service file in pack");
+        assert_eq!(file["status"], "existing");
+        assert_eq!(file["sha256"], common::sha256_hex(source.as_bytes()));
+        let content = file["content"].as_str().unwrap();
+        assert!(!content.is_empty());
+        assert!(content.contains("PaymentService"), "content: {content}");
+    }
+
+    #[test]
+    fn task_pack_merges_configured_and_detected_checks() {
+        let root = TempDir::new("task-pack-checks");
+        let app_source = "console.log(1);\n";
+        trace_testkit::write_file(root.path(), "app.js", app_source);
+        fs::create_dir_all(root.path().join("node_modules")).unwrap();
+        trace_testkit::write_file(root.path(), "pnpm-lock.yaml", "lockfileVersion: 9\n");
+        trace_testkit::write_file(
+            root.path(),
+            "package.json",
+            r#"{"scripts":{"test":"node --test","lint":"eslint ."}}"#,
+        );
+        let ctx = ToolContext::new(root.path(), pack_test_store(&[("app.js", app_source)]));
+        let data = TempDir::new("task-pack-checks-data");
+
+        let cfg = PackVerifyConfig {
+            enabled: true,
+            run_detected: true,
+            timeout_ms: 120_000,
+            checks: vec![
+                pack_check("unit tests", "npm test", Some(30_000.0)),
+                pack_check("node-check-app.js", "custom-check", None),
+            ],
+        };
+        let pack = compute_task_pack_with(
+            &ctx,
+            "fix the bug in app.js",
+            3000,
+            None,
+            &HashMap::new(),
+            &cfg,
+            data.path(),
+        )
+        .unwrap();
+        assert_eq!(
+            pack["checks"],
+            json!([
+                {"name": "node-check-app.js", "command": "custom-check", "timeoutMs": 120000},
+                {"name": "pnpm-lint", "command": "pnpm run lint", "timeoutMs": 120000},
+                {"name": "pnpm-test", "command": "pnpm run test", "timeoutMs": 120000},
+                {"name": "unit tests", "command": "npm test", "timeoutMs": 30000}
+            ])
+        );
+
+        let no_detected = PackVerifyConfig {
+            enabled: true,
+            run_detected: false,
+            timeout_ms: PACK_DEFAULT_CHECK_TIMEOUT_MS,
+            checks: vec![pack_check("unit tests", "npm test", None)],
+        };
+        let pack = compute_task_pack_with(
+            &ctx,
+            "fix the bug in app.js",
+            3000,
+            None,
+            &HashMap::new(),
+            &no_detected,
+            data.path(),
+        )
+        .unwrap();
+        assert_eq!(
+            pack["checks"],
+            json!([{"name": "unit tests", "command": "npm test", "timeoutMs": 60000}])
+        );
+
+        let disabled = PackVerifyConfig {
+            enabled: false,
+            run_detected: true,
+            timeout_ms: PACK_DEFAULT_CHECK_TIMEOUT_MS,
+            checks: vec![pack_check("unit tests", "npm test", None)],
+        };
+        let pack = compute_task_pack_with(
+            &ctx,
+            "fix the bug in app.js",
+            3000,
+            None,
+            &HashMap::new(),
+            &disabled,
+            data.path(),
+        )
+        .unwrap();
+        assert_eq!(pack["checks"], json!([]));
+    }
+
+    #[test]
+    fn task_pack_rejects_unsafe_explicit_files() {
+        let root = TempDir::new("task-pack-unsafe");
+        let ctx = ToolContext::new(root.path(), pack_test_store(&[]));
+        let data = TempDir::new("task-pack-unsafe-data");
+        let cfg = PackVerifyConfig::default();
+        let err = compute_task_pack_with(
+            &ctx,
+            "create a page",
+            3000,
+            Some(&["../evil.js".to_string()]),
+            &HashMap::new(),
+            &cfg,
+            data.path(),
+        )
+        .unwrap_err();
+        let message = err.to_string();
+        assert!(
+            message.contains("invalid files entry: ../evil.js"),
+            "{message}"
+        );
+        assert!(normalize_pack_rel_path("../evil.js").is_none());
+        assert!(normalize_pack_rel_path("/etc/passwd").is_none());
+        assert!(normalize_pack_rel_path("C:\\Windows\\system32").is_none());
+        assert_eq!(
+            normalize_pack_rel_path("./src//a.js"),
+            Some("src/a.js".to_string())
+        );
+    }
+
+    #[test]
+    fn task_pack_sensitive_path_port_matches_ts_matrix() {
+        for excluded in [
+            ".env",
+            ".env.local",
+            "config/.env",
+            "app.env",
+            "server.pem",
+            "certs/server.pem",
+            "private.key",
+            "certs/id_rsa.pub",
+            "credentials.json",
+            "service-account-prod.json",
+            "app.credentials",
+            "auth.token",
+            "config.secrets",
+            ".htpasswd",
+            ".npmrc",
+            "config/secrets/database.yaml",
+            "k8s/secrets/db.yml",
+            "infra/secrets/terraform.tfvars",
+            "project/secrets/subdir/config.yaml",
+            "config/SECRETS/database.yaml",
+            "app-secret.yaml",
+        ] {
+            assert!(
+                pack_is_sensitive_file(excluded),
+                "{excluded} should be sensitive"
+            );
+        }
+        for indexed in [
+            "src/index.ts",
+            "src/secret-utils.ts",
+            "secretManager.py",
+            "secrets.rs",
+            "internal/secrets/router.go",
+            "config/secrets/validator.py",
+            "src/secrets/README.md",
+            "services/secrets-manager/config.yaml",
+            "my-secret-store/config.yaml",
+            "package.json",
+            "tsconfig.json",
+            "docs/secrets-handling.md",
+        ] {
+            assert!(
+                !pack_is_sensitive_file(indexed),
+                "{indexed} should not be sensitive"
+            );
+        }
+    }
+
+    #[test]
+    fn task_pack_rejects_sensitive_env_gitignored_and_escaping_paths() {
+        let root = TempDir::new("task-pack-safe");
+        let outside = TempDir::new("task-pack-outside");
+        let app_source = "console.log(1);\n";
+        trace_testkit::write_file(root.path(), "app.js", app_source);
+        trace_testkit::write_file(root.path(), ".env", "API_TOKEN=super-secret-env\n");
+        trace_testkit::write_file(
+            root.path(),
+            "credentials.json",
+            "{\"password\":\"super-secret-cred\"}\n",
+        );
+        trace_testkit::write_file(
+            root.path(),
+            "secrets/db.yaml",
+            "password: super-secret-yaml\n",
+        );
+        trace_testkit::write_file(root.path(), "ignored.js", "const v = \"secret-ignored\";\n");
+        trace_testkit::write_file(
+            root.path(),
+            "untracked.js",
+            "const v = \"secret-untracked\";\n",
+        );
+        trace_testkit::write_file(
+            outside.path(),
+            "outside.js",
+            "const v = \"outside-secret\";\n",
+        );
+
+        let store = pack_test_store(&[
+            ("app.js", app_source),
+            ("ignored.js", "const v = \"secret-ignored\";\n"),
+        ]);
+        store
+            .insert_file(".env", Some("env"), None, Some(27), None, None)
+            .unwrap();
+        let ignored_id = store
+            .get_file("ignored.js")
+            .unwrap()
+            .expect("ignored row")
+            .id;
+        store.update_file_gitignored(ignored_id, true).unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(
+                outside.path().join("outside.js"),
+                root.path().join("link.js"),
+            )
+            .unwrap();
+            store
+                .insert_file("link.js", Some("javascript"), None, None, None, None)
+                .unwrap();
+        }
+        let ctx = ToolContext::new(root.path(), store);
+        let data = TempDir::new("task-pack-safe-data");
+        let cfg = PackVerifyConfig::default();
+        let task = "fix the bug in app.js and update .env credentials.json secrets/db.yaml ignored.js untracked.js link.js";
+        let explicit: Vec<String> = [
+            ".env",
+            "credentials.json",
+            "secrets/db.yaml",
+            "ignored.js",
+            "untracked.js",
+            "link.js",
+            "app.js",
+        ]
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect();
+
+        let pack = compute_task_pack_with(
+            &ctx,
+            task,
+            3000,
+            Some(&explicit),
+            &HashMap::new(),
+            &cfg,
+            data.path(),
+        )
+        .unwrap();
+        assert_eq!(pack_file_paths(&pack), vec!["app.js"]);
+        assert_eq!(pack["allowedPaths"], json!(["app.js"]));
+        let rendered = pack.to_string();
+        for secret in [
+            "super-secret-env",
+            "super-secret-cred",
+            "super-secret-yaml",
+            "secret-ignored",
+            "secret-untracked",
+            "outside-secret",
+        ] {
+            assert!(!rendered.contains(secret), "leaked {secret}: {rendered}");
+        }
+
+        let hinted =
+            compute_task_pack_with(&ctx, task, 3000, None, &HashMap::new(), &cfg, data.path())
+                .unwrap();
+        assert_eq!(pack_file_paths(&hinted), vec!["app.js"]);
+        assert!(!hinted.to_string().contains("super-secret"));
+    }
+
+    #[test]
+    fn task_pack_create_mode_marks_existing_files_and_skips_disk_collisions() {
+        let root = TempDir::new("task-pack-create-existing");
+        let server_source = "function route() { return 1; }\n";
+        let html_source = "<!doctype html>\n";
+        trace_testkit::write_file(root.path(), "src/server.js", server_source);
+        trace_testkit::write_file(root.path(), "index.html", html_source);
+        trace_testkit::write_file(root.path(), "untracked.js", "console.log(1);\n");
+        trace_testkit::write_file(root.path(), "ignored.js", "console.log(2);\n");
+
+        let store = pack_test_store(&[
+            ("src/server.js", server_source),
+            ("index.html", html_source),
+            ("ignored.js", "console.log(2);\n"),
+        ]);
+        let ignored_id = store
+            .get_file("ignored.js")
+            .unwrap()
+            .expect("ignored row")
+            .id;
+        store.update_file_gitignored(ignored_id, true).unwrap();
+        let ctx = ToolContext::new(root.path(), store);
+        let data = TempDir::new("task-pack-create-existing-data");
+        let cfg = PackVerifyConfig::default();
+        let explicit: Vec<String> = [
+            "src/server.js",
+            "index.html",
+            "app.js",
+            "untracked.js",
+            "ignored.js",
+        ]
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect();
+
+        let pack = compute_task_pack_with(
+            &ctx,
+            "create a new route in src/server.js",
+            3000,
+            Some(&explicit),
+            &HashMap::new(),
+            &cfg,
+            data.path(),
+        )
+        .unwrap();
+        assert_eq!(pack["mode"], "create");
+        assert_eq!(
+            pack["allowedPaths"],
+            json!(["app.js", "index.html", "src/server.js"])
+        );
+        let files = pack["files"].as_array().unwrap();
+        let server = files.iter().find(|f| f["path"] == "src/server.js").unwrap();
+        assert_eq!(server["status"], "existing");
+        assert_eq!(
+            server["sha256"],
+            common::sha256_hex(server_source.as_bytes())
+        );
+        assert_eq!(server["content"], server_source);
+        let html = files.iter().find(|f| f["path"] == "index.html").unwrap();
+        assert_eq!(html["status"], "existing");
+        assert_eq!(html["sha256"], common::sha256_hex(html_source.as_bytes()));
+        assert_eq!(
+            files.iter().find(|f| f["path"] == "app.js").unwrap(),
+            &json!({"path": "app.js", "status": "new", "content": ""})
+        );
+        assert!(files.iter().all(|f| f["path"] != "untracked.js"));
+        assert!(files.iter().all(|f| f["path"] != "ignored.js"));
+
+        let green = compute_task_pack_with(
+            &ctx,
+            "create a landing page",
+            3000,
+            None,
+            &HashMap::new(),
+            &cfg,
+            data.path(),
+        )
+        .unwrap();
+        assert_eq!(
+            pack_file_paths(&green),
+            vec!["app.js", "index.html", "style.css"]
+        );
+        let green_files = green["files"].as_array().unwrap();
+        assert_eq!(
+            green_files
+                .iter()
+                .find(|f| f["path"] == "index.html")
+                .unwrap()["status"],
+            "existing"
+        );
+        assert_eq!(
+            green_files.iter().find(|f| f["path"] == "app.js").unwrap()["status"],
+            "new"
         );
     }
 }
