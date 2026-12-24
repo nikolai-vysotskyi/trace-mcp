@@ -265,6 +265,9 @@ struct ProjectIndexConfig {
     /// Compiled include/exclude/ignore filter shared by preflight, indexing
     /// and the watcher.
     filter: Arc<trace_index::PathFilter>,
+    /// Registered descendant project globs (`child/**`) owned elsewhere;
+    /// declared multi-root children are omitted.
+    descendant_exclude_globs: Vec<String>,
 }
 
 impl Default for ProjectIndexConfig {
@@ -283,6 +286,7 @@ impl Default for ProjectIndexConfig {
                 max_total_bytes: trace_config::config::DEFAULT_MAX_TOTAL_BYTES,
             },
             filter: Arc::new(trace_index::PathFilter::default()),
+            descendant_exclude_globs: Vec::new(),
         }
     }
 }
@@ -298,6 +302,54 @@ fn merge_ignored_dirs(config_dirs: Vec<String>) -> Vec<String> {
         }
     }
     merged
+}
+
+/// Resolve config `children` entries to normalized absolute root paths so they
+/// can be compared with registry roots.
+fn normalized_child_roots(root: &str, children: &[String]) -> Vec<String> {
+    let normalized_root = trace_core::normalize_abs(Path::new(root));
+    children
+        .iter()
+        .map(|child| {
+            let raw = Path::new(child);
+            let abs = if raw.is_absolute() {
+                trace_core::normalize_abs(raw)
+            } else {
+                trace_core::normalize_abs(&normalized_root.join(raw))
+            };
+            abs.to_string_lossy().into_owned()
+        })
+        .collect()
+}
+
+/// Build `child/**` ignore globs for every registered project rooted under
+/// `root`, excluding declared multi-root children (they are intentionally
+/// indexed by the container). A registered descendant nested inside a
+/// declared child still yields an ignore glob.
+fn descendant_exclude_globs_for(
+    root: &str,
+    registry_roots: &[String],
+    children: &[String],
+) -> Vec<String> {
+    let normalized_root = trace_core::normalize_abs(Path::new(root));
+    let root_str = normalized_root.to_string_lossy().into_owned();
+    let declared = normalized_child_roots(root, children);
+    let prefix = format!("{}/", root_str.trim_end_matches('/'));
+    let mut globs = Vec::new();
+    for entry_root in registry_roots {
+        let normalized_entry = trace_core::normalize_abs(Path::new(entry_root));
+        let entry_str = normalized_entry.to_string_lossy().into_owned();
+        if entry_str == root_str || declared.iter().any(|child| child == &entry_str) {
+            continue;
+        }
+        if let Some(rel) = entry_str.strip_prefix(&prefix) {
+            let rel = rel.trim_matches('/');
+            if !rel.is_empty() {
+                globs.push(format!("{rel}/**"));
+            }
+        }
+    }
+    globs
 }
 
 // ── Project runtime ──────────────────────────────────────────────────────
@@ -1061,19 +1113,8 @@ impl State {
                         }
                     }
                 }
-                let mut descendant_exclude = Vec::new();
-                let prefix = format!("{}/", root.trim_end_matches('/'));
-                for entry_root in self.registry.roots() {
-                    if entry_root == root {
-                        continue;
-                    }
-                    if let Some(rel) = entry_root.strip_prefix(&prefix) {
-                        let rel = rel.trim_matches('/');
-                        if !rel.is_empty() {
-                            descendant_exclude.push(format!("{rel}/**"));
-                        }
-                    }
-                }
+                let descendant_exclude =
+                    descendant_exclude_globs_for(root, &self.registry.roots(), &children);
                 let filter = trace_index::PathFilter::new(
                     Path::new(root),
                     &trace_index::PathFilterConfig {
@@ -1083,7 +1124,7 @@ impl State {
                         ignore_patterns: config.ignore_patterns.clone(),
                         ignore_gitignore: config.ignore_gitignore,
                         children,
-                        descendant_exclude,
+                        descendant_exclude: descendant_exclude.clone(),
                     },
                 );
                 ProjectIndexConfig {
@@ -1094,6 +1135,7 @@ impl State {
                         max_total_bytes: config.security_max_total_bytes,
                     },
                     filter: Arc::new(filter),
+                    descendant_exclude_globs: descendant_exclude,
                 }
             }
             Err(err) => {
@@ -1782,30 +1824,17 @@ impl State {
     /// exclude globs so child projects are not double-indexed by a parent.
     fn watch_options_for(&self, root: &str) -> WatchOptions {
         let cfg = self.index_config_for(root);
-        let mut opts = WatchOptions {
+        // `descendant_exclude_globs` already omits declared multi-root
+        // children, mirroring `index_config_for`'s filter.
+        WatchOptions {
             debounce_ms: self.config.watch_debounce_ms.max(1),
             poll_interval_ms: self.config.watch_poll_interval_ms.max(10),
             max_file_bytes: cfg.max_file_bytes,
             ignored_dirs: cfg.ignored_dirs,
             filter: Some(cfg.filter),
+            descendant_exclude_globs: cfg.descendant_exclude_globs,
             ..WatchOptions::default()
-        };
-        // Exclude registered descendant roots from an ancestor's watcher so
-        // their files are not double-indexed (mirrors descendantExcludeGlobs).
-        let prefix = format!("{}/", root.trim_end_matches('/'));
-        let mut descendant_globs = Vec::new();
-        for entry_root in self.registry.roots() {
-            if entry_root != root {
-                if let Some(rel) = entry_root.strip_prefix(&prefix) {
-                    let rel = rel.trim_matches('/');
-                    if !rel.is_empty() {
-                        descendant_globs.push(format!("{rel}/**"));
-                    }
-                }
-            }
         }
-        opts.descendant_exclude_globs = descendant_globs;
-        opts
     }
 
     /// Capture the watcher's baseline snapshot before indexing starts. Edits
@@ -3721,6 +3750,21 @@ mod tests {
         let refusal = check_bind_host("0.0.0.0", false).unwrap();
         assert!(refusal.contains("Refusing to bind --host 0.0.0.0"));
         assert!(refusal.contains("--allow-remote"));
+    }
+
+    #[test]
+    fn descendant_exclude_globs_skip_declared_children_but_keep_nested_roots() {
+        let roots = vec![
+            "/repo".to_string(),
+            "/repo/packages/a".to_string(),
+            "/repo/packages/a/sub".to_string(),
+            "/repo/other".to_string(),
+        ];
+        let children = vec!["packages/a".to_string()];
+        assert_eq!(
+            descendant_exclude_globs_for("/repo", &roots, &children),
+            vec!["packages/a/sub/**".to_string(), "other/**".to_string()]
+        );
     }
 
     #[test]

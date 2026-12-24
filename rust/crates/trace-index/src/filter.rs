@@ -13,11 +13,13 @@
 //! - root `.gitignore` only (`ignore.gitignore`), parsed with the same
 //!   gitignore syntax and last-rule-wins precedence.
 //!
-//! Declared multi-root children (`config.children`) are exempt from the
-//! container root's `.gitignore`: the children are separate projects in the
-//! container's index (the outer repo's `.gitignore` typically ignores nested
-//! checkouts), and dropping them would regress multi-root projects such as
-//! `thewed`.
+//! Declared multi-root children (`config.children`) stay indexable even when
+//! the container root's `.gitignore` ignores the nested checkout directory
+//! (the children are separate projects in the container's index, and dropping
+//! them would regress multi-root projects such as `thewed`). Only rules that
+//! match the child root or an ancestor directory are exempt for that child;
+//! other root `.gitignore` rules (for example `secrets/` or `*.pem`) still
+//! apply inside it.
 
 use std::collections::HashSet;
 use std::fs;
@@ -63,7 +65,8 @@ pub struct PathFilterConfig {
     pub children: Vec<String>,
     /// Registered descendant roots under this project (TS
     /// `descendantExcludeGlobs`): their subtrees belong to the child project.
-    /// Declared multi-root children stay exempt.
+    /// Callers omit declared multi-root children from this list so they stay
+    /// indexable.
     pub descendant_exclude: Vec<String>,
 }
 
@@ -255,9 +258,20 @@ impl PathFilter {
 
     /// Whether `rel` is the root of (or inside) a declared multi-root child.
     pub fn is_workspace_path(&self, rel: &str) -> bool {
+        self.workspace_containing(rel).is_some()
+    }
+
+    /// Relative path of the declared multi-root child containing `rel`, if any.
+    fn workspace_containing(&self, rel: &str) -> Option<&str> {
         self.workspaces
             .iter()
-            .any(|ws| rel == ws || rel.strip_prefix(ws).is_some_and(|r| r.starts_with('/')))
+            .find(|ws| {
+                rel == ws.as_str()
+                    || rel
+                        .strip_prefix(ws.as_str())
+                        .is_some_and(|rest| rest.starts_with('/'))
+            })
+            .map(String::as_str)
     }
 
     /// Whether `rel` is a directory ancestor of a declared child (e.g. root
@@ -278,12 +292,11 @@ impl PathFilter {
     }
 
     /// Whether `rel` is owned by a registered descendant project rather than
-    /// this root. Declared multi-root children are never owned away.
+    /// this root. The daemon omits declared multi-root children from
+    /// `descendant_exclude` so they stay indexable, while a descendant
+    /// registered inside a declared child is still excluded here.
     fn descendant_excluded(&self, rel: &str) -> bool {
-        !self.descendant_excludes.is_empty()
-            && !self.is_workspace_path(rel)
-            && !self.is_workspace_ancestor(rel)
-            && self.descendant_excludes.is_match(rel)
+        !self.descendant_excludes.is_empty() && self.descendant_excludes.is_match(rel)
     }
 
     /// Conservative check: could a file matching a rooted include pattern
@@ -356,6 +369,22 @@ impl PathFilter {
     }
 
     fn gitignore_ignored(&self, rel: &str) -> bool {
+        if let Some(ws) = self.workspace_containing(rel) {
+            // Declared multi-root children stay exempt from container rules
+            // that ignore the child root itself (or an ancestor directory,
+            // which the directory-shaped rule also matches against `ws`).
+            // Other root rules (`secrets/`, `*.pem`, ...) still apply.
+            let mut ignored = false;
+            for rule in &self.gitignore {
+                if rule.pattern.is_match(ws) {
+                    continue;
+                }
+                if rule.pattern.is_match(rel) {
+                    ignored = !rule.negated;
+                }
+            }
+            return ignored;
+        }
         Self::rules_ignored(&self.gitignore, rel)
     }
 
@@ -384,6 +413,17 @@ impl PathFilter {
         Self::matches_dir_or_self(&self.exclude_positives, rel)
     }
 
+    /// Whether a directory may be pruned for config exclusions. When negative
+    /// exclude patterns exist a later `!` rule may re-include a descendant, so
+    /// only registered descendant subtrees prune by rule (mirrors the
+    /// `gitignore_has_negation` guard below).
+    fn exclude_prunable(&self, rel: &str) -> bool {
+        if self.descendant_excluded(rel) {
+            return true;
+        }
+        self.exclude_negatives.is_empty() && Self::matches_dir_or_self(&self.exclude_positives, rel)
+    }
+
     fn include_matches(&self, rel: &str, deep: bool) -> bool {
         if self.include_unrestricted {
             return true;
@@ -404,7 +444,7 @@ impl PathFilter {
     /// (TS primary fast-glob `ignore`): skip dirs + config exclude only, not
     /// post-collection `.gitignore`/`.traceignore` rules.
     pub fn should_prune_dir_for_rooted_probe(&self, rel: &str) -> bool {
-        self.path_has_skip_segment(rel) || self.exclude_matches(rel)
+        self.path_has_skip_segment(rel) || self.exclude_prunable(rel)
     }
 
     /// True when a directory can be pruned for every descendant. Conservative
@@ -415,7 +455,7 @@ impl PathFilter {
         if self.path_has_skip_segment(rel) {
             return true;
         }
-        if self.exclude_matches(rel) {
+        if self.exclude_prunable(rel) {
             return true;
         }
         if !self.traceignore_has_negation
@@ -424,8 +464,7 @@ impl PathFilter {
         {
             return true;
         }
-        if !self.is_workspace_path(rel)
-            && !self.is_workspace_ancestor(rel)
+        if !self.is_workspace_ancestor(rel)
             && !self.gitignore_has_negation
             && self.gitignore_ignored(rel)
             && !self.dir_may_contain_rooted_include(rel)
@@ -478,7 +517,7 @@ impl PathFilter {
         if !self.include_matches(rel, include_deep) {
             return false;
         }
-        if !self.is_workspace_path(rel) && self.gitignore_ignored(rel) {
+        if self.gitignore_ignored(rel) {
             return false;
         }
         true

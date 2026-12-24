@@ -83,9 +83,12 @@ project is re-registered the next time you open it.
 ### Oversized roots and quarantine
 
 Before the daemon opens a project's index DB, starts its watcher or registers a new
-root, it runs a bounded preflight walk counting the non-hidden files the project's
-include/exclude and ignore rules accept (including root `.gitignore` and `.traceignore`)
-and the bytes the indexer would read. The limits are `security.max_files` (default **10,000**),
+root, it runs a bounded preflight walk counting the files the indexer would read and
+their bytes. The Rust daemon's preflight applies the same project include/exclude
+globs, ignore rules, root `.gitignore` and `.traceignore` as its indexer, so it counts
+only the files that filter accepts; the TypeScript daemon's preflight skips hidden
+entries and the default and configured ignored directory names, but does not apply
+include/exclude globs or root ignore files. The limits are `security.max_files` (default **10,000**),
 `security.max_file_size_bytes` (default **1 MiB**) and `security.max_total_bytes`
 (default **1 GiB** total bytes of indexable files per root); files above the per-file cap
 still count toward the file cap but not toward total bytes. Both `max_files` and

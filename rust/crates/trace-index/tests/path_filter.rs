@@ -396,3 +396,138 @@ fn include_negation_and_deep_fallback_follow_ts_rules() {
     assert!(check.breach.is_none());
     assert_eq!(check.files, 1);
 }
+
+#[test]
+fn exclude_negation_prevents_directory_pruning() {
+    let tmp = TempDir::new("filter-exclude-negation");
+    let root = tmp.path();
+    write_file(root, "src/a.ts", "export const a = 1;");
+    write_file(root, "generated/drop/b.ts", "export const b = 1;");
+    write_file(root, "generated/keep/c.ts", "export const c = 1;");
+    write_file(root, "generated/keep/nested/d.ts", "export const d = 1;");
+    let config = PathFilterConfig {
+        include: vec!["**/*.ts".to_string()],
+        exclude: vec!["generated/**".to_string(), "!generated/keep/**".to_string()],
+        ..PathFilterConfig::default()
+    };
+    let (filter, options) = filter_options(root, config);
+    assert!(filter.allows_file("generated/keep/c.ts"));
+    assert!(!filter.allows_file("generated/drop/b.ts"));
+    assert_eq!(
+        walk_names(root, &options),
+        vec![
+            "generated/keep/c.ts",
+            "generated/keep/nested/d.ts",
+            "src/a.ts",
+        ]
+    );
+    let check = preflight(
+        root,
+        Some(&filter),
+        RepoLimits {
+            max_files: 10,
+            max_total_bytes: 1024 * 1024,
+        },
+    );
+    assert!(check.breach.is_none());
+    assert_eq!(check.files, 3);
+}
+
+#[test]
+fn exclude_negation_keeps_rooted_probe_descending() {
+    let tmp = TempDir::new("filter-exclude-negation-probe");
+    let root = tmp.path();
+    write_file(root, "src/keep/app.ts", "export const app = 1;");
+    write_file(root, "other/app.ts", "export const other = 1;");
+    let config = PathFilterConfig {
+        include: vec!["src/keep/**/*.ts".to_string()],
+        exclude: vec!["src/**".to_string(), "!src/keep/**".to_string()],
+        ..PathFilterConfig::default()
+    };
+    let (_, options) = filter_options(root, config);
+    assert!(trace_index::check_rooted_match_at_root(root, &options));
+}
+
+#[test]
+fn workspace_gitignore_exemption_is_limited_to_child_root_rules() {
+    let tmp = TempDir::new("filter-workspace-gitignore-scope");
+    let root = tmp.path();
+    write_file(
+        root,
+        ".gitignore",
+        "/thewed-front/\n/thewed/\nsecrets/\n*.pem\n",
+    );
+    let children = [root.join("thewed-front"), root.join("thewed/child")];
+    write_file(root, "thewed-front/app/main.ts", "export const main = 1;");
+    write_file(
+        root,
+        "thewed-front/secrets/token.ts",
+        "export const token = 1;",
+    );
+    write_file(root, "thewed-front/keys/private.pem", "secret");
+    write_file(root, "thewed/child/app/main.ts", "export const child = 1;");
+    write_file(
+        root,
+        "thewed/child/secrets/token.ts",
+        "export const token = 1;",
+    );
+    write_file(root, "secrets/root.ts", "export const rootSecret = 1;");
+    write_file(root, "src/public.ts", "export const pub = 1;");
+    let config = PathFilterConfig {
+        include: vec!["**/*.{ts,pem}".to_string()],
+        ignore_gitignore: true,
+        children: children
+            .iter()
+            .map(|child| child.to_string_lossy().into_owned())
+            .collect(),
+        ..PathFilterConfig::default()
+    };
+    let (filter, options) = filter_options(root, config);
+    let mut names = walk_names(root, &options);
+    names.sort();
+    assert_eq!(
+        names,
+        vec![
+            "src/public.ts",
+            "thewed-front/app/main.ts",
+            "thewed/child/app/main.ts",
+        ]
+    );
+    let check = preflight(
+        root,
+        Some(&filter),
+        RepoLimits {
+            max_files: 3,
+            max_total_bytes: 1024,
+        },
+    );
+    assert!(check.breach.is_none());
+    assert_eq!(check.files, 3);
+}
+
+#[test]
+fn descendant_exclude_still_applies_inside_declared_child() {
+    let tmp = TempDir::new("filter-descendant-in-child");
+    let root = tmp.path();
+    write_file(root, "packages/a/src/keep.ts", "export const keep = 1;");
+    write_file(root, "packages/a/sub/owned.ts", "export const owned = 1;");
+    let config = PathFilterConfig {
+        include: vec!["**/*.ts".to_string()],
+        ignore_gitignore: true,
+        children: vec![root.join("packages/a").to_string_lossy().into_owned()],
+        descendant_exclude: vec!["packages/a/sub/**".to_string()],
+        ..PathFilterConfig::default()
+    };
+    let (filter, options) = filter_options(root, config);
+    assert_eq!(walk_names(root, &options), vec!["packages/a/src/keep.ts"]);
+    let check = preflight(
+        root,
+        Some(&filter),
+        RepoLimits {
+            max_files: 1,
+            max_total_bytes: 1024,
+        },
+    );
+    assert!(check.breach.is_none());
+    assert_eq!(check.files, 1);
+}

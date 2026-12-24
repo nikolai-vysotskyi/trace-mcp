@@ -798,7 +798,8 @@ approximations of the TS analyses (`getDeadExports`, `getUntestedSymbols`,
   bounded walk (`index.check_repo_limits_with_filter_cancel`) counts only the
   non-hidden files the project's index filter accepts (include/exclude globs,
   `ignore.directories`/`ignore.patterns`, root `.gitignore` and `.traceignore`,
-  with declared multi-root children exempt from the container root's `.gitignore`)
+  with declared multi-root children exempt from container root `.gitignore`
+  rules that ignore the child root or an ancestor directory)
   and their bytes against `security.max_files` (default 10,000),
   `security.max_file_size_bytes` (default 1 MiB per file) and
   `security.max_total_bytes` (default 1 GiB total bytes for the root).
