@@ -411,7 +411,7 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
         s.pendingGuidance.push(
           '[trace-mcp] Relationship question detected — route directly through trace tools: ' +
             'find_usages / get_call_graph / get_change_impact / get_tests_for instead of reading or grepping files. ' +
-            'For context start with `get_task_context` (task: user prompt, mode: "pack"), then ONE `verify_patch` call with ALL new files from `pack.files` and `apply_on_pass:true`.',
+            'For context start with `get_task_context` (task: user prompt, mode: "pack"); answer from it without editing files.',
         );
       }
       return { relationship: s.forceRouting };

@@ -1192,21 +1192,79 @@ struct PhpProbe {
     version: Option<PhpVersion>,
 }
 
-fn probe_php(bin: &str) -> PhpProbe {
-    let run = |args: &[&str]| -> io::Result<(bool, String)> {
-        let output = Command::new(bin)
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .output()?;
-        Ok((
-            output.status.success(),
-            String::from_utf8_lossy(&output.stdout).into_owned(),
-        ))
+/// Bound every PHP runtime probe so a hanging `php` wrapper or repo-local shim
+/// cannot stall `verify_patch` while `VERIFY_LOCK` is held.
+const PHP_PROBE_TIMEOUT: Duration = Duration::from_secs(3);
+
+enum ProbeRun {
+    Exited { success: bool, stdout: String },
+    TimedOut,
+}
+
+fn run_probe(bin: &str, args: &[&str]) -> io::Result<ProbeRun> {
+    let out_path = std::env::temp_dir().join(format!(
+        "trace-mcp-php-probe-{}-{}.out",
+        std::process::id(),
+        TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    let out_file = File::create(&out_path)?;
+    let mut cmd = Command::new(bin);
+    cmd.args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(out_file))
+        .stderr(Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    let mut child = match cmd.spawn() {
+        Ok(child) => child,
+        Err(err) => {
+            let _ = fs::remove_file(&out_path);
+            return Err(err);
+        }
     };
-    match run(&["-r", "echo PHP_VERSION;"]) {
-        Ok((success, stdout)) => {
+    let start = Instant::now();
+    let mut timed_out = false;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) => {
+                if start.elapsed() >= PHP_PROBE_TIMEOUT {
+                    timed_out = true;
+                    #[cfg(unix)]
+                    unsafe {
+                        libc::kill(-(child.id() as i32), libc::SIGKILL);
+                    }
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break None;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+        }
+    };
+    if timed_out {
+        let _ = fs::remove_file(&out_path);
+        return Ok(ProbeRun::TimedOut);
+    }
+    let stdout = fs::read_to_string(&out_path).unwrap_or_default();
+    let _ = fs::remove_file(&out_path);
+    Ok(ProbeRun::Exited {
+        success: status.map(|status| status.success()).unwrap_or(false),
+        stdout,
+    })
+}
+
+fn probe_php(bin: &str) -> PhpProbe {
+    match run_probe(bin, &["-r", "echo PHP_VERSION;"]) {
+        Ok(ProbeRun::Exited { success, stdout }) => {
             let version = parse_php_version(&stdout);
             if success && version.is_some() {
                 return PhpProbe {
@@ -1214,7 +1272,10 @@ fn probe_php(bin: &str) -> PhpProbe {
                     version,
                 };
             }
-            if let Ok((_, verbose)) = run(&["-v"]) {
+            if let Ok(ProbeRun::Exited {
+                stdout: verbose, ..
+            }) = run_probe(bin, &["-v"])
+            {
                 return PhpProbe {
                     exists: true,
                     version: version.or_else(|| parse_php_version(&verbose)),
@@ -1225,6 +1286,10 @@ fn probe_php(bin: &str) -> PhpProbe {
                 version,
             }
         }
+        Ok(ProbeRun::TimedOut) => PhpProbe {
+            exists: true,
+            version: None,
+        },
         Err(err) => PhpProbe {
             exists: err.kind() != io::ErrorKind::NotFound,
             version: None,

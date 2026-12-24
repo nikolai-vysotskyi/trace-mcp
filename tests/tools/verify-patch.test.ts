@@ -763,6 +763,62 @@ describe('verify_patch — isolated verification and apply_on_pass', () => {
     }
   });
 
+  it('probes the PHP runtime once for multiple changed PHP auto checks', async () => {
+    if (process.platform === 'win32') return;
+    const root = tmp();
+    writeFile(root, 'composer.json', JSON.stringify({ require: { php: '^8.0' } }));
+    writeFile(root, 'one.php', '<?php echo 1;\n');
+    writeFile(root, 'two.php', '<?php echo 1;\n');
+    const fakeHome = tmp('trace-fake-php-home-');
+    const binDir = tmp('trace-fake-php-cache-');
+    const logPath = path.join(binDir, 'php.log');
+    const fakePhp = path.join(binDir, 'php');
+    fs.writeFileSync(
+      fakePhp,
+      `#!/bin/sh\nprintf '%s\\n' "$*" >> "${logPath}"\nif [ "$1" = "-r" ]; then printf '8.2.0'; exit 0; fi\nexit 0\n`,
+      'utf8',
+    );
+    fs.chmodSync(fakePhp, 0o755);
+    const packId = writeTestPack({
+      root,
+      files: [{ path: 'one.php' }, { path: 'two.php' }],
+      checks: [
+        { name: 'php-lint-one.php', command: ['php', '-l', 'one.php'], timeoutMs: 10000 },
+        { name: 'php-lint-two.php', command: ['php', '-l', 'two.php'], timeoutMs: 10000 },
+      ],
+    });
+
+    const oldPath = process.env.PATH;
+    const oldHome = process.env.HOME;
+    process.env.PATH = `${binDir}${path.delimiter}${oldPath ?? ''}`;
+    process.env.HOME = fakeHome;
+    try {
+      const result = await verifyPatch(
+        {
+          packId,
+          patch: {
+            files: {
+              'one.php': '<?php echo 2;\n',
+              'two.php': '<?php echo 3;\n',
+            },
+          },
+          applyOnPass: false,
+        },
+        { projectRoot: root, config: { verify: { checks: [] } } },
+      );
+      expect(result.ok).toBe(true);
+      expect(result.checks?.map((c) => c.name)).toEqual(['php-lint-one.php', 'php-lint-two.php']);
+      const lines = fs.readFileSync(logPath, 'utf8').trim().split('\n');
+      expect(lines.filter((line) => line.startsWith('-r '))).toEqual(['-r echo PHP_VERSION;']);
+      expect(lines.filter((line) => line.startsWith('-l '))).toEqual(['-l one.php', '-l two.php']);
+    } finally {
+      if (oldPath === undefined) delete process.env.PATH;
+      else process.env.PATH = oldPath;
+      if (oldHome === undefined) delete process.env.HOME;
+      else process.env.HOME = oldHome;
+    }
+  });
+
   it('resolves a newer Herd php for PHP projects and falls back to PATH php', () => {
     if (process.platform === 'win32') return;
     const root = tmp();

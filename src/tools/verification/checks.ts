@@ -377,6 +377,7 @@ export function resolveChecks(
       .filter((c): c is ResolvedCheck => c !== null);
     const out: ResolvedCheck[] = [];
     const seen = new Set<string>();
+    let phpBin: string | undefined;
     for (const check of resolvedPack) {
       const auto = autoSyntaxInfo(check);
       if (auto) {
@@ -384,9 +385,10 @@ export function resolveChecks(
         if (!changedSet.has(auto.target)) continue;
         let resolved = check;
         if (auto.kind === 'php') {
+          phpBin ??= resolvePhpInterpreter(treeDir);
           resolved = {
             ...check,
-            command: [resolvePhpInterpreter(treeDir), '-l', auto.target],
+            command: [phpBin, '-l', auto.target],
           };
         }
         if (seen.has(resolved.name)) continue;

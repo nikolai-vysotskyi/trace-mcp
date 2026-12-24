@@ -938,6 +938,82 @@ fn write_fake_php(path: &Path, version: &str) {
 
 #[test]
 #[cfg(unix)]
+fn verify_patch_caps_hanging_php_probe() {
+    let ctx = setup("php-probe-timeout");
+    write_file(
+        &ctx.repo,
+        "composer.json",
+        "{\"require\":{\"php\":\"^8.0\"}}\n",
+    );
+    write_file(&ctx.repo, "a.php", "<?php echo 1;\n");
+    let bin_dir = ctx.tmp.root().join("hang-bin");
+    let fake_php = bin_dir.join("php");
+    fs::create_dir_all(&bin_dir).unwrap();
+    fs::write(
+        &fake_php,
+        "#!/bin/sh\nif [ \"$1\" = \"-r\" ]; then sleep 20; exit 0; fi\nexit 0\n",
+    )
+    .unwrap();
+    fs::set_permissions(&fake_php, fs::Permissions::from_mode(0o755)).unwrap();
+    let fake_home = ctx.tmp.root().join("hang-home");
+    fs::create_dir_all(&fake_home).unwrap();
+    let id = "aaaa000000000019";
+    write_pack(
+        &ctx,
+        id,
+        vec![existing_entry("a.php", "<?php echo 1;\n")],
+        json!([{
+            "name": "php-lint-a.php",
+            "command": ["php", "-l", "a.php"],
+            "timeoutMs": 5000
+        }]),
+        Some(3),
+    );
+
+    let old_path = std::env::var_os("PATH");
+    let old_home = std::env::var_os("HOME");
+    let mut new_path = OsString::from(bin_dir.as_os_str());
+    if let Some(old) = &old_path {
+        new_path.push(":");
+        new_path.push(old);
+    }
+    std::env::set_var("PATH", &new_path);
+    std::env::set_var("HOME", &fake_home);
+
+    let start = Instant::now();
+    let response = call_verify(
+        &ctx,
+        json!({
+            "pack_id": id,
+            "patch": { "files": { "a.php": "<?php echo 2;\n" } },
+            "apply_on_pass": false
+        }),
+    );
+    let elapsed = start.elapsed();
+
+    match &old_path {
+        Some(old) => std::env::set_var("PATH", old),
+        None => std::env::remove_var("PATH"),
+    }
+    match &old_home {
+        Some(old) => std::env::set_var("HOME", old),
+        None => std::env::remove_var("HOME"),
+    }
+
+    assert_eq!(response["ok"], true, "{response}");
+    assert_eq!(response["attempt"], 1, "{response}");
+    assert!(
+        elapsed >= std::time::Duration::from_secs(2),
+        "probe should wait up to its cap: {elapsed:?}"
+    );
+    assert!(
+        elapsed < std::time::Duration::from_secs(10),
+        "probe was not bounded: {elapsed:?}"
+    );
+}
+
+#[test]
+#[cfg(unix)]
 fn verify_patch_filters_php_lints_to_changed_files_with_fake_php() {
     let ctx = setup("php-filter");
     let files: Vec<String> = (1..=12).map(|i| format!("lint{i}.php")).collect();
