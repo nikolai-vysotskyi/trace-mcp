@@ -1,0 +1,172 @@
+/**
+ * `trace-mcp oneshot` — headless single-call pack -> verify_patch runner.
+ *
+ * Builds the deterministic task pack (same builder as
+ * `get_task_context(mode:"pack")`), asks an OpenAI-compatible model for ONE
+ * JSON patch, verifies it with the real `verify_patch` implementation
+ * (isolated copy, deterministic checks), and retries only on failure with a
+ * compact error block.
+ */
+import { Command } from 'commander';
+import {
+  emptyOneshotFailure,
+  formatOneshotHuman,
+  runOneshot,
+  type OneshotEffort,
+  type OneshotMode,
+} from '../oneshot/index.js';
+
+interface OneshotCliOptions {
+  task?: string;
+  mode?: string;
+  root?: string;
+  files?: string;
+  budget?: string;
+  maxAttempts?: string;
+  model?: string;
+  baseUrl?: string;
+  effort?: string;
+  /** Commander maps `--no-apply` to `apply: false` (default true). */
+  apply?: boolean;
+  apiKeyEnv?: string;
+  json?: boolean;
+}
+
+function parseStrictPositiveInt(
+  value: string | undefined,
+  flag: string,
+): { ok: true; value?: number } | { ok: false; error: string } {
+  if (value === undefined) return { ok: true };
+  const trimmed = value.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    return { ok: false, error: `Invalid ${flag}: expected a positive integer, got "${value}"` };
+  }
+  const parsed = Number.parseInt(trimmed, 10);
+  if (!Number.isFinite(parsed) || parsed < 1) {
+    return { ok: false, error: `Invalid ${flag}: expected a positive integer, got "${value}"` };
+  }
+  return { ok: true, value: parsed };
+}
+
+function parseBudget(
+  value: string | undefined,
+): { ok: true; value?: number } | { ok: false; error: string } {
+  if (value === undefined) return { ok: true };
+  const trimmed = value.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    return {
+      ok: false,
+      error: `Invalid --budget: expected a non-negative integer, got "${value}"`,
+    };
+  }
+  return { ok: true, value: Number.parseInt(trimmed, 10) };
+}
+
+function emit(result: ReturnType<typeof emptyOneshotFailure>, json: boolean): void {
+  if (json) {
+    process.stdout.write(`${JSON.stringify(result)}\n`);
+    return;
+  }
+  for (const line of formatOneshotHuman(result)) {
+    process.stdout.write(`${line}\n`);
+  }
+  if (!result.ok) {
+    const detail =
+      result.error ??
+      result.verify?.error ??
+      (result.verify ? 'verification failed' : 'oneshot failed');
+    process.stderr.write(`Error: ${detail}\n`);
+  }
+}
+
+export const oneshotCommand = new Command('oneshot')
+  .description(
+    'Headless one-shot runner: build a task pack, get ONE model JSON patch, verify_patch it',
+  )
+  .argument('[task...]', 'Task text (alternative to --task)')
+  .option('--task <task>', 'Task description (required; positional also accepted)')
+  .option('--mode <mode>', 'patch (JSON patch -> verify_patch) | answer (plain text)', 'patch')
+  .option('--root <dir>', 'Project root directory (default: cwd)')
+  .option('--files <paths>', 'Comma-separated allowed-paths override for the pack')
+  .option('--budget <n>', 'Pack token budget (passed to get_task_context mode:"pack")')
+  .option('--max-attempts <n>', 'Max verify attempts (default: pack.maxAttempts)')
+  .option('--model <id>', 'Model id (default: TRACE_MCP_ONESHOT_MODEL or deepseek-v4.1-flash)')
+  .option(
+    '--base-url <url>',
+    'OpenAI-compatible base URL (default: TRACE_MCP_ONESHOT_BASE_URL or OpenCode inference)',
+  )
+  .option('--effort <level>', 'reasoning_effort: low | high | max (default: low)')
+  .option('--no-apply', 'Verify only; do not apply the patch when checks pass')
+  .option(
+    '--api-key-env <NAME>',
+    'Environment variable holding the API key (default: TRACE_MCP_ONESHOT_API_KEY, then OPENCODE_API_KEY)',
+  )
+  .option('--json', 'Emit a machine-readable JSON object on stdout')
+  .action(async (taskParts: string[], opts: OneshotCliOptions) => {
+    const task = (opts.task ?? taskParts.join(' ')).trim();
+    if (!task) {
+      const result = emptyOneshotFailure(
+        'Missing task: pass --task "<task>" or a positional task argument',
+      );
+      emit(result, opts.json === true);
+      process.exitCode = 1;
+      return;
+    }
+
+    const budget = parseBudget(opts.budget);
+    if (!budget.ok) {
+      emit(emptyOneshotFailure(budget.error), opts.json === true);
+      process.exitCode = 1;
+      return;
+    }
+    const maxAttempts = parseStrictPositiveInt(opts.maxAttempts, '--max-attempts');
+    if (!maxAttempts.ok) {
+      emit(emptyOneshotFailure(maxAttempts.error), opts.json === true);
+      process.exitCode = 1;
+      return;
+    }
+
+    const effort = (opts.effort ?? 'low').trim().toLowerCase();
+    if (effort !== 'low' && effort !== 'high' && effort !== 'max') {
+      emit(
+        emptyOneshotFailure(`Invalid --effort "${opts.effort}": expected low, high, or max`),
+        opts.json === true,
+      );
+      process.exitCode = 1;
+      return;
+    }
+
+    const mode = (opts.mode ?? 'patch').trim().toLowerCase();
+    if (mode !== 'patch' && mode !== 'answer') {
+      emit(
+        emptyOneshotFailure(`Invalid --mode "${opts.mode}": expected patch or answer`),
+        opts.json === true,
+      );
+      process.exitCode = 1;
+      return;
+    }
+
+    const files = opts.files
+      ? opts.files
+          .split(',')
+          .map((entry) => entry.trim())
+          .filter((entry) => entry.length > 0)
+      : undefined;
+
+    const result = await runOneshot({
+      task,
+      mode: mode as OneshotMode,
+      root: opts.root,
+      files: files && files.length > 0 ? files : undefined,
+      tokenBudget: budget.value,
+      maxAttempts: maxAttempts.value,
+      model: opts.model,
+      baseUrl: opts.baseUrl,
+      effort: effort as OneshotEffort,
+      noApply: opts.apply === false,
+      apiKeyEnv: opts.apiKeyEnv,
+    });
+
+    emit(result, opts.json === true);
+    process.exitCode = result.ok ? 0 : 1;
+  });
