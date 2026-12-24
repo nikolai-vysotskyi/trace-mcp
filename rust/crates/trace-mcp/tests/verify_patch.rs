@@ -618,6 +618,47 @@ fn verify_patch_copies_symlinked_top_level_dirs_without_leaking() {
 
 #[test]
 #[cfg(unix)]
+fn verify_patch_rewrites_internal_symlinks_for_symlinked_top_level_dir() {
+    let ctx = setup("top-level-symlink-internal-link");
+    write_file(&ctx.repo, "app.js", "v1\n");
+    write_file(&ctx.repo, "deps/node_modules/other/data.txt", "original\n");
+    fs::create_dir_all(ctx.repo.join("deps/node_modules/pkg")).unwrap();
+    std::os::unix::fs::symlink("../other", ctx.repo.join("deps/node_modules/pkg/link")).unwrap();
+    std::os::unix::fs::symlink("deps/node_modules", ctx.repo.join("node_modules")).unwrap();
+    let id = "aaaa000000000014";
+    write_pack(
+        &ctx,
+        id,
+        vec![existing_entry("app.js", "v1\n")],
+        json!([{
+            "name": "resolve-internal-link",
+            "command": "[ -L node_modules/pkg/link ] && [ \"$(readlink node_modules/pkg/link)\" = \"../other\" ] && grep -q original node_modules/pkg/link/data.txt && echo mutated > node_modules/pkg/link/data.txt",
+            "timeoutMs": 5000
+        }]),
+        Some(3),
+    );
+    let response = call_verify(
+        &ctx,
+        json!({
+            "pack_id": id,
+            "patch": { "files": { "app.js": "v2\n" } },
+            "apply_on_pass": false
+        }),
+    );
+    assert_eq!(response["ok"], true, "{response}");
+    assert_eq!(response["checks"][0]["ok"], true, "{response}");
+    assert_eq!(
+        fs::read_to_string(ctx.repo.join("deps/node_modules/other/data.txt")).unwrap(),
+        "original\n"
+    );
+    assert!(!ctx
+        .repo
+        .join("deps/node_modules/other/mutated.txt")
+        .exists());
+}
+
+#[test]
+#[cfg(unix)]
 fn verify_patch_preserves_in_repo_relative_symlinks_in_copy() {
     let ctx = setup("relative-symlink");
     write_file(&ctx.repo, "shared/base.json", "base\n");

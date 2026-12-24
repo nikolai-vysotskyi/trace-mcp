@@ -868,15 +868,19 @@ fn rewrite_symlink_target(
     };
     let workspace_root = trace_core::normalize_abs(&ctx.workspace_root);
     let src_root = trace_core::normalize_abs(src_prefix);
+    // Map targets inside the subtree currently being copied first: when a
+    // top-level directory is itself an in-repo symlink (e.g. `node_modules` →
+    // `deps/node_modules`), its copy lives at `dst_prefix` (`node_modules`),
+    // not at the mirror of its canonical workspace path.
     let mapped = resolved
-        .strip_prefix(&workspace_root)
+        .strip_prefix(&src_root)
         .ok()
-        .map(|rel| trace_core::normalize_abs(&ctx.dest_root.join(rel)))
+        .map(|rel| trace_core::normalize_abs(&dst_prefix.join(rel)))
         .or_else(|| {
             resolved
-                .strip_prefix(&src_root)
+                .strip_prefix(&workspace_root)
                 .ok()
-                .map(|rel| trace_core::normalize_abs(&dst_prefix.join(rel)))
+                .map(|rel| trace_core::normalize_abs(&ctx.dest_root.join(rel)))
         });
     match mapped {
         Some(dest_target) => {
