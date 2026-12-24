@@ -1372,10 +1372,15 @@ JSON output carries `answer` (string) instead of `verify`.
 
 Non-local `--base-url` endpoints are gated by the existing outbound-LLM consent
 check (`TRACE_MCP_AI_CONSENT=1` or `trace-mcp consent grant <provider>`);
-loopback/private-network endpoints are local and need no consent. A patch whose
-`files` map would rewrite a pack entry marked `truncated: true` is rejected
-before `verify_patch` (repair must use `edits`): the model only saw the clipped
-prefix, so a full rewrite would delete the remainder.
+loopback/private-network endpoints are local and need no consent. The consent
+provider label is the host for custom endpoints (`opencode.ai` for the default
+base URL, `openai` for `api.openai.com`, …), so either
+`trace-mcp consent grant opencode.ai` or `TRACE_MCP_AI_CONSENT=1` unlocks them.
+A patch whose `files` map would rewrite a pack entry marked `truncated: true` is
+rejected before `verify_patch` (repair must use `edits`): the model only saw the
+clipped prefix, so a full rewrite would delete the remainder. Response parsing
+shares the request timeout budget (`TRACE_MCP_ONESHOT_TIMEOUT_MS`, default
+300000 ms).
 
 ```bash
 # Requires an indexed project (no auto-indexing) and TRACE_MCP_ONESHOT_API_KEY

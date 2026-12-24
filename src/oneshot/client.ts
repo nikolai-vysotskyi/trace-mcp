@@ -9,7 +9,7 @@
  * `TRACE_MCP_AI_CONSENT=1` or `trace-mcp consent grant <provider>` recorded it.
  * Loopback / private-network endpoints are treated as local (no consent).
  */
-import { checkConsent, consentInstruction } from '../ai/consent.js';
+import { checkConsent, consentInstruction, loadConsentFile } from '../ai/consent.js';
 import { isExplicitlyLocalUrl } from '../utils/ssrf-guard.js';
 
 export interface OneshotChatMessage {
@@ -123,6 +123,12 @@ export function checkOneshotOutboundConsent(
   const provider = consentProviderForBaseUrl(baseUrl);
   const decision = checkConsent(provider, { env });
   if (decision.allowed) return { ok: true, local: false };
+  // Custom endpoints use their hostname as the provider label. `trace-mcp
+  // consent grant <host>` records such labels ("recording anyway"), and
+  // consentInstruction points users there, so honor that persisted record too.
+  if (decision.reason === 'unknown-provider' && loadConsentFile().providers[provider]) {
+    return { ok: true, local: false };
+  }
   return { ok: false, error: consentInstruction(provider) };
 }
 

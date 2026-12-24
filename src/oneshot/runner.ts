@@ -424,6 +424,23 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
     }
 
     const applyOnPass = opts.noApply !== true;
+    const timeoutError = (): OneshotModelError =>
+      new OneshotModelError(`model request timed out after ${modelConfig.config.timeoutMs}ms`);
+
+    // One model call plus parsing its response share the request timeout
+    // budget: a response that used up the budget is not parsed, and parsing
+    // that overruns the deadline is reported as a timeout.
+    const callAndParse = async (
+      userContent: string,
+    ): Promise<ReturnType<typeof parsePatchResponse>> => {
+      const deadline = Date.now() + modelConfig.config.timeoutMs;
+      const reply = await callModel(ONESHOT_SYSTEM_PROMPT, userContent);
+      if (Date.now() > deadline) throw timeoutError();
+      const parsed = validateResponse(reply.content);
+      if (Date.now() > deadline) throw timeoutError();
+      return parsed;
+    };
+
     let feedback: string | undefined;
     let finalError: string | undefined;
 
@@ -431,8 +448,7 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
       const baseUser = buildUserMessage({ task, pack, feedback });
       let parsed: ReturnType<typeof parsePatchResponse>;
       try {
-        const first = await callModel(ONESHOT_SYSTEM_PROMPT, baseUser);
-        parsed = validateResponse(first.content);
+        parsed = await callAndParse(baseUser);
       } catch (err) {
         finalError = errorMessage(err);
         break;
@@ -448,8 +464,7 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
           parseError: parsed.error,
         });
         try {
-          const repaired = await callModel(ONESHOT_SYSTEM_PROMPT, repairUser);
-          parsed = validateResponse(repaired.content);
+          parsed = await callAndParse(repairUser);
         } catch (err) {
           finalError = errorMessage(err);
           break;

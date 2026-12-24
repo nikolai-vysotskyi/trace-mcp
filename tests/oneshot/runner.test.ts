@@ -1,7 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import { checkOneshotOutboundConsent, runOneshot } from '../../src/oneshot/index.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { grantConsent, revokeConsent } from '../../src/ai/consent.js';
+import {
+  checkOneshotOutboundConsent,
+  requestChatCompletion,
+  runOneshot,
+} from '../../src/oneshot/index.js';
 import { getDbPath } from '../../src/global.js';
 import {
   TASK_PACKS_DIR,
@@ -656,6 +661,40 @@ describe('oneshot runner — outbound consent gate', () => {
     expect(result.packId).toBeUndefined();
     expect(result.error).toContain('requires consent');
     expect(result.error).toContain('trace-mcp consent grant openai');
+  });
+
+  it('blocks the client before fetch and honors a persisted grant for custom hostnames', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    try {
+      await expect(
+        requestChatCompletion({
+          baseUrl: 'https://api.openai.com/v1',
+          apiKey: 'test-secret-key',
+          model: 'mock-model',
+          messages: [
+            { role: 'system', content: 's' },
+            { role: 'user', content: 'u' },
+          ],
+          timeoutMs: 1000,
+          env: {},
+        }),
+      ).rejects.toThrow(/requires consent/);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+
+    const custom = 'custom-llm.example';
+    try {
+      expect(checkOneshotOutboundConsent(`https://${custom}/v1`, {}).ok).toBe(false);
+      grantConsent(custom); // writes to the isolated TRACE_MCP_HOME consent file
+      expect(checkOneshotOutboundConsent(`https://${custom}/v1`, {})).toEqual({
+        ok: true,
+        local: false,
+      });
+    } finally {
+      revokeConsent(custom);
+    }
   });
 });
 

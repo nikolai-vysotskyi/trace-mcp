@@ -11,6 +11,9 @@ import type { PatchEdit, PatchSpec } from '../tools/verification/types.js';
 
 export type ParsePatchResult = { ok: true; patch: PatchSpec } | { ok: false; error: string };
 
+/** Upper bound on model response text fed to the tolerant parser (bounds parse work). */
+export const MAX_RESPONSE_CHARS = 2_000_000;
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -123,6 +126,12 @@ export function extractJsonObject(
 ): { ok: true; value: Record<string, unknown> } | { ok: false; error: string } {
   if (typeof raw !== 'string' || raw.trim().length === 0) {
     return { ok: false, error: 'response was empty (expected a JSON object)' };
+  }
+  if (raw.length > MAX_RESPONSE_CHARS) {
+    return {
+      ok: false,
+      error: `response too large to parse (${raw.length} chars; limit ${MAX_RESPONSE_CHARS})`,
+    };
   }
   const text = raw.replace(/^\uFEFF/, '');
   const direct = extractFromText(text);

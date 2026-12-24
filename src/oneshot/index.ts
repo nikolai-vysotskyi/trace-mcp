@@ -11,6 +11,7 @@ export {
   runOneshot,
 } from './runner.js';
 export {
+  MAX_RESPONSE_CHARS,
   extractJsonObject,
   findTruncatedFileRewrites,
   parsePatchResponse,

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  MAX_RESPONSE_CHARS,
   accumulateUsage,
   compactVerifyFeedback,
   createOneshotTokens,
@@ -57,6 +58,12 @@ describe('oneshot tolerant JSON parsing', () => {
 
     const strayQuote = parsePatchResponse(`He said "oops and then ${JSON.stringify(patch)}`);
     expect(strayQuote).toEqual({ ok: true, patch });
+  });
+
+  it('rejects responses above the parser size cap before scanning', () => {
+    const result = parsePatchResponse('x'.repeat(MAX_RESPONSE_CHARS + 1));
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toContain('response too large to parse');
   });
 
   it('reports empty / non-object / invalid JSON responses', () => {
