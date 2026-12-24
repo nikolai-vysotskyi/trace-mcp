@@ -335,6 +335,27 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
     expect(readPack(pack.packId)?.attempts).toBe(1);
   });
 
+  it('does not mark a complete deferred file as truncated', async () => {
+    const aSource = 'export const alpha = 1;\n'.repeat(200);
+    const bSource = 'export const beta = 2;\n'.repeat(60);
+    const root = tmpFixture({ 'a.js': aSource, 'b.js': bSource });
+    const store = createTestStore();
+    indexFile(store, 'a.js', aSource);
+    indexFile(store, 'b.js', bSource);
+
+    const pack = await getTaskPack(store, root, {
+      task: 'fix the bug in a.js and b.js',
+      tokenBudget: 3000,
+    });
+    const byPath = new Map(pack.files.map((f) => [f.path, f]));
+    // a.js fills the full-content reserve; b.js is deferred to the snippet
+    // phase but still fits completely, so it must not be marked truncated.
+    expect(byPath.get('a.js')?.content).toBe(aSource);
+    expect(byPath.get('a.js')?.truncated).toBeUndefined();
+    expect(byPath.get('b.js')?.content).toBe(bSource);
+    expect(byPath.get('b.js')?.truncated).toBeUndefined();
+  });
+
   it('never exposes sensitive, env, gitignored, untracked or escaping symlink files in the pack', async () => {
     const outside = createTmpFixture({ 'outside.js': 'export const leaked = "outside-secret";\n' });
     dirs.push(outside);

@@ -481,6 +481,46 @@ fn pack_round_trips_with_verify_patch() {
 }
 
 #[test]
+fn pack_does_not_mark_a_complete_deferred_file_as_truncated() {
+    let _home = IsolatedHome::new("task-pack-it-home-7");
+    let tmp = TempDir::new("task-pack-it-deferred");
+    let a_source = "export const alpha = 1;\n".repeat(200);
+    let b_source = "export const beta = 2;\n".repeat(60);
+    write_file(tmp.path(), "a.js", &a_source);
+    write_file(tmp.path(), "b.js", &b_source);
+    let report = index_repository(&IndexOptions::new(tmp.path(), tmp.db_path())).unwrap();
+    assert_eq!(report.files_failed, 0, "index errors: {:?}", report.errors);
+    let server = full_server(&tmp);
+
+    let pack = server
+        .call_tool(
+            "get_task_context",
+            json!({
+                "task": "fix the bug in a.js and b.js",
+                "mode": "pack",
+                "token_budget": 3000
+            }),
+        )
+        .unwrap();
+    let a = pack["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["path"] == "a.js")
+        .expect("a.js in pack");
+    assert_eq!(a["content"], a_source);
+    assert!(a.get("truncated").is_none());
+    let b = pack["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["path"] == "b.js")
+        .expect("b.js in pack");
+    assert_eq!(b["content"], b_source);
+    assert!(b.get("truncated").is_none());
+}
+
+#[test]
 fn pack_scenario_c_keeps_key_laravel_files_full_and_snippets_non_empty() {
     let _home = IsolatedHome::new("task-pack-it-home-5");
     let tmp = TempDir::from_fixture("task-pack-lead-gate", "lead-gate");

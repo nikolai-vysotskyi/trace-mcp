@@ -789,12 +789,12 @@ function fitContentWithinBudget(
     }
     if (lo > 0) {
       state.content = snippetPrefix(desired, lo);
-      state.truncated = true;
+      state.truncated = state.content !== state.fullContent;
     } else {
       // Even the smallest fitting prefix is impossible (budget below envelope):
       // still emit a non-empty head, and `estimatedTokens` reflects payload.
       state.content = snippetPrefix(desired, Math.min(desired.length, PACK_SNIPPET_MIN_CHARS));
-      state.truncated = true;
+      state.truncated = state.content !== state.fullContent;
     }
   }
 

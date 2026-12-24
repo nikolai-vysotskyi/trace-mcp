@@ -3038,14 +3038,13 @@ fn fit_pack_content(
         }
         if lo > 0 {
             states[idx].content = pack_snippet_prefix(&desired, lo);
-            states[idx].truncated = true;
         } else {
             // Even the smallest fitting prefix is impossible (budget below
             // envelope): still emit a non-empty head; estimatedTokens reflects it.
             states[idx].content =
                 pack_snippet_prefix(&desired, desired_len.min(PACK_SNIPPET_MIN_CHARS));
-            states[idx].truncated = true;
         }
+        states[idx].truncated = states[idx].content != states[idx].full_content;
     }
 
     let mut pack = assemble_pack(ctx, states);
