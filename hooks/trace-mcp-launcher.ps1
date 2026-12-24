@@ -99,6 +99,10 @@ $CfgEngineMcp = ''
 $CfgEngineShort = ''
 $CfgRustMcp = ''
 $CfgRustShort = ''
+$CfgRustVersionMcp = ''
+$CfgRustVersionShort = ''
+$CfgLauncherVersionMcp = ''
+$CfgLauncherVersionShort = ''
 $UsingOverride = $false
 $UsingNodeOverride = $false
 
@@ -137,6 +141,10 @@ if ($configLines.Count -gt 0) {
             'TRACE_ENGINE' { $CfgEngineShort = $val }
             'TRACE_MCP_RUST_CLI' { $CfgRustMcp = $val }
             'TRACE_RUST_CLI' { $CfgRustShort = $val }
+            'TRACE_MCP_RUST_VERSION' { $CfgRustVersionMcp = $val }
+            'TRACE_RUST_VERSION' { $CfgRustVersionShort = $val }
+            'TRACE_MCP_LAUNCHER_VERSION' { $CfgLauncherVersionMcp = $val }
+            'TRACE_LAUNCHER_VERSION' { $CfgLauncherVersionShort = $val }
             # TRACE_MCP_NODE_MAJOR and TRACE_MCP_VERSION ignored
             # (informational only; older configs may still carry them)
         }
@@ -144,6 +152,8 @@ if ($configLines.Count -gt 0) {
 }
 $CfgEngine = if ($CfgEngineMcp) { $CfgEngineMcp } else { $CfgEngineShort }
 $CfgRustCli = if ($CfgRustMcp) { $CfgRustMcp } else { $CfgRustShort }
+$CfgRustVersion = if ($CfgRustVersionMcp) { $CfgRustVersionMcp } else { $CfgRustVersionShort }
+$CfgLauncherVersion = if ($CfgLauncherVersionMcp) { $CfgLauncherVersionMcp } else { $CfgLauncherVersionShort }
 
 # --- 2. Env overrides ---
 # $UsingOverride gates persistence (never bake an override into the config);
@@ -263,6 +273,21 @@ function Save-LauncherConfig {
             # wrong version is worse than none. `trace-mcp init` restores it.
             ('TRACE_MCP_CLI="{0}"' -f ($Cli -replace '\\', '/'))
         )
+        # Preserve the persisted engine selection and Rust/launcher metadata:
+        # a self-heal must not silently turn an auto/rust install into ts.
+        # Writes canonical TRACE_MCP_* keys only, matching writeLauncherConfig.
+        if ($CfgEngine -and $CfgEngine -notmatch '["\r\n]') {
+            $lines += ('TRACE_MCP_ENGINE="{0}"' -f $CfgEngine)
+        }
+        if ($CfgRustCli -and $CfgRustCli -notmatch '["\r\n]') {
+            $lines += ('TRACE_MCP_RUST_CLI="{0}"' -f ($CfgRustCli -replace '\\', '/'))
+        }
+        if ($CfgRustVersion -and $CfgRustVersion -notmatch '["\r\n]') {
+            $lines += ('TRACE_MCP_RUST_VERSION="{0}"' -f $CfgRustVersion)
+        }
+        if ($CfgLauncherVersion -and $CfgLauncherVersion -notmatch '["\r\n]') {
+            $lines += ('TRACE_MCP_LAUNCHER_VERSION="{0}"' -f $CfgLauncherVersion)
+        }
         # `.tmp.<pid>.<12 hex>` is the shape sweepOrphanTmpFiles collects
         # (src/utils/atomic-write.ts) - its pattern requires the trailing hex.
         # The catch below only runs for a caught failure; a process killed
@@ -474,8 +499,24 @@ if (Test-ServerInvocation $args) {
             $arg0 = if ($args.Count -gt 0) { $args[0] } else { '<none>' }
             Write-LauncherLog ("route: engine={0} effective=rust rust_bin={1} argc={2} arg0={3}" -f $ResolvedEngine, $RustBin, $args.Count, $arg0)
             Write-LauncherLog ("exec(rust) bin={0} argc={1} arg0={2}" -f $RustBin, $args.Count, $arg0)
-            & $RustBin @args
-            exit $LASTEXITCODE
+            # Every file check above passed, but the launch can still fail:
+            # wrong architecture, a corrupt binary, or a TRACE_MCP_RUST_BIN/CLI
+            # override that is merely executable. Under $ErrorActionPreference
+            # = 'Stop' that throws and would end the session even though a
+            # working Node pair is configured. Log it and fall through to the
+            # Node path below (mirrors the native launcher's WARN + fallback to
+            # ts). A binary that did launch propagates its real exit code.
+            $PSNativeCommandUseErrorActionPreference = $false
+            $rustExited = $false
+            $rustExitCode = $null
+            try {
+                & $RustBin @args
+                $rustExited = $true
+                $rustExitCode = $LASTEXITCODE
+            } catch {
+                Write-LauncherLog ("WARN: rust exec failed - falling back to ts bin={0} argc={1} error={2}" -f $RustBin, $args.Count, $_.Exception.Message)
+            }
+            if ($rustExited) { exit $rustExitCode }
         } elseif ($ResolvedEngine -eq 'rust') {
             Write-LauncherLog ("route: engine=rust effective=ts rust_bin=- reason=no usable Rust binary - falling back to ts argc={0}" -f $args.Count)
         }

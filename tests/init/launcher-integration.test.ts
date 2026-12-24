@@ -2290,6 +2290,69 @@ describe.skipIf(process.platform === 'win32')('app-only install (no npm prefix)'
       expect(result.status).toBe(0);
       expect((result.stdout ?? '').trim()).toBe(`NODE_ARGS:${cli} serve`);
     });
+
+    it('falls back to the Node path when the selected Rust binary fails to exec', async () => {
+      const { home, traceHome, node, cli } = setupFakeHome();
+      // Executable and non-empty, so find_usable_rust_bin selects it, but
+      // execve fails (missing interpreter) the way a wrong-architecture or
+      // corrupt binary does. The client must keep its session via Node.
+      const badRust = path.join(home, 'bad-rust-bin');
+      fs.writeFileSync(badRust, '#!/nonexistent/interp\necho RUST_RAN\n', { mode: 0o755 });
+      const port = await deadPort();
+
+      for (const engine of ['auto', 'rust']) {
+        writeEngineConfig(traceHome, node, cli, [
+          `TRACE_MCP_ENGINE="${engine}"`,
+          `TRACE_MCP_RUST_CLI="${badRust}"`,
+        ]);
+        const out = await runLauncherAsync(
+          { HOME: home, TRACE_MCP_HOME: traceHome, TRACE_MCP_DAEMON_PORT: String(port) },
+          ['serve'],
+        );
+        expect(out.status).toBe(0);
+        expect(out.stdout.trim()).toBe(`NODE_ARGS:${cli} serve`);
+        expect(out.stderr).not.toContain('RUST_RAN');
+      }
+
+      const envOut = await runLauncherAsync(
+        {
+          HOME: home,
+          TRACE_MCP_HOME: traceHome,
+          TRACE_MCP_DAEMON_PORT: String(port),
+          TRACE_MCP_ENGINE: 'auto',
+          TRACE_MCP_RUST_BIN: badRust,
+        },
+        ['serve'],
+      );
+      expect(envOut.status).toBe(0);
+      expect(envOut.stdout.trim()).toBe(`NODE_ARGS:${cli} serve`);
+      expect(envOut.stderr).not.toContain('RUST_RAN');
+
+      const log = fs.readFileSync(path.join(traceHome, 'launcher.log'), 'utf-8');
+      expect(log).toMatch(/WARN: rust exec failed — falling back to ts/);
+    });
+
+    it('preserves persisted engine and Rust keys when healing launcher.env', () => {
+      const { home, traceHome, node } = setupFakeHome();
+      const otherCli = plantNvmPackage(home);
+      const missingRust = path.join(home, 'missing-trace-mcp');
+      writeEngineConfig(traceHome, node, path.join(home, 'gone', 'cli.js'), [
+        'TRACE_MCP_ENGINE="auto"',
+        `TRACE_MCP_RUST_CLI="${missingRust}"`,
+        'TRACE_MCP_RUST_VERSION="3.48.1"',
+        'TRACE_MCP_LAUNCHER_VERSION="0.7.0"',
+      ]);
+
+      const { status, stdout } = runLauncher({ HOME: home, TRACE_MCP_HOME: traceHome }, ['serve']);
+
+      expect(status).toBe(0);
+      expect(stdout.trim()).toBe(`NODE_ARGS:${otherCli} serve`);
+      const cfg = fs.readFileSync(path.join(traceHome, 'launcher.env'), 'utf-8');
+      expect(cfg).toContain('TRACE_MCP_ENGINE="auto"');
+      expect(cfg).toContain(`TRACE_MCP_RUST_CLI="${missingRust}"`);
+      expect(cfg).toContain('TRACE_MCP_RUST_VERSION="3.48.1"');
+      expect(cfg).toContain('TRACE_MCP_LAUNCHER_VERSION="0.7.0"');
+    });
   });
 
   describe('TRA-1190: self-location under isolated HOME and update swap retry', () => {

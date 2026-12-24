@@ -24,7 +24,7 @@ use super::registry::{
 };
 use super::savings::{build_savings_report, format_savings_report};
 
-const SHIPPED_LAUNCHER_VERSION: &str = "0.6.16";
+const SHIPPED_LAUNCHER_VERSION: &str = crate::launcher::LAUNCHER_VERSION;
 
 fn diagnose_serve_root(paths: &Paths) -> Value {
     let roots = resolve_serve_roots(paths, None);

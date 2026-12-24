@@ -52,6 +52,7 @@ export HOME
 # before exec — the server itself needs it to find git, LSP servers and npm.
 CLIENT_PATH="$PATH"
 PATH=/usr/bin:/bin:/usr/sbin:/sbin
+PINNED_PATH="$PATH"
 export PATH
 
 # Determine TRACE_HOME:
@@ -183,6 +184,10 @@ CONFIG_ENGINE_MCP=""
 CONFIG_ENGINE_SHORT=""
 CONFIG_RUST_MCP=""
 CONFIG_RUST_SHORT=""
+CONFIG_RUST_VERSION_MCP=""
+CONFIG_RUST_VERSION_SHORT=""
+CONFIG_LAUNCHER_VERSION_MCP=""
+CONFIG_LAUNCHER_VERSION_SHORT=""
 
 # `-f` as well as `-r`: `-r` is true for a directory too, and reading one is
 # an error, not an empty config (TRA-797).
@@ -218,12 +223,18 @@ if [ -f "$CONFIG" ] && [ -r "$CONFIG" ]; then
       TRACE_ENGINE) CONFIG_ENGINE_SHORT="$value" ;;
       TRACE_MCP_RUST_CLI) CONFIG_RUST_MCP="$value" ;;
       TRACE_RUST_CLI) CONFIG_RUST_SHORT="$value" ;;
+      TRACE_MCP_RUST_VERSION) CONFIG_RUST_VERSION_MCP="$value" ;;
+      TRACE_RUST_VERSION) CONFIG_RUST_VERSION_SHORT="$value" ;;
+      TRACE_MCP_LAUNCHER_VERSION) CONFIG_LAUNCHER_VERSION_MCP="$value" ;;
+      TRACE_LAUNCHER_VERSION) CONFIG_LAUNCHER_VERSION_SHORT="$value" ;;
       # TRACE_MCP_NODE_MAJOR may appear in configs written by older versions.
     esac
   done < "$CONFIG"
 fi
 CONFIG_ENGINE="${CONFIG_ENGINE_MCP:-$CONFIG_ENGINE_SHORT}"
 CONFIG_RUST_CLI="${CONFIG_RUST_MCP:-$CONFIG_RUST_SHORT}"
+CONFIG_RUST_VERSION="${CONFIG_RUST_VERSION_MCP:-$CONFIG_RUST_VERSION_SHORT}"
+CONFIG_LAUNCHER_VERSION="${CONFIG_LAUNCHER_VERSION_MCP:-$CONFIG_LAUNCHER_VERSION_SHORT}"
 
 # --- 2. Env overrides (escape hatch for debugging) ---
 # USING_OVERRIDE gates persistence (never bake an override into the config);
@@ -828,7 +839,7 @@ probe_cli() {
 # Persist a freshly probed pair so the next start takes the fast path, and so
 # a client that never reaches `trace-mcp init` still stops paying for the probe.
 heal_config() {
-  local node="$1" cli="$2" tmp old_umask
+  local node="$1" cli="$2" tmp old_umask probed_ver kv key val
   # The shim strips exactly one pair of quotes and never expands; a literal
   # quote in a path would corrupt the file, so skip rather than mangle.
   case "$node$cli" in *'"'*) return 0 ;; esac
@@ -897,6 +908,21 @@ heal_config() {
     if [ -n "$probed_ver" ]; then
       printf 'TRACE_MCP_VERSION="%s"\n' "$probed_ver"
     fi
+    # Preserve the persisted engine selection and Rust/launcher metadata: a
+    # self-heal must not silently turn an auto/rust install into ts. Writes
+    # canonical TRACE_MCP_* keys only, matching writeLauncherConfig.
+    for kv in \
+      "TRACE_MCP_ENGINE=$CONFIG_ENGINE" \
+      "TRACE_MCP_RUST_CLI=$CONFIG_RUST_CLI" \
+      "TRACE_MCP_RUST_VERSION=$CONFIG_RUST_VERSION" \
+      "TRACE_MCP_LAUNCHER_VERSION=$CONFIG_LAUNCHER_VERSION"; do
+      key="${kv%%=*}"
+      val="${kv#*=}"
+      case "$val" in
+        ''|*'"'*) ;;
+        *) printf '%s="%s"\n' "$key" "$val" ;;
+      esac
+    done
   # `2>/dev/null` comes BEFORE `> "$tmp"` on purpose: redirections are applied
   # left to right, so stderr is already discarded by the time the shell tries
   # to open the tmp. The other order lets a read-only or root-owned state home
@@ -1155,7 +1181,21 @@ if is_server_invocation "$@"; then
       log "route: engine=$RESOLVED_ENGINE effective=rust rust_bin=$RUST_BIN argc=$# arg0=${1:-<none>}"
       log "exec(rust) bin=$RUST_BIN argc=$# arg0=${1:-<none>}"
       PATH="$CLIENT_PATH"
+      # Every file check above passed, but execve can still fail: wrong
+      # architecture, a corrupt binary, a missing dynamic loader/interpreter,
+      # or a TRACE_MCP_RUST_BIN/CLI override that is merely executable. Under
+      # a non-interactive shell a bare `exec` then exits 126/127 and takes the
+      # session down even though a working Node pair is configured. `execfail`
+      # turns that into a fallthrough: restore the pinned system PATH, log it,
+      # and run the Node path below (mirrors the native launcher's WARN +
+      # fallback to ts). Unset it afterwards so a failing Node exec keeps its
+      # original exit behaviour.
+      shopt -s execfail
       exec "$RUST_BIN" "$@"
+      RUST_EXEC_STATUS=$?
+      shopt -u execfail
+      PATH="$PINNED_PATH"
+      log "WARN: rust exec failed — falling back to ts bin=$RUST_BIN status=$RUST_EXEC_STATUS argc=$# arg0=${1:-<none>}"
     elif [ "$RESOLVED_ENGINE" = "rust" ]; then
       log "route: engine=rust effective=ts rust_bin=- reason=no usable Rust binary — falling back to ts argc=$# arg0=${1:-<none>}"
     fi
