@@ -579,6 +579,41 @@ struct PlannedTask {
     integration_only_lang: Option<&'static str>,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Test-only counters proving the stat gate skips file reads and SHA-256
+    /// hashing. Thread-local so each serial test observes its own extraction
+    /// (tests that assert them run with `threads(1)`).
+    pub(crate) static EXTRACT_READS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+    pub(crate) static EXTRACT_HASHES: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn reset_extract_io_counters() {
+    EXTRACT_READS.with(|count| count.set(0));
+    EXTRACT_HASHES.with(|count| count.set(0));
+}
+
+#[cfg(test)]
+pub(crate) fn extract_io_counts() -> (usize, usize) {
+    (
+        EXTRACT_READS.with(std::cell::Cell::get),
+        EXTRACT_HASHES.with(std::cell::Cell::get),
+    )
+}
+
+#[cfg(test)]
+fn bump_extract_reads() {
+    EXTRACT_READS.with(|count| count.set(count.get() + 1));
+}
+
+#[cfg(test)]
+fn bump_extract_hashes() {
+    EXTRACT_HASHES.with(|count| count.set(count.get() + 1));
+}
+
 /// Resolve the extraction worker count: explicit option, then env
 /// (`TRACE_INDEX_THREADS`, `TRACE_MCP_WORKERS`, `RAYON_NUM_THREADS`), then
 /// `min(available_parallelism, 8)`. `0` from option/`TRACE_*` keeps the
@@ -623,10 +658,28 @@ fn extract_file_outcome(
         return FileOutcome::UnsupportedExtension;
     }
 
+    // Stat gate: the stored mtime+size matching the walk metadata (and a
+    // present content hash, no pending edge-resolution marker) proves the
+    // file is unchanged, so skip it without reading or SHA-256 hashing it.
+    // Anything else — missing row, missing metadata, stat drift, force,
+    // pending resolution — falls through to read+hash below, which keeps its
+    // own hash comparison for the mtime-drifted-but-identical case.
+    if !force {
+        if let Some(existing) = existing {
+            if stat_proves_unchanged(file, existing) {
+                return FileOutcome::Skipped;
+            }
+        }
+    }
+
+    #[cfg(test)]
+    bump_extract_reads();
     let bytes = match std::fs::read(file.absolute(root)) {
         Ok(bytes) => bytes,
         Err(err) => return FileOutcome::Failed(format!("{rel}: read failed: {err}")),
     };
+    #[cfg(test)]
+    bump_extract_hashes();
     let content_hash = sha256_hex(&bytes);
     let byte_length = bytes.len();
 
@@ -722,6 +775,11 @@ const PERSIST_WRITE_CHUNK: usize = 50;
 /// True when the on-disk stat fields stored in `files` prove the file is
 /// unchanged (mirrors TS `isUnchangedByStat`; conservative — anything
 /// unexpected counts as a candidate).
+///
+/// Caveat (shared with the TS prefilter): `mtime_ms` is truncated to
+/// milliseconds, so a rewrite within the same millisecond that also keeps the
+/// byte size is indistinguishable from "unchanged" without reading. A
+/// same-millisecond rewrite that changes the size is still caught.
 fn unchanged_by_stat(file: &WalkedFile, existing: &FileRow) -> bool {
     let Some(stored_mtime) = existing.mtime_ms else {
         return false;
@@ -735,22 +793,41 @@ fn unchanged_by_stat(file: &WalkedFile, existing: &FileRow) -> bool {
     }
 }
 
+/// True when the indexing gate can emit [`FileOutcome::Skipped`] without
+/// reading or hashing: stat matches, a content hash is stored (legacy rows
+/// without one are re-hashed/re-extracted), and no interrupted edge-resolution
+/// marker forces reprocessing.
+fn stat_proves_unchanged(file: &WalkedFile, existing: &FileRow) -> bool {
+    existing.content_hash.is_some()
+        && unchanged_by_stat(file, existing)
+        && !needs_edge_resolution(existing)
+}
+
 /// Count files the incremental gate will actually send through extraction,
 /// mirroring TS TRA-1536/TRA-1541 (`useFtsRebuild` sized by candidates, not
-/// the whole walk). `force` keeps every walked file a candidate.
+/// the whole walk). Unsupported extensions (neither parser- nor
+/// integration-supported) are never extracted and do not count; `force` keeps
+/// every indexable walked file a candidate.
 fn candidate_count(
     files: &[WalkedFile],
     existing: &HashMap<String, FileRow>,
+    planned: &[PlannedTask],
     force: bool,
 ) -> usize {
-    if force {
-        return files.len();
-    }
-    files
+    planned
         .iter()
-        .filter(|file| match existing.get(&file.relative_path) {
-            None => true,
-            Some(row) => needs_edge_resolution(row) || !unchanged_by_stat(file, row),
+        .filter(|task| {
+            if !task.parse_supported && task.integration_only_lang.is_none() {
+                return false;
+            }
+            if force {
+                return true;
+            }
+            let file = &files[task.index];
+            match existing.get(&file.relative_path) {
+                None => true,
+                Some(row) => !stat_proves_unchanged(file, row),
+            }
         })
         .count()
 }
@@ -1344,7 +1421,8 @@ fn index_candidates(
     ensure_not_cancelled(options, root)?;
 
     let mut pending: Vec<PendingFile> = Vec::new();
-    let use_bulk_fts = Store::should_use_bulk_fts(candidate_count(files, existing, options.force));
+    let use_bulk_fts =
+        Store::should_use_bulk_fts(candidate_count(files, existing, &planned, options.force));
     if use_bulk_fts {
         index_bulk_candidates(
             store,
@@ -4850,5 +4928,263 @@ mod tests {
             crate::integrations::DETECT_FROM_PATHS_CALLS.with(std::cell::Cell::get),
             0
         );
+    }
+
+    fn planned_tasks_for(
+        files: &[WalkedFile],
+        registry: &ParserRegistry,
+        integrations: &ProjectIntegrations,
+    ) -> Vec<PlannedTask> {
+        files
+            .iter()
+            .enumerate()
+            .map(|(index, file)| {
+                let parse_supported = registry.supports(&file.relative_path);
+                let integration_only_lang = if parse_supported {
+                    None
+                } else {
+                    integrations.integration_only_language(&file.relative_path)
+                };
+                PlannedTask {
+                    index,
+                    parse_supported,
+                    integration_only_lang,
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn warm_reindex_skips_unchanged_files_without_reads_or_hashes() {
+        let tmp = trace_testkit::TempDir::new("pipeline-stat-gate-warm");
+        let root = tmp.path().join("repo");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/a.ts"), "export function a() { return 1; }\n").unwrap();
+        std::fs::write(root.join("src/b.ts"), "export function b() { return 2; }\n").unwrap();
+        std::fs::create_dir_all(root.join("assets")).unwrap();
+        std::fs::write(root.join("assets/blob.bin"), [0u8, 1, 2, 3]).unwrap();
+        let options = IndexOptions::new(&root, tmp.db_path()).threads(1);
+        let cold = index_repository(&options).unwrap();
+        assert_eq!(cold.files_indexed, 2);
+        assert_eq!(cold.files_unsupported, 1);
+        assert!(cold.errors.is_empty(), "{:?}", cold.errors);
+
+        reset_extract_io_counters();
+        let warm = index_repository(&options).unwrap();
+        assert_eq!(warm.files_indexed, 0);
+        assert_eq!(warm.files_skipped, 2);
+        assert_eq!(warm.files_scanned, 2);
+        assert_eq!(warm.files_unsupported, 1);
+        assert!(warm.errors.is_empty(), "{:?}", warm.errors);
+        assert_eq!(
+            extract_io_counts(),
+            (0, 0),
+            "stat-unchanged files must skip before read+hash"
+        );
+    }
+
+    #[test]
+    fn stat_gate_reindexes_changed_files_and_keeps_hash_skip() {
+        let tmp = trace_testkit::TempDir::new("pipeline-stat-gate-change");
+        let root = tmp.path().join("repo");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        let a_rel = "src/a.ts";
+        let b_rel = "src/b.ts";
+        let c_rel = "src/c.ts";
+        std::fs::write(root.join(a_rel), "export function a() { return 1; }\n").unwrap();
+        std::fs::write(root.join(b_rel), "export function b() { return 2; }\n").unwrap();
+        std::fs::write(root.join(c_rel), "export function c() { return 3; }\n").unwrap();
+        let options = IndexOptions::new(&root, tmp.db_path()).threads(1);
+        let cold = index_repository(&options).unwrap();
+        assert_eq!(cold.files_indexed, 3);
+        assert!(cold.errors.is_empty(), "{:?}", cold.errors);
+
+        // Sleep so rewritten files get a different millisecond mtime.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let a_new = "export function a() { return 10; } // longer\n";
+        let b_new = "export function b() { return 9; }\n";
+        assert_eq!(
+            b_new.len(),
+            "export function b() { return 2; }\n".len(),
+            "same-size content swap"
+        );
+        std::fs::write(root.join(a_rel), a_new).unwrap();
+        std::fs::write(root.join(b_rel), b_new).unwrap();
+        // c.ts: mtime drifts, content is byte-identical -> must be read+hashed
+        // (stat gate falls through) and then skipped by the hash check.
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(root.join(c_rel))
+            .unwrap()
+            .set_modified(std::time::SystemTime::now())
+            .unwrap();
+
+        reset_extract_io_counters();
+        let warm = index_repository(&options).unwrap();
+        assert_eq!(warm.files_indexed, 2, "a.ts and b.ts must be reindexed");
+        assert_eq!(warm.files_skipped, 1, "c.ts matches by hash after re-read");
+        assert_eq!(warm.errors.len(), 0, "{:?}", warm.errors);
+        assert_eq!(
+            extract_io_counts(),
+            (3, 3),
+            "changed stat must read+hash; unchanged stat must not"
+        );
+        let store = Store::open(&options.db_path).unwrap();
+        let a_row = store.get_file_by_path(a_rel).unwrap().unwrap();
+        assert_eq!(
+            a_row.content_hash.as_deref(),
+            Some(sha256_hex(a_new.as_bytes()).as_str())
+        );
+        let b_row = store.get_file_by_path(b_rel).unwrap().unwrap();
+        assert_eq!(
+            b_row.content_hash.as_deref(),
+            Some(sha256_hex(b_new.as_bytes()).as_str())
+        );
+    }
+
+    #[test]
+    fn force_reindex_bypasses_stat_gate() {
+        let tmp = trace_testkit::TempDir::new("pipeline-stat-gate-force");
+        let root = tmp.path().join("repo");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/a.ts"), "export function a() { return 1; }\n").unwrap();
+        std::fs::write(root.join("src/b.ts"), "export function b() { return 2; }\n").unwrap();
+        let options = IndexOptions::new(&root, tmp.db_path()).threads(1);
+        assert_eq!(index_repository(&options).unwrap().files_indexed, 2);
+
+        reset_extract_io_counters();
+        let forced = IndexOptions::new(&root, tmp.db_path())
+            .threads(1)
+            .force(true);
+        let report = index_repository(&forced).unwrap();
+        assert_eq!(report.files_indexed, 2);
+        assert_eq!(report.files_skipped, 0);
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert_eq!(
+            extract_io_counts(),
+            (2, 2),
+            "force must read+hash even with matching stat"
+        );
+    }
+
+    #[test]
+    fn candidate_count_excludes_unsupported_files() {
+        let files = vec![
+            WalkedFile {
+                relative_path: "src/a.ts".to_string(),
+                size: 10,
+                mtime_ms: Some(1_000),
+            },
+            WalkedFile {
+                relative_path: "assets/logo.bin".to_string(),
+                size: 20,
+                mtime_ms: Some(1_000),
+            },
+            WalkedFile {
+                relative_path: "assets/data.bin".to_string(),
+                size: 30,
+                mtime_ms: Some(1_000),
+            },
+        ];
+        let registry = ParserRegistry::new();
+        let integrations = ProjectIntegrations::default();
+        let planned = planned_tasks_for(&files, &registry, &integrations);
+        let mut existing = HashMap::new();
+
+        // New files: only the supported one is a candidate.
+        assert_eq!(candidate_count(&files, &existing, &planned, false), 1);
+        assert_eq!(candidate_count(&files, &existing, &planned, true), 1);
+
+        existing.insert(
+            "src/a.ts".to_string(),
+            FileRow {
+                content_hash: Some("hash".to_string()),
+                metadata: None,
+                byte_length: Some(10),
+                mtime_ms: Some(1_000),
+            },
+        );
+        assert_eq!(
+            candidate_count(&files, &existing, &planned, false),
+            0,
+            "stat-unchanged supported file is not a candidate"
+        );
+        assert_eq!(
+            candidate_count(&files, &existing, &planned, true),
+            1,
+            "force keeps supported files as candidates (unsupported still excluded)"
+        );
+
+        // Size drift -> candidate.
+        existing.get_mut("src/a.ts").unwrap().byte_length = Some(11);
+        assert_eq!(candidate_count(&files, &existing, &planned, false), 1);
+        // Missing content hash -> must re-read to populate it.
+        let row = existing.get_mut("src/a.ts").unwrap();
+        row.byte_length = Some(10);
+        row.content_hash = None;
+        assert_eq!(candidate_count(&files, &existing, &planned, false), 1);
+        // Pending edge-resolution marker -> candidate even with matching stat.
+        let row = existing.get_mut("src/a.ts").unwrap();
+        row.content_hash = Some("hash".to_string());
+        row.metadata = Some(r#"{"needsEdgeResolution":true}"#.to_string());
+        assert_eq!(candidate_count(&files, &existing, &planned, false), 1);
+    }
+
+    #[test]
+    fn bulk_fts_selection_ignores_unsupported_files() {
+        let registry = ParserRegistry::new();
+        let integrations = ProjectIntegrations::default();
+        let make_files = |supported: usize, unsupported: usize| -> Vec<WalkedFile> {
+            let mut files = Vec::with_capacity(supported + unsupported);
+            for i in 0..supported {
+                files.push(WalkedFile {
+                    relative_path: format!("src/f_{i:05}.ts"),
+                    size: 10,
+                    mtime_ms: Some(1_000),
+                });
+            }
+            for i in 0..unsupported {
+                files.push(WalkedFile {
+                    relative_path: format!("assets/blob_{i:05}.bin"),
+                    size: 20,
+                    mtime_ms: Some(1_000),
+                });
+            }
+            files
+        };
+
+        // thewed-like warm: supported files are stat-unchanged rows; the
+        // thousands of unsupported files are absent from `files` and must not
+        // count toward the bulk-FTS threshold.
+        let files = make_files(100, 1_500);
+        let planned = planned_tasks_for(&files, &registry, &integrations);
+        let mut existing = HashMap::new();
+        for i in 0..100 {
+            existing.insert(
+                format!("src/f_{i:05}.ts"),
+                FileRow {
+                    content_hash: Some(format!("hash-{i}")),
+                    metadata: None,
+                    byte_length: Some(10),
+                    mtime_ms: Some(1_000),
+                },
+            );
+        }
+        let warm_candidates = candidate_count(&files, &existing, &planned, false);
+        assert_eq!(warm_candidates, 0);
+        assert!(!Store::should_use_bulk_fts(warm_candidates));
+
+        // Cold-like small supported set plus many unsupported files must stay
+        // on the incremental path (old count: 1,600 -> bulk=true).
+        let cold_candidates = candidate_count(&files, &HashMap::new(), &planned, false);
+        assert_eq!(cold_candidates, 100);
+        assert!(!Store::should_use_bulk_fts(cold_candidates));
+
+        // Above-threshold supported set still selects bulk FTS.
+        let big = make_files(505, 1_500);
+        let big_planned = planned_tasks_for(&big, &registry, &integrations);
+        let big_candidates = candidate_count(&big, &HashMap::new(), &big_planned, false);
+        assert_eq!(big_candidates, 505);
+        assert!(Store::should_use_bulk_fts(big_candidates));
     }
 }
