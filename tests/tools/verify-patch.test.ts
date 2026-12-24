@@ -819,6 +819,59 @@ describe('verify_patch — isolated verification and apply_on_pass', () => {
     }
   });
 
+  it('adds changed-file syntax checks alongside non-empty pack checks', async () => {
+    if (process.platform === 'win32') return;
+    const root = tmp();
+    writeFile(root, 'composer.json', JSON.stringify({ require: { php: '^8.0' } }));
+    writeFile(root, 'app.js', APP_SOURCE);
+    writeFile(root, 'one.php', '<?php echo 1;\n');
+    const fakeHome = tmp('trace-fake-php-home-');
+    const binDir = tmp('trace-fake-php-pack-');
+    const fakePhp = path.join(binDir, 'php');
+    fs.writeFileSync(
+      fakePhp,
+      `#!/bin/sh\nif [ "$1" = "-r" ]; then printf '8.2.0'; exit 0; fi\nexit 0\n`,
+      'utf8',
+    );
+    fs.chmodSync(fakePhp, 0o755);
+    const packId = writeTestPack({
+      root,
+      files: [{ path: 'app.js' }, { path: 'one.php' }],
+      checks: [{ name: 'configured-check', command: 'true', timeoutMs: 10000 }],
+    });
+
+    const oldPath = process.env.PATH;
+    const oldHome = process.env.HOME;
+    process.env.PATH = `${binDir}${path.delimiter}${oldPath ?? ''}`;
+    process.env.HOME = fakeHome;
+    try {
+      const result = await verifyPatch(
+        {
+          packId,
+          patch: {
+            files: {
+              'app.js': 'console.log(2);\n',
+              'one.php': '<?php echo 2;\n',
+            },
+          },
+          applyOnPass: false,
+        },
+        { projectRoot: root, config: { verify: { checks: [] } } },
+      );
+      expect(result.ok).toBe(true);
+      expect(result.checks?.map((c) => c.name)).toEqual([
+        'configured-check',
+        'node-check-app.js',
+        'php-lint-one.php',
+      ]);
+    } finally {
+      if (oldPath === undefined) delete process.env.PATH;
+      else process.env.PATH = oldPath;
+      if (oldHome === undefined) delete process.env.HOME;
+      else process.env.HOME = oldHome;
+    }
+  });
+
   it('resolves a newer Herd php for PHP projects and falls back to PATH php', () => {
     if (process.platform === 'win32') return;
     const root = tmp();

@@ -192,17 +192,21 @@ export function resolvePhpInterpreter(treeDir?: string): string {
 }
 
 /** Conservative syntax checks for changed files (only when requested). */
-export function detectSyntaxChecks(changedFiles: string[], treeDir?: string): ResolvedCheck[] {
+export function detectSyntaxChecks(
+  changedFiles: string[],
+  treeDir?: string,
+  phpBin?: string,
+): ResolvedCheck[] {
   const out: ResolvedCheck[] = [];
-  let phpBin: string | undefined;
+  let resolvedPhp = phpBin;
   for (const file of changedFiles) {
     const lower = file.toLowerCase();
     for (const spec of SYNTAX_CHECKS) {
       if (spec.extensions.some((ext) => lower.endsWith(ext))) {
         let argv: string[];
         if (spec.namePrefix === 'php-lint') {
-          phpBin ??= resolvePhpInterpreter(treeDir);
-          argv = [phpBin, '-l', file];
+          resolvedPhp ??= resolvePhpInterpreter(treeDir);
+          argv = [resolvedPhp, '-l', file];
         } else {
           argv = spec.argv(file);
         }
@@ -377,6 +381,7 @@ export function resolveChecks(
       .filter((c): c is ResolvedCheck => c !== null);
     const out: ResolvedCheck[] = [];
     const seen = new Set<string>();
+    const coveredTargets = new Set<string>();
     let phpBin: string | undefined;
     for (const check of resolvedPack) {
       const auto = autoSyntaxInfo(check);
@@ -393,12 +398,22 @@ export function resolveChecks(
         }
         if (seen.has(resolved.name)) continue;
         seen.add(resolved.name);
+        coveredTargets.add(`${auto.kind}:${auto.target}`);
         out.push(resolved);
         continue;
       }
       if (seen.has(check.name)) continue;
       seen.add(check.name);
       out.push(check);
+    }
+    if (cfg.run_detected !== false) {
+      for (const detected of detectSyntaxChecks(changedFiles, treeDir, phpBin)) {
+        if (seen.has(detected.name)) continue;
+        const info = autoSyntaxInfo(detected);
+        if (info && coveredTargets.has(`${info.kind}:${info.target}`)) continue;
+        seen.add(detected.name);
+        out.push({ ...detected, timeoutMs: defaultTimeout });
+      }
     }
     return out;
   }

@@ -1375,7 +1375,7 @@ fn resolve_php_interpreter(tree: &Path) -> String {
     "php".to_string()
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum AutoSyntaxKind {
     Node,
     Php,
@@ -1470,6 +1470,7 @@ fn resolve_checks(
                 .collect();
             let mut out = Vec::with_capacity(items.len());
             let mut seen: BTreeSet<String> = BTreeSet::new();
+            let mut covered_targets: BTreeSet<(AutoSyntaxKind, String)> = BTreeSet::new();
             let mut php_bin: Option<String> = None;
             for (index, item) in items.iter().enumerate() {
                 let obj = item
@@ -1508,12 +1509,27 @@ fn resolve_checks(
                             CheckCommand::Args(vec![bin, "-l".to_string(), target.clone()]);
                     }
                     if seen.insert(check.name.clone()) {
+                        covered_targets.insert((kind, target));
                         out.push(check);
                     }
                     continue;
                 }
                 if seen.insert(check.name.clone()) {
                     out.push(check);
+                }
+            }
+            if vcfg.run_detected {
+                for detected in detect_syntax_checks(tree, changed, default_timeout, &mut php_bin) {
+                    if seen.contains(&detected.name) {
+                        continue;
+                    }
+                    if let Some((kind, target)) = auto_syntax_info(&detected) {
+                        if covered_targets.contains(&(kind, target)) {
+                            continue;
+                        }
+                    }
+                    seen.insert(detected.name.clone());
+                    out.push(detected);
                 }
             }
             return Ok(out);
@@ -1542,10 +1558,14 @@ fn resolve_checks(
     Ok(out)
 }
 
-fn detect_syntax_checks(tree: &Path, changed: &[String], default_timeout_ms: u64) -> Vec<CheckDef> {
+fn detect_syntax_checks(
+    tree: &Path,
+    changed: &[String],
+    default_timeout_ms: u64,
+    php_bin: &mut Option<String>,
+) -> Vec<CheckDef> {
     let mut out = Vec::new();
     let mut seen = BTreeSet::new();
-    let mut php_bin: Option<String> = None;
     for path in changed {
         let ext = Path::new(path)
             .extension()
@@ -1621,7 +1641,8 @@ fn detect_package_script_checks(tree: &Path, default_timeout_ms: u64) -> Vec<Che
 }
 
 fn detect_checks(tree: &Path, changed: &[String], default_timeout_ms: u64) -> Vec<CheckDef> {
-    let mut out = detect_syntax_checks(tree, changed, default_timeout_ms);
+    let mut php_bin = None;
+    let mut out = detect_syntax_checks(tree, changed, default_timeout_ms, &mut php_bin);
     let seen: BTreeSet<String> = out.iter().map(|check| check.name.clone()).collect();
     for detected in detect_package_script_checks(tree, default_timeout_ms) {
         if !seen.contains(&detected.name) {
