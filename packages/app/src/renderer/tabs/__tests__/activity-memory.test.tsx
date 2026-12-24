@@ -16,6 +16,8 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Activity } from '../Activity';
 import { MemoryExplorer } from '../MemoryExplorer';
+import { ToolActivity } from '../ToolActivity';
+import { TabActiveContext } from '../../hooks/useDocumentVisible';
 
 const ROOT = '/tmp/proj';
 const now = Date.now();
@@ -324,5 +326,41 @@ describe('type scale and material', () => {
 
   it.each(files)('%s puts no glass on content', (f) => {
     expect(read(f)).not.toMatch(/backdropFilter|backdrop-filter/);
+  });
+});
+
+describe('Activity feed after returning to the tab', () => {
+  it('refetches journal history when the tab becomes visible again', async () => {
+    const calls = mockApi();
+    const journalCalls = () =>
+      calls.filter((c) => c.includes('/api/projects/journal?') && !c.includes('/stats')).length;
+    const tree = (active: boolean) => (
+      <TabActiveContext.Provider value={active}>
+        <ToolActivity root={ROOT} />
+      </TabActiveContext.Provider>
+    );
+    let view!: ReturnType<typeof render>;
+    await act(async () => {
+      view = render(tree(true));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const before = journalCalls();
+    expect(before).toBeGreaterThan(0);
+
+    // Hidden: the SSE stream is closed and no history fetch runs.
+    await act(async () => {
+      view.rerender(tree(false));
+    });
+    expect(journalCalls()).toBe(before);
+
+    // Returning refetches so entries emitted while the tab was unselected are
+    // not lost to a closed SSE stream.
+    await act(async () => {
+      view.rerender(tree(true));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(journalCalls()).toBe(before + 1);
   });
 });

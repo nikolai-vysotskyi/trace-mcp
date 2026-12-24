@@ -3,10 +3,14 @@ import React from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { GraphExplorerGPU, DEFAULT_GRAPH_GPU_SETTINGS } from '../GraphExplorerGPU';
+import { daemonFetchProject } from '../../daemon-fetch';
+import { TabActiveContext } from '../../hooks/useDocumentVisible';
+import { GRAPH_HIDE_TEARDOWN_MS } from '../graph-types';
 
 const mock = vi.hoisted(() => ({
   graph: null as any,
   config: null as any,
+  instances: [] as any[],
   t: (key: string) => key,
 }));
 vi.mock('@cosmos.gl/graph', () => ({
@@ -15,6 +19,7 @@ vi.mock('@cosmos.gl/graph', () => ({
       mock.config = config;
       const graph = {
         isSimulationRunning: true,
+        destroy: vi.fn(() => {}),
         getZoomLevel: vi.fn(() => 20),
         spaceToScreenPosition: vi.fn((p: number[]) => p),
         getPointPositions: vi.fn(() => new Float32Array([150, 150, 350, 350])),
@@ -32,6 +37,7 @@ vi.mock('@cosmos.gl/graph', () => ({
       mock.graph = new Proxy(graph, {
         get: (target, key) => (key in target ? target[key as keyof typeof target] : vi.fn()),
       });
+      mock.instances.push(mock.graph);
       return mock.graph;
     }
   },
@@ -75,6 +81,8 @@ let nextFrame: number;
 let now: number;
 beforeEach(() => {
   vi.useFakeTimers();
+  mock.instances.length = 0;
+  vi.mocked(daemonFetchProject).mockClear();
   vi.stubGlobal('matchMedia', () => ({
     matches: false,
     addEventListener() {},
@@ -297,4 +305,273 @@ it('keeps labels off while the hover card remains useful', async () => {
   frame();
   expect(screen.getByRole('tooltip').textContent).toContain('app/CryptoCurrency.php');
   expect(labels()).toEqual([]);
+});
+
+it('schedules the label RAF loop only while the tab is on screen', async () => {
+  let view!: ReturnType<typeof render>;
+  await act(async () => {
+    view = render(
+      <TabActiveContext.Provider value={false}>
+        <GraphExplorerGPU
+          root="/project"
+          settings={{ ...DEFAULT_GRAPH_GPU_SETTINGS, showLabels: true }}
+          onSettingsChange={vi.fn()}
+        />
+      </TabActiveContext.Provider>,
+    );
+  });
+  // Drain the one-shot frames the load/fit path schedules; with the tab
+  // inactive the label loop must not leave a frame pending.
+  frame();
+  frame();
+  expect(frames.size).toBe(0);
+  view.unmount();
+
+  // Selecting the tab arms the loop again.
+  await act(async () => {
+    render(
+      <TabActiveContext.Provider value={true}>
+        <GraphExplorerGPU
+          root="/project"
+          settings={{ ...DEFAULT_GRAPH_GPU_SETTINGS, showLabels: true }}
+          onSettingsChange={vi.fn()}
+        />
+      </TabActiveContext.Provider>,
+    );
+  });
+  frame();
+  expect(frames.size).toBeGreaterThan(0);
+});
+
+it('caps the WebGL backbuffer pixel ratio on high-DPI displays', async () => {
+  Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: 3 });
+  try {
+    await mount();
+    expect(mock.config.pixelRatio).toBe(1.5);
+  } finally {
+    Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: 1 });
+  }
+});
+
+it('asks the daemon for a capped graph when no Max nodes value is set', async () => {
+  await mount();
+  const url = String(vi.mocked(daemonFetchProject).mock.calls.at(-1)?.[0]);
+  expect(url).toContain('maxFiles=20000');
+  expect(url).not.toMatch(/[?&]maxNodes=/);
+});
+
+it('defaults the symbol graph to 40k and honours an explicit override', async () => {
+  await act(async () => {
+    render(
+      <GraphExplorerGPU
+        root="/project"
+        settings={{ ...DEFAULT_GRAPH_GPU_SETTINGS, granularity: 'symbol' }}
+        onSettingsChange={vi.fn()}
+      />,
+    );
+  });
+  frame();
+  let url = String(vi.mocked(daemonFetchProject).mock.calls.at(-1)?.[0]);
+  expect(url).toContain('maxNodes=40000');
+  expect(url).not.toMatch(/[?&]maxFiles=/);
+
+  cleanup();
+  vi.mocked(daemonFetchProject).mockClear();
+  await act(async () => {
+    render(
+      <GraphExplorerGPU
+        root="/project"
+        settings={{ ...DEFAULT_GRAPH_GPU_SETTINGS, maxNodes: '5000' }}
+        onSettingsChange={vi.fn()}
+      />,
+    );
+  });
+  frame();
+  url = String(vi.mocked(daemonFetchProject).mock.calls.at(-1)?.[0]);
+  expect(url).toContain('maxFiles=5000');
+});
+
+it('releases the graph after a hidden grace and rebuilds it when shown again', async () => {
+  const settings = { ...DEFAULT_GRAPH_GPU_SETTINGS, showLabels: true };
+  const tree = (active: boolean) => (
+    <TabActiveContext.Provider value={active}>
+      <GraphExplorerGPU root="/project" settings={settings} onSettingsChange={vi.fn()} />
+    </TabActiveContext.Provider>
+  );
+  let view!: ReturnType<typeof render>;
+  await act(async () => {
+    view = render(tree(true));
+  });
+  frame();
+  expect(mock.instances).toHaveLength(1);
+  expect(vi.mocked(daemonFetchProject)).toHaveBeenCalledTimes(1);
+
+  // Hidden: the warm canvas is held during the grace period.
+  act(() => view.rerender(tree(false)));
+  act(() => {
+    vi.advanceTimersByTime(GRAPH_HIDE_TEARDOWN_MS - 1);
+  });
+  expect(mock.instances[0].destroy).not.toHaveBeenCalled();
+
+  act(() => {
+    vi.advanceTimersByTime(1);
+  });
+  expect(mock.instances[0].destroy).toHaveBeenCalledTimes(1);
+
+  // Returning to the tab reloads from the daemon and builds a fresh graph.
+  await act(async () => {
+    view.rerender(tree(true));
+  });
+  for (let i = 0; i < 5; i++) {
+    await act(async () => {
+      await Promise.resolve();
+    });
+  }
+  frame();
+  expect(vi.mocked(daemonFetchProject)).toHaveBeenCalledTimes(2);
+  expect(mock.instances).toHaveLength(2);
+});
+
+it('rebuilds after a hidden teardown with the current color mode (review fix)', async () => {
+  const tree = (active: boolean, colorBy: 'community' | 'language') => (
+    <TabActiveContext.Provider value={active}>
+      <GraphExplorerGPU
+        root="/project"
+        settings={{ ...DEFAULT_GRAPH_GPU_SETTINGS, showLabels: true, colorBy }}
+        onSettingsChange={vi.fn()}
+      />
+    </TabActiveContext.Provider>
+  );
+  const legend = () =>
+    [...document.querySelectorAll('.cosmos-gpu-legend-label')].map((el) => el.textContent);
+
+  let view!: ReturnType<typeof render>;
+  await act(async () => {
+    view = render(tree(true, 'community'));
+  });
+  frame();
+  expect(legend()).toEqual(['app']);
+  expect(vi.mocked(daemonFetchProject)).toHaveBeenCalledTimes(1);
+
+  // Color by change: recolors in place — loadGraph is not recreated, so a
+  // later post-teardown reload must still render with the NEW mode.
+  act(() => view.rerender(tree(true, 'language')));
+  expect(legend()).toEqual(['php']);
+  expect(vi.mocked(daemonFetchProject)).toHaveBeenCalledTimes(1);
+
+  act(() => view.rerender(tree(false, 'language')));
+  act(() => {
+    vi.advanceTimersByTime(GRAPH_HIDE_TEARDOWN_MS);
+  });
+  expect(mock.instances[0].destroy).toHaveBeenCalledTimes(1);
+
+  await act(async () => {
+    view.rerender(tree(true, 'language'));
+  });
+  for (let i = 0; i < 6; i++) {
+    await act(async () => {
+      await Promise.resolve();
+    });
+  }
+  frame();
+  expect(vi.mocked(daemonFetchProject)).toHaveBeenCalledTimes(2);
+  expect(mock.instances).toHaveLength(2);
+  // Stale loadGraph closure used to rebuild with colorBy='community' ("app").
+  expect(legend()).toEqual(['php']);
+});
+
+it('filters broken Stress Test edges before the edge worker on rebuild (review fix)', async () => {
+  const baseImpl = vi.mocked(daemonFetchProject).getMockImplementation()!;
+  const N = 3001; // above the >3000 threshold that routes edge building to the worker
+  const nodes = Array.from({ length: N }, (_, i) => ({
+    id: `f${i}`,
+    label: `f${i}.ts`,
+    type: 'file',
+    language: 'ts',
+    community: 0,
+    importance: 1,
+  }));
+  const payload = {
+    nodes,
+    edges: [
+      { source: 'f0', target: 'f1', type: 'imports', bottleneckScore: 9 },
+      { source: 'f1', target: 'f2', type: 'imports', bottleneckScore: 1 },
+    ],
+    communities: [{ id: 0, label: 'app', size: N }],
+  };
+  vi.mocked(daemonFetchProject).mockImplementation(async () => ({
+    ok: true,
+    json: async () => payload,
+  }) as unknown as Awaited<ReturnType<typeof daemonFetchProject>>);
+
+  type Post = { nodes: string[]; edges: Array<{ source: string; target: string }> };
+  const posts: Post[] = [];
+  class FakeWorker extends EventTarget {
+    postMessage(msg: Post) {
+      posts.push(msg);
+      const lookup = new Map(msg.nodes.map((id, i) => [id, i]));
+      const pairs: number[] = [];
+      for (const e of msg.edges) {
+        const s = lookup.get(e.source);
+        const t = lookup.get(e.target);
+        if (s != null && t != null) pairs.push(s, t);
+      }
+      window.setTimeout(() => {
+        this.dispatchEvent(
+          new MessageEvent('message', { data: { type: 'edges', links: new Float32Array(pairs) } }),
+        );
+      }, 0);
+    }
+    terminate() {}
+  }
+  vi.stubGlobal('Worker', FakeWorker);
+
+  const settings = { ...DEFAULT_GRAPH_GPU_SETTINGS, showLabels: false, stressTest: true };
+  const tree = (active: boolean) => (
+    <TabActiveContext.Provider value={active}>
+      <GraphExplorerGPU root="/project" settings={settings} onSettingsChange={vi.fn()} />
+    </TabActiveContext.Provider>
+  );
+  let view!: ReturnType<typeof render>;
+  await act(async () => {
+    view = render(tree(true));
+  });
+  await act(async () => {
+    vi.advanceTimersByTime(1);
+  });
+  frame();
+  expect(posts).toHaveLength(1);
+  expect(posts[0].edges).toHaveLength(2);
+
+  // Break the hot edge: the flash effect commits it to brokenEdgeKeys after 450ms.
+  await act(async () => {
+    fireEvent.click(screen.getByText('breakNext'));
+  });
+  await act(async () => {
+    vi.advanceTimersByTime(500);
+  });
+
+  // Hide past the grace -> teardown; return -> refetch and rebuild through a
+  // freshly created worker. The worker must never be handed the broken edge —
+  // it used to receive all data.edges and overwrite the filtered links.
+  act(() => view.rerender(tree(false)));
+  act(() => {
+    vi.advanceTimersByTime(GRAPH_HIDE_TEARDOWN_MS);
+  });
+  expect(mock.instances[0].destroy).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    view.rerender(tree(true));
+  });
+  for (let i = 0; i < 6; i++) {
+    await act(async () => {
+      await Promise.resolve();
+    });
+  }
+  await act(async () => {
+    vi.advanceTimersByTime(1);
+  });
+  frame();
+  expect(posts).toHaveLength(2);
+  expect(posts[1].edges).toEqual([{ source: 'f1', target: 'f2' }]);
+  vi.mocked(daemonFetchProject).mockImplementation(baseImpl);
 });

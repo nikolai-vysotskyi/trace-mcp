@@ -172,6 +172,13 @@ function createWindowOptions(
       nodeIntegration: false,
       contextIsolation: true,
       preload: path.join(__dirname, 'preload.js'),
+      // Renderer timers/RAF are throttled while the window is hidden — the
+      // renderer code also tears its loops down explicitly, this is the
+      // safety net for anything it misses. Spellcheck is off because nothing
+      // in the shell is a prose editor and the checker loads dictionaries +
+      // a per-word IPC path into the renderer for no benefit.
+      backgroundThrottling: true,
+      spellcheck: false,
     },
     ...extraOpts,
   };

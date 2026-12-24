@@ -13,6 +13,7 @@ import { useTranslation } from 'react-i18next';
 import { t } from '../i18n';
 import { formatDate, formatNumber, relativeTime } from '../i18n/format';
 import { daemonFetch } from '../daemon-fetch';
+import { useDocumentVisible } from '../hooks/useDocumentVisible';
 import { Icon } from '../lattice/icons';
 import {
   Badge,
@@ -357,6 +358,7 @@ function readPersistedFilter(): string | null {
 
 export function AIActivity({ subTab }: { subTab?: ReactNode }) {
   const { t } = useTranslation('activity');
+  const visible = useDocumentVisible();
   const [entries, setEntries] = useState<AIEntry[]>([]);
   const [stats, setStats] = useState<AIStats | null>(null);
   const [loading, setLoading] = useState(true);
@@ -391,10 +393,13 @@ export function AIActivity({ subTab }: { subTab?: ReactNode }) {
   }, []);
 
   useEffect(() => {
+    // Poll only while the surface is on screen (tab selected + window visible).
+    // An offscreen AI Activity tab used to hit the daemon every 2.5 s forever.
+    if (!visible) return;
     fetchActivity();
     const interval = setInterval(fetchActivity, 2500);
     return () => clearInterval(interval);
-  }, [fetchActivity]);
+  }, [fetchActivity, visible]);
 
   const hasPending = entries.some((e) => e.status === 'pending');
   const normalizedQuery = query.trim().toLowerCase();
