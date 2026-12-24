@@ -6,7 +6,7 @@
  * stays readable if either daemon is used):
  *
  * - `oversized`: a root whose bounded preflight walk exceeded
- *   `security.max_files` or the built-in total-bytes cap (1 GiB). It stays
+ *   `security.max_files` or the total-bytes cap (`security.max_total_bytes`, default 1 GiB). It stays
  *   quarantined until an explicit `POST /api/projects`,
  *   `POST /api/projects/reindex`, explicit CLI `add`/`init`, or removal clears
  *   it.

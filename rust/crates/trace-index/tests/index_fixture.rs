@@ -340,6 +340,7 @@ fn walker_respects_ignored_dirs_and_hidden_files() {
     let custom = WalkOptions {
         ignored_dirs: vec!["src".to_string()],
         max_file_bytes: 10,
+        filter: None,
         cancel: None,
     };
     let files = walk_repo(tmp.path(), &custom).unwrap();

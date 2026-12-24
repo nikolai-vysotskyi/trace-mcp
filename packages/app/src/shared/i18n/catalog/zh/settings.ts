@@ -247,6 +247,7 @@ export const settings = {
   'schema.security.secret_patterns.label': '密钥匹配模式',
   'schema.security.max_file_size.label': '文件大小上限（字节）',
   'schema.security.max_files.label': '每个项目的文件数上限',
+  'schema.security.max_total_bytes.label': '每个项目的总字节数上限',
 
   'schema.predictive.cache_ttl.label': '缓存 TTL（分钟）',
   'schema.predictive.git_since.label': 'git 历史范围（天）',

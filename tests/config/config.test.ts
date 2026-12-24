@@ -269,4 +269,21 @@ describe('config', () => {
 
     expect(result.success).toBe(true);
   });
+
+  it('accepts a positive security.max_total_bytes override and rejects invalid values', () => {
+    const valid = TraceMcpConfigSchema.safeParse({
+      security: { max_total_bytes: 2_147_483_648 },
+    });
+    expect(valid.success).toBe(true);
+    if (valid.success) {
+      expect(valid.data.security?.max_total_bytes).toBe(2_147_483_648);
+    }
+
+    expect(TraceMcpConfigSchema.safeParse({ security: { max_total_bytes: 0 } }).success).toBe(
+      false,
+    );
+    expect(TraceMcpConfigSchema.safeParse({ security: { max_total_bytes: 'big' } }).success).toBe(
+      false,
+    );
+  });
 });

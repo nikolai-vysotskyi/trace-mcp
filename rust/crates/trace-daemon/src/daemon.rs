@@ -262,6 +262,9 @@ struct ProjectIndexConfig {
     ignored_dirs: Vec<String>,
     max_file_bytes: u64,
     limits: trace_index::RepoLimits,
+    /// Compiled include/exclude/ignore filter shared by preflight, indexing
+    /// and the watcher.
+    filter: Arc<trace_index::PathFilter>,
 }
 
 impl Default for ProjectIndexConfig {
@@ -277,8 +280,9 @@ impl Default for ProjectIndexConfig {
             max_file_bytes: trace_config::config::DEFAULT_MAX_FILE_SIZE_BYTES,
             limits: trace_index::RepoLimits {
                 max_files: trace_config::config::DEFAULT_MAX_FILES,
-                max_total_bytes: trace_index::DEFAULT_MAX_TOTAL_BYTES,
+                max_total_bytes: trace_config::config::DEFAULT_MAX_TOTAL_BYTES,
             },
+            filter: Arc::new(trace_index::PathFilter::default()),
         }
     }
 }
@@ -1042,14 +1046,56 @@ impl State {
     fn index_config_for(&self, root: &str) -> ProjectIndexConfig {
         let paths = trace_config::paths::Paths::with_home(self.config.data_dir.clone());
         match trace_config::config::load_config(&paths, Some(Path::new(root))) {
-            Ok(config) => ProjectIndexConfig {
-                ignored_dirs: merge_ignored_dirs(config.ignored_directory_names()),
-                max_file_bytes: config.security_max_file_size_bytes,
-                limits: trace_index::RepoLimits {
-                    max_files: config.security_max_files,
-                    max_total_bytes: trace_index::DEFAULT_MAX_TOTAL_BYTES,
-                },
-            },
+            Ok(config) => {
+                let mut children = config.children.clone();
+                if let Some(entry) = self.registry.get(root) {
+                    if let Some(extra_children) = entry
+                        .extra
+                        .get("children")
+                        .and_then(serde_json::Value::as_array)
+                    {
+                        for child in extra_children.iter().filter_map(serde_json::Value::as_str) {
+                            if !children.iter().any(|existing| existing == child) {
+                                children.push(child.to_string());
+                            }
+                        }
+                    }
+                }
+                let mut descendant_exclude = Vec::new();
+                let prefix = format!("{}/", root.trim_end_matches('/'));
+                for entry_root in self.registry.roots() {
+                    if entry_root == root {
+                        continue;
+                    }
+                    if let Some(rel) = entry_root.strip_prefix(&prefix) {
+                        let rel = rel.trim_matches('/');
+                        if !rel.is_empty() {
+                            descendant_exclude.push(format!("{rel}/**"));
+                        }
+                    }
+                }
+                let filter = trace_index::PathFilter::new(
+                    Path::new(root),
+                    &trace_index::PathFilterConfig {
+                        include: config.include.clone(),
+                        exclude: config.exclude.clone(),
+                        ignore_directories: config.ignore_directories.clone(),
+                        ignore_patterns: config.ignore_patterns.clone(),
+                        ignore_gitignore: config.ignore_gitignore,
+                        children,
+                        descendant_exclude,
+                    },
+                );
+                ProjectIndexConfig {
+                    ignored_dirs: merge_ignored_dirs(config.ignored_directory_names()),
+                    max_file_bytes: config.security_max_file_size_bytes,
+                    limits: trace_index::RepoLimits {
+                        max_files: config.security_max_files,
+                        max_total_bytes: config.security_max_total_bytes,
+                    },
+                    filter: Arc::new(filter),
+                }
+            }
             Err(err) => {
                 eprintln!(
                     "trace-daemon: config load failed for {root}: {err}; using security defaults"
@@ -1076,6 +1122,7 @@ impl State {
             }
         }
         options.max_file_bytes = cfg.max_file_bytes;
+        options.filter = Some(cfg.filter.clone());
         (options, cfg.limits)
     }
 
@@ -1088,11 +1135,12 @@ impl State {
         cancel: Option<&trace_index::CancelToken>,
     ) -> Result<Option<trace_index::LimitBreach>, trace_core::TraceError> {
         let cfg = self.index_config_for(root);
-        let check = trace_index::check_repo_limits_with_cancel(
+        let check = trace_index::check_repo_limits_with_filter_cancel(
             Path::new(root),
             &cfg.ignored_dirs,
             cfg.max_file_bytes,
             cfg.limits,
+            Some(cfg.filter.as_ref()),
             cancel,
         )?;
         Ok(check.breach)
@@ -1733,9 +1781,13 @@ impl State {
     /// Build the watcher options for `root`, including descendant-root
     /// exclude globs so child projects are not double-indexed by a parent.
     fn watch_options_for(&self, root: &str) -> WatchOptions {
+        let cfg = self.index_config_for(root);
         let mut opts = WatchOptions {
             debounce_ms: self.config.watch_debounce_ms.max(1),
             poll_interval_ms: self.config.watch_poll_interval_ms.max(10),
+            max_file_bytes: cfg.max_file_bytes,
+            ignored_dirs: cfg.ignored_dirs,
+            filter: Some(cfg.filter),
             ..WatchOptions::default()
         };
         // Exclude registered descendant roots from an ancestor's watcher so

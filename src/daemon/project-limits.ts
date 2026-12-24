@@ -20,7 +20,7 @@ import { yieldToEventLoopFair } from '../utils/event-loop.js';
 import { DEFAULT_MAX_FILE_SIZE } from '../utils/security.js';
 
 export const DEFAULT_MAX_FILES = 10_000;
-/** Built-in total-bytes cap accepted for one root (same as Rust `DEFAULT_MAX_TOTAL_BYTES`). */
+/** Default total-bytes cap accepted for one root (same as Rust `DEFAULT_MAX_TOTAL_BYTES`). */
 export const DEFAULT_MAX_TOTAL_BYTES = 1024 * 1024 * 1024;
 
 /**
@@ -109,7 +109,8 @@ function positiveOr(value: unknown, fallback: number): number {
  * Resolve the effective preflight limits and directory skip list for a
  * project config. Mirrors Rust's `ignored_directory_names()` (plain directory
  * segments from `ignore.directories` and the `**\/<seg>/**` shape of
- * `exclude` patterns, appended to the built-in skip list).
+ * `exclude` patterns, appended to the built-in skip list). `security.max_files`
+ * and `security.max_total_bytes` both accept per-project overrides.
  */
 export function projectLimitConfig(config: TraceMcpConfig | null | undefined): ProjectLimitConfig {
   const ignored = new Set<string>(DEFAULT_IGNORED_DIRS);
@@ -133,7 +134,7 @@ export function projectLimitConfig(config: TraceMcpConfig | null | undefined): P
     maxFileBytes: positiveOr(config?.security?.max_file_size_bytes, DEFAULT_MAX_FILE_SIZE),
     limits: {
       maxFiles: positiveOr(config?.security?.max_files, DEFAULT_MAX_FILES),
-      maxTotalBytes: DEFAULT_MAX_TOTAL_BYTES,
+      maxTotalBytes: positiveOr(config?.security?.max_total_bytes, DEFAULT_MAX_TOTAL_BYTES),
     },
   };
 }
