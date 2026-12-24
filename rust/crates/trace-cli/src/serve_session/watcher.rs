@@ -11,7 +11,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use super::client;
+use super::client::{self, DataDirOwnership};
 
 /// Stack reserve for the watcher thread: it only performs small loopback
 /// HTTP probes, so the default 2 MiB thread stack is unnecessary.
@@ -80,6 +80,7 @@ impl PollingDaemonWatcher {
         initial: bool,
         poll_interval: Duration,
         stability: Duration,
+        ownership: DataDirOwnership,
         tx: Sender<WatcherEvent>,
     ) -> Self {
         let signal = Arc::new(StopSignal::new());
@@ -88,7 +89,15 @@ impl PollingDaemonWatcher {
             .name("trace-daemon-watch".to_string())
             .stack_size(WATCHER_STACK_BYTES)
             .spawn(move || {
-                run_watcher(port, initial, poll_interval, stability, tx, &thread_signal);
+                run_watcher(
+                    port,
+                    initial,
+                    poll_interval,
+                    stability,
+                    ownership,
+                    tx,
+                    &thread_signal,
+                );
             });
         if let Err(err) = &spawned {
             eprintln!("trace-mcp (rust): daemon watcher thread failed to start: {err}");
@@ -125,6 +134,7 @@ fn run_watcher(
     initial: bool,
     poll_interval: Duration,
     stability: Duration,
+    ownership: DataDirOwnership,
     tx: Sender<WatcherEvent>,
     signal: &StopSignal,
 ) {
@@ -141,7 +151,7 @@ fn run_watcher(
             _ => next_poll,
         };
         if now >= tick_at {
-            let state = client::probe_readiness(port).is_some();
+            let state = client::probe_owned_readiness(port, &ownership).is_some();
             let observed_at = Instant::now();
             if observed_at >= next_poll {
                 next_poll = observed_at + poll_interval;
@@ -152,7 +162,7 @@ fn run_watcher(
             } else if pending == Some(state) {
                 if let Some(since) = pending_since {
                     if observed_at.duration_since(since) >= stability {
-                        if client::probe_readiness(port).is_some() == state {
+                        if client::probe_owned_readiness(port, &ownership).is_some() == state {
                             reported = state;
                             pending = None;
                             pending_since = None;
@@ -210,7 +220,8 @@ mod tests {
                             let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
                             let mut request = [0u8; 512];
                             let _ = stream.read(&mut request);
-                            let body = br#"{"status":"ok","pid":1}"#;
+                            let body =
+                                br#"{"status":"ok","pid":1,"dataDir":"/trace-watcher-test-home"}"#;
                             let head = format!(
                                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                                 body.len()
@@ -253,6 +264,7 @@ mod tests {
             false,
             Duration::from_millis(10),
             Duration::from_millis(20),
+            DataDirOwnership::new("/trace-watcher-test-home", "/nonexistent/daemon.pid"),
             tx,
         );
 
@@ -285,6 +297,7 @@ mod tests {
             false,
             Duration::from_secs(60),
             Duration::from_secs(60),
+            DataDirOwnership::new("/trace-watcher-test-home", "/nonexistent/daemon.pid"),
             tx,
         );
         let started = Instant::now();

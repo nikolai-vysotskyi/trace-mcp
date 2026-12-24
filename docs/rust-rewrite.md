@@ -242,10 +242,12 @@ reachable Rust daemon on `$TRACE_MCP_DAEMON_PORT` (routing via `?project=`,
 applying the session preset at the proxy boundary, answering `load_tools` /
 `get_preset_info` locally), and falls back to the in-process
 `trace_mcp::Server` with no session drop when the daemon is unreachable, dies
-mid-session, or wedges. No daemon auto-spawn; `TRACE_MCP_NO_DAEMON=1` only
-disables TS auto-spawn. `TRACE_MCP_PROXY_INITIALIZE_TIMEOUT` (ms, default
-1000) and `TRACE_MCP_PROXY_WARMUP_GRACE_MS` (ms, default 20000) tune the
-adaptive initialize budget.
+mid-session, or wedges. A daemon advertising a different state home
+(`/health.dataDir`, or legacy `daemon.pid`) is treated as absent. No daemon
+auto-spawn; `TRACE_MCP_NO_DAEMON=1` and `auto_spawn_daemon=false` force
+local-only stdio in both TS and Rust. `TRACE_MCP_PROXY_INITIALIZE_TIMEOUT` (ms,
+default 1000) and `TRACE_MCP_PROXY_WARMUP_GRACE_MS` (ms, default 20000) tune
+the adaptive initialize budget.
 Env: `TRACE_PROJECT_ROOT`, `TRACE_MCP_DB_PATH`, `TRACE_MCP_DATA_DIR`,
 `TRACE_MCP_HOME`, `TRACE_HOME` (leading `~` expanded against the home dir, matching TS).
 

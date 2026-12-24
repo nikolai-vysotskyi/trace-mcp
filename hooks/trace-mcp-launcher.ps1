@@ -371,7 +371,7 @@ function Resolve-ExecTarget {
     param([string]$Cli, [string[]]$CommandArgs)
     $dir = Split-Path -Parent $Cli
     $proxy = Join-Path $dir 'proxy.js'
-    if ((Test-CliFile $proxy) -and (Test-PlainServe $CommandArgs) -and (Test-DaemonPortOpen)) {
+    if ((Test-CliFile $proxy) -and (Test-PlainServe $CommandArgs) -and ($env:TRACE_MCP_NO_DAEMON -ne '1') -and (Test-DaemonPortOpen)) {
         return $proxy
     }
     return $Cli

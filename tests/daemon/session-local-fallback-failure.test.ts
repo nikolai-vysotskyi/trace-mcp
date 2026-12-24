@@ -33,6 +33,7 @@ vi.mock('../../src/daemon/router/local-backend.js', () => ({
 }));
 
 const { TraceMcpConfigSchema } = await import('../../src/config.js');
+const { TRACE_MCP_HOME } = await import('../../src/global.js');
 const { StdioSession } = await import('../../src/daemon/router/session.js');
 
 /**
@@ -73,7 +74,7 @@ async function startSplitHealthServer(
       return;
     }
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ ok: true, status: 'healthy' }));
+    res.end(JSON.stringify({ ok: true, status: 'healthy', dataDir: TRACE_MCP_HOME }));
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const port = (server.address() as { port: number }).port;

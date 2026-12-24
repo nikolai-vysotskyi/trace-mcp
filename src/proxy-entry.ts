@@ -201,7 +201,7 @@ export function handleProxyEarlyExit(argv: string[] = process.argv): boolean {
 
 import { loadConfig } from './config.js';
 import { runStdioSession, StdioSession } from './daemon/router/session.js';
-import { DEFAULT_DAEMON_PORT } from './global.js';
+import { DEFAULT_DAEMON_PORT, TRACE_MCP_HOME } from './global.js';
 import { attachFileLogging, logger } from './logger.js';
 import { resolveServeRoots } from './project-root.js';
 import { resolveDbPath } from './registry.js';
@@ -251,8 +251,8 @@ async function main(): Promise<void> {
   const drainTimeoutMs = config.backend_swap_drain_ms ?? 5_000;
   // Product default: daemon-backed sessions; see the recorded rationale at the
   // autoSpawnDaemon default in src/cli.ts (TRA-1832 / TRA-1836).
-  const autoSpawnDaemon =
-    process.env.TRACE_MCP_NO_DAEMON === '1' ? false : (config.auto_spawn_daemon ?? true);
+  const localOnly = process.env.TRACE_MCP_NO_DAEMON === '1' || config.auto_spawn_daemon === false;
+  const autoSpawnDaemon = !localOnly;
   const autoSpawnTimeoutMs = (config.daemon_spawn_timeout_seconds ?? 20) * 1_000;
 
   const session = new StdioSession({
@@ -266,6 +266,8 @@ async function main(): Promise<void> {
     drainTimeoutMs,
     autoSpawnDaemon,
     autoSpawnTimeoutMs,
+    localOnly,
+    dataDir: TRACE_MCP_HOME,
     // The launcher shim only execs this file after its own liveness check
     // saw the daemon reachable (TRA-970), so there's no uncertain daemon
     // state for SnapshotBackend's instant answer (TRA-948) to cover here —

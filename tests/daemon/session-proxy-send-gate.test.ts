@@ -59,6 +59,7 @@ vi.mock('../../src/daemon/router/local-backend.js', () => ({
 }));
 
 const { TraceMcpConfigSchema } = await import('../../src/config.js');
+const { TRACE_MCP_HOME } = await import('../../src/global.js');
 const { StdioSession } = await import('../../src/daemon/router/session.js');
 
 /** Fake daemon: /health answers, /mcp POSTs die mid-flight (starved loop). */
@@ -97,7 +98,7 @@ async function startStarvedDaemon(): Promise<{
     req.resume();
     if (req.url === '/health' || req.url?.startsWith('/health')) {
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ status: 'ok', pid }));
+      res.end(JSON.stringify({ status: 'ok', pid, dataDir: TRACE_MCP_HOME }));
       return;
     }
     if (req.url?.startsWith('/mcp')) {
@@ -195,7 +196,7 @@ describe('rescueFailedProxySend slow-vs-dead gate (TRA-1997)', () => {
       req.resume();
       if (req.url?.startsWith('/health')) {
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end('{"status":"ok"}');
+        res.end(JSON.stringify({ status: 'ok', dataDir: TRACE_MCP_HOME }));
         return;
       }
       if (req.url?.startsWith('/mcp') && req.method === 'POST') mcpPosts++;

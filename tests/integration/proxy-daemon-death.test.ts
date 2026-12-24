@@ -42,7 +42,9 @@ const PROXY = join(REPO_ROOT, 'dist', 'proxy.js');
 const describeIfBuilt = existsSync(PROXY) ? describe : describe.skip;
 
 /** Answers /health and /mcp with canned frames, until `kill()`. */
-async function startFakeDaemon(): Promise<{ port: number; kill: () => Promise<void> }> {
+async function startFakeDaemon(
+  dataDir: string,
+): Promise<{ port: number; kill: () => Promise<void> }> {
   const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', (c) => {
@@ -51,7 +53,7 @@ async function startFakeDaemon(): Promise<{ port: number; kill: () => Promise<vo
     req.on('end', () => {
       if (!req.url?.startsWith('/mcp')) {
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: true, status: 'healthy' }));
+        res.end(JSON.stringify({ ok: true, status: 'healthy', dataDir }));
         return;
       }
       let msg: { id?: unknown; method?: string } = {};
@@ -148,16 +150,18 @@ describeIfBuilt('built proxy.js survives the daemon dying mid-session (TRA-1112)
     mkdirSync(home);
     writeFileSync(join(project, 'a.ts'), 'export function alpha() {\n  return 1;\n}\n');
 
-    const daemon = await startFakeDaemon();
+    // Suppress auto-spawn only (not proxying): local mode must come from the
+    // rescue path when this fixture daemon dies, not from a daemon the test
+    // then races with.
+    writeFileSync(join(home, 'daemon.disabled'), '{}');
+    const daemon = await startFakeDaemon(home);
     const child = spawn(process.execPath, [PROXY, 'serve'], {
       cwd: project,
       env: {
         ...process.env,
         TRACE_MCP_HOME: home,
+        TRACE_MCP_DATA_DIR: home,
         TRACE_MCP_DAEMON_PORT: String(daemon.port),
-        // Local mode has to come from the rescue path, not from a daemon this
-        // test then races with.
-        TRACE_MCP_NO_DAEMON: '1',
       },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
@@ -221,14 +225,18 @@ describeIfBuilt('built proxy.js survives the daemon dying mid-session (TRA-1112)
     writeFileSync(join(install, 'package.json'), '{"type":"module"}\n');
     symlinkSync(join(REPO_ROOT, 'node_modules'), join(install, 'node_modules'), 'dir');
 
-    const daemon = await startFakeDaemon();
+    // Suppress auto-spawn only (not proxying): local mode must come from the
+    // rescue path when this fixture daemon dies, not from a daemon the test
+    // then races with.
+    writeFileSync(join(home, 'daemon.disabled'), '{}');
+    const daemon = await startFakeDaemon(home);
     const child = spawn(process.execPath, [join(dist, 'proxy.js'), 'serve'], {
       cwd: project,
       env: {
         ...process.env,
         TRACE_MCP_HOME: home,
+        TRACE_MCP_DATA_DIR: home,
         TRACE_MCP_DAEMON_PORT: String(daemon.port),
-        TRACE_MCP_NO_DAEMON: '1',
       },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
@@ -283,14 +291,18 @@ describeIfBuilt('built proxy.js survives the daemon dying mid-session (TRA-1112)
     writeFileSync(join(install, 'package.json'), '{"type":"module"}\n');
     symlinkSync(join(REPO_ROOT, 'node_modules'), join(install, 'node_modules'), 'dir');
 
-    const daemon = await startFakeDaemon();
+    // Suppress auto-spawn only (not proxying): local mode must come from the
+    // rescue path when this fixture daemon dies, not from a daemon the test
+    // then races with.
+    writeFileSync(join(home, 'daemon.disabled'), '{}');
+    const daemon = await startFakeDaemon(home);
     const child = spawn(process.execPath, [join(dist, 'proxy.js'), 'serve'], {
       cwd: project,
       env: {
         ...process.env,
         TRACE_MCP_HOME: home,
+        TRACE_MCP_DATA_DIR: home,
         TRACE_MCP_DAEMON_PORT: String(daemon.port),
-        TRACE_MCP_NO_DAEMON: '1',
       },
       stdio: ['pipe', 'pipe', 'pipe'],
     });

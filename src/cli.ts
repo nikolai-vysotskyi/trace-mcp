@@ -14,7 +14,7 @@ import http from 'node:http';
 import { Command } from 'commander';
 import { loadLazyCommands } from './cli/lazy-commands.js';
 import { guideCommand } from './cli/guide.js';
-import { DEFAULT_DAEMON_PORT } from './global.js';
+import { DEFAULT_DAEMON_PORT, TRACE_MCP_HOME } from './global.js';
 import type { TraceMcpConfig } from './config.js';
 import type { ManagedProject } from './daemon/project-manager.js';
 import type { GuardEnforceTier } from './init/hooks.js';
@@ -540,8 +540,8 @@ program
     // The storm itself (silent /health under bulk load) is the defect to fix,
     // not a reason to flip the default: flipping would trade one shared
     // daemon for a local backend per session on every busy machine.
-    const autoSpawnDaemon =
-      process.env.TRACE_MCP_NO_DAEMON === '1' ? false : (config.auto_spawn_daemon ?? true);
+    const localOnly = process.env.TRACE_MCP_NO_DAEMON === '1' || config.auto_spawn_daemon === false;
+    const autoSpawnDaemon = !localOnly;
     const autoSpawnTimeoutMs = (config.daemon_spawn_timeout_seconds ?? 20) * 1_000;
     // Discoverability (#202): make the daemon opt-out knobs visible. Logged to
     // stderr/file (never stdout — that carries the JSON-RPC stream).
@@ -565,6 +565,8 @@ program
       drainTimeoutMs,
       autoSpawnDaemon,
       autoSpawnTimeoutMs,
+      localOnly,
+      dataDir: TRACE_MCP_HOME,
       // The snapshot fast path (TRA-948) reuses the conditional preload above
       // when an index exists; a later-created DB still resolves via dynamic
       // import in StdioSession's default loader.
@@ -1991,6 +1993,7 @@ program
             buildHealthPayload({
               startupComplete,
               version: PKG_VERSION,
+              dataDir: TRACE_MCP_HOME,
               uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000),
               pid: process.pid,
               projects,

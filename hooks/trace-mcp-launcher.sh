@@ -990,13 +990,14 @@ is_plain_serve() {
 }
 
 # Echoes the script to exec: the thin proxy sibling of $1 when it exists, this
-# is a plain `serve` invocation, and a daemon is reachable — $1 (cli.js)
-# otherwise. Never errors; worst case it just echoes $1 back.
+# is a plain `serve` invocation, a daemon is reachable, and the session did not
+# opt out via TRACE_MCP_NO_DAEMON=1 — $1 (cli.js) otherwise. Never errors;
+# worst case it just echoes $1 back.
 resolve_exec_target() {
   local cli="$1" proxy
   shift
   proxy="$(dirname "$cli")/proxy.js"
-  if is_usable_script "$proxy" && is_plain_serve "$@" && daemon_port_open; then
+  if is_usable_script "$proxy" && is_plain_serve "$@" && [ "${TRACE_MCP_NO_DAEMON:-}" != "1" ] && daemon_port_open; then
     echo "$proxy"
   else
     echo "$cli"

@@ -40,6 +40,13 @@ export interface HealthPayload {
   status: HealthStatus;
   transport: 'http';
   version?: string;
+  /**
+   * Absolute state home (`TRACE_MCP_HOME` / `TRACE_MCP_DATA_DIR`) of the
+   * running daemon. A stdio session may only proxy to a daemon whose data dir
+   * matches its own — an isolated `TRACE_MCP_DATA_DIR` must never attach to
+   * the live default-home daemon on the same port.
+   */
+  dataDir: string;
   uptime: number;
   pid: number;
   projects: HealthProject[];
@@ -55,6 +62,7 @@ export interface HealthPayload {
 export interface BuildHealthPayloadInput {
   startupComplete: boolean;
   version?: string;
+  dataDir: string;
   uptimeSeconds: number;
   pid: number;
   projects: HealthProject[];
@@ -83,12 +91,13 @@ export function withMissingRoots(
  * the project list the caller already assembled, so it costs nothing extra.
  */
 export function buildHealthPayload(input: BuildHealthPayloadInput): HealthPayload {
-  const { startupComplete, version, uptimeSeconds, pid, projects } = input;
+  const { startupComplete, version, dataDir, uptimeSeconds, pid, projects } = input;
 
   const base: HealthPayload = {
     status: startupComplete ? 'ok' : 'starting',
     transport: 'http',
     version,
+    dataDir,
     uptime: uptimeSeconds,
     pid,
     projects,

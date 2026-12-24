@@ -1907,6 +1907,27 @@ describe.skipIf(process.platform === 'win32')('app-only install (no npm prefix)'
       expect(out.stdout.trim()).toBe(`NODE_ARGS:${proxy} serve`);
     });
 
+    it('keeps cli.js when TRACE_MCP_NO_DAEMON=1 even if a daemon is listening', async () => {
+      const { home, traceHome, node, cli } = setupFakeHome();
+      writeConfig(traceHome, node, cli);
+      plantProxy(cli);
+
+      const out = await withListener((port) =>
+        runLauncherAsync(
+          {
+            HOME: home,
+            TRACE_MCP_HOME: traceHome,
+            TRACE_MCP_DAEMON_PORT: String(port),
+            TRACE_MCP_NO_DAEMON: '1',
+          },
+          ['serve'],
+        ),
+      );
+
+      expect(out.status).toBe(0);
+      expect(out.stdout.trim()).toBe(`NODE_ARGS:${cli} serve`);
+    });
+
     it('passes --preset through to the proxy', async () => {
       const { home, traceHome, node, cli } = setupFakeHome();
       writeConfig(traceHome, node, cli);

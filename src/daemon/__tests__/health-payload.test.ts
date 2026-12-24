@@ -9,6 +9,7 @@ import { buildHealthPayload, withMissingRoots } from '../health-payload.js';
 describe('buildHealthPayload', () => {
   const base = {
     version: '1.2.3',
+    dataDir: '/home/user/.trace',
     uptimeSeconds: 42,
     pid: 5555,
     projects: [
@@ -25,6 +26,7 @@ describe('buildHealthPayload', () => {
     expect(payload.transport).toBe('http');
     expect(payload.pid).toBe(5555);
     expect(payload.version).toBe('1.2.3');
+    expect(payload.dataDir).toBe('/home/user/.trace');
   });
 
   it('surfaces cheap per-project progress while starting', () => {
