@@ -732,6 +732,23 @@ struct LoopControl {
     handles: Vec<std::thread::JoinHandle<()>>,
 }
 
+/// Park the current thread until `interval` elapses or `stop` is set. Returns
+/// true when stopped. `LoopControl::stop` unparks each thread so shutdown does
+/// not wait out the full interval.
+fn park_until_deadline(stop: &AtomicBool, interval: Duration) -> bool {
+    let deadline = Instant::now() + interval;
+    loop {
+        if stop.load(Ordering::SeqCst) {
+            return true;
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            return false;
+        }
+        std::thread::park_timeout(deadline.saturating_duration_since(now));
+    }
+}
+
 impl LoopControl {
     fn start(paths: Paths) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
@@ -748,17 +765,11 @@ impl LoopControl {
                         &paths.daemon_log_path,
                         lifecycle::DAEMON_LOG_MAX_BYTES,
                     );
-                    let mut waited = Duration::ZERO;
-                    while !stop.load(Ordering::SeqCst) {
-                        std::thread::sleep(Duration::from_millis(250));
-                        waited += Duration::from_millis(250);
-                        if waited >= lifecycle::DAEMON_LOG_ROTATE_INTERVAL {
-                            waited = Duration::ZERO;
-                            lifecycle::rotate_daemon_log_in_place(
-                                &paths.daemon_log_path,
-                                lifecycle::DAEMON_LOG_MAX_BYTES,
-                            );
-                        }
+                    while !park_until_deadline(&stop, lifecycle::DAEMON_LOG_ROTATE_INTERVAL) {
+                        lifecycle::rotate_daemon_log_in_place(
+                            &paths.daemon_log_path,
+                            lifecycle::DAEMON_LOG_MAX_BYTES,
+                        );
                     }
                 })
                 .ok();
@@ -774,14 +785,8 @@ impl LoopControl {
             let handle = std::thread::Builder::new()
                 .name("trace-pid-reassert".into())
                 .spawn(move || {
-                    let mut waited = Duration::ZERO;
-                    while !stop.load(Ordering::SeqCst) {
-                        std::thread::sleep(Duration::from_millis(250));
-                        waited += Duration::from_millis(250);
-                        if waited >= lifecycle::PID_REASSERT_INTERVAL {
-                            waited = Duration::ZERO;
-                            lifecycle::reassert_own_daemon_pid_file(&paths);
-                        }
+                    while !park_until_deadline(&stop, lifecycle::PID_REASSERT_INTERVAL) {
+                        lifecycle::reassert_own_daemon_pid_file(&paths);
                     }
                 })
                 .ok();
@@ -799,14 +804,9 @@ impl LoopControl {
                 .spawn(move || {
                     let started = Instant::now();
                     diag::log_vitals(&paths, 0, 0, started.elapsed().as_secs() as i64);
-                    let mut waited = Duration::ZERO;
-                    while !stop.load(Ordering::SeqCst) {
-                        std::thread::sleep(Duration::from_millis(250));
-                        waited += Duration::from_millis(250);
-                        if waited >= Duration::from_secs(60) {
-                            waited = Duration::ZERO;
-                            diag::log_vitals(&paths, 0, 0, started.elapsed().as_secs() as i64);
-                        }
+                    const VITALS_INTERVAL: Duration = Duration::from_secs(60);
+                    while !park_until_deadline(&stop, VITALS_INTERVAL) {
+                        diag::log_vitals(&paths, 0, 0, started.elapsed().as_secs() as i64);
                     }
                 })
                 .ok();
@@ -820,6 +820,9 @@ impl LoopControl {
 
     fn stop(self) {
         self.stop.store(true, Ordering::SeqCst);
+        for handle in &self.handles {
+            handle.thread().unpark();
+        }
         for handle in self.handles {
             let _ = handle.join();
         }

@@ -24,7 +24,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver};
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -39,6 +39,11 @@ pub const DEFAULT_DEBOUNCE_MS: u64 = 300;
 pub const DEFAULT_POLL_INTERVAL_MS: u64 = 1_000;
 /// Ceiling for the adaptive poll interval (ms).
 pub const MAX_ADAPTIVE_POLL_INTERVAL_MS: u64 = 30_000;
+/// Ceiling for idle backoff on unchanged trees (ms).
+pub const MAX_IDLE_POLL_INTERVAL_MS: u64 = 10_000;
+/// Number of consecutive unchanged scans that double the poll interval before
+/// the idle ceiling is reached (base × 16).
+const IDLE_BACKOFF_MAX_SHIFT: u32 = 4;
 /// A walk that took `d` ms sets a floor of `d * factor` before the next scan
 /// so each watcher stays well below one core of walk duty.
 const WALK_DURATION_POLL_FACTOR: u64 = 10;
@@ -680,6 +685,28 @@ pub fn adaptive_poll_interval_ms(
     by_count.max(by_duration).min(cap).max(base_interval_ms)
 }
 
+/// Back off the poll cadence for an unchanged tree.
+///
+/// With zero idle scans this returns the adaptive interval unchanged. Each
+/// consecutive scan that found no changes doubles the configured base interval
+/// (`1s → 2s → 4s → 8s → 10s` with defaults), bounded by
+/// [`MAX_IDLE_POLL_INTERVAL_MS`] and scaled with the base so a short test
+/// cadence (e.g. 20 ms) stays short (`≤ 320 ms`). The adaptive interval for
+/// large trees or slow walks is always a floor, so backoff never shortens it.
+/// A detected change resets the idle-scan counter to zero.
+pub fn idle_poll_interval_ms(
+    adaptive_interval_ms: u64,
+    base_interval_ms: u64,
+    idle_scans: u32,
+) -> u64 {
+    let shift = idle_scans.min(IDLE_BACKOFF_MAX_SHIFT);
+    let shifted_base = base_interval_ms.saturating_mul(1u64 << shift);
+    let idle_cap = MAX_IDLE_POLL_INTERVAL_MS
+        .min(base_interval_ms.saturating_mul(1u64 << IDLE_BACKOFF_MAX_SHIFT));
+    let backoff = shifted_base.min(idle_cap);
+    adaptive_interval_ms.max(backoff)
+}
+
 /// Number of recent monotonic walk-duration samples used by the adaptive
 /// cadence.
 const WALK_DURATION_SAMPLES: usize = 3;
@@ -905,8 +932,12 @@ fn refresh_snapshot(
         diff.deleted.push(path);
     }
     std::mem::swap(snapshot, scratch);
-    diff.changed.sort();
-    diff.deleted.sort();
+    if diff.changed.len() > 1 {
+        diff.changed.sort();
+    }
+    if diff.deleted.len() > 1 {
+        diff.deleted.sort();
+    }
     // Keep `scratch`'s drained capacity for the next scan; only the map that
     // holds the new state is shrunk when the watched tree shrank a lot.
     shrink_map_if_oversized(snapshot);
@@ -920,10 +951,54 @@ pub type WatchCallback = Arc<dyn Fn(Vec<String>) + Send + Sync>;
 /// Callback performing a full reconcile walk after dropped events.
 pub type RescanCallback = Arc<dyn Fn() + Send + Sync>;
 
+/// Wakeable stop signal so the watcher thread can block until its next scan
+/// (instead of polling in 25 ms slices) while `request_stop` still wakes it
+/// immediately.
+struct StopSignal {
+    lock: Mutex<()>,
+    cv: Condvar,
+}
+
+impl StopSignal {
+    fn new() -> Self {
+        Self {
+            lock: Mutex::new(()),
+            cv: Condvar::new(),
+        }
+    }
+
+    fn notify(&self) {
+        // Hold the lock while notifying so a stop signal cannot slip between
+        // the waiter's `stop` check and its `wait_timeout`.
+        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        self.cv.notify_all();
+    }
+
+    /// Wait until `deadline` or `stop`; returns true when stopped.
+    fn wait_until(&self, stop: &AtomicBool, deadline: Instant) -> bool {
+        let mut guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            if stop.load(Ordering::SeqCst) {
+                return true;
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return false;
+            }
+            let (next, _) = self
+                .cv
+                .wait_timeout(guard, deadline.saturating_duration_since(now))
+                .unwrap_or_else(|e| e.into_inner());
+            guard = next;
+        }
+    }
+}
+
 /// Polling file watcher for one project root. Dropping it stops the thread.
 pub struct FileWatcher {
     root: String,
     stop: Arc<AtomicBool>,
+    signal: Arc<StopSignal>,
     cancel: CancelToken,
     done: Receiver<()>,
     thread: Option<JoinHandle<()>>,
@@ -961,7 +1036,9 @@ impl FileWatcher {
         let root_path = Path::new(&root).to_path_buf();
         let stop = Arc::new(AtomicBool::new(false));
         let cancel = CancelToken::new();
+        let signal = Arc::new(StopSignal::new());
         let thread_cancel = cancel.clone();
+        let thread_signal = Arc::clone(&signal);
         let (done_tx, done) = mpsc::channel();
         let (ready_tx, ready) = mpsc::channel();
         let thread_stop = Arc::clone(&stop);
@@ -978,6 +1055,7 @@ impl FileWatcher {
                     on_deletes,
                     on_rescan,
                     thread_stop,
+                    thread_signal,
                     thread_cancel,
                     ready_tx,
                 );
@@ -987,6 +1065,7 @@ impl FileWatcher {
             Ok(handle) => Some(Self {
                 root,
                 stop,
+                signal,
                 cancel,
                 done,
                 thread: Some(handle),
@@ -1008,18 +1087,23 @@ impl FileWatcher {
         self.ready.recv_timeout(timeout).is_ok()
     }
 
+    /// Signal the watcher thread to stop and wake it from its scan wait.
+    fn signal_stop(&self) {
+        self.stop.store(true, Ordering::SeqCst);
+        self.signal.notify();
+        self.cancel.cancel();
+    }
+
     /// Signal the watcher thread to stop without waiting for it. Also cancels
     /// an in-flight snapshot walk at its next checkpoint.
     pub fn request_stop(&self) {
-        self.stop.store(true, Ordering::SeqCst);
-        self.cancel.cancel();
+        self.signal_stop();
     }
 
     /// Join the (already signalled or still running) watcher thread within
     /// `budget`; a thread still inside a callback is detached instead.
     pub fn wait_with_budget(mut self, budget: Duration) {
-        self.stop.store(true, Ordering::SeqCst);
-        self.cancel.cancel();
+        self.signal_stop();
         if self.done.recv_timeout(budget).is_ok() {
             if let Some(handle) = self.thread.take() {
                 let _ = handle.join();
@@ -1033,8 +1117,7 @@ impl FileWatcher {
     /// still inside a callback is detached rather than blocking shutdown; a
     /// detached thread's in-flight snapshot walk is cancelled via its token.
     pub fn stop_with_budget(&mut self, budget: Duration) {
-        self.stop.store(true, Ordering::SeqCst);
-        self.cancel.cancel();
+        self.signal_stop();
         if self.done.recv_timeout(budget).is_ok() {
             if let Some(handle) = self.thread.take() {
                 let _ = handle.join();
@@ -1067,6 +1150,7 @@ fn watch_loop(
     on_deletes: Option<WatchCallback>,
     on_rescan: Option<RescanCallback>,
     stop: Arc<AtomicBool>,
+    stop_signal: Arc<StopSignal>,
     cancel: CancelToken,
     ready: mpsc::Sender<()>,
 ) {
@@ -1095,6 +1179,8 @@ fn watch_loop(
     let mut breaker = StormBreaker::from_options(&opts);
     let mut next_scan = now_ms().saturating_add(opts.poll_interval_ms);
     let mut root_missing = false;
+    // Consecutive scans with no changes; resets to zero on any change.
+    let mut idle_scans: u32 = 0;
 
     let run_reconcile = |root_label: &str,
                          on_rescan: &Option<RescanCallback>,
@@ -1138,6 +1224,11 @@ fn watch_loop(
             if scanned {
                 root_missing = false;
                 let overflow_paths = diff.changed.len() + diff.deleted.len();
+                if overflow_paths > 0 {
+                    idle_scans = 0;
+                } else {
+                    idle_scans = idle_scans.saturating_add(1).min(IDLE_BACKOFF_MAX_SHIFT);
+                }
                 if overflow_paths > opts.max_changed_per_scan {
                     DROPS.fetch_add(1, Ordering::Relaxed);
                     match breaker.record_drop(scan_finished, on_rescan.is_some()) {
@@ -1185,25 +1276,39 @@ fn watch_loop(
                         queue.push_owned(changed, scan_finished);
                     }
                 }
-            } else if !root_path.is_dir() && !root_missing {
-                // `walk_repo_report` errors with NotFound when the root is
-                // gone; treat that as a vanished root (never as an empty
-                // tick): fire the reconcile/unload path once per missing
-                // episode instead of polling the missing path forever.
-                root_missing = true;
-                eprintln!("trace-daemon: watcher root missing for {root_label} — reconciling");
-                if let Some(rescan) = &on_rescan {
-                    rescan();
+            } else if !root_path.is_dir() {
+                if !root_missing {
+                    // `walk_repo_report` errors with NotFound when the root is
+                    // gone; treat that as a vanished root (never as an empty
+                    // tick): fire the reconcile/unload path once per missing
+                    // episode instead of polling the missing path forever.
+                    root_missing = true;
+                    idle_scans = 0;
+                    eprintln!("trace-daemon: watcher root missing for {root_label} — reconciling");
+                    if let Some(rescan) = &on_rescan {
+                        rescan();
+                    }
+                } else {
+                    idle_scans = idle_scans.saturating_add(1).min(IDLE_BACKOFF_MAX_SHIFT);
                 }
+            } else {
+                // Transient incomplete walk (not a vanished root): retry at
+                // the base cadence instead of backing off a failed scan.
+                idle_scans = 0;
             }
             // Schedule the next poll after the walk and its callbacks finish:
             // large trees back off via file count and a stall-resistant
-            // median walk duration, and missed ticks are skipped rather than
-            // queued.
-            next_scan = now_ms().saturating_add(adaptive_poll_interval_ms(
+            // median walk duration, unchanged trees ramp to the idle cap,
+            // and missed ticks are skipped rather than queued.
+            let adaptive = adaptive_poll_interval_ms(
                 opts.poll_interval_ms,
                 snapshot.len(),
                 walk_samples.median_ms(),
+            );
+            next_scan = now_ms().saturating_add(idle_poll_interval_ms(
+                adaptive,
+                opts.poll_interval_ms,
+                idle_scans,
             ));
         }
 
@@ -1231,8 +1336,13 @@ fn watch_loop(
         if let Some(deadline) = breaker.trailing_deadline_ms() {
             next_wake = next_wake.min(deadline);
         }
-        let sleep_ms = next_wake.saturating_sub(now_ms()).clamp(5, 25);
-        thread::sleep(Duration::from_millis(sleep_ms));
+        // Block until the next scan/debounce/breaker deadline instead of
+        // waking in short slices; `signal_stop` wakes the condvar immediately.
+        let wait_ms = next_wake.saturating_sub(now_ms());
+        if wait_ms > 0 {
+            let deadline = Instant::now() + Duration::from_millis(wait_ms);
+            stop_signal.wait_until(&stop, deadline);
+        }
     }
     queue.clear();
     breaker.reset();
@@ -1612,6 +1722,30 @@ mod tests {
         assert_eq!(adaptive_poll_interval_ms(1_000, 100, 5_000), 30_000);
         // The configured base is always a floor (even above the 30 s cap).
         assert_eq!(adaptive_poll_interval_ms(60_000, 100, 0), 60_000);
+    }
+
+    #[test]
+    fn idle_poll_interval_backs_off_unchanged_trees_and_resets() {
+        // Default 1 s base ramps 1 → 2 → 4 → 8 → 10 s and holds the cap.
+        assert_eq!(idle_poll_interval_ms(1_000, 1_000, 0), 1_000);
+        assert_eq!(idle_poll_interval_ms(1_000, 1_000, 1), 2_000);
+        assert_eq!(idle_poll_interval_ms(1_000, 1_000, 2), 4_000);
+        assert_eq!(idle_poll_interval_ms(1_000, 1_000, 3), 8_000);
+        assert_eq!(idle_poll_interval_ms(1_000, 1_000, 4), 10_000);
+        assert_eq!(idle_poll_interval_ms(1_000, 1_000, 99), 10_000);
+        // A detected change resets idle_scans to 0 → base cadence again.
+        assert_eq!(idle_poll_interval_ms(1_000, 1_000, 0), 1_000);
+
+        // Short test cadences stay short: cap scales with base × 16.
+        assert_eq!(idle_poll_interval_ms(20, 20, 0), 20);
+        assert_eq!(idle_poll_interval_ms(20, 20, 1), 40);
+        assert_eq!(idle_poll_interval_ms(20, 20, 4), 320);
+        assert_eq!(idle_poll_interval_ms(20, 20, 99), 320);
+
+        // Adaptive floors for large trees / slow walks are never shortened.
+        assert_eq!(idle_poll_interval_ms(30_000, 1_000, 0), 30_000);
+        assert_eq!(idle_poll_interval_ms(30_000, 1_000, 4), 30_000);
+        assert_eq!(idle_poll_interval_ms(60_000, 60_000, 4), 60_000);
     }
 
     #[test]

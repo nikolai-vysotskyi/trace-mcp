@@ -248,7 +248,7 @@ impl DaemonConfig {
             heap_warn_mb: 0,
             heap_restart_mb: 0,
             status_sentinels: true,
-            maintenance_tick: Duration::from_millis(250),
+            maintenance_tick: Duration::from_secs(1),
             worktree_index: crate::worktree_index::resolve_worktree_index_settings(
                 None,
                 std::env::var("TRACE_MCP_WORKTREE_INDEX").ok().as_deref(),
@@ -3202,6 +3202,123 @@ fn bootstrap(state: Arc<State>) {
     state.startup_complete.store(true, Ordering::SeqCst);
 }
 
+/// Remaining milliseconds until `last + interval_ms`, or `None` when the
+/// timer is disabled (`interval_ms == 0`).
+fn timer_due_in_ms(now: u64, last: u64, interval_ms: u64) -> Option<u64> {
+    (interval_ms > 0).then(|| last.saturating_add(interval_ms).saturating_sub(now))
+}
+
+/// Compute one coalesced maintenance wait: the earliest of the configured
+/// periodic timers (idle sweep, vitals, heap guard, sentinel flush, orphan
+/// sentinel sweep), the armed idle-exit deadline, and the `max_wait` wake cap.
+/// This replaces the old fixed 250 ms/10 ms polling loop so idle daemons wake
+/// only when a timer is actually due (and at `maintenance_tick`, 1 s default).
+fn next_maintenance_wait(state: &State, max_wait: Duration) -> Duration {
+    let now = now_ms();
+    let mut wait_ms = max_wait.as_millis().min(i32::MAX as u128) as u64;
+    let consider = |wait_ms: &mut u64, due: Option<u64>| {
+        if let Some(ms) = due {
+            *wait_ms = (*wait_ms).min(ms);
+        }
+    };
+    consider(
+        &mut wait_ms,
+        timer_due_in_ms(
+            now,
+            state.last_sweep_tick_ms.load(Ordering::SeqCst),
+            state.config.idle_sweep_interval.as_millis() as u64,
+        ),
+    );
+    consider(
+        &mut wait_ms,
+        timer_due_in_ms(
+            now,
+            state.last_vitals_ms.load(Ordering::SeqCst),
+            state.config.vitals_interval.as_millis() as u64,
+        ),
+    );
+    if state.heap_guard_enabled {
+        consider(
+            &mut wait_ms,
+            timer_due_in_ms(
+                now,
+                state.last_heap_tick_ms.load(Ordering::SeqCst),
+                state.config.heap_guard_interval.as_millis() as u64,
+            ),
+        );
+    }
+    if state.config.status_sentinels {
+        const ORPHAN_MS: u64 = idle::DEFAULT_ORPHAN_STATUS_TTL_DAYS * 24 * 60 * 60 * 1000;
+        consider(
+            &mut wait_ms,
+            timer_due_in_ms(
+                now,
+                state.last_orphan_sweep_ms.load(Ordering::SeqCst),
+                ORPHAN_MS,
+            ),
+        );
+        {
+            let map = state.sentinels.lock().unwrap_or_else(|e| e.into_inner());
+            for entry in map.values() {
+                let interval = entry.sentinel.flush_interval_ms();
+                let due = entry
+                    .last_flush_ms
+                    .saturating_add(interval)
+                    .saturating_sub(now);
+                wait_ms = wait_ms.min(due);
+            }
+        }
+    }
+    if !state.config.idle_exit_timeout.is_zero() {
+        let monitor = state.idle_monitor.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(deadline) = monitor.deadline_ms() {
+            wait_ms = wait_ms.min(deadline.saturating_sub(now));
+        }
+    }
+    Duration::from_millis(wait_ms.clamp(1, i32::MAX as u64))
+}
+
+/// Block the maintenance loop for `timeout` or until shutdown wakes the pipe.
+/// Returns true when the wake pipe is readable (caller drains it).
+#[cfg(unix)]
+fn wait_for_maintenance_wake(state: &State, timeout: Duration) -> bool {
+    let Some(fd) = state.wake.fd() else {
+        thread::sleep(timeout);
+        return false;
+    };
+    let deadline = Instant::now() + timeout;
+    loop {
+        let now = Instant::now();
+        if now >= deadline {
+            return false;
+        }
+        let remaining = deadline.saturating_duration_since(now);
+        let timeout_ms = remaining.as_millis().clamp(1, i32::MAX as u128) as i32;
+        let mut pfd = libc::pollfd {
+            fd,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let rc = unsafe { libc::poll(&mut pfd, 1, timeout_ms) };
+        if rc > 0 {
+            return (pfd.revents & (libc::POLLIN | libc::POLLERR | libc::POLLHUP)) != 0;
+        }
+        if rc < 0 {
+            if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            thread::sleep(remaining.min(Duration::from_millis(10)));
+            return false;
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn wait_for_maintenance_wake(_state: &State, timeout: Duration) -> bool {
+    thread::sleep(timeout);
+    false
+}
+
 /// Background maintenance loop: idle-unload sweep, vitals, heap guard,
 /// sentinel flushes and idle self-exit.
 fn maintenance_loop(state: Arc<State>) {
@@ -3249,10 +3366,14 @@ fn maintenance_loop(state: Arc<State>) {
             }
         }
         state.check_idle_exit(now);
-        // Sleep in short slices so shutdown is observed promptly.
-        let deadline = Instant::now() + tick;
-        while Instant::now() < deadline && !state.shutting_down() {
-            thread::sleep(Duration::from_millis(10));
+        // Sleep once until the next timer is due (or the wake cap), waking
+        // immediately on shutdown via the shared wake pipe.
+        let wait = next_maintenance_wait(&state, tick);
+        if wait_for_maintenance_wake(&state, wait) && !state.shutting_down() {
+            // The wake pipe is shared with the accept loop, SSE readers and
+            // shutdown waiters: never drain the shutdown byte out from under
+            // them. A stray non-shutdown wake is drained so poll cannot spin.
+            state.wake.drain();
         }
     }
 }
