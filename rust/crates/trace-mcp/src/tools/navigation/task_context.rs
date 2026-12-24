@@ -1609,16 +1609,20 @@ fn compute_task_context(
         .filter(|token| !removed_tokens.contains(*token) && !is_weak_query_token(token))
         .cloned()
         .collect();
+    // Remember whether entity hints resolved *before* hint_seeds is moved into
+    // `seeds`: the overview supplement below depends on "no named entities",
+    // not on whether the combined seed list is empty after FTS seeding.
+    let has_hint_seeds = !hint_seeds.is_empty();
     let fts_seeded = fts_seeds(
         conn,
         &effective_tokens,
         &hint_file_ids,
-        !hint_seeds.is_empty(),
+        has_hint_seeds,
         seed_limit,
         drop_module_wrappers,
     )?;
 
-    let overview_fallback = hint_seeds.is_empty() && fts_seeded.is_empty();
+    let overview_fallback = !has_hint_seeds && fts_seeded.is_empty();
     let mut existing_seed_ids: HashSet<i64> = hint_seeds.iter().map(|s| s.symbol_id).collect();
     let mut seeds: Vec<Seed> = hint_seeds;
     for seed in fts_seeded {
@@ -1629,10 +1633,12 @@ fn compute_task_context(
     // Sparse-hit / zero-hit fallback for tasks without named entities: add the
     // repo's most central top-level definitions so natural-language tasks
     // (multi-word, Russian/English, or naming concepts instead of symbols)
-    // still return a useful overview instead of an empty stub. When the task
-    // already named entities, the graph walk from those seeds is the pack.
+    // still return a useful overview instead of an empty stub or a pack with
+    // only 1-4 narrow hits. When the task already named entities, the graph
+    // walk from those seeds is the pack. Matches the TS engine's
+    // `hintSeeds.length === 0 && seeds.length < supplementTarget`.
     let supplement_target = seed_limit.min(OVERVIEW_MIN_SEEDS);
-    if existing_seed_ids.is_empty() && seeds.len() < supplement_target {
+    if !has_hint_seeds && seeds.len() < supplement_target {
         for seed in overview_seeds(conn, seed_limit)? {
             if seeds.len() >= supplement_target {
                 break;

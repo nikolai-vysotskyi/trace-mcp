@@ -1062,6 +1062,44 @@ fn get_task_context_named_entities_outrank_off_target_subscription_tests() {
 }
 
 #[test]
+fn get_task_context_pads_sparse_fts_hits_with_the_overview_supplement() {
+    let (_tmp, server) = lead_gate_server("nav-task-cy-sparse");
+    // A single-word task that is not a named entity (`access` is neither a
+    // route, file path nor identifier hint) but prefix-matches `accessReason`
+    // in FTS. With only a few FTS seeds and no hints, the pack must still be
+    // padded to OVERVIEW_MIN_SEEDS (5) with central top-level definitions —
+    // not skipped because the combined seed list is non-empty.
+    let (is_error, payload) = call_tool(
+        &server,
+        "get_task_context",
+        json!({ "task": "access", "token_budget": 8000 }),
+    );
+    assert!(!is_error, "{payload}");
+    assert_eq!(payload["intent"], "understand", "{payload}");
+    let seed_count = payload["seedCount"].as_i64().unwrap();
+    assert!(
+        seed_count >= 5,
+        "sparse FTS hit was not padded to the overview minimum: {payload}"
+    );
+    let primary = payload["sections"]["primary"].as_array().unwrap();
+    let names: Vec<&str> = primary
+        .iter()
+        .map(|item| item["name"].as_str().unwrap())
+        .collect();
+    assert!(
+        names.contains(&"accessReason"),
+        "the FTS match must survive the supplement: {names:?}"
+    );
+    // Matches the TS engine (`hintSeeds.length === 0 && seeds.length <
+    // supplementTarget`): without entity hints the supplement is applied even
+    // when FTS already seeded something.
+    assert!(
+        primary.len() >= 5,
+        "expected FTS hit + overview types in primary: {payload}"
+    );
+}
+
+#[test]
 fn get_task_context_resolves_route_and_file_hints_alone() {
     let (_tmp, server) = lead_gate_server("nav-task-cy-hints");
 

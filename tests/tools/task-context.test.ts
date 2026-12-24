@@ -550,6 +550,21 @@ describe('getTaskContext scenario C regressions (lead-gate fixture)', () => {
     expect(controller!.content).toContain('use get_symbol for the full body');
   });
 
+  it('pads a sparse FTS hit without entity hints to the overview minimum', async () => {
+    const result = await getTaskContext(store, LEAD_GATE_DIR, {
+      task: 'access',
+      tokenBudget: 8000,
+    });
+    expect(result.intent).toBe('understand');
+    // `access` is not an entity hint but prefix-matches `accessReason`; the
+    // supplement still pads to OVERVIEW_MIN_SEEDS (5) rather than stopping at
+    // the single FTS hit (mirrors Rust).
+    expect(result.seedCount).toBeGreaterThanOrEqual(5);
+    const names = result.sections.primary.map((item) => item.name);
+    expect(names).toContain('accessReason');
+    expect(result.sections.primary.length).toBeGreaterThanOrEqual(5);
+  });
+
   it('resolves a named route to its controller method and gate dependency', async () => {
     const result = await getTaskContext(store, LEAD_GATE_DIR, {
       task: 'GET /api/my/leads — где проверяется доступ?',
