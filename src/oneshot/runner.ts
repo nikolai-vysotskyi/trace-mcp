@@ -1,0 +1,572 @@
+/**
+ * Headless one-shot runner: deterministic pack -> ONE model completion ->
+ * deterministic verify_patch. Retries only on verification failure with a
+ * compact error block (never the prior patch/transcript), using a single
+ * [system, user] message pair per call.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { loadConfig, TraceMcpConfigSchema, type TraceMcpConfig } from '../config.js';
+import { initializeDatabase } from '../db/schema.js';
+import { Store } from '../db/store.js';
+import { resolveDbPath } from '../registry.js';
+import {
+  PACK_DEFAULT_MAX_ATTEMPTS,
+  getTaskPack,
+  type TaskPackOutput,
+} from '../tools/navigation/task-pack.js';
+import { normalizeRelPath } from '../tools/verification/patch-plan.js';
+import { packFilePath, writePack } from '../tools/verification/pack-store.js';
+import type { TaskPack, VerifyPatchResult } from '../tools/verification/types.js';
+import { verifyPatch } from '../tools/verification/verify-patch.js';
+import {
+  OneshotModelError,
+  checkOneshotOutboundConsent,
+  errorMessage,
+  requestChatCompletion,
+  type OneshotChatMessage,
+} from './client.js';
+import { findTruncatedFileRewrites, parsePatchResponse } from './parse.js';
+import {
+  ONESHOT_ANSWER_SYSTEM_PROMPT,
+  ONESHOT_SYSTEM_PROMPT,
+  buildUserMessage,
+  compactVerifyFeedback,
+} from './prompt.js';
+import { accumulateUsage, createOneshotTokens } from './usage.js';
+import type {
+  OneshotEffort,
+  OneshotMode,
+  OneshotResult,
+  OneshotTokens,
+  OneshotVerifySummary,
+  RunOneshotOptions,
+} from './types.js';
+
+export const DEFAULT_ONESHOT_MODEL = 'deepseek-v4.1-flash';
+export const DEFAULT_ONESHOT_BASE_URL = 'https://opencode.ai/inference/go/openai/v1';
+export const DEFAULT_ONESHOT_EFFORT: OneshotEffort = 'low';
+export const DEFAULT_ONESHOT_TIMEOUT_MS = 300_000;
+export const DEFAULT_API_KEY_ENV_ORDER = ['TRACE_MCP_ONESHOT_API_KEY', 'OPENCODE_API_KEY'] as const;
+
+const VALID_EFFORTS = new Set<OneshotEffort>(['low', 'high', 'max']);
+const MAX_ATTEMPTS_LIMIT = 10;
+
+function parsePositiveIntOption(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    const n = Math.floor(value);
+    return n > 0 ? n : undefined;
+  }
+  if (typeof value === 'string' && /^\d+$/.test(value.trim())) {
+    const n = Number.parseInt(value.trim(), 10);
+    return n > 0 ? n : undefined;
+  }
+  return undefined;
+}
+
+function clampAttempts(value: number | undefined, fallback: number): number {
+  const n = value ?? fallback;
+  if (!Number.isFinite(n)) return 1;
+  if (n < 1) return 1;
+  if (n > MAX_ATTEMPTS_LIMIT) return MAX_ATTEMPTS_LIMIT;
+  return Math.floor(n);
+}
+
+interface ResolvedCredentials {
+  ok: true;
+  apiKey: string;
+  envName: string;
+}
+
+interface CredentialsFailure {
+  ok: false;
+  error: string;
+}
+
+function resolveApiKey(
+  opts: RunOneshotOptions,
+  env: NodeJS.ProcessEnv,
+): ResolvedCredentials | CredentialsFailure {
+  const explicit = typeof opts.apiKeyEnv === 'string' ? opts.apiKeyEnv.trim() : '';
+  if (explicit) {
+    const value = env[explicit];
+    if (typeof value !== 'string' || value.trim().length === 0) {
+      return {
+        ok: false,
+        error: `Missing API key: environment variable ${explicit} is not set or empty`,
+      };
+    }
+    return { ok: true, apiKey: value.trim(), envName: explicit };
+  }
+  for (const name of DEFAULT_API_KEY_ENV_ORDER) {
+    const value = env[name];
+    if (typeof value === 'string' && value.trim().length > 0) {
+      return { ok: true, apiKey: value.trim(), envName: name };
+    }
+  }
+  return {
+    ok: false,
+    error:
+      'Missing API key: set TRACE_MCP_ONESHOT_API_KEY or OPENCODE_API_KEY ' +
+      '(or pass --api-key-env <NAME>)',
+  };
+}
+
+interface ResolvedModelConfig {
+  model: string;
+  baseUrl: string;
+  effort: OneshotEffort;
+  timeoutMs: number;
+}
+
+function resolveModelConfig(
+  opts: RunOneshotOptions,
+  env: NodeJS.ProcessEnv,
+): { ok: true; config: ResolvedModelConfig } | { ok: false; error: string } {
+  const model =
+    (typeof opts.model === 'string' && opts.model.trim()) ||
+    (typeof env.TRACE_MCP_ONESHOT_MODEL === 'string' && env.TRACE_MCP_ONESHOT_MODEL.trim()) ||
+    DEFAULT_ONESHOT_MODEL;
+  const baseUrl =
+    (typeof opts.baseUrl === 'string' && opts.baseUrl.trim()) ||
+    (typeof env.TRACE_MCP_ONESHOT_BASE_URL === 'string' && env.TRACE_MCP_ONESHOT_BASE_URL.trim()) ||
+    DEFAULT_ONESHOT_BASE_URL;
+  const rawEffort =
+    typeof opts.effort === 'string' && opts.effort.trim().length > 0
+      ? opts.effort.trim()
+      : DEFAULT_ONESHOT_EFFORT;
+  if (!VALID_EFFORTS.has(rawEffort as OneshotEffort)) {
+    return {
+      ok: false,
+      error: `Invalid effort "${rawEffort}": expected low, high, or max`,
+    };
+  }
+  const envTimeout = parsePositiveIntOption(env.TRACE_MCP_ONESHOT_TIMEOUT_MS);
+  const timeoutMs =
+    parsePositiveIntOption(opts.timeoutMs) ?? envTimeout ?? DEFAULT_ONESHOT_TIMEOUT_MS;
+  return {
+    ok: true,
+    config: { model, baseUrl, effort: rawEffort as OneshotEffort, timeoutMs },
+  };
+}
+
+type ProjectOpenResult =
+  | {
+      ok: true;
+      absRoot: string;
+      store: Store;
+      config: TraceMcpConfig;
+      close: () => void;
+    }
+  | { ok: false; error: string };
+
+async function openIndexedProject(rootPath: string): Promise<ProjectOpenResult> {
+  const absRoot = path.resolve(rootPath);
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(absRoot);
+  } catch {
+    return { ok: false, error: `Project root does not exist: ${absRoot}` };
+  }
+  if (!stat.isDirectory()) {
+    return { ok: false, error: `Project root is not a directory: ${absRoot}` };
+  }
+
+  let config: TraceMcpConfig;
+  const loaded = await loadConfig(absRoot);
+  if (loaded.isOk()) {
+    config = loaded.value;
+  } else {
+    config = TraceMcpConfigSchema.parse({ root: absRoot });
+  }
+
+  const dbPath = resolveDbPath(absRoot);
+  if (!fs.existsSync(dbPath)) {
+    return {
+      ok: false,
+      error:
+        `Project not indexed: ${absRoot}. ` +
+        `Run \`trace add ${absRoot}\` or \`trace index ${absRoot}\` first.`,
+    };
+  }
+
+  // A present-but-corrupt / unreadable / incompatible index DB must surface as a
+  // structured error, not reject out of runOneshot and blank the CLI --json path.
+  let db: ReturnType<typeof initializeDatabase> | undefined;
+  try {
+    db = initializeDatabase(dbPath);
+    const store = new Store(db);
+    const openDb = db;
+    return {
+      ok: true,
+      absRoot,
+      store,
+      config,
+      close: () => {
+        try {
+          openDb.close();
+        } catch {
+          /* already closed */
+        }
+      },
+    };
+  } catch (err) {
+    try {
+      db?.close();
+    } catch {
+      /* nothing to close */
+    }
+    return {
+      ok: false,
+      error: `Failed to open project index ${dbPath}: ${errorMessage(err)}`,
+    };
+  }
+}
+
+function summarizeVerify(result: VerifyPatchResult): OneshotVerifySummary {
+  return {
+    ok: result.ok === true,
+    applied: result.applied === true,
+    changedFiles: Array.isArray(result.changedFiles) ? result.changedFiles : [],
+    checks: Array.isArray(result.checks) ? result.checks : [],
+    next: typeof result.next === 'string' ? result.next : 'fix',
+    ...(typeof result.error === 'string' && result.error.length > 0 ? { error: result.error } : {}),
+  };
+}
+
+function copyTokens(tokens: OneshotTokens): OneshotTokens {
+  return {
+    prompt: tokens.prompt,
+    completion: tokens.completion,
+    reasoning: tokens.reasoning,
+    total: tokens.total,
+  };
+}
+
+interface RunState {
+  packId?: string;
+  packPath?: string;
+  modelCalls: number;
+  attempts: number;
+  tokens: OneshotTokens;
+  lastVerify?: VerifyPatchResult;
+}
+
+function buildResult(
+  startedAt: number,
+  state: RunState,
+  ok: boolean,
+  error?: string,
+  answer?: string,
+): OneshotResult {
+  const result: OneshotResult = {
+    ok,
+    ...(state.packId ? { packId: state.packId } : {}),
+    ...(state.packPath ? { packPath: state.packPath } : {}),
+    modelCalls: state.modelCalls,
+    attempts: state.attempts,
+    tokens: copyTokens(state.tokens),
+    ...(answer !== undefined ? { answer } : {}),
+    ...(state.lastVerify ? { verify: summarizeVerify(state.lastVerify) } : {}),
+    wallMs: Math.max(0, Date.now() - startedAt),
+  };
+  if (error) result.error = error;
+  return result;
+}
+
+/** Build a failure result for CLI/API callers before the runner starts. */
+export function emptyOneshotFailure(error: string): OneshotResult {
+  return {
+    ok: false,
+    modelCalls: 0,
+    attempts: 0,
+    tokens: createOneshotTokens(),
+    wallMs: 0,
+    error,
+  };
+}
+
+export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult> {
+  const startedAt = Date.now();
+  const env = opts.env ?? process.env;
+  const state: RunState = {
+    modelCalls: 0,
+    attempts: 0,
+    tokens: createOneshotTokens(),
+  };
+
+  const task = typeof opts.task === 'string' ? opts.task.trim() : '';
+  if (!task) {
+    return buildResult(startedAt, state, false, 'Missing task');
+  }
+
+  const mode: OneshotMode = opts.mode ?? 'patch';
+  if (mode !== 'patch' && mode !== 'answer') {
+    return buildResult(
+      startedAt,
+      state,
+      false,
+      `Invalid mode "${String(opts.mode)}": expected patch or answer`,
+    );
+  }
+
+  const credentials = resolveApiKey(opts, env);
+  if (!credentials.ok) {
+    return buildResult(startedAt, state, false, credentials.error);
+  }
+  const modelConfig = resolveModelConfig(opts, env);
+  if (!modelConfig.ok) {
+    return buildResult(startedAt, state, false, modelConfig.error);
+  }
+
+  // Fail before opening/building the pack (no side effects) when a non-local
+  // endpoint has not been granted outbound-LLM consent.
+  const consent = checkOneshotOutboundConsent(modelConfig.config.baseUrl, env);
+  if (!consent.ok) {
+    return buildResult(startedAt, state, false, consent.error);
+  }
+
+  const project = await openIndexedProject(opts.root ?? process.cwd());
+  if (!project.ok) {
+    return buildResult(startedAt, state, false, project.error);
+  }
+
+  try {
+    let pack: TaskPackOutput;
+    try {
+      pack = await getTaskPack(project.store, project.absRoot, {
+        task,
+        tokenBudget: opts.tokenBudget,
+        files: opts.files,
+        verifyConfig: project.config.verify,
+      });
+    } catch (err) {
+      return buildResult(startedAt, state, false, errorMessage(err));
+    }
+
+    state.packId = pack.packId;
+    state.packPath = packFilePath(pack.packId);
+
+    const requestedMax = parsePositiveIntOption(opts.maxAttempts);
+    const maxAttempts = clampAttempts(
+      requestedMax,
+      clampAttempts(parsePositiveIntOption(pack.maxAttempts), PACK_DEFAULT_MAX_ATTEMPTS),
+    );
+    if (requestedMax !== undefined && requestedMax !== pack.maxAttempts) {
+      pack.maxAttempts = maxAttempts;
+      try {
+        writePack(pack.packId, pack as unknown as TaskPack);
+      } catch (err) {
+        return buildResult(
+          startedAt,
+          state,
+          false,
+          `failed to persist maxAttempts override: ${errorMessage(err)}`,
+        );
+      }
+    }
+
+    const callModel = async (
+      systemContent: string,
+      userContent: string,
+    ): Promise<{ content: string }> => {
+      state.modelCalls += 1;
+      const messages: [OneshotChatMessage, OneshotChatMessage] = [
+        { role: 'system', content: systemContent },
+        { role: 'user', content: userContent },
+      ];
+      const response = await requestChatCompletion({
+        baseUrl: modelConfig.config.baseUrl,
+        apiKey: credentials.apiKey,
+        model: modelConfig.config.model,
+        messages,
+        reasoningEffort: modelConfig.config.effort,
+        timeoutMs: modelConfig.config.timeoutMs,
+        env,
+      });
+      accumulateUsage(state.tokens, response.usage);
+      return { content: response.content };
+    };
+
+    // Existing pack entries whose content was clipped: the model never saw the
+    // rest, so a full `files` rewrite would silently delete the missing tail
+    // when verify_patch applies it. Reject before verify_patch; the repair call
+    // (or next attempt) must use `edits` instead.
+    const truncatedPaths = new Set<string>();
+    for (const file of pack.files) {
+      if (file.truncated !== true) continue;
+      const normalized = normalizeRelPath(file.path);
+      if (normalized !== null) truncatedPaths.add(normalized);
+    }
+    const validateResponse = (content: string): ReturnType<typeof parsePatchResponse> => {
+      const parsed = parsePatchResponse(content);
+      if (!parsed.ok || truncatedPaths.size === 0) return parsed;
+      const forbidden = findTruncatedFileRewrites(parsed.patch, truncatedPaths);
+      if (forbidden.length === 0) return parsed;
+      return {
+        ok: false,
+        error:
+          `patch.files must not rewrite truncated pack file(s): ${forbidden.join(', ')}. ` +
+          'Their pack content is incomplete — use edits (old/new) instead of files.',
+      };
+    };
+
+    if (mode === 'answer') {
+      // One plain-text answer from the pack: no verify_patch, no file writes.
+      try {
+        const response = await callModel(
+          ONESHOT_ANSWER_SYSTEM_PROMPT,
+          buildUserMessage({ task, pack }),
+        );
+        if (response.content.trim().length === 0) {
+          return buildResult(startedAt, state, false, 'model returned an empty answer', '');
+        }
+        return buildResult(startedAt, state, true, undefined, response.content);
+      } catch (err) {
+        return buildResult(startedAt, state, false, errorMessage(err));
+      }
+    }
+
+    const applyOnPass = opts.noApply !== true;
+    const timeoutError = (): OneshotModelError =>
+      new OneshotModelError(`model request timed out after ${modelConfig.config.timeoutMs}ms`);
+
+    // One model call plus parsing its response share the request timeout
+    // budget: a response that used up the budget is not parsed, and parsing
+    // that overruns the deadline is reported as a timeout.
+    const callAndParse = async (
+      userContent: string,
+    ): Promise<ReturnType<typeof parsePatchResponse>> => {
+      const deadline = Date.now() + modelConfig.config.timeoutMs;
+      const reply = await callModel(ONESHOT_SYSTEM_PROMPT, userContent);
+      if (Date.now() > deadline) throw timeoutError();
+      const parsed = validateResponse(reply.content);
+      if (Date.now() > deadline) throw timeoutError();
+      return parsed;
+    };
+
+    let feedback: string | undefined;
+    let finalError: string | undefined;
+
+    while (true) {
+      const baseUser = buildUserMessage({ task, pack, feedback });
+      let parsed: ReturnType<typeof parsePatchResponse>;
+      try {
+        parsed = await callAndParse(baseUser);
+      } catch (err) {
+        finalError = errorMessage(err);
+        break;
+      }
+
+      if (!parsed.ok) {
+        // One repair call: same system + user (+ compact verify feedback when
+        // retrying) + the parse error; no previous assistant content.
+        const repairUser = buildUserMessage({
+          task,
+          pack,
+          feedback,
+          parseError: parsed.error,
+        });
+        try {
+          parsed = await callAndParse(repairUser);
+        } catch (err) {
+          finalError = errorMessage(err);
+          break;
+        }
+        if (!parsed.ok) {
+          finalError = `model returned invalid patch JSON after repair: ${parsed.error}`;
+          break;
+        }
+      }
+
+      state.attempts += 1;
+      let verifyResult: VerifyPatchResult;
+      try {
+        verifyResult = await verifyPatch(
+          {
+            packId: pack.packId,
+            patch: parsed.patch,
+            applyOnPass,
+          },
+          { projectRoot: project.absRoot, config: project.config },
+        );
+      } catch (err) {
+        finalError = `verify_patch failed: ${errorMessage(err)}`;
+        break;
+      }
+      state.lastVerify = verifyResult;
+
+      if (verifyResult.ok === true) {
+        if (!applyOnPass || verifyResult.applied === true) {
+          return buildResult(startedAt, state, true);
+        }
+        finalError = 'verification passed but the patch was not applied';
+        break;
+      }
+
+      if (verifyResult.exhausted === true || verifyResult.next === 'exhausted') break;
+      if (state.attempts >= maxAttempts) break;
+      feedback = compactVerifyFeedback(verifyResult);
+    }
+
+    return buildResult(startedAt, state, false, finalError);
+  } finally {
+    project.close();
+  }
+}
+
+/** Human-readable summary for the CLI (machine output uses --json). */
+export function formatOneshotHuman(result: OneshotResult): string[] {
+  const packLabel = result.packId ? `pack ${result.packId}` : 'no pack';
+  if (result.answer !== undefined) {
+    const lines: string[] = [
+      `oneshot ${result.ok ? 'ok' : 'failed'}: ${packLabel}, ` +
+        `${result.modelCalls} model call(s), answer mode`,
+    ];
+    if (result.error) lines.push(`error: ${result.error}`);
+    if (result.answer.trim().length > 0) lines.push(result.answer);
+    const t = result.tokens;
+    lines.push(
+      `tokens: prompt ${t.prompt}, completion ${t.completion}, ` +
+        `reasoning ${t.reasoning}, total ${t.total} (${result.wallMs}ms)`,
+    );
+    return lines;
+  }
+  const lines: string[] = [
+    `oneshot ${result.ok ? 'ok' : 'failed'}: ${packLabel}, ` +
+      `${result.modelCalls} model call(s), ${result.attempts} attempt(s)`,
+  ];
+  const verify = result.verify;
+  if (!result.ok && result.error) {
+    // A later model call can fail after an earlier failed verification; the
+    // final error is the outcome, not the stale verify summary.
+    lines.push(`error: ${result.error}`);
+  } else if (verify) {
+    if (verify.ok) {
+      const fileList = verify.changedFiles.length ? `: ${verify.changedFiles.join(', ')}` : '';
+      if (verify.applied) {
+        lines.push(`applied: ${verify.changedFiles.length} file(s)${fileList}`);
+      } else {
+        lines.push(`verified: ${verify.changedFiles.length} file(s) not applied${fileList}`);
+      }
+    } else {
+      const failedChecks = verify.checks
+        .filter((check) => !check.ok)
+        .map((check) => check.name)
+        .join(', ');
+      const reason =
+        verify.error ?? (failedChecks ? `checks failed: ${failedChecks}` : `next: ${verify.next}`);
+      lines.push(`verify failed: ${reason}`);
+    }
+  } else if (result.error) {
+    lines.push(`error: ${result.error}`);
+  }
+  const t = result.tokens;
+  lines.push(
+    `tokens: prompt ${t.prompt}, completion ${t.completion}, ` +
+      `reasoning ${t.reasoning}, total ${t.total} (${result.wallMs}ms)`,
+  );
+  return lines.slice(0, 4);
+}
+
+export { OneshotModelError };

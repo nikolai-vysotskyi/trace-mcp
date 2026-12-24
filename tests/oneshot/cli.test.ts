@@ -1,0 +1,268 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { afterEach, describe, expect, it } from 'vitest';
+import { TASK_PACKS_DIR, VERIFY_LOGS_DIR } from '../../src/tools/verification/pack-store.js';
+import { startMockChatServer, type MockChatServer } from './mock-server.js';
+import { cleanupDir, cleanupPacks, makeRepo, seedIndex } from './helpers.js';
+
+const REPO_ROOT = path.resolve(__dirname, '../..');
+const CLI_SRC = path.join(REPO_ROOT, 'src', 'cli.ts');
+
+const dirs: string[] = [];
+const packIds: string[] = [];
+const servers: MockChatServer[] = [];
+
+afterEach(async () => {
+  for (const server of servers.splice(0)) await server.close();
+  cleanupPacks(packIds);
+  for (const dir of dirs.splice(0)) cleanupDir(dir);
+});
+
+interface CliRun {
+  status: number | null;
+  stdout: string;
+  stderr: string;
+}
+
+function cleanEnv(extra: Record<string, string>): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  delete env.TRACE_MCP_ONESHOT_API_KEY;
+  delete env.OPENCODE_API_KEY;
+  delete env.TRACE_MCP_ONESHOT_MODEL;
+  delete env.TRACE_MCP_ONESHOT_BASE_URL;
+  delete env.TRACE_MCP_ONESHOT_TIMEOUT_MS;
+  delete env.TRACE_MCP_AI_CONSENT;
+  return {
+    ...env,
+    TRACE_MCP_NO_DAEMON: '1',
+    TRACE_MCP_TELEMETRY: 'off',
+    NODE_OPTIONS: '',
+    ...extra,
+  };
+}
+
+function runCli(args: string[], env: NodeJS.ProcessEnv): Promise<CliRun> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ['--import', 'tsx', CLI_SRC, ...args], {
+      cwd: REPO_ROOT,
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (chunk: string) => {
+      stdout += chunk;
+    });
+    child.stderr.on('data', (chunk: string) => {
+      stderr += chunk;
+    });
+    child.on('error', reject);
+    child.on('close', (status) => resolve({ status, stdout, stderr }));
+  });
+}
+
+const VALID_CREATE_PATCH = {
+  files: {
+    'index.html': '<!doctype html>\n<html><body><h1>Todos</h1></body></html>\n',
+    'style.css': 'body { margin: 0; }\n',
+    'app.js': "console.log('todo app');\n",
+  },
+};
+
+function repo(files: Record<string, string> = {}): string {
+  const root = makeRepo(files);
+  dirs.push(root);
+  return root;
+}
+
+describe('trace-mcp oneshot CLI', () => {
+  it('emits JSON, exits 0 with --no-apply, and stores pack/logs under TRACE_MCP_DATA_DIR', async () => {
+    const root = repo();
+    seedIndex(root, []);
+    const server = await startMockChatServer(() => ({
+      content: JSON.stringify(VALID_CREATE_PATCH),
+      usage: { prompt_tokens: 4, completion_tokens: 6, total_tokens: 10 },
+    }));
+    servers.push(server);
+
+    const run = await runCli(
+      [
+        'oneshot',
+        '--task',
+        'create a landing page for a todo app',
+        '--root',
+        root,
+        '--base-url',
+        server.url,
+        '--model',
+        'mock-model',
+        '--no-apply',
+        '--json',
+      ],
+      cleanEnv({
+        TRACE_MCP_DATA_DIR: process.env.TRACE_MCP_DATA_DIR as string,
+        TRACE_MCP_ONESHOT_API_KEY: 'cli-test-key',
+      }),
+    );
+
+    expect(run.status, `stderr: ${run.stderr}`).toBe(0);
+    const parsed = JSON.parse(run.stdout) as Record<string, unknown>;
+    if (typeof parsed.packId === 'string') packIds.push(parsed.packId);
+    expect(parsed).toMatchObject({
+      ok: true,
+      modelCalls: 1,
+      attempts: 1,
+      tokens: { prompt: 4, completion: 6, reasoning: 0, total: 10 },
+      verify: { ok: true, applied: false, next: 'apply' },
+    });
+    const dataDir = path.resolve(process.env.TRACE_MCP_DATA_DIR as string);
+    const packPath = parsed.packPath as string;
+    expect(packPath.startsWith(TASK_PACKS_DIR)).toBe(true);
+    expect(TASK_PACKS_DIR.startsWith(dataDir)).toBe(true);
+    expect(VERIFY_LOGS_DIR.startsWith(dataDir)).toBe(true);
+    expect(fs.existsSync(packPath)).toBe(true);
+    for (const rel of Object.keys(VALID_CREATE_PATCH.files)) {
+      expect(fs.existsSync(path.join(root, rel))).toBe(false);
+    }
+    expect(server.requests).toHaveLength(1);
+    expect(server.requests[0]?.headers.authorization).toBe('Bearer cli-test-key');
+  }, 30_000);
+
+  it('exits non-zero when attempts are exhausted and leaves the project unchanged', async () => {
+    const root = repo();
+    seedIndex(root, []);
+    const server = await startMockChatServer(() => ({
+      content: JSON.stringify({
+        files: { ...VALID_CREATE_PATCH.files, 'app.js': 'const broken = ;\n' },
+      }),
+    }));
+    servers.push(server);
+
+    const run = await runCli(
+      [
+        'oneshot',
+        '--task',
+        'create a landing page for a todo app',
+        '--root',
+        root,
+        '--base-url',
+        server.url,
+        '--model',
+        'mock-model',
+        '--max-attempts',
+        '1',
+        '--json',
+      ],
+      cleanEnv({
+        TRACE_MCP_DATA_DIR: process.env.TRACE_MCP_DATA_DIR as string,
+        TRACE_MCP_ONESHOT_API_KEY: 'cli-test-key',
+      }),
+    );
+
+    expect(run.status).toBe(1);
+    const parsed = JSON.parse(run.stdout) as Record<string, unknown>;
+    if (typeof parsed.packId === 'string') packIds.push(parsed.packId);
+    expect(parsed).toMatchObject({
+      ok: false,
+      modelCalls: 1,
+      attempts: 1,
+      verify: { ok: false, applied: false, next: 'exhausted' },
+    });
+    expect(server.requests).toHaveLength(1);
+    for (const rel of Object.keys(VALID_CREATE_PATCH.files)) {
+      expect(fs.existsSync(path.join(root, rel))).toBe(false);
+    }
+  }, 30_000);
+
+  it('fails before any model call when the key env var is missing', async () => {
+    const root = repo();
+    const run = await runCli(
+      [
+        'oneshot',
+        '--task',
+        'create a landing page',
+        '--root',
+        root,
+        '--api-key-env',
+        'MISSING_ONESHOT_KEY',
+        '--json',
+      ],
+      cleanEnv({ TRACE_MCP_DATA_DIR: process.env.TRACE_MCP_DATA_DIR as string }),
+    );
+
+    expect(run.status).toBe(1);
+    const parsed = JSON.parse(run.stdout) as Record<string, unknown>;
+    expect(parsed).toMatchObject({ ok: false, modelCalls: 0, attempts: 0 });
+    expect(String(parsed.error)).toContain('MISSING_ONESHOT_KEY');
+  }, 30_000);
+
+  it('--mode answer returns one plain-text answer from the pack with no verify or file writes', async () => {
+    const source = 'const port = 3000;\n';
+    const root = repo({ 'app.js': source });
+    seedIndex(root, [{ path: 'app.js', content: source }]);
+    const answer = '# Answer\n\nThe app listens on port **3000**.';
+    const server = await startMockChatServer(() => ({
+      content: answer,
+      usage: {
+        prompt_tokens: 7,
+        completion_tokens: 5,
+        total_tokens: 12,
+        completion_tokens_details: { reasoning_tokens: 2 },
+      },
+    }));
+    servers.push(server);
+
+    const run = await runCli(
+      [
+        'oneshot',
+        '--mode',
+        'answer',
+        '--task',
+        'what port does app.js use?',
+        '--root',
+        root,
+        '--base-url',
+        server.url,
+        '--model',
+        'mock-model',
+        '--json',
+      ],
+      cleanEnv({
+        TRACE_MCP_DATA_DIR: process.env.TRACE_MCP_DATA_DIR as string,
+        TRACE_MCP_ONESHOT_API_KEY: 'cli-test-key',
+      }),
+    );
+
+    expect(run.status, `stderr: ${run.stderr}`).toBe(0);
+    const parsed = JSON.parse(run.stdout) as Record<string, unknown>;
+    if (typeof parsed.packId === 'string') packIds.push(parsed.packId);
+    expect(parsed).toMatchObject({
+      ok: true,
+      answer,
+      modelCalls: 1,
+      attempts: 0,
+      tokens: { prompt: 7, completion: 5, reasoning: 2, total: 12 },
+    });
+    expect(typeof parsed.packId).toBe('string');
+    expect(typeof parsed.packPath).toBe('string');
+    expect(typeof parsed.wallMs).toBe('number');
+    expect('verify' in parsed).toBe(false);
+    expect(fs.existsSync(parsed.packPath as string)).toBe(true);
+
+    // One [system, user] call with the answer prompt; the project is untouched.
+    expect(server.requests).toHaveLength(1);
+    const request = server.requests[0]!;
+    expect(request.body.reasoning_effort).toBe('low');
+    expect('tools' in request.body).toBe(false);
+    const messages = request.body.messages as Array<{ role: string; content: string }>;
+    expect(messages.map((m) => m.role)).toEqual(['system', 'user']);
+    expect(messages[0]!.content).toContain('ONLY the provided task pack');
+    expect(messages[0]!.content).toContain('no JSON');
+    expect(messages[1]!.content).toContain('what port does app.js use?');
+    expect(messages[1]!.content).toContain(source.trim());
+    expect(fs.readFileSync(path.join(root, 'app.js'), 'utf8')).toBe(source);
+  }, 30_000);
+});

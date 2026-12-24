@@ -152,6 +152,10 @@ const LAZY_COMMANDS: readonly LazyCommandEntry[] = [
     load: async () => [(await import('./blast.js')).blastCommand],
   },
   {
+    names: ['oneshot'],
+    load: async () => [(await import('./oneshot.js')).oneshotCommand],
+  },
+  {
     names: ['export-security-context'],
     load: async () => [(await import('./export-security-context.js')).exportSecurityContextCommand],
   },
