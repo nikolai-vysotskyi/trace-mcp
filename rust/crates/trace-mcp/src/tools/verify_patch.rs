@@ -1201,13 +1201,45 @@ enum ProbeRun {
     TimedOut,
 }
 
+fn open_new_capture(path: &Path) -> io::Result<File> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    // `create_new(true)` uses O_CREAT|O_EXCL and never follows an existing
+    // symlink or overwrites an existing capture.
+    options.open(path)
+}
+
+fn create_probe_capture() -> io::Result<(PathBuf, File)> {
+    let dir = std::env::temp_dir();
+    for _ in 0..32 {
+        let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let path = dir.join(format!(
+            "trace-mcp-php-probe-{}-{counter}-{nanos}.out",
+            std::process::id()
+        ));
+        match open_new_capture(&path) {
+            Ok(file) => return Ok((path, file)),
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(err),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "could not allocate a unique PHP probe capture file",
+    ))
+}
+
 fn run_probe(bin: &str, args: &[&str]) -> io::Result<ProbeRun> {
-    let out_path = std::env::temp_dir().join(format!(
-        "trace-mcp-php-probe-{}-{}.out",
-        std::process::id(),
-        TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
-    ));
-    let out_file = File::create(&out_path)?;
+    let (out_path, out_file) = create_probe_capture()?;
     let mut cmd = Command::new(bin);
     cmd.args(args)
         .stdin(Stdio::null())
@@ -2023,6 +2055,7 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use trace_testkit::TempDir;
 
     #[test]
     fn relative_path_validation_rejects_escapes() {
@@ -2046,5 +2079,24 @@ mod tests {
         assert_eq!(truncate_chars(&long, 240).chars().count(), 240);
         assert_eq!(clamp_timeout(0), 1);
         assert_eq!(clamp_timeout(1_000_000), 180_000);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn probe_capture_never_follows_an_existing_symlink() {
+        let dir = TempDir::new("probe-capture-symlink");
+        let victim = dir.path().join("victim.txt");
+        fs::write(&victim, "keep\n").unwrap();
+        let link = dir.path().join("pre-existing.out");
+        std::os::unix::fs::symlink(&victim, &link).unwrap();
+        let err = open_new_capture(&link).expect_err("symlink target must not be opened");
+        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read_to_string(&victim).unwrap(), "keep\n");
+
+        let regular = dir.path().join("regular.out");
+        fs::write(&regular, "existing\n").unwrap();
+        let err = open_new_capture(&regular).expect_err("existing file must not be truncated");
+        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read_to_string(&regular).unwrap(), "existing\n");
     }
 }
