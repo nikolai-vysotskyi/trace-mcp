@@ -537,7 +537,11 @@ export function formatOneshotHuman(result: OneshotResult): string[] {
       `${result.modelCalls} model call(s), ${result.attempts} attempt(s)`,
   ];
   const verify = result.verify;
-  if (verify) {
+  if (!result.ok && result.error) {
+    // A later model call can fail after an earlier failed verification; the
+    // final error is the outcome, not the stale verify summary.
+    lines.push(`error: ${result.error}`);
+  } else if (verify) {
     if (verify.ok) {
       const fileList = verify.changedFiles.length ? `: ${verify.changedFiles.join(', ')}` : '';
       if (verify.applied) {

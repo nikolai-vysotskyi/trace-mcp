@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { grantConsent, revokeConsent } from '../../src/ai/consent.js';
 import {
   checkOneshotOutboundConsent,
+  formatOneshotHuman,
   requestChatCompletion,
   runOneshot,
 } from '../../src/oneshot/index.js';
@@ -645,7 +646,7 @@ describe('oneshot runner — outbound consent gate', () => {
     expect(opencode.ok).toBe(false);
     if (!opencode.ok) expect(opencode.error).toContain('consent');
     // Prototype property names must not pass the persisted-consent own-property check.
-    for (const host of ['constructor', '__proto__']) {
+    for (const host of ['constructor', '__proto__', 'toString']) {
       expect(checkOneshotOutboundConsent(`https://${host}/v1`, {}).ok).toBe(false);
     }
 
@@ -807,5 +808,46 @@ describe('oneshot runner — truncated pack entries', () => {
     expect(result.error).toContain('truncated pack file');
     expect(fs.readFileSync(path.join(root, 'big.js'), 'utf8')).toBe(bigSource);
     expect(fs.existsSync(verifyLogPath(result.packId as string, 1))).toBe(false);
+  });
+});
+
+describe('oneshot human output', () => {
+  it('prefers the final error over a stale failed verify summary', () => {
+    const lines = formatOneshotHuman({
+      ok: false,
+      packId: 'abc123',
+      modelCalls: 2,
+      attempts: 1,
+      tokens: { prompt: 1, completion: 1, reasoning: 0, total: 2 },
+      verify: {
+        ok: false,
+        applied: false,
+        changedFiles: [],
+        checks: [{ name: 'node-check-app.js', ok: false, exitCode: 1, failure: 'SyntaxError' }],
+        next: 'fix',
+      },
+      wallMs: 5,
+      error: 'model HTTP 500: boom',
+    });
+    const text = lines.join('\n');
+    expect(text).toContain('error: model HTTP 500: boom');
+    expect(text).not.toContain('verify failed');
+
+    const exhausted = formatOneshotHuman({
+      ok: false,
+      packId: 'abc123',
+      modelCalls: 1,
+      attempts: 1,
+      tokens: { prompt: 1, completion: 1, reasoning: 0, total: 2 },
+      verify: {
+        ok: false,
+        applied: false,
+        changedFiles: [],
+        checks: [{ name: 'node-check-app.js', ok: false, exitCode: 1, failure: 'SyntaxError' }],
+        next: 'exhausted',
+      },
+      wallMs: 5,
+    });
+    expect(exhausted.join('\n')).toContain('verify failed: checks failed: node-check-app.js');
   });
 });
