@@ -193,7 +193,7 @@ describe('verify_patch — patch planning & path validation', () => {
 });
 
 describe('isolated copy', () => {
-  it('copies sources and dependency dirs as real isolated copies, never symlinks to the workspace', () => {
+  it('copies sources and top-level dep/build dirs as real isolated copies, never symlinks to the workspace', () => {
     const root = tmp();
     writeFile(root, 'src/main.js', 'console.log(1);\n');
     writeFile(root, '.git/HEAD', 'ref: refs/heads/main\n');
@@ -208,13 +208,13 @@ describe('isolated copy', () => {
     const copy = createIsolatedCopy(root);
     try {
       expect(fs.readFileSync(path.join(copy.dir, 'src/main.js'), 'utf8')).toBe('console.log(1);\n');
-      for (const excluded of ['.git', '.trace-mcp', '.next', 'target', 'dist']) {
+      for (const excluded of ['.git', '.trace-mcp', '.next']) {
         expect(fs.existsSync(path.join(copy.dir, excluded))).toBe(false);
       }
       expect(fs.existsSync(path.join(copy.dir, 'src/node_modules'))).toBe(false);
-      // Dependency trees checks need are real copies (CoW when supported), never
-      // symlinks pointing back into the workspace.
-      for (const dep of ['node_modules', 'vendor']) {
+      // Top-level node_modules/vendor/target/dist are real copies (CoW when
+      // supported), never symlinks pointing back into the live workspace.
+      for (const dep of ['node_modules', 'vendor', 'target', 'dist']) {
         const st = fs.lstatSync(path.join(copy.dir, dep));
         expect(st.isSymbolicLink()).toBe(false);
         expect(st.isDirectory()).toBe(true);
@@ -223,23 +223,47 @@ describe('isolated copy', () => {
         'module.exports = 1;\n',
       );
       expect(fs.readFileSync(path.join(copy.dir, 'vendor/lib.php'), 'utf8')).toBe('<?php\n');
+      expect(fs.readFileSync(path.join(copy.dir, 'target/debug.txt'), 'utf8')).toBe('x\n');
+      expect(fs.readFileSync(path.join(copy.dir, 'dist/bundle.js'), 'utf8')).toBe('x\n');
     } finally {
       copy.cleanup();
     }
     expect(fs.existsSync(copy.dir)).toBe(false);
   });
 
-  it('rewrites in-project symlinks onto the copy and skips symlinks escaping the project', () => {
+  it('excludes a .git pointer file (linked worktree) and nested .git files regardless of type', () => {
+    const root = tmp();
+    writeFile(root, 'app.js', APP_SOURCE);
+    writeFile(root, '.git', 'gitdir: /somewhere/.git/worktrees/x\n');
+    writeFile(root, 'node_modules/dep/.git', 'gitdir: elsewhere\n');
+    writeFile(root, 'node_modules/dep/index.js', 'module.exports = 1;\n');
+
+    const copy = createIsolatedCopy(root);
+    try {
+      expect(fs.existsSync(path.join(copy.dir, '.git'))).toBe(false);
+      expect(fs.existsSync(path.join(copy.dir, 'node_modules/dep/.git'))).toBe(false);
+      expect(fs.existsSync(path.join(copy.dir, 'node_modules/dep/index.js'))).toBe(true);
+    } finally {
+      copy.cleanup();
+    }
+  });
+
+  it('preserves in-project symlinks as relative links inside the copy and skips escaping ones', () => {
     const root = tmp();
     const outside = tmp();
     writeFile(root, 'packages/lib/index.js', 'module.exports = 2;\n');
+    writeFile(root, 'src/main.js', 'console.log(1);\n');
     writeFile(root, 'node_modules/.keep', '');
     writeFile(outside, 'secret.txt', 'secret\n');
     const localLink = path.join(root, 'node_modules/local-link');
     const escapeLink = path.join(root, 'node_modules/escape.txt');
+    const srcLink = path.join(root, 'src/link.js');
+    const srcEscapeLink = path.join(root, 'src/escape.js');
     try {
       fs.symlinkSync(path.join('..', 'packages', 'lib'), localLink, 'dir');
       fs.symlinkSync(path.join(outside, 'secret.txt'), escapeLink, 'file');
+      fs.symlinkSync(path.join('main.js'), srcLink, 'file');
+      fs.symlinkSync(path.join(outside, 'secret.txt'), srcEscapeLink, 'file');
     } catch {
       return; // platform without symlink permission
     }
@@ -248,11 +272,23 @@ describe('isolated copy', () => {
     try {
       const copiedLink = path.join(copy.dir, 'node_modules/local-link');
       expect(fs.lstatSync(copiedLink).isSymbolicLink()).toBe(true);
+      // Links stay relative and resolve inside the copied tree, not the live workspace.
+      expect(path.isAbsolute(fs.readlinkSync(copiedLink))).toBe(false);
       expect(fs.realpathSync(copiedLink)).toBe(
         fs.realpathSync(path.join(copy.dir, 'packages/lib')),
       );
-      // Escaping symlink is dropped, not recreated pointing outside the copy.
+
+      const copiedSrcLink = path.join(copy.dir, 'src/link.js');
+      expect(fs.lstatSync(copiedSrcLink).isSymbolicLink()).toBe(true);
+      expect(path.isAbsolute(fs.readlinkSync(copiedSrcLink))).toBe(false);
+      expect(fs.realpathSync(copiedSrcLink)).toBe(
+        fs.realpathSync(path.join(copy.dir, 'src/main.js')),
+      );
+      expect(fs.readFileSync(copiedSrcLink, 'utf8')).toBe('console.log(1);\n');
+
+      // Escaping symlinks are dropped, not recreated pointing outside the copy.
       expect(fs.existsSync(path.join(copy.dir, 'node_modules/escape.txt'))).toBe(false);
+      expect(fs.existsSync(path.join(copy.dir, 'src/escape.js'))).toBe(false);
     } finally {
       copy.cleanup();
     }
@@ -632,7 +668,7 @@ describe('verify_patch — isolated verification and apply_on_pass', () => {
     expect(result.ok).toBe(false);
     expect(result.applied).toBe(false);
     expect(result.next).toBe('fix');
-    expect(result.error).toContain('no checks resolved');
+    expect(result.error).toBe('no_checks');
     // Never applied, even though the patch was valid and apply_on_pass was true.
     expect(fs.readFileSync(path.join(root, 'app.ts'), 'utf8')).toBe('export const value = 1;\n');
     const persisted = readPack(packId) as Record<string, unknown>;
@@ -673,6 +709,33 @@ describe('verify_patch — isolated verification and apply_on_pass', () => {
     expect(fs.existsSync(path.join(root, 'node_modules/.cache'))).toBe(false);
     expect(fs.existsSync(path.join(root, 'dist-output.txt'))).toBe(false);
     expect(fs.readFileSync(path.join(root, 'app.js'), 'utf8')).toBe(APP_SOURCE);
+  });
+
+  it('preserves executable permissions in the copy and when applying to the workspace', async () => {
+    const root = tmp();
+    const script = writeFile(root, 'app.sh', '#!/bin/sh\necho one\n');
+    fs.chmodSync(script, 0o755);
+    const packId = writeTestPack({
+      files: [{ path: 'app.sh' }],
+      checks: [
+        { name: 'script-executable', command: ['sh', '-c', 'test -x app.sh'], timeoutMs: 30000 },
+      ],
+    });
+
+    const result = await verifyPatch(
+      {
+        packId,
+        patch: { files: { 'app.sh': '#!/bin/sh\necho two\n' } },
+        applyOnPass: true,
+      },
+      { projectRoot: root, config: { verify: {} } },
+    );
+
+    expect(result.ok).toBe(true);
+    expect(result.applied).toBe(true);
+    expect(result.checks).toEqual([{ name: 'script-executable', ok: true, exitCode: 0 }]);
+    expect(fs.statSync(script).mode & 0o777).toBe(0o755);
+    expect(fs.readFileSync(script, 'utf8')).toBe('#!/bin/sh\necho two\n');
   });
 
   it('runs configured shell checks with timeout and detected syntax checks when a pack has none', async () => {

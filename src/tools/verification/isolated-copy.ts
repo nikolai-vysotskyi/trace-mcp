@@ -1,19 +1,19 @@
 /**
  * Isolated temporary copy of a project's working tree for `verify_patch`.
  *
- * Checks run here, never in the real workspace. VCS/build-output trees are
- * excluded (`.git`, `target`, `dist`, `.next`, `PROJECT_LOCAL_DIRNAME`).
- * Dependency trees checks need to resolve (`node_modules`, `vendor`) are
- * copied — preferring copy-on-write clones (`COPYFILE_FICLONE`: APFS clonefile
- * / Linux reflink, falling back to a real copy) — and never symlinked back to
- * the real workspace, so a build or test that writes caches/output under them
- * cannot mutate the real tree.
+ * Checks run here, never in the real workspace. VCS/extension/cache trees are
+ * excluded (`.git` — directory or, in linked worktrees, pointer file — plus
+ * `.next` and `PROJECT_LOCAL_DIRNAME`). Top-level dependency/build dirs checks
+ * use (`node_modules`, `vendor`, `target`, `dist`) are copied into the scratch
+ * tree — preferring copy-on-write file clones (`COPYFILE_FICLONE`: APFS
+ * clonefile / Linux reflink, falling back to a real copy) — and never
+ * symlinked back to the live workspace, so a build or test that writes into
+ * them cannot mutate the real tree.
  *
- * Symlinks are never copied as links to their original absolute location:
- * links whose target stays inside the project root are re-pointed at the
- * corresponding path inside the copy; links that resolve outside the project
- * root are skipped, so nothing inside the copy can reach the workspace or
- * anything outside it.
+ * Symlinks are re-created only when they resolve inside the project root,
+ * always as relative links pointing at the copy's equivalent path (so they
+ * resolve inside the copied tree, not the live workspace). Symlinks whose
+ * target leaves the project root are skipped.
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -31,10 +31,15 @@ export const COPY_EXCLUDED_DIRS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Top-level excluded dirs that checks need to resolve dependencies from.
- * They are copied (CoW when supported), never symlinked.
+ * Top-level excluded dirs that are copied (CoW when supported) into the
+ * scratch tree, never symlinked to the live workspace.
  */
-const TOP_LEVEL_DEPENDENCY_DIRS: ReadonlySet<string> = new Set(['node_modules', 'vendor']);
+const TOP_LEVEL_COPY_DIRS: ReadonlySet<string> = new Set([
+  'node_modules',
+  'vendor',
+  'target',
+  'dist',
+]);
 
 const MAX_COPY_DEPTH = 64;
 
@@ -68,9 +73,10 @@ function copyFileCow(srcPath: string, dstPath: string): void {
 }
 
 /**
- * Recreate a symlink inside the copy only if its target lies inside the
- * project root; re-point it at the copy's equivalent path so it can never
- * reference the real workspace or an external location.
+ * Recreate a symlink inside the copy only if its target resolves inside the
+ * project root, as a RELATIVE link to the copy's equivalent path so it cannot
+ * resolve to the live workspace (or outside the copy). External/dangling links
+ * are skipped.
  */
 function rewriteSymlinkInsideTree(
   srcPath: string,
@@ -89,7 +95,13 @@ function rewriteSymlinkInsideTree(
   const mapped = path.join(destRoot, path.relative(sourceRoot, resolvedSrc));
   const relTarget = path.relative(path.dirname(dstPath), mapped) || '.';
   try {
-    fs.symlinkSync(relTarget, dstPath, process.platform === 'win32' ? 'junction' : 'dir');
+    let linkType: 'dir' | 'file' = 'file';
+    try {
+      if (fs.statSync(mapped).isDirectory()) linkType = 'dir';
+    } catch {
+      /* dangling target inside the copy — file is a safe default */
+    }
+    fs.symlinkSync(relTarget, dstPath, process.platform === 'win32' ? linkType : undefined);
   } catch {
     /* best-effort: a platform without symlink permission just skips the link */
   }
@@ -97,8 +109,8 @@ function rewriteSymlinkInsideTree(
 
 /**
  * Copy a directory tree into the isolated copy with copy-on-write file copies
- * where the filesystem supports them. Symlinks are rewritten inside the copy
- * or skipped (see {@link rewriteSymlinkInsideTree}).
+ * where the filesystem supports them. `.git` is excluded at every depth
+ * regardless of type; symlinks are rewritten inside the copy or skipped.
  */
 function copyDirIsolated(
   srcDir: string,
@@ -120,6 +132,9 @@ function copyDirIsolated(
     return;
   }
   for (const entry of entries) {
+    // `.git` is skipped whatever its type: in a linked git worktree it is a
+    // regular pointer file, not a directory.
+    if (entry.name === '.git') continue;
     const srcPath = path.join(srcDir, entry.name);
     const dstPath = path.join(dstDir, entry.name);
     if (entry.isSymbolicLink()) {
@@ -154,8 +169,8 @@ function copyTree(
     const dstPath = path.join(dstDir, entry.name);
 
     if (COPY_EXCLUDED_DIRS.has(entry.name)) {
-      if (isTopLevel && TOP_LEVEL_DEPENDENCY_DIRS.has(entry.name)) {
-        // Dependency dirs are copied, never symlinked. Resolve the real
+      if (isTopLevel && TOP_LEVEL_COPY_DIRS.has(entry.name)) {
+        // Dependency/build dirs are copied, never symlinked. Resolve the real
         // source dir first and only copy it when it stays inside the project
         // root (a dependency dir symlinked outside is skipped entirely).
         try {
@@ -171,17 +186,10 @@ function copyTree(
     }
 
     if (entry.isSymbolicLink()) {
-      // Copy the content of file symlinks that point inside the project root;
-      // skip directory symlinks and escaping links so the copy cannot pull in
-      // the original tree (or anything outside it).
-      try {
-        const real = fs.realpathSync(srcPath);
-        if (isInsideRoot(sourceRoot, real) && fs.statSync(real).isFile()) {
-          copyFileCow(real, dstPath);
-        }
-      } catch {
-        /* dangling symlink */
-      }
+      // Preserve in-project symlinks as relative links inside the copy; skip
+      // links that resolve outside the project root (never copy the live
+      // workspace through them, never leave a link pointing outside).
+      rewriteSymlinkInsideTree(srcPath, dstPath, sourceRoot, destRoot);
       continue;
     }
 
@@ -213,7 +221,7 @@ export function createIsolatedCopy(root: string, opts: IsolatedCopyOptions = {})
   } catch {
     sourceRoot = path.resolve(root);
   }
-  copyTree(path.resolve(root), dir, true, sourceRoot, dir);
+  copyTree(sourceRoot, dir, true, sourceRoot, dir);
   let cleaned = false;
   return {
     dir,

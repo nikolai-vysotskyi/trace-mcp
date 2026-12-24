@@ -137,7 +137,9 @@ function writePlannedToCopy(copyDir: string, writes: Map<string, string>): strin
     if (!target.ok) return target.error;
     try {
       fs.mkdirSync(path.dirname(target.abs), { recursive: true });
-      fs.writeFileSync(target.abs, content, 'utf8');
+      // Atomic temp + rename, preserving the existing target's mode (exec bit)
+      // exactly like the workspace apply below.
+      atomicWriteString(target.abs, content, { trailingNewline: false, rejectSymlinks: true });
     } catch (err) {
       return `cannot write in isolated copy: ${rel}: ${err instanceof Error ? err.message : String(err)}`;
     }
@@ -261,7 +263,7 @@ export async function verifyPatch(
     // configured checks and nothing detectable (e.g. a .ts/.tsx/.rs edit under
     // default config), verification did not run and must not apply.
     if (checks.length === 0) {
-      return validationFailure(packId, 'no checks resolved', priorAttempts, maxAttempts);
+      return validationFailure(packId, 'no_checks', priorAttempts, maxAttempts);
     }
     const attempt = priorAttempts + 1;
     const executed = await runChecks(checks, copy.dir);
