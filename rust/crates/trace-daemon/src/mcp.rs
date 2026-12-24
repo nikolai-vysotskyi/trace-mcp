@@ -1287,6 +1287,10 @@ fn try_worktree_batch(
                         );
                     }
                 }
+                // Match the normal MCP batch dispatcher: compact navigation
+                // sub-results and drop per-call advisory metadata so a linked
+                // worktree returns the same compact batch payload.
+                let payload = trace_mcp::tools::navigation::compact_batch_payload(tool, payload);
                 results.push(json!({"tool": tool, "result": payload}));
             }
             crate::worktree_index::BranchCallResult::Served {

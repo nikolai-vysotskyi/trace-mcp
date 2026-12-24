@@ -20,29 +20,15 @@ export const RINGTONES = {
     title: 'Nokia Tune',
     bpm: 180,
     notes: [
-      ['E5', 8],
-      ['D#5', 8],
-      ['F#5', 4],
-      ['G#4', 4],
-      ['D5', 8],
-      ['E5', 8],
-      ['C5', 4],
-      ['D5', 4],
-      ['B4', 8],
-      ['D5', 8],
-      ['A4', 8],
-      ['A4', 4],
+      ['E5', 8], ['D#5', 8], ['F#5', 4], ['G#4', 4],
+      ['D5', 8], ['E5', 8], ['C5', 4], ['D5', 4],
+      ['B4', 8], ['D5', 8], ['A4', 8], ['A4', 4],
     ],
   },
   beep: {
     title: 'Simple Beep',
     bpm: 120,
-    notes: [
-      ['A4', 4],
-      ['A4', 4],
-      ['A4', 4],
-      ['A4', 8],
-    ],
+    notes: [['A4', 4], ['A4', 4], ['A4', 4], ['A4', 8]],
   },
 };
 
@@ -56,7 +42,11 @@ function createWebAudioContext() {
  * createContext можно подменить в тестах или окружении без WebAudio.
  */
 export class RingtonePlayer {
-  constructor({ createContext = createWebAudioContext, onStep = () => {}, onEnd = () => {} } = {}) {
+  constructor({
+    createContext = createWebAudioContext,
+    onStep = () => {},
+    onEnd = () => {},
+  } = {}) {
     this.createContext = createContext;
     this.onStep = onStep;
     this.onEnd = onEnd;
@@ -88,14 +78,7 @@ export class RingtonePlayer {
       const frequency = NOTE_FREQUENCIES[note] ?? 440;
       const durationMs = Math.max(120, beats * beatMs);
       this.current.index = index;
-      this.onStep({
-        index,
-        note,
-        frequency,
-        durationMs,
-        total: ringtone.notes.length,
-        ringtone: this.current,
-      });
+      this.onStep({ index, note, frequency, durationMs, total: ringtone.notes.length, ringtone: this.current });
       this.#tone(frequency, durationMs * 0.85);
       index += 1;
       this.timer = setTimeout(playNext, durationMs);

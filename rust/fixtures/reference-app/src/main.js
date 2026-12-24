@@ -19,13 +19,8 @@ const snake = new SnakeGame({
 let ringtoneNote = null;
 let ringtonePlaying = false;
 const player = new RingtonePlayer({
-  onStep: (step) => {
-    ringtoneNote = step;
-  },
-  onEnd: () => {
-    ringtonePlaying = false;
-    ringtoneNote = null;
-  },
+  onStep: (step) => { ringtoneNote = step; },
+  onEnd: () => { ringtonePlaying = false; ringtoneNote = null; },
 });
 
 let mode = 'snake';
@@ -52,12 +47,7 @@ function ensureSnakeLoop() {
 function drawSnake() {
   lcd.clear();
   lcd.text(`SNAKE ${String(snake.score).padStart(3, '0')}`, 2, 1);
-  lcd.border(
-    playfield.x - 1,
-    playfield.y - 1,
-    playfield.cols * playfield.cell + 2,
-    playfield.rows * playfield.cell + 2,
-  );
+  lcd.border(playfield.x - 1, playfield.y - 1, playfield.cols * playfield.cell + 2, playfield.rows * playfield.cell + 2);
   lcd.rect(
     playfield.x + snake.food.x * playfield.cell + 1,
     playfield.y + snake.food.y * playfield.cell + 1,
@@ -97,12 +87,7 @@ function drawRingtone() {
     lcd.text(`${ringtoneNote.index + 1}/${ringtoneNote.total}`, 3, 36);
     const height = 4 + Math.round(((ringtoneNote.frequency - 400) / 400) * 12);
     for (let i = 0; i < 8; i += 1) {
-      lcd.rect(
-        42 + i * 4,
-        38 - (i === ringtoneNote.index % 8 ? height : 5),
-        3,
-        i === ringtoneNote.index % 8 ? height : 5,
-      );
+      lcd.rect(42 + i * 4, 38 - (i === ringtoneNote.index % 8 ? height : 5), 3, i === ringtoneNote.index % 8 ? height : 5);
     }
   } else {
     lcd.text(ringtonePlaying ? 'PLAYING' : 'STOPPED', 30, 28);

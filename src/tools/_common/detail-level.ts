@@ -232,14 +232,15 @@ export function toBriefUsageRefs(refs: ReadonlyArray<UsageRefFull>): BriefUsageR
 // ─── Batch sub-result compaction ───────────────────────────────────────────
 // A batch of get_outline/get_symbol calls repeats per-call metadata on every
 // entry (`_freshness`, `_meta`, `_hints`, confidence signals) and echoes fields
-// already encoded in `symbolId`/`symbol_id` (file path, kind, fqn, signature).
-// The batch projection keeps everything needed to pick and edit a symbol —
-// identity, name, line range, and source — and drops the duplicated advisory
-// fields. Single-call responses keep their richer shape.
+// already encoded in `symbolId`/`symbol_id` (file path, kind, fqn). The batch
+// projection keeps everything needed to pick and edit a symbol — identity,
+// name, signature (outline), line range, and source — and drops the duplicated
+// advisory fields. Single-call responses keep their richer shape.
 
 export interface CompactOutlineRow {
   symbolId: string;
   name: string;
+  signature?: string;
   lineStart: number | null | undefined;
   lineEnd: number | null | undefined;
   parentId?: string;
@@ -250,6 +251,7 @@ export interface CompactOutlineRow {
 export function compactOutlineRow(row: {
   symbolId?: unknown;
   name?: unknown;
+  signature?: unknown;
   lineStart?: unknown;
   lineEnd?: unknown;
   parentId?: unknown;
@@ -265,6 +267,11 @@ export function compactOutlineRow(row: {
     lineStart: row.lineStart as number | null | undefined,
     lineEnd: row.lineEnd as number | null | undefined,
   };
+  // `signature` is not encoded in `symbolId` and is the whole point of an
+  // outline ("signatures only, no bodies"), so keep it on batch rows too.
+  if (typeof row.signature === 'string' && row.signature.length > 0) {
+    out.signature = row.signature;
+  }
   if (typeof row.parentId === 'string') out.parentId = row.parentId;
   if (typeof row.depth === 'number') out.depth = row.depth;
   if (Array.isArray(row.decorators) && row.decorators.length > 0) {
@@ -292,9 +299,11 @@ export function compactBatchResult(tool: string, payload: unknown): unknown {
   }
   if (tool === 'get_symbol' && typeof r.symbol_id === 'string') {
     const out: Record<string, unknown> = {};
+    // `file` is the prefix of `symbol_id` before `::`, so it is omitted like
+    // `kind`/`fqn`/`signature`; `name` stays for readability when scanning rows.
     for (const key of [
       'symbol_id',
-      'file',
+      'name',
       'line_start',
       'line_end',
       'source',

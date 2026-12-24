@@ -247,19 +247,26 @@ pub fn strip_nulls(value: Value) -> Value {
 
 // ── Batch output shaping ──────────────────────────────────────────────────
 
-/// Compact `get_outline` rows for batch context: keep identity/name/line range
-/// (plus nesting markers/decorators); drop `kind` (encoded in `symbolId`),
-/// `fqn`, and `signature` echoes plus per-call freshness/confidence metadata.
+/// Compact `get_outline` rows for batch context: keep identity/name/signature
+/// and line range (plus nesting markers/decorators); drop `kind` (encoded in
+/// `symbolId`), `fqn`, and echoed fields plus per-call freshness/confidence
+/// metadata. `signature` stays because it is not derivable from `symbolId` and
+/// is what an outline ("signatures only, no bodies") exists to deliver.
 fn compact_outline_row(row: &Map<String, Value>) -> Value {
     // `detail_level: "minimal"` rows are `{ name, kind, line }` and already
     // compact — pass them through untouched.
     let Some(Value::String(symbol_id)) = row.get("symbolId") else {
         return Value::Object(row.clone());
     };
-    let mut out = Map::with_capacity(6);
+    let mut out = Map::with_capacity(7);
     out.insert("symbolId".into(), Value::String(symbol_id.clone()));
     if let Some(name) = row.get("name") {
         out.insert("name".into(), name.clone());
+    }
+    if let Some(Value::String(signature)) = row.get("signature") {
+        if !signature.is_empty() {
+            out.insert("signature".into(), Value::String(signature.clone()));
+        }
     }
     for key in ["lineStart", "lineEnd", "parentId", "depth"] {
         if let Some(value) = row.get(key) {
@@ -275,11 +282,12 @@ fn compact_outline_row(row: &Map<String, Value>) -> Value {
 }
 
 /// Batch projection mirroring TS `compactBatchResult`:
-/// - `get_outline`: `{ path, language, symbols: [{ symbolId, name, lineStart,
-///   lineEnd, parentId?, depth?, decorators? }] }` (+ `detail_level` /
-///   `_auto_indexed` / `_warnings` when present).
-/// - `get_symbol`: `{ symbol_id, file, line_start, line_end, source }` (+
-///   `truncated` / `git_mismatch` / `_warnings` when present).
+/// - `get_outline`: `{ path, language, symbols: [{ symbolId, name, signature?,
+///   lineStart, lineEnd, parentId?, depth?, decorators? }] }` (+ `detail_level`
+///   / `_auto_indexed` / `_warnings` / `stale_on_branch` when present).
+/// - `get_symbol`: `{ symbol_id, name, line_start, line_end, source }`
+///   (+ `truncated` / `git_mismatch` / `_warnings` / `stale_on_branch` when
+///   present; `file` is the prefix of `symbol_id`, so it is omitted).
 ///
 /// Everything dropped is duplicated advisory metadata or echoed in the ids,
 /// so edits still have exact file/line/source information.
@@ -299,14 +307,19 @@ pub fn compact_batch_result(tool: &str, payload: Value) -> Value {
                     other => other.clone(),
                 })
                 .collect();
-            let mut out = Map::with_capacity(6);
+            let mut out = Map::with_capacity(7);
             for key in ["path", "language"] {
                 if let Some(value) = map.get(key) {
                     out.insert(key.into(), value.clone());
                 }
             }
             out.insert("symbols".into(), Value::Array(rows));
-            for key in ["detail_level", "_auto_indexed", "_warnings"] {
+            for key in [
+                "detail_level",
+                "_auto_indexed",
+                "_warnings",
+                "stale_on_branch",
+            ] {
                 if let Some(value) = map.get(key) {
                     out.insert(key.into(), value.clone());
                 }
@@ -317,16 +330,19 @@ pub fn compact_batch_result(tool: &str, payload: Value) -> Value {
             if !matches!(map.get("symbol_id"), Some(Value::String(_))) {
                 return Value::Object(map);
             }
-            let mut out = Map::with_capacity(8);
+            let mut out = Map::with_capacity(9);
+            // `file` is the prefix of `symbol_id` before `::`, so it is omitted
+            // like `kind`/`fqn`/`signature`; `name` stays for readability.
             for key in [
                 "symbol_id",
-                "file",
+                "name",
                 "line_start",
                 "line_end",
                 "source",
                 "truncated",
                 "git_mismatch",
                 "_warnings",
+                "stale_on_branch",
             ] {
                 if let Some(value) = map.get(key) {
                     out.insert(key.into(), value.clone());
@@ -335,6 +351,21 @@ pub fn compact_batch_result(tool: &str, payload: Value) -> Value {
             Value::Object(out)
         }
         _ => Value::Object(map),
+    }
+}
+
+/// Kept in sync with the MCP batch dispatcher: compact navigation sub-results
+/// and drop per-call advisory metadata that is noise inside a batch.
+pub fn strip_batch_advisory_keys(payload: &mut Value) {
+    if let Value::Object(map) = payload {
+        for key in [
+            "_hints",
+            "_optimization_hint",
+            "_budget_warning",
+            "_budget_level",
+        ] {
+            map.remove(key);
+        }
     }
 }
 

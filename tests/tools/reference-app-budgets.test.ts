@@ -6,7 +6,8 @@
  * store, mirroring the benchmark's isolated run. The 5-call batch set in the
  * benchmark had a production baseline of 39,391 chars; the compact batch
  * projection must keep navigation batches well below it while preserving the
- * fields needed to edit a symbol (identity, file, line range, source).
+ * fields needed to edit a symbol (identity, name, outline signature, line
+ * range, source).
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -283,9 +284,11 @@ describe('reference-app payload budgets and search recall', () => {
       symbolBatch(['normalizeKey', 'bindInput']),
     ];
 
-    it('keeps outline batches compact while preserving line ranges and names', async () => {
+    it('keeps outline batches compact while preserving signatures, names, and line ranges', async () => {
       const { text, payload } = await runBatch(outlineBatch.calls);
-      expect(text.length).toBeLessThanOrEqual(5_600);
+      // Signatures are retained (not derivable from symbolId; outline is
+      // "signatures only, no bodies"), which puts this batch at ~6.9k chars.
+      expect(text.length).toBeLessThanOrEqual(7_200);
       const results = payload.batch_results as Array<Record<string, unknown>>;
       expect(results).toHaveLength(5);
       for (const entry of results) {
@@ -302,7 +305,9 @@ describe('reference-app payload budgets and search recall', () => {
           expect(row.lineEnd as number).toBeGreaterThanOrEqual(row.lineStart as number);
           expect(row.fqn).toBeUndefined();
           expect(row.kind).toBeUndefined();
-          expect(row.signature).toBeUndefined();
+          // Signature is not encoded in symbolId and is what an outline is for.
+          expect(typeof row.signature).toBe('string');
+          expect((row.signature as string).length).toBeGreaterThan(0);
         }
       }
     });
@@ -318,7 +323,10 @@ describe('reference-app payload budgets and search recall', () => {
           expect(entry.error, JSON.stringify(entry)).toBeUndefined();
           const result = entry.result as Record<string, unknown>;
           expect(typeof result.symbol_id).toBe('string');
-          expect(typeof result.file).toBe('string');
+          expect(typeof result.name).toBe('string');
+          expect((result.name as string).length).toBeGreaterThan(0);
+          // `file` is the prefix of `symbol_id`, so the batch row omits it.
+          expect(result.file).toBeUndefined();
           expect(typeof result.line_start).toBe('number');
           expect(typeof result.line_end).toBe('number');
           expect(typeof result.source).toBe('string');
@@ -329,7 +337,7 @@ describe('reference-app payload budgets and search recall', () => {
           expect(result.fqn).toBeUndefined();
           expect(result.signature).toBeUndefined();
           expect(Object.keys(result).sort()).toEqual(
-            expect.arrayContaining(['file', 'line_end', 'line_start', 'source', 'symbol_id']),
+            expect.arrayContaining(['line_end', 'line_start', 'name', 'source', 'symbol_id']),
           );
         }
       }

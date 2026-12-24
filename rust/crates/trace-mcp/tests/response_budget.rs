@@ -6,8 +6,12 @@
 //! The 5-call batch set below is the one used by the benchmark run. Its
 //! production (Rust engine, pre-compaction) baseline was 39,391 characters
 //! (~9,848 estimated tokens at 4 chars/token). The compact batch projection
-//! (identity, name, line range, and source only) must keep that set at least
-//! 50% smaller while preserving everything needed to edit a symbol.
+//! keeps everything needed to edit a symbol — identity, name, outline
+//! signature, line range, and source — and drops duplicated advisory metadata;
+//! on the 5-call set that measures 21,670 chars (~45% smaller). Outline
+//! signatures are not derivable from `symbolId` and are what an outline
+//! ("signatures only, no bodies") exists to deliver, so they stay even though
+//! the metadata-only projection was 19,354 chars (50.9% smaller).
 
 use serde_json::{json, Value};
 
@@ -131,21 +135,22 @@ fn batch_navigation_payloads_preserve_edits_and_stay_under_budget() {
         }
     }
 
-    // At least 50% smaller than the pre-compaction production batch set.
+    // Ceiling with headroom: outline signatures are retained (reviewer P2),
+    // which puts the 5-call set at ~45% smaller than the pre-compaction
+    // baseline. The metadata-only projection measured 19,354 chars (50.9%).
     assert!(
-        total_chars * 2 <= BENCHMARK_BATCH_BASELINE_CHARS,
+        total_chars <= 22_000,
         "batch set is {total_chars} chars ({} est tokens, per call {per_call_chars:?}); baseline is \
-         {BENCHMARK_BATCH_BASELINE_CHARS} chars, need <= {} for >=50% reduction",
+         {BENCHMARK_BATCH_BASELINE_CHARS} chars, need <= 22,000",
         est_tokens(total_chars),
-        BENCHMARK_BATCH_BASELINE_CHARS / 2
     );
     assert!(
-        est_tokens(total_chars) <= 4_900,
-        "batch set estimate {} tokens should stay under 4,900",
+        est_tokens(total_chars) <= 5_500,
+        "batch set estimate {} tokens should stay under 5,500",
         est_tokens(total_chars)
     );
     // Individual-call regression ceilings (measured with headroom).
-    let caps = [900usize, 6_500, 7_500, 4_500, 1_100];
+    let caps = [900usize, 9_000, 7_800, 4_600, 1_100];
     for (idx, (chars, cap)) in per_call_chars.iter().zip(caps.iter()).enumerate() {
         assert!(
             chars <= cap,
@@ -182,10 +187,14 @@ fn assert_compact_outline(tmp: &TempDir, payload: &Value) {
             start >= 1 && start <= end && end <= line_count,
             "outline row {start}..={end} out of bounds for {path} ({line_count} lines): {row}"
         );
-        // Drop fields are deliberately absent.
+        // Drop fields are deliberately absent; `signature` is kept because it
+        // is not encoded in `symbolId` and is what an outline is for.
         assert!(row.get("kind").is_none(), "row kind: {row}");
         assert!(row.get("fqn").is_none(), "row fqn: {row}");
-        assert!(row.get("signature").is_none(), "row signature: {row}");
+        assert!(
+            row["signature"].is_string(),
+            "batch outline row lost signature: {row}"
+        );
     }
 }
 
@@ -196,8 +205,16 @@ fn assert_compact_symbol(tmp: &TempDir, payload: &Value) {
         "symbol _freshness: {payload}"
     );
     assert!(payload.get("_hints").is_none(), "symbol _hints: {payload}");
+    assert!(!payload["name"].as_str().unwrap_or("").is_empty());
+    assert!(
+        payload.get("file").is_none(),
+        "batch symbol file: {payload}"
+    );
     let symbol_id = payload["symbol_id"].as_str().expect("symbol_id");
-    let file = payload["file"].as_str().expect("file");
+    let file = symbol_id
+        .split("::")
+        .next()
+        .expect("file prefix in symbol_id");
     let start = payload["line_start"].as_u64().expect("line_start") as usize;
     let end = payload["line_end"].as_u64().expect("line_end") as usize;
     let source = payload["source"].as_str().expect("source");
@@ -215,19 +232,21 @@ fn assert_compact_symbol(tmp: &TempDir, payload: &Value) {
         expected.trim(),
         "source slice must match file lines for {symbol_id}"
     );
-    // Compact projection keeps only identity/file/range/source (+ flags).
+    // Compact projection keeps only identity/name/range/source (+ flags);
+    // `file` is the prefix of `symbol_id`.
     for key in payload.as_object().unwrap().keys() {
         assert!(
             matches!(
                 key.as_str(),
                 "symbol_id"
-                    | "file"
+                    | "name"
                     | "line_start"
                     | "line_end"
                     | "source"
                     | "truncated"
                     | "git_mismatch"
                     | "_warnings"
+                    | "stale_on_branch"
             ),
             "unexpected key {key} in batch get_symbol: {payload}"
         );
