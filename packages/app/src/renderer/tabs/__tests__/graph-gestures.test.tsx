@@ -3,6 +3,7 @@ import React from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { GraphExplorerGPU, DEFAULT_GRAPH_GPU_SETTINGS } from '../GraphExplorerGPU';
+import { TabActiveContext } from '../../hooks/useDocumentVisible';
 
 const mock = vi.hoisted(() => ({
   graph: null as any,
@@ -297,4 +298,50 @@ it('keeps labels off while the hover card remains useful', async () => {
   frame();
   expect(screen.getByRole('tooltip').textContent).toContain('app/CryptoCurrency.php');
   expect(labels()).toEqual([]);
+});
+
+it('schedules the label RAF loop only while the tab is on screen', async () => {
+  let view!: ReturnType<typeof render>;
+  await act(async () => {
+    view = render(
+      <TabActiveContext.Provider value={false}>
+        <GraphExplorerGPU
+          root="/project"
+          settings={{ ...DEFAULT_GRAPH_GPU_SETTINGS, showLabels: true }}
+          onSettingsChange={vi.fn()}
+        />
+      </TabActiveContext.Provider>,
+    );
+  });
+  // Drain the one-shot frames the load/fit path schedules; with the tab
+  // inactive the label loop must not leave a frame pending.
+  frame();
+  frame();
+  expect(frames.size).toBe(0);
+  view.unmount();
+
+  // Selecting the tab arms the loop again.
+  await act(async () => {
+    render(
+      <TabActiveContext.Provider value={true}>
+        <GraphExplorerGPU
+          root="/project"
+          settings={{ ...DEFAULT_GRAPH_GPU_SETTINGS, showLabels: true }}
+          onSettingsChange={vi.fn()}
+        />
+      </TabActiveContext.Provider>,
+    );
+  });
+  frame();
+  expect(frames.size).toBeGreaterThan(0);
+});
+
+it('caps the WebGL backbuffer pixel ratio on high-DPI displays', async () => {
+  Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: 3 });
+  try {
+    await mount();
+    expect(mock.config.pixelRatio).toBe(1.5);
+  } finally {
+    Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: 1 });
+  }
 });

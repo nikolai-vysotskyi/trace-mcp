@@ -14,6 +14,7 @@ import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useDaemon } from '../hooks/useDaemon.js';
+import { TabActiveContext } from '../hooks/useDocumentVisible.js';
 
 /** Live EventSources, the way the browser's socket pool sees them. */
 let open = 0;
@@ -80,6 +81,31 @@ describe('daemon SSE sockets', () => {
 
     for (const h of back) h.unmount();
     front.unmount();
+    expect(open).toBe(0);
+  });
+
+  it('an inactive tab in a visible window holds no stream', async () => {
+    // Tabs are renderer state in one BrowserWindow (TRA-699): the inactive
+    // one is display:none, so document.visibilityState still reads 'visible'
+    // for it. The tab-active context is what keeps its socket closed.
+    const inactive = renderHook(() => useDaemon(), {
+      wrapper: ({ children }) => (
+        <TabActiveContext.Provider value={false}>{children}</TabActiveContext.Provider>
+      ),
+    });
+    await act(async () => {});
+    expect(open).toBe(0);
+
+    const active = renderHook(() => useDaemon(), {
+      wrapper: ({ children }) => (
+        <TabActiveContext.Provider value={true}>{children}</TabActiveContext.Provider>
+      ),
+    });
+    await act(async () => {});
+    expect(open).toBe(1);
+
+    inactive.unmount();
+    active.unmount();
     expect(open).toBe(0);
   });
 

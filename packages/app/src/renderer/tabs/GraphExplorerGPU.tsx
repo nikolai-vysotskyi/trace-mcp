@@ -19,6 +19,7 @@ import { t } from '../i18n';
 import { formatNumber } from '../i18n/format';
 import { FloatingLayer } from '../lattice/FloatingLayer';
 import { daemonFetchProject } from '../daemon-fetch';
+import { useDocumentVisible } from '../hooks/useDocumentVisible';
 import { Icon } from '../lattice/icons';
 import { useUsefulPaint } from '../perf';
 import {
@@ -52,6 +53,17 @@ const BASE = 'http://127.0.0.1:3741';
 // ponytail: cast rather than pulling `vite/client` into tsconfig's `types` —
 // this is the only import.meta.env read in the renderer.
 const DEV_TOOLS = (import.meta as { env?: { DEV?: boolean } }).env?.DEV === true;
+
+/* Upper bound on the WebGL backbuffer scale. cosmos.gl defaults `pixelRatio`
+   to `window.devicePixelRatio` (2 on Retina), so every framebuffer it allocates
+   — the canvas plus picking and readback targets — is 4x the CSS area. On a
+   full-window graph that is the bulk of the GPU helper's resident memory. 1.5
+   is still crisp for dots and lines and cuts the backbuffer footprint ~44%. */
+const MAX_PIXEL_RATIO = 1.5;
+
+/** Link budget pushed to cosmos.gl. Every drawn link gets geometry/status
+    buffers in the GPU process, so this is the other half of graph memory. */
+const EDGE_BUDGET = 12_000;
 
 /** Most "Highlight group" entries the overflow menu lists before it would run
     taller than the window. */
@@ -1039,6 +1051,14 @@ export const GraphExplorerGPU = forwardRef<GraphExplorerGPUHandle, Props>(functi
   const filterActive = filter.exclude !== EMPTY_FILTER_VALUE.exclude || filter.depth !== 1;
   const [live, setLive] = useState(true); // Live = simulation running + breathing
   const [simRunning, setSimRunning] = useState(true); // polled from cosmos.gl
+  // On screen = window document visible AND this tab selected AND the pane
+  // intersecting. Tabs are display:none siblings in one window, so
+  // document.visibilityState alone still reads 'visible' for the hidden ones.
+  const docVisible = useDocumentVisible();
+  // Mirrored by the IntersectionObserver below: false while the pane is off
+  // screen even when the window is visible (a hidden sub-view, a collapsed
+  // container).
+  const [paneVisible, setPaneVisible] = useState(true);
   // Synchronous mirror of `live` — onSimulationTick (fired from cosmos.gl's
   // RAF loop) reads this to decide whether to seamlessly re-heat alpha when
   // it decays; skipped when the user has paused via the Live toggle.
@@ -1733,7 +1753,7 @@ export const GraphExplorerGPU = forwardRef<GraphExplorerGPUHandle, Props>(functi
     const container = containerRef.current;
     if (!canvas || !container) return;
     const resize = () => {
-      const dpr = window.devicePixelRatio || 1;
+      const dpr = Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO);
       const w = container.clientWidth;
       const h = container.clientHeight;
       canvas.width = w * dpr;
@@ -1752,15 +1772,23 @@ export const GraphExplorerGPU = forwardRef<GraphExplorerGPUHandle, Props>(functi
   // Keep labels updated via RAF loop, throttled to ~30fps. Labels don't need
   // to track the solver at 60fps — the eye can't tell, and halving the rate
   // frees GPU→CPU buffer reads + DOM transform writes on large graphs.
+  //
+  // The loop only exists while the pane is actually on screen: when the tab
+  // is inactive or the window is hidden it is torn down entirely instead of
+  // ticking and skipping work, so an offscreen graph costs zero RAF wakeups.
+  // While the solver is stopped nothing moves on its own, so the loop drops
+  // to 4fps — hover, selection and camera changes still land within ~250ms,
+  // and an idle graph stops waking the renderer 30 times a second.
   useEffect(() => {
+    if (!docVisible || !paneVisible) return;
     let running = true;
     let lastTs = 0;
-    const MIN_INTERVAL = 33; // ~30fps
+    const RUNNING_INTERVAL = 33; // ~30fps while the solver runs
+    const IDLE_INTERVAL = 250; // solver stopped — only user-driven changes
     const tick = (ts: number) => {
       if (!running) return;
-      // Skip updates when offscreen — RAF still fires in Electron but
-      // there's nothing to draw. Saves position reads + DOM writes entirely.
-      if (!offscreenPausedRef.current && ts - lastTs >= MIN_INTERVAL) {
+      const interval = graphRef.current?.isSimulationRunning ? RUNNING_INTERVAL : IDLE_INTERVAL;
+      if (ts - lastTs >= interval) {
         updateLabels();
         lastTs = ts;
       }
@@ -1771,7 +1799,16 @@ export const GraphExplorerGPU = forwardRef<GraphExplorerGPUHandle, Props>(functi
       running = false;
       if (rafLabelRef.current != null) cancelAnimationFrame(rafLabelRef.current);
     };
-  }, [updateLabels]);
+  }, [updateLabels, docVisible, paneVisible]);
+
+  // User-driven label changes (hover, selection, labels toggle) repaint right
+  // away. While the solver runs the RAF loop would pick them up within a
+  // frame anyway; while it is stopped the loop is throttled to 4fps, and this
+  // keeps hover/selection from waiting on that timer.
+  useEffect(() => {
+    if (!docVisible || !paneVisible) return;
+    updateLabels();
+  }, [updateLabels, docVisible, paneVisible]);
 
   // Immediate cleanup when the Labels toggle turns off — don't wait for the
   // next RAF tick (up to ~33ms delay). Wipes every label div in the overlay.
@@ -1933,6 +1970,7 @@ export const GraphExplorerGPU = forwardRef<GraphExplorerGPUHandle, Props>(functi
       if (!graph) {
         graph = new Graph(container, {
           backgroundColor: themeSpec.background,
+          pixelRatio: Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO),
           pointDefaultColor: themeSpec.pointDefaultColor,
           linkDefaultColor: themeSpec.linkColor,
           hoveredLinkColor: themeSpec.hoveredLink,
@@ -2316,7 +2354,6 @@ export const GraphExplorerGPU = forwardRef<GraphExplorerGPUHandle, Props>(functi
       // Edge processing: dedup + top-K sort. On big graphs this can freeze
       // the main thread for 100–300ms, so delegate to a Worker. Small graphs
       // stay synchronous — worker hop isn't worth the latency below ~3k nodes.
-      const EDGE_BUDGET = 20000;
       const token = ++renderTokenRef.current;
 
       const finalize = (links: Float32Array) => {
@@ -2902,15 +2939,27 @@ export const GraphExplorerGPU = forwardRef<GraphExplorerGPUHandle, Props>(functi
     if (!container) return;
 
     const applyVisibility = (visible: boolean) => {
+      // Drives the label RAF effect (torn down while off screen) as well as
+      // the solver pause below.
+      setPaneVisible(visible);
       const g = graphRef.current;
-      if (!g) return;
       if (!visible && !offscreenPausedRef.current) {
-        g.pause();
         offscreenPausedRef.current = true;
+        try {
+          g?.pause();
+        } catch {
+          /* graph destroyed mid-call */
+        }
       } else if (visible && offscreenPausedRef.current) {
-        // Only resume if the user hasn't manually paused via Live toggle
-        if (live) g.unpause();
         offscreenPausedRef.current = false;
+        // Only resume if the user hasn't manually paused via Live toggle
+        if (g && live) {
+          try {
+            g.unpause();
+          } catch {
+            /* graph destroyed mid-call */
+          }
+        }
       }
     };
 
@@ -3041,6 +3090,16 @@ export const GraphExplorerGPU = forwardRef<GraphExplorerGPUHandle, Props>(functi
         workerRef.current.terminate();
         workerRef.current = null;
       }
+      // Drop the renderer-side copies of the payload and per-node/per-link
+      // buffers. A project tab can stay mounted for the whole session; keeping
+      // these alive after the canvas is gone pins megabytes of JS heap for a
+      // graph nobody is looking at. The refs are re-filled by renderGraph on
+      // the next remount.
+      payloadRef.current = null;
+      nodesRef.current = [];
+      origColorsRef.current = null;
+      linkPairsRef.current = null;
+      defaultLinkColorsRef.current = null;
     };
   }, []);
 

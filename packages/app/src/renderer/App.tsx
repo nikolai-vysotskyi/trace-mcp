@@ -7,6 +7,7 @@ import { QuickOpen, type QuickOpenItem } from './components/QuickOpen';
 import { SidebarRow } from './components/SidebarRow';
 import { type TabInfo, WindowTabBar } from './components/WindowTabBar';
 import { DAEMON_FETCH_TIMEOUT_MS } from './hooks/useDaemon';
+import { TabActiveContext } from './hooks/useDocumentVisible';
 import { t } from './i18n';
 import { formatNumber } from './i18n/format';
 import { fileKind, FileTypeGlyph, Icon } from './lattice/icons';
@@ -1312,8 +1313,9 @@ function AppTabView({
   const toggleLivesInSidebar = !sidebarCollapsed && hasInsetTitleBar();
 
   return (
-    <div style={{ display: isActive ? 'contents' : 'none' }}>
-      {showOnboarding && <GuardOnboarding onClose={() => setShowOnboarding(false)} />}
+    <TabActiveContext.Provider value={isActive}>
+      <div style={{ display: isActive ? 'contents' : 'none' }}>
+        {showOnboarding && <GuardOnboarding onClose={() => setShowOnboarding(false)} />}
       {quickOpen && <QuickOpen items={quickOpenItems()} onClose={() => setQuickOpen(false)} />}
 
       <div className={`ws-shell${sidebarCollapsed ? ' is-collapsed' : ''}`}>
@@ -1472,5 +1474,6 @@ function AppTabView({
         </main>
       </div>
     </div>
+    </TabActiveContext.Provider>
   );
 }

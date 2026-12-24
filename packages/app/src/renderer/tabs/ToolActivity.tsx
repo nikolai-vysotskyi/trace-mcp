@@ -30,6 +30,7 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useDocumentVisible } from '../hooks/useDocumentVisible';
+import { useSharedTick } from '../hooks/useSharedTick';
 import { t } from '../i18n';
 import { formatDate, formatNumber, relativeTime } from '../i18n/format';
 import { daemonFetch } from '../daemon-fetch';
@@ -462,6 +463,7 @@ function EntryRow({
   onToggleExpand,
   entryIdx,
   onOpenFileInGraph,
+  visible = true,
 }: {
   entry: JournalEntry;
   query?: string;
@@ -471,18 +473,18 @@ function EntryRow({
   onToggleExpand?: () => void;
   entryIdx?: number;
   onOpenFileInGraph?: (filePath: string) => void;
+  /** False while the activity surface is off screen — stops the shared tick. */
+  visible?: boolean;
 }) {
   const { t } = useTranslation('activity');
-  const [, setTick] = useState(0);
   // Set when the user clicks a file-path in params_summary; cleared after 1.5s.
   // Lives per-row so multiple rows can show "Copied" independently.
   const [recentlyCopied, setRecentlyCopied] = useState<string | null>(null);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // Re-render every 10s so relative timestamps update
-  useEffect(() => {
-    const id = setInterval(() => setTick((t) => t + 1), 10_000);
-    return () => clearInterval(id);
-  }, []);
+  // Re-render every 10s so relative timestamps update. One shared timer for
+  // every row (see useSharedTick), not one interval per row, and it stops
+  // while the surface is off screen.
+  useSharedTick(10_000, visible);
 
   // Clean up the "Copied" fade timer if the row unmounts mid-flight.
   useEffect(() => {
@@ -1703,6 +1705,10 @@ export function ToolActivity({
   onOpenFileInGraph?: (filePath: string) => void;
 }) {
   const { t } = useTranslation('activity');
+  // True only while this tab is selected AND the window is visible. Gates the
+  // SSE stream and the stats poll — an inactive Activity tab used to keep both
+  // alive for every open project.
+  const visible = useDocumentVisible();
   const [entries, setEntries] = useState<JournalEntry[]>([]);
   // Multi-select tool filter — empty set means "no tool restriction".
   const [toolFilter, setToolFilter] = useState<Set<string>>(() => loadToolFilter(root));
@@ -1822,10 +1828,11 @@ export function ToolActivity({
   }, [root, windowMs]);
 
   useEffect(() => {
+    if (!visible) return;
     fetchStats();
     const id = setInterval(fetchStats, STATS_INTERVAL_MS);
     return () => clearInterval(id);
-  }, [fetchStats]);
+  }, [fetchStats, visible]);
 
   // Persist window selection
   const handleWindowChange = useCallback((ms: number) => {
@@ -1948,11 +1955,10 @@ export function ToolActivity({
 
   // ── SSE subscription ─────────────────────────────────────────────────
 
-  /* Held only while this window is on screen — the same rule as useDaemon, and
+  /* Held only while this tab is on screen — the same rule as useDaemon, and
      for the same reason: one permanently-open socket per tab exhausts
      Chromium's six-per-host budget and starves every other daemon call
      (TRA-526). `fetchHistory` above already refills the feed on remount. */
-  const visible = useDocumentVisible();
   useEffect(() => {
     if (!visible) return;
     let es: EventSource | null = null;
@@ -2608,6 +2614,7 @@ export function ToolActivity({
                           toggleExpandKey(key);
                         }}
                         onOpenFileInGraph={onOpenFileInGraph}
+                        visible={visible}
                       />
                     );
                   })}
@@ -2630,6 +2637,7 @@ export function ToolActivity({
                   toggleExpandKey(key);
                 }}
                 onOpenFileInGraph={onOpenFileInGraph}
+                visible={visible}
               />
             );
           })

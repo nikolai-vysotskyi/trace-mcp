@@ -21,6 +21,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BASE, DAEMON_FETCH_TIMEOUT_MS, daemonFetch } from '../daemon-fetch';
 import { loadSnapshot, saveSnapshot } from '../snapshot';
 import { useDaemon } from '../hooks/useDaemon';
+import { useDocumentVisible } from '../hooks/useDocumentVisible';
 import { t } from '../i18n';
 import {
   type ProjectHealthMetrics,
@@ -268,6 +269,8 @@ export async function fetchMetricsOnce(setters: MetricsSetters): Promise<boolean
 
 export function useWorkspaceProjects(): UseWorkspaceProjectsResult {
   const daemon = useDaemon();
+  // Dashboard timers only run while the Workspace tab is on screen.
+  const visible = useDocumentVisible();
 
   // Open on the last snapshot rather than on nothing: a launch against a
   // daemon that is mid-index used to spend its first eight seconds showing
@@ -317,19 +320,28 @@ export function useWorkspaceProjects(): UseWorkspaceProjectsResult {
 
   useEffect(() => {
     void fetchMetrics();
-    resetTimer();
     return () => {
       if (intervalRef.current != null) clearInterval(intervalRef.current);
       if (debounceRef.current != null) clearTimeout(debounceRef.current);
     };
-  }, [fetchMetrics, resetTimer]);
+  }, [fetchMetrics]);
 
-  // Fast re-poll while the background metrics pass is still running.
+  // 5-minute fallback refresh, armed only while the tab is on screen.
   useEffect(() => {
-    if (!computing) return;
+    if (!visible) return;
+    resetTimer();
+    return () => {
+      if (intervalRef.current != null) clearInterval(intervalRef.current);
+    };
+  }, [visible, resetTimer]);
+
+  // Fast re-poll while the background metrics pass is still running. Same
+  // visibility gate as the fallback timer: a hidden dashboard polls nothing.
+  useEffect(() => {
+    if (!computing || !visible) return;
     const id = setTimeout(() => void fetchMetrics(), COMPUTING_POLL_INTERVAL_MS);
     return () => clearTimeout(id);
-  }, [computing, pollTick, fetchMetrics]);
+  }, [computing, visible, pollTick, fetchMetrics]);
 
   // Reactive invalidation: when any daemon project completes a pipeline,
   // schedule a debounced metrics refetch.
