@@ -522,9 +522,11 @@ fn safe_tmp_write(dir: &Path, path: &Path, content: &[u8]) -> std::io::Result<()
             .unwrap_or("sentinel")
     ));
     {
+        // Advisory heartbeat files: mirror TS `writeTmpFileSync`, which does
+        // not fsync. `rename` still publishes atomically; skipping `sync_all`
+        // avoids four disk syncs per resident project every idle interval.
         let mut file = fs::File::create(&tmp)?;
         file.write_all(content)?;
-        file.sync_all().ok();
     }
     match fs::rename(&tmp, path) {
         Ok(()) => Ok(()),
