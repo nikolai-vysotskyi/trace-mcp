@@ -446,7 +446,7 @@ fn pack_max_attempts(pack: &Value, config: &VerifyConfig) -> i64 {
 }
 
 fn pack_attempt_key(pack: &Value) -> String {
-    for key in ["attempts", "attemptCount", "attempt_count"] {
+    for key in ["attempts", "attemptCount", "attempt_count", "attempt"] {
         if pack.get(key).and_then(Value::as_i64).is_some() {
             return key.to_string();
         }
@@ -455,7 +455,7 @@ fn pack_attempt_key(pack: &Value) -> String {
 }
 
 fn pack_attempts(pack: &Value) -> i64 {
-    for key in ["attempts", "attemptCount", "attempt_count"] {
+    for key in ["attempts", "attemptCount", "attempt_count", "attempt"] {
         if let Some(value) = pack.get(key).and_then(Value::as_i64) {
             return value.max(0);
         }
@@ -491,7 +491,7 @@ fn normalize_rel_path(raw: &str) -> Option<String> {
 
 fn pack_allowed_paths(pack: &Value) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
-    for key in ["allowedPaths", "allowed_paths"] {
+    for key in ["allowedPaths", "allowed_paths", "allowed", "paths"] {
         if let Some(items) = pack.get(key).and_then(Value::as_array) {
             for item in items {
                 if let Some(path) = item.as_str() {
@@ -718,10 +718,9 @@ fn copy_dir_contents(src: &Path, dst: &Path) -> io::Result<()> {
         let file_type = entry.file_type()?;
         let name = entry.file_name();
         let name_text = name.to_string_lossy();
-        if !file_type.is_file()
-            && COPY_EXCLUDES
-                .iter()
-                .any(|excluded| *excluded == name_text.as_ref())
+        if COPY_EXCLUDES
+            .iter()
+            .any(|excluded| *excluded == name_text.as_ref())
         {
             continue;
         }

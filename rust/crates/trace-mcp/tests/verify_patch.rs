@@ -578,6 +578,37 @@ fn verify_patch_isolates_excluded_dirs_and_symlinks_top_level_node_modules() {
 }
 
 #[test]
+fn verify_patch_excludes_worktree_git_pointer_file() {
+    let ctx = setup("git-file");
+    write_file(&ctx.repo, "app.js", "v1\n");
+    // Linked worktrees store `.git` as a file pointing at the main gitdir.
+    write_file(&ctx.repo, ".git", "gitdir: /tmp/unused-gitdir\n");
+    let id = "aaaa000000000008";
+    write_pack(
+        &ctx,
+        id,
+        vec![existing_entry("app.js", "v1\n")],
+        json!([{
+            "name": "no-git-file",
+            "command": "[ ! -e .git ]",
+            "timeoutMs": 5000
+        }]),
+        Some(3),
+    );
+    let response = call_verify(
+        &ctx,
+        json!({
+            "pack_id": id,
+            "patch": { "files": { "app.js": "v2\n" } },
+            "apply_on_pass": false
+        }),
+    );
+    assert_eq!(response["ok"], true, "{response}");
+    assert_eq!(response["checks"][0]["ok"], true);
+    assert!(ctx.repo.join(".git").is_file());
+}
+
+#[test]
 fn verify_patch_tool_is_in_minimal_and_standard_as_writing_tool() {
     let ctx = setup("metadata");
     let minimal = presets::preset_members("minimal").unwrap();
