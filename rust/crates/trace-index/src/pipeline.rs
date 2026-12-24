@@ -1575,10 +1575,9 @@ fn finish_edges(
         return Ok(());
     }
     check_cancel(cancel, root)?;
-    let resolve = resolve_edges_with_threads_cancel(store, &pending, root, threads, cancel)?;
+    let (resolve, resolved_paths) = resolve_edges_owned(store, pending, root, threads, cancel)?;
     // Only clear the per-file pending-resolution marker after the edge
     // transaction succeeded, so an interrupted run is retried next time.
-    let resolved_paths: Vec<String> = pending.iter().map(|p| p.path.clone()).collect();
     store.clear_edge_resolution_markers(&resolved_paths)?;
     report.edges_calls = resolve.calls_attempted;
     report.edges_imports = resolve.imports_attempted;
@@ -1800,12 +1799,40 @@ const PARALLEL_RESOLVE_MIN_WORK: usize = 128;
 /// per table, which is cheaper for cold/full indexes than many `IN` probes.
 const SCOPED_LOOKUP_MAX_PENDING: usize = LOOKUP_CHUNK;
 
+/// Files consumed per resolve/insert chunk on the owned production path.
+/// Bounds live symbol snapshots, pending edges and endpoint node maps so peak
+/// memory stays flat while the pending batch is drained in input order.
+const RESOLVE_CHUNK_FILES: usize = 1000;
+
 #[cfg(test)]
 thread_local! {
     pub(crate) static FULL_FILE_ENTRY_LOADS: std::cell::Cell<usize> =
         const { std::cell::Cell::new(0) };
     pub(crate) static FULL_SYMBOL_ENTRY_LOADS: std::cell::Cell<usize> =
         const { std::cell::Cell::new(0) };
+    pub(crate) static RESOLVE_CHUNK_FILES_OVERRIDE: std::cell::Cell<Option<usize>> =
+        const { std::cell::Cell::new(None) };
+    /// `(max chunk files seen, chunk count)` recorded on the owned path.
+    pub(crate) static RESOLVE_CHUNK_STATS: std::cell::Cell<(usize, usize)> =
+        const { std::cell::Cell::new((0, 0)) };
+}
+
+fn resolve_chunk_file_limit() -> usize {
+    #[cfg(test)]
+    if let Some(limit) = RESOLVE_CHUNK_FILES_OVERRIDE.with(std::cell::Cell::get) {
+        return limit.max(1);
+    }
+    RESOLVE_CHUNK_FILES
+}
+
+fn record_resolve_chunk(chunk_len: usize) {
+    #[cfg(test)]
+    {
+        let (max, count) = RESOLVE_CHUNK_STATS.with(std::cell::Cell::get);
+        RESOLVE_CHUNK_STATS.with(|stats| stats.set((max.max(chunk_len), count + 1)));
+    }
+    #[cfg(not(test))]
+    let _ = chunk_len;
 }
 
 fn load_symbol_entries(
@@ -1990,37 +2017,41 @@ struct IntegrationKeys<'a> {
     file_paths: HashSet<&'a str>,
 }
 
-fn collect_integration_keys(pending: &[PendingFile]) -> IntegrationKeys<'_> {
+fn collect_integration_keys_from<'a>(
+    outputs: impl Iterator<Item = &'a IntegrationOutput>,
+) -> IntegrationKeys<'a> {
     let mut keys = IntegrationKeys::default();
-    for file in pending {
-        for output in &file.integrations {
-            for edge in &output.edges {
-                for endpoint in [&edge.source, &edge.target] {
-                    match endpoint {
-                        Endpoint::SymbolFqn(fqn) => {
-                            keys.fqns.insert(fqn.as_str());
-                        }
-                        Endpoint::SymbolName { name, .. } => {
-                            keys.names.insert(name.as_str());
-                        }
-                        Endpoint::ComponentName(tag) => {
-                            keys.component_tags.insert(tag.as_str());
-                        }
-                        Endpoint::FilePath(path) => {
+    for output in outputs {
+        for edge in &output.edges {
+            for endpoint in [&edge.source, &edge.target] {
+                match endpoint {
+                    Endpoint::SymbolFqn(fqn) => {
+                        keys.fqns.insert(fqn.as_str());
+                    }
+                    Endpoint::SymbolName { name, .. } => {
+                        keys.names.insert(name.as_str());
+                    }
+                    Endpoint::ComponentName(tag) => {
+                        keys.component_tags.insert(tag.as_str());
+                    }
+                    Endpoint::FilePath(path) => {
+                        keys.file_paths.insert(path.as_str());
+                    }
+                    Endpoint::FileCandidates(paths) => {
+                        for path in paths {
                             keys.file_paths.insert(path.as_str());
                         }
-                        Endpoint::FileCandidates(paths) => {
-                            for path in paths {
-                                keys.file_paths.insert(path.as_str());
-                            }
-                        }
-                        Endpoint::CurrentFile => {}
                     }
+                    Endpoint::CurrentFile => {}
                 }
             }
         }
     }
     keys
+}
+
+fn collect_integration_keys(pending: &[PendingFile]) -> IntegrationKeys<'_> {
+    collect_integration_keys_from(pending.iter().flat_map(|file| file.integrations.iter()))
 }
 
 /// Compact dedupe for integration edges: interns source/target `NodeRef`s and
@@ -2576,6 +2607,563 @@ where
         store.invalidate_pagerank_cache();
     }
     Ok(inserted)
+}
+
+fn resolve_pending_file_edges<'a>(
+    file: &'a PendingFile,
+    symbol_entries: &'a [SymbolEntry],
+    name_index: &HashMap<&str, usize>,
+    buckets: &[Vec<usize>],
+    resolver_context: Option<&resolvers::ResolverContext<'_>>,
+) -> FileResolved<'a> {
+    FileResolved {
+        calls: resolve_calls_for_file(file, symbol_entries, name_index, buckets),
+        imports: resolver_context
+            .map_or_else(Vec::new, |context| resolve_imports_for_file(file, context)),
+    }
+}
+
+/// Existing `files.id` rows for `paths` using chunked unique-index probes.
+fn query_file_ids(conn: &rusqlite::Connection, paths: &[&str]) -> Result<HashSet<i64>> {
+    let mut out = HashSet::new();
+    for chunk in paths.chunks(LOOKUP_CHUNK) {
+        let placeholders = vec!["?"; chunk.len()].join(",");
+        let sql = format!("SELECT id FROM files WHERE path IN ({placeholders})");
+        let mut stmt = conn.prepare_cached(&sql).map_err(TraceError::db)?;
+        let rows = stmt
+            .query_map(rusqlite::params_from_iter(chunk.iter().copied()), |row| {
+                row.get::<_, i64>(0)
+            })
+            .map_err(TraceError::db)?;
+        for row in rows {
+            out.insert(row.map_err(TraceError::db)?);
+        }
+    }
+    Ok(out)
+}
+
+/// File ids and current framework roles for one pending chunk (no node join:
+/// edge endpoints resolve their nodes separately via [`load_edge_endpoint_nodes`]).
+fn load_file_roles(conn: &rusqlite::Connection, paths: &[&str]) -> Result<Vec<FileEntry>> {
+    let mut out = Vec::new();
+    for chunk in paths.chunks(LOOKUP_CHUNK) {
+        let placeholders = vec!["?"; chunk.len()].join(",");
+        let sql = format!(
+            "SELECT f.id, f.path, f.framework_role FROM files f WHERE f.path IN ({placeholders})"
+        );
+        let mut stmt = conn.prepare_cached(&sql).map_err(TraceError::db)?;
+        let rows = stmt
+            .query_map(rusqlite::params_from_iter(chunk.iter().copied()), |row| {
+                Ok(FileEntry {
+                    id: row.get(0)?,
+                    path: row.get(1)?,
+                    framework_role: row.get(2)?,
+                    node_id: None,
+                })
+            })
+            .map_err(TraceError::db)?;
+        for row in rows {
+            out.push(row.map_err(TraceError::db)?);
+        }
+    }
+    Ok(out)
+}
+
+/// Scoped symbol lookup for one pending chunk: load only symbols whose name
+/// is a callee of a call in this chunk. `node_id` stays `None`; endpoint node
+/// ids are batch-loaded once the chunk's edge list is final.
+fn load_symbol_names_scoped(
+    conn: &rusqlite::Connection,
+    pending: &[PendingFile],
+) -> Result<Vec<SymbolEntry>> {
+    let mut names: HashSet<&str> = HashSet::new();
+    for file in pending {
+        for call in &file.calls {
+            let Some(caller_idx) = call.caller_index else {
+                continue;
+            };
+            if file.symbols.get(caller_idx).is_none() {
+                continue;
+            }
+            names.insert(call.callee.as_str());
+        }
+    }
+    if names.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut name_vec: Vec<&str> = names.into_iter().collect();
+    name_vec.sort_unstable();
+    let mut out = Vec::new();
+    for chunk in name_vec.chunks(LOOKUP_CHUNK) {
+        let placeholders = vec!["?"; chunk.len()].join(",");
+        let sql =
+            format!("SELECT s.symbol_id, s.name FROM symbols s WHERE s.name IN ({placeholders})");
+        let mut stmt = conn.prepare_cached(&sql).map_err(TraceError::db)?;
+        let rows = stmt
+            .query_map(rusqlite::params_from_iter(chunk.iter().copied()), |row| {
+                Ok(SymbolEntry {
+                    symbol_id: row.get(0)?,
+                    name: row.get(1)?,
+                    node_id: None,
+                })
+            })
+            .map_err(TraceError::db)?;
+        for row in rows {
+            out.push(row.map_err(TraceError::db)?);
+        }
+    }
+    Ok(out)
+}
+
+/// Graph node ids for every `NodeRef` endpoint referenced by `edges`, loaded
+/// in bounded batch queries. Missing rows are absent from the maps so
+/// [`insert_edges_batched`] preserves its per-edge error/node-create fallback.
+struct EdgeNodeSnapshot<'a> {
+    symbols: HashMap<&'a str, Option<i64>>,
+    files: HashMap<&'a str, Option<i64>>,
+}
+
+fn load_edge_endpoint_nodes<'a>(
+    conn: &rusqlite::Connection,
+    edges: &'a [EdgeSpec],
+) -> Result<EdgeNodeSnapshot<'a>> {
+    let mut symbol_ids: HashSet<&'a str> = HashSet::new();
+    let mut file_paths: HashSet<&'a str> = HashSet::new();
+    for edge in edges {
+        for node in [&edge.source, &edge.target] {
+            match node {
+                NodeRef::Symbol(id) => {
+                    symbol_ids.insert(id.as_str());
+                }
+                NodeRef::File(path) => {
+                    file_paths.insert(path.as_str());
+                }
+            }
+        }
+    }
+    let mut symbols: HashMap<&'a str, Option<i64>> = HashMap::with_capacity(symbol_ids.len());
+    if !symbol_ids.is_empty() {
+        let mut sorted: Vec<&str> = symbol_ids.iter().copied().collect();
+        sorted.sort_unstable();
+        for chunk in sorted.chunks(LOOKUP_CHUNK) {
+            let placeholders = vec!["?"; chunk.len()].join(",");
+            let sql = format!(
+                "SELECT s.symbol_id, n.id FROM symbols s \
+                 LEFT JOIN nodes n ON n.node_type = 'symbol' AND n.ref_id = s.id \
+                 WHERE s.symbol_id IN ({placeholders})"
+            );
+            let mut stmt = conn.prepare_cached(&sql).map_err(TraceError::db)?;
+            let rows = stmt
+                .query_map(rusqlite::params_from_iter(chunk.iter().copied()), |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, Option<i64>>(1)?))
+                })
+                .map_err(TraceError::db)?;
+            for row in rows {
+                let (symbol_id, node_id) = row.map_err(TraceError::db)?;
+                if let Some(key) = symbol_ids.get(symbol_id.as_str()) {
+                    symbols.insert(*key, node_id);
+                }
+            }
+        }
+    }
+    let mut files: HashMap<&'a str, Option<i64>> = HashMap::with_capacity(file_paths.len());
+    if !file_paths.is_empty() {
+        let mut sorted: Vec<&str> = file_paths.iter().copied().collect();
+        sorted.sort_unstable();
+        for chunk in sorted.chunks(LOOKUP_CHUNK) {
+            let placeholders = vec!["?"; chunk.len()].join(",");
+            let sql = format!(
+                "SELECT f.path, n.id FROM files f \
+                 LEFT JOIN nodes n ON n.node_type = 'file' AND n.ref_id = f.id \
+                 WHERE f.path IN ({placeholders})"
+            );
+            let mut stmt = conn.prepare_cached(&sql).map_err(TraceError::db)?;
+            let rows = stmt
+                .query_map(rusqlite::params_from_iter(chunk.iter().copied()), |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, Option<i64>>(1)?))
+                })
+                .map_err(TraceError::db)?;
+            for row in rows {
+                let (path, node_id) = row.map_err(TraceError::db)?;
+                if let Some(key) = file_paths.get(path.as_str()) {
+                    files.insert(*key, node_id);
+                }
+            }
+        }
+    }
+    Ok(EdgeNodeSnapshot { symbols, files })
+}
+
+fn insert_resolved_edges(
+    store: &Store,
+    conn: &rusqlite::Connection,
+    edges: &[EdgeSpec],
+) -> Result<usize> {
+    if edges.is_empty() {
+        return Ok(0);
+    }
+    let snapshot = load_edge_endpoint_nodes(conn, edges)?;
+    insert_edges_batched(
+        store,
+        edges,
+        |id| snapshot.symbols.get(id).copied().flatten(),
+        |path| snapshot.files.get(path).copied().flatten(),
+    )
+}
+
+/// Consuming chunked edge resolver used by the production pipeline.
+///
+/// Processes `pending` in input-order chunks: all entity/role mutations run
+/// first (matching the old global transaction order), then each chunk resolves
+/// only its own callee/import lookups, inserts its calls/imports edges, and
+/// drops the chunk. Integration edges are deferred and inserted last in pending
+/// order, so graph ids, edge order, dedupe and counters match the reference
+/// resolver exactly while peak memory no longer scales with the full batch.
+fn resolve_edges_owned(
+    store: &Store,
+    pending: Vec<PendingFile>,
+    root: &Path,
+    threads: usize,
+    cancel: Option<&CancelToken>,
+) -> Result<(ResolveOutcome, Vec<String>)> {
+    check_cancel(cancel, root)?;
+    if pending.is_empty() {
+        return Ok((ResolveOutcome::default(), Vec::new()));
+    }
+    let conn = store.connection();
+
+    let mut has_imports = false;
+    let mut has_integrations = false;
+    let mut has_integration_edges = false;
+    let mut unique_paths: Vec<&str> = Vec::with_capacity(pending.len());
+    let mut ambiguous_paths = false;
+    for file in &pending {
+        unique_paths.push(file.path.as_str());
+        if file.path.contains("::") {
+            ambiguous_paths = true;
+        }
+        has_imports |= !file.imports.is_empty();
+        has_integrations |= !file.integrations.is_empty();
+        has_integration_edges |= file
+            .integrations
+            .iter()
+            .any(|output| !output.edges.is_empty());
+    }
+    unique_paths.sort_unstable();
+    let mut write = 0usize;
+    let mut has_duplicate_paths = false;
+    for read in 0..unique_paths.len() {
+        if read > 0 && unique_paths[read] == unique_paths[read - 1] {
+            has_duplicate_paths = true;
+            continue;
+        }
+        unique_paths[write] = unique_paths[read];
+        write += 1;
+    }
+    unique_paths.truncate(write);
+
+    // Unique paths without `::` give every file a disjoint symbol_id prefix,
+    // so call/import dedupe keys cannot collide across chunks. Keep the global
+    // dedupe path for duplicate or ambiguous pending paths.
+    if has_duplicate_paths || ambiguous_paths {
+        let outcome = resolve_edges_with_threads_cancel(store, &pending, root, threads, cancel)?;
+        let resolved_paths = pending.into_iter().map(|file| file.path).collect();
+        return Ok((outcome, resolved_paths));
+    }
+
+    let resolver_configs = if has_imports {
+        Some(resolvers::load_project_resolvers(root))
+    } else {
+        None
+    };
+
+    // Existing entity rows for all pending files, loaded once per table (the
+    // entity tables lack a `file_id` index on most tables).
+    let pending_file_ids = query_file_ids(conn, &unique_paths)?;
+    let mut preloaded_entities = load_preloaded_entities(conn, &pending_file_ids)?;
+    drop(pending_file_ids);
+    let mut entity_files: HashSet<i64> = preloaded_entities.keys().copied().collect();
+
+    // Clear outgoing file-sourced edges and replace entities/roles for every
+    // pending file in one transaction (as the previous all-at-once pass did).
+    let chunk_limit = resolve_chunk_file_limit();
+    let mut cleared_outgoing_edges = 0usize;
+    store.with_transaction(|s| {
+        cleared_outgoing_edges = clear_pending_file_edges(s.connection(), &unique_paths)?;
+        for entity_chunk in pending.chunks(chunk_limit) {
+            check_cancel(cancel, root)?;
+            let chunk_paths: Vec<&str> =
+                entity_chunk.iter().map(|file| file.path.as_str()).collect();
+            let file_entries = load_file_roles(s.connection(), &chunk_paths)?;
+            let mut file_lookup: HashMap<&str, (i64, Option<&str>)> =
+                HashMap::with_capacity(file_entries.len());
+            for entry in &file_entries {
+                file_lookup.insert(
+                    entry.path.as_str(),
+                    (entry.id, entry.framework_role.as_deref()),
+                );
+            }
+            for file in entity_chunk {
+                if let Some(&(file_id, current_role)) = file_lookup.get(file.path.as_str()) {
+                    if entity_files.contains(&file_id) {
+                        if let Some(state) = preloaded_entities.remove(&file_id) {
+                            clear_preloaded_entities(s.connection(), file_id, &state)?;
+                        } else {
+                            persist::clear_integration_entities(s, file_id)?;
+                        }
+                    }
+                    if !file.integrations.is_empty() {
+                        let has_new_entities = file.integrations.iter().any(|output| {
+                            !output.routes.is_empty()
+                                || !output.components.is_empty()
+                                || !output.orm_models.is_empty()
+                                || !output.orm_associations.is_empty()
+                        });
+                        persist::persist_entities(s, file_id, &file.integrations)?;
+                        if has_new_entities {
+                            entity_files.insert(file_id);
+                        }
+                    }
+                    let role = file
+                        .integrations
+                        .iter()
+                        .find_map(|output| output.framework_role.as_deref());
+                    if role != current_role {
+                        persist::set_framework_role(s, file_id, role)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    })?;
+    if cleared_outgoing_edges > 0 {
+        store.invalidate_pagerank_cache();
+    }
+    drop(unique_paths);
+    drop(preloaded_entities);
+    drop(entity_files);
+
+    if has_integrations {
+        persist::link_orm_associations(store)?;
+    }
+
+    let mut calls_attempted = 0usize;
+    let mut imports_attempted = 0usize;
+    let mut integrations_attempted = 0usize;
+    let mut inserted = 0usize;
+    let mut resolved_paths: Vec<String> = Vec::with_capacity(pending.len());
+    let mut deferred_integrations: Vec<(String, Vec<IntegrationOutput>)> = Vec::new();
+
+    let mut pending_iter = pending.into_iter();
+    loop {
+        check_cancel(cancel, root)?;
+        let chunk: Vec<PendingFile> = pending_iter.by_ref().take(chunk_limit).collect();
+        if chunk.is_empty() {
+            break;
+        }
+        record_resolve_chunk(chunk.len());
+
+        let symbol_entries = load_symbol_names_scoped(conn, &chunk)?;
+        let mut name_index: HashMap<&str, usize> = HashMap::with_capacity(symbol_entries.len());
+        let mut buckets: Vec<Vec<usize>> = Vec::new();
+        let mut used_buckets = 0usize;
+        for (index, entry) in symbol_entries.iter().enumerate() {
+            match name_index.entry(entry.name.as_str()) {
+                std::collections::hash_map::Entry::Occupied(occupied) => {
+                    buckets[*occupied.get()].push(index);
+                }
+                std::collections::hash_map::Entry::Vacant(vacant) => {
+                    let slot = used_buckets;
+                    used_buckets += 1;
+                    if slot == buckets.len() {
+                        buckets.push(Vec::new());
+                    }
+                    buckets[slot].push(index);
+                    vacant.insert(slot);
+                }
+            }
+        }
+        for bucket in &mut buckets[..used_buckets] {
+            if bucket.len() > 1 {
+                bucket.sort_unstable_by(|a, b| {
+                    symbol_entries[*a]
+                        .symbol_id
+                        .cmp(&symbol_entries[*b].symbol_id)
+                });
+            }
+        }
+
+        // Chunk-local import file set: only candidate paths probed by this
+        // chunk's imports are queried, giving identical existence answers to
+        // the full indexed file set for every import in the chunk.
+        let chunk_has_imports = chunk.iter().any(|file| !file.imports.is_empty());
+        let chunk_file_set = if chunk_has_imports {
+            let mut candidate_paths: HashSet<String> = HashSet::new();
+            let mut go_dirs: HashSet<String> = HashSet::new();
+            if let Some((ts, php, go)) = resolver_configs.as_ref() {
+                for file in &chunk {
+                    if file.imports.is_empty() {
+                        continue;
+                    }
+                    let language = file.language.map(|language| language.as_str());
+                    for import in &file.imports {
+                        resolvers::collect_import_lookup(
+                            &file.path,
+                            language,
+                            &import.specifier,
+                            ts,
+                            php,
+                            go,
+                            &mut candidate_paths,
+                            &mut go_dirs,
+                        );
+                    }
+                }
+            }
+            let mut existing = query_existing_paths(conn, &candidate_paths)?;
+            existing.extend(query_go_package_paths(conn, &go_dirs)?);
+            Some(existing)
+        } else {
+            None
+        };
+        let resolver_context = match (&chunk_file_set, resolver_configs.as_ref()) {
+            (Some(files), Some((ts, php, go))) => {
+                Some(resolvers::ResolverContext::new(files, ts, php, go))
+            }
+            _ => None,
+        };
+
+        let work_items: usize = chunk
+            .iter()
+            .map(|file| file.calls.len() + file.imports.len())
+            .sum();
+        let parallel = threads > 1 && chunk.len() > 1 && work_items >= PARALLEL_RESOLVE_MIN_WORK;
+        let results: Vec<FileResolved<'_>> = if parallel {
+            let pool = shared_thread_pool(threads)?;
+            pool.install(|| {
+                chunk
+                    .iter()
+                    .map(|file| {
+                        resolve_pending_file_edges(
+                            file,
+                            &symbol_entries,
+                            &name_index,
+                            &buckets,
+                            resolver_context.as_ref(),
+                        )
+                    })
+                    .collect()
+            })
+        } else {
+            chunk
+                .iter()
+                .map(|file| {
+                    resolve_pending_file_edges(
+                        file,
+                        &symbol_entries,
+                        &name_index,
+                        &buckets,
+                        resolver_context.as_ref(),
+                    )
+                })
+                .collect()
+        };
+        check_cancel(cancel, root)?;
+
+        let mut edges: Vec<EdgeSpec> = Vec::new();
+        let mut seen_calls: HashSet<(&str, &str)> = HashSet::new();
+        let mut seen_imports: HashSet<(&str, &str)> = HashSet::new();
+        for (file, resolved) in chunk.iter().zip(results.iter()) {
+            for &(caller, target, tier) in &resolved.calls {
+                if !seen_calls.insert((caller, target)) {
+                    continue;
+                }
+                calls_attempted += 1;
+                let mut edge = EdgeSpec::new(
+                    NodeRef::Symbol(caller.to_owned()),
+                    NodeRef::Symbol(target.to_owned()),
+                    "calls",
+                )
+                .with_tier(tier);
+                if tier == "ast_inferred" {
+                    edge.confidence = Some(0.7);
+                }
+                edges.push(edge);
+            }
+            for target in &resolved.imports {
+                if !seen_imports.insert((file.path.as_str(), target.as_str())) {
+                    continue;
+                }
+                imports_attempted += 1;
+                edges.push(EdgeSpec::new(
+                    NodeRef::File(file.path.clone()),
+                    NodeRef::File(target.clone()),
+                    "imports",
+                ));
+            }
+        }
+        inserted += insert_resolved_edges(store, conn, &edges)?;
+
+        for file in chunk {
+            let PendingFile {
+                path, integrations, ..
+            } = file;
+            if integrations.iter().any(|output| !output.edges.is_empty()) {
+                deferred_integrations.push((path.clone(), integrations));
+            }
+            resolved_paths.push(path);
+        }
+    }
+
+    if has_integration_edges {
+        let keys = collect_integration_keys_from(
+            deferred_integrations
+                .iter()
+                .flat_map(|(_, integrations)| integrations.iter()),
+        );
+        let integration_paths: HashSet<String> = keys
+            .file_paths
+            .iter()
+            .map(|path| (*path).to_string())
+            .collect();
+        let existing_paths = query_existing_paths(conn, &integration_paths)?;
+        let edge_indexes = EdgeIndexes::load_for(
+            store,
+            &existing_paths,
+            &keys.fqns,
+            &keys.names,
+            &keys.component_tags,
+        )?;
+        let mut seen_integrations = IntegrationDeduper::default();
+        for batch in deferred_integrations.chunks(chunk_limit) {
+            check_cancel(cancel, root)?;
+            let mut edges: Vec<EdgeSpec> = Vec::new();
+            for (path, integrations) in batch {
+                for spec in crate::integrations::resolve::resolve_output_edges(
+                    path,
+                    integrations,
+                    &edge_indexes,
+                ) {
+                    if !seen_integrations.insert(&spec) {
+                        continue;
+                    }
+                    integrations_attempted += 1;
+                    edges.push(spec);
+                }
+            }
+            inserted += insert_resolved_edges(store, conn, &edges)?;
+        }
+    }
+
+    Ok((
+        ResolveOutcome {
+            calls_attempted,
+            imports_attempted,
+            integrations_attempted,
+            inserted,
+        },
+        resolved_paths,
+    ))
 }
 
 fn resolve_edges_with_scratch(
@@ -4165,6 +4753,137 @@ mod tests {
             crate::integrations::resolve::FULL_COMPONENT_LOADS.with(std::cell::Cell::get),
             0,
             "single-file edit must not full-scan components"
+        );
+    }
+
+    struct ChunkLimitGuard;
+
+    impl ChunkLimitGuard {
+        fn new(limit: usize) -> Self {
+            RESOLVE_CHUNK_FILES_OVERRIDE.with(|slot| slot.set(Some(limit)));
+            RESOLVE_CHUNK_STATS.with(|slot| slot.set((0, 0)));
+            Self
+        }
+    }
+
+    impl Drop for ChunkLimitGuard {
+        fn drop(&mut self) {
+            RESOLVE_CHUNK_FILES_OVERRIDE.with(|slot| slot.set(None));
+            RESOLVE_CHUNK_STATS.with(|slot| slot.set((0, 0)));
+        }
+    }
+
+    fn rich_root(tmp: &trace_testkit::TempDir) -> std::path::PathBuf {
+        let root = tmp.path().to_path_buf();
+        std::fs::write(
+            root.join("tsconfig.json"),
+            r#"{"compilerOptions":{"baseUrl":".","paths":{"@/*":["src/*"]}}}"#,
+        )
+        .unwrap();
+        root
+    }
+
+    #[test]
+    fn resolve_edges_owned_chunked_matches_reference_and_bounds_chunks() {
+        for prepopulate in [false, true] {
+            let tmp = trace_testkit::TempDir::new("resolve-owned-diff");
+            let root = rich_root(&tmp);
+            let seed_dir = tmp.path().join("seed");
+            std::fs::create_dir_all(&seed_dir).unwrap();
+            let seed_path = seed_dir.join("seed.db");
+            let (seed_store, pending) = seed_store(&seed_path, prepopulate);
+            drop(seed_store);
+
+            let (ref_store, opt_store) = open_clones(&seed_path, &tmp.path().join("clone"));
+            let _guard = ChunkLimitGuard::new(2);
+
+            let out_ref = reference_resolve_edges(&ref_store, &pending, &root).unwrap();
+            let (out_opt, resolved_paths) =
+                resolve_edges_owned(&opt_store, pending.clone(), &root, 2, None).unwrap();
+            assert_eq!(
+                out_opt, out_ref,
+                "outcome mismatch prepopulate={prepopulate}"
+            );
+            assert_eq!(
+                dump_state(&opt_store),
+                dump_state(&ref_store),
+                "state mismatch prepopulate={prepopulate}"
+            );
+            let expected_paths: Vec<String> =
+                pending.iter().map(|file| file.path.clone()).collect();
+            assert_eq!(resolved_paths, expected_paths);
+            let (max_chunk, chunk_count) = RESOLVE_CHUNK_STATS.with(std::cell::Cell::get);
+            assert_eq!(max_chunk, 2, "chunk size must stay bounded");
+            assert_eq!(chunk_count, 4, "7 files at chunk size 2 = 4 chunks");
+
+            // Repeat on the populated stores (re-clear + idempotent inserts).
+            let out_ref2 = reference_resolve_edges(&ref_store, &pending, &root).unwrap();
+            let (out_opt2, _) =
+                resolve_edges_owned(&opt_store, pending.clone(), &root, 4, None).unwrap();
+            assert_eq!(out_opt2, out_ref2);
+            assert_eq!(dump_state(&opt_store), dump_state(&ref_store));
+        }
+    }
+
+    #[test]
+    fn resolve_edges_owned_duplicate_pending_paths_matches_reference() {
+        let tmp = trace_testkit::TempDir::new("resolve-owned-dup-paths");
+        let root = rich_root(&tmp);
+        let seed_dir = tmp.path().join("seed");
+        std::fs::create_dir_all(&seed_dir).unwrap();
+        let seed_path = seed_dir.join("seed.db");
+        let (seed_store, mut pending) = seed_store(&seed_path, true);
+        drop(seed_store);
+        pending.push(pending[0].clone());
+        pending.push(pending[6].clone());
+        pending.push(pending[3].clone());
+
+        let (ref_store, opt_store) = open_clones(&seed_path, &tmp.path().join("clone"));
+        let _guard = ChunkLimitGuard::new(2);
+        let out_ref = reference_resolve_edges(&ref_store, &pending, &root).unwrap();
+        let (out_opt, resolved_paths) =
+            resolve_edges_owned(&opt_store, pending.clone(), &root, 2, None).unwrap();
+        assert_eq!(out_opt, out_ref);
+        assert_eq!(dump_state(&opt_store), dump_state(&ref_store));
+        let expected_paths: Vec<String> = pending.iter().map(|file| file.path.clone()).collect();
+        assert_eq!(resolved_paths, expected_paths);
+    }
+
+    #[test]
+    fn resolve_edges_owned_uses_scoped_lookups_without_full_scans() {
+        let tmp = trace_testkit::TempDir::new("resolve-owned-scoped");
+        let root = rich_root(&tmp);
+        let seed_dir = tmp.path().join("seed");
+        std::fs::create_dir_all(&seed_dir).unwrap();
+        let seed_path = seed_dir.join("seed.db");
+        let (store, pending) = seed_store(&seed_path, true);
+
+        FULL_FILE_ENTRY_LOADS.with(|loads| loads.set(0));
+        FULL_SYMBOL_ENTRY_LOADS.with(|loads| loads.set(0));
+        crate::integrations::resolve::FULL_SYMBOL_LOADS.with(|loads| loads.set(0));
+        crate::integrations::resolve::FULL_COMPONENT_LOADS.with(|loads| loads.set(0));
+        let _guard = ChunkLimitGuard::new(2);
+        let (outcome, _) = resolve_edges_owned(&store, pending, &root, 2, None).unwrap();
+        assert!(outcome.inserted > 0);
+        assert_eq!(
+            FULL_FILE_ENTRY_LOADS.with(std::cell::Cell::get),
+            0,
+            "chunked resolve must not full-scan files"
+        );
+        assert_eq!(
+            FULL_SYMBOL_ENTRY_LOADS.with(std::cell::Cell::get),
+            0,
+            "chunked resolve must not full-scan symbols for calls"
+        );
+        assert_eq!(
+            crate::integrations::resolve::FULL_SYMBOL_LOADS.with(std::cell::Cell::get),
+            0,
+            "chunked resolve must not full-scan symbols for integrations"
+        );
+        assert_eq!(
+            crate::integrations::resolve::FULL_COMPONENT_LOADS.with(std::cell::Cell::get),
+            0,
+            "chunked resolve must not full-scan components"
         );
     }
 
