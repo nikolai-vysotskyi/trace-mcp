@@ -431,3 +431,147 @@ it('releases the graph after a hidden grace and rebuilds it when shown again', a
   expect(vi.mocked(daemonFetchProject)).toHaveBeenCalledTimes(2);
   expect(mock.instances).toHaveLength(2);
 });
+
+it('rebuilds after a hidden teardown with the current color mode (review fix)', async () => {
+  const tree = (active: boolean, colorBy: 'community' | 'language') => (
+    <TabActiveContext.Provider value={active}>
+      <GraphExplorerGPU
+        root="/project"
+        settings={{ ...DEFAULT_GRAPH_GPU_SETTINGS, showLabels: true, colorBy }}
+        onSettingsChange={vi.fn()}
+      />
+    </TabActiveContext.Provider>
+  );
+  const legend = () =>
+    [...document.querySelectorAll('.cosmos-gpu-legend-label')].map((el) => el.textContent);
+
+  let view!: ReturnType<typeof render>;
+  await act(async () => {
+    view = render(tree(true, 'community'));
+  });
+  frame();
+  expect(legend()).toEqual(['app']);
+  expect(vi.mocked(daemonFetchProject)).toHaveBeenCalledTimes(1);
+
+  // Color by change: recolors in place — loadGraph is not recreated, so a
+  // later post-teardown reload must still render with the NEW mode.
+  act(() => view.rerender(tree(true, 'language')));
+  expect(legend()).toEqual(['php']);
+  expect(vi.mocked(daemonFetchProject)).toHaveBeenCalledTimes(1);
+
+  act(() => view.rerender(tree(false, 'language')));
+  act(() => {
+    vi.advanceTimersByTime(GRAPH_HIDE_TEARDOWN_MS);
+  });
+  expect(mock.instances[0].destroy).toHaveBeenCalledTimes(1);
+
+  await act(async () => {
+    view.rerender(tree(true, 'language'));
+  });
+  for (let i = 0; i < 6; i++) {
+    await act(async () => {
+      await Promise.resolve();
+    });
+  }
+  frame();
+  expect(vi.mocked(daemonFetchProject)).toHaveBeenCalledTimes(2);
+  expect(mock.instances).toHaveLength(2);
+  // Stale loadGraph closure used to rebuild with colorBy='community' ("app").
+  expect(legend()).toEqual(['php']);
+});
+
+it('filters broken Stress Test edges before the edge worker on rebuild (review fix)', async () => {
+  const baseImpl = vi.mocked(daemonFetchProject).getMockImplementation()!;
+  const N = 3001; // above the >3000 threshold that routes edge building to the worker
+  const nodes = Array.from({ length: N }, (_, i) => ({
+    id: `f${i}`,
+    label: `f${i}.ts`,
+    type: 'file',
+    language: 'ts',
+    community: 0,
+    importance: 1,
+  }));
+  const payload = {
+    nodes,
+    edges: [
+      { source: 'f0', target: 'f1', type: 'imports', bottleneckScore: 9 },
+      { source: 'f1', target: 'f2', type: 'imports', bottleneckScore: 1 },
+    ],
+    communities: [{ id: 0, label: 'app', size: N }],
+  };
+  vi.mocked(daemonFetchProject).mockImplementation(async () => ({
+    ok: true,
+    json: async () => payload,
+  }) as unknown as Awaited<ReturnType<typeof daemonFetchProject>>);
+
+  type Post = { nodes: string[]; edges: Array<{ source: string; target: string }> };
+  const posts: Post[] = [];
+  class FakeWorker extends EventTarget {
+    postMessage(msg: Post) {
+      posts.push(msg);
+      const lookup = new Map(msg.nodes.map((id, i) => [id, i]));
+      const pairs: number[] = [];
+      for (const e of msg.edges) {
+        const s = lookup.get(e.source);
+        const t = lookup.get(e.target);
+        if (s != null && t != null) pairs.push(s, t);
+      }
+      window.setTimeout(() => {
+        this.dispatchEvent(
+          new MessageEvent('message', { data: { type: 'edges', links: new Float32Array(pairs) } }),
+        );
+      }, 0);
+    }
+    terminate() {}
+  }
+  vi.stubGlobal('Worker', FakeWorker);
+
+  const settings = { ...DEFAULT_GRAPH_GPU_SETTINGS, showLabels: false, stressTest: true };
+  const tree = (active: boolean) => (
+    <TabActiveContext.Provider value={active}>
+      <GraphExplorerGPU root="/project" settings={settings} onSettingsChange={vi.fn()} />
+    </TabActiveContext.Provider>
+  );
+  let view!: ReturnType<typeof render>;
+  await act(async () => {
+    view = render(tree(true));
+  });
+  await act(async () => {
+    vi.advanceTimersByTime(1);
+  });
+  frame();
+  expect(posts).toHaveLength(1);
+  expect(posts[0].edges).toHaveLength(2);
+
+  // Break the hot edge: the flash effect commits it to brokenEdgeKeys after 450ms.
+  await act(async () => {
+    fireEvent.click(screen.getByText('breakNext'));
+  });
+  await act(async () => {
+    vi.advanceTimersByTime(500);
+  });
+
+  // Hide past the grace -> teardown; return -> refetch and rebuild through a
+  // freshly created worker. The worker must never be handed the broken edge —
+  // it used to receive all data.edges and overwrite the filtered links.
+  act(() => view.rerender(tree(false)));
+  act(() => {
+    vi.advanceTimersByTime(GRAPH_HIDE_TEARDOWN_MS);
+  });
+  expect(mock.instances[0].destroy).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    view.rerender(tree(true));
+  });
+  for (let i = 0; i < 6; i++) {
+    await act(async () => {
+      await Promise.resolve();
+    });
+  }
+  await act(async () => {
+    vi.advanceTimersByTime(1);
+  });
+  frame();
+  expect(posts).toHaveLength(2);
+  expect(posts[1].edges).toEqual([{ source: 'f1', target: 'f2' }]);
+  vi.mocked(daemonFetchProject).mockImplementation(baseImpl);
+});

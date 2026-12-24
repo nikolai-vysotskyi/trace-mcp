@@ -963,6 +963,13 @@ export const GraphExplorerGPU = forwardRef<GraphExplorerGPUHandle, Props>(functi
   // When non-empty, the graph re-renders without these edges so the user
   // can watch the network fragment as load-bearing connections are removed.
   const [brokenEdgeKeys, setBrokenEdgeKeys] = useState<Set<string>>(new Set());
+  // Latest broken set for renderGraph's edge build. renderGraph is not
+  // recreated when one edge breaks, but any rebuild/refetch must filter the
+  // broken edges BEFORE handing them to the edge worker — otherwise the
+  // worker's response (which rebuilds from all edges) can land after the
+  // stats-keyed repair effect and put them back on the canvas.
+  const brokenEdgeKeysRef = useRef(brokenEdgeKeys);
+  brokenEdgeKeysRef.current = brokenEdgeKeys;
   // Component stats for the HUD — recomputed via union-find whenever
   // brokenEdgeKeys changes. Fractions are relative to total node count.
   const [componentStats, setComponentStats] = useState<{
@@ -1822,7 +1829,12 @@ export const GraphExplorerGPU = forwardRef<GraphExplorerGPUHandle, Props>(functi
   }, [showLabels]);
 
   // ── Fetch + render ────────────────────────────────────────────
-  // biome-ignore lint/correctness/useExhaustiveDependencies: renderGraph is declared further below (TDZ); we capture it via closure at call time. Adding it would force a forward reference that breaks the TS block-scope check.
+  // Latest renderGraph, called at load time. loadGraph is memoized on query
+  // params only — a colour-mode or theme change must not refetch — but a
+  // reload after an offscreen teardown has to render with the settings in
+  // effect now, not the renderGraph closure from when loadGraph was created.
+  const renderGraphRef = useRef<(data: GraphPayload) => void>(() => {});
+  // biome-ignore lint/correctness/useExhaustiveDependencies: renderGraph arrives through renderGraphRef (read at call time) and clearHighlight is captured via closure; neither should retrigger a fetch on colour/theme changes.
   const loadGraph = useCallback(async () => {
     const request = ++requestRef.current;
     setLoading(true);
@@ -1871,7 +1883,7 @@ export const GraphExplorerGPU = forwardRef<GraphExplorerGPUHandle, Props>(functi
         clearHighlight();
         payloadRef.current = data;
         try {
-          renderGraph(data);
+          renderGraphRef.current(data);
         } catch (renderErr) {
           // eslint-disable-next-line no-console
           console.error('[graph] renderGraph failed', renderErr);
@@ -2162,10 +2174,19 @@ export const GraphExplorerGPU = forwardRef<GraphExplorerGPUHandle, Props>(functi
         graphRef.current = graph;
       }
 
+      // Stress Test broken edges are dropped here, at the source of every edge
+      // build (worker + inline), so a rebuild after a teardown/refetch can
+      // never briefly or permanently draw edges the user broke.
+      const brokenNow = brokenEdgeKeysRef.current;
+      const edgesForRender =
+        brokenNow.size > 0
+          ? data.edges.filter((e) => !brokenNow.has(`${e.source}|${e.target}`))
+          : data.edges;
+
       // Build indexes
       const nodes = data.nodes;
       nodesRef.current = nodes;
-      connectionsRef.current = buildConnections(nodes, data.edges);
+      connectionsRef.current = buildConnections(nodes, edgesForRender);
       const indexById = new Map<string, number>();
       nodes.forEach((n, i) => {
         indexById.set(n.id, i);
@@ -2259,7 +2280,7 @@ export const GraphExplorerGPU = forwardRef<GraphExplorerGPUHandle, Props>(functi
       // neighborhoods glow while cold parts of the graph fade to dim grey.
       const useBottleneckColors = settings.bottlenecks || settings.stressTest;
       const nodeScores = useBottleneckColors
-        ? computeNodeBottleneckScores(nodes, data.edges)
+        ? computeNodeBottleneckScores(nodes, edgesForRender)
         : null;
       const colors = new Float32Array(nodes.length * 4);
       for (let i = 0; i < nodes.length; i++) {
@@ -2411,7 +2432,7 @@ export const GraphExplorerGPU = forwardRef<GraphExplorerGPUHandle, Props>(functi
             ? computeBottleneckLinkColors(
                 linkPairsRef.current,
                 nodes,
-                buildEdgeScoreMap(data.edges),
+                buildEdgeScoreMap(edgesForRender),
               )
             : computeTintedLinkColors(
                 srcPointColors,
@@ -2468,7 +2489,7 @@ export const GraphExplorerGPU = forwardRef<GraphExplorerGPUHandle, Props>(functi
         const pairA: number[] = [];
         const pairB: number[] = [];
         const pairWeight: number[] = [];
-        for (const e of data.edges) {
+        for (const e of edgesForRender) {
           const s = indexById.get(e.source);
           const t = indexById.get(e.target);
           if (s == null || t == null) continue;
@@ -2526,7 +2547,7 @@ export const GraphExplorerGPU = forwardRef<GraphExplorerGPUHandle, Props>(functi
           const importanceArr = new Float32Array(nodes.length);
           for (let i = 0; i < nodes.length; i++) importanceArr[i] = nodes[i].importance ?? 0;
 
-          const edgesFlat = data.edges.map((e) => ({ source: e.source, target: e.target }));
+          const edgesFlat = edgesForRender.map((e) => ({ source: e.source, target: e.target }));
           const nodeIds = nodes.map((n) => n.id);
 
           worker.postMessage(
@@ -2555,6 +2576,7 @@ export const GraphExplorerGPU = forwardRef<GraphExplorerGPUHandle, Props>(functi
     },
     [themeSpec, colorBy, showFPS, settings.bottlenecks, settings.stressTest],
   );
+  renderGraphRef.current = renderGraph;
 
   // ── Reset edge-worker + position carry-over on granularity switch ──
   // File-graph and symbol-graph node-id namespaces don't overlap, so carrying
