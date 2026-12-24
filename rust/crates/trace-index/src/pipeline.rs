@@ -18,13 +18,20 @@ use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 
 use trace_core::{
-    CallSite, EdgeSpec, ExtractedFile, ExtractedSymbol, FileRow, ImportRef, Language, NodeRef,
-    Result, TraceConfig, TraceError,
+    CallSite, EdgeSpec, ExtractedFile, ExtractedSymbol, ImportRef, Language, NodeRef, Result,
+    TraceConfig, TraceError,
 };
 use trace_parse::integrations::IntegrationOutput;
 use trace_parse::util::sha256_hex;
 use trace_parse::ParserRegistry;
+use trace_store::store::ExistingFileMeta;
 use trace_store::{utf8_to_utf16_offset_map, Store};
+
+/// Existing-file metadata projection used by the indexing gate (content hash,
+/// pending-resolution metadata and stat fields only). Aliased to `FileRow` so
+/// extraction helpers keep their narrow field access without the full
+/// `trace_core::FileRow` payload.
+type FileRow = ExistingFileMeta;
 
 use crate::integrations::persist;
 use crate::integrations::resolve::{node_key, EdgeIndexes};
@@ -172,9 +179,11 @@ pub fn index_repository(options: &IndexOptions) -> Result<IndexReport> {
             .iter()
             .map(|file| file.relative_path.as_str())
             .collect();
-        for indexed in store.list_files()? {
+        #[cfg(test)]
+        PRUNE_PATH_PROJECTION_LOADS.with(|loads| loads.set(loads.get() + 1));
+        for path in store.list_file_paths()? {
             ensure_not_cancelled(options, &root)?;
-            if !walked_paths.contains(indexed.path.as_str()) && store.delete_file(&indexed.path)? {
+            if !walked_paths.contains(path.as_str()) && store.delete_file(&path)? {
                 report.files_removed += 1;
             }
         }
@@ -309,7 +318,7 @@ pub fn index_paths<P: AsRef<str>>(options: &IndexOptions, paths: &[P]) -> Result
         .iter()
         .map(|file| file.relative_path.clone())
         .collect();
-    let existing = store.get_files_by_paths(&candidate_paths)?;
+    let existing = store.get_existing_file_meta_by_paths(&candidate_paths)?;
 
     // Detection flags from the indexed rows (after any pruning above) plus the
     // dirty candidates that are not persisted yet. Avoids cloning every known
@@ -377,16 +386,18 @@ fn new_report(root: &Path, db_path: &Path) -> IndexReport {
 thread_local! {
     pub(crate) static EXISTING_FILES_LOADS: std::cell::Cell<usize> =
         const { std::cell::Cell::new(0) };
+    pub(crate) static EXISTING_META_PROJECTION_LOADS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+    pub(crate) static PRUNE_PATH_PROJECTION_LOADS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
 }
 
 fn load_existing_files(store: &Store) -> Result<HashMap<String, FileRow>> {
     #[cfg(test)]
     EXISTING_FILES_LOADS.with(|loads| loads.set(loads.get() + 1));
-    Ok(store
-        .list_files()?
-        .into_iter()
-        .map(|file| (file.path.clone(), file))
-        .collect())
+    #[cfg(test)]
+    EXISTING_META_PROJECTION_LOADS.with(|loads| loads.set(loads.get() + 1));
+    store.load_existing_file_meta()
 }
 
 /// Normalize a dirty-set path to a repo-relative forward-slash path. Absolute
@@ -953,6 +964,19 @@ thread_local! {
     /// while files are read/parsed).
     static AFTER_BULK_EXTRACTION_HOOK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
         const { std::cell::RefCell::new(None) };
+    /// Test hook fired on the consumer side while a batch is marked in flight
+    /// and before it is applied (used to observe overlap with the producer).
+    static BEFORE_BULK_APPLY_HOOK: std::cell::RefCell<Option<Box<dyn Fn()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn run_before_bulk_apply_hook() {
+    BEFORE_BULK_APPLY_HOOK.with(|slot| {
+        if let Some(hook) = slot.borrow_mut().take() {
+            hook();
+        }
+    });
 }
 
 #[cfg(test)]
@@ -962,6 +986,56 @@ fn run_after_bulk_extraction_hook() {
             hook();
         }
     });
+}
+
+#[cfg(test)]
+static BULK_PIPELINE_IN_FLIGHT: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+#[cfg(test)]
+static BULK_PIPELINE_MAX_IN_FLIGHT: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(test)]
+fn reset_bulk_pipeline_gauge() {
+    use std::sync::atomic::Ordering;
+    BULK_PIPELINE_IN_FLIGHT.store(0, Ordering::SeqCst);
+    BULK_PIPELINE_MAX_IN_FLIGHT.store(0, Ordering::SeqCst);
+}
+
+#[cfg(test)]
+fn bulk_pipeline_max_in_flight() -> usize {
+    use std::sync::atomic::Ordering;
+    BULK_PIPELINE_MAX_IN_FLIGHT.load(Ordering::SeqCst)
+}
+
+#[cfg(test)]
+struct BulkBatchGuard;
+
+#[cfg(test)]
+impl BulkBatchGuard {
+    fn enter() -> Self {
+        use std::sync::atomic::Ordering;
+        let current = BULK_PIPELINE_IN_FLIGHT.fetch_add(1, Ordering::SeqCst) + 1;
+        BULK_PIPELINE_MAX_IN_FLIGHT.fetch_max(current, Ordering::SeqCst);
+        Self
+    }
+}
+
+#[cfg(test)]
+impl Drop for BulkBatchGuard {
+    fn drop(&mut self) {
+        BULK_PIPELINE_IN_FLIGHT.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+#[cfg(not(test))]
+struct BulkBatchGuard;
+
+#[cfg(not(test))]
+impl BulkBatchGuard {
+    fn enter() -> Self {
+        Self
+    }
 }
 
 /// Extract one bounded batch of planned files (parallel reads/hashing/parsing
@@ -1060,12 +1134,23 @@ fn apply_extracted_batch(
     Ok(())
 }
 
+type ExtractedBatch = Vec<(usize, std::result::Result<FileOutcome, PanicPayload>)>;
+
+fn has_persistable_outcomes(outcomes: &ExtractedBatch) -> bool {
+    outcomes.iter().any(|(_, outcome)| {
+        matches!(
+            outcome,
+            Ok(FileOutcome::Parsed { .. } | FileOutcome::IntegrationOnly { .. })
+        )
+    })
+}
+
 /// Chunked bulk-FTS indexing: extract and persist one bounded batch at a time
 /// inside a single `with_bulk_fts` transaction. The first batch is extracted
 /// before the transaction opens (so the common lock-free extraction contract
-/// holds for read/parse work); subsequent batches stream through the same
-/// transaction so outcomes and pending payloads never accumulate for the whole
-/// tree before persistence.
+/// holds for read/parse work); subsequent batches stream through a bounded
+/// one-batch look-ahead pipeline so extraction of batch `k+1` overlaps the
+/// persistence of batch `k` without accumulating the whole tree.
 ///
 /// Accepted trade-off: after the first batch, extraction for the remaining
 /// batches runs while `with_bulk_fts` holds its `BEGIN IMMEDIATE` write lock.
@@ -1086,7 +1171,7 @@ fn index_bulk_candidates(
     pending: &mut Vec<PendingFile>,
 ) -> Result<()> {
     let threads = resolve_thread_count(options);
-    let batch_size = threads.saturating_mul(4).max(1);
+    let batch_size = threads.saturating_mul(8).max(1);
     let mut buffered: Vec<(usize, FileOutcome)> =
         Vec::with_capacity(PERSIST_WRITE_CHUNK.min(planned.len()));
     let mut batches = planned.chunks(batch_size);
@@ -1108,13 +1193,7 @@ fn index_bulk_candidates(
             run_after_bulk_extraction_hook();
             first_batch = false;
         }
-        let has_persistable = outcomes.iter().any(|(_, outcome)| {
-            matches!(
-                outcome,
-                Ok(FileOutcome::Parsed { .. } | FileOutcome::IntegrationOnly { .. })
-            )
-        });
-        if !has_persistable {
+        if !has_persistable_outcomes(&outcomes) {
             // Report-only outcomes (skip/failure/unsupported) need no write
             // transaction; preserving input order keeps error ordering exact.
             apply_extracted_batch(
@@ -1132,18 +1211,56 @@ fn index_bulk_candidates(
             flush_outcomes(store, files, &mut buffered, report, pending)?;
             continue;
         }
-        store.with_bulk_fts(|s| {
-            apply_extracted_batch(
+        return store.with_bulk_fts(|s| {
+            run_bulk_batch_pipeline(
                 s,
+                registry,
+                integrations,
                 files,
+                existing,
                 options,
                 root,
-                outcomes,
-                &mut buffered,
                 report,
                 pending,
-            )?;
-            for batch in batches {
+                &mut buffered,
+                outcomes,
+                batches,
+                threads,
+            )
+        });
+    }
+    flush_outcomes(store, files, &mut buffered, report, pending)
+}
+
+/// Bounded one-batch look-ahead after the first persistable batch: a producer
+/// thread extracts remaining batches (through the shared rayon pool) while the
+/// calling thread persists the previous batch in input order.
+///
+/// The rendezvous channel (capacity 0) bounds memory to two batches: the one
+/// being persisted and the one being extracted/waited on. `send` only returns
+/// once the consumer receives, so the producer starts batch `k+2` only after
+/// persistence of batch `k` has finished and batch `k+1` is handed over.
+#[allow(clippy::too_many_arguments)]
+fn run_bulk_batch_pipeline(
+    store: &Store,
+    registry: &ParserRegistry,
+    integrations: &ProjectIntegrations,
+    files: &[WalkedFile],
+    existing: &HashMap<String, FileRow>,
+    options: &IndexOptions,
+    root: &Path,
+    report: &mut IndexReport,
+    pending: &mut Vec<PendingFile>,
+    buffered: &mut Vec<(usize, FileOutcome)>,
+    first_outcomes: ExtractedBatch,
+    remaining_batches: std::slice::Chunks<'_, PlannedTask>,
+    threads: usize,
+) -> Result<()> {
+    let (tx, rx) = std::sync::mpsc::sync_channel::<ExtractedBatch>(0);
+    std::thread::scope(|scope| {
+        let producer = scope.spawn(move || -> Result<()> {
+            for batch in remaining_batches {
+                let _gauge = BulkBatchGuard::enter();
                 ensure_not_cancelled(options, root)?;
                 let outcomes = extract_batch(
                     registry,
@@ -1155,23 +1272,47 @@ fn index_bulk_candidates(
                     root,
                     threads,
                 )?;
-                apply_extracted_batch(
-                    s,
-                    files,
-                    options,
-                    root,
-                    outcomes,
-                    &mut buffered,
-                    report,
-                    pending,
-                )?;
+                if tx.send(outcomes).is_err() {
+                    break;
+                }
             }
-            ensure_not_cancelled(options, root)?;
-            flush_outcomes(s, files, &mut buffered, report, pending)
-        })?;
-        return Ok(());
-    }
-    flush_outcomes(store, files, &mut buffered, report, pending)
+            Ok(())
+        });
+
+        let mut consumer_result: Result<()> = Ok(());
+        let mut current_outcomes = Some(first_outcomes);
+        loop {
+            let outcomes = match current_outcomes.take() {
+                Some(outcomes) => outcomes,
+                None => match rx.recv() {
+                    Ok(outcomes) => outcomes,
+                    Err(_) => break,
+                },
+            };
+            let applied = {
+                let _gauge = BulkBatchGuard::enter();
+                #[cfg(test)]
+                run_before_bulk_apply_hook();
+                apply_extracted_batch(
+                    store, files, options, root, outcomes, buffered, report, pending,
+                )
+            };
+            if let Err(err) = applied {
+                consumer_result = Err(err);
+                break;
+            }
+        }
+        // Dropping the receiver wakes a producer blocked on `send` so it exits
+        // without starting another extraction after a consumer error.
+        drop(rx);
+        let producer_result = producer
+            .join()
+            .unwrap_or_else(|payload| std::panic::resume_unwind(payload));
+        consumer_result?;
+        producer_result?;
+        ensure_not_cancelled(options, root)?;
+        flush_outcomes(store, files, buffered, report, pending)
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1399,7 +1540,7 @@ fn run_web_integrations_if_needed(
 
 /// True when `files.metadata` carries the pending-edge-resolution marker set
 /// by `Store::persist_extracted_file`.
-fn needs_edge_resolution(file: &trace_core::FileRow) -> bool {
+fn needs_edge_resolution(file: &FileRow) -> bool {
     file.metadata
         .as_deref()
         .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
@@ -2503,6 +2644,13 @@ mod tests {
         Endpoint, IntegrationEdge, RawComponent, RawOrmAssociation, RawOrmModel, RawRoute,
     };
 
+    /// Serializes tests that exercise the bulk pipeline's global in-flight
+    /// gauge/statics.
+    fn lock_bulk_pipeline_tests() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     /// Pre-optimization `resolve_edges` kept verbatim for differential tests.
     fn reference_resolve_edges(
         store: &Store,
@@ -3554,6 +3702,7 @@ mod tests {
 
     #[test]
     fn bulk_fts_chunked_index_rearms_triggers_and_stays_searchable() {
+        let _bulk_guard = lock_bulk_pipeline_tests();
         let files = 505usize;
         let tmp = trace_testkit::TempDir::new("pipeline-bulk-fts");
         let root = tmp.path();
@@ -3644,6 +3793,7 @@ mod tests {
 
     #[test]
     fn bulk_chunked_index_matches_non_bulk_graph_over_500_candidates() {
+        let _bulk_guard = lock_bulk_pipeline_tests();
         let files = 505usize;
         let tmp = trace_testkit::TempDir::new("pipeline-bulk-parity");
         let root = tmp.path();
@@ -3825,6 +3975,243 @@ mod tests {
                 assert!(sliced.contains("function greet"), "sliced: {sliced}");
             }
         }
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    fn full_reindex_projects_paths_and_existing_meta_without_full_file_loads() {
+        let tmp = trace_testkit::TempDir::new("pipeline-f1-projections");
+        let root = tmp.path().join("repo");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/a.ts"), "export function a() { return 1; }\n").unwrap();
+        std::fs::write(root.join("src/b.ts"), "export function b() { return 2; }\n").unwrap();
+        std::fs::write(root.join("src/c.ts"), "export function c() { return 3; }\n").unwrap();
+        let options = IndexOptions::new(&root, tmp.path().join("index.db")).threads(2);
+        let first = index_repository(&options).unwrap();
+        assert_eq!(first.files_indexed, 3);
+        assert!(first.errors.is_empty(), "{:?}", first.errors);
+
+        // Deleting a file exercises prune through the path-only projection.
+        // This run also refreshes web integrations (which may load files), so
+        // reset the counters before the warm no-change run below.
+        std::fs::remove_file(root.join("src/b.ts")).unwrap();
+        let pruned = index_repository(&options).unwrap();
+        assert_eq!(pruned.files_removed, 1);
+        assert!(pruned.errors.is_empty(), "{:?}", pruned.errors);
+
+        trace_store::store::reset_index_load_counters();
+        EXISTING_FILES_LOADS.with(|loads| loads.set(0));
+        EXISTING_META_PROJECTION_LOADS.with(|loads| loads.set(0));
+        PRUNE_PATH_PROJECTION_LOADS.with(|loads| loads.set(0));
+        let warm = index_repository(&options).unwrap();
+        assert_eq!(warm.files_indexed, 0);
+        assert_eq!(warm.files_skipped, 2);
+        assert_eq!(warm.files_removed, 0);
+        assert!(warm.errors.is_empty(), "{:?}", warm.errors);
+
+        let counters = trace_store::store::index_load_counters();
+        assert_eq!(
+            counters.list_files, 0,
+            "production index_repository must not call Store::list_files"
+        );
+        assert_eq!(
+            counters.full_file_row_decodes, 0,
+            "production index_repository must not decode full FileRow rows"
+        );
+        assert_eq!(
+            counters.list_file_paths, 1,
+            "prune must use the path-only projection"
+        );
+        assert_eq!(
+            counters.load_existing_file_meta, 1,
+            "existing-file gate must use the metadata projection"
+        );
+        assert_eq!(counters.get_existing_file_meta_by_paths, 0);
+        assert_eq!(EXISTING_FILES_LOADS.with(std::cell::Cell::get), 1);
+        assert_eq!(EXISTING_META_PROJECTION_LOADS.with(std::cell::Cell::get), 1);
+        assert_eq!(PRUNE_PATH_PROJECTION_LOADS.with(std::cell::Cell::get), 1);
+    }
+
+    #[test]
+    fn bulk_pipeline_mixed_outcomes_and_errors_match_serial_path() {
+        let _bulk_guard = lock_bulk_pipeline_tests();
+        let files = 505usize;
+        let tmp = trace_testkit::TempDir::new("pipeline-bulk-mixed");
+        let root = tmp.path().join("repo");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        let mut paths = Vec::with_capacity(files);
+        for i in 0..files {
+            let rel = format!("src/f_{i:03}.ts");
+            std::fs::write(root.join(&rel), format!("export const v_{i} = {i};\n")).unwrap();
+            paths.push(rel);
+        }
+        let bulk_db = tmp.path().join("bulk.db");
+        let reference_db = tmp.path().join("reference.db");
+        let bulk_options = IndexOptions::new(&root, &bulk_db).threads(4);
+        let reference_options = IndexOptions::new(&root, &reference_db).threads(4);
+        index_repository(&bulk_options).unwrap();
+        index_repository(&reference_options).unwrap();
+
+        // Bump mtimes so every file is a candidate, while producing a mix of
+        // Ok (changed content), Failed (invalid UTF-8) and Skipped (same hash).
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        let invalid = [7usize, 123, 255, 333, 504];
+        let changed = [0usize, 64, 128, 256, 400];
+        for (i, rel) in paths.iter().enumerate() {
+            let path = root.join(rel);
+            if invalid.contains(&i) {
+                std::fs::write(&path, [0xffu8, 0xfe, 0x00, 0x80]).unwrap();
+            } else if changed.contains(&i) {
+                std::fs::write(&path, format!("export const changed_{i} = {i};\n")).unwrap();
+            } else {
+                std::fs::write(&path, format!("export const v_{i} = {i};\n")).unwrap();
+            }
+        }
+
+        let walk_report = walk_repo_report(&root, &WalkOptions::default()).unwrap();
+        let walked = walk_report.files;
+        assert_eq!(walked.len(), files);
+
+        let store_bulk = Store::open(&bulk_db).unwrap();
+        let store_reference = Store::open(&reference_db).unwrap();
+        let existing = store_bulk.load_existing_file_meta().unwrap();
+        let registry = ParserRegistry::new();
+        let integrations = ProjectIntegrations::detect(&root, &walked);
+        let mut planned = Vec::with_capacity(walked.len());
+        for (index, file) in walked.iter().enumerate() {
+            let parse_supported = registry.supports(&file.relative_path);
+            let integration_only_lang = if parse_supported {
+                None
+            } else {
+                integrations.integration_only_language(&file.relative_path)
+            };
+            planned.push(PlannedTask {
+                index,
+                parse_supported,
+                integration_only_lang,
+            });
+        }
+
+        let mut bulk_report = new_report(&root, &bulk_db);
+        let mut reference_report = new_report(&root, &reference_db);
+        let mut bulk_pending = Vec::new();
+        let mut reference_pending = Vec::new();
+        index_bulk_candidates(
+            &store_bulk,
+            &registry,
+            &integrations,
+            &walked,
+            &existing,
+            &bulk_options,
+            &planned,
+            &root,
+            &mut bulk_report,
+            &mut bulk_pending,
+        )
+        .unwrap();
+        persist_planned(
+            &store_reference,
+            &registry,
+            &integrations,
+            &walked,
+            &existing,
+            &reference_options,
+            &planned,
+            &root,
+            &mut reference_report,
+            &mut reference_pending,
+        )
+        .unwrap();
+        finish_edges(
+            &store_bulk,
+            bulk_pending,
+            &root,
+            &mut bulk_report,
+            resolve_thread_count(&bulk_options),
+            None,
+        )
+        .unwrap();
+        finish_edges(
+            &store_reference,
+            reference_pending,
+            &root,
+            &mut reference_report,
+            resolve_thread_count(&reference_options),
+            None,
+        )
+        .unwrap();
+
+        let expected_errors: Vec<String> = [
+            "src/f_007.ts",
+            "src/f_123.ts",
+            "src/f_255.ts",
+            "src/f_333.ts",
+            "src/f_504.ts",
+        ]
+        .iter()
+        .map(|rel| format!("{rel}: invalid UTF-8"))
+        .collect();
+        assert_eq!(bulk_report.errors, expected_errors);
+        assert_eq!(bulk_report.errors, reference_report.errors);
+        assert_eq!(bulk_report.files_indexed, 5);
+        assert_eq!(bulk_report.files_failed, 5);
+        assert_eq!(bulk_report.files_skipped, files - 10);
+        assert_eq!(bulk_report.files_indexed, reference_report.files_indexed);
+        assert_eq!(bulk_report.files_failed, reference_report.files_failed);
+        assert_eq!(bulk_report.files_skipped, reference_report.files_skipped);
+        assert_eq!(
+            bulk_report.symbols_indexed,
+            reference_report.symbols_indexed
+        );
+        assert_eq!(bulk_report.edges_calls, reference_report.edges_calls);
+        assert_eq!(bulk_report.edges_imports, reference_report.edges_imports);
+        assert_eq!(
+            dump_state(&store_bulk),
+            dump_state(&store_reference),
+            "bulk overlap pipeline must match the non-bulk serial path"
+        );
+    }
+
+    #[test]
+    fn bulk_pipeline_bounds_in_flight_batches_to_two() {
+        let _bulk_guard = lock_bulk_pipeline_tests();
+        let files = 505usize;
+        let tmp = trace_testkit::TempDir::new("pipeline-bulk-bounded");
+        let root = tmp.path().join("repo");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        for i in 0..files {
+            std::fs::write(
+                root.join(format!("src/f_{i:03}.ts")),
+                format!("export function fn_{i}() {{ return {i}; }}\n"),
+            )
+            .unwrap();
+        }
+        let options = IndexOptions::new(&root, tmp.path().join("index.db")).threads(4);
+        reset_bulk_pipeline_gauge();
+        BEFORE_BULK_APPLY_HOOK.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(|| {
+                // Wait until the producer also marks a batch in flight so the
+                // consumer applies while the next batch is being extracted.
+                let deadline = Instant::now() + std::time::Duration::from_secs(5);
+                while BULK_PIPELINE_IN_FLIGHT.load(std::sync::atomic::Ordering::SeqCst) < 2
+                    && Instant::now() < deadline
+                {
+                    std::thread::yield_now();
+                }
+            }));
+        });
+        let report = index_repository(&options).unwrap();
+        assert_eq!(report.files_indexed, files);
+        assert_eq!(report.files_failed, 0, "{:?}", report.errors);
+        assert_eq!(
+            bulk_pipeline_max_in_flight(),
+            2,
+            "expected one batch being persisted and one being extracted"
+        );
+        assert_eq!(
+            BULK_PIPELINE_IN_FLIGHT.load(std::sync::atomic::Ordering::SeqCst),
+            0
+        );
     }
 
     #[test]

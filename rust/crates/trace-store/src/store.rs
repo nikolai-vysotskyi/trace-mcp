@@ -114,6 +114,61 @@ pub struct PersistedFile {
     pub symbol_db_ids: Vec<i64>,
 }
 
+/// Minimal `files` metadata needed by the indexing existing-file gate
+/// (skip/stat/edge-resolution decisions). Keyed by path in the map returned
+/// by [`Store::load_existing_file_meta`] so a full [`FileRow`] (language,
+/// status, workspace, timestamps, …) is neither decoded nor duplicated.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ExistingFileMeta {
+    pub content_hash: Option<String>,
+    pub metadata: Option<String>,
+    pub byte_length: Option<i64>,
+    pub mtime_ms: Option<i64>,
+}
+
+#[cfg(debug_assertions)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct IndexLoadCounters {
+    pub full_file_row_decodes: usize,
+    pub list_files: usize,
+    pub list_file_paths: usize,
+    pub load_existing_file_meta: usize,
+    pub get_existing_file_meta_by_paths: usize,
+}
+
+#[cfg(debug_assertions)]
+thread_local! {
+    static INDEX_LOAD_COUNTERS: std::cell::Cell<IndexLoadCounters> =
+        const { std::cell::Cell::new(IndexLoadCounters {
+            full_file_row_decodes: 0,
+            list_files: 0,
+            list_file_paths: 0,
+            load_existing_file_meta: 0,
+            get_existing_file_meta_by_paths: 0,
+        }) };
+}
+
+#[cfg(debug_assertions)]
+fn bump_index_load_counter(update: impl FnOnce(&mut IndexLoadCounters)) {
+    INDEX_LOAD_COUNTERS.with(|cell| {
+        let mut counters = cell.get();
+        update(&mut counters);
+        cell.set(counters);
+    });
+}
+
+/// Test-only load counters for the current thread (debug/test builds).
+#[cfg(debug_assertions)]
+pub fn index_load_counters() -> IndexLoadCounters {
+    INDEX_LOAD_COUNTERS.with(std::cell::Cell::get)
+}
+
+/// Reset this thread's test-only load counters.
+#[cfg(debug_assertions)]
+pub fn reset_index_load_counters() {
+    INDEX_LOAD_COUNTERS.with(|cell| cell.set(IndexLoadCounters::default()));
+}
+
 /// Input mirroring TS `RawSymbol` (`src/plugin-api/types.ts`).
 ///
 /// `symbol_id`, `byte_start` and `byte_end` are optional so framework plugins
@@ -591,12 +646,79 @@ impl Store {
     }
 
     pub fn list_files(&self) -> Result<Vec<FileRow>> {
+        #[cfg(debug_assertions)]
+        bump_index_load_counter(|c| c.list_files += 1);
         let sql = format!("SELECT {FILE_COLS} FROM files f ORDER BY f.path");
         let mut stmt = self.conn.prepare_cached(&sql).map_err(TraceError::db)?;
         let rows = stmt
             .query_map([], |row| map_file_offset(row, 0))
             .map_err(TraceError::db)?;
         collect_rows(rows)
+    }
+
+    /// Path-only projection of `files` (prune diff input) without decoding or
+    /// materializing [`FileRow`] / metadata columns.
+    pub fn list_file_paths(&self) -> Result<Vec<String>> {
+        #[cfg(debug_assertions)]
+        bump_index_load_counter(|c| c.list_file_paths += 1);
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT path FROM files ORDER BY path")
+            .map_err(TraceError::db)?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(TraceError::db)?;
+        collect_rows(rows)
+    }
+
+    /// Minimal existing-file metadata projection keyed by path (no full
+    /// [`FileRow`] decode and no second copy of paths).
+    pub fn load_existing_file_meta(&self) -> Result<HashMap<String, ExistingFileMeta>> {
+        #[cfg(debug_assertions)]
+        bump_index_load_counter(|c| c.load_existing_file_meta += 1);
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT path, content_hash, metadata, byte_length, mtime_ms FROM files")
+            .map_err(TraceError::db)?;
+        let rows = stmt
+            .query_map([], map_existing_file_meta)
+            .map_err(TraceError::db)?;
+        let mut map = HashMap::new();
+        for row in rows {
+            let (path, meta) = row.map_err(TraceError::db)?;
+            map.insert(path, meta);
+        }
+        Ok(map)
+    }
+
+    /// Scoped minimal metadata projection for the dirty candidate paths used
+    /// by `index_paths` (no full [`FileRow`] decode).
+    pub fn get_existing_file_meta_by_paths(
+        &self,
+        paths: &[String],
+    ) -> Result<HashMap<String, ExistingFileMeta>> {
+        #[cfg(debug_assertions)]
+        bump_index_load_counter(|c| c.get_existing_file_meta_by_paths += 1);
+        let mut map = HashMap::new();
+        if paths.is_empty() {
+            return Ok(map);
+        }
+        for chunk in paths.chunks(900) {
+            let placeholders = vec!["?"; chunk.len()].join(",");
+            let sql = format!(
+                "SELECT path, content_hash, metadata, byte_length, mtime_ms FROM files \
+                 WHERE path IN ({placeholders})"
+            );
+            let mut stmt = self.conn.prepare_cached(&sql).map_err(TraceError::db)?;
+            let rows = stmt
+                .query_map(params_from_iter(chunk.iter()), map_existing_file_meta)
+                .map_err(TraceError::db)?;
+            for row in rows {
+                let (path, meta) = row.map_err(TraceError::db)?;
+                map.insert(path, meta);
+            }
+        }
+        Ok(map)
     }
 
     /// Alias matching TS `Store.getAllFiles()`.
@@ -2466,7 +2588,23 @@ pub(crate) fn map_symbol_offset(row: &Row<'_>, o: usize) -> rusqlite::Result<Sym
     })
 }
 
+pub(crate) fn map_existing_file_meta(
+    row: &Row<'_>,
+) -> rusqlite::Result<(String, ExistingFileMeta)> {
+    Ok((
+        row.get(0)?,
+        ExistingFileMeta {
+            content_hash: row.get(1)?,
+            metadata: row.get(2)?,
+            byte_length: row.get(3)?,
+            mtime_ms: row.get(4)?,
+        },
+    ))
+}
+
 pub(crate) fn map_file_offset(row: &Row<'_>, o: usize) -> rusqlite::Result<FileRow> {
+    #[cfg(debug_assertions)]
+    bump_index_load_counter(|c| c.full_file_row_decodes += 1);
     Ok(FileRow {
         id: row.get(o)?,
         path: row.get(o + 1)?,
