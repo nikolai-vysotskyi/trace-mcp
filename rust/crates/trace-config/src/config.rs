@@ -499,7 +499,7 @@ fn validate_raw_config(map: &Map<String, Value>) -> Result<(), Vec<String>> {
         validate_bool(&verify, "enabled", &mut errors);
         validate_bool(&verify, "run_detected", &mut errors);
         validate_int_range(&verify, "max_attempts", 1, 10, &mut errors);
-        validate_int_range(&verify, "timeout_ms", 1000, 600_000, &mut errors);
+        validate_int_range(&verify, "timeout_ms", 1000, 180_000, &mut errors);
         if let Some(checks) = verify.get("checks") {
             match checks {
                 Value::Array(items) => {
@@ -533,9 +533,9 @@ fn validate_raw_config(map: &Map<String, Value>) -> Result<(), Vec<String>> {
                                             v,
                                         ));
                                     } else if let Some(n) = v.as_i64() {
-                                        if !(1000..=600_000).contains(&n) {
+                                        if !(1000..=180_000).contains(&n) {
                                             errors.push(format!(
-                                                "{prefix}.timeout_ms: Number must be between 1000 and 600000, received {n}"
+                                                "{prefix}.timeout_ms: Number must be between 1000 and 180000, received {n}"
                                             ));
                                         }
                                     } else {
@@ -795,7 +795,7 @@ pub fn load_config(paths: &Paths, search_from: Option<&Path>) -> Result<Config, 
             timeout_ms: verify
                 .get("timeout_ms")
                 .and_then(Value::as_i64)
-                .map(|n| n.clamp(1000, 600_000))
+                .map(|n| n.clamp(1000, 180_000))
                 .unwrap_or(60_000),
             ..VerifyConfig::default()
         };
@@ -813,7 +813,8 @@ pub fn load_config(paths: &Paths, search_from: Option<&Path>) -> Result<Config, 
                     timeout_ms: check
                         .get("timeout_ms")
                         .and_then(Value::as_u64)
-                        .or_else(|| check.get("timeoutMs").and_then(Value::as_u64)),
+                        .or_else(|| check.get("timeoutMs").and_then(Value::as_u64))
+                        .map(|n| n.clamp(1000, 180_000)),
                 });
             }
         }
@@ -1826,7 +1827,7 @@ fn section_schema(name: &str) -> Option<Schema> {
             ("run_detected", Schema::Bool),
             (
                 "timeout_ms",
-                Schema::int(Some((1000.0, false)), Some((600_000.0, false))),
+                Schema::int(Some((1000.0, false)), Some((180_000.0, false))),
             ),
             (
                 "checks",
@@ -1835,7 +1836,7 @@ fn section_schema(name: &str) -> Option<Schema> {
                     ("command", req(Schema::Str)),
                     (
                         "timeout_ms",
-                        Schema::int(Some((1000.0, false)), Some((600_000.0, false))),
+                        Schema::int(Some((1000.0, false)), Some((180_000.0, false))),
                     ),
                 ])),
             ),
@@ -2072,7 +2073,7 @@ mod tests {
                 "enabled": false,
                 "max_attempts": 10,
                 "run_detected": false,
-                "timeout_ms": 600000,
+                "timeout_ms": 180000,
                 "checks": [
                     {"name": "tests", "command": "npm test"},
                     {"name": "lint", "command": "npm run lint", "timeout_ms": 1000}
@@ -2085,7 +2086,7 @@ mod tests {
         assert!(!errors(json!({"verify": {"max_attempts": 11}})).is_empty());
         assert!(!errors(json!({"verify": {"max_attempts": 1.5}})).is_empty());
         assert!(!errors(json!({"verify": {"timeout_ms": 999}})).is_empty());
-        assert!(!errors(json!({"verify": {"timeout_ms": 600001}})).is_empty());
+        assert!(!errors(json!({"verify": {"timeout_ms": 180001}})).is_empty());
         assert!(!errors(json!({"verify": {"enabled": "yes"}})).is_empty());
         assert!(!errors(json!({"verify": {"run_detected": 1}})).is_empty());
         assert!(!errors(json!({"verify": "on"})).is_empty());
