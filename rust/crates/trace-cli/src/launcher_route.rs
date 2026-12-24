@@ -504,6 +504,12 @@ fn daemon_port_open(env: &ClientEnv) -> bool {
     TcpStream::connect_timeout(&addr, Duration::from_millis(150)).is_ok()
 }
 
+/// `TRACE_MCP_NO_DAEMON=1` means local-only stdio: never route to the thin
+/// proxy entry, even when a daemon is listening on the port.
+fn proxy_routing_allowed(env: &ClientEnv) -> bool {
+    env.var("TRACE_MCP_NO_DAEMON").map(str::trim) != Some("1")
+}
+
 fn is_app_runtime(node: &Path) -> bool {
     let text = node.to_string_lossy();
     text.contains(".app/Contents/")
@@ -607,7 +613,7 @@ fn run_ts(env: &ClientEnv, home: &Path, raw_args: &[OsString], args: &[String]) 
         );
     };
     let mut target = cli.clone();
-    if is_plain_serve(args) && daemon_port_open(env) {
+    if is_plain_serve(args) && proxy_routing_allowed(env) && daemon_port_open(env) {
         if let Some(parent) = cli.parent() {
             let proxy = parent.join("proxy.js");
             if usable_script(&proxy) {

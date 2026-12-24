@@ -1108,6 +1108,7 @@ mod tests {
             pid: None,
             progress: None,
             rtt_ms,
+            data_dir: None,
         }
     }
 

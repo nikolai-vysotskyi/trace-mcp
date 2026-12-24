@@ -43,6 +43,7 @@
  * the one shared daemon beats stampeding N sessions into local mode.
  */
 import net from 'node:net';
+import { daemonHealthOwnsDataDir } from '../client.js';
 
 /** Base budget, unchanged from the old fixed constant. */
 export const DEFAULT_PROXY_INITIALIZE_TIMEOUT_MS = 1_000;
@@ -216,11 +217,14 @@ export function isPortBound(
  * - Non-200 / malformed body: null. The loop answered, so this is not a
  *   stall — it is an unhealthy daemon, and the dead-fast path applies.
  * - Timeout / refused: TCP decides. Port bound → alive-but-busy (`busy`),
- *   port closed → null (dead, keeps the base timeout).
+ *   port closed → null (dead, keeps the base timeout). `busy` carries no
+ *   ownership proof, so callers using `expectedDataDir` must treat it as
+ *   unproven: safe for an already-proxying session's timeout/rescue gate, never
+ *   for adopting a daemon.
  */
 export async function probeProxyReadiness(
   port: number,
-  opts?: { healthTimeoutMs?: number; tcpTimeoutMs?: number },
+  opts?: { healthTimeoutMs?: number; tcpTimeoutMs?: number; expectedDataDir?: string },
 ): Promise<ProxyReadiness | null> {
   const start = Date.now();
   const healthTimeoutMs = opts?.healthTimeoutMs ?? PROXY_HEALTH_TIMEOUT_MS;
@@ -233,6 +237,7 @@ export async function probeProxyReadiness(
     let health: {
       status?: unknown;
       pid?: unknown;
+      dataDir?: unknown;
       progress?: { projectsReady: number; projectsTotal: number };
     };
     try {
@@ -241,12 +246,25 @@ export async function probeProxyReadiness(
       return null;
     }
     if (!health || typeof health !== 'object') return null;
+    const pid = typeof health.pid === 'number' ? health.pid : undefined;
+    if (opts?.expectedDataDir !== undefined) {
+      const owned = daemonHealthOwnsDataDir(
+        {
+          status: health.status === 'starting' ? 'starting' : 'ok',
+          transport: 'http',
+          dataDir: typeof health.dataDir === 'string' ? health.dataDir : undefined,
+          pid,
+        },
+        opts.expectedDataDir,
+      );
+      if (!owned) return null;
+    }
     return {
       reachable: true,
-      starting: (health as { status?: string }).status === 'starting',
+      starting: health.status === 'starting',
       rttMs: Date.now() - start,
       progress: readStartupProgress(health.progress),
-      pid: typeof health.pid === 'number' ? health.pid : undefined,
+      pid,
     };
   } catch {
     // Network error or health timeout — alive-but-busy or dead?

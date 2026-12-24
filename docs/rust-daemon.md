@@ -837,10 +837,13 @@ approximations of the TS analyses (`getDeadExports`, `getUntestedSymbols`,
 - **Daemon proxy by default**: `/health` + `daemon.pid` decide reachability at
   `$TRACE_MCP_DAEMON_PORT` (default 3741). A reachable daemon receives every
   frame at `POST /mcp?project=<root>[&worktree=<hint>]&surface=full&preset=<name>`
-  with `X-Trace-Project` and `mcp-session-id` headers; a silent daemon selects
-  the in-process `trace_mcp::Server` local backend. No daemon auto-spawn
-  (`TRACE_MCP_NO_DAEMON=1`, like TS, does not force local mode while a daemon
-  is listening). `TRACE_MCP_PROXY_INITIALIZE_TIMEOUT` (ms, default 1000) and
+  with `X-Trace-Project` and `mcp-session-id` headers. Only a daemon whose
+  `/health` reports the same state home (`dataDir`, or legacy `daemon.pid`)
+  owns the session; otherwise a silent/foreign daemon selects the in-process
+  `trace_mcp::Server` local backend. No daemon auto-spawn.
+  `TRACE_MCP_NO_DAEMON=1` and `auto_spawn_daemon=false` both force local-only
+  stdio (no probe, no proxy, no spawn).
+  `TRACE_MCP_PROXY_INITIALIZE_TIMEOUT` (ms, default 1000) and
   `TRACE_MCP_PROXY_WARMUP_GRACE_MS` (ms, default 20000) tune the adaptive
   initialize budget (`starting` slices while startup progress moves,
   alive-but-busy grace, RTT-scaled load extra, 120 s absolute cap).

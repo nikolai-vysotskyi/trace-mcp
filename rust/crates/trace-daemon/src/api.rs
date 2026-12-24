@@ -152,6 +152,8 @@ struct HealthPayload<'a> {
     status: &'static str,
     transport: &'static str,
     version: &'static str,
+    #[serde(rename = "dataDir")]
+    data_dir: &'a str,
     uptime: u64,
     pid: u32,
     projects: Vec<HealthProject<'a>>,
@@ -219,10 +221,12 @@ fn handle_health(state: &Arc<State>) -> HttpResponse {
             projects_total: projects.len(),
         })
     };
+    let data_dir = state.config.data_dir.to_string_lossy();
     let payload = HealthPayload {
         status: if startup_complete { "ok" } else { "starting" },
         transport: "http",
         version: env!("CARGO_PKG_VERSION"),
+        data_dir: &data_dir,
         uptime: state.started_at.elapsed().as_secs(),
         pid: std::process::id(),
         projects,

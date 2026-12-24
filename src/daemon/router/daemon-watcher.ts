@@ -4,6 +4,11 @@ import type { DaemonWatcher } from './types.js';
 
 export interface DaemonWatcherOptions {
   port: number;
+  /**
+   * Only a daemon whose state home matches this data dir counts as reachable.
+   * Omitted keeps the legacy port-only liveness check.
+   */
+  expectedDataDir?: string;
   /** How often to ping /health (ms). */
   pollIntervalMs?: number;
   /** How long a new state must persist before it's reported as "stable" (ms). */
@@ -23,6 +28,7 @@ export interface DaemonWatcherOptions {
  */
 export class PollingDaemonWatcher implements DaemonWatcher {
   private readonly port: number;
+  private readonly expectedDataDir: string | undefined;
   private readonly pollIntervalMs: number;
   private readonly stabilityMs: number;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -36,8 +42,13 @@ export class PollingDaemonWatcher implements DaemonWatcher {
 
   constructor(opts: DaemonWatcherOptions) {
     this.port = opts.port;
+    this.expectedDataDir = opts.expectedDataDir;
     this.pollIntervalMs = opts.pollIntervalMs ?? 10_000;
     this.stabilityMs = opts.stabilityMs ?? 30_000;
+  }
+
+  private isReachable(): Promise<boolean> {
+    return isDaemonRunning(this.port, { expectedDataDir: this.expectedDataDir }).catch(() => false);
   }
 
   getCurrentState(): boolean {
@@ -51,7 +62,7 @@ export class PollingDaemonWatcher implements DaemonWatcher {
   async start(): Promise<void> {
     if (this.pollTimer) return;
     // Initial poll, no debounce — set the baseline immediately.
-    const initial = await isDaemonRunning(this.port).catch(() => false);
+    const initial = await this.isReachable();
     this.currentReported = initial;
     this.pendingState = initial;
     logger.debug({ initial, port: this.port }, 'DaemonWatcher: initial state');
@@ -72,7 +83,7 @@ export class PollingDaemonWatcher implements DaemonWatcher {
 
   private async tick(): Promise<void> {
     if (this.stopped) return;
-    const state = await isDaemonRunning(this.port).catch(() => false);
+    const state = await this.isReachable();
     if (this.stopped) return;
 
     if (state === this.currentReported) {
@@ -116,7 +127,7 @@ export class PollingDaemonWatcher implements DaemonWatcher {
         return;
       // A blocked event loop can delay both the interval poll and this timer.
       // One failed 500 ms /health probe is not evidence of 30 seconds of outage.
-      const confirmed = await isDaemonRunning(this.port).catch(() => false);
+      const confirmed = await this.isReachable();
       if (
         this.stopped ||
         generation !== this.stabilityGeneration ||
