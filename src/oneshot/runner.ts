@@ -20,11 +20,12 @@ import type { TaskPack, VerifyPatchResult } from '../tools/verification/types.js
 import { verifyPatch } from '../tools/verification/verify-patch.js';
 import {
   OneshotModelError,
+  checkOneshotOutboundConsent,
   errorMessage,
   requestChatCompletion,
   type OneshotChatMessage,
 } from './client.js';
-import { parsePatchResponse } from './parse.js';
+import { findTruncatedFileRewrites, parsePatchResponse } from './parse.js';
 import {
   ONESHOT_ANSWER_SYSTEM_PROMPT,
   ONESHOT_SYSTEM_PROMPT,
@@ -188,21 +189,37 @@ async function openIndexedProject(rootPath: string): Promise<ProjectOpenResult> 
     };
   }
 
-  const db = initializeDatabase(dbPath);
-  const store = new Store(db);
-  return {
-    ok: true,
-    absRoot,
-    store,
-    config,
-    close: () => {
-      try {
-        db.close();
-      } catch {
-        /* already closed */
-      }
-    },
-  };
+  // A present-but-corrupt / unreadable / incompatible index DB must surface as a
+  // structured error, not reject out of runOneshot and blank the CLI --json path.
+  let db: ReturnType<typeof initializeDatabase> | undefined;
+  try {
+    db = initializeDatabase(dbPath);
+    const store = new Store(db);
+    const openDb = db;
+    return {
+      ok: true,
+      absRoot,
+      store,
+      config,
+      close: () => {
+        try {
+          openDb.close();
+        } catch {
+          /* already closed */
+        }
+      },
+    };
+  } catch (err) {
+    try {
+      db?.close();
+    } catch {
+      /* nothing to close */
+    }
+    return {
+      ok: false,
+      error: `Failed to open project index ${dbPath}: ${errorMessage(err)}`,
+    };
+  }
 }
 
 function summarizeVerify(result: VerifyPatchResult): OneshotVerifySummary {
@@ -301,6 +318,13 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
     return buildResult(startedAt, state, false, modelConfig.error);
   }
 
+  // Fail before opening/building the pack (no side effects) when a non-local
+  // endpoint has not been granted outbound-LLM consent.
+  const consent = checkOneshotOutboundConsent(modelConfig.config.baseUrl, env);
+  if (!consent.ok) {
+    return buildResult(startedAt, state, false, consent.error);
+  }
+
   const project = await openIndexedProject(opts.root ?? process.cwd());
   if (!project.ok) {
     return buildResult(startedAt, state, false, project.error);
@@ -357,9 +381,30 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
         messages,
         reasoningEffort: modelConfig.config.effort,
         timeoutMs: modelConfig.config.timeoutMs,
+        env,
       });
       accumulateUsage(state.tokens, response.usage);
       return { content: response.content };
+    };
+
+    // Existing pack entries whose content was clipped: the model never saw the
+    // rest, so a full `files` rewrite would silently delete the missing tail
+    // when verify_patch applies it. Reject before verify_patch; the repair call
+    // (or next attempt) must use `edits` instead.
+    const truncatedPaths = new Set(
+      pack.files.filter((file) => file.truncated === true).map((file) => file.path),
+    );
+    const validateResponse = (content: string): ReturnType<typeof parsePatchResponse> => {
+      const parsed = parsePatchResponse(content);
+      if (!parsed.ok || truncatedPaths.size === 0) return parsed;
+      const forbidden = findTruncatedFileRewrites(parsed.patch, truncatedPaths);
+      if (forbidden.length === 0) return parsed;
+      return {
+        ok: false,
+        error:
+          `patch.files must not rewrite truncated pack file(s): ${forbidden.join(', ')}. ` +
+          'Their pack content is incomplete — use edits (old/new) instead of files.',
+      };
     };
 
     if (mode === 'answer') {
@@ -387,7 +432,7 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
       let parsed: ReturnType<typeof parsePatchResponse>;
       try {
         const first = await callModel(ONESHOT_SYSTEM_PROMPT, baseUser);
-        parsed = parsePatchResponse(first.content);
+        parsed = validateResponse(first.content);
       } catch (err) {
         finalError = errorMessage(err);
         break;
@@ -404,7 +449,7 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
         });
         try {
           const repaired = await callModel(ONESHOT_SYSTEM_PROMPT, repairUser);
-          parsed = parsePatchResponse(repaired.content);
+          parsed = validateResponse(repaired.content);
         } catch (err) {
           finalError = errorMessage(err);
           break;

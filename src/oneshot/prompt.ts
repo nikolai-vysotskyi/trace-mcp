@@ -19,7 +19,9 @@ export const ONESHOT_SYSTEM_PROMPT =
   "You are a code editor. Reply with ONLY one JSON object matching the task pack's " +
   'patchContract: {"files": {"path": "complete content"}, "edits": [{"file": "path", ' +
   '"old": "exact unique text", "new": "replacement"}]}. Use only paths listed in the ' +
-  'pack\'s files. For new/create files, put complete contents in "files". ' +
+  'pack\'s files. Put complete contents for new/create files in "files". Never use ' +
+  '"files" for existing files, and never rewrite an entry marked "truncated": true ' +
+  '(its pack content is incomplete) — use "edits" for those. ' +
   'No markdown, no explanation.';
 
 export interface UserPromptBlocks {

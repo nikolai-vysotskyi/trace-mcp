@@ -5688,6 +5688,13 @@ the same pack is built and ONE model call answers the task in plain
 text/markdown from the pack only: no `verify_patch`, no file writes, and the
 JSON output carries `answer` (string) instead of `verify`.
 
+Non-local `--base-url` endpoints are gated by the existing outbound-LLM consent
+check (`TRACE_MCP_AI_CONSENT=1` or `trace-mcp consent grant <provider>`);
+loopback/private-network endpoints are local and need no consent. A patch whose
+`files` map would rewrite a pack entry marked `truncated: true` is rejected
+before `verify_patch` (repair must use `edits`): the model only saw the clipped
+prefix, so a full rewrite would delete the remainder.
+
 ```bash
 # Requires an indexed project (no auto-indexing) and TRACE_MCP_ONESHOT_API_KEY
 # (or OPENCODE_API_KEY). Use TRACE_MCP_NO_DAEMON=1 for full local isolation.

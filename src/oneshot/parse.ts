@@ -29,46 +29,63 @@ interface BalancedObject {
 /**
  * Find balanced `{...}` spans at any depth, respecting JSON string literals and
  * backslash escapes. Spans are returned in the order their opening brace occurs.
+ *
+ * Single pass with a stack of open-brace positions (plus an O(k log k) sort of
+ * the matched pairs), so a runaway response with tens of thousands of unmatched
+ * `{` cannot block the event loop. Quote state only applies inside a candidate
+ * object: prose before it cannot hide a later JSON object behind a stray `"`.
  */
 function findBalancedObjects(text: string): BalancedObject[] {
-  const out: BalancedObject[] = [];
-  for (let start = 0; start < text.length; start++) {
-    if (text[start] !== '{') continue;
-    let depth = 0;
-    let inString = false;
-    let escaped = false;
-    for (let i = start; i < text.length; i++) {
-      const ch = text[i];
-      if (inString) {
-        if (escaped) {
-          escaped = false;
-          continue;
-        }
-        if (ch === '\\') {
-          escaped = true;
-          continue;
-        }
-        if (ch === '"') inString = false;
-        continue;
-      }
-      if (ch === '"') {
-        inString = true;
-        continue;
-      }
+  const stack: number[] = [];
+  const pairs: Array<{ start: number; end: number }> = [];
+  let inString = false;
+  let escaped = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (stack.length === 0) {
+      // Outside any candidate object: ignore prose (and its quotes) until `{`.
       if (ch === '{') {
-        depth += 1;
-        continue;
+        stack.push(i);
+        inString = false;
+        escaped = false;
       }
-      if (ch === '}') {
-        depth -= 1;
-        if (depth === 0) {
-          out.push({ start, end: i + 1, text: text.slice(start, i + 1) });
-          start = i; // next outer scan continues after this span
-          break;
-        }
+      continue;
+    }
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === '{') {
+      stack.push(i);
+    } else if (ch === '}') {
+      const start = stack.pop() as number;
+      pairs.push({ start, end: i + 1 });
+      if (stack.length === 0) {
+        inString = false;
+        escaped = false;
       }
     }
-    if (inString) break; // unterminated string — nothing later can be balanced
+  }
+
+  if (pairs.length === 0) return [];
+  // Outermost non-overlapping pairs in opening-brace order. A matched pair that
+  // started inside an unmatched `{` earlier in the text is still emitted.
+  pairs.sort((a, b) => a.start - b.start || b.end - a.end);
+  const out: BalancedObject[] = [];
+  let lastEnd = -1;
+  for (const pair of pairs) {
+    if (pair.start < lastEnd) continue;
+    out.push({ start: pair.start, end: pair.end, text: text.slice(pair.start, pair.end) });
+    lastEnd = pair.end;
   }
   return out;
 }
@@ -183,4 +200,17 @@ export function parsePatchResponse(content: string): ParsePatchResult {
   const extracted = extractJsonObject(content);
   if (!extracted.ok) return extracted;
   return validatePatchShape(extracted.value);
+}
+
+/**
+ * Names in `patch.files` that would fully rewrite a pack entry whose content was
+ * clipped (`truncated: true`). The model only ever saw the prefix, so applying
+ * such a rewrite would silently delete everything past the truncation point.
+ */
+export function findTruncatedFileRewrites(
+  patch: PatchSpec,
+  truncatedPaths: ReadonlySet<string>,
+): string[] {
+  if (!patch.files || truncatedPaths.size === 0) return [];
+  return Object.keys(patch.files).filter((filePath) => truncatedPaths.has(filePath));
 }

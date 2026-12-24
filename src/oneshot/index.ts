@@ -12,6 +12,7 @@ export {
 } from './runner.js';
 export {
   extractJsonObject,
+  findTruncatedFileRewrites,
   parsePatchResponse,
   stripCodeFences,
   validatePatchShape,
@@ -24,4 +25,9 @@ export {
   compactVerifyFeedback,
 } from './prompt.js';
 export { accumulateUsage, createOneshotTokens } from './usage.js';
-export { OneshotModelError, requestChatCompletion } from './client.js';
+export {
+  OneshotModelError,
+  checkOneshotOutboundConsent,
+  consentProviderForBaseUrl,
+  requestChatCompletion,
+} from './client.js';

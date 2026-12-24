@@ -4,6 +4,7 @@ import {
   compactVerifyFeedback,
   createOneshotTokens,
   extractJsonObject,
+  findTruncatedFileRewrites,
   parsePatchResponse,
   validatePatchShape,
 } from '../../src/oneshot/index.js';
@@ -40,6 +41,22 @@ describe('oneshot tolerant JSON parsing', () => {
     const text = `note {not valid json} and then ${JSON.stringify(value)} trailing`;
     expect(extractJsonObject(text)).toEqual({ ok: true, value });
     expect(validatePatchShape(value)).toEqual({ ok: true, patch: value });
+  });
+
+  it('stays linear on many unmatched braces and recovers objects after prose quirks', () => {
+    const started = Date.now();
+    const failed = parsePatchResponse('{'.repeat(80_000));
+    expect(failed.ok).toBe(false);
+    if (!failed.ok) expect(failed.error).toContain('no JSON object');
+    expect(Date.now() - started).toBeLessThan(500);
+
+    const unmatchedPrefix = parsePatchResponse(
+      `${'{'.repeat(5_000)} prose then ${JSON.stringify(patch)}`,
+    );
+    expect(unmatchedPrefix).toEqual({ ok: true, patch });
+
+    const strayQuote = parsePatchResponse(`He said "oops and then ${JSON.stringify(patch)}`);
+    expect(strayQuote).toEqual({ ok: true, patch });
   });
 
   it('reports empty / non-object / invalid JSON responses', () => {
@@ -90,11 +107,27 @@ describe('oneshot patch shape validation', () => {
     expect(wrongType.ok).toBe(false);
     if (!wrongType.ok) expect(wrongType.error).toContain('new must be a string');
   });
+
+  it('flags files rewrites that target truncated pack entries', () => {
+    const truncated = new Set(['big.js']);
+    const rewrite = validatePatchShape({
+      files: { 'big.js': 'const x = 1;\n', 'new.js': 'export const y = 2;\n' },
+    });
+    expect(rewrite.ok).toBe(true);
+    if (rewrite.ok) {
+      expect(findTruncatedFileRewrites(rewrite.patch, truncated)).toEqual(['big.js']);
+      expect(
+        findTruncatedFileRewrites({ edits: [{ file: 'big.js', old: 'a', new: 'b' }] }, truncated),
+      ).toEqual([]);
+    }
+  });
 });
 
 describe('oneshot prompt + feedback limits', () => {
   it('keeps the system prompt under ~500 tokens', () => {
     expect(estimateTokens(ONESHOT_SYSTEM_PROMPT)).toBeLessThanOrEqual(500);
+    expect(ONESHOT_SYSTEM_PROMPT).toContain('"truncated": true');
+    expect(ONESHOT_SYSTEM_PROMPT).toContain('"edits"');
   });
 
   it('builds compact failure feedback with only error + failing checks', () => {

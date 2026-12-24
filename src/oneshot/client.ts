@@ -3,7 +3,15 @@
  *
  * Exactly one POST {baseUrl}/chat/completions per call: messages [system, user],
  * no tools/tool_choice. Never logs or embeds the API key in errors.
+ *
+ * Non-local base URLs are gated by the shared outbound-LLM consent check
+ * (`src/ai/consent.ts`), so code is never sent to a remote provider unless
+ * `TRACE_MCP_AI_CONSENT=1` or `trace-mcp consent grant <provider>` recorded it.
+ * Loopback / private-network endpoints are treated as local (no consent).
  */
+import { checkConsent, consentInstruction } from '../ai/consent.js';
+import { isExplicitlyLocalUrl } from '../utils/ssrf-guard.js';
+
 export interface OneshotChatMessage {
   role: 'system' | 'user';
   content: string;
@@ -16,6 +24,8 @@ export interface ChatCompletionRequest {
   messages: [OneshotChatMessage, OneshotChatMessage];
   reasoningEffort?: string;
   timeoutMs: number;
+  /** Environment used for the consent check (default: process.env). */
+  env?: NodeJS.ProcessEnv;
 }
 
 export interface ChatCompletionResponse {
@@ -69,6 +79,53 @@ function chatEndpoint(baseUrl: string): string {
   return `${trimmed}/chat/completions`;
 }
 
+/** Well-known provider hosts → provider name used by the consent store. */
+const CONSENT_PROVIDER_HOSTS: ReadonlyArray<[host: string, provider: string]> = [
+  ['api.openai.com', 'openai'],
+  ['openai.azure.com', 'azure'],
+  ['api.anthropic.com', 'anthropic'],
+  ['generativelanguage.googleapis.com', 'gemini'],
+  ['aiplatform.googleapis.com', 'vertex'],
+  ['api.mistral.ai', 'mistral'],
+  ['api.deepseek.com', 'deepseek'],
+  ['api.groq.com', 'groq'],
+  ['openrouter.ai', 'openrouter'],
+  ['api.voyageai.com', 'voyage'],
+];
+
+/** Provider label for consent: known provider name for well-known hosts, else the hostname. */
+export function consentProviderForBaseUrl(baseUrl: string): string {
+  let host: string;
+  try {
+    host = new URL(baseUrl).hostname.toLowerCase();
+  } catch {
+    return 'oneshot';
+  }
+  for (const [suffix, provider] of CONSENT_PROVIDER_HOSTS) {
+    if (host === suffix || host.endsWith(`.${suffix}`)) return provider;
+  }
+  return host || 'oneshot';
+}
+
+export type OutboundConsentCheck = { ok: true; local: boolean } | { ok: false; error: string };
+
+/**
+ * Outbound-LLM consent gate for one-shot model calls. Loopback / private-network
+ * endpoints count as local and need no consent; any other base URL must pass the
+ * existing `checkConsent` gate (`TRACE_MCP_AI_CONSENT=1` or a persisted
+ * `trace-mcp consent grant <provider>`).
+ */
+export function checkOneshotOutboundConsent(
+  baseUrl: string,
+  env: NodeJS.ProcessEnv = process.env,
+): OutboundConsentCheck {
+  if (isExplicitlyLocalUrl(baseUrl)) return { ok: true, local: true };
+  const provider = consentProviderForBaseUrl(baseUrl);
+  const decision = checkConsent(provider, { env });
+  if (decision.allowed) return { ok: true, local: false };
+  return { ok: false, error: consentInstruction(provider) };
+}
+
 /** POST one chat completion and return assistant content + raw `usage`. */
 export async function requestChatCompletion(
   req: ChatCompletionRequest,
@@ -76,6 +133,10 @@ export async function requestChatCompletion(
   const url = chatEndpoint(req.baseUrl);
   if (!url.startsWith('http://') && !url.startsWith('https://')) {
     throw new OneshotModelError(`invalid base URL: ${req.baseUrl}`);
+  }
+  const consent = checkOneshotOutboundConsent(req.baseUrl, req.env);
+  if (!consent.ok) {
+    throw new OneshotModelError(consent.error);
   }
   const body: Record<string, unknown> = {
     model: req.model,

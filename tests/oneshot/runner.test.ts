@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { runOneshot } from '../../src/oneshot/index.js';
+import { checkOneshotOutboundConsent, runOneshot } from '../../src/oneshot/index.js';
 import { getDbPath } from '../../src/global.js';
 import {
   TASK_PACKS_DIR,
@@ -589,5 +589,147 @@ describe('oneshot runner — edit mode and errors', () => {
     // No auto-index: the project DB still does not exist.
     expect(fs.existsSync(getDbPath(root))).toBe(false);
     expect(fs.existsSync(path.join(root, 'app.js'))).toBe(true);
+  });
+
+  it('returns a structured error when the project index DB is corrupt', async () => {
+    const root = repo();
+    const dbPath = getDbPath(root);
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+    fs.writeFileSync(dbPath, 'this is not a sqlite database\n', 'utf8');
+    const server = await mockServer({ content: chatContent(VALID_CREATE_PATCH) });
+
+    const result = await runOneshot({
+      task: 'create a landing page for a todo app',
+      root,
+      model: 'mock-model',
+      baseUrl: server.url,
+      env: { TRACE_MCP_ONESHOT_API_KEY: 'test-secret-key' },
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.modelCalls).toBe(0);
+    expect(result.attempts).toBe(0);
+    expect(result.error).toContain('Failed to open project index');
+    expect(server.requests).toHaveLength(0);
+    expect(fs.readFileSync(dbPath, 'utf8')).toBe('this is not a sqlite database\n');
+  });
+});
+
+describe('oneshot runner — outbound consent gate', () => {
+  it('treats loopback/private endpoints as local and gates remote base URLs before any pack or HTTP call', async () => {
+    expect(checkOneshotOutboundConsent('http://127.0.0.1:4321/v1', {})).toEqual({
+      ok: true,
+      local: true,
+    });
+    expect(checkOneshotOutboundConsent('http://localhost:11434/v1', {})).toEqual({
+      ok: true,
+      local: true,
+    });
+
+    const denied = checkOneshotOutboundConsent('https://api.openai.com/v1', {});
+    expect(denied.ok).toBe(false);
+    if (!denied.ok) {
+      expect(denied.error).toContain('provider "openai" requires consent');
+      expect(denied.error).toContain('trace-mcp consent grant openai');
+      expect(denied.error).toContain('TRACE_MCP_AI_CONSENT=1');
+    }
+    expect(
+      checkOneshotOutboundConsent('https://api.openai.com/v1', { TRACE_MCP_AI_CONSENT: '1' }),
+    ).toEqual({ ok: true, local: false });
+    const opencode = checkOneshotOutboundConsent('https://opencode.ai/inference/go/openai/v1', {});
+    expect(opencode.ok).toBe(false);
+    if (!opencode.ok) expect(opencode.error).toContain('consent');
+
+    const root = repo();
+    seedIndex(root, []);
+    const result = await runOneshot({
+      task: 'create a landing page for a todo app',
+      root,
+      model: 'mock-model',
+      baseUrl: 'https://api.openai.com/v1',
+      timeoutMs: 1000,
+      env: { TRACE_MCP_ONESHOT_API_KEY: 'test-secret-key' },
+    });
+    expect(result.ok).toBe(false);
+    expect(result.modelCalls).toBe(0);
+    expect(result.attempts).toBe(0);
+    expect(result.packId).toBeUndefined();
+    expect(result.error).toContain('requires consent');
+    expect(result.error).toContain('trace-mcp consent grant openai');
+  });
+});
+
+describe('oneshot runner — truncated pack entries', () => {
+  const bigLines = Array.from({ length: 500 }, (_, i) => `const value${i} = ${i}; // filler line`);
+  const bigSource = `${bigLines.join('\n')}\n`;
+
+  function bigRepo(): string {
+    const root = repo({ 'big.js': bigSource });
+    seedIndex(root, [{ path: 'big.js', content: bigSource }]);
+    return root;
+  }
+
+  it('rejects a files rewrite of a truncated entry, repairs via edits, and keeps the tail', async () => {
+    const root = bigRepo();
+    const server = await mockServer(
+      { content: chatContent({ files: { 'big.js': 'const value0 = 42;\n' } }) },
+      {
+        content: chatContent({
+          edits: [{ file: 'big.js', old: 'const value0 = 0;', new: 'const value0 = 42;' }],
+        }),
+      },
+    );
+
+    const result = await runOneshot({
+      task: 'fix the bug in big.js',
+      root,
+      tokenBudget: 400,
+      model: 'mock-model',
+      baseUrl: server.url,
+      env: { TRACE_MCP_ONESHOT_API_KEY: 'test-secret-key' },
+    });
+    if (result.packId) packIds.push(result.packId);
+
+    expect(result.ok).toBe(true);
+    expect(result.modelCalls).toBe(2);
+    expect(result.attempts).toBe(1);
+    expect(result.verify).toMatchObject({ ok: true, applied: true, changedFiles: ['big.js'] });
+    expect(
+      readPack(result.packId as string)?.files?.find((f) => f.path === 'big.js')?.truncated,
+    ).toBe(true);
+
+    const repairUser = requestUser(server, 1);
+    expect(repairUser).toContain('truncated pack file');
+    expect(repairUser).toContain('big.js');
+    expect(repairUser).not.toContain('const value0 = 42;');
+    expect(fs.readFileSync(path.join(root, 'big.js'), 'utf8')).toBe(
+      bigSource.replace('const value0 = 0;', 'const value0 = 42;'),
+    );
+  });
+
+  it('fails compactly without verify_patch when the repaired response still rewrites a truncated entry', async () => {
+    const root = bigRepo();
+    const server = await mockServer({
+      content: chatContent({ files: { 'big.js': 'const value0 = 42;\n' } }),
+    });
+
+    const result = await runOneshot({
+      task: 'fix the bug in big.js',
+      root,
+      tokenBudget: 400,
+      model: 'mock-model',
+      baseUrl: server.url,
+      env: { TRACE_MCP_ONESHOT_API_KEY: 'test-secret-key' },
+    });
+    if (result.packId) packIds.push(result.packId);
+
+    expect(result.ok).toBe(false);
+    expect(result.modelCalls).toBe(2);
+    expect(result.attempts).toBe(0);
+    expect(result.verify).toBeUndefined();
+    expect(result.error).toContain('after repair');
+    expect(result.error).toContain('truncated pack file');
+    expect(fs.readFileSync(path.join(root, 'big.js'), 'utf8')).toBe(bigSource);
+    expect(fs.existsSync(verifyLogPath(result.packId as string, 1))).toBe(false);
   });
 });
