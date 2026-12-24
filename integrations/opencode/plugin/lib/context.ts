@@ -13,14 +13,14 @@ export type HintAdapter = 'v1' | 'v2';
 
 /** Compact system-level routing reminder for v2 Code Mode (~75 tokens). */
 export const ROUTING_HINT =
-  'trace-mcp connected (MCP `trace`). In execute, code changes: FIRST tools["trace"].get_task_context({task, mode:"pack"}), then ONE tools["trace"].verify_patch({pack_id, patch, apply_on_pass:true}); fix reported failures only, max pack.maxAttempts, no register_edit. Explain: pack mode. Never read .env — use get_env_vars.';
+  'trace-mcp connected (MCP `trace`). In execute, code changes: FIRST tools.trace.get_task_context({task, mode:"pack"}), then ONE tools.trace.verify_patch({pack_id, patch, apply_on_pass:true}); fix reported failures only, max pack.maxAttempts, no register_edit. Explain: pack mode. Never read .env — use get_env_vars.';
 
 /** Compact system-level routing reminder for v1 flat trace_ tools. */
 export const ROUTING_HINT_V1 =
   'trace-mcp connected (MCP `trace`). Code changes: FIRST trace_get_task_context({task, mode:"pack"}), then ONE trace_verify_patch({pack_id, patch, apply_on_pass:true}); fix reported failures only, max pack.maxAttempts, no register_edit. Explain: pack mode. Never read .env — use trace_get_env_vars.';
 
 const FIRST_PROMPT_BASE: Record<HintAdapter, string> = {
-  v2: '[trace-mcp] Code changes: FIRST call get_task_context({task: user text, mode:"pack"}), then write the complete patch in ONE verify_patch({pack_id, patch, apply_on_pass:true}) call; no project_map/outline/search/read/grep/shell first, no register_edit; retry only reported failures. In execute use tools["trace"].<tool>(args).',
+  v2: '[trace-mcp] Code changes: FIRST call get_task_context({task: user text, mode:"pack"}), then write the complete patch in ONE verify_patch({pack_id, patch, apply_on_pass:true}) call; no project_map/outline/search/read/grep/shell first, no register_edit; retry only reported failures. In execute use tools.trace.<tool>(args).',
   v1: '[trace-mcp] Code changes: FIRST trace_get_task_context({task: user text, mode:"pack"}), then write the complete patch in ONE trace_verify_patch({pack_id, patch, apply_on_pass:true}) call; no project_map/outline/search/read/grep/shell first, no register_edit; retry only reported failures.',
 };
 

@@ -122,8 +122,8 @@ Command files land in `~/.config/opencode/commands/` (or
 
 The v2 entry omits `codemode`, so OpenCode 2.x uses **Code Mode**: one
 `execute` tool instead of all MCP tool schemas in the first prompt. Calls use
-`tools["trace"].<tool>(args)` inside `execute` (for example
-`tools["trace"].get_outline({ path: "src/app.ts" })`). Re-running the installer
+`tools.trace.<tool>(args)` inside `execute` (for example
+`tools.trace.get_outline({ path: "src/app.ts" })`). Re-running the installer
 removes an old `codemode: false`; the guard recognises trace calls in `execute`
 scripts and recursively inside `batch({ calls: [...] })` and
 `Promise.allSettled([...])`.

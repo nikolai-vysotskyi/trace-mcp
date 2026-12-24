@@ -1,7 +1,7 @@
 # trace-mcp Routing (OpenCode)
 
 Use `trace` tools instead of native `read`/`grep`/`glob`/`list` or shell `cat`/`rg`/`find`.
-Code Mode: `tools["trace"].<tool>(...)` in `execute`; v1: flat `trace_*`.
+Code Mode: `tools.trace.<tool>(...)` in `execute`; v1: flat `trace_*`.
 
 **Code changes:**
 1. FIRST `get_task_context({"task":"<task>","mode":"pack"})`. Do NOT call project_map/outline/search/get_symbol/read/grep/shell first.

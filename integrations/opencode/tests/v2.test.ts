@@ -127,7 +127,7 @@ describe('v2 plugin: hook registration and prompt/context hooks', () => {
     assert.match(text, /mode:"pack"/);
     assert.match(text, /verify_patch/);
     assert.match(text, /no project_map\/outline\/search\/read\/grep\/shell first/);
-    assert.match(text, /tools\["trace"\]/);
+    assert.match(text, /tools\.trace\./);
     assert.doesNotMatch(text, /trace_get_project_map/);
     // The queued first-prompt hint is consumed once.
     const event2 = { sessionID: 's1', system: [] as any[] };

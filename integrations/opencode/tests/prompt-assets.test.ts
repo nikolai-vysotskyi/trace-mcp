@@ -37,7 +37,7 @@ describe('prompt-asset budgets', () => {
       bytes <= BUDGETS.instructionsBytes,
       `instructions/trace-mcp.md is ${bytes} bytes (budget ${BUDGETS.instructionsBytes})`,
     );
-    assert.match(text, /tools\["trace"\]/);
+    assert.match(text, /tools\.trace\./);
     assert.match(text, /execute/);
     assert.match(text, /FIRST `get_task_context/);
     assert.match(text, /mode":"pack"/);
@@ -77,9 +77,9 @@ describe('prompt-asset budgets', () => {
       relationship.length <= BUDGETS.relationshipFirstPromptHintChars,
       `relationship first prompt hint is ${relationship.length} chars (budget ${BUDGETS.relationshipFirstPromptHintChars})`,
     );
-    assert.match(ROUTING_HINT, /tools\["trace"\]/);
+    assert.match(ROUTING_HINT, /tools\.trace\./);
     assert.match(ROUTING_HINT, /execute/);
-    assert.match(ROUTING_HINT, /FIRST tools\["trace"\]\.get_task_context/);
+    assert.match(ROUTING_HINT, /FIRST tools\.trace\.get_task_context/);
     assert.match(ROUTING_HINT, /mode:"pack"/);
     assert.match(ROUTING_HINT, /verify_patch/);
     assert.match(ROUTING_HINT, /apply_on_pass:true/);
@@ -108,7 +108,7 @@ describe('prompt-asset budgets', () => {
     assert.ok(relationshipV1.length <= BUDGETS.relationshipFirstPromptHintChars);
     for (const hint of [ROUTING_HINT_V1, RELATIONSHIP_HINT_V1, firstV1, relationshipV1]) {
       assert.match(hint, /trace_/);
-      assert.doesNotMatch(hint, /tools\["trace"\]|\bexecute\b|In Code Mode/);
+      assert.doesNotMatch(hint, /tools\["trace"\]|tools\.trace\.|\bexecute\b|In Code Mode/);
     }
   });
 
@@ -132,7 +132,7 @@ describe('prompt-asset budgets', () => {
     assert.match(text, /Fallback \(no `verify_patch`\)/);
     assert.match(text, /get_project_map/);
     assert.match(text, /auto-reindexes/);
-    assert.match(text, /tools\["trace"\]/);
+    assert.match(text, /tools\.trace\./);
     assert.match(text, /Promise\.allSettled/);
     assert.match(text, /trace_verify_patch/);
     assert.match(text, /get_env_vars/);
@@ -143,7 +143,7 @@ describe('prompt-asset budgets', () => {
       const { text } = readAsset(file);
       assert.match(text, /trace_get_task_context/);
       assert.match(text, /"mode": "pack"/);
-      assert.match(text, /tools\["trace"\]\.get_task_context/);
+      assert.match(text, /tools\.trace\.get_task_context/);
       assert.match(text, /trace_get_env_vars/);
     }
     const context = readAsset('../commands/trace-context.md').text;

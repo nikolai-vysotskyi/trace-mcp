@@ -343,6 +343,22 @@ describe('extractCodeModeTraceCalls', () => {
         apply_on_pass: true,
       },
     });
+    // Contract v1 teaches dot syntax inside execute; parser accepts both forms.
+    const dotCalls = extractCodeModeTraceCalls(`
+      const [ctx, verified] = await Promise.allSettled([
+        tools.trace.get_task_context({ task: "fix bug", mode: "pack" }),
+        tools.trace.verify_patch({
+          pack_id: "abc123",
+          patch: { files: { "app.js": "x" } },
+          apply_on_pass: true,
+        }),
+      ]);
+      return { ctx, verified };
+    `);
+    assert.equal(dotCalls.length, 2);
+    assert.equal(dotCalls[0].tool, 'get_task_context');
+    assert.equal(dotCalls[1].tool, 'verify_patch');
+    assert.equal(dotCalls[1].args.apply_on_pass, true);
   });
 
   it('parses pack + verify_patch nested inside a batch call', () => {

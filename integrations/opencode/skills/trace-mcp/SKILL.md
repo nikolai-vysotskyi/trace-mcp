@@ -18,7 +18,7 @@ description: Code navigation, impact, and one-shot delegated edits via trace-mcp
 
 ## Code Mode / tools
 
-Inside `execute`: `tools["trace"].<tool>(args)`. v1 flat: `trace_get_task_context`, `trace_verify_patch`, `trace_get_outline`, `trace_search`. `Promise.allSettled([...])` is fine.
+Inside `execute`: `tools.trace.get_task_context({ "task": "...", "mode": "pack" })` and `tools.trace.verify_patch({ ... })` (generic `tools.trace.<tool>(args)`). v1 flat: `trace_get_task_context`, `trace_verify_patch`, `trace_get_outline`, `trace_search`. `Promise.allSettled([...])` is fine.
 
 | Task | Tool | Instead of |
 |---|---|---|

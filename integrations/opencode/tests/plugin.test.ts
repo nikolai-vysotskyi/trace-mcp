@@ -106,7 +106,7 @@ describe('classic plugin: prompt and system hints', () => {
     assert.match(joined, /apply_on_pass:true/);
     assert.match(joined, /no project_map\/outline\/search\/read\/grep\/shell first/);
     // v1 installs expose flat trace_ tools, never Code Mode syntax
-    assert.doesNotMatch(joined, /tools\["trace"\]|\bexecute\b|In Code Mode/);
+    assert.doesNotMatch(joined, /tools\["trace"\]|tools\.trace\.|\bexecute\b|In Code Mode/);
     // queued hint consumed once; routing hint remains
     const out2: { system: string[] } = { system: [] };
     await hooks['experimental.chat.system.transform']!({ sessionID: 's1' }, out2);
@@ -127,7 +127,7 @@ describe('classic plugin: prompt and system hints', () => {
     await hooks['experimental.chat.system.transform']!({ sessionID: 's1' }, out);
     const joined = out.system.join('\n');
     assert.match(joined, /trace_find_usages/);
-    assert.doesNotMatch(joined, /tools\["trace"\]|\bexecute\b/);
+    assert.doesNotMatch(joined, /tools\["trace"\]|tools\.trace\.|\bexecute\b/);
   });
 });
 
