@@ -346,6 +346,13 @@ pub fn diagnose_processes(
 
 /// SIGTERM every `serve-http` daemon except ourselves; returns signalled PIDs.
 pub fn signal_daemons(signal: i32) -> Vec<i64> {
+    // nextest runs tests in sibling processes sharing one PID namespace, so a
+    // `daemon stop` sweep during one test would kill `serve-http` daemons
+    // started by other tests. Tests that exercise `daemon stop` set this to
+    // keep the sweep from crossing test boundaries.
+    if std::env::var_os("TRACE_MCP_TEST_NO_DAEMON_SWEEP").is_some() {
+        return Vec::new();
+    }
     let (processes, _) = list_trace_mcp_processes();
     let mut signalled = Vec::new();
     let self_pid = std::process::id() as i64;

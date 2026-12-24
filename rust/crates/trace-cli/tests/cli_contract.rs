@@ -1158,8 +1158,15 @@ fn daemon_client_commands_and_serve_http_guards() {
     assert_eq!(out.status.code(), Some(1));
     assert!(stdout_text(&out).contains("No log file found at "));
 
-    // daemon stop writes the opt-out sentinel.
-    let out = run_in(&home, &home, &["daemon", "stop"]);
+    // daemon stop writes the opt-out sentinel. The daemon stop calls below
+    // disable the machine-wide stale-daemon sweep so they cannot kill a
+    // serve-http daemon spawned by a concurrently running nextest test.
+    let out = run_in_env(
+        &home,
+        &home,
+        &["daemon", "stop"],
+        &[("TRACE_MCP_TEST_NO_DAEMON_SWEEP", "1")],
+    );
     assert!(out.status.success());
     assert!(state.join("daemon.disabled").is_file());
 
@@ -1194,7 +1201,12 @@ fn daemon_client_commands_and_serve_http_guards() {
         format!("{}\nposix:definitely-wrong\n", child.id()),
     )
     .unwrap();
-    let out = run_in(&home, &home, &["daemon", "stop"]);
+    let out = run_in_env(
+        &home,
+        &home,
+        &["daemon", "stop"],
+        &[("TRACE_MCP_TEST_NO_DAEMON_SWEEP", "1")],
+    );
     assert!(out.status.success());
     assert!(!pid_file.exists(), "stale daemon.pid must be unlinked");
     assert!(
@@ -1206,7 +1218,12 @@ fn daemon_client_commands_and_serve_http_guards() {
 
     // Out-of-range PID in daemon.pid is ignored and cleaned up.
     fs::write(&pid_file, "999999999999\n").unwrap();
-    let out = run_in(&home, &home, &["daemon", "stop"]);
+    let out = run_in_env(
+        &home,
+        &home,
+        &["daemon", "stop"],
+        &[("TRACE_MCP_TEST_NO_DAEMON_SWEEP", "1")],
+    );
     assert!(out.status.success());
     assert!(!pid_file.exists());
 
@@ -1214,7 +1231,12 @@ fn daemon_client_commands_and_serve_http_guards() {
     // signalled + daemon.pid removed.
     let mut child = make_sleeper();
     fs::write(&pid_file, format!("{}\n", child.id())).unwrap();
-    let out = run_in(&home, &home, &["daemon", "stop"]);
+    let out = run_in_env(
+        &home,
+        &home,
+        &["daemon", "stop"],
+        &[("TRACE_MCP_TEST_NO_DAEMON_SWEEP", "1")],
+    );
     assert!(out.status.success());
     assert!(!pid_file.exists());
     let mut exited = false;
