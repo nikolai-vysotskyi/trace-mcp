@@ -15,7 +15,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import type { TraceMcpConfig } from '../../config.js';
 import { installToolGate } from '../tool-gate.js';
-import { expandLoadRequest, planToolLoad, runLoadTools } from '../tool-surface.js';
+import { expandLoadRequest, planToolLoad } from '../tool-surface.js';
+import { runLoadTools } from '../tool-load.js';
 
 // ── Gate integration over a real MCP wire ──────────────────────────────
 

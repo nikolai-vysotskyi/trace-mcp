@@ -40,7 +40,7 @@ import { getSurprises } from '../analysis/surprises.js';
 import { getHotspots } from '../git/git-analysis.js';
 import { filterDecisionsByTaskNouns, planTurn } from '../navigation/plan-turn.js';
 import { listPresets } from '../project/presets.js';
-import { runLoadTools } from '../../server/tool-surface.js';
+import { runLoadTools } from '../../server/tool-load.js';
 import { getIndexHealth, getProjectMap } from '../project/project.js';
 import { getDeadCodeV2 } from '../refactoring/dead-code.js';
 import { markStaleOnBranch, staleOnBranchWarning } from '../../server/worktree-stale.js';
