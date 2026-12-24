@@ -689,6 +689,28 @@ describe('oneshot runner — outbound consent gate', () => {
       fetchSpy.mockRestore();
     }
 
+    // Consented non-local URL that resolves to a link-local metadata address is
+    // still refused by the SSRF guard before any fetch.
+    const guardSpy = vi.spyOn(globalThis, 'fetch');
+    try {
+      await expect(
+        requestChatCompletion({
+          baseUrl: 'http://169.254.169.254/v1',
+          apiKey: 'test-secret-key',
+          model: 'mock-model',
+          messages: [
+            { role: 'system', content: 's' },
+            { role: 'user', content: 'u' },
+          ],
+          timeoutMs: 1000,
+          env: { TRACE_MCP_AI_CONSENT: '1' },
+        }),
+      ).rejects.toThrow(/SSRF guard refused/);
+      expect(guardSpy).not.toHaveBeenCalled();
+    } finally {
+      guardSpy.mockRestore();
+    }
+
     const custom = 'custom-llm.example';
     try {
       expect(checkOneshotOutboundConsent(`https://${custom}/v1`, {}).ok).toBe(false);

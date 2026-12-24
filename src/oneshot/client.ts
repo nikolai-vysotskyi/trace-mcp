@@ -10,7 +10,7 @@
  * Loopback / private-network endpoints are treated as local (no consent).
  */
 import { checkConsent, consentInstruction, loadConsentFile } from '../ai/consent.js';
-import { isExplicitlyLocalUrl } from '../utils/ssrf-guard.js';
+import { isExplicitlyLocalUrl, safeFetch } from '../utils/ssrf-guard.js';
 
 export interface OneshotChatMessage {
   role: 'system' | 'user';
@@ -164,15 +164,19 @@ export async function requestChatCompletion(
   try {
     let res: Response;
     try {
-      res = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${req.apiKey}`,
+      res = await safeFetch(
+        url,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${req.apiKey}`,
+          },
+          body: JSON.stringify(body),
+          signal: controller.signal,
         },
-        body: JSON.stringify(body),
-        signal: controller.signal,
-      });
+        { allowPrivateNetworks: isExplicitlyLocalUrl(req.baseUrl) },
+      );
     } catch (err) {
       if (timedOut) {
         throw new OneshotModelError(`model request timed out after ${req.timeoutMs}ms`);
