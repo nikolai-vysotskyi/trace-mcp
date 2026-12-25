@@ -271,6 +271,59 @@ export function detectPackageScriptChecks(
 }
 
 /**
+ * Keep a PHP interpreter path portable for pack persistence: repo-local
+ * interpreters (`bin/php`, `.hermit/bin/php`, ...) are stored relative to the
+ * project so `verify_patch` resolves them inside the isolated copy; host
+ * interpreters such as Herd and bare `php` stay as-is.
+ */
+function phpInterpreterForPack(treeDir: string, interpreter: string): string {
+  if (!path.isAbsolute(interpreter)) return interpreter;
+  const root = path.resolve(treeDir);
+  const abs = path.resolve(interpreter);
+  const rel = path.relative(root, abs);
+  if (rel.length === 0 || rel.startsWith('..') || path.isAbsolute(rel)) return interpreter;
+  return rel.split(path.sep).join('/');
+}
+
+const PHP_TEST_RUNNER_ARGS: ReadonlyArray<readonly string[]> = [
+  ['artisan', 'test'],
+  ['vendor/bin/pest'],
+  ['vendor/bin/phpunit'],
+];
+
+/** Resolve a pack-persisted relative PHP test interpreter against the copy. */
+function resolvePhpTestInterpreter(
+  command: string | string[],
+  treeDir: string | undefined,
+): string | string[] {
+  if (!treeDir || !Array.isArray(command) || command.length < 2) return command;
+  const rest = command.slice(1);
+  const shapeMatches = PHP_TEST_RUNNER_ARGS.some(
+    (shape) => shape.length === rest.length && shape.every((arg, i) => rest[i] === arg),
+  );
+  if (!shapeMatches) return command;
+  const bin = command[0];
+  if (
+    typeof bin !== 'string' ||
+    bin.length === 0 ||
+    bin === 'php' ||
+    path.isAbsolute(bin) ||
+    !/[\\/]/.test(bin)
+  ) {
+    return command;
+  }
+  const rel = normalizeRelPath(bin);
+  if (!rel) return command;
+  const root = path.resolve(treeDir);
+  const abs = path.resolve(root, rel);
+  const contained = path.relative(root, abs);
+  if (contained.length === 0 || contained.startsWith('..') || path.isAbsolute(contained)) {
+    return command;
+  }
+  return [abs, ...rest];
+}
+
+/**
  * Conservative PHP test-runner checks: only when dependencies are installed
  * (`vendor/`), a `tests/` directory exists and a runner is present — Laravel
  * `artisan` (preferred), Pest or PHPUnit. Never installs dependencies and
@@ -302,7 +355,7 @@ export function detectPhpTestChecks(
   const hasPest = hasFile(path.join(vendor, 'bin', 'pest'));
   const hasPhpunit = hasFile(path.join(vendor, 'bin', 'phpunit'));
   if (!hasArtisan && !hasPest && !hasPhpunit) return [];
-  const php = phpBin ?? resolvePhpInterpreter(treeDir);
+  const php = phpInterpreterForPack(treeDir, phpBin ?? resolvePhpInterpreter(treeDir));
   if (hasArtisan) {
     return [
       {
@@ -445,15 +498,21 @@ export function resolveChecks(
     const coveredTargets = new Set<string>();
     let phpBin: string | undefined;
     for (const check of resolvedPack) {
-      const auto = autoSyntaxInfo(check);
+      let resolved = check;
+      if (Array.isArray(resolved.command)) {
+        const resolvedCommand = resolvePhpTestInterpreter(resolved.command, treeDir);
+        if (resolvedCommand !== resolved.command) {
+          resolved = { ...resolved, command: resolvedCommand };
+        }
+      }
+      const auto = autoSyntaxInfo(resolved);
       if (auto) {
         // Checks must only apply to files changed by the current patch.
         if (!changedSet.has(auto.target)) continue;
-        let resolved = check;
         if (auto.kind === 'php') {
           phpBin ??= resolvePhpInterpreter(treeDir);
           resolved = {
-            ...check,
+            ...resolved,
             command: [phpBin, '-l', auto.target],
           };
         }
@@ -463,9 +522,9 @@ export function resolveChecks(
         out.push(resolved);
         continue;
       }
-      if (seen.has(check.name)) continue;
-      seen.add(check.name);
-      out.push(check);
+      if (seen.has(resolved.name)) continue;
+      seen.add(resolved.name);
+      out.push(resolved);
     }
     if (cfg.run_detected !== false) {
       for (const detected of detectSyntaxChecks(changedFiles, treeDir, phpBin)) {
@@ -510,7 +569,7 @@ export function resolveChecks(
   }
 
   if (cfg.run_detected !== false) {
-    const detected = [
+    const detectedRaw = [
       ...detectSyntaxChecks(changedFiles, treeDir).map((c) => ({
         ...c,
         timeoutMs: defaultTimeout,
@@ -521,10 +580,16 @@ export function resolveChecks(
         ? detectWebQualityChecks(changedFiles, defaultTimeout)
         : []),
     ];
-    for (const c of detected) {
-      if (seen.has(c.name)) continue;
-      seen.add(c.name);
-      out.push(c);
+    for (const detected of detectedRaw) {
+      const resolved: ResolvedCheck = Array.isArray(detected.command)
+        ? (() => {
+            const command = resolvePhpTestInterpreter(detected.command, treeDir);
+            return command === detected.command ? detected : { ...detected, command };
+          })()
+        : detected;
+      if (seen.has(resolved.name)) continue;
+      seen.add(resolved.name);
+      out.push(resolved);
     }
   }
   return out;

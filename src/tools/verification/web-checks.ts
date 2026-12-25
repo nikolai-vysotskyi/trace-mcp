@@ -9,11 +9,13 @@
  *   - inline <script> syntax (classic scripts via vm.Script, module scripts
  *     via `node --check`) — including single-file apps that have no separate
  *     .js file for the normal syntax check;
- *   - social controls (button/a/input/select/textarea/[role]) with an
- *     accessible name (aria-label/aria-labelledby/title/alt/placeholder/
- *     value/label-for or visible text);
+ *   - accessible names on controls: button/a/input/select/textarea and
+ *     interactive role elements (aria-label/aria-labelledby/title/alt/
+ *     placeholder/value/label-for, visible text, or child img alt);
  *   - no external asset/CDN URLs in script/link/img/iframe/audio/video/source/
- *     object/embed tags or CSS url()/@import;
+ *     object/embed/track tags (src/href/data/poster/srcset and unquoted forms),
+ *     and no external CSS url()/@import in changed .css files or HTML style
+ *     contexts (<style> blocks and style attributes);
  *   - no TODO/FIXME/XXX/PLACEHOLDER markers or lorem ipsum placeholder text.
  *
  * It explicitly does NOT prove rendered layout/viewport fit, visual quality,
@@ -42,6 +44,8 @@ const os = req('os');
 const cp = req('child_process');
 const files = process.argv.slice(1);
 const issues = [];
+const INTERACTIVE_ROLE_RE = /^(button|link|checkbox|tab|menuitem|option|switch|textbox|combobox)$/;
+const EXTERNAL_URL_RE = /^(?:https?:)?\/\//i;
 function add(file, msg) { if (issues.length < 40) issues.push(file + ': ' + msg); }
 function read(file) { try { return fs.readFileSync(file, 'utf8'); } catch (e) { add(file, 'cannot read file'); return null; } }
 function stripTags(s) { return String(s).replace(/<[^>]*>/g, ' ').replace(/&[a-z#0-9]+;/gi, ' '); }
@@ -54,15 +58,47 @@ function oneLine(s) {
   const parts = String(s || '').split(/\r?\n/).map((x) => x.trim()).filter((x) => x.length > 0);
   return (parts[0] || 'syntax error').slice(0, 140);
 }
+function parseAttrs(raw) {
+  const attrs = {};
+  const re = /([^\s"'<>\/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>]+)))?/g;
+  let m;
+  while ((m = re.exec(raw || '')) !== null) {
+    const key = m[1].toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(attrs, key)) continue;
+    attrs[key] = m[2] !== undefined ? m[2] : m[3] !== undefined ? m[3] : m[4] !== undefined ? m[4] : '';
+  }
+  return attrs;
+}
+function isExternalUrl(value) { return EXTERNAL_URL_RE.test(String(value || '').trim()); }
+function externalUrlInSrcset(value) {
+  const parts = String(value || '').split(',');
+  for (const part of parts) {
+    const url = part.trim().split(/\s+/)[0] || '';
+    if (url && isExternalUrl(url)) return url;
+  }
+  return '';
+}
+function inlineImgAlt(inner) {
+  const alts = [];
+  const re = /<img\b([^>]*)>/gi;
+  let m;
+  while ((m = re.exec(inner || '')) !== null) {
+    const attrs = parseAttrs(m[1] || '');
+    if (attrs.alt && attrs.alt.trim()) alts.push(attrs.alt.trim());
+  }
+  return alts.join(' ');
+}
+function accessibleText(inner) {
+  return (stripTags(inner || '') + ' ' + inlineImgAlt(inner)).replace(/\s+/g, ' ').trim();
+}
 function checkInlineScripts(file, html) {
   const re = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
   let m;
   while ((m = re.exec(html)) !== null) {
-    const attrs = m[1] || '';
+    const attrs = parseAttrs(m[1] || '');
     const code = m[2] || '';
-    if (/\bsrc\s*=/i.test(attrs)) continue;
-    const typeMatch = /type\s*=\s*["']?([^"'\s>]+)/i.exec(attrs);
-    const type = typeMatch ? typeMatch[1].toLowerCase() : '';
+    if (typeof attrs.src === 'string') continue;
+    const type = (attrs.type || '').toLowerCase();
     if (type && !/(javascript|ecmascript|module)/.test(type)) continue;
     if (!code.trim()) continue;
     if (type === 'module') {
@@ -85,6 +121,11 @@ function checkInlineScripts(file, html) {
     }
   }
 }
+function checkCss(file, css, where) {
+  const label = where ? ' (' + where + ')' : '';
+  if (/url\(\s*["']?\s*(?:https?:)?\/\//i.test(css)) add(file, 'external CSS URL' + label);
+  if (/@import\s+(?:url\()?\s*["']?(?:https?:)?\/\//i.test(css)) add(file, 'external CSS @import' + label);
+}
 function checkControls(file, html) {
   let scan = html
     .replace(/<!--[\s\S]*?-->/g, ' ')
@@ -93,44 +134,57 @@ function checkControls(file, html) {
   const labelRe = /<label\b([^>]*)>/gi;
   let lm;
   while ((lm = labelRe.exec(scan)) !== null) {
-    const fm = /for\s*=\s*["']([^"']+)["']/i.exec(lm[1] || '');
-    if (fm) labelIds[fm[1]] = true;
+    const labelAttrs = parseAttrs(lm[1] || '');
+    if (labelAttrs.for) labelIds[labelAttrs.for] = true;
   }
   scan = scan.replace(/<label\b[^>]*>[\s\S]*?<\/label>/gi, ' ');
   function hasName(attrs) {
-    if (/\baria-label\s*=\s*["'][^"']*[^"'\s][^"']*["']/i.test(attrs)) return true;
-    if (/\baria-labelledby\s*=\s*["'][^"']+["']/i.test(attrs)) return true;
-    if (/\btitle\s*=\s*["'][^"']+["']/i.test(attrs)) return true;
-    if (/\balt\s*=\s*["'][^"']+["']/i.test(attrs)) return true;
-    if (/\bplaceholder\s*=\s*["'][^"']+["']/i.test(attrs)) return true;
-    if (/\bvalue\s*=\s*["'][^"']+["']/i.test(attrs)) return true;
-    const idm = /\bid\s*=\s*["']([^"']+)["']/i.exec(attrs);
-    if (idm && labelIds[idm[1]]) return true;
+    for (const key of ['aria-label', 'aria-labelledby', 'title', 'alt', 'placeholder', 'value']) {
+      if (typeof attrs[key] === 'string' && attrs[key].trim().length > 0) return true;
+    }
+    if (attrs.id && labelIds[attrs.id]) return true;
     return false;
   }
   const pairRe = /<(button|a)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
   let pm;
   while ((pm = pairRe.exec(scan)) !== null) {
     const tag = pm[1].toLowerCase();
-    const attrs = pm[2] || '';
-    if (tag === 'a' && !/\bhref\s*=/i.test(attrs)) continue;
-    const text = stripTags(pm[3] || '').replace(/\s+/g, ' ').trim();
-    if (text.length === 0 && !hasName(attrs)) add(file, 'interactive <' + tag + '> has no accessible label or text');
+    const attrs = parseAttrs(pm[2] || '');
+    if (tag === 'a' && typeof attrs.href !== 'string') continue;
+    const text = accessibleText(pm[3] || '');
+    if (text.length === 0 && !hasName(attrs)) {
+      add(file, 'interactive <' + tag + '> has no accessible label or text');
+    }
   }
   const tagRe = /<([a-zA-Z][\w:-]*)((?:\s+[^\s"'<>\/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>]+))?)*)\s*\/?>/g;
   let tm;
   while ((tm = tagRe.exec(scan)) !== null) {
     const name = tm[1].toLowerCase();
-    const attrs = tm[2] || '';
-    const roleM = /\brole\s*=\s*["']?([^"'\s>]+)/i.exec(attrs);
-    const role = roleM ? roleM[1].toLowerCase() : '';
-    const isControl =
-      name === 'select' ||
-      name === 'textarea' ||
-      (name === 'input' && !/type\s*=\s*["']?hidden/i.test(attrs)) ||
-      /^(button|link|checkbox|tab|menuitem|option|switch|textbox|combobox)$/.test(role);
-    if (!isControl) continue;
-    if (!hasName(attrs)) add(file, 'interactive <' + name + '> has no accessible label');
+    if (name === 'button' || name === 'a') continue;
+    const attrs = parseAttrs(tm[2] || '');
+    const hiddenInput = name === 'input' && /^hidden$/i.test(attrs.type || '');
+    const isNativeControl =
+      name === 'select' || name === 'textarea' || (name === 'input' && !hiddenInput);
+    if (isNativeControl) {
+      if (!hasName(attrs)) add(file, 'interactive <' + name + '> has no accessible label');
+      continue;
+    }
+    // Non-native elements with an interactive role: visible content
+    // (including descendant img alt) or an explicit accessible name passes.
+    const role = (attrs.role || '').toLowerCase();
+    if (!INTERACTIVE_ROLE_RE.test(role)) continue;
+    const selfClosing = /\/>$/.test(tm[0]);
+    let inner = '';
+    if (!selfClosing) {
+      const rest = scan.slice(tagRe.lastIndex);
+      const closeRe = new RegExp('</' + name + '\\s*>', 'i');
+      const closeMatch = closeRe.exec(rest);
+      inner = closeMatch ? rest.slice(0, closeMatch.index) : '';
+    }
+    const text = accessibleText(inner);
+    if (text.length === 0 && !hasName(attrs)) {
+      add(file, 'interactive <' + name + ' role=' + role + '> has no accessible label or text');
+    }
   }
 }
 function checkHtml(file, html) {
@@ -152,20 +206,48 @@ function checkHtml(file, html) {
     .replace(/\s+/g, ' ')
     .trim();
   if (visible.length < 20) add(file, 'too little visible text (' + visible.length + ' chars; need at least 20)');
-  const assetRe = /<(script|link|img|iframe|audio|video|source|object|embed)\b([^>]*)>/gi;
+  const markup = html
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/(<script\b[^>]*>)[\s\S]*?(<\/script>)/gi, '$1$2')
+    .replace(/(<style\b[^>]*>)[\s\S]*?(<\/style>)/gi, '$1$2');
+  const noScripts = html
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ');
+  const assetRe = /<(script|link|img|iframe|audio|video|source|object|embed|track|input)\b([^>]*)>/gi;
   let am;
-  while ((am = assetRe.exec(html)) !== null) {
+  while ((am = assetRe.exec(markup)) !== null) {
     const tag = am[1].toLowerCase();
-    const attrs = am[2] || '';
+    const attrs = parseAttrs(am[2] || '');
+    if (tag === 'input' && !/^image$/i.test(attrs.type || '')) continue;
     if (tag === 'link') {
-      const rel = /\brel\s*=\s*["']?([^"'\s>]+)/i.exec(attrs);
-      if (rel && /^(canonical|alternate|preconnect|dns-prefetch|license|author|me|next|prev)$/i.test(rel[1])) continue;
+      const rel = (attrs.rel || '').toLowerCase();
+      if (rel && /^(canonical|alternate|preconnect|dns-prefetch|license|author|me|next|prev)$/.test(rel)) continue;
     }
-    const url = /(?:src|href|data)\s*=\s*["']\s*((?:https?:)?\/\/[^"'\s]+)/i.exec(attrs);
-    if (url) add(file, 'external asset URL in <' + tag + '>: ' + url[1].slice(0, 80));
+    for (const key of ['src', 'href', 'data', 'poster', 'background']) {
+      if (typeof attrs[key] === 'string' && isExternalUrl(attrs[key])) {
+        add(file, 'external asset URL in <' + tag + '>: ' + attrs[key].slice(0, 80));
+      }
+    }
+    for (const key of ['srcset', 'imagesrcset']) {
+      if (typeof attrs[key] === 'string') {
+        const bad = externalUrlInSrcset(attrs[key]);
+        if (bad) add(file, 'external asset URL in <' + tag + ' ' + key + '>: ' + bad.slice(0, 80));
+      }
+    }
   }
-  if (/url\(\s*["']?\s*(?:https?:)?\/\//i.test(html)) add(file, 'external CSS URL');
-  if (/@import\s+(?:url\()?\s*["']https?:/i.test(html)) add(file, 'external CSS @import');
+  const styleBlockRe = /<style\b[^>]*>([\s\S]*?)<\/style>/gi;
+  let sm;
+  while ((sm = styleBlockRe.exec(noScripts)) !== null) checkCss(file, sm[1] || '', '<style>');
+  const openTagRe = /<[a-zA-Z][^>]*>/g;
+  let tg;
+  while ((tg = openTagRe.exec(markup)) !== null) {
+    const match = /^<([a-zA-Z][\w:-]*)([\s\S]*?)\/?>$/.exec(tg[0]);
+    if (!match) continue;
+    const attrs = parseAttrs(match[2] || '');
+    if (typeof attrs.style === 'string' && attrs.style.length > 0) {
+      checkCss(file, attrs.style, 'style attribute');
+    }
+  }
   checkInlineScripts(file, html);
   checkControls(file, html);
 }
@@ -174,6 +256,7 @@ for (const file of files) {
   if (text === null) continue;
   scanMarkers(file, text);
   if (/\.html?$/i.test(file)) checkHtml(file, text);
+  else if (/\.css$/i.test(file)) checkCss(file, text);
 }
 if (issues.length > 0) {
   process.stderr.write(issues.slice(0, 12).join('\n') + (issues.length > 12 ? '\n(+' + (issues.length - 12) + ' more)' : '') + '\n');

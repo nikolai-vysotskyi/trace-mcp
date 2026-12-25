@@ -294,6 +294,28 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
     expect(disabled.checks).toEqual([]);
   });
 
+  it('stores repo-local PHP interpreters relative for isolated verification', async () => {
+    if (process.platform === 'win32') return;
+    const phpSource = '<?php\n\nfunction hello() { return 1; }\n';
+    const root = tmpFixture({
+      'app/foo.php': phpSource,
+      artisan: '#!/usr/bin/env php\n<?php\n',
+      'composer.json': JSON.stringify({ require: { php: '^8.0' } }),
+      'tests/Unit/FooTest.php': '<?php\n',
+      'vendor/bin/phpunit': '#!/usr/bin/env php\n',
+      'bin/php': '#!/bin/sh\necho 99.0.0\n',
+    });
+    fs.chmodSync(path.join(root, 'bin', 'php'), 0o755);
+    const store = createTestStore();
+    indexFile(store, 'app/foo.php', phpSource);
+
+    const pack = await getTaskPack(store, root, { task: 'fix the bug in app/foo.php' });
+    expect(pack.checks).toEqual([
+      { name: 'php-artisan-test', command: ['bin/php', 'artisan', 'test'], timeoutMs: 60_000 },
+    ]);
+    expect(pack.checks[0]?.command).not.toContain(path.join(root, 'bin', 'php'));
+  });
+
   it('adds PHPUnit/Pest checks when vendor, tests and a runner exist, respecting config', async () => {
     const phpSource = '<?php\n\nfunction hello() { return 1; }\n';
     const root = tmpFixture({

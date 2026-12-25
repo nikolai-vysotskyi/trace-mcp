@@ -170,6 +170,150 @@ describe('greenfield web quality check detection', () => {
     expect(tiny.ok).toBe(false);
     expect(tiny.failure).toContain('too little visible text');
   });
+
+  it('scopes CSS checks to changed CSS and HTML style contexts, and catches srcset/poster/unquoted URLs', async () => {
+    const root = tmp();
+    const [htmlCheck] = detectWebQualityChecks(['index.html', 'style.css'], 30000);
+    writeFile(root, 'index.html', GOOD_HTML);
+    writeFile(root, 'style.css', 'body { margin: 0; }\n');
+
+    const ok = await runCheck(htmlCheck!, root);
+    expect(ok.ok).toBe(true);
+
+    // Inline script URL(...) calls are not CSS and must not be rejected.
+    const scriptUrl = GOOD_HTML.replace(
+      '</body>',
+      '<script>const endpoint = new URL("https://api.example.com/x"); console.log(endpoint);</script></body>',
+    );
+    writeFile(root, 'index.html', scriptUrl);
+    expect((await runCheck(htmlCheck!, root)).ok).toBe(true);
+
+    // Changed .css files are scanned for external @import/url().
+    writeFile(root, 'index.html', GOOD_HTML);
+    writeFile(root, 'style.css', '@import url("https://fonts.googleapis.com/css2");\n');
+    const externalCss = await runCheck(htmlCheck!, root);
+    expect(externalCss.ok).toBe(false);
+    expect(externalCss.failure).toContain('external CSS @import');
+
+    writeFile(root, 'style.css', 'body { background: url(https://cdn.example.com/bg.png); }\n');
+    const cssUrl = await runCheck(htmlCheck!, root);
+    expect(cssUrl.ok).toBe(false);
+    expect(cssUrl.failure).toContain('external CSS URL');
+
+    writeFile(root, 'style.css', 'body { margin: 0; }\n');
+    const styleBlock = await runCheck(
+      htmlCheck!,
+      (() => {
+        writeFile(
+          root,
+          'index.html',
+          GOOD_HTML.replace(
+            '</head>',
+            '<style>@import "https://fonts.googleapis.com/css2";</style></head>',
+          ),
+        );
+        return root;
+      })(),
+    );
+    expect(styleBlock.ok).toBe(false);
+    expect(styleBlock.failure).toContain('external CSS @import (<style>)');
+
+    writeFile(
+      root,
+      'index.html',
+      GOOD_HTML.replace('<main>', '<main style="background: url(https://cdn.example.com/bg.png)">'),
+    );
+    const styleAttr = await runCheck(htmlCheck!, root);
+    expect(styleAttr.ok).toBe(false);
+    expect(styleAttr.failure).toContain('external CSS URL (style attribute)');
+
+    writeFile(root, 'index.html', GOOD_HTML);
+    const srcset = await runCheck(htmlCheck!, root);
+    expect(srcset.ok).toBe(true);
+
+    writeFile(
+      root,
+      'index.html',
+      GOOD_HTML.replace(
+        '</main>',
+        '<img src="logo.svg" srcset="https://cdn.example.com/logo@2x.png 2x" alt="Logo"></main>',
+      ),
+    );
+    const badSrcset = await runCheck(htmlCheck!, root);
+    expect(badSrcset.ok).toBe(false);
+    expect(badSrcset.failure).toContain('srcset');
+
+    writeFile(
+      root,
+      'index.html',
+      GOOD_HTML.replace(
+        '</main>',
+        '<video poster="https://cdn.example.com/poster.png" aria-label="Demo"></video></main>',
+      ),
+    );
+    const badPoster = await runCheck(htmlCheck!, root);
+    expect(badPoster.ok).toBe(false);
+    expect(badPoster.failure).toContain('poster');
+
+    writeFile(
+      root,
+      'index.html',
+      GOOD_HTML.replace('</head>', '<script src=https://cdn.example.com/app.js></script></head>'),
+    );
+    const unquoted = await runCheck(htmlCheck!, root);
+    expect(unquoted.ok).toBe(false);
+    expect(unquoted.failure).toContain('external asset URL in <script>');
+  });
+
+  it('accepts valid accessible-name sources: child img alt, unquoted attrs and visible role text', async () => {
+    const root = tmp();
+    const [check] = detectWebQualityChecks(['index.html'], 30000);
+    const run = async (html: string) => {
+      writeFile(root, 'index.html', html);
+      return runCheck(check!, root);
+    };
+
+    const imageLink = await run(
+      GOOD_HTML.replace(
+        '<button type="button" aria-label="Do something">Do</button>',
+        '<a href="/"><img src="logo.svg" alt="Home"></a>',
+      ),
+    );
+    expect(imageLink.ok).toBe(true);
+
+    const unquotedName = await run(
+      GOOD_HTML.replace(
+        '<button type="button" aria-label="Do something">Do</button>',
+        '<button type=button aria-label=Close></button>',
+      ),
+    );
+    expect(unquotedName.ok).toBe(true);
+
+    const roleWithText = await run(
+      GOOD_HTML.replace(
+        '<button type="button" aria-label="Do something">Do</button>',
+        '<div role="button">Save</div>',
+      ),
+    );
+    expect(roleWithText.ok).toBe(true);
+
+    const roleWithImg = await run(
+      GOOD_HTML.replace(
+        '<button type="button" aria-label="Do something">Do</button>',
+        '<div role="button"><img src="save.svg" alt="Save"></div>',
+      ),
+    );
+    expect(roleWithImg.ok).toBe(true);
+
+    const roleUnlabeled = await run(
+      GOOD_HTML.replace(
+        '<button type="button" aria-label="Do something">Do</button>',
+        '<div role="button"></div>',
+      ),
+    );
+    expect(roleUnlabeled.ok).toBe(false);
+    expect(roleUnlabeled.failure).toContain('role=button');
+  });
 });
 
 describe('verify_patch — greenfield web quality gate', () => {
@@ -213,5 +357,28 @@ describe('verify_patch — greenfield web quality gate', () => {
     expect(repaired.checks?.map((c) => c.name)).toEqual([WEB_QUALITY_CHECK_NAME]);
     expect(repaired.checks?.every((c) => c.ok)).toBe(true);
     expect(fs.readFileSync(path.join(root, 'index.html'), 'utf8')).toBe(GOOD_HTML);
+  });
+
+  it('fails a create patch whose changed style.css imports an external stylesheet', async () => {
+    const root = tmp();
+    const packId = writeCreatePack(root, ['index.html', 'style.css']);
+    const result = await verifyPatch(
+      {
+        packId,
+        patch: {
+          files: {
+            'index.html': GOOD_HTML,
+            'style.css': '@import url("https://fonts.googleapis.com/css2?family=Inter");\n',
+          },
+        },
+        applyOnPass: true,
+      },
+      { projectRoot: root, config: { verify: { checks: [] } } },
+    );
+    expect(result.ok).toBe(false);
+    expect(result.applied).toBe(false);
+    const webCheck = result.checks?.find((c) => c.name === WEB_QUALITY_CHECK_NAME);
+    expect(webCheck?.ok).toBe(false);
+    expect(webCheck?.failure).toContain('external CSS @import');
   });
 });

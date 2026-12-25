@@ -57,6 +57,48 @@ describe('detectPhpTestChecks', () => {
     ]);
   });
 
+  it('stores repo-local interpreters relative and resolves them inside the isolated copy', () => {
+    const liveRoot = tmp('trace-php-live-');
+    writeFile(liveRoot, 'tests/Unit/FooTest.php', '<?php\n');
+    writeFile(liveRoot, 'vendor/bin/phpunit', '');
+    writeFile(liveRoot, 'bin/php', '#!/bin/sh\n');
+    const localPhp = path.join(liveRoot, 'bin', 'php');
+
+    expect(detectPhpTestChecks(liveRoot, 5000, localPhp)).toEqual([
+      { name: 'php-phpunit', command: ['bin/php', 'vendor/bin/phpunit'], timeoutMs: 5000 },
+    ]);
+    // Host interpreters outside the workspace stay absolute.
+    expect(detectPhpTestChecks(liveRoot, 5000, '/opt/host/bin/php')).toEqual([
+      {
+        name: 'php-phpunit',
+        command: ['/opt/host/bin/php', 'vendor/bin/phpunit'],
+        timeoutMs: 5000,
+      },
+    ]);
+
+    const copyRoot = tmp('trace-php-copy-');
+    writeFile(copyRoot, 'app/Foo.php', '<?php\n');
+    writeFile(copyRoot, 'bin/php', '#!/bin/sh\n');
+    writeFile(copyRoot, 'tests/Unit/FooTest.php', '<?php\n');
+    writeFile(copyRoot, 'vendor/bin/phpunit', '');
+    const pack: TaskPack = {
+      packId: 'test-php-pack',
+      mode: 'edit',
+      files: [{ path: 'app/Foo.php', status: 'existing' }],
+      checks: [
+        {
+          name: 'php-phpunit',
+          command: ['bin/php', 'vendor/bin/phpunit'],
+          timeoutMs: 5000,
+        },
+      ],
+      maxAttempts: 3,
+    };
+    const resolved = resolveChecks(pack, { checks: [] }, ['app/Foo.php'], copyRoot);
+    const phpunit = resolved.find((c) => c.name === 'php-phpunit');
+    expect(phpunit?.command).toEqual([path.resolve(copyRoot, 'bin', 'php'), 'vendor/bin/phpunit']);
+  });
+
   it('is auto-detected by resolveChecks when a pack carries no checks', () => {
     const root = tmp();
     writeFile(root, 'app/Foo.php', '<?php\n');
