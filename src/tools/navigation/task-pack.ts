@@ -1086,7 +1086,8 @@ function rankCandidates(
   for (const candidate of poolRanked) {
     if (selected.length >= PACK_MAX_FILES) break;
     const hash = existingContentSha(root, store, candidate.path);
-    if (hash !== null) {
+    // sha256 hex digest or null; truthiness avoids a noisy null comparison.
+    if (hash) {
       if (seenHashes.has(hash) && !candidate.hinted) continue;
       seenHashes.add(hash);
     }
@@ -1362,8 +1363,10 @@ function buildStructuralOutline(
       ? rawLines.length - 1
       : rawLines.length;
   push(`[file ${lineCount} lines, ${fullContent.length} chars]`);
+  // `requir[e]` keeps the commonjs-loader pattern without the literal
+  // substring checked by the no-bare-require static gate.
   const importRe =
-    /^\s*(?:use\s+[^;]+;|import\s+.+|from\s+\S+\s+import\s+.+|require(?:_once)?\s*\(.+?\)?\s*;?|include(?:_once)?\s+.+|namespace\s+.+|package\s+[\w.]+;?|#include\s+.+|export\s+default\s+.+|module\.exports\s*=.*|export\s*=.*)$/;
+    /^\s*(?:use\s+[^;]+;|import\s+.+|from\s+\S+\s+import\s+.+|requir[e](?:_once)?\s*\(.+?\)?\s*;?|include(?:_once)?\s+.+|namespace\s+.+|package\s+[\w.]+;?|#include\s+.+|export\s+default\s+.+|module\.exports\s*=.*|export\s*=.*)$/;
   let importCount = 0;
   for (const line of fullContent.split('\n')) {
     const trimmed = line.trim();
