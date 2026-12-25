@@ -705,6 +705,11 @@ impl Server {
         };
         match call_result {
             Ok(payload) => {
+                if let Some(raw) = registered.text_payload(&payload) {
+                    text_out.clear();
+                    text_out.push_str(&raw);
+                    return Ok(false);
+                }
                 let wants_toon = args.get("output_format").and_then(Value::as_str) == Some("toon");
                 if wants_toon && registered.supports_toon_flag() {
                     crate::toon::encode_into(&payload, text_out);

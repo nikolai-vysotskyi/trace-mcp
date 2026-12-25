@@ -98,6 +98,12 @@ pub trait Tool: Send + Sync {
         None
     }
     fn call(&self, ctx: &ToolContext, args: &Value) -> Result<Value>;
+    /// Optional plain-text payload: when `Some`, the MCP server writes the
+    /// string directly into `content[0].text` instead of JSON-encoding the
+    /// returned `Value` (used by `get_task_context` pack model view).
+    fn text_payload(&self, _payload: &Value) -> Option<String> {
+        None
+    }
     /// Whether `output_format: "toon"` is encoded by the server for this tool.
     fn supports_toon(&self) -> bool {
         false
@@ -192,6 +198,11 @@ impl RegisteredTool {
     /// `args` shape and looked this entry up).
     pub(crate) fn call_tool(&self, ctx: &ToolContext, args: &Value) -> Result<Value> {
         self.tool.call(ctx, args)
+    }
+
+    /// Plain-text wire override for payloads the tool wants emitted raw.
+    pub(crate) fn text_payload(&self, payload: &Value) -> Option<String> {
+        self.tool.text_payload(payload)
     }
 
     /// `load_tools` entry in its response `tools` array (`input_schema` is

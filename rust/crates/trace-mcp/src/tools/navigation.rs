@@ -21,8 +21,10 @@ mod resolve;
 mod store;
 mod symbol;
 mod task_context;
+mod task_pack;
 
 pub use changed_symbols::GetChangedSymbolsTool;
+pub use common::{estimate_tokens_calibrated_accurate, estimate_tokens_calibrated_conservative};
 pub use context_bundle::GetContextBundleTool;
 pub use hierarchy::{GetImplementationsTool, GetTypeHierarchyTool};
 pub use impact::GetChangeImpactTool;
@@ -30,6 +32,7 @@ pub use outline::GetOutlineTool;
 pub use related::GetRelatedSymbolsTool;
 pub use symbol::GetSymbolTool;
 pub use task_context::GetTaskContextTool;
+pub use task_pack::format_pack_for_model;
 
 use serde_json::Value;
 

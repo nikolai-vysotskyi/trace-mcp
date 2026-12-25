@@ -154,7 +154,7 @@
       "verify_patch"
     ],
     "schema_diff_count": 11,
-    "value_diff_count": 2,
+    "value_diff_count": 3,
     "diff_paths": [
       "added:/tools/get_component_tree",
       "added:/tools/get_context_bundle/tool/inputSchema/properties/focus",
@@ -168,6 +168,7 @@
       "added:/tools/get_task_context/tool/inputSchema/properties/mode",
       "added:/tools/verify_patch",
       "changed:/tools/get_task_context/tool/description",
+      "changed:/tools/get_task_context/tool/inputSchema/properties/output_format/description",
       "changed:/tools/get_task_context/tool/inputSchema/properties/token_budget/description"
     ]
   },

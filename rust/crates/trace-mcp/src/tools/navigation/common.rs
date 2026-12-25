@@ -60,6 +60,304 @@ pub fn estimate_tokens(text: &str) -> i64 {
     tokens_for_units(utf16_len(text))
 }
 
+// ── Calibrated BPE-style token estimator (mirrors TS token-counter.ts) ────
+
+/// Measured per-character token count for words of length L (leading space
+/// absorbed). Index 0..24; tail beyond 24.
+const CAL_WORD_C: [f64; 25] = [
+    0.0, 1.0, 1.007, 1.262, 1.262, 1.262, 1.262, 1.262, 1.278, 1.366, 1.447, 1.718, 1.982, 2.148,
+    2.425, 3.009, 3.122, 3.531, 3.531, 3.667, 3.725, 3.725, 4.306, 4.306, 4.625,
+];
+const CAL_WORD_TAIL: f64 = 0.188;
+
+/// Measured token count for punctuation runs of length L (index 0..20).
+const CAL_PUNCT_C: [f64; 21] = [
+    0.0, 1.0, 1.155, 1.543, 1.88, 2.208, 2.656, 3.111, 3.111, 5.0, 5.0, 5.0, 5.0, 7.0, 7.0, 7.0,
+    7.0, 9.0, 10.0, 10.0, 12.0,
+];
+const CAL_PUNCT_TAIL: f64 = 0.875;
+const CAL_CONSERVATIVE_MARGIN: f64 = 1.08;
+
+fn cal_lookup_curve(curve: &[f64], tail: f64, len: usize) -> f64 {
+    if len == 0 {
+        return 0.0;
+    }
+    if len < curve.len() {
+        curve[len]
+    } else {
+        curve[curve.len() - 1] + (len - (curve.len() - 1)) as f64 * tail
+    }
+}
+
+fn cal_is_digit(c: u16) -> bool {
+    (48..=57).contains(&c)
+}
+fn cal_is_hex(c: u16) -> bool {
+    cal_is_digit(c) || (65..=70).contains(&c) || (97..=102).contains(&c)
+}
+fn cal_is_ascii_letter(c: u16) -> bool {
+    (65..=90).contains(&c) || (97..=122).contains(&c)
+}
+fn cal_is_latin_accent(c: u16) -> bool {
+    ((0x00c0..=0x024f).contains(&c) && c != 0x00d7 && c != 0x00f7) || (0x1e00..=0x1eff).contains(&c)
+}
+fn cal_is_word(c: u16) -> bool {
+    cal_is_ascii_letter(c) || cal_is_latin_accent(c)
+}
+fn cal_is_punct(c: u16) -> bool {
+    (33..=47).contains(&c)
+        || (58..=64).contains(&c)
+        || (91..=96).contains(&c)
+        || (123..=126).contains(&c)
+}
+
+fn raw_physical_tokens(text: &str, conservative: bool) -> f64 {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let n = units.len();
+    let w_digit = if conservative { 1.05 } else { 0.95 };
+    let w_newline = if conservative { 0.75 } else { 0.55 };
+    let w_space_run = if conservative { 0.14 } else { 0.1 };
+    let w_accent = if conservative { 0.7 } else { 0.5 };
+    let w_han = if conservative { 1.1 } else { 0.89 };
+    let w_kana = if conservative { 1.25 } else { 1.05 };
+    let w_hangul = if conservative { 1.25 } else { 1.0 };
+    let w_cyrillic = if conservative { 0.5 } else { 0.43 };
+    let w_arabic = if conservative { 0.82 } else { 0.63 };
+    let w_other = if conservative { 1.0 } else { 0.75 };
+    let w_comb = if conservative { 0.6 } else { 0.35 };
+    let w_astral = if conservative { 2.95 } else { 2.45 };
+    let w_symbmp = if conservative { 1.5 } else { 1.2 };
+    let w_hash = if conservative { 1.05 } else { 1.0 };
+
+    let mut sum = 0.0_f64;
+    let mut i = 0usize;
+    while i < n {
+        let c = units[i];
+        if c < 128 {
+            // Hash-like hex run (sha, digest).
+            if cal_is_hex(c) {
+                let mut j = i;
+                let mut has_digit = false;
+                while j < n && cal_is_hex(units[j]) {
+                    if cal_is_digit(units[j]) {
+                        has_digit = true;
+                    }
+                    j += 1;
+                }
+                if j - i >= 16 && has_digit {
+                    sum += ((j - i) as f64 / 1.85) * w_hash;
+                    i = j;
+                    continue;
+                }
+            }
+            // Mixed alphanumeric run (base64, opaque ids).
+            if cal_is_ascii_letter(c) || cal_is_digit(c) {
+                let mut j = i;
+                let mut has_letter = false;
+                let mut has_digit = false;
+                while j < n && (cal_is_ascii_letter(units[j]) || cal_is_digit(units[j])) {
+                    if cal_is_ascii_letter(units[j]) {
+                        has_letter = true;
+                    } else {
+                        has_digit = true;
+                    }
+                    j += 1;
+                }
+                if j - i >= 24 && has_letter && has_digit {
+                    sum += ((j - i) as f64 / 1.55) * w_hash;
+                    i = j;
+                    continue;
+                }
+            }
+            // Word: ASCII letters and Latin accents as one word.
+            if cal_is_word(c) {
+                let start = i;
+                let mut accents = 0usize;
+                while i < n && cal_is_word(units[i]) {
+                    if units[i] >= 128 {
+                        accents += 1;
+                    }
+                    i += 1;
+                }
+                sum += cal_lookup_curve(&CAL_WORD_C, CAL_WORD_TAIL, i - start)
+                    + accents as f64 * w_accent;
+                continue;
+            }
+            // Digit run: ~1 token per 3 digits.
+            if cal_is_digit(c) {
+                let start = i;
+                while i < n && cal_is_digit(units[i]) {
+                    i += 1;
+                }
+                sum += ((i - start).div_ceil(3) as f64) * w_digit;
+                continue;
+            }
+            // Spaces.
+            if c == 32 {
+                let start = i;
+                while i < n && units[i] == 32 {
+                    i += 1;
+                }
+                let run = i - start;
+                let next_c = if i < n { units[i] as i32 } else { -1 };
+                if next_c == 10 || next_c == 13 || next_c == -1 {
+                    sum += (run.saturating_sub(4) as f64) * 0.08;
+                } else if run == 1
+                    && (cal_is_punct(next_c as u16)
+                        || cal_is_word(next_c as u16)
+                        || cal_is_digit(next_c as u16))
+                {
+                    continue;
+                } else if run == 1 {
+                    sum += 0.2;
+                } else {
+                    sum += run as f64 * w_space_run;
+                }
+                continue;
+            }
+            if c == 10 {
+                sum += w_newline;
+                i += 1;
+                continue;
+            }
+            if c == 13 {
+                let step = if i + 1 < n && units[i + 1] == 10 {
+                    2
+                } else {
+                    1
+                };
+                i += step;
+                sum += w_newline;
+                continue;
+            }
+            if cal_is_punct(c) {
+                let start = i;
+                while i < n && cal_is_punct(units[i]) {
+                    i += 1;
+                }
+                let len = i - start;
+                if len == 1 && i < n && cal_is_word(units[i]) {
+                    continue;
+                }
+                let mut all_same = true;
+                for &unit in &units[start + 1..i] {
+                    if unit != c {
+                        all_same = false;
+                        break;
+                    }
+                }
+                if all_same && len >= 4 {
+                    let is_ascii_p = c < 128;
+                    let per_token = if c == 45 || c == 61 {
+                        40usize
+                    } else if is_ascii_p && c == 124 {
+                        4usize
+                    } else {
+                        8usize
+                    };
+                    sum += (len.div_ceil(per_token).max(1)) as f64;
+                } else {
+                    sum += cal_lookup_curve(&CAL_PUNCT_C, CAL_PUNCT_TAIL, len);
+                }
+                continue;
+            }
+            sum += if conservative { 0.6 } else { 0.4 };
+            i += 1;
+            continue;
+        }
+
+        // ── Non-ASCII ──
+        if cal_is_latin_accent(c) {
+            let mut len = 0usize;
+            let mut accents = 0usize;
+            while i < n && cal_is_word(units[i]) {
+                if units[i] >= 128 {
+                    accents += 1;
+                }
+                len += 1;
+                i += 1;
+            }
+            sum += cal_lookup_curve(&CAL_WORD_C, CAL_WORD_TAIL, len) + accents as f64 * w_accent;
+            continue;
+        }
+        i += 1;
+        // Astral code point (surrogate pair).
+        if (0xd800..=0xdbff).contains(&c) && i < n {
+            let low = units[i];
+            if (0xdc00..=0xdfff).contains(&low) {
+                i += 1;
+                let cp = (u32::from(c) - 0xd800) * 0x400 + (u32::from(low) - 0xdc00) + 0x10000;
+                if (0x20000..=0x3134f).contains(&cp) {
+                    sum += w_han;
+                } else {
+                    sum += w_astral;
+                }
+                continue;
+            }
+        }
+        if (0x4e00..=0x9fff).contains(&c)
+            || (0x3400..=0x4dbf).contains(&c)
+            || (0xf900..=0xfaff).contains(&c)
+        {
+            sum += w_han;
+        } else if (0x3040..=0x30ff).contains(&c) || (0x31f0..=0x31ff).contains(&c) {
+            sum += w_kana;
+        } else if (0xac00..=0xd7a3).contains(&c)
+            || (0x1100..=0x11ff).contains(&c)
+            || (0x3130..=0x318f).contains(&c)
+        {
+            sum += w_hangul;
+        } else if (0x0400..=0x04ff).contains(&c) {
+            sum += w_cyrillic;
+        } else if (0x0600..=0x06ff).contains(&c) {
+            sum += w_arabic;
+        } else if (0x0300..=0x036f).contains(&c)
+            || (0x1ab0..=0x1aff).contains(&c)
+            || (0x20d0..=0x20ff).contains(&c)
+            || (0xfe20..=0xfe2f).contains(&c)
+        {
+            sum += w_comb;
+        } else if (0x2000..=0x2bff).contains(&c) || c == 0xfe0f || (0x3000..=0x303f).contains(&c) {
+            let mut j = i;
+            let mut cnt = 1usize;
+            while j < n && units[j] == c {
+                j += 1;
+                cnt += 1;
+            }
+            sum += if cnt >= 8 {
+                (cnt.div_ceil(8) as f64) * 1.5
+            } else {
+                w_symbmp * cnt as f64
+            };
+            i = j;
+        } else {
+            sum += w_other;
+        }
+    }
+    sum
+}
+
+/// Calibrated conservative BPE-style estimator matching TS
+/// `estimateTokensCalibrated(text, 'conservative')`. Used for pack budget
+/// fitting and the persisted `estimatedTokens`.
+pub fn estimate_tokens_calibrated_conservative(text: &str) -> i64 {
+    if text.is_empty() {
+        return 0;
+    }
+    let raw = raw_physical_tokens(text, true);
+    (raw * CAL_CONSERVATIVE_MARGIN).ceil() as i64
+}
+
+/// Calibrated accurate (mean) estimate matching TS
+/// `estimateTokensCalibrated(text, 'accurate')`.
+pub fn estimate_tokens_calibrated_accurate(text: &str) -> i64 {
+    if text.is_empty() {
+        return 0;
+    }
+    let raw = raw_physical_tokens(text, false);
+    raw.ceil() as i64
+}
+
 /// True for synthetic whole-file module wrappers emitted by the indexer
 /// (`__module__*` for Vue/Astro and `<module>` for Python module-level code).
 pub fn is_synthetic_module_wrapper(name: &str) -> bool {
@@ -903,5 +1201,36 @@ mod tests {
         assert!(query_wants_module_wrappers("find __module__orders"));
         assert!(query_wants_module_wrappers("look at <module> calls"));
         assert!(!query_wants_module_wrappers("fix checkout totals"));
+    }
+
+    #[test]
+    fn calibrated_token_estimator_matches_ts_reference() {
+        let cases: &[(&str, i64, i64)] = &[
+            ("", 0, 0),
+            ("hello world", 3, 3),
+            ("{\"a\":1,\"b\":\"hello\"}", 11, 12),
+            ("export function f(x) { return x + 1; }", 13, 14),
+            ("Привет мир", 5, 6),
+            ("日本語テスト", 6, 8),
+            ("────────────────────", 5, 5),
+            ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 19, 21),
+            ("select * from users where id = 42;\n", 11, 12),
+            ("const x = \"😀🚀\"; // note", 13, 15),
+            ("0123456789abcdef0123456789abcdef", 18, 20),
+            ("MixedCaseIdentifier_with_underscores and camelCase.", 11, 12),
+            ("/* comment */\n  // hash?\n#include <stdio.h>\nint main() { return 0; }\n", 23, 26),
+        ];
+        for (text, accurate, conservative) in cases {
+            assert_eq!(
+                estimate_tokens_calibrated_accurate(text),
+                *accurate,
+                "accurate mismatch for {text:?}"
+            );
+            assert_eq!(
+                estimate_tokens_calibrated_conservative(text),
+                *conservative,
+                "conservative mismatch for {text:?}"
+            );
+        }
     }
 }
