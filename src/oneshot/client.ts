@@ -16,7 +16,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkConsent, consentInstruction, grantConsent, loadConsentFile } from '../ai/consent.js';
-import { checkOutboundUrl, isExplicitlyLocalUrl, safeFetch } from '../utils/ssrf-guard.js';
+import { checkOutboundUrl, isExplicitlyLocalUrl } from '../utils/ssrf-guard.js';
+import { OneshotHttpTimeoutError, httpPost } from './transport.js';
 
 /** Env override for the per-run OpenCode Go session id (also used by tests). */
 export const ONESHOT_SESSION_ID_ENV = 'TRACE_MCP_ONESHOT_SESSION_ID';
@@ -337,83 +338,57 @@ export async function requestChatCompletion(
     headers['x-opencode-session'] = resolveOneshotSessionId(req.sessionId, req.env);
   }
 
-  const controller = new AbortController();
-  let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    controller.abort();
-  }, req.timeoutMs);
-
+  // No automatic retry on timeout / connection failure: a timed-out
+  // completion may already be billed, and retrying would double cost/latency.
+  // Surface a clear timeout error and let callers raise TRACE_MCP_ONESHOT_TIMEOUT_MS.
+  let response: { status: number; body: string };
   try {
-    let res: Response;
-    try {
-      res = await safeFetch(
-        url,
-        {
-          method: 'POST',
-          headers,
-          body: JSON.stringify(body),
-          signal: controller.signal,
-        },
-        { allowPrivateNetworks: isExplicitlyLocalUrl(req.baseUrl) },
-      );
-    } catch (err) {
-      if (timedOut) {
-        throw new OneshotModelError(`model request timed out after ${req.timeoutMs}ms`);
-      }
-      const message = err instanceof Error ? err.message : String(err);
-      throw new OneshotModelError(`model request failed: ${message}`);
-    }
-
-    let text: string;
-    try {
-      text = await res.text();
-    } catch (err) {
-      if (timedOut) {
-        throw new OneshotModelError(`model request timed out after ${req.timeoutMs}ms`);
-      }
-      const message = err instanceof Error ? err.message : String(err);
-      throw new OneshotModelError(`model response read failed: ${message}`);
-    }
-
-    if (!res.ok) {
-      const snippet = clipErrorBody(text);
-      throw new OneshotModelError(
-        snippet.length > 0 ? `model HTTP ${res.status}: ${snippet}` : `model HTTP ${res.status}`,
-      );
-    }
-
-    let payload: unknown;
-    try {
-      payload = JSON.parse(text);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      throw new OneshotModelError(`model response was not valid JSON: ${message}`);
-    }
-    const content = extractAssistantContent(payload);
-    const finishReason = extractFinishReason(payload);
-    const usage =
-      payload && typeof payload === 'object' && !Array.isArray(payload)
-        ? (payload as Record<string, unknown>).usage
-        : undefined;
-    return {
-      content,
-      usage,
-      ...(finishReason !== undefined ? { finishReason } : {}),
-      // Truncation is reported as metadata (not thrown) so the caller can
-      // still account for this completion's usage and avoid a JSON repair.
-      truncated: finishReason === 'length',
-    };
+    response = await httpPost({
+      url,
+      headers,
+      body: JSON.stringify(body),
+      timeoutMs: req.timeoutMs,
+      guard: { allowPrivateNetworks: isExplicitlyLocalUrl(req.baseUrl) },
+    });
   } catch (err) {
-    if (err instanceof OneshotModelError) throw err;
-    if (timedOut) {
+    if (err instanceof OneshotHttpTimeoutError) {
       throw new OneshotModelError(`model request timed out after ${req.timeoutMs}ms`);
     }
     const message = err instanceof Error ? err.message : String(err);
     throw new OneshotModelError(`model request failed: ${message}`);
-  } finally {
-    clearTimeout(timer);
   }
+
+  const text = response.body;
+  if (response.status < 200 || response.status >= 300) {
+    const snippet = clipErrorBody(text);
+    throw new OneshotModelError(
+      snippet.length > 0
+        ? `model HTTP ${response.status}: ${snippet}`
+        : `model HTTP ${response.status}`,
+    );
+  }
+
+  let payload: unknown;
+  try {
+    payload = JSON.parse(text);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    throw new OneshotModelError(`model response was not valid JSON: ${message}`);
+  }
+  const content = extractAssistantContent(payload);
+  const finishReason = extractFinishReason(payload);
+  const usage =
+    payload && typeof payload === 'object' && !Array.isArray(payload)
+      ? (payload as Record<string, unknown>).usage
+      : undefined;
+  return {
+    content,
+    usage,
+    ...(finishReason !== undefined ? { finishReason } : {}),
+    // Truncation is reported as metadata (not thrown) so the caller can
+    // still account for this completion's usage and avoid a JSON repair.
+    truncated: finishReason === 'length',
+  };
 }
 
 export function errorMessage(err: unknown): string {
