@@ -1,31 +1,34 @@
 {
+  "format": "markdown",
+  "content": "# Context Pack: project\n\n## Outlines\n### src/cycle/a.ts\n  function a(): string\n\n### src/cycle/b.ts\n  function b(): string\n\n### src/domain/entity.ts\n  interface Entity\n  class BaseEntity implements Entity\n  function normalizeId(id: string): string\n  function unusedHelper(value: string): string\n\n### src/domain/user.ts\n  class UserEntity extends BaseEntity implements Entity\n  constructor(public email: string)\n  greet(): string\n  function createUser(email: string): UserEntity\n\n### src/infrastructure/repo.ts\n  function loadUser(email: string): UserEntity\n\n### src/__tests__/user.test.ts\n  function runUserTest(): string\n\n### src/domain/bad.ts\n  function badImport(email: string): string\n\n### CLAUDE.md\n  Project guide\n  # Project guide\n\n### docs/guide.md\n  Guide\n  # Guide\n\n\n## Source Code\n### src/cycle/a.ts\n```\n### src/cycle/a.ts\nfunction a(): string\n```\n\n### src/cycle/b.ts\n```\n### src/cycle/b.ts\nfunction b(): string\n```\n\n### src/domain/entity.ts\n```\n### src/domain/entity.ts\ninterface Entity\nclass BaseEntity implements Entity\nfunction normalizeId(id: string): string\nfunction unusedHelper(value: string): string\n```\n\n### src/domain/user.ts\n```\n### src/domain/user.ts\nclass UserEntity extends BaseEntity implements Entity\nconstructor(public email: string)\ngreet(): string\nfunction createUser(email: string): UserEntity\n```\n\n### src/infrastructure/repo.ts\n```\n### src/infrastructure/repo.ts\nfunction loadUser(email: string): UserEntity\n```\n\n### src/__tests__/user.test.ts\n```\n### src/__tests__/user.test.ts\nfunction runUserTest(): string\n```\n\n### src/domain/bad.ts\n```\n### src/domain/bad.ts\nfunction badImport(email: string): string\n```\n\n### CLAUDE.md\n```\n### CLAUDE.md\nProject guide\n# Project guide\n```\n\n### docs/guide.md\n```\n### docs/guide.md\nGuide\n# Guide\n```\n\n",
+  "token_count": 443,
+  "token_budget": 50000,
+  "files_included": 9,
+  "sections": [
+    "header",
+    "outlines",
+    "source"
+  ],
   "budget_report": {
-    "headroom": 49555,
+    "strategy": "most_relevant",
+    "total_used": 443,
+    "total_budget": 50000,
+    "headroom": 49557,
     "per_section": {
-      "outlines": {
-        "items_included": 9,
-        "status": "included",
-        "tokens": 245
+      "header": {
+        "tokens": 6,
+        "status": "included"
       },
-      "routes": {
-        "items_included": 0,
+      "outlines": {
+        "tokens": 188,
         "status": "included",
-        "tokens": 3
+        "items_included": 9
       },
       "source": {
-        "items_included": 9,
+        "tokens": 249,
         "status": "included",
-        "tokens": 197
+        "items_included": 9
       }
-    },
-    "strategy": "most_relevant",
-    "total_budget": 50000,
-    "total_used": 445
-  },
-  "content": "# Outlines\n\n## src/cycle/a.ts\n- L3 `a` function a(): string\n\n## src/cycle/b.ts\n- L3 `b` function b(): string\n\n## src/domain/entity.ts\n- L1 `Entity` interface Entity\n- L5 `BaseEntity` class BaseEntity implements Entity\n- L9 `normalizeId` function normalizeId(id: string): string\n- L13 `unusedHelper` function unusedHelper(value: string): string\n\n## src/domain/user.ts\n- L3 `UserEntity` class UserEntity extends BaseEntity implements Entity\n- L4 `constructor` constructor(public email: string)\n- L8 `greet` greet(): string\n- L13 `createUser` function createUser(email: string): UserEntity\n\n## src/infrastructure/repo.ts\n- L3 `loadUser` function loadUser(email: string): UserEntity\n\n## src/__tests__/user.test.ts\n- L3 `runUserTest` function runUserTest(): string\n\n## src/domain/bad.ts\n- L3 `badImport` function badImport(email: string): string\n\n## CLAUDE.md\n- L1 `CLAUDE` Project guide\n- L1 `Project guide` # Project guide\n\n## docs/guide.md\n- L1 `guide` Guide\n- L1 `Guide` # Guide\n\n\n# Source\n\n## src/cycle/a.ts\n```\nfunction a(): string\n\n```\n\n## src/cycle/b.ts\n```\nfunction b(): string\n\n```\n\n## src/domain/entity.ts\n```\ninterface Entity\nclass BaseEntity implements Entity\nfunction normalizeId(id: string): string\nfunction unusedHelper(value: string): string\n\n```\n\n## src/domain/user.ts\n```\nclass UserEntity extends BaseEntity implements Entity\nconstructor(public email: string)\ngreet(): string\nfunction createUser(email: string): UserEntity\n\n```\n\n## src/infrastructure/repo.ts\n```\nfunction loadUser(email: string): UserEntity\n\n```\n\n## src/__tests__/user.test.ts\n```\nfunction runUserTest(): string\n\n```\n\n## src/domain/bad.ts\n```\nfunction badImport(email: string): string\n\n```\n\n## CLAUDE.md\n```\nProject guide\n# Project guide\n\n```\n\n## docs/guide.md\n```\nGuide\n# Guide\n\n```\n\n\n# Routes\n",
-  "files_included": 10,
-  "format": "markdown",
-  "sections": ["outlines", "source", "routes"],
-  "token_budget": 50000,
-  "token_count": 445
+    }
+  }
 }
