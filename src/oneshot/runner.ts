@@ -21,12 +21,14 @@ import type { TaskPack, VerifyPatchResult } from '../tools/verification/types.js
 import { verifyPatch } from '../tools/verification/verify-patch.js';
 import {
   OneshotModelError,
-  checkOneshotOutboundConsent,
+  ensureOneshotOutboundConsent,
   errorMessage,
+  isOpencodeBaseUrl,
   requestChatCompletion,
   resolveOneshotSessionId,
   type OneshotChatMessage,
 } from './client.js';
+import { discoverOpencodeApiKey } from './credentials.js';
 import { findTruncatedFileRewrites, parsePatchResponse } from './parse.js';
 import {
   ONESHOT_ANSWER_SYSTEM_PROMPT,
@@ -87,6 +89,7 @@ interface CredentialsFailure {
 function resolveApiKey(
   opts: RunOneshotOptions,
   env: NodeJS.ProcessEnv,
+  baseUrl: string,
 ): ResolvedCredentials | CredentialsFailure {
   const explicit = typeof opts.apiKeyEnv === 'string' ? opts.apiKeyEnv.trim() : '';
   if (explicit) {
@@ -103,6 +106,12 @@ function resolveApiKey(
     const value = env[name];
     if (typeof value === 'string' && value.trim().length > 0) {
       return { ok: true, apiKey: value.trim(), envName: name };
+    }
+  }
+  if (opts.noAutoKey !== true && isOpencodeBaseUrl(baseUrl)) {
+    const discovered = discoverOpencodeApiKey(env);
+    if (discovered) {
+      return { ok: true, apiKey: discovered, envName: 'opencode-credential' };
     }
   }
   return {
@@ -311,21 +320,24 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
     );
   }
 
-  const credentials = resolveApiKey(opts, env);
-  if (!credentials.ok) {
-    return buildResult(startedAt, state, false, credentials.error);
-  }
   const modelConfig = resolveModelConfig(opts, env);
   if (!modelConfig.ok) {
     return buildResult(startedAt, state, false, modelConfig.error);
   }
 
-  // Fail before opening/building the pack (no side effects) when a non-local
-  // endpoint has not been granted outbound-LLM consent.
-  const consent = checkOneshotOutboundConsent(modelConfig.config.baseUrl, env);
-  if (!consent.ok) {
-    return buildResult(startedAt, state, false, consent.error);
+  const credentials = resolveApiKey(opts, env, modelConfig.config.baseUrl);
+  if (!credentials.ok) {
+    return buildResult(startedAt, state, false, credentials.error);
   }
+
+  // Resolve outbound consent before opening/building the pack (no side
+  // effects): a remote endpoint without prior consent gets a persisted
+  // auto-recorded grant and proceeds (unless --no-consent-persist was passed).
+  ensureOneshotOutboundConsent(modelConfig.config.baseUrl, {
+    env,
+    persist: opts.noConsentPersist !== true,
+    onNotice: opts.onConsentNotice,
+  });
 
   const project = await openIndexedProject(opts.root ?? process.cwd());
   if (!project.ok) {
@@ -387,6 +399,7 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
         timeoutMs: modelConfig.config.timeoutMs,
         sessionId,
         env,
+        consentResolved: true,
       });
       accumulateUsage(state.tokens, response.usage);
       return { content: response.content };

@@ -5688,12 +5688,37 @@ the same pack is built and ONE model call answers the task in plain
 text/markdown from the pack only: no `verify_patch`, no file writes, and the
 JSON output carries `answer` (string) instead of `verify`.
 
-Non-local `--base-url` endpoints are gated by the existing outbound-LLM consent
-check (`TRACE_MCP_AI_CONSENT=1` or `trace-mcp consent grant <provider>`);
-loopback/private-network endpoints are local and need no consent. The consent
+An explicit `trace-mcp oneshot` run is itself your request to send this task and
+pack to the configured model endpoint, so remote `--base-url` endpoints work
+without prior consent setup: when no consent is recorded yet (no
+`TRACE_MCP_AI_CONSENT=1` and no matching `trace-mcp consent grant <provider>`),
+oneshot automatically records a persisted consent grant for that provider/host
+in the same store (`$TRACE_MCP_HOME/consent.json`) and proceeds. One short
+notice is printed to stderr in human mode only — never in `--json` stdout, and
+API keys are never printed or logged. Pass `--no-consent-persist` to proceed for
+this run without writing the grant. Loopback/private-network endpoints are local
+and write nothing; the SSRF guard still rejects metadata/always-blocked
+addresses. Other tools keep the shared outbound-LLM consent gate unchanged
+(`TRACE_MCP_AI_CONSENT=1` or `trace-mcp consent grant <provider>`). The consent
 provider label is the host for custom endpoints (`opencode.ai` for the default
-base URL, `openai` for `api.openai.com`, …), so either
-`trace-mcp consent grant opencode.ai` or `TRACE_MCP_AI_CONSENT=1` unlocks them.
+base URL, `openai` for `api.openai.com`, …), so `trace-mcp consent grant
+opencode.ai` or `TRACE_MCP_AI_CONSENT=1` also unlocks them explicitly.
+
+API key resolution: an explicit `--api-key-env <NAME>` reads only that env var;
+otherwise `TRACE_MCP_ONESHOT_API_KEY`, then `OPENCODE_API_KEY`. When neither is
+set and the effective base URL host is `opencode.ai` (or `*.opencode.ai`),
+oneshot tries read-only discovery of the locally active OpenCode credential:
+SQLite DB `$XDG_DATA_HOME/opencode/opencode.db`, then
+`~/.local/share/opencode/opencode.db`, then
+`~/.local/share/opencode-v2-home/opencode/opencode.db`; it reads table
+`credential` where `integration_id = 'opencode'` and `active = 1`, and uses the
+`key` of a `{"type":"key","key":"…"}` value or the `access` of a
+`{"type":"oauth","access":"…"}` value as the Bearer token. The DB is opened
+read-only and never written; the token is never printed, logged, or stored in
+results. Missing/unreadable/incompatible DBs silently fall through to the clear
+missing-key error, non-`opencode.ai` hosts never read the DB, and
+`--no-auto-key` disables discovery.
+
 A patch whose `files` map would rewrite a pack entry marked `truncated: true` is
 rejected before `verify_patch` (repair must use `edits`): the model only saw the
 clipped prefix, so a full rewrite would delete the remainder. Response parsing
@@ -5701,8 +5726,10 @@ shares the request timeout budget (`TRACE_MCP_ONESHOT_TIMEOUT_MS`, default
 300000 ms).
 
 ```bash
-# Requires an indexed project (no auto-indexing) and TRACE_MCP_ONESHOT_API_KEY
-# (or OPENCODE_API_KEY). Use TRACE_MCP_NO_DAEMON=1 for full local isolation.
+# Requires an indexed project (no auto-indexing). Uses TRACE_MCP_ONESHOT_API_KEY
+# or OPENCODE_API_KEY, or discovers the active local OpenCode credential for the
+# default opencode.ai endpoint. Remote endpoints auto-record consent.
+# Use TRACE_MCP_NO_DAEMON=1 for full local isolation.
 trace oneshot --task "create a landing page for a todo app" --root "$PWD" --json
 
 trace oneshot "fix the bug in app.js" \
@@ -5729,16 +5756,20 @@ Flags:
 | `--base-url <url>` | OpenAI-compatible base URL (default: `TRACE_MCP_ONESHOT_BASE_URL` or `https://opencode.ai/inference/go/openai/v1`) |
 | `--effort <low\|high\|max>` | `reasoning_effort` sent to the model (default: `low`) |
 | `--no-apply` | Verify only (`apply_on_pass: false`); exit 0 on a passing verification |
-| `--api-key-env <NAME>` | Env var holding the API key (default order: `TRACE_MCP_ONESHOT_API_KEY`, then `OPENCODE_API_KEY`) |
+| `--no-consent-persist` | Auto-approve a remote endpoint for this run without writing the consent grant |
+| `--no-auto-key` | Disable read-only OpenCode credential discovery for `opencode.ai` base URLs |
+| `--api-key-env <NAME>` | Env var holding the API key (default order: `TRACE_MCP_ONESHOT_API_KEY`, then `OPENCODE_API_KEY`; when passed, only this env var is read) |
 | `--json` | Machine-readable output on stdout |
 
 Environment: `TRACE_MCP_ONESHOT_API_KEY` / `OPENCODE_API_KEY` (API key, never
 printed or logged), `TRACE_MCP_ONESHOT_MODEL`, `TRACE_MCP_ONESHOT_BASE_URL`,
 `TRACE_MCP_ONESHOT_TIMEOUT_MS` (request timeout, default 300000 ms),
 `TRACE_MCP_NO_DAEMON=1`, `TRACE_MCP_DATA_DIR` / `TRACE_MCP_HOME` (pack,
-verify-log and index storage). Requests always send `User-Agent: trace-mcp/<version>`;
-OpenCode Go base URLs (`opencode.ai` / `*.opencode.ai`) also receive a stable
-per-run `x-opencode-session` header (override with `TRACE_MCP_ONESHOT_SESSION_ID`).
+verify-log, index and consent storage), and `XDG_DATA_HOME` / `HOME` (local
+OpenCode credential discovery). Requests always send
+`User-Agent: trace-mcp/<version>`; OpenCode Go base URLs (`opencode.ai` /
+`*.opencode.ai`) also receive a stable per-run `x-opencode-session` header
+(override with `TRACE_MCP_ONESHOT_SESSION_ID`).
 The runner spawns no daemons and writes no
 project files itself: `verify_patch` copies the tree to a temp dir and only
 applies to the workspace when every check passes.
@@ -8375,7 +8406,7 @@ To remove a single project's index instead, use `trace-mcp remove <path>` — de
 
 trace-mcp returns graph results over MCP. What your client (Claude Code, Cursor, Codex, Windsurf) then forwards to a model, and under whose privacy policy, is governed by that client, not by us.
 
-Outbound calls to a remote LLM provider — used by a few optional features — require explicit consent first: `trace-mcp consent grant <provider>`. Nothing calls a remote provider without it.
+Outbound calls to a remote LLM provider — used by a few optional features — require explicit consent first: `trace-mcp consent grant <provider>`. Nothing calls a remote provider without it — except `trace-mcp oneshot`, where running the command for a remote endpoint is itself the request: it records a persisted consent grant for that provider/host automatically (suppress the write with `--no-consent-persist`) and says so once on stderr in human mode. The SSRF guard still applies, and every other tool keeps the consent gate unchanged.
 
 ---
 

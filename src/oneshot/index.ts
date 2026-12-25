@@ -31,8 +31,13 @@ export {
   ONESHOT_SESSION_ID_ENV,
   checkOneshotOutboundConsent,
   consentProviderForBaseUrl,
+  ensureOneshotOutboundConsent,
   isOpencodeBaseUrl,
   requestChatCompletion,
   resolveOneshotSessionId,
   traceMcpUserAgent,
 } from './client.js';
+export {
+  discoverOpencodeApiKey,
+  opencodeCredentialDbCandidates,
+} from './credentials.js';

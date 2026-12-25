@@ -622,7 +622,7 @@ describe('oneshot runner — edit mode and errors', () => {
 });
 
 describe('oneshot runner — outbound consent gate', () => {
-  it('treats loopback/private endpoints as local and gates remote base URLs before any pack or HTTP call', async () => {
+  it('treats loopback/private endpoints as local and keeps the shared consent gate for remote URLs', () => {
     expect(checkOneshotOutboundConsent('http://127.0.0.1:4321/v1', {})).toEqual({
       ok: true,
       local: true,
@@ -649,23 +649,6 @@ describe('oneshot runner — outbound consent gate', () => {
     for (const host of ['constructor', '__proto__', 'toString']) {
       expect(checkOneshotOutboundConsent(`https://${host}/v1`, {}).ok).toBe(false);
     }
-
-    const root = repo();
-    seedIndex(root, []);
-    const result = await runOneshot({
-      task: 'create a landing page for a todo app',
-      root,
-      model: 'mock-model',
-      baseUrl: 'https://api.openai.com/v1',
-      timeoutMs: 1000,
-      env: { TRACE_MCP_ONESHOT_API_KEY: 'test-secret-key' },
-    });
-    expect(result.ok).toBe(false);
-    expect(result.modelCalls).toBe(0);
-    expect(result.attempts).toBe(0);
-    expect(result.packId).toBeUndefined();
-    expect(result.error).toContain('requires consent');
-    expect(result.error).toContain('trace-mcp consent grant openai');
   });
 
   it('blocks the client before fetch and honors a persisted grant for custom hostnames', async () => {
