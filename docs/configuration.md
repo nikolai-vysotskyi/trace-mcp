@@ -173,6 +173,36 @@ Removing one checkout of a same-remote pair (`trace-mcp remove <clone>`) unregis
 only that checkout: a database still claimed by another registered project (or a live
 process) is kept, and the output says so.
 
+### Pruning projects whose folder no longer exists
+
+A registered project whose root directory was deleted used to linger on the dashboard
+as **Missing folder** (0 files) with its index database still on disk — and, when the
+parent directory was gone too (a cleaned-up worktree or task container), it could stay
+there indefinitely. Both daemons now remove such entries automatically:
+
+- at daemon startup, before eager-load selection;
+- on `GET /api/projects`, throttled to at most once every 5 seconds;
+- in the periodic idle sweep (when that sweep is armed).
+
+Removal drops the `registry.json` row, its `projects[<root>]` `.config.json` section,
+the dashboard cache row and the project's index DB family (base `.db` plus WAL/SHM/
+journal/snapshot/holders). Only trace-mcp's own index and state files are deleted —
+project files are never touched. Explicit removal (`DELETE /api/projects?project=...`,
+`trace-mcp remove`) keeps its existing semantics.
+
+| Key | Default | Env override | Effect |
+|---|---|---|---|
+| `prune_missing_projects` | `true` | `TRACE_MCP_PRUNE_MISSING_PROJECTS` (`0`/`false`/`off`) | Remove registered projects whose root folder no longer exists. Set `false` to keep missing rows so they can be removed manually. |
+
+**Unmounted volumes are always preserved.** A missing root is left alone when its
+`/Volumes/<name>` (macOS), `/media/<name>`, `/mnt/<name>`, `/run/media/<user>/<name>`
+volume directory is absent, or when the nearest existing ancestor is a mount point
+root (the filesystem device differs from its parent). Other multi-level missing paths
+(`.../worktrees/<gone-container>/<project>`) are pruned like any other deleted folder.
+In the desktop app, any missing row that still reaches the renderer (auto-prune
+disabled, or a list that raced the sweep) is hidden and replaced by a dismissible
+notice reporting how many projects were removed.
+
 Checkouts that share a git remote share one index database only while they sit on the
 same commit. A checkout on a different commit registers onto its own database instead,
 so its branch-only files never land in the canonical checkout's index. A checkout that
@@ -1280,6 +1310,7 @@ With `enabled: "auto"` the provider is registered at boot; discovery returns an 
 | `TRACE_MCP_NO_COMPUTE_GUARD` | Set to `1` to disable all compute ceilings (debugging). |
 | `TRACE_MCP_EAGER_LOAD_PROJECTS` | Override `daemon_eager_load_projects` for the Rust daemon (default `4`; `0` = unlimited). |
 | `TRACE_MCP_PROJECT_IDLE_UNLOAD_MINUTES` | Override `project_idle_unload_minutes` for the Rust daemon (default `30`; `0` disables the TTL rule). |
+| `TRACE_MCP_PRUNE_MISSING_PROJECTS` | Override `prune_missing_projects` (default `true`); `0`/`false`/`off` keeps registered projects whose folder no longer exists. |
 | `TRACE_MCP_HEAP_WARN_MB` / `TRACE_MCP_HEAP_RESTART_MB` | Override the heap guard's warn/restart thresholds (default 75 % / 87 % of `heap_limit_mb`). |
 | `TRACE_MCP_HEAP_GUARD` | Set to `0` to disable the daemon heap guard. |
 

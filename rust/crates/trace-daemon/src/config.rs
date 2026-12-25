@@ -52,6 +52,10 @@ pub const MAX_PROJECT_IDLE_UNLOAD_MINUTES: f64 = 1440.0;
 /// Environment overrides read by the Rust daemon for the two residency knobs.
 pub const EAGER_LOAD_PROJECTS_ENV: &str = "TRACE_MCP_EAGER_LOAD_PROJECTS";
 pub const PROJECT_IDLE_UNLOAD_MINUTES_ENV: &str = "TRACE_MCP_PROJECT_IDLE_UNLOAD_MINUTES";
+/// Env override for `prune_missing_projects` (`1`/`true`/`on` vs `0`/`false`/`off`).
+pub const PRUNE_MISSING_PROJECTS_ENV: &str = "TRACE_MCP_PRUNE_MISSING_PROJECTS";
+/// Default for `prune_missing_projects` (TS schema default `true`).
+pub const DEFAULT_PRUNE_MISSING_PROJECTS: bool = true;
 
 /// `auto_register.mode` values from `src/global.ts`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -444,6 +448,34 @@ pub fn resolve_project_idle_unload_minutes(data_dir: &Path) -> u64 {
     resolve_project_idle_unload_minutes_with(data_dir, |key| std::env::var(key).ok())
 }
 
+fn parse_bool_setting(raw: &str) -> Option<bool> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "on" | "yes" => Some(true),
+        "0" | "false" | "off" | "no" => Some(false),
+        _ => None,
+    }
+}
+
+/// Resolve `prune_missing_projects` (default true): env override first, then
+/// the global config boolean. Invalid values keep the default.
+pub fn resolve_prune_missing_projects_with(
+    data_dir: &Path,
+    env: impl Fn(&str) -> Option<String>,
+) -> bool {
+    if let Some(value) = env(PRUNE_MISSING_PROJECTS_ENV).and_then(|raw| parse_bool_setting(&raw)) {
+        return value;
+    }
+    let global = read_global_config_raw(data_dir);
+    global
+        .get("prune_missing_projects")
+        .and_then(Value::as_bool)
+        .unwrap_or(DEFAULT_PRUNE_MISSING_PROJECTS)
+}
+
+pub fn resolve_prune_missing_projects(data_dir: &Path) -> bool {
+    resolve_prune_missing_projects_with(data_dir, |key| std::env::var(key).ok())
+}
+
 /// Default `session_idle_ttl` for a data directory, derived from the same
 /// validated effective `project_idle_unload_minutes` the sweep uses (global
 /// config, then env override, default 30).
@@ -626,6 +658,46 @@ mod tests {
             resolve_project_idle_unload_minutes_with(tmp.path(), empty),
             30
         );
+    }
+
+    #[test]
+    fn prune_missing_projects_defaults_true_and_reads_config_and_env() {
+        let tmp = trace_testkit::TempDir::new("daemon-prune-missing");
+        let empty = |_key: &str| None;
+        assert!(resolve_prune_missing_projects_with(tmp.path(), empty));
+
+        fs::write(
+            global_config_path(tmp.path()),
+            r#"{"prune_missing_projects": false}"#,
+        )
+        .unwrap();
+        assert!(!resolve_prune_missing_projects_with(tmp.path(), empty));
+
+        let env_off = |key: &str| (key == PRUNE_MISSING_PROJECTS_ENV).then(|| "0".to_string());
+        assert!(!resolve_prune_missing_projects_with(tmp.path(), env_off));
+        fs::write(
+            global_config_path(tmp.path()),
+            r#"{"prune_missing_projects": true}"#,
+        )
+        .unwrap();
+        assert!(!resolve_prune_missing_projects_with(tmp.path(), env_off));
+        assert!(resolve_prune_missing_projects_with(tmp.path(), empty));
+        let env_on = |key: &str| (key == PRUNE_MISSING_PROJECTS_ENV).then(|| "true".to_string());
+        fs::write(
+            global_config_path(tmp.path()),
+            r#"{"prune_missing_projects": false}"#,
+        )
+        .unwrap();
+        assert!(resolve_prune_missing_projects_with(tmp.path(), env_on));
+
+        // Non-boolean config and unrecognized env fall back to the default.
+        fs::write(
+            global_config_path(tmp.path()),
+            r#"{"prune_missing_projects": "nope"}"#,
+        )
+        .unwrap();
+        let bad_env = |key: &str| (key == PRUNE_MISSING_PROJECTS_ENV).then(|| "maybe".to_string());
+        assert!(resolve_prune_missing_projects_with(tmp.path(), bad_env));
     }
 
     #[test]

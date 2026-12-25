@@ -256,7 +256,20 @@ struct ProjectsPayload<'a> {
     projects: Vec<ProjectEntry<'a>>,
 }
 
+/// Throttle for list-triggered missing-root sweeps (startup always runs one).
+const LIST_MISSING_PRUNE_DEBOUNCE_MS: u64 = 5_000;
+
 fn handle_list_projects(state: &Arc<State>) -> HttpResponse {
+    // Missing-root auto-prune: drop registry rows whose folder was deleted
+    // (including multi-level missing worktree containers) before building the
+    // list. Throttled so a polling dashboard does not re-scan on every request.
+    let pruned = state.prune_missing_projects(LIST_MISSING_PRUNE_DEBOUNCE_MS);
+    if !pruned.is_empty() {
+        eprintln!(
+            "trace-daemon: pruned {} project(s) whose folders no longer exist",
+            pruned.len()
+        );
+    }
     let runtimes = state.runtime_snapshot();
     let mut resident: HashMap<&str, (&'static str, Option<String>)> =
         HashMap::with_capacity(runtimes.len());
@@ -632,6 +645,91 @@ fn handle_remove_project(state: &Arc<State>, request: &HttpRequest, writer: &mut
     );
     // Write while the tombstone is still held, then let the guard clear it.
     let _ = http::write_response(writer, &resp);
+}
+
+/// Remove one missing root from the registry plus its runtime, config section
+/// and index artifacts — the startup/list sweep counterpart to
+/// `DELETE /api/projects`. Returns false when the row was already gone or an
+/// in-flight reindex could not be drained (retried on the next sweep).
+pub(crate) fn prune_registered_project(state: &Arc<State>, effective: &str) -> bool {
+    let runtime = state.runtime_by_root(effective);
+    let db_path = runtime
+        .as_ref()
+        .map(|rt| rt.db_path.clone())
+        .or_else(|| state.registry.db_path_for(effective))
+        .unwrap_or_else(|| state.default_db_path(effective));
+
+    let _deleting = state.begin_project_delete(effective);
+
+    if let Some(rt) = &runtime {
+        rt.cancel.cancel();
+    }
+
+    let _gate_guard = if let Some(rt) = &runtime {
+        let deadline = Instant::now() + state.config.reindex_drain_timeout;
+        let mut acquired = None;
+        loop {
+            match rt.reindex_gate.try_lock() {
+                Ok(guard) => {
+                    acquired = Some(guard);
+                    break;
+                }
+                Err(std::sync::TryLockError::Poisoned(poison)) => {
+                    acquired = Some(poison.into_inner());
+                    break;
+                }
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    if Instant::now() >= deadline {
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(10));
+                }
+            }
+        }
+        if acquired.is_none() {
+            rt.cancel.reset();
+            return false;
+        }
+        acquired
+    } else {
+        None
+    };
+
+    if let Some(rt) = &runtime {
+        rt.set_status(ProjectStatus::Error("project is being removed".into()));
+        rt.release_holder();
+    }
+
+    teardown_project_sessions_clients(state, effective);
+    state.forget_project_runtime_state(effective);
+
+    let shared_with_sibling = state.registry.db_shared_with_sibling(&db_path, effective);
+    let held_by_other = has_live_holder_or_unknown(&db_path, Some(effective));
+    let removed_row = state.registry.unregister(effective).is_some();
+    state.quarantine.clear(effective);
+    if let Err(err) =
+        crate::daemon::remove_project_config_for_root(&state.config.data_dir, effective)
+    {
+        eprintln!("trace-daemon: failed to remove project config section for {effective}: {err}");
+    }
+    let _artifacts = remove_project_artifacts(
+        &state.config.data_dir,
+        effective,
+        &db_path,
+        shared_with_sibling || held_by_other,
+    );
+    if let Some(rt) = &runtime {
+        state.remove_runtime_if_current(effective, rt);
+    }
+    teardown_project_sessions_clients(state, effective);
+    let _ = cleanup_replacement_runtimes(state, effective, &db_path);
+    crate::api_analysis::clear_project_analysis_caches(effective, &db_path);
+    crate::api_core::remove_dashboard_project(state, effective);
+    state.poke_activity(None);
+    state
+        .events
+        .broadcast(&project_status_event(effective, "removed", None, None));
+    removed_row
 }
 
 fn teardown_project_sessions_clients(state: &Arc<State>, effective: &str) {

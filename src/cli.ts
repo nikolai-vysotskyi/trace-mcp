@@ -2971,6 +2971,15 @@ program
       // there). The `status` values intentionally differ; both surfaces now
       // carry `resident` so callers correlate via that flag, not `status`.
       if (req.method === 'GET' && url.pathname === '/api/projects') {
+        // Missing-root auto-prune: pick up folders deleted while the daemon
+        // was running before answering the list. Throttled inside the manager
+        // and a no-op when `prune_missing_projects` is false or the root looks
+        // like an unmounted volume.
+        try {
+          await projectManager.pruneMissingProjectsForList();
+        } catch (err) {
+          logger.warn({ err }, 'pruneMissingProjectsForList failed (non-fatal)');
+        }
         // Resident (in-memory) projects are a strict subset of what's
         // registered on disk — idle-unloaded projects and ones a daemon
         // restart hasn't reloaded yet stay registered but aren't resident.

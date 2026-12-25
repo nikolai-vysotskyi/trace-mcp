@@ -244,14 +244,27 @@ export function Workspace() {
   }, [filter]);
 
   // ── Derived ──────────────────────────────────────────────────────────
-  const filtered = useMemo(() => applyFilter(data.projects, filter), [data.projects, filter]);
+  // Missing-folder rows are pruned by the daemon (`prune_missing_projects`).
+  // If one is still present — auto-prune disabled, or the list raced the
+  // sweep — keep it off the list and say how many were hidden instead.
+  const liveProjects = useMemo(
+    () => data.projects.filter((p) => p.displayStatus !== 'missing'),
+    [data.projects],
+  );
+  const missingCount = data.projects.length - liveProjects.length;
+  const [missingNoticeDismissed, setMissingNoticeDismissed] = useState(false);
+  useEffect(() => {
+    setMissingNoticeDismissed(false);
+  }, [missingCount]);
+  const showMissingNotice = missingCount > 0 && !missingNoticeDismissed;
+  const filtered = useMemo(() => applyFilter(liveProjects, filter), [liveProjects, filter]);
   // Sort here, not inside a view: every view then renders the same order, and
   // switching Table ↔ Compact can't silently reshuffle the list.
   const visible = useMemo(
     () => [...filtered].sort((a, b) => compareViewModels(a, b, sortKey, sortDir)),
     [filtered, sortKey, sortDir],
   );
-  const kpis = useMemo(() => deriveKpis(data.projects), [data.projects]);
+  const kpis = useMemo(() => deriveKpis(liveProjects), [liveProjects]);
   // Same fix as the sidebar's Recent list (TRA-1058): `project.name` is a bare
   // basename, and two roots that share a folder name (agent workdirs are the
   // common case) render as identical, unselectable-by-eye rows. Keyed by root
@@ -339,7 +352,7 @@ export function Workspace() {
   // to start; `stale` keeps every number where it is and says once that they
   // are a snapshot. A slow daemon is never allowed to reach the first branch.
   const daemonDown = data.daemonState === 'unreachable';
-  const showEmpty = !data.loading && !daemonDown && data.projects.length === 0;
+  const showEmpty = !data.loading && !daemonDown && liveProjects.length === 0;
   const selectedProjects = visible.filter((p) => selection.selected.has(p.root));
   // One diagnosis at a time. When DaemonDownPane has taken over the pane it
   // already says what happened and offers the fix, so the banner stays out of
@@ -408,26 +421,49 @@ export function Workspace() {
         // Above the tiles, not below them: the line that says these numbers
         // are a snapshot has to be read before the numbers are.
         banner={
-          banner && (
-            <div
-              role="status"
-              className="mx-4 mt-3 px-3 py-2 rounded-lg text-[13px] flex items-center gap-2"
-              style={{
-                background: 'color-mix(in srgb, var(--status-orange) 9%, transparent)',
-                color: 'var(--label)',
-                border: '0.5px solid color-mix(in srgb, var(--status-orange) 30%, transparent)',
-              }}
-            >
-              <span>{banner.message}</span>
-              {/* The action belongs next to the sentence that needs it, not
-                  1400px away at the far right of the window. Restarting the
-                  daemon is not offered here — a busy daemon does not need
-                  restarting, and one that is actually down has its own pane. */}
-              <Button size="small" onClick={() => void data.refresh()} disabled={data.refreshing}>
-                {data.refreshing ? t('retrying') : t('tryAgain')}
-              </Button>
-            </div>
-          )
+          <>
+            {banner && (
+              <div
+                role="status"
+                className="mx-4 mt-3 px-3 py-2 rounded-lg text-[13px] flex items-center gap-2"
+                style={{
+                  background: 'color-mix(in srgb, var(--status-orange) 9%, transparent)',
+                  color: 'var(--label)',
+                  border: '0.5px solid color-mix(in srgb, var(--status-orange) 30%, transparent)',
+                }}
+              >
+                <span>{banner.message}</span>
+                {/* The action belongs next to the sentence that needs it, not
+                    1400px away at the far right of the window. Restarting the
+                    daemon is not offered here — a busy daemon does not need
+                    restarting, and one that is actually down has its own pane. */}
+                <Button
+                  size="small"
+                  onClick={() => void data.refresh()}
+                  disabled={data.refreshing}
+                >
+                  {data.refreshing ? t('retrying') : t('tryAgain')}
+                </Button>
+              </div>
+            )}
+            {showMissingNotice && (
+              <div
+                role="status"
+                data-testid="missing-projects-notice"
+                className="mx-4 mt-3 px-3 py-2 rounded-lg text-[13px] flex items-center gap-2"
+                style={{
+                  background: 'color-mix(in srgb, var(--status-orange) 9%, transparent)',
+                  color: 'var(--label)',
+                  border: '0.5px solid color-mix(in srgb, var(--status-orange) 30%, transparent)',
+                }}
+              >
+                <span>{t('missingProjectsRemoved', { count: missingCount })}</span>
+                <Button size="small" onClick={() => setMissingNoticeDismissed(true)}>
+                  {t('dismiss')}
+                </Button>
+              </div>
+            )}
+          </>
         }
       />
 
