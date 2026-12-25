@@ -631,5 +631,34 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
     for (const file of truncated) {
       expect(file.content.length).toBeGreaterThan(0);
     }
+
+    // Dynamic summary reserve + structural summaries keep the key files full
+    // even at an 8k budget (the previous flat 65% full reserve clipped them).
+    const p1Tight = await getTaskPack(store, fixtureRoot, {
+      task: p1,
+      verifyConfig: { checks: [] },
+      tokenBudget: 8000,
+    });
+    expect(p1Tight.estimatedTokens).toBeLessThanOrEqual(8000);
+    const p1TightController = p1Tight.files.find(
+      (f) => f.path === 'app/Http/Controllers/LeadController.php',
+    );
+    expect(p1TightController?.content).toBe(controllerSource);
+    expect(p1TightController?.truncated).toBeUndefined();
+
+    const p2Tight = await getTaskPack(store, fixtureRoot, {
+      task: p2,
+      verifyConfig: { checks: [] },
+      tokenBudget: 8000,
+    });
+    expect(p2Tight.estimatedTokens).toBeLessThanOrEqual(8000);
+    const p2TightController = p2Tight.files.find(
+      (f) => f.path === 'app/Http/Controllers/LeadController.php',
+    );
+    expect(p2TightController?.content).toBe(controllerSource);
+    expect(p2TightController?.truncated).toBeUndefined();
+    const p2TightTest = p2Tight.files.find((f) => f.path === gateTestRel);
+    expect(p2TightTest?.content).toBe(gateTestSource);
+    expect(p2TightTest?.truncated).toBeUndefined();
   });
 });
