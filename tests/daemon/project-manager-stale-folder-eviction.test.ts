@@ -86,11 +86,11 @@ describe('ProjectManager.loadAllRegistered — stale folder eviction (issue #168
     ).toBe(true);
   });
 
-  it('keeps registry rows for projects on an unmounted volume (parent missing too)', async () => {
+  it('keeps registry rows for projects on an unmounted volume', async () => {
     // Simulate /Volumes/UnmountedUSB/foo where the whole volume is gone.
-    const unmountedRoot = path.join(parentDir, 'gone-volume', 'project');
+    const unmountedRoot = '/Volumes/trace-mcp-test-unmounted-volume/project';
     expect(fs.existsSync(unmountedRoot)).toBe(false);
-    expect(fs.existsSync(path.dirname(unmountedRoot))).toBe(false);
+    expect(fs.existsSync('/Volumes/trace-mcp-test-unmounted-volume')).toBe(false);
     listProjectsMock.mockReturnValue([{ root: unmountedRoot }]);
 
     const pm = new ProjectManager();

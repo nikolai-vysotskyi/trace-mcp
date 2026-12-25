@@ -38,6 +38,7 @@ import {
   hasLiveHolderOrUnknown,
   sweepOrphanHolderDirs,
 } from '../db-holders.js';
+import { assessMissingRoot, resolvePruneMissingProjects } from '../missing-root.js';
 import {
   findEphemeralProjects,
   listProjects,
@@ -86,6 +87,8 @@ export interface DbCandidate {
   hash: string | null;
   /** Project root the registry claims this hash maps to (if any). */
   registeredRoot: string | null;
+  /** Every registered root anchored to this DB (more than one when shared). */
+  anchorRoots: string[];
 }
 
 export interface PruneOptions {
@@ -100,6 +103,14 @@ export interface PruneOptions {
   onlyCategories?: PruneCategory[];
   /** Registered roots eligible for the CLI's age-gated legacy cleanup. */
   staleRegisteredRoots?: string[];
+  /**
+   * Automatic sweeps (soft GC) must respect the missing-root preservation
+   * policy: never delete an `orphan_missing_root` DB while
+   * `prune_missing_projects` is off, and never delete one whose registered
+   * anchor sits on an unmounted volume. Explicit `prune --apply` leaves this
+   * false so a human can still force cleanup.
+   */
+  respectMissingRootPolicy?: boolean;
 }
 
 export interface PruneSummary {
@@ -291,6 +302,7 @@ export function scanIndexDir(options: PruneOptions = {}): DbCandidate[] {
     let category: PruneCategory;
     let registeredRoot: string | null = null;
     const anchors = hash ? registry.byHash.get(hash) : undefined;
+    const anchorRoots = anchors?.map((a) => a.root) ?? [];
     // TRA-38: a hash can have multiple anchors (dbPath shared across
     // checkouts of the same git remote) — prefer an existing one for
     // display, but any one of them is enough to keep this DB "live".
@@ -338,6 +350,7 @@ export function scanIndexDir(options: PruneOptions = {}): DbCandidate[] {
       category,
       hash,
       registeredRoot,
+      anchorRoots,
     });
   }
 
@@ -381,8 +394,22 @@ export function pruneIndexDir(options: PruneOptions = {}): PruneSummary {
     allowed.add('stray_small');
   }
 
+  const respectMissingRootPolicy = options.respectMissingRootPolicy === true;
+  const pruneMissing = respectMissingRootPolicy ? resolvePruneMissingProjects() : true;
+
   for (const c of candidates) {
     if (!allowed.has(c.category)) continue;
+    // An automatic sweep must not overrule the missing-root policy: the
+    // kill switch keeps the index with its row, and an unmounted volume's
+    // DB has to survive until the drive returns. `sweepMissingRoots` owns
+    // the grace-based deletion for everything else.
+    if (respectMissingRootPolicy && c.category === 'orphan_missing_root') {
+      if (!pruneMissing) continue;
+      const protectedByVolume = c.anchorRoots.some(
+        (root) => assessMissingRoot(root, true).protectedByUnmountedVolume,
+      );
+      if (protectedByVolume) continue;
+    }
     const { deleted, bytes } = unlinkDb(c.path);
     summary.deleted.push(...deleted);
     summary.freedBytes += bytes;

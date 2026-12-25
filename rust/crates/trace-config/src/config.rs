@@ -484,6 +484,11 @@ fn validate_raw_config(map: &Map<String, Value>) -> Result<(), Vec<String>> {
             errors.push(err_type("project_idle_unload_minutes", "number", v));
         }
     }
+    if let Some(v) = map.get("prune_missing_projects") {
+        if !v.is_boolean() {
+            errors.push(err_type("prune_missing_projects", "boolean", v));
+        }
+    }
     if let Some(logging) = validate_object(map, "logging", &mut errors) {
         validate_bool(&logging, "file", &mut errors);
         validate_string(&logging, "path", &mut errors);
@@ -2099,6 +2104,7 @@ pub fn validate_config_update(incoming: &Map<String, Value>) -> Vec<String> {
             "project_idle_unload_minutes",
             Schema::bounded(Some((0.0, false)), Some((1440.0, false))),
         ),
+        ("prune_missing_projects", Schema::Bool),
     ]);
     let mut root_input = Map::new();
     for key in [
@@ -2107,6 +2113,7 @@ pub fn validate_config_update(incoming: &Map<String, Value>) -> Vec<String> {
         "logLevel",
         "daemon_eager_load_projects",
         "project_idle_unload_minutes",
+        "prune_missing_projects",
     ] {
         if let Some(value) = incoming.get(key) {
             root_input.insert(key.to_string(), value.clone());
@@ -2246,6 +2253,13 @@ mod tests {
         assert!(errors(json!({"daemon_eager_load_projects": 0})).is_empty());
         assert!(errors(json!({"daemon_eager_load_projects": 1000})).is_empty());
         assert!(errors(json!({"daemon_eager_load_projects": 4})).is_empty());
+    }
+
+    #[test]
+    fn prune_missing_projects_validates_as_boolean() {
+        assert!(errors(json!({"prune_missing_projects": true})).is_empty());
+        assert!(errors(json!({"prune_missing_projects": false})).is_empty());
+        assert!(!errors(json!({"prune_missing_projects": "yes"})).is_empty());
     }
 
     #[test]

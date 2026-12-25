@@ -387,7 +387,7 @@ fn dashboard_projects_serves_cache_and_refresh_drops_stale_missing_grades() {
     let missing_ref = &missing_slot;
     let seeded_computed_at = now_ms();
     let daemon = RunningDaemon::start_with(
-        |_| {},
+        |cfg| cfg.prune_missing_projects = false,
         move |data_dir, root, base| {
             let missing = base.join("deleted-project");
             *missing_ref.borrow_mut() = Some(missing.to_string_lossy().into_owned());
@@ -521,7 +521,7 @@ fn dashboard_projects_serves_cache_and_refresh_drops_stale_missing_grades() {
 #[test]
 fn dashboard_discards_old_cache_version() {
     let daemon = RunningDaemon::start_with(
-        |_| {},
+        |cfg| cfg.prune_missing_projects = false,
         |data_dir, root, base| {
             let stale = base.join("removed-root");
             write_registry(data_dir, &[root, stale.as_path()]);

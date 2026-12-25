@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 // eviction does NOT prune it before addProject runs — that eviction only
 // fires when the parent dir still exists (real deletion vs. unmounted volume).
 vi.mock('../../src/registry.js', () => ({
-  listProjects: vi.fn(() => [{ root: '/__trace_mcp_nonexistent_parent__/proj-corrupt' }]),
+  listProjects: vi.fn(() => [{ root: '/Volumes/__trace_mcp_nonexistent_volume__/proj-corrupt' }]),
   unregisterProject: vi.fn(),
   findOverlappingProjects: vi.fn(() => []),
 }));
@@ -70,7 +70,7 @@ describe('ProjectManager.loadAllRegistered — error logging', () => {
     expect(failureCall, 'Failed to load registered project log call').toBeDefined();
 
     const payload = failureCall![0] as Record<string, unknown>;
-    expect(payload.projectRoot).toBe('/__trace_mcp_nonexistent_parent__/proj-corrupt');
+    expect(payload.projectRoot).toBe('/Volumes/__trace_mcp_nonexistent_volume__/proj-corrupt');
     // dbPath is included so the operator can run `sqlite3 <path>` for triage.
     expect(typeof payload.dbPath).toBe('string');
     expect((payload.dbPath as string).length).toBeGreaterThan(0);

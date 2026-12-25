@@ -1174,6 +1174,16 @@ export const TraceMcpConfigSchema = z.object({
    */
   project_idle_unload_minutes: z.number().min(0).max(1440).default(30),
   /**
+   * Remove registered projects whose root directory no longer exists, at
+   * daemon startup and on project-list requests (plus the periodic sweep).
+   * The registry row, its `.config.json` section and its index artifacts are
+   * deleted; no project files are touched. Roots that look like an unmounted
+   * volume (nearest existing ancestor is a mount point, e.g. `/Volumes/...`)
+   * are always preserved. `false` (or `TRACE_MCP_PRUNE_MISSING_PROJECTS=0`)
+   * keeps missing entries registered so they can be removed manually.
+   */
+  prune_missing_projects: z.boolean().default(true),
+  /**
    * Branch index for linked git worktrees (GH #1481), read by the HTTP daemon
    * from the global config. A worktree session is first served from the main
    * checkout's index (results for files the branch changed flagged
@@ -1296,6 +1306,7 @@ export function validateConfigUpdate(incoming: Record<string, unknown>): string[
     auto_update: z.boolean().optional(),
     auto_update_check_interval_hours: z.number().positive().optional(),
     logLevel: z.enum(['debug', 'info', 'warn', 'error']).optional(),
+    prune_missing_projects: z.boolean().optional(),
   });
 
   const errors: string[] = [];
@@ -1314,7 +1325,12 @@ export function validateConfigUpdate(incoming: Record<string, unknown>): string[
 
   // Validate root-level keys
   const rootPick: Record<string, unknown> = {};
-  for (const key of ['auto_update', 'auto_update_check_interval_hours', 'logLevel']) {
+  for (const key of [
+    'auto_update',
+    'auto_update_check_interval_hours',
+    'logLevel',
+    'prune_missing_projects',
+  ]) {
     if (key in incoming) rootPick[key] = incoming[key];
   }
   if (Object.keys(rootPick).length > 0) {

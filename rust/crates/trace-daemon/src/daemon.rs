@@ -172,6 +172,10 @@ pub struct DaemonConfig {
     pub eager_load_projects: usize,
     /// Project idle-unload TTL in minutes (0 disables the TTL rule).
     pub project_idle_unload_minutes: u64,
+    /// Prune registered projects whose root folder no longer exists
+    /// (`prune_missing_projects`, default true). Unmounted-volume roots are
+    /// always preserved.
+    pub prune_missing_projects: bool,
     /// Idle-unload sweep cadence (default 5 minutes).
     pub idle_sweep_interval: Duration,
     /// Self-exit after this long with no clients/sessions/activity
@@ -213,6 +217,7 @@ impl DaemonConfig {
         let eager_load_projects = crate::config::resolve_eager_load_projects(&data_dir);
         let project_idle_unload_minutes =
             crate::config::resolve_project_idle_unload_minutes(&data_dir);
+        let prune_missing_projects = crate::config::resolve_prune_missing_projects(&data_dir);
         let managed_by_launchd = std::env::var("TRACE_MCP_MANAGED_BY").as_deref() == Ok("launchd");
         Self {
             data_dir,
@@ -235,6 +240,7 @@ impl DaemonConfig {
             watch_poll_interval_ms: watcher::DEFAULT_POLL_INTERVAL_MS,
             eager_load_projects,
             project_idle_unload_minutes,
+            prune_missing_projects,
             idle_sweep_interval: Duration::from_secs(5 * 60),
             idle_exit_timeout: if managed_by_launchd {
                 Duration::ZERO
@@ -893,6 +899,8 @@ pub(crate) struct State {
     last_vitals_ms: AtomicU64,
     last_heap_tick_ms: AtomicU64,
     last_orphan_sweep_ms: AtomicU64,
+    /// Unix ms of the last list-triggered missing-root prune (0 = none yet).
+    last_missing_prune_ms: AtomicU64,
     /// Branch-index manager for linked git worktrees.
     pub(crate) worktree_index: Arc<crate::worktree_index::WorktreeIndexManager>,
 }
@@ -1089,6 +1097,7 @@ impl State {
             last_vitals_ms: AtomicU64::new(now_ms()),
             last_heap_tick_ms: AtomicU64::new(now_ms()),
             last_orphan_sweep_ms: AtomicU64::new(0),
+            last_missing_prune_ms: AtomicU64::new(0),
             worktree_index,
         }
     }
@@ -2413,6 +2422,46 @@ impl State {
             .collect()
     }
 
+    /// Prune registered projects whose root folder no longer exists.
+    ///
+    /// `debounce_ms` throttles repeated list-triggered sweeps; startup passes
+    /// `0` so the first sweep always runs. Roots on unmounted volumes are
+    /// preserved by `missing_root::is_prunable_missing_root`. Returns the
+    /// roots removed.
+    pub(crate) fn prune_missing_projects(self: &Arc<Self>, debounce_ms: u64) -> Vec<String> {
+        if !self.config.prune_missing_projects {
+            return Vec::new();
+        }
+        if debounce_ms > 0 {
+            let now = now_ms();
+            let last = self.last_missing_prune_ms.load(Ordering::SeqCst);
+            if last != 0 && now.saturating_sub(last) < debounce_ms {
+                return Vec::new();
+            }
+            if self
+                .last_missing_prune_ms
+                .compare_exchange(last, now, Ordering::SeqCst, Ordering::SeqCst)
+                .is_err()
+            {
+                return Vec::new();
+            }
+        }
+        let mut removed = Vec::new();
+        for root in self.registry.roots() {
+            if self.dangerous_root_reason(&root).is_some() {
+                continue;
+            }
+            if !crate::missing_root::is_prunable_missing_root(&root) {
+                continue;
+            }
+            if crate::api::prune_registered_project(self, &root) {
+                eprintln!("trace-daemon: pruned missing project {root}");
+                removed.push(root);
+            }
+        }
+        removed
+    }
+
     /// One idle-unload / LRU sweep tick (`unloadIdleProjects`).
     pub(crate) fn run_idle_sweep(self: &Arc<Self>) {
         let now = now_ms();
@@ -3282,6 +3331,17 @@ fn bootstrap(state: Arc<State>) {
                 }
             }
         }
+    }
+    // Missing-root auto-prune: registry rows whose folder was deleted
+    // (including multi-level missing worktree containers) are removed before
+    // eager-load selection, so a dead project is never handed to a runtime.
+    // Roots on unmounted volumes are preserved by the shared policy.
+    let pruned_missing = state.prune_missing_projects(0);
+    if !pruned_missing.is_empty() {
+        eprintln!(
+            "trace-daemon: pruned {} project(s) whose folders no longer exist",
+            pruned_missing.len()
+        );
     }
     // Sweep orphan status sentinels left behind by removed projects (gated:
     // only past the TTL and only hashes no registry row / DB references).

@@ -28,6 +28,7 @@ pub mod idle;
 pub mod locks;
 pub mod mcp;
 pub mod memory;
+pub mod missing_root;
 pub mod quarantine;
 pub mod registry;
 pub mod session_db;

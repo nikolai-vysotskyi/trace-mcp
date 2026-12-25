@@ -43,6 +43,7 @@ import { clearServerPid, ProgressState } from '../progress.js';
 import { writeServerPidOffThread } from './pid-registration.js';
 import { detectGitWorktree } from '../project-root.js';
 import { isDangerousProjectRoot, setupProject } from '../project-setup.js';
+import { assessMissingRoot, resolvePruneMissingProjects } from '../missing-root.js';
 import {
   clearPendingReindex,
   descendantExcludeGlobs,
@@ -105,6 +106,13 @@ export const STOP_PROJECT_TEARDOWN_BUDGET_MS = 12_000;
  * triages from one log line instead of an 87-minute mystery.
  */
 export const INDEXING_STALL_WARN_MS = 15 * 60_000;
+
+/**
+ * Minimum gap between two list-triggered missing-root sweeps. Keeps
+ * `GET /api/projects` from walking the registry on every request while still
+ * pruning a root that vanished shortly after the previous sweep.
+ */
+export const MISSING_ROOT_PRUNE_DEBOUNCE_MS = 5_000;
 
 /**
  * Minimum gap between two wake-up loads of the same unloaded descendant
@@ -366,6 +374,8 @@ export class ProjectManager {
   /** Idle-unload sweep timer — see startIdleUnloadSweep(). Null when not running
    *  (never started, or stopped via stopIdleUnloadSweep()/shutdown()). */
   private idleUnloadTimer: ReturnType<typeof setInterval> | null = null;
+  /** Last time `pruneMissingProjectsForList` ran a full eviction pass. */
+  private lastMissingPruneAt = 0;
   /**
    * Last wake-up kick per unloaded-descendant root (TRA-1863) — see
    * `DESCENDANT_WAKE_COOLDOWN_MS`. Bounded by the number of registered
@@ -2539,11 +2549,17 @@ export class ProjectManager {
    * Scan registered and resident projects for deleted or dangerous folders.
    * Evicts them from memory, removes database and sidecar artifacts,
    * unregisters them from registry.json, and restarts ancestor watchers.
-   * Preserves projects on unmounted volumes (where the parent directory is also missing).
+   * Preserves projects on unmounted volumes (their volume root or nearest
+   * existing ancestor is a mount point, e.g. `/Volumes/...`).
+   *
+   * Respects `prune_missing_projects` (default true): when false, missing
+   * roots stay registered for manual removal. Dangerous roots are always
+   * removed.
    *
    * Returns the list of evicted project roots.
    */
   async evictDeletedProjects(): Promise<string[]> {
+    const pruneMissing = resolvePruneMissingProjects();
     const registered = listProjects();
     const candidateRoots = new Set<string>(registered.map((e) => e.root));
     for (const managed of this.projects.values()) {
@@ -2563,18 +2579,51 @@ export class ProjectManager {
         }
         continue;
       }
-      if (!fs.existsSync(root) && fs.existsSync(path.dirname(root))) {
-        logger.warn(
+      const state = assessMissingRoot(root, pruneMissing);
+      if (!state.missing) continue;
+      if (state.protectedByUnmountedVolume) {
+        logger.debug(
           { root },
-          'Removing project with missing folder from registry (parent dir exists — looks like deletion, not unmount)',
+          'Keeping project on an unmounted volume (nearest existing ancestor is a mount point)',
         );
-        try {
-          await this.removeProject(root);
-          evicted.push(root);
-        } catch (err) {
-          logger.warn({ root, err: serializeError(err) }, 'Failed to evict deleted project');
-        }
+        continue;
       }
+      if (!state.prunable) continue;
+      logger.warn(
+        { root },
+        'Removing project with missing folder from registry (folder no longer exists)',
+      );
+      try {
+        await this.removeProject(root);
+        evicted.push(root);
+      } catch (err) {
+        logger.warn({ root, err: serializeError(err) }, 'Failed to evict deleted project');
+      }
+    }
+    return evicted;
+  }
+
+  /**
+   * Prune missing projects when a client asks for the project list. Runs at
+   * most once per {@link MISSING_ROOT_PRUNE_DEBOUNCE_MS}; a cheap existence
+   * pre-check keeps the common (all-live) case from scanning the registry on
+   * every request.
+   */
+  async pruneMissingProjectsForList(): Promise<string[]> {
+    if (!resolvePruneMissingProjects()) return [];
+    const now = Date.now();
+    if (now - this.lastMissingPruneAt < MISSING_ROOT_PRUNE_DEBOUNCE_MS) return [];
+    const candidates = new Set<string>(listProjects().map((e) => e.root));
+    for (const managed of this.projects.values()) candidates.add(managed.root);
+    const hasPrunable = [...candidates].some((root) => assessMissingRoot(root).prunable);
+    if (!hasPrunable) return [];
+    this.lastMissingPruneAt = now;
+    const evicted = await this.evictDeletedProjects();
+    if (evicted.length > 0) {
+      logger.info(
+        { roots: evicted },
+        `Pruned ${evicted.length} project(s) whose folders no longer exist`,
+      );
     }
     return evicted;
   }
@@ -2585,11 +2634,11 @@ export class ProjectManager {
     // "Project not found" 404s at runtime:
     //  - dangerous roots (/, $HOME, system dirs) — typically from an MCP client
     //    that spawned trace-mcp with cwd=/, which would walk the entire FS.
-    //  - missing folders whose parent still exists — the project was deleted.
-    //    The parent-exists check spares projects on unmounted volumes (e.g.
-    //    /Volumes/USB/foo when /Volumes/USB itself is also gone): we only
-    //    prune when the immediate parent directory is still there, which is
-    //    the signature of a user deletion vs. a transient mount.
+    //  - missing folders whose root was deleted (including multi-level missing
+    //    paths such as a cleaned-up worktree container). Projects on unmounted
+    //    volumes (e.g. `/Volumes/USB/foo` while the USB drive is absent) are
+    //    preserved by the shared missing-root policy in `missing-root.ts`.
+    //    `prune_missing_projects: false` keeps all missing rows registered.
     const evicted = new Set(await this.evictDeletedProjects());
     const entries = listProjects().filter((e) => !evicted.has(e.root));
     // Quarantined roots (oversized or heap-pressure cooldown) are skipped
