@@ -26,8 +26,11 @@ describe('scripts/daemon-token', () => {
     expect(resolveTraceStateHome({ TRACE_MCP_HOME: '/home', TRACE_HOME: '/trace' }, '/user')).toBe(
       '/home',
     );
-    expect(resolveTraceStateHome({ TRACE_HOME: '~/trace' }, '/user')).toBe('/user/trace');
-    expect(resolveTraceStateHome({}, '/user')).toBe('/user/.trace');
+    // path.join follows the host separator the same way src/global.ts does.
+    expect(resolveTraceStateHome({ TRACE_HOME: '~/trace' }, '/user')).toBe(
+      path.join('/user', 'trace'),
+    );
+    expect(resolveTraceStateHome({}, '/user')).toBe(path.join('/user', '.trace'));
   });
 
   it('reads the token and emits the header only when it is usable', () => {
