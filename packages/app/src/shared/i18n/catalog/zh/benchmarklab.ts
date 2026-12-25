@@ -60,4 +60,36 @@ export const benchmarklab = {
   /* ── First-run clarity (UX audit) ── */
   scopeNote: '这套测试衡量的是 trace-mcp 在自身代码库上的表现——问题针对 trace-mcp 自己的文件和符号，而不是你的项目。',
   publishedResults: '查看已发布的结果',
+
+  /* ── Clearer, visual result presentation ── */
+  noSelectionTitle: '未选择运行',
+  noSelectionSubtitle: '在下方选择一个历史运行，或运行基准测试。',
+  howMeasured: '如何测量',
+  methodExact: 'Token 数量是精确的——每个模式返回的文本都用标准 GPT 分词器计数，而不是按字符估算。',
+  methodBaseline:
+    '基线在没有索引的情况下直接从磁盘读取原始文件。预设使用随附的 trace-mcp 工具。不涉及第三方服务器。',
+  methodSavings: 'Token 节省只比较两个模式都回答的问题——漏答的问题永远不会算作节省。',
+  methodCost: '成本按模式返回的 token 数乘以模型的输入价格计算。',
+  tokensUnit: 'tokens',
+  notComparable: '不可比较',
+  statusAnswered: '已回答',
+  statusMissed: '漏答',
+  fileReads: '文件读取',
+  missedDefault: '未找到预期答案',
+  missedQuestions: '漏答：{{questions}}',
+  questionPromptSymbol: '查找代码符号“{{query}}”',
+  questionPromptFile: '查找“{{query}}”对应的文件并纳入上下文',
+  questionPromptDecision: '回忆匹配“{{query}}”的决策',
+  questionsToggle: '查看测试过的 {{count}} 个问题',
+  headlineTool:
+    '{{arm}} 返回了 {{tokens}} 个 token（在共同回答的问题上比读取文件少 {{ratio}} 倍）——回答了 {{success}}/{{fixtures}} 个问题。',
+  headlineToolNoBaseline:
+    '{{arm}} 返回了 {{tokens}} 个 token——回答了 {{success}}/{{fixtures}} 个问题。',
+  headlineBaselineOnly: '读取文件在 {{fixtures}} 个问题上返回了 {{tokens}} 个 token。',
+  headlineNone: '本次运行没有测量任何模式。',
+  headlinePairedDetail:
+    '在两个模式都回答的 {{count}} 个问题上：{{armTokens}} 对 {{controlTokens}} 个 token。',
+  costRowLabel: '按 ${{price}}/M token 计费',
+  openFailed: '无法打开该运行',
+  exportFailed: '无法导出该运行',
 };

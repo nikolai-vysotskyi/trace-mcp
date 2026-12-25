@@ -61,4 +61,38 @@ export const benchmarklab = {
   /* ── First-run clarity (UX audit) ── */
   scopeNote: 'Этот набор тестов измеряет trace-mcp на его собственном коде — вопросы касаются файлов и символов trace-mcp, а не вашего проекта.',
   publishedResults: 'Посмотреть опубликованные результаты',
+
+  /* ── Clearer, visual result presentation ── */
+  noSelectionTitle: 'Прогон не выбран',
+  noSelectionSubtitle: 'Выберите прошлый прогон ниже или запустите бенчмарк.',
+  howMeasured: 'Как это измеряется',
+  methodExact:
+    'Подсчёт токенов точный — текст, который вернул каждый режим, считается стандартным GPT-токенизатором, а не оценивается по символам.',
+  methodBaseline:
+    'Базовая линия читает исходные файлы с диска без индекса. Пресеты используют поставляемые инструменты trace-mcp. Сторонние серверы не участвуют.',
+  methodSavings:
+    'Экономия токенов сравнивает только вопросы, на которые ответили оба режима — пропущенный вопрос никогда не засчитывается как экономия.',
+  methodCost: 'Стоимость считается по токенам, которые вернул режим, по входной цене модели.',
+  tokensUnit: 'токенов',
+  notComparable: 'несопоставимо',
+  statusAnswered: 'отвечено',
+  statusMissed: 'пропущено',
+  fileReads: 'Чтения файлов',
+  missedDefault: 'ожидаемый ответ не найден',
+  missedQuestions: 'Пропущено: {{questions}}',
+  questionPromptSymbol: 'Найти кодовый символ «{{query}}»',
+  questionPromptFile: 'Найти файл для «{{query}}» и включить его в контекст',
+  questionPromptDecision: 'Вспомнить решение, совпадающее с «{{query}}»',
+  questionsToggle: 'Посмотреть {{count}} проверенных вопросов',
+  headlineTool:
+    '{{arm}} вернул {{tokens}} токенов (в {{ratio}} раз меньше, чем чтение файлов, на общих вопросах) — отвечено на {{success}}/{{fixtures}} вопросов.',
+  headlineToolNoBaseline:
+    '{{arm}} вернул {{tokens}} токенов — отвечено на {{success}}/{{fixtures}} вопросов.',
+  headlineBaselineOnly: 'Чтение файлов вернуло {{tokens}} токенов на {{fixtures}} вопросов.',
+  headlineNone: 'В этом прогоне не измерен ни один режим.',
+  headlinePairedDetail:
+    'На {{count}} вопросах, на которые ответили оба режима: {{armTokens}} против {{controlTokens}} токенов.',
+  costRowLabel: 'Цена при ${{price}}/M токенов',
+  openFailed: 'Не удалось открыть этот прогон',
+  exportFailed: 'Не удалось экспортировать прогон',
 };

@@ -61,4 +61,38 @@ export const benchmarklab = {
   /* ── First-run clarity (UX audit) ── */
   scopeNote: 'यह बैटरी trace-mcp को उसके ही कोडबेस पर मापती है — इसके सवाल trace-mcp की फ़ाइलों और प्रतीकों के बारे में हैं, आपके प्रोजेक्ट के बारे में नहीं।',
   publishedResults: 'प्रकाशित परिणाम देखें',
+
+  /* ── Clearer, visual result presentation ── */
+  noSelectionTitle: 'कोई रन चयनित नहीं',
+  noSelectionSubtitle: 'नीचे कोई पिछला रन चुनें या बेंचमार्क चलाएँ।',
+  howMeasured: 'यह कैसे मापा जाता है',
+  methodExact:
+    'टोकन गणनाएँ सटीक हैं — हर मोड का लौटाया गया टेक्स्ट मानक GPT टोकनाइज़र से गिना जाता है, अक्षरों से अनुमान नहीं लगाया जाता।',
+  methodBaseline:
+    'बेसलाइन बिना इंडेक्स के डिस्क से सीधे फ़ाइलें पढ़ती है। प्रीसेट भेजे गए trace-mcp टूल का उपयोग करते हैं। कोई तृतीय-पक्ष सर्वर शामिल नहीं है।',
+  methodSavings:
+    'टोकन बचत केवल उन प्रश्नों की तुलना करती है जिनके दोनों मोड ने उत्तर दिया — चूका हुआ प्रश्न कभी बचत नहीं गिना जाता।',
+  methodCost: 'लागत उस मोड के लौटाए गए टोकन से मॉडल की इनपुट कीमत पर गिनी जाती है।',
+  tokensUnit: 'टोकन',
+  notComparable: 'तुलनीय नहीं',
+  statusAnswered: 'उत्तरित',
+  statusMissed: 'चूका',
+  fileReads: 'फ़ाइल पठन',
+  missedDefault: 'अपेक्षित उत्तर नहीं मिला',
+  missedQuestions: 'चूके: {{questions}}',
+  questionPromptSymbol: 'कोड सिंबल “{{query}}” खोजें',
+  questionPromptFile: '“{{query}}” की फ़ाइल खोजें और संदर्भ में शामिल करें',
+  questionPromptDecision: '“{{query}}” से मेल खाने वाला निर्णय याद करें',
+  questionsToggle: 'परीक्षित {{count}} प्रश्न देखें',
+  headlineTool:
+    '{{arm}} ने {{tokens}} टोकन लौटाए (साझा प्रश्नों पर फ़ाइल पढ़ने से {{ratio}}× कम) — {{success}}/{{fixtures}} प्रश्नों के उत्तर दिए।',
+  headlineToolNoBaseline:
+    '{{arm}} ने {{tokens}} टोकन लौटाए — {{success}}/{{fixtures}} प्रश्नों के उत्तर दिए।',
+  headlineBaselineOnly: 'फ़ाइल पढ़ने से {{fixtures}} प्रश्नों पर {{tokens}} टोकन लौटे।',
+  headlineNone: 'इस रन में कोई मोड नहीं मापा गया।',
+  headlinePairedDetail:
+    'जिन {{count}} प्रश्नों का दोनों मोड ने उत्तर दिया: {{armTokens}} बनाम {{controlTokens}} टोकन।',
+  costRowLabel: '${{price}}/M टोकन पर लागत',
+  openFailed: 'वह रन नहीं खोल सके',
+  exportFailed: 'रन निर्यात नहीं कर सके',
 };

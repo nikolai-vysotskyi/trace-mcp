@@ -60,4 +60,38 @@ export const benchmarklab = {
   /* ── First-run clarity (UX audit) ── */
   scopeNote: '이 배터리는 trace-mcp 자체 코드베이스를 측정합니다. 질문은 trace-mcp의 파일과 심볼에 관한 것이며 내 프로젝트에 관한 것이 아닙니다.',
   publishedResults: '공개된 결과 보기',
+
+  /* ── Clearer, visual result presentation ── */
+  noSelectionTitle: '선택된 실행이 없습니다',
+  noSelectionSubtitle: '아래에서 이전 실행을 고르거나 벤치마크를 실행하세요.',
+  howMeasured: '측정 방법',
+  methodExact:
+    '토큰 수는 정확합니다 — 각 모드가 반환한 텍스트를 표준 GPT 토크나이저로 세며, 문자 수로 추정하지 않습니다.',
+  methodBaseline:
+    '기준선은 인덱스 없이 디스크의 원본 파일을 읽습니다. 프리셋은 포함된 trace-mcp 도구를 사용합니다. 제3자 서버는 관여하지 않습니다.',
+  methodSavings:
+    '토큰 절감은 두 모드가 모두 답한 질문만 비교합니다 — 놓친 질문은 절감으로 계산하지 않습니다.',
+  methodCost: '비용은 모드가 반환한 토큰 수에 모델의 입력 단가를 곱해 계산합니다.',
+  tokensUnit: '토큰',
+  notComparable: '비교 불가',
+  statusAnswered: '답변',
+  statusMissed: '누락',
+  fileReads: '파일 읽기',
+  missedDefault: '기대한 답을 찾지 못함',
+  missedQuestions: '누락: {{questions}}',
+  questionPromptSymbol: '코드 심볼 “{{query}}” 찾기',
+  questionPromptFile: '“{{query}}”의 파일을 찾아 컨텍스트에 포함하기',
+  questionPromptDecision: '“{{query}}”와 일치하는 결정 떠올리기',
+  questionsToggle: '테스트한 {{count}}개 질문 보기',
+  headlineTool:
+    '{{arm}}이(가) {{tokens}} 토큰을 반환했고(공통 질문에서 파일 읽기보다 {{ratio}}배 적음) {{success}}/{{fixtures}}개 질문에 답했습니다.',
+  headlineToolNoBaseline:
+    '{{arm}}이(가) {{tokens}} 토큰을 반환했고 {{success}}/{{fixtures}}개 질문에 답했습니다.',
+  headlineBaselineOnly: '파일 읽기는 {{fixtures}}개 질문에서 {{tokens}} 토큰을 반환했습니다.',
+  headlineNone: '이 실행에서는 어떤 모드도 측정되지 않았습니다.',
+  headlinePairedDetail:
+    '두 모드가 모두 답한 {{count}}개 질문에서 {{armTokens}} 대 {{controlTokens}} 토큰이었습니다.',
+  costRowLabel: '${{price}}/M 토큰 기준 비용',
+  openFailed: '해당 실행을 열 수 없습니다',
+  exportFailed: '실행을 내보낼 수 없습니다',
 };

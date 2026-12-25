@@ -3,32 +3,39 @@
  *
  * Pick modes (the no-trace-mcp file-reading baseline, the minimal and
  * standard presets), run the pinned battery against the selected project's
- * index, read the table, export the markdown the docs pages quote. The
- * renderer computes nothing: `POST
- * /api/benchmark-lab/run` measures, persists to `~/benchmark-runs`, and
- * returns the record every table below prints from.
+ * index, read the measured result, export the markdown the docs pages quote.
+ * The renderer computes nothing: `POST /api/benchmark-lab/run` measures,
+ * persists to `~/benchmark-runs`, and returns the record every visual below
+ * prints from.
+ *
+ * The result view leads with a plain-language headline, then proportional
+ * token bars per mode, answered/missed counts, a secondary cost row, and an
+ * expandable list of the actual questions with per-mode results. The method
+ * is an expander instead of a wall of text before the first run.
  *
  * Four states, all designed, none of them a spinner:
  *   loading  — skeleton rows at the final geometry
  *   failed   — the daemon is down, with its restart affordance
  *   no runs  — an empty state that explains the first run
- *   results  — the aggregate table, per-fixture rows, history, export
- * While a run is in flight the setup card shows an honest running state:
- * the battery executes in one daemon call, so there is no per-fixture
- * progress to report — only that it is running and for how long.
+ *   results  — the visual summary, per-question rows, history, export
+ * While a run is in flight the setup card shows an honest running state and
+ * any previous result is cleared, so a failed re-run never leaves a stale
+ * table on screen. The battery executes in one daemon call, so there is no
+ * per-fixture progress to report — only that it is running and for how long.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { DaemonDownPane } from '../components/DaemonDownPane';
 import { BASE, DAEMON_TOOL_TIMEOUT_MS, daemonFetch } from '../daemon-fetch';
 import { useDaemon } from '../hooks/useDaemon';
-import { formatNumber } from '../i18n/format';
+import { formatList, formatNumber } from '../i18n/format';
+import { Icon } from '../lattice/icons';
 import {
+  Badge,
   Button,
   Card,
   Checkbox,
   EmptyState,
-  ListRow,
   Section,
   SkeletonRows,
   Toolbar,
@@ -106,11 +113,7 @@ interface LabRunSummary {
   aggregates: LabArmAggregate[];
 }
 
-function compact(n: number): string {
-  if (n >= 1_000_000) return `${formatNumber(Math.round(n / 100_000) / 10)}M`;
-  if (n >= 10_000) return `${formatNumber(Math.round(n / 1_000))}K`;
-  return formatNumber(n);
-}
+type LabError = { kind: 'run' | 'open' | 'export'; detail: string };
 
 type Translate = (key: string, options?: Record<string, unknown>) => string;
 
@@ -127,12 +130,37 @@ function openInBrowser(url: string): void {
   window.open(url, '_blank', 'noopener,noreferrer');
 }
 
+async function responseError(res: Response): Promise<string> {
+  try {
+    const json = (await res.json()) as { error?: string };
+    if (json.error) return json.error;
+  } catch {
+    // Not JSON — fall through to the HTTP status.
+  }
+  return `HTTP ${res.status}`;
+}
+
 /** Display name for a known arm id; unknown ids fall back (picker: the
  *  daemon label, result tables: the id itself). */
 export function armDisplayLabel(arm: string, t: Translate, fallback: string = arm): string {
   switch (arm) {
     case 'file-reading':
       return t('armFileReading');
+    case 'minimal':
+      return t('armMinimal');
+    case 'standard':
+      return t('armStandard');
+    default:
+      return fallback;
+  }
+}
+
+/** Compact mode name for the per-question badges where the full label would
+ *  dominate the row. Unknown arms keep their identifier. */
+export function armShortLabel(arm: string, t: Translate, fallback: string = arm): string {
+  switch (arm) {
+    case 'file-reading':
+      return t('controlNote');
     case 'minimal':
       return t('armMinimal');
     case 'standard':
@@ -275,6 +303,130 @@ export function allCodeMissedCount(run: LabRun): number {
   return anySuccess ? 0 : code.length;
 }
 
+/** Rows this arm did not answer. Drives the "Missed: …" line under each mode. */
+export function missedQuestionsForArm(run: LabRun, arm: string): LabRun['results'] {
+  return run.results.filter((r) => {
+    const measurement = r.arms[arm];
+    return measurement !== undefined && !measurement.success;
+  });
+}
+
+/** A short, plain-language question for a fixture row. The query is the
+ *  expected symbol/file/decision name, so showing it is showing what was
+ *  asked — no jargon or raw fixture ids. */
+export function questionPrompt(
+  row: Pick<LabRun['results'][number], 'kind' | 'query'>,
+  t: Translate,
+): string {
+  switch (row.kind) {
+    case 'symbol':
+      return t('questionPromptSymbol', { query: row.query });
+    case 'file':
+      return t('questionPromptFile', { query: row.query });
+    case 'decision':
+      return t('questionPromptDecision', { query: row.query });
+    default:
+      return row.query;
+  }
+}
+
+/** "75" / "1.4" — ratio of baseline tokens to this mode's tokens. The
+ *  multiplier ("× fewer", "倍少ない", "в N раз меньше") lives in the
+ *  translated sentence so each language can phrase it naturally. */
+export function formatRatio(ratio: number): string {
+  if (!Number.isFinite(ratio) || ratio <= 0) return '—';
+  return formatNumber(ratio, { maximumFractionDigits: ratio >= 10 ? 0 : 1 });
+}
+
+function formatPrice(price: number): string {
+  return formatNumber(price, { maximumFractionDigits: 2 });
+}
+
+export type RunHeadline =
+  | { kind: 'none' }
+  | { kind: 'baseline'; totalTokens: number; fixtures: number }
+  | {
+      kind: 'tool';
+      arm: string;
+      success: number;
+      fixtures: number;
+      totalTokens: number;
+      ratio: number | null;
+      paired: { armTokens: number; controlTokens: number; count: number } | null;
+    };
+
+/**
+ * What the headline should say about a run. With several trace-mcp modes,
+ * lead with the one that answered the most questions (cheaper wins a tie);
+ * the paired ratio only exists when both modes answered at least one shared
+ * question, so a mode full of misses can never advertise a fake saving.
+ */
+export function runHeadline(run: LabRun): RunHeadline {
+  const control = run.aggregates.find((a) => a.arm === 'file-reading');
+  const toolArms = run.aggregates.filter((a) => a.arm !== 'file-reading');
+  if (toolArms.length === 0) {
+    if (!control) return { kind: 'none' };
+    return { kind: 'baseline', totalTokens: control.total_tokens, fixtures: control.fixtures };
+  }
+  const featured = [...toolArms].sort(
+    (a, b) =>
+      b.success_count - a.success_count ||
+      a.total_tokens - b.total_tokens ||
+      (b.savings_vs_baseline_pct ?? -Infinity) - (a.savings_vs_baseline_pct ?? -Infinity),
+  )[0];
+  const raw = pairedComparison(run, featured.arm);
+  const paired =
+    control && raw.count > 0
+      ? { armTokens: raw.armTokens, controlTokens: raw.controlTokens, count: raw.count }
+      : null;
+  // The headline sentence says "fewer tokens than reading files", so only
+  // expose a ratio when the paired token sum is strictly smaller. At parity
+  // or when the mode spent more (a context pack can cost more than the one
+  // small file the baseline read) leave ratio null and use the neutral
+  // headline; the savings badge carries the "more" direction instead.
+  const ratio =
+    paired && paired.armTokens > 0 && paired.controlTokens > paired.armTokens
+      ? paired.controlTokens / paired.armTokens
+      : null;
+  return {
+    kind: 'tool',
+    arm: featured.arm,
+    success: featured.success_count,
+    fixtures: featured.fixtures,
+    totalTokens: featured.total_tokens,
+    ratio,
+    paired,
+  };
+}
+
+function headlineText(headline: RunHeadline, t: Translate): string {
+  switch (headline.kind) {
+    case 'none':
+      return t('headlineNone');
+    case 'baseline':
+      return t('headlineBaselineOnly', {
+        tokens: formatNumber(headline.totalTokens),
+        fixtures: formatNumber(headline.fixtures),
+      });
+    case 'tool':
+      if (headline.ratio !== null) {
+        return t('headlineTool', {
+          arm: armDisplayLabel(headline.arm, t),
+          tokens: formatNumber(headline.totalTokens),
+          ratio: formatRatio(headline.ratio),
+          success: formatNumber(headline.success),
+          fixtures: formatNumber(headline.fixtures),
+        });
+      }
+      return t('headlineToolNoBaseline', {
+        arm: armDisplayLabel(headline.arm, t),
+        tokens: formatNumber(headline.totalTokens),
+        success: formatNumber(headline.success),
+        fixtures: formatNumber(headline.fixtures),
+      });
+  }
+}
+
 type Timer = ReturnType<typeof setInterval>;
 
 export function BenchmarkLab() {
@@ -290,7 +442,7 @@ export function BenchmarkLab() {
   const [pickedArms, setPickedArms] = useState<string[]>([]);
   const [running, setRunning] = useState(false);
   const [elapsed, setElapsed] = useState(0);
-  const [runError, setRunError] = useState<string | null>(null);
+  const [error, setError] = useState<LabError | null>(null);
   const [selected, setSelected] = useState<LabRun | null>(null);
   const [markdown, setMarkdown] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -308,7 +460,11 @@ export function BenchmarkLab() {
       const fixturesJson = (await fixturesRes.json()) as { fixtures: LabFixtureInfo[] };
       const runsJson = (await runsRes.json()) as { runs: LabRunSummary[] };
       setArms(armsJson.arms);
-      setPickedArms((prev) => (prev.length === 0 ? armsJson.arms.map((a) => a.id) : prev));
+      setPickedArms((prev) => {
+        if (prev.length === 0) return armsJson.arms.map((a) => a.id);
+        const known = new Set(armsJson.arms.map((a) => a.id));
+        return prev.filter((id) => known.has(id));
+      });
       setFixtures(fixturesJson.fixtures);
       setRuns(runsJson.runs);
       setFailed(false);
@@ -339,23 +495,30 @@ export function BenchmarkLab() {
   useUsefulPaint('benchmark-lab', loaded || failed);
 
   const openRun = useCallback(async (id: string) => {
+    setError(null);
     try {
       const res = await daemonFetch(`${BASE}/api/benchmark-lab/runs?id=${encodeURIComponent(id)}`);
-      if (!res.ok) throw new Error(String(res.status));
+      if (!res.ok) throw new Error(await responseError(res));
       const json = (await res.json()) as { run: LabRun };
       setSelected(json.run);
       setMarkdown(null);
       setCopied(false);
-    } catch {
-      setRunError(id);
+      setError(null);
+    } catch (err) {
+      setError({ kind: 'open', detail: err instanceof Error ? err.message : String(err) });
     }
   }, []);
 
   const startRun = useCallback(async () => {
     if (running || pickedArms.length === 0) return;
     setRunning(true);
-    setRunError(null);
+    setError(null);
+    // A new run must never show the previous result while it runs or if it
+    // fails: the old table under a fresh "Run failed" line reads as if the
+    // new measurement produced it.
+    setSelected(null);
     setMarkdown(null);
+    setCopied(false);
     const t0 = Date.now();
     setElapsed(0);
     runTimer.current = setInterval(() => setElapsed(Math.round((Date.now() - t0) / 1000)), 500);
@@ -370,7 +533,9 @@ export function BenchmarkLab() {
         DAEMON_TOOL_TIMEOUT_MS,
       );
       const json = (await res.json().catch(() => ({}))) as { run?: LabRun; error?: string };
-      if (!res.ok || !json.run) throw new Error(json.error ?? `HTTP ${res.status}`);
+      if (!res.ok || !json.run) {
+        throw new Error(json.error ?? `HTTP ${res.status}`);
+      }
       const run = json.run;
       setSelected(run);
       setRuns((prev) =>
@@ -388,11 +553,11 @@ export function BenchmarkLab() {
                 build: formatBuild(run.measured_build.version, run.measured_build.commit),
                 aggregates: run.aggregates,
               },
-              ...prev,
+              ...prev.filter((r) => r.run_id !== run.run_id),
             ],
       );
     } catch (err) {
-      setRunError(err instanceof Error ? err.message : String(err));
+      setError({ kind: 'run', detail: err instanceof Error ? err.message : String(err) });
     } finally {
       if (runTimer.current) clearInterval(runTimer.current);
       runTimer.current = null;
@@ -402,15 +567,17 @@ export function BenchmarkLab() {
 
   const exportMarkdown = useCallback(async () => {
     if (!selected) return;
+    setError(null);
     try {
       const res = await daemonFetch(
         `${BASE}/api/benchmark-lab/export?id=${encodeURIComponent(selected.run_id)}`,
       );
-      if (!res.ok) throw new Error(String(res.status));
+      if (!res.ok) throw new Error(await responseError(res));
       setMarkdown(await res.text());
       setCopied(false);
-    } catch {
-      setRunError(selected.run_id);
+      setError(null);
+    } catch (err) {
+      setError({ kind: 'export', detail: err instanceof Error ? err.message : String(err) });
     }
   }, [selected]);
 
@@ -427,6 +594,8 @@ export function BenchmarkLab() {
   const toggleArm = useCallback((id: string, on: boolean) => {
     setPickedArms((prev) => (on ? [...prev, id] : prev.filter((a) => a !== id)));
   }, []);
+
+  const actionError = error?.kind === 'export' ? error : null;
 
   return (
     <div className="flex flex-col h-full min-h-0">
@@ -464,27 +633,23 @@ export function BenchmarkLab() {
               <>
                 <Section title={t('sectionSetup')}>
                   <Card>
-                    <div className="flex flex-col gap-3 px-3 py-3">
-                      <p
-                        className="text-[13px] leading-[18px]"
-                        style={{ color: 'var(--label)', margin: 0 }}
-                      >
-                        {t('scopeNote')}
-                      </p>
-                      <div className="flex flex-col items-start gap-2">
+                    <div className="flex flex-col gap-4 px-4 py-4">
+                      <div className="flex flex-col gap-2">
                         <p
-                          className="text-[12px] leading-[16px]"
-                          style={{ color: 'var(--label-secondary)', margin: 0 }}
+                          className="text-[13px] leading-[18px]"
+                          style={{ color: 'var(--label)', margin: 0 }}
                         >
-                          {t('methodBody')}
+                          {t('scopeNote')}
                         </p>
-                        <Button size="small" onClick={() => openInBrowser(LAB_RESULTS_URL)}>
-                          {t('publishedResults')}
-                        </Button>
+                        <div>
+                          <Button size="small" onClick={() => openInBrowser(LAB_RESULTS_URL)}>
+                            {t('publishedResults')}
+                          </Button>
+                        </div>
                       </div>
                       <div style={{ height: 0.5, background: 'var(--separator)' }} />
                       <label
-                        className="flex flex-col gap-1 text-[13px] leading-[18px]"
+                        className="flex flex-col gap-1.5 text-[12px] leading-4"
                         style={{ color: 'var(--label-secondary)' }}
                       >
                         {t('projectLabel')}
@@ -520,8 +685,7 @@ export function BenchmarkLab() {
                           role="status"
                           className="px-3 py-2 rounded-lg text-[12px] leading-[16px]"
                           style={{
-                            background:
-                              'color-mix(in srgb, var(--status-orange) 9%, transparent)',
+                            background: 'color-mix(in srgb, var(--status-orange) 9%, transparent)',
                             color: 'var(--label)',
                             border:
                               '0.5px solid color-mix(in srgb, var(--status-orange) 30%, transparent)',
@@ -532,38 +696,43 @@ export function BenchmarkLab() {
                       )}
                       <div className="flex flex-col gap-2">
                         <span
-                          className="text-[13px] leading-[18px]"
+                          className="text-[12px] leading-4"
                           style={{ color: 'var(--label-secondary)' }}
                         >
                           {t('armsLabel')} ·{' '}
                           {t('batteryNote', {
-                            count: fixtures.length,
-                            arms: pickedArms.length,
+                            count: formatNumber(fixtures.length),
+                            arms: formatNumber(pickedArms.length),
                           })}
                         </span>
-                        {arms.map((arm) => (
-                          <label
-                            key={arm.id}
-                            className="flex items-start gap-2 text-[13px] leading-[18px]"
-                            style={{ color: 'var(--label)' }}
-                          >
-                            <Checkbox
-                              checked={pickedArms.includes(arm.id)}
-                              onChange={(next) => toggleArm(arm.id, next)}
-                              aria-label={armDisplayLabel(arm.id, t, arm.label)}
-                              disabled={running}
-                            />
-                            <span>
-                              <span className="font-medium">
-                                {armDisplayLabel(arm.id, t, arm.label)}
+                        <div className="flex flex-col gap-2">
+                          {arms.map((arm) => (
+                            <label
+                              key={arm.id}
+                              className="flex items-start gap-2.5 rounded-lg px-2.5 py-2 text-[13px] leading-[18px]"
+                              style={{
+                                color: 'var(--label)',
+                                background: 'var(--fill-quaternary)',
+                              }}
+                            >
+                              <Checkbox
+                                checked={pickedArms.includes(arm.id)}
+                                onChange={(next) => toggleArm(arm.id, next)}
+                                aria-label={armDisplayLabel(arm.id, t, arm.label)}
+                                disabled={running}
+                              />
+                              <span className="min-w-0 flex-1">
+                                <span className="font-medium">
+                                  {armDisplayLabel(arm.id, t, arm.label)}
+                                </span>
+                                <span style={{ color: 'var(--label-secondary)' }}>
+                                  {' '}
+                                  — {armDescription(arm.id, t, arm.description)}
+                                </span>
                               </span>
-                              <span style={{ color: 'var(--label-secondary)' }}>
-                                {' '}
-                                — {armDescription(arm.id, t, arm.description)}
-                              </span>
-                            </span>
-                          </label>
-                        ))}
+                            </label>
+                          ))}
+                        </div>
                       </div>
                       <div className="flex items-center gap-3">
                         <Button
@@ -578,40 +747,76 @@ export function BenchmarkLab() {
                         >
                           {running ? t('running') : t('run')}
                         </Button>
-                        {running && (
-                          <span
-                            className="text-[13px] leading-[18px] tabular-nums"
-                            style={{ color: 'var(--label-secondary)' }}
-                            role="status"
-                          >
-                            {t('runningNote')} ({elapsed}s)
-                          </span>
-                        )}
                       </div>
-                      {runError && (
-                        <p className="text-[13px] leading-[18px]" style={{ color: 'var(--status-red)' }}>
-                          {t('runFailed')}: {runError}
+                      {error?.kind === 'run' && (
+                        <p
+                          role="alert"
+                          className="text-[13px] leading-[18px]"
+                          style={{ color: 'var(--status-red)', margin: 0 }}
+                        >
+                          {t('runFailed')}: {error.detail}
                         </p>
                       )}
+                      <details
+                        className="border-t pt-3"
+                        style={{ borderColor: 'var(--separator)' }}
+                      >
+                        <summary
+                          className="cursor-pointer select-none list-none text-[12px] leading-4 font-medium"
+                          style={{ color: 'var(--label-secondary)' }}
+                        >
+                          {t('howMeasured')}
+                        </summary>
+                        <ul
+                          className="m-0 mt-2 flex list-disc flex-col gap-1 pl-5 text-[12px] leading-[17px]"
+                          style={{ color: 'var(--label-secondary)' }}
+                        >
+                          <li>{t('methodExact')}</li>
+                          <li>{t('methodBaseline')}</li>
+                          <li>{t('methodSavings')}</li>
+                          <li>{t('methodCost')}</li>
+                        </ul>
+                      </details>
                     </div>
                   </Card>
                 </Section>
 
-                {selected ? (
+                {error?.kind === 'open' && (
+                  <p
+                    role="alert"
+                    className="px-1 text-[12px] leading-[16px]"
+                    style={{ color: 'var(--status-red)', margin: 0 }}
+                  >
+                    {t('openFailed')}: {error.detail}
+                  </p>
+                )}
+
+                {running ? (
+                  <Section title={t('sectionResults')}>
+                    <Card>
+                      <div
+                        role="status"
+                        className="flex items-center gap-3 px-4 py-4 text-[13px] leading-[18px]"
+                        style={{ color: 'var(--label-secondary)' }}
+                      >
+                        {t('runningNote')} ({elapsed}s)
+                      </div>
+                    </Card>
+                  </Section>
+                ) : selected ? (
                   <LabResult
                     run={selected}
                     markdown={markdown}
                     copied={copied}
+                    actionError={actionError}
                     onExport={() => void exportMarkdown()}
                     onCopy={() => void copyMarkdown()}
                   />
                 ) : (
-                  /* No second Run button here: the setup card above already
-                     carries the one default action (HIG: one per region). */
                   <EmptyState
                     icon="monitoring"
-                    title={t('noRunsTitle')}
-                    subtitle={runs.length > 0 ? undefined : t('noRunsSubtitle')}
+                    title={runs.length > 0 ? t('noSelectionTitle') : t('noRunsTitle')}
+                    subtitle={runs.length > 0 ? t('noSelectionSubtitle') : t('noRunsSubtitle')}
                   />
                 )}
 
@@ -619,24 +824,45 @@ export function BenchmarkLab() {
                   <Section title={t('sectionHistory')}>
                     <Card>
                       {runs.map((r, i) => (
-                        <ListRow
+                        <button
                           key={r.run_id}
-                          label={`${r.started_at.slice(0, 10)} · ${stripUnknownBuild(r.build)} · ${r.arms.map((arm) => armDisplayLabel(arm, t)).join(' + ')}`}
-                          value={t('fixturesCount', { count: formatNumber(r.fixture_count) })}
-                          last={i === runs.length - 1}
-                        />
+                          type="button"
+                          onClick={() => void openRun(r.run_id)}
+                          className="group flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-[var(--fill-quaternary)] focus-visible:bg-[var(--fill-quaternary)]"
+                          style={{
+                            minHeight: 56,
+                            border: 'none',
+                            borderBottom:
+                              i === runs.length - 1 ? 'none' : '0.5px solid var(--separator)',
+                            cursor: 'default',
+                          }}
+                        >
+                          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                            <span
+                              className="text-[13px] leading-[18px] font-medium"
+                              style={{ color: 'var(--label)' }}
+                            >
+                              {r.started_at.slice(0, 10)} · {stripUnknownBuild(r.build)}
+                            </span>
+                            <span
+                              className="truncate text-[12px] leading-4"
+                              style={{ color: 'var(--label-secondary)' }}
+                            >
+                              {r.arms.map((arm) => armDisplayLabel(arm, t)).join(' + ')} ·{' '}
+                              {t('fixturesCount', { count: formatNumber(r.fixture_count) })}
+                            </span>
+                          </span>
+                          <span
+                            className="shrink-0"
+                            style={{ display: 'flex', color: 'var(--label-tertiary)' }}
+                          >
+                            <Icon name="chevron_right" size={16} />
+                          </span>
+                        </button>
                       ))}
                     </Card>
-                    <div className="flex flex-wrap gap-2 px-1">
-                      {runs.slice(0, 5).map((r) => (
-                        <Button key={r.run_id} size="small" onClick={() => void openRun(r.run_id)}>
-                          {r.run_id}
-                        </Button>
-                      ))}
-                    </div>
                   </Section>
                 )}
-
               </>
             )}
           </div>
@@ -650,181 +876,323 @@ function LabResult({
   run,
   markdown,
   copied,
+  actionError,
   onExport,
   onCopy,
 }: {
   run: LabRun;
   markdown: string | null;
   copied: boolean;
+  actionError: LabError | null;
   onExport: () => void;
   onCopy: () => void;
 }) {
   const { t } = useTranslation('benchmarklab');
+  const control = run.aggregates.find((a) => a.arm === 'file-reading');
+  const toolAggregates = run.aggregates.filter((a) => a.arm !== 'file-reading');
+  const headline = runHeadline(run);
+  const maxTokens = Math.max(1, ...run.aggregates.map((a) => a.total_tokens));
+  const price = run.model?.input_usd_per_mtok ?? 0;
+
   return (
     <Section title={t('sectionResults')}>
       <Card>
-        <div className="px-3 py-3 overflow-x-auto">
-          <table className="w-full text-[13px] leading-[18px]" style={{ color: 'var(--label)' }}>
-            <thead>
-              <tr style={{ color: 'var(--label-secondary)' }}>
-                <th className="text-left font-semibold pb-2 pr-3">{t('tableArm')}</th>
-                <th className="text-right font-semibold pb-2 pr-3 tabular-nums">{t('tableTokens')}</th>
-                <th className="text-right font-semibold pb-2 pr-3 tabular-nums">{t('tableCalls')}</th>
-                <th className="text-right font-semibold pb-2 pr-3 tabular-nums">{t('tableSuccess')}</th>
-                <th className="text-right font-semibold pb-2 pr-3 tabular-nums">{t('tableSavings')}</th>
-                <th className="text-right font-semibold pb-2 tabular-nums">{t('tableCost')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {run.aggregates.map((a) => {
-                const savings =
-                  a.arm === 'file-reading' ? null : effectiveSavings(run, a);
-                return (
-                  <tr key={a.arm} className="border-t" style={{ borderColor: 'var(--separator)' }}>
-                    <td className="py-2 pr-3 font-medium">{armDisplayLabel(a.arm, t)}</td>
-                    <td className="py-2 pr-3 text-right tabular-nums">{compact(a.total_tokens)}</td>
-                    <td className="py-2 pr-3 text-right tabular-nums">{formatNumber(a.total_calls)}</td>
-                    <td className="py-2 pr-3 text-right tabular-nums">
-                      {a.success_count}/{a.fixtures}
-                    </td>
-                    <td className="py-2 pr-3 text-right tabular-nums">
-                      {a.arm === 'file-reading'
-                        ? `— (${t('controlNote')})`
-                        : savings === null
-                          ? '—'
-                          : formatSavings(savings, t)}
-                    </td>
-                    <td className="py-2 text-right tabular-nums">${a.cost_usd.toFixed(4)}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-          <p
-            className="pt-2 text-[11px] leading-[15px]"
-            style={{ color: 'var(--label-secondary)' }}
-          >
-            {t('tableNote')}
-          </p>
-          <p
-            className="pt-1 text-[11px] leading-[15px]"
-            style={{ color: 'var(--label-secondary)' }}
-          >
-            {t('provenance', {
-              date: run.started_at.slice(0, 10),
-              build: run.measured_build.version,
+        <div className="flex flex-col gap-4 px-4 py-4">
+          <div className="flex flex-col gap-1">
+            <p
+              className="text-[15px] leading-5 font-semibold"
+              style={{ color: 'var(--label)', margin: 0 }}
+            >
+              {headlineText(headline, t)}
+            </p>
+            {headline.kind === 'tool' && headline.ratio !== null && headline.paired && (
+              <p
+                className="text-[12px] leading-[17px]"
+                style={{ color: 'var(--label-secondary)', margin: 0 }}
+              >
+                {t('headlinePairedDetail', {
+                  count: formatNumber(headline.paired.count),
+                  armTokens: formatNumber(headline.paired.armTokens),
+                  controlTokens: formatNumber(headline.paired.controlTokens),
+                })}
+              </p>
+            )}
+          </div>
+
+          <div className="flex flex-col gap-4">
+            {run.aggregates.map((a) => {
+              const savings = a.arm === 'file-reading' ? null : effectiveSavings(run, a);
+              const label = armDisplayLabel(a.arm, t);
+              const pct = maxTokens > 0 ? (a.total_tokens / maxTokens) * 100 : 0;
+              const missed = missedQuestionsForArm(run, a.arm);
+              const tone =
+                savings !== null && savings > 0
+                  ? 'green'
+                  : savings !== null && savings < 0
+                    ? 'orange'
+                    : 'neutral';
+              return (
+                <div key={a.arm} className="flex flex-col gap-1.5">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <span
+                      className="text-[13px] leading-[18px] font-medium"
+                      style={{ color: 'var(--label)' }}
+                    >
+                      {label}
+                    </span>
+                    <span className="flex items-baseline gap-2 whitespace-nowrap">
+                      <span
+                        className="text-[15px] leading-5 font-semibold tabular-nums"
+                        style={{ color: 'var(--label)' }}
+                      >
+                        {formatNumber(a.total_tokens)}
+                      </span>
+                      <span
+                        className="text-[12px] leading-4"
+                        style={{ color: 'var(--label-secondary)' }}
+                      >
+                        {t('tokensUnit')}
+                      </span>
+                      {a.arm === 'file-reading' ? null : savings !== null ? (
+                        <Badge tone={tone}>{formatSavings(savings, t)}</Badge>
+                      ) : (
+                        <span
+                          className="text-[12px] leading-4"
+                          style={{ color: 'var(--label-secondary)' }}
+                        >
+                          {t('notComparable')}
+                        </span>
+                      )}
+                    </span>
+                  </div>
+                  <div
+                    role="img"
+                    aria-label={`${label}: ${formatNumber(a.total_tokens)} ${t('tokensUnit')}`}
+                    style={{
+                      height: 12,
+                      borderRadius: 999,
+                      background: 'var(--fill-quaternary)',
+                      overflow: 'hidden',
+                    }}
+                  >
+                    <div
+                      style={{
+                        height: '100%',
+                        width: `${Math.min(100, Math.max(0, pct))}%`,
+                        minWidth: a.total_tokens > 0 ? 4 : 0,
+                        borderRadius: 999,
+                        background:
+                          a.arm === 'file-reading' ? 'var(--label-tertiary)' : 'var(--accent)',
+                        transition: 'width var(--dur-standard) var(--ease-out)',
+                      }}
+                    />
+                  </div>
+                  <div
+                    className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] leading-4"
+                    style={{ color: 'var(--label-secondary)' }}
+                  >
+                    <span
+                      style={{
+                        color:
+                          a.success_count < a.fixtures
+                            ? 'var(--status-orange)'
+                            : 'var(--label-secondary)',
+                      }}
+                    >
+                      {formatNumber(a.success_count)}/{formatNumber(a.fixtures)}{' '}
+                      {t('statusAnswered')}
+                    </span>
+                    <span>
+                      {a.arm === 'file-reading' ? t('fileReads') : t('tableCalls')}:{' '}
+                      {formatNumber(a.total_calls)}
+                    </span>
+                    {missed.length > 0 && (
+                      <span style={{ color: 'var(--status-orange)' }}>
+                        {t('missedQuestions', {
+                          questions: formatList(missed.map((r) => fixtureTitle(r.fixture_id))),
+                        })}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              );
             })}
-          </p>
-          {run.aggregates
-            .filter((a) => a.arm !== 'file-reading')
-            .map((a) => {
-              const control = run.aggregates.find((x) => x.arm === 'file-reading');
+          </div>
+
+          <div
+            className="flex flex-col gap-1 border-t pt-3"
+            style={{ borderColor: 'var(--separator)' }}
+          >
+            <div
+              className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] leading-4"
+              style={{ color: 'var(--label-secondary)' }}
+            >
+              <span className="font-medium">
+                {t('costRowLabel', { price: formatPrice(price) })}
+              </span>
+              {run.aggregates.map((a) => (
+                <span key={a.arm} className="inline-flex items-baseline gap-1 tabular-nums">
+                  <span>{armShortLabel(a.arm, t)}</span>
+                  <span>${a.cost_usd.toFixed(4)}</span>
+                </span>
+              ))}
+            </div>
+            <p
+              className="text-[11px] leading-[15px]"
+              style={{ color: 'var(--label-secondary)', margin: 0 }}
+            >
+              {t('provenance', {
+                date: run.started_at.slice(0, 10),
+                build: run.measured_build.version,
+              })}
+            </p>
+          </div>
+
+          {!control &&
+            toolAggregates.map((a) => (
+              <p
+                key={a.arm}
+                className="text-[12px] leading-[16px]"
+                style={{ color: 'var(--status-orange)', margin: 0 }}
+              >
+                {t('verdictNoControl', {
+                  arm: armDisplayLabel(a.arm, t),
+                  success: formatNumber(a.success_count),
+                  fixtures: formatNumber(a.fixtures),
+                })}
+              </p>
+            ))}
+          {control &&
+            toolAggregates.map((a) => {
               const paired = pairedComparison(run, a.arm);
               const savings = effectiveSavings(run, a);
-              const label = armDisplayLabel(a.arm, t);
+              if (paired.count > 0 && savings !== null) return null;
               return (
                 <p
                   key={a.arm}
-                  className="pt-1 text-[12px] leading-[16px]"
-                  style={{ color: 'var(--label-secondary)' }}
+                  className="text-[12px] leading-[16px]"
+                  style={{ color: 'var(--status-orange)', margin: 0 }}
                 >
-                  {!control
-                    ? t('verdictNoControl', {
-                        arm: label,
-                        success: formatNumber(a.success_count),
-                        fixtures: formatNumber(a.fixtures),
-                      })
-                    : paired.count === 0 || paired.controlTokens === 0 || savings === null
-                      ? t('verdictNone', {
-                          arm: label,
-                          success: formatNumber(a.success_count),
-                          fixtures: formatNumber(a.fixtures),
-                        })
-                      : t('verdictPaired', {
-                          arm: label,
-                          success: formatNumber(a.success_count),
-                          fixtures: formatNumber(a.fixtures),
-                          comparable: formatNumber(paired.count),
-                          savings: formatSavings(savings, t),
-                        })}
+                  {t('verdictNone', {
+                    arm: armDisplayLabel(a.arm, t),
+                    success: formatNumber(a.success_count),
+                    fixtures: formatNumber(a.fixtures),
+                  })}
                 </p>
               );
             })}
           {allCodeMissedCount(run) > 0 && (
             <p
-              className="pt-2 text-[12px] leading-[16px] font-medium"
-              style={{ color: 'var(--status-orange)' }}
+              className="text-[12px] leading-[16px] font-medium"
+              style={{ color: 'var(--status-orange)', margin: 0 }}
             >
               {t('allCodeMissed', { count: formatNumber(allCodeMissedCount(run)) })}
             </p>
           )}
+          {actionError && (
+            <p
+              role="alert"
+              className="text-[12px] leading-[16px]"
+              style={{ color: 'var(--status-red)', margin: 0 }}
+            >
+              {actionError.kind === 'open' ? t('openFailed') : t('exportFailed')}:{' '}
+              {actionError.detail}
+            </p>
+          )}
         </div>
       </Card>
+
       <Card>
-        <div className="px-3 py-3 overflow-x-auto">
-          <p
-            className="pb-1 text-[11px] leading-[15px]"
-            style={{ color: 'var(--label-secondary)' }}
+        <details className="group">
+          <summary
+            className="flex cursor-pointer list-none select-none items-center justify-between gap-2 px-4 py-3 text-[13px] leading-[18px] font-medium"
+            style={{ color: 'var(--label)' }}
           >
-            {t('fixtureLegend')}
-          </p>
-          <p
-            className="pb-2 text-[11px] leading-[15px]"
-            style={{ color: 'var(--label-secondary)' }}
-          >
-            {t('fixtureKinds')}
-          </p>
-          <table className="w-full text-[12px] leading-[16px]" style={{ color: 'var(--label)' }}>
-            <thead>
-              <tr style={{ color: 'var(--label-secondary)' }}>
-                <th className="text-left font-semibold pb-2 pr-3">{t('tableFixture')}</th>
-                {run.arms.map((arm) => (
-                  <th key={arm} className="text-right font-semibold pb-2 pr-3 tabular-nums last:pr-0">
-                    {armDisplayLabel(arm, t)}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {run.results.map((r) => (
-                <tr
+            <span>{t('questionsToggle', { count: formatNumber(run.results.length) })}</span>
+            <span style={{ display: 'flex', color: 'var(--label-tertiary)', flexShrink: 0 }}>
+              <Icon name="chevron_right" size={16} />
+            </span>
+          </summary>
+          <ol className="m-0 list-none p-0">
+            {run.results.map((r, idx) => {
+              const failed = run.arms
+                .map((arm) => ({ arm, measurement: r.arms[arm] }))
+                .filter(
+                  (
+                    entry,
+                  ): entry is {
+                    arm: string;
+                    measurement: LabArmMeasurement;
+                  } => entry.measurement !== undefined && !entry.measurement.success,
+                );
+              return (
+                <li
                   key={r.fixture_id}
-                  className="border-t"
-                  style={{ borderColor: 'var(--separator)' }}
+                  className="flex flex-col gap-1.5 px-4 py-3"
+                  style={{ borderTop: '0.5px solid var(--separator)' }}
                 >
-                  <td className="py-1.5 pr-3" title={r.fixture_id}>
-                    <span className="font-medium">{fixtureTitle(r.fixture_id)}</span>{' '}
-                    <span style={{ color: 'var(--label-secondary)' }}>
-                      {r.query ? `“${r.query}” · ` : ''}
-                      {fixtureKindLabel(r.kind, t)}
-                    </span>
-                  </td>
-                  {run.arms.map((arm, i) => {
-                    const m = r.arms[arm];
-                    return (
-                      <td
-                        key={arm}
-                        title={!m?.success && m?.note ? m.note : undefined}
-                        className={`py-1.5 text-right tabular-nums ${i === run.arms.length - 1 ? '' : 'pr-3'}`}
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                      <span
+                        className="text-[13px] leading-[18px] font-medium"
+                        style={{ color: 'var(--label)' }}
                       >
-                        {m ? `${compact(m.tokens)} ${m.success ? '✓' : '✗'}` : '—'}
-                        {!m?.success && m?.note && (
-                          <div
-                            className="text-[10px] leading-[13px] font-normal"
-                            style={{ color: 'var(--status-red)' }}
+                        <span
+                          className="tabular-nums"
+                          style={{ color: 'var(--label-secondary)', marginRight: 6 }}
+                        >
+                          {formatNumber(idx + 1)}.
+                        </span>
+                        <span>{fixtureTitle(r.fixture_id)}</span>
+                      </span>
+                      <span
+                        className="text-[12px] leading-[17px]"
+                        style={{ color: 'var(--label-secondary)' }}
+                      >
+                        {questionPrompt(r, t)}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-end gap-1.5">
+                      {run.arms.map((arm) => {
+                        const measurement = r.arms[arm];
+                        if (!measurement) return null;
+                        const fullLabel = armDisplayLabel(arm, t);
+                        const note = measurement.note ? ` · ${measurement.note}` : '';
+                        return (
+                          <Badge
+                            key={arm}
+                            tone={measurement.success ? 'green' : 'red'}
+                            title={`${fullLabel} · ${formatNumber(measurement.tokens)} ${t('tokensUnit')}${note}`}
+                            aria-label={`${fullLabel}: ${
+                              measurement.success ? t('statusAnswered') : t('statusMissed')
+                            }`}
                           >
-                            {m.note}
-                          </div>
-                        )}
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+                            {measurement.success ? '✓' : '✗'} {armShortLabel(arm, t)}
+                          </Badge>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  {failed.length > 0 && (
+                    <div className="flex flex-col gap-0.5">
+                      {failed.map(({ arm, measurement }) => (
+                        <span
+                          key={arm}
+                          className="text-[11px] leading-[15px]"
+                          style={{ color: 'var(--status-red)' }}
+                        >
+                          {armShortLabel(arm, t)}: {measurement.note ?? t('missedDefault')}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+        </details>
       </Card>
+
       <div className="flex items-center gap-2 px-1">
         <Button size="small" onClick={onExport}>
           {t('exportMarkdown')}

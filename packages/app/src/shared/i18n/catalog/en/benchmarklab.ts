@@ -71,4 +71,38 @@ export const benchmarklab = {
   /* ── First-run clarity (UX audit) ── */
   scopeNote: 'This battery measures trace-mcp on its own codebase — its questions ask about trace-mcp’s own files and symbols, not your project.',
   publishedResults: 'View published results',
+
+  /* ── Clearer, visual result presentation ── */
+  noSelectionTitle: 'No run selected',
+  noSelectionSubtitle: 'Pick a past run below or run the benchmark.',
+  howMeasured: 'How this is measured',
+  methodExact:
+    'Token counts are exact — the text each mode returned is counted with a standard GPT tokenizer, not estimated from characters.',
+  methodBaseline:
+    'The baseline reads raw files from disk with no index. The presets use the shipped trace-mcp tools. No third-party servers are involved.',
+  methodSavings:
+    'Token savings compare only questions both modes answered — a missed question never counts as a saving.',
+  methodCost: "Cost is computed from the tokens a mode returned at the model's input price.",
+  tokensUnit: 'tokens',
+  notComparable: 'not comparable',
+  statusAnswered: 'answered',
+  statusMissed: 'missed',
+  fileReads: 'File reads',
+  missedDefault: 'expected answer not found',
+  missedQuestions: 'Missed: {{questions}}',
+  questionPromptSymbol: 'Find the code symbol “{{query}}”',
+  questionPromptFile: 'Find the file for “{{query}}” and include it in the context',
+  questionPromptDecision: 'Recall the decision matching “{{query}}”',
+  questionsToggle: 'See the {{count}} questions that were tested',
+  headlineTool:
+    '{{arm}} returned {{tokens}} tokens ({{ratio}}× fewer than reading files on shared questions) — answered {{success}}/{{fixtures}} questions.',
+  headlineToolNoBaseline:
+    '{{arm}} returned {{tokens}} tokens — answered {{success}}/{{fixtures}} questions.',
+  headlineBaselineOnly: 'Reading files returned {{tokens}} tokens across {{fixtures}} questions.',
+  headlineNone: 'No modes were measured in this run.',
+  headlinePairedDetail:
+    'On the {{count}} questions both modes answered: {{armTokens}} vs {{controlTokens}} tokens.',
+  costRowLabel: 'Cost at ${{price}}/M tokens',
+  openFailed: 'Couldn’t open that run',
+  exportFailed: 'Couldn’t export the run',
 };

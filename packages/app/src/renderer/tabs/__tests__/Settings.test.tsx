@@ -284,6 +284,28 @@ it('explains tool exposure fields that previously had only a label', async () =>
   ).toBeTruthy();
 });
 
+/* The landing list is a set of destinations, not a dense data table: readable
+   15px titles, 13px wrapping descriptions, a roomier row, a status capsule
+   aligned with the chevron, and clear separation between groups. */
+it('gives the landing list roomy rows, readable text and aligned status', () => {
+  renderSettings();
+  const row = screen.getByRole('button', { name: /^AI and embeddings/ });
+  expect(row.style.minHeight).toBe('60px');
+  const title = within(row).getByText('AI and embeddings');
+  expect(title.className).toContain('text-[15px]');
+  const description = within(row).getByText(
+    'AI provider for semantic search, summaries, and intent classification',
+  );
+  expect(description.className).toContain('text-[13px]');
+  expect(description.className).not.toContain('truncate');
+  expect(within(row).getByText('Modified')).toBeTruthy();
+
+  const groupHeading = screen.getByRole('heading', { name: 'Intelligence', level: 3 });
+  expect(groupHeading.className).toContain('text-[12px]');
+  expect(groupHeading.parentElement?.className).toContain('gap-2');
+  expect(groupHeading.parentElement?.parentElement?.className).toContain('gap-8');
+});
+
 /* An unset key is at its default. Showing "off" for a default-true flag (or
    "Not set" for a default preset) made untouched sections look disabled. */
 it('shows the effective daemon default on untouched toggles and selects', async () => {

@@ -61,4 +61,40 @@ export const benchmarklab = {
   /* ── First-run clarity (UX audit) ── */
   scopeNote: 'Cette batterie mesure trace-mcp sur son propre code — les questions portent sur les fichiers et symboles de trace-mcp, pas sur votre projet.',
   publishedResults: 'Voir les résultats publiés',
+
+  /* ── Clearer, visual result presentation ── */
+  noSelectionTitle: 'Aucun run sélectionné',
+  noSelectionSubtitle: 'Choisissez un run précédent ci-dessous ou lancez le benchmark.',
+  howMeasured: 'Comment c’est mesuré',
+  methodExact:
+    'Les décomptes de tokens sont exacts — le texte renvoyé par chaque mode est compté avec un tokenizer GPT standard, pas estimé à partir des caractères.',
+  methodBaseline:
+    'La référence lit les fichiers bruts sur le disque sans index. Les presets utilisent les outils trace-mcp livrés. Aucun serveur tiers n’intervient.',
+  methodSavings:
+    'L’économie de tokens ne compare que les questions auxquelles les deux modes ont répondu — une question manquée ne compte jamais comme économie.',
+  methodCost:
+    'Le coût est calculé à partir des tokens renvoyés par un mode au prix d’entrée du modèle.',
+  tokensUnit: 'tokens',
+  notComparable: 'non comparable',
+  statusAnswered: 'répondues',
+  statusMissed: 'manquée',
+  fileReads: 'Lectures de fichiers',
+  missedDefault: 'réponse attendue introuvable',
+  missedQuestions: 'Manquées : {{questions}}',
+  questionPromptSymbol: 'Trouver le symbole de code « {{query}} »',
+  questionPromptFile: 'Trouver le fichier pour « {{query}} » et l’inclure dans le contexte',
+  questionPromptDecision: 'Retrouver la décision correspondant à « {{query}} »',
+  questionsToggle: 'Voir les {{count}} questions testées',
+  headlineTool:
+    '{{arm}} a renvoyé {{tokens}} tokens ({{ratio}}× moins que la lecture de fichiers sur les questions communes) — {{success}}/{{fixtures}} questions répondues.',
+  headlineToolNoBaseline:
+    '{{arm}} a renvoyé {{tokens}} tokens — {{success}}/{{fixtures}} questions répondues.',
+  headlineBaselineOnly:
+    'La lecture de fichiers a renvoyé {{tokens}} tokens pour {{fixtures}} questions.',
+  headlineNone: 'Aucun mode n’a été mesuré dans ce run.',
+  headlinePairedDetail:
+    'Sur les {{count}} questions auxquelles les deux modes ont répondu : {{armTokens}} contre {{controlTokens}} tokens.',
+  costRowLabel: 'Coût à ${{price}}/M tokens',
+  openFailed: 'Impossible d’ouvrir ce run',
+  exportFailed: 'Impossible d’exporter le run',
 };
