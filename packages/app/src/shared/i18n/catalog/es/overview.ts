@@ -101,4 +101,9 @@ export const overview = {
   removeTitle: '¿Quitar {{name}}?',
   removeBody: 'El servicio deja de seguirse aquí. En el disco no cambia nada.',
   removeConfirm: 'Quitar el servicio',
+
+  /* ── First-run clarity (UX audit) ── */
+  summaryLine: '{{status}} · Archivos {{files}} · Símbolos {{symbols}} · Hallazgos {{problems}}',
+  summaryLineNoFindings: '{{status}} · Archivos {{files}} · Símbolos {{symbols}}',
+  summaryNotIndexed: 'Aún sin índice: indexa este proyecto para buscar en su grafo de código, revisar su calidad y seguir el ahorro.',
 } as const;

@@ -99,4 +99,9 @@ export const overview = {
   removeTitle: '{{name}} हटाएँ?',
   removeBody: 'यह सर्विस यहाँ ट्रैक होना बंद कर देगी। डिस्क पर कुछ नहीं बदलेगा।',
   removeConfirm: 'सर्विस हटाएँ',
+
+  /* ── First-run clarity (UX audit) ── */
+  summaryLine: '{{status}} · फ़ाइलें {{files}} · प्रतीक {{symbols}} · निष्कर्ष {{problems}}',
+  summaryLineNoFindings: '{{status}} · फ़ाइलें {{files}} · प्रतीक {{symbols}}',
+  summaryNotIndexed: 'अभी इंडेक्स नहीं हुआ — कोड ग्राफ़ खोजने, गुणवत्ता जाँचने और बचत ट्रैक करने के लिए इस प्रोजेक्ट को इंडेक्स करें।',
 } as const;

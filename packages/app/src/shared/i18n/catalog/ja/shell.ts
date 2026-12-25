@@ -63,4 +63,18 @@ export const shell = {
   crashed: '{{label}}が停止しました',
   somethingWentWrong: '問題が発生しました',
   tryAgain: '再試行',
+
+  /* ── First-run clarity (UX audit) ── */
+  navWorkspaceDesc: 'プロジェクトを一覧で確認 — 状態、インデックス状況、対応が必要なもの。',
+  navSavingsDesc: 'trace-mcp がエージェントのために節約したトークンと呼び出し数（実際の MCP ツール呼び出しから集計）。',
+  navClientsDesc: 'trace-mcp をコーディングアシスタントに接続し、フックの状態を確認します。',
+  navBenchmarkLabDesc: 'trace-mcp のコードベースに対して固定のリコールベンチマークを実行します。',
+  navOverviewDesc: 'このプロジェクトのインデックス状態、ガード、依存カバレッジ、品質、サービス。',
+  navAskDesc: 'お好みの AI プロバイダーを使ってこのコードベースに質問します。',
+  navGraphDesc: 'GPU 上の完全な依存関係グラフ — 移動、ズーム、呼び出し元と呼び出し先の追跡。',
+  navActivityDesc: 'このプロジェクトのツール呼び出しと AI アクティビティのライブフィード。',
+  navMemoryDesc: 'このプロジェクトに記録された決定、トレードオフ、セッションメモリ。',
+  navNotebookDesc: 'trace-mcp ツールをその場で実行し、出力を確認します。',
+  navInsightsDesc: 'アーキテクチャと改善のシグナル — ドリフト、ホットスポット、中心性。',
+  navQualityDesc: 'このプロジェクトのコンテキスト品質：実行、ルーティング、根拠、鮮度。',
 } as const;

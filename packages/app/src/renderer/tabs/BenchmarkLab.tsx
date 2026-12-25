@@ -114,6 +114,19 @@ function compact(n: number): string {
 
 type Translate = (key: string, options?: Record<string, unknown>) => string;
 
+/** Published runs of this same pinned battery — reachable when the local
+ *  project list has no trace-mcp checkout to measure. */
+export const LAB_RESULTS_URL = 'https://trace-mcp.com/perf/prereg-benchmark-lab/';
+
+function openInBrowser(url: string): void {
+  const api = window.electronAPI;
+  if (api?.openExternal) {
+    void api.openExternal(url);
+    return;
+  }
+  window.open(url, '_blank', 'noopener,noreferrer');
+}
+
 /** Display name for a known arm id; unknown ids fall back (picker: the
  *  daemon label, result tables: the id itself). */
 export function armDisplayLabel(arm: string, t: Translate, fallback: string = arm): string {
@@ -320,6 +333,8 @@ export function BenchmarkLab() {
     if (project === null && projects.length > 0) setProject(defaultLabProject(projects));
   }, [projects, project]);
 
+  const verifiedProject = project !== null && isVerifiedLabProject(project);
+
   const loaded = arms !== null && fixtures !== null && runs !== null;
   useUsefulPaint('benchmark-lab', loaded || failed);
 
@@ -450,6 +465,24 @@ export function BenchmarkLab() {
                 <Section title={t('sectionSetup')}>
                   <Card>
                     <div className="flex flex-col gap-3 px-3 py-3">
+                      <p
+                        className="text-[13px] leading-[18px]"
+                        style={{ color: 'var(--label)', margin: 0 }}
+                      >
+                        {t('scopeNote')}
+                      </p>
+                      <div className="flex flex-col items-start gap-2">
+                        <p
+                          className="text-[12px] leading-[16px]"
+                          style={{ color: 'var(--label-secondary)', margin: 0 }}
+                        >
+                          {t('methodBody')}
+                        </p>
+                        <Button size="small" onClick={() => openInBrowser(LAB_RESULTS_URL)}>
+                          {t('publishedResults')}
+                        </Button>
+                      </div>
+                      <div style={{ height: 0.5, background: 'var(--separator)' }} />
                       <label
                         className="flex flex-col gap-1 text-[13px] leading-[18px]"
                         style={{ color: 'var(--label-secondary)' }}
@@ -481,15 +514,22 @@ export function BenchmarkLab() {
                             ))}
                           </select>
                         )}
-                        {project && !isVerifiedLabProject(project) && (
-                          <span
-                            className="text-[12px] leading-[16px]"
-                            style={{ color: 'var(--status-orange)' }}
-                          >
-                            {t('wrongProject')}
-                          </span>
-                        )}
                       </label>
+                      {project && !verifiedProject && (
+                        <div
+                          role="status"
+                          className="px-3 py-2 rounded-lg text-[12px] leading-[16px]"
+                          style={{
+                            background:
+                              'color-mix(in srgb, var(--status-orange) 9%, transparent)',
+                            color: 'var(--label)',
+                            border:
+                              '0.5px solid color-mix(in srgb, var(--status-orange) 30%, transparent)',
+                          }}
+                        >
+                          {t('wrongProject')}
+                        </div>
+                      )}
                       <div className="flex flex-col gap-2">
                         <span
                           className="text-[13px] leading-[18px]"
@@ -529,7 +569,12 @@ export function BenchmarkLab() {
                         <Button
                           variant="prominent"
                           onClick={() => void startRun()}
-                          disabled={running || pickedArms.length === 0 || projects.length === 0}
+                          disabled={
+                            running ||
+                            pickedArms.length === 0 ||
+                            projects.length === 0 ||
+                            !verifiedProject
+                          }
                         >
                           {running ? t('running') : t('run')}
                         </Button>
@@ -592,16 +637,6 @@ export function BenchmarkLab() {
                   </Section>
                 )}
 
-                <Section title={t('sectionMethod')}>
-                  <Card>
-                    <p
-                      className="px-3 py-3 text-[13px] leading-[18px]"
-                      style={{ color: 'var(--label-secondary)' }}
-                    >
-                      {t('methodBody')}
-                    </p>
-                  </Card>
-                </Section>
               </>
             )}
           </div>

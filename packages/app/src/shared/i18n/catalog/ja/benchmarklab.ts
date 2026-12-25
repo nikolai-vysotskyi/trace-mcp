@@ -57,4 +57,8 @@ export const benchmarklab = {
   sectionMethod: '手法',
   methodBody:
     '数値はすべて実測です。固定バッテリー上の正確なトークン数（o200k_base）。ベースライン＝trace-mcpもインデックスも使わないファイル読み取り、プリセットは出荷済みのtrace-mcpツールを測定します。v1は外部サーバーを測定しません。',
+
+  /* ── First-run clarity (UX audit) ── */
+  scopeNote: 'このバッテリーは trace-mcp 自身のコードベースを計測します。質問は trace-mcp のファイルとシンボルに関するもので、あなたのプロジェクトに関するものではありません。',
+  publishedResults: '公開された結果を見る',
 };

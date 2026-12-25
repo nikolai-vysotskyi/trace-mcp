@@ -94,4 +94,9 @@ export const overview = {
   removeTitle: '移除 {{name}}？',
   removeBody: '这里不再跟踪该服务。磁盘上的内容不受影响。',
   removeConfirm: '移除服务',
+
+  /* ── First-run clarity (UX audit) ── */
+  summaryLine: '{{status}} · 文件 {{files}} · 符号 {{symbols}} · 发现 {{problems}}',
+  summaryLineNoFindings: '{{status}} · 文件 {{files}} · 符号 {{symbols}}',
+  summaryNotIndexed: '尚未建立索引——索引此项目即可搜索代码图谱、检查质量并跟踪节省量。',
 } as const;

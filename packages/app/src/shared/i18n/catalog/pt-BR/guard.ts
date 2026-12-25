@@ -7,7 +7,7 @@ export const guard = {
     'Você tem a <code>{{current}}</code>; este app precisa da <code>{{required}}</code> ou mais recente. Rode isto num terminal e reabra o app.',
   'onboarding.installPrompt.title': 'Configure o guard do trace-mcp',
   'onboarding.installPrompt.body':
-    'O guard roteia as chamadas de Read, Grep, Glob e Bash do Claude Code pelo trace-mcp em vez de leituras diretas de arquivo, o que economiza cerca de 30–50% dos tokens de uma sessão. Projetos novos começam no modo Coach — só dicas, nunca bloqueio — e passam para Estrito depois de sete dias.',
+    'O guard roteia as chamadas de Read, Grep, Glob e Bash do Claude Code pelo trace-mcp em vez de leituras diretas de arquivo. Projetos novos começam no modo Coach — só dicas, nunca bloqueio — e passam para Estrito depois de sete dias.',
   'onboarding.installPrompt.note':
     'É feito um backup de <code>~/.claude/settings.json</code> em <code>settings.json.bak</code> antes de qualquer escrita.',
   'onboarding.installing.title': 'Instalando o guard',
@@ -18,7 +18,7 @@ export const guard = {
   'onboarding.installed.script': 'Script do hook',
   'onboarding.skipped.title': 'Guard não instalado',
   'onboarding.skipped.body':
-    'Você pode instalá-lo depois nas Configurações, em IA / embeddings.',
+    'Você pode ativar o guard depois na seção Visão geral → Guard do seu projeto.',
   'onboarding.done': 'Concluído',
   'onboarding.close': 'Fechar',
   'onboarding.install': 'Instalar o guard',

@@ -63,4 +63,18 @@ export const shell = {
   crashed: '{{label}} travou',
   somethingWentWrong: 'Algo deu errado',
   tryAgain: 'Tentar de novo',
+
+  /* ── First-run clarity (UX audit) ── */
+  navWorkspaceDesc: 'Seus projetos de relance — saúde, estado do índice e o que precisa de atenção.',
+  navSavingsDesc: 'Tokens e chamadas que o trace-mcp economizou para seus agentes, contados de chamadas MCP reais.',
+  navClientsDesc: 'Conecte o trace-mcp aos seus assistentes de código e verifique o status dos hooks.',
+  navBenchmarkLabDesc: 'Rode o benchmark de recall fixo no código do trace-mcp.',
+  navOverviewDesc: 'Estado do índice, guard, cobertura de dependências, qualidade e serviços deste projeto.',
+  navAskDesc: 'Faça perguntas sobre este código com seu próprio provedor de IA.',
+  navGraphDesc: 'Grafo completo de dependências na GPU — arraste, amplie e rastreie chamadores e chamados.',
+  navActivityDesc: 'Feed ao vivo de chamadas de ferramentas e atividade de IA neste projeto.',
+  navMemoryDesc: 'Decisões, tradeoffs e memória de sessão registrados para este projeto.',
+  navNotebookDesc: 'Rode ferramentas do trace-mcp sob demanda e leia a saída.',
+  navInsightsDesc: 'Sinais de arquitetura e melhoria — deriva, pontos de acesso e centralidade.',
+  navQualityDesc: 'Qualidade do contexto: execuções, roteamento, evidências e atualidade deste projeto.',
 } as const;

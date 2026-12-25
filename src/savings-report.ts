@@ -52,6 +52,7 @@ import {
   type MeasuredSavings,
   type PersistentSavings,
 } from './savings.js';
+import { buildValueMetrics, type ValueMetrics } from './value-metrics.js';
 
 /**
  * The reference model dollars are priced at: Claude Opus input rate,
@@ -107,6 +108,14 @@ export interface BuildSavingsReportOptions {
    * of daily history never lands in an agent's context unasked.
    */
   includeDaily?: boolean;
+  /**
+   * Include the app's value block (measured vs estimated tokens, calls saved,
+   * packs used, verify_patch results, per-tool breakdown). Off by default so
+   * CLI/tool callers that only print the figure don't scan task_packs.
+   */
+  includeValue?: boolean;
+  /** Override task_packs directory for tests (used with `includeValue`). */
+  packsDir?: string;
 }
 
 export type SavingsPeriodId = '7d' | '30d' | '90d' | 'all';
@@ -195,6 +204,8 @@ export interface SavingsReport {
   as_of: string;
   /** The {@link MIN_MEASURED_CALLS} gate behind every `enough_data` flag above. */
   min_measured_calls: number;
+  /** App-only value block (packs, verify results, per-tool). Present when `includeValue` is set. */
+  value?: ValueMetrics;
   /** Set when `enough_data` is false — the sentence to show instead of a number. */
   reason?: string;
 }
@@ -409,6 +420,9 @@ export function buildSavingsReport(
     daily_since: options?.includeDaily ? (daily[0]?.date ?? null) : null,
     as_of: measuredDayKey(now),
     min_measured_calls: MIN_MEASURED_CALLS,
+    ...(options?.includeValue
+      ? { value: buildValueMetrics(store, { packsDir: options.packsDir }) }
+      : {}),
   };
 
   if (measured.calls < MIN_MEASURED_CALLS) {

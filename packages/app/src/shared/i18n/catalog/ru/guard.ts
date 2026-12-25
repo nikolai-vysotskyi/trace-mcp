@@ -12,7 +12,7 @@ export const guard = {
     'У вас <code>{{current}}</code>, а приложению нужна <code>{{required}}</code> или новее. Выполните это в терминале и откройте приложение заново.',
   'onboarding.installPrompt.title': 'Настройте страж trace-mcp',
   'onboarding.installPrompt.body':
-    'Страж направляет вызовы Read, Grep, Glob и Bash из Claude Code через trace-mcp вместо чтения файлов напрямую — это экономит примерно 30–50% токенов за сессию. Новые проекты начинают в режиме «Наставник» (только подсказки, ничего не блокируется) и через семь дней переходят в «Строгий».',
+    'Страж направляет вызовы Read, Grep, Glob и Bash из Claude Code через trace-mcp вместо чтения файлов напрямую. Новые проекты начинают в режиме «Наставник» (только подсказки, ничего не блокируется) и через семь дней переходят в «Строгий».',
   'onboarding.installPrompt.note':
     'Перед любой записью <code>~/.claude/settings.json</code> сохраняется в <code>settings.json.bak</code>.',
   'onboarding.installing.title': 'Установка стража',
@@ -21,7 +21,7 @@ export const guard = {
   'onboarding.installed.body': 'Перезапустите Claude Code, чтобы он подхватил новую настройку хука.',
   'onboarding.installed.script': 'Скрипт хука',
   'onboarding.skipped.title': 'Страж не установлен',
-  'onboarding.skipped.body': 'Его можно установить позже в настройках, в разделе «ИИ и эмбеддинги».',
+  'onboarding.skipped.body': 'Стража можно включить позже в разделе проекта «Обзор → Страж».',
   'onboarding.done': 'Готово',
   'onboarding.close': 'Закрыть',
   'onboarding.install': 'Установить страж',

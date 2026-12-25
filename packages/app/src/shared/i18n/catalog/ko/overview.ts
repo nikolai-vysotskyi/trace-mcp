@@ -95,4 +95,9 @@ export const overview = {
   removeTitle: '{{name}}을(를) 제거할까요?',
   removeBody: '이 서비스는 더 이상 추적되지 않습니다. 디스크의 내용은 바뀌지 않습니다.',
   removeConfirm: '서비스 제거',
+
+  /* ── First-run clarity (UX audit) ── */
+  summaryLine: '{{status}} · 파일 {{files}} · 심볼 {{symbols}} · 발견 {{problems}}',
+  summaryLineNoFindings: '{{status}} · 파일 {{files}} · 심볼 {{symbols}}',
+  summaryNotIndexed: '아직 인덱싱되지 않음 — 이 프로젝트를 인덱싱해 코드 그래프 검색, 품질 확인, 절감 추적을 시작하세요.',
 } as const;

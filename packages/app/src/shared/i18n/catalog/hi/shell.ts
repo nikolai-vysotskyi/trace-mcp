@@ -63,4 +63,18 @@ export const shell = {
   crashed: '{{label}} क्रैश हो गया',
   somethingWentWrong: 'कुछ गड़बड़ हो गई',
   tryAgain: 'फिर कोशिश करें',
+
+  /* ── First-run clarity (UX audit) ── */
+  navWorkspaceDesc: 'आपके प्रोजेक्ट एक नज़र में — स्वास्थ्य, इंडेक्स स्थिति और किस पर ध्यान चाहिए।',
+  navSavingsDesc: 'trace-mcp ने आपके एजेंट्स के लिए कितने टोकन और कॉल बचाए — असली MCP टूल कॉल से गिने गए।',
+  navClientsDesc: 'trace-mcp को अपने कोडिंग सहायकों से जोड़ें और उनका hook स्टेटस देखें।',
+  navBenchmarkLabDesc: 'trace-mcp कोडबेस पर तय किया गया recall बेंचमार्क चलाएँ।',
+  navOverviewDesc: 'इस प्रोजेक्ट की इंडेक्स स्थिति, guard, निर्भरता कवरेज, गुणवत्ता और सेवाएँ।',
+  navAskDesc: 'अपने खुद के AI प्रदाता से इस कोडबेस के बारे में सवाल पूछें।',
+  navGraphDesc: 'GPU पर पूरा निर्भरता ग्राफ़ — पैन करें, ज़ूम करें और कॉलर-कैली ट्रेस करें।',
+  navActivityDesc: 'इस प्रोजेक्ट में टूल कॉल और AI गतिविधि का लाइव फ़ीड।',
+  navMemoryDesc: 'इस प्रोजेक्ट के लिए दर्ज निर्णय, समझौते और सेशन मेमोरी।',
+  navNotebookDesc: 'trace-mcp टूल तुरंत चलाएँ और उनका आउटपुट पढ़ें।',
+  navInsightsDesc: 'आर्किटेक्चर और सुधार संकेत — drift, हॉटस्पॉट और केंद्रीयता।',
+  navQualityDesc: 'इस प्रोजेक्ट की कॉन्टेक्स्ट गुणवत्ता, रूटिंग, प्रमाण और ताज़गी।',
 } as const;

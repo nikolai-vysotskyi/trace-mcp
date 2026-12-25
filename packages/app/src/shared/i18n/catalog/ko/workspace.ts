@@ -146,4 +146,6 @@ export const workspace = {
   daemonCommandRestart: '재시작',
   daemonExitCode: ' (종료 코드 {{code}})',
 
+  /* ── First-run clarity (UX audit) ── */
+  emptyValueProp: '저장소를 인덱싱해 코드 그래프 검색, 품질 확인, 토큰 절감 추적을 이용하세요.',
 } as const;

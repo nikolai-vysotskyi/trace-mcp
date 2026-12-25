@@ -7,7 +7,7 @@ export const guard = {
     '현재 <code>{{current}}</code>이며, 이 앱에는 <code>{{required}}</code> 이상이 필요합니다. 터미널에서 아래를 실행한 뒤 앱을 다시 여세요.',
   'onboarding.installPrompt.title': 'trace-mcp 가드 설정',
   'onboarding.installPrompt.body':
-    '가드는 Claude Code의 Read, Grep, Glob, Bash 호출을 파일 직접 읽기 대신 trace-mcp로 보냅니다. 세션당 토큰을 약 30~50% 절약합니다. 새 프로젝트는 코치 모드(힌트만 주고 차단하지 않음)로 시작해 7일 뒤 엄격 모드로 전환됩니다.',
+    '가드는 Claude Code의 Read, Grep, Glob, Bash 호출을 파일 직접 읽기 대신 trace-mcp로 보냅니다. 새 프로젝트는 코치 모드(힌트만 주고 차단하지 않음)로 시작해 7일 뒤 엄격 모드로 전환됩니다.',
   'onboarding.installPrompt.note':
     '무엇을 쓰기 전에 <code>~/.claude/settings.json</code>은 <code>settings.json.bak</code>으로 백업됩니다.',
   'onboarding.installing.title': '가드 설치 중',
@@ -16,7 +16,7 @@ export const guard = {
   'onboarding.installed.body': '새 훅 설정을 적용하려면 Claude Code를 다시 시작하세요.',
   'onboarding.installed.script': '훅 스크립트',
   'onboarding.skipped.title': '가드가 설치되지 않음',
-  'onboarding.skipped.body': '설정의 AI 및 임베딩 항목에서 나중에 설치할 수 있습니다.',
+  'onboarding.skipped.body': '가드는 나중에 프로젝트의 개요 → 가드 섹션에서 켤 수 있습니다.',
   'onboarding.done': '완료',
   'onboarding.close': '닫기',
   'onboarding.install': '가드 설치',

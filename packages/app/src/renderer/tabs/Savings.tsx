@@ -27,9 +27,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { DaemonDownPane } from '../components/DaemonDownPane';
+import { InfoNote } from '../components/InfoNote';
+import { PerToolChart } from '../components/PerToolChart';
+import { ValueMetricTile } from '../components/ValueMetricTile';
 import { daemonFetch, BASE } from '../daemon-fetch';
 import { useDaemon } from '../hooks/useDaemon';
-import { formatNumber } from '../i18n/format';
+import { compactNumber, formatNumber } from '../i18n/format';
 import {
   Button,
   Card,
@@ -70,7 +73,26 @@ interface SavingsDay {
   reduction_pct: number;
 }
 
-interface SavingsReport {
+export interface ValueToolRow {
+  tool: string;
+  calls: number;
+  tokens_saved: number;
+  share_pct: number;
+}
+
+export interface ValueMetrics {
+  measured_tokens_saved: number;
+  estimated_tokens_saved: number;
+  measured_calls: number;
+  packs_used: number;
+  packs_verified: number;
+  verify_passed: number;
+  verify_failed: number;
+  verify_attempts: number;
+  per_tool: ValueToolRow[];
+}
+
+export interface SavingsReport {
   enough_data: boolean;
   calls: number;
   unmeasured_calls: number;
@@ -94,13 +116,8 @@ interface SavingsReport {
   /** UTC date the server aggregated the periods as of — the chart window ends here. Absent on an older daemon. */
   as_of?: string;
   min_measured_calls?: number;
-}
-
-/** "1.2M", "48.3K", "912" — a dashboard number, never a raw 1204831. */
-function compact(n: number): string {
-  if (n >= 1_000_000) return `${formatNumber(Math.round(n / 100_000) / 10)}M`;
-  if (n >= 10_000) return `${formatNumber(Math.round(n / 1_000))}K`;
-  return formatNumber(n);
+  /** App-only value block (packs, verify_patch, per-tool). Absent on an older daemon. */
+  value?: ValueMetrics;
 }
 
 /**
@@ -281,7 +298,30 @@ export function Savings() {
                 icon="savings"
                 title={t('notEnoughTitle')}
                 subtitle={report.reason ?? t('notEnoughSubtitle')}
-              />
+              >
+                <div className="flex flex-col items-center gap-2 px-4 pb-2">
+                  <p
+                    className="text-[13px] leading-[18px] tabular-nums"
+                    style={{ color: 'var(--label)', margin: 0 }}
+                  >
+                    {t('notEnoughCount', {
+                      calls: formatNumber(report.calls),
+                      min: formatNumber(report.min_measured_calls ?? 25),
+                    })}
+                  </p>
+                  <div className="max-w-[420px] text-left">
+                    <InfoNote>{t('notEnoughHow')}</InfoNote>
+                  </div>
+                  {report.methodology_url && (
+                    <Button
+                      size="small"
+                      onClick={() => window.open(report.methodology_url, '_blank')}
+                    >
+                      {t('methodLink')}
+                    </Button>
+                  )}
+                </div>
+              </EmptyState>
             )}
           </div>
         )}
@@ -360,6 +400,7 @@ function SavingsFigure({
               : t('chartEmpty')}
           </p>
         </Card>
+        <ValueSection report={r} />
         <MethodSection report={r} />
       </>
     );
@@ -391,7 +432,7 @@ function SavingsFigure({
           </span>
           <span className="text-[13px] leading-4" style={{ color: 'var(--label-secondary)' }}>
             {t(heroCopyKey(r.model_source), {
-              tokens: compact(period.tokens_saved),
+              tokens: compactNumber(period.tokens_saved),
               usd: `$${usd.toFixed(2)}`,
               model: r.price_model,
               rate: `$${r.price_per_mtok_usd.toFixed(2)}`,
@@ -409,11 +450,26 @@ function SavingsFigure({
         </p>
       )}
 
+      <ValueSection report={r} />
+
       {/* The trend — tokens saved per day in the selected period. */}
       <Section title={t('sectionTrend')}>
         <Card>
           {chart.length > 0 ? (
             <div className="px-3 pt-3 pb-2">
+              <div className="flex items-center gap-1.5 mb-1.5">
+                <span
+                  aria-hidden="true"
+                  className="inline-block rounded-sm"
+                  style={{ width: 8, height: 8, background: 'var(--accent)' }}
+                />
+                <span
+                  className="text-[11px] leading-[15px]"
+                  style={{ color: 'var(--label-secondary)' }}
+                >
+                  {t('chartTrendLegend')}
+                </span>
+              </div>
               <SavingsChart points={chart} label={t('sectionTrend')} />
               <div
                 className="flex justify-between text-[11px] leading-[15px] tabular-nums"
@@ -448,8 +504,8 @@ function SavingsFigure({
       {/* Compared to what — the subtraction, spelled out for this period. */}
       <Section title={t('sectionBreakdown')}>
         <Card>
-          <ListRow label={t('rowBaseline')} value={compact(period.baseline_tokens)} />
-          <ListRow label={t('rowReturned')} value={compact(period.response_tokens)} />
+          <ListRow label={t('rowBaseline')} value={compactNumber(period.baseline_tokens)} />
+          <ListRow label={t('rowReturned')} value={compactNumber(period.response_tokens)} />
           <ListRow label={t('rowReduction')} value={`${formatNumber(period.reduction_pct)}%`} />
           <ListRow label={t('rowCalls')} value={formatNumber(period.calls)} />
           <ListRow
@@ -504,6 +560,113 @@ function SavingsFigure({
       </Section>
 
       <MethodSection report={r} />
+    </>
+  );
+}
+
+/**
+ * Value delivered — measured vs estimated token savings, calls served from the
+ * graph, task packs used and verify_patch outcomes, then the per-tool
+ * breakdown. Older daemons that predate the `value` block still get the
+ * measured tokens and calls derived from the report; everything else shows
+ * its empty state instead of inventing a zero.
+ */
+export function valueForDisplay(
+  report: Pick<SavingsReport, 'value' | 'tokens_saved' | 'calls'>,
+): ValueMetrics {
+  if (report.value) return report.value;
+  return {
+    measured_tokens_saved: report.tokens_saved,
+    estimated_tokens_saved: 0,
+    measured_calls: report.calls,
+    packs_used: 0,
+    packs_verified: 0,
+    verify_passed: 0,
+    verify_failed: 0,
+    verify_attempts: 0,
+    per_tool: [],
+  };
+}
+
+function ValueSection({ report: r }: { report: SavingsReport }) {
+  const { t } = useTranslation('savings');
+  const value = valueForDisplay(r);
+  const measuredEmpty = value.measured_tokens_saved === 0;
+  const estimatedEmpty = value.estimated_tokens_saved === 0;
+  const measuredCallsEmpty = value.measured_calls === 0;
+  const packsEmpty = value.packs_used === 0;
+  const hasVerify =
+    value.verify_attempts > 0 || value.verify_passed > 0 || value.verify_failed > 0;
+
+  return (
+    <>
+      <Section title={t('sectionValue')}>
+        <InfoNote>{t('valueCaption')}</InfoNote>
+        <div
+          className="grid gap-2"
+          style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))' }}
+        >
+          <ValueMetricTile
+            label={t('metricMeasuredLabel')}
+            value={measuredEmpty ? t('metricNone') : compactNumber(value.measured_tokens_saved)}
+            unit={t('metricUnitTokens')}
+            help={t('metricMeasuredHelp')}
+            empty={measuredEmpty}
+          />
+          <ValueMetricTile
+            label={t('metricEstimatedLabel')}
+            value={estimatedEmpty ? t('metricNone') : compactNumber(value.estimated_tokens_saved)}
+            unit={t('metricUnitTokens')}
+            help={t('metricEstimatedHelp')}
+            empty={estimatedEmpty}
+          />
+          <ValueMetricTile
+            label={t('metricCallsLabel')}
+            value={measuredCallsEmpty ? t('metricNone') : formatNumber(value.measured_calls)}
+            unit={t('metricUnitCalls')}
+            help={t('metricCallsHelp')}
+            empty={measuredCallsEmpty}
+          />
+          <ValueMetricTile
+            label={t('metricPacksLabel')}
+            value={packsEmpty ? t('metricNone') : formatNumber(value.packs_used)}
+            unit={t('metricUnitPacks')}
+            help={t('metricPacksHelp')}
+            empty={packsEmpty}
+          />
+          <ValueMetricTile
+            label={t('metricVerifyLabel')}
+            value={hasVerify ? formatNumber(value.verify_passed) : t('metricNone')}
+            unit={t('metricUnitPassed')}
+            help={t('metricVerifyHelp')}
+            empty={!hasVerify}
+          />
+        </div>
+        <InfoNote>
+          {packsEmpty && !hasVerify
+            ? t('metricPacksEmpty')
+            : hasVerify
+              ? t('metricVerifySummary', {
+                  passed: formatNumber(value.verify_passed),
+                  failed: formatNumber(value.verify_failed),
+                  attempts: formatNumber(value.verify_attempts),
+                })
+              : t('metricVerifyEmpty')}
+        </InfoNote>
+      </Section>
+
+      <Section title={t('sectionPerTool')}>
+        <Card>
+          <PerToolChart
+            rows={value.per_tool}
+            ariaLabel={t('chartToolAria')}
+            caption={t('perToolCaption')}
+            empty={t('perToolEmpty')}
+            unit={t('metricUnitTokens')}
+            callsLabel={t('metricUnitCalls')}
+          />
+        </Card>
+      </Section>
     </>
   );
 }
@@ -585,7 +748,7 @@ function SavingsChart({ points, label }: { points: ChartPoint[]; label: string }
             rx={1}
             fill="var(--accent)"
           >
-            <title>{`${p.date}: ${compact(p.tokens_saved)}`}</title>
+            <title>{`${p.date}: ${compactNumber(p.tokens_saved)}`}</title>
           </rect>
         );
       })}

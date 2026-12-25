@@ -158,4 +158,6 @@ export const workspace = {
   daemonCommandRestart: 'पुनरारंभ',
   daemonExitCode: ' (कोड {{code}})',
 
+  /* ── First-run clarity (UX audit) ── */
+  emptyValueProp: 'कोड ग्राफ़ खोजने, गुणवत्ता जाँचने और टोकन बचत ट्रैक करने के लिए एक रिपॉज़िटरी इंडेक्स करें।',
 } as const;

@@ -154,6 +154,18 @@ describe('application-menu commands', () => {
     expect(window.electronAPI?.openSettings).toHaveBeenCalled();
   });
 
+  it('gives project sidebar rows and quick-open entries a description tooltip', async () => {
+    await renderApp('/?view=project&root=/tmp/proj');
+    const graph = document.querySelector('[data-nav="graph"]') as HTMLElement;
+    expect(graph.getAttribute('title')).toContain('Full dependency graph on the GPU');
+
+    await act(async () => dispatch('quick-open'));
+    const option = screen
+      .getAllByRole('option')
+      .find((o) => o.textContent?.includes('Graph'));
+    expect(option?.getAttribute('title')).toContain('Full dependency graph on the GPU');
+  });
+
   it('quick-open opens a dialog listing this window’s sections', async () => {
     await renderApp('/?view=menu&tab=workspace');
     await act(async () => dispatch('quick-open'));
@@ -189,6 +201,21 @@ describe('quick-open filtering', () => {
 
   it('searches the detail line too, so a path finds its file', () => {
     expect(filterItems(items, 'renderer/workspace').map((i) => i.id)).toEqual(['c']);
+  });
+
+  it('searches the description line and exposes it as a tooltip', () => {
+    const described: QuickOpenItem[] = [
+      {
+        ...items[0]!,
+        label: 'Graph',
+        description: 'Full dependency graph on the GPU',
+      },
+    ];
+    expect(filterItems(described, 'dependency').map((i) => i.label)).toEqual(['Graph']);
+    render(<QuickOpen items={described} onClose={() => {}} />);
+    expect(screen.getByRole('option', { name: /Graph/ }).getAttribute('title')).toBe(
+      'Full dependency graph on the GPU',
+    );
   });
 
   it('an empty query keeps everything', () => {

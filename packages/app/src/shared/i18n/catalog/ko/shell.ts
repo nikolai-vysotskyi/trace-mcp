@@ -63,4 +63,18 @@ export const shell = {
   crashed: '{{label}}에서 문제가 발생했습니다',
   somethingWentWrong: '문제가 발생했습니다',
   tryAgain: '다시 시도',
+
+  /* ── First-run clarity (UX audit) ── */
+  navWorkspaceDesc: '프로젝트를 한눈에 — 상태, 인덱스 현황, 주의가 필요한 항목.',
+  navSavingsDesc: 'trace-mcp가 에이전트를 위해 절약한 토큰과 호출 수(실제 MCP 도구 호출 기준).',
+  navClientsDesc: 'trace-mcp를 코딩 어시스턴트에 연결하고 훅 상태를 확인합니다.',
+  navBenchmarkLabDesc: 'trace-mcp 코드베이스에서 고정된 리콜 벤치마크를 실행합니다.',
+  navOverviewDesc: '이 프로젝트의 인덱스 상태, 가드, 의존성 커버리지, 품질, 서비스.',
+  navAskDesc: '내 AI 제공자로 이 코드베이스에 대해 질문합니다.',
+  navGraphDesc: 'GPU 기반 전체 의존성 그래프 — 이동, 확대, 호출자/피호출자 추적.',
+  navActivityDesc: '이 프로젝트의 도구 호출과 AI 활동 실시간 피드.',
+  navMemoryDesc: '이 프로젝트에 기록된 결정, 트레이드오프, 세션 메모리.',
+  navNotebookDesc: 'trace-mcp 도구를 즉석에서 실행하고 출력을 확인합니다.',
+  navInsightsDesc: '아키텍처 및 개선 신호 — 드리프트, 핫스팟, 중심성.',
+  navQualityDesc: '이 프로젝트의 컨텍스트 품질: 실행, 라우팅, 근거, 최신성.',
 } as const;

@@ -57,4 +57,8 @@ export const benchmarklab = {
   sectionMethod: 'विधि',
   methodBody:
     'हर संख्या मापी हुई है: उसी स्थिर बैटरी पर सटीक टोकन (o200k_base)। बेसलाइन = बिना trace-mcp और बिना इंडेक्स के फ़ाइल पढ़ना; प्रीसेट वितरित trace-mcp टूल मापते हैं। v1 बाहरी सर्वर नहीं मापता।',
+
+  /* ── First-run clarity (UX audit) ── */
+  scopeNote: 'यह बैटरी trace-mcp को उसके ही कोडबेस पर मापती है — इसके सवाल trace-mcp की फ़ाइलों और प्रतीकों के बारे में हैं, आपके प्रोजेक्ट के बारे में नहीं।',
+  publishedResults: 'प्रकाशित परिणाम देखें',
 };

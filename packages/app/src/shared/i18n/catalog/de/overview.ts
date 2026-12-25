@@ -105,4 +105,9 @@ export const overview = {
   removeTitle: '{{name}} entfernen?',
   removeBody: 'Der Dienst wird hier nicht mehr erfasst. Auf der Festplatte ändert sich nichts.',
   removeConfirm: 'Dienst entfernen',
+
+  /* ── First-run clarity (UX audit) ── */
+  summaryLine: '{{status}} · Dateien {{files}} · Symbole {{symbols}} · Befunde {{problems}}',
+  summaryLineNoFindings: '{{status}} · Dateien {{files}} · Symbole {{symbols}}',
+  summaryNotIndexed: 'Noch nicht indiziert — indiziere dieses Projekt, um Codegraphen zu durchsuchen, Qualität zu prüfen und Ersparnisse zu verfolgen.',
 } as const;
