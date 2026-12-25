@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nokia 3310</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main class="stage">
+  <div class="phone">
+    <div class="top">
+      <div class="earpiece"></div>
+      <div class="brand">NOKIA</div>
+    </div>
+
+    <div class="screen-bezel">
+      <div class="screen">
+        <canvas id="lcd" width="84" height="48" aria-label="Экран Nokia 3310"></canvas>
+      </div>
+    </div>
+
+    <div class="pad">
+      <div class="pad-top">
+        <button class="key soft" type="button" data-key="softleft" aria-label="Левая софт-клавиша"><span class="glyph">▬</span></button>
+        <div class="nav">
+          <button class="key nav" type="button" data-key="up" aria-label="Вверх">▲</button>
+          <button class="key nav" type="button" data-key="down" aria-label="Вниз">▼</button>
+        </div>
+        <button class="key soft" type="button" data-key="softright" aria-label="Правая софт-клавиша"><span class="glyph">▬</span></button>
+      </div>
+
+      <div class="pad-grid">
+        <button class="key num" type="button" data-key="1"><b>1</b><small>.,?!</small></button>
+        <button class="key num" type="button" data-key="2"><b>2</b><small>abc</small></button>
+        <button class="key num" type="button" data-key="3"><b>3</b><small>def</small></button>
+        <button class="key num" type="button" data-key="4"><b>4</b><small>ghi</small></button>
+        <button class="key num" type="button" data-key="5"><b>5</b><small>jkl</small></button>
+        <button class="key num" type="button" data-key="6"><b>6</b><small>mno</small></button>
+        <button class="key num" type="button" data-key="7"><b>7</b><small>pqrs</small></button>
+        <button class="key num" type="button" data-key="8"><b>8</b><small>tuv</small></button>
+        <button class="key num" type="button" data-key="9"><b>9</b><small>wxyz</small></button>
+        <button class="key num" type="button" data-key="*"><b>*</b><small>+ - /</small></button>
+        <button class="key num" type="button" data-key="0"><b>0</b><small>space</small></button>
+        <button class="key num" type="button" data-key="#"><b>#</b><small>sym</small></button>
+      </div>
+    </div>
+  </div>
+
+  <p class="hint">Клавиатура: стрелки — навигация, Enter — левая софт-клавиша, Esc / Backspace — правая, цифры — ввод текста (многократное нажатие перебирает буквы).</p>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

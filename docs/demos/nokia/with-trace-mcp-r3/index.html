@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang='ru'>
+<head>
+<meta charset='UTF-8'>
+<meta name='viewport' content='width=device-width, initial-scale=1.0'>
+<title>Nokia 3310 — Змейка, SMS, рингтон</title>
+<link rel='stylesheet' href='style.css'>
+</head>
+<body>
+<main class='stage'>
+  <div class='phone' aria-label='Nokia 3310'>
+    <div class='speaker' aria-hidden='true'></div>
+    <div class='screen-shell'>
+      <div class='lcd'>
+        <canvas id='screen' width='84' height='48' aria-label='Экран Nokia 3310'></canvas>
+      </div>
+    </div>
+    <div class='brand'>NOKIA</div>
+    <div class='soft-row'>
+      <button class='soft' type='button' data-key='soft-left' aria-label='Левая софт-клавиша'>◄</button>
+      <button class='soft' type='button' data-key='soft-right' aria-label='Правая софт-клавиша'>►</button>
+    </div>
+    <div class='nav' aria-label='Навигация'>
+      <button class='nav-key up' type='button' data-key='up' aria-label='Вверх'>▲</button>
+      <button class='nav-key left' type='button' data-key='left' aria-label='Влево'>◀</button>
+      <button class='nav-key ok' type='button' data-key='select' aria-label='Выбрать'>OK</button>
+      <button class='nav-key right' type='button' data-key='right' aria-label='Вправо'>▶</button>
+      <button class='nav-key down' type='button' data-key='down' aria-label='Вниз'>▼</button>
+    </div>
+    <div class='keypad'>
+      <button class='key' type='button' data-key='1'><span class='num'>1</span><span class='sub'>.,?!</span></button>
+      <button class='key' type='button' data-key='2'><span class='num'>2</span><span class='sub'>АБВГ</span></button>
+      <button class='key' type='button' data-key='3'><span class='num'>3</span><span class='sub'>ДЕЖЗ</span></button>
+      <button class='key' type='button' data-key='4'><span class='num'>4</span><span class='sub'>ИЙКЛ</span></button>
+      <button class='key' type='button' data-key='5'><span class='num'>5</span><span class='sub'>МНОП</span></button>
+      <button class='key' type='button' data-key='6'><span class='num'>6</span><span class='sub'>РСТУ</span></button>
+      <button class='key' type='button' data-key='7'><span class='num'>7</span><span class='sub'>ФХЦЧ</span></button>
+      <button class='key' type='button' data-key='8'><span class='num'>8</span><span class='sub'>ШЩЪЫ</span></button>
+      <button class='key' type='button' data-key='9'><span class='num'>9</span><span class='sub'>ЬЭЮЯ</span></button>
+      <button class='key' type='button' data-key='*'><span class='num'>*</span><span class='sub'>+</span></button>
+      <button class='key' type='button' data-key='0'><span class='num'>0</span><span class='sub'>␣</span></button>
+      <button class='key' type='button' data-key='#'><span class='num'>#</span><span class='sub'>#</span></button>
+    </div>
+  </div>
+  <div class='hint'>
+    <div><kbd>←</kbd><kbd>↑</kbd><kbd>↓</kbd><kbd>→</kbd> / <kbd>2</kbd><kbd>4</kbd><kbd>6</kbd><kbd>8</kbd> — управление, <kbd>Enter</kbd> — выбор</div>
+    <div>В SMS можно печатать на клавиатуре или набирать по буквам цифрами.</div>
+  </div>
+</main>
+<script src='app.js' defer></script>
+</body>
+</html>
