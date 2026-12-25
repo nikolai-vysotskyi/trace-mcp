@@ -100,6 +100,7 @@ export const workspace = {
 
   openProject: '{{name}} खोलें',
   reindexProject: '{{name}} फिर इंडेक्स करें',
+  raiseLimitAndIndex: 'सीमा बढ़ाएँ और इंडेक्स करें',
   removeProjectFrom: '{{name}} को डैशबोर्ड से हटाएँ',
   reindex: 'फिर इंडेक्स करें',
   copyPath: 'पाथ कॉपी करें',

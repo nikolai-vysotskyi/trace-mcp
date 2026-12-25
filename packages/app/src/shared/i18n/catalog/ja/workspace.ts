@@ -94,6 +94,7 @@ export const workspace = {
 
   openProject: '{{name}} を開く',
   reindexProject: '{{name}} を再インデックス',
+  raiseLimitAndIndex: '上限を上げてインデックス化',
   removeProjectFrom: '{{name}} をダッシュボードから削除',
   reindex: '再インデックス',
   copyPath: 'パスをコピー',

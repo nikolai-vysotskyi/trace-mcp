@@ -59,7 +59,16 @@ export {
   stripRedactedSettingsSecrets,
   validateConfigUpdate,
 } from '../config.js';
-export { saveGlobalSettingsJsonc } from '../config-jsonc.js';
+export {
+  saveGlobalSettingsJsonc,
+  updateLocalProjectSecurityJsonc,
+  updateProjectSecurityJsonc,
+} from '../config-jsonc.js';
+export {
+  raisedByteLimit,
+  raisedFileLimit,
+  resolveLimitPolicy,
+} from '../shared/limits.js';
 export {
   daemonTokenPath,
   ensureDaemonToken,

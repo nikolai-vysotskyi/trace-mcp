@@ -76,8 +76,8 @@ supply it.
 | `security` | object | — |
 | `security.secret_patterns` | string[] | _unset_ |
 | `security.max_file_size_bytes` | number (> 0) | _unset_ |
-| `security.max_files` | number (> 0) | _unset_ |
-| `security.max_total_bytes` | number (> 0) | _unset_ |
+| `security.max_files` | number (≥ 0) | _unset_ |
+| `security.max_total_bytes` | number (≥ 0) | _unset_ |
 | `predictive` | object | — |
 | `predictive.enabled` | boolean | `true` |
 | `predictive.weights` | object | `{}` |

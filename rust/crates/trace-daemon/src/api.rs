@@ -18,7 +18,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 use trace_core::{normalize_abs, project_hash, project_name};
 use trace_index::{index_paths, index_repository};
@@ -46,6 +46,7 @@ pub(crate) fn route(state: &Arc<State>, request: HttpRequest, writer: &mut TcpSt
             return;
         }
         ("POST", "/api/projects/reindex") => Some(handle_reindex(state, &request)),
+        ("POST", "/api/projects/raise-limit") => Some(handle_raise_limit(state, &request)),
         ("POST", "/api/projects/reindex-file") => Some(handle_reindex_file(state, &request)),
         ("GET" | "DELETE", "/api/projects/worktree") => Some(handle_worktree(state, &request)),
         ("GET", "/api/clients") => Some(handle_list_clients(state)),
@@ -137,6 +138,8 @@ struct HealthProject<'a> {
     resident: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    warning: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -185,6 +188,7 @@ fn handle_health(state: &Arc<State>) -> HttpResponse {
             status: status_str,
             resident: true,
             error: status.error().map(str::to_owned),
+            warning: rt.warning(),
         });
     }
     for entry_root in &registry_roots {
@@ -195,6 +199,7 @@ fn handle_health(state: &Arc<State>) -> HttpResponse {
                     status: "error",
                     resident: false,
                     error: Some(reason),
+                    warning: None,
                 });
             } else {
                 projects.push(HealthProject {
@@ -202,6 +207,7 @@ fn handle_health(state: &Arc<State>) -> HttpResponse {
                     status: "unloaded",
                     resident: false,
                     error: None,
+                    warning: None,
                 });
             }
         }
@@ -249,6 +255,8 @@ struct ProjectEntry<'a> {
     resident: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    warning: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -271,13 +279,17 @@ fn handle_list_projects(state: &Arc<State>) -> HttpResponse {
         );
     }
     let runtimes = state.runtime_snapshot();
-    let mut resident: HashMap<&str, (&'static str, Option<String>)> =
+    let mut resident: HashMap<&str, (&'static str, Option<String>, Option<String>)> =
         HashMap::with_capacity(runtimes.len());
     for rt in &runtimes {
         let status = rt.status();
         resident.insert(
             rt.root.as_str(),
-            (status.as_str(), status.error().map(str::to_owned)),
+            (
+                status.as_str(),
+                status.error().map(str::to_owned),
+                rt.warning(),
+            ),
         );
     }
     let registry_roots = state.registry.roots();
@@ -287,12 +299,13 @@ fn handle_list_projects(state: &Arc<State>) -> HttpResponse {
     for entry_root in &registry_roots {
         let root = entry_root.as_str();
         seen.insert(root);
-        if let Some((status, error)) = resident.get(root) {
+        if let Some((status, error, warning)) = resident.get(root) {
             projects.push(ProjectEntry {
                 root,
                 status,
                 resident: true,
                 error: error.clone(),
+                warning: warning.clone(),
             });
         } else if let Some(reason) = state.auto_load_block_reason(root) {
             projects.push(ProjectEntry {
@@ -300,6 +313,7 @@ fn handle_list_projects(state: &Arc<State>) -> HttpResponse {
                 status: "error",
                 resident: false,
                 error: Some(reason),
+                warning: None,
             });
         } else {
             // TRA-1052: registered-but-unloaded reports index-readiness (`ready`).
@@ -308,6 +322,7 @@ fn handle_list_projects(state: &Arc<State>) -> HttpResponse {
                 status: "ready",
                 resident: false,
                 error: None,
+                warning: None,
             });
         }
     }
@@ -315,7 +330,7 @@ fn handle_list_projects(state: &Arc<State>) -> HttpResponse {
         if seen.contains(rt.root.as_str()) {
             continue;
         }
-        let Some((status, error)) = resident.get(rt.root.as_str()) else {
+        let Some((status, error, warning)) = resident.get(rt.root.as_str()) else {
             continue;
         };
         projects.push(ProjectEntry {
@@ -323,6 +338,7 @@ fn handle_list_projects(state: &Arc<State>) -> HttpResponse {
             status,
             resident: true,
             error: error.clone(),
+            warning: warning.clone(),
         });
     }
     HttpResponse::json_serialize(200, &ProjectsPayload { projects })
@@ -991,6 +1007,11 @@ fn handle_reindex(state: &Arc<State>, request: &HttpRequest) -> HttpResponse {
         Ok(runtime) => runtime,
         Err(error) => return resolution_error_response(error),
     };
+    start_reindex_job(state, &runtime)
+}
+
+/// Mark a resident runtime for a full reindex and spawn the background job.
+fn start_reindex_job(state: &Arc<State>, runtime: &Arc<ProjectRuntime>) -> HttpResponse {
     if state.is_project_deleting(&runtime.root) {
         return retry_response(
             503,
@@ -1012,6 +1033,175 @@ fn handle_reindex(state: &Arc<State>, request: &HttpRequest) -> HttpResponse {
         &json!({
             "status": "reindex_started",
             "project": runtime.root,
+        }),
+    )
+}
+
+/// `POST /api/projects/raise-limit` — bump this project's per-project
+/// `security.max_files` / `security.max_total_bytes` to the next rung, clear
+/// any oversized quarantine, and reindex. Works on a resident project or a
+/// registered idle-unloaded one (loaded fresh with the new config).
+fn handle_raise_limit(state: &Arc<State>, request: &HttpRequest) -> HttpResponse {
+    let project = request
+        .query_param("project")
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            serde_json::from_slice::<Value>(&request.body)
+                .ok()
+                .and_then(|body| {
+                    body.get("project")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                })
+        });
+    let Some(project) = project else {
+        return HttpResponse::json(
+            400,
+            &json!({"error": "Missing project (use ?project= or JSON {\"project\": \"...\"})"}),
+        );
+    };
+    let root = state
+        .runtime_by_root(&project)
+        .map(|runtime| runtime.root.clone())
+        .or_else(|| state.registry.root_for(&project))
+        .unwrap_or_else(|| {
+            normalize_abs(Path::new(&project))
+                .to_string_lossy()
+                .into_owned()
+        });
+    if let Some(reason) = state.dangerous_root_reason(&root) {
+        return HttpResponse::json(
+            400,
+            &json!({"error": format!("Refusing to raise limits for \"{root}\": {reason}")}),
+        );
+    }
+    let registered = state.registry.contains(&root) || state.runtime_by_root(&root).is_some();
+    if !registered && !state.quarantine.contains(&root) {
+        return HttpResponse::json(
+            404,
+            &json!({"error": format!("\"{}\" isn't registered with this daemon.", basename(&root))}),
+        );
+    }
+    let paths = trace_config::paths::Paths::with_home(state.config.data_dir.clone());
+    let config = match trace_config::config::load_config(&paths, Some(Path::new(&root))) {
+        Ok(config) => config,
+        Err(err) => {
+            return HttpResponse::json(
+                400,
+                &json!({"error": format!("Failed to load project config: {err}")}),
+            )
+        }
+    };
+    let quarantine_message = state
+        .quarantine
+        .get(&root)
+        .map(|entry| entry.message)
+        .unwrap_or_default();
+    let files_hit = quarantine_message
+        .to_ascii_lowercase()
+        .contains("max_files")
+        || quarantine_message
+            .to_ascii_lowercase()
+            .contains("file count exceeds");
+    let bytes_hit = quarantine_message
+        .to_ascii_lowercase()
+        .contains("max_total_bytes")
+        || quarantine_message
+            .to_ascii_lowercase()
+            .contains("total-bytes cap")
+        || quarantine_message
+            .to_ascii_lowercase()
+            .contains("repository size exceeds");
+    let raise_files = files_hit || !bytes_hit;
+    let raise_bytes = bytes_hit || !files_hit;
+    let next_files = if raise_files {
+        trace_config::config::raised_file_limit(config.security_max_files)
+    } else {
+        config.security_max_files
+    };
+    let next_bytes = if raise_bytes {
+        trace_config::config::raised_byte_limit(config.security_max_total_bytes)
+    } else {
+        config.security_max_total_bytes
+    };
+    let mut patch = Map::new();
+    if raise_files {
+        patch.insert("max_files".to_string(), json!(next_files));
+    }
+    if raise_bytes {
+        patch.insert("max_total_bytes".to_string(), json!(next_bytes));
+    }
+    if let Err(err) = trace_config::config::update_project_security(&paths, &root, &patch) {
+        return HttpResponse::json(
+            500,
+            &json!({"error": format!("Failed to save project limits: {err}")}),
+        );
+    }
+    if let Err(err) = trace_config::config::update_local_project_security(Path::new(&root), &patch)
+    {
+        return HttpResponse::json(
+            500,
+            &json!({"error": format!("Failed to save local project limits: {err}")}),
+        );
+    }
+    state.quarantine.clear(&root);
+    // A quarantined root rejected on add (422) was deliberately not persisted
+    // yet; now that its limit fits, create its config section and registry row
+    // so the reindex below has a registered home.
+    if !state.registry.contains(&root) && state.runtime_by_root(&root).is_none() {
+        if let Err(err) = crate::daemon::save_project_config_for_root(&state.config.data_dir, &root)
+        {
+            return HttpResponse::json(
+                500,
+                &json!({"error": format!("Failed to add project: {err}")}),
+            );
+        }
+        let db_path = state.default_db_path(&root);
+        if let Err(err) = state
+            .registry
+            .register(&root, db_path.to_string_lossy().as_ref())
+        {
+            return HttpResponse::json(
+                500,
+                &json!({"error": format!("Failed to add project: {err}")}),
+            );
+        }
+    }
+    let limits = json!({
+        "max_files": next_files,
+        "max_total_bytes": next_bytes,
+    });
+    if let Some(runtime) = state.runtime_by_root(&root) {
+        if state.is_project_deleting(&runtime.root) {
+            return retry_response(
+                503,
+                json!({"error": "project is stopping", "retryAfterSec": 5}),
+                5,
+            );
+        }
+        state.poke_activity(Some(&runtime.root));
+        state.events.broadcast(&json!({
+            "type": "reindex_started",
+            "project": runtime.root,
+            "pipeline": "index",
+        }));
+        let job_root = runtime.root.clone();
+        let db_path = runtime.db_path.clone();
+        state.spawn_bg(move |bg_state| run_reindex_job(bg_state, job_root, db_path));
+    } else {
+        let load_root = root.clone();
+        state.spawn_bg(move |bg_state| {
+            let _ = bg_state.load_project(&load_root);
+        });
+    }
+    HttpResponse::json(
+        202,
+        &json!({
+            "status": "reindex_started",
+            "project": root,
+            "limits": limits,
         }),
     )
 }
@@ -1058,28 +1248,36 @@ fn run_reindex_job(state: Arc<State>, root: String, db_path: PathBuf) {
             return;
         }
     };
-    match state.preflight_limit_breach(&root, Some(&runtime.cancel)) {
-        Ok(Some(breach)) => {
-            let message = breach.message();
-            eprintln!("trace-daemon: quarantining oversized project {root} on reindex: {message}");
-            state.quarantine.quarantine(
-                &root,
-                crate::quarantine::QuarantineReason::Oversized,
-                &message,
-            );
-            state.stop_project_watch(&root);
-            let status = format!("Project quarantined: {message}");
-            runtime.set_status(ProjectStatus::Error(status.clone()));
-            state.broadcast_project_status(&root, "error", Some(&status));
-            state.events.broadcast(&json!({
-                "type": "reindex_errored",
-                "project": root,
-                "pipeline": "index",
-                "message": status,
-            }));
-            return;
+    match state.preflight_limit_check(&root, Some(&runtime.cancel)) {
+        Ok(check) => {
+            if let Some(breach) = check.breach {
+                let message = breach.message();
+                eprintln!(
+                    "trace-daemon: quarantining oversized project {root} on reindex: {message}"
+                );
+                state.quarantine.quarantine(
+                    &root,
+                    crate::quarantine::QuarantineReason::Oversized,
+                    &message,
+                );
+                state.stop_project_watch(&root);
+                runtime.set_warning(None);
+                let status = format!("Project quarantined: {message}");
+                runtime.set_status(ProjectStatus::Error(status.clone()));
+                state.broadcast_project_status(&root, "error", Some(&status));
+                state.events.broadcast(&json!({
+                    "type": "reindex_errored",
+                    "project": root,
+                    "pipeline": "index",
+                    "message": status,
+                }));
+                return;
+            }
+            if let Some(warning) = check.warning {
+                eprintln!("trace-daemon: warning: {root}: {}", warning.message());
+            }
+            runtime.set_warning(check.warning.map(|w| w.message()));
         }
-        Ok(None) => {}
         Err(err) => {
             let message = err.to_string();
             runtime.set_status(ProjectStatus::Error(message.clone()));

@@ -30,6 +30,7 @@ import { GitignoreMatcher } from '../utils/gitignore.js';
 import { isSqliteSidecarPath } from '../utils/db-family.js';
 import { isHotChurnPath } from '../utils/hot-churn.js';
 import { validatePath } from '../utils/security.js';
+import { effectiveMaxFiles } from '../shared/limits.js';
 import { TraceignoreMatcher } from '../utils/traceignore.js';
 import { EdgeResolver } from './edge-resolver.js';
 import { EnvIndexer } from './env-indexer.js';
@@ -687,6 +688,12 @@ export class IndexingPipeline {
    */
   getSkippedTopLevelDirs(): string[] {
     return this._traceignore?.getSkippedTopLevelDirs(this.rootPath) ?? [];
+  }
+
+  /** Refresh the config snapshot after an on-disk project config change (e.g.
+   *  the raise-limit action) without tearing down the resident pipeline. */
+  updateConfig(config: TraceMcpConfig): void {
+    this.config = config;
   }
 
   getPipelineState(): PipelineState {
@@ -2939,7 +2946,8 @@ export class IndexingPipeline {
       // at or above maxFiles, candidate file count on disk will always be >= maxFiles and
       // capped at maxFiles. Avoid redundant 20k+ file disk walks on routine watcher churn.
       const isAlreadyTruncated = readIndexTruncation(this.store) !== null;
-      if (isAlreadyTruncated) {
+      const maxFiles = effectiveMaxFiles(this.config.security);
+      if (isAlreadyTruncated && maxFiles > 0) {
         if (this._disposed || !this.store.db.open) return;
         const row = this.store.db
           .prepare(
@@ -2947,7 +2955,6 @@ export class IndexingPipeline {
           )
           .get() as { c: number } | undefined;
         const currentCount = row?.c ?? 0;
-        const maxFiles = this.config.security?.max_files ?? IndexingPipeline.DEFAULT_MAX_FILES;
         if (currentCount >= maxFiles) {
           return;
         }
@@ -3367,8 +3374,6 @@ export class IndexingPipeline {
     };
   }
 
-  private static readonly DEFAULT_MAX_FILES = 10_000;
-
   /**
    * Above this batch size, we drop FTS5 triggers, bulk-insert, then rebuild
    * the FTS index from scratch. Below it, per-row trigger fires are cheaper
@@ -3538,7 +3543,7 @@ export class IndexingPipeline {
       workspaces: this.workspaces,
       traceignore: this._traceignore,
       gitignore: this.gitignoreMatcher(),
-      maxFiles: this.config.security?.max_files ?? IndexingPipeline.DEFAULT_MAX_FILES,
+      maxFiles: effectiveMaxFiles(this.config.security),
       warnOnTruncate: options?.warnOnTruncate,
     });
   }

@@ -270,7 +270,7 @@ describe('config', () => {
     expect(result.success).toBe(true);
   });
 
-  it('accepts a positive security.max_total_bytes override and rejects invalid values', () => {
+  it('accepts non-negative security limit overrides (0 disables) and rejects invalid values', () => {
     const valid = TraceMcpConfigSchema.safeParse({
       security: { max_total_bytes: 2_147_483_648 },
     });
@@ -279,7 +279,10 @@ describe('config', () => {
       expect(valid.data.security?.max_total_bytes).toBe(2_147_483_648);
     }
 
-    expect(TraceMcpConfigSchema.safeParse({ security: { max_total_bytes: 0 } }).success).toBe(
+    expect(TraceMcpConfigSchema.safeParse({ security: { max_total_bytes: 0 } }).success).toBe(true);
+    expect(TraceMcpConfigSchema.safeParse({ security: { max_files: 0 } }).success).toBe(true);
+    expect(TraceMcpConfigSchema.safeParse({ security: { max_files: -1 } }).success).toBe(false);
+    expect(TraceMcpConfigSchema.safeParse({ security: { max_total_bytes: -1 } }).success).toBe(
       false,
     );
     expect(TraceMcpConfigSchema.safeParse({ security: { max_total_bytes: 'big' } }).success).toBe(

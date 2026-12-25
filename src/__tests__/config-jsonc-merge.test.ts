@@ -145,3 +145,93 @@ describe('saveGlobalSettingsJsonc — deep-merge + comment-safe write (#221)', (
     expect(result.ai).toEqual({ provider: 'openai', model: 'gpt-4' });
   });
 });
+
+describe('updateProjectSecurityJsonc', () => {
+  it('merges security keys and preserves sibling section/security fields', () => {
+    fs.mkdirSync(path.dirname(GLOBAL_CONFIG_PATH), { recursive: true });
+    fs.writeFileSync(
+      GLOBAL_CONFIG_PATH,
+      `{
+  // keep global comment
+  "projects": {
+    "/p": {
+      "root": ".",
+      "include": ["src/**"],
+      "security": { "max_files": 10, "max_file_size_bytes": 1024 }
+    }
+  }
+}
+`,
+      'utf-8',
+    );
+
+    configJsonc.updateProjectSecurityJsonc('/p', {
+      max_files: 100_000,
+      max_total_bytes: 8_589_934_592,
+    });
+
+    const text = fs.readFileSync(GLOBAL_CONFIG_PATH, 'utf-8');
+    expect(text).toContain('// keep global comment');
+    const section = parse(text).projects['/p'];
+    expect(section.include).toEqual(['src/**']);
+    expect(section.security).toEqual({
+      max_files: 100_000,
+      max_total_bytes: 8_589_934_592,
+      max_file_size_bytes: 1024,
+    });
+  });
+});
+
+describe('updateLocalProjectSecurityJsonc', () => {
+  it('updates limit keys present in a local .trace.json but preserves other keys', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'trace-local-security-'));
+    try {
+      fs.writeFileSync(
+        path.join(root, '.trace.json'),
+        JSON.stringify({
+          include: ['src/**'],
+          security: { max_files: 1, max_file_size_bytes: 10 },
+        }),
+      );
+      const changed = configJsonc.updateLocalProjectSecurityJsonc(root, {
+        max_files: 100_000,
+        max_total_bytes: 8_589_934_592,
+      });
+      expect(changed).toBe(true);
+      const parsed = parse(fs.readFileSync(path.join(root, '.trace.json'), 'utf-8'));
+      expect(parsed.security).toEqual({ max_files: 100_000, max_file_size_bytes: 10 });
+      expect(parsed.include).toEqual(['src/**']);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('updates package.json trace-mcp security and is a no-op without a local override', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'trace-local-pkg-'));
+    const plain = fs.mkdtempSync(path.join(os.tmpdir(), 'trace-local-plain-'));
+    try {
+      fs.writeFileSync(
+        path.join(root, 'package.json'),
+        JSON.stringify({ name: 'x', 'trace-mcp': { security: { max_files: 2 } } }),
+      );
+      expect(
+        configJsonc.updateLocalProjectSecurityJsonc(root, {
+          max_files: 100_000,
+          max_total_bytes: 8_589_934_592,
+        }),
+      ).toBe(true);
+      const parsed = parse(fs.readFileSync(path.join(root, 'package.json'), 'utf-8'));
+      expect(parsed['trace-mcp'].security).toEqual({ max_files: 100_000 });
+
+      expect(
+        configJsonc.updateLocalProjectSecurityJsonc(plain, {
+          max_files: 100_000,
+          max_total_bytes: 8_589_934_592,
+        }),
+      ).toBe(false);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+      fs.rmSync(plain, { recursive: true, force: true });
+    }
+  });
+});

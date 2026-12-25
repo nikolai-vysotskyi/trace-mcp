@@ -16,11 +16,41 @@ use super::lock::acquire_named_lock;
 use super::paths::{atomic_write_string, ensure_global_dirs, read_to_string_if_exists, Paths};
 
 pub const DEFAULT_MAX_FILE_SIZE_BYTES: u64 = 1_048_576;
-pub const DEFAULT_MAX_FILES: usize = 10_000;
-/// Default total-byte preflight cap for one root (1 GiB), parallel to
-/// `security.max_files` and overridable per project.
-pub const DEFAULT_MAX_TOTAL_BYTES: u64 = 1024 * 1024 * 1024;
+/// Advisory default file-count threshold for one root. A root above this but
+/// under `HARD_MAX_FILES` indexes with a warning instead of being quarantined.
+/// Overridable with `security.max_files` (0 disables that check).
+pub const DEFAULT_MAX_FILES: usize = 100_000;
+/// Advisory default total-byte threshold for one root (8 GiB). Mirrors
+/// `DEFAULT_MAX_TOTAL_BYTES` in `src/shared/limits.ts`.
+pub const DEFAULT_MAX_TOTAL_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+/// Hard ceiling applied when `security.max_files` is not configured.
+pub const HARD_MAX_FILES: usize = 1_000_000;
+/// Hard ceiling applied when `security.max_total_bytes` is not configured.
+pub const HARD_MAX_TOTAL_BYTES: u64 = 64 * 1024 * 1024 * 1024;
 pub const DEFAULT_IDLE_TIMEOUT_MINUTES: i64 = 30;
+
+/// Next rung for the per-project "Raise limit and index" action (×10 files,
+/// floored at `DEFAULT_MAX_FILES`; `0` disables the check once past the cap).
+pub fn raised_file_limit(current: usize) -> usize {
+    if current == 0 {
+        return DEFAULT_MAX_FILES;
+    }
+    if current > 100_000_000 {
+        return 0;
+    }
+    current.saturating_mul(10).max(DEFAULT_MAX_FILES)
+}
+
+/// Byte counterpart of [`raised_file_limit`] (×8, floored at 8 GiB).
+pub fn raised_byte_limit(current: u64) -> u64 {
+    if current == 0 {
+        return DEFAULT_MAX_TOTAL_BYTES;
+    }
+    if current > 1024 * 1024 * 1024 * 1024 {
+        return 0;
+    }
+    current.saturating_mul(8).max(DEFAULT_MAX_TOTAL_BYTES)
+}
 
 /// Cosmiconfig search places for the `trace-mcp` module (in order).
 pub const SEARCH_PLACES: &[&str] = &[
@@ -99,8 +129,16 @@ pub struct Config {
     pub ignore_gitignore: bool,
     pub auto_register_mode: String,
     pub auto_register_exclude: Vec<String>,
+    /// Effective hard file cap (0 disables the check). Defaults to
+    /// `HARD_MAX_FILES`; an explicit `security.max_files` overrides it.
     pub security_max_files: usize,
+    /// Effective hard total-byte cap (0 disables the check). Defaults to
+    /// `HARD_MAX_TOTAL_BYTES`.
     pub security_max_total_bytes: u64,
+    /// True when `security.max_files` came from config (soft default off).
+    pub security_max_files_configured: bool,
+    /// True when `security.max_total_bytes` came from config.
+    pub security_max_total_bytes_configured: bool,
     pub security_max_file_size_bytes: u64,
     pub idle_timeout_minutes: i64,
     pub tools_preset: Option<String>,
@@ -123,8 +161,10 @@ impl Default for Config {
             ignore_gitignore: true,
             auto_register_mode: "always".to_string(),
             auto_register_exclude: Vec::new(),
-            security_max_files: DEFAULT_MAX_FILES,
-            security_max_total_bytes: DEFAULT_MAX_TOTAL_BYTES,
+            security_max_files: HARD_MAX_FILES,
+            security_max_total_bytes: HARD_MAX_TOTAL_BYTES,
+            security_max_files_configured: false,
+            security_max_total_bytes_configured: false,
             security_max_file_size_bytes: DEFAULT_MAX_FILE_SIZE_BYTES,
             idle_timeout_minutes: DEFAULT_IDLE_TIMEOUT_MINUTES,
             tools_preset: None,
@@ -137,6 +177,25 @@ impl Default for Config {
 }
 
 impl Config {
+    /// Advisory file-count warning threshold (0 = no warning because
+    /// `security.max_files` was set explicitly).
+    pub fn advisory_max_files(&self) -> usize {
+        if self.security_max_files_configured {
+            0
+        } else {
+            DEFAULT_MAX_FILES
+        }
+    }
+
+    /// Advisory total-byte warning threshold (0 = explicit override).
+    pub fn advisory_max_total_bytes(&self) -> u64 {
+        if self.security_max_total_bytes_configured {
+            0
+        } else {
+            DEFAULT_MAX_TOTAL_BYTES
+        }
+    }
+
     /// Directory names derived from `ignore.directories` + simple exclude
     /// patterns, appended to the walker's built-in ignored dirs.
     pub fn ignored_directory_names(&self) -> Vec<String> {
@@ -335,14 +394,15 @@ fn validate_raw_config(map: &Map<String, Value>) -> Result<(), Vec<String>> {
                 errors.push(err_type("security.max_file_size_bytes", "number", v));
             }
         }
-        if let Some(v) = security.get("max_files") {
-            if !v.is_number() {
-                errors.push(err_type("security.max_files", "number", v));
-            }
-        }
-        if let Some(v) = security.get("max_total_bytes") {
-            if !v.is_number() {
-                errors.push(err_type("security.max_total_bytes", "number", v));
+        for key in ["max_files", "max_total_bytes"] {
+            if let Some(v) = security.get(key) {
+                if !v.is_number() {
+                    errors.push(err_type(&format!("security.{key}"), "number", v));
+                } else if v.as_f64().is_some_and(|n| n < 0.0) {
+                    errors.push(format!(
+                        "security.{key}: Number must be greater than or equal to 0"
+                    ));
+                }
             }
         }
     }
@@ -612,13 +672,15 @@ pub fn load_config(paths: &Paths, search_from: Option<&Path>) -> Result<Config, 
             }
         }
         if let Some(v) = security.get("max_files").and_then(Value::as_i64) {
-            if v > 0 {
+            if v >= 0 {
                 config.security_max_files = v as usize;
+                config.security_max_files_configured = true;
             }
         }
         if let Some(v) = security.get("max_total_bytes").and_then(Value::as_i64) {
-            if v > 0 {
+            if v >= 0 {
                 config.security_max_total_bytes = v as u64;
+                config.security_max_total_bytes_configured = true;
             }
         }
     }
@@ -730,6 +792,53 @@ pub fn save_project_config(
         merged_section.insert(k.clone(), v.clone());
     }
     let updated = set_project_section(&text, &abs_root, &Value::Object(merged_section))?;
+    if updated != text {
+        atomic_write_string(&paths.global_config_path, &updated, Some(0o600))
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Merge `patch` keys into `projects[<root>].security`, preserving sibling
+/// security keys and section keys. Backs the per-project "Raise limit and
+/// index" action without clobbering user comments or other overrides.
+pub fn update_project_security(
+    paths: &Paths,
+    project_root: &str,
+    patch: &Map<String, Value>,
+) -> Result<(), String> {
+    ensure_global_dirs(paths).map_err(|e| e.to_string())?;
+    let _guard = acquire_named_lock(paths, "global-config", "config-write", 3000);
+    let text = read_global_config_text(paths)?;
+    let abs_root = trace_core::normalize_abs(Path::new(project_root))
+        .to_string_lossy()
+        .into_owned();
+
+    let mut section = Map::new();
+    let mut security = Map::new();
+    if let Ok(doc) = jsonc::parse_doc(&text) {
+        if let Some(props) = doc.root.as_object_props() {
+            if let Some(projects) = props.iter().find(|p| p.key == "projects") {
+                if let Some(entries) = projects.value.as_object_props() {
+                    if let Some(existing) = entries.iter().find(|p| p.key == abs_root) {
+                        if let Some(existing_map) = existing.value.to_value().as_object() {
+                            section = existing_map.clone();
+                            if let Some(existing_security) =
+                                section.get("security").and_then(Value::as_object)
+                            {
+                                security = existing_security.clone();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for (k, v) in patch {
+        security.insert(k.clone(), v.clone());
+    }
+    section.insert("security".to_string(), Value::Object(security));
+    let updated = set_project_section(&text, &abs_root, &Value::Object(section))?;
     if updated != text {
         atomic_write_string(&paths.global_config_path, &updated, Some(0o600))
             .map_err(|e| e.to_string())?;

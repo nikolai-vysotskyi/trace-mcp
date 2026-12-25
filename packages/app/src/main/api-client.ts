@@ -23,6 +23,7 @@ export interface ProjectInfo {
   root: string;
   status: string;
   error?: string;
+  warning?: string;
 }
 
 export interface ClientInfo {
@@ -111,6 +112,15 @@ export class DaemonClient {
   async reindexProject(root: string): Promise<{ status: string; project: string }> {
     return this.post<{ status: string; project: string }>(
       `/api/projects/reindex?project=${encodeURIComponent(root)}`,
+    );
+  }
+
+  // POST /api/projects/raise-limit?project=<root>
+  async raiseLimitProject(
+    root: string,
+  ): Promise<{ status: string; project: string; limits?: Record<string, number> }> {
+    return this.post<{ status: string; project: string; limits?: Record<string, number> }>(
+      `/api/projects/raise-limit?project=${encodeURIComponent(root)}`,
     );
   }
 

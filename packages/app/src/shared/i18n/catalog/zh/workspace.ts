@@ -93,6 +93,7 @@ export const workspace = {
 
   openProject: '打开 {{name}}',
   reindexProject: '重新索引 {{name}}',
+  raiseLimitAndIndex: '提高上限并索引',
   removeProjectFrom: '把 {{name}} 移出仪表板',
   reindex: '重新索引',
   copyPath: '复制路径',

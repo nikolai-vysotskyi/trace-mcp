@@ -92,10 +92,19 @@ pub const DEFAULT_IGNORED_DIRS: &[&str] = &[
 /// Default maximum indexed file size (2 MiB).
 pub const DEFAULT_MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 
-/// Default total bytes of indexable source files accepted for one root before
-/// the daemon quarantines it. Guards against roots that stay under the file
-/// count cap yet hold enough text to exhaust the heap while indexing.
-pub const DEFAULT_MAX_TOTAL_BYTES: u64 = 1024 * 1024 * 1024;
+/// Advisory default file threshold per root: a root above this but below the
+/// hard ceiling indexes with a warning instead of being quarantined.
+pub const DEFAULT_MAX_FILES: usize = 100_000;
+
+/// Advisory default total-byte threshold per root (8 GiB), mirroring
+/// `src/shared/limits.ts` and `trace-config::config`.
+pub const DEFAULT_MAX_TOTAL_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+
+/// Hard ceiling when `security.max_files` is not configured.
+pub const HARD_MAX_FILES: usize = 1_000_000;
+
+/// Hard ceiling when `security.max_total_bytes` is not configured (64 GiB).
+pub const HARD_MAX_TOTAL_BYTES: u64 = 64 * 1024 * 1024 * 1024;
 
 /// Root-level limits checked before a daemon starts indexing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,11 +116,67 @@ pub struct RepoLimits {
     pub max_total_bytes: u64,
 }
 
+impl RepoLimits {
+    /// No limits (used for advisory-only variants and tests).
+    pub const fn none() -> Self {
+        Self {
+            max_files: 0,
+            max_total_bytes: 0,
+        }
+    }
+}
+
 impl Default for RepoLimits {
     fn default() -> Self {
         Self {
-            max_files: 10_000,
-            max_total_bytes: DEFAULT_MAX_TOTAL_BYTES,
+            max_files: HARD_MAX_FILES,
+            max_total_bytes: HARD_MAX_TOTAL_BYTES,
+        }
+    }
+}
+
+/// Effective hard caps plus advisory thresholds (0 = advisory disabled).
+/// An explicit `security.max_files` / `max_total_bytes` (including 0) sets the
+/// hard cap and disables that advisory; unset limits use the hard ceiling and
+/// warn above the default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RepoLimitPolicy {
+    pub limits: RepoLimits,
+    pub advisory: RepoLimits,
+}
+
+impl Default for RepoLimitPolicy {
+    fn default() -> Self {
+        Self {
+            limits: RepoLimits::default(),
+            advisory: RepoLimits {
+                max_files: DEFAULT_MAX_FILES,
+                max_total_bytes: DEFAULT_MAX_TOTAL_BYTES,
+            },
+        }
+    }
+}
+
+/// Non-fatal preflight notice: root above an advisory default but under the
+/// hard cap, so indexing proceeds with a warning.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LimitWarning {
+    pub kind: LimitKind,
+    pub found: u64,
+    pub limit: u64,
+}
+
+impl LimitWarning {
+    pub fn message(&self) -> String {
+        match self.kind {
+            LimitKind::Files => format!(
+                "repository has {} files, above the default security.max_files ({}); indexing continues under the hard ceiling. Set security.max_files for this project in config to tune the cap (0 disables it).",
+                self.found, self.limit
+            ),
+            LimitKind::TotalBytes => format!(
+                "repository has {} bytes of indexable files, above the default security.max_total_bytes ({}); indexing continues under the hard ceiling. Set security.max_total_bytes for this project in config to tune the cap (0 disables it).",
+                self.found, self.limit
+            ),
         }
     }
 }
@@ -138,12 +203,14 @@ impl LimitBreach {
     pub fn message(&self) -> String {
         match self.kind {
             LimitKind::Files => format!(
-                "file count exceeds security.max_files limit (at least {} found, limit {})",
+                "file count exceeds security.max_files limit (at least {} found, limit {}). Raise security.max_files for this project in config (or set it to 0 to disable the check) and reindex.",
                 self.found, self.limit
             ),
             LimitKind::TotalBytes => format!(
-                "repository size exceeds the total-bytes cap (at least {} bytes, limit {})",
-                self.found, self.limit
+                "repository size exceeds the total-bytes cap (at least {} bytes, limit {} = {:.1} GiB). Raise security.max_total_bytes for this project in config (or set it to 0 to disable the check) and reindex.",
+                self.found,
+                self.limit,
+                self.limit as f64 / (1024.0 * 1024.0 * 1024.0)
             ),
         }
     }
@@ -156,6 +223,9 @@ pub struct RepoLimitCheck {
     pub total_bytes: u64,
     pub oversized_files: u64,
     pub breach: Option<LimitBreach>,
+    /// Set when the completed walk exceeded an advisory default but not the
+    /// effective hard cap (indexing continues).
+    pub warning: Option<LimitWarning>,
     /// False when a directory/entry could not be inspected.
     pub complete: bool,
 }
@@ -462,6 +532,30 @@ pub fn check_repo_limits_with_filter_cancel(
     filter: Option<&PathFilter>,
     cancel: Option<&CancelToken>,
 ) -> Result<RepoLimitCheck> {
+    check_repo_limits_with_filter_policy_cancel(
+        root,
+        ignored_dirs,
+        max_file_bytes,
+        RepoLimitPolicy {
+            limits,
+            advisory: RepoLimits::none(),
+        },
+        filter,
+        cancel,
+    )
+}
+
+/// Like [`check_repo_limits_with_filter_cancel`], with an advisory policy:
+/// a completed walk above `policy.advisory` but under `policy.limits` fills
+/// `RepoLimitCheck::warning` instead of quarantining.
+pub fn check_repo_limits_with_filter_policy_cancel(
+    root: &Path,
+    ignored_dirs: &[String],
+    max_file_bytes: u64,
+    policy: RepoLimitPolicy,
+    filter: Option<&PathFilter>,
+    cancel: Option<&CancelToken>,
+) -> Result<RepoLimitCheck> {
     check_cancel(cancel, root)?;
     if !root.exists() {
         return Err(TraceError::NotFound(format!(
@@ -479,7 +573,7 @@ pub fn check_repo_limits_with_filter_cancel(
         root,
         ignored_dirs,
         max_file_bytes,
-        limits,
+        policy,
         filter,
         false,
         cancel,
@@ -490,12 +584,29 @@ pub fn check_repo_limits_with_filter_cancel(
             root,
             ignored_dirs,
             max_file_bytes,
-            limits,
+            policy,
             filter,
             true,
             cancel,
         )?;
         check = deep_check;
+    }
+    if check.breach.is_none() {
+        if policy.advisory.max_files > 0 && check.files > policy.advisory.max_files as u64 {
+            check.warning = Some(LimitWarning {
+                kind: LimitKind::Files,
+                found: check.files,
+                limit: policy.advisory.max_files as u64,
+            });
+        } else if policy.advisory.max_total_bytes > 0
+            && check.total_bytes > policy.advisory.max_total_bytes
+        {
+            check.warning = Some(LimitWarning {
+                kind: LimitKind::TotalBytes,
+                found: check.total_bytes,
+                limit: policy.advisory.max_total_bytes,
+            });
+        }
     }
     Ok(check)
 }
@@ -504,7 +615,7 @@ fn measure_pass(
     root: &Path,
     ignored_dirs: &[String],
     max_file_bytes: u64,
-    limits: RepoLimits,
+    policy: RepoLimitPolicy,
     filter: Option<&PathFilter>,
     include_deep: bool,
     cancel: Option<&CancelToken>,
@@ -520,7 +631,7 @@ fn measure_pass(
         "",
         ignored_dirs,
         max_file_bytes,
-        limits,
+        policy,
         filter,
         include_deep,
         cancel,
@@ -602,7 +713,7 @@ fn measure_dir(
     rel_dir: &str,
     ignored_dirs: &[String],
     max_file_bytes: u64,
-    limits: RepoLimits,
+    policy: RepoLimitPolicy,
     filter: Option<&PathFilter>,
     include_deep: bool,
     cancel: Option<&CancelToken>,
@@ -666,7 +777,7 @@ fn measure_dir(
                 &rel,
                 ignored_dirs,
                 max_file_bytes,
-                limits,
+                policy,
                 filter,
                 include_deep,
                 cancel,
@@ -695,12 +806,12 @@ fn measure_dir(
             }
         };
         check.files = check.files.saturating_add(1);
-        if limits.max_files > 0 && check.files > limits.max_files as u64 {
+        if policy.limits.max_files > 0 && check.files > policy.limits.max_files as u64 {
             record_limit(
                 check,
                 LimitKind::Files,
                 check.files,
-                limits.max_files as u64,
+                policy.limits.max_files as u64,
             );
             break;
         }
@@ -709,12 +820,12 @@ fn measure_dir(
             continue;
         }
         check.total_bytes = check.total_bytes.saturating_add(metadata.len());
-        if limits.max_total_bytes > 0 && check.total_bytes > limits.max_total_bytes {
+        if policy.limits.max_total_bytes > 0 && check.total_bytes > policy.limits.max_total_bytes {
             record_limit(
                 check,
                 LimitKind::TotalBytes,
                 check.total_bytes,
-                limits.max_total_bytes,
+                policy.limits.max_total_bytes,
             );
             break;
         }
@@ -865,5 +976,64 @@ mod tests {
         assert_eq!(breach.found, 3);
         assert_eq!(breach.limit, 2);
         assert!(breach.message().contains("total-bytes"));
+    }
+
+    #[test]
+    fn check_repo_limits_reports_advisory_warning_under_hard_ceiling() {
+        let tmp = trace_testkit::TempDir::new("walk-limit-warning");
+        let root = tmp.path();
+        fs::create_dir_all(root.join("src")).unwrap();
+        for i in 0..5 {
+            fs::write(root.join("src").join(format!("f{i}.ts")), "x").unwrap();
+        }
+        let ignored: Vec<String> = DEFAULT_IGNORED_DIRS.iter().map(|s| s.to_string()).collect();
+
+        let check = check_repo_limits_with_filter_policy_cancel(
+            root,
+            &ignored,
+            DEFAULT_MAX_FILE_BYTES,
+            RepoLimitPolicy {
+                limits: RepoLimits {
+                    max_files: 100,
+                    max_total_bytes: 0,
+                },
+                advisory: RepoLimits {
+                    max_files: 2,
+                    max_total_bytes: 0,
+                },
+            },
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(check.breach.is_none());
+        assert_eq!(check.files, 5);
+        let warning = check.warning.expect("advisory warning");
+        assert_eq!(warning.kind, LimitKind::Files);
+        assert_eq!(warning.found, 5);
+        assert_eq!(warning.limit, 2);
+        assert!(warning.message().contains("hard ceiling"));
+
+        // A root within the advisory threshold carries no warning.
+        let within = check_repo_limits_with_filter_policy_cancel(
+            root,
+            &ignored,
+            DEFAULT_MAX_FILE_BYTES,
+            RepoLimitPolicy {
+                limits: RepoLimits {
+                    max_files: 100,
+                    max_total_bytes: 0,
+                },
+                advisory: RepoLimits {
+                    max_files: 10,
+                    max_total_bytes: 0,
+                },
+            },
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(within.breach.is_none());
+        assert!(within.warning.is_none());
     }
 }

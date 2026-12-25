@@ -119,6 +119,7 @@ export interface UseWorkspaceProjectsResult {
   addProject(root: string): Promise<void>;
   removeProject(root: string): Promise<void>;
   reindexProject(root: string): Promise<void>;
+  raiseLimitProject(root: string): Promise<void>;
   reindexMany(roots: string[]): Promise<void>;
   removeMany(roots: string[]): Promise<void>;
   refresh(): Promise<void>;
@@ -468,6 +469,7 @@ export function useWorkspaceProjects(): UseWorkspaceProjectsResult {
     addProject,
     removeProject: daemon.removeProject,
     reindexProject: daemon.reindexProject,
+    raiseLimitProject: daemon.raiseLimitProject,
     reindexMany,
     removeMany,
     refresh,
