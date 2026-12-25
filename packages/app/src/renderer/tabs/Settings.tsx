@@ -132,7 +132,9 @@ const SECTION_GROUPS: { title: string; keys: string[] }[] = [
 
 /* ═══ Layout primitives ═══════════════════════════════════════════════
    The same three shapes the other migrated surfaces use: a captioned Section,
-   an opaque Card with hairline separators, and 36px rows. */
+   an opaque Card with hairline separators, and 36px detail rows. The landing
+   list uses taller 60px destination rows so its titles and descriptions can
+   breathe. */
 
 function Section({ title, children }: { title?: string; children: React.ReactNode }) {
   return (
@@ -884,6 +886,21 @@ function SectionList({
 }) {
   const sectionMap = new Map(sections.map((s) => [s.key, s]));
 
+  /* Rows on the Settings landing screen are destinations, not data rows:
+     title 15px, a readable 13px description that wraps instead of clipping,
+     and a right-hand cluster where both the status pill and the chevron share
+     the same right edge. */
+  const rowClassName =
+    'group flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-[var(--fill-quaternary)] focus-visible:bg-[var(--fill-quaternary)]';
+  const rowStyle = (isLast: boolean): React.CSSProperties => ({
+    minHeight: 60,
+    border: 'none',
+    borderBottom: rowBorder(isLast),
+    cursor: 'default',
+  });
+  const titleClassName = 'text-[15px] leading-5 font-medium';
+  const descriptionClassName = 'text-[13px] leading-[18px]';
+
   const renderRow = (section: SectionDef, isLast: boolean) => {
     const data = sd(config, section);
     const modified = countModifiedFields(section, data);
@@ -894,43 +911,38 @@ function SectionList({
         type="button"
         key={section.key}
         onClick={() => onOpen(section.key)}
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 8,
-          width: '100%',
-          minHeight: 36,
-          padding: '0 12px',
-          background: 'none',
-          border: 'none',
-          borderBottom: rowBorder(isLast),
-          cursor: 'default',
-          textAlign: 'left',
-        }}
+        className={rowClassName}
+        style={rowStyle(isLast)}
       >
-        <span className="flex-1 min-w-0 flex flex-col gap-0.5">
-          <span className="text-[13px] leading-4" style={{ color: 'var(--label)' }}>
+        <span className="flex min-w-0 flex-1 flex-col gap-1">
+          <span className={titleClassName} style={{ color: 'var(--label)' }}>
             {t(section.label)}
           </span>
           {section.description && (
-            <span
-              className="text-[11px] leading-[13px] truncate"
-              style={{ color: 'var(--label-secondary)' }}
-            >
+            <span className={descriptionClassName} style={{ color: 'var(--label-secondary)' }}>
               {t(section.description)}
             </span>
           )}
         </span>
-        {errors > 0 ? (
-          <Badge tone="red">{t('settings:issues', { count: errors })}</Badge>
-        ) : modified > 0 ? (
-          /* The blue dot this replaces was a colour with no legend anywhere in
-             the app. The word says what the colour meant. */
-          <span className="text-[11px] leading-[13px]" style={{ color: 'var(--label-secondary)' }}>
-            {t('settings:modified')}
-          </span>
-        ) : null}
-        <ChevronRight />
+        <span className="flex shrink-0 items-center justify-end gap-2 self-center">
+          {errors > 0 ? (
+            <Badge tone="red">{t('settings:issues', { count: errors })}</Badge>
+          ) : modified > 0 ? (
+            /* The blue dot this replaces was a colour with no legend anywhere
+               in the app. A quiet capsule names the state and keeps it aligned
+               with the chevron instead of floating mid-row. */
+            <span
+              className="rounded-full px-2 py-0.5 text-[11px] leading-[15px] font-medium"
+              style={{
+                color: 'var(--label-secondary)',
+                background: 'var(--fill-quaternary)',
+              }}
+            >
+              {t('settings:modified')}
+            </span>
+          ) : null}
+          <ChevronRight />
+        </span>
       </button>
     );
   };
@@ -954,49 +966,58 @@ function SectionList({
   }
 
   return (
-    <>
+    <div className="flex flex-col gap-8">
       {visibleGroups.map((group) => (
-        <Section key={group.title} title={t(group.title)}>
+        <section key={group.title} className="flex flex-col gap-2">
+          <h3
+            className="px-1 min-h-5 flex items-center text-[12px] leading-4 font-semibold"
+            style={{ color: 'var(--label-secondary)' }}
+          >
+            {t(group.title)}
+          </h3>
           <Card>{group.sections.map((s, i) => renderRow(s, i === group.sections.length - 1))}</Card>
-        </Section>
+        </section>
       ))}
 
       {showProjects && (
-        <Section title={t('settings:group.advanced')}>
+        <section className="flex flex-col gap-2">
+          <h3
+            className="px-1 min-h-5 flex items-center text-[12px] leading-4 font-semibold"
+            style={{ color: 'var(--label-secondary)' }}
+          >
+            {t('settings:group.advanced')}
+          </h3>
           <Card>
             <button
               type="button"
               onClick={onOpenProjects}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 8,
-                width: '100%',
-                minHeight: 36,
-                padding: '0 12px',
-                background: 'none',
-                border: 'none',
-                cursor: 'default',
-                textAlign: 'left',
-              }}
+              className={rowClassName}
+              style={rowStyle(true)}
             >
-              <span className="flex-1 text-[13px] leading-4" style={{ color: 'var(--label)' }}>
-                {t('settings:projects.title')}
-              </span>
-              {projectOverrides > 0 && (
-                <span
-                  className="text-[11px] leading-[13px] tabular-nums"
-                  style={{ color: 'var(--label-secondary)' }}
-                >
-                  {projectOverrides}
+              <span className="flex min-w-0 flex-1 flex-col gap-1">
+                <span className={titleClassName} style={{ color: 'var(--label)' }}>
+                  {t('settings:projects.title')}
                 </span>
-              )}
-              <ChevronRight />
+              </span>
+              <span className="flex shrink-0 items-center justify-end gap-2 self-center">
+                {projectOverrides > 0 && (
+                  <span
+                    className="rounded-full px-2 py-0.5 text-[11px] leading-[15px] font-medium tabular-nums"
+                    style={{
+                      color: 'var(--label-secondary)',
+                      background: 'var(--fill-quaternary)',
+                    }}
+                  >
+                    {projectOverrides}
+                  </span>
+                )}
+                <ChevronRight />
+              </span>
             </button>
           </Card>
-        </Section>
+        </section>
       )}
-    </>
+    </div>
   );
 }
 
