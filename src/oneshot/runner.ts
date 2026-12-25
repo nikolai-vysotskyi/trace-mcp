@@ -21,12 +21,15 @@ import type { TaskPack, VerifyPatchResult } from '../tools/verification/types.js
 import { verifyPatch } from '../tools/verification/verify-patch.js';
 import {
   OneshotModelError,
-  checkOneshotOutboundConsent,
+  ensureOneshotOutboundConsent,
   errorMessage,
+  isOpencodeBaseUrl,
   requestChatCompletion,
   resolveOneshotSessionId,
+  type ChatCompletionResponse,
   type OneshotChatMessage,
 } from './client.js';
+import { discoverOpencodeApiKey } from './credentials.js';
 import { findTruncatedFileRewrites, parsePatchResponse } from './parse.js';
 import {
   ONESHOT_ANSWER_SYSTEM_PROMPT,
@@ -87,6 +90,7 @@ interface CredentialsFailure {
 function resolveApiKey(
   opts: RunOneshotOptions,
   env: NodeJS.ProcessEnv,
+  baseUrl: string,
 ): ResolvedCredentials | CredentialsFailure {
   const explicit = typeof opts.apiKeyEnv === 'string' ? opts.apiKeyEnv.trim() : '';
   if (explicit) {
@@ -103,6 +107,12 @@ function resolveApiKey(
     const value = env[name];
     if (typeof value === 'string' && value.trim().length > 0) {
       return { ok: true, apiKey: value.trim(), envName: name };
+    }
+  }
+  if (opts.noAutoKey !== true && isOpencodeBaseUrl(baseUrl)) {
+    const discovered = discoverOpencodeApiKey(env);
+    if (discovered) {
+      return { ok: true, apiKey: discovered, envName: 'opencode-credential' };
     }
   }
   return {
@@ -311,20 +321,14 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
     );
   }
 
-  const credentials = resolveApiKey(opts, env);
-  if (!credentials.ok) {
-    return buildResult(startedAt, state, false, credentials.error);
-  }
   const modelConfig = resolveModelConfig(opts, env);
   if (!modelConfig.ok) {
     return buildResult(startedAt, state, false, modelConfig.error);
   }
 
-  // Fail before opening/building the pack (no side effects) when a non-local
-  // endpoint has not been granted outbound-LLM consent.
-  const consent = checkOneshotOutboundConsent(modelConfig.config.baseUrl, env);
-  if (!consent.ok) {
-    return buildResult(startedAt, state, false, consent.error);
+  const credentials = resolveApiKey(opts, env, modelConfig.config.baseUrl);
+  if (!credentials.ok) {
+    return buildResult(startedAt, state, false, credentials.error);
   }
 
   const project = await openIndexedProject(opts.root ?? process.cwd());
@@ -369,10 +373,25 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
 
     const sessionId = resolveOneshotSessionId(opts.sessionId, env);
 
+    // Auto-consent only after this invocation has passed project/pack
+    // validation, right before the first model call. A remote endpoint with
+    // no prior consent gets a persisted grant (unless --no-consent-persist);
+    // locally failing runs never write consent or emit a notice. The shared
+    // explicit gate still applies before any HTTP unless auto-approved here.
+    const consent = await ensureOneshotOutboundConsent(modelConfig.config.baseUrl, {
+      env,
+      persist: opts.noConsentPersist !== true,
+      onNotice: opts.onConsentNotice,
+    });
+
+    const TRUNCATED_RESPONSE_ERROR =
+      'model response was truncated (finish_reason: length); ' +
+      'increase the output limit or shorten the task';
+
     const callModel = async (
       systemContent: string,
       userContent: string,
-    ): Promise<{ content: string }> => {
+    ): Promise<ChatCompletionResponse> => {
       state.modelCalls += 1;
       const messages: [OneshotChatMessage, OneshotChatMessage] = [
         { role: 'system', content: systemContent },
@@ -387,9 +406,10 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
         timeoutMs: modelConfig.config.timeoutMs,
         sessionId,
         env,
+        consentResolved: consent.autoApproved,
       });
       accumulateUsage(state.tokens, response.usage);
-      return { content: response.content };
+      return response;
     };
 
     // Existing pack entries whose content was clipped: the model never saw the
@@ -420,8 +440,11 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
       try {
         const response = await callModel(
           ONESHOT_ANSWER_SYSTEM_PROMPT,
-          buildUserMessage({ task, pack }),
+          buildUserMessage({ task, pack, answer: true }),
         );
+        if (response.truncated) {
+          return buildResult(startedAt, state, false, TRUNCATED_RESPONSE_ERROR);
+        }
         if (response.content.trim().length === 0) {
           return buildResult(startedAt, state, false, 'model returned an empty answer', '');
         }
@@ -444,6 +467,11 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
       const deadline = Date.now() + modelConfig.config.timeoutMs;
       const reply = await callModel(ONESHOT_SYSTEM_PROMPT, userContent);
       if (Date.now() > deadline) throw timeoutError();
+      if (reply.truncated) {
+        // Truncated output is not malformed JSON: report it clearly instead of
+        // spending a repair call that would be truncated the same way.
+        throw new OneshotModelError(TRUNCATED_RESPONSE_ERROR);
+      }
       const parsed = validateResponse(reply.content);
       if (Date.now() > deadline) throw timeoutError();
       return parsed;
@@ -510,7 +538,10 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
 
       if (verifyResult.exhausted === true || verifyResult.next === 'exhausted') break;
       if (state.attempts >= maxAttempts) break;
-      feedback = compactVerifyFeedback(verifyResult);
+      feedback = compactVerifyFeedback(verifyResult, {
+        attempt: state.attempts,
+        maxAttempts,
+      });
     }
 
     return buildResult(startedAt, state, false, finalError);
