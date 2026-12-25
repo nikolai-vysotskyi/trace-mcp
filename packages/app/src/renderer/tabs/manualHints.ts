@@ -21,7 +21,16 @@ export const MANUAL_MCP_KEY = 'trace';
 /** Fallback command token when the shim path is not known (no IPC in dev browsers). */
 export const MANUAL_FALLBACK_COMMAND = 'trace';
 
-export type ManualClientName = 'jetbrains-ai' | 'warp';
+/** Every client the desktop app offers manual setup steps for. Mirrors the
+ *  registry's `manual: true` entries; the type keeps the switch exhaustive. */
+export type ManualClientName =
+  | 'jetbrains-ai'
+  | 'warp'
+  | 'trae'
+  | 'aider'
+  | 'openhands'
+  | 'gemini-cli'
+  | 'docker-agent';
 
 function commandOf(shimPath: string | null | undefined): string {
   const cmd = shimPath?.trim();
@@ -30,7 +39,7 @@ function commandOf(shimPath: string | null | undefined): string {
 
 /**
  * The `command` + `args` entry the automatic setup would write for this
- * client, as a paste-ready JSON snippet (Warp).
+ * client, as a paste-ready JSON snippet (Warp, Gemini CLI's settings file).
  */
 export function buildWarpSnippet(shimPath: string | null | undefined): string {
   return JSON.stringify({
@@ -40,16 +49,41 @@ export function buildWarpSnippet(shimPath: string | null | undefined): string {
   });
 }
 
+/** Docker Agent's agent YAML `mcps:` block, paste-ready. */
+export function buildDockerAgentSnippet(shimPath: string | null | undefined): string {
+  return `mcps:\n  ${MANUAL_MCP_KEY}:\n    command: ${commandOf(shimPath)}\n    args:\n      - serve`;
+}
+
 /** The full one-line hint shown under the row once expanded. */
 export function buildManualHint(
   name: ManualClientName,
   shimPath: string | null | undefined,
 ): string {
   const command = commandOf(shimPath);
-  if (name === 'jetbrains-ai') {
-    return `Settings → Tools → AI Assistant → MCP → Add → Command: ${command}, Args: serve`;
+  switch (name) {
+    case 'jetbrains-ai':
+      return `Settings → Tools → AI Assistant → MCP → Add → Command: ${command}, Args: serve`;
+    case 'warp':
+      return `Settings → Agents → MCP servers → + Add → paste ${buildWarpSnippet(shimPath)}`;
+    case 'trae':
+      return `Settings → MCP → + Add → Command: ${command}, Args: serve (or use project .trae/mcp.json)`;
+    case 'aider':
+      return `No native MCP config — point your MCP bridge at: ${command} serve`;
+    case 'openhands':
+      return `Settings → MCP Servers → Add stdio server → Command: ${command}, Args: serve`;
+    case 'gemini-cli':
+      return `Deprecated in favour of Antigravity — if still used, add to ~/.gemini/settings.json: ${buildWarpSnippet(shimPath)}`;
+    case 'docker-agent':
+      return `Add to your Docker Agent YAML under mcps: ${MANUAL_MCP_KEY} → command: ${command}, args: [serve]`;
   }
-  return `Settings → Agents → MCP servers → + Add → paste ${buildWarpSnippet(shimPath)}`;
+}
+
+/**
+ * Whether the row's Copy button puts a config snippet (not a bare command) on
+ * the clipboard — drives the button's label.
+ */
+export function manualCopyIsSnippet(name: ManualClientName): boolean {
+  return name === 'warp' || name === 'gemini-cli' || name === 'docker-agent';
 }
 
 /**
@@ -60,6 +94,16 @@ export function buildManualCopyText(
   name: ManualClientName,
   shimPath: string | null | undefined,
 ): string {
-  if (name === 'jetbrains-ai') return commandOf(shimPath);
-  return buildWarpSnippet(shimPath);
+  switch (name) {
+    case 'jetbrains-ai':
+    case 'trae':
+    case 'aider':
+    case 'openhands':
+      return commandOf(shimPath);
+    case 'warp':
+    case 'gemini-cli':
+      return buildWarpSnippet(shimPath);
+    case 'docker-agent':
+      return buildDockerAgentSnippet(shimPath);
+  }
 }

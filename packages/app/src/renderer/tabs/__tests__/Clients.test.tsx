@@ -111,9 +111,10 @@ it('has no prominent (accent-filled) control anywhere', async () => {
    affordance. It is a button that discloses the actual steps. */
 it('offers manual clients a real button that discloses the steps', async () => {
   render(<Clients />);
-  // JetBrains AI Assistant and Warp, in declaration order.
+  // JetBrains AI Assistant and Warp are the first two manual rows; the
+  // registry adds Trae, Aider, OpenHands, Gemini CLI and Docker Agent.
   const buttons = await screen.findAllByRole('button', { name: 'Set up manually…' });
-  expect(buttons).toHaveLength(2);
+  expect(buttons).toHaveLength(7);
   const btn = buttons[1];
   expect(btn.getAttribute('aria-expanded')).toBe('false');
   expect(screen.queryByText(/Settings → Agents/)).toBeNull();
@@ -532,10 +533,11 @@ it('says nothing about restart for a hot-reload client', async () => {
   expect(screen.queryByText(/to apply the update/)).toBeNull();
 });
 
-/* The to-verify half of the matrix (cline, kilocode, antigravity,
-   minimax-code, zed, kimi, opencode, hermes) had no rows at all — a hint for
-   them had nowhere to land. All twenty-one clients render; only the two
-   manual ones skip Connect. */
+/* Every registry client renders. The original 21 plus the 2026 expansion
+   (Qwen Code, Copilot CLI, Kiro, Auggie, Devin, OMP, Pi, Command Code, Roo
+   Code, Amazon Q, MiMo Code, Grok CLI, Mistral Vibe, Goose, Crush, Muse Code,
+   Trae, Aider, OpenHands, Gemini CLI, Docker Agent); the seven manual-only
+   clients skip Connect. */
 it('renders every known client row', async () => {
   api().getMcpClientStatuses.mockResolvedValue({ ok: true, statuses: [] });
   render(<Clients />);
@@ -550,10 +552,18 @@ it('renders every known client row', async () => {
     'OpenCode',
     'Hermes Agent',
     'Orchestrator',
+    'Qwen Code',
+    'GitHub Copilot CLI',
+    'Kiro',
+    'Grok CLI',
+    'Goose',
+    'Crush',
+    'Muse Code',
+    'Docker Agent',
   ]) {
     expect(await screen.findByText(label)).toBeTruthy();
   }
-  expect(screen.getAllByRole('button', { name: 'Connect' })).toHaveLength(19);
+  expect(screen.getAllByRole('button', { name: 'Connect' })).toHaveLength(35);
 });
 
 // ── Client search ─────────────────────────────────────────────────────────
