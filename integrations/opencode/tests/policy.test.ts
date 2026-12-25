@@ -512,4 +512,22 @@ describe('isExploratoryShell', () => {
       assert.equal(isExploratoryShell(cmd), false, cmd);
     }
   });
+
+  it('allows safe runner output piped through read filters', () => {
+    for (const cmd of [
+      'npx vitest run src/app.test.ts 2>&1 | tail -30',
+      'npm test 2>&1 | tail -20',
+      'pnpm vitest run src/a.test.ts | head -40',
+      'node script.js | grep foo',
+    ]) {
+      assert.equal(isExploratoryShell(cmd), false, `${cmd} (isExploratoryShell)`);
+      assert.equal(classifyBash(cmd).violation, null, `${cmd} (classifyBash)`);
+    }
+    // Reads of source piped to filters are still exploration.
+    assert.equal(isExploratoryShell('cat src/app.ts | head -20'), true);
+    assert.equal(classifyBash('cat src/app.ts | head -20').violation, 'grep-cat');
+    // A read chained after a safe runner is still exploration.
+    assert.equal(isExploratoryShell('npm test && cat src/app.ts'), true);
+    assert.equal(classifyBash('npm test && cat src/app.ts').violation, 'grep-cat');
+  });
 });

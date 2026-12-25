@@ -467,6 +467,60 @@ describe('guard: hard routing for edits and post-apply stop', () => {
     assert.equal(edit.action, 'deny');
   });
 
+  it('gates patch/apply_patch payloads and extracts their target paths', () => {
+    const { guard, trace } = makeGuard();
+    const applyPatch = guard.beforeTool('s1', 'apply_patch', {
+      input: '*** Begin Patch\n*** Update File: src/app.ts\n@@\n-a\n+b\n*** End Patch',
+    });
+    assert.equal(applyPatch.action, 'deny');
+    assert.equal(applyPatch.category, 'edit');
+    assert.match(applyPatch.message ?? '', /src\/app\.ts/);
+
+    const patchText = guard.beforeTool('s1', 'patch', {
+      patchText: '--- a/src/app.ts\n+++ b/src/app.ts\n@@\n-a\n+b\n',
+    });
+    assert.equal(patchText.action, 'deny');
+    assert.equal(patchText.category, 'edit');
+
+    // Unparseable patch payloads are gated rather than silently allowed.
+    const opaque = guard.beforeTool('s1', 'patch', { unknown: 'payload' });
+    assert.equal(opaque.action, 'deny');
+    assert.equal(opaque.category, 'edit');
+    assert.match(opaque.message ?? '', /source patch/);
+
+    // Non-code patch payloads stay allowed.
+    const readme = guard.beforeTool('s1', 'apply_patch', {
+      input: '*** Begin Patch\n*** Update File: README.md\n@@\n-a\n+b\n*** End Patch',
+    });
+    assert.equal(readme.action, 'allow');
+
+    // After a pack the same patch is still routed to verify_patch.
+    trace('get_task_context', { task: 'add a helper', mode: 'pack' });
+    const afterPack = guard.beforeTool('s1', 'apply_patch', {
+      input: '*** Begin Patch\n*** Update File: src/app.ts\n@@\n-a\n+b\n*** End Patch',
+    });
+    assert.equal(afterPack.action, 'deny');
+    assert.equal(afterPack.category, 'edit');
+  });
+
+  it('auto-degrade also passes exploratory shell commands (trace tooling unavailable)', () => {
+    const { guard } = makeGuard({ navigationMin: 1, autoDegradeDenies: 2 });
+    const cmd = { command: 'cat src/app.ts' };
+    assert.equal(guard.beforeTool('s1', 'bash', cmd).action, 'deny');
+    assert.equal(guard.beforeTool('s1', 'bash', cmd).action, 'deny');
+    const degraded = guard.beforeTool('s1', 'bash', cmd);
+    assert.equal(degraded.action, 'allow');
+    assert.equal(degraded.category, 'auto-degrade');
+    // Subsequent exploratory shell calls stay allowed through the window.
+    const after = guard.beforeTool('s1', 'bash', { command: 'grep -rn foo src/' });
+    assert.equal(after.action, 'allow');
+    assert.equal(after.category, 'auto-degrade');
+    // .env protection still blocks during auto-degrade.
+    const env = guard.beforeTool('s1', 'bash', { command: 'cat .env' });
+    assert.equal(env.action, 'deny');
+    assert.equal(env.category, 'env');
+  });
+
   it('auto-degrades native code edits after repeated denials (trace tooling unavailable escape)', () => {
     const { guard, trace } = makeGuard({ autoDegradeDenies: 3 });
     trace('get_task_context', { task: 'add a helper', mode: 'pack' });

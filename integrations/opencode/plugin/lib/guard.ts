@@ -92,6 +92,9 @@ const NATIVE_MUTATION_TOOLS = new Set([
   'apply_patch',
 ]);
 
+/** Patch-style mutation tools whose targets may only exist inside a diff/text. */
+const PATCH_MUTATION_TOOLS = new Set(['patch', 'apply_patch', 'multiedit', 'multi-edit']);
+
 /** Tools blocked once verify_patch has applied: the task is done. */
 const POST_APPLY_BLOCKED_TOOLS = new Set([
   ...NATIVE_NAVIGATION_TOOLS,
@@ -254,21 +257,86 @@ function argString(args: Record<string, unknown>, ...keys: string[]): string | u
   return undefined;
 }
 
+/** File paths named in a unified diff, OpenCode patchText or apply_patch payload. */
+function pathsFromPatchText(text: string): string[] {
+  const out: string[] = [];
+  const add = (raw: string | undefined) => {
+    if (!raw) return;
+    const p = raw
+      .trim()
+      .replace(/^["']|["']$/g, '')
+      .replace(/^[ab]\//, '')
+      .split('\t')[0]
+      .trim();
+    if (!p || p === '/dev/null') return;
+    out.push(p);
+  };
+  for (const line of String(text ?? '').split(/\r?\n/)) {
+    const applyPatch = /^\*\*\* (?:Update|Add|Delete) File:\s*(.+)$/.exec(line);
+    if (applyPatch) {
+      add(applyPatch[1]);
+      continue;
+    }
+    const unified = /^(?:\+\+\+|---)\s+(.+)$/.exec(line);
+    if (unified) {
+      add(unified[1]);
+      continue;
+    }
+    const gitDiff = /^diff --git a\/.+ b\/(.+)$/.exec(line);
+    if (gitDiff) {
+      add(gitDiff[1]);
+      continue;
+    }
+  }
+  return [...new Set(out)];
+}
+
 /** File paths touched by a native write/edit/multiedit/patch call. */
 function mutationPaths(args: Record<string, unknown>): string[] {
   const out: string[] = [];
   const add = (v: unknown) => {
     if (typeof v === 'string' && v.trim()) out.push(v);
   };
+  const addText = (v: unknown) => {
+    if (typeof v === 'string' && v.trim()) {
+      for (const p of pathsFromPatchText(v)) out.push(p);
+    }
+  };
   add(argString(args, 'filePath', 'file_path', 'path', 'file'));
+  addText(argString(args, 'patchText', 'patch_text', 'diff', 'input', 'patch'));
+
+  const patch = args.patch;
+  if (patch && typeof patch === 'object' && !Array.isArray(patch)) {
+    const p = patch as Record<string, unknown>;
+    add(argString(p, 'filePath', 'file_path', 'path', 'file'));
+    addText(argString(p, 'patchText', 'patch_text', 'text', 'diff', 'input'));
+    const files = p.files;
+    if (Array.isArray(files)) {
+      for (const entry of files) add(entry);
+    } else if (files && typeof files === 'object') {
+      for (const key of Object.keys(files as Record<string, unknown>)) add(key);
+    }
+    const edits = p.edits;
+    if (Array.isArray(edits)) {
+      for (const entry of edits) {
+        if (entry && typeof entry === 'object') {
+          add(argString(entry as Record<string, unknown>, 'filePath', 'file_path', 'path', 'file'));
+        }
+      }
+    }
+  }
+
   for (const key of ['edits', 'files']) {
     const list = args[key];
     if (Array.isArray(list)) {
       for (const entry of list) {
         if (entry && typeof entry === 'object') {
           add(argString(entry as Record<string, unknown>, 'filePath', 'file_path', 'path', 'file'));
+          addText((entry as Record<string, unknown>).patchText);
         }
       }
+    } else if (list && typeof list === 'object' && key === 'files') {
+      for (const k of Object.keys(list as Record<string, unknown>)) add(k);
     }
   }
   if (Array.isArray(args.file_paths)) for (const p of args.file_paths) add(p);
@@ -569,7 +637,7 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
 
       // Native write/edit before the one-shot pack: require get_task_context,
       // and once a pack is active require verify_patch instead of file edits.
-      if (NATIVE_MUTATION_TOOLS.has(norm)) return handleMutation(s, t, safeArgs);
+      if (NATIVE_MUTATION_TOOLS.has(norm)) return handleMutation(s, t, safeArgs, norm);
 
       if (!NATIVE_NAVIGATION_TOOLS.has(norm)) return { action: 'allow' };
 
@@ -838,6 +906,9 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
         { force: true },
       );
     }
+    // Auto-degraded sessions (trace tooling unavailable) must also pass the
+    // exploratory-shell gate, not only the classified violations below.
+    if (inAutoDegrade(s, t)) return { action: 'allow', category: 'auto-degrade' };
 
     if (s.consultedAt === null && isExploratoryShell(command)) {
       return decide(
@@ -848,7 +919,6 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
       );
     }
     if (!c.violation) return { action: 'allow' };
-    if (inAutoDegrade(s, t)) return { action: 'allow', category: 'auto-degrade' };
 
     const streakArmed = noteNavigation(s, t);
     noteGuardedCall(s);
@@ -862,13 +932,17 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
     s: SessionInternal,
     t: number,
     args: Record<string, unknown>,
+    toolName: string,
   ): GuardDecision {
     const paths = mutationPaths(args);
     const gated = paths.filter(
       (p) => isCodeWritePath(p) && !isOutOfRepo(p, root) && !EXCLUDED_PATH_RE.test(p),
     );
-    if (gated.length === 0) return { action: 'allow' };
-    const rel = toProjectRelative(gated[0], root) || gated[0];
+    // Patch/apply_patch payloads we cannot parse must not slip through the
+    // write gate; an opaque patch is treated as a gated source mutation.
+    const opaquePatch = paths.length === 0 && PATCH_MUTATION_TOOLS.has(toolName);
+    if (gated.length === 0 && !opaquePatch) return { action: 'allow' };
+    const rel = gated.length > 0 ? toProjectRelative(gated[0], root) || gated[0] : 'source patch';
     if (inAutoDegrade(s, t)) return { action: 'allow', category: 'auto-degrade' };
 
     // Escape hatch: if verify_patch is unavailable or keeps failing, repeated
