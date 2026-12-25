@@ -90,6 +90,7 @@ export const settings = {
   'models.failed': 'मॉडल लाने में विफल',
   'models.httpError': '{{provider}}: {{status}}',
   'models.authError': '{{provider}}: {{status}} (API कुंजी जाँचें)',
+  'models.storedKey': 'संग्रहीत API कुंजी छिपी है — मॉडल लोड करने के लिए इसे फिर से दर्ज करें',
 
   'projects.title': 'प्रति-प्रोजेक्ट ओवरराइड',
   'projects.intro':

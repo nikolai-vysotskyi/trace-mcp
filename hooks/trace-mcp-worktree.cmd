@@ -91,11 +91,19 @@ REM Best-effort: ask the daemon to drop the worktree's branch index. The main
 REM repo's DB is untouched. 2s budget matches the POSIX hook.
 set "WT_PATH=!WPATH!"
 set "WT_PORT=!TRACE_MCP_DAEMON_PORT!"
+REM State home precedence matches src/global.ts (needed for the daemon token).
+set "TRACE_STATE_HOME=%TRACE_MCP_DATA_DIR%"
+if not defined TRACE_STATE_HOME set "TRACE_STATE_HOME=!TRACE_MCP_HOME!"
+if not defined TRACE_STATE_HOME set "TRACE_STATE_HOME=!TRACE_HOME!"
+if not defined TRACE_STATE_HOME set "TRACE_STATE_HOME=%USERPROFILE%\.trace"
+set "WT_TOKEN=!TRACE_STATE_HOME!\daemon-token"
 powershell -NoProfile -Command ^
   "$ErrorActionPreference='SilentlyContinue';" ^
   "$enc = [System.Uri]::EscapeDataString([string]$env:WT_PATH);" ^
   "$port = [string]$env:WT_PORT; if (-not $port) { $port = '3741' };" ^
-  "try { Invoke-WebRequest -UseBasicParsing -Method Delete -Uri ('http://127.0.0.1:' + $port + '/api/projects/worktree?project=' + $enc) -TimeoutSec 2 | Out-Null } catch {}"
+  "$token = ''; try { $token = (Get-Content -LiteralPath ([string]$env:WT_TOKEN) -Raw).Trim() } catch {};" ^
+  "$headers = @{}; if ($token) { $headers['X-Trace-Token'] = $token };" ^
+  "try { Invoke-WebRequest -UseBasicParsing -Method Delete -Uri ('http://127.0.0.1:' + $port + '/api/projects/worktree?project=' + $enc) -Headers $headers -TimeoutSec 2 | Out-Null } catch {}"
 goto :end
 
 :check_registry

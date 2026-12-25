@@ -643,6 +643,7 @@ program
       buildHealthPayload,
       buildJournalEvent,
       buildJournalSnapshot,
+      buildMcpAllowedHosts,
       buildMemoryReport,
       buildProjectFilesQuery,
       buildProjectNotFoundError,
@@ -1278,7 +1279,7 @@ program
       const sessionId = randomUUID();
       // Mirror the listener-level Host/Origin boundary in the MCP SDK
       // transport too: DNS rebinding protection requires exact Host strings,
-      // so enumerate the loopback forms for this daemon's actual bound port.
+      // so derive the allowed forms from the actual bind host and bound port.
       // Remote binds (--allow-remote) are deliberately opt-out of the loopback
       // list; the outer boundary still gates origins and mutations.
       const addr = httpServer.address();
@@ -1289,15 +1290,7 @@ program
           ? {}
           : {
               enableDnsRebindingProtection: true,
-              allowedHosts: [
-                `127.0.0.1:${transportPort}`,
-                `localhost:${transportPort}`,
-                `[::1]:${transportPort}`,
-                `[::ffff:127.0.0.1]:${transportPort}`,
-                '127.0.0.1',
-                'localhost',
-                '[::1]',
-              ],
+              allowedHosts: buildMcpAllowedHosts(opts.host, transportPort),
               allowedOrigins: [APP_RENDERER_ORIGIN],
             };
       const transport = stripRedundantSchemaKeyword(
@@ -1938,6 +1931,24 @@ program
             return;
           }
 
+          // The SDK requires exact Host strings, but hostnames are
+          // case-insensitive and the outer boundary accepts any casing.
+          // Lowercase it in both the parsed map and the raw header array the
+          // SDK's Node-to-Web Request conversion reads before the allow-list
+          // matches.
+          if (typeof req.headers.host === 'string') {
+            req.headers.host = req.headers.host.toLowerCase();
+          }
+          if (Array.isArray(req.rawHeaders)) {
+            for (let i = 0; i + 1 < req.rawHeaders.length; i += 2) {
+              if (
+                req.rawHeaders[i].toLowerCase() === 'host' &&
+                typeof req.rawHeaders[i + 1] === 'string'
+              ) {
+                req.rawHeaders[i + 1] = req.rawHeaders[i + 1].toLowerCase();
+              }
+            }
+          }
           await transport.handleRequest(req, res, parsedBody);
 
           // After handling initialize, store the transport by its new session ID

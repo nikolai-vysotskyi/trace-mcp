@@ -67,6 +67,7 @@ export {
 } from '../daemon/daemon-token.js';
 export {
   APP_RENDERER_ORIGIN,
+  buildMcpAllowedHosts,
   evaluateHttpBoundary,
   evaluatePreflight,
   isAllowedOrigin,

@@ -465,6 +465,32 @@ const OPENAI_COMPAT_PROVIDERS = new Set([
   'xai',
 ]);
 
+/** Wire placeholder GET /api/settings returns in place of a stored ai.api_key. */
+const REDACTED_API_KEY_PLACEHOLDER = '__TRACE_API_KEY_REDACTED__';
+
+/** Providers whose model-list endpoint authenticates with the API key. */
+const MODEL_DISCOVERY_KEY_PROVIDERS = new Set([
+  'openai',
+  'gemini',
+  'mistral',
+  'groq',
+  'together',
+  'deepseek',
+  'xai',
+]);
+
+/** True when discovery must be skipped because the stored key is not readable. */
+function storedKeyBlocksModelDiscovery(
+  provider: string | undefined,
+  apiKey: string | undefined,
+): boolean {
+  return (
+    apiKey === REDACTED_API_KEY_PLACEHOLDER &&
+    provider !== undefined &&
+    MODEL_DISCOVERY_KEY_PROVIDERS.has(provider)
+  );
+}
+
 /** Anthropic models (no list API — static list of current models). */
 const ANTHROPIC_MODELS: ModelOption[] = [
   { name: 'claude-opus-5-5' },
@@ -505,11 +531,13 @@ function useProviderModels(
   loading: boolean;
   error: string | null;
   refresh: () => void;
+  storedKeyHidden: boolean;
 } {
   const [models, setModels] = useState<ModelOption[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const storedKeyHidden = storedKeyBlocksModelDiscovery(provider, apiKey);
 
   const fetchModels = useCallback(async () => {
     if (!provider || provider === 'onnx') {
@@ -517,6 +545,16 @@ function useProviderModels(
       return;
     }
     abortRef.current?.abort();
+    if (storedKeyHidden) {
+      // The renderer only has the masked placeholder, never the stored key.
+      // Sending it to the provider would fail with 401; wait for the user to
+      // enter a new key instead.
+      abortRef.current = null;
+      setModels([]);
+      setLoading(false);
+      setError(t('settings:models.storedKey'));
+      return;
+    }
     const ctrl = new AbortController();
     abortRef.current = ctrl;
     setLoading(true);
@@ -524,7 +562,7 @@ function useProviderModels(
 
     const defaults = PROVIDER_DEFAULTS[provider];
     const label = defaults?.label ?? provider;
-    const key = apiKey || '';
+    const key = apiKey === REDACTED_API_KEY_PLACEHOLDER ? '' : apiKey || '';
 
     try {
       // ── Ollama: custom /api/tags endpoint ──
@@ -588,14 +626,14 @@ function useProviderModels(
       // guard the settle lands after teardown and React touches a gone `window`.
       if (!ctrl.signal.aborted) setLoading(false);
     }
-  }, [provider, baseUrl, apiKey]);
+  }, [provider, baseUrl, apiKey, storedKeyHidden]);
 
   useEffect(() => {
     fetchModels();
     return () => abortRef.current?.abort();
   }, [fetchModels]);
 
-  return { models, loading, error, refresh: fetchModels };
+  return { models, loading, error, refresh: fetchModels, storedKeyHidden };
 }
 
 function ModelSelectCtrl({
@@ -616,7 +654,11 @@ function ModelSelectCtrl({
     ? (sectionData[field.modelBaseUrlField] as string | undefined)
     : undefined;
   const apiKey = sectionData.api_key as string | undefined;
-  const { models, loading, error, refresh } = useProviderModels(provider, baseUrl, apiKey);
+  const { models, loading, error, refresh, storedKeyHidden } = useProviderModels(
+    provider,
+    baseUrl,
+    apiKey,
+  );
   const wrapRef = useRef<HTMLDivElement>(null);
   const current = (value as string) ?? '';
 
@@ -730,9 +772,11 @@ function ModelSelectCtrl({
                 >
                   {error}
                 </div>
-                <Button size="small" onClick={refresh}>
-                  {t('settings:models.retry')}
-                </Button>
+                {!storedKeyHidden && (
+                  <Button size="small" onClick={refresh}>
+                    {t('settings:models.retry')}
+                  </Button>
+                )}
               </div>
             )}
             {!loading && !error && filtered.length === 0 && (

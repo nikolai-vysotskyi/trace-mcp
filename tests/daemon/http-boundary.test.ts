@@ -17,6 +17,7 @@ import {
 } from '../../src/daemon/daemon-token.js';
 import {
   APP_RENDERER_ORIGIN,
+  buildMcpAllowedHosts,
   evaluateHttpBoundary,
   evaluatePreflight,
   extractRequestToken,
@@ -45,6 +46,36 @@ afterEach(() => {
   while (tmpDirs.length > 0) {
     fs.rmSync(tmpDirs.pop()!, { recursive: true, force: true });
   }
+});
+
+describe('buildMcpAllowedHosts', () => {
+  it('includes the actual bind host and port plus the loopback aliases', () => {
+    const defaultHosts = buildMcpAllowedHosts('127.0.0.1', 3741);
+    for (const host of [
+      '127.0.0.1:3741',
+      '127.0.0.1',
+      'localhost:3741',
+      'localhost',
+      '[::1]:3741',
+      '[::1]',
+      '[::ffff:127.0.0.1]:3741',
+    ]) {
+      expect(defaultHosts, host).toContain(host);
+    }
+
+    // A non-default loopback bind must be accepted by the SDK too.
+    const altV4 = buildMcpAllowedHosts('127.0.0.2', 4000);
+    expect(altV4).toContain('127.0.0.2:4000');
+    expect(altV4).toContain('127.0.0.2');
+
+    // IPv6 and bracketed/uppercase bind spellings derive bracketed lowercase
+    // Host forms.
+    expect(buildMcpAllowedHosts('::1', 4000)).toContain('[::1]:4000');
+    expect(buildMcpAllowedHosts('[::1]', 4000)).toContain('[::1]:4000');
+    const named = buildMcpAllowedHosts('LOCALHOST', 4000);
+    expect(named).toContain('localhost:4000');
+    expect(named).toContain('localhost');
+  });
 });
 
 describe('isLoopbackHostHeader', () => {

@@ -25,6 +25,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { daemonAuthHeaders } from '../../scripts/daemon-token.mjs';
 import {
   cpuOverWindow,
   fitGrowth,
@@ -533,7 +534,10 @@ async function daemon(method, pathname, body, attempt = 0) {
   try {
     const res = await fetch(DAEMON + pathname, {
       method,
-      headers: body ? { 'content-type': 'application/json' } : undefined,
+      headers: {
+        ...(body ? { 'content-type': 'application/json' } : {}),
+        ...daemonAuthHeaders(DATA_DIR),
+      },
       body: body ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(30_000),
     });

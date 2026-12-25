@@ -22,6 +22,29 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CLI="$ROOT/dist/cli.js"
 PORT="${TRACE_MCP_DAEMON_PORT:-3741}"
 
+# State home precedence matches src/global.ts; state-changing /api routes
+# require the per-install token.
+trace_state_home() {
+  local raw="${TRACE_MCP_DATA_DIR:-${TRACE_MCP_HOME:-${TRACE_HOME:-}}}"
+  case "$raw" in
+    "~") printf '%s' "$HOME" ;;
+    "~"/*) printf '%s' "$HOME/${raw#\~/}" ;;
+    "") printf '%s' "$HOME/.trace" ;;
+    *) printf '%s' "$raw" ;;
+  esac
+}
+DAEMON_TOKEN=""
+read_daemon_token() {
+  local file
+  file="$(trace_state_home)/daemon-token"
+  DAEMON_TOKEN=""
+  if [[ -f "$file" ]]; then
+    DAEMON_TOKEN=$(tr -d '\r\n' < "$file" 2>/dev/null || true)
+  fi
+  export TRACE_DAEMON_TOKEN="$DAEMON_TOKEN"
+}
+read_daemon_token
+
 # Workspace
 WORK_DIR=$(mktemp -d -t trace-mcp-hashgate-XXXX)
 trap "rm -rf '$WORK_DIR'" EXIT
@@ -59,10 +82,12 @@ if ! daemon_up; then
   echo "ERROR: daemon could not be brought up" >&2
   exit 1
 fi
+read_daemon_token
 
 # Register the project.
 echo "Registering project..."
 curl -fsS -X POST -H 'Content-Type: application/json' \
+  -H "X-Trace-Token: ${DAEMON_TOKEN}" \
   -d "{\"projectRoot\":\"$WORK_DIR\"}" \
   "http://127.0.0.1:${PORT}/api/projects" >/dev/null 2>&1 || true
 
@@ -73,10 +98,11 @@ sleep 2
 time_reindex() {
   local file="$1"
   python3 -c "
-import json, subprocess, time
+import json, os, subprocess, time
 body = json.dumps({'project': '$WORK_DIR', 'path': '$file'})
 t0 = time.perf_counter()
 r = subprocess.run(['curl','-fsS','-X','POST','-H','Content-Type: application/json',
+                    '-H','X-Trace-Token: ' + os.environ.get('TRACE_DAEMON_TOKEN',''),
                     '-d',body,'http://127.0.0.1:${PORT}/api/projects/reindex-file?wait=1'],
                    capture_output=True, text=True)
 t1 = time.perf_counter()

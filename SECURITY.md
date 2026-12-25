@@ -406,8 +406,9 @@ any route runs, including `OPTIONS` preflight and `/mcp`.
   a blanket allow-list, and returns `204` with no body or CORS headers when no
   `Origin` was sent.
 * **MCP transport.** The TypeScript daemon enables the MCP SDK's
-  `enableDnsRebindingProtection` with the loopback `Host` forms for the actual
-  bound port and `allowedOrigins: ["trace-app://app"]`. The Rust daemon
+  `enableDnsRebindingProtection` with the exact `Host` forms derived from the
+  actual bind host and bound port (including bracketed IPv6 and lowercase
+  aliases) and `allowedOrigins: ["trace-app://app"]`. The Rust daemon
   enforces the equivalent `Host`/`Origin` rules in its boundary module.
 
 The desktop app's renderer is served from a registered privileged
@@ -428,8 +429,8 @@ bearer token:
   create-new (`wx`) and reuse the existing file. There is no prompt.
 * **Use:** callers send `X-Trace-Token: <token>` (or `Authorization: Bearer
   <token>`), compared in constant time. The Electron renderer receives the
-  token through preload (`getDaemonToken` IPC); the Node CLI and stdio proxy
-  read the same file.
+  token through preload (`getDaemonToken` IPC); the Node CLI, stdio proxy,
+  shell hooks and local harness scripts read the same file.
 * **Scope:** only state-changing `/api/*` requests are gated. `GET`/`HEAD`
   requests and `/mcp` are not token-gated; `/mcp` relies on the
   Host/Origin/DNS-rebinding boundary above. With `--allow-remote`, loopback

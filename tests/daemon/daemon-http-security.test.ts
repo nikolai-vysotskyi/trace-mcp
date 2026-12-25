@@ -301,6 +301,16 @@ describe('daemon HTTP boundary (spawned daemon)', () => {
       { headers: { ...mcpHeaders, Origin: 'trace-app://app' }, body: MCP_INITIALIZE },
     );
     expect(allowed.status).toBe(200, allowed.text);
+
+    // Hostnames are case-insensitive: the outer boundary accepts this, and
+    // the SDK allow-list matches after lowercasing.
+    const mixedCaseHost = await rawRequest(
+      daemon.port,
+      'POST',
+      `/mcp?project=${encodeURIComponent(projectRoot)}`,
+      { headers: { ...mcpHeaders, Host: `LOCALHOST:${daemon.port}` }, body: MCP_INITIALIZE },
+    );
+    expect(mixedCaseHost.status).toBe(200, mixedCaseHost.text);
   });
 
   it('masks ai.api_key and rejects command-bearing settings changes over HTTP', async () => {

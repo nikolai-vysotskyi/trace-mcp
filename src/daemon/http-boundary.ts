@@ -73,6 +73,33 @@ export function isLoopbackHostHeader(value: string | undefined): boolean {
   return isLoopbackHostname(hostname);
 }
 
+/**
+ * Exact Host values the MCP SDK's DNS-rebinding guard accepts for this
+ * listener. The SDK compares Host strings verbatim, so this includes the
+ * actual bind host (in bracketed IPv6 form when needed) alongside the standard
+ * loopback aliases, each with and without the bound port. The outer boundary
+ * already validates the Host; the SDK list must still cover the address the
+ * daemon was started on (for example `--host 127.0.0.2`).
+ */
+export function buildMcpAllowedHosts(bindHost: string, port: number): string[] {
+  const hosts = new Set<string>();
+  const addHost = (hostname: string): void => {
+    const bare = hostname
+      .trim()
+      .toLowerCase()
+      .replace(/^\[|\]$/g, '');
+    if (!bare) return;
+    const formatted = bare.includes(':') ? `[${bare}]` : bare;
+    hosts.add(formatted);
+    hosts.add(`${formatted}:${port}`);
+  };
+  addHost(bindHost);
+  for (const alias of ['127.0.0.1', 'localhost', '::1', '::ffff:127.0.0.1']) {
+    addHost(alias);
+  }
+  return [...hosts];
+}
+
 /** True only for the desktop app's renderer origin. Never accepts `null`. */
 export function isAllowedOrigin(origin: string | undefined): boolean {
   return typeof origin === 'string' && origin === APP_RENDERER_ORIGIN;
