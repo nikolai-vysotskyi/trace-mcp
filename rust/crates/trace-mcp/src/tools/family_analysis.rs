@@ -8833,23 +8833,6 @@ fn h_pack_context(ctx: &ToolContext, args: &Map<String, Value>, _name: &str) -> 
         }
     }
 
-    if include.iter().any(|s| s == "dependencies") {
-        let dep_lines: Vec<String> = ranks
-            .iter()
-            .take(20)
-            .map(|(file, _, score, _, _)| format!("- {file} (importance: {score:.3})"))
-            .collect();
-        if !dep_lines.is_empty() {
-            let body = dep_lines.join("\n");
-            let section = section_text(
-                format!("## Key Dependencies (by importance)\n{body}\n"),
-                format!("<dependencies>\n{body}\n</dependencies>\n"),
-                body,
-            );
-            pack.add("dependencies", section, None, None, false);
-        }
-    }
-
     if include.iter().any(|s| s == "routes") {
         let all_routes = ctx.store.get_all_routes()?;
         if !all_routes.is_empty() {
@@ -8942,6 +8925,23 @@ fn h_pack_context(ctx: &ToolContext, args: &Map<String, Value>, _name: &str) -> 
                 body,
             );
             pack.add("models", section, None, None, false);
+        }
+    }
+
+    if include.iter().any(|s| s == "dependencies") {
+        let dep_lines: Vec<String> = ranks
+            .iter()
+            .take(20)
+            .map(|(file, _, score, _, _)| format!("- {file} (importance: {score:.3})"))
+            .collect();
+        if !dep_lines.is_empty() {
+            let body = dep_lines.join("\n");
+            let section = section_text(
+                format!("## Key Dependencies (by importance)\n{body}\n"),
+                format!("<dependencies>\n{body}\n</dependencies>\n"),
+                body,
+            );
+            pack.add("dependencies", section, None, None, false);
         }
     }
 

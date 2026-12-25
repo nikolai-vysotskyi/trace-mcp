@@ -865,6 +865,43 @@ fn pack_context_feature_markdown_uses_ts_file_sections() {
 }
 
 #[test]
+fn pack_context_section_order_matches_ts() {
+    let (_tmp, server) = setup();
+    let packed = call_ok(
+        &server,
+        "pack_context",
+        json!({
+            "scope": "project",
+            "format": "markdown",
+            "max_tokens": 50000,
+            "include": ["outlines", "source", "routes", "models", "dependencies", "tests"],
+            "compress": false
+        }),
+    );
+    assert_eq!(
+        packed["sections"],
+        json!([
+            "header",
+            "outlines",
+            "source",
+            "models",
+            "dependencies",
+            "tests"
+        ])
+    );
+    let content = packed["content"].as_str().unwrap();
+    let models = content.find("## Data Models").expect("models section");
+    let dependencies = content
+        .find("## Key Dependencies (by importance)")
+        .expect("dependencies section");
+    let tests = content.find("## Test Files").expect("tests section");
+    assert!(
+        models < dependencies && dependencies < tests,
+        "TS order is models -> dependencies -> tests: {content}"
+    );
+}
+
+#[test]
 fn review_fixes_export_security_context_utf8_boundary_is_safe() {
     let tmp = TempDir::new("f3-utf8");
     let repo = tmp.path().join("repo");
