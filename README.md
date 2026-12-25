@@ -362,7 +362,7 @@ benchmark_project  # runs against the current project
 | Client | Setup | Guide |
 |---|---|---|
 | Claude Code | plugin `claude plugin install @nikolai-vysotskyi/trace-mcp`, or `trace init` | [Claude Code guide](https://trace-mcp.com/clients/claude-code.html) |
-| Codex CLI | plugin marketplace `codex plugin install trace-mcp@nikolai-vysotskyi-trace-mcp`, or `trace init` | [Codex guide](https://trace-mcp.com/clients/codex.html) |
+| Codex CLI | plugin marketplace `codex plugin marketplace add nikolai-vysotskyi/trace-mcp` then `codex plugin add trace-mcp@trace-mcp`, or `trace init` | [Codex guide](https://trace-mcp.com/clients/codex.html) |
 | OpenCode | `trace init` — auto-registers the MCP server and native guard hooks | [OpenCode guide](https://trace-mcp.com/clients/opencode.html) |
 | Orchestrator (AO) | `ao connector` | [Orchestrator guide](https://trace-mcp.com/clients/orchestrator.html) |
 
@@ -405,7 +405,7 @@ claude plugin install @nikolai-vysotskyi/trace-mcp
 
 # Codex CLI
 codex plugin marketplace add nikolai-vysotskyi/trace-mcp
-codex plugin install trace-mcp@nikolai-vysotskyi-trace-mcp
+codex plugin add trace-mcp@trace-mcp
 ```
 
 Both register the `trace-mcp` MCP server plus the Bash guard hook in one step. Details: [`.claude-plugin/README.md`](.claude-plugin/README.md) · [`.codex-plugin/README.md`](.codex-plugin/README.md).

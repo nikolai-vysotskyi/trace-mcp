@@ -3036,7 +3036,7 @@ updated: 2026-12-25
         <div class="sec-item">
           <span class="sec-tag">Local by default</span>
           <h3>Secure handling of code</h3>
-          <p>No API keys needed for local use. Bundled ONNX embeddings (~23&nbsp;MB) download once on first use, then it runs offline. Remote calls exist only in opt-in, consent-gated paths: one anonymous daily ping (<code>TRACE_MCP_TELEMETRY=off</code>), a cloud model you configure, and <code>trace oneshot</code>. <a href="/privacy.html">Privacy &rarr;</a></p>
+          <p>No API keys needed for local use. Bundled ONNX embeddings (~23&nbsp;MB) download once on first use, then it runs offline. Two remote paths are opt-in and consent-gated: a cloud model you configure, and <code>trace oneshot</code>. The one anonymous daily usage ping is on by default and opt-out (<code>TRACE_MCP_TELEMETRY=off</code> or <code>telemetry.usage_ping: false</code>). <a href="/privacy.html">Privacy &rarr;</a></p>
         </div>
         <div class="sec-item">
           <span class="sec-tag">Audited writes</span>
