@@ -2,7 +2,7 @@
 title: "code-review-graph Alternative: trace-mcp vs code-review-graph"
 description: "code-review-graph builds an incremental SQLite graph; trace-mcp adds framework awareness, refactoring, security and memory. Head-to-head comparison."
 category: vs-comparisons
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 # code-review-graph alternative: trace-mcp vs code-review-graph
@@ -57,7 +57,7 @@ updated: 2026-12-24
           "name": "How do their advertised tool surfaces compare in token cost?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "code-review-graph registers 29 MCP tools and advertises all 29 by default, costing roughly 8K tokens of descriptions alone every turn, trimmable only via manual allowlists. trace-mcp advertises 19 tools on its minimal preset costing roughly 4.8K tokens including instructions, and keeps ~159 additional tools reachable dynamically via load_tools without requiring an allowlist restart."
+            "text": "code-review-graph registers 30 MCP tools and advertises all 30 by default (29 at our September source read), costing roughly 8K tokens of descriptions alone every turn, trimmable only via manual allowlists. trace-mcp advertises 19 tools on its minimal preset costing roughly 4.8K tokens including instructions, and keeps ~164 additional tools reachable dynamically via load_tools without requiring an allowlist restart."
           }
         },
         {
@@ -109,10 +109,10 @@ The split is between code review triage and comprehensive codebase intelligence.
 | Multi-repo support | ✓ cross-repo API linking | ✓ multi-repo daemon |
 | CI / PR blast-radius Action | ✓ quality gates + SARIF | ✓ turnkey blast-radius GitHub Action |
 | Graph visualization | ✓ desktop app (cosmos.gl) | ✗ |
-| MCP tools advertised (default) | 19 (`minimal`, ~4.8K tok); {{ site.data.counts.tools }} on `full` | 29 advertised (~8K description tokens) |
+| MCP tools advertised (default) | 19 (`minimal`, ~4.8K tok); {{ site.data.counts.tools }} on `full` | 30 advertised (~8K description tokens; 29 at the September read) |
 | Tool surface trimming | ✓ dynamic `load_tools` in session; 3 presets | manual allowlist (`serve --tools`, `CRG_TOOLS=`) |
 
-Verified on September 2, 2026 against code-review-graph's source at commit `b58668751ab0` (v2.3.8). Tool registrations, parser dependencies, and graph architecture claims come directly from the source; star count from the GitHub API.
+Verified on September 2, 2026 against code-review-graph's source at commit `b58668751ab0` (v2.3.8); tool count and headline figures refreshed December 25, 2026 (PyPI 2.4.0.1, 2026-12-22). Tool registrations, parser dependencies, and graph architecture claims come directly from the source; star count from the GitHub API.
 
 ## What code-review-graph actually is, from its source
 
@@ -122,9 +122,9 @@ Cloning the repository at commit `b58668751ab0` and reading `pyproject.toml`, `c
 
 **Conventional SQLite storage with string keys.** The storage model is a single SQLite file containing `nodes`, `edges`, and `metadata` tables. Edge endpoints are stored as qualified-name strings rather than integer IDs. AST parsing uses `tree-sitter-language-pack`, traversal runs through `networkx`, and `igraph` is an optional extra for calculating Leiden communities.
 
-**Advertised tool cost.** `code_review_graph/main.py` registers 29 `@mcp.tool()` handlers and advertises all 29 to the client by default. Its own docstrings estimate this at "~8k description tokens per LLM turn". Trimming the surface requires setting the `CRG_TOOLS=` environment variable or launching with `serve --tools ...`. There is no preset hierarchy and no mechanism for an agent to load deferred tools mid-session.
+**Advertised tool cost.** `code_review_graph/main.py` registers 30 `@mcp.tool()` handlers and advertises all 30 to the client by default (29 at the September 2 source read). Its own docstrings estimate this at "~8k description tokens per LLM turn". Trimming the surface requires setting the `CRG_TOOLS=` environment variable or launching with `serve --tools ...`. There is no preset hierarchy and no mechanism for an agent to load deferred tools mid-session.
 
-**Headline claims.** Its README claims a ~65× median per-question reduction across six repositories (36×–376×), measured against a whole-corpus baseline that the README itself concedes "no real agent pays".
+**Headline claims.** Its README claims a **63× median** per-question reduction against the whole codebase across six repositories (36×–376×, measured 2026-08-02), and **6.65× median against an agent that greps and reads the top 3 files** — the second is the more honest comparison point. The whole-corpus baseline is one the README itself concedes "no real agent pays".
 
 ## When to pick code-review-graph
 
@@ -142,7 +142,7 @@ Cloning the repository at commit `b58668751ab0` and reading `pyproject.toml`, `c
 - **Security scanning and quality gates.** trace-mcp includes OWASP Top-10 rules, type-aware taint analysis, control-flow graphs with loop back-edges, and OASIS SARIF 2.1.0 output for CI quality gates.
 - **Code-linked session memory.** Architectural decisions and rationale persist across agent sessions bound to symbol IDs, verified against code staleness before recall, and surfaced in impact analysis. code-review-graph has no session memory.
 - **Language breadth and compiler-grade precision.** trace-mcp parses {{ site.data.counts.languages }} languages via tree-sitter, and offers an opt-in path for live LSP and offline SCIP index ingestion to raise edge resolution to compiler-grade tiers.
-- **Dynamic tool surface.** trace-mcp's default `minimal` preset advertises 19 tools (~4.8K tokens total), keeping ~159 additional tools one `load_tools` call away in-session without server restarts.
+- **Dynamic tool surface.** trace-mcp's default `minimal` preset advertises 19 tools (~4.8K tokens total), keeping ~164 additional tools one `load_tools` call away in-session without server restarts.
 
 ## Where we are not being smug
 
@@ -167,7 +167,7 @@ Both projects parse code with tree-sitter into an incremental SQLite knowledge g
 Its uncertainty module treats an empty result as an answer that owes the caller a reason. Under a hard 140-character cap, it explains whether a zero result is genuine or the result of a known parser gap or unindexed dependency. This prevents agents from drawing false conclusions or falling back to costly whole-repository file scans.
 
 **How do their advertised tool surfaces compare in token cost?**
-code-review-graph registers 29 MCP tools and advertises all 29 by default, costing roughly 8K tokens of descriptions alone every turn, trimmable only via manual allowlists. trace-mcp advertises 19 tools on its minimal preset costing roughly 4.8K tokens including instructions, and keeps ~159 additional tools reachable dynamically via `load_tools` without requiring an allowlist restart.
+code-review-graph registers 30 MCP tools and advertises all 30 by default (29 at our September source read), costing roughly 8K tokens of descriptions alone every turn, trimmable only via manual allowlists. trace-mcp advertises 19 tools on its minimal preset costing roughly 4.8K tokens including instructions, and keeps ~164 additional tools reachable dynamically via `load_tools` without requiring an allowlist restart.
 
 **Can code-review-graph refactor code or run security scans?**
 No. Reading code-review-graph's source at commit `b58668751ab0` confirmed it is read-only navigation and blast-radius analysis. It provides no rename, move, signature update, or AST codemods, and no OWASP taint analysis or SARIF reporting. trace-mcp ships full refactoring tools and OASIS SARIF 2.1.0 security scanning.

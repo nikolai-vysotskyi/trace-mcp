@@ -4,7 +4,7 @@ title: Tool response token cost
 permalink: /perf/response-tokens/
 description: What trace-mcp tool responses cost in tokens, per tool, weighted by real call volume — including the ones that cost more than the reads they replace.
 category: benchmarks
-updated: 2026-12-20
+updated: 2026-12-25
 ---
 
 # Tool response token cost
@@ -61,10 +61,13 @@ That number is not internal. It is the counter on the homepage and in the README
 
 ## The measurement
 
-{{ site.data.response_tokens.tools_measured }} tools, covering **97.2%** of
-recorded call volume. Ratio is measured response ÷ the raw `Read`/`Grep` the
-tool is credited with replacing; **above 1.00 means the tool costs more than
-what it stands in for.**
+{{ site.data.response_tokens.tools_measured }} tools, covering **{{ site.data.response_tokens.coverage_pct }}%** of
+recorded call volume ({{ site.data.response_tokens.calls_measured }} of
+{{ site.data.response_tokens.calls_store_total }} calls; the
+{{ site.data.response_tokens.tools_with_baseline }}-tool baseline table below is
+{{ site.data.response_tokens.calls_weighted }} of them). Ratio is measured
+response ÷ the raw `Read`/`Grep` the tool is credited with replacing; **above
+1.00 means the tool costs more than what it stands in for.**
 
 | tool | calls (real) | raw baseline | measured response | measured/baseline |
 |---|---|---|---|---|
@@ -150,7 +153,7 @@ live.
 
 | | TRA-880 (12 tools) | TRA-945 (24 tools) | TRA-952 (shaped) | TRA-993 (registered frame) | TRA-1049 (find_usages framed) |
 |---|---|---|---|---|---|
-| coverage of recorded calls | 88.4% | 97.2% | 97.2% | 97.2% | **97.2%** |
+| coverage of recorded calls | 88.4% | 97.2% | 97.2% | 97.2% | **{{ site.data.response_tokens.coverage_pct }}%** |
 | net `reduction_pct` | 29.3% | 21.1% | 21.0% | 67.4% | **{{ site.data.response_tokens.reduction_pct }}%** |
 | credited | 35.2% | 32.6% | 31.5% | 68.3% | {{ site.data.response_tokens.credited_reduction_pct }}% |
 | all-in, incl. no-baseline overhead | not computed | 19.5% | 19.4% | 65.8% | {{ site.data.response_tokens.reduction_pct_incl_overhead }}% |

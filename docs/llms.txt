@@ -36,6 +36,7 @@ layout: null
 - [trace-mcp vs IDE context](https://trace-mcp.com/vs/ide-context.html): Head-to-head against Cursor rules and Copilot instructions — authored session guidance vs a derived persistent graph every agent queries.
 - [Repomix vs codegraph](https://trace-mcp.com/vs/repomix-vs-codegraph.html): The two other tools compared to each other — packing a repository into one file vs indexing it into a queryable graph, and where trace-mcp sits between them.
 - [PR review context benchmark](https://trace-mcp.com/pr-context-benchmark.html): Input-token cost of AI code-review context measured on 60 merged pull requests across six open-source repositories — trace-mcp versus loading the changed files.
+- [Token benchmarks — one-shot runner](https://trace-mcp.com/benchmarks.html): Measured total tokens for the oneshot runner and agentic MCP loop on greenfield and existing-code tasks, with paired WITHOUT baselines, per-run tables, Zodchi comparison and caveats.
 - [How to reduce Claude Code token usage](https://trace-mcp.com/reduce-claude-code-token-usage.html): Seven measured tactics for cutting agent token cost, including the ones that have nothing to do with trace-mcp.
 - [Configuration](https://trace-mcp.com/configuration.html): The config file options you reach for, explained; trace-mcp works out of the box without one.
 - [Config index](https://trace-mcp.com/config-index.html): Every key the config schema accepts, with its type, allowed values and real default, generated from the schema.

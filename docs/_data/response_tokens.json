@@ -17,6 +17,8 @@
   "overhead_calls": 1473,
   "overhead_tokens": 256687,
   "calls_store_total": 20359,
+  "calls_measured": 19802,
+  "coverage_pct": 97.3,
   "baseline_tokens": 27734800,
   "measured_tokens": 9040411,
   "reduction_pct": 67.4,
