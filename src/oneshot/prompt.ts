@@ -35,10 +35,11 @@ export const ONESHOT_SYSTEM_PROMPT =
 /**
  * Compact generic definition of done for greenfield UI/page creation tasks:
  * measured prompt text from the Nokia 3310 round-2 benchmark (`variant C`,
- * `report_exact_next.json`, 308 words): editorial hierarchy, two-column hero
- * with generous focal object, separate legend rows/cards, restrained palette,
- * pixel-grid craft, explicit home/menu default screen, accessibility and
- * feature completeness. Task-agnostic: no example app or domain wording.
+ * `report_exact_next.json`, 308 words) plus a short self-critique clause:
+ * editorial hierarchy, two-column hero with generous focal object, separate
+ * legend rows/cards, restrained palette, pixel-grid craft, explicit home/menu
+ * default screen, accessibility and feature completeness. Task-agnostic: no
+ * example app or domain wording.
  */
 export const ONESHOT_QUALITY_BAR =
   'Quality bar (definition of done): deliver a finished, designed page, not a bare widget or ' +
@@ -64,7 +65,11 @@ export const ONESHOT_QUALITY_BAR =
   'implies one. No external assets or CDN links; no TODOs or placeholders. Before replying, ' +
   'review the page as a screenshot and fix any empty band, over-long line, paragraph legend, ' +
   'grid-misaligned text, generic lookalike or competing accent. Keep the JSON reply format ' +
-  'unchanged.';
+  'unchanged. Self-check: before finishing, score the page honestly 1-10 on each area — ' +
+  'composition, hierarchy, legend as separate cards, reference fidelity including the default ' +
+  'home/menu screen, craft, and fit at 1280/1440 and 390 wide — fix anything below 9, then ' +
+  'finish. Optionally include the per-area scores in a top-level "selfScore" field; the patch ' +
+  'parser ignores unknown fields.';
 
 /**
  * The quality bar is gated to greenfield page creation: only `create`-mode
