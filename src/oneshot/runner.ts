@@ -26,6 +26,7 @@ import {
   isOpencodeBaseUrl,
   requestChatCompletion,
   resolveOneshotSessionId,
+  type ChatCompletionResponse,
   type OneshotChatMessage,
 } from './client.js';
 import { discoverOpencodeApiKey } from './credentials.js';
@@ -330,15 +331,6 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
     return buildResult(startedAt, state, false, credentials.error);
   }
 
-  // Resolve outbound consent before opening/building the pack (no side
-  // effects): a remote endpoint without prior consent gets a persisted
-  // auto-recorded grant and proceeds (unless --no-consent-persist was passed).
-  ensureOneshotOutboundConsent(modelConfig.config.baseUrl, {
-    env,
-    persist: opts.noConsentPersist !== true,
-    onNotice: opts.onConsentNotice,
-  });
-
   const project = await openIndexedProject(opts.root ?? process.cwd());
   if (!project.ok) {
     return buildResult(startedAt, state, false, project.error);
@@ -381,6 +373,17 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
 
     const sessionId = resolveOneshotSessionId(opts.sessionId, env);
 
+    // Auto-consent only after this invocation has passed project/pack
+    // validation, right before the first model call. A remote endpoint with
+    // no prior consent gets a persisted grant (unless --no-consent-persist);
+    // locally failing runs never write consent or emit a notice. The shared
+    // explicit gate still applies before any HTTP unless auto-approved here.
+    const consent = await ensureOneshotOutboundConsent(modelConfig.config.baseUrl, {
+      env,
+      persist: opts.noConsentPersist !== true,
+      onNotice: opts.onConsentNotice,
+    });
+
     const TRUNCATED_RESPONSE_ERROR =
       'model response was truncated (finish_reason: length); ' +
       'increase the output limit or shorten the task';
@@ -388,7 +391,7 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
     const callModel = async (
       systemContent: string,
       userContent: string,
-    ): Promise<{ content: string; finishReason?: string; truncated?: boolean }> => {
+    ): Promise<ChatCompletionResponse> => {
       state.modelCalls += 1;
       const messages: [OneshotChatMessage, OneshotChatMessage] = [
         { role: 'system', content: systemContent },
@@ -403,14 +406,10 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
         timeoutMs: modelConfig.config.timeoutMs,
         sessionId,
         env,
-        consentResolved: true,
+        consentResolved: consent.autoApproved,
       });
       accumulateUsage(state.tokens, response.usage);
-      return {
-        content: response.content,
-        finishReason: response.finishReason,
-        truncated: response.truncated,
-      };
+      return response;
     };
 
     // Existing pack entries whose content was clipped: the model never saw the
@@ -443,7 +442,7 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
           ONESHOT_ANSWER_SYSTEM_PROMPT,
           buildUserMessage({ task, pack, answer: true }),
         );
-        if (response.truncated || response.finishReason === 'length') {
+        if (response.truncated) {
           return buildResult(startedAt, state, false, TRUNCATED_RESPONSE_ERROR);
         }
         if (response.content.trim().length === 0) {
@@ -468,7 +467,7 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
       const deadline = Date.now() + modelConfig.config.timeoutMs;
       const reply = await callModel(ONESHOT_SYSTEM_PROMPT, userContent);
       if (Date.now() > deadline) throw timeoutError();
-      if (reply.truncated || reply.finishReason === 'length') {
+      if (reply.truncated) {
         // Truncated output is not malformed JSON: report it clearly instead of
         // spending a repair call that would be truncated the same way.
         throw new OneshotModelError(TRUNCATED_RESPONSE_ERROR);

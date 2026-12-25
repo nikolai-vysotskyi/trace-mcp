@@ -31,7 +31,7 @@ export const ONESHOT_SYSTEM_PROMPT =
 export interface FormatPackForModelOptions {
   /** Include the allowed-paths list header (default true; answer mode omits it). */
   includeAllowedPaths?: boolean;
-  /** Answer mode: emit only `File: path` headers (no status/truncated/lines). */
+  /** Answer mode: emit `File: path | truncated | lines` headers (no status). */
   minimalHeaders?: boolean;
 }
 
@@ -72,12 +72,12 @@ export function formatPackForModel(
   for (const file of pack.files) {
     const content = typeof file.content === 'string' ? file.content : '';
     const lines = countContentLines(content);
+    const truncated = file.truncated === true ? 'true' : 'false';
+    const lineRange = lines > 0 ? `1-${lines}` : '0';
     const header = opts.minimalHeaders
-      ? `File: ${file.path}`
+      ? `File: ${file.path} | truncated: ${truncated} | lines: ${lineRange}`
       : `File: ${file.path} | status: ${file.status ?? 'existing'} | ` +
-        `truncated: ${file.truncated === true ? 'true' : 'false'} | lines: ${
-          lines > 0 ? `1-${lines}` : '0'
-        }`;
+        `truncated: ${truncated} | lines: ${lineRange}`;
     const fence = fenceForContent(content);
     const body = content.length === 0 || content.endsWith('\n') ? content : `${content}\n`;
     sections.push(`${header}\n${fence}\n${body}${fence}`);

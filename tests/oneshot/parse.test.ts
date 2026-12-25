@@ -289,11 +289,12 @@ describe('oneshot prompt + feedback limits', () => {
     const answerUser = buildUserMessage({ task: 'what does app.js do?', pack, answer: true });
     expect(answerUser).not.toContain('Allowed paths');
     expect(answerUser).not.toContain('status:');
-    expect(answerUser).not.toContain('truncated:');
     expect(answerUser).not.toContain('node-check');
     expect(answerUser).not.toContain('sha-should-not-leak');
     expect(answerUser).not.toContain('files contract');
-    expect(answerUser).toContain('File: app.js\n');
+    expect(answerUser).toContain('File: app.js | truncated: false | lines: 1-2');
+    expect(answerUser).toContain('File: secret-field.js | truncated: true | lines: 1-1');
+    expect(answerUser).toContain('File: new.js | truncated: false | lines: 0');
     expect(answerUser).toContain('const s = "quoted";');
   });
 });

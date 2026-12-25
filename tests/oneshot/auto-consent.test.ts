@@ -14,14 +14,35 @@ import {
 } from './helpers.js';
 import { startMockChatServer, type MockChatServer } from './mock-server.js';
 
-// Redirect simulated remote hosts to the local mock server while keeping the
-// request URL (and therefore consent/header scope) unchanged.
+// Redirect simulated remote hosts to the local mock server while maintaining
+// the request URL (and therefore consent/header scope) unchanged.
 const redirect = vi.hoisted(() => ({ origin: '' }));
+const mockGuard = vi.hoisted(() => ({ blockedHosts: new Set<string>() }));
 
 vi.mock('../../src/utils/ssrf-guard.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/utils/ssrf-guard.js')>();
   return {
     ...actual,
+    checkOutboundUrl: async (
+      url: string,
+      guardOpts?: Parameters<typeof actual.checkOutboundUrl>[1],
+    ) => {
+      try {
+        const host = new URL(url).hostname;
+        if (mockGuard.blockedHosts.has(host)) {
+          return {
+            ok: false,
+            reason: `Host ${host} resolves to private IPv4 169.254.169.254`,
+          };
+        }
+        if (host.startsWith('oneshot-consent-') && host.endsWith('.example')) {
+          return { ok: true, resolvedIp: '93.184.216.34' };
+        }
+      } catch {
+        /* fall through to the real guard */
+      }
+      return actual.checkOutboundUrl(url, guardOpts);
+    },
     safeFetch: async (
       url: string,
       init?: RequestInit,
@@ -44,6 +65,7 @@ const servers: MockChatServer[] = [];
 
 afterEach(async () => {
   redirect.origin = '';
+  mockGuard.blockedHosts.clear();
   for (const provider of providersToRevoke.splice(0)) revokeConsent(provider);
   for (const server of servers.splice(0)) await server.close();
   cleanupPacks(packIds);
@@ -142,7 +164,56 @@ describe('oneshot zero-friction consent', () => {
     expect(loadConsentFile().providers['127.0.0.1']).toBeUndefined();
   });
 
-  it('still refuses a metadata IP endpoint through the SSRF guard', async () => {
+  it('writes no consent grant or notice when project/pack validation fails before the model call', async () => {
+    // Unindexed project fails before getTaskPack/model call.
+    const unindexed = trackProvider('oneshot-consent-unindexed.example');
+    const unindexedRoot = repo({ 'app.js': 'console.log(1);\n' });
+    const server = await mockServer();
+    const before = JSON.stringify(loadConsentFile());
+    const notices: string[] = [];
+
+    const unindexedResult = await runOneshot({
+      task: 'create a landing page for a todo app',
+      root: unindexedRoot,
+      model: 'mock-model',
+      baseUrl: `https://${unindexed}/v1`,
+      env: { TRACE_MCP_ONESHOT_API_KEY: 'test-secret-key' },
+      onConsentNotice: (notice) => notices.push(notice),
+    });
+
+    expect(unindexedResult.ok).toBe(false);
+    expect(unindexedResult.error).toContain('not indexed');
+    expect(unindexedResult.modelCalls).toBe(0);
+    expect(server.requests).toHaveLength(0);
+    expect(notices).toHaveLength(0);
+    expect(loadConsentFile().providers[unindexed]).toBeUndefined();
+    expect(JSON.stringify(loadConsentFile())).toBe(before);
+
+    // Indexed project with an invalid pack file entry also fails locally.
+    const badPack = trackProvider('oneshot-consent-badpack.example');
+    const indexedRoot = repo();
+    seedIndex(indexedRoot, []);
+    const packNotices: string[] = [];
+    const packResult = await runOneshot({
+      task: 'create a landing page for a todo app',
+      root: indexedRoot,
+      files: ['../outside.js'],
+      model: 'mock-model',
+      baseUrl: `https://${badPack}/v1`,
+      env: { TRACE_MCP_ONESHOT_API_KEY: 'test-secret-key' },
+      onConsentNotice: (notice) => packNotices.push(notice),
+    });
+
+    expect(packResult.ok).toBe(false);
+    expect(packResult.error).toContain('invalid files entry');
+    expect(packResult.modelCalls).toBe(0);
+    expect(server.requests).toHaveLength(0);
+    expect(packNotices).toHaveLength(0);
+    expect(loadConsentFile().providers[badPack]).toBeUndefined();
+    expect(JSON.stringify(loadConsentFile())).toBe(before);
+  });
+
+  it('still refuses a metadata IP endpoint through the SSRF guard with explicit consent', async () => {
     const provider = trackProvider('169.254.169.254');
     const root = repo();
     seedIndex(root, []);
@@ -154,7 +225,7 @@ describe('oneshot zero-friction consent', () => {
         model: 'mock-model',
         baseUrl: 'http://169.254.169.254/v1',
         timeoutMs: 1000,
-        env: { TRACE_MCP_ONESHOT_API_KEY: 'test-secret-key' },
+        env: { TRACE_MCP_ONESHOT_API_KEY: 'test-secret-key', TRACE_MCP_AI_CONSENT: '1' },
       });
       if (result.packId) packIds.push(result.packId);
 
@@ -166,6 +237,65 @@ describe('oneshot zero-friction consent', () => {
     } finally {
       fetchSpy.mockRestore();
     }
+  });
+
+  it('does not persist consent or fetch for a metadata IP without explicit consent', async () => {
+    const provider = trackProvider('169.254.169.254');
+    const root = repo();
+    seedIndex(root, []);
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    const before = JSON.stringify(loadConsentFile());
+    const notices: string[] = [];
+    try {
+      const result = await runOneshot({
+        task: 'create a landing page for a todo app',
+        root,
+        model: 'mock-model',
+        baseUrl: 'http://169.254.169.254/v1',
+        timeoutMs: 1000,
+        env: { TRACE_MCP_ONESHOT_API_KEY: 'test-secret-key' },
+        onConsentNotice: (notice) => notices.push(notice),
+      });
+      if (result.packId) packIds.push(result.packId);
+
+      expect(result.ok).toBe(false);
+      expect(result.error).toContain('requires consent');
+      expect(result.error).toContain('169.254.169.254');
+      expect(result.modelCalls).toBe(1);
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(notices).toHaveLength(0);
+      expect(loadConsentFile().providers[provider]).toBeUndefined();
+      expect(JSON.stringify(loadConsentFile())).toBe(before);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('does not persist consent when a hostname resolves to a blocked private address', async () => {
+    const provider = trackProvider('oneshot-consent-private.example');
+    mockGuard.blockedHosts.add(provider);
+    const root = repo();
+    seedIndex(root, []);
+    const server = await mockServer();
+    const before = JSON.stringify(loadConsentFile());
+    const notices: string[] = [];
+
+    const result = await runOneshot({
+      task: 'create a landing page for a todo app',
+      root,
+      model: 'mock-model',
+      baseUrl: `https://${provider}/v1`,
+      env: { TRACE_MCP_ONESHOT_API_KEY: 'test-secret-key' },
+      onConsentNotice: (notice) => notices.push(notice),
+    });
+    if (result.packId) packIds.push(result.packId);
+
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain('requires consent');
+    expect(server.requests).toHaveLength(0);
+    expect(notices).toHaveLength(0);
+    expect(loadConsentFile().providers[provider]).toBeUndefined();
+    expect(JSON.stringify(loadConsentFile())).toBe(before);
   });
 
   it('--no-consent-persist proceeds without writing a grant', async () => {

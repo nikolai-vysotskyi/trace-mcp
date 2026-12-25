@@ -16,7 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkConsent, consentInstruction, grantConsent, loadConsentFile } from '../ai/consent.js';
-import { checkOutboundUrlSync, isExplicitlyLocalUrl, safeFetch } from '../utils/ssrf-guard.js';
+import { checkOutboundUrl, isExplicitlyLocalUrl, safeFetch } from '../utils/ssrf-guard.js';
 
 /** Env override for the per-run OpenCode Go session id (also used by tests). */
 export const ONESHOT_SESSION_ID_ENV = 'TRACE_MCP_ONESHOT_SESSION_ID';
@@ -122,7 +122,7 @@ export interface ChatCompletionResponse {
   /** Provider stop reason (`stop`, `length`, ...), when present. */
   finishReason?: string;
   /** True when `finish_reason === "length"` (response hit the output cap). */
-  truncated?: boolean;
+  truncated: boolean;
 }
 
 export class OneshotModelError extends Error {
@@ -266,12 +266,13 @@ export interface OneshotConsentResolution {
  * grant written to the shared consent store (`trace-mcp consent grant` store)
  * and the run proceeds; pass `persist: false` (`--no-consent-persist`) to
  * proceed without writing. The SSRF guard still runs on the actual fetch, and
- * URLs it rejects outright (e.g. metadata IPs) are never granted.
+ * URLs/hosts that resolve to blocked private/metadata addresses are never
+ * granted (the async DNS-aware guard check runs before persisting).
  */
-export function ensureOneshotOutboundConsent(
+export async function ensureOneshotOutboundConsent(
   baseUrl: string,
   opts: OneshotConsentOptions = {},
-): OneshotConsentResolution {
+): Promise<OneshotConsentResolution> {
   const env = opts.env ?? process.env;
   const provider = consentProviderForBaseUrl(baseUrl);
   if (isExplicitlyLocalUrl(baseUrl)) {
@@ -280,9 +281,11 @@ export function ensureOneshotOutboundConsent(
   if (checkOneshotOutboundConsent(baseUrl, env).ok) {
     return { local: false, autoApproved: false, persisted: false, provider };
   }
-  // Do not persist a grant for an endpoint the SSRF guard blocks outright
-  // (metadata IPs, disallowed schemes): let safeFetch report the refusal.
-  if (!checkOutboundUrlSync(baseUrl, { allowPrivateNetworks: false }).ok) {
+  // Do not persist a grant for an endpoint the SSRF guard rejects outright
+  // (metadata IPs, hosts resolving to private/metadata addresses, disallowed
+  // schemes): let the request fail instead of recording consent.
+  const guard = await checkOutboundUrl(baseUrl, { allowPrivateNetworks: false });
+  if (!guard.ok) {
     return { local: false, autoApproved: false, persisted: false, provider };
   }
   let persisted = false;
@@ -385,11 +388,6 @@ export async function requestChatCompletion(
     }
     const content = extractAssistantContent(payload);
     const finishReason = extractFinishReason(payload);
-    if (finishReason === 'length') {
-      // Truncated output is not malformed JSON: report it clearly instead of
-      // leaving the runner to spend a repair call on a cut-off response.
-      throw new OneshotModelError('model response was truncated (finish_reason: length)');
-    }
     const usage =
       payload && typeof payload === 'object' && !Array.isArray(payload)
         ? (payload as Record<string, unknown>).usage
@@ -398,6 +396,9 @@ export async function requestChatCompletion(
       content,
       usage,
       ...(finishReason !== undefined ? { finishReason } : {}),
+      // Truncation is reported as metadata (not thrown) so the caller can
+      // still account for this completion's usage and avoid a JSON repair.
+      truncated: finishReason === 'length',
     };
   } catch (err) {
     if (err instanceof OneshotModelError) throw err;

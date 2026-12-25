@@ -616,6 +616,12 @@ describe('oneshot runner — edit mode and errors', () => {
     const server = await mockServer({
       content: '{"files":{"app.js":"console.log(1);',
       finishReason: 'length',
+      usage: {
+        prompt_tokens: 11,
+        completion_tokens: 7,
+        total_tokens: 18,
+        completion_tokens_details: { reasoning_tokens: 2 },
+      },
     });
 
     const result = await runOneshot({
@@ -630,29 +636,35 @@ describe('oneshot runner — edit mode and errors', () => {
     expect(result.ok).toBe(false);
     expect(result.modelCalls).toBe(1);
     expect(result.attempts).toBe(0);
+    expect(result.tokens).toEqual({ prompt: 11, completion: 7, reasoning: 2, total: 18 });
     expect(result.error).toContain('truncated');
     expect(result.error).toContain('finish_reason');
     expect(result.error).toContain('length');
     expect(server.requests).toHaveLength(1);
   });
 
-  it('rejects a truncated client response clearly at the client layer', async () => {
+  it('returns truncated metadata and usage for a capped completion at the client layer', async () => {
     const server = await mockServer({
       content: '{"files":{"app.js":"console.log(1);',
       finishReason: 'length',
+      usage: { prompt_tokens: 9, completion_tokens: 4, total_tokens: 13 },
     });
-    await expect(
-      requestChatCompletion({
-        baseUrl: server.url,
-        apiKey: 'test-secret-key',
-        model: 'mock-model',
-        messages: [
-          { role: 'system', content: 's' },
-          { role: 'user', content: 'u' },
-        ],
-        timeoutMs: 5000,
-      }),
-    ).rejects.toThrow(/truncated.*finish_reason: length/);
+    const response = await requestChatCompletion({
+      baseUrl: server.url,
+      apiKey: 'test-secret-key',
+      model: 'mock-model',
+      messages: [
+        { role: 'system', content: 's' },
+        { role: 'user', content: 'u' },
+      ],
+      timeoutMs: 5000,
+    });
+    expect(response).toEqual({
+      content: '{"files":{"app.js":"console.log(1);',
+      usage: { prompt_tokens: 9, completion_tokens: 4, total_tokens: 13 },
+      finishReason: 'length',
+      truncated: true,
+    });
   });
 
   it('reports finish_reason length in answer mode', async () => {
@@ -661,6 +673,7 @@ describe('oneshot runner — edit mode and errors', () => {
     const server = await mockServer({
       content: 'partial answer',
       finishReason: 'length',
+      usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 },
     });
 
     const result = await runOneshot({
@@ -676,6 +689,7 @@ describe('oneshot runner — edit mode and errors', () => {
     expect(result.ok).toBe(false);
     expect(result.modelCalls).toBe(1);
     expect(result.attempts).toBe(0);
+    expect(result.tokens).toEqual({ prompt: 5, completion: 3, reasoning: 0, total: 8 });
     expect(result.error).toContain('truncated');
     expect(result.error).toContain('finish_reason');
     expect(server.requests).toHaveLength(1);
