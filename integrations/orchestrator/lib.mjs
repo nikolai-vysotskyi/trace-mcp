@@ -407,12 +407,13 @@ export function resolveRustBinary({
 /**
  * Resolve the launcher engine using the documented precedence:
  * TRACE_MCP_NO_RUST=1 → ts; TRACE_MCP_ENGINE/TRACE_ENGINE (ts|rust|auto,
- * invalid → ts); launcher.env engine; default ts.
+ * invalid → ts); launcher.env engine; default rust (`auto` is a compatibility
+ * alias for rust; a missing Rust binary falls back to ts).
  */
 export function resolveEngine({ home, env = process.env, platform = process.platform } = {}) {
   const resolvedHome = home || resolveHome(env, platform);
   const launcher = readLauncherEnv(resolvedHome, env);
-  let configured = 'ts';
+  let configured = 'rust';
   let source = 'default';
   let note = null;
 

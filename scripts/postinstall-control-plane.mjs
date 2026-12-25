@@ -309,21 +309,22 @@ function readCurrentVersion() {
 // Mirrors the packaging spec §4.2/§4.5 and extends it for safe rollout:
 //   - precedence stays TRACE_MCP_NO_RUST → env → persisted launcher.env →
 //     default;
-//   - the default is `auto`: select Rust only when a usable platform binary
-//     exists (optional @trace-mcp/cli-<target>, a binary staged under the
-//     package's node_modules, or a bundled bin/trace-mcp), otherwise fall back
-//     to the exact legacy `ts` launcher.env shape;
+//   - the default is `rust`: select Rust when a usable platform binary exists
+//     (optional @trace-mcp/cli-<target>, a binary staged under the package's
+//     node_modules, or a bundled bin/trace-mcp), otherwise fall back to the
+//     exact legacy `ts` launcher.env shape;
+//   - `auto` is accepted as a compatibility alias for `rust` (same resolution);
 //   - `auto`/`rust` append TRACE_MCP_ENGINE plus TRACE_MCP_RUST_CLI/VERSION
 //     when the binary resolves; a missing/invalid binary falls back to `ts`
 //     instead of writing an engine key with no executable behind it;
-//   - default-auto detection also requires the executable bit on POSIX so an
+//   - default-rust detection also requires the executable bit on POSIX so an
 //     unextracted/corrupt optional package cannot silently arm the engine;
 //   - a verified native launcher (sha256 matching the ownership sidecar) is
 //     preserved while an engine is active; explicit `ts` (or a ts fallback)
 //     restores the shell shim.
 
 const VALID_ENGINES = new Set(['ts', 'rust', 'auto']);
-const DEFAULT_ENGINE = 'auto';
+const DEFAULT_ENGINE = 'rust';
 
 function readLauncherEnvRaw() {
   try {
@@ -484,11 +485,13 @@ function resolveEngineSelection(raw = readLauncherEnvRaw(), version = readPackag
       fallback: false,
     };
   }
-  // Any automatic selection (`auto`, default or persisted) is conservative:
+  // Any automatic selection (`rust`, `auto`, default or persisted) is
+  // conservative:
   // on POSIX it requires the executable bit so a corrupt/unextracted package
-  // cannot arm an engine that then fails to exec. Persisted `rust` is held to
-  // the same rule; only an explicit env TRACE_MCP_ENGINE=rust keeps the legacy
-  // WP-K "present and non-empty" contract (the launcher still validates health).
+  // cannot arm an engine that then fails to exec. Persisted `rust`/`auto` are
+  // held to the same rule; only an explicit env TRACE_MCP_ENGINE=rust keeps the
+  // legacy WP-K "present and non-empty" contract (the launcher still validates
+  // health).
   const requireExecutable = configured.engine === 'auto' || configured.source !== 'env';
   const rust = resolveOptionalRustBinary(version, { requireExecutable });
   if (!rust) {
@@ -601,9 +604,9 @@ function writeLauncherEnv(nodePath, cliPath, version, selection) {
     );
   } else if (resolved.configured === 'ts' && resolved.source === 'launcher.env') {
     // A persisted ts opt-out must survive the rewrite. Dropping the key made
-    // installLauncherShim re-resolve default auto against the file we just
+    // installLauncherShim re-resolve the default rust against the file we just
     // wrote (preserving a native launcher) and let the next install flip to
-    // auto. Explicit env ts / NO_RUST still writes the legacy key-free shape.
+    // rust. Explicit env ts / NO_RUST still writes the legacy key-free shape.
     lines.push(`TRACE_MCP_ENGINE=${quoteEnvValue('ts')}`);
     log('engine', 'ts selected (source=launcher.env)');
   } else if (resolved.fallback) {
@@ -1215,7 +1218,7 @@ function main() {
   };
 
   // Resolve once so writing launcher.env cannot change the shim decision when
-  // installLauncherShim runs next (persisted ts vs default auto).
+  // installLauncherShim runs next (persisted ts vs default rust).
   let engineSelection;
   try {
     engineSelection = resolveEngineSelection(readLauncherEnvRaw(), version);

@@ -41,9 +41,11 @@ const LAUNCHER_PS1: &str = include_str!("../../../../hooks/trace-mcp-launcher.ps
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Engine {
-    #[default]
     Ts,
+    #[default]
     Rust,
+    /// Compatibility alias for `Rust` (same resolution: Rust when a usable
+    /// binary exists, ts fallback otherwise).
     Auto,
 }
 
@@ -387,7 +389,8 @@ pub fn write_launcher_config(env: &ClientEnv, cfg: &LauncherConfig) -> Result<()
 
 /// Highest-precedence engine selection:
 /// `TRACE_MCP_NO_RUST=1` → ts; env `TRACE_MCP_ENGINE`/`TRACE_ENGINE`;
-/// persisted `launcher.env` engine; default ts. Invalid values treat as ts.
+/// persisted `launcher.env` engine; default rust (`auto` is a compatibility
+/// alias for rust). Invalid values treat as ts.
 pub fn resolve_engine(env: &ClientEnv, cfg: &LauncherConfig) -> Engine {
     if env.var("TRACE_MCP_NO_RUST").map(str::trim) == Some("1") {
         return Engine::Ts;
@@ -399,7 +402,7 @@ pub fn resolve_engine(env: &ClientEnv, cfg: &LauncherConfig) -> Engine {
     if let Some(raw) = env_raw {
         return Engine::parse(raw).unwrap_or(Engine::Ts);
     }
-    cfg.parsed_engine().unwrap_or(Engine::Ts)
+    cfg.parsed_engine().unwrap_or(Engine::Rust)
 }
 
 /// Rust binary path for diagnostics/execution: `TRACE_MCP_RUST_BIN` always
@@ -2093,10 +2096,20 @@ mod tests {
             ),
             Engine::Ts
         );
-        // Default ts when nothing set.
+        // Default rust when nothing set (`auto` remains a compatibility alias).
         assert_eq!(
             resolve_engine(&base, &LauncherConfig::default()),
-            Engine::Ts
+            Engine::Rust
+        );
+        assert_eq!(
+            resolve_engine(
+                &base,
+                &LauncherConfig {
+                    engine: Some("auto".into()),
+                    ..Default::default()
+                }
+            ),
+            Engine::Auto
         );
         // TRACE_MCP_* wins over TRACE_* on env too.
         assert_eq!(

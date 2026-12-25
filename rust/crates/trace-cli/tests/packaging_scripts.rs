@@ -687,7 +687,7 @@ fn host_target_label() -> Option<String> {
 }
 
 /// Exercises the engine-aware postinstall hook (packaging spec §4.5) against a
-/// fake package tree: default `auto` adds engine + Rust keys when the optional
+/// fake package tree: default `rust` adds engine + Rust keys when the optional
 /// binary is executable, and a verified native launcher is preserved unless the
 /// user explicitly rolls back to `ts`.
 #[cfg(unix)]
@@ -742,7 +742,7 @@ fn postinstall_control_plane_is_engine_aware_and_preserves_native_launcher() {
     fs::create_dir_all(opt_pkg.join("bin")).unwrap();
     let opt_bin = opt_pkg.join("bin").join("trace-mcp");
     fs::write(&opt_bin, b"rust-binary").unwrap();
-    // Default `auto` requires the executable bit on POSIX.
+    // Default rust requires the executable bit on POSIX.
     {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&opt_bin, fs::Permissions::from_mode(0o755)).unwrap();
@@ -783,14 +783,14 @@ fn postinstall_control_plane_is_engine_aware_and_preserves_native_launcher() {
         );
     };
 
-    // Default auto: engine + Rust keys added when the optional binary is executable.
+    // Default rust: engine + Rust keys added when the optional binary is executable.
     run(None);
     let env_path = home.join("launcher.env");
     let raw = fs::read_to_string(&env_path).unwrap();
     assert!(raw.contains("TRACE_MCP_NODE=\""), "{raw}");
     assert!(raw.contains("TRACE_MCP_CLI=\""), "{raw}");
     assert!(raw.contains("TRACE_MCP_VERSION=\"9.9.9-test\""), "{raw}");
-    assert!(raw.contains("TRACE_MCP_ENGINE=\"auto\""), "{raw}");
+    assert!(raw.contains("TRACE_MCP_ENGINE=\"rust\""), "{raw}");
     let rust_bin = opt_pkg.join("bin").join("trace-mcp");
     assert!(
         raw.contains(&format!(

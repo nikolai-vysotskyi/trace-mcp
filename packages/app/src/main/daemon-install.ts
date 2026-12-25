@@ -943,7 +943,7 @@ export async function ensureDaemonInstalled(opts: EnsureOptions): Promise<Ensure
           ? {
               ...(isFile(payloadRustBin) && fs.statSync(payloadRustBin).size > 0
                 ? {
-                    engine: 'auto',
+                    engine: 'rust',
                     rustCli: payloadRustBin,
                     rustVersion: opts.appVersion,
                   }

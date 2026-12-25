@@ -1024,7 +1024,8 @@ trim_ws() {
 }
 
 # Engine precedence (spec §8.1): NO_RUST=1 → ts; env TRACE_MCP_ENGINE /
-# TRACE_ENGINE; persisted launcher.env; default ts. Invalid values → ts.
+# TRACE_ENGINE; persisted launcher.env; default rust (`auto` is a
+# compatibility alias). Invalid values → ts.
 resolve_engine() {
   if [ "$(trim_ws "${TRACE_MCP_NO_RUST:-}")" = "1" ]; then
     printf 'ts'
@@ -1048,7 +1049,7 @@ resolve_engine() {
   raw="$(trim_ws "${CONFIG_ENGINE:-}")"
   case "$raw" in
     ts|rust|auto) printf '%s' "$raw" ;;
-    *) printf 'ts' ;;
+    *) printf 'rust' ;;
   esac
 }
 

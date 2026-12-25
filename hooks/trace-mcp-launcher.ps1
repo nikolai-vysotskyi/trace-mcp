@@ -405,7 +405,7 @@ function Resolve-Engine {
     }
     $persisted = Get-TrimmedValue $CfgEngine
     if ($persisted -ceq 'ts' -or $persisted -ceq 'rust' -or $persisted -ceq 'auto') { return $persisted }
-    return 'ts'
+    return 'rust'
 }
 
 # Resolve the running shim so candidate discovery can never pick the shim

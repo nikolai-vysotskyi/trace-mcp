@@ -176,13 +176,13 @@ describe('generated control-plane files', () => {
 
   it('appends engine keys only when the payload shipped a native launcher', () => {
     const extras = {
-      engine: 'auto',
+      engine: 'rust',
       rustCli: '/Applications/trace-mcp.app/Contents/Resources/server/bin/trace-mcp',
       rustVersion: '3.7.0',
       launcherVersion: '0.7.0',
     };
     const content = launcherEnvContent('/bin/runtime', '/srv/dist/cli.js', '3.7.0', extras);
-    expect(content).toMatch(/^TRACE_MCP_ENGINE="auto"$/m);
+    expect(content).toMatch(/^TRACE_MCP_ENGINE="rust"$/m);
     expect(content).toMatch(
       /^TRACE_MCP_RUST_CLI="\/Applications\/trace-mcp\.app\/Contents\/Resources\/server\/bin\/trace-mcp"$/m,
     );
@@ -383,12 +383,28 @@ describe('ensureDaemonInstalled', () => {
         0o600,
       );
       const raw = fs.readFileSync(path.join(home, 'launcher.env'), 'utf-8');
-      expect(raw).toMatch(/^TRACE_MCP_ENGINE="auto"$/m);
+      expect(raw).toMatch(/^TRACE_MCP_ENGINE="rust"$/m);
       expect(raw).toContain(
         `TRACE_MCP_RUST_CLI="${payloadRust.replaceAll('\\', '/')}"`,
       );
       expect(raw).toMatch(/^TRACE_MCP_RUST_VERSION="3\.7\.0"$/m);
       expect(raw).toMatch(/^TRACE_MCP_LAUNCHER_VERSION="0\.7\.0"$/m);
+
+      // A persisted legacy `auto` from an older install is migrated to `rust`
+      // when takeover rewrites the control plane and the payload carries a
+      // usable binary.
+      fs.writeFileSync(
+        path.join(home, 'launcher.env'),
+        raw
+          .replace('TRACE_MCP_VERSION="3.7.0"', 'TRACE_MCP_VERSION="3.2.0"')
+          .replace('TRACE_MCP_ENGINE="rust"', 'TRACE_MCP_ENGINE="auto"'),
+      );
+      await run('3.7.0');
+      const migrated = fs.readFileSync(path.join(home, 'launcher.env'), 'utf-8');
+      expect(migrated).toMatch(/^TRACE_MCP_ENGINE="rust"$/m);
+      expect(migrated).toContain(
+        `TRACE_MCP_RUST_CLI="${payloadRust.replaceAll('\\', '/')}"`,
+      );
     },
   );
 

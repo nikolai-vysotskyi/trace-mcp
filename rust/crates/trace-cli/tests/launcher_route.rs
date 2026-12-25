@@ -309,7 +309,7 @@ fn launcher_status_and_path_are_handled_natively_without_node_or_rust() {
         String::from_utf8_lossy(&out.stderr)
     );
     let json: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(json["engine"], "ts");
+    assert_eq!(json["engine"], "rust");
     assert_eq!(json["effectiveEngine"], "ts");
     assert_eq!(json["native"], false);
     assert_eq!(json["kind"], "missing");
