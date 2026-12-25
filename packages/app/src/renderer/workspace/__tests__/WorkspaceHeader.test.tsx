@@ -361,9 +361,10 @@ describe('WorkspaceHeader at a pane that cannot afford the full layout', () => {
   beforeEach(() => localStorage.clear());
 
   it('puts the toolbar above the KPI strip so chrome is never pushed off-window', () => {
-    // Six full tiles are 396px. With them first, a 420px window — the app's own
-    // minimum (main/tray.ts) — left the toolbar and the whole list below the
-    // bottom edge with no scroll container to reach them (TRA-325).
+    // Six full tiles in the minimum window are 336px. With them first, a 420px
+    // window — the app's own minimum (main/tray.ts) — left the toolbar and the
+    // whole list below the bottom edge with no scroll container to reach them
+    // (TRA-325).
     renderHeader(false);
     const root = strip.firstElementChild!;
     const toolbar = strip.querySelector('input[aria-label="Search projects"]')!.closest('.glass')!;

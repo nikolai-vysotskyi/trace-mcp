@@ -79,6 +79,25 @@ describe('KpiTile (TRA-492)', () => {
     expect(style).toContain('height: 26px');
   });
 
+  it('compacts the tile geometry (10px/14px padding, 26/28px value) without dropping the comparison', () => {
+    const { container } = render(<KpiTile label="Projects" value={10} footnote="36% of 116 projects" />);
+    const tile = container.firstElementChild as HTMLElement;
+    expect(tile.style.padding).toBe('10px 14px');
+    expect(tile.className).toContain('gap-0.5');
+    const value = container.querySelector('[data-kpi-value]') as HTMLElement;
+    expect(value.style.fontSize).toBe('26px');
+    expect(value.style.lineHeight).toBe('28px');
+    // 10 + 13 + 2 + 28 + 2 + 26 + 10 + hairline = the 92px TILE_H.
+    expect(container.querySelector('span.line-clamp-2')).not.toBeNull();
+  });
+
+  it('sizes the pending value skeleton to the compact value line', () => {
+    const { container } = render(<KpiTile label="Files" value={0} pending />);
+    const skeleton = container.querySelector('.ws-skel') as HTMLElement;
+    expect(skeleton.style.height).toBe('24px');
+    expect(skeleton.style.margin).toBe('2px 0px');
+  });
+
   it('omits comparison slot in dense mode', () => {
     const { container } = render(
       <KpiTile

@@ -54,16 +54,16 @@ describe('kpiColumns', () => {
 
 describe('kpiStripHeight', () => {
   it('reproduces the strip measured at the minimum window', () => {
-    // 640 − 220 = a 420px pane: two tiles per row, three rows of 112px.
-    expect(kpiStripHeight(420)).toBe(396);
+    // 640 − 220 = a 420px pane: two tiles per row, three rows of 92px.
+    expect(kpiStripHeight(420)).toBe(336);
   });
 
   it('is one row of tiles once the pane fits all six', () => {
-    expect(kpiStripHeight(1060)).toBe(112 + 28);
+    expect(kpiStripHeight(1060)).toBe(92 + 28);
   });
 
   it('never divides by a zero-width pane', () => {
-    expect(kpiStripHeight(0)).toBe(6 * 112 + 5 * 16 + 28);
+    expect(kpiStripHeight(0)).toBe(6 * 92 + 5 * 16 + 28);
   });
 });
 
@@ -95,15 +95,15 @@ describe('isNarrowPane', () => {
   });
 
   it('leaves the table a scroll window worth scrolling when it does allow it', () => {
-    // checkbox 32 + Project 240 + Actions 100 are pinned and never scroll.
-    expect(TABLE_MIN_PANE_W - 32 - (32 + 240 + 100)).toBeGreaterThanOrEqual(160);
+    // checkbox 32 + Project 240 + Actions 112 are pinned and never scroll.
+    expect(TABLE_MIN_PANE_W - 32 - (32 + 240 + 112)).toBeGreaterThanOrEqual(160);
   });
 });
 
 describe('isDensePane', () => {
   it('is dense at the app minimum window', () => {
     const p = pane(640, 420);
-    // 376 − 52 toolbar − 396 strip is negative: the list had nowhere to be.
+    // 376 − 52 toolbar − 336 strip is negative: the list had nowhere to be.
     expect(isDensePane(p.w, p.h)).toBe(true);
   });
 

@@ -1009,3 +1009,48 @@ body.ws-resizing [data-lattice-claude] { pointer-events: none !important; }
 .ws-table td[colspan] {
   border-bottom: 0;
 }
+
+/* Header-edge drag target for resizable columns. Invisible until hovered or
+   focused, then a hairline accent marks the edge that will move; the focus
+   ring matches the house focus style so keyboard resizing has a visible
+   handle on the correct column. */
+.ws-col-resize {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 7px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.ws-col-resize::after {
+  content: '';
+  width: 1px;
+  height: 50%;
+  border-radius: 1px;
+  background: transparent;
+  transition: background-color 120ms ease;
+}
+.ws-col-resize:hover::after,
+.ws-col-resize:focus-visible::after {
+  background: var(--accent);
+}
+.ws-col-resize.is-leading {
+  right: auto;
+  left: 0;
+}
+.ws-col-resize:focus-visible {
+  border-radius: 3px;
+  box-shadow: var(--focus-ring);
+}
+@media (prefers-reduced-motion: reduce) {
+  .ws-col-resize::after {
+    transition: none;
+  }
+}

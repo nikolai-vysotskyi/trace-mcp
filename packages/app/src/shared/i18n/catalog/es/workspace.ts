@@ -101,6 +101,8 @@ export const workspace = {
   colSecurity: 'Seguridad',
   colSecurityTip: 'Hallazgos OWASP críticos y altos',
   colActions: 'Acciones',
+  colSelect: 'Selección',
+  resizeColumn: 'Cambiar el ancho de la columna {{column}}',
 
   openProject: 'Abrir {{name}}',
   reindexProject: 'Reindexar {{name}}',
