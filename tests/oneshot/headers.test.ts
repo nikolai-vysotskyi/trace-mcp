@@ -7,21 +7,21 @@ import { cleanupDir, cleanupPacks, makeRepo, seedIndex } from './helpers.js';
 // keeping the request URL (and therefore the client's header scope) unchanged.
 const redirect = vi.hoisted(() => ({ origin: '' }));
 
-vi.mock('../../src/utils/ssrf-guard.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../src/utils/ssrf-guard.js')>();
+vi.mock('../../src/oneshot/transport.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/oneshot/transport.js')>();
   return {
     ...actual,
-    safeFetch: async (
-      url: string,
-      init?: RequestInit,
-      guardOpts?: Parameters<typeof actual.safeFetch>[2],
-    ) => {
-      const parsed = new URL(url);
+    httpPost: async (req: Parameters<typeof actual.httpPost>[0]) => {
+      const parsed = new URL(req.url);
       if (parsed.hostname === 'opencode.ai' || parsed.hostname.endsWith('.opencode.ai')) {
         if (!redirect.origin) throw new Error('opencode redirect origin not configured');
-        return fetch(`${redirect.origin}${parsed.pathname}${parsed.search}`, init);
+        return actual.httpPost({
+          ...req,
+          url: `${redirect.origin}${parsed.pathname}${parsed.search}`,
+          guard: { ...(req.guard ?? {}), allowPrivateNetworks: true },
+        });
       }
-      return actual.safeFetch(url, init, guardOpts);
+      return actual.httpPost(req);
     },
   };
 });

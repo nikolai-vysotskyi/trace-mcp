@@ -19,6 +19,10 @@ export const ONESHOT_ANSWER_SYSTEM_PROMPT =
 /** Keep feedback blocks around <= ~400 tokens. */
 export const MAX_FEEDBACK_CHARS = 1600;
 
+/**
+ * Base system prompt for patch mode: the JSON patch contract only. Edit
+ * existing code and non-UI packs use this unchanged.
+ */
 export const ONESHOT_SYSTEM_PROMPT =
   'You are a code editor. Reply with ONLY one JSON object, no markdown or explanation: ' +
   '{"files":{"path":"complete content"},"edits":[{"file":"path","old":"exact unique text","new":"replacement"}]}. ' +
@@ -27,6 +31,44 @@ export const ONESHOT_SYSTEM_PROMPT =
   'for existing files, and never rewrite an entry marked "truncated": true (its pack content ' +
   'is incomplete) — use "edits" for those. For edits, use the smallest unique "old" snippet ' +
   'that contains the change (1-5 lines) and do not touch unrelated lines.';
+
+/**
+ * Compact generic definition of done for greenfield UI/page creation tasks
+ * (validated on the Nokia 3310 one-shot probe: baseline-level page chrome,
+ * heading/lead/legend, accessibility and feature completeness for ~190 extra
+ * prompt tokens). Task-agnostic: no example app or domain wording.
+ */
+export const ONESHOT_QUALITY_BAR =
+  'Quality bar (definition of done): deliver a finished, presentable page, not a bare widget. ' +
+  'The page must have a visible heading, a one-line lead, and a short on-screen legend of the controls; ' +
+  'the layout must fit a 1280x720 viewport without clipping or scrolling and stay usable at 390 px width. ' +
+  'Use real <button> elements with aria-labels, support full keyboard control, and make every requested ' +
+  'feature complete and interactive: start/stop and pause/restart where they apply, clear/delete and ' +
+  'confirmation, plus score or status feedback wherever the feature implies one. ' +
+  'Use no external assets or CDN links; leave no TODOs or placeholders. ' +
+  'Before replying, silently check every item above and fix any gap in the same response. ' +
+  'Keep the JSON reply format unchanged.';
+
+/**
+ * The quality bar is gated to greenfield page creation: only `create`-mode
+ * packs that include an HTML file are building a new UI from scratch. Edit
+ * packs, non-UI scaffolding and `--mode answer` keep the shorter prompt so
+ * they neither pay the extra tokens nor get nudged into adding page chrome.
+ */
+export function shouldIncludeQualityBar(pack: Pick<TaskPackOutput, 'mode' | 'files'>): boolean {
+  if (pack.mode !== 'create') return false;
+  return pack.files.some((file) => /\.html?$/i.test(file.path));
+}
+
+/**
+ * Patch-mode system prompt for a pack: the base JSON contract, plus the
+ * generic quality bar only for greenfield HTML page packs.
+ */
+export function buildOneshotSystemPrompt(pack: Pick<TaskPackOutput, 'mode' | 'files'>): string {
+  return shouldIncludeQualityBar(pack)
+    ? `${ONESHOT_SYSTEM_PROMPT} ${ONESHOT_QUALITY_BAR}`
+    : ONESHOT_SYSTEM_PROMPT;
+}
 
 export interface FormatPackForModelOptions {
   /** Include the allowed-paths list header (default true; answer mode omits it). */

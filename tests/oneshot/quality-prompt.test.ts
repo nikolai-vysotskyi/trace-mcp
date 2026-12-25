@@ -1,0 +1,102 @@
+import { describe, expect, it } from 'vitest';
+import {
+  DEFAULT_ONESHOT_TIMEOUT_MS,
+  ONESHOT_QUALITY_BAR,
+  ONESHOT_SYSTEM_PROMPT,
+  buildOneshotSystemPrompt,
+  resolveOneshotTimeoutMs,
+  shouldIncludeQualityBar,
+} from '../../src/oneshot/index.js';
+
+function pack(mode: 'create' | 'edit' | 'understand', paths: string[]) {
+  return { mode, files: paths.map((path) => ({ path })) };
+}
+
+describe('oneshot quality bar gating', () => {
+  it('appends the generic quality bar only for create-mode packs with an HTML file', () => {
+    expect(shouldIncludeQualityBar(pack('create', ['index.html', 'style.css', 'app.js']))).toBe(
+      true,
+    );
+    expect(shouldIncludeQualityBar(pack('create', ['PAGE.HTM']))).toBe(true);
+
+    const prompt = buildOneshotSystemPrompt(pack('create', ['index.html']));
+    expect(prompt.startsWith(ONESHOT_SYSTEM_PROMPT)).toBe(true);
+    expect(prompt).toContain(ONESHOT_QUALITY_BAR);
+    expect(prompt).toContain('Keep the JSON reply format unchanged.');
+  });
+
+  it('keeps edit, understand, and non-HTML packs on the unchanged base prompt', () => {
+    const unchanged = [
+      pack('edit', ['index.html']),
+      pack('understand', ['index.html']),
+      pack('create', ['app.js', 'style.css']),
+      pack('edit', ['app.js']),
+    ];
+    for (const p of unchanged) {
+      expect(shouldIncludeQualityBar(p)).toBe(false);
+      expect(buildOneshotSystemPrompt(p)).toBe(ONESHOT_SYSTEM_PROMPT);
+      expect(buildOneshotSystemPrompt(p)).not.toContain('Quality bar');
+    }
+  });
+
+  it('keeps the quality bar compact, generic, and complete', () => {
+    const words = ONESHOT_QUALITY_BAR.trim().split(/\s+/).length;
+    expect(words).toBeGreaterThanOrEqual(100);
+    expect(words).toBeLessThanOrEqual(150);
+    expect(ONESHOT_QUALITY_BAR).not.toMatch(/nokia|sms|ringtone|snake|game/i);
+    for (const phrase of [
+      'visible heading',
+      'one-line lead',
+      'legend of the controls',
+      '1280x720',
+      '390 px',
+      '<button>',
+      'aria-labels',
+      'keyboard control',
+      'start/stop',
+      'pause/restart',
+      'clear/delete',
+      'confirmation',
+      'score or status',
+      'external assets',
+      'CDN links',
+      'TODO',
+      'silently check every item',
+      'Keep the JSON reply format unchanged',
+    ]) {
+      expect(ONESHOT_QUALITY_BAR).toContain(phrase);
+    }
+  });
+});
+
+describe('oneshot timeout defaults and env parsing', () => {
+  it('defaults to 600 s and uses the env override when no explicit option is given', () => {
+    expect(DEFAULT_ONESHOT_TIMEOUT_MS).toBe(600_000);
+    expect(resolveOneshotTimeoutMs(undefined, {})).toBe(600_000);
+    expect(resolveOneshotTimeoutMs(undefined, { TRACE_MCP_ONESHOT_TIMEOUT_MS: '45000' })).toBe(
+      45_000,
+    );
+    expect(resolveOneshotTimeoutMs(undefined, { TRACE_MCP_ONESHOT_TIMEOUT_MS: ' 45000 ' })).toBe(
+      45_000,
+    );
+  });
+
+  it('prefers an explicit positive option over the env override', () => {
+    expect(resolveOneshotTimeoutMs(12_345, { TRACE_MCP_ONESHOT_TIMEOUT_MS: '45000' })).toBe(12_345);
+    expect(resolveOneshotTimeoutMs('90000', { TRACE_MCP_ONESHOT_TIMEOUT_MS: '45000' })).toBe(
+      90_000,
+    );
+    expect(resolveOneshotTimeoutMs(1000.9, { TRACE_MCP_ONESHOT_TIMEOUT_MS: '45000' })).toBe(1000);
+  });
+
+  it('falls back to the default for invalid, zero, or negative values', () => {
+    for (const bad of [undefined, null, 0, -1, Number.NaN, '', '0', '-5', 'abc', '1.5', {}]) {
+      expect(resolveOneshotTimeoutMs(bad, {})).toBe(600_000);
+    }
+    for (const bad of ['', '0', '-5', 'abc', '12.5']) {
+      expect(resolveOneshotTimeoutMs(undefined, { TRACE_MCP_ONESHOT_TIMEOUT_MS: bad })).toBe(
+        600_000,
+      );
+    }
+  });
+});
