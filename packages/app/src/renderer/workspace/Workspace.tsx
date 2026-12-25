@@ -258,18 +258,30 @@ export function Workspace() {
   const [removedMissingCount, setRemovedMissingCount] = useState(0);
   const [missingNoticeDismissed, setMissingNoticeDismissed] = useState(false);
   const previousMissingRootsRef = useRef<Set<string> | null>(null);
+  const manuallyRemovedRootsRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     const previous = previousMissingRootsRef.current;
     previousMissingRootsRef.current = missingRoots;
     if (previous === null) return;
+    const present = new Set(data.projects.map((p) => p.root));
     let removed = 0;
     for (const root of previous) {
-      if (!missingRoots.has(root)) removed += 1;
+      // A folder that reappeared changed missing → ok but is still listed:
+      // the project was recovered, not removed.
+      if (present.has(root)) continue;
+      // The user's own Remove action is its own confirmation.
+      if (manuallyRemovedRootsRef.current.delete(root)) continue;
+      removed += 1;
+    }
+    // A manual remove that failed leaves the root listed; forget the marker so
+    // a later automatic prune is still announced.
+    for (const root of [...manuallyRemovedRootsRef.current]) {
+      if (present.has(root)) manuallyRemovedRootsRef.current.delete(root);
     }
     if (removed === 0) return;
     setRemovedMissingCount(removed);
     setMissingNoticeDismissed(false);
-  }, [missingRoots]);
+  }, [data.projects, missingRoots]);
   const showMissingNotice = removedMissingCount > 0 && !missingNoticeDismissed;
   const filtered = useMemo(() => applyFilter(data.projects, filter), [data.projects, filter]);
   // Sort here, not inside a view: every view then renders the same order, and
@@ -405,6 +417,7 @@ export function Workspace() {
     onReindex: (r: string) => void data.reindexProject(r),
     onRemove: (r: string) => {
       removeRecentProject(r);
+      manuallyRemovedRootsRef.current.add(r);
       void data.removeProject(r);
     },
     onScroll: handleScroll,
@@ -528,7 +541,10 @@ export function Workspace() {
         projects={selectedProjects}
         onReindex={(roots) => data.reindexMany(roots)}
         onRemove={async (roots) => {
-          for (const r of roots) removeRecentProject(r);
+          for (const r of roots) {
+            removeRecentProject(r);
+            manuallyRemovedRootsRef.current.add(r);
+          }
           await data.removeMany(roots);
           selection.clear();
         }}

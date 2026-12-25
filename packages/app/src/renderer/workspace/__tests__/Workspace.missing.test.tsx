@@ -73,7 +73,7 @@ describe('missing-folder projects in the Workspace', () => {
   it('keeps a retained missing row visible and removable, without a false notice', () => {
     const removeProject = vi.fn(async () => {});
     data = { ...OK, projects: [LIVE, MISSING], removeProject };
-    render(<Workspace />);
+    const { rerender } = render(<Workspace />);
 
     // The daemon retained the row (e.g. prune_missing_projects: false), so
     // it must stay on screen and keep its Remove action (TRA-1054).
@@ -85,6 +85,28 @@ describe('missing-folder projects in the Workspace', () => {
     fireEvent.click(remove);
     fireEvent.click(screen.getByRole('button', { name: 'Remove project' }));
     expect(removeProject).toHaveBeenCalledWith(MISSING.root);
+
+    // The user's own Remove is its own confirmation — no "Removed by prune"
+    // notice when the row leaves the list.
+    data = { ...OK, projects: [LIVE], removeProject };
+    rerender(<Workspace />);
+    expect(screen.queryByTestId('missing-projects-notice')).toBeNull();
+  });
+
+  it('does not announce removal when the folder reappears and the row recovers', () => {
+    const { rerender } = render(<Workspace />);
+    data = { ...OK, projects: [LIVE, MISSING] };
+    rerender(<Workspace />);
+    expect(screen.getByLabelText('Open gone')).toBeTruthy();
+
+    // Drive remounted / folder recreated: the row flips missing → ok and stays.
+    data = {
+      ...OK,
+      projects: [LIVE, { ...MISSING, displayStatus: 'ok', totalFiles: 3 }],
+    };
+    rerender(<Workspace />);
+    expect(screen.queryByTestId('missing-projects-notice')).toBeNull();
+    expect(screen.getByLabelText('Open gone')).toBeTruthy();
   });
 
   it('announces a missing row once it disappears, and can be dismissed', () => {
