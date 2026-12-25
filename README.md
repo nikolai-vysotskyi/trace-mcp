@@ -110,7 +110,7 @@ Two tasks — greenfield Nokia 3310 and an existing Laravel repo ("Scenario C") 
 trace-mcp oneshot --task "Add a discount-code field to checkout" --root . --json
 ```
 
-One task pack, one model call, one `verify_patch`; retries only on verification failure with a compact error block (never the transcript). `--mode answer` does a single plain-text call and skips verification. Credentials come from `TRACE_MCP_ONESHOT_API_KEY`, falling back to `OPENCODE_API_KEY`; `--budget`, `--max-attempts`, `--model`, `--base-url`, `--effort`, `--files`, `--no-apply` and `--json` are available. It reads the project's **existing index** and does not auto-index — run `trace add` or `trace index .` first.
+One task pack, one model call, one `verify_patch`; one repair call if the returned patch JSON is invalid, and retries on verification failure with a compact error block (never the transcript). `--mode answer` does a single plain-text call and skips verification. Credentials come from `TRACE_MCP_ONESHOT_API_KEY`, falling back to `OPENCODE_API_KEY`; `--budget`, `--max-attempts`, `--model`, `--base-url`, `--effort`, `--files`, `--no-apply` and `--json` are available. It reads the project's **existing index** and does not auto-index — run `trace add` or `trace index .` first.
 
 **It sends the task text and the packed code it selects to the configured model endpoint** (OpenCode Go by default) — a loopback endpoint stays local; for a remote endpoint, running `trace oneshot` is itself the request and it records a persisted consent grant for that provider/host automatically (`--no-consent-persist` skips the write, `TRACE_MCP_AI_CONSENT=1` applies to the current process only). Credentials can come from `--api-key-env` or `TRACE_MCP_ONESHOT_API_KEY` / `OPENCODE_API_KEY`; for `opencode.ai` it can read the locally active OpenCode credential read-only (`--no-auto-key` disables). See [Privacy](https://trace-mcp.com/privacy.html#one-shot-runner-and-other-outbound-model-calls) and the [runner reference](https://trace-mcp.com/configuration.html#headless-one-shot-runner-trace-oneshot). [Runner details and reproduction](https://trace-mcp.com/benchmarks.html#reproduction).
 
@@ -367,8 +367,6 @@ benchmark_project  # runs against the current project
 | Orchestrator (AO) | `ao connector` | [Orchestrator guide](https://trace-mcp.com/clients/orchestrator.html) |
 
 Also detected and wired by `trace init` or the desktop app (21 clients in total): Claude Desktop, Claw Code, Cursor, Windsurf, Continue, Junie, JetBrains AI Assistant, Hermes Agent, AMP, Warp, Factory Droid, Cline, KiloCode, Antigravity, MiniMax Code, Zed, and Kimi Code CLI. **20+ MCP clients work out of the box**, and any other MCP-capable harness — Qwen Code, GitHub Copilot CLI, OpenCode v2, Grok, Goose, Kiro, and the rest — works by pointing it at `trace-mcp serve` over stdio or HTTP. Full list and config paths: [Supported MCP clients](https://trace-mcp.com/configuration.html#supported-mcp-clients) · [client guides](https://trace-mcp.com/clients/claude-code.html).
-
-<!-- TODO(docs/clients/index.md): replace the hand-list above with the client-guides matrix from worker 174's docs/clients/index.md after it merges. Until then this list is the 21 clients in configuration.md § Supported MCP clients plus the manually configured harnesses from the client research. -->
 
 ---
 

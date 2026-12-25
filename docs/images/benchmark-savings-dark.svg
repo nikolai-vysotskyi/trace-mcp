@@ -38,7 +38,7 @@
 <text x="493.4" y="382" text-anchor="end" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#ededed">-24.7%</text>
 <text x="40" y="426" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="13.5" fill="#ededed">Agentic one-shot rc.6 · Nokia plain mean</text>
 <rect x="428.0" y="411" width="192.0" height="22" rx="4" fill="#E54047"/>
-<text x="436.0" y="426" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#151515">-143.6% · 3.9× baseline</text>
+<text x="436.0" y="426" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#ffffff">-143.6% · 3.9× baseline</text>
 <text x="40" y="450" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="11.5" font-weight="600" fill="#D4A843">ZODCHI PUBLISHED — different model, harness and baseline; not directly comparable</text>
 <text x="40" y="470" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="13.5" fill="#ededed">Zodchi published · site mean (286 pairs)</text>
 <rect x="620.0" y="455" width="439.7" height="22" rx="4" fill="#D4A843"/>

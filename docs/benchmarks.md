@@ -184,25 +184,32 @@ Zodchi documents for its visual smoke test.
 | Agentic one-shot rc.6 — Scenario C | 2026-12-25 01:13–01:18 | 4.0.0-rc.6, OpenCode v2.6.7, same model | n=1 per prompt (p1, p2) |
 | Zodchi published | 2026-12-20 / 21 (read 2026-12-24) | GPT-6.x, Codex CLI 0.179.0 | site claims 286 pairs; downloaded final-four CSV has 60 pairs |
 
-## Results: Nokia 3310 (greenfield)
+## Results: headline tables
 
-### Headline table
+**Sign convention:** in the **Saved vs WITHOUT** column, positive means fewer total tokens than the same-task WITHOUT baseline; negative means the arm spent more. Both tasks use this convention.
+
+### Scenario C (existing Laravel repo)
 
 | Task | WITHOUT trace-mcp | Agentic one-shot rc.6 | Runner rc.8 | Saved vs WITHOUT | Steps (runner) |
 |---|---:|---:|---:|---:|---:|
-| Scenario C p1 (comprehension) | 98,110 | 180,062 (−83.5% saved) | **17,298** (default budget) / **10,048** (8k budget) | **−82.37%** / **−89.76%** | 1 call, 0 verify |
-| Scenario C p2 (edit, verify+apply) | 166,515 | 149,846 (+10.0% saved) | **20,186** (default) / **20,314** (8k) | **−87.88%** / **−87.80%** | 1 call, 1 attempt |
-| Scenario C mean (p1+p2, default budget) | 132,312.5 | 164,954 | **18,742** | **−85.84%** (vs rc.6 WITH: −88.64%) | 1 call |
-| Nokia 3310 plain, n=3 | 1,972,823 fresh / 2,804,344 archived | 7,713,983 / 1,897,642 (mean 4,805,813) | 28,794 / 42,447 / 44,579 → **mean 38,607**, median 42,447 | **−98.04%** fresh / **−98.62%** archived (vs rc.6 mean: −99.20%) | 1 call, 1 attempt each |
-| Nokia 3310 zodchi-prompt, n=2 | 2,510,047 (rc.6 zodchi WITHOUT) | 2,254,640 (rc.6, 0 trace calls) | 35,066 / 53,667 → **mean 44,367** | **−98.23%** vs rc.6 zodchi WITHOUT; −97.75% fresh plain / −98.42% archived | 1 call, 1 attempt each |
-| Nokia all runner (plain+zodchi, n=5) | 1,972,823 / 2,804,344 | — | **mean 40,911**, median 42,447 | **−97.93%** / **−98.54%** | 1 call, 1 attempt each |
+| Scenario C p1 (comprehension) | 98,110 | 180,062 (−83.5% saved) | **17,298** (default budget) / **10,048** (8k budget) | **82.37%** / **89.76%** | 1 call, 0 verify |
+| Scenario C p2 (edit, verify+apply) | 166,515 | 149,846 (+10.0% saved) | **20,186** (default) / **20,314** (8k) | **87.88%** / **87.80%** | 1 call, 1 attempt |
+| Scenario C mean (p1+p2, default budget) | 132,312.5 | 164,954 | **18,742** | **85.84%** (88.64% lower than rc.6 WITH) | 1 call |
+
+### Nokia 3310 (greenfield)
+
+| Task | WITHOUT trace-mcp | Agentic one-shot rc.6 | Runner rc.8 | Saved vs WITHOUT | Steps (runner) |
+|---|---:|---:|---:|---:|---:|
+| Nokia 3310 plain, n=3 | 1,972,823 fresh / 2,804,344 archived | 7,713,983 / 1,897,642 (mean 4,805,813) | 28,794 / 42,447 / 44,579 → **mean 38,607**, median 42,447 | **98.04%** fresh / **98.62%** archived (99.20% lower than rc.6 mean) | 1 call, 1 attempt each |
+| Nokia 3310 zodchi-prompt, n=2 | 2,510,047 (rc.6 zodchi WITHOUT) | 2,254,640 (rc.6, 0 trace calls) | 35,066 / 53,667 → **mean 44,367** | **98.23%** vs rc.6 zodchi WITHOUT; 97.75% fresh plain / 98.42% archived | 1 call, 1 attempt each |
+| Nokia all runner (plain+zodchi, n=5) | 1,972,823 / 2,804,344 | — | **mean 40,911**, median 42,447 | **97.93%** / **98.54%** | 1 call, 1 attempt each |
 
 Per-run savings against the fresh plain baseline (1,972,823) and the archived
 baseline (2,804,344): plain **98.54 / 97.85 / 97.74%** and **98.97 / 98.49 /
 98.41%**; zodchi-style **98.22 / 97.28%** and **98.75 / 98.09%** (against the
 fresh plain and archived baselines respectively).
 
-### Baselines
+### Baselines (Nokia 3310)
 
 | Baseline | Tokens | Runs | Static eval | Notes |
 |---|---:|---:|---|---|
@@ -235,7 +242,7 @@ the fresh plain baseline (2.44× the baseline) and **−71.37%** vs the archived
 one. Plain r2 alone was +3.81% vs fresh and +32.33% vs archived. Cache reads
 were 92–97% of every total; the one-shot flow did not stop the loop.
 
-### Runner rc.8 — per-run table
+### Runner rc.8 — per-run table (both tasks)
 
 | Run | Total | Prompt | Output | Reasoning | Model calls | Attempts | Verify | Eval |
 |---|---:|---:|---:|---:|---:|---:|---|---|
