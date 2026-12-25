@@ -372,6 +372,9 @@ describe('oneshot CLI OpenCode key discovery', () => {
           HOME: home,
           USERPROFILE: home,
           XDG_DATA_HOME: xdg,
+          // Bypass auto-consent (and its DNS-aware guard check) so this CLI
+          // test never performs a real lookup for opencode.ai.
+          TRACE_MCP_AI_CONSENT: '1',
           TRACE_MCP_ONESHOT_API_KEY: undefined,
           OPENCODE_API_KEY: undefined,
         },
