@@ -34,7 +34,11 @@ import { markToolConsultation } from '../../../server/consultation-markers.js';
 import { CHANGE_IMPACT_METHODOLOGY } from '../../shared/confidence.js';
 import { buildEmptyResultNote } from '../../shared/empty-note.js';
 import { compactOutlineSymbols, DetailLevelSchema, isMinimal } from '../../_common/detail-level.js';
-import { OutputFormatSchema, encodeResponse } from '../../_common/output-format.js';
+import {
+  OutputFormatSchema,
+  encodeResponse,
+  usesToonEncoding,
+} from '../../_common/output-format.js';
 
 /**
  * On a get_outline miss, the file may simply not be indexed yet (new/renamed
@@ -332,12 +336,14 @@ export function registerLookupTools(server: McpServer, ctx: ServerContext): void
           'Minimum (line_end - line_start) for a top-level symbol to be expanded when nested=true. Default 100.',
         ),
       output_format: OutputFormatSchema.describe(
-        '"json" (default) or "toon" (lossless, 30-60% fewer tokens). "markdown" is unsupported here and behaves as json.',
+        '"json" (default), "toon" (lossless), or "auto" (TOON when smaller). "markdown" behaves as json.',
       ),
     },
     async ({ path: filePath, detail_level, nested, min_loc_for_nesting, output_format }) => {
       const encode = (payload: unknown): string =>
-        output_format === 'toon' ? encodeResponse(payload, 'toon') : jh('get_outline', payload);
+        usesToonEncoding(output_format)
+          ? encodeResponse(payload, output_format)
+          : jh('get_outline', payload);
       // TRA-1660: agents pass absolute paths — fold to the indexed relative
       // spelling up front so auto-index, fallback extraction, and explored
       // tracking all operate on one canonical form.

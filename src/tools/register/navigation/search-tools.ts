@@ -29,7 +29,11 @@ import {
   isMinimal,
   type SearchItemFull,
 } from '../../_common/detail-level.js';
-import { OutputFormatSchema, encodeResponse } from '../../_common/output-format.js';
+import {
+  OutputFormatSchema,
+  encodeResponse,
+  usesToonEncoding,
+} from '../../_common/output-format.js';
 import { createSearchToolRetriever } from '../../../retrieval/retrievers/search-tool-retriever.js';
 import { runRetriever } from '../../../retrieval/types.js';
 import { SEARCH_MODE_NAMES } from '../../../retrieval/modes/registry.js';
@@ -134,7 +138,7 @@ export function registerSearchTools(server: McpServer, ctx: ServerContext): void
         ),
       detail_level: DetailLevelSchema,
       output_format: OutputFormatSchema.describe(
-        '"json" (default) or "toon" (lossless, 30-60% fewer tokens). "markdown" behaves as json here.',
+        '"json" (default), "toon" (lossless), or "auto" (TOON only when ≥15% smaller). "markdown" behaves as json here.',
       ),
     },
     async ({
@@ -160,7 +164,9 @@ export function registerSearchTools(server: McpServer, ctx: ServerContext): void
       output_format,
     }) => {
       const encode = (payload: unknown): string =>
-        output_format === 'toon' ? encodeResponse(payload, 'toon') : jh('search', payload);
+        usesToonEncoding(output_format)
+          ? encodeResponse(payload, output_format)
+          : jh('search', payload);
 
       // Named-retriever path: bypasses the mode-based shaping dispatcher below
       // entirely, delegating straight to the shared `runNamedSearchMode` helper.

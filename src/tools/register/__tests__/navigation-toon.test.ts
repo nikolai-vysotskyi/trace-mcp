@@ -196,4 +196,24 @@ describe('navigation tools — output_format: "toon" wiring', () => {
       expect(parsed).toHaveProperty('content');
     });
   });
+
+  describe('auto output format wiring', () => {
+    it.each([
+      ['search', { query: 'AuthService' }],
+      ['get_outline', { path: 'src/services/auth.ts' }],
+      ['get_feature_context', { description: 'auth service' }],
+    ])('%s accepts output_format=auto and returns json or toon losslessly', async (name, args) => {
+      const jsonRes = await tools[name].handler({ ...args }, {});
+      const toonRes = await tools[name].handler({ ...args, output_format: 'toon' }, {});
+      const autoRes = await tools[name].handler({ ...args, output_format: 'auto' }, {});
+      expect(autoRes.isError).toBeFalsy();
+      const jsonText = jsonRes.content[0].text;
+      const toonText = toonRes.content[0].text;
+      const autoText = autoRes.content[0].text;
+      // Auto is a pure selection between the two encodings of the same payload.
+      expect([jsonText, toonText]).toContain(autoText);
+      const decoded = autoText === jsonText ? JSON.parse(autoText) : toonDecode(autoText);
+      expect(decoded).toEqual(JSON.parse(jsonText));
+    });
+  });
 });
