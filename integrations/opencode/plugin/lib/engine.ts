@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import {
   buildCompactionContext,
   buildFirstPromptHint,
+  DONE_HINT,
   ROUTING_HINT,
   ROUTING_HINT_V1,
   RELATIONSHIP_HINT,
@@ -151,9 +152,14 @@ export function createEngine(deps: EngineDeps) {
       return guard.beforeTool(sessionID, toolName, args);
     },
 
-    afterTool(sessionID: string, toolName: string, args: Record<string, unknown> = {}) {
+    afterTool(
+      sessionID: string,
+      toolName: string,
+      args: Record<string, unknown> = {},
+      resultText = '',
+    ) {
       if (options.enabled === false) return { resetReads: [] as string[] };
-      return guard.afterTool(sessionID, toolName, args);
+      return guard.afterTool(sessionID, toolName, args, resultText);
     },
 
     /**
@@ -164,9 +170,12 @@ export function createEngine(deps: EngineDeps) {
      */
     systemHints(sessionID: string): string[] {
       if (options.enabled === false) return [];
+      const snap = guard.snapshot(sessionID);
+      if (snap?.verifyApplied) {
+        return [...new Set([DONE_HINT, ...guard.consumeGuidance(sessionID)])];
+      }
       const out: string[] = [];
       if (options.injectRoutingHint) out.push(routingHint);
-      const snap = guard.snapshot(sessionID);
       if (snap?.forceRouting) out.push(relationshipHint);
       out.push(...guard.consumeGuidance(sessionID));
       return [...new Set(out)];

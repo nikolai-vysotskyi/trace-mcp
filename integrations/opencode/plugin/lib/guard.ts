@@ -4,10 +4,12 @@
  * Ports the core of `hooks/trace-mcp-guard.sh` (v0.20) into the plugin hook
  * lifecycle without spawning a shell per tool call:
  *
- *   - navigation streak gate (default: 3 attempts / 300 s before routing)
+ *   - hard first-action routing (default navigationMin=1; raise for a streak)
  *   - relationship-question bypass of the gate (prompt analysis)
  *   - per-file consultation: session cache + server-owned marker files
  *   - `.env` protection (always routed to `get_env_vars`)
+ *   - native source writes routed to `verify_patch`; shell writes classified
+ *   - STOP after `verify_patch` returns ok:true + applied:true
  *   - repeat-read limit on unchanged files
  *   - auto-degrade after repeated denials with zero consultations
  *   - one-shot state hint after 30 navigation calls
@@ -17,6 +19,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DONE_HINT } from './context.ts';
 import {
   bareTraceToolName,
   canonicalMarkerKey,
@@ -25,6 +28,8 @@ import {
   extractConsultedFiles,
   extractPromptText,
   isCodePath,
+  isCodeWritePath,
+  isExploratoryShell,
   isNonCodePath,
   isSensitiveEnvPath,
   looksLikeRelationshipQuestion,
@@ -54,7 +59,8 @@ export interface GuardOptions {
 
 export const DEFAULT_GUARD_OPTIONS: GuardOptions = {
   mode: 'strict',
-  navigationMin: 3,
+  // Hard routing: the first native code action must wait for get_task_context.
+  navigationMin: 1,
   navigationWindowMs: 300_000,
   autoDegradeDenies: 5,
   autoDegradeWindowMs: 300_000,
@@ -63,6 +69,41 @@ export const DEFAULT_GUARD_OPTIONS: GuardOptions = {
   stateHintTurns: 30,
   serverNames: ['trace-mcp', 'trace'],
 };
+
+const NATIVE_NAVIGATION_TOOLS = new Set([
+  'read',
+  'read_file',
+  'grep',
+  'glob',
+  'list',
+  'ls',
+  'bash',
+  'shell',
+]);
+
+const NATIVE_MUTATION_TOOLS = new Set([
+  'write',
+  'write_file',
+  'edit',
+  'edit_file',
+  'multiedit',
+  'multi-edit',
+  'patch',
+  'apply_patch',
+]);
+
+/** Patch-style mutation tools whose targets may only exist inside a diff/text. */
+const PATCH_MUTATION_TOOLS = new Set(['patch', 'apply_patch', 'multiedit', 'multi-edit']);
+
+/** Tools blocked once verify_patch has applied: the task is done. */
+const POST_APPLY_BLOCKED_TOOLS = new Set([
+  ...NATIVE_NAVIGATION_TOOLS,
+  ...NATIVE_MUTATION_TOOLS,
+  'task',
+  'agent',
+  'webfetch',
+  'websearch',
+]);
 
 export interface GuardDeps {
   now?: () => number;
@@ -85,6 +126,8 @@ export interface GuardDecision {
     | 'glob'
     | 'list'
     | 'bash'
+    | 'edit'
+    | 'post-apply'
     | 'repeat-read'
     | 'auto-degrade'
     | 'state-hint';
@@ -107,7 +150,10 @@ interface SessionState {
   consultedFiles: Set<string>;
   /** True after a get_task_context(mode:"pack") call: the pack covers its files. */
   packActive: boolean;
+  /** True after verify_patch returned ok:true + applied:true: the task is done. */
+  verifyApplied: boolean;
   deniedAt: number[];
+  mutationDenies: number[];
   autoDegradeUntil: number;
   readCounts: Map<string, ReadRecord>;
   guardedCalls: number;
@@ -122,7 +168,9 @@ function freshSession(): SessionState {
     consultedAt: null,
     consultedFiles: new Set(),
     packActive: false,
+    verifyApplied: false,
     deniedAt: [],
+    mutationDenies: [],
     autoDegradeUntil: 0,
     readCounts: new Map(),
     guardedCalls: 0,
@@ -207,6 +255,114 @@ function argString(args: Record<string, unknown>, ...keys: string[]): string | u
     if (typeof v === 'string' && v.length > 0) return v;
   }
   return undefined;
+}
+
+/** File paths named in a unified diff, OpenCode patchText or apply_patch payload. */
+function pathsFromPatchText(text: string): string[] {
+  const out: string[] = [];
+  const add = (raw: string | undefined) => {
+    if (!raw) return;
+    const p = raw
+      .trim()
+      .replace(/^["']|["']$/g, '')
+      .replace(/^[ab]\//, '')
+      .split('\t')[0]
+      .trim();
+    if (!p || p === '/dev/null') return;
+    out.push(p);
+  };
+  for (const line of String(text ?? '').split(/\r?\n/)) {
+    const applyPatch = /^\*\*\* (?:Update|Add|Delete) File:\s*(.+)$/.exec(line);
+    if (applyPatch) {
+      add(applyPatch[1]);
+      continue;
+    }
+    const unified = /^(?:\+\+\+|---)\s+(.+)$/.exec(line);
+    if (unified) {
+      add(unified[1]);
+      continue;
+    }
+    const gitDiff = /^diff --git a\/.+ b\/(.+)$/.exec(line);
+    if (gitDiff) {
+      add(gitDiff[1]);
+      continue;
+    }
+  }
+  return [...new Set(out)];
+}
+
+/** File paths touched by a native write/edit/multiedit/patch call. */
+function mutationPaths(args: Record<string, unknown>): string[] {
+  const out: string[] = [];
+  const add = (v: unknown) => {
+    if (typeof v === 'string' && v.trim()) out.push(v);
+  };
+  const addText = (v: unknown) => {
+    if (typeof v === 'string' && v.trim()) {
+      for (const p of pathsFromPatchText(v)) out.push(p);
+    }
+  };
+  add(argString(args, 'filePath', 'file_path', 'path', 'file'));
+  addText(argString(args, 'patchText', 'patch_text', 'diff', 'input', 'patch'));
+
+  const patch = args.patch;
+  if (patch && typeof patch === 'object' && !Array.isArray(patch)) {
+    const p = patch as Record<string, unknown>;
+    add(argString(p, 'filePath', 'file_path', 'path', 'file'));
+    addText(argString(p, 'patchText', 'patch_text', 'text', 'diff', 'input'));
+    const files = p.files;
+    if (Array.isArray(files)) {
+      for (const entry of files) add(entry);
+    } else if (files && typeof files === 'object') {
+      for (const key of Object.keys(files as Record<string, unknown>)) add(key);
+    }
+    const edits = p.edits;
+    if (Array.isArray(edits)) {
+      for (const entry of edits) {
+        if (entry && typeof entry === 'object') {
+          add(argString(entry as Record<string, unknown>, 'filePath', 'file_path', 'path', 'file'));
+        }
+      }
+    }
+  }
+
+  for (const key of ['edits', 'files']) {
+    const list = args[key];
+    if (Array.isArray(list)) {
+      for (const entry of list) {
+        if (entry && typeof entry === 'object') {
+          add(argString(entry as Record<string, unknown>, 'filePath', 'file_path', 'path', 'file'));
+          addText((entry as Record<string, unknown>).patchText);
+        }
+      }
+    } else if (list && typeof list === 'object' && key === 'files') {
+      for (const k of Object.keys(list as Record<string, unknown>)) add(k);
+    }
+  }
+  if (Array.isArray(args.file_paths)) for (const p of args.file_paths) add(p);
+  return [...new Set(out)];
+}
+
+function verifyPatchSucceeded(
+  toolName: string,
+  args: Record<string, unknown>,
+  resultText: string | undefined,
+  serverNames: string[],
+): boolean {
+  const text = String(resultText ?? '');
+  if (!text) return false;
+  if (!/["']?ok["']?\s*:\s*true\b/.test(text)) return false;
+  if (!/["']?applied["']?\s*:\s*true\b/.test(text)) return false;
+  const norm = normalizeToolName(toolName);
+  if (matchTraceTool(norm, serverNames).bare === 'verify_patch') return true;
+  if (norm === 'execute') {
+    const code = argString(args ?? {}, 'code') ?? '';
+    if (!code) return false;
+    const calls = extractCodeModeTraceCalls(code, serverNames);
+    if (calls.some((c) => c.tool === 'verify_patch')) return true;
+    return /verify_patch\s*\(/.test(code);
+  }
+  return false;
 }
 
 function hasTargetedRead(args: Record<string, unknown>): boolean {
@@ -406,6 +562,8 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
         typeof promptOrParts === 'string' ? promptOrParts : extractPromptText(promptOrParts);
       s.navAttempts = [];
       s.packActive = false;
+      s.verifyApplied = false;
+      s.mutationDenies = [];
       s.forceRouting = looksLikeRelationshipQuestion(text);
       if (s.forceRouting) {
         s.pendingGuidance.push(
@@ -426,8 +584,16 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
       const t = now();
       const norm = normalizeToolName(toolName);
 
+      const doneDeny = (): GuardDecision => decide(s, 'post-apply', DONE_HINT, '', { force: true });
+
       const trace = matchTraceTool(norm, options.serverNames);
       if (trace.matched) {
+        // After a passing apply only a corrective verify_patch is allowed:
+        // if the applied content was wrong (e.g. a probe patch), the agent can
+        // re-apply the real change instead of getting stuck with stubs.
+        if (options.mode !== 'off' && s.verifyApplied && (trace.bare ?? norm) !== 'verify_patch') {
+          return doneDeny();
+        }
         noteTraceConsultation(s, trace.bare ?? norm, args ?? {}, t);
         return {
           action: 'allow',
@@ -442,6 +608,12 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
       if (norm === 'execute') {
         const code = argString(args ?? {}, 'code');
         const calls = code ? extractCodeModeTraceCalls(code, options.serverNames) : [];
+        if (options.mode !== 'off' && s.verifyApplied) {
+          const corrective =
+            calls.some((call) => call.tool === 'verify_patch') ||
+            /verify_patch\s*\(/.test(code ?? '');
+          if (!corrective) return doneDeny();
+        }
         if (calls.length > 0) {
           for (const call of calls) {
             noteTraceConsultation(s, call.tool, call.args, t);
@@ -457,13 +629,17 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
 
       if (options.mode === 'off') return { action: 'allow' };
 
-      // A native tool that isn't navigation (edit/write/todo/skill/webfetch)
-      // passes through untouched — except edit/write reset repeat-read counts.
-      if (!['read', 'read_file', 'grep', 'glob', 'list', 'ls', 'bash', 'shell'].includes(norm)) {
-        return { action: 'allow' };
+      if (s.verifyApplied && POST_APPLY_BLOCKED_TOOLS.has(norm)) {
+        return doneDeny();
       }
 
       const safeArgs = args && typeof args === 'object' ? args : {};
+
+      // Native write/edit before the one-shot pack: require get_task_context,
+      // and once a pack is active require verify_patch instead of file edits.
+      if (NATIVE_MUTATION_TOOLS.has(norm)) return handleMutation(s, t, safeArgs, norm);
+
+      if (!NATIVE_NAVIGATION_TOOLS.has(norm)) return { action: 'allow' };
 
       if (norm === 'read' || norm === 'read_file') {
         return handleRead(s, t, safeArgs);
@@ -478,6 +654,7 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
       sessionID: string,
       toolName: string,
       args: Record<string, unknown> = {},
+      resultText = '',
     ): { resetReads: string[] } {
       const s = get(sessionID);
       const norm = normalizeToolName(toolName);
@@ -508,6 +685,15 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
           resetReads.push(f);
         }
       }
+      if (
+        options.mode !== 'off' &&
+        !s.verifyApplied &&
+        verifyPatchSucceeded(toolName, args ?? {}, resultText, options.serverNames)
+      ) {
+        s.verifyApplied = true;
+        s.packActive = true;
+        s.pendingGuidance.push(DONE_HINT);
+      }
       return { resetReads };
     },
 
@@ -535,6 +721,7 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
         consultedAt: s.consultedAt,
         consultedFiles: [...s.consultedFiles],
         packActive: s.packActive,
+        verifyApplied: s.verifyApplied,
         autoDegradeUntil: s.autoDegradeUntil,
         guardedCalls: s.guardedCalls,
         stateHintEmitted: s.stateHintEmitted,
@@ -570,7 +757,7 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
     if (isNonCodePath(filePath)) return { action: 'allow' };
     if (isOutOfRepo(filePath, root)) return { action: 'allow' };
     if (!isCodePath(filePath)) return { action: 'allow' };
-    if (EXCLUDED_PATH_RE.test(filePath)) return { action: 'allow' };
+    if (EXCLUDED_PATH_RE.test(rel)) return { action: 'allow' };
     if (inAutoDegrade(s, t)) return { action: 'allow', category: 'auto-degrade' };
 
     // A pack covers its allowed files: follow-up reads are never blocked by
@@ -612,8 +799,8 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
     return decide(
       s,
       'read',
-      `Use trace-mcp for code reading — call get_outline first to record consultation, then Read is allowed (${rel}).`,
-      `trace-mcp alternatives for ${rel}:\n- get_outline { "path": "${rel}" } — see file structure (signatures only); after this call, Read of this file is allowed\n- get_symbol { "fqn": "SymbolName" } — read one specific symbol\n- search { "query": "keyword" } — find symbols by name\n- get_feature_context { "description": "what you need" } — relevant code for a task`,
+      `Use trace-mcp for code reading — FIRST get_task_context({task, mode:"pack"}), or get_outline to consult ${rel} before Read (${rel}).`,
+      `trace-mcp alternatives for ${rel}:\n- get_task_context { "task": "<task>", "mode": "pack", "token_budget": 8000 } — task pack for one-shot edits or comprehension; unlocks its files\n- get_outline { "path": "${rel}" } — see file structure (signatures only); after this call, Read of this file is allowed\n- get_symbol { "fqn": "SymbolName" } — read one specific symbol\n- search { "query": "keyword" } — find symbols by name\n- get_feature_context { "description": "what you need" } — relevant code for a task`,
     );
   }
 
@@ -641,7 +828,9 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
     if (['md', 'json', 'yaml', 'toml', 'xml', 'html', 'csv'].includes(type)) {
       return { action: 'allow' };
     }
-    if (searchPath && EXCLUDED_PATH_RE.test(searchPath)) return { action: 'allow' };
+    if (searchPath && EXCLUDED_PATH_RE.test(toProjectRelative(searchPath, root))) {
+      return { action: 'allow' };
+    }
     if (inAutoDegrade(s, t)) return { action: 'allow', category: 'auto-degrade' };
 
     const streakArmed = noteNavigation(s, t);
@@ -654,8 +843,8 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
     return decide(
       s,
       'grep',
-      'Use trace-mcp for code search — it understands symbols and relationships.',
-      `trace-mcp alternatives for searching "${pattern}":\n- search { "query": "${pattern}" } — find symbols by name (supports kind, language, file_pattern filters)\n- find_usages { "fqn": "SymbolName" } — find all usages (imports, calls, renders)\n- get_call_graph { "fqn": "FunctionName" } — who calls it + what it calls\nUse Grep only for non-code files (.md, .json, .yaml, config).`,
+      'Use trace-mcp for code search — FIRST get_task_context({task, mode:"pack"}) for the task pack, or search/find_usages instead of grep.',
+      `trace-mcp alternatives for searching "${pattern}":\n- get_task_context { "task": "<task>", "mode": "pack", "token_budget": 8000 } — task pack for edits or comprehension\n- search { "query": "${pattern}" } — find symbols by name (supports kind, language, file_pattern filters)\n- find_usages { "fqn": "SymbolName" } — find all usages (imports, calls, renders)\n- get_call_graph { "fqn": "FunctionName" } — who calls it + what it calls\nUse Grep only for non-code files (.md, .json, .yaml, config).`,
     );
   }
 
@@ -674,7 +863,9 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
       return { action: 'allow' };
     }
     const searchPath = argString(args, 'path') ?? '';
-    if (searchPath && EXCLUDED_PATH_RE.test(searchPath)) return { action: 'allow' };
+    if (searchPath && EXCLUDED_PATH_RE.test(toProjectRelative(searchPath, root))) {
+      return { action: 'allow' };
+    }
     if (inAutoDegrade(s, t)) return { action: 'allow', category: 'auto-degrade' };
 
     const streakArmed = noteNavigation(s, t);
@@ -684,16 +875,17 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
     return decide(
       s,
       'glob',
-      'Use trace-mcp for code file discovery — it knows your project structure.',
-      'trace-mcp alternatives:\n- get_project_map { "summary_only": true } — project overview (frameworks, languages, structure)\n- search { "query": "keyword", "file_pattern": "src/tools/*" } — find symbols in specific paths\n- get_outline { "path": "path/to/file" } — see what is in a file\nUse Glob only for non-code file patterns.',
+      'Use trace-mcp for code file discovery — FIRST get_task_context({task, mode:"pack"}) for the task pack.',
+      'trace-mcp alternatives:\n- get_task_context { "task": "<task>", "mode": "pack", "token_budget": 8000 } — task pack for edits or comprehension\n- get_project_map { "summary_only": true } — project overview (frameworks, languages, structure)\n- search { "query": "keyword", "file_pattern": "src/tools/*" } — find symbols in specific paths\n- get_outline { "path": "path/to/file" } — see what is in a file\nUse Glob only for non-code file patterns.',
     );
   }
 
   function handleList(s: SessionInternal, t: number, args: Record<string, unknown>): GuardDecision {
     const searchPath = argString(args, 'path', 'directory', 'dir') ?? '';
     if (!searchPath || searchPath === '.' || searchPath === root) return { action: 'allow' };
-    if (EXCLUDED_PATH_RE.test(searchPath)) return { action: 'allow' };
-    if (!SOURCE_DIR_RE.test(toProjectRelative(searchPath, root))) return { action: 'allow' };
+    const relPath = toProjectRelative(searchPath, root);
+    if (EXCLUDED_PATH_RE.test(relPath)) return { action: 'allow' };
+    if (!SOURCE_DIR_RE.test(relPath)) return { action: 'allow' };
     if (inAutoDegrade(s, t)) return { action: 'allow', category: 'auto-degrade' };
     const streakArmed = noteNavigation(s, t);
     noteGuardedCall(s);
@@ -701,15 +893,14 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
     return decide(
       s,
       'list',
-      'Use trace-mcp for code file discovery instead of listing source directories.',
-      'trace-mcp alternatives:\n- get_project_map { "summary_only": true } — project overview\n- search { "query": "keyword", "file_pattern": "src/**" } — find symbols in a subtree\n- get_outline { "path": "path/to/file" } — see what is in a file',
+      'Use trace-mcp for code file discovery — FIRST get_task_context({task, mode:"pack"}) instead of listing source directories.',
+      'trace-mcp alternatives:\n- get_task_context { "task": "<task>", "mode": "pack", "token_budget": 8000 } — task pack for edits or comprehension\n- get_project_map { "summary_only": true } — project overview\n- search { "query": "keyword", "file_pattern": "src/**" } — find symbols in a subtree\n- get_outline { "path": "path/to/file" } — see what is in a file',
     );
   }
 
   function handleBash(s: SessionInternal, t: number, args: Record<string, unknown>): GuardDecision {
     const command = argString(args, 'command', 'cmd') ?? '';
-    const c = classifyBash(command);
-    if (!c.violation) return { action: 'allow' };
+    const c = classifyBash(command, root);
 
     if (c.violation === 'env') {
       return decide(
@@ -720,7 +911,19 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
         { force: true },
       );
     }
+    // Auto-degraded sessions (trace tooling unavailable) must also pass the
+    // exploratory-shell gate, not only the classified violations below.
     if (inAutoDegrade(s, t)) return { action: 'allow', category: 'auto-degrade' };
+
+    if (s.consultedAt === null && isExploratoryShell(command, root)) {
+      return decide(
+        s,
+        'bash',
+        'Use trace-mcp instead of shell exploration — first call get_task_context({task, mode:"pack"}).',
+        `trace-mcp first action:\n- tools.trace.get_task_context({ "task": "<task>", "mode": "pack", "token_budget": 8000 })\n- then ONE verify_patch for code changes; answer comprehension from the pack\n- get_outline / get_symbol / search only after the pack if a fact is missing\nShell stays for builds, tests, git, and non-code files after the pack.`,
+      );
+    }
+    if (!c.violation) return { action: 'allow' };
 
     const streakArmed = noteNavigation(s, t);
     noteGuardedCall(s);
@@ -728,6 +931,58 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
 
     const guidance = bashGuidance(c.violation, command);
     return decide(s, 'bash', `Use trace-mcp instead of shell command (${c.reason}).`, guidance);
+  }
+
+  function handleMutation(
+    s: SessionInternal,
+    t: number,
+    args: Record<string, unknown>,
+    toolName: string,
+  ): GuardDecision {
+    const paths = mutationPaths(args);
+    const gated = paths.filter((p) => {
+      if (isOutOfRepo(p, root) || !isCodeWritePath(p)) return false;
+      // Only directories inside the repo are excluded; an absolute path with
+      // an ancestor named `build`/`dist` must not bypass the write gate.
+      return !EXCLUDED_PATH_RE.test(toProjectRelative(p, root));
+    });
+    // Patch/apply_patch payloads we cannot parse must not slip through the
+    // write gate; an opaque patch is treated as a gated source mutation.
+    const opaquePatch = paths.length === 0 && PATCH_MUTATION_TOOLS.has(toolName);
+    if (gated.length === 0 && !opaquePatch) return { action: 'allow' };
+    const rel = gated.length > 0 ? toProjectRelative(gated[0], root) || gated[0] : 'source patch';
+    if (inAutoDegrade(s, t)) return { action: 'allow', category: 'auto-degrade' };
+
+    // Escape hatch: if verify_patch is unavailable or keeps failing, repeated
+    // native edit attempts degrade to incremental editing instead of looping.
+    if (options.mode === 'strict') {
+      const cutoff = t - options.autoDegradeWindowMs;
+      while (s.mutationDenies.length > 0 && s.mutationDenies[0] < cutoff) {
+        s.mutationDenies.shift();
+      }
+      s.mutationDenies.push(t);
+      if (s.mutationDenies.length >= options.autoDegradeDenies) {
+        s.mutationDenies = [];
+        s.autoDegradeUntil = t + options.autoDegradeDurationMs;
+        return {
+          action: 'allow',
+          category: 'auto-degrade',
+          message:
+            `[trace-mcp guard] Auto-degraded after ${options.autoDegradeDenies} edit denials; allowing native edits for ${Math.round(options.autoDegradeDurationMs / 60000)}min. ` +
+            'If trace-mcp is unreachable, check the MCP server in OpenCode.',
+        };
+      }
+    }
+
+    const lead = s.packActive
+      ? 'Use trace-mcp verify_patch — ONE call for the change, not native write/edit'
+      : 'Use trace-mcp instead of native write/edit: first call get_task_context({task, mode:"pack"}), then ONE verify_patch';
+    return decide(
+      s,
+      'edit',
+      `${lead} (${rel}).`,
+      `trace-mcp one-shot edit for ${rel}:\n- tools.trace.get_task_context({ "task": "<task>", "mode": "pack", "token_budget": 8000 })\n- tools.trace.verify_patch({ "pack_id": "<packId>", "patch": { "files": { "${rel}": "full content" }, "edits": [{ "file": "${rel}", "old": "...", "new": "..." }] }, "apply_on_pass": true })\nAll new files in the same patch; no incremental writes.`,
+    );
   }
 }
 
@@ -740,12 +995,14 @@ function bashGuidance(v: BashViolation, command: string): string {
     case 'git-diff':
       return `trace-mcp alternatives for "${snippet}":\n- get_changed_symbols — symbols touched between refs\n- compare_branches — structured branch diff\n- get_change_impact — what a change affects\nUse git diff/log -p only on non-code files.`;
     case 'ls-find':
-      return 'trace-mcp alternatives:\n- get_project_map { "summary_only": true } — project overview\n- search { "query": "keyword", "file_pattern": "src/**" } — find symbols in a subtree\n- get_outline { "path": "path/to/file" } — see what is in a file';
+      return 'trace-mcp alternatives:\n- get_task_context { "task": "<task>", "mode": "pack", "token_budget": 8000 } — task pack for edits or comprehension\n- get_project_map { "summary_only": true } — project overview\n- search { "query": "keyword", "file_pattern": "src/**" } — find symbols in a subtree\n- get_outline { "path": "path/to/file" } — see what is in a file';
     case 'grep-cat':
     case 'stdin-redirect':
-      return 'trace-mcp alternatives:\n- search — find symbols by name\n- get_symbol — read a specific symbol\n- get_outline — file structure\n- find_usages — all usages of a symbol\nUse shell only for builds, tests, git, and system commands.';
+      return 'trace-mcp alternatives:\n- get_task_context { "task": "<task>", "mode": "pack", "token_budget": 8000 } — task pack for edits or comprehension\n- search — find symbols by name\n- get_symbol — read a specific symbol\n- get_outline — file structure\n- find_usages — all usages of a symbol\nUse shell only for builds, tests, git, and system commands.';
     case 'ast-grep':
       return 'trace-mcp alternatives:\n- search / search_text — symbol and text search over the index\n- get_task_context — focused context for a task\n- batch — parallel lookups in one call';
+    case 'shell-write':
+      return 'trace-mcp one-shot edit:\n- tools.trace.get_task_context({ "task": "<task>", "mode": "pack", "token_budget": 8000 })\n- ONE tools.trace.verify_patch({ "pack_id": "<packId>", "patch": { "files": { ... }, "edits": [...] }, "apply_on_pass": true }) with ALL new files\nDo not write source files via shell redirection or heredoc.';
     default:
       return 'Call get_outline / search / get_project_map instead of native source exploration.';
   }

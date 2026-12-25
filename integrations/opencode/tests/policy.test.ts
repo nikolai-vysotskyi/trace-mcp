@@ -7,6 +7,8 @@ import {
   extractConsultedFiles,
   extractPromptText,
   isCodePath,
+  isCodeWritePath,
+  isExploratoryShell,
   isNonCodePath,
   isSensitiveEnvPath,
   isSensitiveEnvToken,
@@ -16,6 +18,7 @@ import {
   normalizeToolName,
   splitShellTokens,
   toProjectRelative,
+  writesSourceViaShell,
 } from '../plugin/lib/policy.ts';
 
 describe('matchTraceTool', () => {
@@ -188,9 +191,8 @@ describe('classifyBash', () => {
     assert.equal(mentionsSensitiveEnv('*.ts'), false);
   });
 
-  it('does not flag heredoc bodies or code-file write targets', () => {
+  it('does not flag heredoc bodies or non-code write targets', () => {
     for (const cmd of [
-      "cat > src/app.ts <<'EOF'\nconst x = 1;\nEOF",
       "cat <<'EOF'\nconst a = 1;\nEOF",
       "cat > notes.md <<'EOF'\ngrep -rn foo src/\nEOF",
       "node <<'EOF'\nconsole.log('hi')\nEOF",
@@ -199,6 +201,10 @@ describe('classifyBash', () => {
       assert.equal(classifyBash(cmd).violation, null, `${cmd} should be allowed`);
     }
     // Command line reads are still flagged; .env on the command line still blocks.
+    assert.equal(
+      classifyBash("cat > src/app.ts <<'EOF'\nconst x = 1;\nEOF").violation,
+      'shell-write',
+    );
     assert.equal(classifyBash("cat src/app.ts <<'EOF'\nbody\nEOF").violation, 'grep-cat');
     assert.equal(classifyBash("grep -rn foo src <<'EOF'\nbody\nEOF").violation, 'grep-cat');
     assert.equal(classifyBash("cat .env <<'EOF'\nbody\nEOF").violation, 'env');
@@ -446,5 +452,97 @@ describe('extractPromptText', () => {
     assert.equal(text, 'who calls parseConfig\nand get_change_impact');
     assert.equal(extractPromptText('plain'), 'plain');
     assert.equal(extractPromptText(null), '');
+  });
+});
+
+describe('writesSourceViaShell', () => {
+  it('flags redirections into source files and ignores docs/tmp', () => {
+    assert.equal(writesSourceViaShell("cat > src/app.ts <<'EOF'\nx\nEOF"), true);
+    assert.equal(writesSourceViaShell('echo "x" > index.html'), true);
+    assert.equal(writesSourceViaShell('echo "x" >> style.css'), true);
+    assert.equal(writesSourceViaShell('echo "x" > /tmp/out.js'), false);
+    assert.equal(writesSourceViaShell('git status > /tmp/status.txt'), false);
+    assert.equal(writesSourceViaShell('echo hi > notes.md'), false);
+    assert.equal(classifyBash("cat > src/app.ts <<'EOF'\nx\nEOF").violation, 'shell-write');
+  });
+});
+
+describe('isCodeWritePath', () => {
+  it('gates source and web files but not docs/config', () => {
+    for (const file of ['src/app.ts', 'index.html', 'style.css', 'src/app.tsx', 'main.py']) {
+      assert.equal(isCodeWritePath(file), true, file);
+    }
+    for (const file of ['README.md', 'package.json', 'config.yaml', '.env', 'notes.txt']) {
+      assert.equal(isCodeWritePath(file), false, file);
+    }
+  });
+});
+
+describe('isExploratoryShell', () => {
+  it('flags shell reads/searches of source and source dirs', () => {
+    for (const cmd of [
+      'cat src/app.ts',
+      'head -50 src/app.ts',
+      'grep -rn foo src/',
+      'rg "handler" src',
+      'sed -n 1,20p src/app.ts',
+      'ls src',
+      'find src -name "*.ts"',
+      'git show HEAD:src/app.ts',
+      'git diff src/app.ts',
+      'git log -p src/app.ts',
+      'git ls-files',
+      "cat > src/app.ts <<'EOF'\nconst x = 1;\nEOF",
+    ]) {
+      assert.equal(isExploratoryShell(cmd), true, cmd);
+    }
+  });
+
+  it('leaves builds, git status, root listings and non-code reads alone', () => {
+    for (const cmd of [
+      'npm test',
+      'node --check app.js',
+      'git status',
+      'ls -la',
+      'cat README.md',
+      'cat package.json',
+      'git log --oneline -5',
+      'ls src/app.ts',
+    ]) {
+      assert.equal(isExploratoryShell(cmd), false, cmd);
+    }
+  });
+
+  it('ignores build-like ancestor segments of the workspace root', () => {
+    const root = '/Users/me/build/app';
+    assert.equal(isExploratoryShell(`cat ${root}/src/main.ts`, root), true);
+    assert.equal(classifyBash(`cat ${root}/src/main.ts`, root).violation, 'grep-cat');
+    assert.equal(classifyBash(`ls ${root}/src`, root).violation, 'ls-find');
+    assert.equal(classifyBash(`grep -rn foo ${root}/src`, root).violation, 'grep-cat');
+    assert.equal(writesSourceViaShell(`echo x > ${root}/src/main.ts`, root), true);
+    assert.equal(classifyBash(`echo x > ${root}/src/main.ts`, root).violation, 'shell-write');
+    // Directories inside the repo are still excluded.
+    assert.equal(isExploratoryShell(`cat ${root}/dist/out.js`, root), false);
+    assert.equal(classifyBash(`cat ${root}/dist/out.js`, root).violation, null);
+    assert.equal(writesSourceViaShell(`echo x > ${root}/dist/out.js`, root), false);
+    assert.equal(writesSourceViaShell(`echo x > ${root}/node_modules/x/a.js`, root), false);
+  });
+
+  it('allows safe runner output piped through read filters', () => {
+    for (const cmd of [
+      'npx vitest run src/app.test.ts 2>&1 | tail -30',
+      'npm test 2>&1 | tail -20',
+      'pnpm vitest run src/a.test.ts | head -40',
+      'node script.js | grep foo',
+    ]) {
+      assert.equal(isExploratoryShell(cmd), false, `${cmd} (isExploratoryShell)`);
+      assert.equal(classifyBash(cmd).violation, null, `${cmd} (classifyBash)`);
+    }
+    // Reads of source piped to filters are still exploration.
+    assert.equal(isExploratoryShell('cat src/app.ts | head -20'), true);
+    assert.equal(classifyBash('cat src/app.ts | head -20').violation, 'grep-cat');
+    // A read chained after a safe runner is still exploration.
+    assert.equal(isExploratoryShell('npm test && cat src/app.ts'), true);
+    assert.equal(classifyBash('npm test && cat src/app.ts').violation, 'grep-cat');
   });
 });
