@@ -128,7 +128,7 @@
     { id: 'snake', label: 'Змейка' },
     { id: 'sms', label: 'SMS' },
     { id: 'ringtone', label: 'Рингтон' },
-    { id: 'info', label: 'О телефоне' },
+    { id: 'info', label: 'О телефоне' }
   ];
 
   function createSmsState() {
@@ -140,7 +140,7 @@
     menuIndex: 0,
     snake: null,
     sms: createSmsState(),
-    now: performance.now(),
+    now: performance.now()
   };
 
   let audioCtx = null;
@@ -153,7 +153,7 @@
     timer: null,
     currentOsc: null,
     currentGain: null,
-    gen: 0,
+    gen: 0
   };
 
   const TUNE = [
@@ -161,7 +161,7 @@
     { m: 74, d: 0.16 },
     { m: 78, d: 0.16 },
     { m: 80, d: 0.16 },
-    { m: 83, d: 0.3 },
+    { m: 83, d: 0.30 },
     { m: 81, d: 0.16 },
     { m: 85, d: 0.16 },
     { m: 88, d: 0.16 },
@@ -171,8 +171,8 @@
     { m: 93, d: 0.16 },
     { m: 95, d: 0.16 },
     { m: 97, d: 0.16 },
-    { m: 100, d: 0.3 },
-    { m: 93, d: 0.3 },
+    { m: 100, d: 0.30 },
+    { m: 93, d: 0.30 }
   ];
 
   function midiToFreq(m) {
@@ -218,12 +218,8 @@
     ring.currentOsc = osc;
     ring.currentGain = g;
     osc.onended = () => {
-      try {
-        osc.disconnect();
-      } catch (e) {}
-      try {
-        g.disconnect();
-      } catch (e) {}
+      try { osc.disconnect(); } catch (e) {}
+      try { g.disconnect(); } catch (e) {}
     };
     ring.timer = setTimeout(() => scheduleNote(gen), dur * 1000);
   }
@@ -245,18 +241,12 @@
       ring.timer = null;
     }
     if (ring.currentOsc) {
-      try {
-        ring.currentOsc.stop();
-      } catch (e) {}
-      try {
-        ring.currentOsc.disconnect();
-      } catch (e) {}
+      try { ring.currentOsc.stop(); } catch (e) {}
+      try { ring.currentOsc.disconnect(); } catch (e) {}
       ring.currentOsc = null;
     }
     if (ring.currentGain) {
-      try {
-        ring.currentGain.disconnect();
-      } catch (e) {}
+      try { ring.currentGain.disconnect(); } catch (e) {}
       ring.currentGain = null;
     }
   }
@@ -297,11 +287,7 @@
       rows: 11,
       offsetY: 8,
       cell: 3,
-      body: [
-        { x: 6, y: 5 },
-        { x: 5, y: 5 },
-        { x: 4, y: 5 },
-      ],
+      body: [{ x: 6, y: 5 }, { x: 5, y: 5 }, { x: 4, y: 5 }],
       dir: { x: 1, y: 0 },
       pendingDir: { x: 1, y: 0 },
       food: { x: 15, y: 5 },
@@ -310,7 +296,7 @@
       gameOver: false,
       paused: false,
       acc: 0,
-      interval: 140,
+      interval: 140
     };
     placeFood(s);
     return s;
@@ -372,18 +358,18 @@
   }
 
   const MULTITAP = {
-    1: '.,?!-',
-    2: 'АБВГ',
-    3: 'ДЕЖЗ',
-    4: 'ИЙКЛ',
-    5: 'МНОП',
-    6: 'РСТУ',
-    7: 'ФХЦЧ',
-    8: 'ШЩЪЫ',
-    9: 'ЬЭЮЯ',
-    0: ' ',
+    '1': '.,?!-',
+    '2': 'АБВГ',
+    '3': 'ДЕЖЗ',
+    '4': 'ИЙКЛ',
+    '5': 'МНОП',
+    '6': 'РСТУ',
+    '7': 'ФХЦЧ',
+    '8': 'ШЩЪЫ',
+    '9': 'ЬЭЮЯ',
+    '0': ' ',
     '*': '+',
-    '#': ' ',
+    '#': ' '
   };
 
   function appendSmsChar(ch) {
@@ -689,8 +675,7 @@
         return;
       }
       if (sms.status === 'sent') {
-        if (key === 'soft-left' || key === 'soft-right' || key === 'select' || key === 'left')
-          openMenu();
+        if (key === 'soft-left' || key === 'soft-right' || key === 'select' || key === 'left') openMenu();
         return;
       }
       if (key === 'soft-left' || key === 'select') smsSend();
@@ -712,15 +697,7 @@
   }
 
   function handleKey(key) {
-    if (
-      key === 'up' ||
-      key === 'down' ||
-      key === 'left' ||
-      key === 'right' ||
-      key === 'select' ||
-      key === 'soft-left' ||
-      key === 'soft-right'
-    ) {
+    if (key === 'up' || key === 'down' || key === 'left' || key === 'right' || key === 'select' || key === 'soft-left' || key === 'soft-right') {
       handleNavKey(key);
       return;
     }
@@ -786,26 +763,10 @@
     }
     if (state.mode === 'snake') {
       const l = key.toLowerCase();
-      if (l === 'w') {
-        e.preventDefault();
-        setSnakeDir(0, -1);
-        return;
-      }
-      if (l === 's') {
-        e.preventDefault();
-        setSnakeDir(0, 1);
-        return;
-      }
-      if (l === 'a') {
-        e.preventDefault();
-        setSnakeDir(-1, 0);
-        return;
-      }
-      if (l === 'd') {
-        e.preventDefault();
-        setSnakeDir(1, 0);
-        return;
-      }
+      if (l === 'w') { e.preventDefault(); setSnakeDir(0, -1); return; }
+      if (l === 's') { e.preventDefault(); setSnakeDir(0, 1); return; }
+      if (l === 'a') { e.preventDefault(); setSnakeDir(-1, 0); return; }
+      if (l === 'd') { e.preventDefault(); setSnakeDir(1, 0); return; }
     }
     let nav = null;
     if (key === 'ArrowUp') nav = 'up';

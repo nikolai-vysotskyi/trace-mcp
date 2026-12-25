@@ -15,6 +15,7 @@
       "!**/test-fixtures",
       "!**/tests/fixtures",
       "!rust/fixtures",
+      "!docs/demos/**",
       "!packages/app/**"
     ]
   },

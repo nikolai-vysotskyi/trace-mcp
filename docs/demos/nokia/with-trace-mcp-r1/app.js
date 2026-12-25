@@ -2,8 +2,7 @@
   'use strict';
 
   /* ================= экран ================= */
-  const W = 84,
-    H = 48;
+  const W = 84, H = 48;
   const BG = '#b7c94a';
   const FG = '#16200a';
   const FONT = 'bold 8px "Courier New", Courier, monospace';
@@ -61,8 +60,7 @@
   }
 
   function box(title, lines) {
-    const bw = 78,
-      bx = 3;
+    const bw = 78, bx = 3;
     const bh = 16 + lines.length * 9;
     const by = Math.max(2, Math.round((H - bh) / 2));
     fillRect(bx, by, bw, bh, BG);
@@ -86,7 +84,7 @@
       const test = line + ch;
       if (line && ctx.measureText(test).width > maxW) {
         lines.push(line);
-        line = ch === ' ' ? '' : ch;
+        line = (ch === ' ') ? '' : ch;
       } else {
         line = test;
       }
@@ -100,7 +98,7 @@
     { id: 'snake', label: 'Змейка' },
     { id: 'sms', label: 'Сообщения' },
     { id: 'ring', label: 'Рингтон' },
-    { id: 'about', label: 'О телефоне' },
+    { id: 'about', label: 'О телефоне' }
   ];
 
   const state = {
@@ -108,7 +106,7 @@
     menuIndex: 0,
     snake: null,
     sms: null,
-    ring: { playing: false, startPerf: 0, note: '' },
+    ring: { playing: false, startPerf: 0, note: '' }
   };
 
   /* ================= аудио ================= */
@@ -165,18 +163,10 @@
 
   // Классическая мелодия Nokia (Gran Vals)
   const TUNE = [
-    ['E6', 1],
-    ['D6', 1],
-    ['F#5', 2],
-    ['G#5', 1],
-    ['C#6', 1],
-    ['B5', 2],
-    ['D5', 1],
-    ['E5', 1],
-    ['B5', 2],
-    ['C#6', 1],
-    ['E5', 1],
-    ['F#5', 2],
+    ['E6', 1], ['D6', 1], ['F#5', 2],
+    ['G#5', 1], ['C#6', 1], ['B5', 2],
+    ['D5', 1], ['E5', 1], ['B5', 2],
+    ['C#6', 1], ['E5', 1], ['F#5', 2]
   ];
   const UNIT = 0.155;
   const SCHED = [];
@@ -194,12 +184,8 @@
 
   function stopRing() {
     ringNodes.forEach(function (osc) {
-      try {
-        osc.stop();
-      } catch (e) {}
-      try {
-        osc.disconnect();
-      } catch (e) {}
+      try { osc.stop(); } catch (e) {}
+      try { osc.disconnect(); } catch (e) {}
     });
     ringNodes = [];
     state.ring.playing = false;
@@ -250,24 +236,18 @@
   }
 
   /* ================= змейка ================= */
-  const COLS = 21,
-    ROWS = 12,
-    CELL = 4;
+  const COLS = 21, ROWS = 12, CELL = 4;
 
   function newSnake() {
     return {
-      body: [
-        { x: 6, y: 6 },
-        { x: 5, y: 6 },
-        { x: 4, y: 6 },
-      ],
+      body: [{ x: 6, y: 6 }, { x: 5, y: 6 }, { x: 4, y: 6 }],
       dir: { x: 1, y: 0 },
       queue: [],
       food: null,
       score: 0,
       state: 'ready',
       acc: 0,
-      stepMs: 200,
+      stepMs: 200
     };
   }
 
@@ -276,11 +256,7 @@
     const free = [];
     for (let y = 0; y < ROWS; y++) {
       for (let x = 0; x < COLS; x++) {
-        if (
-          !s.body.some(function (p) {
-            return p.x === x && p.y === y;
-          })
-        ) {
+        if (!s.body.some(function (p) { return p.x === x && p.y === y; })) {
           free.push({ x: x, y: y });
         }
       }
@@ -304,11 +280,7 @@
 
     const eating = s.food && nx === s.food.x && ny === s.food.y;
     const body = eating ? s.body : s.body.slice(0, -1);
-    if (
-      body.some(function (p) {
-        return p.x === nx && p.y === ny;
-      })
-    ) {
+    if (body.some(function (p) { return p.x === nx && p.y === ny; })) {
       s.state = 'over';
       return;
     }
@@ -328,33 +300,15 @@
   const MAX_SMS = 160;
   const LAYOUTS = {
     ru: {
-      0: ' 0+',
-      1: '.,?!1-',
-      2: 'абвг',
-      3: 'деёжз',
-      4: 'ийкл',
-      5: 'мноп',
-      6: 'рсту',
-      7: 'фхцч',
-      8: 'шщъы',
-      9: 'ьэюя',
-      '*': '*',
-      '#': '#',
+      '0': ' 0+', '1': '.,?!1-', '2': 'абвг', '3': 'деёжз', '4': 'ийкл',
+      '5': 'мноп', '6': 'рсту', '7': 'фхцч', '8': 'шщъы', '9': 'ьэюя',
+      '*': '*', '#': '#'
     },
     en: {
-      0: ' 0+',
-      1: '.,?!1-',
-      2: 'abc',
-      3: 'def',
-      4: 'ghi',
-      5: 'jkl',
-      6: 'mno',
-      7: 'pqrs',
-      8: 'tuv',
-      9: 'wxyz',
-      '*': '*',
-      '#': '#',
-    },
+      '0': ' 0+', '1': '.,?!1-', '2': 'abc', '3': 'def', '4': 'ghi',
+      '5': 'jkl', '6': 'mno', '7': 'pqrs', '8': 'tuv', '9': 'wxyz',
+      '*': '*', '#': '#'
+    }
   };
 
   function newSms() {
@@ -365,7 +319,7 @@
       lastTime: 0,
       cycle: 0,
       status: 'edit',
-      statusStart: 0,
+      statusStart: 0
     };
   }
 
@@ -383,7 +337,7 @@
     if (!chars) return;
 
     const now = performance.now();
-    const repeat = sms.lastKey === k && now - sms.lastTime < 900;
+    const repeat = sms.lastKey === k && (now - sms.lastTime) < 900;
 
     if (repeat && sms.text.length) {
       sms.cycle = (sms.cycle + 1) % chars.length;
@@ -421,9 +375,7 @@
 
   /* ================= нажатия ================= */
   function press(key) {
-    try {
-      ensureAudio();
-    } catch (e) {}
+    try { ensureAudio(); } catch (e) {}
     beep(key === 'soft-right' ? 640 : 1180);
 
     switch (state.view) {
@@ -434,14 +386,7 @@
         menuPress(key);
         break;
       case 'about':
-        if (
-          key === 'soft-right' ||
-          key === 'soft-left' ||
-          key === '5' ||
-          key === 'up' ||
-          key === 'down'
-        )
-          openView('menu');
+        if (key === 'soft-right' || key === 'soft-left' || key === '5' || key === 'up' || key === 'down') openView('menu');
         break;
       case 'snake':
         snakePress(key);
@@ -490,14 +435,10 @@
     }
 
     const dirs = {
-      up: { x: 0, y: -1 },
-      2: { x: 0, y: -1 },
-      down: { x: 0, y: 1 },
-      8: { x: 0, y: 1 },
-      left: { x: -1, y: 0 },
-      4: { x: -1, y: 0 },
-      right: { x: 1, y: 0 },
-      6: { x: 1, y: 0 },
+      up: { x: 0, y: -1 }, '2': { x: 0, y: -1 },
+      down: { x: 0, y: 1 }, '8': { x: 0, y: 1 },
+      left: { x: -1, y: 0 }, '4': { x: -1, y: 0 },
+      right: { x: 1, y: 0 }, '6': { x: 1, y: 0 }
     };
     const d = dirs[key];
     if (!d) return;
@@ -700,23 +641,12 @@
 
   function render() {
     switch (state.view) {
-      case 'menu':
-        renderMenu();
-        break;
-      case 'about':
-        renderAbout();
-        break;
-      case 'snake':
-        renderSnake();
-        break;
-      case 'sms':
-        renderSms();
-        break;
-      case 'ring':
-        renderRing();
-        break;
-      default:
-        renderIdle();
+      case 'menu': renderMenu(); break;
+      case 'about': renderAbout(); break;
+      case 'snake': renderSnake(); break;
+      case 'sms': renderSms(); break;
+      case 'ring': renderRing(); break;
+      default: renderIdle();
     }
   }
 
@@ -773,9 +703,7 @@
     const btn = document.querySelector('button[data-key="' + k + '"]');
     if (!btn) return;
     btn.classList.add('pressed');
-    setTimeout(function () {
-      btn.classList.remove('pressed');
-    }, 110);
+    setTimeout(function () { btn.classList.remove('pressed'); }, 110);
   }
 
   document.addEventListener('keydown', function (e) {
@@ -788,9 +716,7 @@
     }
     if (e.key.length === 1 && /[a-zA-Zа-яА-ЯёЁ .,!?-]/.test(e.key) && state.view === 'sms') {
       e.preventDefault();
-      try {
-        ensureAudio();
-      } catch (err) {}
+      try { ensureAudio(); } catch (err) {}
       smsChar(e.key);
     }
   });

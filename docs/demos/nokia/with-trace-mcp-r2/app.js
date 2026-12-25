@@ -3,8 +3,7 @@
   'use strict';
 
   /* ================= LCD ================= */
-  const W = 84,
-    H = 48;
+  const W = 84, H = 48;
   const BG = '#b7c98b';
   const INK = '#1f260f';
 
@@ -17,42 +16,42 @@
   /* ================= 5x7 pixel font ================= */
   const FONT = {
     ' ': '00000 00000 00000 00000 00000 00000 00000',
-    A: '01110 10001 10001 11111 10001 10001 10001',
-    B: '11110 10001 10001 11110 10001 10001 11110',
-    C: '01110 10001 10000 10000 10000 10001 01110',
-    D: '11110 10001 10001 10001 10001 10001 11110',
-    E: '11111 10000 10000 11110 10000 10000 11111',
-    F: '11111 10000 10000 11110 10000 10000 10000',
-    G: '01110 10001 10000 10111 10001 10001 01110',
-    H: '10001 10001 10001 11111 10001 10001 10001',
-    I: '01110 00100 00100 00100 00100 00100 01110',
-    J: '00111 00010 00010 00010 00010 10010 01100',
-    K: '10001 10010 10100 11000 10100 10010 10001',
-    L: '10000 10000 10000 10000 10000 10000 11111',
-    M: '10001 11011 10101 10101 10001 10001 10001',
-    N: '10001 11001 10101 10011 10001 10001 10001',
-    O: '01110 10001 10001 10001 10001 10001 01110',
-    P: '11110 10001 10001 11110 10000 10000 10000',
-    Q: '01110 10001 10001 10001 10101 10011 01101',
-    R: '11110 10001 10001 11110 10100 10010 10001',
-    S: '01111 10000 10000 01110 00001 00001 11110',
-    T: '11111 00100 00100 00100 00100 00100 00100',
-    U: '10001 10001 10001 10001 10001 10001 01110',
-    V: '10001 10001 10001 10001 10001 01010 00100',
-    W: '10001 10001 10001 10101 10101 11011 10001',
-    X: '10001 10001 01010 00100 01010 10001 10001',
-    Y: '10001 10001 01010 00100 00100 00100 00100',
-    Z: '11111 00001 00010 00100 01000 10000 11111',
-    0: '01110 10001 10011 10101 11001 10001 01110',
-    1: '00100 01100 00100 00100 00100 00100 01110',
-    2: '01110 10001 00001 00010 00100 01000 11111',
-    3: '11111 00010 00100 00010 00001 10001 01110',
-    4: '00010 00110 01010 10010 11111 00010 00010',
-    5: '11111 10000 11110 00001 00001 10001 01110',
-    6: '00110 01000 10000 11110 10001 10001 01110',
-    7: '11111 00001 00010 00100 01000 01000 01000',
-    8: '01110 10001 10001 01110 10001 10001 01110',
-    9: '01110 10001 10001 01111 00001 00010 01100',
+    'A': '01110 10001 10001 11111 10001 10001 10001',
+    'B': '11110 10001 10001 11110 10001 10001 11110',
+    'C': '01110 10001 10000 10000 10000 10001 01110',
+    'D': '11110 10001 10001 10001 10001 10001 11110',
+    'E': '11111 10000 10000 11110 10000 10000 11111',
+    'F': '11111 10000 10000 11110 10000 10000 10000',
+    'G': '01110 10001 10000 10111 10001 10001 01110',
+    'H': '10001 10001 10001 11111 10001 10001 10001',
+    'I': '01110 00100 00100 00100 00100 00100 01110',
+    'J': '00111 00010 00010 00010 00010 10010 01100',
+    'K': '10001 10010 10100 11000 10100 10010 10001',
+    'L': '10000 10000 10000 10000 10000 10000 11111',
+    'M': '10001 11011 10101 10101 10001 10001 10001',
+    'N': '10001 11001 10101 10011 10001 10001 10001',
+    'O': '01110 10001 10001 10001 10001 10001 01110',
+    'P': '11110 10001 10001 11110 10000 10000 10000',
+    'Q': '01110 10001 10001 10001 10101 10011 01101',
+    'R': '11110 10001 10001 11110 10100 10010 10001',
+    'S': '01111 10000 10000 01110 00001 00001 11110',
+    'T': '11111 00100 00100 00100 00100 00100 00100',
+    'U': '10001 10001 10001 10001 10001 10001 01110',
+    'V': '10001 10001 10001 10001 10001 01010 00100',
+    'W': '10001 10001 10001 10101 10101 11011 10001',
+    'X': '10001 10001 01010 00100 01010 10001 10001',
+    'Y': '10001 10001 01010 00100 00100 00100 00100',
+    'Z': '11111 00001 00010 00100 01000 10000 11111',
+    '0': '01110 10001 10011 10101 11001 10001 01110',
+    '1': '00100 01100 00100 00100 00100 00100 01110',
+    '2': '01110 10001 00001 00010 00100 01000 11111',
+    '3': '11111 00010 00100 00010 00001 10001 01110',
+    '4': '00010 00110 01010 10010 11111 00010 00010',
+    '5': '11111 10000 11110 00001 00001 10001 01110',
+    '6': '00110 01000 10000 11110 10001 10001 01110',
+    '7': '11111 00001 00010 00100 01000 01000 01000',
+    '8': '01110 10001 10001 01110 10001 10001 01110',
+    '9': '01110 10001 10001 01111 00001 00010 01100',
     '.': '00000 00000 00000 00000 00000 01100 01100',
     ',': '00000 00000 00000 00000 00000 00110 01100',
     '!': '00100 00100 00100 00100 00100 00000 00100',
@@ -66,7 +65,7 @@
     ')': '01000 00100 00010 00010 00010 00100 01000',
     '@': '01110 10001 10111 10101 10111 10000 01110',
     '=': '00000 00000 11111 00000 11111 00000 00000',
-    '#': '01010 01010 11111 01010 11111 01010 01010',
+    '#': '01010 01010 11111 01010 11111 01010 01010'
   };
 
   /* ================= drawing helpers ================= */
@@ -134,19 +133,13 @@
     for (let i = 0; i < words.length; i++) {
       let w = words[i];
       if (cur.length === 0) {
-        while (w.length > max) {
-          lines.push(w.slice(0, max));
-          w = w.slice(max);
-        }
+        while (w.length > max) { lines.push(w.slice(0, max)); w = w.slice(max); }
         cur = w;
       } else if (cur.length + 1 + w.length <= max) {
         cur += ' ' + w;
       } else {
         lines.push(cur);
-        while (w.length > max) {
-          lines.push(w.slice(0, max));
-          w = w.slice(max);
-        }
+        while (w.length > max) { lines.push(w.slice(0, max)); w = w.slice(max); }
         cur = w;
       }
     }
@@ -161,45 +154,31 @@
     menuItems: ['SNAKE', 'MESSAGES', 'RINGTONE', 'ABOUT'],
     snake: null,
     sms: { text: '', lastKey: null, lastTime: 0, cycle: 0 },
-    sentAt: 0,
+    sentAt: 0
   };
 
   const KEYCHARS = {
-    1: '.,?!-:1',
-    2: 'ABC2',
-    3: 'DEF3',
-    4: 'GHI4',
-    5: 'JKL5',
-    6: 'MNO6',
-    7: 'PQRS7',
-    8: 'TUV8',
-    9: 'WXYZ9',
-    0: ' 0',
-    '*': '*+-/:)(@',
+    '1': '.,?!-:1',
+    '2': 'ABC2',
+    '3': 'DEF3',
+    '4': 'GHI4',
+    '5': 'JKL5',
+    '6': 'MNO6',
+    '7': 'PQRS7',
+    '8': 'TUV8',
+    '9': 'WXYZ9',
+    '0': ' 0',
+    '*': '*+-/:)(@'
   };
 
   /* ================= snake ================= */
   function newSnake() {
     const s = {
-      cols: 21,
-      rows: 10,
-      cell: 4,
-      top: 8,
-      body: [
-        { x: 8, y: 5 },
-        { x: 7, y: 5 },
-        { x: 6, y: 5 },
-      ],
-      dirX: 1,
-      dirY: 0,
-      nextX: 1,
-      nextY: 0,
-      food: null,
-      score: 0,
-      over: false,
-      paused: false,
-      acc: 0,
-      interval: 170,
+      cols: 21, rows: 10, cell: 4, top: 8,
+      body: [{ x: 8, y: 5 }, { x: 7, y: 5 }, { x: 6, y: 5 }],
+      dirX: 1, dirY: 0, nextX: 1, nextY: 0,
+      food: null, score: 0, over: false, paused: false,
+      acc: 0, interval: 170
     };
     placeFood(s);
     return s;
@@ -211,10 +190,7 @@
       for (let x = 0; x < s.cols; x++) {
         let used = false;
         for (let i = 0; i < s.body.length; i++) {
-          if (s.body[i].x === x && s.body[i].y === y) {
-            used = true;
-            break;
-          }
+          if (s.body[i].x === x && s.body[i].y === y) { used = true; break; }
         }
         if (!used) free.push({ x: x, y: y });
       }
@@ -230,15 +206,9 @@
     const head = s.body[0];
     const nx = head.x + s.dirX;
     const ny = head.y + s.dirY;
-    if (nx < 0 || ny < 0 || nx >= s.cols || ny >= s.rows) {
-      s.over = true;
-      return;
-    }
+    if (nx < 0 || ny < 0 || nx >= s.cols || ny >= s.rows) { s.over = true; return; }
     for (let i = 0; i < s.body.length - 1; i++) {
-      if (s.body[i].x === nx && s.body[i].y === ny) {
-        s.over = true;
-        return;
-      }
+      if (s.body[i].x === nx && s.body[i].y === ny) { s.over = true; return; }
     }
     s.body.unshift({ x: nx, y: ny });
     if (s.food && nx === s.food.x && ny === s.food.y) {
@@ -261,45 +231,17 @@
 
   /* ================= audio (Nokia tune) ================= */
   const NOTE_FREQ = {
-    D4: 293.66,
-    E4: 329.63,
-    'F#4': 369.99,
-    'G#4': 415.3,
-    B4: 493.88,
-    'C#5': 554.37,
-    D5: 587.33,
-    E5: 659.25,
+    'D4': 293.66, 'E4': 329.63, 'F#4': 369.99, 'G#4': 415.30,
+    'B4': 493.88, 'C#5': 554.37, 'D5': 587.33, 'E5': 659.25
   };
 
   const TUNE = [
-    ['E5', 1],
-    ['D5', 1],
-    ['F#4', 2],
-    ['G#4', 2],
-    ['C#5', 1],
-    ['B4', 1],
-    ['D4', 1],
-    ['E4', 1],
-    ['B4', 4],
-    ['E5', 1],
-    ['D5', 1],
-    ['F#4', 2],
-    ['G#4', 2],
-    ['C#5', 1],
-    ['B4', 1],
-    ['D4', 1],
-    ['E4', 1],
-    ['C#5', 4],
+    ['E5', 1], ['D5', 1], ['F#4', 2], ['G#4', 2], ['C#5', 1], ['B4', 1], ['D4', 1], ['E4', 1], ['B4', 4],
+    ['E5', 1], ['D5', 1], ['F#4', 2], ['G#4', 2], ['C#5', 1], ['B4', 1], ['D4', 1], ['E4', 1], ['C#5', 4]
   ];
 
-  let audioCtx = null,
-    osc = null,
-    gainNode = null,
-    analyser = null,
-    freqData = null;
-  let playing = false,
-    nextLoopAt = 0,
-    noteEvents = [];
+  let audioCtx = null, osc = null, gainNode = null, analyser = null, freqData = null;
+  let playing = false, nextLoopAt = 0, noteEvents = [];
   const barVals = new Array(14).fill(0);
 
   function ensureAudio() {
@@ -389,10 +331,8 @@
   }
 
   function openMenuItem(i) {
-    if (i === 0) {
-      S.snake = newSnake();
-      S.screen = 'snake';
-    } else if (i === 1) openSms();
+    if (i === 0) { S.snake = newSnake(); S.screen = 'snake'; }
+    else if (i === 1) openSms();
     else if (i === 2) openRingtone();
     else S.screen = 'about';
   }
@@ -418,39 +358,20 @@
   }
 
   const DIRS = {
-    up: [0, -1],
-    down: [0, 1],
-    left: [-1, 0],
-    right: [1, 0],
-    2: [0, -1],
-    8: [0, 1],
-    4: [-1, 0],
-    6: [1, 0],
+    up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0],
+    '2': [0, -1], '8': [0, 1], '4': [-1, 0], '6': [1, 0]
   };
 
   function keySnake(k) {
     const s = S.snake;
-    if (!s) {
-      S.screen = 'menu';
-      return;
-    }
+    if (!s) { S.screen = 'menu'; return; }
     if (s.over) {
       if (k === 'softleft') S.snake = newSnake();
-      else if (k === 'softright') {
-        S.snake = null;
-        S.screen = 'menu';
-      }
+      else if (k === 'softright') { S.snake = null; S.screen = 'menu'; }
       return;
     }
-    if (k === 'softleft') {
-      s.paused = !s.paused;
-      return;
-    }
-    if (k === 'softright') {
-      S.snake = null;
-      S.screen = 'menu';
-      return;
-    }
+    if (k === 'softleft') { s.paused = !s.paused; return; }
+    if (k === 'softright') { S.snake = null; S.screen = 'menu'; return; }
     const d = DIRS[k];
     if (d) snakeDir(d[0], d[1]);
   }
@@ -488,36 +409,20 @@
 
   function keyRing(k) {
     if (k === 'softleft') togglePlay();
-    else if (k === 'softright') {
-      stopTune();
-      S.screen = 'menu';
-    }
+    else if (k === 'softright') { stopTune(); S.screen = 'menu'; }
   }
 
   function press(key) {
     flashKey(key);
     switch (S.screen) {
-      case 'idle':
-        keyIdle(key);
-        break;
-      case 'menu':
-        keyMenu(key);
-        break;
-      case 'snake':
-        keySnake(key);
-        break;
-      case 'sms':
-        keySms(key);
-        break;
-      case 'sent':
-        S.screen = 'menu';
-        break;
-      case 'ringtone':
-        keyRing(key);
-        break;
+      case 'idle': keyIdle(key); break;
+      case 'menu': keyMenu(key); break;
+      case 'snake': keySnake(key); break;
+      case 'sms': keySms(key); break;
+      case 'sent': S.screen = 'menu'; break;
+      case 'ringtone': keyRing(key); break;
       case 'about':
-        if (key === 'softleft' || key === 'softright' || key === 'up' || key === 'down')
-          S.screen = 'menu';
+        if (key === 'softleft' || key === 'softright' || key === 'up' || key === 'down') S.screen = 'menu';
         break;
     }
   }
@@ -598,11 +503,7 @@
     const lines = wrapText(s.text, 13);
     let curLine = lines.length - 1;
     let curCol = lines[curLine].length;
-    if (curCol >= 13) {
-      lines.push('');
-      curLine++;
-      curCol = 0;
-    }
+    if (curCol >= 13) { lines.push(''); curLine++; curCol = 0; }
     const start = Math.max(0, curLine - 3);
     for (let i = start; i <= curLine && i < start + 4; i++) {
       drawText(lines[i], 2, 9 + (i - start) * 8, 1);
@@ -670,27 +571,13 @@
   function render(t) {
     clear();
     switch (S.screen) {
-      case 'idle':
-        drawIdle();
-        break;
-      case 'menu':
-        drawMenu();
-        break;
-      case 'snake':
-        drawSnake();
-        break;
-      case 'sms':
-        drawSms(t);
-        break;
-      case 'sent':
-        drawSent(t);
-        break;
-      case 'ringtone':
-        drawRing(t);
-        break;
-      case 'about':
-        drawAbout();
-        break;
+      case 'idle': drawIdle(); break;
+      case 'menu': drawMenu(); break;
+      case 'snake': drawSnake(); break;
+      case 'sms': drawSms(t); break;
+      case 'sent': drawSent(t); break;
+      case 'ringtone': drawRing(t); break;
+      case 'about': drawAbout(); break;
     }
   }
 
@@ -728,9 +615,7 @@
     const el = document.querySelector('[data-key="' + key + '"]');
     if (!el) return;
     el.classList.add('pressed');
-    setTimeout(function () {
-      el.classList.remove('pressed');
-    }, 110);
+    setTimeout(function () { el.classList.remove('pressed'); }, 110);
   }
 
   function bindPad() {
@@ -742,23 +627,15 @@
           e.preventDefault();
           press(key);
         });
-        el.addEventListener('contextmenu', function (e) {
-          e.preventDefault();
-        });
+        el.addEventListener('contextmenu', function (e) { e.preventDefault(); });
       })(keys[i]);
     }
   }
 
   const KEYBOARD = {
-    ArrowUp: 'up',
-    ArrowDown: 'down',
-    ArrowLeft: 'left',
-    ArrowRight: 'right',
-    Enter: 'softleft',
-    ' ': 'softleft',
-    Escape: 'softright',
-    Backspace: 'softright',
-    Delete: 'softright',
+    ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right',
+    Enter: 'softleft', ' ': 'softleft',
+    Escape: 'softright', Backspace: 'softright', Delete: 'softright'
   };
 
   window.addEventListener('keydown', function (e) {
