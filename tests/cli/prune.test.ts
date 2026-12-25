@@ -331,6 +331,7 @@ describe('pruneIndexDir', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllEnvs();
     vi.restoreAllMocks();
   });
 
@@ -408,6 +409,67 @@ describe('pruneIndexDir', () => {
     expect(unlinkedPaths.some((p) => p.includes('ghost-deadbeef1234.db'))).toBe(false);
     expect(unlinkedPaths.some((p) => p.includes('session-9999'))).toBe(true);
   });
+
+  it('respectMissingRootPolicy skips orphan_missing_root while prune_missing_projects is false', () => {
+    const root = '/Users/x/projects/deleted-app';
+    const hash = projectHash(path.resolve(root));
+    mockListProjects.mockReturnValue([
+      {
+        name: 'deleted-app',
+        root,
+        dbPath: `/idx/deleted-app-${hash}.db`,
+        lastIndexed: null,
+        addedAt: 'x',
+      },
+    ]);
+    mockReaddirSync.mockReturnValue([`deleted-app-${hash}.db`] as unknown as ReturnType<
+      typeof fs.readdirSync
+    >);
+    vi.spyOn(fs, 'existsSync').mockImplementation((p) => String(p) !== root);
+    vi.stubEnv('TRACE_MCP_PRUNE_MISSING_PROJECTS', '0');
+
+    const summary = pruneIndexDir({
+      apply: true,
+      onlyCategories: ['orphan_missing_root'],
+      respectMissingRootPolicy: true,
+    });
+    expect(summary.totals.orphan_missing_root.count).toBe(1);
+    expect(summary.deleted).toEqual([]);
+    expect(mockUnlinkSync).not.toHaveBeenCalled();
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'respectMissingRootPolicy preserves an orphan_missing_root DB on an unmounted volume',
+    () => {
+      const root = '/Volumes/trace-mcp-unmounted/project';
+      const hash = projectHash(path.resolve(root));
+      mockListProjects.mockReturnValue([
+        {
+          name: 'project',
+          root,
+          dbPath: `/idx/project-${hash}.db`,
+          lastIndexed: null,
+          addedAt: 'x',
+        },
+      ]);
+      mockReaddirSync.mockReturnValue([`project-${hash}.db`] as unknown as ReturnType<
+        typeof fs.readdirSync
+      >);
+      // `/` exists; the volume directory and the project do not.
+      vi.spyOn(fs, 'existsSync').mockImplementation(
+        (p) => String(p) === '/' || !String(p).startsWith('/Volumes/trace-mcp-unmounted'),
+      );
+
+      const summary = pruneIndexDir({
+        apply: true,
+        onlyCategories: ['orphan_missing_root'],
+        respectMissingRootPolicy: true,
+      });
+      expect(summary.totals.orphan_missing_root.count).toBe(1);
+      expect(summary.deleted).toEqual([]);
+      expect(mockUnlinkSync).not.toHaveBeenCalled();
+    },
+  );
 
   it('is idempotent: a second dry-run after apply reports the same live/expired split for what remains', () => {
     mockReaddirSync.mockReturnValue(['ghost-deadbeef1234.db'] as unknown as ReturnType<

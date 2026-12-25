@@ -764,7 +764,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">REFERENCE</span>
-<time class="article-card-date">2026-12-24</time>
+<time class="article-card-date">2026-12-25</time>
 </div>
 <h3 class="article-card-title"><a href="/config-index.html">Config index — every key trace-mcp accepts</a></h3>
 <p class="article-card-desc">Complete index of every trace-mcp configuration key, generated from the schema itself: type, allowed values and the real default.</p>

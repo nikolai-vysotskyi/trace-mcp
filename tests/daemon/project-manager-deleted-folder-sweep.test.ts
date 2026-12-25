@@ -5,7 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProjectManager } from '../../src/daemon/project-manager.js';
 import { getDbPath, INDEX_DIR } from '../../src/global.js';
 import { setupProject } from '../../src/project-setup.js';
-import { listProjects, loadRegistry, registerProject } from '../../src/registry.js';
+import {
+  listProjects,
+  loadRegistry,
+  registerProject,
+  unregisterProject,
+} from '../../src/registry.js';
 
 describe('TRA-2313: Deleted folder eviction and orphan DB cleanup', () => {
   let tempRoot: string;
@@ -15,6 +20,13 @@ describe('TRA-2313: Deleted folder eviction and orphan DB cleanup', () => {
   });
 
   afterEach(() => {
+    // Tests here register throwaway roots; drop them from the shared
+    // registry so a later test's eviction pass only sees its own fixtures.
+    for (const p of listProjects()) {
+      if (p.root === tempRoot || p.root.startsWith(tempRoot + path.sep)) {
+        unregisterProject(p.root);
+      }
+    }
     fs.rmSync(tempRoot, { recursive: true, force: true });
   });
 
@@ -77,9 +89,9 @@ describe('TRA-2313: Deleted folder eviction and orphan DB cleanup', () => {
     expect(secondEvicted).toEqual([]);
   });
 
-  it('preserves registered projects on unmounted volume (parent dir also missing)', async () => {
-    const unmountedVol = path.join(tempRoot, 'unmounted-vol');
-    const projDir = path.join(unmountedVol, 'project-a');
+  it('evicts a missing project whose parent directories are gone too (cleaned-up worktree container)', async () => {
+    const container = path.join(tempRoot, 'gone-worktree-container');
+    const projDir = path.join(container, 'nested', 'project-a');
     fs.mkdirSync(projDir, { recursive: true });
     fs.writeFileSync(path.join(projDir, 'index.ts'), 'export const x = 1;');
 
@@ -88,17 +100,107 @@ describe('TRA-2313: Deleted folder eviction and orphan DB cleanup', () => {
     fs.mkdirSync(path.dirname(dbPath), { recursive: true });
     fs.writeFileSync(dbPath, 'fake-db');
 
-    // Delete the entire volume directory (parent is missing too)
-    fs.rmSync(unmountedVol, { recursive: true, force: true });
+    // Delete the whole container, not just the project leaf: this is the
+    // shape field registries carried for months (ao-rule-test-*, worktree
+    // checkouts) and the old parent-exists heuristic never evicted it.
+    fs.rmSync(container, { recursive: true, force: true });
     expect(fs.existsSync(projDir)).toBe(false);
-    expect(fs.existsSync(unmountedVol)).toBe(false);
+    expect(fs.existsSync(container)).toBe(false);
 
     const pm = new ProjectManager();
     const evicted = await pm.evictDeletedProjects();
 
-    expect(evicted).not.toContain(projDir);
-    expect(listProjects().some((p) => p.root === projDir)).toBe(true);
+    expect(evicted).toContain(projDir);
+    expect(listProjects().some((p) => p.root === projDir)).toBe(false);
+    expect(fs.existsSync(dbPath)).toBe(false);
+  });
+
+  it('preserves registered projects on an unmounted /Volumes volume', async () => {
+    const volumeName = `trace-mcp-unmounted-${process.pid}-${Date.now()}`;
+    const volumeRoot = path.join('/Volumes', volumeName);
+    const projDir = path.join(volumeRoot, 'project-a');
+    // Seeded directly: the volume is not mounted, so setupProject cannot run.
+    if (fs.existsSync(volumeRoot)) return; // a real volume by that name — skip
+    registerProject(projDir);
+    const dbPath = getDbPath(projDir);
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+    fs.writeFileSync(dbPath, 'fake-db');
+
+    try {
+      const pm = new ProjectManager();
+      const evicted = await pm.evictDeletedProjects();
+
+      expect(evicted).not.toContain(projDir);
+      expect(listProjects().some((p) => p.root === projDir)).toBe(true);
+      expect(fs.existsSync(dbPath)).toBe(true);
+    } finally {
+      unregisterProject(projDir);
+      fs.rmSync(dbPath, { force: true });
+    }
+  });
+
+  it('leaves an existing folder and its index untouched', async () => {
+    const liveDir = path.join(tempRoot, 'live-project');
+    fs.mkdirSync(liveDir);
+    fs.writeFileSync(path.join(liveDir, 'index.ts'), 'export const live = true;');
+    setupProject(liveDir);
+    const dbPath = getDbPath(liveDir);
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+    fs.writeFileSync(dbPath, 'live-db');
+
+    const pm = new ProjectManager();
+    const evicted = await pm.evictDeletedProjects();
+
+    expect(evicted).not.toContain(liveDir);
+    expect(listProjects().some((p) => p.root === liveDir)).toBe(true);
     expect(fs.existsSync(dbPath)).toBe(true);
+  });
+
+  it('keeps missing rows when prune_missing_projects is disabled', async () => {
+    const projDir = path.join(tempRoot, 'disabled-prune-project');
+    fs.mkdirSync(projDir);
+    fs.writeFileSync(path.join(projDir, 'index.ts'), 'export const keep = 1;');
+    setupProject(projDir);
+    const dbPath = getDbPath(projDir);
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+    fs.writeFileSync(dbPath, 'fake-db');
+
+    fs.rmSync(projDir, { recursive: true, force: true });
+    vi.stubEnv('TRACE_MCP_PRUNE_MISSING_PROJECTS', '0');
+    try {
+      const pm = new ProjectManager();
+      expect(await pm.evictDeletedProjects()).not.toContain(projDir);
+      expect(await pm.pruneMissingProjectsForList()).toEqual([]);
+      expect(listProjects().some((p) => p.root === projDir)).toBe(true);
+      expect(fs.existsSync(dbPath)).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('pruneMissingProjectsForList prunes a deleted root and keeps a live one', async () => {
+    const liveDir = path.join(tempRoot, 'list-live-project');
+    const deletedDir = path.join(tempRoot, 'list-deleted-project');
+    for (const dir of [liveDir, deletedDir]) {
+      fs.mkdirSync(dir);
+      fs.writeFileSync(path.join(dir, 'index.ts'), 'export const v = 1;');
+      setupProject(dir);
+      const dbPath = getDbPath(dir);
+      fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+      fs.writeFileSync(dbPath, 'fake-db');
+    }
+    const deletedDb = getDbPath(deletedDir);
+    const liveDb = getDbPath(liveDir);
+    fs.rmSync(deletedDir, { recursive: true, force: true });
+
+    const pm = new ProjectManager();
+    const pruned = await pm.pruneMissingProjectsForList();
+
+    expect(pruned).toContain(deletedDir);
+    expect(listProjects().some((p) => p.root === deletedDir)).toBe(false);
+    expect(listProjects().some((p) => p.root === liveDir)).toBe(true);
+    expect(fs.existsSync(deletedDb)).toBe(false);
+    expect(fs.existsSync(liveDb)).toBe(true);
   });
 
   it('handles concurrent addition and deletion of multiple projects cleanly', async () => {

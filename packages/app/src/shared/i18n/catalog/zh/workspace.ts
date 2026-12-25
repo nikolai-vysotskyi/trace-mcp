@@ -16,6 +16,8 @@ export const workspace = {
   busyIndexingFresh_other: '正在索引 {{total}} 个项目中的 {{indexing}} 个。索引完成后会给出数字。',
   busyStale: '守护进程正忙。以下是上次索引的数字。',
   metricsAge: '这些数字计算于{{age}}。正在刷新。',
+  missingProjectsRemoved_other: '已移除 {{count}} 个文件夹已不存在的项目',
+  dismiss: '关闭',
   busyFresh: '守护进程正忙。完成后会给出数字。',
   tryAgain: '重试',
   retrying: '重试中…',

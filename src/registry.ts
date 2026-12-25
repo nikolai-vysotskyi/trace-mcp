@@ -24,6 +24,7 @@ import {
 } from './db-holders.js';
 import { initializeGuard } from './guard-init.js';
 import { isDangerousProjectRoot } from './dangerous-root.js';
+import { assessMissingRoot, resolvePruneMissingProjects } from './missing-root.js';
 import { deleteStatusSentinelsForRoot } from './server/heartbeat.js';
 import { atomicWriteJson } from './utils/atomic-write.js';
 import { DB_FAMILY_SUFFIXES, deleteDbFamily } from './utils/db-family.js';
@@ -1280,6 +1281,7 @@ export function sweepMissingRoots(graceDays = 7): MissingRootSweepResult {
   const now = Date.now();
   const removed: string[] = [];
   const newlyMissing: string[] = [];
+  const pruneMissing = resolvePruneMissingProjects();
   let changed = false;
 
   for (const [root, entry] of Object.entries(reg.projects)) {
@@ -1305,13 +1307,21 @@ export function sweepMissingRoots(graceDays = 7): MissingRootSweepResult {
       continue;
     }
 
-    if (fs.existsSync(root)) {
+    const assessment = assessMissingRoot(root, pruneMissing);
+    if (!assessment.missing) {
       if (entry.missingRootSince) {
         delete entry.missingRootSince;
         changed = true;
       }
       continue;
     }
+
+    // `prune_missing_projects: false` promises missing rows stay until the
+    // user removes them; the grace-based backstop must honor the same switch.
+    // A root whose volume is not mounted (or that sits under a mount point
+    // root) is always preserved — the drive may come back with the project
+    // on it. Dangerous roots above are still removed unconditionally.
+    if (!assessment.prunable) continue;
 
     // TRA-1105: the grace is for a root that can come back — an unmounted
     // volume, a detached disk. A one-shot agent workdir cannot: the run that

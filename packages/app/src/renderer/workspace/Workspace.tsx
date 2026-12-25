@@ -244,6 +244,45 @@ export function Workspace() {
   }, [filter]);
 
   // ── Derived ──────────────────────────────────────────────────────────
+  // Missing-folder rows are pruned by the daemon (`prune_missing_projects`),
+  // so they normally never reach this list. A retained row means the switch
+  // is off (or the list raced the sweep): keep it visible with its Remove
+  // action, and announce the count only once a row actually leaves the list.
+  const missingRoots = useMemo(
+    () =>
+      new Set(
+        data.projects.filter((p) => p.displayStatus === 'missing').map((p) => p.root),
+      ),
+    [data.projects],
+  );
+  const [removedMissingCount, setRemovedMissingCount] = useState(0);
+  const [missingNoticeDismissed, setMissingNoticeDismissed] = useState(false);
+  const previousMissingRootsRef = useRef<Set<string> | null>(null);
+  const manuallyRemovedRootsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const previous = previousMissingRootsRef.current;
+    previousMissingRootsRef.current = missingRoots;
+    if (previous === null) return;
+    const present = new Set(data.projects.map((p) => p.root));
+    let removed = 0;
+    for (const root of previous) {
+      // A folder that reappeared changed missing → ok but is still listed:
+      // the project was recovered, not removed.
+      if (present.has(root)) continue;
+      // The user's own Remove action is its own confirmation.
+      if (manuallyRemovedRootsRef.current.delete(root)) continue;
+      removed += 1;
+    }
+    // A manual remove that failed leaves the root listed; forget the marker so
+    // a later automatic prune is still announced.
+    for (const root of [...manuallyRemovedRootsRef.current]) {
+      if (present.has(root)) manuallyRemovedRootsRef.current.delete(root);
+    }
+    if (removed === 0) return;
+    setRemovedMissingCount(removed);
+    setMissingNoticeDismissed(false);
+  }, [data.projects, missingRoots]);
+  const showMissingNotice = removedMissingCount > 0 && !missingNoticeDismissed;
   const filtered = useMemo(() => applyFilter(data.projects, filter), [data.projects, filter]);
   // Sort here, not inside a view: every view then renders the same order, and
   // switching Table ↔ Compact can't silently reshuffle the list.
@@ -378,6 +417,7 @@ export function Workspace() {
     onReindex: (r: string) => void data.reindexProject(r),
     onRemove: (r: string) => {
       removeRecentProject(r);
+      manuallyRemovedRootsRef.current.add(r);
       void data.removeProject(r);
     },
     onScroll: handleScroll,
@@ -408,26 +448,49 @@ export function Workspace() {
         // Above the tiles, not below them: the line that says these numbers
         // are a snapshot has to be read before the numbers are.
         banner={
-          banner && (
-            <div
-              role="status"
-              className="mx-4 mt-3 px-3 py-2 rounded-lg text-[13px] flex items-center gap-2"
-              style={{
-                background: 'color-mix(in srgb, var(--status-orange) 9%, transparent)',
-                color: 'var(--label)',
-                border: '0.5px solid color-mix(in srgb, var(--status-orange) 30%, transparent)',
-              }}
-            >
-              <span>{banner.message}</span>
-              {/* The action belongs next to the sentence that needs it, not
-                  1400px away at the far right of the window. Restarting the
-                  daemon is not offered here — a busy daemon does not need
-                  restarting, and one that is actually down has its own pane. */}
-              <Button size="small" onClick={() => void data.refresh()} disabled={data.refreshing}>
-                {data.refreshing ? t('retrying') : t('tryAgain')}
-              </Button>
-            </div>
-          )
+          <>
+            {banner && (
+              <div
+                role="status"
+                className="mx-4 mt-3 px-3 py-2 rounded-lg text-[13px] flex items-center gap-2"
+                style={{
+                  background: 'color-mix(in srgb, var(--status-orange) 9%, transparent)',
+                  color: 'var(--label)',
+                  border: '0.5px solid color-mix(in srgb, var(--status-orange) 30%, transparent)',
+                }}
+              >
+                <span>{banner.message}</span>
+                {/* The action belongs next to the sentence that needs it, not
+                    1400px away at the far right of the window. Restarting the
+                    daemon is not offered here — a busy daemon does not need
+                    restarting, and one that is actually down has its own pane. */}
+                <Button
+                  size="small"
+                  onClick={() => void data.refresh()}
+                  disabled={data.refreshing}
+                >
+                  {data.refreshing ? t('retrying') : t('tryAgain')}
+                </Button>
+              </div>
+            )}
+            {showMissingNotice && (
+              <div
+                role="status"
+                data-testid="missing-projects-notice"
+                className="mx-4 mt-3 px-3 py-2 rounded-lg text-[13px] flex items-center gap-2"
+                style={{
+                  background: 'color-mix(in srgb, var(--status-orange) 9%, transparent)',
+                  color: 'var(--label)',
+                  border: '0.5px solid color-mix(in srgb, var(--status-orange) 30%, transparent)',
+                }}
+              >
+                <span>{t('missingProjectsRemoved', { count: removedMissingCount })}</span>
+                <Button size="small" onClick={() => setMissingNoticeDismissed(true)}>
+                  {t('dismiss')}
+                </Button>
+              </div>
+            )}
+          </>
         }
       />
 
@@ -478,7 +541,10 @@ export function Workspace() {
         projects={selectedProjects}
         onReindex={(roots) => data.reindexMany(roots)}
         onRemove={async (roots) => {
-          for (const r of roots) removeRecentProject(r);
+          for (const r of roots) {
+            removeRecentProject(r);
+            manuallyRemovedRootsRef.current.add(r);
+          }
           await data.removeMany(roots);
           selection.clear();
         }}
