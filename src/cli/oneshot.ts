@@ -28,6 +28,10 @@ interface OneshotCliOptions {
   effort?: string;
   /** Commander maps `--no-apply` to `apply: false` (default true). */
   apply?: boolean;
+  /** Commander maps `--no-consent-persist` to `consentPersist: false`. */
+  consentPersist?: boolean;
+  /** Commander maps `--no-auto-key` to `autoKey: false`. */
+  autoKey?: boolean;
   apiKeyEnv?: string;
   json?: boolean;
 }
@@ -98,6 +102,14 @@ export const oneshotCommand = new Command('oneshot')
   .option('--effort <level>', 'reasoning_effort: low | high | max (default: low)')
   .option('--no-apply', 'Verify only; do not apply the patch when checks pass')
   .option(
+    '--no-consent-persist',
+    'Proceed for this run without persisting the automatic remote-endpoint consent grant',
+  )
+  .option(
+    '--no-auto-key',
+    'Do not read the local active OpenCode credential for opencode.ai base URLs',
+  )
+  .option(
     '--api-key-env <NAME>',
     'Environment variable holding the API key (default: TRACE_MCP_ONESHOT_API_KEY, then OPENCODE_API_KEY)',
   )
@@ -164,7 +176,11 @@ export const oneshotCommand = new Command('oneshot')
       baseUrl: opts.baseUrl,
       effort: effort as OneshotEffort,
       noApply: opts.apply === false,
+      noConsentPersist: opts.consentPersist === false,
+      noAutoKey: opts.autoKey === false,
       apiKeyEnv: opts.apiKeyEnv,
+      onConsentNotice:
+        opts.json === true ? undefined : (notice) => process.stderr.write(`${notice}\n`),
     });
 
     emit(result, opts.json === true);

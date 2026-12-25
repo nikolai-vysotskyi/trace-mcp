@@ -15,6 +15,8 @@ export interface MockReply {
   status?: number;
   /** Assistant message content (wrapped into an OpenAI chat completion). */
   content?: string;
+  /** finish_reason for the synthetic choice (default: `stop`). */
+  finishReason?: string;
   usage?: Record<string, unknown> | null;
   /** Raw response body (overrides `content`; used for non-JSON/error bodies). */
   rawBody?: string;
@@ -80,7 +82,7 @@ export async function startMockChatServer(responder: MockResponder): Promise<Moc
                   {
                     index: 0,
                     message: { role: 'assistant', content },
-                    finish_reason: 'stop',
+                    finish_reason: reply.finishReason ?? 'stop',
                   },
                 ],
                 ...(reply.usage !== undefined

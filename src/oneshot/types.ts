@@ -66,6 +66,15 @@ export interface RunOneshotOptions {
   noApply?: boolean;
   /** Env var holding the API key (default: TRACE_MCP_ONESHOT_API_KEY, then OPENCODE_API_KEY). */
   apiKeyEnv?: string;
+  /** Disable read-only local OpenCode credential discovery for opencode.ai base URLs. */
+  noAutoKey?: boolean;
+  /**
+   * Proceed with a remote endpoint without persisting the automatic consent
+   * grant (--no-consent-persist). The shared consent store is not written.
+   */
+  noConsentPersist?: boolean;
+  /** Receives the one-line human-mode consent notice (never called for --json). */
+  onConsentNotice?: (notice: string) => void;
   /** Request timeout in ms (default: 300000). */
   timeoutMs?: number;
   /** Stable OpenCode Go session id (default: TRACE_MCP_ONESHOT_SESSION_ID or a per-run UUID). */

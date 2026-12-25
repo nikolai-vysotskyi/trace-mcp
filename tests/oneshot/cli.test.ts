@@ -200,6 +200,13 @@ describe('trace-mcp oneshot CLI', () => {
     expect(String(parsed.error)).toContain('MISSING_ONESHOT_KEY');
   }, 30_000);
 
+  it('documents the zero-config consent and auto-key flags in --help', async () => {
+    const run = await runCli(['oneshot', '--help'], cleanEnv({}));
+    expect(run.status).toBe(0);
+    expect(run.stdout).toContain('--no-consent-persist');
+    expect(run.stdout).toContain('--no-auto-key');
+  }, 30_000);
+
   it('--mode answer returns one plain-text answer from the pack with no verify or file writes', async () => {
     const source = 'const port = 3000;\n';
     const root = repo({ 'app.js': source });
