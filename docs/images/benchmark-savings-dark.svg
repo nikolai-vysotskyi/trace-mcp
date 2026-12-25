@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 620" role="img" aria-labelledby="t2 d2">
-<title id="t2">Token savings against each arm’s own baseline: oneshot 86.3 to 96.8 percent on our tasks; agentic one-shot -24.7 and -143.6 percent; Zodchi published 85.3 and 91.6 percent on a different model and harness</title>
-<desc id="d2">Diverging horizontal bar chart. oneshot rc.10 saves 96.77 percent on Nokia 3310 from scratch (n=3), 90.12 percent on the existing Laravel app both-tasks average with the 8k pack (n=3 per task), 90.70 percent on edit + verify at the 16k pack, 89.07 percent on both tasks at the 16k pack and 86.30 percent on understand the code at the 16k pack. Agentic rc.6 regresses by 24.7 percent on the Laravel app both-tasks average and 143.6 percent on the Nokia from-scratch mean. Zodchi published numbers are 91.6 percent site mean and 85.3 percent for 6.3 Astra low, on a different model, harness and baseline.</desc>
+<title id="t2">Token savings against each arm’s own baseline: oneshot 86.5 to 96.2 percent on our two original tasks; agentic rc.6 (pre-fix) -24.7 and -143.6 percent; Zodchi published 85.3 and 91.6 percent on a different model and harness</title>
+<desc id="d2">Diverging horizontal bar chart. oneshot on master f3dc3e38f (post-#2193) saves 96.23 percent on Nokia 3310 from scratch (n=3), 91.07 percent on existing Laravel app edit + verify at the 16k pack, 89.65 percent on both tasks average with the 8k pack, 89.36 percent on both tasks at the 16k pack and 86.46 percent on understand the code at the 16k pack. Agentic rc.6 (pre-fix) regresses by 24.7 percent on the Laravel app both-tasks average and 143.6 percent on the Nokia from-scratch mean. Zodchi published numbers are 91.6 percent site mean and 85.3 percent for 6.3 Astra low, on a different model, harness and baseline.</desc>
 <rect width="1160" height="620" rx="14" fill="#151515"/>
 <rect x="0.5" y="0.5" width="1159" height="619" rx="13.5" fill="none" stroke="#333333"/>
 <text x="40" y="40" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" letter-spacing="1" fill="#979797">TRACE-MCP / BENCHMARKS</text>
@@ -18,25 +18,25 @@
 <text x="980.0" y="120" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" fill="#979797">75%</text>
 <line x1="1100.0" y1="128" x2="1100.0" y2="562" stroke="#2a2a2a" stroke-width="1"/>
 <text x="1100.0" y="120" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" fill="#979797">100%</text>
-<text x="40" y="162" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="15" fill="#ededed">oneshot rc.10 · Nokia 3310 from scratch (n=3)</text>
-<rect x="620.0" y="147" width="464.5" height="22" rx="4" fill="#5B8CFF"/>
-<text x="1092.5" y="162" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="13.5" font-weight="700" fill="#ededed">96.77%</text>
-<text x="40" y="206" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="15" fill="#ededed">oneshot rc.10 · existing Laravel app — 8k pack</text>
-<rect x="620.0" y="191" width="432.6" height="22" rx="4" fill="#5B8CFF"/>
-<text x="1060.6" y="206" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="13.5" font-weight="700" fill="#ededed">90.12%</text>
-<text x="40" y="250" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="15" fill="#ededed">oneshot rc.10 · existing Laravel app — edit + verify</text>
-<rect x="620.0" y="235" width="435.4" height="22" rx="4" fill="#5B8CFF"/>
-<text x="1063.4" y="250" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="13.5" font-weight="700" fill="#ededed">90.70%</text>
-<text x="40" y="294" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="15" fill="#ededed">oneshot rc.10 · existing Laravel app — both tasks</text>
-<rect x="620.0" y="279" width="427.5" height="22" rx="4" fill="#5B8CFF"/>
-<text x="1055.5" y="294" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="13.5" font-weight="700" fill="#ededed">89.07%</text>
-<text x="40" y="338" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="15" fill="#ededed">oneshot rc.10 · existing Laravel app — understand</text>
-<rect x="620.0" y="323" width="414.2" height="22" rx="4" fill="#5B8CFF"/>
-<text x="1042.2" y="338" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="13.5" font-weight="700" fill="#ededed">86.30%</text>
-<text x="40" y="382" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="15" fill="#ededed">Agentic rc.6 · existing Laravel app — both tasks</text>
+<text x="40" y="162" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="15" fill="#ededed">oneshot 26 Dec · Nokia 3310 from scratch (n=3)</text>
+<rect x="620.0" y="147" width="461.9" height="22" rx="4" fill="#5B8CFF"/>
+<text x="1089.9" y="162" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="13.5" font-weight="700" fill="#ededed">96.23%</text>
+<text x="40" y="206" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="15" fill="#ededed">oneshot 26 Dec · existing Laravel app — 8k pack</text>
+<rect x="620.0" y="191" width="430.3" height="22" rx="4" fill="#5B8CFF"/>
+<text x="1058.3" y="206" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="13.5" font-weight="700" fill="#ededed">89.65%</text>
+<text x="40" y="250" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="15" fill="#ededed">oneshot 26 Dec · existing Laravel app — edit + verify</text>
+<rect x="620.0" y="235" width="437.1" height="22" rx="4" fill="#5B8CFF"/>
+<text x="1065.1" y="250" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="13.5" font-weight="700" fill="#ededed">91.07%</text>
+<text x="40" y="294" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="15" fill="#ededed">oneshot 26 Dec · existing Laravel app — both tasks</text>
+<rect x="620.0" y="279" width="428.9" height="22" rx="4" fill="#5B8CFF"/>
+<text x="1056.9" y="294" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="13.5" font-weight="700" fill="#ededed">89.36%</text>
+<text x="40" y="338" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="15" fill="#ededed">oneshot 26 Dec · existing Laravel app — understand</text>
+<rect x="620.0" y="323" width="415.0" height="22" rx="4" fill="#5B8CFF"/>
+<text x="1043.0" y="338" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="13.5" font-weight="700" fill="#ededed">86.46%</text>
+<text x="40" y="382" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="15" fill="#ededed">Agentic rc.6 (pre-fix) · existing Laravel app — both tasks</text>
 <rect x="501.4" y="367" width="118.6" height="22" rx="4" fill="#E54047"/>
 <text x="612.0" y="382" text-anchor="end" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12.5" font-weight="700" fill="#ffffff">-24.7%</text>
-<text x="40" y="426" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="15" fill="#ededed">Agentic rc.6 · Nokia 3310 from scratch</text>
+<text x="40" y="426" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="15" fill="#ededed">Agentic rc.6 (pre-fix) · Nokia 3310 from scratch</text>
 <rect x="428.0" y="411" width="192.0" height="22" rx="4" fill="#E54047"/>
 <text x="612.0" y="426" text-anchor="end" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12.5" font-weight="700" fill="#ffffff">-143.6% · 3.9× baseline</text>
 <text x="40" y="450" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="12.5" font-weight="600" fill="#D4A843">ZODCHI PUBLISHED — different model, harness and baseline; not directly comparable</text>
@@ -47,5 +47,5 @@
 <rect x="620.0" y="499" width="409.4" height="22" rx="4" fill="#D4A843"/>
 <text x="1037.4" y="514" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="13.5" font-weight="700" fill="#ededed">85.30%</text>
 <line x1="40" y1="578" x2="1120" y2="578" stroke="#333333" stroke-width="1"/>
-<text x="40" y="604" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="12.5" fill="#979797">Source: benchmarks/oneshot/results-rc10.json · measured 25 Dec 2026 · Zodchi bars are its published numbers, not like-for-like</text>
+<text x="40" y="604" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="12.5" fill="#979797">Source: 26 Dec 2026 rerun on master f3dc3e38f (post-#2193) · earlier rc.10 in results-rc10.json · Zodchi bars are its published numbers, not like-for-like</text>
 </svg>

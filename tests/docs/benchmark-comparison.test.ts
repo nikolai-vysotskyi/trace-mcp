@@ -81,35 +81,76 @@ describe('head-to-head benchmark comparison', () => {
     const saveBadges = [...doc.querySelectorAll('.bench-save strong, .bench-mini-save')].map((n) =>
       n.textContent?.trim(),
     );
-    expect(saveBadges.join(' ')).toContain('96.77%');
-    expect(saveBadges.join(' ')).toContain('86.30%');
-    expect(saveBadges.join(' ')).toContain('90.70%');
+    expect(saveBadges.join(' ')).toContain('96.23%');
+    expect(saveBadges.join(' ')).toContain('86.46%');
+    expect(saveBadges.join(' ')).toContain('91.07%');
+    expect(saveBadges.join(' ')).toContain('59.68%');
+    expect(saveBadges.join(' ')).toContain('57.43%');
   });
 
-  it('keeps the published numbers honest and in one place', () => {
+  it('keeps the fresh rerun numbers honest and in one place', () => {
     for (const value of [
       '1,972,823',
-      '63,790.67',
-      '51,311',
-      '96.77%',
+      '74,306.33',
+      '75,314',
+      '96.23%',
       '98,110',
-      '13,441.67',
+      '13,281.67',
       '166,515',
-      '15,487.67',
+      '14,872.33',
+      '30,436',
+      '12,271.67',
+      '30,133',
+      '12,827.67',
     ]) {
       expect(html, `bench-compare.html is missing ${value}`).toContain(value);
     }
     // The headline percentage is the mean saving; the median run is named too.
-    expect(html).toContain('97.40%');
-    expect(html).toContain('r2');
+    expect(html).toContain('96.18%');
+    expect(html).toContain('r6');
+    expect(html).toContain('f3dc3e38f');
+    expect(html).toContain('post-#2193');
+  });
+
+  it('keeps the old rc.10 headline off current surfaces and labels it where kept', () => {
+    for (const file of ['docs/_includes/bench-compare.html', 'docs/index.html', 'README.md']) {
+      const source = read(file);
+      for (const old of ['96.77%', '86.30%', '90.70%', '13,441.67', '15,487.67']) {
+        expect(source, `${file} still carries the rc.10 headline ${old}`).not.toContain(old);
+      }
+    }
+    // benchmarks.md keeps the earlier run, clearly labelled as reference.
+    const benchmarks = read('docs/benchmarks.md');
+    expect(benchmarks).toContain('rc.10 reference');
+    expect(benchmarks).toContain('Earlier rc.10 runs');
+    expect(benchmarks).toContain('pre-fix');
+  });
+
+  it('labels the agentic WITH-MCP rc.6 rows pre-fix and never invents a post-fix number', () => {
+    for (const file of [
+      'docs/_includes/bench-compare.html',
+      'docs/index.html',
+      'docs/benchmarks.md',
+      'README.md',
+    ]) {
+      expect(read(file), `${file} must label agentic rc.6 pre-fix`).toContain('pre-fix');
+    }
+    const combined = ['docs/index.html', 'docs/benchmarks.md', 'README.md'].map(read).join('\n');
+    expect(combined).toContain('measured separately');
   });
 
   it('links the Nokia sides to real published demo directories', () => {
     const links = [...doc.querySelectorAll('a.bench-side')].map((a) => a.getAttribute('href'));
-    expect(links).toEqual(['/demos/nokia/without-trace-mcp/', '/demos/nokia/with-trace-mcp-r2/']);
+    expect(links).toEqual(['/demos/nokia/without-trace-mcp/', '/demos/nokia/with-trace-mcp-r6/']);
     for (const href of links) {
       const dir = join(DOCS, href!.replace(/^\//, ''));
       expect(existsSync(join(dir, 'index.html')), `${href} has no index.html`).toBe(true);
+    }
+    // The alternate r4 demo the benchmarks page links is published too.
+    expect(existsSync(join(DOCS, 'demos/nokia/with-trace-mcp-r4/index.html'))).toBe(true);
+    for (const file of ['index.html', 'style.css', 'app.js']) {
+      expect(existsSync(join(DOCS, 'demos/nokia/with-trace-mcp-r6', file))).toBe(true);
+      expect(existsSync(join(DOCS, 'demos/nokia/with-trace-mcp-r4', file))).toBe(true);
     }
   });
 
@@ -166,10 +207,49 @@ describe('head-to-head benchmark comparison', () => {
     expect(readme).toContain('docs/images/bench-nokia-without.webp');
     expect(readme).toContain('docs/images/bench-nokia-with.webp');
     expect(readme).toContain('https://trace-mcp.com/demos/nokia/without-trace-mcp/');
-    expect(readme).toContain('https://trace-mcp.com/demos/nokia/with-trace-mcp-r2/');
+    expect(readme).toContain('https://trace-mcp.com/demos/nokia/with-trace-mcp-r6/');
     expect(readme).toContain('WITHOUT trace-mcp');
     expect(readme).toContain('WITH trace-mcp');
     expect(existsSync(join(ROOT, 'docs/images/bench-nokia-without.webp'))).toBe(true);
     expect(existsSync(join(ROOT, 'docs/images/bench-nokia-with.webp'))).toBe(true);
+  });
+
+  it('keeps the headline numbers in step across index, benchmarks page, README and charts', () => {
+    for (const file of ['docs/index.html', 'docs/benchmarks.md', 'README.md']) {
+      const source = read(file);
+      for (const value of [
+        '96.23%',
+        '74,306.33',
+        '13,281.67',
+        '14,872.33',
+        '59.68%',
+        '57.43%',
+        'f3dc3e38f',
+      ]) {
+        expect(source, `${file} drifted from the fresh rerun: missing ${value}`).toContain(value);
+      }
+    }
+    for (const file of [
+      'docs/images/benchmark-oneshot-tokens.svg',
+      'docs/images/benchmark-oneshot-tokens-dark.svg',
+      'docs/images/benchmark-existing-app.svg',
+      'docs/images/benchmark-existing-app-dark.svg',
+      'docs/images/benchmark-savings.svg',
+      'docs/images/benchmark-savings-dark.svg',
+    ]) {
+      const svg = read(file);
+      expect(svg, `${file} still shows rc.10 headline numbers`).not.toContain('63,790.67');
+      expect(svg, `${file} still shows rc.10 headline numbers`).not.toContain('96.77');
+      expect(svg).toContain('f3dc3e38f');
+    }
+    const tokensSvg = read('docs/images/benchmark-oneshot-tokens.svg');
+    expect(tokensSvg).toContain('74,306.33');
+    const appSvg = read('docs/images/benchmark-existing-app.svg');
+    expect(appSvg).toContain('13,281.67');
+    expect(appSvg).toContain('19,826.67');
+    const savingsSvg = read('docs/images/benchmark-savings.svg');
+    expect(savingsSvg).toContain('96.23%');
+    expect(savingsSvg).toContain('86.46%');
+    expect(savingsSvg).toContain('pre-fix');
   });
 });
